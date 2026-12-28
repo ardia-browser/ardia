@@ -232,6 +232,48 @@ std::optional<policy::Entry> EntryOf(HANDLE handle) {
                        std::move(final_path), std::move(*security)};
 }
 
+DWORD MakeFolderPrivate(const base::FilePath& path,
+                        const policy::Identity& who,
+                        bool take_ownership) {
+  PSECURITY_DESCRIPTOR raw = nullptr;
+  PSID owner = nullptr;
+  PACL dacl = nullptr;
+  BOOL present = FALSE;
+  BOOL defaulted = FALSE;
+  if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          policy::PrivateFolderSddl(who.user).c_str(), SDDL_REVISION_1, &raw,
+          nullptr)) {
+    return ::GetLastError();
+  }
+  const Local descriptor(raw);
+  if (!::GetSecurityDescriptorOwner(raw, &owner, &defaulted) ||
+      !::GetSecurityDescriptorDacl(raw, &present, &dacl, &defaulted)) {
+    return ::GetLastError();
+  }
+  const base::win::ScopedHandle dir(::CreateFileW(
+      path.value().c_str(),
+      FILE_LIST_DIRECTORY | FILE_TRAVERSE | READ_CONTROL | WRITE_DAC |
+          (take_ownership ? WRITE_OWNER : 0),
+      kShareAll, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!dir.is_valid()) {
+    return ::GetLastError();
+  }
+  const std::optional<policy::Entry> folder = EntryOf(dir.get());
+  if (!folder || !policy::CanMakePrivate(*folder, who)) {
+    return ::GetLastError();
+  }
+  const DWORD failed = ::SetSecurityInfo(
+      dir.get(), SE_FILE_OBJECT,
+      DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION |
+          (take_ownership ? OWNER_SECURITY_INFORMATION : 0),
+      take_ownership ? owner : nullptr, nullptr, dacl, nullptr);
+  if (failed == ERROR_SUCCESS) {
+    LOG(WARNING) << "[ardia] made " << path << " private to this account";
+  }
+  return failed;
+}
+
 bool WriteAll(HANDLE file, std::string_view rest) {
   while (!rest.empty()) {
     DWORD stored = 0;
@@ -412,13 +454,23 @@ ControlFileError WriteControlFile(const base::FilePath& path,
   if (!dir.is_valid()) {
     return SystemFailure("openFolder", cant_open);
   }
-  const std::optional<policy::Entry> folder = EntryOf(dir.get());
+  std::optional<policy::Entry> folder = EntryOf(dir.get());
   if (!folder) {
     return SystemFailure("readFolder", cant_read);
   }
+  DWORD repair_error = ERROR_SUCCESS;
+  if (policy::CanMakePrivate(*folder, *who)) {
+    repair_error = MakeFolderPrivate(dir_path, *who,
+                                     folder->security.owner != who->user);
+    folder = EntryOf(dir.get());
+    if (!folder) {
+      return SystemFailure("readFolder", cant_read);
+    }
+  }
   if (const policy::Refusal unsafe = policy::UnsafeFolder(*folder, *who);
       !unsafe.message.empty()) {
-    return {base::StrCat({shown_dir, unsafe.message}), unsafe.step};
+    return {base::StrCat({shown_dir, unsafe.message}), unsafe.step,
+            repair_error};
   }
   PSECURITY_DESCRIPTOR raw = nullptr;
   if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(

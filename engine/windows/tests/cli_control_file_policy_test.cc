@@ -238,6 +238,75 @@ void TestEachRefusalNamesItsStep() {
              .step == "accessList");
 }
 
+void TestAdministratorLeftover() {
+  const Ace full = Allow(kUser, kFullControl);
+  assert(LeftByAdministratorStart({kAdmins, true, false, {full}}, kStandard));
+  assert(!LeftByAdministratorStart({kUser, true, false, {full}}, kStandard));
+  assert(!LeftByAdministratorStart({kSystem, true, false, {full}}, kStandard));
+  for (const Ace& ace :
+       {Allow(kOtherUser, kFullControl), Allow(kAdmins, kFullControl),
+        Allow(kUser, kReadAndExecute),
+        Allow(kUser, kFullControl, kInheritOnlyAce),
+        Deny(kUser, kFullControl)}) {
+    assert(!LeftByAdministratorStart({kAdmins, true, false, {ace}}, kStandard));
+  }
+  assert(!LeftByAdministratorStart(
+      {kAdmins, true, false, {Allow(std::wstring(), kFullControl)}},
+      Identity{}));
+}
+
+void TestOnlyYourOwnFolderIsMadePrivate() {
+  assert(PrivateFolderSddl(kUser) ==
+         L"O:" + kUser + L"D:P(A;OICI;FA;;;" + kUser +
+             L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+  assert(PrivateFolderSddl(L"WD").empty());
+
+  const std::vector<Ace> lists[] = {
+      {},
+      {Allow(kUser, kFullControl)},
+      {Allow(kUser, kFullControl), Allow(kEveryone, kAddFile)},
+      {Allow(kUser, kFullControl), Allow(kUsers, kReadAndExecute)},
+      {Allow(kEveryone, kFullControl)},
+      {Ace{kAllowCallbackAce, 0, 0, std::wstring()}},
+  };
+  for (const uint32_t attributes :
+       {kDirectoryAttribute, 0x20u, kDirectoryAttribute | kReparseAttribute}) {
+    for (const bool local : {true, false}) {
+      for (const uint32_t volume : {kPersistentAcls, 0u}) {
+        for (const std::wstring& owner :
+             {kUser, kAdmins, kOtherUser, kSystem, std::wstring()}) {
+          for (const bool has_dacl : {true, false}) {
+            for (const std::vector<Ace>& aces : lists) {
+              for (const Identity& who : {kStandard, kElevated}) {
+                Entry folder = Folder();
+                folder.attributes = attributes;
+                folder.volume_flags = volume;
+                if (!local) {
+                  folder.final_path = L"\\\\?\\UNC\\server\\share";
+                }
+                folder.security = {owner, has_dacl, false, aces};
+                const bool shape = attributes == kDirectoryAttribute && local &&
+                                   volume == kPersistentAcls;
+                const bool yours =
+                    Owns(who, owner) ||
+                    LeftByAdministratorStart(folder.security, who);
+                assert(CanMakePrivate(folder, who) ==
+                       (shape && yours && !Accepts(folder, who)));
+                if (CanMakePrivate(folder, who)) {
+                  folder.security = {who.user, true, true,
+                                     Folder().security.aces};
+                  assert(Accepts(folder, who));
+                  assert(!CanMakePrivate(folder, who));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 void TestFileStaysOwnerOnly() {
   assert(OwnerOnlyFile(File(), kStandard));
 
@@ -398,6 +467,8 @@ int main() {
   TestFolderShape();
   TestFolderOwner();
   TestFolderAccessList();
+  TestAdministratorLeftover();
+  TestOnlyYourOwnFolderIsMadePrivate();
   TestEachRefusalNamesItsStep();
   TestFileStaysOwnerOnly();
   TestGenerations();

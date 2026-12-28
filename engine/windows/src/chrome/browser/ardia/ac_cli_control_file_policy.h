@@ -3,6 +3,7 @@
 #ifndef CHROME_BROWSER_ARDIA_AC_CLI_CONTROL_FILE_POLICY_H_
 #define CHROME_BROWSER_ARDIA_AC_CLI_CONTROL_FILE_POLICY_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -84,6 +85,15 @@ inline std::wstring OwnerOnlySddl(std::wstring_view user) {
                         : std::wstring();
 }
 
+inline std::wstring PrivateFolderSddl(std::wstring_view user) {
+  if (!ValidSid(user)) {
+    return std::wstring();
+  }
+  const std::wstring sid(user);
+  return L"O:" + sid + L"D:P(A;OICI;FA;;;" + sid +
+         L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+}
+
 inline bool IsLocalDrivePath(std::wstring_view path) {
   if (path.size() < 7 || !path.starts_with(L"\\\\?\\")) {
     return false;
@@ -135,6 +145,22 @@ inline Refusal UnsafeFolder(const Entry& folder, const Identity& who) {
     }
   }
   return {};
+}
+
+inline bool LeftByAdministratorStart(const Security& security,
+                                     const Identity& who) {
+  return security.owner == kAdministrators && ValidSid(who.user) &&
+         std::ranges::any_of(security.aces, [&who](const Ace& ace) {
+           return ace.type == kAllowAce && !(ace.flags & kInheritOnlyAce) &&
+                  ace.sid == who.user &&
+                  (ace.mask & kFileAllAccess) == kFileAllAccess;
+         });
+}
+
+inline bool CanMakePrivate(const Entry& folder, const Identity& who) {
+  const std::string_view step = UnsafeFolder(folder, who).step;
+  return step == "accessList" ||
+         (step == "owner" && LeftByAdministratorStart(folder.security, who));
 }
 
 inline bool OwnerOnlyFile(const Entry& file, const Identity& who) {

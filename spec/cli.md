@@ -127,7 +127,11 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   folder only you can write to: the engine opens the folder once, checks it belongs to you, that no one else can write
   to it, that no macOS access list lets anyone else in, that its disk doesn't ignore ownership, and on Linux that it isn't a mount that skips permission checks for other users (FUSE `allow_other` without `default_permissions`, SMB `noperm`), and creates, checks
   (0600, owned by you, any inherited macOS ACL removed) and renames the file through that same open folder, so a folder
-  swapped meanwhile is never written to. The
+  swapped meanwhile is never written to. On Windows, a folder
+  you own that others can write to (usually an inherited entry), or one an administrator start left to Administrators
+  while you keep full control of it, is first given to you with an access list of its own (you, SYSTEM and
+  Administrators) that replaces the inherited one, and is then checked again. Links, network drives and other users'
+  folders stay refused. The
   engine also keeps its bookkeeping: a command must be a JSON object with an integer `id` and a string `method`
   (`params`, if present, an object; `sessionId` naming a session this connection attached), one command per
   (session, id) until its reply, and at most 4096 waiting replies before the connection is closed. Showing a saved

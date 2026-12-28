@@ -80,6 +80,10 @@ jobs:
         if: inputs.mode == 'ci' && matrix.cpu == 'x64'
         shell: pwsh
         run: scripts/build/windows/update-verify.test.ps1
+      - name: Publish the control file from a data folder others can write to
+        if: inputs.mode == 'ci' && matrix.cpu == 'x64'
+        shell: bash
+        run: python -m unittest discover -v -s engine/windows/tests -p test_cli_control_folder.py
       - name: Windows engine inputs
         if: inputs.mode == 'ci' && matrix.cpu == 'x64'
         shell: pwsh

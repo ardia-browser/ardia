@@ -613,6 +613,9 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     a_new_drag_replaces_one_the_same_app_has_not_taken(&source);
     overlapping_drags_never_mix_up_their_files(&source);
     an_app_that_never_finishes_keeps_no_files_from_others(&source);
+    a_drag_that_lost_its_files_to_another_program_never_drops(&source);
+    a_lost_selection_nobody_took_changes_nothing(&source);
+    a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
     let mut silent = Receiver::new(host, Manner::Silent, 5);
     a_silent_app_holds_up_nothing(&source, &mut silent);
     an_app_that_quits_under_the_pointer_holds_up_nothing(&source);
@@ -994,6 +997,93 @@ fn an_app_that_never_finishes_keeps_no_files_from_others(source: &Source) {
     restarted.hears("drop");
     assert_eq!(restarted.is_handed(now), file);
     source.is_done(&["ended"]);
+}
+
+fn another_program_drags(engine: &RustConnection) -> RustConnection {
+    let (program, _) = x11rb::connect(None).expect("another X client");
+    let window = child_window(&program, pointers_root(&program), (-50, -50), 10);
+    let selection = atom(&program, b"XdndSelection");
+    program
+        .set_selection_owner(window, selection, x11rb::CURRENT_TIME)
+        .unwrap();
+    program.sync().unwrap();
+    assert_eq!(drag_owner(engine), window);
+    program
+}
+
+fn a_drag_that_lost_its_files_to_another_program_never_drops(source: &Source) {
+    let (host, engine) = (source.host, source.engine);
+    let mut slow = source.drag_over_new(Manner::Silent);
+    let_go(engine);
+    source.is_told(&["ended"]);
+    let program = another_program_drags(engine);
+    let taken_at = Instant::now();
+    slow.hears("leave");
+    assert!(taken_at.elapsed() < A_BUSY_APPS_ANSWER, "it hears at once");
+    slow.manner = Manner::Accepts;
+    slow.tell(slow.source, b"XdndStatus", 1);
+    for _ in 0..2 {
+        host.pump_for(CHECK_INTERVAL);
+        slow.listen();
+    }
+    assert_eq!(slow.times_heard("drop"), 0);
+    drop((slow, program));
+
+    let mut receiver = source.drag_over_new(Manner::Accepts);
+    let program = another_program_drags(engine);
+    host.pump_for(CHECK_INTERVAL);
+    let_go(engine);
+    receiver.hears("leave");
+    assert_eq!(receiver.times_heard("drop"), 0);
+    source.is_done(&["ended"]);
+    drop((receiver, program));
+
+    source.start();
+    let _program = another_program_drags(engine);
+    point_at(engine, INSIDE_SOURCE);
+    source.is_told(&["entered"]);
+    let_go(engine);
+    source.is_done(&["entered", "pending", "submit", "ended"]);
+}
+
+fn a_lost_selection_nobody_took_changes_nothing(source: &Source) {
+    let mut receiver = source.drag_over_new(Manner::Silent);
+    let_go(source.engine);
+    source.is_told(&["ended"]);
+    let lost = xproto::SelectionClearEvent {
+        response_type: xproto::SELECTION_CLEAR_EVENT,
+        sequence: 0,
+        time: x11rb::CURRENT_TIME,
+        owner: receiver.source,
+        selection: atom(&receiver.xcb, b"XdndSelection"),
+    };
+    let nobody = xproto::EventMask::NO_EVENT;
+    let sent = receiver.xcb.send_event(false, lost.owner, nobody, lost);
+    sent.unwrap().check().unwrap();
+    source.host.pump_for(CHECK_INTERVAL);
+    receiver.manner = Manner::Accepts;
+    receiver.tell(receiver.source, b"XdndStatus", 1);
+    receiver.gets_the_file();
+    assert_eq!(receiver.times_heard("leave"), 0);
+}
+
+fn a_drop_sent_before_another_programs_drag_stays_a_drop(source: &Source) {
+    let engine = source.engine;
+    let mut receiver = source.drag_over_new(Manner::Stalls);
+    let_go(engine);
+    receiver.hears("drop");
+    let (first, dropped_at) = (receiver.source, receiver.dropped_at);
+    let program = another_program_drags(engine);
+    source.host.pump_for(CHECK_INTERVAL);
+    receiver.listen();
+    assert_eq!(receiver.heard.last(), Some(&"drop"), "nothing follows it");
+    source.start();
+    let_go(engine);
+    let file = receiver.is_handed(dropped_at);
+    assert_eq!(file.as_deref(), Some(FILE_URI), "the files are back");
+    receiver.tell(first, b"XdndFinished", 1);
+    source.is_done(&["ended"]);
+    drop(program);
 }
 
 pub const STUCK_APP: &str = "a stuck app";

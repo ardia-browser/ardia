@@ -12,6 +12,7 @@ const DROP_LIMIT: Duration = Duration::from_secs(600);
 pub(super) trait Outside {
     fn app(&self, window: xproto::Window) -> App;
     fn exists(&self, window: xproto::Window) -> bool;
+    fn owns_the_selection(&self) -> bool;
     fn send(&self, target: Target, message: Message);
     fn tell(&self, window: xproto::Window, event: FileDropEvent);
     fn free_escape(&self);
@@ -222,10 +223,10 @@ impl<O: Outside> FileDrag<O> {
         let (Stage::Released(at), Over::Other(target)) = (self.stage, &mut self.over) else {
             return;
         };
-        if target.accepts {
+        if target.accepts && self.outside.owns_the_selection() {
             self.outside.send(*target, Message::Drop(at.time));
             self.enter(Stage::Settled, DROP_LIMIT);
-        } else if target.asked_again < ASKS_AGAIN {
+        } else if !target.accepts && target.asked_again < ASKS_AGAIN {
             target.asked_again += 1;
             self.ask(at);
         } else {
@@ -252,6 +253,12 @@ impl<O: Outside> FileDrag<O> {
 
     pub(super) fn make_way_in(&mut self, window: xproto::Window) {
         if matches!(self.stage, Stage::Released(_)) && self.over.id() == Some(window) {
+            self.give_up();
+        }
+    }
+
+    pub(super) fn lost_the_selection(&mut self) {
+        if matches!(self.stage, Stage::Released(_)) && !self.outside.owns_the_selection() {
             self.give_up();
         }
     }
@@ -331,6 +338,7 @@ mod tests {
         TenSecondsPass,
         RestartTheApp,
         CloseTheOldestsWindow,
+        AnotherProgramDrags,
         PauseEnds,
         TimeOut,
     }
@@ -367,7 +375,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Recorder(RefCell<Heard>, Rc<Cell<u32>>, bool);
+    struct Recorder(RefCell<Heard>, Rc<Cell<u32>>, bool, Rc<Cell<bool>>);
 
     fn place(at: PointerAt) -> Point<Pixels> {
         point(px((at.time % 100) as f32), px(0.))
@@ -385,6 +393,10 @@ mod tests {
 
         fn exists(&self, _: xproto::Window) -> bool {
             !self.0.borrow().window_closed
+        }
+
+        fn owns_the_selection(&self) -> bool {
+            !self.3.get()
         }
 
         fn send(&self, target: Target, message: Message) {
@@ -411,6 +423,7 @@ mod tests {
                 }
                 Message::Drop(time) => {
                     assert!(heard.button_up, "a drop needs a release");
+                    assert!(!self.3.get(), "the app would ask another program");
                     assert!(app.says_yes && !app.owes_an_answer, "a drop needs a yes");
                     assert_eq!(heard.pointer.map(|at| at.time), Some(time));
                     app.dropped = true;
@@ -482,6 +495,7 @@ mod tests {
         under: xproto::Window,
         run: Rc<Cell<u32>>,
         has_xres: bool,
+        taken: Rc<Cell<bool>>,
         asks: u32,
     }
 
@@ -493,6 +507,7 @@ mod tests {
                 under: x11rb::NONE,
                 run: Rc::default(),
                 has_xres,
+                taken: Rc::default(),
                 asks: ASKS_IN_THE_WALK,
             };
             walk.take(Step::PressAgain);
@@ -569,11 +584,10 @@ mod tests {
                 Step::LoseTheRelease => self.lose_the_release(),
                 Step::PressAgain => {
                     self.lose_the_release();
-                    let drag = Drag::new(
-                        Recorder(RefCell::default(), self.run.clone(), self.has_xres),
-                        OWN,
-                        ExternalPaths::default(),
-                    );
+                    self.taken.set(false);
+                    let (heard, run) = (RefCell::default(), self.run.clone());
+                    let outside = Recorder(heard, run, self.has_xres, self.taken.clone());
+                    let drag = Drag::new(outside, OWN, ExternalPaths::default());
                     self.drags.push(drag);
                     true
                 }
@@ -626,6 +640,24 @@ mod tests {
                     heard.window_closed |= closes;
                     closes && beside_a_newer_drag
                 }),
+                Step::AnotherProgramDrags => {
+                    let was_taken = self.taken.get();
+                    for taken in [was_taken, true] {
+                        self.taken.set(taken);
+                        for drag in &mut self.drags {
+                            let its_app = |drag: &Drag| {
+                                let heard = drag.outside.0.borrow();
+                                heard.app.as_ref().map(|app| (app.window, app.dropped))
+                            };
+                            let is_held = drag.is_held();
+                            let stays = |app: &(_, bool)| !taken || is_held || app.1;
+                            let expected = its_app(drag).filter(stays);
+                            drag.lost_the_selection();
+                            assert_eq!(its_app(drag), expected, "only a lost drop is left");
+                        }
+                    }
+                    !was_taken
+                }
                 Step::PauseEnds => {
                     let mut ended = false;
                     for drag in &mut self.drags {
@@ -638,7 +670,7 @@ mod tests {
                             Some((app.says_yes, app.asked_after_release, app.dropped))
                         };
                         let expected = state(drag).and_then(|(yes, asked, _)| match yes {
-                            true => Some((yes, asked, true)),
+                            true => (!self.taken.get()).then_some((yes, asked, true)),
                             false => (asked <= self.asks).then_some((yes, asked + 1, false)),
                         });
                         ended |= state(drag).is_some();
@@ -729,7 +761,7 @@ mod tests {
 
     #[test]
     fn every_short_sequence_ends_once_and_drops_only_on_a_yes() {
-        const STEPS: [Step; 18] = [
+        const STEPS: [Step; 19] = [
             Step::MoveTo(APP),
             Step::MoveTo(OTHER_APP),
             Step::MoveTo(OWN),
@@ -746,6 +778,7 @@ mod tests {
             Step::TenSecondsPass,
             Step::RestartTheApp,
             Step::CloseTheOldestsWindow,
+            Step::AnotherProgramDrags,
             Step::PauseEnds,
             Step::TimeOut,
         ];

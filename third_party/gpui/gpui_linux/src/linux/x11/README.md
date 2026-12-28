@@ -18,6 +18,8 @@ If no configure arrives within the 250 ms save delay, an entering window keeps i
 
 A drag of files out of Ardia has its own hidden window, which stays for ten minutes after the drag. An app that answers a window that is gone gets an X error, and that ends a plain Xlib app (#17002).
 
+When another program takes the drag selection, a drop not sent yet is given up, since the app would ask that program for the files. A drag still held goes on, because a drop back into Ardia needs no selection (#17002).
+
 While the drag's grabbed Escape is down, the X server sends Ardia no raw key releases. So the drag hands each release it gets instead to `fast/x11_key_repeats.rs`, or a key let go meanwhile would count as held (#17002).
 
 # X11 window outline

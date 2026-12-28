@@ -84,6 +84,13 @@ impl Outside for Wire {
         get_reply(|| "X11: a drop's window is gone", cookie).is_ok()
     }
 
+    fn owns_the_selection(&self) -> bool {
+        let cookie = self.xcb.get_selection_owner(self.atoms.XdndSelection);
+        let reply = get_reply(|| "X11: finding the drag selection's owner failed", cookie);
+        let ours = self.xcb.setup();
+        reply.is_ok_and(|reply| reply.owner & !ours.resource_id_mask == ours.resource_id_base)
+    }
+
     fn send(&self, target: Target, message: Message) {
         let atoms = &self.atoms;
         let (kind, [a, b, c, d]) = match message {
@@ -322,6 +329,11 @@ impl X11Client {
         match event {
             Event::SelectionRequest(request) if request.selection == atoms.XdndSelection => {
                 answer_request(&self.0.borrow(), request);
+                true
+            }
+            Event::SelectionClear(lost) if lost.selection == atoms.XdndSelection => {
+                let drags = &mut self.0.borrow_mut().drags;
+                drags.iter_mut().for_each(DragSource::lost_the_selection);
                 true
             }
             Event::ClientMessage(message) if message.type_ == atoms.XdndStatus => {

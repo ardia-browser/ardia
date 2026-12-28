@@ -49,15 +49,6 @@ impl Row {
             self.pane
         }
     }
-
-    pub(super) fn workspace_visibility(&self, settings: &Settings) -> Option<bool> {
-        Some(match self.id {
-            "profiles.containers" | "profiles.containerIndicator" => settings.containers_enabled,
-            "profiles.shareTopApps" => !settings.spaces_enabled,
-            "profiles.localName" | "profiles.identities" => settings.spaces_enabled,
-            _ => return None,
-        })
-    }
 }
 
 pub(super) const IDENTITIES: Row = row(
@@ -67,10 +58,12 @@ pub(super) const IDENTITIES: Row = row(
     "Profiles",
     Control::Custom(C::ProfileBar),
 )
+.when(When::SpacesOn, "")
 .keys("browsing identities logins");
 
 pub(super) const LOCAL_NAME: Row = row("profiles.localName", Profiles, "This profile", "Profile name", Button("Rename…", Act::Command("settings:renameIdentity")))
         .explains("Spaces with this profile share logins, history and bookmarks. Its name syncs to linked devices with Spaces enabled.")
+        .when(When::SpacesOn, "")
         .keys("spaces local profile name");
 
 pub(super) const CONTAINERS_ENABLED: Row = row(

@@ -224,15 +224,11 @@ pub fn shared_data_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     if shared.len() < 2 {
         return Vec::new();
     }
-    let profiles: Vec<&Arc<Profile>> = shared
+    let (names, colors): (Vec<String>, Vec<Hsla>) = shared
         .iter()
-        .filter_map(|id| view.state.profile(id.as_str()))
-        .collect();
-    let names: Vec<String> = profiles.iter().map(|found| found.name.clone()).collect();
-    let colors: Vec<Hsla> = profiles
-        .iter()
-        .map(|found| hsla(theme::profile_accent(found.look())))
-        .collect();
+        .map(|id| &view.state.profiles[id])
+        .map(|p| (p.name.clone(), hsla(theme::profile_accent(p.look()))))
+        .unzip();
     vec![extra_row(
         &p,
         "profile-shared-data".to_owned(),

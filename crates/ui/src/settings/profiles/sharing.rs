@@ -12,7 +12,7 @@ fn menu(
     build: impl FnOnce() -> Vec<PopUpChoice> + 'static,
 ) -> AnyElement {
     let p = &view.look.p;
-    let trigger = PopUp::raw(SharedString::from(format!("popup:{id}")), label, p).label(title);
+    let trigger = PopUp::raw(SharedString::from(format!("popup:{id}")), title, label, p);
     let popup = panes::popup_control(view, id, trigger, 140., false, build);
     let hint = detail.map(|text| t(text).to_owned());
     extra_row(p, id.into(), None, t(title).into(), hint, Some(popup))
@@ -118,18 +118,19 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         None,
         icon_title(icon.as_deref()),
         move || {
-            let symbols = PROFILE_SYMBOLS
-                .iter()
-                .map(|s| Some(format!("symbol:{}", s.name)));
-            std::iter::once(None)
-                .chain(symbols)
-                .map(|candidate| {
-                    let label = icon_title(candidate.as_deref());
-                    let checked = candidate == icon;
-                    let msg = Msg::SettingsProfileIcon(owner.clone(), candidate);
-                    PopUpChoice::raw(label, checked, vec![msg])
-                })
-                .collect()
+            let choice = |title, candidate| {
+                let checked = candidate == icon;
+                let msg = Msg::SettingsProfileIcon(owner.clone(), candidate);
+                PopUpChoice::raw(title, checked, vec![msg])
+            };
+            let mut choices = vec![choice("None", None)];
+            for symbol in PROFILE_SYMBOLS {
+                choices.push(choice(
+                    symbol.title,
+                    Some(format!("symbol:{}", symbol.name)),
+                ));
+            }
+            choices
         },
     );
     let action = |key: &'static str, title: &'static str, command: &'static str| {
@@ -162,7 +163,8 @@ pub(super) fn identity_pills(
     view: &SettingsWindowView,
     selected: &mut Option<ProfileId>,
 ) -> Vec<Arc<Profile>> {
-    crate::profiles::data_groups(&view.state)
+    let state = &view.state;
+    profile_circles::data_groups(state)
         .into_iter()
         .map(|group| {
             let id = &group.profile_ids[0];
@@ -172,10 +174,9 @@ pub(super) fn identity_pills(
             {
                 *selected = Some(id.clone());
             }
-            let mut pill = view.state.profiles[id].as_ref().clone();
-            pill.name = profile_circles::local_name(&view.state, &group.data_id);
-            pill.icon = view
-                .state
+            let mut pill = state.profiles[id].as_ref().clone();
+            pill.name = profile_circles::local_name(state, &group.data_id);
+            pill.icon = state
                 .settings
                 .local_profile_icons
                 .get(&group.data_id)

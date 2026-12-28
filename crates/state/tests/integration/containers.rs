@@ -245,7 +245,7 @@ fn check_rejected(w: &mut World, tab: &TabId, ghost: ContainerId) {
             container: ghost.clone(),
         },
         Action::OpenInContainer {
-            profile: home.clone(),
+            profile: home,
             container: Some(ghost.clone()),
             window: None,
             url: None,

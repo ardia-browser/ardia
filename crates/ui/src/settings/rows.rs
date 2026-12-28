@@ -137,6 +137,9 @@ pub enum Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum When {
     Always,
+    ContainersOn,
+    SpacesOn,
+    SpacesOff,
     Unavailable,
     Sidebar,
     TopTabs,
@@ -248,6 +251,7 @@ impl Row {
     pub fn available_in(&self, system: &System) -> bool {
         match self.when {
             When::Unavailable => false,
+            When::ContainersOn | When::SpacesOn | When::SpacesOff => true,
             When::GlassAvailable | When::Glass => crate::look::liquid_glass_available(),
             When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.webkit,
             When::NotDefaultBrowser => system.default_browser.is_some(),
@@ -300,9 +304,6 @@ impl Row {
     }
 
     fn turned_on_by(&self, settings: &Settings, system: &System) -> bool {
-        if let Some(shown) = self.workspace_visibility(settings) {
-            return shown;
-        }
         use state::model::TabLayout;
         use state::settings::{
             AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabCommandBar,
@@ -328,6 +329,9 @@ impl Row {
             | When::GlobalShortcut
             | When::Haptics
             | When::KeepOnTop => true,
+            When::ContainersOn => settings.containers_enabled,
+            When::SpacesOn => settings.spaces_enabled,
+            When::SpacesOff => !settings.spaces_enabled,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -764,9 +768,11 @@ pub const ROWS: &[Row] = &[
         .says("Pick a theme color and edit it: colors, intensity, blur, noise and direction.")
         .keys("theme theme colour theme color color gradient custom theme custom colour edit theme reset theme intensity pass-through blur noise grain direction tint"),
     row("profiles.containers", Profiles, "Containers", "Containers", Control::Custom(C::Containers))
+        .when(When::ContainersOn, "")
         .explains("Containers keep site data separate within this profile. Tabs in a container share its cookies and sign-ins.")
         .keys("container containers isolated site data separate cookies sign-ins accounts banking shopping work personal"),
     row("profiles.containerIndicator", Profiles, "Containers", "Tab indicator", Control::Custom(C::TabIndicator))
+        .when(When::ContainersOn, "")
         .says("How a tab shows which container it belongs to.")
         .keys("tab indicator container indicator tint lines glossy container color isolated site data"),
     row("profiles.passwordManager", Profiles, "Passwords and autofill", "Password manager", Control::Custom(C::PasswordManager))
@@ -813,6 +819,7 @@ pub const ROWS: &[Row] = &[
         .explains("Over the sidebar. Over the page they still go back and forward.")
         .keys("mouse mouse buttons side buttons back button forward button button 4 button 5 thumb buttons next profile previous profile spaces switch spaces arc logitech mx master"),
     row("profiles.shareTopApps", Profiles, "All profiles", "Share Top Apps", Note)
+        .when(When::SpacesOff, "")
         .keys("pinned tabs favorites essentials spaces shared"),
     row("profiles.spacesFollowAppearance", Profiles, "All profiles", "Use Ardia’s light or dark mode in every profile", Toggle("spacesFollowAppearance"))
         .says("Every profile follows this, whatever its theme says.")
@@ -1237,10 +1244,6 @@ pub const ROWS: &[Row] = &[
 mod addresses;
 pub use addresses::*;
 
-pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
-    ROWS.iter().filter(move |row| row.pane == pane)
-}
-
 pub const SETTING_ALIASES: &[(&str, &str)] = &[
     ("profiles.searchControlled", "general.searchControlled"),
     ("profiles.searchEngine", "general.searchEngine"),
@@ -1501,6 +1504,10 @@ mod tests {
 
     fn top_hit(query: &str, settings: &Settings) -> Option<&'static str> {
         search(query, settings).first().map(|row| row.id)
+    }
+
+    fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
+        ROWS.iter().filter(move |row| row.pane == pane)
     }
 
     fn row(id: &str) -> &'static Row {

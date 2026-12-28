@@ -632,7 +632,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   sandbox.window = sandbox;
   sandbox.navigation = new EventTarget();
   sandbox.top = top ? sandbox : (overrides.top ?? { document: {} });
-  sandbox.parent = sandbox.top;
+  sandbox.parent = top ? sandbox : (overrides.parent ?? sandbox.top);
   if (!top) linkFrames(sandbox);
   sandbox.self = sandbox;
 
@@ -3833,6 +3833,7 @@ for (const [outcome, result] of [["opened", { closed: false }], ["blocked", null
       overrides: {
         origin,
         location: new NativeURL(origin + "/home"),
+        crossOriginIsolated: true,
         open(...values) {
           calls.push({ receiver: this, values });
           if (result instanceof Error) throw result;
@@ -3854,8 +3855,44 @@ for (const [outcome, result] of [["opened", { closed: false }], ["blocked", null
     assert.equal(calls[0].receiver, panel);
     assert.deepEqual(calls[0].values, args);
     assert.equal(env.openCalls.length, 0);
+    assert.equal(parent.messages.some((message) => message.kind === "newTabLink"), false);
+    if (result === null) {
+      top.open(...args);
+      assert.deepEqual(parent.messages.filter((message) => message.kind === "newTabLink").map((message) => message.data.url), [args[0]]);
+    }
   });
 }
+
+test("Meet transfers use the original activation state even if the page replaces the getters", () => {
+  const origin = "https://meet.google.com";
+  const top = { origin, open: () => true };
+  const env = loadPageScript({
+    top: false,
+    overrides: { origin, top, crossOriginIsolated: true, location: new NativeURL("about:blank") },
+  });
+  const panel = vm.runInContext("window", env.context);
+  vm.runInContext(`
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: true } });
+    Object.defineProperty(UserActivation.prototype, "isActive", { get: () => true });
+  `, env.context);
+  const args = [origin + "/~transfer", "_blank"];
+  env.setUserActive(false);
+  assert.equal(panel.open(...args), null);
+  env.setUserActive(true);
+  assert.equal(panel.open(...args), true);
+  assert.deepEqual(env.openCalls, [args]);
+});
+
+test("Meet frames forward opens when a page changes the array iterator", () => {
+  const origin = "https://meet.google.com";
+  const env = loadPageScript({
+    top: false,
+    overrides: { origin, top: { origin, open: () => true }, crossOriginIsolated: true, location: new NativeURL("about:blank") },
+  });
+  vm.runInContext('Array.prototype[Symbol.iterator] = () => { throw new Error("iterator"); }', env.context);
+  vm.runInContext('window.open("/other", "_blank")', env.context);
+  assert.deepEqual(env.openCalls, [["/other", "_blank"]]);
+});
 
 test("unrelated opens keep the frame's own method", () => {
   const origin = "https://meet.google.com";
@@ -3867,6 +3904,8 @@ test("unrelated opens keep the frame's own method", () => {
     [{}, true, "https://other.example/~transfer"],
     [{}, true, url, "named"],
     [{ crossOriginIsolated: false }],
+    [{ navigator: {} }],
+    [{ parent: { ...top } }],
     [{ origin: "https://other.example" }],
     [{ top: { ...top, origin: "https://other.example" } }],
     [{ top: { get origin() { throw new Error("inaccessible"); } } }],

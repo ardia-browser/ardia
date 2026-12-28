@@ -217,20 +217,25 @@
     const handler = handlers[kind];
     if (handler) guard(handler)(fromJSON(json));
   };
+  const meetTransfer = self.origin === "https://meet.google.com" && window.crossOriginIsolated && (() => {
+    const transfer = self.origin + "/~transfer";
+    const startsWith = String.prototype.startsWith;
+    return (args) => args[1] === "_blank" && typeof args[0] === "string" &&
+      (args[0] === transfer || apply(startsWith, args[0], [transfer + "?"]));
+  })();
   if (!web) {
-    if (self.origin === "https://meet.google.com" && location.href === "about:blank" && window.crossOriginIsolated) {
+    if (meetTransfer && location.href === "about:blank") {
       guard(() => {
         const parent = window.parent;
         if (parent !== window.top || parent.origin !== self.origin) return;
         const parentOpen = Object.getOwnPropertyDescriptor(parent, "open")?.value;
         const descriptor = Object.getOwnPropertyDescriptor(window, "open");
         if (typeof parentOpen !== "function" || typeof descriptor?.value !== "function") return;
-        const transfer = self.origin + "/~transfer";
-        const startsWith = String.prototype.startsWith;
+        const activation = navigator.userActivation;
+        const isActive = activation && Object.getOwnPropertyDescriptor(Object.getPrototypeOf(activation), "isActive")?.get;
+        if (!isActive) return;
         const open = asNative(descriptor.value, (native, receiver, args) => {
-          const [url, target] = args;
-          const moveCall = receiver === window && target === "_blank" && typeof url === "string" &&
-            (url === transfer || apply(startsWith, url, [transfer + "?"])) && navigator.userActivation.isActive;
+          const moveCall = receiver === window && meetTransfer(args) && apply(isActive, activation, []);
           return apply(moveCall ? parentOpen : native, receiver, args);
         });
         Object.defineProperty(window, "open", { ...descriptor, value: open });
@@ -2214,6 +2219,7 @@
         if (freshBlankWindow(opened)) click.openedWindow = opened;
       };
       const open = asNative(openDescriptor.value, (target, self, args) => {
+        if (meetTransfer && isTop && self != null && self !== window && meetTransfer(args)) return apply(target, self, args);
         guard(openedByUser)(args);
         const opened = apply(target, self, args);
         guard(openedBlankDuringClick)(args, opened, guard(seenBefore)(opened) !== false);

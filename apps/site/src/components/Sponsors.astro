@@ -34,7 +34,7 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     <div class="body">
       <header class="page-heading">
         <Title class:list={["poster", { "page-title": page }]} id="sponsors-title">
-          {page ? "Support Ardia." : "Our sponsors!"}
+          {page ? "Support Ardia." : "The people behind Ardia"}
         </Title>
         {
           page && (
@@ -56,7 +56,7 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
         )}
         <div class="support-roster">
           {page && <h2 class="poster roster-heading">Our sponsors!</h2>}
-          <ul class="companies" role="list">
+          <ul class="companies" role="list" aria-label="Sponsors">
             {
               COMPANY_SPONSORS.map((sponsor) => {
                 const Art = artwork[sponsor.key];
@@ -74,6 +74,7 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
                         <Art />
                       </span>
                       <span class="does">
+                        {!page && <span class="sponsor-label">Sponsor</span>}
                         <span><strong>{sponsor.name}</strong> {sponsor.does}</span>
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                           <path d="M3 13 13 3M4 3h9v9" />
@@ -85,6 +86,18 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
               })
             }
           </ul>
+          {!page && (
+            <div class="community">
+              <slot />
+              <div class="support" id="donate">
+                <p>Help keep Ardia free and open source.</p>
+                <a class="give" href={pagePath("donate")} data-track="donate_clicked" data-track-location="sponsors">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={HEART_PATH} /></svg>
+                  Donate to Ardia
+                </a>
+              </div>
+            </div>
+          )}
           <div class="donors">
             <p class="label">Monthly sponsors</p>
             <ul class="names" role="list" aria-label="Monthly sponsors" data-private data-ac-no-capture data-donor-list hidden></ul>
@@ -92,15 +105,6 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
           </div>
         </div>
       </div>
-      {!page && (
-        <div class="support" id="donate">
-          <p>Help keep Ardia free and open source.</p>
-          <a class="give" href={pagePath("donate")} data-track="donate_clicked" data-track-location="sponsors">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={HEART_PATH} /></svg>
-            Donate to Ardia
-          </a>
-        </div>
-      )}
     </div>
   </div>
 </section>
@@ -162,24 +166,29 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     min-height: var(--control-height);
     margin-bottom: var(--ardia-space-small);
   }
-  .companies {
+  .companies,
+  .community {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--ardia-space-page);
+    gap: var(--ardia-space-medium);
+  }
+  .companies {
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .sponsors-page .companies {
+    gap: var(--ardia-space-page);
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .sponsors-page .companies li:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
   .sponsors-page .companies li:last-child:nth-child(odd) .art {
-    aspect-ratio: 600 / 130;
+    aspect-ratio: 600 / 156;
   }
   .company {
+    container-type: inline-size;
     display: block;
     border-radius: var(--radius-panel);
     color: var(--ink);
@@ -200,17 +209,29 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
   .does {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--ardia-space-small);
+    font-size: 1rem;
     padding-top: var(--ardia-space-small);
     color: var(--ink-2);
     line-height: 1.4;
+  }
+  .sponsor-label {
+    padding-right: var(--ardia-space-small);
+    border-right: 1px solid var(--rule);
+    font-size: var(--t-fine);
+    font-weight: 500;
+  }
+  @container (width < 376px) {
+    .sponsor-label {
+      display: none;
+    }
   }
   .does strong {
     color: var(--ink);
   }
   .does svg {
     flex: none;
+    margin-left: auto;
   }
   .sponsors-page .does {
     font-size: var(--t-small);
@@ -218,16 +239,35 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
   .sponsors:not(.sponsors-page) .donors:has(.names[hidden]) {
     display: none;
   }
+  .community {
+    margin-top: var(--ardia-space-large);
+  }
+  .community > :global(*) {
+    padding: clamp(24px, 2.3vw, 32px);
+    border-radius: var(--radius-panel);
+    background: var(--surface-card);
+    box-shadow: var(--surface-ring);
+  }
   .support {
     display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: var(--ardia-space-medium);
+  }
+  .support:only-child {
+    grid-column: 1 / -1;
+    flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: var(--ardia-space-page);
-    margin-top: var(--ardia-space-large);
-    border-top: 1px solid var(--rule);
-    padding-top: var(--ardia-space-large);
-    font-size: var(--t-lede);
-    letter-spacing: -.02em;
+  }
+  .support p {
+    max-width: 15ch;
+    text-wrap: balance;
+    font-size: 1.625rem;
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.025em;
   }
   .give {
     display: inline-flex;
@@ -342,10 +382,14 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     .art {
       border-radius: var(--radius-tray);
     }
-    .support {
+    .community {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .support,
+    .support:only-child {
+      grid-column: 1 / -1;
       flex-direction: column;
-      align-items: stretch;
-      text-align: center;
+      align-items: flex-start;
     }
   }
 </style>

@@ -512,7 +512,11 @@ listed test passed exactly once across all reports.
 `attached_linux` reads the X server over its own connection, and `engine.sync()` waits only for that one. Before it
 reads what GPUI has just changed, wait for the new state with `host.pump_until`, or call `server_applies_gpuis_requests`
 to check the state once (#18125). The lint rule `x11-sync-on-another-connection` rejects the plain `sync()`.
-When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
+`LIBTEST_SINGLETON_WEIGHTS` counts about 20 per measured second, with a floor of 20, because ordinary chunks (1 or 2 per
+test) come out near that. `LINUX_WEIGHT_PER_HARNESS_SECOND` is the same scale times the 4 workers, so change them
+together. Waiting tests are balanced only against each other and keep their own scale of about 34. Use the median of
+several runs. A test split into parts needs a prefix that covers every part: the rest fall back to an ordinary chunk
+(#19060). When tuning the table, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
 The ten macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate

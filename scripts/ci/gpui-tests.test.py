@@ -1636,23 +1636,24 @@ class DiscoveryTest(unittest.TestCase):
             self.assertIn("profile.test.package.ardia-state.opt-level=0", gpui.cargo_test_command(["-p", "ardia-app"], focused=True))
 
     def test_linux_weights_keep_measured_slow_outliers_separated(self):
-        self.assertEqual(gpui.libtest_test_weight(gpui.CONTROL_WRITE_ORDERINGS, "ardia-app"), 1420)
-        self.assertEqual(gpui.libtest_test_weight("race_lab::cold_init::class3_sync_cold_init", "ardia-app"), 40)
+        self.assertEqual(gpui.libtest_test_weight(gpui.CONTROL_WRITE_ORDERINGS, "ardia-app"), 190)
+        self.assertEqual(gpui.libtest_test_weight("race_lab::control_writes::class6_the_toggle_with_the_first_answer_landing_early", "ardia-app"), 20)
+        self.assertEqual(gpui.libtest_test_weight("race_lab::cold_init::class3_sync_cold_init", "ardia-app"), 20)
         self.assertGreaterEqual(
             gpui.libtest_test_weight("tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_opens_the_command_bar", "ardia-ui"),
-            650,
+            60,
         )
         self.assertGreaterEqual(
             gpui.libtest_test_weight("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_reveal_in_the_sidebar", "ardia-ui"),
-            440,
+            240,
         )
         self.assertGreaterEqual(
             gpui.libtest_test_weight("tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale", "ardia-ui"),
-            450,
+            160,
         )
         self.assertGreaterEqual(
             gpui.libtest_test_weight("tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_act_on_the_peek", "ardia-ui"),
-            410,
+            250,
         )
         self.assertGreater(
             gpui.libtest_test_weight("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below", "ardia-ui"),
@@ -2168,7 +2169,7 @@ class RunnerTest(unittest.TestCase):
         with patch.object(gpui, "list_libtests", side_effect=lambda exe, _m, *, ignored=False: listings[exe, ignored]):
             linux_jobs, linux_expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
         self.assertEqual(win_expected, linux_expected)
-        self.assertEqual(gpui.libtest_test_weight("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"), 500)
+        self.assertEqual(gpui.libtest_test_weight("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"), 20)
         for label, jobs in (("windows", win_jobs), ("linux", linux_jobs)):
             by_name = {name: job for job in jobs for name in job.names}
             for prefix in ("race_lab::", "adopt::tests::", "shutdown_exit::"):
@@ -2176,7 +2177,7 @@ class RunnerTest(unittest.TestCase):
                 self.assertTrue(matched, label)
                 for name in matched:
                     self.assertEqual(by_name[name].names, [name], f"{label}: {name}")
-            self.assertEqual(by_name["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"].weight, 500)
+            self.assertEqual(by_name["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"].weight, 20)
             self.assertFalse(by_name["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"].race)
             if label == "windows":
                 self.assertTrue(all(by_name[f"race_lab::{k}"].race for k in "abcde"))
@@ -2203,9 +2204,9 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(
             order,
             [
+                "shutdown_exit::one",
                 "adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced",
                 "race_lab::a",
-                "shutdown_exit::one",
                 "ui::1",
                 "store::a",
             ],
@@ -2232,11 +2233,11 @@ class RunnerTest(unittest.TestCase):
 
     def test_linux_starts_expensive_ui_sweeps_on_separate_shards_before_ordinary_batches(self):
         heavy = {
-            "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms": 1000,
-            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 1410,
-            "tests::top_apps_boundary::a_row_swept_across_six_top_apps_and_collapsed_pinned_folders_never_flips_back": 730,
-            "tests::top_apps_boundary::a_row_swept_across_nine_top_apps_and_collapsed_pinned_folders_never_flips_back": 730,
-            "tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_outside_stay_inside_the_frame_budget": 150,
+            "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms": 160,
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 630,
+            "tests::top_apps_boundary::a_row_swept_across_six_top_apps_and_collapsed_pinned_folders_never_flips_back": 370,
+            "tests::top_apps_boundary::a_row_swept_across_nine_top_apps_and_collapsed_pinned_folders_never_flips_back": 370,
+            "tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_outside_stay_inside_the_frame_budget": 30,
         }
         ordinary = [
             "onboarding::overlay_motion::tests::leaving_fades_out_and_grows_the_card_over_400ms",
@@ -2293,7 +2294,7 @@ class RunnerTest(unittest.TestCase):
             ("ardia-state", "integration", ("test",), Path("state"), self.scratch),
             ("ardia-ui", "ardia_ui", ("lib",), Path("ui"), self.scratch),
         ]
-        ordinary = [f"store::fast_{n}" for n in range(2880)]
+        ordinary = [f"store::fast_{n}" for n in range(5760)]
         listings = {Path("app"): app, Path("state"): state + ordinary, Path("ui"): ui}
         with patch.object(gpui, "list_libtests", side_effect=lambda exe, _m, *, ignored=False, **_kw: [] if ignored else listings[exe]):
             jobs, expected, _ = gpui.linux_libtest_jobs(standard, [row[0] for row in standard])
@@ -2301,18 +2302,18 @@ class RunnerTest(unittest.TestCase):
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
         weights = [sum(j.weight for j in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 4)
-        leaders = {*sweeps, titlebar, folds, keys, placement, gpui.CONTROL_WRITE_ORDERINGS}
+        leaders = {*sweeps, folds, keys}
         for count in (8, 12):
             partitions = [gpui.shard_libtest_jobs(jobs, i, count) for i in range(1, count + 1)]
             self.assertCountEqual((j.identity(n) for shard in partitions for j in shard for n in j.names), expected)
             loads = [sum(j.weight for j in shard) for shard in partitions]
             self.assertLessEqual(max(loads), min(loads) * 1.03)
             if count == 12:
-                slow = leaders | {displays}
+                slow = leaders | {displays, gpui.CONTROL_WRITE_ORDERINGS}
                 self.assertEqual(sum(any(j.names[0] in slow for j in shard) for shard in partitions), len(slow))
-        self.assertEqual(gpui.libtest_test_weight(folds), 1410)
-        self.assertEqual(gpui.libtest_test_weight(keys), 880)
-        self.assertEqual(gpui.libtest_test_weight("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write"), 600)
+        self.assertEqual(gpui.libtest_test_weight(folds), 630)
+        self.assertEqual(gpui.libtest_test_weight(keys), 380)
+        self.assertEqual(gpui.libtest_test_weight("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write"), 40)
         outliers = set(ui + state)
         for shard in shards:
             started = []
@@ -2330,13 +2331,13 @@ class RunnerTest(unittest.TestCase):
 
     def test_linux_isolates_and_spreads_heavy_a11y_focus_keyboard_and_soak_tests(self):
         heavy = {
-            "tests::a11y_coverage::old_labels_in_onboarding_checkboxes": 1280,
-            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it": 910,
-            "tests::keyboard_owner::no_three_moves_of_the_keyboard_leave_ardia_waiting_for_a_key_the_page_hears": 800,
-            "tests::command_bar_soak::new_tab_opens_the_bar_after_every_three_things_that_can_happen": 630,
-            "tests::a11y_coverage::old_labels_in_onboarding_choices": 530,
-            "tests::a11y_coverage::old_labels_in_live_folders": 490,
-            "tests::command_bar_soak::new_tab_still_opens_the_bar_after_hours_of_use": 430,
+            "tests::a11y_coverage::old_labels_in_onboarding_checkboxes": 20,
+            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it": 470,
+            "tests::keyboard_owner::no_three_moves_of_the_keyboard_leave_ardia_waiting_for_a_key_the_page_hears": 330,
+            "tests::command_bar_soak::new_tab_opens_the_bar_after_every_three_things_that_can_happen": 340,
+            "tests::a11y_coverage::old_labels_in_onboarding_choices": 20,
+            "tests::a11y_coverage::old_labels_in_live_folders": 20,
+            "tests::command_bar_soak::new_tab_still_opens_the_bar_after_hours_of_use": 130,
         }
         ordinary = [f"popovers::downloads::tests::fast_{i}" for i in range(64)]
         standard = [("ardia-ui", "ardia_ui", ("lib",), Path("ardia_ui"), self.scratch)]
@@ -2418,7 +2419,7 @@ class RunnerTest(unittest.TestCase):
         weights = [sum(job.weight for job in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 12)
         self.assertEqual(gpui.shard_libtest_jobs(jobs, 1, 1), jobs)
-        initial = [720, 360, 120, 120, 0]
+        initial = [160, 80, 30, 30, 0]
         control_job = gpui.LibtestJob(
             "ardia-app",
             "ardia_app",
@@ -2427,21 +2428,21 @@ class RunnerTest(unittest.TestCase):
             ["race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"],
             race=True,
         )
-        adopt_job = gpui.LibtestJob(
+        import_job = gpui.LibtestJob(
             "ardia-app",
             "ardia_app",
             app,
             self.scratch,
-            ["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"],
+            ["import_run::tests::patience::a_part_that_never_answers_fails_alone_whichever_it_is"],
         )
-        self.assertEqual(control_job.weight, 1420)
-        self.assertEqual(adopt_job.weight, 500)
+        self.assertEqual(control_job.weight, 190)
+        self.assertEqual(import_job.weight, 150)
         weighted = [
-            gpui.shard_libtest_jobs([control_job, adopt_job, *jobs], index, 5, initial_loads=initial)
+            gpui.shard_libtest_jobs([control_job, import_job, *jobs], index, 5, initial_loads=initial)
             for index in range(1, 6)
         ]
         self.assertIn(control_job, weighted[4])
-        self.assertNotIn(adopt_job, weighted[4])
+        self.assertNotIn(import_job, weighted[4])
         self.assertEqual(sum(len(shard) for shard in weighted), len(jobs) + 2)
 
     def test_linux_shard_initial_loads_keep_heavy_singletons_off_the_harness_shard(self):
@@ -2490,8 +2491,8 @@ class RunnerTest(unittest.TestCase):
         harness_seconds = {"attached_linux": 43.5, "refusal_dialog_attached": 2.1, "fake_engine": 4.5, "shots": 23.6}
         workers = 4
         scenarios = (
-            ("full", gpui.LINUX_HARNESSES, ((6, 2000, 25.0), (82, 380, 5.0), (160, 30, 1.5)), 4030, 0.30),
-            ("images only", (gpui.GOLDEN_IMAGES,), ((6, 2000, 25.0), (74, 380, 5.0), (150, 30, 1.7)), 2740, 0.38),
+            ("full", gpui.LINUX_HARNESSES, ((12, 420, 20.5), (29, 170, 8.7), (22, 50, 2.6), (190, 20, 0.25)), 4390, 0.38),
+            ("images only", (gpui.GOLDEN_IMAGES,), ((12, 410, 20.0), (25, 175, 8.9), (14, 50, 2.4), (187, 20, 0.25)), 3100, 0.46),
         )
         for name, harnesses, isolated, chunks, chunk_seconds in scenarios:
             seconds = {}
@@ -2505,7 +2506,7 @@ class RunnerTest(unittest.TestCase):
 
             for tier, (count, weight, duration) in enumerate(isolated):
                 add(f"isolated{tier}", count, weight, duration, 1)
-            add("ordinary", chunks, 5, chunk_seconds, 4)
+            add("ordinary", chunks, 6, chunk_seconds, 4)
             shards = [gpui.shard_linux_libtest_jobs(jobs, i, 8, harnesses) for i in range(1, 9)]
             self.assertCountEqual([job for shard in shards for job in shard], jobs)
             ends = [sum(seconds[job] for job in shard) / workers for shard in shards]
@@ -2631,20 +2632,23 @@ class RunnerTest(unittest.TestCase):
             "challenge::a_held_tab_announces_its_challenge_once_and_clears_once",
             "socket_methods::a_handoff_whose_client_closes_only_its_writing_half_waits_for_the_person",
         ]
-        slow = [
-            "tests::closed_tab_page_focus::no_control_on_an_internal_page_takes_the_keyboard_with_it",
-            "tests::window_buttons::linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail",
-            "tests::window_buttons::linux_window_buttons_never_sit_on_the_page_on_any_desktop",
-            "tests::window_buttons::linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar",
-        ]
+        slow = {
+            "tests::closed_tab_page_focus::no_control_on_an_internal_page_takes_the_keyboard_with_it": 410,
+            "tests::window_buttons::linux_window_buttons_never_sit_on_the_page_on_any_desktop": 290,
+            "tests::window_buttons::linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar": 170,
+            "tests::window_buttons::linux_window_buttons_never_sit_on_a_side_panel_and_every_dock_rail": 120,
+            "tests::window_buttons::linux_window_buttons_never_sit_on_a_side_panel": 70,
+            "tests::window_buttons::linux_window_buttons_never_sit_on_a_left_dock_rail": 70,
+            "tests::window_buttons::linux_window_buttons_never_sit_on_a_right_dock_rail": 70,
+            "tests::window_buttons::linux_window_buttons_never_sit_on_a_top_dock_rail": 70,
+        }
         fast = [f"content_blocker::tests::fast_{i}" for i in range(40)]
         standard = [("ardia-app", "ardia_app", ("lib",), Path("app"), self.scratch)]
         with patch.object(gpui, "list_libtests", side_effect=[[], [*fast, *slow, *waits]]):
             jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
         self.assertCountEqual([job.names for job in jobs if job.waits], [[name] for name in waits])
         alone = {job.names[0]: job.weight for job in jobs if len(job.names) == 1}
-        for name in slow:
-            self.assertGreaterEqual(alone[name], 380)
+        self.assertEqual({name: alone.get(name) for name in slow}, slow)
         self.assertEqual(max((job for job in jobs if job.waits), key=lambda job: job.weight).names, [longest])
         self.assertEqual(max(weight for _, weight in gpui.FIXED_WAITS), alone[longest])
         shards = [gpui.shard_linux_libtest_jobs(jobs, i, 3, []) for i in (1, 2, 3)]
@@ -3795,10 +3799,15 @@ class RunnerTest(unittest.TestCase):
             gpui.run_libtest_jobs(jobs, workers=1, race_limit=1, run_job=lambda job: set(job.names))
         self.assertNotIn("slow_one", out.getvalue())
 
+    def test_a_singleton_weight_is_never_hidden_by_a_broader_prefix_before_it(self):
+        prefixes = [prefix for prefix, _ in gpui.LIBTEST_SINGLETON_WEIGHTS]
+        for index, prefix in enumerate(prefixes):
+            self.assertEqual([wider for wider in prefixes[:index] if prefix.startswith(wider)], [], prefix)
+
     def test_recalibrated_linux_singletons_prioritize_pinned_peers_and_isolate_slow_tail_tests(self):
         weights = dict(gpui.LIBTEST_SINGLETON_WEIGHTS)
-        self.assertEqual(gpui.LIBTEST_SINGLETON_WEIGHTS[0], ("stateright_adapters::model::pinned_peers", 2000))
-        self.assertGreater(weights["stateright_adapters::model::pinned_peers"], weights[gpui.CONTROL_WRITE_ORDERINGS])
+        working = {prefix: weight for prefix, weight in weights.items() if not prefix.startswith(gpui.LIBTEST_WAITING_TESTS)}
+        self.assertEqual(working["stateright_adapters::model::pinned_peers"], max(working.values()))
         for name in (
             "tests::peek_glass::command_t_on_a_new_tab_page_draws_one_search_box_without_nested_glass",
             "tests::peek_glass::chip_glass_and_its_shadow_cut_out_follow_the_chip_on_every_frame_of_a_sidebar_toggle",
@@ -3813,7 +3822,7 @@ class RunnerTest(unittest.TestCase):
             "gpu_access::tests::without_a_bundle_the_notice_says_to_reopen_and_times_out",
         ):
             self.assertTrue(gpui.is_singleton_libtest(name), name)
-            self.assertGreaterEqual(gpui.libtest_test_weight(name, "ardia-app"), 170, name)
+            self.assertGreater(gpui.libtest_test_weight(name, "ardia-app"), gpui.LIBTEST_SECRET_SERVICE_WEIGHT, name)
 
     def test_windows_fails_when_a_listed_test_never_passes(self):
         jobs = [gpui.LibtestJob("ardia-app", "ardia_app", Path("a.exe"), self.scratch, ["a"])]

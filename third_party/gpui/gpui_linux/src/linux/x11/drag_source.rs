@@ -198,7 +198,9 @@ fn answer_request(state: &X11ClientState, request: &SelectionRequestEvent) {
     };
     let (xcb, atoms) = (&state.xcb_connection, &state.atoms);
     let (mode, to) = (PropMode::REPLACE, request.requestor);
-    let written = drag_asked_for(&state.drags, request.time, to).is_some_and(|drag| {
+    let asks_for_itself = state.windows.contains_key(&to);
+    let asked_for = drag_asked_for(&state.drags, request.time, to).filter(|_| !asks_for_itself);
+    let written = asked_for.is_some_and(|drag| {
         let write = if request.target == atoms.TextUriList {
             let files = &drag.outside.uri_list;
             xcb.change_property8(mode, to, property, atoms.TextUriList, files)

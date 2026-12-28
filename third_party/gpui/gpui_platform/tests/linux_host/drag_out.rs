@@ -1183,10 +1183,17 @@ fn tells(over: xproto::Window, program: &RustConnection, name: &[u8], data: [u32
     program.sync().unwrap();
 }
 
-fn moves_over(over: xproto::Window, program: &RustConnection, from: xproto::Window) {
+const BEFORE_ANY_DRAG: xproto::Timestamp = 7;
+
+fn moves_over(
+    over: xproto::Window,
+    program: &RustConnection,
+    from: xproto::Window,
+    time: xproto::Timestamp,
+) {
     let at = (INSIDE_SOURCE.0 as u32) << 16 | INSIDE_SOURCE.1 as u32;
     let copy = atom(program, b"XdndActionCopy");
-    tells(over, program, b"XdndPosition", [from, 0, at, 7, copy]);
+    tells(over, program, b"XdndPosition", [from, 0, at, time, copy]);
 }
 
 fn enters(
@@ -1194,9 +1201,10 @@ fn enters(
     program: &RustConnection,
     from: xproto::Window,
     kind: xproto::Atom,
+    time: xproto::Timestamp,
 ) {
     tells(over, program, b"XdndEnter", [from, 5 << 24, kind, 0, 0]);
-    moves_over(over, program, from);
+    moves_over(over, program, from, time);
 }
 
 fn hands_over(program: &RustConnection, asked: &xproto::SelectionRequestEvent, data: &str) {
@@ -1252,7 +1260,7 @@ fn another_programs_link_and_text_land_while_a_drop_waits(source: &Source) {
             finished.len()
         };
         let from = drag_owner(engine);
-        enters(source.xid, &program, from, kind);
+        enters(source.xid, &program, from, kind, BEFORE_ANY_DRAG);
         let has_come = || {
             serve();
             source.told.borrow().contains(&"items")
@@ -1274,6 +1282,7 @@ enum Turn {
     HandsOver,
     Drops,
     Leaves,
+    TakesTheSelection,
     OursBegins,
     OursEnds,
 }
@@ -1281,29 +1290,40 @@ enum Turn {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum End {
     OverAnApp,
+    OverASilentApp,
     OverArdia,
     Escape,
     EscapeWithTheButtonHeld,
 }
 
-fn orders() -> Vec<Vec<Turn>> {
+fn orders(ours_is_asked: bool) -> Vec<Vec<Turn>> {
     use Turn::*;
     let mut orders = Vec::new();
-    for last in [Drops, Leaves] {
-        for theirs in [
-            &[Enters, HandsOver, last][..],
-            &[Enters, last, HandsOver],
-            &[Enters, HandsOver, Moves, last],
-            &[Enters, Moves, HandsOver, last],
-            &[Enters, Moves, last, HandsOver],
-        ] {
-            for begins in 0..theirs.len() {
-                for ends in begins + 1..=theirs.len() {
-                    let mut order = theirs.to_vec();
-                    order.insert(ends, OursEnds);
-                    order.insert(begins, OursBegins);
-                    orders.push(order);
-                }
+    for theirs in [
+        &[Enters, HandsOver, Drops][..],
+        &[Enters, Drops, HandsOver],
+        &[Enters, HandsOver, Moves, Drops],
+        &[Enters, Moves, HandsOver, Drops],
+        &[Enters, Moves, Drops, HandsOver],
+        &[Enters, HandsOver, Leaves],
+        &[Enters, Leaves, HandsOver],
+        &[Enters, HandsOver, Moves, Leaves],
+        &[Enters, Moves, HandsOver, Leaves],
+        &[Enters, Moves, Leaves, HandsOver],
+        &[Enters, TakesTheSelection, Moves, HandsOver, Drops],
+        &[Enters, TakesTheSelection, Enters, HandsOver, Drops],
+    ] {
+        let (latest_start, shortest) = if ours_is_asked {
+            (0, 0)
+        } else {
+            (theirs.len() - 1, 1)
+        };
+        for begins in 0..=latest_start {
+            for ends in begins + shortest..=theirs.len() {
+                let mut order = theirs.to_vec();
+                order.insert(ends, OursEnds);
+                order.insert(begins, OursBegins);
+                orders.push(order);
             }
         }
     }
@@ -1313,6 +1333,7 @@ fn orders() -> Vec<Vec<Turn>> {
 #[derive(Default)]
 struct Due {
     ours_is_held: bool,
+    selection_is_ours: bool,
     is_here: bool,
     asked_ourselves: bool,
     has_come: bool,
@@ -1333,13 +1354,20 @@ impl Due {
         let (mut window, mut finished, mut may_drop) = (Vec::new(), Vec::new(), None);
         match turn {
             Turn::Enters => {
-                self.is_here = true;
-                self.asked_ourselves = self.ours_is_held;
+                *self = Self {
+                    ours_is_held: self.ours_is_held,
+                    selection_is_ours: self.selection_is_ours,
+                    is_here: true,
+                    asked_ourselves: self.selection_is_ours,
+                    ..Self::default()
+                };
             }
             Turn::HandsOver => self.has_come = self.is_here && !self.asked_ourselves,
             Turn::Drops => self.is_dropped = true,
+            Turn::TakesTheSelection => self.selection_is_ours = false,
             Turn::OursBegins => {
                 (self.ours_is_held, self.is_known, self.is_shown) = (true, false, false);
+                self.selection_is_ours = true;
                 window.extend((end == End::OverArdia).then_some("entered"));
             }
             Turn::OursEnds => {
@@ -1354,7 +1382,10 @@ impl Due {
             }
             Turn::Moves | Turn::Leaves => {}
         }
-        let is_theirs = !matches!(turn, Turn::OursBegins | Turn::OursEnds);
+        let is_theirs = !matches!(
+            turn,
+            Turn::OursBegins | Turn::OursEnds | Turn::TakesTheSelection
+        );
         let is_settled = self.is_here && (self.has_come || self.asked_ourselves);
         if is_theirs && is_settled && turn != Turn::Leaves {
             let lands = self.has_come && !self.ours_is_held;
@@ -1397,13 +1428,34 @@ struct AnotherProgram<'a> {
     xcb: RustConnection,
     window: xproto::Window,
     over: xproto::Window,
+    time: xproto::Timestamp,
     asked: Option<xproto::SelectionRequestEvent>,
     finished: Vec<u32>,
     may_drop: Option<bool>,
     answers: usize,
 }
 
-impl AnotherProgram<'_> {
+impl<'a> AnotherProgram<'a> {
+    fn drags(
+        host: &'a PollLoop,
+        engine: &RustConnection,
+        over: xproto::Window,
+        time: xproto::Timestamp,
+    ) -> Self {
+        let xcb = another_program_drags(engine);
+        Self {
+            host,
+            window: drag_owner(engine),
+            xcb,
+            over,
+            time,
+            asked: None,
+            finished: Vec::new(),
+            may_drop: None,
+            answers: 0,
+        }
+    }
+
     fn listen(&mut self) {
         self.xcb.sync().unwrap();
         while let Some(event) = self.xcb.poll_for_event().unwrap() {
@@ -1457,15 +1509,22 @@ impl AnotherProgram<'_> {
 
     fn does(&self, turn: Turn) {
         let (xcb, from, over) = (&self.xcb, self.window, self.over);
+        let (time, dropped_at) = (self.time, self.time + 1);
         match turn {
-            Turn::Enters => enters(over, xcb, from, atom(xcb, b"text/uri-list")),
-            Turn::Moves => moves_over(over, xcb, from),
+            Turn::Enters => enters(over, xcb, from, atom(xcb, b"text/uri-list"), time),
+            Turn::Moves => moves_over(over, xcb, from, time),
             Turn::HandsOver => {
                 if let Some(asked) = &self.asked {
                     hands_over(xcb, asked, "https://drag.test/");
                 }
             }
-            Turn::Drops => tells(over, xcb, b"XdndDrop", [from, 0, 8, 0, 0]),
+            Turn::Drops => tells(over, xcb, b"XdndDrop", [from, 0, dropped_at, 0, 0]),
+            Turn::TakesTheSelection => {
+                let selection = atom(xcb, b"XdndSelection");
+                xcb.set_selection_owner(from, selection, x11rb::CURRENT_TIME)
+                    .unwrap();
+                xcb.sync().unwrap();
+            }
             _ => tells(over, xcb, b"XdndLeave", [from, 0, 0, 0, 0]),
         }
     }
@@ -1480,15 +1539,38 @@ struct Orders<'a> {
     wrong: Vec<String>,
 }
 
-impl Orders<'_> {
-    fn play(&mut self, over: xproto::Window, end: End, gets_ready: impl Fn()) {
+impl<'a> Orders<'a> {
+    fn keeps_an_older_drop(&self, over: xproto::Window) -> Receiver<'a> {
         let (host, engine) = (self.host, self.engine);
-        let mut receiver = Receiver::new(host, Manner::Accepts, 5);
+        let mut kept = Receiver::new(host, Manner::Stalls, 5);
+        AnotherProgram::drags(host, engine, over, BEFORE_ANY_DRAG).waits_until_ours_begins(engine);
+        point_at(engine, OVER_RECEIVER);
+        let_go(engine);
+        kept.hears("drop");
+        kept
+    }
+
+    fn play(
+        &mut self,
+        over: xproto::Window,
+        end: End,
+        time: xproto::Timestamp,
+        gets_ready: impl Fn(),
+    ) {
+        let (host, engine) = (self.host, self.engine);
+        let manner = match end {
+            End::OverASilentApp => Manner::Silent,
+            _ => Manner::Accepts,
+        };
+        let mut receiver = Receiver::new(host, manner, 5);
         let to_the_pointer = xproto::InputFocus::POINTER_ROOT;
         engine
             .set_input_focus(to_the_pointer, to_the_pointer, x11rb::CURRENT_TIME)
             .unwrap();
-        for order in orders() {
+        for order in orders(time != BEFORE_ANY_DRAG) {
+            if self.in_an_app && time != BEFORE_ANY_DRAG && order.contains(&Turn::Leaves) {
+                continue;
+            }
             let mut due = Due::default();
             let expected = order.iter().map(|turn| {
                 let cant_begin = *turn == Turn::OursBegins && due.is_shown && due.is_here;
@@ -1507,21 +1589,21 @@ impl Orders<'_> {
                 continue;
             };
             gets_ready();
-            let xcb = another_program_drags(engine);
-            let mut program = AnotherProgram {
-                host,
-                window: drag_owner(engine),
-                xcb,
-                over,
-                asked: None,
-                finished: Vec::new(),
-                may_drop: None,
-                answers: 0,
-            };
+            let mut program = AnotherProgram::drags(host, engine, over, time);
+            let mut ours_lost_its_files = false;
             let mut differs = None;
             self.heard.borrow_mut().clear();
-            for (turn, expected) in order.iter().zip(expected) {
+            for (at, (turn, expected)) in order.iter().zip(expected).enumerate() {
+                let ours = |turn| order[..at].contains(&turn);
                 match (*turn, end) {
+                    (Turn::TakesTheSelection, _) => {
+                        if !ours(Turn::OursEnds) {
+                            ours_lost_its_files = ours(Turn::OursBegins);
+                        } else if end == End::OverAnApp {
+                            receiver.hears("drop");
+                        }
+                        program.does(*turn);
+                    }
                     (Turn::OursBegins, End::OverArdia) => {
                         program.waits_until_ours_begins(engine);
                         point_at(engine, INSIDE_SOURCE);
@@ -1531,7 +1613,9 @@ impl Orders<'_> {
                         point_at(engine, OVER_RECEIVER);
                         receiver.hears("position");
                     }
-                    (Turn::OursEnds, End::OverAnApp | End::OverArdia) => let_go(engine),
+                    (Turn::OursEnds, End::OverAnApp | End::OverASilentApp | End::OverArdia) => {
+                        let_go(engine);
+                    }
                     (Turn::OursEnds, _) => {
                         press(engine, ESCAPE);
                         receiver.hears("leave");
@@ -1553,13 +1637,18 @@ impl Orders<'_> {
                 }
             }
             match end {
+                End::OverAnApp if ours_lost_its_files => receiver.hears("leave"),
                 End::OverAnApp => receiver.gets_the_file(),
+                End::OverASilentApp => {
+                    another_program_drags(engine);
+                    receiver.hears("leave");
+                }
                 End::EscapeWithTheButtonHeld => let_go(engine),
                 End::OverArdia | End::Escape => {}
             }
             self.played += 1;
             self.wrong
-                .extend(differs.map(|what| format!("{end:?} {order:?}\n    {what}")));
+                .extend(differs.map(|what| format!("{end:?} at {time}: {order:?}\n    {what}")));
         }
     }
 
@@ -1571,12 +1660,22 @@ impl Orders<'_> {
     }
 }
 
+const A_LONG_TIME: xproto::Timestamp = 1_000_000;
+
 const ENDS: [End; 4] = [
     End::OverAnApp,
     End::OverArdia,
     End::Escape,
     End::EscapeWithTheButtonHeld,
 ];
+
+fn after_a_kept_drop(kept: &Receiver) -> impl Iterator<Item = (End, xproto::Timestamp)> {
+    let (before_ours, after_ours) = (kept.dropped_at + 1, kept.dropped_at + A_LONG_TIME);
+    let over_an_app = [End::OverAnApp, End::OverASilentApp];
+    ENDS.map(|end| (end, before_ours))
+        .into_iter()
+        .chain(over_an_app.map(|end| (end, after_ours)))
+}
 
 fn another_programs_drag_and_ours_in_every_order(source: &Source) {
     let mut orders = Orders {
@@ -1588,7 +1687,11 @@ fn another_programs_drag_and_ours_in_every_order(source: &Source) {
         wrong: Vec::new(),
     };
     for end in ENDS {
-        orders.play(source.xid, end, || {});
+        orders.play(source.xid, end, BEFORE_ANY_DRAG, || {});
+    }
+    let kept = orders.keeps_an_older_drop(source.xid);
+    for (end, time) in after_a_kept_drop(&kept) {
+        orders.play(source.xid, end, time, || {});
     }
     orders.are_right();
 }
@@ -1681,7 +1784,12 @@ fn an_app_keeps_its_file_in_every_order(engine: &RustConnection) {
         .into_iter()
         .chain([(other, End::OverArdia)])
     {
-        orders.play(over, end, draws);
+        orders.play(over, end, BEFORE_ANY_DRAG, draws);
+    }
+    draws();
+    let kept = orders.keeps_an_older_drop(xid);
+    for (end, time) in after_a_kept_drop(&kept) {
+        orders.play(xid, end, time, draws);
     }
     orders.are_right();
     handle.update(|cx| cx.quit());

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use crate::primitives::a11y::Accessible;
+use crate::primitives::a11y::{Accessible, Scale};
 use crate::scale::px;
 use ardia_state::commands::Command;
 use ardia_state::model::TabLayout;
@@ -523,10 +523,8 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             return crate::settings::extras::password_manager_description(view, &profile)
                 .map(SharedString::from);
         }
-        "profiles.offerToSavePasswords" => {
-            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
-            crate::settings::extras::handed_over(view, &profile)
-                .or_else(|| crate::settings::extras::passwords_kept_off_note(view, &profile))
+        "profiles.offerToSavePasswords" | "profiles.addresses" | "profiles.cards" => {
+            return crate::settings::extras::autofill_note(view, row.id);
         }
         "tabs.newTabPosition"
             if ardia_state::strip_mode::new_tabs_beside_by_genius(
@@ -723,7 +721,9 @@ fn row_shell(
     let id = SharedString::from(format!("setting:{}", row.id));
     let description = description(view, row);
     let detail = description.is_some() || below.is_some();
+    let wraps = row.id == "tabs.autoHideTabs";
     let body = FormRow::new(id, &p)
+        .when(wraps, FormRow::wrapping)
         .title(title_of(view, row))
         .reveal(view.flash_glow(row.id))
         .when_some(link, |this, msg| this.on_click(view.emit.click(msg)))
@@ -740,7 +740,12 @@ fn row_shell(
                     .children(below),
             )
         })
-        .children(control.map(|control| div().flex_none().child(control)));
+        .children(control.map(|control| {
+            div()
+                .flex_none()
+                .when(wraps, |this| this.max_w_full())
+                .child(control)
+        }));
     div()
         .debug_selector(move || format!("setting:{}", row.id))
         .child(body)
@@ -824,18 +829,18 @@ pub fn pop_up_choices(items: &[PopupItem]) -> Vec<PopUpChoice> {
 
 pub fn popup(
     view: &SettingsWindowView,
-    id: &str,
+    named: (&str, impl Into<SharedString>),
     label: impl Into<SharedString>,
     min_width: f32,
     disabled: bool,
     items: Vec<PopupItem>,
 ) -> AnyElement {
-    popup_sized(view, (id, ""), label, min_width, disabled, items, false)
+    popup_sized(view, named, label, min_width, disabled, items, false)
 }
 
 pub(super) fn popup_sized(
     view: &SettingsWindowView,
-    (id, title): (&str, impl Into<SharedString>),
+    (id, name): (&str, impl Into<SharedString>),
     label: impl Into<SharedString>,
     min_width: f32,
     disabled: bool,
@@ -849,9 +854,9 @@ pub(super) fn popup_sized(
         .is_some_and(|item| item.verbatim);
     let popup_id = SharedString::from(format!("popup:{id}"));
     let trigger = if verbatim {
-        crate::primitives::controls::PopUp::raw(popup_id, label, &p)
+        crate::primitives::controls::PopUp::raw(popup_id, name, label, &p)
     } else {
-        crate::primitives::controls::PopUp::new(popup_id, label, &p)
+        crate::primitives::controls::PopUp::new(popup_id, name, label, &p)
     };
     let trigger = if fits_widest_choice {
         trigger.widest_of(
@@ -869,14 +874,9 @@ pub(super) fn popup_sized(
     } else {
         trigger
     };
-    popup_control(
-        view,
-        id,
-        trigger.label(title),
-        min_width,
-        disabled,
-        move || pop_up_choices(&items),
-    )
+    popup_control(view, id, trigger, min_width, disabled, move || {
+        pop_up_choices(&items)
+    })
 }
 
 pub(super) fn profile_popup(
@@ -897,10 +897,10 @@ pub(super) fn profile_popup(
         .unwrap_or_default();
     let trigger = crate::primitives::controls::PopUp::raw(
         SharedString::from(format!("popup:{id}")),
+        title,
         label,
         &view.look.p,
-    )
-    .label(title);
+    );
     popup_control(view, id, trigger, min_width, false, move || items)
 }
 
@@ -1109,10 +1109,10 @@ fn static_choice_popup(
         .unwrap_or_default();
     let trigger = crate::primitives::controls::PopUp::new(
         SharedString::from(format!("popup:{}", row.id)),
+        row.title,
         label,
         &view.look.p,
-    )
-    .label(row.title);
+    );
     popup_control(view, row.id, trigger, min_width, disabled, move || {
         options
             .iter()
@@ -1222,11 +1222,11 @@ fn checklist(view: &SettingsWindowView, row: &'static Row, items: rows::Options)
     let emit = view.emit.clone();
     let trigger = PopUp::raw(
         SharedString::from(format!("checklist:{}", row.id)),
+        row.title,
         summary,
         &p,
     )
-    .native(true)
-    .label(row.title);
+    .native(true);
     div()
         .debug_selector(move || format!("checklist:{}", row.id))
         .child(
@@ -1698,7 +1698,7 @@ fn amount_slider(
     row: &Row,
     id: &'static str,
     fraction: f32,
-    label: String,
+    scale: Scale,
     reset: Option<Msg>,
     change: impl Fn(f32) -> Msg + 'static,
 ) -> AnyElement {
@@ -1719,7 +1719,7 @@ fn amount_slider(
             crate::primitives::controls::slider_well(id).child(
                 Slider::new(SharedString::from(format!("slider:{id}")), fraction, &p)
                     .contained()
-                    .keyboard(title_of(view, row), label.clone())
+                    .keyboard(title_of(view, row), scale)
                     .on_change(move |fraction, window, cx| emit.send(change(fraction), window, cx)),
             ),
         )
@@ -1729,7 +1729,7 @@ fn amount_slider(
                 .text_right()
                 .text_size(px(crate::primitives::tokens::type_size::small()))
                 .text_color(p.text_secondary)
-                .child(label),
+                .child(scale.shown(fraction)),
         )
         .into_any_element()
 }
@@ -1829,17 +1829,12 @@ fn page_frame(view: &SettingsWindowView, row: &Row) -> AnyElement {
     } else {
         settings.page_frame
     };
-    let label = if shown <= 0.0 {
-        "None".to_owned()
-    } else {
-        format!("{shown:.0} pt")
-    };
     amount_slider(
         view,
         row,
         "pageFrame",
         (shown / max) as f32,
-        label,
+        Scale::new(0.0, max, " pt").lowest("None"),
         None,
         move |fraction| {
             let next = (f64::from(fraction) * max).round();
@@ -1863,18 +1858,12 @@ fn glass_tint(view: &SettingsWindowView, row: &Row) -> AnyElement {
     } else {
         0.0
     };
-    let percent = (shown * 100.0).round();
-    let label = if percent <= 0.0 {
-        "Off".to_owned()
-    } else {
-        format!("{percent:.0} %")
-    };
     amount_slider(
         view,
         row,
         "glassTint",
         shown as f32,
-        label,
+        Scale::new(0.0, 100.0, " %").lowest("Off"),
         None,
         |fraction| {
             let next = (f64::from(fraction) * 100.0).round() / 100.0;
@@ -1902,7 +1891,7 @@ fn tab_corners(view: &SettingsWindowView, row: &Row) -> AnyElement {
         row,
         "tabCornerRadius",
         (value / TAB_CORNERS_MAX).clamp(0.0, 1.0) as f32,
-        format!("{value:.0} pt"),
+        Scale::new(0.0, TAB_CORNERS_MAX, " pt"),
         reset,
         |fraction| {
             set(
@@ -2290,27 +2279,6 @@ pub(crate) fn auto_hide_conflicts(view: &SettingsWindowView) -> Option<String> {
     })
 }
 
-fn auto_hide_tabs_control(view: &SettingsWindowView, key: &'static str) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(space::L))
-        .children(
-            hide_tabs_entry(view)
-                .map(|entry| shortcut_key_fields(view, entry, "tabs-shortcut"))
-                .unwrap_or_default(),
-        )
-        .child(toggle_in(
-            view,
-            key,
-            shown_auto_hide_tabs(&view.state),
-            false,
-            Some(crate::press_telemetry::dead_click::SETTINGS_TOGGLE),
-            |hides| Msg::Store(Action::SetAutoHideTabs { hides }),
-        ))
-        .into_any_element()
-}
-
 fn clear_button(
     view: &SettingsWindowView,
     id: SharedString,
@@ -2404,7 +2372,7 @@ fn shortcut_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             )
             .child(popup(
                 view,
-                "shortcutFilter",
+                ("shortcutFilter", "Filter shortcuts"),
                 filter_label,
                 122.,
                 false,
@@ -2894,7 +2862,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 row,
                 key,
                 (f32::from(value) - min) / range,
-                format!("{value}%"),
+                Scale::new(f64::from(min), f64::from(min + range), "%"),
                 None,
                 move |fraction| set(key, (min + fraction * range).round() as u8),
             )
@@ -3410,7 +3378,14 @@ pub fn clean_up_sheet(view: &SettingsWindowView, unit: &'static str, invalid: bo
                         .debug_selector(|| "clean-up-amount".into())
                         .w(px(80.)),
                 )
-                .child(popup(view, "cleanUpUnit", unit_label, 110., false, units)),
+                .child(popup(
+                    view,
+                    ("cleanUpUnit", "Time unit"),
+                    unit_label,
+                    110.,
+                    false,
+                    units,
+                )),
         )
         .when(invalid, |this| {
             this.child(crate::primitives::sheets::sheet_message(
@@ -3946,10 +3921,10 @@ fn interface_size(view: &SettingsWindowView) -> AnyElement {
             div().debug_selector(|| "interface-size".into()).child(
                 crate::primitives::controls::PopUp::new(
                     "interface-size",
+                    "Interface size",
                     format!("{percent}%"),
                     &p,
                 )
-                .label("Interface size")
                 .min_width(90.)
                 .native(true)
                 .on_popup(pop_up_menu::popup_opener(
@@ -4016,7 +3991,9 @@ fn sidebar_text_size(view: &SettingsWindowView, row: &'static Row) -> AnyElement
     let p = view.look.p;
     let size = view.state.settings.sidebar_text_size;
     let emit = view.emit.clone();
-    let steps = u32::from(SidebarTextSize::MAX_POINTS - SidebarTextSize::MIN_POINTS);
+    let (smallest, largest) = (SidebarTextSize::MIN_POINTS, SidebarTextSize::MAX_POINTS);
+    let steps = u32::from(largest - smallest);
+    let points = Scale::new(smallest.into(), largest.into(), " pt");
     let items = SidebarTextSize::all()
         .map(|choice| PopupItem {
             value: Some(SharedString::from(choice.pt().to_string())),
@@ -4053,7 +4030,7 @@ fn sidebar_text_size(view: &SettingsWindowView, row: &'static Row) -> AnyElement
                         Slider::new("slider:sidebarTextSize", size.fraction(), &p)
                             .contained()
                             .steps(steps)
-                            .keyboard("Sidebar text size", format!("{} pt", size.pt()))
+                            .keyboard("Sidebar text size", points)
                             .on_change(move |fraction, window, cx| {
                                 let next = SidebarTextSize::at_fraction(fraction);
                                 if next != size {

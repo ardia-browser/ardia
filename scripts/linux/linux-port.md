@@ -528,7 +528,7 @@ for more than the kernel's default stays, and a setting that can't be read or wr
 | `HYPRLAND_INSTANCE_SIGNATURE`, `XDG_RUNTIME_DIR` | Become `--ardia-hyprland-instance` and `--ardia-hyprland-runtime-dir`, the only way the Hyprland socket reaches the PiP code. |
 | `ARDIA_CLI_HOME`, `ARDIA_CLI_BIN_DIR`, `ARDIA_CLI_URL` | Passed to the `ardia` command's installer (absolute paths only for the first two). |
 | `XDG_DATA_HOME`, `HOME` | Give the default CLI home, `${XDG_DATA_HOME:-$HOME/.local/share}/ardia/cli`. |
-| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `HOME`, `PATH`, `XDG_CURRENT_DESKTOP` | Give the desktop folders (`LinuxDesktop()`): the autostart folder `${XDG_CONFIG_HOME:-$HOME/.config}/autostart`, the `applications` folders searched for `ardia.desktop` (the user's, then each of `${XDG_DATA_DIRS:-/usr/local/share:/usr/share}`), the folders searched for `xdg-settings`, `xdg-mime`, `env` and a link router's resolver (`omarchy-cmd-default-browser`), and the desktop names that pick how `xdg-settings` is run. Relative entries are dropped. |
+| `XDG_CONFIG_HOME`, `HOME`, `PATH` | Give the desktop folders (`LinuxDesktop()`): the autostart folder `${XDG_CONFIG_HOME:-$HOME/.config}/autostart`, and the folders searched for the program an autostart entry names. Relative entries are dropped. |
 | `ARDIA_PACKAGE_DIR` | Only with an explicit `--user-data-dir`: the folder read for `VERSION` and `cli/` instead of the one holding the browser binary. For tests of a raw build tree. |
 
 It also reads `VERSION` beside the browser binary and appends `DevToolsAcceptDebuggingConnections` to `--disable-features`, as
@@ -1491,11 +1491,13 @@ longer reached from the GPUI app.
     slides, its buttons are clipped to the chrome the page card leaves uncovered, measured before an extension side
     panel or a plugin dock rail takes its room (`ChromeLayout::unreserved_card`), so the sliding page, side panel and
     rails all pass over them. The toolbar's corner buttons move with the card when a right or top rail takes room.
-    No plate cuts a hole in the page for them. Three tests in
+    No plate cuts a hole in the page for them. Seven tests in
     `crates/ardia-ui/src/tests/window_buttons.rs` check every combination:
     `linux_window_buttons_never_sit_on_the_page_on_any_desktop`,
-    `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar` and
-    `linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail`.
+    `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar` and, one for each cover,
+    `linux_window_buttons_never_sit_on_a_side_panel`, `linux_window_buttons_never_sit_on_a_left_dock_rail`,
+    `linux_window_buttons_never_sit_on_a_right_dock_rail`, `linux_window_buttons_never_sit_on_a_top_dock_rail` and
+    `linux_window_buttons_never_sit_on_a_side_panel_and_every_dock_rail`.
   - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
     Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
     (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop
@@ -2620,37 +2622,58 @@ It works as on the Mac ([cli.md](../../spec/cli.md), [automation.md](../../spec/
 
 ### Default browser, launch at login and links to other apps
 
-`ac_linux_desktop_core.cc` holds the logic, with no Chromium in it, and `ac_linux_system.cc` the threads, the
-`xdg-settings` process and the replies. The file and process work runs on one thread-pool sequence, never on the UI
-thread. The reply shapes are the Mac's (`packages/shell/ios/SystemModule.swift`, `AppModule.swift`).
+To make a particular installation the default from GPUI Settings, install `xdg-utils` and run the tarball's
+`install.sh` or install the distribution package. Launch the installed copy. If you use a custom prefix, include
+`<prefix>/share` in `XDG_DATA_DIRS`. Check for an older `applications/ardia.desktop` under `XDG_DATA_HOME`
+(default `~/.local/share`) before updating it. It takes precedence over the system entry. If there is no direct
+entry, check subfolders of `applications` too. A nested `ardia.desktop` can intercept links before
+`xdg-open` reaches the system entry.
+
+For an extracted tarball, use the absolute path to its `bin/ardia` in the entry below. The launcher looks
+for the runtime relative to its own directory. If you need a simpler path, symlink the whole extracted
+folder and use `<link>/bin/ardia`. A symlink to the wrapper alone loses that directory layout.
+For an AppImage, keep the executable in a stable location. To register it for your account, save this as
+`applications/ardia.desktop` under `XDG_DATA_HOME` with the absolute path to your image. Back up any existing
+entry first. Replacing it redirects existing links associated with that desktop ID. Start the image and
+open Settings → General.
+
+Use absolute paths for the XDG data directories. Avoid wildcards and remove leading or doubled
+colons in `XDG_DATA_DIRS`. An empty component can make GNOME or XFCE open links with a copy
+from the calling app's working directory. Leave `XDG_DATA_HOME` unset to use `~/.local/share`.
+When a launcher is named without an absolute path, keep all `PATH` directories through that launcher
+absolute. An empty component or `.` lets the calling app's directory change which program runs.
+Keep the first `xdg-settings` your account can execute in an absolute directory on Ardia's `PATH`.
+
+Linux stores the shared desktop ID. If an update changes the registration while you switch browsers,
+the desktop can save the change even if Ardia cannot confirm it. Check the active entry and reselect
+the intended browser for HTTP and HTTPS in your desktop settings.
+
+Save the file with Unix line endings and no spaces around group headers. Start the command line
+with `Exec=` exactly as shown and end it with a newline. Use plain spaces between arguments.
+Otherwise `xdg-open` can misread the command or launch a different copy.
+
+Use a plain absolute path with no spaces, quotes or special characters such as `%` and parentheses.
+The executable lookup in `xdg-settings` 1.2.1 treats quotes literally. For an AppImage with a more
+complex path, use a symlink to the image. Keep the full `MimeType=` line in the main group exactly
+as shown, especially if you add desktop actions. On a local entry with multiple groups, `xdg-settings`
+can move an incomplete list into the last group during repair.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Ardia
+Exec=/home/alex/Applications/Ardia.AppImage %U
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/about;x-scheme-handler/unknown;
+```
+
+In the engine implementation, `ac_linux_desktop_core.cc` holds the logic, with no Chromium in it, and `ac_linux_system.cc` the threads and
+the replies. The file work runs on one thread-pool sequence, never on the UI thread. The reply shapes are the Mac's (`packages/shell/ios/SystemModule.swift`, `AppModule.swift`).
 
 - **This copy of Ardia.** The launcher is `<prefix>/bin/ardia`, found from the running `ardia`
   (`<prefix>/lib/ardia/ardia`). A desktop entry counts only when its `Exec` program resolves to that launcher or to
   `ardia` itself (symlinks followed; a bare name is looked up in `PATH`).
-- **The installed entry.** The first `ardia.desktop` in the `applications` folders, in XDG order, the one
-  `scripts/linux/package.py` writes and `install.sh` installs with an absolute `Exec`. It must be `Type=Application`,
-  not `Hidden`, start this copy and list `x-scheme-handler/http` and `x-scheme-handler/https` in `MimeType`. At most
-  64 KiB is read.
-- **`ArdiaSystem.isDefaultBrowser`** answers a boolean: what `xdg-settings check default-web-browser ardia.desktop`
-  says (5 s at most). It answers false, without running anything, when there is no usable installed entry (an
-  extracted folder, an install under a prefix outside `XDG_DATA_DIRS`, an entry that starts another copy) or no
-  `xdg-settings` in `PATH`, and false when the tool fails, times out or says anything but `yes`.
-- **`ArdiaSystem.setAsDefaultBrowser`** runs `xdg-settings set default-web-browser ardia.desktop` (15 s at most), then
-  the check again, and answers the check, as the Mac answers its probe. The same refusals answer false, and the reason
-  is logged.
-- **Desktops `xdg-settings` has no backend for** (`XDG_CURRENT_DESKTOP` names none of `kXdgSettingsDesktops` and no
-  `GNOME*`: Hyprland, Sway, niri and other window managers). `xdg-settings` uses its generic backend there, which
-  writes `mimeapps.list` but reads back through `xdg-mime`, and `xdg-mime` reads `<desktop>-mimeapps.list` first.
-  Omarchy routes links through `omarchy-browser.desktop` in `hyprland-mimeapps.list`, so the plain call failed and
-  left the handlers half switched (#6933). Both calls therefore run as `env -u BROWSER -u XDG_CURRENT_DESKTOP
-  xdg-settings ...`, as Omarchy's own `omarchy-default-browser` does; the backend `xdg-settings` picks is unchanged,
-  since it already fell back to its own probes for these names. A `yes` then also needs `xdg-mime query default` for
-  `http` and `https`, in the real environment, to name `ardia.desktop` or a router in `kLinkRouters`; for a router,
-  its resolver (`omarchy-cmd-default-browser`) must name `ardia.desktop` too, since Omarchy's router also follows
-  entries listed after it. Anything else answers false. Each of these calls has the 5 s bound, so a check takes up to
-  20 s and a set up to 35 s. Without `env` or `xdg-mime` in `PATH` the engine runs the plain call. The GPUI app's
-  onboarding (`crates/ardia-app/src/system_setup/linux.rs`) clears the variables itself, waits up to 10 s per call, and
-  answers false when `xdg-mime` can't be run; `test_desktop_core.py` keeps the two desktop and router lists equal.
+- **The default browser** is the app's alone (`crates/ardia-app/src/system_setup/linux.rs`). The engine had a second copy
+  of those rules for the old web shell, which nothing called any more (#18573).
 - **`ArdiaSystem.launchAtLoginStatus`** answers `enabled`, `notRegistered` or `notFound` (never the Mac's
   `requiresApproval`). `notFound` means this copy has no launcher to start (a raw build tree) or there is no home
   folder. `enabled` means `<autostart>/ardia.desktop` is an application entry that starts this copy and is neither
@@ -2664,7 +2687,7 @@ thread. The reply shapes are the Mac's (`packages/shell/ios/SystemModule.swift`,
   once it is handed over; Linux can't tell whether an app opened. The Mac takes any scheme; Linux also refuses the
   schemes that run or read local content (`file`, `javascript`, `data`, `blob`, `about`, `view-source`, `chrome` and
   its relatives, `devtools`, `filesystem`, and Chromium's own external-protocol blocklist).
-- **Background instances** run no tool, write no entry and open no app: the default browser calls answer false,
+- **Background instances** write no entry and open no app:
   `setLaunchAtLogin` resolves without changing anything and `openExternalURL` answers false. The login status is still
   read.
 
@@ -3359,8 +3382,8 @@ These were open at the time of the PR.
   session without the stamp counts as version 9, the last one Linux's own shape checks cover. A migration that changes
   something is saved at launch against what was on disk. A session from a newer build is left as it is, and its stamp
   is written down to this build's on the next save; as on the Mac, downgrades aren't supported.
-- **Default browser.** An Ardia that isn't installed where the desktop looks (an extracted folder, a prefix outside
-  `XDG_DATA_DIRS`) still shows the default browser controls, and they answer false; the reason is only in the log.
+- **Default browser.** GPUI Settings offers the action only for a [registered copy](#default-browser-launch-at-login-and-links-to-other-apps).
+  First launch logs registration instructions if it cannot match the running installation.
   `xdg-settings` is the only backend: a desktop without it can't be asked or set. On a desktop it has no backend for,
   `BROWSER` is left out of the call, so apps that read `BROWSER` themselves (Python's `webbrowser`, `gh`, git) keep
   opening whatever it names. `ENLIGHTENMENT` keeps the plain call although `xdg-settings` treats it as generic, so a

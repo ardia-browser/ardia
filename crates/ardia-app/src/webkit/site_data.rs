@@ -2069,7 +2069,6 @@ mod tests {
     impl TelemetryGuard {
         fn new(sharing: bool) -> Self {
             let guard = Self(crate::telemetry::test_client::start(sharing));
-            telemetry::set_allowed(true);
             let _ = guard.take();
             guard
         }
@@ -2089,12 +2088,6 @@ mod tests {
             if let Some(n) = no_rec {
                 assert_eq!(c["site_data_chromium_writes_no_webkit_record"], n);
             }
-        }
-    }
-
-    impl Drop for TelemetryGuard {
-        fn drop(&mut self) {
-            telemetry::set_allowed(false);
         }
     }
 

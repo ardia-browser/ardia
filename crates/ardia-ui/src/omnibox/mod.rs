@@ -10,6 +10,9 @@ pub mod labels;
 pub mod motion;
 pub mod organize;
 mod page_address;
+pub mod page_commands;
+#[cfg(test)]
+mod page_commands_tests;
 pub mod provider_queries;
 pub mod pulse;
 mod selection;
@@ -244,6 +247,7 @@ pub struct CommandPanel {
     pub extensions: Vec<ExtensionCandidate>,
     pub providers: Vec<ActiveProvider>,
     pub keyword_scopes: bool,
+    pub(crate) fixed_placeholder: Option<&'static str>,
     provider_rows: HashMap<String, (String, Vec<ProviderRow>)>,
     provider_round: u64,
     provider_tasks: Vec<gpui::Task<()>>,
@@ -514,6 +518,7 @@ impl CommandPanel {
             extensions: Vec::new(),
             providers: Vec::new(),
             keyword_scopes: true,
+            fixed_placeholder: None,
             provider_rows: HashMap::new(),
             provider_round: 0,
             provider_tasks: Vec::new(),
@@ -1068,7 +1073,8 @@ impl CommandPanel {
         let current_page = active.filter(|_| self.new_tab.is_none());
         let mut options = SuggestOptions::new(&default_engine, now);
         options.limit = SUGGESTION_LIMIT;
-        options.prepared_actions = &self.actions;
+        let actions = self.actions_that_run(state, window);
+        options.prepared_actions = &actions;
         let groups = organize::groups::actions(state, window.as_str(), &self.typed);
         groups.apply_to(&mut options);
         options.current_tab = Self::switch_exempt(&self.came_from, state, window);
@@ -1115,7 +1121,10 @@ impl CommandPanel {
         let preview = self.preview();
         let typed = self.typed.clone();
         let completion = self.completion.clone();
-        let hint = placeholder(self.scope.as_ref(), self.incognito);
+        let hint = match self.fixed_placeholder {
+            Some(fixed) => fixed.to_owned(),
+            None => placeholder(self.scope.as_ref(), self.incognito),
+        };
         self.input.update(cx, |input, cx| {
             input.set_placeholder(hint, cx);
             match preview {
@@ -1819,9 +1828,7 @@ pub fn active_providers(
     plugins: &[PluginProvider],
     approved: &dyn Fn(&str) -> bool,
 ) -> Vec<ActiveProvider> {
-    let private = state.window(window.as_str()).is_some_and(|w| {
-        w.kind == ardia_state::windows::WindowKind::Incognito || w.profile_id.is_incognito()
-    });
+    let private = crate::pages::links::private_window(state, window);
     let mut out = Vec::new();
     for config in provider_configs(&state.settings.omnibox_providers) {
         let ok = !config.needs_approval() || approved(&config.approval_key);
@@ -2497,6 +2504,7 @@ mod tests {
                                 visits: 1,
                                 last_visit: 1,
                                 visit_times: vec![],
+                                earlier_visit: None,
                             })
                             .collect(),
                     },
@@ -2564,6 +2572,7 @@ mod tests {
                             visits: 1,
                             last_visit: 1,
                             visit_times: vec![],
+                            earlier_visit: None,
                         })
                         .collect(),
                 },

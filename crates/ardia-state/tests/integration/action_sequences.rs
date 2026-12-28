@@ -22,6 +22,8 @@ use proptest::test_runner::TestRunner;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+mod engine_groups;
+
 #[derive(Clone, Debug)]
 enum Op {
     OpenWindow(u8, bool),
@@ -2973,4 +2975,196 @@ fn moves_into_little_ardia_and_an_undone_clear_leave_no_key_shared() {
         let checked = keeps_the_state_consistent(&ops);
         assert!(checked.is_ok(), "{ops:?}: {checked:?}");
     }
+}
+
+#[test]
+fn ending_a_split_loses_no_page_its_shared_tab_shows_elsewhere() {
+    use Lane::*;
+    use Op::*;
+    for ops in [
+        vec![
+            FocusWindow(0),
+            SplitBeside(0, 0),
+            Settings(242),
+            MoveGroupToProfile(0, 0, false),
+            Group(vec![0]),
+            DuplicateGroup(0),
+            OpenWindow(1, false),
+            NewTab(0, false, None, false),
+            NewTab(35, true, None, false),
+            RemovePane(0),
+            RestoreCrafted(
+                48,
+                Box::new(Crafted {
+                    tabs: vec![(0, None, None, None, false), (1, None, None, None, false)],
+                    groups: vec![],
+                    folders: 0,
+                    splits: vec![],
+                    active: Some(1),
+                    wild: false,
+                }),
+                true,
+            ),
+            CloseElsewhere(vec![5, 4], false),
+            Move(0, 0, 0),
+            Commit(136, false),
+            OpenWindow(1, false),
+            TearOff(vec![212]),
+            SplitPane(220, 0),
+            RestoreClosed(0, None),
+            OpenWindow(0, false),
+            PinTabs(vec![15], 0),
+            Unsplit(0),
+        ],
+        vec![
+            RestoreCrafted(
+                0,
+                Box::new(Crafted {
+                    tabs: vec![
+                        (1, None, None, None, false),
+                        (0, Some(0), None, None, false),
+                        (0, Some(0), None, None, false),
+                        (1, None, None, None, false),
+                    ],
+                    groups: vec![(None, false, false)],
+                    folders: 0,
+                    splits: vec![],
+                    active: None,
+                    wild: false,
+                }),
+                true,
+            ),
+            Settings(130),
+            PinGroup(0, false),
+            NewTab(0, false, None, false),
+            ClearRecentlyClosed(None),
+            Close(vec![199], false),
+            ForgetTabs(vec![35]),
+            DeleteGroup(0),
+            Commit(0, false),
+            OpenWindow(1, false),
+            TearOff(vec![8]),
+            SplitPane(29, 0),
+            OpenWindow(0, false),
+            SplitLinkTab(215, 172),
+            MoveBehind(172, 8, None),
+            SplitPane(0, 0),
+            DropPinnedRows(vec![135, 29], None),
+        ],
+        vec![
+            SplitPane(0, 1),
+            NewTab(0, false, None, false),
+            Peek(0),
+            SplitPane(0, 0),
+            Close(vec![4], false),
+            RestoreLayout(0, 0, true),
+            NewTab(0, false, None, false),
+            Group(vec![88]),
+            PinGroup(0, true),
+            PutTabInPane(0, 67, 31),
+            DropIntoSplit(11, 142, 1),
+            NewNestedGroup(0),
+            PutTabInPane(0, 159, 23),
+            TearOff(vec![0]),
+            Settings(123),
+            PinTabs(vec![125], 0),
+            Commit(1, false),
+            Undo(0),
+            RemovePane(0),
+            Unsplit(0),
+        ],
+        vec![
+            SplitPane(0, 0),
+            Settings(11),
+            Rearrange(Box::new(GroupTabs(vec![0], true))),
+            OpenWindow(1, false),
+            NewNestedGroup(0),
+            TearOff(vec![32]),
+            SplitPane(8, 0),
+            Close(vec![139], false),
+            OpenWindow(1, false),
+            CloseWindow(69),
+            LeaveGroups(43),
+            ForgetTabs(vec![122]),
+            OpenWindow(1, false),
+            Commit(117, false),
+            Close(vec![29], false),
+        ],
+        vec![
+            Navigate(0),
+            Undo(0),
+            DropTabsInProfile(vec![0], 0, None, Tile),
+            Close(vec![0], false),
+            Clear(0),
+            NewTab(32, true, None, true),
+            Commit(198, false),
+            NewTab(254, true, Some(15), false),
+            SplitPane(0, 0),
+            CloseDuplicates(0),
+            Pin(2, 2),
+            Settings(4),
+            RestoreLayout(0, 0, true),
+            AddToGroup(0, 0),
+            RemovePane(199),
+            TearOff(vec![19]),
+            Activate(126),
+            Close(vec![188], false),
+            ClearRecentlyClosed(None),
+            OpenWindow(0, true),
+            Clear(3),
+            SplitPane(39, 0),
+            NewTab(0, true, None, false),
+            Pin(3, 0),
+            OpenWindow(1, false),
+            MoveGroupToProfile(0, 0, false),
+            NewTab(0, false, None, false),
+            NewTab(0, false, None, false),
+            Close(vec![27], false),
+        ],
+    ] {
+        let checked = keeps_the_state_consistent(&ops);
+        assert!(checked.is_ok(), "{ops:?}: {checked:?}");
+    }
+}
+
+#[test]
+fn an_undone_clear_after_reopening_a_cleaned_copy_leaves_no_key_shared() {
+    use Lane::*;
+    use Op::*;
+    let ops = vec![
+        Pin(0, 1),
+        NewTab(6, true, None, false),
+        Close(vec![133, 30], true),
+        OpenWindow(2, false),
+        OpenWindow(0, true),
+        Reopen(None),
+        CreateProfile,
+        PinTabs(vec![4], 0),
+        NewTab(81, false, None, false),
+        CloseWindow(121),
+        Reopen(None),
+        MoveTabsToProfile(vec![129], 187, None, false),
+        Move(213, 121, 0),
+        NewTab(8, true, None, false),
+        RestoreLayout(100, 113, false),
+        Move(192, 142, 18),
+        Close(vec![132, 27], false),
+        CleanUp(vec![129]),
+        MoveTabs(216, vec![0, 4], None),
+        FocusWindow(6),
+        Close(vec![136, 31, 17], true),
+        NewTab(216, true, Some(151), false),
+        PinTabs(vec![162], 1),
+        DropTabsInProfile(vec![3, 20, 81], 215, None, Row),
+        NewTab(85, false, None, false),
+        RestoreClosed(0, None),
+        CleanUp(vec![55, 104]),
+        Clear(12),
+        RestoreClosed(162, None),
+        MoveTabs(0, vec![0], None),
+        ArrangeTabs(0, vec![151, 72]),
+        Undo(110),
+    ];
+    let checked = keeps_the_state_consistent(&ops);
+    assert!(checked.is_ok(), "{checked:?}");
 }

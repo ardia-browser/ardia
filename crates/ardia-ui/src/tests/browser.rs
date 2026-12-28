@@ -1955,6 +1955,31 @@ fn shift_ranges_and_grouped_tab_drop(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn backspace_removes_one_thai_mark_in_the_command_bar_find_and_rename(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    let tab = b.active();
+    b.keys(cx, "cmd-l");
+    b.typed(cx, "ที่");
+    b.keys(cx, "backspace");
+    assert_eq!(
+        b.read(cx, |v, cx| v.panel().input.read(cx).typed().to_owned()),
+        "ที"
+    );
+    b.keys_all(cx, "escape cmd-f");
+    b.typed(cx, "น้ำ");
+    b.keys(cx, "backspace");
+    assert_eq!(
+        b.read(cx, |v, cx| v.find_input.read(cx).text().to_owned()),
+        "น้"
+    );
+    b.keys(cx, "escape");
+    b.start_rename(cx, &tab);
+    b.typed(cx, "เพื่อ");
+    b.keys_all(cx, "backspace backspace enter");
+    assert_eq!(b.tab(&tab).custom_title.as_deref(), Some("เพื"));
+}
+
+#[gpui::test]
 fn the_rename_field_takes_option_backspace_and_line_deletes(cx: &mut TestAppContext) {
     cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let b = H::open(cx);

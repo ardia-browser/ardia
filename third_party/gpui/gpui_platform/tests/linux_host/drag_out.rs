@@ -1096,6 +1096,29 @@ fn another_program_drags(engine: &RustConnection) -> RustConnection {
     program
 }
 
+fn server_time(program: &RustConnection) -> xproto::Timestamp {
+    let window = child_window(program, pointers_root(program), (-50, -50), 10);
+    let property = atom(program, b"TIME_OF_THIS_CHANGE");
+    let changes =
+        xproto::ChangeWindowAttributesAux::new().event_mask(xproto::EventMask::PROPERTY_CHANGE);
+    program.change_window_attributes(window, &changes).unwrap();
+    set_u32(
+        program,
+        window,
+        b"TIME_OF_THIS_CHANGE",
+        xproto::AtomEnum::CARDINAL,
+        0,
+    );
+    program.flush().unwrap();
+    loop {
+        if let Event::PropertyNotify(change) = program.wait_for_event().unwrap()
+            && change.atom == property
+        {
+            return change.time;
+        }
+    }
+}
+
 fn a_drag_that_lost_its_files_to_another_program_never_drops(source: &Source) {
     let (host, engine) = (source.host, source.engine);
     let mut slow = source.drag_over_new(Manner::Silent);
@@ -1164,11 +1187,14 @@ fn a_drop_sent_before_another_programs_drag_stays_a_drop(source: &Source) {
     receiver.hears("drop");
     let (first, dropped_at) = (receiver.source, receiver.dropped_at);
     let program = another_program_drags(engine);
+    let its_time = server_time(&program);
     source.host.pump_for(CHECK_INTERVAL);
     receiver.listen();
     assert_eq!(receiver.heard.last(), Some(&"drop"), "nothing follows it");
     source.start();
     let_go(engine);
+    let late = receiver.is_handed(its_time);
+    assert_eq!(late, None, "it asks for the other program's drag");
     let file = receiver.is_handed(dropped_at);
     assert_eq!(file.as_deref(), Some(FILE_URI), "the files are back");
     receiver.tell(first, b"XdndFinished", 1);

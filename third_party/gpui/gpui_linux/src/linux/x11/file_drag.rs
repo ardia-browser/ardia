@@ -33,6 +33,7 @@ pub(super) struct FileDrag<O: Outside> {
     window: Option<xproto::Window>,
     paths: ExternalPaths,
     began: Option<xproto::Timestamp>,
+    lost_the_selection_at: Option<xproto::Timestamp>,
     over: Over,
     question: Question,
     held_back: Option<PointerAt>,
@@ -114,6 +115,7 @@ impl<O: Outside> FileDrag<O> {
             window: Some(window),
             paths,
             began: None,
+            lost_the_selection_at: None,
             over: Over::Nothing,
             question: Question::Closed,
             held_back: None,
@@ -290,8 +292,12 @@ impl<O: Outside> FileDrag<O> {
         }
     }
 
-    pub(super) fn lost_the_selection(&mut self) {
-        if matches!(self.stage, Stage::Released(_)) && !self.outside.owns_the_selection() {
+    pub(super) fn lost_the_selection(&mut self, at: xproto::Timestamp) {
+        if self.outside.owns_the_selection() {
+            return;
+        }
+        self.lost_the_selection_at.get_or_insert(at);
+        if matches!(self.stage, Stage::Released(_)) {
             self.give_up();
         }
     }
@@ -314,8 +320,9 @@ pub(super) fn drag_asked_for<O: Outside>(
     requestor: xproto::Window,
 ) -> Option<&FileDrag<O>> {
     if time != x11rb::CURRENT_TIME {
-        let had_begun = |began| time.wrapping_sub(began) as i32 >= 0;
-        let latest = drags.iter().rfind(|drag| drag.began.is_some_and(had_begun));
+        let is_past = |at| time.wrapping_sub(at) as i32 >= 0;
+        let latest = drags.iter().rfind(|drag| drag.began.is_some_and(is_past));
+        let latest = latest.filter(|drag| !drag.lost_the_selection_at.is_some_and(is_past));
         return latest.filter(|drag| matches!(drag.over, Over::Other(_)));
     }
     let app = drags.last()?.outside.app(requestor);
@@ -415,6 +422,7 @@ mod tests {
         own_entered: bool,
         pointer: Option<PointerAt>,
         began: Option<xproto::Timestamp>,
+        lost_at: Option<xproto::Timestamp>,
         button_up: bool,
         gives_up_at: Option<Instant>,
         escape_freed: bool,
@@ -457,6 +465,7 @@ mod tests {
         run: Cell<u32>,
         has_xres: bool,
         taken: Cell<bool>,
+        taken_at: Cell<xproto::Timestamp>,
         asks: Cell<u32>,
     }
 
@@ -665,8 +674,12 @@ mod tests {
             };
         }
 
-        fn point_at(&mut self, act: impl FnOnce(&mut Drag, PointerAt)) -> bool {
+        fn time_passes(&mut self) {
             self.time = self.time.wrapping_add(1).max(1);
+        }
+
+        fn point_at(&mut self, act: impl FnOnce(&mut Drag, PointerAt)) -> bool {
+            self.time_passes();
             let at = PointerAt {
                 root: 9,
                 x: 0,
@@ -858,7 +871,14 @@ mod tests {
                     }
                     !heard.button_up || beside_a_newer_drag
                 }),
-                Step::AnotherProgramDrags => !self.world.taken.replace(true),
+                Step::AnotherProgramDrags => {
+                    let takes_it = !self.world.taken.replace(true);
+                    if takes_it {
+                        self.time_passes();
+                        self.world.taken_at.set(self.time);
+                    }
+                    takes_it
+                }
                 Step::HearOfALoss => {
                     let taken = self.world.taken.get();
                     for drag in &mut self.drags {
@@ -869,7 +889,12 @@ mod tests {
                         let is_held = drag.is_held();
                         let stays = |app: &(_, bool)| !taken || is_held || app.1;
                         let expected = its_app(drag).filter(stays);
-                        drag.lost_the_selection();
+                        let taken_at = self.world.taken_at.get();
+                        if taken {
+                            let heard = &mut *drag.outside.0.borrow_mut();
+                            heard.lost_at.get_or_insert(taken_at);
+                        }
+                        drag.lost_the_selection(taken_at);
                         assert_eq!(its_app(drag), expected, "only a lost drop is left");
                     }
                     taken
@@ -969,14 +994,17 @@ mod tests {
                 }
                 assert!(index + 1 == self.drags.len() || !drag.is_held());
                 let its_own = offers(drag).then_some(std::ptr::from_ref(drag));
+                let ends = heard.lost_at;
                 for time in heard
                     .began
                     .into_iter()
                     .chain(heard.pointer.map(|at| at.time))
+                    .chain(ends)
                 {
+                    let is_ours = ends.is_none_or(|ends| (ends.wrapping_sub(time) as i32) > 0);
                     assert_eq!(
                         asked(time, OWN),
-                        its_own,
+                        its_own.filter(|_| is_ours),
                         "a request gets its own drag's files"
                     );
                 }
@@ -1168,6 +1196,29 @@ mod tests {
             let left = walk.drags[0].time_left().map(|left| left.as_secs());
             assert!(matches!(left, Some(590..=600)), "the window stays");
         }
+    }
+
+    #[test]
+    fn a_time_from_any_other_programs_drag_gets_none_of_our_files() {
+        let mut walk = Walk::new(true);
+        let one_more_drag = [Step::AnotherProgramDrags, Step::HearOfALoss];
+        for step in [
+            Step::MoveTo(APP),
+            Step::Release,
+            Step::Answer(APP, true),
+            Step::PauseEnds,
+            Step::Answer(APP, true),
+            Step::PauseEnds,
+        ]
+        .into_iter()
+        .chain(one_more_drag)
+        .chain([Step::PressAgain])
+        .chain(one_more_drag)
+        {
+            assert!(walk.take(step), "each step does something");
+            walk.check();
+        }
+        assert!(walk.drags[0].outside.0.borrow().has_dropped());
     }
 
     struct Trail(Vec<Step>);

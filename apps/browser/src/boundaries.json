@@ -608,6 +608,15 @@
       ]
     },
     {
+      "id": "phone-page:wallet-pass",
+      "source": "page",
+      "guard": "A download is offered to Wallet on iPhone only when its type or extension says it is a pass. A file over 32 MiB is never read, PassKit verifies the signature before anything is shown, and the person adds or dismisses the pass in the system sheet.",
+      "detected": false,
+      "checks": [
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/WalletPassTests.swift#a finished download is offered to Wallet only when it is a pass"
+      ]
+    },
+    {
       "id": "desktop-page:icon-links",
       "source": "page",
       "guard": "Primary-frame icon link changes are limited to HTTP, HTTPS, inline images or an explicit clear. Chromium and WebKit page channels cap messages at 64 KiB. WebKit accepts up to 16 addresses. Inline icons use the bounded data URI decoder. Remote refreshes use the same URL, private profile and download limits as initial loads.",

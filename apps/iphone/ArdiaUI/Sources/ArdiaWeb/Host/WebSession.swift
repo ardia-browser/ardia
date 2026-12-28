@@ -98,6 +98,9 @@ public final class WebSession {
     downloads.onFailure = { [weak self] name, reason in
       self?.model?.toasts.show(.downloadFailed(file: name, detail: reason.detail))
     }
+    #if os(iOS)
+    downloads.onPass = { WalletPass.offer($0) }
+    #endif
     #if canImport(ActivityKit)
     downloads.observer = liveActivities
     #endif

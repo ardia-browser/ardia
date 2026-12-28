@@ -260,8 +260,11 @@ DWORD MakeFolderPrivate(const base::FilePath& path,
     return ::GetLastError();
   }
   const std::optional<policy::Entry> folder = EntryOf(dir.get());
-  if (!folder || !policy::CanMakePrivate(*folder, who)) {
+  if (!folder) {
     return ::GetLastError();
+  }
+  if (!policy::CanMakePrivate(*folder, who)) {
+    return ERROR_SUCCESS;
   }
   const DWORD failed = ::SetSecurityInfo(
       dir.get(), SE_FILE_OBJECT,

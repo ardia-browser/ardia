@@ -12,6 +12,7 @@
     "native": "the browser's own native layer, relaying OS input",
     "import": "a file or browser profile the user chose to import",
     "earlier-linux-app": "the earlier Linux web UI app's documents in ~/.config/ardia/Default/Ardia, read once when the GPUI app first starts on that profile",
+    "earlier-windows-app": "the web-based Windows version's browser profile and documents in %LOCALAPPDATA%\\Ardia WebUI, taken over once at a start of the GPUI app",
     "update": "a release manifest, its signature and the package the browser downloaded for the self-updater, trusted only once the release key's signature verifies",
     "extension": "a Chrome extension the user installed, through its manifest read from its install folder",
     "release-list": "GitHub's public API, read unauthenticated by the Android app: the repo's android-v release tags and each release's details, which anyone on the network path or a GitHub outage could make malformed",
@@ -1002,6 +1003,21 @@
         "crates/ardia-app/src/webui_import/tests.rs#fn a_crash_or_failure_at_any_step_loses_nothing_and_the_next_start_finishes_the_import",
         "crates/ardia-app/src/webui_import/tests.rs#fn a_data_folder_that_resolves_into_the_earlier_profile_is_refused_before_anything_changes",
         "scripts/linux/ardia-launch#gpui_skips_launch"
+      ],
+      "detected": false
+    },
+    {
+      "id": "earlier-windows-app:data",
+      "source": "earlier-windows-app",
+      "guard": "A normal Windows start (no data folder override, no --user-data-dir) takes over what the web-based version left in %LOCALAPPDATA%\\Ardia WebUI, before Chromium opens its profile. webui_return::due asks for a real Chromium\\Local State and session.json there, and is false once a valid webui-return.json is written or this app was used (ardia.lock, which every start writes); a failed copy is tried on at most 5 starts, and only a half swapped one longer. ardia-shell-migration copies the browser profile through its own staging folder, reads links as refusals, re-seals the cookie key with the user's DPAPI and keeps what the app's folder already had in webui-return-kept. webui_import.rs then carries the documents with the Linux import's rules (importable, only regular files, links left out while listing, 64 MiB a file, 512 MiB and 512 files, usable_session before anything moves, Backups/before-windows-webui-import-<ms>/, marker written last) plus .dpapi files from Sync and Secrets, which stay sealed; that import is tried on at most 5 starts too, unless it stopped halfway. Nothing in the earlier folder is changed; its lockfile is held while the profile is copied.",
+      "checks": [
+        "crates/ardia-app/src/webui_return.rs#fn due",
+        "crates/ardia-app/src/webui_return.rs#fn bring_back",
+        "crates/ardia-app/src/webui_import.rs#fn import_with",
+        "crates/ardia-app/src/webui_return/tests.rs#fn it_is_due_only_until_this_app_was_used_or_has_the_data",
+        "crates/ardia-app/src/webui_return/tests.rs#fn a_failed_copy_is_tried_again_a_few_starts_and_then_left_alone",
+        "crates/ardia-app/src/webui_import/tests.rs#fn a_stop_at_any_step_of_the_windows_import_is_finished_by_the_next_start",
+        "packages/core-rs/crates/ardia-shell-migration/tests/return_to_app.rs#fn a_stop_at_any_step_loses_nothing_and_the_next_start_finishes"
       ],
       "detected": false
     },

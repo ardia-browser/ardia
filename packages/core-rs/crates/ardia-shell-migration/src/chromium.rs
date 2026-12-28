@@ -1317,14 +1317,24 @@ fn report_bytes(report: &ChromiumReport) -> io::Result<Vec<u8>> {
 }
 
 pub fn migrate_chromium(layout: &Layout, sealer: &dyn Sealer, faults: &Faults) -> ChromiumReport {
-    migrate_towards(Direction::ToWebui, layout, sealer, faults)
+    migrate_towards(Direction::ToWebui, layout, sealer, faults, true)
 }
 
 pub fn return_chromium(layout: &Layout, sealer: &dyn Sealer, faults: &Faults) -> ChromiumReport {
-    migrate_towards(Direction::BackToApp, layout, sealer, faults)
+    migrate_towards(Direction::BackToApp, layout, sealer, faults, true)
 }
 
-fn migrate_towards(direction: Direction, layout: &Layout, sealer: &dyn Sealer, faults: &Faults) -> ChromiumReport {
+pub fn return_chromium_again(layout: &Layout, sealer: &dyn Sealer, faults: &Faults) -> ChromiumReport {
+    migrate_towards(Direction::BackToApp, layout, sealer, faults, false)
+}
+
+fn migrate_towards(
+    direction: Direction,
+    layout: &Layout,
+    sealer: &dyn Sealer,
+    faults: &Faults,
+    new_try: bool,
+) -> ChromiumReport {
     let started = Instant::now();
     let mut report = ChromiumReport {
         outcome: Outcome::Failed,
@@ -1403,7 +1413,9 @@ fn migrate_towards(direction: Direction, layout: &Layout, sealer: &dyn Sealer, f
     report.attempt = previous
         .as_ref()
         .and_then(|previous| previous.get("attempt").and_then(Value::as_u64))
-        .map_or(1, |previous| previous.saturating_add(1).min(ATTEMPT_CAP));
+        .map_or(1, |previous| {
+            previous.saturating_add(u64::from(new_try)).min(ATTEMPT_CAP)
+        });
     report.prior_failed_stage = previous.as_ref().and_then(prior_failed_stage);
 
     let mut run = Run {

@@ -4,7 +4,7 @@ use std::os::unix::fs::MetadataExt;
 
 const NOW: i64 = 1_795_660_000_000;
 
-fn session(version: Option<u64>) -> String {
+pub(crate) fn session(version: Option<u64>) -> String {
     let mut doc: serde_json::Value = serde_json::from_str(include_str!(
         "../../../ardia-state/tests/fixtures/session-v11.json"
     ))

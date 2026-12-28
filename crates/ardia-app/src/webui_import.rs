@@ -468,6 +468,17 @@ fn count_for_start(config: &crate::cli::LaunchConfig, field: &'static str) {
 }
 
 pub fn import_for_start(config: &crate::cli::LaunchConfig) -> Result<(), String> {
+    if let Some(root) = crate::webui_return::returned_from(config) {
+        let data_dir = &config.data_dir;
+        let half_moved = std::fs::symlink_metadata(data_dir.join(WINDOWS.moving)).is_ok();
+        if !half_moved
+            && !WINDOWS.has_valid_marker(data_dir)
+            && !crate::webui_return::tries_documents(data_dir)
+        {
+            return Ok(());
+        }
+        return import_earlier(config, &WINDOWS, Some(&root));
+    }
     import_earlier(config, &LINUX, config.kept_engine_dir.as_deref())
 }
 
@@ -527,4 +538,4 @@ fn import_earlier(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

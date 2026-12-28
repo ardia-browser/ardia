@@ -46,6 +46,24 @@ old one, and a scratch folder never opens a real instance's file. Turning sync o
 shaped like a new name (`x` or `h` followed only by hex digits) is not looked up under the old name, so it can't be
 mistaken for another device's file.
 
+## Data from the web-based versions (0.2.49 to 0.2.50-nightly.1)
+
+Those versions kept everything in `%LOCALAPPDATA%\Ardia WebUI`. The first normal start of the GPUI app takes it over (#18882):
+
+- **Browser profile**: before Chromium starts, `main.cc` `BringBackWebUIProfile` asks `ArdiaApp.dll`
+  (`webui_return.rs`) to copy `Chromium` to `%LOCALAPPDATA%\Ardia\User Data` with `ardia-shell-migration`. The
+  web version's `Ardia default` becomes `Default`. What `User Data` already held is kept in `webui-return-kept`, and
+  `webui-return.json` is written last. A stopped copy goes on at the next start.
+- **Documents**: tabs, bookmarks, settings, the sync key and connected accounts follow through the import Linux uses
+  (`webui_import.rs`, `scripts/linux/linux-port.md`), once the profile is there. The marker is
+  `windows-webui-imported.json`, and what was in the way goes to `Backups\before-windows-webui-import-<ms>`.
+- Nothing in `Ardia WebUI` is changed, so an older version still finds its data. While the profile is copied, Ardia holds
+  that folder's `lockfile`, so the older version can't start in between.
+- Someone who already used the GPUI app (`ardia.lock` exists) keeps what they have: nothing is taken over by itself.
+- A copy that fails, or waits 30 seconds for an earlier Ardia that is still open, is tried on at most 5 starts, and Ardia
+  opens without the data each time. What was done in between is kept aside too once the copy works. Only a copy that
+  stopped with a profile half swapped goes on after that. The documents have the same limit.
+
 ## Updates (GPUI)
 
 An installed GPUI build (`unins000.exe` beside `Ardia.exe`, and an `Ardia.build.json` naming this CPU's `gpui` shell)

@@ -289,6 +289,7 @@ pub use platform::updater;
 pub mod updater_progress;
 pub mod user_scripts;
 pub mod webui_import;
+pub mod webui_return;
 pub mod window_corner;
 pub mod window_frames;
 mod window_looks;

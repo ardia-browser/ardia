@@ -3824,65 +3824,69 @@ scrollTest("a pane cached as small is measured again on the next wheel gesture a
   assert.ok(page.framesAsked > framesBefore, "a new wheel gesture measures the grown pane again instead of dropping its scrolls for 5 s");
 });
 
-const linuxScriptPath = new NativeURL("../../../engine/ios/page_script.js", import.meta.url);
-
-for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
-  const platform = scriptPath === defaultScriptPath ? "GPUI" : "Linux";
-  test(`${platform} Meet transfers open once with the call frame as the receiver`, () => {
+for (const [outcome, result] of [["opened", { closed: false }], ["blocked", null], ["exception", new Error("denied")]]) {
+  test(`Meet transfers use the call frame as opener exactly once (${outcome})`, () => {
     const origin = "https://meet.google.com";
-    const url = origin + "/~transfer?hma=1&hmv=1";
-    const args = [url, "_blank", "height=720,width=1100"];
-    for (const result of [{ closed: false }, null, new Error("denied")]) {
-      const calls = [];
-      const top = {
+    const args = [origin + "/~transfer?hma=1&hmv=1", "_blank", "height=720,width=1100"];
+    const calls = [];
+    const parent = loadPageScript({
+      overrides: {
         origin,
+        location: new NativeURL(origin + "/home"),
         open(...values) {
           calls.push({ receiver: this, values });
           if (result instanceof Error) throw result;
           return result;
         },
-      };
-      const env = loadPageScript({
-        scriptPath, top: false,
-        overrides: { top, origin, crossOriginIsolated: true, location: new NativeURL("about:blank") },
-      });
-      const panel = vm.runInContext("window", env.context);
-      env.setUserActive(true);
-      if (result instanceof Error) assert.throws(() => panel.open(...args), (error) => error === result);
-      else assert.equal(panel.open(...args), result);
-      assert.equal(calls.length, 1);
-      assert.equal(calls[0].receiver, panel);
-      assert.deepEqual(calls[0].values, args);
-      assert.equal(env.openCalls.length, 0);
-    }
+      },
+    });
+    const top = vm.runInContext("window", parent.context);
+    const env = loadPageScript({
+      top: false,
+      overrides: { top, origin, crossOriginIsolated: true, location: new NativeURL("about:blank") },
+    });
+    const panel = vm.runInContext("window", env.context);
+    parent.setUserActive(true);
+    env.setUserActive(true);
+    if (result instanceof Error) assert.throws(() => panel.open(...args), (error) => error === result);
+    else assert.equal(panel.open(...args), result);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].receiver, panel);
+    assert.deepEqual(calls[0].values, args);
+    assert.equal(env.openCalls.length, 0);
   });
+}
 
-  test(`${platform} unrelated opens keep the frame's own method`, () => {
-    const origin = "https://meet.google.com";
-    const url = origin + "/~transfer?hma=1";
-    const top = { origin, open: () => assert.fail("unexpected parent open") };
-    for (const [options, active = true, address = url, target = "_blank"] of [
-      [{}, false],
-      [{}, true, origin + "/~transfer-elsewhere"],
-      [{}, true, "https://other.example/~transfer"],
-      [{}, true, url, "named"],
-      [{ crossOriginIsolated: false }],
-      [{ origin: "https://other.example" }],
-      [{ top: { ...top, origin: "https://other.example" } }],
-      [{ top: { get origin() { throw new Error("inaccessible"); } } }],
-      [{ location: new NativeURL("about:srcdoc") }],
-    ]) {
-      const env = loadPageScript({
-        scriptPath, top: false,
-        overrides: { origin, top, crossOriginIsolated: true, location: new NativeURL("about:blank"), ...options },
-      });
-      env.setUserActive(active);
-      vm.runInContext("window", env.context).open(address, target);
-      assert.deepEqual(env.openCalls, [[address, target]]);
-      assert.ok(env.messages.some((message) => message.kind === "displayMediaHello"));
-    }
-  });
+test("unrelated opens keep the frame's own method", () => {
+  const origin = "https://meet.google.com";
+  const url = origin + "/~transfer?hma=1";
+  const top = { origin, open: () => assert.fail("unexpected parent open") };
+  for (const [options, active = true, address = url, target = "_blank"] of [
+    [{}, false],
+    [{}, true, origin + "/~transfer-elsewhere"],
+    [{}, true, "https://other.example/~transfer"],
+    [{}, true, url, "named"],
+    [{ crossOriginIsolated: false }],
+    [{ origin: "https://other.example" }],
+    [{ top: { ...top, origin: "https://other.example" } }],
+    [{ top: { get origin() { throw new Error("inaccessible"); } } }],
+    [{ location: new NativeURL("about:srcdoc") }],
+  ]) {
+    const env = loadPageScript({
+      top: false,
+      overrides: { origin, top, crossOriginIsolated: true, location: new NativeURL("about:blank"), ...options },
+    });
+    env.setUserActive(active);
+    vm.runInContext("window", env.context).open(address, target);
+    assert.deepEqual(env.openCalls, [[address, target]]);
+    assert.ok(env.messages.some((message) => message.kind === "displayMediaHello"));
+  }
+});
 
+const linuxScriptPath = new NativeURL("../../../engine/ios/page_script.js", import.meta.url);
+
+for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
+  const platform = scriptPath === defaultScriptPath ? "GPUI" : "Linux";
   test(`${platform} ordinary same-origin frames do no background scanning or teardown IPC`, () => {
     let maps = 0;
     class CountedMap extends WeakMap {

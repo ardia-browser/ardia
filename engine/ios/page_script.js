@@ -196,24 +196,6 @@
     if (handler) guard(handler)(fromJSON(json));
   };
   if (!web) {
-    if (self.origin === "https://meet.google.com" && location.href === "about:blank" && window.crossOriginIsolated) {
-      guard(() => {
-        const parent = window.parent;
-        if (parent !== window.top || parent.origin !== self.origin) return;
-        const parentOpen = Object.getOwnPropertyDescriptor(parent, "open")?.value;
-        const descriptor = Object.getOwnPropertyDescriptor(window, "open");
-        if (typeof parentOpen !== "function" || typeof descriptor?.value !== "function") return;
-        const transfer = self.origin + "/~transfer";
-        const startsWith = String.prototype.startsWith;
-        const open = asNative(descriptor.value, (native, receiver, args) => {
-          const [url, target] = args;
-          const moveCall = receiver === window && target === "_blank" && typeof url === "string" &&
-            (url === transfer || apply(startsWith, url, [transfer + "?"])) && navigator.userActivation.isActive;
-          return apply(moveCall ? parentOpen : native, receiver, args);
-        });
-        Object.defineProperty(window, "open", { ...descriptor, value: open });
-      })();
-    }
     const configureDisplayMedia = (config) => (config.displayMediaPicker ? installDisplayMedia() : restoreDisplayMedia());
     handlers.config = configureDisplayMedia;
     send("displayMediaHello", {});

@@ -105,6 +105,15 @@ fn return_copies_the_url_and_closes_the_bar(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_refused_copy_leaves_the_bar_open(cx: &mut TestAppContext) {
+    let browser = bar_with_results(cx);
+    press_until(&browser, cx, RowAction::CopyUrl);
+    cx.simulate_clipboard_refusing_writes(true);
+    browser.keys(cx, "enter");
+    assert!(browser.view(cx, |view| view.panel.is_open()));
+}
+
+#[gpui::test]
 fn typing_closes_the_actions_and_edits_the_query(cx: &mut TestAppContext) {
     let browser = bar_with_results(cx);
     browser.keys(cx, "cmd-k");

@@ -33,6 +33,17 @@ fn settings_profile(profile: ProfileId) -> ProfileId {
 }
 
 impl SettingsDestination {
+    pub(super) fn available(self, spaces: bool) -> Self {
+        if self.pane == Pane::Spaces && !spaces {
+            Self {
+                reveal: Some("advanced.spacesEnabled"),
+                ..Self::pane(Pane::Advanced)
+            }
+        } else {
+            self
+        }
+    }
+
     pub fn pane(pane: Pane) -> Self {
         SettingsDestination {
             pane,
@@ -216,6 +227,10 @@ impl SettingsDestination {
                 reveal: Some("tabs.pipCaptions"),
                 ..Self::pane(Pane::Tabs)
             },
+            "spaces" => Self {
+                profile,
+                ..Self::pane(Pane::Spaces)
+            },
             "passwords" => SettingsDestination {
                 detail: Some(Detail::Passwords),
                 ..Self::profiles_with(profile)
@@ -381,6 +396,14 @@ mod tests {
 
     #[test]
     fn sections_map_to_their_panes_subpages_and_reveals() {
+        let spaces = SettingsDestination::from_app_url("ardia://settings/spaces", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(spaces.clone().available(true).pane, Pane::Spaces);
+        assert_eq!(
+            spaces.available(false).reveal,
+            Some("advanced.spacesEnabled")
+        );
         let work = Some(ProfileId::new("work"));
         assert_eq!(
             SettingsDestination::from_section("passwords", work.clone()),

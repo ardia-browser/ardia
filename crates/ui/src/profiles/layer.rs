@@ -214,17 +214,24 @@ impl PeopleLayer {
         };
         let state = self.host.store().snapshot();
         let name = chosen_name(sheet.input.read(cx).text(), &state);
-        if let Some(created) = create_profile(&*self.host, name, Some(sheet.form.color)) {
-            if sheet.form.share {
-                let groups = super::data_groups(&state);
-                if let Some(with) = selected_group(&groups, sheet.form.share_with.as_ref())
-                    .and_then(|g| g.profile_ids.first().cloned())
-                {
-                    self.host.dispatch(Action::ShareProfileData {
-                        profile: created.clone(),
-                        with,
-                    });
-                }
+        let groups = super::data_groups(&state);
+        let group = selected_group(&groups, sheet.form.share_with.as_ref());
+        if sheet.form.share && group.is_none() {
+            cx.notify();
+            return;
+        }
+        let owner = group
+            .filter(|_| sheet.form.share && state.settings.spaces_enabled)
+            .map(|g| g.data_id.clone());
+        if let Some(created) = create_profile(&*self.host, name, Some(sheet.form.color), owner) {
+            if sheet.form.share
+                && !state.settings.spaces_enabled
+                && let Some(with) = group.and_then(|g| g.profile_ids.first())
+            {
+                self.host.dispatch(Action::ShareProfileData {
+                    profile: created.clone(),
+                    with: with.clone(),
+                });
             }
             if !sheet.moving.is_empty() {
                 self.host.dispatch(Action::MoveTabsToProfile {
@@ -400,7 +407,7 @@ impl PeopleLayer {
                 .px(px(space::XS))
                 .pb(px(space::XS))
                 .children(groups.iter().map(|group| {
-                    let first = group.profile_ids.first().cloned();
+                    let first = Some(ProfileId::new(&group.data_id));
                     let on = form.share && selected.as_deref() == Some(group.data_id.as_str());
                     let label = create::group_label(&state, group);
                     ListRow::new(
@@ -436,12 +443,12 @@ impl PeopleLayer {
                 .when(spaces, |list| {
                     list.child(
                         ListRow::new("space-new-profile", p)
-                            .label("New profile")
+                            .label(crate::i18n::t("New Profile"))
                             .selected(!form.share)
                             .height(tokens::SHARE_ROW_HEIGHT)
                             .on_click(cx.listener(|layer, _, _, cx| layer.set_share(false, cx)))
                             .child(radio(!form.share, RadioLook::Compact, p))
-                            .child("New profile"),
+                            .child(crate::i18n::t("New Profile")),
                     )
                 })
         });
@@ -457,7 +464,7 @@ impl PeopleLayer {
                     .flex()
                     .flex_col()
                     .gap(px(space::XL))
-                    .child(dialog_title(if spaces {"Create a Space"} else {TITLE}, Some(if spaces {"Choose a profile for this Space. A new profile starts with separate logins."} else {SUBTITLE}.into()), None, p))
+                    .child(dialog_title(if spaces {crate::i18n::t("Create a Space")} else {TITLE}, Some(if spaces {crate::i18n::t("Choose a profile for this Space. A new profile starts with separate logins.")} else {SUBTITLE}.into()), None, p))
                     .child(
                         div()
                             .flex()

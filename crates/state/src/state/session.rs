@@ -49,6 +49,9 @@ impl Serialize for Session<'_> {
                 }
             }};
         }
+        if !persisted.unassigned_profiles.is_empty() {
+            out.serialize_entry("unassignedProfiles", &persisted.unassigned_profiles)?;
+        }
         fields! {
             "profiles" => Table(state.profiles.iter().filter(|(id, _)| !id.is_incognito()), true),
             "profileOrder" => Sequence(state.profile_order.iter().filter(|id| !id.is_incognito())),

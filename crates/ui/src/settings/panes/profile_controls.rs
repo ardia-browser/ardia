@@ -1,19 +1,10 @@
 use super::*;
 
 pub fn title_of(view: &SettingsWindowView, row: &Row) -> SharedString {
-    rows::shown_keys(match (row.id, view.state.settings.spaces_enabled) {
-        ("profiles.spacesFollowAppearance", true) => "Space colors follow the theme",
-        ("profiles.mouseButtonsSwitchProfiles", true) => {
-            "Switch Spaces with the mouse’s back and forward buttons"
-        }
-        ("profiles.name", true) => "Space name",
-        ("profiles.defaultProfile", true) => "Default Space",
-        ("profiles.deleteProfile", true) => "Delete Space",
-        ("profiles.syncThisProfile", true) => "Sync this Space",
-        ("profiles.showProfileDots", true) => "Show the Space switcher in the sidebar",
-        ("general.version", _) => return crate::settings::updates::version_title(view),
-        _ => row.title,
-    })
+    if row.id == "general.version" {
+        return crate::settings::updates::version_title(view);
+    }
+    rows::shown_keys(row.title_for(view.state.settings.spaces_enabled))
 }
 
 pub fn rename_sheet(view: &SettingsWindowView) -> AnyElement {

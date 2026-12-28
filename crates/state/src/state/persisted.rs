@@ -6,6 +6,7 @@ use indexmap::IndexMap;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Persisted {
+    pub unassigned_profiles: IndexMap<String, Vec<crate::profiles::Container>>,
     pub orphaned_profile_data: Vec<String>,
     pub data_to_delete: Vec<ProfileDataToDelete>,
     pub deletions_wait: bool,

@@ -364,7 +364,8 @@ impl SettingsWindowView {
                 }
             }),
         ];
-        let requested = destination::take_requested(cx);
+        let requested =
+            destination::take_requested(cx).map(|d| d.available(state.settings.spaces_enabled));
         let store = StoreLink::new(
             host.store(),
             Interest::Topics(
@@ -506,6 +507,7 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let destination = destination.available(self.state.settings.spaces_enabled);
         self.stop_recording(cx);
         if !self.query.trim().is_empty() {
             telemetry::counts::count("settings_searches_dropped");

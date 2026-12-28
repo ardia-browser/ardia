@@ -618,18 +618,28 @@ fn profile_adapter_list(
     ))));
     list.push(Box::new(tabs::SentTabsAdapter::new(cx, profile)));
     if let Some(data) = cx.data_profile(profile) {
-        if cx.types_synced("bookmarks") {
-            list.push(bookmarks::adapter(cx, &data));
-        }
-        if cx.types_synced("history") {
-            list.push(history::adapter(cx, &data));
-        }
-        if cx.types_synced("passwords") {
-            list.push(passwords::adapter(cx, &data, force_passwords));
-        }
-        if cx.types_synced("extensions") {
-            list.extend(extensions::adapter(cx, &data));
-        }
+        list.extend(data_adapters(cx, &data, force_passwords));
+    }
+    list
+}
+
+pub fn data_adapters(
+    cx: &CycleContext,
+    data: &ProfileId,
+    force_passwords: bool,
+) -> Vec<Box<dyn Adapter>> {
+    let mut list = Vec::new();
+    if cx.types_synced("bookmarks") {
+        list.push(bookmarks::adapter(cx, data));
+    }
+    if cx.types_synced("history") {
+        list.push(history::adapter(cx, data));
+    }
+    if cx.types_synced("passwords") {
+        list.push(passwords::adapter(cx, data, force_passwords));
+    }
+    if cx.types_synced("extensions") {
+        list.extend(extensions::adapter(cx, data));
     }
     list
 }

@@ -82,13 +82,23 @@ pub(crate) fn create_profile(
     host: &dyn UiHost,
     name: String,
     color: Option<ProfileColor>,
+    owner: Option<String>,
 ) -> Option<ProfileId> {
     let id = host.store().ids().profile();
-    host.dispatch(Action::CreateProfileAs {
-        id: id.clone(),
-        name,
-        color,
-        icon: None,
+    host.dispatch(if let Some(owner) = owner {
+        Action::CreateSpaceAs {
+            id: id.clone(),
+            name,
+            color,
+            owner,
+        }
+    } else {
+        Action::CreateProfileAs {
+            id: id.clone(),
+            name,
+            color,
+            icon: None,
+        }
     });
     let state = host.store().snapshot();
     state.profiles.contains_key(&id).then_some(id)

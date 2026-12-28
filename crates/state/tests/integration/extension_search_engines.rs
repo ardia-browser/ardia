@@ -104,7 +104,10 @@ fn moving_a_space_drops_extension_engines_only_when_the_folder_changes() {
     w.set_setting("spacesEnabled", true);
     let side = w.create_profile("Side");
     w.act(Action::MoveSpace(side.clone(), Existing(work.clone())));
-    w.act(Action::MoveSpace(work.clone(), Existing(side)));
+    w.act(Action::MoveSpace(
+        work.clone(),
+        Existing(state::ProfileId::new(w.state.profiles[&side].data_key())),
+    ));
     assert_eq!(w.state.default_search_engine(&work).name, "Finder");
     w.act(Action::MoveSpace(
         work.clone(),

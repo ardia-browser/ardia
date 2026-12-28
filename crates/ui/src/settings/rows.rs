@@ -1316,17 +1316,18 @@ fn shown_forms(english: &'static str) -> [&'static str; 2] {
     [english, crate::i18n::t(english)]
 }
 
-fn row_texts(row: &Row) -> [&'static str; 5] {
+fn row_texts(row: &Row) -> [&'static str; 6] {
     [
         row.title,
         row.section,
         row.pane.title(),
         row.keywords,
         row.description,
+        row.title_for(true),
     ]
 }
 
-fn row_fields(row: &Row) -> [[&'static str; 2]; 5] {
+fn row_fields(row: &Row) -> [[&'static str; 2]; 6] {
     row_texts(row).map(shown_forms)
 }
 
@@ -1404,7 +1405,7 @@ pub fn keyword_note(row: &Row, query: &str) -> Option<(String, Vec<std::ops::Ran
     if wanted.is_empty() {
         return None;
     }
-    let [title, section, pane, _, _] = row_fields(row);
+    let [title, section, pane, ..] = row_fields(row);
     let shown: Vec<&str> = [title, section, pane].into_iter().flatten().collect();
     let covered = wanted
         .iter()
@@ -1438,7 +1439,7 @@ pub fn search(query: &str, settings: &Settings) -> Vec<&'static Row> {
     search_in(query, settings, &System::default())
 }
 
-type RowWords = [Vec<String>; 5];
+type RowWords = [Vec<String>; 6];
 
 fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
     ROWS.iter()
@@ -1504,6 +1505,21 @@ mod tests {
 
     fn top_hit(query: &str, settings: &Settings) -> Option<&'static str> {
         search(query, settings).first().map(|row| row.id)
+    }
+
+    #[test]
+    fn space_titles_are_searchable() {
+        let settings = Settings {
+            spaces_enabled: true,
+            ..Settings::default()
+        };
+        for row in ROWS.iter().filter(|row| row.title_for(true) != row.title) {
+            assert!(
+                has_hit(row.title_for(true), &settings, row.id),
+                "{}",
+                row.id
+            );
+        }
     }
 
     fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {

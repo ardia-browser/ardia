@@ -70,8 +70,14 @@ fn cancelling_a_move_to_a_new_profile_creates_no_empty_spaces() {
     let before = h.state();
     let space = before.tabs[&tab].profile_id.clone();
     h.engine.set_asks_before_leaving(live, true).unwrap();
-    h.act(Action::MoveSpace(space, Destination::New("Work".into())));
+    let action = Action::MoveSpace(space, Destination::New("Work".into()));
+    h.act(action.clone());
     assert!(h.engine.answer_leave_prompt(live, false));
+    h.pump();
+    assert_eq!(h.live(&tab), live);
+    h.act(action);
+    h.settings(SettingsPatch::new().set("spacesEnabled", false));
+    assert!(h.engine.answer_leave_prompt(live, true));
     h.pump();
     assert_eq!(h.state().profiles, before.profiles);
     assert_eq!(

@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 use state::{
     Action,
-    profile_circles::{data_of, representative, sharing_profiles},
+    profile_circles::{Destination, data_of, has_profile, independent_id},
     settings::SettingsPatch,
 };
 
@@ -18,6 +18,52 @@ pub(crate) fn adapters(cx: &CycleContext) -> Vec<Box<dyn Adapter>> {
 }
 
 impl crate::SyncEngine {
+    pub(crate) fn sync_independent_profiles(
+        &self,
+        inner: &mut crate::Inner,
+        vault: &crate::SyncFolder,
+        cx: &CycleContext,
+        force_passwords: bool,
+    ) -> Result<u64, crate::TransportError> {
+        let state = cx.view.state();
+        let mut pending = 0;
+        let links = cx.doc.lock().profiles.clone();
+        let mut synced = IndexSet::new();
+        for (id, link) in links {
+            let Some(space) = state.profiles.get(id.as_str()) else {
+                continue;
+            };
+            let owner = space.data_key();
+            if !active(&link)
+                || !independent_id(owner)
+                || !cx.view.member(&space.id)
+                || !synced.insert(owner)
+            {
+                continue;
+            }
+            let scope = crate::profile_scope(owner);
+            let mut list = refreshing(
+                cx,
+                Some(&space.id),
+                data_adapters(cx, &space.id, force_passwords),
+            );
+            pending += self.sync_one(
+                inner,
+                &scope,
+                vault,
+                &cx.device_id,
+                &mut list,
+                Some(&cx.view),
+            )?;
+            if cx.types_synced("extensions") && !inner.scopes[&scope].waits_for_lost_files() {
+                let visible = inner.scopes[&scope].visible(extensions::EXTENSION);
+                extensions::reconcile(cx, &space.id, &visible);
+                cx.view.refresh();
+            }
+        }
+        Ok(pending)
+    }
+
     pub(crate) fn sync_profile_config(
         &self,
         inner: &mut crate::Inner,
@@ -25,7 +71,7 @@ impl crate::SyncEngine {
         cx: &mut CycleContext,
         retiring: bool,
     ) -> Result<u64, crate::TransportError> {
-        if retiring || !cx.view.state().settings.spaces_enabled {
+        if retiring {
             return Ok(0);
         }
         let pending = self.sync_one(
@@ -41,9 +87,13 @@ impl crate::SyncEngine {
         configured.clear();
         for (key, row) in &scope.records {
             if let Some(id) = key.strip_prefix(PREFIX)
-                && owner_of(&row.v).is_some()
-                && !scope.unapplied.contains(key)
+                && !row.v.is_null()
             {
+                if !supported(key, &row.v) {
+                    return Err(crate::TransportError::Failed(
+                        "Sync paused. Update Ardia to read this Spaces configuration.".into(),
+                    ));
+                }
                 configured.insert(id.to_owned());
             }
         }
@@ -57,8 +107,28 @@ pub(super) fn active(link: &state::sync::ProfileLink) -> bool {
     link.enabled && link.extra.get("retire") != Some(&Value::Bool(true))
 }
 
-fn owner_of(row: &Value) -> Option<&str> {
-    row["owner"].as_str().filter(|_| row["version"] == 1)
+fn valid_id(id: &str) -> bool {
+    state::sync_engine::sync_core::is_tag(id)
+        || (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        || independent_id(id)
+}
+
+pub(crate) fn owner_of(row: &Value) -> Option<&str> {
+    row["owner"]
+        .as_str()
+        .filter(|id| row["version"] == 1 && valid_id(id))
+}
+
+fn supported(key: &str, row: &Value) -> bool {
+    let id = record_id(PREFIX, key);
+    valid_id(id)
+        && owner_of(row).is_some_and(|owner| {
+            if independent_id(id) {
+                id == owner
+            } else {
+                matches!(row["topApps"].as_str(), Some("none" | "profile" | "all"))
+            }
+        })
 }
 
 impl Adapter for ProfileConfig {
@@ -74,7 +144,12 @@ impl Adapter for ProfileConfig {
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
         let state = self.0.view.state();
-        if !state.settings.spaces_enabled || !self.0.host.state().settings.spaces_enabled {
+        if !state.settings.spaces_enabled
+            || !self.0.host.state().settings.spaces_enabled
+            || cx.state().records.iter().any(|(key, row)| {
+                key.starts_with(PREFIX) && !row.v.is_null() && !supported(key, &row.v)
+            })
+        {
             return None;
         }
         let links = self.0.doc.lock().profiles.clone();
@@ -96,19 +171,26 @@ impl Adapter for ProfileConfig {
                 continue;
             };
             let owner = profile.data_key();
-            if owner != id
-                && state::profile_circles::owns_shared_data(&state, &space)
-                && self.0.data_profile(&space).is_none()
-            {
-                continue;
-            }
-            let Some(target) = links.get(owner).filter(|l| active(l)) else {
+            let target = if independent_id(owner) {
+                let data_key = format!("{PREFIX}{owner}");
+                if !cx.state().unapplied.contains(&data_key)
+                    && (cx.remote(&data_key).is_none() || cx.base_json(&data_key).is_some())
+                {
+                    values.insert(data_key, json!({
+                        "version":1, "owner":owner, "name":state.settings.local_profile_names.get(owner),
+                        "icon":state.settings.local_profile_icons.get(owner)
+                    }));
+                }
+                owner
+            } else if let Some(link) = links.get(owner).filter(|l| active(l)) {
+                &link.sync_id
+            } else {
                 continue;
             };
             values.insert(
                 key,
                 json!({
-                    "version":1, "owner":target.sync_id,
+                    "version":1, "owner":target,
                     "name":state.settings.local_profile_names.get(id),
                     "icon":state.settings.local_profile_icons.get(id),
                     "topApps":profile.top_apps_mode()
@@ -128,71 +210,97 @@ impl Adapter for ProfileConfig {
         records: &ApplyRecords,
     ) -> bool {
         let host = &self.0.host;
-        if records.held() || !host.state().settings.spaces_enabled {
+        if records.held() || visible.iter().any(|(key, row)| !supported(key, row)) {
             return false;
         }
-        let links = self.0.doc.lock().profiles.clone();
-        let mut local = HashMap::new();
-        for (id, link) in &links {
-            if active(link) {
-                local.entry(link.sync_id.as_str()).or_insert(id.as_str());
+        if !host.state().settings.spaces_enabled {
+            if !changed.iter().any(|key| visible.contains_key(key)) {
+                return true;
+            }
+            if host
+                .dispatch_started_by_sync(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("spacesEnabled", true),
+                    from_sync: true,
+                })
+                .is_err()
+                || !host.state().settings.spaces_enabled
+            {
+                return false;
             }
         }
+        let links = self.0.doc.lock().profiles.clone();
+        let local: HashMap<_, _> = links
+            .iter()
+            .filter(|(_, link)| active(link))
+            .map(|(id, link)| (link.sync_id.as_str(), id.as_str()))
+            .collect();
+        let resolve = |id: &str| {
+            local
+                .get(id)
+                .copied()
+                .or_else(|| independent_id(id).then_some(id))
+                .map(ProfileId::new)
+        };
         let mut updates = Vec::new();
         for key in changed {
             let Some(owner) = visible.get(key).and_then(owner_of) else {
                 continue;
             };
-            match (local.get(record_id(PREFIX, key)), local.get(owner)) {
-                (Some(&id), Some(&target)) => {
-                    updates.push((ProfileId::new(id), target, &visible[key], key))
-                }
+            match (resolve(record_id(PREFIX, key)), resolve(owner)) {
+                (Some(id), Some(target)) => updates.push((id, target, &visible[key], key)),
                 _ => records.defer(key),
             }
         }
-        updates.sort_by_key(|(id, target, ..)| id.as_str() != *target);
-        let owners: std::collections::HashSet<_> = visible.values().filter_map(owner_of).collect();
-        for (id, target, _, key) in &updates {
+        for (id, target, row, key) in &updates {
             let state = host.state();
-            let Some(current) = data_of(&state, id) else {
-                records.defer(key);
-                continue;
-            };
-            if current == *target {
+            if independent_id(id.as_str()) {
                 continue;
             }
-            if let Some(source) = links.get(current)
-                && sharing_profiles(&state, id).is_empty()
-                && owners.contains(source.sync_id.as_str())
-            {
-                records.defer(key);
-                continue;
+            if data_of(&state, id) != Some(target.as_str()) {
+                let destination = if independent_id(target.as_str()) {
+                    Destination::Synced
+                } else {
+                    Destination::Existing
+                };
+                let action = Action::MoveSpace(id.clone(), destination(target.clone()));
+                if records.held()
+                    || host.dispatch_started_by_sync(action).is_err()
+                    || data_of(&host.state(), id) != Some(target.as_str())
+                {
+                    records.defer(key);
+                    continue;
+                }
             }
-            let Some(with) = representative(&state, target) else {
-                records.defer(key);
-                continue;
-            };
-            let action = Action::ShareProfileData {
-                profile: id.clone(),
-                with,
-            };
-            if !state.settings.spaces_enabled
-                || records.held()
-                || host.dispatch_started_by_sync(action).is_err()
-                || data_of(&host.state(), id) != Some(*target)
+            if let Some(mode @ ("none" | "profile" | "all")) = row["topApps"].as_str()
+                && let Some(p) = state.profiles.get(id)
+                && p.top_apps_mode() != mode
+                && host
+                    .dispatch_started_by_sync(Action::UpdateProfile {
+                        profile: id.clone(),
+                        patch: state::ProfilePatch::top_apps(mode),
+                    })
+                    .is_err()
             {
                 records.defer(key);
             }
         }
-        let state = host.state();
-        if !state.settings.spaces_enabled || records.held() {
-            return false;
-        }
-        let mut names = state.settings.local_profile_names.clone();
-        let mut icons = state.settings.local_profile_icons.clone();
-        for (id, _, row, key) in updates {
-            if representative(&state, id.as_str()).is_some() {
-                for (field, map) in [("name", &mut names), ("icon", &mut icons)] {
+        host.update_state(|state| {
+            if !state.settings.spaces_enabled || records.held() {
+                return (None, false);
+            }
+            let mut next = state.clone();
+            let settings = Arc::make_mut(&mut next.settings);
+            for (id, _, row, key) in &updates {
+                if !has_profile(state, id.as_str()) {
+                    if independent_id(id.as_str()) {
+                        records.defer(key);
+                    }
+                    continue;
+                }
+                for (field, map) in [
+                    ("name", &mut settings.local_profile_names),
+                    ("icon", &mut settings.local_profile_icons),
+                ] {
                     match row.get(field) {
                         Some(Value::String(text))
                             if !text.trim().is_empty()
@@ -208,27 +316,7 @@ impl Adapter for ProfileConfig {
                     }
                 }
             }
-            if let Some(mode @ ("none" | "profile" | "all")) = row["topApps"].as_str()
-                && let Some(p) = state.profiles.get(&id)
-                && p.top_apps_mode() != mode
-                && host
-                    .dispatch_started_by_sync(Action::UpdateProfile {
-                        profile: id,
-                        patch: state::ProfilePatch::top_apps(mode),
-                    })
-                    .is_err()
-            {
-                records.defer(key);
-            }
-        }
-        (names == state.settings.local_profile_names && icons == state.settings.local_profile_icons)
-            || host
-                .dispatch_started_by_sync(Action::UpdateSettings {
-                    patch: SettingsPatch::new()
-                        .set("localProfileNames", names)
-                        .set("localProfileIcons", icons),
-                    from_sync: false,
-                })
-                .is_ok()
+            ((next.settings != state.settings).then_some(next), true)
+        }) == Some(true)
     }
 }

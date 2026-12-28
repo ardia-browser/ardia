@@ -103,7 +103,7 @@ impl AppCoordinator {
 
     fn forget_cleared_closed_pages(
         &self,
-        profile: &ProfileId,
+        engine: &str,
         request: &ClearBrowsingData,
         before: Option<&History>,
     ) {
@@ -113,7 +113,12 @@ impl AppCoordinator {
                 until: request.started_at,
                 before,
             };
-            self.forget_closed_pages(profile, removed);
+            let syncs = crate::sync_engine::ui_bridge::open_tabs_sync(self);
+            self.store().edit(|state| {
+                let mut next = state.clone();
+                state::closed::forget_engine_pages(&mut next, engine, removed, &syncs)
+                    .then_some((next, ()))
+            });
             self.store().flush_soon();
         }
     }
@@ -304,8 +309,8 @@ impl AppCoordinator {
                 && !history_refused
                 && let Some(me) = me.upgrade()
             {
-                me.forget_cleared_closed_pages(&profile, &request, visits.as_deref());
-                me.forget_visits_between(&profile, request.since, request.started_at);
+                me.forget_cleared_closed_pages(&carry_profile, &request, visits.as_deref());
+                me.forget_visits_between(carry_profile, request.since, request.started_at);
                 me.store().flush_soon();
             }
             let icons_cleared = match me.upgrade().map(|me| me.clear_stored_icons()) {

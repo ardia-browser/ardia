@@ -1,5 +1,5 @@
 use super::*;
-use crate::profile_circles::{Destination, data_of, sharing_profiles};
+use crate::profile_circles::{Destination, sharing_profiles};
 
 impl Tx<'_> {
     pub(super) fn prune_profile_config(&mut self) {
@@ -13,22 +13,51 @@ impl Tx<'_> {
             &mut settings.local_profile_icons,
         ] {
             let old = map.len();
-            map.retain(|id, _| owners.contains(id.as_str()));
+            map.retain(|id, _| {
+                owners.contains(id.as_str())
+                    || self.s.persisted.unassigned_profiles.contains_key(id)
+            });
             if map.len() != old {
                 self.out.changes.note(Topics::SETTINGS, false);
             }
         }
     }
 
-    pub(super) fn prepare_spaces(&mut self, at_launch: bool) {
+    pub(super) fn prepare_spaces(&mut self) {
         if self.s.settings.spaces_enabled {
-            if let Some(config) = self.s.paused_spaces.take() {
-                config.restore(self.s, at_launch);
-                self.out.changes.note(Topics::PROFILES, false);
-            }
             self.join_container_lists();
             self.prune_profile_config();
         }
+    }
+
+    pub(super) fn keep_profile(&mut self, id: &ProfileId) {
+        if sharing_profiles(self.s, id).is_empty() {
+            let p = &self.s.profiles[id];
+            Arc::make_mut(&mut self.s.persisted)
+                .unassigned_profiles
+                .insert(p.data_key().into(), p.containers.clone());
+        }
+    }
+
+    pub(super) fn create_data_profile(&mut self, name: String) -> Result<ProfileId, ActionError> {
+        if !self.s.settings.spaces_enabled || name.trim().is_empty() {
+            return Err(ActionError::Invalid(
+                "Profile needs a name and Spaces enabled",
+            ));
+        }
+        let tag = crate::sync_engine::sync_core::new_file_id()
+            .map_err(|_| ActionError::Invalid("Could not create profile ID"))?;
+        let id = ProfileId::new(format!("dp-{tag}"));
+        Arc::make_mut(&mut self.s.persisted)
+            .unassigned_profiles
+            .insert(id.to_string(), crate::profiles::default_containers(&id));
+        Arc::make_mut(&mut self.s.settings)
+            .local_profile_names
+            .insert(id.to_string(), name);
+        self.out
+            .changes
+            .note(Topics::SETTINGS | Topics::PROFILES, false);
+        Ok(id)
     }
 
     pub(super) fn move_space(
@@ -36,29 +65,25 @@ impl Tx<'_> {
         id: &ProfileId,
         target: Destination,
     ) -> Result<(), ActionError> {
-        if !self.s.settings.spaces_enabled || !self.s.profiles.contains_key(id) {
+        if !target.available(self.s, id) {
             return Err(ActionError::Invalid("Space is unavailable"));
         }
-        let with = match target {
-            Destination::Existing(with) => with,
-            Destination::New(name) => {
-                let new = self.create_profile("New Space", None, None, None)?;
-                self.out.changes.note(Topics::SETTINGS, false);
-                Arc::make_mut(&mut self.s.settings)
-                    .local_profile_names
-                    .insert(new.to_string(), name);
-                new
+        let owner = match target {
+            Destination::Existing(key) => key,
+            Destination::Synced(key) => {
+                if !crate::profile_circles::has_profile(self.s, key.as_str()) {
+                    Arc::make_mut(&mut self.s.persisted)
+                        .unassigned_profiles
+                        .insert(key.to_string(), crate::profiles::default_containers(&key));
+                }
+                key
             }
+            Destination::New(name) => self.create_data_profile(name)?,
         };
-        let owner =
-            data_of(self.s, &with).ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
-        if self.s.profiles[id].data_key() == owner {
+        if self.s.profiles[id].data_key() == owner.as_str() {
             return Ok(());
         }
-        if sharing_profiles(self.s, id).is_empty() {
-            let blank = self.create_profile("New Space", None, None, None)?;
-            self.share_profile_data(&blank, id)?;
-        }
-        self.share_profile_data(id, &with)
+        self.keep_profile(id);
+        self.bind_profile(id, owner.as_str())
     }
 }

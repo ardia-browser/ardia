@@ -353,7 +353,8 @@ impl Tx<'_> {
 
     pub(super) fn clear_history(
         &mut self,
-        profile: ProfileId,
+        engine: String,
+        profile: Option<ProfileId>,
         since: Option<Millis>,
         until: Millis,
     ) -> Result<(), ActionError> {
@@ -362,8 +363,11 @@ impl Tx<'_> {
             until,
             before: None,
         };
-        self.forget_closed(&profile, removed);
+        if crate::closed::forget_engine_pages(self.s, &engine, removed, &|_| true) {
+            self.out.changes.note(Topics::CLOSED, false);
+        }
         self.drop_history_ranges(
+            engine,
             profile,
             Some(vec![(since.unwrap_or(Millis::MIN), until)]),
             false,
@@ -372,15 +376,17 @@ impl Tx<'_> {
 
     pub(super) fn drop_history_ranges(
         &mut self,
-        profile: ProfileId,
+        engine: String,
+        profile: Option<ProfileId>,
         ranges: Option<Vec<(Millis, Millis)>>,
         wipe_cache: bool,
     ) -> Result<(), ActionError> {
-        let (histories, engine) = self.history_mut(&profile);
+        self.out.changes.note(Topics::HISTORY, false);
+        let histories = Arc::make_mut(&mut self.s.history);
         if wipe_cache {
             histories.wiped(engine.clone());
         }
-        histories.forget(engine, |history| match &ranges {
+        histories.forget(engine.clone(), |history| match &ranges {
             None => history.clear(),
             Some(ranges) => {
                 for &(since, until) in ranges {
@@ -388,17 +394,23 @@ impl Tx<'_> {
                 }
             }
         });
-        super::changes::push_unique(&mut self.out.changes.history_deleted_profiles, &profile);
-        self.edit_typed_redirects(&profile, |list, engine| {
-            let Some(ranges) = ranges else {
-                return list.forget(engine);
-            };
-            let mut changed = false;
-            for (since, until) in ranges {
-                changed |= list.clear_between(engine, Some(since), until);
+        if let Some(profile) = profile {
+            super::changes::push_unique(&mut self.out.changes.history_deleted_profiles, &profile);
+        }
+        let redirects = Arc::make_mut(&mut self.s.typed_redirects);
+        let changed = match ranges {
+            None => redirects.forget(&engine),
+            Some(ranges) => {
+                let mut changed = false;
+                for (since, until) in ranges {
+                    changed |= redirects.clear_between(&engine, Some(since), until);
+                }
+                changed
             }
-            changed
-        });
+        };
+        if changed {
+            self.out.changes.note(Topics::TYPED_REDIRECTS, false);
+        }
         Ok(())
     }
 

@@ -18,6 +18,7 @@ impl Tx<'_> {
             !id.as_str().is_empty()
                 && !id.is_incognito()
                 && !self.s.profiles.contains_key(*id)
+                && !crate::profile_circles::has_profile(self.s, id.as_str())
                 && !self
                     .s
                     .persisted
@@ -118,12 +119,16 @@ impl Tx<'_> {
         Ok(())
     }
 
-    pub(super) fn delete_profile(&mut self, id: &ProfileId) -> Result<(), ActionError> {
+    pub(super) fn delete_profile(
+        &mut self,
+        id: &ProfileId,
+        keep_data: bool,
+    ) -> Result<(), ActionError> {
         if !self.s.profiles.contains_key(id) {
             return Err(ActionError::NoProfile(id.to_string()));
         }
-        if self.s.settings.spaces_enabled && crate::profile_circles::owns_shared_data(self.s, id) {
-            return Err(ActionError::Invalid("Other Spaces still use this profile"));
+        if keep_data && !self.s.settings.spaces_enabled {
+            return Err(ActionError::Invalid("Spaces are off"));
         }
         let order: Vec<ProfileId> = self
             .s
@@ -197,7 +202,7 @@ impl Tx<'_> {
             .collect();
         self.remove_tabs(&doomed, false);
         let engine = self.s.engine_profile(id);
-        let engine_left = !order.iter().any(|p| self.s.engine_profile(p) == engine);
+        let engine_left = !keep_data && !order.iter().any(|p| self.s.engine_profile(p) == engine);
         if self.s.groups.values().any(|g| g.profile_id == *id) {
             let kept: groups::Groups = self
                 .s
@@ -208,7 +213,11 @@ impl Tx<'_> {
                 .collect();
             self.set_groups(kept);
         }
-        self.note_data_to_delete(id);
+        if keep_data {
+            self.keep_profile(id);
+        } else {
+            self.note_data_to_delete(id);
+        }
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
         self.prune_profile_config();
@@ -381,12 +390,9 @@ impl Tx<'_> {
             }
             let (was_zoom, page_zoom) = (self.s.settings.page_zoom(), settings.page_zoom());
             let toggled = settings.spaces_enabled != self.s.settings.spaces_enabled;
-            if toggled && !settings.spaces_enabled {
-                self.s.paused_spaces = Some(crate::persistence::profile_config::capture(self.s));
-            }
             self.s.settings = Arc::new(settings);
             if toggled {
-                self.prepare_spaces(false);
+                self.prepare_spaces();
             }
             self.s.settings_meta = Arc::new(meta);
             self.out.changes.note(Topics::SETTINGS, false);

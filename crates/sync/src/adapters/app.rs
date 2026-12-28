@@ -222,20 +222,17 @@ impl Adapter for SharedDataAdapter {
         let state = self.cx.view.state();
         let all = self.cx.doc.lock().profiles.clone();
         let mut values = IndexMap::new();
-        let mut detached = HashSet::new();
         for (id, link) in &all {
             let space = ProfileId::new(id.as_str());
             if !super::profile_config::active(link) || !state.profiles.contains_key(&space) {
                 continue;
             }
             let key = format!("{SHARE}{}", link.sync_id);
-            let mirror =
-                state.settings.spaces_enabled && self.cx.configured.contains(&link.sync_id);
+            if self.cx.configured.contains(&link.sync_id) {
+                continue;
+            }
             let owner = state.profiles[&space].data_id.as_ref();
             if owner.is_none() || state::profile_circles::owns_shared_data(&state, &space) {
-                if mirror && cx.known(&key) {
-                    detached.insert(key);
-                }
                 continue;
             }
             let Some(owner) = owner.filter(|owner| {
@@ -246,11 +243,11 @@ impl Adapter for SharedDataAdapter {
                 continue;
             };
             let removed_elsewhere = cx.known(&key) && cx.remote(&key).is_some_and(Value::is_null);
-            if mirror || removed_elsewhere || !cx.known(&key) {
+            if removed_elsewhere || !cx.known(&key) {
                 values.insert(key, json!({ "o": all[owner].sync_id }));
             }
         }
-        Some(profile_extraction(values, &self.cx, cx, detached))
+        Some(profile_extraction(values, &self.cx, cx, HashSet::new()))
     }
 
     fn apply(
@@ -296,6 +293,7 @@ impl Adapter for ProfilesAdapter {
                     && state.profiles.contains_key(&ProfileId::new(owner.as_str()))
             });
             if shares_synced
+                && !self.cx.configured.contains(&link.sync_id)
                 && !state::profile_circles::owns_shared_data(&state, &id)
                 && !cx.known(&format!("{SHARE}{}", link.sync_id))
             {
@@ -552,6 +550,9 @@ impl Adapter for ProfileFlagAdapter {
                 continue;
             };
             let key = format!("{prefix}{}", link.sync_id);
+            if matches!(self.flag, Flag::TopApps) && self.cx.configured.contains(&link.sync_id) {
+                continue;
+            }
             let on = self.on(profile);
             let unapplied = cx.known(&key)
                 && cx.remote(&key).is_some_and(|v| {

@@ -2,9 +2,9 @@ use crate::actions::{Action, ActionError, ChangeSet, Outcome, Topics};
 use crate::ids::{IdGen, TabId, WindowId};
 use crate::model::Millis;
 use crate::persistence::DataDir;
+use crate::persistence::documents;
 use crate::persistence::pin_guard::{PinBackupOutcome, PinBackupStats, PinGuard};
 use crate::persistence::session::{self, LoadOptions, LoadReport, SessionFiles};
-use crate::persistence::{documents, profile_config};
 use crate::state::BrowserState;
 use ::platform::scheduling::BackgroundThread;
 use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
@@ -210,15 +210,7 @@ pub fn load_state(
                         .collect()
                 })
                 .ok();
-            let profiles = profile_config::read(dir).ok();
-            let mut loaded = session::load(dir, options, now, |data| {
-                let config = match &profiles {
-                    Some(profile_config::Stored::Current(saved)) => Some(saved.clone()),
-                    _ => None,
-                };
-                BrowserState::hydrate_with_profiles(data, now, config)
-            });
-            loaded.files.profile_config = profiles;
+            let loaded = session::load(dir, options, now, |data| BrowserState::hydrate(data, now));
             let downloads = match downloads {
                 Some(handle) => handle
                     .join()
@@ -304,7 +296,6 @@ impl BrowserStore {
     pub fn open(dir: DataDir, options: LoadOptions) -> std::io::Result<(BrowserStore, LoadReport)> {
         let now = now_ms();
         let (state, report, files) = load_state(&dir, options, now);
-        let seed_profiles = state.settings.spaces_enabled && files.needs_profiles();
         let shared = Self::with_shared(
             state,
             IdGen::new(now),
@@ -321,7 +312,7 @@ impl BrowserStore {
             persister: Some(persister),
             clock: Box::new(now_ms),
         };
-        store.save_at_launch(&dir, &report, seed_profiles);
+        store.save_a_restored_copy(&dir, &report);
         Ok((store, report))
     }
 

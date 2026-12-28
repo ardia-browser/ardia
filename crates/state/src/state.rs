@@ -51,7 +51,6 @@ impl FastLookups {
 #[derive(Clone, Debug, Default)]
 pub struct BrowserState {
     pub profiles: Arc<ProfileMap>,
-    pub(crate) paused_spaces: Option<Arc<crate::persistence::profile_config::Config>>,
     pub profile_order: Arc<Vec<ProfileId>>,
     pub windows: Arc<WindowMap>,
     pub window_order: Arc<Vec<WindowId>>,
@@ -222,15 +221,7 @@ impl BrowserState {
         Self::hydrate(data, now).0
     }
 
-    pub fn hydrate(data: SessionData, now: Millis) -> (BrowserState, usize) {
-        Self::hydrate_with_profiles(data, now, None)
-    }
-
-    pub(crate) fn hydrate_with_profiles(
-        mut data: SessionData,
-        now: Millis,
-        paused_spaces: Option<Arc<crate::persistence::profile_config::Config>>,
-    ) -> (BrowserState, usize) {
+    pub fn hydrate(mut data: SessionData, now: Millis) -> (BrowserState, usize) {
         let mut discarded = relisted::relist(&mut data, now);
         let mut profiles: ProfileMap = data
             .profiles
@@ -377,6 +368,23 @@ impl BrowserState {
         data.pin_choices.retain(|id, _| keep_profile(id));
         data.pin_sync.retain(|id, _| keep_profile(id));
         let persisted = Persisted {
+            unassigned_profiles: data
+                .extra
+                .shift_remove("unassignedProfiles")
+                .and_then(|v| serde_json::from_value::<IndexMap<String, Value>>(v).ok())
+                .into_iter()
+                .flatten()
+                .filter_map(|(key, value)| {
+                    if key.is_empty()
+                        || ProfileId::new(&key).is_incognito()
+                        || crate::downloads::saved_profile_folder(&key).is_none()
+                        || profiles.values().any(|p| p.data_key() == key)
+                    {
+                        return None;
+                    }
+                    Some((key, serde_json::from_value(value).ok()?))
+                })
+                .collect(),
             orphaned_profile_data: data.orphaned_profile_data,
             data_to_delete: data.data_to_delete,
             deletions_wait: data.deletions_wait,
@@ -393,7 +401,6 @@ impl BrowserState {
             row_tables: data.row_tables,
         };
         let state = BrowserState {
-            paused_spaces,
             last_profile_id: data.last_profile_id.filter(|p| profiles.contains_key(p)),
             profiles: Arc::new(profiles),
             profile_order: Arc::new(profile_order),
@@ -1175,6 +1182,12 @@ impl BrowserState {
                 .map(|s| Value::from(s.as_str()))
                 .collect(),
         );
+        if !self.persisted.unassigned_profiles.is_empty() {
+            out.insert(
+                "unassignedProfiles".into(),
+                to_json(&self.persisted.unassigned_profiles),
+            );
+        }
         out.extend(ProfileDataToDelete::entry(&self.persisted.data_to_delete));
         out.extend(LeftHistory::entry(&self.closed.left_histories));
         out.insert("settings".into(), self.settings.to_value());

@@ -247,14 +247,20 @@ impl AppCoordinator {
                     urls.iter().any(|url| same_entry(page, url))
                 });
             }
+            Action::ClearEngineHistory(engine, ..) => {
+                self.forget_engine_pages_before(engine, |_| true)
+            }
             Action::ClearHistory { profile, .. } => self.forget_pages_before(profile, |_| true),
             _ => {}
         }
     }
 
     pub(crate) fn forget_pages_before(&self, profile: &ProfileId, deleted: impl Fn(&str) -> bool) {
+        self.forget_engine_pages_before(&self.store().snapshot().engine_profile(profile), deleted);
+    }
+
+    fn forget_engine_pages_before(&self, cleared: &str, deleted: impl Fn(&str) -> bool) {
         let state = self.store().snapshot();
-        let cleared = state.engine_profile(profile);
         let mut emptied = Vec::new();
         {
             let mut bridge = self.bridge.lock();

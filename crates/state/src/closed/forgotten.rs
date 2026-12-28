@@ -73,7 +73,16 @@ pub fn forget_removed_pages(
     open_tabs_sync: &dyn Fn(&ProfileId) -> bool,
 ) -> bool {
     let engine = state.engine_profile(profile);
-    let history: Option<&History> = state.history.get(&engine).map(|h| &**h);
+    forget_engine_pages(state, &engine, removed, open_tabs_sync)
+}
+
+pub fn forget_engine_pages(
+    state: &mut BrowserState,
+    engine: &str,
+    removed: Removed<'_>,
+    open_tabs_sync: &dyn Fn(&ProfileId) -> bool,
+) -> bool {
+    let history: Option<&History> = state.history.get(engine).map(|h| &**h);
     let pages: HashSet<_> = match removed {
         Removed::Pages(urls) => urls.iter().map(|url| page_key(url)).collect(),
         Removed::Visited { .. } => HashSet::new(),

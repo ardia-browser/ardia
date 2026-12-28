@@ -885,9 +885,25 @@ impl<'a> Tx<'a> {
                 Ok(())
             }
             Action::UpdateProfile { profile, patch } => self.update_profile(&profile, patch),
+            Action::CreateSpaceAs {
+                id,
+                name,
+                color,
+                owner,
+            } => {
+                if !self.s.settings.spaces_enabled
+                    || !crate::profile_circles::has_profile(self.s, &owner)
+                {
+                    return Err(ActionError::Invalid("Profile is unavailable"));
+                }
+                let space = self.create_profile(&name, color, None, Some(&id))?;
+                self.bind_profile(&space, &owner)
+            }
+            Action::CreateDataProfile(name) => self.create_data_profile(name).map(|_| ()),
+            Action::DeleteSpace(profile) => self.delete_profile(&profile, true),
             Action::MoveSpace(profile, target) => self.move_space(&profile, target),
             Action::ShareProfileData { profile, with } => self.share_profile_data(&profile, &with),
-            Action::DeleteProfile { profile } => self.delete_profile(&profile),
+            Action::DeleteProfile { profile } => self.delete_profile(&profile, false),
             Action::CreateContainer {
                 profile,
                 name,
@@ -995,12 +1011,26 @@ impl<'a> Tx<'a> {
                 profile,
                 ranges,
                 wipe_cache,
-            } => self.drop_history_ranges(profile, ranges, wipe_cache),
+            } => self.drop_history_ranges(
+                self.s.engine_profile(&profile),
+                Some(profile),
+                ranges,
+                wipe_cache,
+            ),
+            Action::ClearEngineHistory(engine, since, until) => {
+                let owner = self
+                    .s
+                    .profile_order
+                    .iter()
+                    .find(|id| self.s.engine_profile(id) == engine)
+                    .cloned();
+                self.clear_history(engine, owner, since, until)
+            }
             Action::ClearHistory {
                 profile,
                 since,
                 until,
-            } => self.clear_history(profile, since, until),
+            } => self.clear_history(self.s.engine_profile(&profile), Some(profile), since, until),
             Action::RecordTypedRedirect {
                 profile,
                 url,
@@ -1085,7 +1115,7 @@ impl BrowserState {
         let empty = BrowserState::default();
         let ids = IdGen::with_launch(format!("{}s", crate::ids::to_base36(now.max(0) as u64)));
         let mut tx = Tx::new(&mut self, now, &ids);
-        tx.prepare_spaces(true);
+        tx.prepare_spaces();
         tx.restore_window_pins();
         tx.window_restore = Some(WindowRestore::Session);
         tx.settle_pins_at_load(&empty);

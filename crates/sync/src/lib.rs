@@ -1832,6 +1832,9 @@ impl SyncEngine {
             }
         }
         let mut pending = config_pending + inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
+        if !retiring {
+            pending += self.sync_independent_profiles(inner, vault, &cx, force_passwords)?;
+        }
         let links_now = inner.doc.lock().profiles.clone();
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());

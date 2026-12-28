@@ -62,9 +62,10 @@ pub fn selected_group<'a>(
     groups: &'a [DataGroup],
     share_with: Option<&ProfileId>,
 ) -> Option<&'a DataGroup> {
-    share_with
-        .and_then(|id| groups.iter().find(|g| g.profile_ids.contains(id)))
-        .or_else(|| groups.first())
+    match share_with {
+        Some(id) => groups.iter().find(|g| g.data_id == id.as_str()),
+        None => groups.first(),
+    }
 }
 
 pub fn color_stack(colors: &[Hsla], dark: bool, diameter: f32) -> AnyElement {
@@ -153,7 +154,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            selected_group(&groups, Some(&ProfileId::new("c"))).map(|g| g.data_id.as_str()),
+            selected_group(&groups, Some(&ProfileId::new("b"))).map(|g| g.data_id.as_str()),
             Some("b")
         );
         assert_eq!(

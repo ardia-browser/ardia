@@ -26,11 +26,7 @@ pub fn space_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     let profile = &state.profiles[&id];
     let owner = profile.data_key().to_owned();
     let mode = profile.top_apps_mode();
-    let switching = if profile_circles::sharing_profiles(&state, &id).is_empty() {
-        "Switching reloads tabs and leaves an empty Space in the old profile."
-    } else {
-        "Switching reloads tabs using the new profile’s sign-ins."
-    };
+    let switching = "Switching reloads tabs using the new profile’s sign-ins.";
     let name = profile_circles::local_name(&state, &owner);
     let space = id.clone();
     let profiles = menu(
@@ -42,7 +38,7 @@ pub fn space_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         move || {
             let mut items = Vec::new();
             for group in profile_circles::data_groups(&state) {
-                let target = profile_circles::Destination::Existing(group.profile_ids[0].clone());
+                let target = profile_circles::Destination::Existing(ProfileId::new(&group.data_id));
                 let action = Action::MoveSpace(space.clone(), target);
                 let name = profile_circles::local_name(&state, &group.data_id);
                 items.push(PopUpChoice::raw(
@@ -152,11 +148,22 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     };
     let spaces = Some(list_of(&names, "and"));
     let buttons = Some(actions.into_any_element());
-    vec![
+    let mut rows = vec![
         select,
         row("identity-spaces", "Spaces", spaces, None),
         row("identity-actions", "Profile data", None, buttons),
-    ]
+    ];
+    for key in state.persisted.unassigned_profiles.keys() {
+        rows.push(extra_row(
+            p,
+            format!("unused-{key}").into(),
+            None,
+            profile_circles::local_name(state, key).into(),
+            Some(t("No Spaces").into()),
+            None,
+        ));
+    }
+    rows
 }
 
 pub(super) fn identity_pills(
@@ -166,8 +173,8 @@ pub(super) fn identity_pills(
     let state = &view.state;
     profile_circles::data_groups(state)
         .into_iter()
-        .map(|group| {
-            let id = &group.profile_ids[0];
+        .filter_map(|group| {
+            let id = group.profile_ids.first()?;
             if selected
                 .as_ref()
                 .is_some_and(|key| group.profile_ids.contains(key))
@@ -182,7 +189,7 @@ pub(super) fn identity_pills(
                 .get(&group.data_id)
                 .cloned();
             pill.switcher_dot = false;
-            Arc::new(pill)
+            Some(Arc::new(pill))
         })
         .collect()
 }
@@ -210,16 +217,8 @@ pub fn description(view: &SettingsWindowView, id: &str) -> Option<String> {
             "History, cookies, site data and cached files for this profile."
         }
         "profiles.deleteProfile" if spaces && only => "You can't delete your only Space.",
-        "profiles.deleteProfile"
-            if spaces && profile_circles::owns_shared_data(state, &profile) =>
-        {
-            "Other Spaces depend on this Space for their browsing data. Remove them first."
-        }
-        "profiles.deleteProfile" if spaces && sharing => {
-            "Removes this Space and its tabs. Your profile stays."
-        }
         "profiles.deleteProfile" if spaces => {
-            "This is the last Space in this profile. To remove both, go to Profiles."
+            "Removes this Space and its tabs. Your profile stays."
         }
         "profiles.deleteProfile" if only => "You can't delete your only profile.",
         "profiles.deleteProfile" if sharing => "Removes its tabs. The data it shares stays.",

@@ -181,7 +181,7 @@ impl SettingsWindowView {
             return;
         };
         self.close_sheets(window, cx);
-        let mut state = self.host.store().snapshot();
+        let state = self.host.store().snapshot();
         let owner = match edit {
             ProfileEdit::Name(profile) => {
                 self.host.dispatch(rename_action(profile, name));
@@ -201,14 +201,8 @@ impl SettingsWindowView {
                 owner
             }
             ProfileEdit::Create => {
-                let Some(new) =
-                    crate::profiles::create_profile(&*self.host, "New Space".into(), None)
-                else {
-                    return;
-                };
-                state = self.host.store().snapshot();
-                self.profile = Some(new.clone());
-                new.to_string()
+                self.host.dispatch(Action::CreateDataProfile(name));
+                return;
             }
         };
         let mut names = state.settings.local_profile_names.clone();

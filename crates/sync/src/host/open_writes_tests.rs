@@ -161,6 +161,16 @@ fn a_write_without_an_answer_stays_open_until_the_engine_answers_or_drops_it() {
     }
     assert_eq!(open(&here), [true; 3]);
     assert_eq!(open(&other), [false; 3]);
+    let shared = crate::rebase_tests::create_profile(&engine.store, "Shared");
+    engine
+        .store
+        .dispatch(Action::ShareProfileData {
+            profile: shared.clone(),
+            with: here.clone(),
+        })
+        .unwrap();
+    assert_eq!(open(&shared), [true; 3]);
+    assert!(send(&shared, String::new(), "ac_history_add").is_none());
     let sent = [
         "ac_history_delete_urls",
         "ac_extensions_sync_apply",

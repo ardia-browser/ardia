@@ -461,6 +461,14 @@ pub enum Action {
         profile: ProfileId,
         patch: ProfilePatch,
     },
+    CreateSpaceAs {
+        id: ProfileId,
+        name: String,
+        color: Option<ProfileColor>,
+        owner: String,
+    },
+    CreateDataProfile(String),
+    DeleteSpace(ProfileId),
     MoveSpace(ProfileId, crate::profile_circles::Destination),
     ShareProfileData {
         profile: ProfileId,
@@ -610,6 +618,7 @@ pub enum Action {
         ranges: Option<Vec<(Millis, Millis)>>,
         wipe_cache: bool,
     },
+    ClearEngineHistory(String, Option<Millis>, Millis),
     ClearHistory {
         profile: ProfileId,
         since: Option<Millis>,

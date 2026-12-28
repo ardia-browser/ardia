@@ -44,12 +44,6 @@ pub(super) fn save_dirty(
             Ok(outcome) => {
                 pin_backup = outcome;
                 let json = state.session_json();
-                note(
-                    files
-                        .save_profiles(state, now)
-                        .map_err(|e| format!("profile configuration: {e}")),
-                    &mut failed.session,
-                );
                 match files.write_session(&json, now) {
                     Ok(wrote) => {
                         session_saved = Some(if wrote {

@@ -520,30 +520,40 @@ impl Tx<'_> {
         id: &ProfileId,
         with: &ProfileId,
     ) -> Result<(), ActionError> {
-        let source = self
-            .s
-            .profiles
-            .get(with)
-            .ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
-        let key = source.data_key();
+        let owner = crate::profile_circles::data_of(self.s, with)
+            .ok_or_else(|| ActionError::NoProfile(with.to_string()))?
+            .to_owned();
+        self.bind_profile(id, &owner)
+    }
+
+    pub(super) fn bind_profile(&mut self, id: &ProfileId, key: &str) -> Result<(), ActionError> {
         if self.s.profiles.get(id).is_some_and(|p| p.data_key() == key) {
             return Ok(());
         }
         let before = self.s.engine_profile(id);
-        let after = source.engine_profile();
         let data_id = (key != id.as_str()).then(|| key.to_owned());
-        let containers = self
-            .s
-            .settings
-            .spaces_enabled
-            .then(|| source.containers.clone());
+        let containers = if self.s.settings.spaces_enabled {
+            self.s
+                .profiles
+                .values()
+                .find(|p| p.data_key() == key)
+                .map(|p| p.containers.clone())
+                .or_else(|| {
+                    Arc::make_mut(&mut self.s.persisted)
+                        .unassigned_profiles
+                        .shift_remove(key)
+                })
+        } else {
+            None
+        };
         let profile = self.profile_mut(id)?;
         profile.data_id = data_id;
         if let Some(containers) = containers {
             profile.containers = containers;
             self.assign_containers(None, |t| &t.profile_id == id);
         }
-        if engine_profile_of_folder(&before) != engine_profile_of_folder(&after) {
+        if engine_profile_of_folder(&before) != engine_profile_of_folder(&self.s.engine_profile(id))
+        {
             Arc::make_mut(&mut self.s.settings)
                 .extension_search_engines
                 .retain(|e| e.profile != id.as_str());

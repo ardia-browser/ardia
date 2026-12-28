@@ -419,7 +419,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
             })
             .collect(),
     };
-    super::profile_config::infer_containers(&mut data, infer_containers);
+    unchanged::infer_containers(&mut data, infer_containers);
     (data, dropped)
 }
 
@@ -698,7 +698,6 @@ pub struct SessionFiles {
     recovering: bool,
     premigration: Option<String>,
     next_daily_check: Millis,
-    pub(crate) profile_config: Option<super::profile_config::Stored>,
     written: crate::persistence::written::Written,
     unlisted: unlisted::Unlisted,
 }
@@ -716,7 +715,6 @@ impl SessionFiles {
             recovering: false,
             premigration: None,
             next_daily_check: 0,
-            profile_config: None,
             written: Default::default(),
             unlisted: Default::default(),
         }

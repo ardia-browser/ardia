@@ -4,7 +4,38 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
     Existing(ProfileId),
+    Synced(ProfileId),
     New(String),
+}
+
+impl Destination {
+    pub fn available(&self, state: &BrowserState, space: &ProfileId) -> bool {
+        state.settings.spaces_enabled
+            && state.profiles.contains_key(space)
+            && match self {
+                Self::Existing(key) => has_profile(state, key.as_str()),
+                Self::Synced(key) => {
+                    independent_id(key.as_str())
+                        && !state.profiles.contains_key(key)
+                        && !state
+                            .persisted
+                            .orphaned_profile_data
+                            .iter()
+                            .any(|id| id == key.as_str())
+                }
+                Self::New(name) => !name.trim().is_empty(),
+            }
+    }
+
+    pub fn changes(&self, state: &BrowserState, space: &ProfileId) -> bool {
+        self.available(state, space)
+            && match self {
+                Self::Existing(key) | Self::Synced(key) => {
+                    data_of(state, space) != Some(key.as_str())
+                }
+                Self::New(_) => true,
+            }
+    }
 }
 
 pub fn data_of<'a>(state: &'a BrowserState, id: &ProfileId) -> Option<&'a str> {
@@ -34,6 +65,14 @@ pub fn data_groups(state: &BrowserState) -> Vec<DataGroup> {
         });
         group.profile_ids.push(p.id.clone());
     }
+    if state.settings.spaces_enabled {
+        for owner in state.persisted.unassigned_profiles.keys() {
+            groups.entry(owner).or_insert_with(|| DataGroup {
+                data_id: owner.clone(),
+                profile_ids: Vec::new(),
+            });
+        }
+    }
     groups.into_values().collect()
 }
 
@@ -54,18 +93,21 @@ pub fn owns_shared_data(state: &BrowserState, id: &ProfileId) -> bool {
 }
 
 pub fn can_delete_profile(state: &BrowserState, id: &ProfileId) -> bool {
-    let Some(owner) = data_of(state, id) else {
-        return false;
-    };
-    let members = shared_with(state, id);
-    members.len() < state.profiles.len()
-        && !members
-            .iter()
-            .any(|member| member.as_str() != owner && owns_shared_data(state, member))
+    state.profiles.contains_key(id) && shared_with(state, id).len() < state.profiles.len()
 }
 
 pub fn can_delete_space(state: &BrowserState, id: &ProfileId) -> bool {
-    !owns_shared_data(state, id) && !sharing_profiles(state, id).is_empty()
+    state.profiles.len() > 1 && state.profiles.contains_key(id)
+}
+
+pub fn independent_id(id: &str) -> bool {
+    id.strip_prefix("dp-")
+        .is_some_and(crate::sync_engine::sync_core::is_tag)
+}
+
+pub fn has_profile(state: &BrowserState, owner: &str) -> bool {
+    state.persisted.unassigned_profiles.contains_key(owner)
+        || representative(state, owner).is_some()
 }
 
 pub fn local_name(state: &BrowserState, owner: &str) -> String {
@@ -75,8 +117,18 @@ pub fn local_name(state: &BrowserState, owner: &str) -> String {
         .get(owner)
         .cloned()
         .unwrap_or_else(|| {
-            let owners: indexmap::IndexSet<_> =
-                state.profiles.values().map(|p| p.data_key()).collect();
+            let owners: indexmap::IndexSet<_> = state
+                .profiles
+                .values()
+                .map(|p| p.data_key())
+                .chain(
+                    state
+                        .persisted
+                        .unassigned_profiles
+                        .keys()
+                        .map(String::as_str),
+                )
+                .collect();
             format!(
                 "Unnamed Profile {}",
                 owners.get_index_of(owner).unwrap_or(0) + 1
@@ -151,9 +203,10 @@ pub fn top_apps_description(state: &BrowserState, id: &ProfileId) -> String {
 mod tests {
     use super::*;
     use crate::actions::ProfilePatch;
-    use crate::persistence::{DataDir, Limits, profile_config::FILE, session::SESSION};
+    const FILE: &str = "profiles.json";
+    use crate::persistence::{DataDir, session::SESSION};
     use crate::{Action, BrowserStore, IdGen, settings::SettingsPatch};
-    use serde_json::{Value, json};
+    use serde_json::json;
     use std::time::Duration;
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -178,10 +231,6 @@ mod tests {
         let store = open(&dir);
         spaces(&store, true);
         (root, dir, store)
-    }
-
-    fn read(dir: &DataDir, file: &str) -> Value {
-        dir.read_json(file, Limits::DOCUMENT).unwrap().unwrap()
     }
 
     fn act(store: &BrowserStore, action: Action) -> crate::Outcome {
@@ -270,9 +319,9 @@ mod tests {
         }
         assert!(owns_shared_data(&state, &work));
         assert!(!owns_shared_data(&state, &side));
-        assert!(!can_delete_space(&state, &work));
+        assert!(can_delete_space(&state, &work));
         assert!(can_delete_space(&state, &side));
-        assert!(!can_delete_space(&state, &home));
+        assert!(can_delete_space(&state, &home));
         let settings = Arc::make_mut(&mut state.settings);
         settings
             .local_profile_names
@@ -286,118 +335,63 @@ mod tests {
     }
 
     #[test]
-    fn moving_the_parent_preserves_its_folder_and_recovers_its_name() {
-        let (mut initial, owner, side, home) = three_profiles();
-        let settings = Arc::make_mut(&mut initial.settings);
-        settings.spaces_enabled = true;
-        settings
-            .local_profile_names
-            .insert(owner.to_string(), "Personal".into());
-        let (_root, dir) = session(&initial);
-        let store = open(&dir);
-        let to_home = |id| Action::MoveSpace(id, Destination::Existing(home.clone()));
-        act(&store, to_home(owner.clone()));
+    fn moving_the_only_space_creates_no_placeholder_and_keeps_both_profiles() {
+        let (_root, dir, store) = with_spaces();
+        let id = ProfileId::default_profile();
+        let tab = open_tab(&store, &id, None);
+        act(
+            &store,
+            Action::MoveSpace(id.clone(), Destination::New("School".into())),
+        );
+        let state = restart(&dir, store).snapshot();
+        assert_eq!(state.profile_order.as_slice(), std::slice::from_ref(&id));
+        assert_eq!(state.tabs[&tab].profile_id, id);
+        assert_eq!(data_groups(&state).len(), 2);
+        assert_eq!(local_name(&state, state.profiles[&id].data_key()), "School");
+    }
+
+    #[test]
+    fn a_profile_can_have_zero_spaces_before_and_after_use() {
+        let (_root, dir, store) = with_spaces();
+        act(&store, Action::CreateDataProfile("School".into()));
+        let store = restart(&dir, store);
         let state = store.snapshot();
-        assert_eq!(state.profiles.len(), 3);
-        assert!(!can_delete_profile(&state, &home));
-        let delete = Action::DeleteProfile {
-            profile: owner.clone(),
-        };
-        assert!(store.dispatch(delete).is_err());
-        assert_eq!(state.engine_profile(&side), owner.as_str());
+        assert_eq!(state.profile_order.len(), 1);
+        let owner = state.persisted.unassigned_profiles.keys().next().unwrap();
+        let containers = &state.persisted.unassigned_profiles[owner];
+        assert_eq!(local_name(&state, owner), "School");
+        let id = create_profile(&store, "Class");
+        act(
+            &store,
+            Action::MoveSpace(id.clone(), Destination::Existing(ProfileId::new(owner))),
+        );
+        assert_eq!(store.snapshot().profiles[&id].containers, *containers);
+        act(&store, Action::DeleteSpace(id));
+        let saved = restart(&dir, store).snapshot();
+        assert_eq!(saved.persisted.unassigned_profiles[owner], *containers);
+        assert!(saved.persisted.data_to_delete.is_empty());
+        assert!(saved.persisted.orphaned_profile_data.is_empty());
+    }
+
+    #[test]
+    fn a_stale_profile_file_cannot_undo_a_saved_move() {
+        let (mut state, work, side, home) = three_profiles();
+        Arc::make_mut(&mut state.settings).spaces_enabled = true;
+        let (_root, dir) = session(&state);
+        let store = open(&dir);
+        act(
+            &store,
+            Action::MoveSpace(side.clone(), Destination::Existing(home.clone())),
+        );
         assert!(store.flush(WAIT));
         drop(store);
-        let saved = &read(&dir, FILE)["profiles"];
-        assert_eq!(saved[owner.as_str()]["parent"], side.as_str());
-        assert_eq!(saved[home.as_str()]["parent"], home.as_str());
-
-        let settings = Arc::make_mut(&mut initial.settings);
-        settings.spaces_enabled = false;
-        settings
-            .local_profile_names
-            .insert(owner.to_string(), "Stale".into());
-        dir.write_atomic(SESSION, initial.session_json().as_bytes())
-            .unwrap();
-        let store = open(&dir);
-        assert_eq!(store.snapshot().profiles[&owner].data_id, None);
-        spaces(&store, true);
-        let state = store.snapshot();
-        assert_eq!(state.profiles[&owner].data_key(), home.as_str());
-        assert_eq!(local_name(&state, owner.as_str()), "Personal");
-        act(&store, to_home(side));
-        let after = restart(&dir, store).snapshot();
-        assert_eq!(after.profiles.len(), 4);
-        assert!(representative(&after, owner.as_str()).is_some());
-    }
-
-    fn check_recovery(doc: &[u8], newer: bool) {
-        for at_launch in [false, true] {
-            let (_root, dir, mut store) = with_spaces();
-            dir.write_atomic(FILE, doc).unwrap();
-            if at_launch {
-                let tab = open_tab(&store, &ProfileId::default_profile(), None);
-                store = restart(&dir, store);
-                assert!(store.snapshot().tabs.contains_key(&tab));
-                assert!(store.flush(WAIT));
-                assert_eq!(dir.list("profiles-unreadable-").len(), usize::from(!newer));
-            }
-            let id = create_profile(&store, "Study");
-            let tab = open_tab(&store, &id, None);
-            let saved = restart(&dir, store).snapshot();
-            assert_eq!(saved.profiles[&id].name, "Study");
-            assert_eq!(saved.tabs[&tab].profile_id, id);
-            let backups = dir.list("profiles-unreadable-");
-            let kept = if newer {
-                assert!(backups.is_empty());
-                FILE
-            } else {
-                assert_eq!(
-                    read(&dir, FILE)["profiles"][id.as_str()]["parent"],
-                    id.as_str()
-                );
-                assert_eq!(backups.len(), 1);
-                &backups[0]
-            };
-            assert_eq!(dir.read(kept, 4096).unwrap().unwrap(), doc);
-        }
-    }
-
-    #[test]
-    fn damaged_profiles_are_kept_aside_and_new_profiles_survive_restart() {
-        for bad in [
-            "{",
-            "",
-            "{}",
-            r#"{"version":1,"profiles":[]}"#,
-            r#"{"version":1,"profiles":{"a":{"parent":"b","spaces":["a"]}}}"#,
-            r#"{"version":1,"profiles":{"a":{"parent":"a","spaces":["a","a"]}}}"#,
-            r#"{"version":1,"profiles":{"a":{"parent":"a","spaces":["a"]},"b":{"parent":"a","spaces":["a"]}}}"#,
-        ] {
-            check_recovery(bad.as_bytes(), false);
-        }
-        check_recovery(&[0xff], false);
-    }
-
-    #[test]
-    fn newer_profiles_stay_untouched_while_the_session_saves() {
-        for doc in [r#"{"version":2}"#, r#"{"version":2.0}"#] {
-            check_recovery(doc.as_bytes(), true);
-        }
-    }
-
-    #[test]
-    fn an_unwritable_profiles_file_does_not_block_session_saves() {
-        let (root, dir, store) = with_spaces();
-        std::fs::rename(root.path().join(FILE), root.path().join("old")).unwrap();
-        std::fs::create_dir(root.path().join(FILE)).unwrap();
-        for name in ["Study", "Work"] {
-            let id = create_profile(&store, name);
-            assert!(!store.flush(WAIT));
-            assert_eq!(read(&dir, SESSION)["profiles"][id.as_str()]["name"], name);
-        }
-        std::fs::remove_dir(root.path().join(FILE)).unwrap();
-        assert!(store.flush(WAIT));
-        assert_eq!(read(&dir, FILE)["profiles"].as_object().unwrap().len(), 3);
+        assert!(!dir.root().join(FILE).exists());
+        let old = json!({"version":1,"profiles":{"work":{"parent":work,"spaces":[work,side]}}});
+        dir.write_atomic(FILE, old.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            open(&dir).snapshot().profiles[&side].data_key(),
+            home.as_str()
+        );
     }
 
     #[test]
@@ -458,15 +452,6 @@ mod tests {
     }
 
     #[test]
-    fn an_enabled_legacy_session_seeds_profiles_without_an_edit() {
-        let (mut state, _, _, _) = three_profiles();
-        Arc::make_mut(&mut state.settings).spaces_enabled = true;
-        let (_root, dir) = session(&state);
-        assert!(open(&dir).flush(WAIT));
-        assert!(dir.exists(FILE));
-    }
-
-    #[test]
     fn disabling_spaces_before_the_next_save_keeps_the_latest_move() {
         for quit_while_off in [false, true] {
             let (state, _, side, home) = three_profiles();
@@ -484,39 +469,6 @@ mod tests {
             let saved = restart(&dir, store).snapshot();
             assert_eq!(saved.profiles[&side].data_key(), home.as_str());
         }
-    }
-
-    #[test]
-    fn spaces_seed_the_profile_file_and_leave_it_alone_while_disabled() {
-        let (state, work, side, home) = three_profiles();
-        let (_root, dir) = session(&state);
-        let store = open(&dir);
-        let file = dir.root().join(FILE);
-        assert!(!file.exists());
-        spaces(&store, true);
-        let original = std::fs::read(&file).unwrap();
-        assert_eq!(
-            read(&dir, FILE)["profiles"][work.as_str()]["spaces"],
-            json!(["work", "side"])
-        );
-        spaces(&store, false);
-        act(
-            &store,
-            setting("localProfileNames", json!({"work":"Stale"})),
-        );
-        assert!(store.flush(WAIT));
-        assert_eq!(std::fs::read(&file).unwrap(), original);
-        spaces(&store, true);
-        assert!(store.snapshot().settings.local_profile_names.is_empty());
-        let target = Destination::Existing(home.clone());
-        act(&store, Action::MoveSpace(side.clone(), target));
-        assert!(store.flush(WAIT));
-        let group = &read(&dir, FILE)["profiles"][home.as_str()];
-        assert!(group["spaces"].as_array().unwrap().contains(&json!(side)));
-        assert_eq!(
-            read(&dir, SESSION)["profiles"][side.as_str()]["dataId"],
-            home.as_str()
-        );
     }
 
     #[test]

@@ -5,10 +5,35 @@ use state::sync_api::DeviceKind;
 use state::sync_engine::scope::pull_settled;
 
 use super::{
-    being_removed, device_being_removed, linked_profile_id, remote_profile_record, retiring_link,
+    app_value, being_removed, device_being_removed, linked_profile_id, remote_profile_record,
+    retiring_link,
 };
 use crate::adapters::SHARE;
 use crate::{APP_SCOPE, Scopes, summary};
+
+pub(super) fn space_config<'a>(scopes: &'a Scopes, sync_id: &str) -> Option<&'a Value> {
+    use crate::adapters::profile_config::{PREFIX, SCOPE};
+    let row = &scopes
+        .get(SCOPE)?
+        .records
+        .get(&format!("{PREFIX}{sync_id}"))?
+        .v;
+    (!row.is_null()).then_some(row)
+}
+
+pub(super) fn shared_data_owner(scopes: &Scopes, sync_id: &str) -> Option<String> {
+    if let Some(row) = space_config(scopes, sync_id) {
+        return crate::adapters::profile_config::owner_of(row)
+            .filter(|owner| *owner != sync_id && !state::profile_circles::independent_id(owner))
+            .map(str::to_owned);
+    }
+    let owner = app_value(scopes, &format!("{SHARE}{sync_id}"))?
+        .as_object()?
+        .get("o")?
+        .as_str()?
+        .to_owned();
+    (owner != sync_id).then_some(owner)
+}
 
 fn active_sharer(
     doc: &SyncDoc,

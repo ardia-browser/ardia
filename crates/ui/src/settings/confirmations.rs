@@ -66,7 +66,11 @@ impl SettingsWindowView {
             if current.settings.spaces_enabled == spaces
                 && (!spaces || state::profile_circles::can_delete_space(&current, &profile))
             {
-                host.dispatch(Action::DeleteProfile { profile });
+                host.dispatch(if spaces {
+                    Action::DeleteSpace(profile)
+                } else {
+                    Action::DeleteProfile { profile }
+                });
             }
         })
         .detach();

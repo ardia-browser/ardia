@@ -50,7 +50,10 @@ impl PeopleLayer {
             form: CreateForm {
                 color: unused_profile_color(&state),
                 share: state.settings.spaces_enabled,
-                share_with: Some(current),
+                share_with: state
+                    .profiles
+                    .get(&current)
+                    .map(|p| ProfileId::new(p.data_key())),
             },
             moving,
             _input: subscription,

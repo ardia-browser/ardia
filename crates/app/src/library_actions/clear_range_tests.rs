@@ -662,3 +662,45 @@ fn chromium_deletions_leave_no_stale_visits_in_either_live_history() {
         }
     }
 }
+
+#[test]
+fn a_space_move_during_a_clear_cannot_erase_the_destination_history() {
+    use state::{Action, profile_circles::Destination, settings::SettingsPatch};
+    let mut world = World::new(true);
+    let gate = world.engine.gate();
+    gate.hold_services(&["clearBrowsingData"]);
+    world.clear(false);
+    world.settle();
+    let clears = world.holds("clearBrowsingData");
+    let app = world.app.clone();
+    let store = app.store();
+    store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("spacesEnabled", true),
+            from_sync: false,
+        })
+        .unwrap();
+    store
+        .dispatch(Action::MoveSpace(
+            world.home.clone(),
+            Destination::New("Work".into()),
+        ))
+        .unwrap();
+    let target = store.snapshot().engine_profile(&world.home);
+    let seen = History::from_entries([not_in_engine()]);
+    store.commit_histories(|histories| histories.load(target, Arc::new(seen)));
+    world.take(Step::HistoryAnswers, &clears);
+    assert!(world.finished_well());
+    assert_eq!(world.visits(NOT_IN_ENGINE), Some(vec![10, 30]));
+    assert_eq!(
+        store
+            .snapshot()
+            .history
+            .get("")
+            .unwrap()
+            .get(NOT_IN_ENGINE)
+            .unwrap()
+            .visit_times,
+        [10]
+    );
+}

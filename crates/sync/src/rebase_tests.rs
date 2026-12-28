@@ -917,9 +917,8 @@ fn imported_spaces_rebind_after_pairing_and_keep_the_original_data_scope() {
         let destination = Destination::Existing(target.clone());
         act(m, Action::MoveSpace(id.clone(), destination));
     };
-    for mac in [&a, &b] {
-        update_settings(mac, SettingsPatch::new().set("spacesEnabled", true));
-    }
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    assert!(!b.store.snapshot().settings.spaces_enabled);
     let (owner, side, ws, ss) = shared_import(&a, folder.path());
     let names = serde_json::json!({owner.as_str(): "Personal"});
     update_settings(
@@ -944,13 +943,44 @@ fn imported_spaces_rebind_after_pairing_and_keep_the_original_data_scope() {
         let profiles = &inner.scopes["profiles"].records;
         assert!(!app.keys().any(|k| k.starts_with("pcfg:")));
         assert_eq!(profiles[&format!("pcfg:{ws}")].v["name"], "Personal");
-        assert_eq!(app[&format!("share:{ss}")].v["o"], ws);
+        assert_eq!(profiles[&format!("pcfg:{ss}")].v["owner"], ws);
     }
     join(&b, folder.path().to_str().unwrap(), &a.words());
+    {
+        let inner = b.engine.inner.lock();
+        let mut scopes = inner.scopes.clone();
+        let mut stale = scopes[APP_SCOPE].records[&format!("prof:{ss}")].clone();
+        stale.v = serde_json::json!({"o": "wrong-owner"});
+        scopes[APP_SCOPE]
+            .records
+            .insert(format!("share:{ss}"), stale);
+        let chain =
+            super::links::shared_data_chain(&inner.doc.lock(), &scopes, &b.store.snapshot(), &ss);
+        assert_eq!(chain.adds, [ss.clone(), ws.clone()]);
+        assert!(chain.waiting_for.is_none());
+    }
     let imported = b.engine.add_remote_profile(&ss).unwrap();
+    let mut edited = false;
+    *b.engine.host.before_install.lock() = Some(Box::new(move |store| {
+        if !std::mem::replace(&mut edited, true) {
+            let mut names = store.snapshot().settings.local_profile_names.clone();
+            names.insert(default_profile().to_string(), "Home".into());
+            store
+                .dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("localProfileNames", names),
+                    from_sync: false,
+                })
+                .unwrap();
+        }
+    }));
     b.cycles(3);
+    assert_eq!(
+        local_name(&b.store.snapshot(), default_profile().as_str()),
+        "Home"
+    );
     let original = ProfileId::new(&links_to(&b, &ws)[0]);
     let state = b.store.snapshot();
+    assert!(state.settings.spaces_enabled);
     assert_eq!(data_of(&state, &imported), Some(original.as_str()));
     assert_eq!(local_name(&state, original.as_str()), "Personal");
     assert_eq!(
@@ -969,38 +999,34 @@ fn imported_spaces_rebind_after_pairing_and_keep_the_original_data_scope() {
     let cx = b.engine.context(&b.engine.inner.lock(), "spaces-b", None);
     assert_eq!(cx.data_profile(&original).as_ref(), Some(&imported));
     assert!(!cx.app_records.contains_key(&format!("share:{ws}")));
-    let legacy = mac("spaces-disabled");
-    join(&legacy, folder.path().to_str().unwrap(), &a.words());
-    let child = legacy.engine.add_remote_profile(&ss).unwrap();
-    legacy.cycles(2);
-    assert!(!legacy.engine.inner.lock().scopes.contains_key("profiles"));
-    let linked = &links_to(&legacy, &ws)[0];
-    let state = legacy.store.snapshot();
-    assert_eq!(state.engine_profile(&child), *linked);
-    assert!(state.settings.local_profile_names.is_empty());
     move_to(&a, &side, &default_profile());
     a.cycles(3);
     b.cycles(3);
-    assert_eq!(
-        b.store.snapshot().engine_profile(&imported),
-        original.to_string()
+    let saved = b.store.snapshot();
+    assert_eq!(saved.engine_profile(&imported), "");
+    assert!(
+        saved
+            .persisted
+            .unassigned_profiles
+            .contains_key(original.as_str())
     );
-    let replacement =
-        state::profile_circles::representative(&a.store.snapshot(), owner.as_str()).unwrap();
-    let sync = sync_id(&a, &replacement).unwrap();
-    let replacement = b.engine.add_remote_profile(&sync).unwrap();
-    b.cycles(3);
-    let state = b.store.snapshot();
-    assert_eq!(state.engine_profile(&replacement), original.to_string());
-    assert_eq!(state.engine_profile(&imported), "");
-    move_to(&b, &original, &replacement);
+    move_to(&b, &original, &original);
     b.cycles(3);
     a.cycles(3);
     assert_eq!(a.store.snapshot().engine_profile(&side), "");
     assert_eq!(a.store.snapshot().engine_profile(&owner), owner.to_string());
-    let default_sync = sync_id(&a, &default_profile()).unwrap();
-    let app = &a.engine.inner.lock().scopes[APP_SCOPE];
-    assert_eq!(app.records[&format!("share:{ss}")].v["o"], default_sync);
+    act(
+        &a,
+        Action::MoveSpace(side.clone(), Destination::New("School".into())),
+    );
+    a.cycles(3);
+    b.cycles(3);
+    let school = a.store.snapshot().engine_profile(&side);
+    assert!(state::profile_circles::independent_id(&school));
+    let remote = b.store.snapshot();
+    assert_eq!(remote.engine_profile(&imported), school);
+    assert_eq!(local_name(&remote, &school), "School");
+    assert_eq!(remote.profiles.len(), saved.profiles.len());
 }
 
 #[test]
@@ -1015,7 +1041,7 @@ fn profile_config_ignores_future_versions_and_keeps_legacy_sharing() {
     let scope = m.engine.inner.lock().scopes[APP_SCOPE].clone();
     assert!(!scope.records.keys().any(|key| key.starts_with("pcfg:")));
     assert_eq!(scope.records[&format!("share:{ss}")].v["o"], ws);
-    update_settings(&m, SettingsPatch::new().set("spacesEnabled", true));
+    assert!(!m.store.snapshot().settings.spaces_enabled);
     let cx = m.engine.context(&m.engine.inner.lock(), "legacy", None);
     let transport = MemoryTransport::default();
     let mut scope = state::sync_engine::scope::ScopeState::default();
@@ -1032,5 +1058,6 @@ fn profile_config_ignores_future_versions_and_keeps_legacy_sharing() {
         );
     }
     assert_eq!(scope.records[&key].v, future);
+    assert!(!m.store.snapshot().settings.spaces_enabled);
     assert_eq!(m.store.snapshot().engine_profile(&side), owner.to_string());
 }

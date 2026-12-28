@@ -386,13 +386,13 @@ impl SyncHost {
         + Send
         + 'static,
     ) -> Option<T> {
-        if self.open_writes.holds_back(profile, name) {
+        if self.open_writes.holds_back(&expected, name) {
             return None;
         }
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let call = (profile.clone(), name.to_owned());
+        let call = (profile.clone(), name.to_owned(), expected.clone());
         let started = self.on_main(MAIN_TIMEOUT, move |coordinator| {
-            coordinator.store().snapshot().engine_profile(&call.0) == expected
+            coordinator.store().snapshot().engine_profile(&call.0) == call.2
                 && start(coordinator, &call.0, &call.1, sender)
         });
         let answer = match started {
@@ -401,12 +401,13 @@ impl SyncHost {
             None => None,
         };
         if answer.is_none() {
-            self.open_writes.note(profile, name, receiver);
+            self.open_writes.note(&expected, name, receiver);
         }
         answer.flatten()
     }
 
     pub fn owed_a_write(&self, profile: &ProfileId, kind: &str) -> bool {
-        self.open_writes.any(profile, kind)
+        self.open_writes
+            .any(&self.state().engine_profile(profile), kind)
     }
 }

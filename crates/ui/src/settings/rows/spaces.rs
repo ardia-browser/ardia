@@ -28,6 +28,21 @@ impl Pane {
 }
 
 impl Row {
+    pub fn title_for(&self, spaces: bool) -> &'static str {
+        match (self.id, spaces) {
+            ("profiles.spacesFollowAppearance", true) => "Space colors follow the theme",
+            ("profiles.mouseButtonsSwitchProfiles", true) => {
+                "Switch Spaces with the mouse’s back and forward buttons"
+            }
+            ("profiles.name", true) => "Space name",
+            ("profiles.defaultProfile", true) => "Default Space",
+            ("profiles.deleteProfile", true) => "Delete Space",
+            ("profiles.syncThisProfile", true) => "Sync this Space",
+            ("profiles.showProfileDots", true) => "Show the Space switcher in the sidebar",
+            _ => self.title,
+        }
+    }
+
     pub fn pane_for(&self, settings: &Settings) -> Pane {
         if settings.spaces_enabled
             && self.pane == Pane::Profiles
@@ -77,5 +92,5 @@ pub(super) const CONTAINERS_ENABLED: Row = row(
 .keys("containers cookies accounts");
 
 pub(super) const SPACES_ENABLED: Row = row("advanced.spacesEnabled", Advanced, "Browsing", "Enable Spaces", Toggle("spacesEnabled"))
-        .explains("Organize tabs into Spaces that can share a profile. Turning this off keeps all tabs and logins.")
+        .explains("Spaces are incompatible with older versions of Ardia. Update every device before enabling Spaces. Sync turns Spaces on automatically.")
         .keys("workspaces arc profiles spaces");

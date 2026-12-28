@@ -1,7 +1,6 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use parking_lot::Mutex;
-use state::ProfileId;
 
 const WRITES: [&str; 5] = [
     "ac_history_add",
@@ -12,7 +11,7 @@ const WRITES: [&str; 5] = [
 ];
 
 struct OpenWrite {
-    profile: ProfileId,
+    profile: String,
     name: String,
     unanswered: Box<dyn Fn() -> bool + Send>,
 }
@@ -21,27 +20,27 @@ struct OpenWrite {
 pub struct OpenWrites(Mutex<Vec<OpenWrite>>);
 
 impl OpenWrites {
-    pub fn note<T: Send + 'static>(&self, profile: &ProfileId, name: &str, answer: Receiver<T>) {
+    pub fn note<T: Send + 'static>(&self, profile: &str, name: &str, answer: Receiver<T>) {
         if WRITES.contains(&name) {
             self.0.lock().push(OpenWrite {
-                profile: profile.clone(),
+                profile: profile.to_owned(),
                 name: name.to_owned(),
                 unanswered: Box::new(move || matches!(answer.try_recv(), Err(TryRecvError::Empty))),
             });
         }
     }
 
-    pub fn holds_back(&self, profile: &ProfileId, name: &str) -> bool {
+    pub fn holds_back(&self, profile: &str, name: &str) -> bool {
         let kind = name.split('_').nth(1).unwrap_or_default();
         WRITES.contains(&name) && self.any(profile, kind)
     }
 
-    pub fn any(&self, profile: &ProfileId, kind: &str) -> bool {
+    pub fn any(&self, profile: &str, kind: &str) -> bool {
         let mut open = self.0.lock();
         open.retain(|write| (write.unanswered)());
         let name_start = format!("ac_{kind}_");
         open.iter()
-            .any(|write| write.profile == *profile && write.name.starts_with(&name_start))
+            .any(|write| write.profile == profile && write.name.starts_with(&name_start))
     }
 }
 

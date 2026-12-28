@@ -41,24 +41,18 @@ fn needs_every_page(action: &Action) -> bool {
 
 impl AppCoordinator {
     pub(crate) fn pages_closed_by(&self, action: &Action) -> ClosingPages {
-        use state::profile_circles::Destination;
-        let moving = match action {
-            Action::ShareProfileData { profile, with }
-            | Action::MoveSpace(profile, Destination::Existing(with)) => {
-                Some((profile, Some(with)))
-            }
-            Action::MoveSpace(profile, Destination::New(_)) => Some((profile, None)),
-            _ => None,
-        };
-        if let Some((profile, with)) = moving {
+        if let Action::ShareProfileData { profile, .. } | Action::MoveSpace(profile, _) = action {
             let state = self.store.snapshot();
-            if state.profiles.contains_key(profile)
-                && with.is_none_or(|with| {
+            let changes = match action {
+                Action::ShareProfileData { with, .. } => {
                     state.profiles.contains_key(with)
                         && crate::reconcile::canonical_profile_folder(&state, profile)
                             != crate::reconcile::canonical_profile_folder(&state, with)
-                })
-            {
+                }
+                Action::MoveSpace(_, target) => target.changes(&state, profile),
+                _ => false,
+            };
+            if changes && state.profiles.contains_key(profile) {
                 let mut unloaded: Vec<TabId> = state
                     .tabs
                     .values()

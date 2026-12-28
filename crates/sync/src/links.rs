@@ -75,14 +75,7 @@ pub fn remote_profile_record(scopes: &Scopes, sync_id: &str) -> Option<ProfileRe
     profile_record(app_value(scopes, &format!("{PROFILE}{sync_id}")))
 }
 
-fn shared_data_owner(scopes: &Scopes, sync_id: &str) -> Option<String> {
-    let owner = app_value(scopes, &format!("{SHARE}{sync_id}"))?
-        .as_object()?
-        .get("o")?
-        .as_str()?
-        .to_owned();
-    (owner != sync_id).then_some(owner)
-}
+use sharing::{shared_data_owner, space_config};
 
 pub fn linked_profile_id(doc: &SyncDoc, state: &BrowserState, sync_id: &str) -> Option<ProfileId> {
     doc.profiles
@@ -142,6 +135,7 @@ pub fn reusable_id(state: &BrowserState, id: &str) -> bool {
     !id.is_empty()
         && !profile.is_incognito()
         && !state.profiles.contains_key(&profile)
+        && !state::profile_circles::has_profile(state, id)
         && !state
             .persisted
             .orphaned_profile_data
@@ -299,7 +293,9 @@ pub fn link_profiles(doc: &mut SyncDoc, scopes: &mut Scopes, host: &SyncHost) {
         taken.insert(sync_id.clone());
         let Some(matched) = matched else { continue };
         let mut patch = ProfilePatch::default();
-        if let Some(on) = flag_record(app_value(scopes, &format!("{PROFILE_TOP_APPS}{matched}")))
+        if space_config(scopes, &matched).is_none()
+            && let Some(on) =
+                flag_record(app_value(scopes, &format!("{PROFILE_TOP_APPS}{matched}")))
             && on != profile.share_top_apps
         {
             patch.share_top_apps = Some(on);
@@ -416,7 +412,7 @@ fn add_linked_profile(
         "color": record.c,
         "icon": record.i,
         "shareWith": share_with.map(|p| p.as_str().to_owned()),
-        "topApps": flag_record(app_value(scopes, &format!("{PROFILE_TOP_APPS}{sync_id}"))) == Some(true),
+        "topApps": space_config(scopes,sync_id).map_or_else(|| flag_record(app_value(scopes, &format!("{PROFILE_TOP_APPS}{sync_id}"))) == Some(true), |v| v["topApps"] == "profile"),
         "openTabs": flag_record(app_value(scopes, &format!("{PROFILE_OPEN_TABS}{sync_id}"))) == Some(true),
         "theme": match app {
             Some(app) => paired_theme_value(app, sync_id),

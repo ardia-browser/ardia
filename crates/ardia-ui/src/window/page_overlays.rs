@@ -30,7 +30,7 @@ use crate::scale::px;
 use crate::window::agent_mark::agent_mark;
 use crate::window::chrome::Chrome;
 use crate::window::control_pill_hide::{HideReveal, hide_button};
-use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::layout::{ChromeLayout, Rect, RoundEach};
 use crate::window::motion::{Curve, Motion};
 use crate::window::outside_drop::{OutsideDrop as _, opens_in_tab};
 use crate::window::place_at::PlaceAt;
@@ -1222,14 +1222,9 @@ fn status_bubble(
         .into_any_element()
 }
 
-fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
-    let corner = px(c.layout.page_corner_radius());
-    let div = div.continuous_corners();
-    if c.layout.toolbar > 0.0 {
-        div.rounded_bl(corner).rounded_br(corner)
-    } else {
-        div.rounded(corner)
-    }
+fn pane_corners(div: gpui::Div, c: &Chrome, page: Rect) -> gpui::Div {
+    div.round_each(c.layout.corners_in_window(page))
+        .continuous_corners()
 }
 
 fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, gone: PageGone) -> AnyElement {
@@ -1275,6 +1270,7 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, gone: PageGone) -> AnyEleme
             .justify_center()
             .p(px(space::XXXL)),
         c,
+        page,
     )
     .debug_selector(move || selector.into())
     .child(
@@ -1573,6 +1569,7 @@ fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
                 .border(px(AGENT_EDGE))
                 .border_color(c.p.accent.opacity(ardia_theme::tokens::agent::RING_ALPHA)),
             c,
+            page,
         ))
         .child(edge_hole().top_0().left_0().w_full().h(px(AGENT_EDGE)))
         .child(edge_hole().bottom_0().left_0().w_full().h(px(AGENT_EDGE)))

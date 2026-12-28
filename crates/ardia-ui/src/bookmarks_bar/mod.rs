@@ -992,7 +992,7 @@ pub struct BarView {
     tree: Option<Arc<BookmarkTree>>,
     width: f32,
     ink: ToolbarInk,
-    top_radius: f32,
+    top_corners: gpui::Corners<f32>,
     import_dismissed: bool,
     window_handle: AnyWindowHandle,
 }
@@ -1331,7 +1331,7 @@ impl RenderOnce for BarView {
             .w_full()
             .h(px(fit::HEIGHT))
             .when_some(ink.fill, |this, fill| {
-                top_band(this, fit::HEIGHT, self.top_radius, fill)
+                top_band(this, fit::HEIGHT, self.top_corners, fill)
             })
             .flex()
             .items_center()

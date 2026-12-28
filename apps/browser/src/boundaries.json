@@ -3522,6 +3522,7 @@
         "third_party/gpui/gpui_linux/src/linux/x11/file_drag.rs#every_short_sequence_ends_once_and_drops_only_on_a_yes",
         "third_party/gpui/gpui_linux/src/linux/x11/file_drag.rs#fn a_drag_read_late_gets_no_time_of_another_programs",
         "third_party/gpui/gpui_linux/src/linux/x11/file_drag.rs#fn two_drags_never_share_a_time",
+        "third_party/gpui/gpui_linux/src/linux/x11/file_drag.rs#fn a_late_drag_starts_only_if_the_clock_goes_on_and_the_selection_stays_free",
         "third_party/gpui/gpui_linux/src/linux/x11/drag_source.rs#fn answer_request",
         "third_party/gpui/gpui_linux/src/linux/x11/drag_source.rs#fn takes_the_selection",
         "third_party/gpui/gpui_linux/src/linux/x11/drag_source.rs#fn owns_the_selection",

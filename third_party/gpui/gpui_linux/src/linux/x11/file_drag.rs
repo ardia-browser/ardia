@@ -9,6 +9,7 @@ pub(super) const LAST_WORD_AFTER: Duration = Duration::from_millis(20);
 const PATIENCE: Duration = Duration::from_secs(1);
 const ASKS_AGAIN: u32 = 25;
 const DROP_LIMIT: Duration = Duration::from_secs(600);
+const ASKS_FOR_THE_TIME: usize = 100;
 
 pub(super) trait Outside {
     fn under(&self, at: PointerAt) -> Over;
@@ -17,7 +18,7 @@ pub(super) trait Outside {
     fn takes_the_selection(&self, at: xproto::Timestamp) -> bool;
     fn owns_the_selection(&self) -> bool;
     fn nobody_owns_the_selection(&self) -> bool;
-    fn next_time(&self) -> Option<xproto::Timestamp>;
+    fn time_after(&self, pause: Duration) -> Option<xproto::Timestamp>;
     fn send(&self, target: Target, message: Message);
     fn tell(&self, window: xproto::Window, event: FileDropEvent);
     fn free_escape(&self);
@@ -120,14 +121,14 @@ impl<O: Outside> FileDrag<O> {
         gesture: xproto::Timestamp,
         last: Option<&Self>,
     ) -> Option<Self> {
-        let is_later = gesture != x11rb::CURRENT_TIME
-            && last.is_none_or(|last| !is_since(gesture, last.latest));
+        let is_known = gesture != x11rb::CURRENT_TIME;
+        let is_later = last.is_none_or(|last| !is_since(gesture, last.latest));
         let takes_it = |at: &xproto::Timestamp| outside.takes_the_selection(*at);
-        let in_time = Some(gesture).filter(takes_it).filter(|_| is_later);
+        let is_free = || outside.nobody_owns_the_selection() || outside.owns_the_selection();
+        let in_time = Some(gesture).filter(|at| is_known && takes_it(at) && is_later);
         let began = in_time.or_else(|| {
-            let now = outside.next_time()?;
-            let is_free = outside.nobody_owns_the_selection() || outside.owns_the_selection();
-            Some(now).filter(|now| is_free && takes_it(now))
+            let now = is_free().then(|| next_time(&outside))?;
+            now.filter(|now| is_free() && takes_it(now))
         })?;
         Some(Self {
             outside,
@@ -157,7 +158,7 @@ impl<O: Outside> FileDrag<O> {
     }
 
     fn in_turn(&mut self, at: PointerAt) -> PointerAt {
-        if is_since(self.latest, at.time) {
+        if at.time != x11rb::CURRENT_TIME && is_since(self.latest, at.time) {
             self.latest = at.time;
         }
         let time = self.latest;
@@ -361,6 +362,13 @@ pub(super) fn drag_asked_for<O: Outside>(
     })
 }
 
+fn next_time(outside: &impl Outside) -> Option<xproto::Timestamp> {
+    let not_yet = [outside.time_after(Duration::ZERO)?, x11rb::CURRENT_TIME];
+    std::iter::repeat_with(|| outside.time_after(Duration::from_micros(100)))
+        .take(ASKS_FOR_THE_TIME)
+        .find(|time| time.is_none_or(|time| !not_yet.contains(&time)))?
+}
+
 fn is_since(start: xproto::Timestamp, time: xproto::Timestamp) -> bool {
     time.wrapping_sub(start) as i32 >= 0
 }
@@ -513,11 +521,13 @@ mod tests {
         others: RefCell<Vec<xproto::Timestamp>>,
         unheard_losses: RefCell<VecDeque<(usize, xproto::Timestamp)>>,
         asks: Cell<u32>,
+        clock_stops_for: Cell<usize>,
+        is_taken_during_the_wait: Cell<bool>,
     }
 
     impl World {
         fn time_passes(&self) -> xproto::Timestamp {
-            self.now.set(self.now.get().wrapping_add(1).max(1));
+            self.now.set(self.now.get().wrapping_add(1));
             self.now.get()
         }
 
@@ -604,8 +614,20 @@ mod tests {
             self.1.owner.get() == Owner::Nobody
         }
 
-        fn next_time(&self) -> Option<xproto::Timestamp> {
-            Some(self.1.time_passes())
+        fn time_after(&self, pause: Duration) -> Option<xproto::Timestamp> {
+            if pause.is_zero() {
+                return Some(self.1.now.get());
+            }
+            if self.1.is_taken_during_the_wait.take() {
+                let now = self.1.time_passes();
+                self.1.set_owner(Owner::AnotherProgram, now);
+            }
+            let stops_for = self.1.clock_stops_for.get();
+            self.1.clock_stops_for.set(stops_for.saturating_sub(1));
+            Some(match stops_for {
+                0 => self.1.time_passes(),
+                _ => self.1.now.get(),
+            })
         }
 
         fn send(&self, target: Target, message: Message) {
@@ -768,8 +790,10 @@ mod tests {
                 ..Heard::default()
             };
             let outside = Recorder(RefCell::new(heard), self.world.clone());
+            let is_unknown = gesture == x11rb::CURRENT_TIME;
             let is_anothers = self.world.owner.get() == Owner::AnotherProgram
-                && self.world.has_changed_since(gesture);
+                && (is_unknown || self.world.has_changed_since(gesture));
+            let asked_at = self.world.now.get();
             let (paths, last) = (ExternalPaths::default(), self.drags.last());
             let drag = Drag::new(outside, OWN, paths, gesture, last);
             assert_eq!(
@@ -777,7 +801,11 @@ mod tests {
                 is_anothers,
                 "only a program that took the selection after the gesture keeps a drag from starting"
             );
-            let Some(drag) = drag else { return false };
+            let Some(drag) = drag else {
+                let now = self.world.now.get();
+                assert_eq!(now, asked_at, "a drag that can't start waits for nothing");
+                return false;
+            };
             self.begun += 1;
             drag.outside.0.borrow_mut().began = Some(self.world.owned_since.get());
             self.drags.push(drag);
@@ -802,8 +830,10 @@ mod tests {
             let goes_on = heard.ended == 0;
             if goes_on {
                 let began = heard.began.expect("a drag has a beginning");
-                let is_older = (began.wrapping_sub(time) as i32) > 0;
-                let time = if is_older { began } else { time };
+                let latest = heard.pointer.map_or(began, |at| at.time);
+                let is_older = (latest.wrapping_sub(time) as i32) > 0;
+                let is_unknown = time == x11rb::CURRENT_TIME;
+                let time = if is_older || is_unknown { latest } else { time };
                 heard.pointer = Some(PointerAt { time, ..at });
             }
             drop(heard);
@@ -1465,6 +1495,36 @@ mod tests {
             assert!(!is_since(newer.began, older.latest));
             let asked_for = drag_asked_for(&walk.drags, let_go, APP + TO_ITS_PROXY);
             assert!(asked_for.is_some_and(|drag| std::ptr::eq(drag, older)));
+        }
+    }
+
+    #[test]
+    fn a_late_drag_starts_only_if_the_clock_goes_on_and_the_selection_stays_free() {
+        for (clock_stops_for, is_taken_during_the_wait, starts) in [
+            (0, false, true),
+            (ASKS_FOR_THE_TIME - 1, false, true),
+            (ASKS_FOR_THE_TIME, false, false),
+            (0, true, false),
+        ] {
+            let world = Rc::new(World::default());
+            let gesture = world.time_passes();
+            let its_end = world.time_passes();
+            world.set_owner(Owner::Nobody, its_end);
+            world.clock_stops_for.set(clock_stops_for);
+            world.is_taken_during_the_wait.set(is_taken_during_the_wait);
+            let outside = Recorder(RefCell::default(), world.clone());
+            let drag = Drag::new(outside, OWN, ExternalPaths::default(), gesture, None);
+            assert_eq!(
+                drag.is_some(),
+                starts,
+                "{clock_stops_for} questions in vain"
+            );
+            let owner = match (starts, is_taken_during_the_wait) {
+                (true, _) => Owner::Drag(0),
+                (_, true) => Owner::AnotherProgram,
+                _ => Owner::Nobody,
+            };
+            assert_eq!(world.owner.get(), owner);
         }
     }
 

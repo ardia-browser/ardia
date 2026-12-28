@@ -135,17 +135,14 @@ impl Outside for Wire {
         self.selection_owner() == Some(x11rb::NONE)
     }
 
-    fn next_time(&self) -> Option<xproto::Timestamp> {
+    fn time_after(&self, pause: Duration) -> Option<xproto::Timestamp> {
+        std::thread::sleep(pause);
         let failed = || "X11: asking for the server's time failed";
         let listed = get_reply(failed, sync::list_system_counters(&self.xcb)).log_err()?;
         let mut counters = listed.counters.iter();
         let clock = counters.find(|counter| counter.name == b"SERVERTIME")?;
-        let time = || {
-            let cookie = sync::query_counter(&self.xcb, clock.counter);
-            Some(get_reply(failed, cookie).log_err()?.counter_value.lo)
-        };
-        let now = time()?;
-        std::iter::repeat_with(time).find(|time| *time != Some(now))?
+        let cookie = sync::query_counter(&self.xcb, clock.counter);
+        Some(get_reply(failed, cookie).log_err()?.counter_value.lo)
     }
 
     fn send(&self, target: Target, message: Message) {

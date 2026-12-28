@@ -598,6 +598,7 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     other_buttons_reach_nobody_during_a_drag(&source);
     a_dialog_and_another_window_that_closes_leave_the_drag_alone(&source, platform);
     a_busy_app_still_gets_the_drop(&source);
+    a_closed_window_gets_no_older_drops_file(&source);
     for (manner, takes_it) in [
         (Manner::Refuses, false),
         (Manner::Answers(Some(b"XdndActionMove")), false),
@@ -998,6 +999,36 @@ fn an_app_that_never_finishes_keeps_no_files_from_others(source: &Source) {
     let_go(source.engine);
     restarted.hears("drop");
     assert_eq!(restarted.is_handed(now), file);
+    source.is_done(&["ended"]);
+}
+
+fn a_closed_window_gets_no_older_drops_file(source: &Source) {
+    let now = x11rb::CURRENT_TIME;
+    let mut app = Receiver::new(source.host, Manner::Stalls, 5);
+    let root = pointers_root(&app.xcb);
+    app.own_window = child_window(&app.xcb, root, (-50, -50), 10);
+    source.drag_over(&mut app);
+    let_go(source.engine);
+    app.hears("drop");
+    let (older_window, older) = (app.window, app.source);
+    app.window = child_window(&app.xcb, root, RECEIVER, 200);
+    let aware = xproto::AtomEnum::ATOM;
+    set_u32(&app.xcb, app.window, b"XdndAware", aware, 5);
+    app.xcb.sync().unwrap();
+    source.file.set(NEWER_FILE);
+    source.drag_over(&mut app);
+    let_go(source.engine);
+    app.hears("drop");
+    assert_eq!(app.is_handed(now), None, "it could mean either");
+    app.asks_for_the_file(now);
+    app.xcb.destroy_window(app.window).unwrap();
+    app.xcb.sync().unwrap();
+    assert_eq!(app.reads_the_files(), None, "not the older drop's file");
+    app.tell(app.source, b"XdndFinished", 1);
+    assert_eq!(app.is_handed(now).as_deref(), Some(FILE_URI));
+    app.window = older_window;
+    app.tell(older, b"XdndFinished", 1);
+    source.file.set(FILE);
     source.is_done(&["ended"]);
 }
 

@@ -293,7 +293,10 @@ pub(super) fn drag_asked_for<O: Outside>(
     let offered = || drags.iter().filter(|drag| drag.is_offered_to(app));
     let has_its_window =
         |drag: &&FileDrag<O>| drag.over.id().is_some_and(|id| drag.outside.exists(id));
-    only(offered()).or_else(|| only(offered().filter(has_its_window)))
+    let newest = offered().last()?;
+    only(offered()).or_else(|| {
+        only(offered().filter(has_its_window)).filter(|drag| std::ptr::eq(*drag, newest))
+    })
 }
 
 fn only<T>(mut found: impl Iterator<Item = T>) -> Option<T> {
@@ -342,6 +345,7 @@ mod tests {
         TenSecondsPass,
         RestartTheApp,
         CloseTheOldestsWindow,
+        CloseTheNewestsWindow,
         AnotherProgramDrags,
         HearOfALoss,
         PauseEnds,
@@ -653,6 +657,13 @@ mod tests {
                     heard.window_closed |= closes;
                     closes && beside_a_newer_drag
                 }),
+                Step::CloseTheNewestsWindow => self.drags.last().is_some_and(|drag| {
+                    let heard = &mut *drag.outside.0.borrow_mut();
+                    let has_an_app = heard.button_up && heard.app.is_some();
+                    let closes = has_an_app && !heard.window_closed;
+                    heard.window_closed |= closes;
+                    closes && beside_a_newer_drag
+                }),
                 Step::AnotherProgramDrags => !self.taken.replace(true),
                 Step::HearOfALoss => {
                     let taken = self.taken.get();
@@ -760,20 +771,29 @@ mod tests {
                         heard.window == app && is_known
                     })
                 };
-                let mut offered: Vec<_> = self.drags.iter().filter(is_its).collect();
-                if offered.len() > 1 {
-                    offered.retain(|drag| !drag.outside.0.borrow().window_closed);
+                let mut earlier: Vec<_> = self.drags.iter().filter(is_its).collect();
+                let is_closed = |drag: &&Drag| drag.outside.0.borrow().window_closed;
+                let newest = earlier.pop().filter(|newest| {
+                    let is_open = !is_closed(newest);
+                    earlier.is_empty() || is_open && earlier.iter().all(is_closed)
+                });
+                let given = asked(x11rb::CURRENT_TIME, app);
+                assert_eq!(given, newest.map(std::ptr::from_ref));
+                let Some(given) = given else { continue };
+                for asked_for in self.drags.iter().filter(is_its) {
+                    let its = std::ptr::from_ref(asked_for);
+                    let closed_before = is_closed(&asked_for) && its < given;
+                    let heard = asked_for.outside.0.borrow();
+                    let is_a_known_limit = heard.has_dropped() && closed_before;
+                    assert!(its == given || is_a_known_limit, "another drag's files");
                 }
-                let only = <[&Drag; 1]>::try_from(offered).ok();
-                let only = only.map(|[drag]| std::ptr::from_ref(drag));
-                assert_eq!(asked(x11rb::CURRENT_TIME, app), only);
             }
         }
     }
 
     #[test]
     fn every_short_sequence_ends_once_and_drops_only_on_a_yes() {
-        const STEPS: [Step; 20] = [
+        const STEPS: [Step; 21] = [
             Step::MoveTo(APP),
             Step::MoveTo(OTHER_APP),
             Step::MoveTo(OWN),
@@ -790,6 +810,7 @@ mod tests {
             Step::TenSecondsPass,
             Step::RestartTheApp,
             Step::CloseTheOldestsWindow,
+            Step::CloseTheNewestsWindow,
             Step::AnotherProgramDrags,
             Step::HearOfALoss,
             Step::PauseEnds,

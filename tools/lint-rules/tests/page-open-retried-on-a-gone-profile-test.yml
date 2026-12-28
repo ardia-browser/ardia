@@ -42,7 +42,60 @@ valid:
             engine.open_tab(window, request(url));
         }
     }
+  - |
+    fn call(engine: &dyn BrowserEngine, requests: Vec<OpenTab>) {
+        for request in requests {
+            if engine.open_tab(window, request).is_err() {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, mut queue: Vec<String>) {
+        while let Some(url) = queue.pop() {
+            engine.open_tab(window, request(url));
+        }
+    }
 invalid:
+  - |
+    fn call(engine: &dyn BrowserEngine) -> Option<Id> {
+        for attempt in 0..4 {
+            if let Ok(tab) = engine.open_tab(window, request.clone()) {
+                return Some(tab);
+            }
+        }
+        None
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) -> Option<Id> {
+        while attempts < 4 {
+            if let Ok(tab) = engine.open_tab(window, request.clone()) {
+                return Some(tab);
+            }
+            attempts += 1;
+        }
+        None
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            let _ = app.forgot_dropped_profile(profile);
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                log::info!("gone");
+            }
+        }
+    }
   - |
     async fn call(app: &App, profile: Id) {
         loop {

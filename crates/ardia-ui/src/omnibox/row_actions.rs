@@ -3,6 +3,7 @@ use ardia_state::commands::Command;
 use ardia_state::omnibox::engines::SearchEngine;
 use ardia_state::omnibox::suggest::Suggestion;
 use ardia_state::shortcuts::{Key, Modifiers, Shortcut};
+use ardia_state::windows::NewTabTarget;
 
 use gpui::{Context, Window};
 
@@ -113,6 +114,12 @@ impl CommandPanel {
 
     pub fn actions_open(&self) -> bool {
         self.actions_row().is_some()
+    }
+
+    pub(super) fn close_actions_without_a_row(&mut self) {
+        if !self.actions_open() {
+            self.row_actions = None;
+        }
     }
 
     pub fn offers_actions(&self) -> bool {
@@ -279,12 +286,25 @@ impl BrowserWindowView {
         self.panel_msg(PanelMsg::RowActions(msg), window, cx);
     }
 
+    fn background_tab(&self) -> ardia_state::NewTab {
+        match &self.panel.new_tab {
+            Some(NewTabTarget::Group(group)) => ardia_state::NewTab {
+                group: Some(group.clone()),
+                ..ardia_state::NewTab::default()
+            },
+            None if !self.panel.is_hero() => ardia_state::NewTab::default(),
+            _ => ardia_state::NewTab::by_command(),
+        }
+    }
+
     pub(super) fn open_result_in_background(
         &mut self,
         url: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let placed = self.background_tab();
+        self.dismiss_bar(window, cx);
         if self.open_native_app_url(&url, &url, window, cx) {
             return;
         }
@@ -296,7 +316,7 @@ impl BrowserWindowView {
             url: Some(url),
             profile,
             background: true,
-            ..ardia_state::NewTab::default()
+            ..placed
         };
         let window_id = self.window_id.clone();
         self.dispatch(
@@ -371,5 +391,218 @@ mod tests {
             url: "https://www.google.com/search?q=2%2B2".into(),
         };
         assert!(actions_for(&calc, true).is_empty());
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        List(RowActionsMsg),
+        Key(PanelKey),
+        Pick,
+        Rows(usize),
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Shown {
+        rows: usize,
+        highlighted: Option<usize>,
+        list: Option<RowActions>,
+    }
+
+    const ACTIONS: [RowAction; 5] = [
+        RowAction::Open,
+        RowAction::SwitchToTab,
+        RowAction::OpenInBackground,
+        RowAction::OpenInSplitView,
+        RowAction::CopyUrl,
+    ];
+
+    fn row_sets() -> [Vec<Suggestion>; 5] {
+        let (first, tab) = (
+            page("https://a.example/", false),
+            page("https://b.example/", true),
+        );
+        let command = Suggestion::Action {
+            id: "newTab".into(),
+            title: "New Tab".into(),
+            hint: None,
+            icon: None,
+        };
+        [
+            vec![first.clone(), tab.clone(), command.clone()],
+            vec![tab, first.clone()],
+            vec![first],
+            vec![command],
+            Vec::new(),
+        ]
+    }
+
+    fn take_step(panel: &mut CommandPanel, step: Step, cx: &mut gpui::App) -> Outcome {
+        let engine = crate::omnibox::provider_queries::window_search_engine(
+            &BrowserState::default(),
+            &ardia_state::WindowId::new("w1"),
+        );
+        let msg = match step {
+            Step::Rows(set) => {
+                let rows = crate::omnibox::WaitingRows {
+                    key: "same query".into(),
+                    result: ardia_state::omnibox::suggest::SuggestionResult {
+                        items: row_sets()[set].clone(),
+                        ..Default::default()
+                    },
+                    completion: String::new(),
+                    offered: None,
+                };
+                panel.show_rows(rows, cx);
+                return Outcome::Stay;
+            }
+            Step::List(msg) => PanelMsg::RowActions(msg),
+            Step::Key(key) => PanelMsg::Key(key),
+            Step::Pick => PanelMsg::Pick(0),
+        };
+        match panel.route_to_row_actions(msg) {
+            PanelMsg::RowActions(msg) => panel.row_actions_msg(msg, &engine, cx),
+            PanelMsg::Key(PanelKey::Next) => {
+                panel.move_by(1, cx);
+                Outcome::Stay
+            }
+            PanelMsg::Key(PanelKey::Previous) => {
+                panel.move_by(-1, cx);
+                Outcome::Stay
+            }
+            PanelMsg::Pick(at) => panel.choose(Some(at), Disposition::Current, &engine, cx),
+            other => panic!("{other:?} is not part of the walk"),
+        }
+    }
+
+    fn ran(action: RowAction, row: &Suggestion) -> Outcome {
+        let url = row.url().expect("a page").to_owned();
+        let go = |disposition| Outcome::Go {
+            url: url.clone(),
+            disposition,
+        };
+        match action {
+            RowAction::Open => go(Disposition::Current),
+            RowAction::OpenInSplitView => go(Disposition::Split),
+            RowAction::OpenInBackground => Outcome::Background(url),
+            RowAction::CopyUrl => Outcome::CopyAndDismiss(url),
+            RowAction::SwitchToTab => Outcome::Switch {
+                tab: ardia_state::TabId::new("t1"),
+                url,
+                disposition: Disposition::Current,
+            },
+        }
+    }
+
+    fn check_step(before: &Shown, step: Step, after: &Shown, outcome: &Outcome, split: bool) {
+        let sets = row_sets();
+        let row_of = |shown: &Shown| {
+            let list = shown.list.as_ref()?;
+            let row = sets[shown.rows].iter().find(|r| r.key() == list.row_key);
+            Some(row.expect("an open list belongs to a row that is shown"))
+        };
+        let highlighted = before.highlighted.and_then(|at| sets[before.rows].get(at));
+        let (was, is) = (row_of(before), row_of(after));
+        if let (Some(row), Some(list)) = (is, &after.list) {
+            assert!(list.selected < actions_for(row, split).len());
+            let toggled = matches!(step, Step::List(RowActionsMsg::Toggle));
+            assert_eq!(was.is_none(), toggled, "only Actions opens the list");
+        }
+        let run = match step {
+            Step::List(RowActionsMsg::Run(action)) => was.or(highlighted).map(|row| (row, action)),
+            Step::List(RowActionsMsg::RunSelected) => was.map(|row| {
+                let at = before.list.as_ref().expect("open").selected;
+                (row, actions_for(row, split)[at])
+            }),
+            _ => None,
+        };
+        let run = run.filter(|(row, action)| actions_for(row, split).contains(action));
+        if !matches!(step, Step::Pick) {
+            let wanted = run.map_or(Outcome::Stay, |(row, action)| ran(action, row));
+            assert_eq!(*outcome, wanted);
+        }
+        let selected = |shown: &Shown| shown.list.as_ref().map(|list| list.selected);
+        let last = was.map_or(0, |row| actions_for(row, split).len() - 1);
+        let at = selected(before);
+        let wanted = match step {
+            Step::List(RowActionsMsg::Toggle) => highlighted
+                .filter(|row| was.is_none() && !actions_for(row, split).is_empty())
+                .map(|_| 0),
+            Step::List(RowActionsMsg::Move(1)) | Step::Key(PanelKey::Next) => {
+                at.map(|at| (at + 1).min(last))
+            }
+            Step::List(RowActionsMsg::Move(_)) | Step::Key(_) => at.map(|at| at.saturating_sub(1)),
+            Step::List(RowActionsMsg::Hover(to)) => at.map(|_| to.min(last)),
+            Step::Rows(set) => at.filter(|_| {
+                let key = &before.list.as_ref().expect("open").row_key;
+                sets[set].iter().any(|row| &row.key() == key)
+            }),
+            Step::List(_) | Step::Pick => None,
+        };
+        assert_eq!(selected(after), wanted);
+        let moves_rows = matches!(step, Step::Rows(_) | Step::Pick)
+            || (was.is_none() && matches!(step, Step::Key(_)));
+        assert!(moves_rows || before.highlighted == after.highlighted);
+    }
+
+    #[gpui::test]
+    fn every_reachable_state_of_the_list_keeps_its_rules(cx: &mut gpui::TestAppContext) {
+        let list = [
+            RowActionsMsg::Toggle,
+            RowActionsMsg::Move(1),
+            RowActionsMsg::Move(-1),
+            RowActionsMsg::Hover(1),
+            RowActionsMsg::Hover(9),
+            RowActionsMsg::RunSelected,
+            RowActionsMsg::Close,
+        ];
+        let steps: Vec<Step> = (list.into_iter().map(Step::List))
+            .chain(ACTIONS.map(|action| Step::List(RowActionsMsg::Run(action))))
+            .chain([PanelKey::Next, PanelKey::Previous].map(Step::Key))
+            .chain([Step::Pick])
+            .chain((0..row_sets().len()).map(Step::Rows))
+            .collect();
+        for split in [false, true] {
+            let mut seen = vec![Shown {
+                rows: 0,
+                highlighted: Some(0),
+                list: None,
+            }];
+            let mut at = 0;
+            while let Some(before) = seen.get(at).cloned() {
+                at += 1;
+                for step in &steps {
+                    let mut panel = cx.update(CommandPanel::new);
+                    panel.split_from = split;
+                    let outcome = cx.update(|cx| {
+                        take_step(&mut panel, Step::Rows(before.rows), cx);
+                        panel.set_selection(before.highlighted);
+                        panel.row_actions = before.list.clone();
+                        take_step(&mut panel, *step, cx)
+                    });
+                    let after = Shown {
+                        rows: match step {
+                            Step::Rows(set) => *set,
+                            _ => before.rows,
+                        },
+                        highlighted: panel.selected,
+                        list: panel.row_actions,
+                    };
+                    check_step(&before, *step, &after, &outcome, split);
+                    if !seen.contains(&after) {
+                        seen.push(after);
+                    }
+                }
+            }
+            let most = |url: &str| {
+                let key = page(url, url.contains('b')).key();
+                (seen.iter().filter_map(|shown| shown.list.as_ref()))
+                    .filter(|list| list.row_key == key)
+                    .map(|list| list.selected + 1)
+                    .max()
+            };
+            let all = Some(if split { 4 } else { 3 });
+            assert_eq!(most("https://a.example/"), all);
+            assert_eq!(most("https://b.example/"), all);
+        }
     }
 }

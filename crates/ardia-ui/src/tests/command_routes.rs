@@ -13,7 +13,7 @@ use crate::msg::RenameTarget;
 use crate::settings::SettingsWindowView;
 use crate::window::command_home::{CommandHome, home, opens_its_own_window};
 
-fn run(browser: &Browser, cx: &mut TestAppContext, id: &str) {
+pub(super) fn run(browser: &Browser, cx: &mut TestAppContext, id: &str) {
     browser.update(cx, |view, window, cx| view.run_command(id, window, cx));
     cx.run_until_parked();
 }
@@ -466,7 +466,7 @@ fn new_tab_enter() -> &'static str {
     }
 }
 
-fn folder_with_a_current_tab(
+pub(super) fn folder_with_a_current_tab(
     browser: &Browser,
     cx: &mut TestAppContext,
     opens: &str,

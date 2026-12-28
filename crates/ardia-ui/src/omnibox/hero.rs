@@ -376,10 +376,7 @@ impl BrowserWindowView {
                     self.dismiss_bar(window, cx);
                 }
             }
-            Outcome::Background(url) => {
-                self.dismiss_bar(window, cx);
-                self.open_result_in_background(url, window, cx);
-            }
+            Outcome::Background(url) => self.open_result_in_background(url, window, cx),
             Outcome::Remove(url) => {
                 let profile = self
                     .state

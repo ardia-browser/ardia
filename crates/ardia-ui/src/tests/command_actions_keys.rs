@@ -107,6 +107,39 @@ fn a_settings_address_opens_settings_and_no_background_tab(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_background_tab_opens_in_the_folder_that_return_would_use(cx: &mut TestAppContext) {
+    for (opened_by, in_folder) in [("cmd-t", true), ("cmd-l", false), ("newTabInGroup", true)] {
+        let browser = Browser::open(cx);
+        let (current, folder) =
+            super::command_routes::folder_with_a_current_tab(&browser, cx, "commandBar");
+        if opened_by == "newTabInGroup" {
+            browser.patch(cx, SettingsPatch::new().set("newTabPosition", "bottom"));
+            super::command_routes::run(&browser, cx, opened_by);
+        } else {
+            browser.keys(cx, opened_by);
+        }
+        browser.typed(cx, "https://picked.example/");
+        rebind(&browser, cx, "showActions", Some("⌘K"));
+        press_until(&browser, cx, RowAction::OpenInBackground);
+        browser.keys(cx, "enter");
+        assert_eq!(browser.active(), current, "{opened_by}");
+        let state = browser.state();
+        let opened = (state.tabs.values())
+            .find(|tab| tab.url.starts_with("https://picked.example"))
+            .expect("a background tab");
+        let group = state.group_of(opened.id.as_str()).map(|g| &g.id);
+        assert_eq!(group, in_folder.then_some(&folder), "{opened_by}");
+        let tabs = &state.windows[&browser.window].tab_ids;
+        let at = tabs.iter().position(|tab| *tab == current).expect("listed");
+        assert_eq!(
+            tabs.get(at + 1) == Some(&opened.id),
+            opened_by == "cmd-t",
+            "{opened_by}"
+        );
+    }
+}
+
+#[gpui::test]
 fn return_copies_the_url_and_closes_the_bar(cx: &mut TestAppContext) {
     let browser = bar_with_results(cx);
     let url = browser.view(cx, |view| {

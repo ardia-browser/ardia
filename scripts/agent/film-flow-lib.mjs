@@ -180,7 +180,7 @@ export function settingsPage(page = "general", scroll = 0) {
     actions: [
       open(first, "open-another-page"),
       { type: "wait", ms: 1200, label: "settle-another-page" },
-      open(page, "open-page"),
+      { ...open(page, "open-page"), linkMayBeDeclined: true },
       { type: "wait", ms: 1800, label: "settle-page", capture: "page" },
       ...(scroll > 0 ? [
         { type: "rpc", method: "input", params: inSettings([{ type: "scroll", x: 520, y: 360, dx: 0, dy: -scroll, phase: "changed" }]), label: "scroll-page" },
@@ -2089,12 +2089,14 @@ export async function requestWithFallback(client, nextId, action, params, saved)
   }
 }
 
-export async function requestOrSkipClosedWindow(client, nextId, action, params, saved) {
+export async function requestOrSkip(client, nextId, action, params, saved) {
   try {
     return await requestWithFallback(client, nextId, action, params, saved);
   } catch (error) {
-    if (!action.windowMayClose || !/^no_window\b/.test(String(error?.message ?? ""))) throw error;
-    return { skipped: "no_window" };
+    const message = String(error?.message ?? "");
+    if (action.windowMayClose && /^no_window\b/.test(message)) return { skipped: "no_window" };
+    if (action.linkMayBeDeclined && message === "bad_request: that url can't be opened") return { skipped: "declined" };
+    throw error;
   }
 }
 
@@ -2457,6 +2459,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     await deps.waitUntilDrawn(side.frameTapDir, deadline);
     const saved = served ? { fixture: { url: served.url } } : {};
     const captures = new Map();
+    const declined = [];
     const motions = [];
     let anchorWallMs = deps.now();
     for (let index = 0; index < actions.length; index += 1) {
@@ -2472,7 +2475,8 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
           motions.push({ label: action.label, startMs: deps.now(), durationMs: action.motionMs });
         }
         const real = deps.realInput(side.frameTapDir, action.method, params);
-        const result = await (real ?? requestOrSkipClosedWindow(client, () => seq++, actionForSide(action, side.side), params, saved));
+        const result = await (real ?? requestOrSkip(client, () => seq++, actionForSide(action, side.side), params, saved));
+        if (result?.skipped === "declined") declined.push(params.url);
         if (action.saveAs) saved[action.saveAs] = result;
       }
     }
@@ -2495,7 +2499,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     const anchor = intervals.find((interval) => interval.label === syncAnchor.label);
     const anchorSec = anchor?.startSec ?? anchor?.estimatedStartSec
       ?? measureAnchorOffsetSec({ videoPath, launchMs, anchorWallMs, deps });
-    return { videoPath, anchorSec, captures, intervals: intervals.map((interval) => ({ ...interval, coverage })) };
+    return { videoPath, anchorSec, captures, declined, intervals: intervals.map((interval) => ({ ...interval, coverage })) };
   } finally {
     if (client) {
       try {
@@ -2573,6 +2577,9 @@ export async function executePlan(plan, customDeps = {}) {
         deps,
       });
       const runs = [["before", beforeRun], ["after", afterRun]];
+      const nowhere = beforeRun.declined.find((url) => afterRun.declined.includes(url));
+      if (nowhere) throw new Error(`Both apps decline ${nowhere}, so there is no page to film: check the name given to --page`);
+      const declined = runs.flatMap(([side, run]) => run.declined.map((url) => ({ side, url })));
       let footage;
       try {
         footage = Object.fromEntries(runs.map(([side, run]) =>
@@ -2609,6 +2616,7 @@ export async function executePlan(plan, customDeps = {}) {
         path: pass.sideBySide.outPath,
         sync: { anchorAction: syncAnchor.label, ...sync },
         footage,
+        ...(declined.length ? { declined } : {}),
         ...(checkMotion ? { motion: { before: beforeRun.intervals, after: afterRun.intervals } } : {}),
       });
       const leadShiftSec = Math.max(0, syncAnchor.leadInSec - sync.anchorOutputSec);

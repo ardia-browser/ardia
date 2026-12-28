@@ -49,7 +49,7 @@ import {
   actionForSide,
   paramsForSide,
   requestWithFallback,
-  requestOrSkipClosedWindow,
+  requestOrSkip,
   resolveWarmBefore,
 } from "./film-flow-lib.mjs";
 
@@ -1573,12 +1573,63 @@ test("--before main reuses the prebuilt main.app only when its stamped SHA match
 test("a step marked windowMayClose is skipped once the window it drives has closed, and any other failure still stops the film", async () => {
   const closed = { request: async () => { throw new Error("no_window: no browser window is open"); } };
   const press = { type: "rpc", method: "input", windowMayClose: true };
-  assert.deepEqual(await requestOrSkipClosedWindow(closed, () => 1, press, {}, {}), { skipped: "no_window" });
-  await assert.rejects(requestOrSkipClosedWindow(closed, () => 1, { ...press, windowMayClose: false }, {}, {}), /^Error: no_window/);
+  assert.deepEqual(await requestOrSkip(closed, () => 1, press, {}, {}), { skipped: "no_window" });
+  await assert.rejects(requestOrSkip(closed, () => 1, { ...press, windowMayClose: false }, {}, {}), /^Error: no_window/);
   const broken = { request: async () => { throw new Error("bad_request: Values is required."); } };
-  await assert.rejects(requestOrSkipClosedWindow(broken, () => 1, press, {}, {}), /bad_request/);
+  await assert.rejects(requestOrSkip(broken, () => 1, press, {}, {}), /bad_request/);
   const answered = { request: async () => ({ ok: true }) };
-  assert.deepEqual(await requestOrSkipClosedWindow(answered, () => 1, press, {}, {}), { ok: true });
+  assert.deepEqual(await requestOrSkip(answered, () => 1, press, {}, {}), { ok: true });
+});
+
+test("settings-page films on when one app declines the page, names that side, and stops when both do", async () => {
+  const home = makeShortFixtureHome();
+  try {
+    const film = async (declines, answer = "bad_request: that url can't be opened") => {
+      const plan = buildPlan(parseArgs([
+        "--scenario", "settings-page", "--page", "webEngine", "--mode", "dark",
+        "--before", createFakeApp(join(home, "before/Ardia.app")),
+        "--after", createFakeApp(join(home, "after/Ardia.app")),
+        "--out", join(home, "page.mp4"),
+        "--scratch-root", join(home, "sc"),
+      ]), { runId: "declined", home });
+      let clock = 0;
+      const sides = ["before", "after"];
+      return executePlan(plan, {
+        now: () => clock,
+        waitMs: async (ms) => { clock += ms; },
+        prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
+        launchApp: async ({ env }) => {
+          writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
+          writeFileSync(join(env.ARDIA_FRAME_TAP, "window-1-0.mp4"), "mock");
+        },
+        pickTapVideo: (dir) => join(dir, "window-1-0.mp4"),
+        connectSocket: async () => {
+          const side = sides.shift();
+          return {
+            request: async (_id, method, params) => {
+              if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
+              if (method === "status") return { started: true, windows: 1 };
+              if (method === "open_url" && params.url.endsWith("/webEngine") && declines.includes(side)) throw new Error(answer);
+              return {};
+            },
+            close: () => {},
+          };
+        },
+        listPids: () => [],
+        inspectFootage: () => ({ frames: 1, moves: true }),
+        runFfmpeg: writeFfmpegTarget,
+        forgetLaunchServices: () => ({ status: 0 }),
+      });
+    };
+    const url = "ardia://settings/webEngine";
+    assert.equal((await film([])).videos[0].declined, undefined);
+    assert.deepEqual((await film(["after"])).videos[0].declined, [{ side: "after", url }]);
+    assert.deepEqual((await film(["before"])).videos[0].declined, [{ side: "before", url }]);
+    await assert.rejects(film(["before", "after"]), /Both apps decline ardia:\/\/settings\/webEngine/);
+    await assert.rejects(film(["after"], "bad_request: open_url needs a url"), /open_url needs a url/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 const footageFrame = (paint = () => {}) => {

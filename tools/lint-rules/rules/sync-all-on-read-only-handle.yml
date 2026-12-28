@@ -1,14 +1,12 @@
 id: sync-all-on-read-only-handle
 language: rust
 severity: error
-message: "File::open returns a read-only handle, and Windows FlushFileBuffers fails on it with access denied"
-note: "Open the file with OpenOptions::new().write(true) before sync_all. A read-only directory sync belongs in a #[cfg(unix)] item or a unix.rs module."
+message: "File::open returns a read-only handle, and flushing a file through it fails with access denied on Windows and on a Mac's Samba share"
+note: "Open the file with OpenOptions::new().write(true) before sync_all. A read-only directory sync belongs in a #[cfg(unix)] item."
 files:
   - crates/**/src/**/*.rs
 ignores:
-  - crates/**/unix.rs
-  - crates/**/unix/**
-  - crates/**/macos.rs
+  - crates/fs/src/durable/unix.rs
   - crates/**/linux.rs
   - third_party/**
 rule:

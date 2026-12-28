@@ -14,3 +14,4 @@ invalid:
   - "fn f(p: &Path) -> io::Result<()> { <File>::open(p)?.sync_all() }"
   - "fn f(p: &Path) -> io::Result<()> { <fs::File>::open(p)?.sync_all() }"
   - "fn f(p: &Path) -> io::Result<()> { <std::fs::File>::open(p).and_then(|f| f.sync_all()) }"
+  - "fn write_local(t: &Path, sealed: &[u8]) -> io::Result<()> { std::fs::write(t, sealed).and_then(|_| std::fs::File::open(t).and_then(|f| f.sync_all())) }"

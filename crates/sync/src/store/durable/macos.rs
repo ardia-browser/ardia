@@ -9,7 +9,12 @@ pub(crate) fn full_fsync(file: &std::fs::File) -> io::Result<()> {
     }
     let problem = io::Error::last_os_error();
     match problem.raw_os_error() {
-        Some(errno) if full_flush_may_fall_back(errno) => file.sync_all(),
+        Some(errno) if full_flush_may_fall_back(errno) => {
+            if unsafe { libc::fsync(file.as_raw_fd()) } == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
         _ => Err(problem),
     }
 }

@@ -34,6 +34,16 @@ function fakeAppStoreConnect() {
   };
 }
 
+test("every command ends by itself, because process.exit can freeze Node 24 for good (#19050)", () => {
+  assert.doesNotMatch(readFileSync(script, "utf8"), /process\.exit\(/);
+  const freeze = `process.exit = (code) => { console.error("process.exit(" + code + ")"); process.kill(process.pid, "SIGKILL"); }; globalThis.fetch = async () => { throw new Error("offline"); };`;
+  const run = (...args) => spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(freeze)}`, script, ...args], { encoding: "utf8", env: { PATH: process.env.PATH } });
+  for (const [code, ...args] of [[0], [0, "--help"], [64, "bogus"], [64, "wait"], [64, "next-build"], [64, "listing", "--timeout", "soon"], [1, "app-store", "--build", "12", "--ios-dir", tmpdir()]]) {
+    const { status, signal, stderr } = run(...args);
+    assert.deepEqual([status, signal], [code, null], `${args.join(" ")}: ${stderr}`);
+  }
+});
+
 function publicLink(groups) {
   const dir = mkdtempSync(join(tmpdir(), "asc-"));
   const key = join(dir, "AuthKey.p8");

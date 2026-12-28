@@ -2246,7 +2246,9 @@ inline base::ListValue SleepDesktopTabIfUnused(content::WebContents*, double, st
 #ifndef ARDIA_DESKTOP_AC_DESKTOP_TAB_OBSERVER_H_
 #define ARDIA_DESKTOP_AC_DESKTOP_TAB_OBSERVER_H_
 #include <map>
+#include <optional>
 #include <string>
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/web_contents.h"
 namespace ardia::desktop {
 class DesktopTabObserver {
@@ -2273,6 +2275,7 @@ class DesktopTabObserver {
   bool OnlyShowedOpeningBlank() const { return false; }
   void SendZoom(bool) {}
   void NoteNavigation() { ++note_navigation_calls_; }
+  std::optional<content::MediaPlayerId> heard_player() const { return heard_player_; }
   bool media_session_active() const { return media_active_; }
   bool media_session_playing() const { return media_active_ && media_playing_; }
   bool media_session_has_video() const { return media_active_ && media_has_video_; }
@@ -2280,6 +2283,7 @@ class DesktopTabObserver {
   std::string key_;
   std::string profile_name_;
   int note_navigation_calls_ = 0;
+  std::optional<content::MediaPlayerId> heard_player_;
   bool media_active_ = false;
   bool media_playing_ = false;
   bool media_has_video_ = false;
@@ -2420,6 +2424,10 @@ namespace content {
 WebContents* pip_handler = nullptr;
 WebContents* pip_source = nullptr;
 int requested_player = -1;
+std::string controlled_player;
+void ArdiaControlMediaPlayer(WebContents*, const MediaPlayerId& id, std::optional<double> volume, std::optional<double> rate) {
+  controlled_player = std::to_string(id.player_id) + (volume ? " volume " + std::to_string(*volume) : "") + (rate ? " rate " + std::to_string(*rate) : "");
+}
 bool ArdiaMainFrameHandlesEnterPictureInPicture(WebContents* tab) { return tab == pip_handler; }
 std::vector<ArdiaLinuxPictureInPictureCandidate> ArdiaLinuxPictureInPictureCandidates(WebContents* tab) {
   if (tab != pip_source) return {};
@@ -3335,6 +3343,14 @@ void TestEnterPipAndMediaCommands() {
     assert(session.calls_.size() == 8);
     RunDesktopMediaCommand(&tab, "volume", -0.1);
     assert(tab.main_frame_.executed_scripts_.size() == 2);
+
+    obs.heard_player_ = content::MediaPlayerId{};
+    obs.heard_player_->player_id = 3;
+    assert(TryHandleDesktopMediaCommand(&tab, "volume", 0.4));
+    assert(content::controlled_player == "3 volume 0.400000");
+    assert(TryHandleDesktopMediaCommand(&tab, "rate", 1.5));
+    assert(content::controlled_player == "3 rate 1.500000");
+    assert(tab.main_frame_.executed_scripts_.size() == 2 && session.calls_.size() == 8);
 
     RunDesktopMediaCommand(&tab, "stop", 0.0);
     assert(session.calls_.size() == 9 && session.calls_[8].first == "stop");
@@ -4439,14 +4455,26 @@ void TestThePagesVolumeReachesTheApp() {
   assert(fire() && sent.size() == 3 && volume() == "0");
   content::g_ardia_media_volume(wc.get(), advert, 0.25);
   assert(fire() && sent.size() == 4 && volume() == "0.25");
+  assert(tab->heard_player()->frame_routing_id == advert.frame_routing_id);
   observer->MediaStoppedPlaying({true, true}, advert, Observer::MediaStoppedReason::kUnspecified);
   assert(fire() && sent.size() == 5 && volume() == "0");
 
   observer->MediaStartedPlaying({true, true}, advert);
   content::g_ardia_media_volume(wc.get(), advert, 0.25);
+  assert(volume() == "0" && tab->heard_player()->frame_routing_id == song.frame_routing_id);
   assert(fire() && sent.size() == 6 && volume() == "0.25");
   observer->MediaDestroyed(advert);
+  assert(volume() == "0.25" && tab->heard_player()->frame_routing_id == advert.frame_routing_id);
   assert(fire() && sent.size() == 7 && volume() == "0");
+  assert(tab->heard_player()->frame_routing_id == song.frame_routing_id);
+
+  tab->MediaSessionInfoChanged(MakeInfo(MediaSessionInfo::SessionState::kInactive, MediaPlaybackState::kPaused, false, {}));
+  observer->MediaDestroyed(song);
+  assert(!base::OneShotTimer::task && !tab->heard_player());
+  content::g_ardia_media_volume(wc.get(), song, 0.5);
+  observer->MediaStartedPlaying({false, true}, song);
+  assert(!base::OneShotTimer::task && tab->heard_player()->frame_routing_id == song.frame_routing_id);
+  tab->MediaSessionInfoChanged(playing());
 
   content::g_ardia_media_volume(wc.get(), song, 1);
   assert(base::OneShotTimer::task);

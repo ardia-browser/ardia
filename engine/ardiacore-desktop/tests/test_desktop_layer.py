@@ -3985,10 +3985,25 @@ struct WebContents {
 MediaSession* MediaSession::GetIfExists(WebContents* tab) { return tab->session; }
 }
 
+struct Told { int player; std::optional<double> volume, rate; };
+std::vector<Told> told;
+std::optional<int> heard;
+namespace content {
+using MediaPlayerId = int;
+void ArdiaControlMediaPlayer(WebContents*, const MediaPlayerId& id, std::optional<double> volume, std::optional<double> rate) {
+  told.push_back({id, volume, rate});
+}
+}
+
 namespace ardia::desktop {
+struct DesktopTabObserver {
+  static const DesktopTabObserver* FromWebContents(content::WebContents*) { static DesktopTabObserver tab; return &tab; }
+  std::optional<int> heard_player() const { return heard; }
+};
 void RunDesktopMediaCommand(content::WebContents* contents, std::string_view action,
                             std::optional<double> seconds, content::RenderFrameHost* video_frame = nullptr);
 @SESSION_ACTIVE@
+@CONTROL_HEARD@
 @TRY_HANDLE@
 @DESKTOP@
 }
@@ -4158,8 +4173,46 @@ void KeepRoutedInlineFrames() {
   assert(inline_frame.calls == 4 && tab.main.calls == 0);
 }
 
+void ControlOnlyThePlayerYouHear() {
+  content::WebContents tab;
+  content::RenderFrameHost child;
+  tab.main.child = &child;
+  content::MediaSession session{&child};
+  tab.session = &session;
+  const ardia::desktop::DesktopTabCallHooks hooks = ardiacore::LinuxAppHostTabCallHooks();
+  int replies = 0;
+  const auto run = [&](const base::DictValue& command) {
+    ardia::desktop::DesktopTabCallReply reply{&replies};
+    assert(ardia::desktop::DispatchMediaTabCall(&tab, "mediaCommand", command, reply, hooks));
+    ardia_win::MediaCommand(&tab, command, {});
+  };
+  for (const bool active : {false, true}) {
+    session.active = active;
+    heard = 7;
+    told.clear();
+    run({"volume", 0.25});
+    run({"rate", 1.5});
+    assert(told.size() == 4 && child.calls == 0 && tab.main.calls == 0);
+    for (int at = 0; at < 4; ++at) {
+      assert(told[at].player == 7);
+      assert(told[at].volume == (at < 2 ? std::optional(0.25) : std::nullopt));
+      assert(told[at].rate == (at < 2 ? std::nullopt : std::optional(1.5)));
+    }
+    run({"volume", 1.5});
+    run({"rate", 17});
+    assert(told.size() == 4 && child.calls == 0 && tab.main.calls == 0);
+  }
+  heard.reset();
+  run({"volume", 0.25});
+  assert(told.size() == 4 && child.calls + tab.main.calls == 2 && session.operations == 0);
+}
+
 int main(int argc, char** argv) {
   assert(argc == 2);
+  if (std::string_view(argv[1]) == "heard-player") {
+    ControlOnlyThePlayerYouHear();
+    return 0;
+  }
   content::WebContents tab;
   content::RenderFrameHost child;
   tab.main.child = &child;
@@ -4258,6 +4311,7 @@ class MediaPolicyTests(unittest.TestCase):
         app_host = LINUX / 'ac_linux_app_host.cc'
         program = MEDIA_ROUTING_PROGRAM.replace('@DESKTOP@', function(DESKTOP / 'ac_desktop_tab_calls.cc', 'void RunDesktopMediaCommand'))
         program = program.replace('@SESSION_ACTIVE@', function(DESKTOP / 'ac_desktop_tab_calls.cc', 'bool SessionIsActive'))
+        program = program.replace('@CONTROL_HEARD@', function(DESKTOP / 'ac_desktop_tab_calls.cc', 'bool ControlHeardPlayer'))
         program = program.replace('@TRY_HANDLE@', function(DESKTOP / 'ac_desktop_tab_calls.cc', 'bool TryHandleDesktopMediaCommand'))
         program = program.replace('@WINDOWS@', function(WIN / 'tab_calls.cc', 'void MediaCommand'))
         program = program.replace('@LINUX@', function(linux_media, 'content::RenderFrameHost* LinuxReportedVideoFrame')
@@ -4271,7 +4325,7 @@ class MediaPolicyTests(unittest.TestCase):
             binary = unit.with_suffix('')
             subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror',
                             '-I', str(SOURCE), str(unit), '-o', str(binary)], check=True, timeout=120)
-            for platform in ('linux', 'windows', 'linux-video-reports', 'inline-frames', 'linux-app-host-tab-call'):
+            for platform in ('linux', 'windows', 'linux-video-reports', 'inline-frames', 'linux-app-host-tab-call', 'heard-player'):
                 with self.subTest(platform=platform):
                     subprocess.run([str(binary), platform], check=True, timeout=60)
 
@@ -4281,6 +4335,25 @@ class MediaPolicyTests(unittest.TestCase):
             subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE),
                             str(ROOT / 'tests/player_volume_test.cc'), '-o', str(binary)], check=True, timeout=120)
             subprocess.run([str(binary)], check=True, timeout=60)
+
+    def test_the_app_sets_a_players_volume_and_speed_without_a_script_in_the_page(self):
+        patch = (REPO / 'engine/patches/chromium-media-volume-to-app.patch').read_text()
+        patched = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith(('+', ' ')) and not line.startswith('+++'))
+
+        def body(start):
+            at = patched.index(start)
+            return patched[at:patched.index('\n}', at)]
+
+        volume = body('void HTMLMediaElement::ArdiaSetVolume(')
+        self.assertLess(volume.index('setVolume(volume, IGNORE_EXCEPTION);'), volume.index('if (volume > 0 && muted()) {\n    setMuted(false);'))
+        self.assertIn('setPlaybackRate(rate, IGNORE_EXCEPTION);', body('void HTMLMediaElement::ArdiaSetPlaybackRate('))
+        control = body('void ArdiaControlMediaPlayer(')
+        self.assertLess(control.index('IsMediaPlayerRemoteAvailable(id)'), control.index('GetMediaPlayerRemote(id)'))
+        self.assertIn('player->ArdiaSetVolume(*volume);', control)
+        self.assertIn('player->ArdiaSetPlaybackRate(*rate);', control)
+        web_audio = patch.split('+++ b/third_party/blink/renderer/modules/webaudio/audio_context.h', 1)[1]
+        for method in ('ArdiaSetVolume(double volume)', 'ArdiaSetPlaybackRate(double rate)'):
+            self.assertIn(f'void {method} override {{}}', web_audio)
 
     def test_every_change_of_a_players_volume_reaches_the_app(self):
         name = 'chromium-media-volume-to-app.patch'

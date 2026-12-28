@@ -697,14 +697,35 @@ test("--run prints every skipped test, and in CI fails on one that skips for a r
 
 const untilExec = (command) => `(until ps -o args= -p $$ | grep -q "^${command}"; do sleep 0.02; done; : > ready) & exec ${command}`;
 
-function hangingRun(t, name, source) {
+function hangingRun(t, name, source, run = ["--run"]) {
   const cwd = mkdtempSync(join(tmpdir(), "checks-hang-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "test:root": 'node --test "*.test.mjs"' } }));
   writeFileSync(join(cwd, `${name}.test.mjs`), source);
   const env = { PATH: process.env.PATH, ROOT_TEST_FILE_TIMEOUT_MS: "100", ROOT_TEST_FILE_TIMEOUT_STARTS_WITH: join(cwd, "ready") };
-  return { cwd, ...spawnSync(process.execPath, [resolve("scripts/ci/select-root-tests.mjs"), "--run"], { cwd, env, encoding: "utf8", timeout: STUCK }) };
+  return { cwd, ...spawnSync(process.execPath, [resolve("scripts/ci/select-root-tests.mjs"), ...run], { cwd, env, encoding: "utf8", timeout: STUCK }) };
 }
+
+test("a hung test is named in a run of listed files too (#19050)", (t) => {
+  const { status, stderr } = hangingRun(t, "stuck", `import { spawnSync } from "node:child_process"; import { test } from "node:test"; test("ends", () => {}); test("stuck", () => { spawnSync("sh", ["-c", ${JSON.stringify(untilExec("sleep 604"))}]); });`, ["--files", "stuck.test.mjs"]);
+  assert.equal(status, 1);
+  assert.match(stderr, /stuck\.test\.mjs didn't finish within 0\.1 s, so it was stopped/);
+  assert.match(stderr, /Still running: "stuck" \(1 finished\)/);
+  assert.match(stderr, /\n      \d+ \S+ sleep 604\n/);
+  assert.match(stderr, /Failed files: stuck\.test\.mjs/);
+});
+
+test("Conventions stops a test that hangs well before its step runs out of time (#19050)", () => {
+  const { steps } = YAML.parse(readFileSync(".github/workflows/conventions.yml", "utf8")).jobs.conventions;
+  const step = steps.find(({ name }) => name?.startsWith("Repository conventions"));
+  const limit = Number(step.run.match(/^limit=(\d+)$/m)[1]);
+  assert.ok(limit * 2 <= step["timeout-minutes"] * 60, `${limit} s leaves time to say what hangs`);
+  assert.match(step.run, /ROOT_TEST_FILE_TIMEOUT_MS="\$\{limit\}000" node scripts\/ci\/select-root-tests\.mjs --files \\\n/);
+  const started = step.run.split("\n").filter((line) => /\b(?:node|python3)\b.*&\s*$/.test(line));
+  assert.equal(started.length, 2);
+  for (const line of started) assert.match(line, /^timeout -k 5 "\$limit" /, line);
+  assert.doesNotMatch(step.run, /node [^\n]*--test\b/, "node --test prints nothing about a file that hangs");
+});
 
 test("a test file that hangs is stopped and named", (t) => {
   const { cwd, status, stderr } = hangingRun(t, "hangs", 'import { writeFileSync } from "node:fs"; import { test } from "node:test"; writeFileSync("pid", String(process.pid)); test("ends", () => {}); test("hangs", () => { writeFileSync("ready", ""); return new Promise(() => setInterval(() => {}, 1000)); });');

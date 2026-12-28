@@ -171,8 +171,13 @@ class DesktopPlayerVolumes {
  public:
   void Note(const Id& id, double volume) {
     if (std::isfinite(volume)) {
-      players_[id].volume =
-          std::round(std::clamp(volume, 0.0, 1.0) * 100.0) / 100.0;
+      Player& player = players_[id];
+      player.volume = std::round(std::clamp(volume, 0.0, 1.0) * 100.0) / 100.0;
+      const bool silent = volume <= 0;
+      if (player.playing && player.silent != silent) {
+        player.order = ++steps_;
+      }
+      player.silent = silent;
     }
   }
 
@@ -180,7 +185,8 @@ class DesktopPlayerVolumes {
     Player& player = players_[id];
     player.playing = true;
     player.has_audio = has_audio;
-    player.started = ++starts_;
+    player.started = true;
+    player.order = ++steps_;
   }
 
   void SetHasAudio(const Id& id, bool has_audio) {
@@ -198,32 +204,45 @@ class DesktopPlayerVolumes {
   void Forget(const Id& id) { players_.erase(id); }
 
   std::optional<double> Heard() const {
-    const Player* heard = nullptr;
-    for (const auto& [id, player] : players_) {
-      if (player.started && player.has_audio &&
-          (!heard || Rank(player) > Rank(*heard))) {
-        heard = &player;
-      }
-    }
-    return heard ? heard->volume : std::nullopt;
+    const auto heard = FindHeard();
+    return heard == players_.end() ? std::nullopt : heard->second.volume;
+  }
+
+  std::optional<Id> HeardPlayer() const {
+    const auto heard = FindHeard();
+    return heard == players_.end() ? std::nullopt
+                                   : std::optional<Id>(heard->first);
   }
 
  private:
   struct Player {
     std::optional<double> volume;
+    bool silent = true;
     bool playing = false;
     bool has_audio = false;
-    uint64_t started = 0;
+    bool started = false;
+    uint64_t order = 0;
   };
 
   static auto Rank(const Player& player) {
     return std::tuple(player.playing,
-                      player.playing && player.volume.value_or(0) > 0,
-                      player.started);
+                      player.playing && !player.silent, player.order);
+  }
+
+  auto FindHeard() const {
+    auto heard = players_.end();
+    for (auto it = players_.begin(); it != players_.end(); ++it) {
+      const Player& player = it->second;
+      if (player.volume && player.started && player.has_audio &&
+          (heard == players_.end() || Rank(player) > Rank(heard->second))) {
+        heard = it;
+      }
+    }
+    return heard;
   }
 
   std::map<Id, Player> players_;
-  uint64_t starts_ = 0;
+  uint64_t steps_ = 0;
 };
 
 struct DesktopMediaSessionSample {

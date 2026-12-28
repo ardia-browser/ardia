@@ -39,6 +39,7 @@ const RUN_BY_NO_JOB_YET = [
   /^needs cargo and this workspace's dependencies already fetched$/,
   /^pnpm isn't installed$/,
   /^needs lld-link$/,
+  /^the Expo app is gone$/,
   /with cargo and a filled registry cache$/,
 ];
 const FULL_RUN_SHARDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -800,6 +801,16 @@ async function runMacTests() {
   }
 }
 
+async function runNamedTests(files) {
+  if (!files.length) throw new Error("--files needs the test files to run");
+  const failed = (await runPool(files, availableParallelism())).filter((outcome) => outcome.code !== 0);
+  console.log(`${files.length - failed.length} of ${files.length} test files passed`);
+  if (failed.length) {
+    console.error(`Failed files: ${failed.map((item) => item.file).join(", ")}`);
+    process.exitCode = 1;
+  }
+}
+
 async function runTests() {
   const allGlobs = readRootTestGlobs();
   const changedFiles = process.env.EVENT_NAME === "pull_request" && process.env.FULL_CI !== "true" ? readChangedFiles() : null;
@@ -847,12 +858,14 @@ if (isMain) {
     runPlan();
   } else if (process.argv.includes("--run")) {
     await runTests();
+  } else if (process.argv[2] === "--files") {
+    await runNamedTests(process.argv.slice(3));
   } else if (process.argv.includes("--plan-mac")) {
     runMacPlan();
   } else if (process.argv.includes("--run-mac")) {
     await runMacTests();
   } else {
-    console.error("Usage: node scripts/ci/select-root-tests.mjs <--scope|--plan|--run|--plan-mac|--run-mac>");
+    console.error("Usage: node scripts/ci/select-root-tests.mjs <--scope|--plan|--run|--files FILE…|--plan-mac|--run-mac>");
     process.exit(64);
   }
 }

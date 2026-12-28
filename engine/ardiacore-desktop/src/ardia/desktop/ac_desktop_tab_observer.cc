@@ -577,6 +577,7 @@ void DesktopTabObserver::ReportVolumeSoon() {
 void DesktopTabObserver::UpdateNowPlaying() {
   if (!volume_timer_.IsRunning()) {
     media_session_sample_.volume = player_volumes_.Heard();
+    shown_player_ = player_volumes_.HeardPlayer();
   }
   if (media_position_) {
     media_session_sample_.position =

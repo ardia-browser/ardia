@@ -14,13 +14,14 @@ struct Player {
   std::optional<double> volume;
   bool playing = false;
   bool has_audio = false;
-  size_t started = 0;
+  bool started = false;
+  size_t order = 0;
 };
 
 const Player* Latest(const std::map<int, Player>& players, auto accepts) {
   const Player* latest = nullptr;
   for (const auto& [id, player] : players) {
-    if (player.started && player.has_audio && accepts(player) && (!latest || player.started > latest->started)) latest = &player;
+    if (player.volume && player.started && player.has_audio && accepts(player) && (!latest || player.order > latest->order)) latest = &player;
   }
   return latest;
 }
@@ -31,6 +32,11 @@ constexpr size_t kPlayers = 2;
 void Walk(size_t order, size_t length) {
   media::DesktopPlayerVolumes<int> volumes;
   std::map<int, Player> players;
+  const auto turn = [&](int id, double volume, size_t at) {
+    Player& player = players[id];
+    if (player.playing && (player.volume.value_or(0) > 0) != (volume > 0)) player.order = at;
+    player.volume = volume;
+  };
   for (size_t at = 1; at <= length; ++at, order /= kPlayers * kEvents) {
     const int id = order % kPlayers;
     const double loud = 0.25 + 0.5 * id;
@@ -39,19 +45,19 @@ void Walk(size_t order, size_t length) {
     switch (order / kPlayers % kEvents) {
       case 0:
         volumes.Note(id, 0);
-        players[id].volume = 0;
+        turn(id, 0, at);
         break;
       case 1:
         volumes.Note(id, loud);
-        players[id].volume = loud;
+        turn(id, loud, at);
         break;
       case 2:
         volumes.Start(id, true);
-        players[id] = {players[id].volume, true, true, at};
+        players[id] = {players[id].volume, true, true, true, at};
         break;
       case 3:
         volumes.Start(id, false);
-        players[id] = {players[id].volume, true, false, at};
+        players[id] = {players[id].volume, true, false, true, at};
         break;
       case 4:
         volumes.Stop(id);
@@ -66,10 +72,12 @@ void Walk(size_t order, size_t length) {
         players.erase(id);
         break;
     }
-    const Player* expected = Latest(players, [](const Player& player) { return player.playing && player.volume.value_or(0) > 0; });
+    const Player* expected = Latest(players, [](const Player& player) { return player.playing && *player.volume > 0; });
     if (!expected) expected = Latest(players, [](const Player& player) { return player.playing; });
     if (!expected) expected = Latest(players, [](const Player&) { return true; });
     assert(volumes.Heard() == (expected ? expected->volume : std::nullopt));
+    const std::optional<int> player = volumes.HeardPlayer();
+    assert(player.has_value() == (expected != nullptr) && (!expected || &players.at(*player) == expected));
   }
 }
 
@@ -89,6 +97,23 @@ int main() {
   volumes.Note(1, std::numeric_limits<double>::quiet_NaN());
   volumes.Note(1, std::numeric_limits<double>::infinity());
   assert(volumes.Heard() == 0.0);
+
+  media::DesktopPlayerVolumes<int> pair;
+  pair.Note(1, 0.5);
+  pair.Start(1, true);
+  pair.Note(2, 0.5);
+  pair.Start(2, true);
+  pair.Note(2, 0);
+  pair.Note(1, 0);
+  assert(pair.HeardPlayer() == 1);
+  pair.Note(1, 0.004);
+  assert(pair.HeardPlayer() == 1 && pair.Heard() == 0.0);
+  pair.Stop(1);
+  pair.Stop(2);
+  pair.Note(2, 0.5);
+  assert(pair.HeardPlayer() == 1);
+  pair.Start(3, true);
+  assert(pair.HeardPlayer() == 1);
 
   media::DesktopMediaSessionSample sample;
   sample.active = sample.playing = true;

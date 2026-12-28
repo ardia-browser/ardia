@@ -3,6 +3,7 @@ use gpui::{Context, Window};
 
 use super::LittleArdiaWindowView;
 use crate::keybindings::Dismiss;
+use crate::media::share::SharesScreen;
 
 impl LittleArdiaWindowView {
     pub(super) fn close_menus_left_open(&mut self, cx: &mut Context<Self>) {
@@ -28,7 +29,10 @@ impl LittleArdiaWindowView {
             cx.notify();
         } else if self.panel.is_open() {
             self.dismiss_open_panel(window, cx);
-        } else if self.menu.take().is_some() || self.close_extension_popup() {
+        } else if self.menu.take().is_some()
+            || self.close_extension_popup()
+            || self.refuses_to_share()
+        {
             cx.notify();
         } else if self
             .state

@@ -14,7 +14,7 @@ use gpui::{
 
 use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
-use crate::popovers::panel::{header, pill, primary_pill, surface};
+use crate::popovers::panel::{pill, primary_pill, surface};
 use crate::primitives::controls::{BadgeTone, ButtonKind, Checkbox, PushButton, Segmented, badge};
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::presence::Presence;
@@ -23,8 +23,10 @@ use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 
 mod keys;
+mod window;
 
-pub use keys::picker_key;
+pub(crate) use keys::SharesScreen;
+pub use window::{asking_tab, window_picker};
 
 pub const WIDTH: f32 = 600.0;
 pub const THUMB_WIDTH: f64 = 320.0;
@@ -105,6 +107,7 @@ struct PickerState {
     audio: HashMap<SourceKind, bool>,
     order: Vec<(String, SourceKind)>,
     columns: usize,
+    pressed_last: bool,
 }
 
 impl PickerState {
@@ -120,6 +123,7 @@ impl PickerState {
             ]),
             order: Vec::new(),
             columns: 3,
+            pressed_last: false,
         }
     }
 }
@@ -440,11 +444,10 @@ thread_local! {
     static MISSING_NOTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
+fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
     let request = c.host.display_request(tab)?;
     let p = c.p;
-    let page = c.layout.page();
-    let width = WIDTH.min(page.w - 24.0).max(0.0);
+    let width = WIDTH.min(c.layout.page().w - 24.0).max(0.0);
     let columns = columns_for(width);
     let card_w = card_width(width, columns);
     let (segment, picked, audio_state) = with_picker(tab, &request.id, |s| {
@@ -653,124 +656,118 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
             })
             .into_any_element()
         });
+    let place = window::Placement::of(c, width);
+    let cramped = place.room < window::CRAMPED;
+    let pressed = |inside: bool| {
+        let (tab, request) = (tab.clone(), request.id.clone());
+        move |_: &gpui::MouseDownEvent, _: &mut gpui::Window, _: &mut gpui::App| {
+            with_picker(&tab, &request, |state| state.pressed_last = inside);
+        }
+    };
     let card = surface("share-picker", width, p)
         .debug_selector(|| "share-picker".into())
+        .max_h(px(place.room))
         .pb(px(panel::INSET))
+        .capture_any_mouse_down(pressed(true))
+        .on_mouse_down_out(pressed(false))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(header(
-            symbol(
-                c.host.as_ref(),
-                "rectangle.inset.filled.and.person.filled",
-                13.0,
-                panel::ICON_SLOT,
-                SymbolWeight::Regular,
-                p.icon,
-            ),
-            "Share your screen",
-            None,
-            p,
-        ))
-        .child(
-            div()
-                .px(px(panel::INSET))
-                .mt(px(-panel::HEADER_GAP))
-                .mb(px(space::XS))
-                .text_size(px(TypeSize::Small.points()))
-                .text_color(p.text_secondary)
-                .child(SharedString::from(subtitle(
-                    &request,
-                    selected_kind,
-                    audio_on,
-                ))),
-        )
-        .child(
-            div()
-                .debug_selector(|| "share-segments".into())
-                .px(px(panel::INSET))
-                .mt(px(space::XS))
-                .mb(px(space::M))
-                .child(
-                    Segment::ALL
-                        .iter()
-                        .fold(
-                            Segmented::new(
-                                "share-segments",
-                                Segment::ALL.iter().position(|s| *s == segment).unwrap_or(0),
-                                p,
-                            )
-                            .label("Share"),
-                            |seg, s| seg.option(s.title(), None),
+        .when(!cramped, |card| card.child(window::title(c)));
+    let intro = [
+        div()
+            .px(px(panel::INSET))
+            .mt(px(if cramped {
+                panel::INSET
+            } else {
+                -panel::HEADER_GAP
+            }))
+            .mb(px(space::XS))
+            .text_size(px(TypeSize::Small.points()))
+            .text_color(p.text_secondary)
+            .child(SharedString::from(subtitle(
+                &request,
+                selected_kind,
+                audio_on,
+            ))),
+        div()
+            .debug_selector(|| "share-segments".into())
+            .px(px(panel::INSET))
+            .mt(px(space::XS))
+            .mb(px(space::M))
+            .child(
+                Segment::ALL
+                    .iter()
+                    .fold(
+                        Segmented::new(
+                            "share-segments",
+                            Segment::ALL.iter().position(|s| *s == segment).unwrap_or(0),
+                            p,
                         )
-                        .fill(true)
-                        .on_select(move |index, window, _| {
-                            with_picker(&segment_tab, &segment_request, |s| {
-                                s.segment = Segment::ALL[index.min(2)]
-                            });
-                            window.refresh();
+                        .label("Share"),
+                        |seg, s| seg.option(s.title(), None),
+                    )
+                    .fill(true)
+                    .on_select(move |index, window, _| {
+                        with_picker(&segment_tab, &segment_request, |s| {
+                            s.segment = Segment::ALL[index.min(2)]
+                        });
+                        window.refresh();
+                    }),
+            ),
+    ];
+    let list = div()
+        .id("share-sources")
+        .overflow_y_scroll()
+        .px(px(panel::ROW_INSET));
+    let (in_list, beside_buttons) = if cramped {
+        (checkbox, None)
+    } else {
+        (None, checkbox)
+    };
+    let card = match cramped {
+        true => card.child(list.children(intro).child(body).children(in_list)),
+        false => card
+            .children(intro)
+            .child(list.max_h(px(LIST_MAX_HEIGHT)).child(body)),
+    }
+    .child(
+        div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .items_center()
+            .gap(px(space::M))
+            .px(px(panel::INSET))
+            .mt(px(space::L))
+            .children(beside_buttons)
+            .child(div().flex_1())
+            .child(div().debug_selector(|| "share-cancel".into()).child(pill(
+                "share-cancel",
+                "Cancel",
+                p,
+                move |_, _, _| {
+                    cancel_host.screen_share_command(
+                        crate::host::ScreenShareCommand::AnswerRequest {
+                            tab: cancel_tab.clone(),
+                            request: cancel_request.clone(),
+                            source: None,
+                            audio: false,
+                        },
+                    )
+                },
+            )))
+            .child(
+                div().debug_selector(|| "share-confirm".into()).child(
+                    PushButton::new("share-confirm", "Share", p)
+                        .kind(ButtonKind::Primary)
+                        .disabled(share_pick.is_none())
+                        .on_click(move |_, _, _| {
+                            share(&share_host, &share_tab, &share_request, share_pick.clone())
                         }),
                 ),
-        )
-        .child(
-            div()
-                .id("share-sources")
-                .max_h(px(LIST_MAX_HEIGHT))
-                .overflow_y_scroll()
-                .px(px(panel::ROW_INSET))
-                .child(body),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::M))
-                .px(px(panel::INSET))
-                .mt(px(space::L))
-                .children(checkbox)
-                .child(div().flex_1())
-                .child(div().debug_selector(|| "share-cancel".into()).child(pill(
-                    "share-cancel",
-                    "Cancel",
-                    p,
-                    move |_, _, _| {
-                        cancel_host.screen_share_command(
-                            crate::host::ScreenShareCommand::AnswerRequest {
-                                tab: cancel_tab.clone(),
-                                request: cancel_request.clone(),
-                                source: None,
-                                audio: false,
-                            },
-                        )
-                    },
-                )))
-                .child(
-                    div().debug_selector(|| "share-confirm".into()).child(
-                        PushButton::new("share-confirm", "Share", p)
-                            .kind(ButtonKind::Primary)
-                            .disabled(share_pick.is_none())
-                            .on_click(move |_, _, _| {
-                                share(&share_host, &share_tab, &share_request, share_pick.clone())
-                            }),
-                    ),
-                ),
-        );
-    let left = crate::window::overlay_stage::centred_left(c.layout, page, width);
-    let edge =
-        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
-    Some(
-        div()
-            .absolute()
-            .left(px(left))
-            .top(px(edge + panel::POPOVER_MARGIN))
-            .child(crate::primitives::appear::rise(
-                gpui::ElementId::Name(format!("share-picker-in:{}", request.id).into()),
-                card,
-                crate::primitives::appear::Rise::popover(
-                    crate::primitives::appear::OriginX::Left,
-                    false,
-                ),
-            ))
-            .into_any_element(),
-    )
+            ),
+    );
+    Some(place.put(card, &request.id))
 }
 
 crate::window::forget::window_state! {

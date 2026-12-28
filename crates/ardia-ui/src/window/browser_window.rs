@@ -35,6 +35,7 @@ use crate::host::{HostCommand, UiHost};
 use crate::host_data::{HostLink, HostTopics};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
+use crate::media::share::SharesScreen;
 use crate::msg::{Emit, FindMsg, Msg, RenameTarget};
 use crate::ntp::new_tab_page;
 use crate::omnibox::{CommandPanel, PanelRequest};
@@ -529,6 +530,7 @@ impl BrowserWindowView {
             ),
         );
         subscriptions.push(plugin_key_interceptor(window, window_id.clone(), cx));
+        subscriptions.push(Self::share_picker_keys_over_page(window, cx));
         for input in [&find_input, &replace_input] {
             subscriptions.push(cx.on_blur(
                 &input.focus_handle(cx),
@@ -3961,13 +3963,7 @@ impl BrowserWindowView {
             cx.notify();
             return;
         }
-        let active = self
-            .state
-            .active_tab(self.window_id.as_str())
-            .map(|tab| tab.id.clone());
-        if let Some(tab) = active
-            && crate::media::share::picker_key(&self.host, &tab, "escape")
-        {
+        if self.refuses_to_share() {
             window.refresh();
             return;
         }
@@ -6595,12 +6591,7 @@ impl BrowserWindowView {
                 }
                 _ => this,
             })
-            .when_some(
-                active
-                    .as_ref()
-                    .and_then(|tab| crate::media::share::share_picker(&chrome, &tab.id)),
-                |this, picker| this.child(deferred(picker).with_priority(POPOVER_PRIORITY)),
-            )
+            .children(crate::media::share::window_picker(&chrome))
             .when_some(popup, |this, popup| {
                 this.child(self.extension_popup_layer(&chrome, page, &popup, popup_body, window))
             })

@@ -12,6 +12,8 @@ use ardia_ui::keybindings::PageKeyReach;
 use crate::coordinator::AppCoordinator;
 use crate::maps::ProfileOwner;
 
+#[path = "policy/escape.rs"]
+mod escape;
 #[path = "policy/new_browser.rs"]
 mod new_browser;
 
@@ -534,17 +536,9 @@ impl AppCoordinator {
                 });
                 return true;
             }
-            if has_gpui {
-                self.post(move |coordinator| {
-                    let _ = coordinator.for_ui(Some(state_window), "closePeek", None);
-                });
-            } else {
-                self.post(move |coordinator| {
-                    let _ = coordinator.dispatch_action(ardia_state::Action::ClosePeek {
-                        window: state_window,
-                    });
-                });
-            }
+            self.post(move |coordinator| {
+                coordinator.close_peek_on_escape(state_window, &peek_tab, has_gpui);
+            });
             return true;
         }
         if let Some(active) = state.active_tab(state_window.as_str())
@@ -584,11 +578,6 @@ impl AppCoordinator {
         }
         self.post(move |coordinator| coordinator.close_little_ardia_on_escape(window));
         true
-    }
-
-    fn close_little_ardia_on_escape(&self, window: ardia_state::WindowId) {
-        ardia_telemetry::counts::count("little_ardia_escape_closes");
-        ardia_ui::host::UiHost::request_window_close(self, window);
     }
 
     fn close_find_bar(&self, tab: ardia_state::TabId) {

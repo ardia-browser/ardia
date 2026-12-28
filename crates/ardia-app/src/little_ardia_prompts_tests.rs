@@ -34,6 +34,7 @@ struct Little {
     little: WindowId,
     tab: TabId,
     handle: AnyWindowHandle,
+    _scope: crate::control_scope::Entered,
 }
 
 fn settle(app: &AppCoordinator, cx: &mut TestAppContext) {
@@ -45,6 +46,7 @@ fn settle(app: &AppCoordinator, cx: &mut TestAppContext) {
 
 impl Little {
     fn open(cx: &mut TestAppContext) -> Little {
+        let scope = crate::control_scope::ControlScope::isolated();
         cx.update(ardia_ui::bind_global_keybindings);
         let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("little-prompts"),
@@ -100,6 +102,7 @@ impl Little {
             little,
             tab,
             handle,
+            _scope: scope,
         }
     }
 
@@ -292,6 +295,38 @@ fn escape_from_the_page_keeps_little_ardia_open_while_its_ask_waits(cx: &mut Tes
             .is_none(),
         "with the ask answered, the page's Escape closes Little Ardia again"
     );
+}
+
+#[gpui::test]
+fn escape_from_the_page_refuses_to_share_before_it_closes_little_ardia(cx: &mut TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    let _motion = SteppedMotion::start();
+    let little = Little::open(cx);
+    let page = little.app.engine_tab(&little.tab).expect("its page");
+    let ask = json!({ "id": 5, "audio": false });
+    little.engine.emit(EngineEvent::PageMessage {
+        tab: page,
+        message: ardia_engine::PageMessage {
+            kind: "displayMedia".into(),
+            json: ask.to_string(),
+            frame_id: "frame-1".into(),
+            origin: Some("https://news.example".into()),
+            main_frame: true,
+        },
+    });
+    settle(&little.app, cx);
+    assert!(little.shows(cx, "share-picker"));
+    let escape = |cx: &mut TestAppContext| {
+        let window = little.little.clone();
+        assert!(little.app.handle_unclaimed_escape_in_window(window));
+        settle(&little.app, cx);
+        let state = little.app.store().snapshot();
+        state.window(little.little.as_str()).is_some()
+    };
+    assert!(escape(cx), "the first Escape only refuses");
+    assert!(little.app.display_request_for(&little.tab).is_none());
+    assert!(!little.shows(cx, "share-picker"));
+    assert!(!escape(cx), "the next one closes Little Ardia again");
 }
 
 fn escape_from_another_thread(little: &Little) -> Option<bool> {

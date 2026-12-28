@@ -5,7 +5,7 @@ use crate::primitives::controls::PushButton;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState};
-use ardia_state::{Action, BrowserState, Interest, Topics, WindowId};
+use ardia_state::{Action, BrowserState, Interest, TabId, Topics, WindowId};
 use ardia_theme::layout::LITTLE_ARDIA_BAR_HEIGHT;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton,
@@ -17,6 +17,7 @@ use crate::content::web_slot::{PageSlots, SlotCorners, web_slot};
 use crate::host::{HostCommand, UiHost};
 use crate::keybindings::{RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
+use crate::media::share::SharesScreen;
 use crate::msg::{Emit, Msg};
 use crate::omnibox::enter_keys::own_ctrl_enter_command;
 use crate::omnibox::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg, PanelRequest};
@@ -110,6 +111,7 @@ pub struct LittleArdiaWindowView {
     pub(crate) find: find::LittleFind,
     pub(crate) site: crate::site::SiteUi,
     prompts_drawn: bool,
+    asked_to_share: Option<TabId>,
     install_on_screen: Option<String>,
     focus: FocusHandle,
     rename: Entity<TextInput>,
@@ -190,6 +192,7 @@ impl LittleArdiaWindowView {
                 this.sync(Topics::ALL, window, cx)
             }),
             cx.on_release(|this, cx| this.release(cx)),
+            Self::share_picker_keys_over_page(window, cx),
         ];
         let store = StoreLink::new(
             host.store(),
@@ -228,6 +231,7 @@ impl LittleArdiaWindowView {
             find: little_find,
             site: crate::site::SiteUi::new(),
             prompts_drawn: false,
+            asked_to_share: None,
             install_on_screen: None,
             focus,
             rename,
@@ -1114,6 +1118,11 @@ impl LittleArdiaWindowView {
         if topics.contains(crate::host_data::HostTopics::PAGE) {
             self.on_page_swipes(window, cx);
             self.redraw_for_replace_note(cx);
+            let asks = crate::media::share::asking_tab(&self.host, &self.state, &self.window_id);
+            if asks.is_some() || self.asked_to_share.is_some() {
+                self.asked_to_share = asks;
+                cx.notify();
+            }
         }
         if topics.intersects(
             crate::host_data::HostTopics::SITE | crate::host_data::HostTopics::EXTENSIONS,
@@ -1521,6 +1530,7 @@ impl LittleArdiaWindowView {
             )
         });
         self.prompts_drawn = prompt_layer.is_some();
+        let share_picker = crate::media::share::window_picker(&chrome);
         let history_menu = self.history_menu.render_history_under(
             &chrome,
             crate::window::layout::Rect::new(0.0, card.y, width, card.h),
@@ -1559,6 +1569,7 @@ impl LittleArdiaWindowView {
             .on_action(cx.listener(Self::on_run_command))
             .on_action(cx.listener(Self::on_reserved))
             .on_action(cx.listener(Self::on_dismiss))
+            .capture_key_down(cx.listener(Self::share_picker_takes_key))
             .on_pinch(cx.listener(Self::on_pinch))
             .on_mouse_down(
                 MouseButton::Navigate(gpui::NavigationDirection::Back),
@@ -1655,6 +1666,7 @@ impl LittleArdiaWindowView {
                 );
                 this.child(deferred(card).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
+            .children(share_picker)
             .when_some(toast_layer, |this, toasts| {
                 this.child(deferred(toasts).with_priority(overlay_layers::POPOVER_PRIORITY))
             })

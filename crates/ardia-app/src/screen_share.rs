@@ -168,10 +168,9 @@ impl ShareState {
             return false;
         }
         self.previewing.remove(&tab);
-        if let Some(image) = image {
-            self.store_preview(tab, image, open, now);
-        }
-        true
+        image
+            .map(|image| self.store_preview(tab, image, open, now))
+            .is_some()
     }
 
     pub(crate) fn clear_previews_if_idle(&mut self) -> bool {
@@ -896,6 +895,34 @@ mod tests {
     }
 
     #[test]
+    fn the_escape_a_peek_page_leaves_refuses_to_share_before_it_closes_the_peek() {
+        let (_scope, app, _engine, tab) = share_test_app();
+        let window = app.window_of(&tab).expect("its window");
+        app.dispatch_action(ardia_state::Action::OpenPeek {
+            window: window.clone(),
+            url: "https://meet.example/room".into(),
+            source: Some(tab),
+        })
+        .expect("a peek");
+        pump_share(&app);
+        let peek = || {
+            let state = app.store.snapshot();
+            let shown = state.shown_peek(window.as_str());
+            shown.map(|peek| peek.tab_id.clone())
+        };
+        let asking = peek().expect("the peek's tab");
+        send_display_request(&app, &asking, 31);
+        assert!(app.display_request_for(&asking).is_some());
+        assert!(app.handle_unclaimed_escape_in_window(window.clone()));
+        pump_share(&app);
+        assert!(app.display_request_for(&asking).is_none());
+        assert_eq!(peek(), Some(asking));
+        assert!(app.handle_unclaimed_escape_in_window(window.clone()));
+        pump_share(&app);
+        assert_eq!(peek(), None);
+    }
+
+    #[test]
     fn native_pick_grants_and_answers_on_pick_and_cancels_cleanly() {
         let (_scope, app, engine, tab) = share_test_app();
         engine.set_native_display_picker(true);
@@ -1052,6 +1079,24 @@ mod tests {
             call,
             ardia_engine::mock::MockCall::Global(GlobalCommand::AllowDesktopCapture { .. })
         )));
+    }
+
+    #[test]
+    fn a_failed_tab_preview_never_redraws_the_picker_that_would_ask_for_it_again() {
+        let (_scope, app, engine, tab) = share_test_app();
+        send_display_request(&app, &tab, 21);
+        pump_share(&app);
+        let captures = || {
+            let calls = engine.calls();
+            let capture = |call: &&ardia_engine::mock::MockCall| matches!(call, ardia_engine::mock::MockCall::DevTools(_, method, _) if method == "Page.captureScreenshot");
+            calls.iter().filter(capture).count()
+        };
+        let drawn = app.signal.revision();
+        assert!(app.tab_preview_for(&tab, true).is_none());
+        pump_share(&app);
+        assert_eq!(captures(), 1);
+        assert!(app.bridge.lock().share.previewing.is_empty());
+        assert_eq!(app.signal.revision(), drawn);
     }
 
     #[test]

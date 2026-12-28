@@ -1555,7 +1555,7 @@ jobs:
 
   gpui-smoke:
     env:
-      GPUI_SMOKE_SCOPE: carryover
+      GPUI_SMOKE_SCOPE: carryover-gpui
     needs: [preflight, sign-package]
     runs-on: macos-26
     timeout-minutes: 45
@@ -1642,15 +1642,44 @@ jobs:
         with:
           path: ~/.cache/ardia/sparkle-2.9.6
           key: sparkle-sdk-v1-${{ hashFiles('scripts/release/sparkle.sh') }}
+      - &smoke-summary
+        if: always()
+        run: |
+          { echo "### GPUI smoke"; echo '```'; grep -E '^(PASS|FAIL|INFO|SKIP)' "$RUNNER_TEMP/gpui-smoke.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  gpui-smoke-rn:
+    env:
+      GPUI_SMOKE_SCOPE: carryover-rn
+    needs: [preflight, sign-package]
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *mac-parallel
+      - *smoke-checkout
+      - *mac-node-probe
+      - *mac-node-setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-zip
+          path: ${{ runner.temp }}/release
+      - *smoke-zip-cache-restore
+      - *smoke-sparkle-cache-restore
+      - *timeout
+      - *smoke-sdk
+      - *save-keychains
+      - *test-identity
+      - *run-smoke
+      - *restore-keychains
+      - *remove-signing
       - if: ${{ success() && steps.smoke-zips.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/smoke-zips
           key: gpui-smoke-zips-v1-${{ inputs.version }}
-      - &smoke-summary
-        if: always()
-        run: |
-          { echo "### GPUI smoke"; echo '```'; grep -E '^(PASS|FAIL|INFO|SKIP)' "$RUNNER_TEMP/gpui-smoke.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - *smoke-summary
 
   gpui-update-smoke:
     env:
@@ -2577,6 +2606,7 @@ jobs:
       - appcast-deltas
       - gpui-invariants
       - gpui-smoke
+      - gpui-smoke-rn
       - gpui-update-smoke
       - intel-sign-package
       - intel-appcast-deltas
@@ -2588,7 +2618,7 @@ jobs:
       - linux-arm64-sign
       - windows
       - windows-sign
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign-package.result == 'success' && needs.appcast-deltas.result == 'success' && needs.gpui-invariants.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign-package.result == 'success' && needs.appcast-deltas.result == 'success' && needs.gpui-invariants.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-smoke-rn.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     outputs:

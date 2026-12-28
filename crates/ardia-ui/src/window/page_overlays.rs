@@ -32,6 +32,7 @@ use crate::window::chrome::Chrome;
 use crate::window::control_pill_hide::{HideReveal, hide_button};
 use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::motion::{Curve, Motion};
+use crate::window::outside_drop::{OutsideDrop as _, opens_in_tab};
 use crate::window::place_at::PlaceAt;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -594,8 +595,8 @@ pub fn takes_tab_drops<E: InteractiveElement>(
     let items_to = to.clone();
     let items_emit = c.emit.clone();
     element
-        .on_drop(crate::window::file_drop::window_drop(to, c.emit))
-        .on_drop(move |items: &gpui::ExternalItems, window, cx| {
+        .on_dropped_files(crate::window::file_drop::window_drop(to, c.emit))
+        .on_dropped_items(opens_in_tab, move |items, window, cx| {
             if !items.paths().is_empty() {
                 return crate::window::file_drop::open_dropped_files(
                     items.paths(),
@@ -2525,6 +2526,7 @@ mod tests {
             paths: Vec::new(),
             urls: urls.iter().map(|u| (*u).to_owned()).collect(),
             text: text.map(str::to_owned),
+            links_left_out: false,
         };
         assert_eq!(
             dropped_entries(

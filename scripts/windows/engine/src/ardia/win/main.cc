@@ -352,14 +352,6 @@ void DecideTestGate(base::CommandLine* command_line) {
   }
 }
 
-void KeepCoveredPagesDrawing(base::CommandLine* command_line) {
-  if (!launch_features::InstanceFlag(
-          base::WideToUTF8(Environment(L"ARDIA_INSTANCE")), "allowOcclusion")) {
-    command_line->AppendSwitch(
-        switches::kDisableBackgroundingOccludedWindowsForTesting);
-  }
-}
-
 void AddLaunchSwitches(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kNoStartupWindow);
   command_line->AppendSwitch(switches::kNoFirstRun);
@@ -370,7 +362,7 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
     command_line->AppendSwitchASCII(switches::kProfileDirectory, "Default");
   }
   AddFeatures(command_line, switches::kDisableFeatures,
-              "SettingsGlowupJourneys");
+              "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
   AddDefaultDisabledFeatures(command_line,
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
   AddDefaultDisabledFeatures(command_line,
@@ -400,7 +392,6 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   }
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);
-    KeepCoveredPagesDrawing(command_line);
     command_line->AppendSwitch(switches::kMuteAudio);
     command_line->AppendSwitch(switches::kUseFakeDeviceForMediaStream);
   }
@@ -994,6 +985,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kNoFirstRun);
   command_line->AppendSwitch(switches::kNoDefaultBrowserCheck);
   command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
+  AddFeatures(command_line, switches::kDisableFeatures,
+              "CalculateNativeWinOcclusion");
   AddDefaultDisabledFeatures(command_line,
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
   AddDefaultDisabledFeatures(command_line,
@@ -1012,7 +1005,6 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);
-    KeepCoveredPagesDrawing(command_line);
     command_line->AppendSwitch(switches::kMuteAudio);
   }
   g_ardia_win_add_main_parts = &AddWebUIMainParts;

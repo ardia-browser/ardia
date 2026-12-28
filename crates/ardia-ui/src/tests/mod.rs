@@ -105,6 +105,7 @@ mod onboarding_import;
 mod onboarding_keys;
 mod onboarding_swipe;
 mod open_in_group;
+mod outside_drop;
 mod overlay_stage;
 pub(crate) mod page_chrome_counts;
 mod page_cover_shape;

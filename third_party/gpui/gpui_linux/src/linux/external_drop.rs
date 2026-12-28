@@ -31,6 +31,7 @@ impl DroppedPayload {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Default)]
 pub(crate) struct DropReader {
     left: VecDeque<&'static str>,
@@ -38,15 +39,18 @@ pub(crate) struct DropReader {
     paths: Vec<PathBuf>,
     urls: Vec<String>,
     text: Option<String>,
+    links_left_out: bool,
 }
 
 impl DropReader {
     pub(crate) fn new(offered: &[&str]) -> Self {
-        let first = |types: &[&'static str]| types.iter().copied().find(|t| offered.contains(t));
+        let of = |types: &'static [&'static str]| {
+            let known = types.iter().copied();
+            known.filter(|kind| offered.contains(kind))
+        };
         Self {
-            left: [first(&LINK_TYPES), first(&DROP_TEXT_TYPES)]
-                .into_iter()
-                .flatten()
+            left: of(&LINK_TYPES)
+                .chain(of(&DROP_TEXT_TYPES).take(1))
                 .collect(),
             ..Self::default()
         }
@@ -76,6 +80,8 @@ impl DropReader {
         self.decode(kind, bytes);
         if !self.paths.is_empty() {
             self.left.clear();
+        } else if !self.urls.is_empty() {
+            self.left.retain(|kind| !LINK_TYPES.contains(kind));
         }
     }
 
@@ -104,6 +110,7 @@ impl DropReader {
     }
 
     fn add_links(&mut self, list: &str) {
+        self.links_left_out = false;
         for link in list.lines() {
             let link =
                 link.trim_matches(|c: char| c.is_whitespace() || c == '\0' || c == '\u{feff}');
@@ -113,10 +120,16 @@ impl DropReader {
             match Url::parse(link) {
                 Ok(url) if url.scheme() == "file" => match url.to_file_path() {
                     Ok(path) => self.paths.push(path),
-                    Err(()) => log::error!("a dropped file link names no path here"),
+                    Err(()) => {
+                        self.links_left_out = true;
+                        log::error!("a dropped file link names no path here");
+                    }
                 },
                 Ok(_) => self.urls.push(link.to_owned()),
-                Err(problem) => log::warn!("a dropped link can't be read: {problem}"),
+                Err(problem) => {
+                    self.links_left_out = true;
+                    log::warn!("a dropped link can't be read: {problem}");
+                }
             }
         }
     }
@@ -140,7 +153,8 @@ impl DropReader {
             let paths = self.paths.iter().cloned().collect();
             return Some(DroppedPayload::Paths(ExternalPaths(paths)));
         }
-        ExternalItems::from_drag(self.urls.clone(), self.text.clone()).map(DroppedPayload::Items)
+        ExternalItems::from_drag(self.urls.clone(), self.text.clone(), self.links_left_out)
+            .map(DroppedPayload::Items)
     }
 }
 
@@ -180,6 +194,7 @@ mod tests {
             paths: Vec::new(),
             urls: urls.iter().map(|url| (*url).to_owned()).collect(),
             text: text.map(str::to_owned),
+            links_left_out: false,
         }))
     }
 
@@ -239,6 +254,40 @@ mod tests {
             reader.payload(),
             items(&["https://a.test/"], Some("https://a.test/"))
         );
+    }
+
+    #[test]
+    fn a_list_says_when_one_of_its_links_was_left_out() {
+        for (list, urls, left_out) in [
+            ("https://a.test/\r\nmailto:a@a.test", 2, false),
+            ("# note\r\nhttps://a.test/", 1, false),
+            ("https://a.test/\r\nno link", 1, true),
+            ("file://elsewhere/a\r\nhttps://a.test/", 1, true),
+        ] {
+            let (_, reader) = read(&[(URI_LIST, list.as_bytes()), (TEXT, b"A name")]);
+            let Some(DroppedPayload::Items(items)) = reader.payload() else {
+                panic!("{list}");
+            };
+            assert_eq!((items.urls.len(), items.links_left_out), (urls, left_out));
+        }
+    }
+
+    #[test]
+    fn the_second_link_type_is_read_when_the_first_gives_no_link() {
+        let titled = moz("https://a.test/\nA page");
+        let too_big = vec![b'a'; ExternalItems::MAX_BYTES + 1];
+        for list in [b"# only a note\r\n", &b"no link\r\n"[..], b"", &too_big] {
+            let (asked, reader) = read(&[(URI_LIST, list), (MOZ_URL, &titled), (TEXT, b"A page")]);
+            assert_eq!(asked, [URI_LIST, MOZ_URL, TEXT]);
+            assert_eq!(
+                reader.payload(),
+                items(&["https://a.test/"], Some("A page"))
+            );
+        }
+        let file = moz("file:///tmp/a\na");
+        let (asked, reader) = read(&[(URI_LIST, b""), (MOZ_URL, &file), (TEXT, b"a")]);
+        assert_eq!(asked, [URI_LIST, MOZ_URL], "a file still ends the reading");
+        assert!(matches!(reader.payload(), Some(DroppedPayload::Paths(_))));
     }
 
     #[test]

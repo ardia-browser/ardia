@@ -181,6 +181,11 @@
       "issue": 5077,
       "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
     },
+    "tab.endSilentPage": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "The host cannot verify a pending askBeforeLeaving question until it supports that operation"
+    },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
       "issue": 13138,
@@ -528,6 +533,11 @@
       "status": "tracked",
       "issue": 5077,
       "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.endSilentPage": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "The host cannot verify a pending askBeforeLeaving question until it supports that operation"
     },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",

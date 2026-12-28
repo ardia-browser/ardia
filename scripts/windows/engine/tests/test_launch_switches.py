@@ -349,6 +349,20 @@ int main(int argc, char** argv) {
 
 
 class LaunchSwitches(unittest.TestCase):
+    def test_neither_windows_launch_pauses_a_page_based_on_window_rectangles(self):
+        required_compiler(self)
+        feature = 'CalculateNativeWinOcclusion'
+        with tempfile.TemporaryDirectory(prefix='ardia-windows-occlusion-') as directory:
+            binary = build_memory_fixture(Path(directory))
+            for mode in ('Hosted', 'WebUI'):
+                for args in ([], [f'--enable-features={feature}'],
+                             ['--disable-features=Other', f'--disable-features={feature}']):
+                    with self.subTest(mode=mode, args=args):
+                        switches = subprocess.check_output([binary, mode, *args], text=True).splitlines()
+                        disabled = [f for s in switches if s.startswith('--disable-features=')
+                                    for f in s.split('=', 1)[1].split(',')]
+                        self.assertEqual(disabled.count(feature), 1)
+
     def test_both_windows_launch_paths_apply_disk_cache_size_cap_and_disable_frozen_memory_poll(self):
         main = (WIN / 'main.cc').read_text()
         for signature in ('void AddLaunchSwitches(', 'void BeforeWebUIChromeMain('):

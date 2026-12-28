@@ -205,17 +205,8 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         target: Target,
         decode: impl FnOnce(Value) -> EngineResult<R> + Send + 'static,
     ) -> Reply<R> {
-        self.later_answer(verb, target, |answer| answer.and_then(decode))
-    }
-
-    fn later_answer<R: Send + 'static>(
-        &self,
-        verb: &str,
-        target: Target,
-        finish: impl FnOnce(EngineResult<Value>) -> EngineResult<R> + Send + 'static,
-    ) -> Reply<R> {
         let prepared = self.on_owner().and_then(|_| self.require_ops()).and(target);
-        self.send_later(verb, prepared, finish)
+        self.send_later(verb, prepared, |answer| answer.and_then(decode))
     }
 
     fn later_on_any_engine<R: Send + 'static>(
@@ -719,22 +710,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     }
 
     pub(super) fn ask_before_leaving_op(&self, tab: EngineTabId) -> Reply<bool> {
-        if let Err(error) = self.shared.state.lock().tab(tab) {
-            return Reply::err(error);
-        }
-        if !self.transport.has_host_calls() || !self.transport.speaks_v2() {
-            self.shared.note_unsupported_op();
-            return Reply::ok(true);
-        }
-        self.later_answer(
+        self.later(
             "tab.op",
             self.tab_target(tab, op("askBeforeLeaving")),
-            |answer| {
-                unsupported_as(
-                    answer.and_then(|answer| field("askBeforeLeaving", &answer, "leave")),
-                    || true,
-                )
-            },
+            |answer| field("askBeforeLeaving", &answer, "leave"),
         )
     }
 
@@ -1108,7 +1087,10 @@ mod tests {
                 .tab_command(s.tab, TabCommand::SetZoom { factor: 1.5 }),
             Err(EngineError::Unsupported(_))
         ));
-        assert!(s.engine.ask_before_leaving(s.tab).block().unwrap());
+        assert!(matches!(
+            s.engine.ask_before_leaving(s.tab).block(),
+            Err(EngineError::Unsupported(_))
+        ));
         assert_eq!(s.engine.profile_info(s.profile).unwrap().name, "Work");
         assert!(s.host.calls.lock().is_empty(), "nothing went to the host");
     }
@@ -1498,14 +1480,41 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_replies_keep_the_v1_answers() {
+    fn leave_errors_and_bad_payloads_never_grant_approval() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let s = setup_backend(backend, true);
+            for payload in [
+                json!({ "error": "unsupported" }),
+                json!({ "error": "failed" }),
+                json!({ "leave": 1 }),
+                json!({}),
+            ] {
+                answer(&s.host, "tab.op askBeforeLeaving", payload);
+                assert!(s.engine.ask_before_leaving(s.tab).block().is_err());
+            }
+            for leave in [false, true] {
+                answer(
+                    &s.host,
+                    "tab.op askBeforeLeaving",
+                    json!({ "leave": leave }),
+                );
+                assert_eq!(s.engine.ask_before_leaving(s.tab).block(), Ok(leave));
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_leave_requests_fail_while_other_v1_defaults_remain() {
         let s = setup(true);
         let unsupported = json!({ "error": "unsupported" });
         answer(&s.host, "tab.op askBeforeLeaving", unsupported.clone());
         answer(&s.host, "profile.op info", unsupported.clone());
         answer(&s.host, "tab.op passwordPrompt", unsupported.clone());
         answer(&s.host, "tab.op wakeIfSleeping", unsupported);
-        assert!(s.engine.ask_before_leaving(s.tab).block().unwrap());
+        assert!(matches!(
+            s.engine.ask_before_leaving(s.tab).block(),
+            Err(EngineError::Unsupported(_))
+        ));
         assert_eq!(s.engine.profile_info(s.profile).unwrap().name, "Work");
         assert_eq!(s.engine.password_prompt(s.tab).unwrap(), None);
         assert!(!s.engine.wake_if_sleeping(s.tab).unwrap());
@@ -1603,6 +1612,35 @@ mod tests {
             None
         );
         assert_eq!(last(&s.host).0, "window.op");
+    }
+
+    #[test]
+    fn silent_page_shutdown_never_falls_back_to_a_process_or_tab_close() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            for v2 in [false, true] {
+                let s = setup_backend(backend, v2);
+                let key = key_of(&s);
+                answer(
+                    &s.host,
+                    "tab.op endSilentPage",
+                    json!({"error": "unsupported"}),
+                );
+                let command = TabCommand::EndSilentPage { document: 17 };
+                assert!(matches!(
+                    s.engine.tab_command(s.tab, command),
+                    Err(EngineError::Unsupported(_))
+                ));
+                if v2 {
+                    let (verb, args, _) = last(&s.host);
+                    assert_eq!(verb, "tab.op");
+                    assert_eq!(
+                        args,
+                        json!({"op": "endSilentPage", "key": key, "document": 17})
+                    );
+                }
+                assert!(s.engine.tab_info(s.tab).is_ok());
+            }
+        }
     }
 
     #[test]
@@ -1957,7 +1995,10 @@ mod tests {
             Err(EngineError::BadArgument(_))
         ));
         assert_eq!(v1.engine.unsupported_ops(), 2);
-        assert!(v1.engine.ask_before_leaving(v1.tab).block().unwrap());
+        assert!(matches!(
+            v1.engine.ask_before_leaving(v1.tab).block(),
+            Err(EngineError::Unsupported(_))
+        ));
         assert_eq!(v1.engine.unsupported_ops(), 3);
         answer(&v1.host, "tab.call ", json!({ "outcome": "unsupported" }));
         assert!(
@@ -2032,7 +2073,10 @@ mod tests {
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v2.engine.unsupported_ops(), 3);
-        assert!(v2.engine.ask_before_leaving(v2.tab).block().unwrap());
+        assert!(matches!(
+            v2.engine.ask_before_leaving(v2.tab).block(),
+            Err(EngineError::Unsupported(_))
+        ));
         assert_eq!(v2.engine.unsupported_ops(), 4);
         v2.engine
             .tab_command(v2.tab, TabCommand::ResolveUnresponsive { terminate: true })

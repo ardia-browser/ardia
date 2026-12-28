@@ -337,6 +337,7 @@ ARDIACORE_EXPORT
 - (void)closeNowLeavingDocument:(int)agreedDocument;
 @property(readonly) BOOL asksBeforeLeaving;
 - (void)askBeforeLeaving:(void (^)(BOOL leave))answer;
+- (void)endSilentPageForDocument:(int)document;
 @property(nonatomic) BOOL temporary;
 - (void)setTemporarySource:(nullable ArdiaCoreTab*)source;
 - (void)deliverHeldPageMessages;

@@ -4,6 +4,7 @@ use parking_lot::{Mutex, MutexGuard};
 use serde_json::{Map, json};
 
 static SERIAL: Mutex<()> = Mutex::new(());
+const PERIOD: &str = "app-test-period";
 
 thread_local! {
     static COUNTING_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -30,6 +31,33 @@ impl Drop for Started {
     fn drop(&mut self) {
         crate::client::stop();
         COUNTING_HERE.with(|here| here.set(false));
+    }
+}
+
+#[must_use = "sharing ends when this is dropped"]
+pub struct SharingOnly {
+    _scope: crate::scope::Entered,
+    _serial: MutexGuard<'static, ()>,
+}
+
+impl Drop for SharingOnly {
+    fn drop(&mut self) {
+        COUNTING_HERE.with(|here| here.set(false));
+    }
+}
+
+pub fn share_without_a_client() -> SharingOnly {
+    let scope = crate::scope::isolated();
+    let serial = serial();
+    crate::counts::drop_counts();
+    COUNTING_HERE.with(|here| here.set(true));
+    if crate::scope::here(|scope| crate::consent::publish_period_in(scope, true, Some(PERIOD))) {
+        crate::consent::notify_period_change();
+    }
+    let _ = crate::counts::take(crate::consent_now().as_ref());
+    SharingOnly {
+        _scope: scope,
+        _serial: serial,
     }
 }
 
@@ -68,7 +96,7 @@ fn start_here(sharing: bool) -> Started {
     let dir = tempfile::tempdir().expect("dir");
     std::fs::write(
             dir.path().join("telemetry.json"),
-            json!({"version": 2, "sharing": sharing, "installId": "11111111-2222-4333-8444-555555555555", "decidedAt": 1, "askDoneAt": 1, "epoch": "app-test-period"}).to_string(),
+            json!({"version": 2, "sharing": sharing, "installId": "11111111-2222-4333-8444-555555555555", "decidedAt": 1, "askDoneAt": 1, "epoch": PERIOD}).to_string(),
         )
         .expect("doc");
     let (client, _) = crate::client::start(crate::Config {

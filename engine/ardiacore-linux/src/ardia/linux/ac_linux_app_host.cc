@@ -664,6 +664,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
+    g_ardia_hidden_from_sharing = [](const BrowserWindowInterface* browser) {
+      return linux_app::IsHiddenParent(TheHost().ParentOfBrowser(browser));
+    };
     g_ardia_linux_tab_shown = &AppTabShownForAutoPictureInPicture;
     extension_windows_.TakeActivations();
     g_ardia_keeps_window_without_tabs = [](const BrowserWindowInterface* browser) {
@@ -824,6 +827,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_hidden_from_sharing = nullptr;
     g_ardia_linux_tab_shown = nullptr;
     g_ardia_linux_present_companion = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
@@ -1917,6 +1921,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_hidden_from_sharing = nullptr;
     g_ardia_linux_tab_shown = nullptr;
     g_ardia_linux_present_companion = nullptr;
     if (!ui_task_runner_) {
@@ -2166,6 +2171,17 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted_[browser] = std::move(hosted);
     extension_windows_.Hosted(browser);
     ParkBrowser(browser);
+    return browser;
+  }
+
+  Browser* NewHistoryPage(uint64_t parent, Profile* profile) {
+    Browser* browser = NewPage(parent, profile);
+    if (browser && IsRunningOnWayland()) {
+      if (Browser* shown = ardia::desktop::ShownBrowserIn(
+              hosted_, extension_view_browsers_, parent, profile)) {
+        linux_app::InheritWaylandViewport(browser, shown, parent);
+      }
+    }
     return browser;
   }
 
@@ -3513,7 +3529,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hooks.existing_browser = base::BindRepeating(
         &LinuxAppHost::ExistingBrowserIn, base::Unretained(this));
     hooks.create_browser = base::BindRepeating(
-        &LinuxAppHost::NewPage, base::Unretained(this));
+        &LinuxAppHost::NewHistoryPage, base::Unretained(this));
     hooks.close_browser = base::BindRepeating(
         &LinuxAppHost::CloseNewPage, base::Unretained(this));
     hooks.attach_tab = base::BindRepeating(&LinuxAppHost::AttachTab,

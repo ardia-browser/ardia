@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use gpui::{Pixels, Point};
 
 use crate::linux::external_drop::{DropReader, DroppedPayload};
@@ -9,36 +11,56 @@ pub(super) struct Request {
     pub(super) time: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Wait {
+    drag: u64,
+    pub(super) request: Request,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Settled {
     pub(super) entered: Option<DroppedPayload>,
     pub(super) finished: Option<bool>,
 }
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug)]
 pub(crate) struct Xdnd {
+    id: u64,
     pub(super) source: u32,
     pub(super) window: u32,
     pub(super) position: Point<Pixels>,
+    pub(super) action: u32,
     reader: DropReader,
     asked: Option<Request>,
     time: u32,
     delivered: bool,
     dropped: bool,
+    view_refuses: bool,
 }
 
 impl Xdnd {
     pub(super) fn new(source: u32, window: u32, offered: &[&str]) -> Self {
+        static DRAGS: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: DRAGS.fetch_add(1, Ordering::Relaxed),
             source,
             window,
             position: Point::default(),
+            action: 0,
             reader: DropReader::new(offered),
             asked: None,
             time: 0,
             delivered: false,
             dropped: false,
+            view_refuses: false,
         }
+    }
+
+    pub(super) fn of(state: &mut Option<Self>, source: u32, window: u32) -> Option<&mut Self> {
+        state
+            .as_mut()
+            .filter(|drag| drag.source == source && drag.window == window)
     }
 
     pub(super) fn moved(&mut self, time: u32) {
@@ -51,7 +73,23 @@ impl Xdnd {
     }
 
     pub(super) fn refuses(&self) -> bool {
-        self.reader.refuses()
+        self.reader.refuses() || self.view_refuses
+    }
+
+    pub(super) fn view_answered(&mut self, taken: bool) {
+        self.view_refuses = self.delivered && !taken;
+    }
+
+    pub(super) fn dropped_and_waiting(&self) -> Option<Wait> {
+        let request = self.asked.filter(|_| self.dropped)?;
+        Some(Wait {
+            drag: self.id,
+            request,
+        })
+    }
+
+    pub(super) fn gives_up(&mut self, wait: Wait) -> bool {
+        self.id == wait.drag && self.takes(wait.request, || None)
     }
 
     pub(super) fn takes(&mut self, reply: Request, data: impl FnOnce() -> Option<Vec<u8>>) -> bool {
@@ -97,23 +135,27 @@ mod tests {
         Moves,
         Replies,
         RepliesToAnEarlierDrag,
+        AnEarlierDragMovesDropsAndLeaves,
+        WaitsTooLongAfterTheDrop,
         CantAskNext,
         Drops,
         Leaves,
     }
 
-    const STEPS: [Step; 8] = [
+    const STEPS: [Step; 10] = [
         Step::Enters,
         Step::EntersAnotherWindowWithNothing,
         Step::Moves,
         Step::Replies,
         Step::RepliesToAnEarlierDrag,
+        Step::AnEarlierDragMovesDropsAndLeaves,
+        Step::WaitsTooLongAfterTheDrop,
         Step::CantAskNext,
         Step::Drops,
         Step::Leaves,
     ];
 
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct Drag {
         window: u32,
         useful: bool,
@@ -196,13 +238,54 @@ mod tests {
             }
         }
 
-        fn take(&mut self, step: Step, order: &[Step]) {
+        fn wait_too_long(&mut self, order: &[Step]) -> bool {
+            let Some(xdnd) = &mut self.xdnd else {
+                return false;
+            };
+            let Some(wait) = xdnd.dropped_and_waiting() else {
+                return false;
+            };
+            let request = wait.request;
+            assert!(xdnd.gives_up(wait), "{order:?}");
+            assert!(!xdnd.gives_up(wait), "{order:?}: only once");
+            assert!(!xdnd.takes(request, || panic!("a late reply")));
+            let current = self.now();
+            self.asked
+                .retain(|(drag, asked)| (*drag, *asked) != (current, request));
+            self.go_on(order);
+            true
+        }
+
+        fn message(&mut self, drag: usize, step: Step, order: &[Step]) {
             self.clock += 1;
-            let time = self.clock;
+            let (source, window) = (drag as u32 + 1, self.drags[drag].window);
+            let Some(xdnd) = Xdnd::of(&mut self.xdnd, source, window) else {
+                return;
+            };
+            assert_eq!(xdnd.source, source, "{order:?}: a message of another drag");
+            match step {
+                Step::Moves => xdnd.moved(self.clock),
+                Step::Drops if xdnd.dropped => return,
+                Step::Drops => {
+                    xdnd.drop_here(self.clock);
+                    self.drags[drag].dropped = true;
+                }
+                _ => {
+                    self.xdnd = None;
+                    return;
+                }
+            }
+            self.go_on(order);
+        }
+
+        fn take(&mut self, step: Step, order: &[Step]) {
             match step {
                 Step::Enters => self.enter(1, true),
                 Step::EntersAnotherWindowWithNothing => self.enter(2, false),
                 Step::CantAskNext => self.cant_ask = true,
+                Step::WaitsTooLongAfterTheDrop => {
+                    self.wait_too_long(order);
+                }
                 Step::Replies => {
                     let current = self.drags.len().wrapping_sub(1);
                     if let Some(at) = self.asked.iter().rposition(|(drag, _)| *drag == current) {
@@ -215,24 +298,17 @@ mod tests {
                         self.reply(at, order);
                     }
                 }
-                Step::Moves => {
-                    if let Some(xdnd) = &mut self.xdnd {
-                        xdnd.moved(time);
-                        self.go_on(order);
+                Step::AnEarlierDragMovesDropsAndLeaves => {
+                    if self.drags.len() > 1 {
+                        for step in [Step::Moves, Step::Drops, Step::Leaves] {
+                            self.message(self.now() - 1, step, order);
+                        }
                     }
                 }
-                Step::Drops => {
-                    if let Some(xdnd) = &mut self.xdnd
-                        && !xdnd.dropped
-                    {
-                        xdnd.drop_here(time);
-                        let current = self.now();
-                        self.drags[current].dropped = true;
-                        self.go_on(order);
+                Step::Moves | Step::Drops | Step::Leaves => {
+                    if !self.drags.is_empty() {
+                        self.message(self.now(), step, order);
                     }
-                }
-                Step::Leaves => {
-                    self.xdnd = None;
                 }
             }
         }
@@ -254,6 +330,17 @@ mod tests {
             for step in &order {
                 desk.take(*step, &order);
             }
+            let mut silent = Desk {
+                xdnd: desk.xdnd.clone(),
+                drags: desk.drags.clone(),
+                asked: desk.asked.clone(),
+                ..Desk::default()
+            };
+            while silent.wait_too_long(&order) {}
+            assert!(
+                silent.xdnd.is_none_or(|xdnd| !xdnd.dropped),
+                "{order:?}: a drop ends without any answer"
+            );
             let still_open = desk.xdnd.is_some();
             while still_open && !desk.asked.is_empty() {
                 desk.reply(0, &order);
@@ -285,6 +372,55 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_never_answers_one_type_still_drops_the_next() {
+        let mut xdnd = Xdnd::new(9, 1, &["text/uri-list", "text/x-moz-url", "text/plain"]);
+        let note = |asked: &mut Vec<Request>, request| {
+            asked.push(request);
+            true
+        };
+        let mut asked = Vec::new();
+        assert_eq!(xdnd.go_on(|request| note(&mut asked, request)), None);
+        assert_eq!(xdnd.dropped_and_waiting(), None, "a held drag may be slow");
+        xdnd.drop_here(7);
+        assert!(xdnd.takes(asked[0], || Some(b"# only a note".to_vec())));
+        assert_eq!(xdnd.go_on(|request| note(&mut asked, request)), None);
+        let wait = xdnd.dropped_and_waiting().unwrap();
+        assert_eq!(wait.request, asked[1]);
+        assert!(xdnd.gives_up(wait), "it has waited long enough");
+        assert_eq!(xdnd.go_on(|request| note(&mut asked, request)), None);
+        assert!(!xdnd.takes(asked[1], || panic!("too late")));
+        assert!(xdnd.takes(asked[2], || Some(b"text".to_vec())));
+        let kinds: Vec<_> = asked.iter().map(|request| request.kind).collect();
+        assert_eq!(kinds, ["text/uri-list", "text/x-moz-url", "text/plain"]);
+        assert_eq!(xdnd.go_on(|_| false).unwrap().finished, Some(true));
+    }
+
+    #[test]
+    fn a_wait_ends_only_its_own_drag_when_every_message_has_the_same_time() {
+        let dropped = || {
+            let mut xdnd = Xdnd::new(9, 1, &["text/uri-list"]);
+            xdnd.drop_here(0);
+            assert_eq!(xdnd.go_on(|_| true), None);
+            xdnd
+        };
+        let (earlier, mut later) = (dropped(), dropped());
+        let (old, own) = (earlier.dropped_and_waiting(), later.dropped_and_waiting());
+        let (old, own) = (old.unwrap(), own.unwrap());
+        assert_eq!(old.request, own.request, "nothing in X11 tells them apart");
+        assert!(!later.gives_up(old));
+        assert!(later.gives_up(own));
+    }
+
+    #[test]
+    fn a_message_counts_only_for_the_drag_of_its_source_and_window() {
+        let mut state = Some(Xdnd::new(9, 1, &["text/uri-list"]));
+        assert!(Xdnd::of(&mut state, 8, 1).is_none());
+        assert!(Xdnd::of(&mut state, 9, 2).is_none());
+        assert!(Xdnd::of(&mut state, 9, 1).is_some());
+        assert!(Xdnd::of(&mut None, 9, 1).is_none());
+    }
+
+    #[test]
     fn a_reply_counts_only_for_its_own_window_type_and_time() {
         let mut xdnd = Xdnd::new(9, 1, &["text/uri-list"]);
         xdnd.moved(5);
@@ -305,6 +441,21 @@ mod tests {
         assert!(!xdnd.takes(asked, || None), "one reply for one request");
         assert!(xdnd.go_on(|_| false).unwrap().entered.is_some());
         assert!(!xdnd.refuses());
+    }
+
+    #[test]
+    fn the_view_is_believed_once_it_has_the_data() {
+        let mut xdnd = Xdnd::new(9, 1, &["text/uri-list"]);
+        let mut asked = None;
+        assert_eq!(xdnd.go_on(|request| asked.replace(request).is_none()), None);
+        xdnd.view_answered(false);
+        assert!(!xdnd.refuses(), "nothing has arrived that it could refuse");
+        assert!(xdnd.takes(asked.unwrap(), || Some(b"https://a.test/".to_vec())));
+        assert!(xdnd.go_on(|_| false).unwrap().entered.is_some());
+        for taken in [false, true, false] {
+            xdnd.view_answered(taken);
+            assert_eq!(xdnd.refuses(), !taken);
+        }
     }
 
     #[test]

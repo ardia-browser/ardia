@@ -544,6 +544,14 @@ pub fn media_fault_reasons() -> Vec<String> {
     out
 }
 
+pub const KEY_STATUSES_ONLY_IN_DIAGNOSTICS: [&str; 5] = [
+    "key_status_usable",
+    "key_status_expired",
+    "key_status_output_restricted",
+    "key_status_output_downscaled",
+    "key_status_internal_error",
+];
+
 #[derive(Debug, Default)]
 pub struct SessionFaults {
     reasons: BTreeMap<String, u64>,
@@ -602,12 +610,16 @@ pub fn media_fault_site(origin: &str) -> Option<&'static str> {
         .find(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
-pub fn known_media_fault(reason: &str) -> bool {
+fn counted_media_fault(reason: &str) -> bool {
     media_fault_reasons().iter().any(|known| known == reason)
 }
 
+pub fn known_media_fault(reason: &str) -> bool {
+    KEY_STATUSES_ONLY_IN_DIAGNOSTICS.contains(&reason) || counted_media_fault(reason)
+}
+
 pub fn note_webkit_media_fault(reason: &str, muted: bool, blocker_active: bool) {
-    if !known_media_fault(reason) {
+    if !counted_media_fault(reason) {
         return;
     }
     counted_for(crate::counted::token().as_ref(), |tallies| {

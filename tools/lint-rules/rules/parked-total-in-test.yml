@@ -18,7 +18,7 @@ rule:
             regex: (^|::)(debug_)?assert(_eq|_ne)?$
         - regex: \bpoll_parked\s*\(\s*\)\s*[^;\s]
         - not:
-            regex: \|\|[^|;]*\bpoll_parked\s*\(\s*\)\s*==\s*0\b
+            regex: ^assert!\(\s*poll_until\(\s*\|\|\s*(\w+(\(\))?\.)+poll_parked\(\)\s*==\s*0\s*\)\s*(,\s*"([^"\\]|\\.)*"\s*)?,?\s*\)$
     - kind: let_declaration
       has:
         field: value

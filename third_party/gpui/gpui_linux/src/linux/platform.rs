@@ -1748,13 +1748,13 @@ pub(super) fn read_fd_with_timeout(
 pub(super) fn read_fd_up_to(
     fd: filedescriptor::FileDescriptor,
     limit: usize,
-    within: Duration,
+    until: std::time::Instant,
 ) -> Result<Vec<u8>> {
-    let started = std::time::Instant::now();
     read_fd(fd, |read| {
         anyhow::ensure!(read <= limit, "more than {limit} bytes on the pipe");
-        let left = within.checked_sub(started.elapsed());
-        left.with_context(|| format!("the pipe took longer than {within:?}"))
+        until
+            .checked_duration_since(std::time::Instant::now())
+            .context("no time is left to read the pipe")
     })
 }
 
@@ -2921,18 +2921,20 @@ mod tests {
                 pipe.write.write_all(&vec![b'a'; bytes]).unwrap();
                 pipe
             };
+            let started = Instant::now();
+            let soon = started + PIPE_READ_TIMEOUT;
             let pipe = sent(100);
             drop(pipe.write);
-            let whole = read_fd_up_to(pipe.read, 100, PIPE_READ_TIMEOUT).unwrap();
+            let whole = read_fd_up_to(pipe.read, 100, soon).unwrap();
             assert_eq!(whole.len(), 100);
 
             let pipe = sent(101);
-            let huge = read_fd_up_to(pipe.read, 100, PIPE_READ_TIMEOUT).unwrap_err();
+            let huge = read_fd_up_to(pipe.read, 100, soon).unwrap_err();
             assert!(huge.to_string().contains("more than 100 bytes"));
 
             let pipe = sent(10);
-            let late = read_fd_up_to(pipe.read, 100, Duration::ZERO).unwrap_err();
-            assert!(late.to_string().contains("took longer"));
+            let late = read_fd_up_to(pipe.read, 100, started).unwrap_err();
+            assert!(late.to_string().contains("no time is left"));
 
             let mut pipe = sent(1);
             let mut waits = 0;

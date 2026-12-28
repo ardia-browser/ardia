@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_host_visibility.h"
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/desktop/ac_desktop_clipboard.h"
@@ -629,6 +630,15 @@ void Host::Start() {
         }
         return uint64_t{0};
       });
+  g_ardia_hidden_from_sharing = [](const BrowserWindowInterface* browser) {
+    const Host* host = Host::Get();
+    for (const auto& [hosted_browser, hosted] : host->hosted_) {
+      if (hosted_browser == browser) {
+        return host->internal_parents_.contains(hosted.parent);
+      }
+    }
+    return false;
+  };
   g_ardia_win_prompt_window = &PromptWindow;
   g_ardia_win_open_as_offer = &HostOpensAsOffer;
   g_ardia_win_offer_inserted = &HostNotesOfferInserted;
@@ -685,6 +695,7 @@ void Host::Stop() {
     move_loop_hook_ = nullptr;
   }
   extension_windows_.StopActivations();
+  g_ardia_hidden_from_sharing = nullptr;
   g_ardia_linux_unhandled_key = nullptr;
   g_ardia_win_dispatch_reserved_shortcut = nullptr;
   ardia::desktop::UninstallDesktopExtensionInstallPrompt();
@@ -698,6 +709,7 @@ void Host::Stop() {
   attached_windows_.clear();
   attach_generation_.clear();
   automation_parents_.clear();
+  internal_parents_.clear();
 }
 
 bool Host::RunExtensionShortcut(const views::FocusManager* focus,
@@ -770,6 +782,7 @@ void Host::DetachWindow(HWND window) {
   attach_generation_.erase(window);
   extension_view_browsers_.erase(window);
   automation_parents_.erase(window);
+  internal_parents_.erase(window);
   CloseExtensionViewsOf(window);
   for (auto& entry : hosted_) {
     Hosted& hosted = entry.second;
@@ -1409,6 +1422,11 @@ void Host::DispatchWindowOp(const base::DictValue& args,
     if (!window || !::IsWindow(window)) {
       std::move(reply).Run(base::Value(Error("no window")));
       return;
+    }
+    if (args.FindBool("on").value_or(false)) {
+      internal_parents_.insert(window);
+    } else {
+      internal_parents_.erase(window);
     }
     std::move(reply).Run(base::Value(Ok()));
     return;

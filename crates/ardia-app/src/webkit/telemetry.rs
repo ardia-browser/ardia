@@ -57,6 +57,10 @@ mod tests {
         note_protected_video_refusal(Some("licence"), true, false);
         note_webkit_media_fault("media_error_decode", true, false);
         note_webkit_media_fault("made_up", true, true);
+        for status in KEY_STATUSES_ONLY_IN_DIAGNOSTICS {
+            assert!(known_media_fault(status));
+            note_webkit_media_fault(status, true, true);
+        }
         let taken = take();
         assert_eq!(taken["engine_site_moves"], 1);
         assert_eq!(taken["engine_site_moves_opened_tabs"], 1);
@@ -72,6 +76,10 @@ mod tests {
         assert_eq!(taken["webkit_fault_media_error_decode"], 1);
         assert_eq!(taken["webkit_faults_muted"], 1);
         assert!(!taken.contains_key("webkit_faults_blocker_active"));
+        assert!(
+            taken.keys().all(|field| !field.contains("key_status")),
+            "key statuses stay on this computer"
+        );
         assert_eq!(take()["engine_switches"], 0);
         assert_eq!(media_fault_reasons().len(), 42);
     }

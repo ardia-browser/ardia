@@ -473,7 +473,9 @@ impl BrowserState {
     }
 
     pub fn hidden_empty_card(&self, tab: &Tab) -> bool {
-        self.new_tab_opens_bar() && self.is_empty_card_tab(tab)
+        self.new_tab_opens_bar()
+            && self.is_empty_card_tab(tab)
+            && self.group_of(tab.id.as_str()).is_none()
     }
 
     pub(crate) fn is_untouched_new_tab(&self, tab: &Tab) -> bool {

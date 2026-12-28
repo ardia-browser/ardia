@@ -2975,6 +2975,7 @@ NSDictionary<NSString *, TabOp> *TabOps() {
       @"focus" : TAB_VOID([tab focus]),
       @"close" : TAB_VOID([tab close]),
       @"closeNow" : TAB_VOID([tab closeNow]),
+      @"endSilentPage" : TAB_VOID([tab endSilentPageForDocument:Int(a, @"document")]),
       @"closeAgreed" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
         if ([tab respondsToSelector:@selector(closeNowLeavingDocument:)]) {
           [tab closeNowLeavingDocument:Int(a, @"document")];

@@ -669,6 +669,9 @@ struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowS
     uri_read_generation: u64,
     reading: bool,
     dropped: bool,
+    kind: Option<&'static str>,
+    accepted: bool,
+    settling: Option<(DataOffer, bool)>,
 }
 
 impl<DataOffer, Window> DragState<DataOffer, Window> {
@@ -691,11 +694,16 @@ impl<DataOffer, Window> DragState<DataOffer, Window> {
 }
 
 trait FileDragDataOffer {
+    fn accept(&self, serial: u32, kind: Option<&str>);
     fn finish(&self);
     fn destroy(&self);
 }
 
 impl FileDragDataOffer for wl_data_offer::WlDataOffer {
+    fn accept(&self, serial: u32, kind: Option<&str>) {
+        wl_data_offer::WlDataOffer::accept(self, serial, kind.map(str::to_owned));
+    }
+
     fn finish(&self) {
         wl_data_offer::WlDataOffer::finish(self);
     }
@@ -719,6 +727,34 @@ where
         let left = self.handle_leave();
         self.data_offer = Some(data_offer);
         (self.begin_uri_read(position), left)
+    }
+
+    fn wants(&mut self, serial: u32, kind: Option<&'static str>) {
+        self.kind = kind;
+        self.tell(serial, kind);
+    }
+
+    fn answer(&mut self, serial: u32, taken: bool) {
+        let kind = self.kind.filter(|_| taken);
+        if self.accepted != kind.is_some() {
+            self.tell(serial, kind);
+        }
+    }
+
+    fn tell(&mut self, serial: u32, kind: Option<&'static str>) {
+        if let Some(data_offer) = &self.data_offer {
+            data_offer.accept(serial, kind);
+            self.accepted = kind.is_some();
+        }
+    }
+
+    fn settle(&mut self, taken: bool) {
+        if let Some((data_offer, accepted)) = self.settling.take() {
+            if taken && accepted {
+                data_offer.finish();
+            }
+            data_offer.destroy();
+        }
     }
 
     fn handle_motion(&mut self, position: Point<Pixels>) -> Option<(Window, PlatformInput)> {
@@ -748,12 +784,8 @@ where
             return None;
         }
         self.invalidate_uri_read();
-        let window = self.window.clone()?;
-        let data_offer = self.data_offer.clone()?;
-        data_offer.finish();
-        data_offer.destroy();
-        self.data_offer = None;
-        self.window = None;
+        let window = self.window.take()?;
+        self.settling = Some((self.data_offer.take()?, self.accepted));
         Some((
             window,
             PlatformInput::FileDrop(FileDropEvent::Submit {
@@ -787,6 +819,25 @@ where
             .into_iter()
             .flatten()
             .collect()
+    }
+}
+
+fn ask_drag_window(
+    client: &RefCell<WaylandClientState>,
+    window: &WaylandWindowStatePtr,
+    input: PlatformInput,
+) {
+    let PlatformInput::FileDrop(event) = input else {
+        return;
+    };
+    let released = matches!(event, FileDropEvent::Submit { .. });
+    let taken = window.takes_file_drop(event);
+    let mut state = client.borrow_mut();
+    if released {
+        state.drag.settle(taken);
+    } else {
+        let serial = state.serial_tracker.get(SerialKind::DataDevice).as_raw();
+        state.drag.answer(serial, taken);
     }
 }
 
@@ -2397,6 +2448,9 @@ impl WaylandConnection {
                 uri_read_generation: 0,
                 reading: false,
                 dropped: false,
+                kind: None,
+                accepted: false,
+                settling: None,
             },
             external_drag: None,
             click: ClickCount::new(Instant::now()),
@@ -4625,7 +4679,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         .find(|offer| offer.inner.id() == data_offer.id())
                         .map(DataOffer::drop_reader)
                         .unwrap_or_default();
-                    data_offer.accept(serial, reader.wanted().map(str::to_owned));
+                    state.drag.wants(serial, reader.wanted());
 
                     let this = this.clone();
                     let connection = connection.clone();
@@ -4643,17 +4697,14 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                         .is_uri_read_current(uri_read_generation)
                                 })
                             };
+                            let until = Instant::now() + PIPE_READ_TIMEOUT;
                             while still_here()
                                 && let Some(kind) = reader.start_next()
                             {
                                 let bytes = match receive_drop(&data_offer, kind, &connection) {
                                     Ok(fd) => {
                                         let read = async move {
-                                            read_fd_up_to(
-                                                fd,
-                                                gpui::ExternalItems::MAX_BYTES,
-                                                PIPE_READ_TIMEOUT,
-                                            )
+                                            read_fd_up_to(fd, gpui::ExternalItems::MAX_BYTES, until)
                                         };
                                         background.spawn(read).await
                                     }
@@ -4678,7 +4729,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 payload,
                             );
                             for (drag_window, input) in inputs {
-                                drag_window.handle_input(input);
+                                ask_drag_window(&client, &drag_window, input);
                             }
                         })
                         .detach();
@@ -4696,7 +4747,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     return;
                 };
                 drop(state);
-                drag_window.handle_input(input);
+                ask_drag_window(&client, &drag_window, input);
             }
             wl_data_device::Event::Leave => {
                 let input = state.drag.handle_leave();
@@ -4709,7 +4760,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                 let input = state.drag.handle_drop();
                 drop(state);
                 if let Some((drag_window, input)) = input {
-                    drag_window.handle_input(input);
+                    ask_drag_window(&client, &drag_window, input);
                 }
             }
             _ => {}
@@ -5662,6 +5713,7 @@ mod tests {
     #[derive(Clone)]
     struct FakeDataOffer {
         name: &'static str,
+        told: Rc<RefCell<Vec<bool>>>,
         finished: Rc<Cell<bool>>,
         destroyed: Rc<Cell<bool>>,
     }
@@ -5670,6 +5722,7 @@ mod tests {
         fn new(name: &'static str) -> Self {
             Self {
                 name,
+                told: Rc::default(),
                 finished: Rc::new(Cell::new(false)),
                 destroyed: Rc::new(Cell::new(false)),
             }
@@ -5677,6 +5730,10 @@ mod tests {
     }
 
     impl FileDragDataOffer for FakeDataOffer {
+        fn accept(&self, _: u32, kind: Option<&str>) {
+            self.told.borrow_mut().push(kind.is_some());
+        }
+
         fn finish(&self) {
             self.finished.set(true);
         }
@@ -5698,6 +5755,9 @@ mod tests {
             uri_read_generation: 0,
             reading: false,
             dropped: false,
+            kind: None,
+            accepted: false,
+            settling: None,
         }
     }
 
@@ -5742,6 +5802,32 @@ mod tests {
             panic!("expected a drop");
         };
         assert_eq!(position, latest);
+    }
+
+    #[test]
+    fn a_drop_is_finished_only_after_an_accepted_offer_was_taken() {
+        for over in [[true, true], [true, false], [false, true], [false, false]] {
+            for taken in [true, false] {
+                let mut drag = drag_state();
+                let data_offer = FakeDataOffer::new("A");
+                let (generation, _) = drag.handle_enter(Point::default(), data_offer.clone());
+                drag.wants(1, Some(URI_LIST));
+                complete_drag_uri_read(&mut drag, generation, "window A");
+                for answer in over {
+                    drag.answer(1, answer);
+                }
+                let mut told = vec![true];
+                told.extend(over);
+                told.dedup();
+                assert_eq!(*data_offer.told.borrow(), told);
+
+                assert!(drag.handle_drop().is_some());
+                assert!(!data_offer.finished.get() && !data_offer.destroyed.get());
+                drag.settle(taken);
+                assert_eq!(data_offer.finished.get(), taken && over[1]);
+                assert!(data_offer.destroyed.get());
+            }
+        }
     }
 
     #[test]
@@ -5827,8 +5913,9 @@ mod tests {
             submitted: usize,
         }
         const LENGTH: u32 = 6;
-        for order in 0..STEPS.len().pow(LENGTH) {
-            let mut left = order;
+        for order in 0..STEPS.len().pow(LENGTH) * 2 {
+            let taken = order % 2 == 0;
+            let mut left = order / 2;
             let mut order: Vec<Step> = (0..LENGTH)
                 .map(|_| {
                     let step = STEPS[left % STEPS.len()];
@@ -5857,6 +5944,7 @@ mod tests {
                         let offer = FakeDataOffer::new("A");
                         let (generation, left) =
                             state.handle_enter(Point::default(), offer.clone());
+                        state.wants(1, Some(URI_LIST));
                         drags.push(Drag {
                             generation,
                             offer,
@@ -5901,6 +5989,7 @@ mod tests {
                     match input {
                         PlatformInput::FileDrop(FileDropEvent::Entered { .. }) => drag.entered += 1,
                         PlatformInput::FileDrop(FileDropEvent::Submit { .. }) => {
+                            state.settle(taken);
                             drag.submitted += 1
                         }
                         PlatformInput::FileDrop(FileDropEvent::Exited) => exits += 1,
@@ -5914,7 +6003,7 @@ mod tests {
                 assert_eq!(drag.entered, usize::from(drag.useful), "{order:?}");
                 let lands = drag.useful && drag.dropped;
                 assert_eq!(drag.submitted, usize::from(lands), "{order:?}");
-                assert_eq!(drag.offer.finished.get(), lands, "{order:?}");
+                assert_eq!(drag.offer.finished.get(), lands && taken, "{order:?}");
                 if drag.over || drag.dropped && !drag.reads {
                     assert!(drag.offer.destroyed.get(), "{order:?}: the offer is let go");
                 }

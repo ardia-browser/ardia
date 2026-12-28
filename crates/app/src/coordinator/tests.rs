@@ -2988,6 +2988,11 @@ fn menu_keys_for_a_minimized_window_show_it_before_they_act() {
         brought_back("newTab"),
         "newTab left the minimized window unseen"
     );
+    assert_eq!(
+        tabs(),
+        open + 1,
+        "newTab didn't run in the window it showed"
+    );
     for command in [
         "reload",
         "focusCommandBar",

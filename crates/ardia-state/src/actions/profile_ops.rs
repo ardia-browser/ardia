@@ -72,10 +72,13 @@ impl Tx<'_> {
             profile.seen_theme = Some(profile.theme.clone());
         }
         if let Some(icon) = patch.icon {
-            if icon != profile.icon {
-                profile.switcher_dot = false;
-            }
+            profile.switcher_dot &= icon == profile.icon;
             profile.icon = icon;
+        }
+        if let Some(icon_image) = patch.icon_image {
+            profile.switcher_dot &= icon_image == profile.icon_image;
+            profile.icon_image =
+                icon_image.filter(|payload| crate::profiles::icon_image_payload_ok(payload));
         }
         if let Some(theme) = patch.theme {
             profile.theme_cleared = theme.is_none();

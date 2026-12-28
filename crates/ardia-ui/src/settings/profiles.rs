@@ -24,7 +24,7 @@ use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 
 use crate::primitives::controls::{
-    IconButton, PushButton, Toggle, focus_ring, keyboard_focus, presses_focused_button,
+    IconButton, Toggle, focus_ring, keyboard_focus, presses_focused_button,
 };
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
@@ -52,7 +52,7 @@ pub const HEAD_GAP: f32 = ardia_theme::tokens::space::ML;
 pub const STACK_DOT: f32 = 14.0;
 pub const THUMB_SPRING: Spring = Spring::SPLIT_SIZE;
 pub const BADGE_ANCHOR: &str = "profile-head-badge";
-pub const CHANGE_ANCHOR: &str = "profile-icon-change";
+pub(crate) const CHANGE_ANCHOR: &str = "profile-icon-change";
 const TRAY_KEY: &str = "settings-profile-tray";
 
 thread_local! {
@@ -80,7 +80,7 @@ fn remember_anchor(key: String, bounds: Bounds<Pixels>) {
     });
 }
 
-fn measured(key: String) -> impl IntoElement {
+pub(crate) fn measured(key: String) -> impl IntoElement {
     canvas(
         move |bounds, _, _| remember_anchor(key, bounds),
         |_, _, _, _| {},
@@ -99,7 +99,7 @@ pub fn icon_picker_msgs(profile: &ProfileId, anchor: Option<Anchor>) -> Vec<Msg>
     ]
 }
 
-fn send_all(emit: &Emit, msgs: Vec<Msg>, window: &mut Window, cx: &mut App) {
+pub(crate) fn send_all(emit: &Emit, msgs: Vec<Msg>, window: &mut Window, cx: &mut App) {
     for msg in msgs {
         emit.send(msg, window, cx);
     }
@@ -121,11 +121,7 @@ pub fn description(view: &SettingsWindowView, id: &str) -> Option<String> {
     let profile = selected_profile(view)?;
     let sharing = profile_circles::shared_with(state, &profile).len() > 1;
     match id {
-        "profiles.icon" => state
-            .profile(profile.as_str())?
-            .icon
-            .as_deref()
-            .map(|icon| icon_title(Some(icon))),
+        "profiles.icon" => crate::settings::profile_icon::description(view, &profile),
         "profiles.syncThisProfile" if sharing => Some(
             "Its tabs sync here; the data it shares syncs with the profile that owns it."
                 .to_owned(),
@@ -232,55 +228,7 @@ fn row_toggle(
 }
 
 pub fn icon_control(view: &SettingsWindowView) -> AnyElement {
-    let p = view.look.p;
-    let Some(profile) = selected_profile(view) else {
-        return div().into_any_element();
-    };
-    let has_icon = view
-        .state
-        .profile(profile.as_str())
-        .is_some_and(|found| found.icon.is_some());
-    let remove = has_icon.then(|| {
-        let profile = profile.clone();
-        div().debug_selector(|| "profile-icon-remove".into()).child(
-            PushButton::new("profile-icon-remove", "Remove", &p).on_click(view.emit.click(
-                Msg::Store(Action::UpdateProfile {
-                    profile,
-                    patch: ardia_state::ProfilePatch {
-                        icon: Some(None),
-                        ..ardia_state::ProfilePatch::default()
-                    },
-                }),
-            )),
-        )
-    });
-    let emit = view.emit.clone();
-    let change = div()
-        .relative()
-        .debug_selector(|| "profile-icon-change".into())
-        .child(measured(CHANGE_ANCHOR.to_owned()))
-        .child(
-            PushButton::new(
-                "profile-icon-change",
-                if has_icon { "Change…" } else { "Add…" },
-                &p,
-            )
-            .on_click(move |_, window, cx| {
-                send_all(
-                    &emit,
-                    icon_picker_msgs(&profile, anchor_of(CHANGE_ANCHOR)),
-                    window,
-                    cx,
-                )
-            }),
-        );
-    div()
-        .flex()
-        .items_center()
-        .gap(px(space::S))
-        .children(remove)
-        .child(change)
-        .into_any_element()
+    crate::settings::profile_icon::icon_control(view)
 }
 
 pub fn shared_data_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
@@ -464,6 +412,10 @@ pub fn head(view: &SettingsWindowView) -> Option<AnyElement> {
                 .tooltip(crate::primitives::controls::tooltip(
                     SharedString::new_static("Change Icon"),
                     &p,
+                ))
+                .on_drop(crate::settings::profile_icon::drop_image(
+                    view.emit.clone(),
+                    profile.clone(),
                 ))
                 .child(measured(BADGE_ANCHOR.to_owned()))
                 .child(profile_badge(&*view.host, found, HEAD_BADGE)),

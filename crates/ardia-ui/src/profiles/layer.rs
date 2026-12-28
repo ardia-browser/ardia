@@ -10,8 +10,7 @@ use gpui::{
 
 use crate::host::UiHost;
 use crate::icon_picker::{
-    Anchor, IconPickerEvent, IconPickerView, PickerAction, PickerSetup, Room, near_anchor,
-    tokens as picker,
+    Anchor, IconPickerEvent, IconPickerView, PickerSetup, Room, near_anchor, tokens as picker,
 };
 use crate::look::{Look, Palette};
 use crate::primitives::controls::{
@@ -24,12 +23,14 @@ use crate::primitives::tokens::SheetSize;
 use crate::profiles::create::{
     self, CreateForm, SUBTITLE, TITLE, chosen_name, selected_group, share_description, share_title,
 };
-use crate::profiles::{PROFILE_SYMBOLS, tokens, unused_profile_color};
+use crate::profiles::{tokens, unused_profile_color};
 use crate::scale::px;
 
 mod filter;
+mod image;
 
 use filter::FilterSheet;
+use image::create_icon;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfilePlace {
@@ -45,6 +46,11 @@ pub enum PeopleMsg {
     OpenIconPicker {
         profile: ProfileId,
         place: ProfilePlace,
+    },
+    OpenCreateIconPicker,
+    DropProfileImage {
+        profile: ProfileId,
+        path: std::path::PathBuf,
     },
     AnchorAt(Option<Anchor>),
     RenameLiveFolder(String),
@@ -69,6 +75,7 @@ struct RenameSheet {
 struct Picker {
     profile: ProfileId,
     live_folder: Option<String>,
+    create: bool,
     view: Entity<IconPickerView>,
     _events: Subscription,
 }
@@ -84,17 +91,7 @@ pub struct PeopleLayer {
     opener: Option<gpui::FocusHandle>,
 }
 
-pub fn picker_actions(place: ProfilePlace, current: Option<&str>) -> Vec<PickerAction> {
-    vec![PickerAction {
-        title: SharedString::new_static("No Icon"),
-        icon: Some(match place {
-            ProfilePlace::Sidebar => "circle.fill",
-            ProfilePlace::Settings => "textformat",
-        }),
-        primary: current.is_none(),
-        choice: None,
-    }]
-}
+pub use image::picker_actions;
 
 impl PeopleLayer {
     pub fn new(host: Arc<dyn UiHost>, window_id: WindowId) -> Self {
@@ -159,6 +156,10 @@ impl PeopleLayer {
             PeopleMsg::OpenIconPicker { profile, place } => {
                 self.open_picker(profile, place, window, cx)
             }
+            PeopleMsg::OpenCreateIconPicker => self.open_create_picker(window, cx),
+            PeopleMsg::DropProfileImage { profile, path } => {
+                self.drop_profile_image(&profile, &path, cx)
+            }
             PeopleMsg::AnchorAt(anchor) => self.anchor = anchor,
             PeopleMsg::RenameLiveFolder(folder) => self.open_live_rename(folder, window, cx),
             PeopleMsg::FilterLiveFolder(folder) => self.open_live_filter(folder, window, cx),
@@ -205,6 +206,8 @@ impl PeopleLayer {
                 color: unused_profile_color(&state),
                 share: false,
                 share_with: current,
+                icon: None,
+                icon_image: None,
             },
             moving,
             _input: subscription,
@@ -228,7 +231,7 @@ impl PeopleLayer {
         self.host.dispatch(Action::CreateProfile {
             name,
             color: Some(sheet.form.color),
-            icon: None,
+            icon: sheet.form.icon.clone(),
         });
         let after = self.host.store().snapshot();
         if let Some(created) = after
@@ -237,6 +240,13 @@ impl PeopleLayer {
             .find(|id| !state.profile_order.contains(id))
             .cloned()
         {
+            if sheet.form.icon_image.is_some() {
+                crate::profiles::icon_image::apply_payload(
+                    self.host.as_ref(),
+                    &created,
+                    sheet.form.icon_image.clone(),
+                );
+            }
             if sheet.form.share {
                 let groups = create::groups(&state);
                 if let Some(with) = selected_group(&groups, sheet.form.share_with.as_ref())
@@ -322,58 +332,6 @@ impl PeopleLayer {
         cx.notify();
     }
 
-    fn open_picker(
-        &mut self,
-        profile: ProfileId,
-        place: ProfilePlace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let state = self.host.store().snapshot();
-        let Some(found) = state.profile(profile.as_str()) else {
-            return;
-        };
-        let current = found.icon.clone();
-        let p = self.look(window).p;
-        let viewport = window.viewport_size();
-        let room = Room {
-            width: crate::scale::points(viewport.width),
-            height: crate::scale::points(viewport.height),
-        };
-        let height = picker::height(true);
-        let place_at = near_anchor(self.anchor.take(), height, room);
-        let actions = picker_actions(place, current.as_deref());
-        let host = Arc::clone(&self.host);
-        let view = cx.new(|cx| {
-            IconPickerView::new(
-                host,
-                PickerSetup {
-                    current,
-                    symbols: PROFILE_SYMBOLS,
-                    actions,
-                    place: place_at,
-                    p,
-                },
-                window,
-                cx,
-            )
-        });
-        let chosen_for = profile.clone();
-        let events = cx.subscribe(&view, move |layer, _, event, cx| match event {
-            IconPickerEvent::Choose(icon) => layer.choose_icon(&chosen_for, icon.clone(), cx),
-            IconPickerEvent::Close => {
-                layer.picker = None;
-                cx.notify();
-            }
-        });
-        self.picker = Some(Picker {
-            profile,
-            live_folder: None,
-            view,
-            _events: events,
-        });
-    }
-
     fn open_live_rename(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self
             .host
@@ -450,7 +408,7 @@ impl PeopleLayer {
                 layer.picker = None;
                 cx.notify();
             }
-            IconPickerEvent::Close => {
+            IconPickerEvent::PickImage | IconPickerEvent::Close => {
                 layer.picker = None;
                 cx.notify();
             }
@@ -458,6 +416,7 @@ impl PeopleLayer {
         self.picker = Some(Picker {
             profile: ProfileId::default_profile(),
             live_folder: Some(folder),
+            create: false,
             view,
             _events: events,
         });
@@ -469,13 +428,16 @@ impl PeopleLayer {
         icon: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.host.dispatch(Action::UpdateProfile {
-            profile: profile.clone(),
-            patch: ProfilePatch {
-                icon: Some(icon),
-                ..ProfilePatch::default()
-            },
-        });
+        if self.picker.as_ref().is_some_and(|picker| picker.create) {
+            if let Some(sheet) = self.create.as_mut() {
+                sheet.form.icon = icon;
+                sheet.form.icon_image = None;
+            }
+            self.picker = None;
+            cx.notify();
+            return;
+        }
+        crate::profiles::icon_image::choose_icon(self.host.as_ref(), profile, icon);
         self.picker = None;
         cx.notify();
     }
@@ -558,6 +520,7 @@ impl PeopleLayer {
         let group = group_frame(p, true, true)
             .child(share_row)
             .children(group_list);
+        let icon = create_icon(self, sheet, cx);
         sheet_frame(
             "create-profile",
             p,
@@ -574,6 +537,7 @@ impl PeopleLayer {
                             .flex_col()
                             .gap(px(space::L))
                             .child(text_field(&sheet.input, p, false))
+                            .child(icon)
                             .child(swatches),
                     )
                     .child(group)
@@ -762,6 +726,7 @@ mod tests {
         let sidebar = picker_actions(ProfilePlace::Sidebar, None);
         assert_eq!(sidebar[0].icon, Some("circle.fill"));
         assert!(sidebar[0].primary);
+        assert_eq!(sidebar[1].title, "Choose Image…");
         let settings = picker_actions(ProfilePlace::Settings, Some("🏠"));
         assert_eq!(settings[0].icon, Some("textformat"));
         assert!(!settings[0].primary);

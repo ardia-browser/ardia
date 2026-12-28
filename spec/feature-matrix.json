@@ -205,6 +205,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "profile-custom-image-icon": {
+      "title": "Custom image as the profile icon",
+      "core": "ardia-state, ardia-ui",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
     "reader-mode": {
       "title": "Reader Mode",
       "core": "platform-native",

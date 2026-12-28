@@ -1,6 +1,6 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::shortcuts::Shortcut;
+use ardia_state::shortcuts::{Platform, Shortcut};
 use gpui::{Focusable, TestAppContext};
 
 use super::support::{Browser, SteppedClock, settle};
@@ -332,6 +332,13 @@ fn own_shortcuts_run_on_the_highlighted_result(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_list_shows_the_keys_that_work(cx: &mut TestAppContext) {
+    let platform = Platform::current();
+    let label = |glyphs| Shortcut::parse_glyphs(glyphs).map(|keys| keys.format(platform));
+    let split = if platform.is_mac() {
+        "⌥↩"
+    } else {
+        "⌥⇧↩"
+    };
     let browser = bar_with_results(cx);
     let keys = |cx: &mut TestAppContext, action: RowAction| {
         browser.view(cx, |view| {
@@ -344,17 +351,17 @@ fn the_list_shows_the_keys_that_work(cx: &mut TestAppContext) {
     browser.keys(cx, "escape");
     browser.typed(cx, ".org");
     browser.keys(cx, "cmd-k");
-    assert_eq!(keys(cx, RowAction::Open).as_deref(), Some("↩"));
-    assert_eq!(keys(cx, RowAction::OpenInSplitView).as_deref(), Some("⌥↩"));
+    assert_eq!(keys(cx, RowAction::Open), label("↩"));
+    assert_eq!(keys(cx, RowAction::OpenInSplitView), label(split));
     assert_eq!(keys(cx, RowAction::OpenInBackground), None);
-    assert_eq!(keys(cx, RowAction::CopyUrl).as_deref(), Some("⇧⌘C"));
+    assert_eq!(keys(cx, RowAction::CopyUrl), label("⇧⌘C"));
     browser.keys(cx, "cmd-shift-c");
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("https://example.org"));
     rebind(&browser, cx, "openResultInBackground", Some("⇧↩"));
-    assert_eq!(keys(cx, RowAction::OpenInBackground).as_deref(), Some("⇧↩"));
-    rebind(&browser, cx, "openResultInBackground", Some("⌥↩"));
-    assert_eq!(keys(cx, RowAction::OpenInBackground).as_deref(), Some("⌥↩"));
+    assert_eq!(keys(cx, RowAction::OpenInBackground), label("⇧↩"));
+    rebind(&browser, cx, "openResultInBackground", Some(split));
+    assert_eq!(keys(cx, RowAction::OpenInBackground), label(split));
     assert_eq!(keys(cx, RowAction::OpenInSplitView), None);
 }
 

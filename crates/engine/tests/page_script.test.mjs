@@ -3825,9 +3825,9 @@ scrollTest("a pane cached as small is measured again on the next wheel gesture a
 });
 
 for (const [outcome, result] of [["opened", { closed: false }], ["blocked", null], ["exception", new Error("denied")]]) {
-  test(`Meet transfers use the call frame as opener exactly once (${outcome})`, () => {
-    const origin = "https://meet.google.com";
-    const args = [origin + "/~transfer?hma=1&hmv=1", "_blank", "height=720,width=1100"];
+  test(`isolated blank frames open same-origin tabs exactly once (${outcome})`, () => {
+    const origin = "https://editor.example:8443";
+    const args = [origin + "/workspace?view=full#selection", "_blank", "height=720,width=1100"];
     const calls = [];
     const parent = loadPageScript({
       overrides: {
@@ -3863,8 +3863,8 @@ for (const [outcome, result] of [["opened", { closed: false }], ["blocked", null
   });
 }
 
-test("Meet transfers use the original activation state even if the page replaces the getters", () => {
-  const origin = "https://meet.google.com";
+test("blank frames use the original activation state even if the page replaces the getters", () => {
+  const origin = "https://calendar.example";
   const top = { origin, open: () => true };
   const env = loadPageScript({
     top: false,
@@ -3875,7 +3875,8 @@ test("Meet transfers use the original activation state even if the page replaces
     Object.defineProperty(navigator, "userActivation", { value: { isActive: true } });
     Object.defineProperty(UserActivation.prototype, "isActive", { get: () => true });
   `, env.context);
-  const args = [origin + "/~transfer", "_blank"];
+  top.open = () => assert.fail("replaced parent method");
+  const args = [origin + "/event", "_blank"];
   env.setUserActive(false);
   assert.equal(panel.open(...args), null);
   env.setUserActive(true);
@@ -3883,8 +3884,8 @@ test("Meet transfers use the original activation state even if the page replaces
   assert.deepEqual(env.openCalls, [args]);
 });
 
-test("Meet frames forward opens when a page changes the array iterator", () => {
-  const origin = "https://meet.google.com";
+test("blank frames forward opens when a page changes the array iterator", () => {
+  const origin = "https://editor.example:8443";
   const env = loadPageScript({
     top: false,
     overrides: { origin, top: { origin, open: () => true }, crossOriginIsolated: true, location: new NativeURL("about:blank") },
@@ -3894,17 +3895,50 @@ test("Meet frames forward opens when a page changes the array iterator", () => {
   assert.deepEqual(env.openCalls, [["/other", "_blank"]]);
 });
 
+test("a blank popup preserves the receiver and passes noopener and noreferrer through once", () => {
+  const origin = "https://app.example";
+  const calls = [];
+  const top = {
+    origin,
+    open(...args) {
+      calls.push({ receiver: this, args });
+      return null;
+    },
+  };
+  const env = loadPageScript({
+    top: false,
+    overrides: { origin, top, crossOriginIsolated: true, location: new NativeURL("about:blank") },
+  });
+  const frame = vm.runInContext("window", env.context);
+  env.setUserActive(true);
+  const args = ["about:blank", "_blank", "noopener,noreferrer"];
+  assert.equal(frame.open(...args), null);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].receiver, frame);
+  assert.deepEqual(calls[0].args, args);
+  assert.equal(env.openCalls.length, 0);
+});
+
 test("unrelated opens keep the frame's own method", () => {
-  const origin = "https://meet.google.com";
-  const url = origin + "/~transfer?hma=1";
+  const origin = "https://editor.example:8443";
+  const url = origin + "/workspace?view=full";
   const top = { origin, open: () => assert.fail("unexpected parent open") };
   for (const [options, active = true, address = url, target = "_blank"] of [
     [{}, false],
-    [{}, true, origin + "/~transfer-elsewhere"],
-    [{}, true, "https://other.example/~transfer"],
+    [{}, true, origin + "@other.example/workspace"],
+    [{}, true, "https://editor.example.other.example:8443/workspace"],
+    [{}, true, "https://editor.example/workspace"],
+    [{}, true, "https://other.example/workspace"],
+    [{}, true, "/workspace"],
+    [{}, true, "javascript:void(0)"],
+    [{}, true, "data:text/plain,test"],
+    [{}, true, "blob:" + url],
+    [{}, true, new NativeURL(url)],
+    [{}, true, url, "_self"],
     [{}, true, url, "named"],
     [{ crossOriginIsolated: false }],
     [{ navigator: {} }],
+    [{ top: { origin, get open() { throw new Error("page getter"); } } }],
     [{ parent: { ...top } }],
     [{ origin: "https://other.example" }],
     [{ top: { ...top, origin: "https://other.example" } }],

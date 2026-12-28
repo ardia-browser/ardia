@@ -664,6 +664,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
+    g_ardia_hidden_from_extensions = [](const BrowserWindowInterface* browser) {
+      return TheHost().HidesFromExtensions(browser);
+    };
+    g_ardia_allows_hidden_navigate = [](const BrowserWindowInterface*) {
+      return TheHost().core_.creating_tab();
+    };
     g_ardia_hidden_from_sharing = [](const BrowserWindowInterface* browser) {
       return linux_app::IsHiddenParent(TheHost().ParentOfBrowser(browser));
     };
@@ -827,6 +833,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_hidden_from_extensions = nullptr;
+    g_ardia_allows_hidden_navigate = nullptr;
     g_ardia_hidden_from_sharing = nullptr;
     g_ardia_linux_tab_shown = nullptr;
     g_ardia_linux_present_companion = nullptr;
@@ -1921,6 +1929,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_hidden_from_extensions = nullptr;
+    g_ardia_allows_hidden_navigate = nullptr;
     g_ardia_hidden_from_sharing = nullptr;
     g_ardia_linux_tab_shown = nullptr;
     g_ardia_linux_present_companion = nullptr;
@@ -2155,13 +2165,27 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return core_.FindOfferedInOffers(adopt);
   }
 
+  bool IsOwnPageParent(uint64_t parent) const {
+    return linux_app::IsHiddenParent(parent) &&
+           !automation_parents_.contains(parent);
+  }
+
+  bool HidesFromExtensions(const BrowserWindowInterface* browser) const {
+    const uint64_t parent = ParentOfBrowser(browser);
+    return parent ? IsOwnPageParent(parent) : creating_own_page_;
+  }
+
   Browser* NewPage(uint64_t parent, Profile* profile) {
     if (PrefService* prefs = profile->GetPrefs()) {
       if (prefs->FindPreference("helium.browser.rounded_frame")) {
         prefs->SetBoolean("helium.browser.rounded_frame", false);
       }
     }
-    Browser* browser = core_.CreateHostedBrowser(profile, this);
+    Browser* browser = nullptr;
+    {
+      base::AutoReset<bool> creating(&creating_own_page_, IsOwnPageParent(parent));
+      browser = core_.CreateHostedBrowser(profile, this);
+    }
     if (!browser) {
       return nullptr;
     }
@@ -4041,6 +4065,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   AttachedWindows attached_windows_;
   linux_app::HiddenParents hidden_parents_;
   std::set<uint64_t> automation_parents_;
+  bool creating_own_page_ = false;
   std::map<Browser*, HostedBrowser> hosted_;
   LinuxPeekSiteTabs peek_site_tabs_;
   std::map<std::string, HostedExtensionView> extension_views_;

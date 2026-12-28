@@ -378,7 +378,7 @@ a Windows build needs.
 | `chromium-extension-management-policy-hook.patch` | applies | OS-neutral | Calls `ardia::RegisterManagementPolicyProviders`, defined in the Mac-only `chrome/browser/ardia`: `chromium-win-ardia-layer-calls-mac-only.patch` leaves the call out on Windows until that layer builds there |
 | `chromium-extension-sync-installer-hook.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-unpacked-load-path-hook.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
-| `chromium-extension-window-hidden.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
+| `chromium-extension-window-hidden.patch` | applies | OS-neutral | Shared; `ardia_win::Host` sets `g_ardia_hidden_from_extensions` for the windows the app marks with `setInternal`, except the command line's (#18906) |
 | `chromium-active-web-contents-without-active-tab.patch` | applies | OS-neutral | Skips empty strips when collecting active extension targets |
 | `chromium-tpm-metrics-off.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-component-extension-restricted-urls.patch` | applies | OS-neutral | Shared; nothing more |
@@ -522,7 +522,7 @@ a Windows build needs.
 | `chromium-extension-tab-opener.patch` | applies | OS-neutral | Windows reads the opener from the same strip at insertion. |
 | `chromium-extension-tab-activation.patch` | applies (`linux,win`) | OS-neutral | Shared with Linux, not the Mac. `ac_desktop_extension_windows.cc` sets `g_ardia_show_tab_for_extension` and sends the `activation` bridge event (#17973) |
 | `chromium-user-script-listener-per-profile.patch` | applies | OS-neutral | Windows holds a navigation only for its own profile's content scripts, at the request as Linux does. |
-| `chromium-hidden-window-navigate.patch` | applies | OS-neutral | Shared; keeps external navigations out of hidden internal windows when `g_ardia_hidden_from_extensions` is set (#8906), and stays a no-op while both hooks are null on Windows. |
+| `chromium-hidden-window-navigate.patch` | applies | OS-neutral | Shared; keeps external navigations out of hidden internal windows when `g_ardia_hidden_from_extensions` is set (#8906). `ardia_win::Host` sets both hooks, and `g_ardia_allows_hidden_navigate` lets it open its own page there (#18906) |
 | `chromium-web-app-tab-without-click-stays-behind.patch` | left out (`mac`) | Mac only | Only the Mac host lets a show request bring Ardia forward (#18021). Windows takes a web app's tab through a tab offer. |
 | `chromium-hosted-link-preview.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-dma-buf-modifier-bits.patch` | left out (`linux`) | Linux only | Linux graphics buffers |

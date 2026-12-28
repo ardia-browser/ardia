@@ -626,7 +626,8 @@ if it didn't exist; a Peek, a tab outside a normal window or Little Ardia, and a
 the reason. When the engine can't copy the page's state (a tab whose page is unloaded, a WebKit page, or Windows until #6646
 wires `duplicateTab` in its host) the call is `refused` and leaves no tab behind; the first two are refused before any
 copy is made unless `preserveState` is false, which opens the same
-address fresh in a background tab and answers `preserved: false`.
+address fresh in a background tab and answers `preserved: false`. A tab still loading its first page has no state to
+copy yet, so its copy opens the same address too and answers `preserved: false`, whatever `preserveState` says.
 
 The copy belongs to the agent: to `session` (default `default`, the `tabs.hold` session form), or with
 `untilDisconnect: true` to that session on this connection, and it closes the moment that connection ends.

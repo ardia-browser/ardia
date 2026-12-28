@@ -42,7 +42,6 @@ WINDOWS_ONLY_TAB_HOOKS = {
 }
 DESKTOP_EXTENSION_HOOK_GAPS = {
     'g_ardia_extension_installed': "the desktop hosts keep Chromium's own install confirmation, which anchors to their Views",
-    'g_ardia_hidden_from_extensions': "the desktop hosts have no browser window of Ardia's own pages to hide",
 }
 BANNED_IN_HOSTS = ('ui::ScopedClipboardWriter', 'ui::Clipboard::GetForCurrentThread',
                    'TemplateURLServiceFactory::GetForProfile')

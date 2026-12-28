@@ -1560,6 +1560,11 @@ internal class WebViewPage(
         web.requestFocusNodeHref(handler.obtainMessage())
     }
 
+    override fun expandBar() {
+        scrollTracker.snapToLastOffset()
+        if (mutableState.value.scrollDirection != ScrollDirection.Up) update { it.copy(scrollDirection = ScrollDirection.Up) }
+    }
+
     internal fun scrolled(web: WebView, scrollY: Int) {
         if (web !== webView) return
         mutableScrollRevision.value += 1

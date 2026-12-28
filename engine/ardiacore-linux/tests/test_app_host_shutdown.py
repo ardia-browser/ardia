@@ -172,6 +172,8 @@ class BrowserWindowInterface;
 bool (*g_ardia_linux_defer_quit)() = nullptr;
 bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*) = nullptr;
 bool (*g_ardia_hidden_from_sharing)(const BrowserWindowInterface*) = nullptr;
+bool (*g_ardia_hidden_from_extensions)(const BrowserWindowInterface*) = nullptr;
+bool (*g_ardia_allows_hidden_navigate)(const BrowserWindowInterface*) = nullptr;
 namespace content { class WebContents; }
 int (*g_ardia_linux_tab_shown)(content::WebContents*) = nullptr;
 bool (*g_ardia_linux_present_companion)(BrowserWindowInterface*, bool) = nullptr;

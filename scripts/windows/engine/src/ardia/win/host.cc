@@ -630,6 +630,12 @@ void Host::Start() {
         }
         return uint64_t{0};
       });
+  g_ardia_hidden_from_extensions = [](const BrowserWindowInterface* browser) {
+    return Host::Get()->HidesFromExtensions(browser);
+  };
+  g_ardia_allows_hidden_navigate = [](const BrowserWindowInterface*) {
+    return Host::Get()->core_.creating_tab();
+  };
   g_ardia_hidden_from_sharing = [](const BrowserWindowInterface* browser) {
     const Host* host = Host::Get();
     for (const auto& [hosted_browser, hosted] : host->hosted_) {
@@ -695,6 +701,8 @@ void Host::Stop() {
     move_loop_hook_ = nullptr;
   }
   extension_windows_.StopActivations();
+  g_ardia_hidden_from_extensions = nullptr;
+  g_ardia_allows_hidden_navigate = nullptr;
   g_ardia_hidden_from_sharing = nullptr;
   g_ardia_linux_unhandled_key = nullptr;
   g_ardia_win_dispatch_reserved_shortcut = nullptr;
@@ -1831,9 +1839,27 @@ bool Host::Fits(const Hosted& hosted, HWND parent,
   return free && here;
 }
 
+bool Host::IsOwnPageParent(HWND parent) const {
+  return internal_parents_.contains(parent) &&
+         !automation_parents_.contains(parent);
+}
+
+bool Host::HidesFromExtensions(const BrowserWindowInterface* browser) const {
+  for (const auto& [hosted_browser, hosted] : hosted_) {
+    if (hosted_browser == browser) {
+      return IsOwnPageParent(hosted.parent);
+    }
+  }
+  return creating_own_page_;
+}
+
 Browser* Host::NewPage(HWND parent, Profile* profile) {
   profile->GetPrefs()->SetBoolean(prefs::kSplitViewDragAndDropEnabled, false);
-  Browser* browser = core_.CreateHostedBrowser(profile, nullptr);
+  Browser* browser = nullptr;
+  {
+    base::AutoReset<bool> creating(&creating_own_page_, IsOwnPageParent(parent));
+    browser = core_.CreateHostedBrowser(profile, nullptr);
+  }
   if (!browser) {
     return nullptr;
   }

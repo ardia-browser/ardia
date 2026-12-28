@@ -348,8 +348,11 @@ impl X11Client {
             }
             Event::SelectionClear(lost) if lost.selection == atoms.XdndSelection => {
                 let drags = &mut self.0.borrow_mut().drags;
-                let hears = |drag: &mut DragSource| drag.lost_the_selection(lost.time);
-                drags.iter_mut().for_each(hears);
+                let is_newer = |drag: &&mut DragSource| drag.outside.source != lost.owner;
+                let lost_it = drags.iter_mut().rev().skip_while(is_newer);
+                if event.server_generated() {
+                    lost_it.for_each(|drag| drag.lost_the_selection(lost.time));
+                }
                 true
             }
             Event::ClientMessage(message) if message.type_ == atoms.XdndStatus => {

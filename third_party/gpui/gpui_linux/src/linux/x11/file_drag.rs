@@ -293,11 +293,8 @@ impl<O: Outside> FileDrag<O> {
     }
 
     pub(super) fn lost_the_selection(&mut self, at: xproto::Timestamp) {
-        if self.outside.owns_the_selection() {
-            return;
-        }
         self.lost_the_selection_at.get_or_insert(at);
-        if matches!(self.stage, Stage::Released(_)) {
+        if matches!(self.stage, Stage::Released(_)) && !self.outside.owns_the_selection() {
             self.give_up();
         }
     }
@@ -343,6 +340,7 @@ fn only<T>(mut found: impl Iterator<Item = T>) -> Option<T> {
 mod tests {
     use std::{
         cell::{Cell, RefCell},
+        collections::VecDeque,
         rc::Rc,
         sync::atomic::{AtomicUsize, Ordering},
     };
@@ -414,6 +412,7 @@ mod tests {
 
     #[derive(Default)]
     struct Heard {
+        number: usize,
         app: Option<Entered>,
         visits: u32,
         asked: Vec<Asked>,
@@ -465,7 +464,7 @@ mod tests {
         run: Cell<u32>,
         has_xres: bool,
         taken: Cell<bool>,
-        taken_at: Cell<xproto::Timestamp>,
+        unheard_losses: RefCell<VecDeque<(usize, xproto::Timestamp)>>,
         asks: Cell<u32>,
     }
 
@@ -620,6 +619,7 @@ mod tests {
         drags: Vec<Drag>,
         time: xproto::Timestamp,
         world: Rc<World>,
+        begun: usize,
         answers: u32,
     }
 
@@ -633,6 +633,7 @@ mod tests {
                     asks: Cell::new(ASKS_IN_THE_WALK),
                     ..World::default()
                 }),
+                begun: 0,
                 answers: 0,
             };
             walk.take(Step::PressAgain);
@@ -754,7 +755,12 @@ mod tests {
                 Step::PressAgain => {
                     self.lose_the_release();
                     self.world.taken.set(false);
-                    let outside = Recorder(RefCell::default(), self.world.clone());
+                    self.begun += 1;
+                    let heard = Heard {
+                        number: self.begun,
+                        ..Heard::default()
+                    };
+                    let outside = Recorder(RefCell::new(heard), self.world.clone());
                     let drag = Drag::new(outside, OWN, ExternalPaths::default());
                     self.drags.push(drag);
                     true
@@ -875,13 +881,19 @@ mod tests {
                     let takes_it = !self.world.taken.replace(true);
                     if takes_it {
                         self.time_passes();
-                        self.world.taken_at.set(self.time);
+                        let loss = (self.begun, self.time);
+                        self.world.unheard_losses.borrow_mut().push_back(loss);
                     }
                     takes_it
                 }
                 Step::HearOfALoss => {
+                    let loss = self.world.unheard_losses.borrow_mut().pop_front();
+                    let Some((loser, taken_at)) = loss else {
+                        return false;
+                    };
                     let taken = self.world.taken.get();
-                    for drag in &mut self.drags {
+                    let had_begun = |drag: &&mut Drag| drag.outside.0.borrow().number <= loser;
+                    for drag in self.drags.iter_mut().filter(had_begun) {
                         let its_app = |drag: &Drag| {
                             let heard = drag.outside.0.borrow();
                             heard.app.as_ref().map(|app| (app.window, app.dropped))
@@ -889,15 +901,12 @@ mod tests {
                         let is_held = drag.is_held();
                         let stays = |app: &(_, bool)| !taken || is_held || app.1;
                         let expected = its_app(drag).filter(stays);
-                        let taken_at = self.world.taken_at.get();
-                        if taken {
-                            let heard = &mut *drag.outside.0.borrow_mut();
-                            heard.lost_at.get_or_insert(taken_at);
-                        }
+                        let lost_at = drag.outside.0.borrow().lost_at.or(Some(taken_at));
+                        drag.outside.0.borrow_mut().lost_at = lost_at;
                         drag.lost_the_selection(taken_at);
                         assert_eq!(its_app(drag), expected, "only a lost drop is left");
                     }
-                    taken
+                    true
                 }
                 Step::PauseEnds => loop {
                     let oldest = self.first_asked(|asked| match asked.answer {
@@ -1200,25 +1209,36 @@ mod tests {
 
     #[test]
     fn a_time_from_any_other_programs_drag_gets_none_of_our_files() {
-        let mut walk = Walk::new(true);
-        let one_more_drag = [Step::AnotherProgramDrags, Step::HearOfALoss];
-        for step in [
+        const DROPS_IT: [Step; 6] = [
             Step::MoveTo(APP),
             Step::Release,
             Step::Answer(APP, true),
             Step::PauseEnds,
             Step::Answer(APP, true),
             Step::PauseEnds,
-        ]
-        .into_iter()
-        .chain(one_more_drag)
-        .chain([Step::PressAgain])
-        .chain(one_more_drag)
-        {
-            assert!(walk.take(step), "each step does something");
-            walk.check();
+        ];
+        let (takes_it, hears) = (Step::AnotherProgramDrags, Step::HearOfALoss);
+        for order in [
+            [takes_it, hears, Step::PressAgain, takes_it, hears],
+            [takes_it, Step::PressAgain, hears, takes_it, hears],
+            [takes_it, Step::PressAgain, takes_it, hears, hears],
+        ] {
+            let mut walk = Walk::new(true);
+            let once_more = [Step::PressAgain].into_iter().chain(DROPS_IT);
+            for step in DROPS_IT.into_iter().chain(order).chain(once_more) {
+                assert!(walk.take(step), "{step:?} does something in {order:?}");
+                walk.check();
+            }
+            let has_dropped = |drag: &Drag| drag.outside.0.borrow().has_dropped();
+            let dropped = walk.drags.iter().map(has_dropped);
+            assert_eq!(dropped.collect::<Vec<_>>(), [true, false, true]);
         }
-        assert!(walk.drags[0].outside.0.borrow().has_dropped());
+        let mut walk = Walk::new(true);
+        let all_late = [takes_it, Step::PressAgain, Step::MoveTo(APP)].repeat(2);
+        for step in DROPS_IT.into_iter().chain(all_late).chain([hears; 2]) {
+            assert!(walk.take(step), "each step does something");
+        }
+        walk.check();
     }
 
     struct Trail(Vec<Step>);

@@ -637,6 +637,7 @@ pub(super) fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustCon
     a_drag_that_lost_its_files_to_another_program_never_drops(&source);
     a_lost_selection_nobody_took_changes_nothing(&source);
     a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
+    a_loss_heard_after_the_next_drag_began_still_counts(&source);
     another_programs_link_and_text_land_while_a_drop_waits(&source);
     another_programs_drag_and_ours_in_every_order(&source);
     a_silent_app_soon_lets_the_pointer_go(&source);
@@ -1202,6 +1203,40 @@ fn a_drop_sent_before_another_programs_drag_stays_a_drop(source: &Source) {
     drop(program);
 }
 
+fn a_loss_heard_after_the_next_drag_began_still_counts(source: &Source) {
+    let engine = source.engine;
+    let (file, newer_file) = (Some(FILE_URI.into()), Some(NEWER_FILE_URI.into()));
+    let mut receiver = source.drag_over_new(Manner::Stalls);
+    let_go(engine);
+    receiver.hears("drop");
+    let (first, first_drop) = (receiver.source, receiver.dropped_at);
+    focus_window(source.host, engine, receiver.window);
+    source.press_inside(false);
+    source.starts_by_itself();
+    press(engine, ESCAPE);
+    let_go(engine);
+    source.is_done(&["ended"]);
+    source.file.set(NEWER_FILE);
+    source.press_inside(true);
+    point_at(engine, BESIDE_SOURCE);
+    let program = another_program_drags(engine);
+    let its_time = server_time(&program);
+    while server_time(&program) == its_time {}
+    point_at(engine, OVER_RECEIVER);
+    receiver.hears("position");
+    let late = receiver.is_handed(its_time);
+    assert_eq!(late, None, "it asks for the other program's drag");
+    let_go(engine);
+    receiver.hears("drop");
+    assert_eq!(receiver.is_handed(receiver.dropped_at), newer_file);
+    assert_eq!(receiver.is_handed(first_drop), file);
+    receiver.tell(first, b"XdndFinished", 1);
+    receiver.tell(receiver.source, b"XdndFinished", 1);
+    source.file.set(FILE);
+    source.is_done(&["ended"]);
+    drop(program);
+}
+
 fn tells(over: xproto::Window, program: &RustConnection, name: &[u8], data: [u32; 5]) {
     let message = xproto::ClientMessageEvent::new(32, over, atom(program, name), data);
     let nobody = xproto::EventMask::NO_EVENT;
@@ -1487,7 +1522,9 @@ impl<'a> AnotherProgram<'a> {
         while let Some(event) = self.xcb.poll_for_event().unwrap() {
             self.finished.extend(hears_finished(&self.xcb, &event));
             match event {
-                Event::SelectionRequest(asked) => self.asked = Some(asked),
+                Event::SelectionRequest(asked) if asked.property != self.asks_itself() => {
+                    self.asked = Some(asked);
+                }
                 Event::SelectionNotify(_) => self.answers += 1,
                 Event::ClientMessage(message)
                     if message.type_ == atom(&self.xcb, b"XdndStatus") =>
@@ -1497,6 +1534,32 @@ impl<'a> AnotherProgram<'a> {
                 _ => {}
             }
         }
+    }
+
+    fn asks_itself(&self) -> xproto::Atom {
+        atom(&self.xcb, b"ARDIA_ASKS_ITSELF")
+    }
+
+    fn lets_ardia_ask_itself(&self) {
+        let [selection, files] =
+            [&b"XdndSelection"[..], b"text/uri-list"].map(|name| atom(&self.xcb, name));
+        let formats = atom(&self.xcb, b"TARGETS");
+        for (format, time) in [
+            (formats, x11rb::CURRENT_TIME),
+            (formats, self.time),
+            (files, x11rb::CURRENT_TIME),
+        ] {
+            let property = self.asks_itself();
+            self.xcb
+                .convert_selection(self.over, selection, format, property, time)
+                .unwrap();
+        }
+    }
+
+    fn ardia_got_nothing(&self) -> bool {
+        let (property, any) = (self.asks_itself(), xproto::AtomEnum::ANY);
+        let cookie = self.xcb.get_property(true, self.over, property, any, 0, 1);
+        cookie.unwrap().reply().unwrap().type_ == x11rb::NONE
     }
 
     fn waits_until_ardia_has_read_everything(&mut self) {
@@ -1651,7 +1714,9 @@ impl<'a> Orders<'a> {
                     }
                     _ => program.does(*turn),
                 }
+                program.lets_ardia_ask_itself();
                 program.waits_until_ardia_has_read_everything();
+                assert!(program.ardia_got_nothing(), "{turn:?} in {order:?}");
                 let may_drop = program.may_drop.take();
                 let heard = Heard {
                     window: std::mem::take(&mut *self.heard.borrow_mut()),

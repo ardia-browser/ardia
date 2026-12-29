@@ -682,6 +682,17 @@ fn action_row(action: &CommandAction) -> Suggestion {
     }
 }
 
+fn unsaved_page(url: &str, favicon: Option<&str>) -> Suggestion {
+    Suggestion::Page {
+        url: url.to_owned(),
+        title: String::new(),
+        favicon: favicon.map(str::to_owned),
+        tab_id: None,
+        bookmarked: false,
+        visited: false,
+    }
+}
+
 fn strip_web_scheme(query: &str) -> &str {
     crate::url::web_tail(query)
         .filter(|tail| tail.chars().next().is_some_and(|c| !c.is_whitespace()))
@@ -1069,23 +1080,14 @@ fn suggest(
     let action_over_site_tab = exact_action.filter(|_| site_tab_leads);
     let completed_row = inline_page.map(|(url, _)| {
         known(url).unwrap_or_else(|| {
-            let row = Suggestion::Page {
-                url: url.clone(),
-                title: String::new(),
-                favicon: inline
-                    .as_ref()
-                    .and_then(|i| i.c.favicon.as_deref().map(str::to_owned)),
-                tab_id: None,
-                bookmarked: false,
-                visited: false,
-            };
-            (row, false)
+            let favicon = inline.as_ref().and_then(|i| i.c.favicon.as_deref());
+            (unsaved_page(url, favicon), false)
         })
     });
     let shown_inline = inline_page.filter(|_| !site_tab_leads);
-    let below_site_tab = completed_row
+    let mut below_tab = completed_row
         .as_ref()
-        .filter(|_| site_tab_leads)
+        .filter(|_| site_tab_leads || tab_at_inline.is_some())
         .map(|(row, _)| row.clone());
     let first = if let Some((row, is_literal)) = completed_row {
         if let Some(tab) = tab_at_inline {
@@ -1105,17 +1107,15 @@ fn suggest(
     } else if let Some((action, _, _)) = exact_action {
         action_row(action)
     } else if let Some(url) = &typed {
-        match (open_tab_at(url, true), known(url)) {
-            (Some(tab), _) => tag(tab, Some(SuggestionVia::OpenTab)),
-            (None, Some((row, is_literal))) => tag(row, literal(is_literal)),
-            (None, None) => Suggestion::Page {
-                url: url.clone(),
-                title: String::new(),
-                favicon: None,
-                tab_id: None,
-                bookmarked: false,
-                visited: false,
-            },
+        let row = match known(url) {
+            Some((row, is_literal)) => tag(row, literal(is_literal)),
+            None => unsaved_page(url, None),
+        };
+        if let Some(tab) = open_tab_at(url, true) {
+            below_tab = fixup_url(query).map(|_| row);
+            tag(tab, Some(SuggestionVia::OpenTab))
+        } else {
+            row
         }
     } else if let Some(row) = extension_rows.first().filter(|_| extension_exact) {
         row.clone()
@@ -1136,7 +1136,7 @@ fn suggest(
     if let Some(t) = site_tab.filter(|_| action_over_site_tab.is_some()) {
         out.push(tag(matching_tab(t), Some(SuggestionVia::MatchingTab)));
     }
-    if let Some(row) = below_site_tab {
+    if let Some(row) = below_tab {
         out.push(row);
     }
     out.push(search);
@@ -1145,14 +1145,7 @@ fn suggest(
         let row = tabs
             .guessed(guess)
             .or_else(|| known(guess).map(|(row, is_literal)| tag(row, literal(is_literal))))
-            .unwrap_or(Suggestion::Page {
-                url: guess.clone(),
-                title: String::new(),
-                favicon: None,
-                tab_id: None,
-                bookmarked: false,
-                visited: false,
-            });
+            .unwrap_or_else(|| unsaved_page(guess, None));
         guess_row = Some(row.clone());
         out.push(row);
     }
@@ -1880,6 +1873,43 @@ mod tests {
     }
 
     #[test]
+    fn an_open_tab_that_leads_keeps_a_row_that_opens_its_address() {
+        let tab = TabId::from("open".to_owned());
+        let tabs = [OpenTabRow {
+            id: &tab,
+            url: "https://news.nl/",
+            title: "News",
+            custom_title: None,
+            favicon: None,
+        }];
+        let engines = built_in_engines();
+        let visited = || vec![saved("https://news.nl/", "News", None)];
+        for (pages, queries) in [
+            (visited(), &["news", "news.nl", "https://news.nl"][..]),
+            (vec![], &["news.nl", "https://news.nl/"][..]),
+        ] {
+            let index = SuggestionIndex::build(pages, vec![]);
+            for query in queries {
+                let options = SuggestOptions::new(&engines[0], NOW);
+                let rows = build_suggestions(query, &index, &tabs, &options).items;
+                assert!(
+                    matches!(&rows[0], Suggestion::Page { tab_id: Some(id), .. } if *id == tab),
+                    "{query}: {rows:?}"
+                );
+                assert!(
+                    matches!(&rows[1], Suggestion::Page { tab_id: None, url, .. }
+                        if with_root_slash(url) == "https://news.nl/"),
+                    "{query}: {rows:?}"
+                );
+                let opens = rows
+                    .iter()
+                    .filter(|row| matches!(row, Suggestion::Page { tab_id: None, .. }));
+                assert_eq!(opens.count(), 1, "{query}: {rows:?}");
+            }
+        }
+    }
+
+    #[test]
     fn no_rows_means_no_inline_completion() {
         let engines = built_in_engines();
         let index = SuggestionIndex::build(history(), vec![]);
@@ -2527,11 +2557,12 @@ mod tests {
                 "{query}: {:?}",
                 result.items
             );
-            assert!(
-                !result.items.iter().any(|row| matches!(
-                    row,
-                    Suggestion::Page { url, tab_id: None, .. } if url.contains("#inbox")
-                )),
+            let opens = result.items.iter().filter(|row| {
+                matches!(row, Suggestion::Page { url, tab_id: None, .. } if url.contains("#inbox"))
+            });
+            assert_eq!(
+                opens.count(),
+                usize::from(query.contains("#inbox")),
                 "{query}: {:?}",
                 result.items
             );

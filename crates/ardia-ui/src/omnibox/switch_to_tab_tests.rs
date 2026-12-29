@@ -160,3 +160,26 @@ fn new_tab_bar_never_offers_to_switch_to_the_tab_already_shown(cx: &mut gpui::Te
     assert_eq!(first_tab(&panel), Some(&other));
     assert!(!lists_tab(&panel, &shown));
 }
+
+#[gpui::test]
+fn the_row_below_switch_to_tab_opens_the_typed_address_in_a_new_tab(cx: &mut gpui::TestAppContext) {
+    let mut world = World::new("switch-or-open");
+    let open = world.tab("https://github.com/", None, false);
+    world.tab("https://example.org/", None, false);
+    let engines = ardia_state::omnibox::engines::built_in_engines();
+
+    for typed in ["github", "github.com", "https://github.com"] {
+        let mut panel = world.type_into(Some(NewTabTarget::List), typed, cx);
+        let enter = cx.update(|cx| panel.choose(Some(0), Disposition::Current, &engines[0], cx));
+        assert!(
+            matches!(&enter, Outcome::Switch { tab, .. } if *tab == open),
+            "{typed}"
+        );
+        let mut panel = world.type_into(Some(NewTabTarget::List), typed, cx);
+        let below = cx.update(|cx| panel.choose(Some(1), Disposition::Current, &engines[0], cx));
+        assert!(
+            matches!(&below, Outcome::Go { url, .. } if url.trim_end_matches('/') == "https://github.com"),
+            "{typed}"
+        );
+    }
+}

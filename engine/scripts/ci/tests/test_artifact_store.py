@@ -912,7 +912,7 @@ class FetchTreeFallbackTest(ArtifactStoreTestBase):
             "head_branch": "main",
             "head_repository": {"id": 1},
             "repository": {"id": 1},
-            "path": ".github/workflows/engine-ci.yml",
+            "path": ".github/workflows/engine.yml",
         }
         record.update(changes)
         return record
@@ -1275,7 +1275,7 @@ class FetchTreeFallbackTest(ArtifactStoreTestBase):
             400: self.run_record(400, head_repository={"id": 999}),
             300: self.run_record(300, path=".github/workflows/other.yml"),
             200: self.run_record(200),
-            100: self.run_record(100, event="schedule", path=".github/workflows/engine-ci.yml"),
+            100: self.run_record(100, event="schedule", path=".github/workflows/engine.yml"),
         }
         idx_200 = self.signed_index("200-1", base_count=1)
         idx_100 = self.signed_index("100-1", base_count=1)
@@ -1922,7 +1922,7 @@ class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):
         run_rec = {
             "id": 200, "event": "push", "head_branch": "main",
             "head_repository": {"id": 1}, "repository": {"id": 1},
-            "path": ".github/workflows/engine-ci.yml",
+            "path": ".github/workflows/engine.yml",
         }
         art_idx = {"id": 10, "name": f"{prefix}-index", "created_at": "2026-12-20T00:00:00Z", "expired": False,
                    "size_in_bytes": 512, "workflow_run": {"id": 200}}
@@ -2160,7 +2160,7 @@ class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):
     def test_engine_ci_wires_shallow_pr_checkout_and_streaming_mac_unpack(self):
         import subprocess
         repo_root = pathlib.Path(__file__).resolve().parents[4]
-        workflow = (repo_root / ".github/workflows/engine-ci.yml").read_text()
+        workflow = (repo_root / ".github/workflows/engine.yml").read_text()
         pr_tree = workflow.split("  pr-tree:\n", 1)[1].split("  pr-mac:\n", 1)[0]
         pr_mac = workflow.split("  pr-mac:\n", 1)[1].split("  keepalive:\n", 1)[0]
         main_mac = workflow.split("  main-mac:\n", 1)[1].split("  tables:\n", 1)[0]

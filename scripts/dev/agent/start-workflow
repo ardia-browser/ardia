@@ -5,7 +5,7 @@ import { gitIn, waitForLane } from "./ci-lane.mjs";
 const HELP = `Start a GitHub workflow by hand, once no release holds the CI machines (scripts/dev/agent/ci-lane).
 
   scripts/dev/agent/start-workflow WORKFLOW.yml [--ref BRANCH] [-f NAME=VALUE]... [-R OWNER/REPO]
-  scripts/dev/agent/start-workflow engine-ci.yml --ref my-branch
+  scripts/dev/agent/start-workflow engine.yml --ref my-branch
 
 Everything goes to \`gh workflow run\` as it is, and its answer and exit code come back. While a release holds the
 machines this waits and says until when, four hours at most. The hold is always the one of the repository the

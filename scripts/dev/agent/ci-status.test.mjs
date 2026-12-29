@@ -199,7 +199,7 @@ test("a STALE check is never green", (t) => {
 test("a watched old run survives the 400-run cap, and one failed lookup doesn't stop another reader", async (t) => {
   const { env, dir, setRuns } = fixture(t);
   setRuns(...Array.from({ length: 401 }, (_, i) => ({ id: 10_000 + i, path: ".github/workflows/gpui.yml", status: "in_progress", conclusion: null })));
-  writeJson(join(dir, "run-5.json"), { id: 5, path: ".github/workflows/agent-check.yml", status: "completed", conclusion: "success", display_title: "old" });
+  writeJson(join(dir, "run-5.json"), { id: 5, path: ".github/workflows/maintenance.yml", status: "completed", conclusion: "success", display_title: "old" });
   const ask = (id) =>
     new Promise((resolve) => {
       const child = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "40"], { env: { ...env, AC_CI_POLL: "0.05", AC_CI_OLD_RUNS_PER_POLL: "1" }, stdio: "ignore" });

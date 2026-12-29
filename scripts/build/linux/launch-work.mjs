@@ -82,7 +82,7 @@ export function skipReason({ wayland = false, xvfb = true, browser = PACKAGED_BR
   if (basename(browser) !== PACKAGED_BROWSER) return `its ceilings are for the packaged app, not a build named ${basename(browser)}`;
   if (wayland || !xvfb) return "it finds the first window on Xvfb only";
   if (arch !== "x64") return `its ceilings were measured on x64, not ${arch}`;
-  if (env.CI && env.RELEASE_MODE !== "false") return "only linux.yml's verify job counts it on CI, never a release";
+  if (env.CI && env.RELEASE_MODE !== "false") return "only CI verification counts it, never a release";
   const missing = ["strace", "cc"].filter((tool) => !onPath(tool, env.PATH));
   if (missing.length && !env.CI) return `needs ${missing.join(" and ")}`;
   return null;

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
+import { EventEmitter } from "node:events";
+import { STUCK } from "../../lib/stuck.mjs";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { availableParallelism } from "node:os";
@@ -8,6 +11,20 @@ import { CLOSE_TAB_KEYS, NEW_TAB_KEYS, PAGE_TYPING_KEYS, TYPED_TEXT, TYPE_KEYS, 
 import { describe, test } from "node:test";
 import { endGroup } from "../../lib/end-group.mjs";
 import { WTYPE_MODIFIER_KEYS, wtypeKeycodes, makeTempDir, alive, fakeSway, fakeSwaymsg, fakeWtype, swayTree, waylandApp, waylandOptions, failingWaylandSmoke, deafChromeOptions, toolClock, script } from "./smoke-fixtures.mjs";
+
+test("a busy simulated keyboard consumes no stage time until it stops responding", async (t) => {
+  const dir = makeTempDir(t);
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const clock = toolClock(dir, { stepMs: Infinity });
+  const child = Object.assign(new EventEmitter(), { spawnfile: join(dir, "wtype"), pid: 42 });
+  channel("child_process").publish({ process: child });
+  await Promise.resolve();
+  t.mock.timers.tick(STUCK - 1);
+  assert.equal(clock(), 0);
+  t.mock.timers.tick(1001);
+  assert.equal(clock(), 1000);
+  child.emit("exit");
+});
 
 describe("isolated wayland input smoke scenarios", { concurrency: Math.min(4, availableParallelism()) }, () => {
 test("a nearest engine's input gap with no web page open is a warning, and the smoke goes on to the page", async (t) => {

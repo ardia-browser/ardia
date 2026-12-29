@@ -42,7 +42,13 @@ TARGETS = (
 ARGS_WRITERS = {
     'engine/patches/build/02-gn-args.sh': 'source "$(dirname "$0")/gn_defines.sh"',
     'engine/windows/02-gn-args.sh': 'source "$(dirname "$0")/gn_defines.sh"',
-    'scripts/agent/engine-build': 'source "$repo/engine/patches/build/gn_defines.sh"',
+    'scripts/dev/agent/engine-build': 'source "$repo/engine/patches/build/gn_defines.sh"',
+}
+ANDROID_WRITERS = {
+    'engine/scripts/android/build.sh': (
+        'gn_flags=$(python3 "$repo/engine/scripts/android/prepare.py" --gn-args "$cpu")',
+        'gn gen out/Ardia --root-target="//ardia/android:all" --args="$gn_flags"',
+    ),
 }
 WRITER_WRITES = {
     'engine/patches/build/02-gn-args.sh': [
@@ -53,7 +59,7 @@ WRITER_WRITES = {
         'printf \'%s\\n\' "${_gn_args[@]}" | sort >"$args_tmp"',
         'mv -f "$args_tmp" "$out_dir/args.gn"',
     ],
-    'scripts/agent/engine-build': [
+    'scripts/dev/agent/engine-build': [
         'mkdir "$target" && : >"$target/$marker" || return 1',
         'printf \'%s\\n\' "$planned_args" >"$tmp" || { rm -f "$tmp"; return 1; }',
         'chmod 644 "$tmp" && mv -f "$tmp" "$target/args.gn" || { rm -f "$tmp"; return 1; }',
@@ -132,7 +138,16 @@ class SpeedCriticalGnArgsTest(unittest.TestCase):
                 if 'args.gn' in line or ' gen ' in line:
                     if WRITES_ARGS.search(line.strip()) or NAMES_ARGS_PATH.search(line.strip()):
                         writers.add(path)
-        self.assertEqual(sorted(writers), sorted(ARGS_WRITERS), 'a new args.gn writer must take gn_defines.sh as it is')
+        self.assertEqual(sorted(writers), sorted((*ARGS_WRITERS, *ANDROID_WRITERS)),
+                         'a new args.gn writer must take gn_defines.sh as it is')
+        for path, required_lines in ANDROID_WRITERS.items():
+            text = (REPO / path).read_text()
+            for required in required_lines:
+                self.assertIn(required, text, path)
+            self.assertEqual(re.findall(r'gn_flags=.*', text), [required_lines[0]], f'{path} edits the Android gn args')
+            self.assertNotRegex(text, r'args\.gn', f'{path} writes a desktop args.gn directly')
+            gn_gen_lines = [line.strip() for line in text.splitlines() if re.search(r'\bgn"?\s+gen\b', line)]
+            self.assertEqual(gn_gen_lines, [required_lines[1]], f'{path} runs only the Android gn gen invocation')
         for path, source in ARGS_WRITERS.items():
             text = (REPO / path).read_text()
             self.assertIn(source, text, path)
@@ -142,7 +157,7 @@ class SpeedCriticalGnArgsTest(unittest.TestCase):
                       if WRITE_LINE.search(line) and (re.search(r'args\.gn|args_tmp|"\$tmp"', line)
                                                       or not re.search(r'>&2|[12]?>\s*/dev/null', line))]
             self.assertEqual(writes, WRITER_WRITES[path], f'{path} writes only the sorted gn_defines.sh list')
-        self.assertEqual(re.findall(r'planned_args=.*', (REPO / 'scripts/agent/engine-build').read_text()),
+        self.assertEqual(re.findall(r'planned_args=.*', (REPO / 'scripts/dev/agent/engine-build').read_text()),
                          ['planned_args=$(gn_args) || fail "the args for out/$name don\'t hold (above)"'])
 
     def test_ardia_patches_leave_compiler_pgo_and_allocator_build_config_alone(self):

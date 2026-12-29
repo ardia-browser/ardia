@@ -8,7 +8,7 @@ import unittest
 
 CI = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = CI / "tables_complete.py"
-WORKFLOW = CI.parents[2] / ".github/workflows/engine-ci.yml"
+WORKFLOW = CI.parents[2] / ".github/workflows/engine.yml"
 
 KEYS = {
     "mac-arm64": "a1" * 20, "mac-x64": "a2" * 20, "linux-x64": "b1" * 20,

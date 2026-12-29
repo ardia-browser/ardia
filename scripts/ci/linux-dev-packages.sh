@@ -47,7 +47,7 @@ dpkg_options=(--force-unsafe-io --auto-deconfigure
   '--path-include=/usr/share/doc/*/copyright'
   '--path-exclude=/usr/share/man/*'
   '--path-exclude=/usr/share/info/*')
-installed() { bash "$(dirname "${BASH_SOURCE[0]}")/../build/linux/apt-install.sh" --installed "$@"; }
+installed() { bash "$(dirname "${BASH_SOURCE[0]}")/../../scripts/build/linux/apt-install.sh" --installed "$@"; }
 install_cached() {
   if installed liboss4-salsa-asound2 2>/dev/null; then
     "${dpkg_cmd[@]}" dpkg --purge --force-depends liboss4-salsa-asound2

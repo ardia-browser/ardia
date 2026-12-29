@@ -538,3 +538,58 @@ fn parts_stay_within_their_size_and_a_bigger_file_goes_alone() {
         }
     }
 }
+
+#[test]
+fn a_set_aside_file_can_recover_without_restarting_the_wait() {
+    let cases: Value = serde_json::from_str(include_str!("file_health_cases.json")).unwrap();
+    let mut state = ScopeState::default();
+    let mut clock = Clock::with_now("ME", None, now);
+    let mut files = Vec::new();
+    for step in cases
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
+        let id = step[1].as_str().unwrap();
+        let (seq, value) = if id == "a" {
+            (1, "theirs")
+        } else {
+            (2, "late")
+        };
+        let SyncFile::Log(file) = log("A", seq, id, json!(value), seq as i64) else {
+            unreachable!()
+        };
+        let payload = if step[2] == "damaged" {
+            String::new()
+        } else {
+            log_payload(&file)
+        };
+        files.truncate(seq as usize - 1);
+        files.push((id.to_owned(), payload));
+        let shelf = Shelf::whole(&files);
+        if step[2] == "pending" {
+            shelf.away.borrow_mut().insert(id.to_owned());
+        }
+        pull(
+            &mut state,
+            &shelf,
+            "app",
+            &mut clock,
+            NOW + step[0].as_i64().unwrap(),
+            &ScopeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(json!(state.files.get(id).map(|file| &file.k)), step[3]);
+        assert_eq!(state.pending, step[4].as_u64().unwrap());
+        assert_eq!(state.pending_since.is_some(), state.pending > 0);
+        assert_eq!(!state.damaged.is_empty(), step[5].as_bool().unwrap());
+        assert_eq!(
+            json!(state.records.get(id).map(|record| &record.v)),
+            step[6]
+        );
+    }
+}

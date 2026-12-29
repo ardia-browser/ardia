@@ -724,6 +724,31 @@ mod tests {
         }
     }
 
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct SerialGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        keyboard: [u8; 256],
+    }
+
+    impl Drop for SerialGuard {
+        fn drop(&mut self) {
+            unsafe { SetKeyboardState(self.keyboard.as_ptr()) };
+        }
+    }
+
+    fn serial() -> SerialGuard {
+        let lock = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+        let mut keyboard = [0u8; 256];
+        unsafe { GetKeyboardState(keyboard.as_mut_ptr()) };
+        let clean = [0u8; 256];
+        unsafe { SetKeyboardState(clean.as_ptr()) };
+        SerialGuard {
+            _lock: lock,
+            keyboard,
+        }
+    }
+
     struct Held([u8; 256]);
 
     impl Held {
@@ -895,6 +920,7 @@ mod tests {
     fn taking_the_keyboard_for_find_only_moves_it_from_this_windows_page(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         use ui::keybindings::page_keyboard::take_from_page;
         let handle = browser(cx);
         let ardia = hosted();
@@ -916,6 +942,7 @@ mod tests {
     fn a_plugin_shortcut_pressed_in_a_hosted_page_runs_once_and_never_reaches_the_page(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x"], handle, cx);
         let ardia = hosted();
@@ -944,6 +971,7 @@ mod tests {
     fn the_element_picker_keeps_its_shortcut_from_plugins_in_docked_devtools(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, keys) = plugin_runs(&["ctrl-shift-c", "ctrl-shift-x t"], handle, cx);
         let ardia = hosted();
@@ -1015,6 +1043,7 @@ mod tests {
     fn a_plugin_shortcut_that_closes_its_window_keeps_the_held_key_from_the_next_one(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let closing = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x t"], closing, cx);
         let first = hosted();
@@ -1050,6 +1079,7 @@ mod tests {
     fn a_plugin_shortcut_that_closes_the_last_browser_keeps_the_held_key_from_settings(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let closing = browser(cx);
         let (_, _keys) = plugin_runs(&["ctrl-shift-x"], closing, cx);
         let first = hosted();
@@ -1085,6 +1115,7 @@ mod tests {
 
     #[gpui::test]
     fn a_key_pressed_again_under_another_layout_types_in_the_page(cx: &mut gpui::TestAppContext) {
+        let _serial = serial();
         let handle = browser(cx);
         let (_, _keys) = plugin_runs(&["ctrl-shift-x"], handle, cx);
         let ardia = hosted();
@@ -1108,6 +1139,7 @@ mod tests {
 
     #[gpui::test]
     fn a_key_sent_without_a_scan_code_types_beside_a_held_shortcut(cx: &mut gpui::TestAppContext) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x"], handle, cx);
         let ardia = hosted();
@@ -1136,6 +1168,7 @@ mod tests {
     fn a_shortcut_that_also_starts_a_chord_runs_late_only_while_its_page_has_the_keyboard(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x", "ctrl-shift-x t"], handle, cx);
         let ardia = hosted();
@@ -1162,6 +1195,7 @@ mod tests {
     fn a_key_that_arrives_after_its_page_lost_the_keyboard_leaves_no_shortcut_waiting(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x", "ctrl-shift-x t"], handle, cx);
         let ardia = hosted();
@@ -1185,6 +1219,7 @@ mod tests {
 
     #[gpui::test]
     fn a_waiting_shortcut_ends_when_its_page_cannot_be_watched(cx: &mut gpui::TestAppContext) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x", "ctrl-shift-x t"], handle, cx);
         let (made, windows) = std::sync::mpsc::channel();
@@ -1218,6 +1253,7 @@ mod tests {
     fn a_chord_or_a_waiting_shortcut_ends_when_its_page_loses_the_keyboard(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x", "ctrl-shift-x t"], handle, cx);
         let ardia = hosted();
@@ -1326,6 +1362,7 @@ mod tests {
     fn composed_text_in_a_hosted_page_ends_a_started_chord_and_modifiers_do_not(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x t", "ctrl-alt-q"], handle, cx);
         let ardia = hosted();
@@ -1374,6 +1411,7 @@ mod tests {
     fn composed_text_in_a_hosted_page_reaches_ardia_only_for_plugin_shortcuts(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let ardia = hosted();
         watch(ardia.owner as isize, handle, cx.to_async());
@@ -1404,6 +1442,7 @@ mod tests {
     fn a_reserved_shortcut_pressed_in_a_hosted_page_goes_to_its_ardia_window(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let ardia = hosted();
         let stranger = hosted();
@@ -1509,6 +1548,7 @@ mod tests {
     fn an_inert_page_redirects_plain_escape_and_its_release_to_the_overlay(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let (runs, _keys) = plugin_runs(&["ctrl-shift-x t"], handle, cx);
         let ardia = hosted();
@@ -1542,6 +1582,7 @@ mod tests {
     fn a_plain_escape_in_a_hosted_page_feeds_chrome_recovery_only_while_recoverable(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         use ui::chrome_slots::{Composition, Contribution, SlotId};
         cx.update(ui::keybindings::bind_defaults);
         let handle: AnyWindowHandle = cx
@@ -1640,6 +1681,7 @@ mod tests {
 
     #[gpui::test]
     fn a_key_let_go_over_a_page_is_a_new_one_when_it_is_held_again(cx: &mut gpui::TestAppContext) {
+        let _serial = serial();
         let (closing, behind) = (browser(cx), browser(cx));
         let ardia = hosted();
         watch(ardia.owner as isize, behind, cx.to_async());
@@ -1672,6 +1714,7 @@ mod tests {
     fn a_claimed_key_is_released_where_it_went_and_its_modifiers_reach_ardia(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let ardia = hosted();
         watch(ardia.owner as isize, handle, cx.to_async());
@@ -1724,6 +1767,7 @@ mod tests {
     fn a_held_claimed_key_repeats_to_ardia_and_a_release_missed_elsewhere_expires(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let ardia = hosted();
         watch(ardia.owner as isize, handle, cx.to_async());
@@ -1761,6 +1805,7 @@ mod tests {
     fn typing_another_key_while_a_claimed_key_is_held_still_reaches_the_page(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let ardia = hosted();
         watch(ardia.owner as isize, handle, cx.to_async());
@@ -1790,6 +1835,7 @@ mod tests {
 
     #[gpui::test]
     fn the_page_gets_the_keyboard_back_unless_the_command_took_it(cx: &mut gpui::TestAppContext) {
+        let _serial = serial();
         let handle = browser(cx);
         let ardia = hosted();
         unsafe { ShowWindow(ardia.page_window, SW_SHOWNOACTIVATE) };
@@ -1919,6 +1965,7 @@ mod tests {
     fn no_order_of_windows_key_presses_and_waits_strands_the_keyboard(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         const STEPS: [Step; 10] = [
             Step::WindowsDown(0),
             Step::WindowsDown(1),
@@ -2007,6 +2054,7 @@ mod tests {
     fn a_snap_key_over_a_page_puts_its_window_in_front_until_the_windows_key_is_up(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         use ui::UiHost;
         let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             state::ids::IdGen::with_launch("page-keys-windows-key"),
@@ -2226,6 +2274,7 @@ mod tests {
     fn a_tab_switcher_opened_from_a_page_keeps_the_keyboard_until_it_closes(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _serial = serial();
         let handle = browser(cx);
         let ardia = hosted();
         unsafe { ShowWindow(ardia.page_window, SW_SHOWNOACTIVATE) };
@@ -2264,6 +2313,7 @@ mod tests {
 
     #[gpui::test]
     fn closing_the_last_browser_window_takes_the_key_hook_out(cx: &mut gpui::TestAppContext) {
+        let _serial = serial();
         use ui::UiHost;
         let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             state::ids::IdGen::with_launch("page-keys-close"),
@@ -2332,6 +2382,7 @@ mod tests {
 
     #[test]
     fn right_alt_is_alt_gr_only_where_the_layout_types_with_it() {
+        let _serial = serial();
         let alt_gr = [VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU];
         let german = keyboard_layout("00000407");
         let q = 0x51;

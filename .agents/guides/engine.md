@@ -1,6 +1,6 @@
 # Engine CI, Seeds, and Publishing Guide
 
-ArdiaCore (`engine/`) builds, seeds, packages, and publishes all six desktop engine targets (`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`) on Blacksmith Engine CI (`.github/workflows/engine-ci.yml` and `.github/workflows/engine-seed.yml`; full architecture in `spec/engine/ci.md`). Local GPUI builds and releases fetch the published engines from `engine/prebuilt/*.tsv` and `engine/windows/prebuilt.json`, so no local Chromium checkout is needed.
+ArdiaCore (`engine/`) builds, seeds, packages, and publishes all six desktop engine targets (`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`) on Blacksmith Engine CI (`.github/workflows/engine.yml` and `.github/workflows/engine-seed.yml`; full architecture in `spec/engine/ci.md`). Local GPUI builds and releases fetch the published engines from `engine/prebuilt/*.tsv` and `engine/windows/prebuilt.json`, so no local Chromium checkout is needed.
 
 ## Engine Changes and CI Workflow
 

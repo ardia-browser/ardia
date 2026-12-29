@@ -3165,31 +3165,29 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(command[command.index("--status-level") + 1], "slow")
 
     def test_every_gpui_test_step_fails_with_a_log_before_its_job_times_out(self):
-        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/gpui.yml").read_text()
-        jobs = re.split(r"^  (?=[\w-]+:\n)", workflow.split("\njobs:\n", 1)[1], flags=re.MULTILINE)
-        checked = {}
-        for job in jobs:
-            name = job.split(":", 1)[0]
-            steps = re.split(r"^      - ", job, flags=re.MULTILINE)
-            running = [step for step in steps if re.search(r"args=\((windows|linux|macos) ", step)]
-            if not running:
-                continue
-            limit = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.MULTILINE).group(1)) * 60
-            for step in running:
-                deadline = re.search(r"^          GPUI_TESTS_DEADLINE: (\d+)$", step, re.MULTILINE)
-                self.assertIsNotNone(deadline, f"{name} runs GPUI tests without GPUI_TESTS_DEADLINE")
-                self.assertLessEqual(int(deadline.group(1)), limit - 300, name)
-                self.assertGreater(int(deadline.group(1)), gpui.HARNESS_TIMEOUT, name)
-                if name == "windows-build":
-                    step_limit = int(re.search(r"^        timeout-minutes: (\d+)$", step, re.MULTILINE).group(1)) * 60
-                    self.assertGreater(step_limit, int(deadline.group(1)) + 30)
-                    self.assertLessEqual(step_limit, limit - 300)
-                checked[name] = int(deadline.group(1))
-            first = 2 if steps[1].startswith("name: Start Windows Defender exclusions\n") else 1
-            self.assertRegex(steps[first], r"^[&*]job-clock\n", f"{name} must start the deadline clock first")
-        clock = re.search(r"^      - &job-clock\n((?:        .*\n)+)", workflow, re.MULTILINE).group(1)
-        self.assertIn('run: echo "GPUI_TESTS_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"', clock)
-        self.assertEqual(set(checked), {"linux-test", "macos", "windows-build"})
+        github = Path(__file__).resolve().parents[2] / ".github"
+        checked = set()
+        for platform in ("macos", "windows"):
+            workflow = (github / "workflows" / f"_os-{platform}.yml").read_text()
+            for job in re.split(r"^  (?=[\w-]+:\n)", workflow.split("\njobs:\n", 1)[1], flags=re.MULTILINE):
+                for step in re.split(r"^      - ", job, flags=re.MULTILINE)[1:]:
+                    if not re.search(r"cargo test |scripts/ci/desktop.sh keyboard", step):
+                        continue
+                    limit = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.MULTILINE).group(1))
+                    deadline = int(re.search(r"^        timeout-minutes: (\d+)$", step, re.MULTILINE).group(1))
+                    self.assertGreater(deadline * 60, gpui.HARNESS_TIMEOUT)
+                    self.assertLessEqual(deadline, limit - 5)
+                    checked.add((platform, step.splitlines()[0]))
+        self.assertEqual(checked, {("windows", "name: Native tests"), ("macos", "name: Native tests"),
+                                   ("macos", "name: AppKit keyboard and activation regressions")})
+        checks = (github / "actions/checks/action.yml").read_text()
+        deadline = int(re.search(r"timeout --verbose -k 30s (\d+)m xvfb-run -a scripts/build/linux/keyring-session cargo test", checks).group(1))
+        self.assertGreater(deadline * 60, gpui.HARNESS_TIMEOUT)
+        for workflow, name in (("ci", "checks"), ("release", "generalized-tests")):
+            source = (github / "workflows" / f"{workflow}.yml").read_text()
+            job = re.split(r"^  [\w-]+:\n", source.split(f"\n  {name}:\n", 1)[1], flags=re.MULTILINE)[0]
+            self.assertIn("uses: ./.github/actions/checks", job)
+            self.assertLessEqual(deadline, int(re.search(r"timeout-minutes: (\d+)", job).group(1)) - 5)
 
     def test_deadline_counts_setup_time_since_the_job_started(self):
         now = [5000.0]
@@ -4504,6 +4502,8 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(list(gpui.MACOS_APP_CASES), names)
         dispatch = (directory / "cases/mod.rs").read_text()
         self.assertCountEqual(re.findall(r'Some\("(\w+)"\) => \1::run\(\)', dispatch), names)
+        all_cases = dispatch.split("for name in [", 1)[1].split("]", 1)[0]
+        self.assertEqual(re.findall(r'"(\w+)"', all_cases), names)
         target = ("app", "macos_harnesses")
         exe = Path(sys.executable)
         for name in names:
@@ -9890,13 +9890,14 @@ unused = { path = "unused", optional = true }
             gpui.prune_stale_artifacts({live, active_promoted}, [self.target], test_cache=True)
             self.assertTrue(active_promoted.exists())
 
-    def test_ensure_rust_toolchain_prefers_installed_default_before_parallel_workers(self):
+    def test_scratch_workers_keep_the_repository_toolchain_even_outside_the_checkout(self):
         fake_list = SimpleNamespace(returncode=0, stdout="stable-x86_64-unknown-linux-gnu (default)\n")
         ok_probe = SimpleNamespace(returncode=0, stdout="", stderr="")
         fail_probe = SimpleNamespace(returncode=1, stdout="", stderr="")
         with patch.dict(os.environ, {}, clear=False), \
                 patch.object(shutil, "which", return_value="/usr/bin/rustup"):
             os.environ.pop("RUSTUP_TOOLCHAIN", None)
+            os.environ.pop("CI", None)
             with patch.object(sys.modules[__name__], "run_tool", side_effect=[fake_list, ok_probe]) as run:
                 ensure_rust_toolchain()
             self.assertEqual(os.environ.get("RUSTUP_TOOLCHAIN"), "stable-x86_64-unknown-linux-gnu")
@@ -9909,13 +9910,18 @@ unused = { path = "unused", optional = true }
             self.assertEqual(os.environ.pop("RUSTUP_TOOLCHAIN"), "stable-x86_64-unknown-linux-gnu")
             with patch.object(sys.modules[__name__], "run_tool", side_effect=[fake_list, fail_probe, ok_probe]) as run:
                 ensure_rust_toolchain()
-            self.assertNotIn("RUSTUP_TOOLCHAIN", os.environ)
             self.assertEqual(run.call_args_list[2].args[0], ["rustc", "--version"])
-            pinned = SimpleNamespace(returncode=0, stdout="1.100.0-x86_64-unknown-linux-gnu (default)\n")
+            channel = re.search(r'^channel\s*=\s*"([^"]+)"', (gpui.REPO / "rust-toolchain.toml").read_text(), re.MULTILINE)[1]
+            self.assertEqual(os.environ.pop("RUSTUP_TOOLCHAIN"), channel)
+            pinned = SimpleNamespace(returncode=0, stdout=fake_list.stdout + f"{channel}-x86_64-unknown-linux-gnu\n")
             with patch.object(sys.modules[__name__], "run_tool", return_value=pinned) as run:
                 ensure_rust_toolchain()
-            self.assertNotIn("RUSTUP_TOOLCHAIN", os.environ)
+            self.assertEqual(os.environ.pop("RUSTUP_TOOLCHAIN"), channel)
             self.assertEqual(run.call_count, 1)
+            with patch.dict(os.environ, CI="true"), patch.object(sys.modules[__name__], "run_tool", side_effect=[fake_list, ok_probe]) as run:
+                ensure_rust_toolchain()
+                self.assertEqual(os.environ["RUSTUP_TOOLCHAIN"], channel)
+                self.assertEqual(run.call_args.args[0], ["rustc", "--version"])
 
     def test_a_stuck_tool_at_startup_is_stopped_with_its_children_and_named(self):
         script = self.root / "stuck.py"
@@ -9988,11 +9994,12 @@ def ensure_rust_toolchain():
         if found:
             channel = found.group(1)
     if channel and any(tc.split()[0] == channel or tc.split()[0].startswith(f"{channel}-") for tc in toolchains):
+        os.environ["RUSTUP_TOOLCHAIN"] = channel
         return
     candidate = next((tc.split()[0] for tc in toolchains if re.search(r"\(.*\bdefault\)", tc)), "")
     if not candidate and toolchains:
         candidate = toolchains[0].split()[0]
-    if candidate:
+    if candidate and not (channel and os.environ.get("CI")):
         probe = run_tool(
             ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], 60,
             cwd=gpui.REPO, env={**os.environ, "RUSTUP_TOOLCHAIN": candidate},
@@ -10001,7 +10008,9 @@ def ensure_rust_toolchain():
             os.environ["RUSTUP_TOOLCHAIN"] = candidate
             return
     if shutil.which("rustc"):
-        run_tool(["rustc", "--version"], 300, cwd=gpui.REPO)
+        ready = run_tool(["rustc", "--version"], 300, cwd=gpui.REPO)
+        if channel and ready.returncode == 0:
+            os.environ["RUSTUP_TOOLCHAIN"] = channel
 
 
 def iter_test_ids(suite):

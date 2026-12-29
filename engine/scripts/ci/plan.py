@@ -89,6 +89,25 @@ def resource_sources(text):
     return sources
 
 
+def seed_path(path):
+    return "scripts/windows/engine/" + path.removeprefix("engine/windows/") if path.startswith("engine/windows/") else path
+
+
+def seed_input(path, data):
+    if not data or path not in WIN_STEP3:
+        return seed_path(path), data
+    moves = [(b"engine/windows/", b"scripts/windows/engine/")]
+    if path.endswith("/03-helium.py"):
+        moves.append((b"REPO_ROOT = HERE.parents[1]", b"REPO_ROOT = HERE.parents[2]"))
+    if path.endswith("/env.sh"):
+        moves.append((b'$AC_WIN_BUILD_DIR/../.."', b'$AC_WIN_BUILD_DIR/../../.."'))
+    if any(old in data for _, old in moves):
+        return path, data
+    for current, old in moves:
+        data = data.replace(current, old)
+    return seed_path(path), data
+
+
 def generation(name, commit=None):
     read = reader(commit)
     env = read("engine/patches/build/env.sh") or b""
@@ -96,13 +115,16 @@ def generation(name, commit=None):
     if not match:
         sys.exit(f"plan: engine/patches/build/env.sh at {commit or 'the checkout'} sets no CHROMIUM_VERSION")
     files, listings = SEED_INPUTS[name]
+    legacy = commit is not None and read(PINS[1]) is None and read(seed_path(PINS[1])) is not None
     paths = set(PINS) | set(files)
+    if legacy:
+        paths = {seed_path(path) for path in paths}
     for listing in listings:
-        paths |= set(resource_sources(read(listing) or b""))
+        paths |= set(resource_sources(read(seed_path(listing) if legacy else listing) or b""))
     digest = hashlib.sha256()
-    for path in sorted(paths):
-        data = read(path)
-        digest.update(path.encode() + b"\0" + (hashlib.sha256(data).digest() if data is not None else b"-") + b"\0")
+    for path in sorted(paths, key=seed_path):
+        identity, data = seed_input(path, read(path))
+        digest.update(identity.encode() + b"\0" + (hashlib.sha256(data).digest() if data is not None else b"-") + b"\0")
     return f"{match.group(1).decode()}-{digest.hexdigest()[:12]}"
 
 
@@ -180,6 +202,8 @@ def main():
         print(f"value={generation(a.only)}")
         return
     pr = a.event == "pull_request"
+    if pr and a.base == "origin/main":
+        a.base = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
     if pr and not re.fullmatch(r"[0-9a-f]{40}", a.base):
         sys.exit("plan: a pull request needs --base")
     head = git("rev-parse", "HEAD")

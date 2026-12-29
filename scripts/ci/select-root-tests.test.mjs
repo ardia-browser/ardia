@@ -16,125 +16,11 @@ const YAML = requirePackage("yaml");
 const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
-test("Checks scopes a local merge and push without a PR files API or a second checkout", (t) => {
-  const changes = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
-  const { steps } = changes;
-  const [checkout, green, filter, plan] = steps;
-  assert.equal(changes.permissions.actions, "read");
-  assert.deepEqual(steps.filter((step) => step.uses), [checkout]);
-  assert.match(checkout.uses, /^actions\/checkout@/);
-  assert.equal(checkout.if, undefined);
-  assert.equal(checkout.with["fetch-depth"], 2);
-  assert.equal(checkout.with.filter, "blob:none");
-  assert.equal(checkout.with["persist-credentials"], false);
-  assert.equal(green.id, "green");
-  assert.equal(green.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
-  assert.equal(filter.env.BASE_SHA, "${{ steps.green.outputs.sha }}");
-  assert.equal(filter.run, "node scripts/ci/select-root-tests.mjs --scope");
-  assert.equal(plan.id, "shard-plan");
-  assert.match(plan.if, /github.event_name == 'pull_request'.*steps.filter.outputs.repo == 'true'.*!contains.*'full-ci'/);
-  const cwd = mkdtempSync(join(tmpdir(), "checks-scope-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const greenSha = "b".repeat(40);
-  for (const [answer, status, local, fetchOk, expected] of [
-    [greenSha, 0, true, false, greenSha],
-    [greenSha, 0, false, true, greenSha],
-    [greenSha, 0, false, false, ""],
-    ["", 0, true, true, ""],
-    ["", 1, true, true, ""],
-  ]) {
-    const out = join(cwd, "green");
-    writeFileSync(out, "");
-    const script = [
-      'gh() { echo "$*" >&2; echo "$ANSWER"; return "$STATUS"; }',
-      'git() { [[ $1 == cat-file ]] && "$LOCAL"; }',
-      'timeout() { "$FETCH"; }',
-      green.run,
-    ].join("\n");
-    const looked = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
-      encoding: "utf8",
-      env: {
-        PATH: process.env.PATH, ANSWER: answer, STATUS: String(status), LOCAL: String(local), FETCH: String(fetchOk),
-        GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c".repeat(40), GITHUB_OUTPUT: out,
-      },
-    });
-    assert.equal(looked.status, 0, looked.stderr);
-    assert.match(looked.stderr, /checks\.yml\/runs\?branch=main&event=push&status=success&per_page=5/);
-    assert.match(looked.stderr, /select\(\.head_sha != env\.GITHUB_SHA\)/);
-    assert.equal(readFileSync(out, "utf8"), `sha=${expected}\n`);
-  }
-  const git = (...args) => execFileSync("git", [
-    "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args,
-  ], { cwd, encoding: "utf8" }).trim();
-  git("init", "-q", "-b", "base");
-  function commit(path) {
-    mkdirSync(dirname(join(cwd, path)), { recursive: true });
-    writeFileSync(join(cwd, path), path);
-    git("add", path);
-    git("commit", "-qm", "fixture");
-    return git("rev-parse", "HEAD");
-  }
-  const all = ["code", "repo", "docs", "pin", "vault", "translate", "site", "dashboard"];
-  function check(name, event, expected, baseSha) {
-    const { BASE_SHA: _, ...restFilterEnv } = filter.env;
-    const env = {
-      PATH: process.env.PATH, ...restFilterEnv, GITHUB_EVENT_NAME: name,
-      GITHUB_EVENT_PATH: join(cwd, "event"), GITHUB_OUTPUT: join(cwd, "output"),
-      ...(baseSha !== undefined ? { BASE_SHA: baseSha } : {}),
-    };
-    writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(event));
-    writeFileSync(env.GITHUB_OUTPUT, "");
-    execFileSync(process.execPath, [resolve("scripts/ci/select-root-tests.mjs"), "--scope"], { cwd, env });
-    const outputs = readFileSync(env.GITHUB_OUTPUT, "utf8").trim().split("\n").map((line) => line.split("="));
-    assert.deepEqual(Object.fromEntries(outputs), Object.fromEntries(all.map((key) => [key, String(expected.includes(key))])));
-  }
-  const before = commit("apps/docs/.hidden.md");
-  git("checkout", "-qb", "topic");
-  git("mv", "apps/docs/.hidden.md", "removed.md");
-  const sha = commit("apps/vault/nested/file.txt");
-  git("checkout", "-q", "base");
-  const base = commit("spec/data/official-plugins.json");
-  git("merge", "-q", "--no-edit", "topic");
-  check("pull_request", { pull_request: { head: { sha } } }, ["repo", "docs", "vault"]);
-  check("push", { before }, ["code", "repo", "docs", "pin", "vault"]);
-  check("push", { before: base, forced: true }, all);
-  check("push", { before: "0".repeat(40) }, all);
-  check("workflow_dispatch", {}, all);
-  check("pull_request", { pull_request: { head: { sha: base } } }, all);
-  check("pull_request", { pull_request: { head: { sha }, changed_files: 3000 } }, all);
-  const merge = git("rev-parse", "HEAD");
-  const translate = commit("crates/app/src/translate/test.js");
-  check("push", { before: merge }, ["repo", "translate"]);
-  const manifest = commit("third_party/gpui/Cargo.toml");
-  check("push", { before: translate }, ["repo"]);
-  const vault = commit("apps/vault/nested/日本語 file");
-  check("push", { before: manifest }, ["repo", "vault"]);
-  commit("infra/vault/nested/日本語 file");
-  check("push", { before: vault }, ["vault"]);
-  check("push", { before: vault }, ["repo", "vault", "translate"], merge);
-  check("push", { before: vault }, all, "");
-  check("push", { before: vault, forced: true }, all, merge);
-  const last = git("rev-parse", "HEAD");
-  const shared = commit("spec/data/other.ts");
-  check("push", { before: last }, ["code", "repo"]);
-  commit("apps/site/src/page.astro");
-  check("push", { before: shared }, ["repo", "site"]);
-  const page = git("rev-parse", "HEAD");
-  commit("spec/data/ingestKeys.ts");
-  check("push", { before: page }, ["code", "repo", "site"]);
-  const keys = git("rev-parse", "HEAD");
-  commit("apps/site/src/data/telemetry.ts");
-  check("push", { before: keys }, ["repo", "site", "dashboard"]);
-  const telemetry = git("rev-parse", "HEAD");
-  commit("apps/dashboard/src/router.tsx");
-  check("push", { before: telemetry }, ["repo", "dashboard"]);
-});
-
 test("full runs and unavailable file lists plan ten shards", () => {
   for (const input of [
     { eventName: "push" },
     { eventName: "pull_request", fullCi: "true", changedFiles: ["apps/site/index.ts"] },
-    { eventName: "pull_request", changedFiles: [".github/workflows/checks.yml"] },
+    { eventName: "pull_request", changedFiles: [".github/workflows/ci.yml"] },
     { eventName: "pull_request", changedFiles: null },
   ]) {
     const { full } = selectGlobs({ ...input, allGlobs });
@@ -240,36 +126,9 @@ test("nested", async (t) => { await t.test("inner", mark("inner")); });
   assert.match(tooFew.stdout, /registers 8 tests, too few for 9 parts/);
 });
 
-test("Checks forwards every matrix the planner can pick and falls back to ten free runners", () => {
-  const { changes, repo } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs;
-  const [, allowed, fallback] = changes.outputs.repo_shards.match(/^\$\{\{ steps\.shard-plan\.outcome == 'success' && contains\(fromJSON\('(.+?)'\), steps\.shard-plan\.outputs\.repo_shards\) && steps\.shard-plan\.outputs\.repo_shards \|\| '(.+?)' \}\}$/);
-  assert.deepEqual(JSON.parse(allowed), fullShards.map((count) => JSON.stringify(fullShards.slice(0, count))));
-  assert.deepEqual(JSON.parse(fallback), fullShards);
-  assert.equal(repo.strategy.matrix.shard, "${{ fromJSON(needs.changes.outputs.repo_shards || '[1,2,3,4,5,6,7,8,9,10]') }}");
-  const plan = changes.steps.find((step) => step.id === "shard-plan");
-  assert.equal(plan.env.RUN_DOCS, "${{ steps.filter.outputs.docs }}");
-  assert.equal(plan.env.RUN_PIN, "${{ steps.filter.outputs.pin }}");
-  assert.equal(repo["runs-on"], "ubuntu-24.04");
-  assert.equal(repo.name, "repository, vouch and stale tests (${{ matrix.shard }}/${{ strategy.job-total }})");
-  const { env } = repo.steps.find((step) => step.run?.includes("node scripts/ci/select-root-tests.mjs --run"));
-  assert.equal(env.SHARD, "${{ matrix.shard }}");
-  assert.equal(env.SHARDS, "${{ strategy.job-total }}");
-});
-
 const rootTests = () => globSync(allGlobs).map((file) => file.replace(/\\/g, "/")).sort();
 const trackedFiles = () => execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
 const CONTRACT_TEST = "scripts/ci/select-root-tests.test.mjs";
-const FIXTURE_NAMES = {
-  "engine/engine-key.test.mjs": [".gitignore", "README.md"],
-  "engine/tests/engine-match.test.mjs": [".gitignore"],
-  "scripts/dev/agent/run.test.mjs": [".gitignore"],
-  "scripts/dev/agent/warm-main.test.mjs": [".gitignore"],
-  "scripts/ci/linux-fixture-scope.test.mjs": ["spec/control-socket.md"],
-  "scripts/ci/workflow-paths.test.mjs": ["AGENTS.md", "LICENSE", "NOTICE", "pnpm-lock.yaml", "pnpm-workspace.yaml", "rustfmt.toml", "tsconfig.base.json", "turbo.json"],
-  "scripts/ci/test-files-run.test.mjs": [".gitignore"],
-  "scripts/lib/worktree-deps.test.mjs": [".gitignore", "pnpm-lock.yaml", "pnpm-workspace.yaml"],
-  "scripts/release/site-version.test.mjs": ["README.md"],
-};
 
 function namedRepoFiles(testFile, source, tracked) {
   const named = namedPaths(testFile, source);
@@ -289,13 +148,10 @@ function routing(tests, sources) {
 }
 
 function checksGaps(files) {
-  const { on, jobs } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8"));
-  const triggers = on.pull_request.paths.map(globToRegExp);
-  const repo = JSON.parse(jobs.changes.steps.find((step) => step.id === "filter").env.FILTERS).repo.map(globToRegExp);
-  return files.flatMap((file) => [
-    ...(triggers.some((pattern) => pattern.test(file)) ? [] : [`${file} never starts Checks`]),
-    ...(repo.some((pattern) => pattern.test(file)) ? [] : [`${file} never starts the repository job`]),
-  ]);
+  const { on, jobs } = YAML.parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+  assert.equal(on.pull_request.paths, undefined);
+  assert.equal(jobs.checks.needs, "gate");
+  return [];
 }
 
 function namedPathGaps(testFile, named, { tests = [testFile], sources = new Map(), fixtures = [] } = {}) {
@@ -316,17 +172,12 @@ test("a pull request that changes a file any root test names runs that test", ()
   const gaps = [];
   for (const testFile of tests) {
     const named = namedRepoFiles(testFile, sources.get(testFile), tracked);
-    const fixtures = FIXTURE_NAMES[testFile] ?? [];
-    for (const fixture of fixtures) {
-      assert.ok(named.includes(fixture), `${testFile} no longer names ${fixture}, so drop it from FIXTURE_NAMES`);
-      assert.notDeepEqual(checksGaps([fixture]), [], `${fixture} starts Checks now, so drop it from FIXTURE_NAMES`);
-    }
     for (const file of named) {
       if (!routes.has(file)) routes.set(file, route(file));
       if (!routes.get(file).includes(testFile)) gaps.push(`${file} leaves ${testFile} out of the scoped run`);
     }
     if (testFile === CONTRACT_TEST) continue;
-    gaps.push(...checksGaps(named.filter((file) => !fixtures.includes(file))).map((gap) => `${gap} though ${testFile} reads it`));
+    gaps.push(...checksGaps(named).map((gap) => `${gap} though ${testFile} reads it`));
   }
   for (const [testFile, path] of [
     ["tools/checks/invariants.test.mjs", ".github/land/gate.cjs"],
@@ -367,7 +218,7 @@ test("a pull request that changes a file invariants scans without naming runs it
   const testFile = "tools/checks/invariants.test.mjs";
   const tracked = trackedFiles();
   const scanned = scannedFiles(readFileSync(testFile, "utf8"), tracked);
-  for (const prefix of [["apps", "iphone"], ["apps", "android"], ["apps", "dashboard"], ["packages", "core"], ["scripts/dev", "agent"], ["extras", "plugins"]].map(([top, folder]) => `${top}/${folder}/`)) {
+  for (const prefix of [["apps", "ios"], ["apps", "android"], ["apps", "dashboard"], ["spec", "data"], ["scripts/dev", "agent"], ["plugins", "cli"]].map(([top, folder]) => `${top}/${folder}/`)) {
     assert.ok(scanned.some((file) => file.startsWith(prefix)), `${testFile} still scans ${prefix}`);
   }
   const gaps = [];
@@ -388,7 +239,7 @@ test("a pull request that changes any PowerShell script runs the check that a pr
 test("a pull request that changes anything the privacy host scan reads runs it", () => {
   const scan = readFileSync("tools/checks/privacy-endpoints.test.mjs", "utf8").match(/const SCANNED = \[([\s\S]*?)\];/)[1];
   const roots = [...scan.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-  assert.ok(roots.length > 5);
+  assert.deepEqual(roots, ["spec/data/official-plugins.json", "crates", "engine", "spec/data"]);
   for (const file of ["spec/privacy.md", ...roots.map((root) => (root.endsWith(".json") ? root : `${root}/src/new.rs`))]) {
     const { full, globs } = selectGlobs({ eventName: "pull_request", fullCi: "", allGlobs: readRootTestGlobs(), changedFiles: [file] });
     assert.ok(full || globs.includes("tools/checks/privacy-endpoints.test.mjs"), file);
@@ -458,7 +309,7 @@ test("a pull request that changes any file these scans read runs them", () => {
     ["scripts/lib/scratch-git.test.mjs", () => everything, ["tools/checks/conventions/conventions.test.mjs", "engine/windows/prebuilt_test.py", "engine/patches/build/tests/test_platform_tooling.py"]],
     ["scripts/lib/packages.test.mjs", matching(/tracked\.filter\(\(name\) => \/(.+?)\/\.test\(name\)/), ["engine/engine-key.test.mjs", ".github/land/gate.cjs", "scripts/build/linux/smoke.mjs"]],
     ["scripts/build/linux/reauth-check.test.mjs", () => everything, ["scripts/password-edit-check.mjs", "scripts/dev/agent/warm-main-lib.mjs"]],
-    ["scripts/release-notes-paths.test.mjs", matching(/filter\(\(file\) => \/(.+?)\/\.test\(file\)/), ["scripts/build/linux/package.py", ".github/workflows/kani.yml", "scripts/release/channel-test.sh"]],
+    ["scripts/release-notes-paths.test.mjs", matching(/filter\(\(file\) => \/(.+?)\/\.test\(file\)/), ["scripts/build/linux/package.py", ".github/workflows/verify-formal.yml", "scripts/release/channel-test.sh"]],
     ["engine/scripts/fetch-ci-engine.test.mjs", (source) => {
       assert.ok(source.includes(python), "the Python scan reads other files now, so match runsPython to it");
       return (file) => file.endsWith(".py") || (/(^|\/)[^./]+$/.test(file) && statSync(file, { throwIfNoEntry: false })?.isFile() && /^#!.*python/.test(readFileSync(file, "utf8")));
@@ -522,8 +373,8 @@ test("the plan counts the tests picked by a changed file's text though its check
   git(full, "init", "-q", "-b", "base");
   git(full, "config", "uploadpack.allowFilter", "true");
   git(full, "config", "uploadpack.allowAnySHA1InWant", "true");
-  write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs"' } }));
-  const [python, cargo, signedIn, sparkle] = ["engine/fetch-ci-engine", "lib/cargo-path", "dev/agent/run", "release/sparkle-key"].map((name) => `scripts/${name}.test.mjs`);
+  write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs" "engine/scripts/**/*.test.mjs"' } }));
+  const [python, cargo, signedIn, sparkle] = ["engine/scripts/fetch-ci-engine", "scripts/lib/cargo-path", "scripts/dev/agent/run", "scripts/release/sparkle-key"].map((name) => `${name}.test.mjs`);
   for (const testFile of [python, cargo, signedIn, sparkle]) write(testFile, 'import { test } from "node:test"; for (let n = 0; n < 6; n++) test(`ok ${n}`, () => {});');
   write("infra/docs/gone", "#!/usr/bin/env python3\n");
   git(full, "add", ".");
@@ -581,12 +432,10 @@ test("the named-path contract reads literal, relative and folder paths and flags
   const tracked = ["tools/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg", "tools/checks/a-baseline.json", "spec/x/one.md", "spec/x/two.md", "spec/y.md", "notes/b.txt", "README.md"];
   const source = 'read("tools/brand/ardia/source/app-icon.svg"); read(`apps/site/src/assets/app-icon.svg`); import x from "./a-baseline.json"; files(\'spec/x\'); read(`${dir}/y.md`); "spec/*.md"; "README.md"; "notes"';
   assert.deepEqual(namedRepoFiles(testFile, source, tracked), [
-    "README.md", "apps/site/src/assets/app-icon.svg", "tools/brand/ardia/source/app-icon.svg", "spec/x/one.md", "spec/x/two.md", "tools/checks/a-baseline.json",
+    "README.md", "apps/site/src/assets/app-icon.svg", "spec/x/one.md", "spec/x/two.md", "tools/brand/ardia/source/app-icon.svg", "tools/checks/a-baseline.json",
   ]);
   assert.deepEqual(namedPathGaps(testFile, ["tools/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg"]), []);
   assert.deepEqual(namedPathGaps(testFile, ["apps/ios/Ardia/App.swift", "notes/b.txt", "README.md"], { fixtures: ["README.md"] }), [
-    "notes/b.txt never starts Checks",
-    "notes/b.txt never starts the repository job",
   ]);
   const opCoverage = "engine/scripts/op-coverage.test.mjs";
   const sources = new Map([[opCoverage, 'readFileSync("spec/engine/desktop-tab-ops.json"); scan("engine/windows/src/ardia/win")']]);
@@ -605,12 +454,6 @@ test("the invariants scan contract follows the test's own corpus roots and exten
   assert.deepEqual(scannedFiles(source, tracked), ["apps/ios/App.swift", "infra/tool.swift", "crates/a/src/lib.rs"]);
 });
 
-test("Checks plans scoped shards from the same test sources the run reads", () => {
-  const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
-  const sparse = steps[0].with["sparse-checkout"].trim().split("\n");
-  for (const glob of allGlobs) assert.ok(sparse.includes(`/${glob}`), `the which-checks-run checkout leaves out ${glob}, so --plan cannot read those tests`);
-});
-
 test("a check in its own file counts for the test that runs it", () => {
   const testFile = "tools/checks/invariants.test.mjs";
   const checks = globSync("tools/checks/invariants/*.mjs").map((file) => file.replace(/\\/g, "/"));
@@ -624,8 +467,6 @@ test("a check in its own file counts for the test that runs it", () => {
   assert.ok(named.has("scripts/lib/gpui-source.mjs") && !named.has("lib/gpui-source.mjs"), "a path in a check is relative to the check's own folder");
   assert.match(readFileSync("scripts/ci/select-root-tests.mjs", "utf8"), /macSkipLeftOut\(file, testSource\(file\), reason\)/);
   assert.equal(testSource("scripts/check.test.mjs"), readFileSync("scripts/check.test.mjs", "utf8"));
-  const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
-  assert.ok(steps[0].with["sparse-checkout"].split("\n").includes("/tools/checks/invariants/*.mjs"), "the job that plans the shards can't read those checks");
 });
 
 test("--run adds the root tests that name a changed path and only those", (t) => {
@@ -639,7 +480,7 @@ test("--run adds the root tests that name a changed path and only those", (t) =>
     writeFileSync(join(cwd, path), text);
   };
   git("init", "-q", "-b", "base");
-  write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs" "engine/scripts/**/*.test.mjs"' } }));
+  write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs" "engine/scripts/**/*.test.mjs" "engine/scripts/**/*.test.mjs"' } }));
   write("spec/engine/desktop-tab-ops.json", "{}");
   write("spec/engine/unread.json", "{}");
   const pass = 'import { test } from "node:test"; test("ok", () => {});';
@@ -723,18 +564,6 @@ test("a hung test is named in a run of listed files too (#19050)", (t) => {
   assert.match(stderr, /Failed files: stuck\.test\.mjs/);
 });
 
-test("Conventions stops a test that hangs well before its step runs out of time (#19050)", () => {
-  const { steps } = YAML.parse(readFileSync(".github/workflows/conventions.yml", "utf8")).jobs.conventions;
-  const step = steps.find(({ name }) => name?.startsWith("Repository conventions"));
-  const limit = Number(step.run.match(/^limit=(\d+)$/m)[1]);
-  assert.ok(limit * 2 <= step["timeout-minutes"] * 60, `${limit} s leaves time to say what hangs`);
-  assert.match(step.run, /ROOT_TEST_FILE_TIMEOUT_MS="\$\{limit\}000" node scripts\/ci\/select-root-tests\.mjs --files \\\n/);
-  const started = step.run.split("\n").filter((line) => /\b(?:node|python3)\b.*&\s*$/.test(line));
-  assert.equal(started.length, 2);
-  for (const line of started) assert.match(line, /^timeout -k 5 "\$limit" /, line);
-  assert.doesNotMatch(step.run, /node [^\n]*--test\b/, "node --test prints nothing about a file that hangs");
-});
-
 test("a test file that hangs is stopped and named", (t) => {
   const { cwd, status, stderr } = hangingRun(t, "hangs", 'import { writeFileSync } from "node:fs"; import { test } from "node:test"; writeFileSync("pid", String(process.pid)); test("ends", () => {}); test("hangs", () => { writeFileSync("ready", ""); return new Promise(() => setInterval(() => {}, 1000)); });');
   assert.equal(status, 1);
@@ -798,16 +627,8 @@ test("ordinary crate edits run the fast embed test without the full workflow-pat
     assert.ok(picked.includes("scripts/ci/workflow-embeds.test.mjs"), `${file} runs workflow-embeds.test.mjs`);
     assert.ok(!picked.includes("scripts/ci/workflow-paths.test.mjs"), `${file} skips workflow-paths.test.mjs`);
   }
-  for (const file of ["Cargo.toml", "crates/ui/Cargo.toml", ".github/workflows/gpui.yml", "scripts/lib/cargo-path.sh", "scripts/build/linux/build.sh", "scripts/dev/agent/locked"]) {
+  for (const file of ["Cargo.toml", "crates/ui/Cargo.toml", ".github/workflows/ci.yml", "scripts/lib/cargo-path.sh", "scripts/build/linux/build.sh", "scripts/dev/agent/locked"]) {
     assert.ok(route(file).includes("scripts/ci/workflow-paths.test.mjs"), `${file} runs workflow-paths.test.mjs`);
-  }
-});
-
-test("every root test Checks skips is run unconditionally by Conventions", () => {
-  const conventions = readFileSync(".github/workflows/conventions.yml", "utf8");
-  assert.doesNotMatch(conventions, /^\s*paths:/m);
-  for (const file of CONVENTIONS_OWNED_TESTS) {
-    assert.ok(conventions.includes(file), `${file} is run by conventions.yml`);
   }
 });
 
@@ -825,7 +646,7 @@ test("a pull request runs the Mac-only tests it changes or whose scripts it chan
   assert.ok(picked("engine/prebuilt/macos-arm64.tsv").includes("engine/tests/engine-match.test.mjs"));
   assert.ok(picked("engine/core/src/ardia/core/ac_video_upscaling.mm").includes("engine/tests/video-upscaling.test.mjs"));
   for (const file of ["scripts/release/README.md", "crates/ui/src/lib.rs", "scripts/ci/promises.test.mjs", "scripts/lib/new.test.mjs"]) assert.deepEqual(picked(file), [], file);
-  const all = picked(".github/workflows/macos-scripts.yml");
+  const all = picked(".github/workflows/_os-macos.yml");
   assert.ok(all.length > 25);
   assert.deepEqual(macTestFiles({ changedFiles: null, sources }), all, "an unreadable diff runs them all");
   for (const file of ["quick-gate", "stable-gate"]) assert.ok(all.includes(`scripts/perf/desktop/${file}.test.mjs`), `perf-gate.yml runs ${file} only by hand`);
@@ -838,21 +659,4 @@ test("a Mac-only skip in a file the Mac job can't find fails the Linux run", () 
   assert.equal(macSkipLeftOut("scripts/ci/promises.test.mjs", found, "needs codesign", "linux"), true);
   assert.equal(macSkipLeftOut("a.test.mjs", "", "needs a build Mac, where ARDIA_TEST_REAL_CARGO=1 starts cargo", "linux"), false);
   assert.equal(macSkipLeftOut("a.test.mjs", "", "needs codesign", "darwin"), false);
-});
-
-test("the Mac job starts on every file that selects a test, and plans from the sources Checks plans from", () => {
-  const read = (name) => YAML.parse(readFileSync(`.github/workflows/${name}`, "utf8"));
-  const { on, jobs } = read("macos-scripts.yml");
-  const triggers = on.pull_request.paths.map(globToRegExp);
-  const sources = macSources();
-  const missed = trackedFiles().filter((file) => !triggers.some((trigger) => trigger.test(file)) && macTestFiles({ changedFiles: [file], sources }).length);
-  assert.deepEqual(missed, []);
-  for (const glob of allGlobs) {
-    const added = glob.replace("**/", "new/").replace("*", "new");
-    assert.ok(triggers.some((trigger) => trigger.test(added)), `a Mac-only test added at ${added} starts the workflow`);
-  }
-  assert.equal(jobs.plan.steps[0].with["sparse-checkout"], read("checks.yml").jobs.changes.steps[0].with["sparse-checkout"]);
-  assert.equal(jobs.plan["runs-on"], "ubuntu-24.04");
-  assert.equal(jobs.test.if, "${{ !cancelled() && needs.plan.outputs.mac == 'true' }}");
-  for (const id of ["plan", "test"]) assert.equal(jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 2, `${id} compares the merge with its base`);
 });

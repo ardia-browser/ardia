@@ -26,23 +26,15 @@ CACHE_PRUNE_TARGET_GB = 7.5
 GH_API_ATTEMPTS = 3
 GH_API_BACKOFF_SECONDS = 1.0
 PAID_WORKFLOWS = (
-    "gpui.yml",
-    "linux.yml",
-    "windows.yml",
-    "mobile-core.yml",
+    "ci.yml",
     "release.yml",
-    "engine-ci.yml",
+    "release-mobile.yml",
+    "engine.yml",
     "engine-seed.yml",
-    "ios-release.yml",
-    "android-release.yml",
-    "rust.yml",
-    "kani.yml",
-    "verus.yml",
-    "linux-engine-fixtures.yml",
-    "agent-check.yml",
-    "perf-gate.yml",
     "engine-pgo.yml",
-    "engine-series-base.yml",
+    "maintenance.yml",
+    "agent-check.yml",
+    "verify-formal.yml",
 )
 RATES = {
     "blacksmith-12vcpu-macos-27": 0.160,

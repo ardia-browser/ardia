@@ -18,7 +18,7 @@ import { declaredHarnesses, linuxCfg, reachableHarnesses } from "./kani-harnesse
 export const REPO = fileURLToPath(new URL("../../", import.meta.url));
 export const REGISTRY = "scripts/ci/kani-suites.json";
 export const PR_BLOCKING_SUITES = new Set(["desktop-transitions", "desktop-transitions-glass", "state"]);
-const EVERY_SUITE = [REGISTRY, "scripts/ci/kani.mjs", "scripts/ci/kani-harnesses.mjs", ".github/workflows/kani.yml"];
+const EVERY_SUITE = [REGISTRY, "scripts/ci/kani.mjs", "scripts/ci/kani-harnesses.mjs", ".github/workflows/verify-formal.yml"];
 const SLOW_PROOF_SECONDS = 180;
 const STANDALONE_FLAGS = "--edition=2024 -Copt-level=1";
 
@@ -52,7 +52,8 @@ export function workspacePackages(root, workspace) {
 }
 
 function suitePackages(suite, root) {
-  return workspacePackages(root, suite.workspace ?? ".");
+  const local = workspacePackages(root, suite.workspace ?? ".");
+  return local;
 }
 
 function closure(names, packages) {

@@ -259,16 +259,15 @@ test("a GPUI stable is checked against the newest published stable, the React Na
   ]);
 });
 
-test("a GPUI stable updates from both the previous GPUI stable and the React Native stable", { skip: !onMac && "needs a Mac" }, () => {
+test("a GPUI stable checks only the previous GPUI stable when the feed also has legacy builds", { skip: !onMac && "needs a Mac" }, () => {
   prepare();
   const feed = publishedFeed("gpui-stable", [{ version: "0.2.52-nightly.1", build: 153, channel: "nightly", kind: "gpui" }, { version: "0.2.51", build: 152, channel: "stable", kind: "gpui" }, rnStable]);
   const result = plan(release("0.2.52", "gpui", { channel: "stable", build: "160" }), "0.2.52", feed);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /the newest stable: 0\.2\.51 \(build 152\), the gpui app/, result.stdout + result.stderr);
-  assert.match(result.stdout, /PASS {2}the GPUI app over the React Native stable keeps the bundle id, feed and update key/);
+  assert.doesNotMatch(result.stdout, /over the React Native stable/);
   assert.deepEqual(planLines(result.stdout).slice(2), [
     "PLAN  delta-test.sh 0.2.51(gpui) dist-0.2.52-gpui-stable 0.2.52",
-    "PLAN  update-test.sh 0.2.50(react-native) 0.2.52(gpui) appcast.xml 0.2.52 as Ardia.app",
   ]);
 });
 
@@ -361,20 +360,19 @@ test("without GPUI_SMOKE_PLAN each check runs the real tool with the smoke's own
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.doesNotMatch(result.stdout, /^PLAN/m);
   const calls = readFileSync(log, "utf8").trim().split("\n");
-  assert.deepEqual(calls.slice(0, 3).sort(), [
+  assert.deepEqual(calls.sort(), [
     "delta-test.sh 0.2.51 dist-0.2.52-gpui-stable 0.2.52 tmp=smoke name=",
     "update-test.sh 0.2.51 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Ardia.app",
     "update-test.sh 0.2.51 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Netnyahoo.app",
   ]);
-  assert.equal(calls.length, 4);
-  assert.equal(calls[3], "update-test.sh 0.2.50 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Ardia.app");
+  assert.equal(calls.length, 3);
 });
 
-test("the React Native stable is found however many GPUI stables came after it", { skip: !onMac && "needs a Mac" }, () => {
+test("the newest GPUI stable is selected even with many older stables in the feed", { skip: !onMac && "needs a Mac" }, () => {
   prepare();
   const gpuiStables = Array.from({ length: 7 }, (_, i) => ({ version: `0.2.${57 - i}`, build: 170 - i, channel: "stable", kind: "gpui" }));
   const feed = publishedFeed("many-gpui-stables", [...gpuiStables, rnStable]);
   const result = plan(release("0.2.58", "gpui", { channel: "stable", build: "180" }), "0.2.58", feed);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(planLines(result.stdout).at(-1), "PLAN  update-test.sh 0.2.50(react-native) 0.2.58(gpui) appcast.xml 0.2.58 as Ardia.app");
+  assert.equal(planLines(result.stdout).at(-1), "PLAN  delta-test.sh 0.2.57(gpui) dist-0.2.58-gpui-stable 0.2.58");
 });

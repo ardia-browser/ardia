@@ -20,7 +20,7 @@ for (const [path, text] of Object.entries({
   "crates/starts-node/tests/it.rs": 'Command::new("node");\n',
   "crates/runs-module/Cargo.toml": "",
   "crates/runs-module/src/lib.rs": 'join("scripts/check.mjs");\n',
-  "third_party/gpui/gpui/Cargo.toml": "",
+  "third_party/gpui/desktop/Cargo.toml": "",
 })) {
   mkdirSync(dirname(join(dir, path)), { recursive: true });
   writeFileSync(join(dir, path), text);
@@ -39,9 +39,9 @@ test("a plain cargo command that can't start Node skips it", notWindows, () => {
     "cargo check --workspace",
     "cargo build -p starts-node",
     "cargo test --locked -p plain --lib reopen -- --nocapture",
-    "cargo test --package gpui",
+    "cargo test --package desktop",
     "env RUST_BACKTRACE=1 cargo test -p plain",
-    "RUST_BACKTRACE=1 cargo test -p plain -p gpui",
+    "RUST_BACKTRACE=1 cargo test -p plain -p desktop",
   ]) assert.equal(needed(command), "needed=false\n", command);
 });
 
@@ -51,8 +51,8 @@ test("anything that starts Node, or that can't be read, still gets Node and ast-
     "node --test x.test.mjs",
     "npm test",
     "npx ast-grep scan",
-    "scripts/check.sh --crates plain clippy",
-    "tools/checks/lint-patterns.sh --test",
+    "scripts/desktop-checks.sh --crates plain clippy",
+    "scripts/lint-patterns.sh --test",
     "bash lab/steps.sh",
     "python3 -I x.py",
     "bash -c cargo\\ fmt\\;\\ node\\ x",

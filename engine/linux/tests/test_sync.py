@@ -45,6 +45,8 @@ class SyncHelperTests(unittest.TestCase):
             for name in ['scratch', 'reference', 'linux']:
                 (root / name).mkdir()
             run(self, ['node', ROOT / 'tests/sync_reference.mjs', 'generate', root / 'reference', WORDLIST])
+            device = build(self, directory, 'sync_device_tool', 'sync_device_tool.cc')
+            self.assertEqual(run(self, [device, root / 'scratch', root / 'linux', 'fixture']), '')
             scenarios = build(self, directory, 'sync_scenarios', 'sync_scenarios.cc')
             fixture_secret = secrets.token_hex(8)
             output = run(self, [scenarios, root / 'scratch', SEALED, root / 'reference', root / 'linux'],

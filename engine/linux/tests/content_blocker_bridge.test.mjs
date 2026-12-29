@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { FILTER_SYNTAX, HOSTILE_STRINGS, LINE_BREAKS, LINE_TERMINATORS, embedded } from "../../../scripts/security/hostile-inputs.mjs";
+import { FILTER_SYNTAX, HOSTILE_STRINGS, LINE_BREAKS, LINE_TERMINATORS, embedded } from "../../../tools/checks/security/hostile-inputs.mjs";
 
 const bridge = readFileSync(new URL("../content-blocker/ardia-linux-bridge.js", import.meta.url), "utf8");
 const page = readFileSync(new URL("../content-blocker/ardia-linux-bridge.html", import.meta.url), "utf8");

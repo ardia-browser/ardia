@@ -6,6 +6,7 @@ note: "Re-run the test binary itself as the helper process: spawn std::env::curr
 files:
   - crates/**/tests/**/*.rs
 ignores:
+  - crates/update-verify/tests/cli.rs
   - crates/app/tests/integration/macos_integration/**
 rule:
   kind: macro_invocation

@@ -1012,8 +1012,8 @@ class Step3Stamp(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_every_input_of_the_layers_starts_the_workflow(self):
-        text = (series_base.REPO / ".github/workflows/engine-series.yml").read_text()
-        block = text.split("paths: &series\n", 1)[1]
+        text = (series_base.REPO / ".github/workflows/engine.yml").read_text()
+        block = text.split("paths: &engine\n", 1)[1]
         globs = []
         for line in block.splitlines():
             if not line.startswith("      - "):
@@ -1035,7 +1035,7 @@ class Workflow(unittest.TestCase):
         inputs += [line.split("\t")[0] for line in copies if line.strip()]
         inputs += [source for source, _ in series_base.resource_pairs()]
         missing = [path for path in inputs if not covered(path)]
-        self.assertEqual(missing, [], "add these to engine-series.yml's paths")
+        self.assertEqual(missing, [], "add these to engine.yml's paths")
 
 
 class ShiftedPatches(unittest.TestCase):

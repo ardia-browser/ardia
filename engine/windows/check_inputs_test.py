@@ -32,8 +32,8 @@ class AcceptTest(unittest.TestCase):
         cls._template_root = os.path.join(cls._template_scratch, 'repo')
         shutil.copytree(os.path.join(REPO, 'engine'), os.path.join(cls._template_root, 'engine'), symlinks=True)
         for game in ('offline-game', 'offline-game-pipeline'):
-            shutil.copytree(os.path.join(REPO, 'apps', 'browser', 'assets', game),
-                            os.path.join(cls._template_root, 'apps', 'browser', 'assets', game))
+            shutil.copytree(os.path.join(REPO, 'crates', 'app', 'assets', game),
+                            os.path.join(cls._template_root, 'crates', 'app', 'assets', game))
 
     def _copy_writable(self, rel):
         src = os.path.join(self._template_root, rel)
@@ -731,7 +731,7 @@ class GnDefinesTest(unittest.TestCase):
                     'chrome_pgo_phase=0',
                     'use_thin_lto=false',
                     'WIN_CPU=x64',
-                    'scripts/agent/locked chromium --',
+                    'scripts/dev/agent/locked chromium --',
                     'TARGETS=chrome',
                 ),
             ),
@@ -934,7 +934,7 @@ class GnDefinesTest(unittest.TestCase):
                     env.update(extra_env)
                 return subprocess.run(
                     [
-                        os.path.join(REPO, 'scripts/agent/locked'), 'chromium', '--wait', '10', '--',
+                        os.path.join(REPO, 'scripts/dev/agent/locked'), 'chromium', '--wait', '10', '--',
                         os.path.join(HERE, script_name), '--apply',
                     ],
                     env=env, capture_output=True, text=True,
@@ -1019,7 +1019,7 @@ class GnDefinesTest(unittest.TestCase):
             term_env.update({'TARGETS': 'chrome', 'STUB_READY_FILE': ready_file, 'STUB_TERM_FILE': term_file})
             with subprocess.Popen(
                 [
-                    os.path.join(REPO, 'scripts/agent/locked'), 'chromium', '--wait', '10', '--',
+                    os.path.join(REPO, 'scripts/dev/agent/locked'), 'chromium', '--wait', '10', '--',
                     os.path.join(HERE, '05-build.sh'), '--apply',
                 ],
                 env=term_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

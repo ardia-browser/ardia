@@ -859,7 +859,7 @@ fn windows_package_verifies_installer_checksum_and_refuses_tampering_or_bad_usag
         0,
         "valid windows package",
     );
-    let mut tampered = installer.clone();
+    let mut tampered = installer;
     tampered[0] ^= 0xff;
     scratch.file("Ardia-Setup-x64-60.exe", &tampered);
     expect(

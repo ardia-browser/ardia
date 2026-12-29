@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak, mpsc};
 use std::time::Instant;
 
+use parking_lot::Mutex;
 use ui::host::UpdateChannel;
 use update_core::Version;
-use parking_lot::Mutex;
 
 use crate::desktop_update_worker::{UpdateWorker, WorkerActivity};
 use crate::net::Transport;

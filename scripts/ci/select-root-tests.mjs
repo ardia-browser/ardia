@@ -32,8 +32,8 @@ const SAME_ON_LINUX = new Set([
   "scripts/ci/workflow-paths.test.mjs",
   "scripts/build/linux/release-assets.test.mjs",
 ]);
-const MAC_WORKFLOW = ".github/workflows/macos-scripts.yml";
-const MAC_SOURCE_PATTERN = /^(?:scripts|tools\/checks|engine\/ardiacore|packages\/ardiacore|\.agents\/skills)\/(?!.*\.(?:md|json|tsv|patch)$)/s;
+const MAC_WORKFLOW = ".github/workflows/_os-macos.yml";
+const MAC_SOURCE_PATTERN = /^(?:scripts|tools\/checks|engine|\.agents\/skills)\/(?!.*\.(?:md|json|tsv|patch)$)/s;
 const RUN_BY_NO_JOB_YET = [
   /^no v\* tags in this clone$/,
   /^needs cargo and this workspace's dependencies already fetched$/,
@@ -157,7 +157,7 @@ const FULL_RUN_FILES = new Set([
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   ".nvmrc",
-  ".github/workflows/checks.yml",
+  ".github/workflows/ci.yml",
 ]);
 
 const TEST_FILE_PATTERN = /\.test\.[cm]?[jt]sx?$|(?:-test\.mjs|Tests\.swift|Test\.kt)$|(?:^|\/)test_[^/]+\.py$/;
@@ -172,14 +172,14 @@ const CARGO_PATH_CONSUMERS = new Set([
   "scripts/build/linux/release.sh",
   "scripts/build/linux/update-verify.sh",
 ]);
-const GPUI_INVARIANTS_SCAN_PATTERN = /^(?:(?:crates|engine|packages|apps|scripts|tools\/checks|third_party\/gpui)\/.*\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)|.*\.(?:rs|mm?|swift|psm?1))$/s;
+const GPUI_INVARIANTS_SCAN_PATTERN = /^(?:(?:crates|engine|mobile|plugins|spec\/data|apps|scripts|tools\/checks|third_party\/gpui)\/.*\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)|.*\.(?:rs|mm?|swift|psm?1))$/s;
 const ENTRY_GUARDS_SCAN_PATTERN = /\.(?:[cm]?js|m?ts)$/;
 const CONTROL_START_SCAN_PATTERN = /^scripts\/.*\.(?:mjs|ps1)$/s;
 const END_GROUP_SCAN_PATTERN = /^scripts\/(?:.*\.(?:mjs|js|py|sh)|(?:.*\/)?[^./]+)$/s;
 const SCANNED_PATHS = new Map([
   ["scripts/lib/ci-status-watchers.test.mjs", /^scripts\/.*(?:\.test|-fixtures)\.mjs$/s],
   ["scripts/lib/scratch-git.test.mjs", /\.test\.(?:[cm]?js|ts)$|test.*\.py$/s],
-  ["scripts/lib/packages.test.mjs", /^(?:scripts|apps\/docs\/scripts|tools\/checks|\.github|packages\/ardiacore\/tests)\/.*\.[cm]?js$|^engine\/.*\.mjs$/s],
+  ["scripts/lib/packages.test.mjs", /^(?:scripts|apps\/docs\/scripts|tools\/checks|\.github|engine\/tests)\/.*\.[cm]?js$|^engine\/.*\.mjs$/s],
   ["scripts/build/linux/reauth-check.test.mjs", /^scripts\/.*\.[cm]?js$/s],
   ["scripts/release-notes-paths.test.mjs", /^(?:scripts|scripts\/release|\.github\/workflows)\/.*\.(?:sh|[cm]?js|py|ya?ml)$/s],
   ["scripts/lib/git-fetch.test.mjs", /^scripts\/dev\/agent\/film-[a-z-]+$/],
@@ -193,10 +193,10 @@ const SCANNED_TEXT = new Map([
   ["scripts/lib/cargo-path.test.mjs", [/^(?:scripts|(?:apps|packages)\/[^/]+\/scripts)\/(?!.*\.test\.(?:[cm]?[jt]s|ps1)$)/s, /\.cargo\}?[\\/]bin|rustup(?:\.sh)?"?\s+target\s+add\b/i]],
   ["scripts/release/sparkle-key.test.mjs", [/^(?!docs\/|.*\.(?:md|mp4|wav|png|jpg)$)/s, /generate_(?:keys|appcast)|sign_(?:update)/, { skipsBinary: true }]],
 ]);
-const PRIVACY_SCAN_PATTERN = /^(?:crates|engine|packages|scripts\/windows\/engine)\/|^spec\/privacy\.md$|^spec\/data\/official-plugins\.json$/;
+const PRIVACY_SCAN_PATTERN = /^(?:crates|engine|spec\/data)\/|^spec\/privacy\.md$|^spec\/data\/official-plugins\.json$/;
 const OFFICIAL_PLUGINS_LINUX_IMPORTS = new Set(["scripts/build/linux/runtime_files.py", "scripts/build/linux/elf_fixture.py"]);
 const UBO_SOURCE_PATTERN = /^crates\/(?:app\/resources\/ubo\.sh|app\/src\/content_blocker\/|ui\/src\/settings\/data\.rs)/;
-const MOBILE_OR_CLI_PATTERN = /^(?:apps\/(?:phone|android|iphone)|packaging\/cli)\//;
+const MOBILE_OR_CLI_PATTERN = /^(?:apps\/(?:phone|android|ios)|packaging\/cli)\//;
 const SCANNED_ONLY_APP_PATTERN = /^apps\/(?:bot|dashboard|videos)\//;
 const DOT_CONFIG_PATTERN = /^\.(?:github|agents|config)\//;
 
@@ -765,7 +765,7 @@ async function runPool(files, concurrency) {
         for (const notice of knownIssueNotices(outcome.output)) console.error(notice);
       }
       for (const { name, reason } of outcome.skips) console.log(`  SKIP ${name}: ${reason || "no reason given"}`);
-      for (const { name, reason } of outcome.surprises) console.error(`::error file=${file}::"${name}" didn't run in CI: ${reason || "no reason given"}. Give this job what the test needs, list the reason in scripts/ci/select-root-tests.mjs, or, for a test only a Mac runs, compare process.platform with "darwin" in the file so macos-scripts.yml finds it`);
+      for (const { name, reason } of outcome.surprises) console.error(`::error file=${file}::"${name}" didn't run in CI: ${reason || "no reason given"}. Give this job what the test needs, list the reason in scripts/ci/select-root-tests.mjs, or, for a test only a Mac runs, compare process.platform with "darwin" in the file so _os-macos.yml finds it`);
     }
   });
   await Promise.all(workers);

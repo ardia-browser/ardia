@@ -336,7 +336,7 @@ function plannedScopes(packages, queries) {
   return JSON.parse(run.stdout);
 }
 
-export function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: triggerPaths(workflow("gpui.yml"), "pull_request"), linux: triggerPaths(workflow("linux.yml"), "pull_request"), windows: triggerPaths(workflow("windows.yml"), "pull_request") }) {
+export function unwatchedEmbeds({ inputs, members, packages }, workflows) {
   const misses = new Set();
   const queries = [...new Set(inputs.flatMap((input) => [input.path, input.file, ...input.reads]))];
   const planned = plannedScopes(packages, queries);

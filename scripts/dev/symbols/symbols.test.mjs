@@ -712,7 +712,7 @@ test("a Linux archive entry that escapes, links out, is oversized, mislabelled o
 });
 
 test("a naming run without its secrets says in its summary that nothing was named, and which secrets are missing", () => {
-  const workflow = readFileSync(new URL("../../../.github/workflows/symbolicate.yml", import.meta.url), "utf8");
+  const workflow = readFileSync(new URL("../../../.github/workflows/maintenance.yml", import.meta.url), "utf8");
   const script = workflow.match(/id: secrets\n +run: \|\n((?: {10}.*\n)+)/)[1].replace(/^ {10}/gm, "");
   const step = (secrets) => {
     const [output, summary] = ["output", "summary"].map((name) => join(scratch, `step-${name}`));
@@ -730,8 +730,8 @@ test("a naming run without its secrets says in its summary that nothing was name
 });
 
 test("a run that only learned which archives lack a build still saves what it learned", () => {
-  const workflow = readFileSync(new URL("../../../.github/workflows/symbolicate.yml", import.meta.url), "utf8");
-  const [, save] = workflow.split(/uses: actions\/cache\/save@/);
+  const workflow = readFileSync(new URL("../../../.github/workflows/maintenance.yml", import.meta.url), "utf8");
+  const [, save] = workflow.split("\n  name-frames:")[1].split("\n  compare:")[0].split(/uses: actions\/cache\/save@/);
   const condition = workflow.match(/if: (always\(\).*hashFiles.*)/)?.[1] ?? "";
   for (const text of [condition, save]) assert.deepEqual(text.match(/hashFiles\('[^']*'\)/g), ["hashFiles('dist/frame-symbols/maps/*')"]);
   assert.match(readFileSync(new URL("./releases.mjs", import.meta.url), "utf8"), /join\(this\.cache, "maps", `\$\{tag\}--\$\{archive\}\.ids`\)/);

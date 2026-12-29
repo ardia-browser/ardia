@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const WORLD = readFileSync(new URL("../assets/webkit/world.js", import.meta.url), "utf8");
+const WORLD = readFileSync(new URL("../assets/webkit/world.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const START = "  let typed = false;\n";
 const END = 'typed && post("typed"));\n';
 

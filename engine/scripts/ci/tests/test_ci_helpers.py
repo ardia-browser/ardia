@@ -444,7 +444,7 @@ class ReleaseEligibleTest(Scratch):
 class ArtifactTrustTest(unittest.TestCase):
     def run_record(self, **changes):
         run = {"event": "push", "head_branch": "main", "head_repository": {"id": 1}, "repository": {"id": 1},
-               "path": ".github/workflows/engine-ci.yml"}
+               "path": ".github/workflows/engine.yml"}
         run.update(changes)
         return run
 
@@ -1655,6 +1655,26 @@ esac
         write(self.tmp / "release", "HTTP/2 404 Not Found\r\n\r\n{}")
         self.assertEqual(run(*locked, env=env).stdout, "needed=true\n")
 
+    def test_windows_relocation_keeps_the_existing_seed_but_a_wrong_repo_root_changes_it(self):
+        plan, repo, git = self.seed_repo()
+        with mock.patch.object(plan, "ROOT", repo):
+            current = {name: plan.generation(name) for name in ("linux-x64", "win-x64")}
+            script = repo / "engine/windows/03-helium.py"
+            text = script.read_text()
+            script.write_text(text.replace("HERE.parents[1]", "HERE.parents[2]"))
+            self.assertNotEqual(plan.generation("win-x64"), current["win-x64"])
+            script.write_text(text)
+            for path in plan.WIN_STEP3:
+                file = repo / path
+                file.write_text(file.read_text().replace("engine/windows/", "scripts/windows/engine/")
+                                .replace("HERE.parents[1]", "HERE.parents[2]")
+                                .replace('$AC_WIN_BUILD_DIR/../.."', '$AC_WIN_BUILD_DIR/../../.."'))
+            (repo / "scripts/windows").mkdir(parents=True)
+            git("mv", "engine/windows", "scripts/windows/engine")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "old layout")
+            for name, generation in current.items():
+                self.assertEqual(plan.generation(name, "HEAD"), generation)
+
     def test_every_seed_only_input_moves_its_generation(self):
         plan, repo, git = self.seed_repo()
         original = plan.ROOT
@@ -1730,7 +1750,7 @@ esac
         self.assertEqual(out["tree"], ["linux-x64", "win-x64"])
 
     def test_only_a_schedule_mounts_trees_main_has_nothing_to_build_in(self):
-        workflow = (CI.parents[2] / ".github/workflows/engine-ci.yml").read_text()
+        workflow = (CI.parents[2] / ".github/workflows/engine.yml").read_text()
         self.assertRegex(workflow, r'(?m)^    - cron: "[^"]+ \* \* 1,4"$')
         keepalive = workflow.split("\n  keepalive:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("needs.plan.outputs.tree != '[]'", keepalive)
@@ -1752,17 +1772,17 @@ esac
             "python3 -m unittest discover -s engine/scripts/pgo -v",
             "node --test .github/vouch/engine.test.cjs",
             "python3 -I engine/scripts/ci/paths_check.py",
-            "ARDIA_REQUIRE_PGO_TOOLS=1 node --test engine/scripts/pgo/*.test.mjs scripts/benchmarks/desktop/pgo-train.test.mjs",
+            "ARDIA_REQUIRE_PGO_TOOLS=1 node --test engine/scripts/pgo/*.test.mjs scripts/perf/desktop/pgo-train.test.mjs",
         ):
             self.assertIn(cmd, checks)
 
     def test_main_packages_only_windows_and_forwards_recovered_rows(self):
         import plan
         import paths_check
-        path = CI.parents[2] / ".github/workflows/engine-ci.yml"
+        path = CI.parents[2] / ".github/workflows/engine.yml"
         self.assertFalse(paths_check.covered("engine/windows/prebuilt.json", paths_check.workflow_patterns(path)))
         workflow = path.read_text()
-        self.assertIn("needs: [plan, main-tree, main-mac]", workflow)
+        self.assertIn("  tables:\n    needs:\n      - plan\n      - main-tree\n      - main-mac\n", workflow)
         for job, platforms in (("main-tree", plan.TREE_PLATFORMS), ("main-mac", plan.MAC_RUNNER_PLATFORMS)):
             body = workflow.split(f"\n  {job}:\n", 1)[1].split("\n\n  ", 1)[0]
             package, publish = body.split("- id: package", 1)[1].split("- id: publish", 1)
@@ -1776,7 +1796,7 @@ esac
         publish_sh = (CI / "publish.sh").read_text()
         self.assertIn("AC_LOCK_ROOT=$dest/.locks", publish_sh)
         self.assertNotIn("AC_LOCK_ROOT=$root/.locks", publish_sh)
-        workflow = (CI.parents[2] / ".github/workflows/engine-ci.yml").read_text()
+        workflow = (CI.parents[2] / ".github/workflows/engine.yml").read_text()
         main_mac = workflow.split("\n  main-mac:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("runs-on: blacksmith-12vcpu-macos-27", main_mac)
         publish_step = main_mac.split("      - id: publish\n", 1)[1].split("      - id: pack\n", 1)[0]
@@ -2073,7 +2093,7 @@ class TreePlatformTest(Scratch):
                     "engine/windows/03-helium.py", "engine/scripts/ci/sync_tree_win.py"):
             write(repo / rel, f"import pathlib, sys\nwith open({str(log)!r}, 'a') as f:\n"
                               "    f.write(pathlib.Path(sys.argv[0]).name + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n")
-        write(repo / "scripts/agent/locked", '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n', 0o755)
+        write(repo / "scripts/dev/agent/locked", '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n', 0o755)
         helium = self.tmp / "helium-upstream"
         subprocess.run(["git", "init", "-q", str(helium)], check=True)
         subprocess.run(["git", "-C", str(helium), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
@@ -2185,7 +2205,7 @@ class TreePlatformTest(Scratch):
         env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
         for platform, out in (("mac-arm64", "Release_GN_arm64"), ("mac-x64", "Release_GN_x64")):
             for code in (0, 1):
-                write(repo / "scripts/agent/engine-build", f"#!/bin/sh\nexit {code}\n", 0o755)
+                write(repo / "scripts/dev/agent/engine-build", f"#!/bin/sh\nexit {code}\n", 0o755)
                 root = self.fake_root(f"dated-{platform}-{code}")
                 src = root / "chromium_git/chromium/src"
                 binary = write(src / "out" / out / "Chromium Framework.framework/Versions/A/Chromium Framework", "binary")
@@ -2201,7 +2221,7 @@ class TreePlatformTest(Scratch):
     def test_win_seed_and_build_prune_staging_and_mac_build_avoids_duplicate_gn_gen(self):
         repo, log = self.fake_repo()
         logger = f'#!/bin/sh\necho "$(basename "$0") $*" >> {log}\n'
-        for rel in ("scripts/agent/engine-build", "engine/windows/05-build.sh", "engine/engine-key.sh"):
+        for rel in ("scripts/dev/agent/engine-build", "engine/windows/05-build.sh", "engine/engine-key.sh"):
             write(repo / rel, logger, 0o755)
         write(repo / "engine/windows/06-package.sh", f"""#!/bin/sh
 echo "06-package.sh $*" >> {log}
@@ -2384,7 +2404,7 @@ esac
         self.assertIn('engine_tag_has_key "$repo" "$gh_repo" "$1" "$plat" "$2"', ci)
         self.assertLess(ci.index('tag_has_key "$tag" "$key"'), ci.index('echo "row-$platform='))
         self.assertEqual(ci.count("gh release create"), ci.count("--target \"$(git -C \"$repo\" rev-parse HEAD)\""))
-        linux = (repo / "scripts/linux/publish_engine.py").read_text()
+        linux = (repo / "scripts/build/linux/publish_engine.py").read_text()
         self.assertIn("'--target', source_commit", linux)
         self.assertLess(linux.index("check_tag(repo, tag, key, source_commit)"), linux.index("gh('release', 'upload'"))
 
@@ -2468,7 +2488,7 @@ class AuditSamplingTest(unittest.TestCase):
         import importlib.util
         from unittest import mock
 
-        audit_path = CI.parents[2] / ".agents/skills/optimize-ci/scripts/audit.py"
+        audit_path = CI.parents[2] / "scripts/ci/audit.py"
         spec = importlib.util.spec_from_file_location("ci_audit_test", audit_path)
         audit = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(audit)
@@ -2477,14 +2497,14 @@ class AuditSamplingTest(unittest.TestCase):
             if path.endswith("/actions/cache/usage"):
                 return {"active_caches_size_in_bytes": 0, "active_caches_count": 0}
             if "per_page=1&created=" in path:
-                if "/workflows/engine-ci.yml/" not in path:
+                if "/workflows/engine.yml/" not in path:
                     return {"total_count": 0}
                 if "&event=pull_request" in path:
                     return {"total_count": 50}
                 if "&event=push&branch=main" in path:
                     return {"total_count": 1}
                 return {"total_count": 51}
-            if "/workflows/engine-ci.yml/runs?" in path:
+            if "/workflows/engine.yml/runs?" in path:
                 if "&event=pull_request" in path:
                     return {"workflow_runs": [{"id": 101, "status": "completed", "event": "pull_request", "head_branch": "pr-1", "conclusion": "success"}]}
                 if "&event=push&branch=main" in path:
@@ -2501,7 +2521,7 @@ class AuditSamplingTest(unittest.TestCase):
                 mock.patch("sys.stdout", buf):
             audit.run_audit(days=7, sample_pr=10, sample_main=10, exclude_prefix="", as_json=True)
         payload = json.loads(buf.getvalue())
-        engine = payload["workflows"]["engine-ci.yml"]
+        engine = payload["workflows"]["engine.yml"]
         expected_pr = round(50 * 0.064 * 30.0, 2)
         expected_main = round(1 * (10 * 0.064) * 30.0, 2)
         self.assertEqual(engine["pr_monthly_usd"], expected_pr)
@@ -2512,7 +2532,7 @@ class AuditSamplingTest(unittest.TestCase):
         import importlib.util
         from unittest import mock
 
-        audit_path = CI.parents[2] / ".agents/skills/optimize-ci/scripts/audit.py"
+        audit_path = CI.parents[2] / "scripts/ci/audit.py"
         spec = importlib.util.spec_from_file_location("ci_audit_phantom_test", audit_path)
         audit = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(audit)
@@ -2521,14 +2541,14 @@ class AuditSamplingTest(unittest.TestCase):
             if path.endswith("/actions/cache/usage"):
                 return {"active_caches_size_in_bytes": 0, "active_caches_count": 0}
             if "per_page=1&created=" in path:
-                if "/workflows/engine-ci.yml/" not in path:
+                if "/workflows/engine.yml/" not in path:
                     return {"total_count": 0}
                 if "&event=push&branch=main" in path:
                     return {"total_count": 1}
                 if "&event=pull_request" in path:
                     return {"total_count": 0}
                 return {"total_count": 1}
-            if "/workflows/engine-ci.yml/runs?" in path:
+            if "/workflows/engine.yml/runs?" in path:
                 if "&event=push&branch=main" in path:
                     return {"workflow_runs": [{"id": 303, "status": "completed", "event": "push", "head_branch": "main", "conclusion": "cancelled"}]}
                 return {"workflow_runs": []}
@@ -2546,7 +2566,7 @@ class AuditSamplingTest(unittest.TestCase):
                 mock.patch("sys.stdout", buf):
             audit.run_audit(days=7, sample_pr=10, sample_main=10, exclude_prefix="", as_json=True)
         payload = json.loads(buf.getvalue())
-        engine = payload["workflows"]["engine-ci.yml"]
+        engine = payload["workflows"]["engine.yml"]
         expected_total = round((10 + 2) * 0.064 * 30.0, 2)
         expected_cancelled = round(2 * 0.064 * 30.0, 2)
         self.assertEqual(engine["main_monthly_usd"], expected_total)
@@ -2559,20 +2579,20 @@ class AuditSamplingTest(unittest.TestCase):
         import subprocess
         from unittest import mock
 
-        audit_path = CI.parents[2] / ".agents/skills/optimize-ci/scripts/audit.py"
+        audit_path = CI.parents[2] / "scripts/ci/audit.py"
         spec = importlib.util.spec_from_file_location("ci_audit_retry_test", audit_path)
         audit = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(audit)
 
         for expected in (
-            "rust.yml",
-            "kani.yml",
-            "verus.yml",
-            "linux-engine-fixtures.yml",
-            "agent-check.yml",
-            "perf-gate.yml",
+            "ci.yml",
+            "verify-formal.yml",
+            "maintenance.yml",
+            "release.yml",
+            "release-mobile.yml",
             "engine-pgo.yml",
-            "engine-series-base.yml",
+            "engine-seed.yml",
+            "engine.yml",
         ):
             self.assertIn(expected, audit.PAID_WORKFLOWS)
 

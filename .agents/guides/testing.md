@@ -9,11 +9,10 @@ first build. Each area also runs on its own:
 | Area | Command | What runs |
 | --- | --- | --- |
 | `crates/` (GPUI desktop) | `scripts/check.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/desktop-checks.md`) |
-| Conventions & invariants | `node tools/checks/conventions/conventions.test.mjs` and `node --test tools/checks/invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/conventions.yml`). A new GPUI check goes in its own file in `tools/checks/invariants/`; the command above finds it, and `scripts/lib/gpui-source.mjs` has the shared helpers |
-| Verus proofs (PDD Kit) | `pdd-kit tool verus trust --crate crates/sync-merge` | Verifies each crate with `[package.metadata.verus]`, its SPOTs and refuted twins, and requires a justified trust account (`.agents/guides/formal-verification.md`, `.github/workflows/verus.yml`) |
+| Conventions & invariants | `node tools/checks/conventions/conventions.test.mjs` and `node --test tools/checks/invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/ci.yml`). A new GPUI check goes in its own file in `tools/checks/invariants/`; the command above finds it, and `scripts/lib/gpui-source.mjs` has the shared helpers |
+| Verus proofs (PDD Kit) | `pdd-kit tool verus trust --crate crates/sync-merge` | Verifies each crate with `[package.metadata.verus]`, its SPOTs and refuted twins, and requires a justified trust account (`.agents/guides/formal-verification.md`, `.github/workflows/verify-formal.yml`) |
 | `spec/data` | `pnpm run test:portable:packages` | Shared data and Android release tests |
 | `crates/sync-core`, `crates/sync-vectors` | `cargo test -p sync-core -p sync-vectors` | Shared sync formats and cross-platform fixtures |
-| `packages/shaders` | `node packages/shaders/scripts/meadow.mjs --check` | Generated meadow shader check |
 | `engine` | `node --test "engine/tests/*.test.mjs"` | Engine wiring, uBlock Origin filters/scriptlets and Chromium helper tests |
 | `integrations/raycast` | `node --test integrations/raycast/src/scripts.test.ts` | AppleScript quoting and parsing |
 
@@ -60,9 +59,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `FILLS_A_RUNNER`, which spreads those over the shards. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
   shard 1 allowance uses fixed weights for four workers per runner, independent of local CPU availability.
-- The root suite's checkout (`repo` in `checks.yml`) gets one minute, since GitHub sometimes stalls on its
-  `blob:limit=300k` filter. A failed one doesn't fail the job: the next steps end the `git` it left running, empty the
-  workspace and check out again with `blob:none` (#19220).
+- The checks job in `ci.yml` and the generalized tests in `release.yml` fetch full history for the Windows engine
+  pin checks. Keep both checkouts unfiltered. The previous root suite's `blob:limit=300k` fetch could stall (#19220).
 - **A rule `main` already fails**: when a rule in `scripts/ci/main-already-fails.json` fails on a pull request, `--run` runs
   it on the `main` it is merged into, too. The same findings there, in files the pull request doesn't touch, don't fail it
   (#18436). `main` stays strict, so fix it at once. List only a rule whose last assertion compares its whole list of
@@ -410,39 +408,9 @@ so later joins and Python's own exit skip it, and a thread that is still printin
 (#17946). In `test-runner.py`, start every worker through a `WorkerPool`: it holds back a Ctrl-C while a worker starts, then
 stops children until every job has ended (#17986).
 
-**What a label reruns.** Adding `land` or `full-ci` starts `gpui.yml` again, and `scripts/ci/gpui-reuse.mjs` skips each job
-whose newest run on the same head passed. `GPUI crates` accepts that skip, and still compares the Mac report with the Linux
-ones, from the earlier run if it has to. A job runs again when it failed, was cancelled or never ran, when its scope
-isn't the one that run recorded (each `GPUI test scope` job puts a hash per job in a `GPUI job scopes` notice, since GitHub's API
-doesn't return step summaries), when the pull request isn't based on main or its base changed
-since, or when the earlier run started over 24 hours ago. The skipped job isn't tested against main as it is now, which the Land
-gate never asked for; the push to main tests that. If the lookup fails, everything runs. "Re-run all jobs" always runs
-everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS` in that script (`gpui-reuse.test.mjs` checks).
+**CI selection.** `scripts/ci/plan.mjs` selects platform jobs for `ci.yml`. Formal checks run in `verify-formal.yml`. The Kani suites are listed in `scripts/ci/kani-suites.json`.
 
-`kani.yml` and `linux-engine-fixtures.yml` follow the same rules through `scripts/ci/matrix-reuse.mjs`, which takes passed jobs
-out of the matrix. Kani drops each job on its own. Fixture shards are dropped together or not at all, since which test runs in
-which shard depends on the number of shards. A pull request that edits `engine/linux/` or the
-`engine/desktop/` it shares with Windows, other than a `.md`, and can't be scoped to a few fixtures runs them all
-at once: a fixture that slices the text of such a file breaks with it (#18667, #18697). Any other change that can't be scoped,
-also elsewhere in `engine/`, waits for `land` or `full-ci`, which then runs them all.
-
-`rust.yml` follows them through `scripts/ci/rust-reuse.mjs`. Its jobs pass nothing to each other, so each is kept or run again
-on its own. The scope is what the path filter answered: without an answer, everything runs. The labels aren't part of it,
-because they only decide whether the BoringSSL and Mac jobs start, not what those do (`rust-reuse.test.mjs` checks both).
-
-The query, the scope notice and the fallback these scripts share with `windows-reuse.mjs` and `linux-reuse.mjs` are in `scripts/ci/check-reuse.mjs`.
-In all six workflows a pull request runs the default branch's copy of these scripts, so changing them there can't skip its own
-jobs, and a change to them takes effect once it is on main. A job that also needs the pull request's files checks the scripts
-out into `default-branch/`, after it has planned. Each script names its workflow file in `workflowPath`: if a run with the same
-workflow name comes from another file, nothing is reused. `workflow-contracts.test.mjs` checks both for every reuse script.
-
-A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
-newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare
-with, it runs the full scope. Even `full-ci` and release
-tags run only the platform-specific tests on Windows and the Mac; the complete suites run on Linux.
-Release preflight requires a passing `gpui.yml` run for the commit being built, or, when gpui.yml skipped that commit
-because it touches none of those paths, for the newest main commit before it with the same GPUI sources. That run may
-have skipped Windows or the Mac.
+CI utilities include `scripts/ci/ensure-timeout.sh` for runners without timeout and `scripts/ci/tsx-test-loader.mjs` for TypeScript tests. Release helpers include `scripts/release/check-runs.sh` for paginated checks, `scripts/release/pack-build.sh` for packaging builds and `scripts/release/quit.swift` for stopping the test app.
 
 For warm macOS and Windows test builds, `test-runner.py` uses the extra unification scope to select
 `test-features`. Inspect the actual Cargo package flags and dev-dependencies before trimming

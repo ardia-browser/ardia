@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fails unless Engine CI's path filter covers every input of every engine key, so no engine change can skip the build.
 
-  paths_check.py [--workflow .github/workflows/engine-ci.yml]
+  paths_check.py [--workflow .github/workflows/engine.yml]
 
 It reads the `paths: &engine` list of the workflow and every path engine/engine-key.sh --platform macos|linux|win
 --paths prints (exclusions aside), and names each key input no pattern matches.
@@ -44,7 +44,7 @@ def covered(path, patterns):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--workflow", default=str(ROOT / ".github/workflows/engine-ci.yml"))
+    p.add_argument("--workflow", default=str(ROOT / ".github/workflows/engine.yml"))
     a = p.parse_args()
     patterns = workflow_patterns(a.workflow)
     missing = set()

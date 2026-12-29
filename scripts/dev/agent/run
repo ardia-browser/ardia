@@ -32,7 +32,7 @@
 #   --runner ubuntu  run it on Blacksmith's Ubuntu 24.04 instead; this always goes to CI and can't take --local.
 #   --runner ubuntu-24.04  run it on GitHub's Ubuntu 24.04 instead (for tests that require GitHub's runner); always on CI.
 #   --runner ubuntu-24.04-arm  run it on GitHub's Arm64 Ubuntu 24.04, to try the Arm64 Linux app; always on CI, without
-#                    a Cargo cache. It can test the app main's CI built (--download RUN_ID/linux-ci-bins-arm64).
+#                    a Cargo cache. It can test the app main's CI built (--download RUN_ID/unsigned-linux-arm64).
 #   --runner macos-26|macos-15  run it on GitHub's Mac with that macOS, to try something on an older one; always on CI,
 #                    without the Cargo cache, which was built on macOS 27. GitHub runs five Macs at a time for the whole
 #                    org, so these can queue. A command that builds Rust there gets a warning, since it compiles cold.
@@ -67,7 +67,7 @@
 #   --no-download    leave the --artifact on CI, for another run to use: it isn't copied here, and the run ends by printing
 #                    the RUN_ID/NAME that --download takes. CI keeps it for a day. It needs --artifact and always
 #                    goes to CI.
-#   --download RUN_ID/NAME  an artifact of another run in this repository, such as 50951110938/linux-ci-bins-x64, that
+#   --download RUN_ID/NAME  an artifact of another run in this repository, such as 50951110938/unsigned-linux-x64, that
 #                    CI puts in $AGENT_DOWNLOADS/RUN_ID/NAME before the command starts; give it once per artifact. What
 #                    another run's --artifact made is unpacked there, beside its artifact.tgz; one that holds a file of
 #                    that name itself stays packed. One that would write outside that folder, or take the run's
@@ -187,7 +187,7 @@ while [[ $# -gt 0 && "$1" != "--" ]]; do
           mutants="$(cd "$(dirname -- "$2")" && pwd -P)/${2##*/}"
           ;;
         --download)
-          [[ "$2" =~ ^[0-9]{1,20}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { say "--download takes RUN_ID/NAME, like 50951110938/linux-ci-bins-x64"; usage; }
+          [[ "$2" =~ ^[0-9]{1,20}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { say "--download takes RUN_ID/NAME, like 50951110938/unsigned-linux-x64"; usage; }
           downloads="${downloads:+$downloads }$2"
           ;;
       esac
@@ -325,6 +325,7 @@ validate_crates_list() {
 }
 
 [[ "$1" == "$top/"* ]] && set -- "${1#"$top/"}" "${@:2}"
+[[ "${1#./}" == scripts/gpui-checks.sh ]] && set -- scripts/check.sh "${@:2}"
 if [[ "$(basename "$1")" == check.sh ]]; then
   args=()
   skip_next=0
@@ -450,7 +451,7 @@ fi
 
 names_a_rust_build() {
   local text="$*" word first shell='^#!.*[/ ](ba|z)?sh( |$)'
-  local builds='(^|[^A-Za-z0-9_.-])(cargo|rustc|check\.sh|build[a-z-]*\.sh|build-xcframework\.sh|film-flow|film-macos-app)([^A-Za-z0-9_.-]|$)'
+  local builds='(^|[^A-Za-z0-9_.-])(cargo|rustc|check\.sh|macos\.sh|build[a-z-]*\.sh|build-xcframework\.sh|film-flow|film-macos-app)([^A-Za-z0-9_.-]|$)'
   set -f
   if [[ "$text" =~ $builds ]]; then echo "${BASH_REMATCH[2]}"; return; fi
   for word in $(words_of "$text"); do
@@ -1162,7 +1163,7 @@ run_id=$(printf '%s' "$dispatch" | sed -n 's/.*"workflow_run_id":[[:space:]]*\([
 if [[ -z "$run_id" && -z "$until_s" ]]; then
   for _ in $(seq 1 20); do
     run_id=$(gh api "repos/{owner}/{repo}/actions/workflows/agent-check.yml/runs?event=workflow_dispatch&per_page=30" \
-      --jq ".workflow_runs[] | select(.display_title | contains(\"$nonce\")) | .id" 2>/dev/null | awk 'NR == 1')
+      --jq ".workflow_runs[] | select(.head_branch == \"main\" and (.display_title | startswith(\"agent-check $commit $nonce: \"))) | .id" 2>/dev/null | awk 'NR == 1')
     [[ -n "$run_id" ]] && break
     sleep 3
   done

@@ -5,12 +5,6 @@
 #                                   [--export-ipa] [--development [--lab]] [--unsigned] [--no-default-browser] [--out <dir>]
 #   apps/ios/scripts/release-ios -h | --help
 #
-# The native counterpart of apps/phone/scripts/release-ios, with the same arguments, outputs and checks, so
-# ios-release.yml can switch between them with its app input. It builds the replacement identity
-# (ARDIA_IDENTITY=replacement), the one that takes over the shipping Expo app in place: the same App Store record,
-# team, bundle ids, products, app group, URL scheme, extensions and alternate icons. Every one of those comes
-# from apps/ios/Config/release-contract.json, which release-parity.test.mjs holds the native and Expo projects to.
-#
 # The version scheme is Expo's: the release version is --version (a stable 0.2.47 or a nightly 0.2.47-nightly.2),
 # without it the Mac app's MARKETING_VERSION. An upload takes the iPhone's pinned version,
 # apps/ios/Config/release-version, refuses any other --version, and refuses a build below

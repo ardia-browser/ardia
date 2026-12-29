@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::Services;
-use state::control_scope::PerScope;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use parking_lot::Mutex;
 use serde_json::Value;
+use state::control_scope::PerScope;
 
 use crate::telemetry::{self as site_telemetry, SiteDataSkip};
 

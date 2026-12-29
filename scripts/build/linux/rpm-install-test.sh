@@ -90,7 +90,7 @@ engine=$(command -v docker || command -v podman || true)
 [ -n "$engine" ] || { echo "rpm-install-test.sh: docker or podman is required" >&2; exit 1; }
 command -v openssl >/dev/null || { echo "rpm-install-test.sh: openssl is required" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd -P)
-rpm_dir="$here/../../packaging/linux/rpm"
+rpm_dir="$here/../../../packaging/linux/rpm"
 signer=ubuntu:24.04
 server_image=python:3.13-alpine
 tag="ardia-rpm-test-$$"
@@ -242,13 +242,13 @@ if [ "$host_can_sign" = 1 ]; then
   echo "== signing both builds and building the test repositories on host"
   sign_rc=0
   if [ -n "$older_pid" ]; then
-    ARDIA_RPM_OLDER_STATUS="$work/older.status" "$here/../../../packaging/linux/rpm/test-repo-build.sh" "$rpm_file" "$older" "$work/served" || sign_rc=$?
+    ARDIA_RPM_OLDER_STATUS="$work/older.status" "$rpm_dir/test-repo-build.sh" "$rpm_file" "$older" "$work/served" || sign_rc=$?
     older_rc=0
     wait "$older_pid" || older_rc=$?
     cat "$work/older.log"
     [ "$older_rc" = 0 ] || { echo "FAIL could not make the older build"; exit 1; }
   else
-    "$here/../../../packaging/linux/rpm/test-repo-build.sh" "$rpm_file" "$older" "$work/served" || sign_rc=$?
+    "$rpm_dir/test-repo-build.sh" "$rpm_file" "$older" "$work/served" || sign_rc=$?
   fi
   if [ "$sign_rc" != 0 ] || ! chmod -R a+rX "$work/served"; then
     echo "FAIL could not sign the builds or build the test repositories"
@@ -258,7 +258,7 @@ else
   pull "$signer" || { echo "FAIL could not pull $signer to sign the builds"; exit 1; }
   echo "== signing both builds and building the test repositories in $signer"
   signed_in_container=1
-  "$engine" run --rm -v "$rpm_file:/pkg/new.rpm:ro" -v "$older:/pkg/older.rpm:ro" -v "$here/../../../packaging/linux:/scripts:ro" -v "$work:/work" "$signer" bash -c '
+  "$engine" run --rm -v "$rpm_file:/pkg/new.rpm:ro" -v "$older:/pkg/older.rpm:ro" -v "$rpm_dir:/packaging/linux/rpm:ro" -v "$work:/work" "$signer" bash -c '
     set -euo pipefail
     for try in 1 2 3; do
       { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rpm createrepo-c gnupg python3; } >/tmp/apt.log 2>&1 && break
@@ -305,7 +305,7 @@ check() {
   "$engine" network create "$network" >/dev/null || { echo "FAIL $image: could not make a container network"; return 1; }
   "$engine" run -d --name "$tag-server-$index" --network "$network" --network-alias ardia.dev --network-alias github.com \
     --network-alias release-assets.githubusercontent.com --network-alias control.test \
-    -v "$served:/srv:ro" -v "$work/tls:/tls:ro" -v "$here/../../../packaging/linux/rpm/test-repo-server.py:/server.py:ro" \
+    -v "$served:/srv:ro" -v "$work/tls:/tls:ro" -v "$rpm_dir/test-repo-server.py:/server.py:ro" \
     "$server_image" python3 -I /server.py --root /srv --cert /tls/server.pem --key /tls/server.key >/dev/null \
     || { echo "FAIL $image: could not start the test repository"; return 1; }
   local status=0 mounts=(-v "$here/install-test-deps.sh:/install-test-deps.sh:ro")
@@ -313,9 +313,9 @@ check() {
   "$engine" run --rm --name "$tag-check-$index" --network "$network" -e GENERATED_OLDER="$generated_older" \
     "${mounts[@]}" \
     -v "$signed_new:/pkg/new.rpm:ro" -v "$signed_older:/pkg/older.rpm:ro" -v "$served/ardia.asc:/keys/ardia.asc:ro" \
-    -v "$served/keys/foreign.asc:/keys/foreign.asc:ro" -v "$here/../../../packaging/linux/rpm/ardia.repo:/expected/ardia.repo:ro" \
-    -v "$here/../../../packaging/linux/rpm/ardia-zypper.repo:/expected/ardia-zypper.repo:ro" \
-    -v "$work/tls/ca.pem:/tls/ca.pem:ro" -v "$here/../../../packaging/linux/rpm/install-check.sh:/install-check.sh:ro" \
+    -v "$served/keys/foreign.asc:/keys/foreign.asc:ro" -v "$rpm_dir/ardia.repo:/expected/ardia.repo:ro" \
+    -v "$rpm_dir/ardia-zypper.repo:/expected/ardia-zypper.repo:ro" \
+    -v "$work/tls/ca.pem:/tls/ca.pem:ro" -v "$rpm_dir/install-check.sh:/install-check.sh:ro" \
     "$image" bash /install-check.sh || status=$?
   if [ "$status" != 0 ]; then
     echo "-- test repository log"

@@ -37,8 +37,8 @@ if ($problems.Count) { throw "'$Source' is not a shippable GPUI build: $($proble
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $outRoot = (Resolve-Path -LiteralPath $Out).Path
 if (-not $Version) { $Version = & (Join-Path $PSScriptRoot "project-version.ps1") }
-$icon = Join-Path $repository "scripts\windows\engine\inputs\Ardia.ico"
-$script = Join-Path $PSScriptRoot "..\..\windows\installer\Ardia.iss"
+$icon = Join-Path $repository "engine\windows\inputs\Ardia.ico"
+$script = Join-Path $repository "packaging\windows\installer\Ardia.iss"
 
 $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("ardia-installer-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null

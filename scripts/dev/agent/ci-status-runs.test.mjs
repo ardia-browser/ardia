@@ -9,7 +9,7 @@ test("readers queued behind other watched runs wait for their turn instead of gi
   const { env, dir } = fixture(t);
   const ids = Array.from({ length: 12 }, (_, i) => 301 + i);
   for (const id of ids) {
-    writeJson(join(dir, `run-${id}.json`), { id, path: ".github/workflows/agent-check.yml", status: "completed", conclusion: "success", display_title: `old ${id}` });
+    writeJson(join(dir, `run-${id}.json`), { id, path: ".github/workflows/maintenance.yml", status: "completed", conclusion: "success", display_title: `old ${id}` });
   }
   const waits = ids.map(
     (id) =>
@@ -55,12 +55,12 @@ test("a run is read from the cache, and an older one is fetched once it's watche
   const { dir, run, calls } = fixture(t);
   const recent = run(["--run", "900"]);
   assert.equal(recent.status, 0, recent.stderr);
-  assert.match(recent.stdout, /run 900 success \.github\/workflows\/agent-check\.yml/);
-  writeJson(join(dir, "run-123.json"), { id: 123, name: "Agent check", path: ".github/workflows/agent-check.yml", status: "in_progress", conclusion: null, display_title: "old" });
+  assert.match(recent.stdout, /run 900 success \.github\/workflows\/maintenance\.yml/);
+  writeJson(join(dir, "run-123.json"), { id: 123, name: "Maintenance", path: ".github/workflows/maintenance.yml", status: "in_progress", conclusion: null, display_title: "old" });
   const older = run(["--run", "123"]);
   assert.equal(older.status, 0, older.stderr);
   assert.match(older.stdout, /run 123 in_progress/);
-  writeJson(join(dir, "run-123.json"), { id: 123, path: ".github/workflows/agent-check.yml", status: "completed", conclusion: "failure", display_title: "old" });
+  writeJson(join(dir, "run-123.json"), { id: 123, path: ".github/workflows/maintenance.yml", status: "completed", conclusion: "failure", display_title: "old" });
   const done = run(["--run", "123", "--wait", "--deadline", "30"]);
   assert.equal(done.status, 1, "a run that didn't succeed ends the wait with 1");
   assert.match(done.stdout, /run 123 failure/);
@@ -79,7 +79,7 @@ test("a wait gives up with 124 at its deadline, and an unreachable GitHub answer
 
 test("a finished run is forgotten once it was read, so the poller stops asking for it", async (t) => {
   const { env, dir, run, calls } = fixture(t);
-  const old = (id, status, conclusion) => writeJson(join(dir, `run-${id}.json`), { id, path: ".github/workflows/agent-check.yml", status, conclusion, display_title: "old" });
+  const old = (id, status, conclusion) => writeJson(join(dir, `run-${id}.json`), { id, path: ".github/workflows/maintenance.yml", status, conclusion, display_title: "old" });
   old(123, "completed", "success");
   old(456, "in_progress", null);
   assert.equal(run(["--run", "123", "--wait", "--deadline", "30"]).status, 0);
@@ -125,7 +125,7 @@ for poll in range(1, 100):
 test("runs still going are read from two lists, and each is asked for by itself only once it has finished", async (t) => {
   const { env, setRuns, calls } = fixture(t);
   const ids = Array.from({ length: 12 }, (_, i) => 601 + i);
-  const runs = (status, conclusion) => ids.map((id, i) => ({ id, path: ".github/workflows/agent-check.yml", status: status ?? (i % 2 ? "queued" : "in_progress"), conclusion, display_title: `run ${id}` }));
+  const runs = (status, conclusion) => ids.map((id, i) => ({ id, path: ".github/workflows/maintenance.yml", status: status ?? (i % 2 ? "queued" : "in_progress"), conclusion, display_title: `run ${id}` }));
   const asked = (id) => calls().filter((line) => line.endsWith(`actions/runs/${id} -i`)).length;
   const polls = () => calls().filter((line) => line.includes("status=in_progress")).length;
   setRuns(...runs(null, null));
@@ -148,7 +148,7 @@ test("runs still going are read from two lists, and each is asked for by itself 
 
 test("a run missing from both lists is finished only when its own answer says so", async (t) => {
   const { env, dir, setRuns, calls } = fixture(t);
-  const answer = (status, conclusion) => writeJson(join(dir, "run-777.json"), { id: 777, path: ".github/workflows/agent-check.yml", status, conclusion, display_title: "beyond the first 100" });
+  const answer = (status, conclusion) => writeJson(join(dir, "run-777.json"), { id: 777, path: ".github/workflows/maintenance.yml", status, conclusion, display_title: "beyond the first 100" });
   setRuns(...Array.from({ length: 100 }, (_, i) => ({ id: 9_000 + i, path: ".github/workflows/land.yml", status: "in_progress", conclusion: null })));
   answer("in_progress", null);
   let ended = null;

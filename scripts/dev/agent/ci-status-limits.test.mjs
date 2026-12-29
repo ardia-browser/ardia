@@ -18,10 +18,10 @@ test("while GitHub's API limit is spent, a wait keeps waiting instead of falling
 
 test("a spent GraphQL limit leaves REST polling running: a run wait still sees its run finish", (t) => {
   const { run, setRuns, calls } = fixture(t);
-  setRuns({ id: 900, path: ".github/workflows/agent-check.yml", status: "in_progress", conclusion: null, display_title: "x" });
+  setRuns({ id: 900, path: ".github/workflows/maintenance.yml", status: "in_progress", conclusion: null, display_title: "x" });
   const first = run(["--run", "900"], { FAKE_GH_GRAPHQL_DOWN: "1" });
   assert.equal(first.status, 0, first.stderr);
-  setRuns({ id: 900, path: ".github/workflows/agent-check.yml", status: "completed", conclusion: "success", display_title: "x" });
+  setRuns({ id: 900, path: ".github/workflows/maintenance.yml", status: "completed", conclusion: "success", display_title: "x" });
   const done = run(["--run", "900", "--wait", "--deadline", "30"], { FAKE_GH_GRAPHQL_DOWN: "1" });
   assert.equal(done.status, 0, done.stderr);
   assert.match(done.stdout, /run 900 success/);

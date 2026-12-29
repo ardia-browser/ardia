@@ -400,7 +400,7 @@ impl PickerKeys {
 }
 
 fn edited(source: &str, edits: &[(&str, String)]) -> Option<String> {
-    let mut text = source.to_owned();
+    let mut text = source.replace("\r\n", "\n");
     for (from, to) in edits {
         if text.matches(from).count() != 1 {
             return None;

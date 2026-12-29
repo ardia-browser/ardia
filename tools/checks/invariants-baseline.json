@@ -184,6 +184,8 @@
     "crates/platform/src/lib.rs": 2,
     "crates/profile/Cargo.toml": 1,
     "crates/profile/src/lib.rs": 1,
+    "crates/shell-migration/src/fsafe.rs": 2,
+    "crates/shell-migration/src/fsafe/unix.rs": 5,
     "crates/state/Cargo.toml": 1,
     "crates/state/src/persistence/mod.rs": 1,
     "crates/sync/Cargo.toml": 1,
@@ -231,12 +233,14 @@
     },
     "missing_safety_doc": {
       "crates/app-host/src/lib.rs": 1,
+      "crates/engine-ffi/src/lib.rs": 1,
       "crates/engine/src/desktop.rs": 2,
       "crates/engine/src/engine_api.rs": 1,
       "crates/engine/src/linux.rs": 1,
       "crates/engine/src/loader/mod.rs": 3,
       "crates/engine/src/macos/mod.rs": 9,
-      "crates/engine/src/windows.rs": 1
+      "crates/engine/src/windows.rs": 1,
+      "crates/import-ffi/src/lib.rs": 1
     }
   },
   "testOnlyItems": [

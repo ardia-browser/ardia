@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browsingPlan, checkProfraw, driveBrowsing, driveSuite, PROFRAW_NAME, serve, suitePage, TRAINING_ARGS } from "../../../scripts/benchmarks/desktop/pgo-train.mjs";
-import { connect, launchArgs, launchEnv, RUN_TO_END, scoreFromMetrics } from "../../../scripts/benchmarks/desktop/speedometer.mjs";
+import { browsingPlan, checkProfraw, driveBrowsing, driveSuite, PROFRAW_NAME, serve, suitePage, TRAINING_ARGS } from "../../../scripts/perf/desktop/pgo-train.mjs";
+import { connect, launchArgs, launchEnv, RUN_TO_END, scoreFromMetrics } from "../../../scripts/perf/desktop/speedometer.mjs";
 
 export const mix = { speedometer: 50, motionmark: 20, jetstream: 20, browsing: 10 };
 export const suites = {

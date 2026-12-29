@@ -22,4 +22,4 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ${{ inputs.out_dir }}
-        key: ${{ runner.os == 'Windows' && 'gpui-ubo-win-v2-' || 'gpui-ubo-v2-' }}${{ hashFiles('crates/app/resources/ubo.sh', 'scripts/build/ubo/seed.mjs') }}
+        key: ${{ runner.os == 'Windows' && 'desktop-ubo-win-v2-' || 'desktop-ubo-v2-' }}${{ hashFiles('crates/app/resources/ubo.sh', 'scripts/build/ubo/seed.mjs') }}

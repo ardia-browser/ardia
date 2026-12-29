@@ -32,7 +32,7 @@ const sharedHelpers =
   /^crates\/(fs\/src|state\/src\/persistence|sync\/src\/store\/durable|app\/src\/(state_files|private_folder|secrets|os_secrets|spawn|plugins\/(secrets|folders|os_fs)))[/.]/;
 const maxCandidates = 4;
 const standardMethods = new Set(
-  "all any append apply as_bytes as_mut as_ref as_str borrow borrow_mut build bytes call chars clear clone close cloned collect contains contains_key copied count default drain drop entry enter eq err exists expect extend filter find finish first flush fmt from get get_mut get_or_init hash id insert into is_empty is_file is_dir is_none is_some iter iter_mut join key keys kill last len load lock map metadata name new next notify ok open output parse path pop position push read recv remove replace reset resize retain run seek send set size sort spawn split start state status stop store swap sync take text then title to_string trim try_lock update url value values wait wake with write".split(" "),
+  "all any append apply as_bytes as_mut as_ref as_str borrow borrow_mut build bytes call chars child clear clone close cloned collect contains contains_key copied count default drain drop entry enter eq err exists expect extend filter find finish first flush fmt from get get_mut get_or_init hash id insert into is_empty is_file is_dir is_none is_some iter iter_mut join key keys kill last len load lock map metadata name new next notify ok open output parse path pop position push read recv remove replace reset resize retain run seek send set size sort spawn split start state status stop store swap sync take text then title to_string trim try_lock update url value values wait wake with write".split(" "),
 );
 
 class Stopped extends Error {
@@ -214,7 +214,7 @@ function parseUses(text) {
       return;
     }
     const [target, alias] = path.split(/\s+as\s+/);
-    const segments = target.replace(/\s+/g, "").replace(/::self$/, "").split("::");
+    const segments = target.replace(/\s+/g, "").replace(/^::/, "").replace(/::self$/, "").split("::");
     for (const list of isPublic ? [{ names, globs }, shared] : [{ names, globs }]) {
       if (segments.at(-1) === "*") list.globs.push(segments.slice(0, -1));
       else list.names.set(alias?.trim() ?? segments.at(-1), segments);
@@ -520,7 +520,10 @@ class Workspace {
 
   basesOf(entry, path) {
     const named = this.crateNamed(path[0]);
-    if (named) return [[named, ...path.slice(1)]];
+    if (named) {
+      const local = entry.paths.map((own) => [entry.crate, ...own, ...path]).filter((base) => this.modules.has(base.join("/")));
+      return [...local, [named, ...path.slice(1)]];
+    }
     if (path[0] === "crate") return [[entry.crate, ...path.slice(1)]];
     const up = path.findIndex((part) => part !== "super" && part !== "self");
     const rest = up === -1 ? [] : path.slice(up);
@@ -686,7 +689,7 @@ class Workspace {
   }
 
   targets(call) {
-    if (!this.byName.has(call.name)) return [];
+    if (!this.byName.has(call.name) && (!call.entry.uses.names.has(call.name) || this.receiver(call) !== null)) return [];
     call.resolved ??= this.resolve(call).filter((target) => call.entry.platform & target.entry.platform);
     return call.resolved;
   }
@@ -754,7 +757,10 @@ function reallyBlocks(workspace, fn, site, call) {
   const { entry } = fn;
   if (call.background || /^\s*\.await\b/.test(entry.text.slice(site.end, site.end + 40))) return false;
   const receiver = workspace.receiver(call);
-  if (receiver === null) return call.name !== "keychain";
+  if (receiver === null) {
+    if (/^fs::/.test(entry.text.slice(site.start, site.end)) && workspace.targets(call).some((target) => target.entry.crate === "crates/fs")) return false;
+    return call.name !== "keychain";
+  }
   const bound = boundText(fn, entry.text.slice(...receiver).trim(), call.start).replace(/"(?:[^"\\]|\\.)*"/g, '""');
   if (/^is_(file|dir|symlink)$/.test(call.name)) return !/metadata\(|Metadata\b|file_type\(|FileType\b|^(?:[\w.]*\.)?(?:meta|metadata|file_type)\b(?!\()/.test(bound);
   if (/^(status|output)$/.test(call.name)) return /Command|\b(cmd|command)\b/.test(bound);

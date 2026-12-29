@@ -129,7 +129,7 @@ export function fixture(t) {
   const calls = () => (existsSync(env.FAKE_GH_LOG) ? readFileSync(env.FAKE_GH_LOG, "utf8").split("\n").filter(Boolean) : []);
   t.after(() => endCiStatusWatchers(scratch));
   setPrs(pr(7));
-  setRuns({ id: 900, name: "Agent check", path: ".github/workflows/agent-check.yml", display_title: "agent-check x", status: "completed", conclusion: "success", event: "workflow_dispatch", head_branch: "main", html_url: "https://example.invalid/runs/900" });
+  setRuns({ id: 900, name: "Maintenance", path: ".github/workflows/maintenance.yml", display_title: "agent-check x", status: "completed", conclusion: "success", event: "workflow_dispatch", head_branch: "main", html_url: "https://example.invalid/runs/900" });
   return { env, dir, setPrs, setPrsIn, setPartialAnswer, setRuns, run, calls };
 }
 

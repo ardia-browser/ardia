@@ -80,7 +80,7 @@ def main():
         return
     before = record(src, paths)
     env = dict(os.environ, AC_CHROMIUM_BUILD=a.build_root, CHROMIUM_SRC=str(src))
-    locked = str(REPO / "scripts" / "agent" / "locked")
+    locked = str(REPO / "scripts" / "dev" / "agent" / "locked")
     for command in ([sys.executable, "-B", str(WIN / "series_win.py"), "rewind"], [str(WIN / "04-series.sh"), "--apply"]):
         result = subprocess.run([locked, "chromium", "--", *command], env=env)
         if result.returncode:

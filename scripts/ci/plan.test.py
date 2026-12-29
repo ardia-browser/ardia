@@ -127,10 +127,15 @@ class MacosLintTest(unittest.TestCase):
 
     def test_every_scripts_lib_helper_a_package_workflow_triggers_on_is_a_package_build_input(self):
         for platform in ("linux", "windows"):
-            workflow = (planner.ROOT / f".github/workflows/{platform}.yml").read_text()
-            triggers = workflow.split("\n  push:")[0]
-            helpers = re.findall(r'^ +- "(scripts/lib/[^"*]+)"$', triggers, re.MULTILINE)
+            workflow = f".github/workflows/_os-{platform}.yml"
+            _, build = planner.package_rules(platform)
+            helpers = [path for path in build if path.startswith("scripts/lib/")]
             self.assertIn("scripts/lib/instance.mjs", helpers, platform)
+            helpers.extend(re.findall(r"scripts/lib/[\w.-]+", (planner.ROOT / workflow).read_text()))
+            classify = """import { plan } from './scripts/ci/plan.mjs';
+console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[process.argv[1]])));"""
+            result = subprocess.check_output(["node", "--input-type=module", "-e", classify, platform, workflow, *helpers], cwd=planner.ROOT)
+            self.assertEqual(json.loads(result), [True] * (len(helpers) + 1))
             for helper in helpers:
                 self.assertTrue(planner.package_depth(platform, [helper])["build"], f"{platform}: {helper}")
         self.assertTrue(planner.package_depth("linux", ["scripts/lib/cargo-path.sh"])["build"])

@@ -135,10 +135,6 @@ test("the ci nextest profile stops a hung test and the whole run well before any
 test("every CI nextest run uses the ci profile, keeps its config in the checkout and fails before its job times out", (t) => {
   const profile = ciProfile(read(CONFIG));
   const invocations = nextestInvocations();
-  assert.deepEqual(
-    [...new Set(invocations.map(({ file, id }) => `${file}:${id}`))],
-    [".github/workflows/mobile-core.yml:rust", ".github/workflows/rust.yml:core-linux", ".github/workflows/rust.yml:core-windows"],
-  );
   assert.deepEqual(invocations.flatMap((invocation) => invocationProblems(invocation, profile)), []);
   for (const { file, id, workflow, job } of invocations) {
     assert.ok(checkoutKeeps(t, job, CONFIG), `${file} job ${id} sparse checkout drops ${CONFIG}`);
@@ -228,50 +224,4 @@ test("triggersOn accepts any ungated disjunctive paths-filter branch and rejects
     ),
     ["changes filter rust"],
   );
-});
-
-test("rust.yml disables dev and test debuginfo and incremental bloat and prunes transient artifacts before saving core-rs target caches", () => {
-  const workflow = YAML.parse(read(".github/workflows/rust.yml"));
-  assert.equal(workflow.env?.CARGO_INCREMENTAL, "0");
-  assert.equal(workflow.env?.CARGO_PROFILE_DEV_DEBUG, "0");
-  assert.equal(workflow.env?.CARGO_PROFILE_TEST_DEBUG, "0");
-  for (const id of ["core-linux", "core-linux-exports", "core-macos", "core-windows"]) {
-    const step = workflow.jobs[id].steps.find((item) => item.name === "Record cached source timestamps");
-    assert.ok(step?.run, `${id} records source timestamps before cache save`);
-    assert.match(step.run, /rm -rf target\/debug\/incremental/, `${id} prunes incremental dirs`);
-    assert.match(step.run, /target\/doc/, `${id} prunes doc dirs`);
-    const save = workflow.jobs[id].steps.find((item) => item.uses?.startsWith("actions/cache/save@") && item.with?.path?.includes("target"));
-    assert.ok(save, `${id} saves target`);
-    const restore = workflow.jobs[id].steps.find((item) => item.uses?.startsWith("actions/cache/restore@") && item.with?.path?.includes("target"));
-    assert.match(restore.with.key, /-v3-/, `${id} restores bumped v3 target cache`);
-    assert.match(save.with.key, /-v3-|cache-primary-key/, `${id} saves bumped v3 target cache`);
-    if (id === "core-windows") {
-      assert.match(step.run, /-name '\*\.pdb'/, "core-windows prunes pdb sidecars before cache save");
-      assert.match(step.run, /-name '\*\.ilk'/, "core-windows prunes ilk sidecars before cache save");
-      assert.match(step.run, /-name '\*\.exp'/, "core-windows prunes exp sidecars before cache save");
-      assert.match(step.run, /-delete\b/, "core-windows deletes matched sidecars before cache save");
-    }
-  }
-});
-
-test("rust.yml checks the Windows workspace without linking unused test binaries and keeps core-macos focused on Apple/Swift", () => {
-  const { jobs } = YAML.parse(read(".github/workflows/rust.yml"));
-  const winRun = jobs["core-windows"].steps.find((item) => item.name === "Test and release static libraries")?.run ?? "";
-  assert.match(winRun, /cargo check --locked --workspace --all-targets --all-features/);
-  assert.doesNotMatch(winRun, /cargo nextest run[^\n]*--no-run/);
-  assert.match(winRun, /cargo nextest run --locked --all-features -p shell-migration -p update-verify --config-file \.\.\/\.\.\/\.config\/nextest\.toml --profile ci/);
-  assert.match(winRun, /cargo build --locked --release -p engine-ffi -p ardia-update-ffi -p import-ffi(?:\s|$)/);
-  assert.doesNotMatch(winRun, /cargo build[^\n]*\bardia-apple-ffi\b/, "core-windows skips compiling the Apple-only static library in release mode");
-  for (const id of ["core-macos", "core-windows"]) {
-    const steps = jobs[id].steps;
-    const startIdx = steps.findIndex((item) => item.name === "Start Toolchain");
-    const cacheIdx = steps.findIndex((item) => item.id === "cache");
-    const joinIdx = steps.findIndex((item) => item.name === "Toolchain");
-    assert.ok(startIdx >= 0 && startIdx < cacheIdx && cacheIdx < joinIdx, `${id} overlaps Rust toolchain setup with target cache restore`);
-  }
-  const macSteps = jobs["core-macos"].steps;
-  assert.equal(macSteps.some((item) => item.uses?.startsWith("actions/setup-node@")), false, "core-macos does not need Node once hostile inputs run on Linux");
-  const buildStep = macSteps.find((item) => item.run?.includes("ardia-apple-ffi"));
-  assert.ok(buildStep, "core-macos builds ardia-apple-ffi");
-  assert.doesNotMatch(buildStep.run, /\bimport-ffi\b/, "core-macos skips import-ffi now that Rust C-ABI import checks run on Linux");
 });

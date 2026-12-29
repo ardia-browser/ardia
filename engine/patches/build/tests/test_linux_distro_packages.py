@@ -20,8 +20,9 @@ from unittest import mock
 import xml.etree.ElementTree as ElementTree
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
-LINUX = REPO / 'scripts/linux'
-ARCH = LINUX / 'arch'
+LINUX = REPO / 'scripts/build/linux'
+PACKAGING = REPO / 'packaging/linux'
+ARCH = PACKAGING / 'arch'
 ELF = pathlib.Path(shutil.which('true') or '/usr/bin/true')
 DIGEST = 'ab' * 32
 
@@ -336,7 +337,7 @@ class RpmRepositoryTests(unittest.TestCase):
     RELEASES = 'https://github.com/ardia-browser/ardia/releases'
 
     def repository(self, name):
-        lines = (LINUX / 'rpm' / name).read_text().splitlines()
+        lines = (PACKAGING / 'rpm' / name).read_text().splitlines()
         self.assertEqual(lines[0], '[ardia]')
         return dict(line.split('=', 1) for line in lines[1:])
 
@@ -360,12 +361,12 @@ class RpmRepositoryTests(unittest.TestCase):
 
     def test_the_site_serves_the_packaged_repository_files_and_the_committed_key(self):
         for name in ('ardia.repo', 'ardia-zypper.repo', 'ardia.asc'):
-            self.assertEqual((self.SITE / name).read_bytes(), (LINUX / 'rpm' / name).read_bytes(), name)
+            self.assertEqual((self.SITE / name).read_bytes(), (PACKAGING / 'rpm' / name).read_bytes(), name)
 
     @unittest.skipUnless(shutil.which('gpg'), 'gpg')
     def test_every_committed_key_is_an_rsa_4096_signing_key_that_never_expires(self):
         with tempfile.TemporaryDirectory() as home:
-            listing = run('gpg', '--homedir', home, '--batch', '--with-colons', '--show-keys', LINUX / 'rpm/ardia.asc').stdout
+            listing = run('gpg', '--homedir', home, '--batch', '--with-colons', '--show-keys', PACKAGING / 'rpm/ardia.asc').stdout
         keys = [line.split(':') for line in listing.splitlines() if line.startswith('pub:')]
         self.assertGreaterEqual(len(keys), 1)
         for key in keys:
@@ -391,7 +392,7 @@ class RpmRepositoryTests(unittest.TestCase):
         self.assertIsNotNone(exact)
         self.assertIn(f'error_page 404 =302 {self.RELEASES}/latest/download/ardia-rpm-repodata-repomd.xml;', exact[1])
         self.assertIn('mirror /_rpm_repo_check;', exact[1])
-        server = (LINUX / 'rpm/test-repo-server.py').read_text()
+        server = (PACKAGING / 'rpm/test-repo-server.py').read_text()
         self.assertIn(f"NAME = re.compile(r'{names.pattern}')", server)
 
     def test_nginx_sends_zypper_which_ignores_xml_base_to_the_release_of_the_package(self):
@@ -409,8 +410,8 @@ class RpmRepositoryTests(unittest.TestCase):
     def test_every_rpm_repository_tool_takes_the_version_grammar_package_py_builds(self):
         grammar = packaging_version_pattern().pattern.removeprefix('^').removesuffix('$')
         for script in ('rpm/test-repo-server.py', 'rpm/repodata.py'):
-            self.assertIn(f"VERSION = re.compile(r'{grammar}')", (LINUX / script).read_text(), script)
-        self.assertIn(f'[[ "$version" =~ ^{grammar}$ ]]', (LINUX / 'rpm/sign-release.sh').read_text())
+            self.assertIn(f"VERSION = re.compile(r'{grammar}')", (PACKAGING / script).read_text(), script)
+        self.assertIn(f'[[ "$version" =~ ^{grammar}$ ]]', (PACKAGING / 'rpm/sign-release.sh').read_text())
 
     def test_the_repository_check_counts_only_the_client_kind(self):
         check = re.search(r'location = /_rpm_repo_check \{(.*?)\n  \}', self.NGINX, re.S)[1]
@@ -427,17 +428,17 @@ class RpmRepositoryTests(unittest.TestCase):
     def test_a_new_key_is_rsa_4096_and_its_private_half_is_private(self):
         with tempfile.TemporaryDirectory() as scratch:
             folder = pathlib.Path(scratch)
-            result = run(LINUX / 'rpm/new-signing-key.sh', '--public', folder / 'a.asc', '--public', folder / 'b.asc', '--private', folder / 'key.asc')
+            result = run(PACKAGING / 'rpm/new-signing-key.sh', '--public', folder / 'a.asc', '--public', folder / 'b.asc', '--private', folder / 'key.asc')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((folder / 'key.asc').stat().st_mode & 0o777, 0o600)
             self.assertIn('BEGIN PGP PRIVATE KEY BLOCK', (folder / 'key.asc').read_text())
             self.assertEqual((folder / 'a.asc').read_bytes(), (folder / 'b.asc').read_bytes())
             self.assertRegex(result.stdout, r'(?m)^fingerprint [0-9A-F]{40}$')
-            again = run(LINUX / 'rpm/new-signing-key.sh', '--public', folder / 'c.asc', '--private', folder / 'key.asc')
+            again = run(PACKAGING / 'rpm/new-signing-key.sh', '--public', folder / 'c.asc', '--private', folder / 'key.asc')
             self.assertNotEqual(again.returncode, 0)
             self.assertIn('already exists', again.stderr)
             self.assertFalse((folder / 'c.asc').exists())
-            same = run(LINUX / 'rpm/new-signing-key.sh', '--public', folder / 'same.asc', '--private', f'{folder}/./same.asc')
+            same = run(PACKAGING / 'rpm/new-signing-key.sh', '--public', folder / 'same.asc', '--private', f'{folder}/./same.asc')
             self.assertNotEqual(same.returncode, 0)
             self.assertIn('is both the public and the private', same.stderr)
             self.assertEqual(sorted(path.name for path in folder.iterdir()), ['a.asc', 'b.asc', 'key.asc'])
@@ -454,7 +455,7 @@ class RpmRepositoryTests(unittest.TestCase):
             keys = folder / 'keys'
             keys.mkdir()
             (keys / 'first.asc').write_text('the committed key\n')
-            result = subprocess.run([str(LINUX / 'rpm/new-signing-key.sh'), '--public', str(keys / 'first.asc'), '--public', str(keys / 'second.asc'),
+            result = subprocess.run([str(PACKAGING / 'rpm/new-signing-key.sh'), '--public', str(keys / 'first.asc'), '--public', str(keys / 'second.asc'),
                                      '--private', str(keys / 'private.asc')], capture_output=True, text=True, timeout=120,
                                     env={**os.environ, 'PATH': f'{shims}:{os.environ["PATH"]}'})
             self.assertNotEqual(result.returncode, 0)
@@ -629,7 +630,7 @@ class FlatpakTests(unittest.TestCase):
             commit = 'c' * 40
             result = run(sys.executable, LINUX / 'linux_formats.py', 'flathub', '--version', '0.2.49', '--sha256', DIGEST, '--out', scratch, '--screenshots-ref', commit)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f'/ardia/{commit}/scripts/linux/flathub/screenshots/', (pathlib.Path(scratch) / 'dev.ardia.Ardia.metainfo.xml').read_text())
+            self.assertIn(f'/ardia/{commit}/packaging/linux/flathub/screenshots/', (pathlib.Path(scratch) / 'dev.ardia.Ardia.metainfo.xml').read_text())
             for branch in ('main', 'c' * 12, 'v0.2'):
                 result = run(sys.executable, LINUX / 'linux_formats.py', 'flathub', '--version', '0.2.49', '--sha256', DIGEST, '--out', scratch, '--screenshots-ref', branch)
                 self.assertNotEqual(result.returncode, 0, branch)

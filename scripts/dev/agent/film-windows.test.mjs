@@ -9,10 +9,10 @@ import { fileURLToPath } from "node:url";
 import "../../lib/scratch-git.mjs";
 
 const script = fileURLToPath(new URL("./film-windows", import.meta.url));
-const driver = readFileSync(new URL("../../build/windows/film-windows.ps1", import.meta.url), "utf8");
+const driver = readFileSync(new URL("../film-windows.ps1", import.meta.url), "utf8");
 const secondDisplay = fileURLToPath(new URL("../../build/windows/second-display.ps1", import.meta.url));
-const workflow = readFileSync(new URL("../../../.github/workflows/film-windows.yml", import.meta.url), "utf8");
-const engineCi = readFileSync(new URL("../../../.github/workflows/engine-ci.yml", import.meta.url), "utf8");
+const workflow = readFileSync(new URL("../../../.github/workflows/maintenance.yml", import.meta.url), "utf8").split("\n  film:")[1].split("\n  merged:")[0];
+const engineCi = readFileSync(new URL("../../../.github/workflows/engine.yml", import.meta.url), "utf8");
 const python = (body, ...args) => {
   const code = `
 import importlib.machinery, importlib.util, json, pathlib, sys
@@ -87,6 +87,9 @@ test("the Windows driver runs every step the script accepts, and no other", () =
 });
 
 test("each side runs the engine its own commit pins, read before the engine is fetched", () => {
+  assert.match(workflow, /^            \/scripts\/dev\/film-windows\.ps1$/m);
+  assert.match(workflow, /gh run download \$build.run --name unsigned-windows-x64/);
+  assert.doesNotMatch(workflow, /ardia_app_host\.dll\.zst/);
   const pinned = workflow.indexOf("contents/engine/windows/prebuilt.json?ref=$($build.sha)");
   assert.ok(pinned > 0 && pinned < workflow.indexOf("fetch-engine.ps1 -Cpu"));
 });
@@ -100,7 +103,7 @@ test("filming a branch runs main's workflow and driver, never the branch's own",
     assert.equal(done.status, 0, done.stderr);
     return done.stdout.trim();
   };
-  const files = [".github/workflows/film-windows.yml", "scripts/dev/film-windows.ps1"];
+  const files = [".github/workflows/maintenance.yml", "scripts/dev/film-windows.ps1"];
   const write = (text) => files.forEach((file) => writeFileSync(join(clone, file), text));
   const commit = (...asked) => ran("python3", ["-c", `
 import importlib.machinery, importlib.util, os, sys
@@ -122,7 +125,7 @@ print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {"engine": {}} if
   git(clone, "add", ".");
   git(clone, "commit", "-qm", "main without a recorder");
   git(clone, "push", "-q", "origin", "main");
-  assert.match(commit().stderr, /main has no \.github\/workflows\/film-windows\.yml yet/);
+  assert.match(commit().stderr, /main has no \.github\/workflows\/maintenance\.yml yet/);
   write("an older recorder");
   git(clone, "add", ".");
   git(clone, "commit", "-qm", "main with an older recorder");
@@ -291,7 +294,7 @@ test("two displays are asked for by name, and nothing else is a number of displa
 });
 
 test("a second display is added before the driver measures the screen, and never outside GitHub's own machines", () => {
-  const order = [".displays -eq 2) { & (Join-Path $PSScriptRoot \"second-display.ps1\") }", "$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds", "Start-Process $exe -RedirectStandardInput"].map((part) => driver.indexOf(part));
+  const order = [".displays -eq 2) { & (Join-Path $PSScriptRoot \"..\\build\\windows\\second-display.ps1\") }", "$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds", "Start-Process $exe -RedirectStandardInput"].map((part) => driver.indexOf(part));
   assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), order.join());
   const source = readFileSync(secondDisplay, "utf8");
   const steps = ["github-hosted", "Invoke-WebRequest", "$found -ne $sha256", "Expand-Archive", '$signed.Status -ne "Valid"', "[RootDevice]::Install("].map((part) => source.indexOf(part));
@@ -328,11 +331,11 @@ const engineOf = (run, artifacts) => python(`
 answers = json.loads(sys.argv[1])
 film.api = lambda path: answers["artifacts" if "/artifacts" in path else "run"]
 print(json.dumps(film.engine_of(7)))
-`, JSON.stringify({ run: { id: 7, head_sha: "abc", path: ".github/workflows/engine-ci.yml", event: "workflow_dispatch", head_repository: { full_name: "ardia-browser/ardia" }, ...run }, artifacts: { artifacts } }));
+`, JSON.stringify({ run: { id: 7, head_sha: "abc", path: ".github/workflows/engine.yml", event: "workflow_dispatch", head_repository: { full_name: "ardia-browser/ardia" }, ...run }, artifacts: { artifacts } }));
 
 test("an engine comes only from an Engine CI run started by hand here that still has one", () => {
   assert.deepEqual(JSON.parse(engineOf({}, [{ expired: false }]).stdout), { run: 7, sha: "abc" });
-  for (const run of [{ path: ".github/workflows/windows.yml" }, { event: "pull_request" }, { head_repository: { full_name: "someone/ardia" } }]) {
+  for (const run of [{ path: ".github/workflows/ci.yml" }, { event: "pull_request" }, { head_repository: { full_name: "someone/ardia" } }]) {
     const refused = engineOf(run, [{ expired: false }]);
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /isn't an Engine CI run someone started by hand/);
@@ -438,7 +441,7 @@ test("only the step that downloads gets the token, and it takes an engine only f
   const [download, film] = [workflow.indexOf("- name: Ardia and its engine"), workflow.indexOf("- name: Film\n")];
   assert.ok(download < workflow.indexOf("GH_TOKEN") && workflow.indexOf("GH_TOKEN") < film);
   const fetched = workflow.indexOf("gh run download $build.engine.run");
-  for (const rule of ['$run.path -ne ".github/workflows/engine-ci.yml"', '$run.event -ne "workflow_dispatch"', "$run.head_repository.full_name -ne $env:GH_REPO", "$run.head_sha -ne $build.engine.sha"]) {
+  for (const rule of ['$run.path -ne ".github/workflows/engine.yml"', '$run.event -ne "workflow_dispatch"', "$run.head_repository.full_name -ne $env:GH_REPO", "$run.head_sha -ne $build.engine.sha"]) {
     assert.ok(workflow.includes(rule) && workflow.indexOf(rule) < fetched, rule);
   }
 });
@@ -458,7 +461,7 @@ test("the film starts only after the running Ardia showed the engine and the ext
   assert.match(driver, /\$ownTempWithoutShortNames = Join-Path \(\[Environment\]::GetFolderPath\("LocalApplicationData"\)\) "Temp"/, "the engine loads no extension from a short path, and Ardia turns control off in a folder others can write to");
   assert.match(workflow, /"ENGINE_HASH=\$\(\(Get-FileHash -LiteralPath "\$engine\/chrome\.dll"/);
   assert.match(workflow, /-EngineHash \$env:ENGINE_HASH -Extension "\$env:EXTENSION"/);
-  assert.match(workflow, /assemble\.ps1 -Engine \$engine /);
+  assert.match(workflow, /windows-script\.ps1 assemble\) -Engine \$engine /);
 });
 
 test("the driver works out an extension's id from its key as Chromium does", { skip: spawnSync("pwsh", ["-v"]).error && "needs pwsh" }, () => {
@@ -470,7 +473,7 @@ test("the driver works out an extension's id from its key as Chromium does", { s
 
 test("a Windows film gets the pinned ffmpeg, checked, or the same version from Chocolatey, and stops with any other", { skip: windows && "drives bash stubs" }, (t) => {
   const step = workflow.match(/ {6}- name: Tools\n[^]*?\n {8}run: \|\n((?: {10}.*\n)+)/);
-  assert.match(step[0], /^ {10}FFMPEG: "\d+\.\d+"\n {10}FFMPEG_SHA256: [0-9a-f]{64}$/m);
+  assert.match(step[0], /^ {10}FFMPEG: '\d+\.\d+'\n {10}FFMPEG_SHA256: [0-9a-f]{64}$/m);
   const run = ({ content = "archive", has = "zstd", offline = false, version = "7.3" } = {}) => {
     const dir = scratch(t);
     const chocolatey = join(dir, "chocolatey");
@@ -506,7 +509,7 @@ test("a Windows film gets the pinned ffmpeg, checked, or the same version from C
   assert.deepEqual([offline.ok, offline.log, offline.path], [true, [install], ["TEMP/chocolatey"]], offline.said);
   assert.match(offline.said, /::warning::/);
   for (const from of [{}, { offline: true }]) assert.equal(run({ ...from, version: "7.31" }).ok, false, "another version stops the film");
-  assert.equal(run({ has: "" }).log[0], "choco install -y zstandard --no-progress --limit-output");
+  assert.equal(run({ has: "" }).log[0], download);
 });
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`../../../crates/state/tests/fixtures/${name}.json`, import.meta.url), "utf8"));

@@ -40,7 +40,7 @@ For update films, pass the same --release-version VERSION (such as 0.2.50 or 0.2
 This sets ARDIA_RELEASE_VERSION for the build and keeps each version separate from other versions and dev builds.
 Run one pair per job: Agent check uploads only one build per side.
 
-A fix in the Linux engine: start a build of its branch by hand (scripts/dev/agent/start-workflow engine-ci.yml --ref BRANCH, about 3 minutes, kept
+A fix in the Linux engine: start a build of its branch by hand (scripts/dev/agent/start-workflow engine.yml --ref BRANCH, about 3 minutes, kept
 for 3 days), then add --engine and the number of that run to find here and to after on the runner. find checks that the run is
 one of those and prints its engine as another --download. after checks the engine against its checksum and against the engine
 sources of the filmed checkout, and unpacks it to DIR/engine, the folder scripts/build/linux/package.py takes as --out. An engine
@@ -54,17 +54,18 @@ scripts/dev/agent/ and .agents/ don't count: put your film script there, and cha
 read a file from there after all isn't kept. Only runs of main's Agent check workflow count, and a download that is missing,
 incomplete or altered is built again instead."""
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]
+_HERE = pathlib.Path(__file__).resolve()
+ROOT = _HERE.parents[3] if len(_HERE.parents) > 3 else _HERE.parent
 REPO = "ardia-browser/ardia"
 WORKFLOW = ".github/workflows/agent-check.yml"
-ENGINE_WORKFLOW = ".github/workflows/engine-ci.yml"
+ENGINE_WORKFLOW = ".github/workflows/engine.yml"
 BUILD = ("scripts/build/linux/build.sh", "app-lib", "--cpu", "x64", "--native", "--profile", "ci-package")
 BUILD_ENV = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_CI_PACKAGE_OPT_LEVEL": "2"}
 AMBIENT = re.compile(r"RUSTFLAGS|RUSTC.*|FAST_CI|ARDIA(CORE)?_.*|GPUI_.*|MACOSX_DEPLOYMENT_TARGET|CARGO_(INCREMENTAL|ENCODED_RUSTFLAGS|BUILD_.*|PROFILE_.*|TARGET_.*_(RUSTFLAGS|LINKER))")
 PACKAGE = ROOT / "scripts/build/linux/package.py"
 TIME_TO_START = datetime.timedelta(hours=2)
 DEADLINE = pathlib.Path(__file__).resolve().parent / "deadline"
-GIT_FETCH = pathlib.Path(__file__).resolve().parents[2] / "lib/git-fetch"
+GIT_FETCH = (_HERE.parents[2] if len(_HERE.parents) > 2 else _HERE.parent) / "lib/git-fetch"
 SECONDS = {"gh": 30, "git": 300, GIT_FETCH: 420}
 LONGEST_STEP = 1800
 FILM_ONLY = ("film/", "scripts/dev/agent/", ".agents/")
@@ -168,7 +169,9 @@ def from_main(artifact, name, now):
 
 
 def by_agent_check(run):
-    return json.loads(output("gh", "api", f"repos/{REPO}/actions/runs/{run}"))["path"].split("@")[0] == WORKFLOW
+    info = json.loads(output("gh", "api", f"repos/{REPO}/actions/runs/{run}"))
+    return (info["path"].split("@")[0] == WORKFLOW and info["event"] == "workflow_dispatch"
+            and info["display_title"].startswith("agent-check "))
 
 
 def find(name):
@@ -235,7 +238,14 @@ def unpack_engine(run, out):
     for old in (engine, opened):
         shutil.rmtree(old, ignore_errors=True)
     with tarfile.open(archive) as packed:
-        packed.extractall(opened, filter="data")
+        if hasattr(tarfile, "data_filter"):
+            packed.extractall(opened, filter="data")
+        else:
+            for member in packed:
+                if not (member.isdir() or member.isfile()) or not (opened / member.name).resolve().is_relative_to(opened.resolve()):
+                    raise Problem(f"unsafe archive entry: {member.name}")
+                member.mode &= 0o755
+                packed.extract(member, opened)
     browsers = [path for path in opened.rglob("chrome") if path.is_file()]
     if len(browsers) != 1:
         raise Problem(f"{archive.name} holds {len(browsers)} browsers, not one")

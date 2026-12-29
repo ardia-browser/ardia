@@ -579,9 +579,7 @@ fn the_search_bars_own_shortcut_opens_and_closes_it(cx: &mut gpui::TestAppContex
         cx.update(|cx| shell.toggle_little_search(None, cx));
         cx.run_until_parked();
         let windows = cx.windows().into_iter();
-        windows
-            .filter(|w| ui::little_search::is_bar(*w))
-            .count()
+        windows.filter(|w| ui::little_search::is_bar(*w)).count()
     };
     assert_eq!([(); 4].map(|()| open_after_a_press()), [1, 0, 1, 0]);
 }
@@ -793,9 +791,9 @@ fn the_intro_handoff_never_activates_ardia_even_once_the_intro_has_closed(
 ) {
     use engine::{BrowserEngine, MockBrowserEngine};
     use state::ids::IdGen;
+    use std::sync::Arc;
     use ui::UiHost;
     use ui::host::UtilityWindowKind;
-    use std::sync::Arc;
 
     struct Blank;
     impl gpui::Render for Blank {
@@ -866,9 +864,9 @@ fn the_intro_closing_while_active_hands_activation_to_onboarding_over_the_browse
 ) {
     use engine::{BrowserEngine, MockBrowserEngine};
     use state::ids::IdGen;
+    use std::sync::Arc;
     use ui::UiHost;
     use ui::host::UtilityWindowKind;
-    use std::sync::Arc;
 
     struct Blank;
     impl gpui::Render for Blank {
@@ -931,8 +929,8 @@ fn the_intro_closing_while_active_hands_activation_to_onboarding_over_the_browse
 fn closing_a_little_ardia_placeholder_stops_counting_it_as_floating(cx: &mut gpui::TestAppContext) {
     use engine::{BrowserEngine, MockBrowserEngine};
     use state::ids::IdGen;
-    use ui::sidebar::strip_drag::{note_window_floating, window_floating};
     use std::sync::Arc;
+    use ui::sidebar::strip_drag::{note_window_floating, window_floating};
 
     let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
         "little-placeholder",
@@ -1300,8 +1298,8 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
     use std::sync::Arc;
 
     use engine::{BrowserEngine, MockBrowserEngine};
-    use ui::keybindings::{RunCommand, RunReservedCommand};
     use gpui::{InteractiveElement as _, ParentElement as _};
+    use ui::keybindings::{RunCommand, RunReservedCommand};
 
     use crate::ShellEffect;
 

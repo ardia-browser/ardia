@@ -42,16 +42,16 @@ test("a green PR with auto-merge on and nothing open isn't stalled", () => {
 });
 
 test("each thing that holds a PR is named", () => {
-  const reasons = shepherd.stalledReasons(pr({ base: "stack/a", mergeable: "CONFLICTING", threads: 2 }), { state: "failure", reasons: ["Failed: GPUI / GPUI crates"] }, "main", { outcome: "refused", detail: "$.a: both sides set different values" }, { team });
+  const reasons = shepherd.stalledReasons(pr({ base: "stack/a", mergeable: "CONFLICTING", threads: 2 }), { state: "failure", reasons: ["Failed: Desktop / Desktop crates"] }, "main", { outcome: "refused", detail: "$.a: both sides set different values" }, { team });
   assert.equal(reasons.length, 4);
   assert.match(reasons[0], /Based on `stack\/a`/);
   assert.match(reasons[1], /Conflicts with .*the JSON merge stopped: \$\.a/);
   assert.match(reasons[2], /2 unresolved review threads/);
-  assert.match(reasons[3], /GPUI crates/);
+  assert.match(reasons[3], /Desktop crates/);
 });
 
 test("green without auto-merge is a reason only once the repository allows auto-merge", () => {
-  assert.match(shepherd.stalledReasons(pr({ autoMerge: false }), ok, "main", null, { team })[0], /scripts\/dev\/agent\/land 7/);
+  assert.match(shepherd.stalledReasons(pr({ autoMerge: false }), ok, "main", null, { team })[0], /scripts\/dev\/land 7/);
   assert.deepEqual(shepherd.stalledReasons(pr({ autoMerge: false }), ok, "main", null, { team, autoMergeAllowed: false }), []);
 });
 
@@ -84,7 +84,7 @@ test("a flagged PR is cleared as soon as nothing holds it, quiet or not", () => 
   assert.equal(shepherd.stalledPlan(pr(), [], null, NOW).action, "none");
 });
 
-const flake = (overrides = {}) => ({ issue: 5384, workflow: "GPUI", job: "GPUI crates", pattern: "FSEvents watcher timed out", added: "2026-11-25", expires: "2026-12-05", ...overrides });
+const flake = (overrides = {}) => ({ issue: 5384, workflow: "Desktop", job: "Desktop crates", pattern: "FSEvents watcher timed out", added: "2026-11-25", expires: "2026-12-05", ...overrides });
 
 test("flaky entries need an issue, a workflow, a real pattern and a date at most 14 days out", () => {
   assert.equal(shepherd.validateFlaky([flake()], NOW).active.length, 1);
@@ -102,14 +102,14 @@ test("the committed flaky list is valid", () => {
 test("a flake matches only its own workflow and job", () => {
   const entries = [flake()];
   const log = "2026 test\nerror: FSEvents watcher timed out after 30s\n";
-  assert.equal(shepherd.matchFlake(entries, "GPUI", "GPUI crates", log).issue, 5384);
-  assert.equal(shepherd.matchFlake(entries, "Mac", "GPUI crates", log), null);
-  assert.equal(shepherd.matchFlake(entries, "GPUI", "GPUI attached", log), null);
-  assert.equal(shepherd.matchFlake(entries, "GPUI", "GPUI crates", "assertion failed"), null);
-  assert.equal(shepherd.matchFlake([flake({ job: undefined })], "GPUI", "anything", log).issue, 5384);
+  assert.equal(shepherd.matchFlake(entries, "Desktop", "Desktop crates", log).issue, 5384);
+  assert.equal(shepherd.matchFlake(entries, "Mac", "Desktop crates", log), null);
+  assert.equal(shepherd.matchFlake(entries, "Desktop", "Desktop attached", log), null);
+  assert.equal(shepherd.matchFlake(entries, "Desktop", "Desktop crates", "assertion failed"), null);
+  assert.equal(shepherd.matchFlake([flake({ job: undefined })], "Desktop", "anything", log).issue, 5384);
 });
 
-const check = (overrides) => ({ kind: "check", id: 1, suiteId: 1, app: "github-actions", workflow: "GPUI", event: "pull_request", runId: 99, name: "GPUI crates", status: "COMPLETED", conclusion: "FAILURE", title: "", ...overrides });
+const check = (overrides) => ({ kind: "check", id: 1, suiteId: 1, app: "github-actions", workflow: "Desktop", event: "pull_request", runId: 99, name: "Desktop crates", status: "COMPLETED", conclusion: "FAILURE", title: "", ...overrides });
 
 test("only failed pull request runs not seen before are examined for flakes, once each", () => {
   const prs = [
@@ -180,9 +180,9 @@ test("review threads past the first page count as unresolved", () => {
   assert.equal(described.threads, 148);
 });
 
-const conventionsNode = { __typename: "CheckRun", databaseId: 1, name: "conventions", status: "COMPLETED", conclusion: "SUCCESS", checkSuite: { databaseId: 10, app: { slug: "github-actions" }, workflowRun: { databaseId: 5, event: "pull_request", workflow: { name: "Conventions" } } } };
+const conventionsNode = { __typename: "CheckRun", databaseId: 1, name: "checks", status: "COMPLETED", conclusion: "SUCCESS", checkSuite: { databaseId: 10, app: { slug: "github-actions" }, workflowRun: { databaseId: 5, event: "pull_request", workflow: { name: "CI" } } } };
 const greptileNode = { __typename: "CheckRun", databaseId: 2, name: "Greptile Review", status: "COMPLETED", conclusion: "SUCCESS", checkSuite: { databaseId: 20, app: { slug: "greptile-apps" }, workflowRun: null } };
-const failedNode = { __typename: "CheckRun", databaseId: 3, name: "GPUI crates", status: "COMPLETED", conclusion: "FAILURE", checkSuite: { databaseId: 30, app: { slug: "github-actions" }, workflowRun: { databaseId: 77, event: "pull_request", workflow: { name: "GPUI" } } } };
+const failedNode = { __typename: "CheckRun", databaseId: 3, name: "Desktop crates", status: "COMPLETED", conclusion: "FAILURE", checkSuite: { databaseId: 30, app: { slug: "github-actions" }, workflowRun: { databaseId: 77, event: "pull_request", workflow: { name: "Desktop" } } } };
 const gateNode = (status = "COMPLETED", conclusion = "SUCCESS", databaseId = 9) => ({ __typename: "CheckRun", databaseId, name: gate.GATE, status, conclusion, title: "", checkSuite: { databaseId: 90, app: { slug: "github-actions" }, workflowRun: null } });
 const passing = [conventionsNode, greptileNode, gateNode()];
 const codexSummary = (head) => ({ author: { __typename: "Bot", login: "chatgpt-codex-connector" }, body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${head}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->` });
@@ -217,9 +217,7 @@ function node({ number = 1, updatedAt = ago(45), mergeable = "MERGEABLE", base =
   };
 }
 
-const windowsMarker = (minutes, branch = "main", head = 1) => ({ created_at: new Date(NOW - minutes * 60000).toISOString(), workflow_run: { head_branch: branch, repository_id: 1, head_repository_id: head } });
-
-function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {}, cacheUsage = 0, cacheUsageError = null, dispatchError = null, labelMissing = false, landRuns = [], landRunsError = null, createCommentError = null, updateCommentError = null, windowsCacheSaved = [windowsMarker(0)], artifactsError, windowsRuns = [], windowsRunsError, budget = () => null, unreadable = [] }) {
+function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {}, cacheUsage = 0, cacheUsageError = null, dispatchError = null, labelMissing = false, landRuns = [], landRunsError = null, createCommentError = null, updateCommentError = null, budget = () => null, unreadable = [] }) {
   const queries = [];
   const refShas = { "pr-board": boardBranch ? "board1" : null, ...Object.fromEntries(Object.keys(landed).map((name) => [name, "tip"])), ...refs };
   const calls = [];
@@ -269,21 +267,11 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
       downloadJobLogsForWorkflowRun: async ({ job_id }) => ({ data: logs[job_id] || "" }),
       reRunWorkflowFailedJobs: async (params) => (calls.push({ kind: "rerun", params }), { data: {} }),
       listWorkflowRuns: async (params) => {
-        if (params.workflow_id === "windows.yml") {
-          if (windowsRunsError) throw windowsRunsError;
-          assert.deepEqual(params, { owner: "o", repo: "r", workflow_id: "windows.yml", branch: "main", event: "workflow_dispatch", per_page: 1 });
-          return { data: { workflow_runs: windowsRuns } };
-        }
         if (landRunsError) throw landRunsError;
         calls.push({ kind: "listWorkflowRuns", params });
         const matched = params.status ? landRuns.filter((run) => run.status === params.status) : landRuns;
         const page = params.per_page ? matched.slice(0, params.per_page) : matched;
         return { data: { total_count: matched.length, workflow_runs: page } };
-      },
-      listArtifactsForRepo: async (params) => {
-        if (artifactsError) throw artifactsError;
-        assert.deepEqual(params, { owner: "o", repo: "r", name: "windows-app-cache-saved", per_page: 100 });
-        return { data: { artifacts: windowsCacheSaved } };
       },
       createWorkflowDispatch: async (params) => {
         if (dispatchError) throw dispatchError;
@@ -493,12 +481,12 @@ test("a known flake on a pull request run is re-run once, and anything else is l
   const today = new Date(NOW).toISOString().slice(0, 10);
   const flakyPath = path.join(__dirname, "flaky.json");
   const saved = fs.readFileSync(flakyPath, "utf8");
-  fs.writeFileSync(flakyPath, JSON.stringify([{ issue: 1, workflow: "GPUI", job: "GPUI crates", pattern: "watcher timed out", added: today, expires: today }]));
+  fs.writeFileSync(flakyPath, JSON.stringify([{ issue: 1, workflow: "Desktop", job: "Desktop crates", pattern: "watcher timed out", added: today, expires: today }]));
   try {
     const head = "1".repeat(40);
     const pages = [[node({ number: 1, contexts: [...passing, failedNode] })]];
-    const runs = { 77: { event: "pull_request", head_sha: head, run_attempt: 1, status: "completed", name: "GPUI" } };
-    const jobs = { 77: [{ id: 700, name: "GPUI crates", conclusion: "failure" }] };
+    const runs = { 77: { event: "pull_request", head_sha: head, run_attempt: 1, status: "completed", name: "Desktop" } };
+    const jobs = { 77: [{ id: 700, name: "Desktop crates", conclusion: "failure" }] };
     const flaky = fakeGithub({ pages, runs, jobs, logs: { 700: "x\nwatcher timed out\n" } });
     const board = await shepherd.run({ github: flaky, context, core, now: NOW, appToken: "" });
     assert.deepEqual(flaky.calls.filter((call) => call.kind === "rerun").map((call) => call.params.run_id), [77]);
@@ -569,9 +557,10 @@ test("an installation token is asked for this repository only, with the permissi
 });
 
 test("the shepherd runs only on a schedule or by hand, from the default branch, and masks its App token", () => {
-  const text = fs.readFileSync(path.join(WORKFLOWS, "pr-shepherd.yml"), "utf8");
-  const triggers = /^on:\n([\s\S]*?)\n\S/m.exec(text)[1];
-  assert.deepEqual([...triggers.matchAll(/^ {2}([a-z_]+):/gm)].map(([, name]) => name), ["schedule", "workflow_dispatch"]);
+  const workflow = fs.readFileSync(path.join(WORKFLOWS, "maintenance.yml"), "utf8");
+  const text = workflow.split("\n  shepherd:\n")[1].split("\n  prune:")[0];
+  assert.match(text, /github.event_name == 'workflow_dispatch' && inputs.task == 'shepherd'/);
+  assert.match(text, /github.event.schedule == '2-59\/5 \* \* \* \*'/);
   assert.match(text, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(text, /persist-credentials: false/);
   assert.match(text, /::add-mask::\$token/);
@@ -937,7 +926,7 @@ test("ensureLabel runs lazily only when at least one PR needs the stalled label 
   assert.deepEqual(flaggingTwo.labelCalls.map((call) => call.kind), ["getLabel", "createLabel"]);
 });
 
-test("the cache-usage guard dispatches caches.yml above 7.5 GB, respects dryRun, and never breaks the shepherd on error", async () => {
+test("the cache-usage guard dispatches maintenance.yml above 7.5 GB, respects dryRun, and never breaks the shepherd on error", async () => {
   const expectedRequest = [{ route: "GET /repos/{owner}/{repo}/actions/cache/usage", params: { owner: "o", repo: "r" } }];
 
   const under = fakeGithub({ pages: [[node({ number: 1 })]], cacheUsage: 7.5e9 });
@@ -951,7 +940,7 @@ test("the cache-usage guard dispatches caches.yml above 7.5 GB, respects dryRun,
   assert.deepEqual(over.requests, expectedRequest);
   assert.deepEqual(
     over.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
-    [{ owner: "o", repo: "r", workflow_id: "caches.yml", ref: "main" }],
+    [{ owner: "o", repo: "r", workflow_id: "maintenance.yml", ref: "main", inputs: { task: "caches" } }],
   );
   assert.deepEqual(overBoard.actions, [{ action: "prune-caches", bytes: 10.83e9 }]);
 
@@ -992,60 +981,6 @@ test("a cache prune holds off the next one for 30 minutes unless usage passes 8.
   for (const bytes of [NaN, 0, shepherd.CACHE_DISPATCH_BYTES]) assert.equal(shepherd.cachePruneDue(bytes, NOW, null), false, String(bytes));
 });
 
-test("the shepherd rebuilds main's Windows app cache once neither a save nor a build is under 45 minutes old", async () => {
-  const shepherded = async (windowsCacheSaved, windowsAppBuildAt, options = {}, dryRun = false) => {
-    const github = fakeGithub({ pages: [[node({ number: 1 })]], windowsCacheSaved, state: { version: shepherd.BOARD_VERSION, state: { windowsAppBuildAt } }, ...options });
-    const board = await shepherd.run({ github, context, core, now: NOW, appToken: "", dryRun });
-    return { dispatched: github.calls.filter((call) => call.kind === "dispatch").map((call) => call.params), actions: board.actions, at: board.state.windowsAppBuildAt };
-  };
-  const build = [{ owner: "o", repo: "r", workflow_id: "windows.yml", ref: "main", inputs: { build: "x64-app" } }];
-  const kept = (at) => ({ dispatched: [], actions: [], at });
-  const rebuilt = { dispatched: build, actions: [{ action: "build-windows-app" }], at: ago(0) };
-  assert.deepEqual(await shepherded([windowsMarker(44)]), kept(undefined));
-  assert.deepEqual(await shepherded([windowsMarker(45)]), rebuilt);
-  assert.deepEqual(await shepherded([windowsMarker(300), windowsMarker(5)]), kept(undefined));
-  assert.deepEqual(await shepherded([]), rebuilt);
-  assert.deepEqual(await shepherded([windowsMarker(5, "topic"), windowsMarker(5, "main", 2)]), rebuilt, "only main's own runs count");
-  assert.deepEqual(await shepherded([windowsMarker(300)], ago(44)), kept(ago(44)), "a running or failing build isn't started again at once");
-  assert.deepEqual(await shepherded([windowsMarker(300)], ago(45)), rebuilt);
-  for (const unusable of ["garbage", ago(-10)]) assert.deepEqual(await shepherded([], unusable), rebuilt, unusable);
-  assert.deepEqual(await shepherded([], undefined, {}, true), { dispatched: [], actions: [{ action: "would-build-windows-app" }], at: ago(0) });
-  assert.deepEqual(await shepherded([], ago(60), { artifactsError: new Error("502") }), kept(ago(60)), "an unreadable age never starts a paid build");
-  assert.deepEqual(await shepherded([], ago(60), { dispatchError: new Error("502") }), kept(ago(60)));
-  assert.deepEqual(await shepherded([], ago(60), { windowsRuns: [{ created_at: ago(45), status: "completed" }] }), rebuilt);
-  for (const run of [{ status: "queued" }, { status: "in_progress" }, { status: "completed", conclusion: "failure" }, { status: "completed", conclusion: "cancelled" }, { status: "completed", conclusion: "success" }]) {
-    assert.deepEqual(await shepherded([], ago(60), { windowsRuns: [{ ...run, created_at: ago(44) }] }), kept(ago(60)), JSON.stringify(run));
-  }
-  assert.deepEqual(await shepherded([], undefined, { windowsRunsError: new Error("502") }), kept(undefined), "an unreadable history never starts a paid build");
-});
-
-test("a Windows app cache saved while the shepherd sweeps counts as fresh", async () => {
-  let time = NOW;
-  const github = fakeGithub({ pages: [[node({ number: 1 })]], windowsCacheSaved: [windowsMarker(-1)] });
-  const list = github.rest.actions.listArtifactsForRepo;
-  github.rest.actions.listArtifactsForRepo = async (params) => {
-    const answer = await list(params);
-    time = NOW + 2 * 60000;
-    return answer;
-  };
-  const board = await shepherd.run({ github, context, core, clock: () => time, appToken: "" });
-  assert.equal(board.generatedAt, ago(0));
-  assert.deepEqual(board.actions, []);
-  assert.deepEqual(github.calls.filter((call) => call.kind === "dispatch"), []);
-});
-
-test("a Windows build whose board write failed isn't started again by the next sweep", async () => {
-  const sweep = (windowsRuns) => fakeGithub({ pages: [[node({ number: 1 })]], windowsCacheSaved: [], windowsRuns, state: { version: shepherd.BOARD_VERSION, state: {} } });
-  const dispatches = (github) => github.calls.filter((call) => call.kind === "dispatch").length;
-  const first = sweep([]);
-  for (const write of ["createTree", "createCommit", "updateRef"]) first.rest.git[write] = async () => { throw new Error("write 502"); };
-  await assert.rejects(shepherd.run({ github: first, context, core, now: NOW, appToken: "" }), /write 502/);
-  assert.equal(dispatches(first), 1);
-  const second = sweep([{ created_at: ago(0), status: "in_progress" }]);
-  await shepherd.run({ github: second, context, core, now: NOW + 5 * 60000, appToken: "" });
-  assert.equal(dispatches(second), 0);
-});
-
 test("the cache-usage guard uses the real REST route, falls back to getActionsCacheUsage, and warns when unavailable", async () => {
   const source = fs.readFileSync(path.join(__dirname, "shepherd.cjs"), "utf8");
   assert.ok(source.includes("GET /repos/{owner}/{repo}/actions/cache/usage"));
@@ -1077,7 +1012,7 @@ test("the cache-usage guard uses the real REST route, falls back to getActionsCa
   assert.deepEqual(fallbackResult, { action: "prune-caches", bytes: 8.4e9 });
   assert.deepEqual(fallbackCalls, [
     { kind: "usage", params: { owner: "o", repo: "r" } },
-    { kind: "dispatch", params: { owner: "o", repo: "r", workflow_id: "caches.yml", ref: "main" } },
+    { kind: "dispatch", params: { owner: "o", repo: "r", workflow_id: "maintenance.yml", ref: "main", inputs: { task: "caches" } } },
   ]);
 
   const warnings = [];
@@ -1098,7 +1033,7 @@ test("the shepherd wakes Land when a PR verdict drifted or waits with no active 
   const driftedBoard = await shepherd.run({ github: drifted, context, core, now: NOW, appToken: "" });
   assert.deepEqual(
     drifted.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
-    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: driftedPr.headRefOid, numbers: "7" } }],
+    [{ owner: "o", repo: "r", workflow_id: "pr-gate.yml", ref: "main", inputs: { sha: driftedPr.headRefOid, numbers: "7" } }],
   );
   assert.deepEqual(driftedBoard.actions, [{ action: "wake-land", head: driftedPr.headRefOid, numbers: [7], reason: "drifted" }]);
 
@@ -1139,7 +1074,7 @@ test("the shepherd wakes Land for a fork PR whose approved checks finished after
   const board = await shepherd.run({ github, context, core, now: NOW, appToken: "" });
   assert.deepEqual(
     github.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
-    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: forkPr.headRefOid, numbers: "42" } }],
+    [{ owner: "o", repo: "r", workflow_id: "pr-gate.yml", ref: "main", inputs: { sha: forkPr.headRefOid, numbers: "42" } }],
   );
   assert.deepEqual(board.actions, [{ action: "wake-land", head: forkPr.headRefOid, numbers: [42], reason: "drifted" }]);
 });
@@ -1151,7 +1086,7 @@ test("the shepherd wakes Land when a failed job is re-run (running or passed) or
   const passedBoard = await shepherd.run({ github: passedGh, context, core, now: NOW, appToken: "" });
   assert.deepEqual(
     passedGh.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
-    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: passedPr.headRefOid, numbers: "51" } }],
+    [{ owner: "o", repo: "r", workflow_id: "pr-gate.yml", ref: "main", inputs: { sha: passedPr.headRefOid, numbers: "51" } }],
   );
   assert.deepEqual(passedBoard.actions, [{ action: "wake-land", head: passedPr.headRefOid, numbers: [51], reason: "drifted" }]);
 
@@ -1161,7 +1096,7 @@ test("the shepherd wakes Land when a failed job is re-run (running or passed) or
   await shepherd.run({ github: runningGh, context, core, now: NOW, appToken: "" });
   assert.deepEqual(
     runningGh.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
-    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: runningPr.headRefOid, numbers: "52" } }],
+    [{ owner: "o", repo: "r", workflow_id: "pr-gate.yml", ref: "main", inputs: { sha: runningPr.headRefOid, numbers: "52" } }],
   );
 
   const codexResolved = node({ number: 53, updatedAt: ago(5), contexts: [conventionsNode, greptileNode, gateNode("COMPLETED", "FAILURE")] });
@@ -1173,7 +1108,7 @@ test("the shepherd wakes Land when a failed job is re-run (running or passed) or
   await shepherd.run({ github: codexGh, context, core, now: NOW, appToken: "" });
   assert.deepEqual(
     codexGh.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
-    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: codexResolved.headRefOid, numbers: "53" } }],
+    [{ owner: "o", repo: "r", workflow_id: "pr-gate.yml", ref: "main", inputs: { sha: codexResolved.headRefOid, numbers: "53" } }],
   );
 });
 
@@ -1196,7 +1131,7 @@ test("wakeLand ignores zombie in_progress runs older than 90 minutes, omits crea
   }
   assert.deepEqual(
     zombieOnly.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
-    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: driftedPr.headRefOid, numbers: "7" } }],
+    [{ owner: "o", repo: "r", workflow_id: "pr-gate.yml", ref: "main", inputs: { sha: driftedPr.headRefOid, numbers: "7" } }],
   );
   assert.deepEqual(wokenBoard.actions, [{ action: "wake-land", head: driftedPr.headRefOid, numbers: [7], reason: "drifted" }]);
 
@@ -1359,7 +1294,7 @@ test("shepherd wakes Land when CodeRabbit passes cleanly without Codex, and flag
   await shepherd.run({ github: crGh, context, core, now: NOW, appToken: "" });
   assert.deepEqual(
     crGh.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
-    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: crPassed.headRefOid, numbers: "61" } }],
+    [{ owner: "o", repo: "r", workflow_id: "pr-gate.yml", ref: "main", inputs: { sha: crPassed.headRefOid, numbers: "61" } }],
   );
 
   const crThread = node({ number: 62, updatedAt: ago(45), contexts: [conventionsNode, coderabbitNode, gateNode("COMPLETED", "FAILURE")] });
@@ -1482,18 +1417,18 @@ test("under the budget reserve the shepherd stops reading at once, keeps the boa
   const limited = Object.assign(new Error("API rate limit exceeded"), { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(NOW / 1000 + 600) } } });
   const lowAfter = (count) => ({ budget: (asked) => ({ remaining: asked > count ? gate.BUDGET_RESERVE - 1 : gate.BUDGET_RESERVE, resetAt: ago(-10) }) });
   for (const [options, asked] of [[lowAfter(0), 1], [lowAfter(1), 2], [lowAfter(2), 3], [{ budget: () => { throw limited; } }, 1]]) {
-    const run = await shepherdOnce(nodes, last, { ...options, windowsCacheSaved: [], cacheUsage: 8e9 });
+    const run = await shepherdOnce(nodes, last, { ...options, cacheUsage: 8e9 });
     assert.equal(run.github.queries.length, asked);
-    assert.deepEqual(run.github.calls.map((call) => (call.kind === "dispatch" ? call.params.workflow_id : call.kind)), ["caches.yml", "windows.yml", "tree", "commit", "updateRef"]);
+    assert.deepEqual(run.github.calls.map((call) => (call.kind === "dispatch" ? call.params.workflow_id : call.kind)), ["maintenance.yml", "tree", "commit", "updateRef"]);
     const written = JSON.parse(run.github.calls.find((call) => call.kind === "tree").params.tree[0].content);
-    assert.deepEqual(written, JSON.parse(JSON.stringify({ ...last, state: { ...last.state, cachePruneAt: ago(0), windowsAppBuildAt: ago(0) } })));
+    assert.deepEqual(written, JSON.parse(JSON.stringify({ ...last, state: { ...last.state, cachePruneAt: ago(0) } })));
     const quiet = await shepherdOnce(nodes, last, options);
     assert.deepEqual(quiet.github.calls, []);
   }
   const enough = await shepherdOnce(nodes, last, lowAfter(99));
   assert.deepEqual(enough.read, [1, 2]);
-  const fresh = await shepherdOnce(nodes, null, { ...lowAfter(0), windowsCacheSaved: [] });
-  assert.deepEqual(fresh.github.calls.map((call) => call.kind), ["dispatch"]);
+  const fresh = await shepherdOnce(nodes, null, { ...lowAfter(0) });
+  assert.deepEqual(fresh.github.calls.map((call) => call.kind), []);
 });
 
 const coderabbitPassed = { __typename: "CheckRun", databaseId: 5, name: "CodeRabbit", status: "COMPLETED", conclusion: "SUCCESS", title: "Finished", checkSuite: { databaseId: 25, app: { slug: "coderabbitai" }, workflowRun: null } };

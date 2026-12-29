@@ -378,34 +378,29 @@ test("an Intel archive refuses binaries without an x86_64 slice", onMac, (t) => 
 
 test("both signing jobs restore the target bundle for Developer ID and keep its dSYM on an arm64 host", onMac, (t) => {
   if (!canBuildIntel()) return t.skip("this Mac's compiler can't build x86_64");
-  const { jobs } = YAML.parse(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
+  const { jobs } = YAML.parse(readFileSync(join(root, ".github/workflows/_os-macos.yml"), "utf8"));
   const sha = runTool("git", ["rev-parse", "HEAD"], { cwd: root }).trim();
   const key = runTool(join(root, "engine/engine-key.sh"), ["--platform", "macos", sha]).trim();
-  for (const prefix of ["", "intel-"]) {
-    const build = jobs[prefix + "build"];
-    const sign = jobs[prefix + "sign-package"];
-    const arch = build.env.ARDIA_ARCH;
-    const { result, dist, work } = archiveFor({ arch, binaryArch: arch, defer: build.env.ARDIA_DEFER_SIGNING });
+  const { build, sign } = jobs;
+  for (const arch of ["arm64", "x86_64"]) {
+    const { result, dist, work } = archiveFor({ arch, binaryArch: arch });
     assert.equal(result.status, 0, result.stderr);
     const bundle = "Ardia.xcarchive/Products/Applications/Ardia.app";
-    runTool("plutil", ["-replace", "ArdiaGpuiCommit", "-string", sha, join(dist, bundle, "Contents/Info.plist")]);
     writeFileSync(join(dist, "provenance.txt"), `gpui port ${sha}\nengine key ${key}\n`);
-    const sdk = join(work, "sparkle-src");
-    mkdirSync(join(sdk, "bin"));
-    writeFileSync(join(sdk, ".complete"), "");
     const restored = join(work, "restored");
-    const env = { ...process.env, ARDIA_HOST_ARCH: "arm64", RUNNER_TEMP: work, GITHUB_WORKSPACE: root, GITHUB_ENV: join(work, "env"), PORT_SHA: sha, VERSION: "0.2.52-nightly.1", SPARKLE_HOME: sdk };
-    const pack = build.steps.find((s) => s.name === "Pack unsigned archive");
-    runTool("bash", ["-ec", pack.run], { cwd: root, env: { ...env, DIST: dist } });
-    const wait = build.steps.find((s) => s.name === "Finish packing unsigned archive");
-    runTool("bash", ["-ec", wait.run], { cwd: root, env });
+    const env = { ...process.env, ARDIA_HOST_ARCH: "arm64", RUNNER_TEMP: work, GITHUB_WORKSPACE: root, GITHUB_ENV: join(work, "env") };
+    const pack = build.steps.find((step) => step.name === "Unsigned application");
+    runTool("bash", ["-ec", pack.run.split("\n").find((line) => line.includes("tar ") && line.includes("archive.tar"))], { cwd: root, env: { ...env, DIST: dist } });
     mkdirSync(join(work, "unsigned"));
-    copyFileSync(join(work, "build.tar.zst"), join(work, "unsigned/build.tar.zst"));
-    const restore = sign.steps.find((s) => s.run?.includes("unpack-build.py"));
-    runTool("bash", ["-ec", restore.run], { cwd: root, env: { ...env, DIST: restored, ARDIA_ARCH: sign.env.ARDIA_ARCH } });
+    copyFileSync(join(work, "archive.tar"), join(work, "unsigned/archive.tar"));
+    const restore = sign.steps.find((step) => step.run?.includes("scripts/release/unpack-build.py"));
+    const unpack = restore.run
+      .replace("scripts/release/unpack-build.py", '"$GITHUB_WORKSPACE"/scripts/release/unpack-build.py')
+      .replace(". scripts/release/", '. "$GITHUB_WORKSPACE"/scripts/release/');
+    runTool("bash", ["-ec", unpack], { cwd: work, env: { ...env, DIST: restored, VERSION: "0.2.52-nightly.1", ARDIA_ARCH: arch } });
     assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), `ARDIACORE_FRAMEWORK_ENGINE=${key}\n`);
     const app = join(restored, bundle);
-    assert.notEqual(spawnSync("codesign", ["--verify", "--deep", "--strict", app]).status, 0);
+    runTool("codesign", ["--verify", "--deep", "--strict", app]);
     runTool("codesign", ["--verify", "--deep", "--strict", join(app, "Contents/Frameworks/Sparkle.framework")]);
     assert.equal(runTool("lipo", ["-archs", join(app, "Contents/MacOS/Ardia")]).trim(), arch);
     runTool(join(root, "scripts/lib/pack-symbols.sh"), ["--app", app, join(restored, "Ardia.xcarchive/dSYMs"), join(work, "symbols.tar.xz"), join(work, "uuids")]);

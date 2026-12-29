@@ -77,7 +77,7 @@ case "$platform" in
   *) echo "tree.sh: unknown platform $platform" >&2; exit 64 ;;
 esac
 cpus=$(getconf _NPROCESSORS_ONLN)
-locked() { "$repo/scripts/agent/locked" chromium --wait 60 -- "$@"; }
+locked() { "$repo/scripts/dev/agent/locked" chromium --wait 60 -- "$@"; }
 command -v timeout >/dev/null || export PATH="$here/bin:$PATH"
 
 pin() {
@@ -240,9 +240,9 @@ case "$cmd" in
       export AC_PGO_PHASE=1 GN_OUT_CONFIGS=PGO_Instrument
     fi
     if [ "$os" = mac ] && [ "$cmd" = instrument ]; then
-      bounded "$repo/scripts/agent/engine-build" --as ci --wait 60 --synced --out-dir "$GN_OUT_CONFIGS" --pgo-phase 1 chrome
+      bounded "$repo/scripts/dev/agent/engine-build" --as ci --wait 60 --synced --out-dir "$GN_OUT_CONFIGS" --pgo-phase 1 chrome
     elif [ "$os" = mac ]; then
-      bounded "$repo/scripts/agent/engine-build" --as ci --wait 60 --synced --write-args chrome_framework
+      bounded "$repo/scripts/dev/agent/engine-build" --as ci --wait 60 --synced --write-args chrome_framework
       touch -c "$CHROMIUM_SRC/$out/Chromium Framework.framework/Versions/Current/Chromium Framework"
     elif [ "$os" = win ]; then
       if [ -f "$root/.ardia-ci-tree.json" ]; then
@@ -250,11 +250,11 @@ case "$cmd" in
         rm -rf "$root/package"
       fi
       locked "$repo/engine/windows/02-gn-args.sh" --apply </dev/null
-      TARGETS=chrome JOBS=$cpus BINDINGS_JOBS=4 bounded "$repo/scripts/agent/locked" chromium --wait 60 -- \
+      TARGETS=chrome JOBS=$cpus BINDINGS_JOBS=4 bounded "$repo/scripts/dev/agent/locked" chromium --wait 60 -- \
         "$repo/engine/windows/05-build.sh" --apply </dev/null
     else
       locked "$repo/engine/patches/build/02-gn-args.sh" --apply
-      bounded "$repo/scripts/agent/locked" chromium --wait 60 -- "$repo/engine/patches/build/05-build.sh" --apply
+      bounded "$repo/scripts/dev/agent/locked" chromium --wait 60 -- "$repo/engine/patches/build/05-build.sh" --apply
     fi
     ;;
   package)
@@ -265,7 +265,7 @@ case "$cmd" in
       mac) "$repo/scripts/publish-engine.sh" --dry-run --cpu "$cpu" --out "$dest/publish" "$CHROMIUM_SRC/$out/Chromium Framework.framework"
         find "$dest/publish" -maxdepth 1 -type f \( -name '*.tar.xz' -o -name '*.sha256' -o -name '*.txt' \) -exec mv {} "$dest/" \;
         rm -rf "$dest/publish" ;;
-      linux) "$repo/scripts/linux/publish-engine.sh" --out "$CHROMIUM_SRC/$out" --source "$repo" --cpu "$cpu" --dest "$dest/publish"
+      linux) "$repo/scripts/build/linux/publish-engine.sh" --out "$CHROMIUM_SRC/$out" --source "$repo" --cpu "$cpu" --dest "$dest/publish"
         find "$dest/publish" -maxdepth 1 -type f -exec mv {} "$dest/" \;
         rm -rf "$dest/publish" ;;
       win)

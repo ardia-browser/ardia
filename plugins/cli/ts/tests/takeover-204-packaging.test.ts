@@ -7,7 +7,7 @@ import path from "node:path";
 const TS = path.resolve(import.meta.dir, "..");
 const CLI = path.resolve(TS, "..");
 const REPO = path.resolve(CLI, "..", "..");
-const RELEASE = path.join(REPO, ".github", "workflows", "cli-release.yml");
+const RELEASE = path.join(REPO, ".github", "workflows", "release-plugins.yml");
 const HOST_PLATFORM = process.platform === "darwin" && process.arch === "arm64" ? "macos-arm64" : process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? `linux-${process.arch}` : null;
 const VERSION = "7.7.7";
 const BUILD = `${VERSION}+0123456789ab`;
@@ -187,11 +187,11 @@ describe("the release workflow keeps signing secrets away from the build", () =>
       if (name !== "sign-macos") expect([name, job.includes("secrets.")]).toEqual([name, false]);
     }
     const sign = jobs.get("sign-macos") ?? "";
-    expect(sign).toContain("environment: cli-release");
+    expect(sign).toContain("github.actor == 'mantrakp04' && github.triggering_actor == 'mantrakp04'");
     const steps = sign.split(/\n {6}- /u);
     const withSecrets = steps.filter((step) => step.includes("secrets."));
     expect(withSecrets.length).toBe(1);
-    expect(withSecrets[0]).toContain('run: .github/release/sign-macos.sh "$RUNNER_TEMP/signing/cli"');
+    expect(withSecrets[0]).toContain('run: scripts/release/cli-sign-macos.sh "$RUNNER_TEMP/signing/cli"');
   });
 
   test("the signing job installs no runtime and runs no build, and checks the tarball digest before unpacking", () => {
@@ -208,7 +208,7 @@ describe("the release workflow keeps signing secrets away from the build", () =>
     const pack = jobs.get("package-macos") ?? "";
     expect(pack).toContain("needs.sign-macos.outputs.signed_sha256");
     expect(pack).toContain("ARDIA_SIGNED_FROM=");
-    expect(pack).toContain(".github/release/sign-macos.sh --check");
+    expect(pack).toContain("scripts/release/cli-sign-macos.sh --check");
     expect(pack).not.toContain("environment:");
     const publish = jobs.get("publish") ?? "";
     expect(publish).toContain("needs.package-macos.result == 'success'");

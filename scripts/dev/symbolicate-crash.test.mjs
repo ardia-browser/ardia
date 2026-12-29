@@ -1,3 +1,4 @@
+import { workflows } from "../ci/workflows.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -483,56 +484,35 @@ test("publish.sh refuses a dist without both of the app's symbol files, dry run 
   assert.doesNotMatch(both.stderr, /a release ships the app's symbols/);
 });
 
-const workflowJobs = (text) => {
-  const jobs = {};
-  const body = text.slice(text.indexOf("\njobs:\n") + 7);
-  for (const chunk of body.split(/\n(?=  [a-z][a-z0-9-]*:\n)/)) {
-    const name = chunk.match(/^\s*([a-z][a-z0-9-]*):\n/)?.[1];
-    if (name) jobs[name] = chunk;
+test("the macOS archive carries both dSYMs through signing and the release checks symbols before tagging", () => {
+  const { build, sign } = workflows["_os-macos"].jobs;
+  const { publish } = workflows.release.jobs;
+  const upload = (job) => job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@") && !step.if?.includes("inputs.mode == 'ci'"));
+  assert.match(build.steps.find((step) => step.run?.includes("--phase build")).run, /--phase build\s+COPYFILE_DISABLE=1 tar --no-mac-metadata -cf "\$RUNNER_TEMP\/archive\.tar" -C "\$DIST" Ardia\.xcarchive provenance\.txt/);
+  assert.equal(upload(build).with.path, "\x24{{ runner.temp }}/archive.tar");
+  assert.equal(sign.steps.find((step) => step.uses?.startsWith("actions/download-artifact@")).with.name, upload(build).with.name);
+  const step = (job, pattern) => job.steps.findIndex((step) => pattern.test(step.run));
+  const unpack = step(sign, /python3 -I scripts\/release\/unpack-build\.py unsigned\/archive\.tar "\$DIST" "\$VERSION"/);
+  const signing = step(sign, /--phase sign/);
+  const checked = step(sign, /test -s .*app_symbols_name/);
+  assert.ok(unpack >= 0 && unpack < signing && signing < checked && checked < sign.steps.indexOf(upload(sign)));
+  assert.equal(sign.steps[checked].if, undefined);
+  assert.match(sign.steps[checked].run, /test -s .*app_uuids_name[\s\S]*find "\$DIST".*mv \{\} assets\//);
+  assert.equal(upload(sign).with.path, "assets/");
+  const gate = step(publish, /for arch in arm64 x86_64/);
+  for (const cpu of ["arm64", "x64"]) {
+    const name = upload(sign).with.name.replace(/\$\{\{ matrix.cpu \}\}/, cpu);
+    const download = publish.steps.findIndex((step) => step.with?.name === name);
+    assert.ok(download >= 0 && download < gate);
+    assert.equal(publish.steps[download].with.path, "dist/\x24{{ inputs.version }}" + (cpu === "x64" ? "-x86_64" : ""));
   }
-  return jobs;
-};
-
-const artifactPaths = (job, verb, artifact) => {
-  const steps = job.split(/\n(?=      - )/).filter((step) => step.includes(`actions/${verb}-artifact@`));
-  const step = steps.find((candidate) => new RegExp(`\\n\\s+name: ${artifact}\\n`).test(`${candidate}\n`));
-  assert.ok(step, `no ${verb}-artifact step for ${artifact}`);
-  const block = step.match(/\n\s+path: \|\n((?:\s{12}\S[^\n]*\n?)+)/);
-  if (block) return block[1].trim().split("\n").map((line) => line.trim());
-  return [step.match(/\n\s+path: ([^\n]+)/)[1].trim()];
-};
-
-test("the Release workflow carries the app's dSYM from the unsigned build through release-symbols to publish", () => {
-  const workflow = readFileSync(join(scripts, "../.github/workflows/release.yml"), "utf8");
-  const jobs = workflowJobs(workflow);
-  assert.match(jobs.build, /--phase build/);
-  const signer = jobs["sign-package"];
-  assert.match(signer, /scripts\/lib\/pack-symbols\.sh --app "\$app" "\$archive\/dSYMs" "\$DIST\/\$\(app_symbols_name "\$VERSION"\)" "\$DIST\/\$\(app_uuids_name "\$VERSION"\)"/);
-  const symbols = artifactPaths(signer, "upload", "release-symbols");
-  const dist = "${{ steps.paths.outputs.dist }}";
-  for (const name of ["Ardia-${{ inputs.version }}-symbols.tar.xz", "Ardia-${{ inputs.version }}-uuids.txt"]) {
-    assert.ok(symbols.includes(`${dist}/${name}`), `the release-symbols artifact doesn't list ${name}:\n${symbols.join("\n")}`);
-  }
-  const buildSteps = signer.split(/\n(?=      - )/);
-  const buildGate = buildSteps.findIndex((step) => step.includes("name: The app's symbols"));
-  const symbolsUpload = buildSteps.findIndex((step) => step.includes("actions/upload-artifact@") && /\n\s+name: release-symbols\n/.test(`${step}\n`));
-  assert.ok(buildGate > 0 && buildGate < symbolsUpload, "sign-package checks the app's symbols before it uploads the release-symbols artifact");
-  assert.match(buildSteps[buildGate], /for file in "\$DIST\/Ardia-\$VERSION-symbols\.tar\.xz" "\$DIST\/Ardia-\$VERSION-uuids\.txt"; do\n\s+\[ -f "\$file" \] && \[ -s "\$file" \] \|\| \{[^\n]*exit 1; \}/);
-  assert.doesNotMatch(buildSteps[buildGate], /\n\s+if:/);
-
-  assert.match(jobs.publish, /fetch release-symbols "dist\/\$VERSION" 1/);
-  const publishSteps = jobs.publish.split(/\n(?=      - )/);
-  const download = publishSteps.findIndex((step) => step.includes("fetch release-symbols"));
-  const publishGate = publishSteps.findIndex((step) => step.includes("name: The app's symbols"));
-  const tag = publishSteps.findIndex((step) => step.includes("name: Tag"));
-  const publishStep = publishSteps.findIndex((step) => step.includes("name: Publish"));
-  assert.ok(download > 0 && publishGate > download && publishGate < tag && tag < publishStep, "publish checks the app's symbols after the download and before it tags");
-  assert.match(publishSteps[publishGate], /for file in "dist\/\$VERSION\/Ardia-\$VERSION-symbols\.tar\.xz" "dist\/\$VERSION\/Ardia-\$VERSION-uuids\.txt"; do\n\s+\[ -f "\$file" \] && \[ -s "\$file" \] \|\| \{[^\n]*exit 1; \}/);
-  assert.doesNotMatch(publishSteps[publishGate], /\n\s+if:/);
-  assert.match(jobs.publish, /RELEASE_DIST="\$GITHUB_WORKSPACE\/dist\/\$VERSION"/);
-
-  const releaseScript = readFileSync(join(scripts, "release/release.sh"), "utf8");
-  assert.match(releaseScript, /^\[ "\$phase" = sign \] && \[ -n "\$build_input" \] && archive="\$build_input\/Ardia\.xcarchive"$/m);
+  assert.equal(publish.steps[gate].if, undefined);
+  assert.match(publish.steps[gate].run, /test -s .*app_symbols_name.*"\$arch"[\s\S]*test -s .*app_uuids_name.*"\$arch"/);
+  const tag = step(publish, /git tag /);
+  assert.ok(gate < tag && tag < step(publish, /export RELEASE_DIST="\$GITHUB_WORKSPACE\/dist\/\$VERSION"/));
+  const release = readFileSync(join(scripts, "release/release.sh"), "utf8");
+  assert.match(release, /pack-symbols\.sh" --app "\$app" "\$archive\/dSYMs" "\$dist\/\$\(app_symbols_name "\$version"\)" "\$dist\/\$\(app_uuids_name "\$version"\)"/);
+  assert.match(release, /^\[ "\$phase" = sign \] && \[ -n "\$build_input" \] && archive="\$build_input\/Ardia\.xcarchive"$/m);
 });
 
 test("unpack-build.py keeps the archive's dSYMs, so the sign job packs the app's symbols from them", () => {

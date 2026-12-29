@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import diagnostics from "node:diagnostics_channel";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { STUCK } from "../../lib/stuck.mjs";
 import { basename, dirname, join } from "node:path";
 import { FIELD_BOX, PAGE_COLOR, FIELD_COLOR, PAINT_MIN_PIXELS, runSmoke } from "./smoke.mjs";
 import { PROBE_CLICKED_COLOR, PROBE_ICON_COLOR, PROBE_POPUP_COLOR, siteControlsPoint } from "./smoke.mjs";
@@ -175,7 +176,7 @@ function slowStart(slowStartMs, when) {
   return slowStartMs > 0 ? `if (${when}) await new Promise((resolve) => setTimeout(resolve, ${slowStartMs}));` : "";
 }
 
-function toolClock(dir, { budgetMs = 15_000, stepMs = 250 } = {}) {
+function toolClock(dir, { budgetMs = STUCK, stepMs = 250 } = {}) {
   if (!toolRuns.has(dir)) toolRuns.set(dir, []);
   const runs = toolRuns.get(dir);
   const idleAt = (run) => {

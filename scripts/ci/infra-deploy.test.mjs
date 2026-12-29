@@ -1,3 +1,4 @@
+import { STUCK } from "../lib/stuck.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -105,16 +106,35 @@ test("the site ships the server separately from the nginx document root", () => 
   for (const route of routes) assert.match(route, /proxy_pass http:\/\/127\.0\.0\.1:4319;/);
 });
 
+unixTest("the site handles shutdown before either child can send a signal", () => {
+  const start = new URL("../../infra/site/start.mjs", import.meta.url);
+  const probe = `import { syncBuiltinESMExports } from "node:module";
+import child from "node:child_process";
+import { EventEmitter } from "node:events";
+import assert from "node:assert/strict";
+let starts = 0;
+child.spawn = () => {
+  for (const signal of ["SIGTERM", "SIGINT", "SIGQUIT"]) assert.ok(process.listenerCount(signal), signal);
+  starts++;
+  return new EventEmitter();
+};
+syncBuiltinESMExports();
+await import(${JSON.stringify(start.href)});
+assert.equal(starts, 2);`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { timeout: STUCK, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 for (const first of ["nginx", "server", "shutdown"]) {
   unixTest(`the site stops both processes on ${first === "shutdown" ? first : first + " exit"}`, (t) => {
     const { dir } = infra(t);
     chmodSync(dir, 0o755);
     const start = fileURLToPath(new URL("../../infra/site/start.mjs", import.meta.url));
-    const hold = "setTimeout(() => { process.exitCode = 2; }, 10000);";
+    const hold = `setTimeout(() => { process.exitCode = 2; }, ${STUCK});`;
     writeFileSync(join(dir, "server.mjs"), first === "server" ? "" : hold);
     const nginx = first === "shutdown" ? 'process.kill(process.ppid, "SIGTERM"); ' + hold : first === "nginx" ? "" : hold;
     const result = spawnSync(process.execPath, [start, process.execPath, "-e", nginx], {
-      cwd: dir, timeout: 8000, encoding: "utf8",
+      cwd: dir, timeout: STUCK, encoding: "utf8",
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, first === "shutdown" ? 0 : 1, result.stderr);

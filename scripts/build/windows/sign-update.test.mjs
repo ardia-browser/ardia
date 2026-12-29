@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_PUBLIC_KEY, openWindowsEnvelope, parseArguments, rawPublicKey, windowsEnvelope, windowsInstallerName, writeWindowsManifest, writeWindowsSignature } from "./sign-update.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./sign-update.mjs", import.meta.url));
-const RELEASE_WORKFLOW = fileURLToPath(new URL("../../../.github/workflows/release.yml", import.meta.url));
+const RELEASE_WORKFLOW = fileURLToPath(new URL("../../../.github/workflows/_os-windows.yml", import.meta.url));
 const LINUX_KEY = fileURLToPath(new URL("../../linux/linux-update.pem", import.meta.url));
 const PUBLISHED = "https://github.com/ardia-browser/ardia/releases/download/";
 
@@ -185,10 +185,10 @@ test("a Windows update envelope is the magic line, the 64-byte signature and the
   assert.throws(() => openWindowsEnvelope(Buffer.concat([Buffer.from("ardia-windows-update 1\n"), signature])), /not a Windows update envelope/);
 });
 
-test("release.yml windows-sign verify snippet accepts dir and version when run via node stdin", (t) => {
+test("_os-windows.yml windows-sign verify snippet accepts dir and version when run via node stdin", (t) => {
   const workflow = readFileSync(RELEASE_WORKFLOW, "utf8");
   const match = workflow.match(/node --input-type=module - "\$windows" "\$VERSION" <<'VERIFY'\n([\s\S]*?)\n\s+VERIFY\b/);
-  assert.ok(match, "expected windows-sign VERIFY heredoc in release.yml");
+  assert.ok(match, "expected windows-sign VERIFY heredoc in _os-windows.yml");
   const verifyScript = match[1];
   const dir = scratch(t);
   writeRelease(dir, "0.2.52-nightly.4");

@@ -57,7 +57,7 @@ import snapshot_index  # noqa: E402
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPO = os.environ.get("GITHUB_REPOSITORY", "ardia-browser/ardia")
-WORKFLOWS = ["engine-seed.yml", "engine-ci.yml"]
+WORKFLOWS = ["engine-seed.yml", "engine.yml"]
 TRUSTED_EVENTS = {"push", "workflow_dispatch", "schedule"}
 TRUSTED_PATHS = {f".github/workflows/{w}" for w in WORKFLOWS}
 MAX_CANDIDATES = 100

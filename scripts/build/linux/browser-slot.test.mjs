@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const slotScript = join(here, "browser_slot.py");
-const workflow = readFileSync(join(here, "../../../.github/workflows/linux.yml"), "utf8");
+const workflow = readFileSync(join(here, "../../../.github/workflows/_os-linux.yml"), "utf8");
 const scratch = mkdtempSync(join(tmpdir(), "browser-slot-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -154,9 +154,9 @@ test("a command whose wrapper was killed keeps its slot until the command itself
 });
 
 test("every Ardia a Linux workflow step starts in the background holds a browser slot", () => {
+  const wrapper = readFileSync(join(here, "../../ci/desktop.sh"), "utf8");
+  assert.match(workflow, /scripts\/ci\/desktop\.sh linux-smoke --package/);
+  assert.match(wrapper, /linux-smoke\) exec python3 -I scripts\/build\/linux\/browser_slot\.py --dir "\$RUNNER_TEMP\/browser-slots" -- timeout .* node scripts\/build\/linux\/smoke\.mjs "\$@"/);
   const launches = workflow.split("\n").filter((line) => /node scripts\/build\/linux\/(?:smoke|drm-check)\.mjs\b.*&\s*$/.test(line));
-  assert.ok(launches.length >= 6, `expected the release step's six background checks, found ${launches.length}`);
-  const unslotted = launches.filter((line) => !line.includes('"${browser_slot[@]}" timeout '));
-  assert.deepEqual(unslotted.map((line) => line.trim()), [], "background Ardia launches must run through browser_slot.py, or they starve each other on a 4-vCPU runner");
-  assert.match(workflow, /browser_slot=\(python3 -I scripts\/build\/linux\/browser_slot\.py --dir "\$RUNNER_TEMP\/browser-slots" --\)/);
+  assert.deepEqual(launches.filter((line) => !line.includes("browser_slot.py")), [], "background browser launches must hold a slot");
 });

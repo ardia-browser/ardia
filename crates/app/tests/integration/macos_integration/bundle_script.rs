@@ -70,6 +70,7 @@ fn run_with_target(args: &[&str], cwd: &Path, target: &Path) -> Output {
         .args(args)
         .current_dir(cwd)
         .env("CARGO_TARGET_DIR", target)
+        .env_remove("ARDIA_ARCH")
         .env_remove("ARDIACORE_FRAMEWORK")
         .output()
         .expect("bash runs the script")

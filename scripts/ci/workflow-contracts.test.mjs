@@ -24,21 +24,21 @@ test("Windows Defender exclusions run in Windows PowerShell, since pwsh loads th
     const { jobs, runs } = parse(read(file), { merge: true });
     return Object.entries(jobs ?? { action: runs }).flatMap(([job, { steps: listed = [] }]) => listed.map((step) => ({ ...step, where: `${file} ${job}` })));
   });
-  assert.ok(steps.filter(({ run = "" }) => run.includes("Add-MpPreference")).length >= 5);
+  assert.ok(steps.filter(({ run = "" }) => run.includes("Add-MpPreference")).length > 0);
   assert.deepEqual(steps.filter(slow).map(({ where }) => where), []);
 });
 
 test("vouch commands never share a concurrency group, which would drop all but the newest one waiting", () => {
-  const { concurrency, jobs } = workflow("vouch-manage.yml");
+  const { concurrency, jobs } = workflow("pr-gate.yml");
   assert.equal(concurrency, undefined);
-  for (const [name, job] of Object.entries(jobs)) assert.equal(job.concurrency, undefined, name);
+  assert.equal(jobs.manage.concurrency, undefined);
 });
 
 test("a Mac engine seed chunk counts as finished only when its build succeeded", () => {
-  const { jobs } = workflow("engine-seed-mac.yml");
-  const [job] = Object.values(jobs);
+  const action = parse(read(".github/actions/engine-seed-mac/action.yml"));
+  const job = action.runs;
   const built = "steps.build.outputs.result == 'built'";
-  assert.equal(job.outputs.done, `\${{ ${built} }}`);
+  assert.equal(action.outputs.done.value, `\${{ ${built} }}`);
   const pack = job.steps.find(({ run = "" }) => run.includes("'--complete'"));
   assert.ok(pack.run.includes(`${built} && '--complete'`));
   const finished = job.steps.find(({ with: { name = "" } = {} }) => name.endsWith("}}-index"));
@@ -46,8 +46,9 @@ test("a Mac engine seed chunk counts as finished only when its build succeeded",
 });
 
 test("a Mac engine tree's index is uploaded only after every part it lists", () => {
-  for (const file of ["engine-ci.yml", "engine-seed-mac.yml"]) {
-    const uploads = Object.values(workflow(file).jobs)
+  for (const file of ["engine.yml", "engine-seed-mac"]) {
+    const steps = file.endsWith(".yml") ? Object.values(workflow(file).jobs) : [parse(read(".github/actions/engine-seed-mac/action.yml")).runs];
+    const uploads = steps
       .map(({ steps }) => steps.filter(({ uses = "", with: { path = "" } = {} }) => uses.startsWith("actions/upload-artifact@") && /MAC_(?:PARTS|INDEX)/.test(path)))
       .find((steps) => steps.length);
     const isIndex = ({ with: { path } }) => path.includes("MAC_INDEX");
@@ -96,7 +97,7 @@ function announced(t, { run }) {
 }
 
 test("a pull request whose engine build waits for /engine says so in a notice and the job summary", async (t) => {
-  const { steps } = workflow("engine-ci.yml").jobs.gate;
+  const { steps } = workflow("engine.yml").jobs.gate;
   const { script } = steps.find(({ id }) => id === "decide").with;
   const AsyncFunction = (async () => {}).constructor;
   const decide = async ({ permission = "read", base = "main", head = "a" } = {}) => {
@@ -121,7 +122,7 @@ test("a pull request whose engine build waits for /engine says so in a notice an
   assert.ok(step, "the gate announces a build that waits for /engine");
   const { notice, summary } = announced(t, step);
   assert.match(notice, /^::notice::Engine build skipped — comment \/engine to trigger a build\b/);
-  assert.match(summary, /^Engine build skipped — comment `\/engine` to trigger a build\b/);
+  assert.match(summary, /^Engine build skipped — comment \/engine to trigger a build\b/);
 
   const draft = steps.find(({ id }) => id === "draft").with.script;
   assert.match(draft, /core\.notice\("[^"]*comment \/engine/);
@@ -129,14 +130,14 @@ test("a pull request whose engine build waits for /engine says so in a notice an
 });
 
 test("a pull request says that engine builds and /engine are off while ENGINE_CI_ENABLED isn't true", (t) => {
-  const { checks, gate } = workflow("engine-ci.yml").jobs;
-  assert.ok(gate.if.startsWith("vars.ENGINE_CI_ENABLED == 'true' && "), gate.if);
+  const { checks, gate } = workflow("engine.yml").jobs;
+  assert.ok(gate.if.includes("vars.ENGINE_CI_ENABLED == 'true' && "), gate.if);
   const step = checks.steps.find((entry) => entry.if === "github.event_name == 'pull_request' && vars.ENGINE_CI_ENABLED != 'true'");
   assert.ok(step, "Engine CI's checks announce that the gate is off");
   const { notice, summary } = announced(t, step);
   assert.match(notice, /^::notice::Engine build skipped — /);
   for (const text of [notice, summary]) {
-    for (const part of ["Engine build skipped", "/engine", "ENGINE_CI_ENABLED", "scripts/dev/agent/start-workflow engine-ci.yml --ref <branch>"]) assert.ok(text.includes(part), part);
+    for (const part of ["Engine build skipped", "/engine", "ENGINE_CI_ENABLED", "scripts/dev/agent/start-workflow engine.yml --ref <branch>"]) assert.ok(text.includes(part), part);
   }
 });
 

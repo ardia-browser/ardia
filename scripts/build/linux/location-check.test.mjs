@@ -101,7 +101,7 @@ test("each way GeoClue can be asked wrongly is a problem of its own", () => {
   assert.match(judge({ ...right, calls: HEARD.slice(0, 4) }).problems[0], /accuracy levels/);
 });
 
-test("an app that asks GeoClue passes and leaves its report", async (t) => {
+test("the location check waits for the first frame before opening tabs and reports both answers", async (t) => {
   const { run, report, stopped, out } = check(t);
   await run;
   assert.match(report(), /PASS {2}first frame -> drawn.*\n(?:WARN {2}slow start.*\n)?PASS {2}a blocked site was refused.*\nPASS {2}an allowed site got 48\.8584,2\.2945 from GeoClue/);

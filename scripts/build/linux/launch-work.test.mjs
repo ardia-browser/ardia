@@ -93,10 +93,19 @@ test("missing tools skip the check on a developer's machine and never on CI", ()
     assert.match(skipReason({}, verify, "arm64"), /not arm64/);
     for (const release of [{ CI: "true" }, { CI: "true", RELEASE_MODE: "true" }]) assert.match(skipReason({}, release, "x64"), /never a release/);
     assert.match(readFileSync(join(root, "scripts/build/linux/smoke.mjs"), "utf8"), /const info = checkLayout\(layout[^]*skipReason\(\{ \.\.\.options, browser: info\.chrome \}\)/, "the smoke names the browser it launched");
-    const workflow = readFileSync(join(root, ".github/workflows/linux.yml"), "utf8");
+    const workflow = readFileSync(join(root, ".github/workflows/_os-linux.yml"), "utf8");
     const job = (name) => workflow.split(/^(?=  [\w-]+:$)/m).find((text) => text.startsWith(`  ${name}:\n`));
-    assert.match(job("gpui-verify"), /^      RELEASE_MODE: \$\{\{ inputs\.version != '' && 'true' \|\| 'false' \}\}$/m);
-    for (const name of ["release-packages-x64", "release-rpm-x64"]) assert.doesNotMatch(job(name), /RELEASE_MODE: .*false/);
+    const steps = job("test").split("\n      - ");
+    const smoke = steps.filter((step) => step.includes("scripts/ci/desktop.sh linux-smoke "));
+    assert.equal(smoke.length, 2);
+    const ci = smoke.find((step) => step.includes("if: inputs.mode == 'ci' && matrix.cpu == 'x64'"));
+    assert.match(ci, /RELEASE_MODE: 'false'/);
+    assert.match(ci, /apt-install\.sh .*strace/);
+    assert.match(ci, /package\.py .*--stage-only "\$RUNNER_TEMP\/ardia"/);
+    assert.match(ci, /linux-smoke --app "\$RUNNER_TEMP\/ardia"/);
+    assert.doesNotMatch(ci, /--wayland|--no-xvfb|--layout-only/);
+    assert.match(smoke.find((step) => step.includes("if: inputs.mode == 'release'")), /RELEASE_MODE: 'true'/);
+    assert.doesNotMatch(job("package"), /RELEASE_MODE: .*false/);
   } finally {
     rmSync(tools, { recursive: true, force: true });
   }

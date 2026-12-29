@@ -2771,7 +2771,7 @@ prerequisite for naming the Linux executable `ardia`.
   `ac_linux_hand_off_launch.cc`, with the rules in `ac_linux_hand_off.cc`, no Chromium and no `/proc` in it).
   `chromium-linux-launch-config.patch` calls it in `PostEarlyInitialization` before the process singleton, in every
   mode: the app library, `--headless`, `--ardia-shell=webui`, and launches whose `--data-dir` differs but whose
-  `--user-data-dir` is the same. It tries `flock(LOCK_EX | LOCK_NB)` on `<user data dir>/profile.lock` (made
+  `--user-data-dir` is the same. It tries `flock(LOCK_EX | LOCK_NB)` on `<user data dir>/ardia-profile.lock` (made
   `0600` with the folders `0700` if missing; opened `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` and refused unless it is a
   regular file with one name that belongs to this user). Taken, it writes its pid and keeps the descriptor for the
   life of the process, so the kernel lets go at exit; held, it keeps the descriptor without the lock. Unlike
@@ -2782,7 +2782,7 @@ prerequisite for naming the Linux executable `ardia`.
   would refuse it; any other `flock` error refuses every mode.
 - **The engine lock** (`ClaimEngine`, app-library mode only), taken after the profile lock so that two cold launches
   can't each end up holding one of them (the singleton is a third lock, which the next bullet keeps in step). Only when
-  the profile lock is this launch's does it try `flock(LOCK_EX | LOCK_NB)` on `<data dir>/engine.lock`, made and
+  the profile lock is this launch's does it try `flock(LOCK_EX | LOCK_NB)` on `<data dir>/ardia-engine.lock`, made and
   opened under the same rules. The owner check is the engine's own: the app's `ardia.lock` (`instance::claim`) is
   checked to be a regular file with one name, but not for its owner. Taken, it writes its pid and keeps the descriptor
   for the life of the process, and this launch is the engine for the folder. With the profile lock held elsewhere, or

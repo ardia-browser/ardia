@@ -112,12 +112,12 @@ automatic toggle, the channel and
 the check times live in `<data dir>\update-settings.json`, written in order by a writer thread through a uniquely named
 staging file and flushed when Ardia stops. Builds before this one have no updater, so they need one manual install.
 The updater still checks the pinned Ed25519 key and SHA-256 only (#7402, #2109). The Release
-workflow's `windows-sign` job signs the feed and `publish.sh` uploads it (the release skill, step 5e). Watch
+workflow's Windows `sign` job signs the feed and `publish.sh` uploads it (the release skill, step 5e). Watch
 `windows_update_checks`, `_check_failures`, `_downloads`, `_download_failures`, `_installs` and `_install_failures`.
 
 ## Windows Authenticode signing
 
-The owner runs [Windows SignPath](../../../.github/workflows/windows-signpath.yml) from Actions on the reviewed revision.
+The owner selects `windows_signpath` in [Release](../../../.github/workflows/release.yml) from Actions on the reviewed revision.
 Leave `version` blank for `ARDIA_VERSION` or override it. The build number always comes from `ARDIA_BUILD` in
 `version.env`. Start with `test-signing` and `x64`. The workflow checks the embedded signatures against Ardia's
 self-signed **Test certificate 2026** without installing it. Share the successful run and both signing request
@@ -125,7 +125,7 @@ links in its summary with SignPath Foundation for review. Never distribute test-
 
 Release signing stops before submitting a request until the production certificate is pinned. Once the Foundation
 imports **Release certificate 2026**, verify its public certificate in SignPath. In a reviewed change to
-`windows-signpath.yml`, set `RELEASE_SUBJECT` to its full Windows subject and `RELEASE_THUMBPRINT` to its
+`_os-windows.yml`, set `RELEASE_SUBJECT` to its full Windows subject and `RELEASE_THUMBPRINT` to its
 40-digit hexadecimal thumbprint without spaces. Then select `release-signing` and `both`. The
 [approver](../../../SECURITY.md#code-signing-policy) checks each architecture's `windows-binaries` request, then
 its `windows-installer` request in SignPath. Release signatures must pass `signtool verify /pa`.

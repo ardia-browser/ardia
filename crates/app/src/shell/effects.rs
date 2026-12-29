@@ -1,6 +1,6 @@
-use ui::UiHost as _;
 use futures::future::{Either, select};
 use gpui::ClipboardItem;
+use ui::UiHost as _;
 
 use super::{
     App, DownloadsChoice, DownloadsQuestion, Shell, ShellBackend, ShellEffect, ShellMode,
@@ -8,12 +8,7 @@ use super::{
 };
 
 impl Shell {
-    fn request_focus(
-        &mut self,
-        window: state::WindowId,
-        token: Option<String>,
-        cx: &mut App,
-    ) {
+    fn request_focus(&mut self, window: state::WindowId, token: Option<String>, cx: &mut App) {
         let pending = self.pending_focus.take().filter(|(id, _)| id == &window);
         let token = token.or_else(|| pending.and_then(|(_, token)| token));
         let background = self.coordinator.config().background;
@@ -110,15 +105,13 @@ impl Shell {
                         'static,
                         crate::path_picker::Picked,
                     > = match request.open_options() {
-                        Some(options) => Box::pin(ui::file_prompt::picked_path(
-                            cx.prompt_for_paths(options),
-                        )),
-                        None => Box::pin(ui::file_prompt::picked_new_path(
-                            cx.prompt_for_new_path(
-                                &crate::path_picker::save_folder(),
-                                request.suggested_name(),
-                            ),
-                        )),
+                        Some(options) => {
+                            Box::pin(ui::file_prompt::picked_path(cx.prompt_for_paths(options)))
+                        }
+                        None => Box::pin(ui::file_prompt::picked_new_path(cx.prompt_for_new_path(
+                            &crate::path_picker::save_folder(),
+                            request.suggested_name(),
+                        ))),
                     };
                     let coordinator = self.coordinator.clone();
                     self.coordinator
@@ -210,11 +203,9 @@ impl Shell {
             ShellEffect::CopyImage(copy) => copy.write(|item| cx.write_to_clipboard(item)),
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {
-                    cx.windows().into_iter().find(|handle| {
-                        handle
-                            .downcast::<ui::import::ImportWindowView>()
-                            .is_some()
-                    })
+                    cx.windows()
+                        .into_iter()
+                        .find(|handle| handle.downcast::<ui::import::ImportWindowView>().is_some())
                 } else if window.as_str() == crate::synthetic_input::SETTINGS_WINDOW {
                     cx.windows().into_iter().find(|handle| {
                         handle

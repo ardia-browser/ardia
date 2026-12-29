@@ -8,9 +8,9 @@
 #                macos-arm64.tsv row
 #   mac-x64      scripts/publish-engine.sh --cpu x64: the same prerelease's ArdiaCore-<key:12>-mac-x64.* assets and the
 #                macos-x64.tsv row
-#   linux-x64    scripts/linux/publish-engine.sh --upload: the same prerelease's Linux assets and the
+#   linux-x64    scripts/build/linux/publish-engine.sh --upload: the same prerelease's Linux assets and the
 #                linux-x64.tsv row
-#   linux-arm64  scripts/linux/publish-engine.sh --upload --cpu arm64: its ArdiaCore-<key:12>-linux-arm64.* assets and
+#   linux-arm64  scripts/build/linux/publish-engine.sh --upload --cpu arm64: its ArdiaCore-<key:12>-linux-arm64.* assets and
 #                the linux-arm64.tsv row
 #   win-x64    the windows-engine-<key:12> prerelease with ardia-chromium-win-x64.zip and its SHA-256
 #   win-arm64  the same prerelease's ardia-chromium-win-arm64.zip; commit-tables.sh pins prebuilt.json once both are
@@ -166,7 +166,7 @@ case "$platform" in
     git -C "$repo" checkout -- "$table"
     ;;
   linux-x64 | linux-arm64)
-    "$repo/scripts/linux/publish-engine.sh" --out "$CHROMIUM_SRC/out/Release_GN_linux_$cpu" --source "$repo" \
+    "$repo/scripts/build/linux/publish-engine.sh" --out "$CHROMIUM_SRC/out/Release_GN_linux_$cpu" --source "$repo" \
       --cpu "$cpu" --dest "$dest/publish" --repo "$gh_repo" --upload >"$dest/publish.log"
     row=$(tail -1 "$dest/publish.log")
     git -C "$repo" checkout -- "$table"

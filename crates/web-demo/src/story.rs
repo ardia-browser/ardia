@@ -2,13 +2,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gpui::{Image, ImageFormat};
+use serde_json::{Value, json};
 use state::{Action, BrowserState, PageUpdate, TabId};
 use ui::sidebar::drag::{SPLIT_ROW_PREFIX, live_drag};
 use ui::sidebar::list_motion::row_rest;
 use ui::sidebar::scroll_edge;
 use ui::{MockUiHost, UiHost};
-use gpui::{Image, ImageFormat};
-use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
 use crate::seed::{SITES, Site};

@@ -1,3 +1,4 @@
+import design from "../lint-rules/design-system.cjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -66,4 +67,22 @@ test("every rule that names third_party/gpui is in the scan of that folder", () 
   const names = readdirSync(rules).filter((file) => /^files:\n(?:[ \t].*\n)*?[ \t]+- "?third_party\/gpui\//m.test(readFileSync(join(rules, file), "utf8"))).map((file) => file.replace(/\.yml$/, ""));
   assert.ok(names.includes("x11-sync-on-another-connection"));
   assert.deepEqual(names.filter((name) => !listed.includes(name)), [], "add these to gpui_rules in tools/checks/lint-patterns.sh");
+});
+
+test("moving the UI crate keeps inherited lines and still catches edits and later renames", (t) => {
+  const tree = mkdtempSync(join(tmpdir(), "design-move-"));
+  t.after(() => rmSync(tree, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", tree, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+  git("init", "-q");
+  mkdirSync(join(tree, "crates/ardia-ui/src"), { recursive: true });
+  const source = "fn inherited() {}\nfn unchanged() {}\nfn before() {}\n";
+  writeFileSync(join(tree, "crates/ardia-ui/src/view.rs"), source);
+  git("add", ".");
+  git("commit", "-qm", "old UI");
+  git("mv", "crates/ardia-ui", "crates/ui");
+  writeFileSync(join(tree, "crates/ui/src/view.rs"), source.replace("before", "after"));
+  assert.deepEqual(design.changedLines(tree, "HEAD").get("crates/ui/src/view.rs"), [[2, 3]]);
+  git("commit", "-qam", "new UI");
+  git("mv", "crates/ui/src/view.rs", "crates/ui/src/renamed.rs");
+  assert.deepEqual(design.changedLines(tree, "HEAD").get("crates/ui/src/renamed.rs"), [[0, 3]]);
 });

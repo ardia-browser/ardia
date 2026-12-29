@@ -41,6 +41,9 @@ scheduler = { optional = true, git = "https://github.com/longbridge/gpui-fast", 
 util_macros = { optional = true, git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+crypto = { workspace = true, features = ["default"] }
+sync-core = { workspace = true, features = ["default"] }
+update-core = { workspace = true, features = ["default"] }
 app = { path = "../app" }
 gpui_platform = { workspace = true, features = ["test-support", "wayland", "x11", "font-kit"] }
 mio = "1"

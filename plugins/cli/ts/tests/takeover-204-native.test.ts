@@ -1,3 +1,4 @@
+import "../../../../scripts/lib/scratch-git.mjs";
 import { afterEach, describe, expect, test } from "bun:test";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -375,15 +376,13 @@ describe.skipIf(!BUILT)("the native client derives the automatic session the way
     fs.mkdirSync(sub, { recursive: true });
     const git = process.platform === "darwin" ? "/usr/bin/git" : "git";
     expect(Bun.spawnSync([git, "init", "-q", repo], { timeout: 10_000 }).exitCode).toBe(0);
-    const emptyConfig = path.join(box, "empty.gitconfig");
-    fs.writeFileSync(emptyConfig, "");
     const home = scratch("ardia-t204-home-");
     const env: Record<string, string> = {};
     for (const [name, value] of Object.entries(process.env)) {
-      if (value === undefined || name.startsWith("ARDIA_") || name.startsWith("AGENT_BROWSER_") || name.startsWith("GIT_CONFIG_")) continue;
+      if (value === undefined || name.startsWith("ARDIA_") || name.startsWith("AGENT_BROWSER_") || (name.startsWith("GIT_CONFIG_") && name !== "GIT_CONFIG_GLOBAL")) continue;
       env[name] = value;
     }
-    Object.assign(env, { HOME: home, ARDIA_TELEMETRY: "off", GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" });
+    Object.assign(env, { HOME: home, ARDIA_TELEMETRY: "off", GIT_CONFIG_NOSYSTEM: "1", GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" });
     const rows = processRows();
     if (!rows.has(process.pid)) {
       if (process.platform === "darwin") {

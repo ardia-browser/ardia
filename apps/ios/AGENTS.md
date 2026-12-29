@@ -70,7 +70,7 @@ Rust and packaging
 - `crates/mobile-store`: the SQLite store (schema, migrations, tabs, history, bookmarks, downloads, outbox and the
   Expo import in `legacy.rs`).
 - `crates/mobile-sync`: the phone's sync engine, a port of the TypeScript companion, checked against the
-  vectors from `scripts/mobile/sync-vectors.mjs`.
+  vectors from `crates/mobile-sync/tests/vectors`.
 - `crates/sync-merge`: the HLC and merge, shared with the Mac. `state` re-exports it.
 - `crates/omnibox`: omnibox ranking and the single URL and input safety gate. `state` re-exports it.
 - `crates/content-rules`: compiles filter lists into WKContentRuleList chunks.
@@ -79,7 +79,7 @@ Rust and packaging
   profile `mobile`) and generates the Swift. It hashes its inputs and skips the build when nothing changed.
   `--force` rebuilds, `--device-only` skips the simulator slice, and `--check` builds nothing and fails when the
   framework is stale.
-- `.github/workflows/mobile-core.yml`: fmt, clippy, tests and cargo-deny (a checksum-pinned binary) on Linux, then
+- `.github/workflows/_mobile.yml`: fmt, clippy, tests and cargo-deny (a checksum-pinned binary) on Linux, then
   the xcframework build and the `ArdiaMobileCore` simulator tests on macOS.
 
 ## Build and test
@@ -104,9 +104,7 @@ node apps/browser/src/conventions.test.mjs
 - Tests keep their store in memory with `ScratchDefaults` (`ArdiaTestSupport`), because every `UserDefaults(suiteName:)` name leaves a plist in
   the Mac's `~/Library/Preferences`.
 - `ArdiaRuntime` and `ArdiaCoreKit` link the static library, so their tests run only on an iOS simulator.
-- Both phone apps sync through `crates/mobile-sync`. No app runs `packages/sync/src` any more: it is the reference
-  for the file format. When the format changes, change it there too, regenerate the vectors with
-  `node scripts/mobile/sync-vectors.mjs` and run the `packages/sync` tests.
+- Both phone apps sync through `crates/mobile-sync`. Keep the format vectors in `crates/mobile-sync/tests/vectors` and the cases in `crates/mobile-sync/tests/integration/scenarios.rs` in sync when the format changes.
 
 ## Decisions
 
@@ -199,7 +197,7 @@ Sync
 - The wire format matches the Mac exactly, including the iPhone's `pws:` writes. `mobile-sync` tests run every
   vector in both directions against the Mac's Rust engine and the TypeScript folder.
 - The clock lead rule is shared by Rust (`sync-merge/src/hlc.rs`, `scope.rs`) and TypeScript
-  (`packages/sync/src/hlc.ts`, `scope.ts`). A stamp more than `MOST_CLOCK_LEAD` (30 days) ahead of the local clock
+  (`crates/sync-merge/src/hlc.rs`, `scope.ts`). A stamp more than `MOST_CLOCK_LEAD` (30 days) ahead of the local clock
   stays unapplied. The file becomes eligible for retry when the stamp enters range or the replica reloads.
   Malformed stamps wait until reload. The clock ignores both, and compaction drops tombstones stamped beyond
   the lead. Change both sides together.
@@ -385,9 +383,9 @@ always the replacement identity.
   dictionaries, export options and `release-ios` arguments match Expo's. Change the contract only with the owner's
   agreement: a changed bundle id, app group, scheme, icon name or widget kind strands existing users' data, links,
   icons or placed widgets.
-- `spec/feature-matrix.json` and `scripts/parity-check.mjs` (Conventions CI) track Desktop ↔ iPhone ↔ Android feature,
+- `spec/feature-matrix.json` and `tools/checks/parity-check.mjs` (Conventions CI) track Desktop ↔ iPhone ↔ Android feature,
   setting, and command parity. When adding or wiring a mobile setting or capability through `crates/mobile`,
-  update its status in `spec/feature-matrix.json` and run `node scripts/parity-check.mjs`.
+  update its status in `spec/feature-matrix.json` and run `node tools/checks/parity-check.mjs`.
 - `scripts/release-ios <build> [--version] [--unsigned | --no-upload | --development [--lab]] [--no-default-browser]`
   takes the Expo script's arguments and runs its checks, plus the identity in every bundle, extension points,
   background tasks, alternate icons, privacy manifests, per-extension dSYMs, the built-in filter lists
@@ -476,7 +474,7 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   after the waiting page suites. The job fails unless as many tests passed as there are `@Test` declarations (#18388).
 - A page test shows its tab in a `PageWindow`. WebKit treats a web view outside a window as background work and may
   suspend its processes when the Mac is busy; the load then never ends, however long the test waits (#18388).
-  `scripts/invariants/iphone-pages-in-a-window.mjs` rejects a page suite or download test without one (#18473).
+  `tools/checks/invariants/iphone-pages-in-a-window.mjs` rejects a page suite or download test without one (#18473).
 - A test that needs WebKit to lose the page it kept answers WebKit only after the website data is gone, as
   `LosesKeptPage` does. A clear that merely starts at that moment can come too late, and then nothing is lost (#18388).
 - Intel and `x86_64` simulators are unsupported (arm64 slices only).

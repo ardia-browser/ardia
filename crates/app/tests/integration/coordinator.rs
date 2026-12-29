@@ -5,12 +5,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use app::{AppCoordinator, CoordinatorConfig, ShellEffect};
+use base64::Engine as _;
 use engine::mock::MockCall;
 use engine::{
     BrowserEngine, DownloadEvent, DownloadItem, EngineBackend, EngineEvent, EngineTabId,
     EngineWindowId, GlobalCommand, MockBrowserEngine, NewBrowserKind, PermissionRequest,
     PermissionResult, TabAction, TabCommand, WindowCommand,
 };
+use serde_json::{Value, json};
 use state::actions::{Action, NewTab, PageUpdate, ProfilePatch};
 use state::ids::IdGen;
 use state::model::{Orientation, PageKind, TabPin};
@@ -21,8 +23,6 @@ use state::windows::{Popover, WindowKind};
 use state::{BrowserState, BrowserStore, DataDir, ProfileId, TabId, WindowId};
 use theme::IconTheme;
 use ui::{HostCommand, UiHost, UtilityWindowKind};
-use base64::Engine as _;
-use serde_json::{Value, json};
 
 use crate::common::fresh_store;
 
@@ -1421,10 +1421,7 @@ fn prompts_resync_refusals_and_generation_guards() {
 
     let pw = |generation: u64| {
         let mut extra = serde_json::Map::new();
-        extra.insert(
-            engine::PASSWORD_PROMPT_GENERATION.into(),
-            json!(generation),
-        );
+        extra.insert(engine::PASSWORD_PROMPT_GENERATION.into(), json!(generation));
         engine::PasswordPrompt {
             state: "save".into(),
             origin: "https://shop.example".into(),
@@ -1559,9 +1556,7 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     h.pump();
     let state = h.state();
     let kept = state.downloads.get("kept").unwrap();
-    assert!(state::downloads::download_visible_in(
-        &state, kept, &window
-    ));
+    assert!(state::downloads::download_visible_in(&state, kept, &window));
     assert!(
         state
             .downloads
@@ -3366,8 +3361,7 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
         .as_object()
         .unwrap()
         .clone();
-    let (session, _) =
-        state::persistence::session::session_from_doc(doc, LoadOptions::default());
+    let (session, _) = state::persistence::session::session_from_doc(doc, LoadOptions::default());
     let reloaded = Arc::new(BrowserStore::in_memory(
         BrowserState::from_session(session, 1_795_000_001_000),
         IdGen::with_launch("reloaded"),
@@ -3375,9 +3369,7 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
     let h = Harness::build(reloaded, |_| {});
     assert!(h.state().tabs[&app].is_unloaded());
     let state = h.state();
-    assert!(app::close_warnings::leaves_empty_window(
-        &state, &page
-    ));
+    assert!(app::close_warnings::leaves_empty_window(&state, &page));
     let close_page = Action::CloseTabs {
         tabs: vec![page],
         last_closes_window: false,
@@ -3422,9 +3414,7 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
             .map(|t| t.id.clone()),
         Some(work_tab)
     );
-    assert!(
-        app::close_warnings::warning_for(&after_page, &after_close, &close_new_tab).is_none()
-    );
+    assert!(app::close_warnings::warning_for(&after_page, &after_close, &close_new_tab).is_none());
     h.app.dispatch(close_new_tab);
     h.pump();
     assert_eq!(h.state().window(window.as_str()).unwrap().profile_id, work);
@@ -3889,9 +3879,7 @@ fn batch_openers_and_pinned_folder_routes_preserve_order() {
                     id: state::ids::RuleId::new("pin-rule"),
                     enabled: true,
                     from: None,
-                    when: state::air_traffic::LinkCondition::Site(
-                        "ext-pinned.example".into(),
-                    ),
+                    when: state::air_traffic::LinkCondition::Site("ext-pinned.example".into()),
                     target: state::air_traffic::Target {
                         profile_id: Some(profile),
                         open: state::air_traffic::OpenAs::Tab,

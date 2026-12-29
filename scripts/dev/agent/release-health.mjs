@@ -44,7 +44,7 @@ export const DEFAULT_MAX_FREEZE_RATE = 10;
 export const DEFAULT_MIN_LAUNCHES = 10;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const TELEMETRY_SQL_PATH = resolve(HERE, "..", "..", "telemetry-sql.mjs");
+const TELEMETRY_SQL_PATH = resolve(HERE, "..", "telemetry-sql.mjs");
 
 const sqlList = (values) => values.map((v) => `'${v}'`).join(", ");
 const APP_FILTER = `(source IN (${sqlList([...APP_SOURCES, HISTORY_SOURCE])}) AND properties['$lib'] IN (${sqlList(APP_LIBS)}))`;

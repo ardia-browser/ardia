@@ -133,7 +133,7 @@ class WarmTreeSyncTest(unittest.TestCase):
     def run_step_four(self, repo, cb, platform, cpu):
         env = clean_git_env(AC_CHROMIUM_BUILD=str(cb), AC_LOCK_ROOT=str(self.root / 'locks'),
                             AC_TARGET_OS=platform, AC_TARGET_CPU=cpu, GIT_CEILING_DIRECTORIES=str(self.root))
-        return subprocess.run([str(REPO / 'scripts/agent/locked'), 'chromium', '--wait', '60', '--',
+        return subprocess.run([str(REPO / 'scripts/dev/agent/locked'), 'chromium', '--wait', '60', '--',
                                str(repo / 'engine/patches/build/apply-chromium-patches.sh'), '--apply'],
                               env=env, capture_output=True, text=True, timeout=300)
 
@@ -211,14 +211,14 @@ class WarmTreeSyncTest(unittest.TestCase):
         self.assertFalse(missing_base.exists())
         (tree / 'out/Release_GN_x64').mkdir(parents=True)
         env = clean_git_env(CHROMIUM_SRC=str(tree), AC_TARGET_CPU='x64', AC_LOCK_ROOT=str(self.root / 'locks'))
-        eb = subprocess.run([str(REPO / 'scripts/agent/engine-build'), '--wait', '60'],
+        eb = subprocess.run([str(REPO / 'scripts/dev/agent/engine-build'), '--wait', '60'],
                             env=env, capture_output=True, text=True, timeout=300)
         self.assertNotEqual(eb.returncode, 0)
         self.assertIn('.ardia-series-target', eb.stdout + eb.stderr)
         self.assertFalse(missing_base.exists())
 
     def test_engine_build_warm_path_backs_up_overwritten_files(self):
-        build_script = (REPO / 'scripts/agent/engine-build').read_text()
+        build_script = (REPO / 'scripts/dev/agent/engine-build').read_text()
         self.assertIn('engine/scripts/ci/sync_tree.py', build_script)
         self.assertIn('--backup-dir "$build_root/sync-backup"', build_script)
         cb, tree = self.make_tree()
@@ -258,7 +258,7 @@ class WarmTreeSyncTest(unittest.TestCase):
         base = self.base_for(cb, 'mac', 'arm64')
         (base / '.ardia-series-target').write_text(json.dumps({'platform': 'mac', 'cpu': 'arm64'}) + '\n')
         env = clean_git_env(CHROMIUM_SRC=str(tree), AC_SERIES_BASE=str(base), AC_LOCK_ROOT=str(self.root / 'locks'))
-        eb = subprocess.run([str(REPO / 'scripts/agent/engine-build'), '--wait', '60'],
+        eb = subprocess.run([str(REPO / 'scripts/dev/agent/engine-build'), '--wait', '60'],
                             env=env, capture_output=True, text=True, timeout=300)
         self.assertNotEqual(eb.returncode, 0)
         self.assertIn('symlink out of', eb.stdout + eb.stderr)

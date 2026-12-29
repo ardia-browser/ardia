@@ -1,6 +1,6 @@
 use super::{SHOWN_DEFAULTS_KEY, platform, updater_running};
-use ui::host::{PendingUpdate, UpdateStage};
 use std::cell::RefCell;
+use ui::host::{PendingUpdate, UpdateStage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InstallRequest {

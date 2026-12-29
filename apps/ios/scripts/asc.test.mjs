@@ -677,7 +677,7 @@ test("app-store submits with its own App Manager key, and says so when Apple ref
   assert.equal(refused.code, 1);
   assert.match(refused.err, /403 The API key in use does not allow this request/);
   assert.match(refused.err, /App Manager/);
-  const workflow = readFileSync(fileURLToPath(new URL("../../../.github/workflows/ios-release.yml", import.meta.url)), "utf8");
+  const workflow = readFileSync(fileURLToPath(new URL("../../../.github/workflows/release-mobile.yml", import.meta.url)), "utf8");
   const job = workflow.split("\n  app-store:\n")[1].split(/\n  [a-z-]+:\n/)[0];
   assert.match(job, /secrets\.ASC_APP_MANAGER_KEY_P8/);
   assert.match(job, /secrets\.ASC_APP_MANAGER_KEY_ID/);
@@ -1396,7 +1396,7 @@ test("listing refuses text over Apple's limits, bad URLs, a wrong size, alpha an
   assert.match(none.err, /has no iPhone screenshots: App Review needs APP_IPHONE_61 or APP_IPHONE_67/);
 });
 
-test("listing --check passes on the committed store and iPhone project, so ios-release mode=listing can send it", () => {
+test("listing --check passes on the committed store and iPhone project, so release-mobile ios_action=listing can send it", () => {
   const offline = `globalThis.fetch = () => { throw new Error("listing --check made a request"); };`;
   const run = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(offline)}`, script, "listing", "--check"], {
     env: { ...process.env, ASC_KEY: "", ASC_KEY_ID: "", ASC_ISSUER: "", ...NO_CONTACT },
@@ -1598,14 +1598,14 @@ test("round 5: listing refuses a --version other than the pin, and the workflow 
   assert.deepEqual(run.requests, []);
   const same = listingRun(listingState(), { extra: ["--version", "1.0.1", "--check"], key: false });
   assert.equal(same.code, 0, same.err);
-  const workflow = readFileSync(fileURLToPath(new URL("../../../.github/workflows/ios-release.yml", import.meta.url)), "utf8");
+  const workflow = readFileSync(fileURLToPath(new URL("../../../.github/workflows/release-mobile.yml", import.meta.url)), "utf8");
   const job = workflow.split("\n  listing:\n")[1].split(/\n  [a-z-]+:\n/)[0];
   assert.match(job, /VERSION_INPUT: \$\{\{ inputs\.version \}\}/);
   assert.match(job, /\[ -z "\$VERSION_INPUT" \] \|\| args\+=\(--version "\$VERSION_INPUT"\)/);
 });
 
 test("round 5: every job that decodes a key removes it on exit, with the trap set before the decode", () => {
-  const workflow = readFileSync(fileURLToPath(new URL("../../../.github/workflows/ios-release.yml", import.meta.url)), "utf8");
+  const workflow = readFileSync(fileURLToPath(new URL("../../../.github/workflows/release-mobile.yml", import.meta.url)), "utf8");
   const decodes = [...workflow.matchAll(/^( +)\(umask 077 && printf '%s' "\$ASC_KEY_P8" \| base64 -d > "\$key"\)$/gm)];
   assert.ok(decodes.length >= 6, `${decodes.length} decodes`);
   for (const decode of decodes) {

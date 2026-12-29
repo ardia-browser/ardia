@@ -183,7 +183,7 @@ function twoMacs({ curl = "exit 7" } = {}) {
   const zip = "https://api.github.com/repos/o/r/actions/artifacts/9/zip";
   const listed = (digest, from = zip) => fs.writeFileSync(path.join(dir, "list"), JSON.stringify({ artifacts: [{ id: 9, name: artifact.name, digest, size_in_bytes: data.length, expired: false, archive_download_url: from }] }));
   const tools = {
-    gh: `echo "gh $*" >> ${dir}/calls\ncase "$2" in token) echo "$TEST_TOKEN" ;; */zip) cat ${dir}/zip ;; *) cat ${dir}/list ;; esac`,
+    gh: `echo "gh $*" >> ${dir}/calls\ncase "$2" in token) echo "$TEST_TOKEN" ;; */zip) cat ${dir}/zip ;; */runs/51) cat ${dir}/run ;; *) cat ${dir}/list ;; esac`,
     ssh: `echo "ssh $*" >> ${dir}/calls\nwhile [ "$1" = -o ]; do shift 2; done\nshift\nHOME=${home} exec sh -c "$*"`,
     curl: `echo "curl $*" >> ${dir}/calls\nasked=$(cat)\ncase "$asked" in\n  *"${zip}"*"Bearer $TEST_TOKEN"*) printf %s "$TEST_ADDRESS" ;;\n  *"\\"$TEST_ADDRESS\\""*) ${curl} ;;\n  *) exit 3 ;;\nesac`,
   };
@@ -276,4 +276,19 @@ test("the command streams from gh through ssh to the other Mac", locks, () => {
   assert.match(refused.stderr, /no matching record|nothing was stored/);
   assert.equal(run("51").status, 64);
   assert.equal(run("51/x", "--host", "-oProxyCommand=x").status, 64);
+});
+
+test("agent artifacts must match the agent check dispatch on main", locks, () => {
+  const { dir, run, artifact } = twoMacs();
+  const name = "agent-check-demo";
+  fs.writeFileSync(path.join(dir, "list"), JSON.stringify({ artifacts: [{ ...artifact, name, size_in_bytes: artifact.bytes }] }));
+  const info = { path: ".github/workflows/agent-check.yml", event: "workflow_dispatch", head_branch: "main", repository: { id: 1 }, head_repository: { id: 1 }, display_title: `agent-check ${"a".repeat(40)} demo: echo` };
+  const check = (change) => {
+    fs.writeFileSync(path.join(dir, "run"), JSON.stringify({ ...info, ...change }));
+    return run(`51/${name}`).stderr;
+  };
+  for (const change of [{ path: ".github/workflows/ci.yml" }, { head_branch: "other" }, { head_repository: { id: 2 } }, { event: "push" }, { display_title: "merge" }, { display_title: info.display_title.replace("demo", "another") }]) {
+    assert.match(check(change), /not from an agent check run/);
+  }
+  assert.doesNotMatch(check({}), /not from an agent check run/);
 });

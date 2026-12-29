@@ -1,3 +1,4 @@
+import "../../../../scripts/lib/scratch-git.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -373,9 +374,7 @@ describe("P1 review fixes", () => {
       fs.mkdirSync(sub, { recursive: true });
       execFileSync(git, ["init", "-q", repo], { timeout: 10_000 });
       expect(worktreeRoot(sub)).toBe(repo);
-      const emptyConfig = path.join(tmp, "empty.gitconfig");
-      fs.writeFileSync(emptyConfig, "");
-      const isolated: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: "1" };
+      const isolated: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1" };
       for (const name of Object.keys(isolated)) if (name === "GIT_CONFIG_PARAMETERS" || name.startsWith("GIT_CONFIG_COUNT") || /^GIT_CONFIG_(KEY|VALUE)_\d+$/u.test(name)) delete isolated[name];
       expect(rootIn(sub, isolated)).toBe(repo);
       expect(rootIn(sub, { ...isolated, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" })).toBe(sub);

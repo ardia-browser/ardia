@@ -2,11 +2,11 @@ use std::fs;
 use std::path::Path;
 
 use crypto::{BoringSsl, Crypto};
-use update_core::{
-    installer_in_windows_manifest, package_in_linux_manifest, verify_linux_update, verify_windows_update, Channel,
-    Package, PackageKind, UpdateError, WindowsCpu, WindowsUpdate,
-};
 use serde_json::Value;
+use update_core::{
+    installer_in_windows_manifest, package_in_linux_manifest, verify_linux_update,
+    verify_windows_update, Channel, Package, PackageKind, UpdateError, WindowsCpu, WindowsUpdate,
+};
 
 fn hex(text: &str) -> Vec<u8> {
     (0..text.len())
@@ -21,7 +21,11 @@ fn to_hex(bytes: &[u8]) -> String {
 
 fn same(result: Result<Package, UpdateError>, want: &Value, name: &str) {
     match want["error"].as_str() {
-        Some(code) => assert_eq!(result.map(|_| ()).map_err(UpdateError::code), Err(code), "{name}"),
+        Some(code) => assert_eq!(
+            result.map(|_| ()).map_err(UpdateError::code),
+            Err(code),
+            "{name}"
+        ),
         None => {
             let package = result.unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!(package.size, want["size"].as_u64().unwrap(), "{name}");
@@ -51,7 +55,11 @@ fn every_manifest_vector_gives_its_outcome_through_boringssl() {
         let kind = PackageKind::from_name(case["kind"].as_str().unwrap()).unwrap();
         let verified = <[u8; 64]>::try_from(signature.as_slice())
             .is_ok_and(|signature| BoringSsl::ed25519_verify(&key, manifest, &signature));
-        assert_eq!(verified, case["signatureValid"].as_bool().unwrap(), "{name}");
+        assert_eq!(
+            verified,
+            case["signatureValid"].as_bool().unwrap(),
+            "{name}"
+        );
         same(
             verify_linux_update::<BoringSsl>(
                 &key,
@@ -65,24 +73,40 @@ fn every_manifest_vector_gives_its_outcome_through_boringssl() {
             &case["outcome"],
             name,
         );
-        same(package_in_linux_manifest(manifest, version, kind), &case["parse"], name);
+        same(
+            package_in_linux_manifest(manifest, version, kind),
+            &case["parse"],
+            name,
+        );
     }
 }
 
 fn same_windows(result: Result<WindowsUpdate<'_>, UpdateError>, want: &Value, name: &str) {
     match want["error"].as_str() {
-        Some(code) => assert_eq!(result.map(|_| ()).map_err(UpdateError::code), Err(code), "{name}"),
+        Some(code) => assert_eq!(
+            result.map(|_| ()).map_err(UpdateError::code),
+            Err(code),
+            "{name}"
+        ),
         None => {
             let update = result.unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!(update.version, want["version"].as_str().unwrap(), "{name}");
             assert_eq!(update.build, want["build"].as_u64().unwrap(), "{name}");
-            assert_eq!(update.installer.url, want["url"].as_str().unwrap(), "{name}");
+            assert_eq!(
+                update.installer.url,
+                want["url"].as_str().unwrap(),
+                "{name}"
+            );
             assert_eq!(
                 to_hex(&update.installer.sha256),
                 want["sha256"].as_str().unwrap(),
                 "{name}"
             );
-            assert_eq!(update.installer.bytes, want["bytes"].as_u64().unwrap(), "{name}");
+            assert_eq!(
+                update.installer.bytes,
+                want["bytes"].as_u64().unwrap(),
+                "{name}"
+            );
         }
     }
 }
@@ -103,7 +127,11 @@ fn every_windows_manifest_vector_gives_its_outcome_through_boringssl() {
         let current_build = case["currentBuild"].as_u64().unwrap();
         let verified = <[u8; 64]>::try_from(signature.as_slice())
             .is_ok_and(|signature| BoringSsl::ed25519_verify(&key, manifest, &signature));
-        assert_eq!(verified, case["signatureValid"].as_bool().unwrap(), "{name}");
+        assert_eq!(
+            verified,
+            case["signatureValid"].as_bool().unwrap(),
+            "{name}"
+        );
         same_windows(
             verify_windows_update::<BoringSsl>(
                 &key,

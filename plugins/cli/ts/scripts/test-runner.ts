@@ -760,7 +760,10 @@ async function main(): Promise<void> {
   }
 }
 
-const isEntrypoint = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isEntrypoint =
+  process.argv[1] !== undefined &&
+  fs.existsSync(process.argv[1]) &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
 if (isEntrypoint) {
   main().catch((error: unknown) => {
     process.stderr.write(`test-runner: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);

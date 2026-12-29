@@ -44,7 +44,7 @@ function fakeTree(t, { published = false, git = true } = {}) {
   const calls = join(work, "calls");
   mkdirSync(join(repo, "scripts/build"), { recursive: true });
   mkdirSync(join(repo, "scripts/lib"), { recursive: true });
-  mkdirSync(join(repo, "engine"), { recursive: true });
+  mkdirSync(join(repo, "engine/prebuilt"), { recursive: true });
   copyFileSync(join(root, "scripts/build/macos.sh"), join(repo, "scripts/build/macos.sh"));
   copyFileSync(join(root, "scripts/lib/releases.sh"), join(repo, "scripts/lib/releases.sh"));
   copyFileSync(join(root, "scripts/lib/runtime-shaders.sh"), join(repo, "scripts/lib/runtime-shaders.sh"));
@@ -613,9 +613,9 @@ test("hsts-preload.sh refuses a mirror's bytes that miss the pin, so a fallback 
 });
 
 test("every release path that lets the bundler pick the engine runs it strict, so a release never bundles a cached engine", () => {
+  assert.match(readFileSync(join(root, ".github/workflows/_os-macos.yml"), "utf8"), /scripts\/release\/release\.sh "\$VERSION" --phase build/);
   const callers = [
     ["scripts/release/release.sh", /ARDIA_STRICT_ENGINE=1 "\$gpui_tree\/scripts\/build\/macos\.sh" --release --print-framework/],
-    [".github/workflows/release.yml", /macos\.sh" --release (?:--arch x86_64 --engine-commit "\$PORT_SHA" )?--print-framework/],
     ["scripts/release/archive.sh", /build_args=\(--release --brand release --framework "\$framework"/],
   ];
   for (const [file, strict] of callers) {

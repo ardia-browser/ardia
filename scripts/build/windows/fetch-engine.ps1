@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$prebuilt = Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\..\windows\engine\prebuilt.json") -Raw | ConvertFrom-Json
+$prebuilt = Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\..\..\engine\windows\prebuilt.json") -Raw | ConvertFrom-Json
 $entry = $prebuilt.$Cpu
 if (-not $entry -or -not $entry.asset -or -not $entry.sha256) { throw "engine/windows/prebuilt.json names no $Cpu engine" }
 if (Test-Path -LiteralPath $Out) {

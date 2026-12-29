@@ -94,7 +94,7 @@ test("buildQueries always filters telemetry.events on event, desktop app source,
   queries.forEach((sql, i) => {
     assert.match(sql, /FROM telemetry\.events\b/);
     assert.ok(sql.includes(`WHERE event = '${expectedEvents[i]}'`), `query ${i + 1} must filter on event = '${expectedEvents[i]}'`);
-    assert.ok(sql.includes("properties['$lib'] IN ('telemetry'"), `query ${i + 1} must filter to desktop app telemetry`);
+    assert.ok(sql.includes("properties['$lib'] IN ('ardia-telemetry', 'netnyahoo-telemetry')"), `query ${i + 1} must filter to desktop app telemetry`);
     assert.ok(sql.includes("timestamp > now() - INTERVAL 24 HOUR"), `query ${i + 1} must bound timestamp`);
     assert.ok(sql.includes("'0.2.52-nightly.2'"), `query ${i + 1} must filter by version`);
   });

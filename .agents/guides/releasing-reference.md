@@ -282,7 +282,7 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    nightly as a prerelease that's never latest) with the DMG, zip, deltas and appcast,
    and checks the feed lists the version on GitHub and on ardia.dev. A nightly also re-uploads the merged feed onto the
    latest stable release and `Ardia-Nightly.dmg` onto the `nightly` release. A new engine tree is published before the release
-   by Engine CI (`.github/workflows/engine-ci.yml` on `main`, which publishes `engine-<key:12>` / `windows-engine-<key:12>`
+   by Engine CI (`.github/workflows/engine.yml` on `main`, which publishes `engine-<key:12>` / `windows-engine-<key:12>`
    and opens an `engine-tables/*` PR for `engine/prebuilt/*.tsv` and `engine/windows/prebuilt.json`;
    or manually via `scripts/publish-engine.sh`), never packed by release.sh. Last,
    `update-tap.sh <version>` points the Homebrew tap's `ardia` or `ardia@nightly` cask
@@ -534,7 +534,7 @@ checks can run independently. On arm64, `--phase dmg` builds the image from the 
 ### Engines
 
 The app links a prebuilt Chromium Framework built and published by Blacksmith Engine CI
-(`.github/workflows/engine-ci.yml`, `.agents/guides/engine.md`). On `main`, Engine CI builds all six desktop targets
+(`.github/workflows/engine.yml`, `.agents/guides/engine.md`). On `main`, Engine CI builds all six desktop targets
 (`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`), publishes stripped, unpruned engine
 archives with Helium source and symbols to `engine-<key:12>` (and Windows archives to `windows-engine-<key:12>`, never
 latest, so the feed and download links never move to them), and opens an `engine-tables/*` PR adding the rows to
@@ -646,7 +646,7 @@ install of either name and keeps that name: it takes the archive's app by the in
 as the archive's only app (checked with 0.2.49's Sparkle over a `Netnyahoo.app` whose CFBundleName is Netnyahoo too);
 `macos-smoke.sh` runs `update-test.sh` over a scratch install of each name (the React Native `smoke.sh` did too). At its first
 launch an old install renames itself to `Ardia.app` and moves its data, keychain items and settings across
-(`packages/sync/ios/Core/LegacyMigration.swift`, the only Swift file that spells the old names). A Dock tile pinned under the old name is pointed at Ardia.app in place (or dropped when Ardia is pinned too) and the Dock restarted, once, by the installed copy only (`LegacyDockTile.swift` beside it; 0.2.35). The React Native
+(`crates/mobile-sync/src/companion/legacy.rs`, the only Swift file that spells the old names). A Dock tile pinned under the old name is pointed at Ardia.app in place (or dropped when Ardia is pinned too) and the Dock restarted, once, by the installed copy only (`LegacyDockTile.swift` beside it; 0.2.35). The React Native
 `smoke.sh` (now on `release/legacy-desktop`) checked both feeds lead to the same appcast and the designated
 requirement holds under the new id; `update-test.sh` keeps the
 bundle ids apart; `carryover.mjs` drives the old build in its own names. netnyahoo.com stays attached to the site for

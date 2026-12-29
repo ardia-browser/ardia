@@ -8,11 +8,10 @@ import socket
 import subprocess
 import tempfile
 import threading
-import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
-PACKAGING = HERE.parent.parent / 'packaging/linux'
+PACKAGING = HERE.parents[2] / 'packaging/linux'
 HOST_TOOLS = ('awk', 'bash', 'cat', 'chmod', 'dirname', 'find', 'mkdir', 'mktemp', 'openssl', 'realpath', 'rm', 'sleep')
 CONTAINER_ENGINE = '''#!{bash}
 set -u
@@ -264,7 +263,7 @@ dnf() {
             self.assertIn(' zchunk=False ', settings[0], name)
 
     def test_the_rpm_check_says_why_dependencies_were_not_installed(self):
-        script = (HERE.parents[1] / 'linux' / 'rpm/install-check.sh').read_text()
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
         block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for failing, kind, installs, message in (
             ('libneeded', 'network', 1, "FAIL dnf could not download from the distribution's repositories, so the dependencies were not checked"),
@@ -290,7 +289,7 @@ family=dnf requires=(libneeded) recommends=(libother libwanted) install_failure=
                 self.assertEqual(len((pathlib.Path(scratch) / 'calls').read_text().splitlines()), installs)
 
     def test_the_rpm_check_tries_each_recommended_package_when_zypper_cannot_download_them_together(self):
-        script = (HERE.parents[1] / 'linux' / 'rpm/install-check.sh').read_text()
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
         block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for family, kind, status, installs in (('zypper', 'network', 0, 4), ('zypper', 'disk', 1, 2), ('dnf', 'network', 1, 2)):
             with self.subTest(family=family, kind=kind), tempfile.TemporaryDirectory() as scratch:
@@ -309,7 +308,7 @@ requires=(libneeded) recommends=(libother libwanted) install_failure=""
                 self.assertEqual(len((pathlib.Path(scratch) / 'calls').read_text().splitlines()), installs)
 
     def test_the_rpm_check_skips_the_optional_vulkan_driver_on_arm_only_when_it_is_missing(self):
-        script = (HERE.parents[1] / 'linux' / 'rpm/install-check.sh').read_text()
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
         block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for kind, status, last_line in (
             ('dependencies', 0, 'note (libvulkan_lvp or mesa-vulkan-drivers) is unavailable on this aarch64 distro; continuing without optional Vulkan ICD'),
@@ -387,7 +386,7 @@ grep() { return 1; }
         self.assertIn('status=1 failure=dependencies', output)
 
     def test_dnf_retries_a_failed_metadata_download_while_installing_the_rpm_file(self):
-        script = (HERE.parents[1] / 'linux' / 'rpm/install-check.sh').read_text()
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
         line = next(line.strip() for line in script.splitlines() if line.strip().startswith('install_file() {') and 'dnf' in line)
         dnf = """
 dnf() { echo dnf >> calls; [ -f failed ] && return 0; : > failed; echo 'Curl error (6): Could not resolve hostname'; return 1; }
@@ -490,7 +489,7 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                 p.chmod(0o755)
             rpm_dir = root / 'rpm'
             rpm_dir.mkdir()
-            shutil.copy2(HERE.parents[1] / 'linux' / 'rpm/test-repo-build.sh', rpm_dir / 'test-repo-build.sh')
+            shutil.copy2(PACKAGING / 'rpm/test-repo-build.sh', rpm_dir / 'test-repo-build.sh')
             for name in ('ardia.repo', 'ardia-zypper.repo'):
                 (rpm_dir / name).write_text('[ardia]\n', encoding='utf-8')
             for name, body in {
@@ -515,68 +514,33 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
             self.assertIn('/out/foreign/v0.2.53-nightly.2', recorded)
             self.assertNotIn('/out/older', recorded)
 
-    def run_workflow_distro_prep(self, root, docker_cases, limit=None):
-        workflow = (HERE.parents[2] / '.github/workflows/linux.yml').read_text(encoding='utf-8')
-        match = re.search(
-            r'            prepared="ardia-install-\$SUITE"\n'
-            r'([\s\S]*?)'
-            r'            distro_pid=\$!',
-            workflow,
-        )
-        self.assertIsNotNone(match, 'missing distro_pid block in linux.yml')
-        block = '\n'.join(line[10:] if line.startswith('          ') else line for line in match.group(0).splitlines())
-        if limit:
-            block = block.replace('$((540 - SECONDS))', limit)
-        stub_bin = root / 'bin'
-        stub_bin.mkdir()
-        add_timeout_tool(stub_bin)
-        calls = root / 'docker.log'
-        docker = stub_bin / 'docker'
-        docker.write_text(f'#!/usr/bin/env bash\necho "$*" >> "{calls}"\ncase "$1" in\n{docker_cases}\nesac\n', encoding='utf-8')
-        docker.chmod(0o755)
-        logs = root / 'logs'
-        logs.mkdir()
-        script = (
-            'set -euo pipefail\n'
-            f'logs="{logs}"\nSUITE=rpm-alma\nFAMILY=rpm\nimage=almalinux:9\nmount=/tmp:/tmp\nARDIA_DNF_CACHE_HIT=false\n'
-            f'{block}\n'
-            'wait "$distro_pid" || true\n'
-        )
-        env = {**os.environ, 'PATH': f'{stub_bin}:{os.environ["PATH"]}'}
-        result = subprocess.run([shutil.which('bash'), '-c', script], cwd=HERE.parents[2], capture_output=True, text=True, env=env, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        status = (logs / 'distro.status').read_text(encoding='utf-8').strip()
-        return status, (logs / 'distro.log').read_text(encoding='utf-8'), calls.read_text(encoding='utf-8').splitlines()
-
-    def test_linux_workflow_distro_prep_aborts_before_commit_on_run_failure(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            status, log, calls = self.run_workflow_distro_prep(pathlib.Path(scratch), 'run) exit 42 ;;')
-        self.assertEqual(status, '42', log)
-        self.assertIn('run', [call.split()[0] for call in calls])
-        self.assertNotIn('commit', [call.split()[0] for call in calls])
-
-    @unittest.skipIf(shutil.which('timeout') is None and not TOOLS_REQUIRED, 'needs timeout')
-    def test_linux_workflow_distro_prep_reports_what_a_stuck_container_was_doing(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            root = pathlib.Path(scratch)
-            (root / 'tools.log').write_text(''.join(f'tool log line {number}\n' for number in range(1, 61)))
-            started = time.monotonic()
-            status, log, calls = self.run_workflow_distro_prep(root, (
-                'run) exec sleep 20 ;;\n'
-                'top) echo "7 09:41 dnf -y -q install findutils" ;;\n'
-                f'cp) tar -cf - -C "{root}" tools.log ;;'
-            ), limit='2')
-            elapsed = time.monotonic() - started
-        self.assertNotEqual(status, '0', log)
-        self.assertIn('Installing the test tools in almalinux:9 at ', log)
-        self.assertRegex(log, r'FAIL installing the rpm test tools in almalinux:9 timed out after \d+s')
-        self.assertIn('7 09:41 dnf -y -q install findutils', log)
-        self.assertIn('tool log line 21\n', log)
-        self.assertIn('tool log line 60\n', log)
-        self.assertNotIn('tool log line 20\n', log)
-        self.assertEqual(calls[-1], 'rm -f ardia-install-rpm-alma')
-        self.assertNotIn('commit', [call.split()[0] for call in calls])
-        self.assertLess(elapsed, 15)
+    def test_release_installs_every_signed_package_and_stops_on_failure(self):
+        workflow = (HERE.parents[2] / '.github/workflows/_os-linux.yml').read_text()
+        step, = (step for step in workflow.split('\n      - ') if 'deb-install-test.sh' in step)
+        self.assertIn("if: inputs.mode == 'release'", step)
+        command = step.split('run: |-\n')[1]
+        formats = ('deb', 'rpm', 'flatpak')
+        for fail in (*formats, ''):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch)
+                for script in ['ci/desktop.sh', 'build/linux/release-assets.sh', *[f'build/linux/{name}-install-test.sh' for name in formats]]:
+                    path = root / 'scripts' / script
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text('#!/usr/bin/env bash\necho "${0##*/} $*" >> calls\n[[ "${0##*/}" != "$FAIL-install-test.sh" ]] || exit 42\n')
+                    path.chmod(0o755)
+                env = dict(os.environ, CPU='arm64', VERSION='1.0.0', RUNNER_TEMP=scratch, FAIL=fail)
+                result = subprocess.run(['bash', '-euc', command], cwd=root, env=env, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 42 if fail else 0, result.stderr)
+                calls = (root / 'calls').read_text().splitlines()
+                self.assertTrue(calls[0].startswith('release-assets.sh '))
+                expected = list(formats)
+                if fail:
+                    expected = expected[:expected.index(fail) + 1]
+                else:
+                    self.assertTrue(calls.pop().startswith('desktop.sh linux-smoke '))
+                self.assertEqual([call.split()[0] for call in calls[1:]], [f'{name}-install-test.sh' for name in expected])
+                for name, call in zip(expected, calls[1:]):
+                    self.assertTrue(call.endswith(f'/linux/Ardia-1.0.0-linux-arm64.{name}'), call)
 
     def test_host_older_rpm_helper_aborts_under_or_list_when_rpm2cpio_fails(self):
         source = (HERE / 'rpm-install-test.sh').read_text(encoding='utf-8')
@@ -839,7 +803,7 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
         for name, (package, _) in SCRIPTS.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as scratch:
                 root = pathlib.Path(scratch)
-                build = root / 'build/linux'
+                build = root / 'scripts/build/linux'
                 build.mkdir(parents=True)
                 broken = build / name
                 shutil.copy2(HERE / 'widevine-check.html', build / 'widevine-check.html')
@@ -848,9 +812,9 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
                 if "\ncheck='\n" in text:
                     broken.write_text(text.replace("\ncheck='\n", "\ncheck='\n}\n", 1))
                 else:
-                    shutil.copytree(HERE.parents[1] / 'linux' / 'rpm', root / 'linux/rpm')
+                    shutil.copytree(PACKAGING / 'rpm', root / 'packaging/linux/rpm')
                     broken.write_text(text)
-                    check_file = root / 'linux/rpm/install-check.sh'
+                    check_file = root / 'packaging/linux/rpm/install-check.sh'
                     check_file.write_text(check_file.read_text().replace('set -euo pipefail\n', 'set -euo pipefail\n}\n', 1))
                 result, _, _ = run_with_stub_engine(broken, package, root)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

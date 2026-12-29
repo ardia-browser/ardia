@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use serde_json::Value;
 use state::model::{Orientation, TabPin};
 use state::settings::SettingsPatch;
 use state::windows::{CommandBarState, NewTabTarget, Popover};
@@ -9,7 +10,6 @@ use state::{Action, BrowserState, NewTab, PageUpdate, ProfilePatch, TabId, Windo
 use theme::ProfileColor;
 use ui::host::PendingUpdate;
 use ui::{MockUiHost, UiHost};
-use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
 use crate::seed::{SITES, dress};

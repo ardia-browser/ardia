@@ -69,7 +69,7 @@ test("the workflow takes only run ids with plain artifact names", notWindows, ()
       encoding: "utf8",
       env: env({ AGENT_SHA: "f".repeat(40), AGENT_NONCE: "n", AGENT_ARTIFACT: "", AGENT_DOWNLOAD_LIST: list }),
     });
-  for (const list of ["", "5/a", "50951110938/linux-ci-bins-x64 50948729909/linux-ci-bins-x64"]) {
+  for (const list of ["", "5/a", "50951110938/unsigned-linux-x64 50948729909/unsigned-linux-x64"]) {
     const { status, stderr } = check(list);
     assert.equal(status, 0, `${list}: ${stderr}`);
   }
@@ -182,10 +182,10 @@ const stopped = (...args) => {
 };
 
 test("a missing or expired artifact stops the run before it is pushed, and says what the run does have", notWindows, () => {
-  listing(31, "expired=false linux-ci-bins-x64", "expired=true old-bins", "expired=false twice", "expired=true twice");
+  listing(31, "expired=false unsigned-linux-x64", "expired=true old-bins", "expired=false twice", "expired=true twice");
   const { stderr, asked } = stopped("--download", "31/linux-ci-bin-x64", "--download", "31/old-bins", "--download", "31/twice", "--download", "31/old-bins", "--download", "11/bins");
-  assert.match(stderr, /--download 31\/linux-ci-bin-x64: run 31 has none of that name: it expired, was never made, or that run is still going\. It has: linux-ci-bins-x64, twice\n/);
-  assert.equal(stderr.match(/--download 31\/old-bins: it has expired, so GitHub deleted it\. It has: linux-ci-bins-x64, twice\n/g).length, 1);
+  assert.match(stderr, /--download 31\/linux-ci-bin-x64: run 31 has none of that name: it expired, was never made, or that run is still going\. It has: unsigned-linux-x64, twice\n/);
+  assert.equal(stderr.match(/--download 31\/old-bins: it has expired, so GitHub deleted it\. It has: unsigned-linux-x64, twice\n/g).length, 1);
   assert.doesNotMatch(stderr, /31\/twice|11\/bins/);
   assert.deepEqual(asked.map((line) => line.match(/runs\/(\d+)\/artifacts/)[1]), ["31", "11"], "one question per run");
   for (const line of asked) assert.match(line, /^api --paginate .* --jq \.artifacts\[\] \| "expired=\\\(\.expired\) \\\(\.name\)"$/);

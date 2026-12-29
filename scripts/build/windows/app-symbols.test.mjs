@@ -1,3 +1,4 @@
+import { workflows } from "../../ci/workflows.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
@@ -9,7 +10,7 @@ import { inflateRawSync } from "node:zlib";
 import { crc32, guidString, matchSymbols, packSymbols, readCodeView, readPdbSignature, symbolStoreKey } from "./app-symbols.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./app-symbols.mjs", import.meta.url));
-const WINDOWS_WORKFLOW = readFileSync(fileURLToPath(new URL("../../../.github/workflows/windows.yml", import.meta.url)), "utf8");
+const WINDOWS_WORKFLOW = readFileSync(fileURLToPath(new URL("../../../.github/workflows/_os-windows.yml", import.meta.url)), "utf8");
 const RELEASE_WORKFLOW = readFileSync(fileURLToPath(new URL("../../../.github/workflows/release.yml", import.meta.url)), "utf8");
 const RELEASE_FILES = readFileSync(fileURLToPath(new URL("./release-files.ps1", import.meta.url)), "utf8");
 const PUBLISH = readFileSync(fileURLToPath(new URL("../../release/publish.sh", import.meta.url)), "utf8");
@@ -303,24 +304,31 @@ test("check accepts multiple image/PDB pairs in one invocation and fails if any 
 });
 
 test("every Windows app build links /DEBUG and keeps a matching PDB", () => {
-  assert.match(WINDOWS_WORKFLOW, /profile_env=\$\(printf '%s' "\$APP_PROFILE" \| tr 'a-z-' 'A-Z_'\)\n\s+export "CARGO_PROFILE_\$\{profile_env\}_STRIP=none"\n\s+cargo build --locked --profile "\$APP_PROFILE" -p app-host/);
-  assert.match(WINDOWS_WORKFLOW, /stage_bin "target\/\$TARGET\/\$APP_PROFILE\/ardia_app_host\.pdb" "\$bins\/ardia_app_host\.pdb"\n\s+node scripts\/build\/windows\/app-symbols\.mjs check "\$bins\/ardia-update-verify\.exe" "\$bins\/ardia_update_verify\.pdb" "\$bins\/ardia_app_host\.dll" "\$bins\/ardia_app_host\.pdb"/);
-  assert.match(WINDOWS_WORKFLOW, /zstd -T0 -1 ardia_app_host\.dll ardia_app_host\.pdb ardia-update-verify\.exe ardia_update_verify\.pdb\n/);
-  assert.match(WINDOWS_WORKFLOW, /zstd -d ardia_app_host\.dll\.zst ardia_app_host\.pdb\.zst ardia-update-verify\.exe\.zst ardia_update_verify\.pdb\.zst\n/);
-  assert.match(WINDOWS_WORKFLOW, /-Include "ardia_app_host\*\.dll", "ardia_app_host\*\.pdb"/);
-  const releaseFiles = WINDOWS_WORKFLOW.match(/scripts\/build\/windows\/release-files\.ps1 [^\n]+/g);
-  assert.equal(releaseFiles.length, 2);
-  for (const call of releaseFiles) assert.match(call, /-AppDll "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_app_host\.dll" -AppPdb "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_app_host\.pdb" -VerifierExe "\$\{\{ runner\.temp \}\}\/win-bins\/ardia-update-verify\.exe" -VerifierPdb "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_update_verify\.pdb"/);
+  const { build, package: pkg, signpath } = workflows["_os-windows"].jobs;
+  const host = build.steps.find((step) => step.run?.includes("cargo build --locked --release -p app-host"));
+  assert.equal(host.env.CARGO_PROFILE_RELEASE_STRIP, "none");
+  assert.match(host.run, /cp "target\/\$TARGET\/release\/ardia_app_host\."\{dll,pdb\} bins\//);
+  const other = signpath.steps.find((step) => step.run?.includes("cargo build --locked --profile"));
+  for (const profile of ["CI_PACKAGE", "RELEASE"]) assert.equal(other.env["CARGO_PROFILE_" + profile + "_STRIP"], "none");
+  const upload = build.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(upload.with.path, "bins");
+  for (const cpu of ["x64", "arm64"]) {
+    const download = pkg.steps.find((step) => step.with?.name === upload.with.name.replace(/\$\{\{ matrix.cpu \}\}/, cpu));
+    assert.equal(download.with.path, cpu);
+  }
+  const packageStep = pkg.steps.find((step) => step.run?.includes("release-files.ps1"));
+  assert.match(packageStep.run, /foreach \(\$cpu in "x64","arm64"\) \{[\s\S]*release-files\.ps1 .* -AppDll "\$cpu\/ardia_app_host\.dll" -AppPdb "\$cpu\/ardia_app_host\.pdb" -VerifierExe "\$cpu\/ardia-update-verify\.exe" -VerifierPdb "\$cpu\/ardia_update_verify\.pdb"/);
 });
 
 test("the update verifier links /DEBUG and every build checks its PDB before shipping it", () => {
   const UPDATE_VERIFY = readFileSync(fileURLToPath(new URL("./update-verify.ps1", import.meta.url)), "utf8");
   assert.match(UPDATE_VERIFY, /\$env:CARGO_PROFILE_RELEASE_STRIP = "none"\n\s+try \{\n\s+& cargo build --locked --release --quiet -p update-verify/);
   assert.match(UPDATE_VERIFY, /Copy-Item -LiteralPath \$symbols -Destination \(Join-Path \$outDir "ardia_update_verify\.pdb"\)/);
-  assert.match(WINDOWS_WORKFLOW, /stage_bin "\$RUNNER_TEMP\/win-verify\/ardia_update_verify\.pdb" "\$bins\/ardia_update_verify\.pdb"[\s\S]*node scripts\/build\/windows\/app-symbols\.mjs check "\$bins\/ardia-update-verify\.exe" "\$bins\/ardia_update_verify\.pdb" "\$bins\/ardia_app_host\.dll" "\$bins\/ardia_app_host\.pdb"/);
-  assert.match(WINDOWS_WORKFLOW, /node scripts\/build\/windows\/app-symbols\.mjs check "\$verifier" "\$verifier_pdb"; then\n\s+echo "ready=true"/);
-  const cached = WINDOWS_WORKFLOW.match(/path: \|\n\s+\$\{\{ runner\.temp \}\}\/win-verify\/ardia-update-verify\.exe\n\s+\$\{\{ runner\.temp \}\}\/win-verify\/ardia_update_verify\.pdb\n/g);
-  assert.equal(cached?.length, 2, "the verifier cache restores and saves the exe with its PDB");
+  const { steps } = workflows["_os-windows"].jobs.build;
+  const verify = steps.findIndex((step) => step.run?.includes("update-verify.ps1 -Cpu $env:CPU -CoreDir . -Out bins"));
+  const check = steps.findIndex((step) => step.run === "node scripts/build/windows/app-symbols.mjs check bins/ardia_app_host.dll bins/ardia_app_host.pdb bins/ardia-update-verify.exe bins/ardia_update_verify.pdb");
+  assert.ok(verify >= 0 && verify < check && check < steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@")));
+  assert.match(WINDOWS_WORKFLOW, /app-symbols\.mjs check "\$hostDir\/ardia_app_host\.dll" "\$hostDir\/ardia_app_host\.pdb" "\$verify\/ardia-update-verify\.exe" "\$verify\/ardia_update_verify\.pdb"/);
 });
 
 test("every Windows script that builds a shipped Rust binary links it with /DEBUG", () => {
@@ -334,13 +342,12 @@ test("every Windows script that builds a shipped Rust binary links it with /DEBU
 });
 
 test("every Windows job that runs app-symbols.mjs checks it out", () => {
-  const sources = WINDOWS_WORKFLOW.match(/WINDOWS_SOURCES: \|\n((?: {12}\S[^\n]*\n)+)/);
-  assert.ok(sources, "the build job's sparse source list");
-  assert.ok(sources[1].split("\n").map((line) => line.trim()).includes("/scripts/build/windows/app-symbols.mjs"), "the build job checks the DLL against its PDB");
-  const packaged = WINDOWS_WORKFLOW.match(/PACKAGE_SOURCES: &windows-package-sources \|\n((?: {12}\S[^\n]*\n)+)/);
-  assert.ok(packaged, "the package jobs' sparse checkout");
-  assert.match(WINDOWS_WORKFLOW, /with: &windows-package-checkout\n(?: {10}\S[^\n]*\n)*? {10}sparse-checkout: \*windows-package-sources\n/);
-  assert.ok(packaged[1].split("\n").map((line) => line.trim()).includes("/scripts/build/windows/app-symbols.mjs"), "release-files.ps1 packs the symbols with it");
+  for (const name of ["build", "package", "signpath"]) {
+    const { steps } = workflows["_os-windows"].jobs[name];
+    const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
+    assert.ok(checkout >= 0 && checkout < steps.findIndex((step) => /app-symbols\.mjs|release-files\.ps1/.test(step.run)), name);
+    assert.equal(steps[checkout].with["sparse-checkout"], undefined);
+  }
 });
 
 test("Windows releases name, check and publish the symbols archive", () => {
@@ -348,7 +355,6 @@ test("Windows releases name, check and publish the symbols archive", () => {
   assert.match(RELEASE_FILES, /"Ardia-\$\(\$stamped\.version\)-windows-\$Cpu-symbols\.zip"/);
   assert.match(RELEASE_FILES, /\[Parameter\(Mandatory = \$true\)\]\[string\]\$VerifierPdb/);
   assert.match(RELEASE_FILES, /app-symbols\.mjs"\) pack \$AppDll \$AppPdb \$VerifierExe \$VerifierPdb \$symbols\nif \(\$LASTEXITCODE -ne 0\)/);
-  assert.match(RELEASE_WORKFLOW, /WINDOWS_BUILT_HERE: \$\{\{ needs\.windows\.result == 'success' \}\}/);
-  assert.match(RELEASE_WORKFLOW, /file="Ardia-\$VERSION-windows-\$cpu-symbols\.zip"[\s\S]{0,400}elif \[ "\$WINDOWS_BUILT_HERE" = true \]; then\n\s+echo "::error::/);
+  assert.match(RELEASE_WORKFLOW, /name: windows\n\s+path: dist\/.*\/windows[\s\S]*for cpu in x64 arm64; do\n\s+file="Ardia-\$VERSION-windows-\$cpu-symbols\.zip"\n\s+test -s "\$file"\n\s+sha256sum -c "\$file\.sha256"[\s\S]*git tag/);
   assert.match(PUBLISH, /windows_symbols="Ardia-\$version-windows-\$cpu-symbols\.zip"\n\s+if \[ -f "\$windows\/\$windows_symbols" \] && \[ -f "\$windows\/\$windows_symbols\.sha256" \]; then\n\s+windows_assets\+=\("\$windows_symbols"\)/);
 });

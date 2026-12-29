@@ -12,7 +12,7 @@ const SCRIPTS = {
   ardiacore: fileURLToPath(new URL("../scripts/ubo.sh", import.meta.url)),
   gpui: fileURLToPath(new URL("../../crates/app/resources/ubo.sh", import.meta.url)),
 };
-const UPDATE_UBO = fileURLToPath(new URL("../../scripts/update-ubo.sh", import.meta.url));
+const UPDATE_UBO = fileURLToPath(new URL("../../scripts/build/update-ubo.sh", import.meta.url));
 const PIN_NAMES = ["UBO_REPO", "UBO_VERSION", "UBO_ASSET_ID", "UBO_SHA256", "UBO_KEY", "UBO_PATCH"];
 const DNS_RESOLVE_WITH_REQUEST_ID = "browser.dns.resolve(hn, [ 'canonical_name' ], details.url, details.requestId)";
 
@@ -77,7 +77,7 @@ test("the test downloader removes corrupt fallback bytes from its cache", async 
     return new Response("corrupt");
   });
   await assert.rejects(verifiedZip(root), { constructor: Error, message: /downloaded with SHA-256/ });
-  assert.deepEqual(readdirSync(join(root, "apps/browser/node_modules/.cache/ublock")), []);
+  assert.deepEqual(readdirSync(join(root, "node_modules/.cache/ublock")), []);
 });
 
 for (const ci of [false, true]) {

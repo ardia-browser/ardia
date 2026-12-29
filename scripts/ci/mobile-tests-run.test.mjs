@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { boundaryTestsNothingRuns, manifestProblems, MANIFEST, mobileTestsNothingRuns, repository, SHARED_TESTS } from "./mobile-tests-run.mjs";
 
-const WORKFLOW = ".github/workflows/mobile-core.yml";
+const WORKFLOW = ".github/workflows/_mobile.yml";
 const LOGIN_TEST = `${SHARED_TESTS}com/ardia/logins/LoginStoreTest.kt`;
 const POLICY_TEST = `${SHARED_TESTS}com/ardia/research/ResearchAddressPolicyTest.kt`;
 const DEBUG_ONLY_TEST = "apps/android/app/src/testDebug/kotlin/com/ardia/android/MainThreadPolicyKeepsAndroidsOwnTest.kt";

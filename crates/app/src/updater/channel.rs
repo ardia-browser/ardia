@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use ui::host::UpdateChannel;
 use parking_lot::Mutex;
+use ui::host::UpdateChannel;
 
 #[derive(Clone, Default)]
 pub(super) struct SharedChannel(Arc<Mutex<Option<UpdateChannel>>>);

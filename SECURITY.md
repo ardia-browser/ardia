@@ -20,7 +20,7 @@ If you're on an older version, update and check the problem is still there befor
 
 Free code signing provided by SignPath.io, certificate by SignPath Foundation
 
-The [Windows signing workflow](.github/workflows/windows-signpath.yml) builds Ardia on GitHub-hosted runners.
+The [Windows signing workflow](.github/workflows/_os-windows.yml) builds Ardia on GitHub-hosted runners.
 It signs `Ardia.exe`, `ArdiaApp.dll` and `ardia-update-verify.exe` before packaging them. It then signs the Inno Setup
 installers `Ardia-<version>-windows-x64-setup.exe` and `Ardia-<version>-windows-arm64-setup.exe`.
 We do not re-sign Chromium runtime binaries or other third-party files.

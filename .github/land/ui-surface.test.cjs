@@ -225,7 +225,7 @@ test("adding an img(source), .rounded(...) or .border(...) triggers its signal w
 
   const movedImg = uiSurface.analyzeFiles([
     { filename: "crates/ui/src/content/toolbar.rs", patch: "@@ -1225,1 +1225,0 @@\n-        .child(img(image_source))" },
-    { filename: "crates/ui/src/content/header.rs", patch: "@@ -10,0 +10,1 @@\n+        .child(gpui::img(image_source))" },
+    { filename: "crates/ui/src/content/header.rs", patch: "@@ -10,0 +10,1 @@\n+        .child(ui::img(image_source))" },
   ]);
   assert.equal(movedImg.state, "clean");
 
@@ -319,7 +319,7 @@ test("inline #[cfg(test)] modules are excluded without hiding production additio
     " mod tests {",
     "     use super::*;",
     "+",
-    "+    #[gpui::test]",
+    "+    #[ui::test]",
     "+    fn fixture() {",
     "+        let _ = div().rounded_full().into_any_element();",
     "+    }",

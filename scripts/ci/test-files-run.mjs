@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { globToRegExp } from "./select-root-tests.mjs";
@@ -23,13 +23,13 @@ const INLINE_SHELL = new RegExp(`${PREFIX}(?:bash|sh|zsh)\\s+-[eux]*c\\s+(?:'([^
 const SHELL_READING_INPUT = new RegExp(`${PREFIX}(?:dbus-run-session\\s+--\\s+)?(?:bash|sh|zsh)(?:\\s+-[eux]+)*\\s*(?:<<|$)`);
 const SCRIPT = new RegExp(`${PREFIX}(?:${SHELL}|source\\s+|\\.\\s+)?((?:"[^"]*"|'[^']*'|[^\\s"'<>])+)`);
 const PYTHON = new RegExp(`${PREFIX}python3?\\s+(.*)$`);
-const COMPILER = new RegExp(`${PREFIX}(?:c\\+\\+|g\\+\\+|clang\\+\\+)\\s`);
+const COMPILER = new RegExp(`${PREFIX}(?:cc|c\\+\\+|g\\+\\+|clang\\+\\+)\\s`);
 const FIXTURE_RUNNER = new RegExp(`${PREFIX}(?:${SHELL})?${FIXTURES.replace(".", "\\.")}(?=\\s|$)`);
 const CARGO_TEST = new RegExp(`${PREFIX}cargo\\s+(?:test|nextest\\s+run)\\s`);
 const NODE = new RegExp(`${PREFIX}node\\s+(.*)$`);
 const ROOT_TESTS = new RegExp(`${PREFIX}node\\s+scripts/ci/select-root-tests\\.mjs\\s+--run\\s*$`);
 const NAMED_TESTS = new RegExp(`${PREFIX}node\\s+scripts/ci/select-root-tests\\.mjs\\s+--files\\s+(.*)$`);
-const PACKAGE_SCRIPT = new RegExp(`${PREFIX}pnpm\\s+(?:(?:-C|--dir)\\s+(\\S+)\\s+)?(?:run\\s+)?(test[\\w:-]*)(?=\\s|$)`);
+const PACKAGE_SCRIPT = new RegExp(`${PREFIX}(?:pnpm|npm|bun)\\s+(?:(?:-C|--dir)\\s+(\\S+)\\s+)?(?:run\\s+)?(?:--if-present\\s+)?(test[\\w:-]*)(?=\\s|$)`);
 const FILTERED_SCRIPT = /^\s*pnpm\s+--filter\s+(\S+)\s+run\s+(test[\w:-]*)\s*$/;
 export const KNOWN_WAYS = [
   "node --test <files or globs>, node <file> alone, pnpm [-C <folder>] [run] <a package.json script that does>, or test:root in package.json",
@@ -60,7 +60,7 @@ export function repository(root = REPO) {
   if (listed.status !== 0) throw new Error(listed.stderr);
   const texts = new Map();
   return {
-    files: new Set(listed.stdout.split("\0").filter(Boolean)),
+    files: new Set(listed.stdout.split("\0").filter((path) => path && statSync(join(root, path), { throwIfNoEntry: false })?.isFile())),
     read(path) {
       if (!texts.has(path)) texts.set(path, readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n"));
       return texts.get(path);
@@ -307,6 +307,15 @@ function nodeFiles(args) {
 function nodeTestsRunBy(entry, tests) {
   const handed = entry.command.match(NAMED_TESTS)?.[1].trim().split(/\s+/).map((word) => word.replace(/["']/g, ""));
   if (handed) return dropsItsCommand(entry) ? [] : tests.filter((path) => handed.some((word) => posix.join(entry.dir, word) === path));
+  const bun = entry.command.trim().match(/^bun (test|scripts\/test-runner\.ts) (.+)$/);
+  if (bun) {
+    const args = bun[2].split(/\s+/);
+    const root = args.find((arg) => arg.startsWith("--root="))?.slice(7);
+    if (bun[1] === "test") return tests.filter((path) => args.some((arg) => posix.join(entry.dir, arg) === path));
+    if (!root) return [];
+    const excluded = args.filter((arg) => arg.startsWith("--exclude=")).map((arg) => globToRegExp(posix.join(entry.dir, arg.slice(10))));
+    return tests.filter((path) => path.startsWith(posix.join(entry.dir, root) + "/") && !excluded.some((glob) => glob.test(path)));
+  }
   const args = entry.command.match(NODE)?.[1].trim().split(/\s+/).map((word) => word.replace(/["']/g, ""));
   if (!args || dropsItsCommand(entry) || args.some((arg) => /^--test-(?:name-pattern|skip-pattern|only)\b/.test(arg))) return [];
   const globs = nodeFiles(args).map((word) => globToRegExp(posix.join(entry.dir, word)));
@@ -392,6 +401,7 @@ function platformsTestingCrate(crate, commands, read) {
     }
     const args = words(command);
     const runs = CARGO_TEST.test(command) && !/\s--(?:no-run|doc|test)(?=[\s=]|$)/.test(command.split(/\s--(?=\s|$)/)[0]);
+    if (runs && args.includes("--workspace")) return ["macos", "linux", "windows"];
     return runs && args.some((word, at) => word === name && args[at - 1] === "-p") ? ["any"] : [];
   }));
 }
@@ -399,6 +409,9 @@ function platformsTestingCrate(crate, commands, read) {
 function usedActions({ files, read }, workflows) {
   const reached = new Set(workflows);
   for (const path of reached) {
+    for (const [, reusable] of read(path).matchAll(/^\s*uses: \.\/(\.github\/workflows\/[\w-]+\.ya?ml)/gm)) {
+      if (files.has(reusable)) reached.add(reusable);
+    }
     for (const [, action] of read(path).matchAll(/^\s*(?:- )?uses:\s*["']?\.\/(\.github\/actions\/[\w./-]+)/gm)) {
       for (const name of ["action.yml", "action.yaml"]) if (files.has(posix.join(action, name))) reached.add(posix.join(action, name));
     }
@@ -419,7 +432,14 @@ const pullRequestsStart = (yaml) => {
 const reachedCommands = (repo) => {
   const { files, read } = repo;
   const workflows = [...files].filter((path) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) && pullRequestsStart(read(path)));
-  const commands = usedActions(repo, workflows).flatMap((path) => runBlocks(read(path)).flatMap(commandsIn));
+  const commands = usedActions(repo, workflows).flatMap((path) => {
+    const yaml = read(path);
+    const apps = yaml.match(/^[ ]+app:\n((?: +-[ ]+[\w-]+\n)+)/m)?.[1].trim().split(/\s*- /).filter(Boolean);
+    return runBlocks(yaml).flatMap((block) => {
+      if (!apps || !block.includes('cd "apps/$APP"') || !yaml.includes('APP: ${{ matrix.app }}')) return commandsIn(block);
+      return apps.flatMap((app) => commandsIn(block.replaceAll("$APP", app)));
+    });
+  });
   const scripts = new Set();
   const packageScripts = new Set();
   const isFolder = (dir) => [...files].some((path) => path.startsWith(`${dir}/`));
@@ -500,6 +520,14 @@ export function testFilesNothingRuns(repo) {
   const python = commands.flatMap((command) => pythonTestsRunBy(command, pythonTests, repo.read));
   if (commands.some(runsWholeFixtureSuite)) python.push(...fixtureTests(repo.fixtureTasks(), tests));
   const run = new Set(python);
+  if (repo.files.has("engine/gn/BUILD.gn") && repo.files.has("engine/linux/copies.tsv")) {
+    const copies = new Map(repo.read("engine/linux/copies.tsv").trim().split("\n").map((line) => line.split("\t").reverse()));
+    const targets = repo.read("engine/gn/BUILD.gn").matchAll(/test\("([\w-]+)"\) \{([^}]+)\}/g);
+    for (const [, target, body] of targets) {
+      if (!commands.some(({ command }) => command.trim().startsWith(`out/Release_GN_linux_x64/${target} `))) continue;
+      for (const source of nativeNames(body)) run.add(copies.get("ardia/core_rs/" + source));
+    }
+  }
   for (const entry of commands) {
     for (const path of nodeTestsRunBy(entry, nodeTests)) run.add(path);
     const script = scriptRunBy(entry, repo.files);
@@ -523,6 +551,7 @@ export function testFilesNothingRuns(repo) {
   const compiles = (paths) => paths.some((path) => startsCompiler(repo.read(path)));
   const withHelpers = (path) => [path, ...cargo.filter((helper) => repo.read(path).includes(`${posix.basename(helper, ".rs")}::`))];
   const runners = new Set([
+    ...nodeTests.filter((path) => run.has(path) && /\bspawnSync\(\s*(?:clang|["'](?:clang\+\+|c\+\+|cc)["'])\s*,/.test(repo.read(path))),
     ...[...new Set(python)].map((path) => [...withImports([path], repo)]).filter(compiles).flat(),
     ...cargo.filter((path) => nativeNames(repo.read(path)).length && compiles(withHelpers(path))),
   ]);

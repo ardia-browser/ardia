@@ -53,8 +53,8 @@ GN_SCALAR_VALUE = re.compile(r'^(?:true|false|-?[0-9]+|"(?:[^"\\]|\\.)*")$')
 
 def recovery_hint(cpu):
     return (
-        f're-run WIN_CPU={cpu} scripts/agent/locked chromium -- engine/windows/02-gn-args.sh --apply and '
-        f'WIN_CPU={cpu} TARGETS=chrome scripts/agent/locked chromium -- engine/windows/05-build.sh --apply before packaging'
+        f're-run WIN_CPU={cpu} scripts/dev/agent/locked chromium -- engine/windows/02-gn-args.sh --apply and '
+        f'WIN_CPU={cpu} TARGETS=chrome scripts/dev/agent/locked chromium -- engine/windows/05-build.sh --apply before packaging'
     )
 
 

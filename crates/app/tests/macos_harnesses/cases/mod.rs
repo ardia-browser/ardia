@@ -38,7 +38,32 @@ pub(super) fn run() {
         Some("webkit_native") => webkit_native::run(),
         Some("webkit_tab_stores") => webkit_tab_stores::run(),
         Some("window_layers") => window_layers::run(),
-        _ => {
+        None => {
+            let exe = std::env::current_exe().expect("macos_harnesses executable");
+            for name in [
+                "applescript_main_thread",
+                "hosted_input",
+                "native_popover_size",
+                "native_windows",
+                "password_popover",
+                "quit_question_attached",
+                "translation_errors",
+                "webkit_exit_teardown",
+                "webkit_native",
+                "webkit_tab_stores",
+                "window_layers",
+            ] {
+                let status = std::process::Command::new(&exe)
+                    .arg(name)
+                    .status()
+                    .expect("run macos harness");
+                if !status.success() {
+                    eprintln!("macos_harnesses {name} failed: {status}");
+                    std::process::exit(status.code().unwrap_or(1));
+                }
+            }
+        }
+        Some(_) => {
             eprintln!("usage: macos_harnesses <harness_name>");
             std::process::exit(2);
         }

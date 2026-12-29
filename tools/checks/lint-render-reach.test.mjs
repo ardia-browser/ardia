@@ -17,7 +17,7 @@ const reads = `std::fs::read_to_string("a").ok();`;
 
 function astGrepFolder() {
   if (spawnSync("ast-grep", ["--version"]).status === 0) return "";
-  const version = /@ast-grep\/cli@([\d.]+)/.exec(readFileSync(join(root, ".github/workflows/gpui.yml"), "utf8"))[1];
+  const version = /@ast-grep\/cli@([\d.]+)/.exec(readFileSync(join(root, ".github/actions/checks/action.yml"), "utf8"))[1];
   const prefix = join(scratch, "ast-grep");
   mkdirSync(prefix);
   const install = spawnSync("npm", ["install", "--no-save", "--no-package-lock", "--prefix", prefix, `@ast-grep/cli@${version}`], { encoding: "utf8" });
@@ -282,6 +282,25 @@ test("blind spot: a shared file helper counts as a blocking call in each functio
   const { findings } = finds(files, ["save"]);
   assert.deepEqual(findings.map((finding) => finding.entry), [`${app}/folders.rs::save from on_click replace`]);
   finds(files, ["execute"], { args: ["--from", "on_click"] });
+});
+
+test("absolute filesystem imports and calls follow local platform modules even with a platform crate", () => {
+  const files = {
+    "crates/platform/src/lib.rs": "pub fn read_file() {}\n",
+    "crates/fs/src/lib.rs": "mod platform;\npub fn load() { platform::read_file(); }\n",
+    "crates/fs/src/platform.rs": `pub fn read_file() { ${reads} }\n`,
+    [`${app}/view.rs`]: "use ::fs::load as fetch;\nfn render() { fetch(); ::fs::load(); }\n",
+  };
+  assert.equal(finds(files, ["render"]).findings[0].entry, `${app}/view.rs::render from main fetch+load`);
+});
+
+test("a GPUI child call with no known receiver does not hide a typed child call", () => {
+  const files = {
+    [`${app}/view.rs`]: `struct Folder;\nimpl Folder { fn child(&self, name: &str) { ${reads} } }\nfn render() { div().child("text"); }\n`,
+  };
+  finds(files, []);
+  files[`${app}/view.rs`] += 'fn open_window(folder: &Folder) { folder.child("file"); }\n';
+  finds(files, ["child"]);
 });
 
 test("guard: a shared helper that blocks on another operating system only isn't reported", () => {

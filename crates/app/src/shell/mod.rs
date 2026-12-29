@@ -3,6 +3,11 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
+    ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, px, size,
+};
 use state::WindowId;
 use state::windows::WindowKind;
 use theme::tokens::{self, space};
@@ -10,11 +15,6 @@ use ui::look::system_dark;
 use ui::primitives::theme_bridge::hsla;
 use ui::primitives::tokens::typography::TextRole;
 use ui::{OpenWindowTarget, UiHost, UtilityWindowKind};
-use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
-    ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, size,
-};
 
 use crate::coordinator::{AppCoordinator, HostedWindow, ShellEffect};
 

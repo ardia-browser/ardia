@@ -1,9 +1,9 @@
 #![cfg(kani)]
 #![allow(dead_code)]
 
+extern crate self as parking_lot;
 extern crate self as ui;
 extern crate self as update_core;
-extern crate self as parking_lot;
 
 mod app;
 mod clock;

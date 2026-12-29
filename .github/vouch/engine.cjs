@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 
 const APPROVAL_CONTEXT = "engine-ci/approved";
-const ENGINE_WORKFLOW = "engine-ci.yml";
+const ENGINE_WORKFLOW = "engine.yml";
 const MAINTAINER_PERMISSIONS = ["admin", "write"];
 const ENGINE_PLATFORMS = ["linux-x64", "win-x64", "mac-arm64"];
 const ROOT = path.resolve(__dirname, "..", "..");

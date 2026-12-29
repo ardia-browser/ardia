@@ -149,3 +149,5 @@ panel-opened-quietly crates/app/src/menu_bridge.rs::for_ui hands a command to th
 panel-opened-quietly crates/app/src/site.rs::popup_was_blocked the blocked pop-ups notice opens by itself; closing the popup could interrupt someone using it
 folder-read-error-dropped crates/app/src/linux_updates.rs::release_folder clears unfinished downloads; one it can't list stays until the next update
 folder-read-error-dropped crates/hotpatch/src/cgu_graph.rs::scan reads the build output of the developer hot patch tool, which never ships
+no-raw-libc-dup crates/shell-migration/src/fsafe/unix.rs::list The migration CLI rewinds the stream and owns the duplicate through closedir.
+readdir-without-errno-check crates/shell-migration/src/fsafe/unix.rs::list The migration CLI clears *errno() before readdir and saves it before closedir.

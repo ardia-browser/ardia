@@ -20,7 +20,7 @@ inputs:
   xcode_build:
     default: ""
   times_file:
-    default: "target/gpui-source-times.json"
+    default: "target/source-times.json"
   crates:
     default: ""
 runs:
@@ -87,9 +87,9 @@ runs:
       env:
         KEY_PREFIX: ${{ inputs.key_prefix }}
       run: |
-        bin="$RUNNER_TEMP/gpui-macos-zstd"
+        bin="$RUNNER_TEMP/desktop-macos-zstd"
         mkdir -p "$bin"
-        if [[ "$KEY_PREFIX" == gpui-macos-v4-* ]]; then
+        if [[ "$KEY_PREFIX" == desktop-macos-v4-* ]]; then
           printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 --long=27 "$@"' > "$bin/zstdmt"
         else
           printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 "$@"' > "$bin/zstdmt"
@@ -104,4 +104,4 @@ runs:
     - name: Restore default compression for subsequent caches
       if: always() && runner.os == 'macOS' && inputs.save == 'true'
       shell: bash
-      run: rm -f "$RUNNER_TEMP/gpui-macos-zstd/zstdmt"
+      run: rm -f "$RUNNER_TEMP/desktop-macos-zstd/zstdmt"

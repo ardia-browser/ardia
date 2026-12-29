@@ -137,28 +137,7 @@ installers smoke tests the x64 app inside `Windows GPUI (x64 build)`, so `Window
 build and test what it changed. A job is skipped only when `identity` clearly answers `false`, and never in a release: without a
 clear answer it runs and fails.
 
-Adding `full-ci` to an open pull request that changes a file in `linux.yml`'s `paths` starts it again (#17704).
-For any other pull request, start it by hand twice, because one run covers one CPU:
-`scripts/dev/agent/start-workflow linux.yml --ref <branch> -f cpu=x64 -f build=everything`, then the same with `cpu=arm64`. No other label starts it: `land` changes nothing it builds on a ready pull request,
-and marking such a draft ready starts it anyway.
-
-Adding `land` or `full-ci` starts `windows.yml` again, and `scripts/ci/windows-reuse.mjs` skips each job whose newest run on
-the same head passed with the same scope. Every pull request run records that scope as a hash per job in a `Windows job scopes`
-notice on `identity`. The build number isn't part of it, since it changes with every commit on main. A build runs again whenever
-a job that waits for its binaries does, and a job counts as passed only if its build passed in the same run. Runs over 24 hours
-old, from before a base change or without a readable notice don't count, and a failed lookup or "Re-run all jobs" runs
-everything. A job that reads a new `needs.identity.outputs` value needs it in `JOBS` in that script
-(`windows-reuse.test.mjs` checks). `vouch.cjs` tells a fork's fully reused run from one its gate held back by `identity`,
-which succeeds only in the first, so keep that job running.
-
-`scripts/ci/linux-reuse.mjs` does the same for `full-ci` on `linux.yml`, with a `Linux job scopes` notice and a check per
-install suite (#17755). After a green run that already packaged everything, `full-ci` adds arm64 and the four other
-distros. Those installs wait for `linux-ci-bins-x64`, so `Linux GPUI (x64)` builds again, while the scripts, the verify jobs
-and the suites that passed don't run again. After a run without installers only the scripts are kept: its x64 build uses the
-runner's own glibc, so it can't stand in for one that other distros install. `linux-reuse.test.mjs` checks each job's scope.
-
-A manual `windows.yml` run without a version on a branch other than main cancels the one before it on that branch. Start one
-with `build=everything` if you need both the x64 and arm64 apps.
+The CI gate calls `scripts/ci/plan.mjs` to select desktop jobs. Check the gate outputs and the reusable platform workflows before changing the runner matrix.
 
 `installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have seven shards: `1` is
 the installed copy's update and uBlock Origin settings, `2`, `3` and `4` are the updates something blocks, `5` is the locked legacy file,
@@ -178,18 +157,7 @@ binaries go on. Binaries older than the run's `identity` job, or than the build'
 every job, or a failed build, waits for the new binaries, and re-running only a test job reuses those of a build that
 passed. The build uploads its binaries before it saves its Cargo cache (#17175).
 
-The download right after a wait can still answer "Artifact not found", because it asks for the list again. So in
-`linux.yml` and `windows.yml` it may fail once: the job then waits until five looks in a row, two seconds apart, show the
-artifact, for at most 2 minutes, and downloads it again. If that fails too, the job fails (#17486).
-`scripts/ci/artifact-wait.test.mjs` holds every job that waits like this to it.
-
-On `windows-11-arm` the Defender exclusions don't finish when they start with the job, not even in 60 seconds. Repeated
-after the engine is ready they take about 30, so those jobs repeat them before they wait for the build.
-
-A release packs each installer once, with full compression, in `Windows GPUI (x64)` and `(arm64)`. Four `Windows GPUI
-installer` jobs per CPU then download that `windows-release-<cpu>` artifact, compare it with its `.sha256` and run shards
-`1,6,7`, `2`, `5` and `3,4` on it (#16308, #19195). `windows-sign` waits for all eight, so nothing unchecked is signed or
-published. `scripts/ci/windows-workflow-overlap.test.mjs` fails when a shard has no job.
+For releases, `_os-windows.yml` builds each installer once per CPU. Four jobs verify its SHA-256 before running shards `1,6,7`, `2`, `5` and `3,4`. Publication waits for every group. See `scripts/ci/workflow-paths.test.mjs`.
 
 `GPUI macOS (native)` runs on 12 vCPU at $0.160/min so every ready pull request stays under 4 minutes (on 6 vCPU it took 246 s median / 295 s max, whereas warm 12-vCPU runs take ~114–140 s plus queue, keeping billed cost roughly neutral per run). The bundle stays on 6 vCPU: in #8593, packaging on 6 vCPU cut median billed units from 108 to 60 and added 0.3 minutes across eight runs per tier.
 

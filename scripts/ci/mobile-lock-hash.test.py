@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -245,8 +246,12 @@ checksum = "ddd444"
         self.assertGreater(len(packages), 100)
 
     def test_mobile_root_crates_cover_workflow_crate_paths(self):
-        workflow_text = (REPO / ".github/workflows/mobile-core.yml").read_text(encoding="utf-8")
-        dirs = sorted(set(re.findall(r"crates/([a-z0-9-]+)/\*\*", workflow_text)))
+        classify = """import { plan } from './scripts/ci/plan.mjs';
+const dirs = JSON.parse(process.argv[1]);
+console.log(JSON.stringify(dirs.filter(dir => plan(['crates/' + dir + '/src/lib.rs']).mobile)));"""
+        crates = [path.parent.name for path in (REPO / "crates").glob("*/Cargo.toml")]
+        dirs = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", classify, json.dumps(crates)], cwd=REPO))
+        self.assertEqual(set(dirs), set(MODULE.MOBILE_ROOT_CRATES))
         self.assertGreaterEqual(len(dirs), 10)
         for rel in dirs:
             manifest = REPO / "crates" / rel / "Cargo.toml"
@@ -260,20 +265,19 @@ checksum = "ddd444"
         local_crates = sorted(pkg["name"] for pkg in packages if not pkg["source"])
         self.assertIn("flight-recorder", local_crates)
         self.assertIn("mobile-ux", local_crates)
-        mobile_core = (REPO / ".github/workflows/mobile-core.yml").read_text(encoding="utf-8")
-        ios_release = (REPO / ".github/workflows/ios-release.yml").read_text(encoding="utf-8")
-        android_release = (REPO / ".github/workflows/android-release.yml").read_text(encoding="utf-8")
+        mobile_core = (REPO / ".github/workflows/_mobile.yml").read_text(encoding="utf-8")
+        release = (REPO / ".github/workflows/release-mobile.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/mobile/build-core.sh --force --sim-only --profile mobile-ci", mobile_core)
+        self.assertIn("uses: ./.github/actions/android-core", mobile_core)
+        self.assertIn("lock_hash: ${{ steps.mobile-lock.outputs.hash }}", mobile_core)
         android_core = (REPO / ".github/actions/android-core/action.yml").read_text(encoding="utf-8")
         build_core = (REPO / "scripts/mobile/build-core.sh").read_text(encoding="utf-8")
+        for prefix, source in (("xcframework-ios", release), ("android-prebuilt", release), ("android-prebuilt", android_core)):
+            key = next(line for line in source.splitlines() if f"key: mobile-core-{prefix}" in line)
+            self.assertIn("'crates/**'", key)
         for crate_name in local_crates:
             self.assertIn(crate_name, MODULE.MOBILE_ROOT_CRATES)
             self.assertTrue((REPO / "crates" / crate_name / "Cargo.toml").is_file(), crate_name)
-            glob = f"crates/{crate_name}/**"
-            self.assertIn(f'- "{glob}"', mobile_core)
-            self.assertIn(f"'{glob}'", mobile_core, f"{glob} missing from mobile-core.yml's iPhone key")
-            self.assertIn(f"'{glob}'", ios_release)
-            self.assertIn(f"'{glob}'", android_release)
-            self.assertIn(f"'{glob}'", android_core)
             self.assertIn(f"crates/{crate_name}", build_core)
 
     def test_profile_package_wildcard_override_changes_hash(self):

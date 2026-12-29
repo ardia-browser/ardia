@@ -63,5 +63,6 @@ test("every workflow D-Bus session that runs Ardia unlocks a keyring first, so S
     });
   }
   assert.deepEqual(bare, []);
-  assert.match(readFileSync(join(workflows, "linux.yml"), "utf8"), /timeout -k 30s 10m scripts\/build\/linux\/keyring-session node scripts\/build\/linux\/smoke\.mjs "\$\{smoke_args\[@\]\}"/);
+  assert.match(readFileSync(join(workflows, "_os-linux.yml"), "utf8"), /scripts\/ci\/desktop\.sh linux-smoke --package/);
+  assert.match(readFileSync(join(ROOT, "scripts/ci/desktop.sh"), "utf8"), /linux-smoke\).*timeout -k 30s 10m scripts\/build\/linux\/keyring-session node scripts\/build\/linux\/smoke\.mjs "\$@"/);
 });

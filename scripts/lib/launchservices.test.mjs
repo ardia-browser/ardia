@@ -384,7 +384,7 @@ const DELETION = /\brm -rf "\$\{?(\w+)\}?"/g;
 const COPY_INTO = /^\s*(?:ditto(?: -x -k)?|cp -c?R)\s+\S+\s+"\$\{?(\w+)\}?[/"]/;
 
 function shellScripts() {
-  const dirs = [".agents/skills/release/scripts", "scripts/release", "scripts/dev/test-lab"];
+  const dirs = ["scripts/release", "scripts/dev/test-lab"];
   return dirs.flatMap((dir) => readdirSync(join(root, dir)).filter((name) => name.endsWith(".sh")).map((name) => join(dir, name)));
 }
 

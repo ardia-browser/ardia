@@ -6,6 +6,7 @@ note: "Allowed on purpose: the shell-migration and ardia-plugins command-line ma
 files:
   - crates/**/src/**/*.rs
 ignores:
+  - crates/shell-migration/src/main.rs
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs

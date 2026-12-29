@@ -209,7 +209,7 @@ any other read in those files still counts:
 ## The check
 
 `tools/checks/conventions/conventions.test.mjs` runs via `node tools/checks/conventions/conventions.test.mjs` in
-`.github/workflows/conventions.yml` on every pull request and push to `main` (plain `node`, no install, no paths
+`.github/workflows/ci.yml` on every pull request and push to `main` (plain `node`, no install, no paths
 filter), alongside `tools/checks/invariants.test.mjs` for GPUI/Rust invariants. Every rule above `comments` covers
 `packages/*/{src,ios}` and `engine/{ardiacore,chromium}/src`. `comments`, `bare-sleep`, `bash-rc`,
 `exit-output`, `process-exit`, `mkdir-lock`, `mktemp-cd` and `expiring-skip` cover every file git tracks in a language the scanners read
@@ -227,6 +227,8 @@ The suite also verifies that backticked repository paths under `crates/`, `scrip
 It fails when no other tracked file names a script under `scripts/` (`tools/checks/conventions/unusedScripts.mjs`):
 delete the script, or write in a guide or README when to run it. Tests and `tools/checks/invariants/` are found by folder,
 so they don't count, and neither do files without an extension or data files.
+
+The CLI snapshot from `ardia-browser/plugins` at `aa7a51790c7d7c60d912dc0530d80fb6121e2cbb` retains its upstream timing, process exit and temporary directory conventions. The scanner verifies each path and Git blob against the imported tree. New and modified files must meet all local rules, and a missing tree enables every check.
 
 | Rule | What it counts |
 | --- | --- |
@@ -286,4 +288,4 @@ A missing owner or date counts against the baseline like any rule. A claimed dat
 warns, so the calendar never breaks an unrelated pull request: the check prints a `::warning` annotation for it (a
 diagnostic under `node tools/checks/conventions/conventions.test.mjs`) and passes. Fix the case, or move the date with the
 owner's OK. `--expired` runs only this part (`--summary <file>` appends a Markdown list), and
-`.github/workflows/expiring-skips.yml` runs it every Monday and shows the lapsed dates in the run's summary.
+`.github/workflows/maintenance.yml` runs it every Monday and shows the lapsed dates in the run's summary.

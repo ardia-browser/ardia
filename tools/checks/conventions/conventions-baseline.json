@@ -1,12 +1,12 @@
 {
   "native-loops": {},
   "size": {
-    "packages/phone/android/src/main/java/com/ardia/blocking/FilterLists.kt": 1,
-    "packages/phone/android/src/main/java/com/ardia/browser/WebViewPage.kt": 1,
-    "packages/phone/android/src/main/java/com/ardia/phone/PageGestures.kt": 1,
-    "packages/phone/android/src/main/java/com/ardia/phone/PageView.kt": 1,
-    "packages/phone/android/src/main/java/com/ardia/phone/PhonePages.kt": 1,
-    "packages/phone/android/src/main/java/com/ardia/sync/SyncService.kt": 1
+    "mobile/shared/android/src/main/java/com/ardia/blocking/FilterLists.kt": 1,
+    "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt": 1,
+    "mobile/shared/android/src/main/java/com/ardia/phone/PageGestures.kt": 1,
+    "mobile/shared/android/src/main/java/com/ardia/phone/PageView.kt": 1,
+    "mobile/shared/android/src/main/java/com/ardia/phone/PhonePages.kt": 1,
+    "mobile/shared/android/src/main/java/com/ardia/sync/SyncService.kt": 1
   },
   "env": {},
   "naming": {},
@@ -17,8 +17,8 @@
     "apps/dashboard/pipeline/ch_sync.py": 3,
     "apps/dashboard/src/server/triage/replies.ts": 2,
     "scripts/dev/agent/cpu-cap": 3,
-    "scripts/windows/engine/check_inputs_test.py": 1,
-    "scripts/windows/engine/prebuilt_test.py": 1
+    "engine/windows/check_inputs_test.py": 1,
+    "engine/windows/prebuilt_test.py": 1
   },
   "file-names": {},
   "bare-sleep": {
@@ -31,9 +31,6 @@
   "bash-rc": {},
   "exit-output": {},
   "process-exit": {
-    ".agents/skills/release/scripts/carryover.mjs": 8,
-    ".agents/skills/release/scripts/gpui-carryover.mjs": 7,
-    ".agents/skills/release/scripts/gpui-update-carryover.mjs": 7,
     ".github/land/gate.cjs": 1,
     "apps/bot/src/cli.ts": 2,
     "apps/bot/src/index.ts": 2,
@@ -42,11 +39,9 @@
     "apps/site/scripts/sync-computer-use.mjs": 1,
     "apps/vault/src/server.ts": 2,
     "apps/videos/scripts/fixes/desktop-run.mjs": 2,
-    "extras/plugins/cloud-vault/scripts/psl.mjs": 2,
+    "plugins/cloud-vault/scripts/psl.mjs": 2,
     "infra/telemetry/collector/fetch-geoip.mjs": 2,
-    "packages/core/scripts/bangs.ts": 2,
-    "packages/shaders/scripts/meadow.mjs": 2,
-    "packages/sync/scripts/legacy-migration-e2e.mjs": 2,
+    "spec/data/scripts/bangs.ts": 2,
     "scripts/dev/agent/disk-guard.mjs": 1,
     "scripts/dev/agent/fetch-ci": 2,
     "scripts/dev/agent/kill-while-deleting-fake.mjs": 1,
@@ -67,7 +62,6 @@
     "scripts/ci/cache-trust.mjs": 2,
     "scripts/perf/fps-drops.mjs": 1,
     "scripts/build/linux/smoke-webui.mjs": 1,
-    "scripts/mobile/sync-vectors.mjs": 2,
     "scripts/page-stretch-check.mjs": 4,
     "scripts/page-window-drag-check.mjs": 4,
     "tools/checks/parity-check.mjs": 1,
@@ -88,13 +82,10 @@
   "mktemp-cd": {},
   "test-folder": {
     "scripts/release/artifact-entry-fetch.test.mjs": 6,
-    "scripts/release/clean-checkout.test.mjs": 2,
     "scripts/release/feed-sh.test.mjs": 2,
     "scripts/release/premain-dylibs.test.mjs": 2,
-    "scripts/release/intel-workflow.test.mjs": 9,
     "scripts/release/nightly-gate.test.mjs": 1,
     "scripts/release/package.test.mjs": 1,
-    "scripts/release/promote-source.test.mjs": 2,
     "scripts/release/publish.test.mjs": 1,
     "scripts/release/quick-profiles.test.mjs": 2,
     "scripts/release/site-version.test.mjs": 1,

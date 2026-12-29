@@ -7,9 +7,9 @@ use super::{
     updater_running,
 };
 use crate::update_cadence::{self, StagedVerdict};
-use ui::host::{PendingUpdate, UpdateChannel};
 use std::cell::RefCell;
 use std::time::Duration;
+use ui::host::{PendingUpdate, UpdateChannel};
 
 mod cycle;
 

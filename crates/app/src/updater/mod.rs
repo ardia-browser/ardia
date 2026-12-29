@@ -191,9 +191,7 @@ pub(crate) fn start_for(coordinator: &std::sync::Arc<crate::coordinator::AppCoor
     let told = std::sync::Arc::downgrade(coordinator);
     on_pending_change(move || {
         if let Some(coordinator) = told.upgrade() {
-            coordinator
-                .signal
-                .emit(ui::host_data::HostTopics::UPDATES);
+            coordinator.signal.emit(ui::host_data::HostTopics::UPDATES);
             menu_check::answer(&coordinator);
         }
     });

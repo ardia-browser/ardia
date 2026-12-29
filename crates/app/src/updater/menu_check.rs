@@ -45,8 +45,7 @@ pub(super) fn answer(coordinator: &AppCoordinator) {
             if settled {
                 ASKED.with(|asked| asked.set(false));
             }
-            let toast =
-                ui::popovers::toast::toast(message, kind, None, state::store::now_ms());
+            let toast = ui::popovers::toast::toast(message, kind, None, state::store::now_ms());
             coordinator.dispatch_quietly(state::Action::PushToast { window, toast });
             telemetry::counts::count(match phase {
                 SwitchPhase::Waiting | SwitchPhase::Checking => "update_menu_check_started",

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { finalMerge, mergeWorkload, parseShow, RENDERER_PROBE } from "../../../scripts/benchmarks/desktop/pgo-train.mjs";
+import { finalMerge, mergeWorkload, parseShow, RENDERER_PROBE } from "../../../scripts/perf/desktop/pgo-train.mjs";
 import { mix, suites } from "./train.mjs";
 
 export function normalize(totals) {

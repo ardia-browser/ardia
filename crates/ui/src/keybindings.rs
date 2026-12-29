@@ -670,7 +670,7 @@ pub fn fixed_bindings_for(platform: Platform) -> Vec<KeyBinding> {
 
 fn is_ours(binding: &KeyBinding) -> bool {
     let name = binding.action().name();
-    name.starts_with("ui::") || name.starts_with("ardia_input::")
+    name.starts_with("ardia_ui::") || name.starts_with("ardia_input::")
 }
 
 #[derive(Default)]

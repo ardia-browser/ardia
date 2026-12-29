@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { driveBrowsing, mergeFinalArgs, mergeWorkloadArgs } from "../../../scripts/benchmarks/desktop/pgo-train.mjs";
+import { driveBrowsing, mergeFinalArgs, mergeWorkloadArgs } from "../../../scripts/perf/desktop/pgo-train.mjs";
 import { launch, mix, suites } from "./train.mjs";
 import { normalize } from "./merge.mjs";
 

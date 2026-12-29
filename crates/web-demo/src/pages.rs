@@ -1,8 +1,8 @@
 use engine::{PageHole, Rect};
+use serde_json::json;
 use state::TabId;
 use ui::UiHost;
 use ui::content::web_slot::{DEMO_CARD, DEMO_DROP, DEMO_VIEWPORTS};
-use serde_json::json;
 use wasm_bindgen::prelude::*;
 
 use crate::seed::SITES;

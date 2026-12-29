@@ -332,8 +332,13 @@ test("Stateright models keep their hot paths optimized under the GPUI test profi
 test("cargo test on a developer's machine optimizes the workspace as much as CI does, so a one-line edit doesn't wait on LLVM", () => {
   const sections = read("Cargo.toml").split(/^\[/m);
   const level = (name) => sections.find((section) => section.startsWith(`${name}]`))?.match(/^opt-level\s*=\s*(\d)\s*$/m)?.[1];
-  const ci = new Set([...read(".github/workflows/gpui.yml").matchAll(/^\s+CARGO_PROFILE_TEST_OPT_LEVEL: "(\d)"$/gm)].map(([, found]) => found));
-  assert.deepEqual([level("profile.test")], [...ci], "[profile.test] in Cargo.toml follows CARGO_PROFILE_TEST_OPT_LEVEL in gpui.yml");
+  assert.equal(level("profile.dev.package.zeroize"), "0", "Kani must stub the optimization barrier before it is inlined");
+  assert.equal(level("profile.test"), "0");
+  for (const file of ["ci", "_os-macos", "_os-linux", "_os-windows", "maintenance"]) {
+    for (const [, found] of read(`.github/workflows/${file}.yml`).matchAll(/^\s+CARGO_PROFILE_TEST_OPT_LEVEL: ["']?(\d)["']?$/gm)) {
+      assert.equal(level("profile.test"), found, file);
+    }
+  }
   const raised = [...read("scripts/ci/test-runner.py").matchAll(/"profile\.test\.package\.([\w-]+)\.opt-level=([1-3])"/g)];
   assert.ok(raised.length, "test-runner.py raises some packages above the workspace");
   for (const [, name, found] of raised) assert.equal(level(`profile.test.package.${name}`), found, `${name}'s test opt-level in Cargo.toml`);
@@ -366,9 +371,9 @@ test("every engine mute names Ardia as its reason, so Chromium keeps it across r
     }
   }
   assert.deepEqual([...new Set(muting)].sort(), [
+    "engine/core/src/ardia/core/ardiacore_tab.mm",
     "engine/desktop/src/ardia/desktop/ac_desktop_tab_calls.cc",
     "engine/linux/src/ardia/linux/ac_linux_host.cc",
-    "engine/core/src/ardia/core/ardiacore_tab.mm",
     "engine/windows/src/ardia/win/webui/webui_host_tabs.cc",
   ]);
 });
@@ -1846,7 +1851,7 @@ test("a pending WebKit navigation waits for the request before sampling the docu
 
 test("a launch starts the thread that saves files before anything else, while threads can still start (#16455)", () => {
   const boot = functionBody(production(read(`${app}/coordinator/launch.rs`)), "boot_session") ?? "";
-  assert.match(boot, /^\{\s*if !fs::durable::start_saving\(\) \{/, "without a thread, a save writes the file on its caller's thread, which can be the main thread");
+  assert.match(boot, /^\{\s*if !(?:::)?fs::durable::start_saving\(\) \{/, "without a thread, a save writes the file on its caller's thread, which can be the main thread");
 });
 
 function linkTestsStartedWithoutTheRules(text) {
@@ -4273,7 +4278,7 @@ test("crate roots never allow dead code wholesale", () => {
 
 test("every pub item in crates is named somewhere besides its own definition", () => {
   const sources = tracked("crates/*/src/*.rs", "crates/*/src/**/*.rs").map((path) => [path, read(path)]);
-  const corpusPaths = tracked("crates", "engine", "packages", "apps", "scripts", "tools/checks", "third_party/gpui")
+  const corpusPaths = tracked("crates", "engine", "mobile", "plugins", "spec/data", "apps", "scripts", "tools/checks", "third_party/gpui")
     .filter((path) => /\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)$/.test(path) && existsSync(join(root, path)));
   const corpus = (function* () {
     for (const path of corpusPaths) yield readCache.get(path) ?? readFileSync(join(root, path), "utf8");
@@ -5569,7 +5574,7 @@ test("Linux exchanges a live link only in its adapter and frees the displaced li
   const linux = maskLiterals(production(read(`${app}/plugins/os_fs/linux.rs`)));
   assert.match(
     functionBody(linux, "discard_staged"),
-    /open_at\([^;]*libc::O_PATH\s*\|\s*libc::O_NOFOLLOW[^;]*;\s*let _ = fs::atomic::unlink_at\([^;]*;[\s\S]*PATH_WALK_GRACES_STARTED\.load\([\s\S]*schedule_under\([\s\S]*release_after_path_walks\(needed,\s*displaced\)/,
+    /open_at\([^;]*libc::O_PATH\s*\|\s*libc::O_NOFOLLOW[^;]*;\s*let _ = (?:::)?fs::atomic::unlink_at\([^;]*;[\s\S]*PATH_WALK_GRACES_STARTED\.load\([\s\S]*schedule_under\([\s\S]*release_after_path_walks\(needed,\s*displaced\)/,
   );
   const release = functionBody(linux, "release_after_path_walks");
   assert.match(release, /PATH_WALK_GRACES_PASSED\.load\([^)]*\)\s*<\s*needed/);
@@ -6578,7 +6583,7 @@ const powerReadProblems = (files) => [...files].flatMap(([path, text]) => {
   if (path === "crates/app/src/system_state/mod.rs") {
     const uses = source.match(/\bplatform::read\b/g) ?? [];
     const queued = source.includes("hub.start_with(platform::start_notifications, platform::read);");
-    const onWorker = /thread_under\("ardia-power-read", counting, move \|\| \{\s*platform::scheduling::ThreadRole::Utility\.apply\(\);\s*self\.read_power_while_asked\(\);/.test(source)
+    const onWorker = /thread_under\("ardia-power-read", counting, move \|\| \{\s*(?:::)?platform::scheduling::ThreadRole::Utility\.apply\(\);\s*self\.read_power_while_asked\(\);/.test(source)
       && (source.match(/\bread_power_while_asked\(/g) ?? []).length === 2;
     const callers = source.match(/\.refresh_with\(/g) ?? [];
     return uses.length === 1 && queued && onWorker && callers.length === 1 ? [] : [`${path}: only the worker start_with spawns may read the power state`];

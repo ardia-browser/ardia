@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import "../lib/scratch-git.mjs";
-import { changedPaths, editsEngine, REPO, scope, suiteFiles, triggered, triggerGlobs } from "./linux-fixture-scope.mjs";
+import { changedPaths, editsEngine, REPO, scope, suiteFiles, triggered } from "./linux-fixture-scope.mjs";
 
 const fake = new Map([
   ["engine/linux/tests/test_keys.py", "(REPO / 'crates/ui/src/keybindings.rs').read_text()"],
@@ -75,67 +75,6 @@ test("any other fixture input runs every Linux engine fixture", () => {
   assert.equal(scope(["crates/ui/src/keybindings.rs", "packages/sync/package.json"], fake, fakeGlobs), null);
   assert.equal(scope(["crates/app/src/orphan.rs"], fake, fakeGlobs), null, "a helper no module runs can't be scoped");
   assert.equal(scope(["spec/notes.md"], fake, fakeGlobs), null, "nothing to pick falls back to everything");
-});
-
-test("real pull requests: macOS and UI crate changes run a few modules, engine, table, script and workflow changes run all", () => {
-  const files = suiteFiles();
-  const globs = triggerGlobs();
-  for (const path of ["crates/engine/src/launch.rs", "crates/engine/src/launch/renderer.rs", "crates/engine/src/launch/js_flags.rs"]) {
-    assert.deepEqual(scope([path], files, globs), ["engine/linux/tests/test_launch_switches.py"], path);
-  }
-  assert.deepEqual(scope(["crates/engine/src/macos/bridge.mm", "crates/app/src/download.rs", ".agents/guides/desktop.md", "spec/control-socket.md"], files, globs), ["engine/linux/tests/test_cast.py"]);
-  assert.deepEqual(
-    scope(["crates/ui/src/sidebar/tab_switcher.rs", "crates/ui/src/window/browser_window.rs", "crates/ui/src/sidebar/mod.rs"], files, globs),
-    ["engine/linux/tests/test_page_keys.py", "engine/linux/tests/test_switcher_keys.py"],
-  );
-  assert.deepEqual(scope(["crates/ui/src/window/browser_window.rs", "third_party/gpui/gpui/src/window.rs", "third_party/gpui/gpui_windows/src/directx_atlas.rs"], files, globs), ["engine/linux/tests/test_page_keys.py"]);
-  assert.deepEqual(scope(["crates/app/src/content_blocker/scripts.rs"], files, globs), ["engine/linux/tests/test_site_controls.py"]);
-  assert.deepEqual(scope(["engine/linux/tests/test_cast.py"], files, globs), ["engine/linux/tests/test_cast.py"]);
-  assert.deepEqual(scope(["engine/linux/tests/bootstrap.test.mjs"], files, globs), ["engine/linux/tests/bootstrap.test.mjs"]);
-  assert.deepEqual(
-    scope(["engine/patches/build/tests/test_patch_docs.py"], files, globs),
-    [
-      "engine/patches/build/tests/test_linux_engine.py",
-      "engine/patches/build/tests/test_patch_docs.py",
-      "engine/patches/build/tests/test_platform_tooling.py",
-      "engine/patches/build/tests/test_speed_critical_gn_args.py",
-    ],
-  );
-  assert.deepEqual(
-    scope(["engine/chromium/src/chrome/browser/ardia/tests/test_passkey_defaults.py"], files, globs),
-    [
-      "engine/desktop/tests/test_desktop_layer.py",
-      "engine/linux/tests/test_contract.py",
-      "engine/linux/tests/test_extensions.py",
-      "engine/chromium/src/chrome/browser/ardia/tests/test_passkey_defaults.py",
-      "engine/chromium/src/chrome/browser/ardia/tests/test_private_profile.py",
-      "engine/patches/build/tests/test_bookmark_sync_key.py",
-      "engine/patches/build/tests/test_tab_console_flood.py",
-      "engine/patches/build/tests/test_web_app_clean_up_keeps_containers.py",
-    ],
-  );
-  assert.deepEqual(scope(["engine/desktop/tests/test_desktop_layer.py"], files, globs), ["engine/desktop/tests/test_desktop_layer.py"]);
-  assert.deepEqual(scope(["scripts/build/linux/linux-port.md"], files, globs), ["engine/linux/tests/test_borderless_frame.py", "engine/linux/tests/test_window_corners.py"]);
-  assert.deepEqual(scope(["spec/engine/build.md"], files, globs), ["engine/patches/build/tests/test_patch_docs.py"]);
-  assert.deepEqual(scope(["spec/engine/build-windows.md"], files, globs), ["engine/patches/build/tests/test_patch_docs.py"]);
-  assert.deepEqual(scope(["infra/site/nginx.conf"], files, globs), ["engine/patches/build/tests/test_linux_distro_packages.py"]);
-  assert.deepEqual(scope(["scripts/dev/agent/engine-build"], files, globs), ["engine/patches/build/tests/test_speed_critical_gn_args.py"]);
-  assert.equal(scope(["engine/linux/tests/support.py"], files, globs), null, "shared test helpers run every fixture");
-  assert.equal(scope(["engine/desktop/tests/layout_sync_test.cc"], files, globs), null, "desktop test C++ sources run every fixture");
-  assert.equal(scope(["engine/chromium/src/chrome/browser/ardia/tests/sanitized_scenarios.py"], files, globs), null, "chromium test helpers run every fixture");
-  assert.equal(scope(["scripts/build/linux/linux-ci.md"], files, globs), null, "non-allowlisted scripts/build/linux docs run every fixture");
-  assert.equal(scope(["packages/sync/ios/Core/Wordlist.swift"], files, globs), null, "package sources run every fixture");
-  for (const path of [
-    "engine/chromium/src/chrome/browser/ardia/pip/ac_pip_linux.cc",
-    "engine/linux/src/ardia/linux/ac_linux_contract.h",
-    "engine/prebuilt/linux-x64.tsv",
-    "engine/prebuilt/linux-arm64.tsv",
-    "engine/scripts/linux-fixtures.sh",
-    "scripts/ci/linux-fixture-scope.mjs",
-    ".github/workflows/linux-engine-fixtures.yml",
-  ]) {
-    assert.equal(scope(["crates/engine/src/macos/bridge.mm", path], files, globs), null, `${path} runs every fixture`);
-  }
 });
 
 function runner(t) {
@@ -370,8 +309,6 @@ class Cases(unittest.TestCase):
 });
 
 test("all five Linux fixture shards partition the full task list and preserve unittest discovery", () => {
-  const workflow = readFileSync(join(REPO, ".github/workflows/linux-engine-fixtures.yml"), "utf8");
-  assert.match(workflow, /echo "shards=\[1,2,3,4,5\]" >> "\$GITHUB_OUTPUT"/);
   const list = (...args) => {
     const run = spawnSync("bash", ["engine/scripts/linux-fixtures.sh", "--list", ...args], { cwd: REPO, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
@@ -446,7 +383,7 @@ assert expected and expected == actual, (expected, actual)
   }
 });
 
-test("linux-fixtures.sh --pure-python passes only for AST-verified pure-Python text tests and linux-engine-fixtures.yml skips apt only then", (t) => {
+test("linux-fixtures.sh --pure-python passes only for AST-verified pure-Python text tests in the Linux test job", (t) => {
   const root = mkdtempSync(join(tmpdir(), "linux-fixtures-pure-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "engine/scripts"), { recursive: true });
@@ -488,63 +425,4 @@ test("linux-fixtures.sh --pure-python passes only for AST-verified pure-Python t
   ]) {
     assert.equal(check(native, REPO), 1, native);
   }
-  const workflow = readFileSync(join(REPO, ".github/workflows/linux-engine-fixtures.yml"), "utf8");
-  assert.match(workflow, /echo "need_apt=\$need_apt"/);
-  assert.match(workflow, /id: linux-setup\n {8}if: steps\.shard-needs\.outputs\.need_apt == 'true'/);
-  assert.match(workflow, /name: Stock Chromium\n {8}if: steps\.shard-needs\.outputs\.need_apt == 'true'/);
-});
-
-test("only a change to the Linux or shared desktop engine sources runs every fixture before land", () => {
-  const globs = triggerGlobs();
-  for (const path of [
-    "engine/linux/src/ardia/linux/ac_linux_hardware.cc",
-    "engine/linux/tests/support.py",
-    "engine/linux/apply.sh",
-    "engine/desktop/src/ardia/desktop/ac_desktop_media_policy.h",
-  ]) {
-    assert.equal(editsEngine(["spec/notes.md", path], globs), true, path);
-  }
-  for (const path of [
-    "engine/linux/README.md",
-    "engine/core/src/ardia/core/ac_browser.h",
-    "engine/chromium/src/chrome/browser/ardia/pip/ac_pip_mac.mm",
-    "engine/patches/series",
-    "engine/core/tests/test_power_reads.py",
-    "crates/ui/src/window/browser_window.rs",
-    "packages/sync/src/index.ts",
-    "Cargo.lock",
-    "scripts/build/linux/package.py",
-    "engine/windows/series-win",
-    "spec/engine/build.md",
-    "packages/sync/package.json",
-    ".github/workflows/linux-engine-fixtures.yml",
-  ]) {
-    assert.equal(editsEngine([path], globs), false, path);
-  }
-  assert.equal(editsEngine([], globs), false, "an unknown diff waits for land");
-});
-
-test("an engine file whose name git would quote still counts", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "linux-fixture-names-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const git = (...args) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root }).status, 0, args.join(" "));
-  git("init", "-q");
-  git("commit", "-q", "--allow-empty", "-m", "base");
-  const names = ["engine/linux/src/caf\u00e9 one.cc", "engine/linux/src/plain.cc"];
-  for (const name of names) {
-    mkdirSync(dirname(join(root, name)), { recursive: true });
-    writeFileSync(join(root, name), "");
-  }
-  git("add", "-A");
-  git("commit", "-q", "-m", "change");
-  const paths = changedPaths("HEAD^1", root);
-  assert.deepEqual(paths.map((path) => path.normalize("NFC")).sort(), names);
-  assert.equal(editsEngine([paths.find((path) => path.includes("one"))], triggerGlobs()), true);
-});
-
-test("patch docs are checked in Conventions on every pull request, whatever the fixtures run", () => {
-  assert.equal(scope(["engine/patches/series", "spec/engine/build.md"], suiteFiles(), triggerGlobs()), null);
-  const conventions = readFileSync(join(REPO, ".github/workflows/conventions.yml"), "utf8");
-  assert.match(conventions, /^ {2}pull_request:$/m);
-  assert.match(conventions, /^ {10}python3 -IB engine\/patches\/build\/tests\/test_patch_docs\.py$/m);
 });

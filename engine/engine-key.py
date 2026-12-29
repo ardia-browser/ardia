@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 ROOTS = ('engine', 'crates/app/assets/offline-game', 'crates/app/assets/offline-game-pipeline')
+OLD_ROOTS = tuple(root.replace('crates/app/', 'apps/browser/') for root in ROOTS)
 TOOLING_PREFIXES = ('engine/engine-key.', 'engine/patches/build/tests/')
 TOOLING_PATHSPECS = (':(exclude,glob)engine/engine-key.*', ':(exclude)engine/patches/build/tests')
 SERIES = 'engine/patches/series'
@@ -51,8 +52,8 @@ def under(path, prefix):
     return path == prefix or path.startswith(prefix + '/')
 
 
-def in_roots(path):
-    return any(under(path, root) for root in ROOTS)
+def in_roots(path, roots):
+    return any(under(path, root) for root in roots)
 
 
 def glob_matches(pattern, path):
@@ -89,11 +90,15 @@ class GitTree:
         self.rev = rev
         if git('rev-parse', '--verify', '--quiet', f'{rev}^{{tree}}', check=False).returncode != 0:
             raise Problem(f"{rev} isn't a commit or tree")
-        for root in ROOTS:
+        self.roots = ROOTS
+        if (git('rev-parse', '--verify', '--quiet', f'{rev}:crates/app/assets', check=False).returncode != 0
+                and git('rev-parse', '--verify', '--quiet', f'{rev}:{OLD_ROOTS[1]}', check=False).returncode == 0):
+            self.roots = OLD_ROOTS
+        for root in self.roots:
             if git('rev-parse', '--verify', '--quiet', f'{rev}:{root}', check=False).returncode != 0:
                 raise Problem(f'{rev} has no {root}')
         self.entries = {}
-        self.load(ROOTS)
+        self.load(self.roots)
 
     def load(self, paths):
         listing = git('ls-tree', '-r', '-z', '--full-tree', self.rev, '--', *paths).stdout
@@ -112,9 +117,11 @@ class GitTree:
 
 
 class WorkTree:
+    roots = ROOTS
+
     def __init__(self):
         self.entries = set()
-        self.load(ROOTS)
+        self.load(self.roots)
 
     def load(self, paths):
         for path in paths:
@@ -388,7 +395,7 @@ def gn_sources(value, base, roots, files):
 
 
 def interpolated_unit(value):
-    if '$' not in value:
+    if '$' not in value or value.startswith('CARGO_MANIFEST_DIR='):
         return False
     tail = re.split(GN_INTERPOLATION, value)[-1]
     extension = re.search(r'\.[A-Za-z0-9_+-]+$', tail)
@@ -423,6 +430,7 @@ def foreign_units(tree, platform):
 class Plan:
     def __init__(self, tree, platform):
         self.platform = platform
+        self.roots = tree.roots
         self.steps, self.skipped_patches, self.skipped_layers, self.borrowed = [], set(), set(), []
         self.skipped_layers.update(('engine/windows', 'engine/prebuilt', 'engine/scripts', 'engine/vendor', 'engine/tests', 'engine/ios'))
         text = tree.read(SERIES)
@@ -440,7 +448,7 @@ class Plan:
         for kind, name in self.steps:
             if kind == 'layer':
                 self.borrowed.extend(read_copies(tree, name))
-        self.outside = sorted({path for path in self.borrowed if not in_roots(path)})
+        self.outside = sorted({path for path in self.borrowed if not in_roots(path, self.roots)})
         if self.outside:
             tree.load(self.outside)
         missing = [path for path in self.borrowed if tree.read(path) is None]
@@ -456,7 +464,7 @@ class Plan:
             return False
         if path in self.lent:
             return True
-        if not in_roots(path) or path.startswith(TOOLING_PREFIXES) or path == SERIES:
+        if not in_roots(path, self.roots) or path.startswith(TOOLING_PREFIXES) or path == SERIES:
             return False
         if path in self.skipped_patches or path in self.foreign_units:
             return False

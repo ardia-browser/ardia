@@ -374,12 +374,7 @@ test("two libraries with the same function names stay two lines, in either order
   }
 });
 
-test("the CI step also runs when only the nearest engine is published, and says that it doesn't compare", () => {
-  const workflow = readFileSync(new URL("../../.github/workflows/linux.yml", import.meta.url), "utf8");
-  const step = workflow.slice(workflow.indexOf("- name: Main-thread waits ("));
-  const condition = /^ +if: (.*)$/m.exec(step)[1];
-  assert.doesNotMatch(condition, /engine_exact/);
-  assert.match(step, /ENGINE_EXACT: \$\{\{ steps\.prep\.outputs\.engine_exact \}\}/);
+test("nearest-engine recordings are never compared against exact-engine baselines", () => {
   const script = readFileSync(new URL("../build/linux/main-thread-waits.sh", import.meta.url), "utf8");
   assert.match(script, /if \[\[ "\$exact" != true \]\]; then\n  echo "::notice::[^\n]*isn't compared"\n  exit "\$unwatched"/);
   assert.match(script, /^node scripts\/ci\/tripwire\.mjs unwatched "\$library" \|\| unwatched=\$\?$/m, "a call that is not watched still leaves a recording");

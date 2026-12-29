@@ -45,6 +45,17 @@ function lookUp(run, name) {
   if (found.status !== 0) fail(`GitHub didn't answer: ${(found.stderr || found.error?.message || "").trim()}`);
   const newest = JSON.parse(found.stdout).artifacts.filter((item) => item.name === name).sort((a, b) => b.id - a.id)[0];
   if (!newest) fail(`run ${run} has no artifact named ${name}`);
+  if (/^(agent-check-|film-(linux|macos)-app-)/.test(name)) {
+    const source = spawnSync("gh", ["api", `repos/{owner}/{repo}/actions/runs/${run}`], { encoding: "utf8" });
+    if (source.status !== 0) fail(`couldn't verify the workflow for run ${run}`);
+    const info = JSON.parse(source.stdout);
+    const agent = /^agent-check [a-f0-9]{40} ([\w.-]+): /.exec(info.display_title);
+    if (info.path?.split("@")[0] !== ".github/workflows/agent-check.yml" || info.event !== "workflow_dispatch" ||
+        info.head_branch !== "main" || !info.repository?.id || info.head_repository?.id !== info.repository.id ||
+        !agent || (name.startsWith("agent-check-") && name !== `agent-check-${agent[1]}`)) {
+      fail(`${name} is not from an agent check run on main`);
+    }
+  }
   if (newest.expired) fail(`${name} of run ${run} has expired on GitHub`);
   if (!/^sha256:[0-9a-f]{64}$/.test(newest.digest ?? "")) fail(`GitHub publishes no digest for ${name}, so it can't be checked`);
   return { run, name, id: newest.id, digest: newest.digest, bytes: newest.size_in_bytes, expires: newest.expires_at, zip: newest.archive_download_url };

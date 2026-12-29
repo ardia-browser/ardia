@@ -119,8 +119,8 @@ function checkout(t) {
 }
 
 const OURS = "https://github.com/ours/ardia.git";
-const ENGINE = ["engine-ci.yml", "--ref", "my branch", "-f", "a=b c"];
-const STARTED = "gh <workflow> <run> <engine-ci.yml> <--ref> <my branch> <-f> <a=b c>";
+const ENGINE = ["engine.yml", "--ref", "my branch", "-f", "a=b c"];
+const STARTED = "gh <workflow> <run> <engine.yml> <--ref> <my branch> <-f> <a=b c>";
 
 test("a workflow starts in the checkout's own repository, with the arguments, the answer and the exit code of gh", (t) => {
   const { start, seen, root } = checkout(t);
@@ -210,18 +210,18 @@ test("no guide or script starts a workflow past the release lane (#18780)", () =
 });
 
 test("the rule tells a plain start from a waiting one and from a release's own", () => {
-  assert.deepEqual(plainStarts("run gh workflow run engine-ci.yml --ref x, then `gh workflow run  linux.yml`"), ["engine-ci.yml", "linux.yml"]);
+  assert.deepEqual(plainStarts("run gh workflow run engine.yml --ref x, then `gh workflow run  linux.yml`"), ["engine.yml", "linux.yml"]);
   for (const command of ["--ref topic linux.yml", "linux.yml;", "linux.yml && echo ok", '"linux.yml"', "linux.yaml", "-R {REPO} --ref BRANCH \\\n  linux.yml", "-f note=x linux.yml, then wait"]) {
     assert.deepEqual(plainStarts(`(gh workflow run ${command})`), ["linux.yml"], command);
   }
   assert.deepEqual(plainStarts("gh workflow run --ref main release.yml"), []);
-  assert.deepEqual(plainStarts("gh workflow run --ref release.yml engine-ci.yml"), ["engine-ci.yml"], "a branch may be named like a workflow");
-  assert.deepEqual(plainStarts("gh workflow run --ref engine-ci.yml release.yml"), []);
-  assert.deepEqual(plainStarts("gh workflow run -f 'file=a b.yml' -R o/r engine-ci.yml"), ["engine-ci.yml"]);
-  assert.deepEqual(plainStarts("gh workflow run -f note=hello\\ world engine-ci.yml"), ["engine-ci.yml"], "an escaped space stays in the value");
+  assert.deepEqual(plainStarts("gh workflow run --ref release.yml engine.yml"), ["engine.yml"], "a branch may be named like a workflow");
+  assert.deepEqual(plainStarts("gh workflow run --ref engine.yml release.yml"), []);
+  assert.deepEqual(plainStarts("gh workflow run -f 'file=a b.yml' -R o/r engine.yml"), ["engine.yml"]);
+  assert.deepEqual(plainStarts("gh workflow run -f note=hello\\ world engine.yml"), ["engine.yml"], "an escaped space stays in the value");
   assert.deepEqual(plainStarts("gh workflow run -f note=a\\ linux.yml release.yml"), []);
   for (const command of ["'Engine CI'", '"engine ci" --ref topic', "--ref topic Engine\\ CI", "-R o/r 'ENGINE CI', then wait"]) {
-    assert.deepEqual(plainStarts(`gh workflow run ${command}`), ["engine-ci.yml"], command);
+    assert.deepEqual(plainStarts(`gh workflow run ${command}`), ["engine.yml"], command);
   }
   assert.deepEqual(plainStarts("gh workflow run 123456789 --ref x"), ["123456789"], "an ID doesn't say whose workflow it is");
   for (const own of ["Release", "'Arch repository'", "deploy", '"iOS Release"']) assert.deepEqual(plainStarts(`gh workflow run ${own}`), [], own);
@@ -248,8 +248,8 @@ test("the rule tells a plain start from a waiting one and from a release's own",
   }
   assert.deepEqual(plainStarts('gh workflow run -f note=x"y z" linux.yml'), ["linux.yml"], "a quote inside a word");
   for (const before of ["For developers' builds, run `", "it's the users' turn: ", 'echo foo"bar"; ', "echo a'b'c'd; ", 'say "x: ', "5' "]) {
-    for (const workflow of ["'Engine CI'", '"engine-ci.yml"', "-f 'a;b' engine-ci.yml", '--ref "a b" engine-ci.yml']) assert.deepEqual(plainStarts(`${before}gh workflow run ${workflow}`), ["engine-ci.yml"], before + workflow);
+    for (const workflow of ["'Engine CI'", '"engine.yml"', "-f 'a;b' engine.yml", '--ref "a b" engine.yml']) assert.deepEqual(plainStarts(`${before}gh workflow run ${workflow}`), ["engine.yml"], before + workflow);
   }
   assert.deepEqual(plainStarts("don't type gh workflow run linux.yml; it's plain"), ["linux.yml"], "an apostrophe in a sentence isn't a quote");
-  assert.deepEqual(plainStarts("scripts/dev/agent/start-workflow engine-ci.yml; gh workflow run release.yml -f a=b; plain `gh workflow run` skips it"), []);
+  assert.deepEqual(plainStarts("scripts/dev/agent/start-workflow engine.yml; gh workflow run release.yml -f a=b; plain `gh workflow run` skips it"), []);
 });

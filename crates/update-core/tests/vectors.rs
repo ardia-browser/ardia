@@ -650,7 +650,9 @@ fn windows_manifest_json(
             json!({ "url": url, "sha256": sha, "bytes": bytes }),
         );
     }
-    serde_json::to_string_pretty(&Value::Object(map)).unwrap() + "\n"
+    let mut value = Value::Object(map);
+    value.sort_all_objects();
+    serde_json::to_string_pretty(&value).unwrap() + "\n"
 }
 
 fn windows_full(version: &str, build: u64) -> String {
@@ -1017,116 +1019,114 @@ fn generate() -> Value {
         .verifying_key()
         .to_bytes();
     let mut names = std::collections::BTreeSet::new();
-    let manifests: Vec<Value> =
-        cases()
-            .into_iter()
-            .map(|case| {
-                assert!(names.insert(case.name), "two cases named {}", case.name);
-                let (public_key, signature) = sign(&case);
-                let result = verify_linux_update::<Backend>(
-                    &public_key,
-                    &case.manifest,
-                    &signature,
-                    case.version,
-                    case.installed,
-                    case.kind,
-                    Channel::Nightly,
-                );
-                assert_eq!(
-                    result.as_ref().map(|_| ()).map_err(|error| *error),
-                    case.want,
-                    "{}",
-                    case.name
-                );
-                let signature_valid =
-                    <[u8; 64]>::try_from(signature.as_slice()).is_ok_and(|signature| {
-                        Backend::ed25519_verify(&public_key, &case.manifest, &signature)
-                    });
-                let mut entry = Map::new();
-                entry.insert("name".into(), json!(case.name));
-                entry.insert(
+    let manifests: Vec<Value> = cases()
+        .into_iter()
+        .map(|case| {
+            assert!(names.insert(case.name), "two cases named {}", case.name);
+            let (public_key, signature) = sign(&case);
+            let result = verify_linux_update::<Backend>(
+                &public_key,
+                &case.manifest,
+                &signature,
+                case.version,
+                case.installed,
+                case.kind,
+                Channel::Nightly,
+            );
+            assert_eq!(
+                result.as_ref().map(|_| ()).map_err(|error| *error),
+                case.want,
+                "{}",
+                case.name
+            );
+            let signature_valid =
+                <[u8; 64]>::try_from(signature.as_slice()).is_ok_and(|signature| {
+                    Backend::ed25519_verify(&public_key, &case.manifest, &signature)
+                });
+            let mut entry = Map::new();
+            entry.insert("name".into(), json!(case.name));
+            entry.insert(
                     "manifest".into(),
                     json!(String::from_utf8(case.manifest.clone())
                         .expect("vector manifests are UTF-8")),
                 );
-                entry.insert("signature".into(), json!(hex(&signature)));
-                entry.insert("publicKey".into(), json!(hex(&public_key)));
-                entry.insert("version".into(), json!(case.version));
-                entry.insert("installed".into(), json!(case.installed));
-                entry.insert("kind".into(), json!(case.kind.name()));
-                entry.insert("signatureValid".into(), json!(signature_valid));
-                entry.insert("outcome".into(), outcome(result, case.version));
-                entry.insert(
-                    "parse".into(),
-                    outcome(
-                        package_in_linux_manifest(&case.manifest, case.version, case.kind),
-                        case.version,
-                    ),
-                );
-                for (implementation, differs) in case.overrides {
-                    entry.insert(implementation.into(), differs);
-                }
-                Value::Object(entry)
-            })
-            .collect();
+            entry.insert("signature".into(), json!(hex(&signature)));
+            entry.insert("publicKey".into(), json!(hex(&public_key)));
+            entry.insert("version".into(), json!(case.version));
+            entry.insert("installed".into(), json!(case.installed));
+            entry.insert("kind".into(), json!(case.kind.name()));
+            entry.insert("signatureValid".into(), json!(signature_valid));
+            entry.insert("outcome".into(), outcome(result, case.version));
+            entry.insert(
+                "parse".into(),
+                outcome(
+                    package_in_linux_manifest(&case.manifest, case.version, case.kind),
+                    case.version,
+                ),
+            );
+            for (implementation, differs) in case.overrides {
+                entry.insert(implementation.into(), differs);
+            }
+            Value::Object(entry)
+        })
+        .collect();
     let mut win_names = std::collections::BTreeSet::new();
-    let windows: Vec<Value> =
-        windows_cases()
-            .into_iter()
-            .map(|case| {
-                assert!(
-                    win_names.insert(case.name),
-                    "two windows cases named {}",
-                    case.name
+    let windows: Vec<Value> = windows_cases()
+        .into_iter()
+        .map(|case| {
+            assert!(
+                win_names.insert(case.name),
+                "two windows cases named {}",
+                case.name
+            );
+            let (public_key, signature) = sign_bytes(&case.manifest, &case.signing);
+            let result = verify_windows_update::<Backend>(
+                &public_key,
+                &case.manifest,
+                &signature,
+                case.published_under,
+                case.cpu,
+                case.current_build,
+                Channel::Nightly,
+            );
+            assert_eq!(
+                result.as_ref().map(|_| ()).map_err(|error| *error),
+                case.want,
+                "{}",
+                case.name
+            );
+            let signature_valid =
+                <[u8; 64]>::try_from(signature.as_slice()).is_ok_and(|signature| {
+                    Backend::ed25519_verify(&public_key, &case.manifest, &signature)
+                });
+            let mut entry = Map::new();
+            entry.insert("name".into(), json!(case.name));
+            entry.insert(
+                    "manifest".into(),
+                    json!(String::from_utf8(case.manifest.clone())
+                        .expect("vector manifests are UTF-8")),
                 );
-                let (public_key, signature) = sign_bytes(&case.manifest, &case.signing);
-                let result = verify_windows_update::<Backend>(
-                    &public_key,
+            entry.insert("signature".into(), json!(hex(&signature)));
+            entry.insert("publicKey".into(), json!(hex(&public_key)));
+            entry.insert("publishedUnder".into(), json!(case.published_under));
+            entry.insert("cpu".into(), json!(case.cpu.name()));
+            entry.insert("currentBuild".into(), json!(case.current_build));
+            entry.insert("signatureValid".into(), json!(signature_valid));
+            entry.insert("outcome".into(), windows_outcome(result));
+            entry.insert(
+                "parse".into(),
+                windows_outcome(installer_in_windows_manifest(
                     &case.manifest,
-                    &signature,
                     case.published_under,
                     case.cpu,
-                    case.current_build,
-                    Channel::Nightly,
-                );
-                assert_eq!(
-                    result.as_ref().map(|_| ()).map_err(|error| *error),
-                    case.want,
-                    "{}",
-                    case.name
-                );
-                let signature_valid =
-                    <[u8; 64]>::try_from(signature.as_slice()).is_ok_and(|signature| {
-                        Backend::ed25519_verify(&public_key, &case.manifest, &signature)
-                    });
-                let mut entry = Map::new();
-                entry.insert("name".into(), json!(case.name));
-                entry.insert(
-                    "manifest".into(),
-                    json!(String::from_utf8(case.manifest.clone())
-                        .expect("vector manifests are UTF-8")),
-                );
-                entry.insert("signature".into(), json!(hex(&signature)));
-                entry.insert("publicKey".into(), json!(hex(&public_key)));
-                entry.insert("publishedUnder".into(), json!(case.published_under));
-                entry.insert("cpu".into(), json!(case.cpu.name()));
-                entry.insert("currentBuild".into(), json!(case.current_build));
-                entry.insert("signatureValid".into(), json!(signature_valid));
-                entry.insert("outcome".into(), windows_outcome(result));
-                entry.insert(
-                    "parse".into(),
-                    windows_outcome(installer_in_windows_manifest(
-                        &case.manifest,
-                        case.published_under,
-                        case.cpu,
-                    )),
-                );
-                for (implementation, differs) in case.overrides {
-                    entry.insert(implementation.into(), differs);
-                }
-                Value::Object(entry)
-            })
-            .collect();
+                )),
+            );
+            for (implementation, differs) in case.overrides {
+                entry.insert(implementation.into(), differs);
+            }
+            Value::Object(entry)
+        })
+        .collect();
     json!({
         "format": "ardia-linux-update 1",
         "keys": { "release": hex(&release), "other": hex(&other) },
@@ -1211,7 +1211,9 @@ fn the_stable_channel_refuses_every_signed_nightly_and_changes_nothing_else() {
 
 #[test]
 fn the_committed_vectors_are_current() {
-    let generated = serde_json::to_string_pretty(&generate()).unwrap() + "\n";
+    let mut generated = generate();
+    generated.sort_all_objects();
+    let generated = serde_json::to_string_pretty(&generated).unwrap() + "\n";
     let path = vectors_path();
     if std::env::var_os("ARDIA_WRITE_UPDATE_VECTORS").is_some() {
         fs::write(&path, &generated).unwrap();

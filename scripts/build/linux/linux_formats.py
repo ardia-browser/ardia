@@ -27,7 +27,7 @@ import interruptible
 import runtime_files
 
 HERE = pathlib.Path(__file__).resolve().parent
-PACKAGING = HERE.parents[1] / "linux"
+PACKAGING = HERE.parents[2] / "packaging" / "linux"
 APPIMAGE_TOOLS = {
     'url': 'https://github.com/electron-userland/electron-builder-binaries/releases/download/appimage@1.0.3/appimage-tools-runtime-20251108.tar.gz',
     'sha256': '84021a78ee214ae6fd33a2d62a92ba25542dd10bc86bf117a9b2d0bba44e7665',

@@ -13,7 +13,7 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
    Once `scripts/dev/agent/land --watch <pr>` or `--status` says "it's green: merge it by hand", merge it with
    the command it prints: `gh pr merge <pr> --squash --match-head-commit <head>`. GitHub then refuses if someone pushed
    after the checks ran.
-2. The **Land gate** check (`.github/workflows/land.yml`, `.github/land/gate.cjs`) is green only when all of these hold:
+2. The **Land gate** check (`.github/workflows/pr-gate.yml`, `.github/land/gate.cjs`) is green only when all of these hold:
    - the latest run of every other check and status on the head passed or was skipped, and none is running. A manual run
      that skips a job never replaces what that job said on the PR;
    - `Conventions` ran on the head (it runs on every PR, so its run proves the PR's workflows started; its fork-only
@@ -126,7 +126,7 @@ or calls a script other than its reviewed entry point.
 
 ## Engine tables PRs
 
-`.github/workflows/land-tables.yml` (`.github/land/engine-tables.cjs`) checks every head of a PR from an
+`.github/workflows/pr-gate.yml` (`.github/land/engine-tables.cjs`) checks every head of a PR from an
 `engine-tables/<run>` branch of this repository and adds `land` once all of this holds:
 
 - the diff changes only the four `engine/prebuilt/*.tsv` tables and
@@ -160,7 +160,7 @@ changed total count) waits instead of passing.
 
 - **UI files.** `crates/ui/src/**` and `crates/theme/src/**` Rust;
   `apps/ios` and `apps/android` source, layouts and images; `apps/site/src/**` pages, components,
-  styles, scripts and assets; `packages/shaders` `src` (except generated native types), `assets` and `windows`
+  styles, scripts and assets; `apps/site/src/scripts/meadow` `src` (except generated native types), `assets` and `windows`
   source, pages and images. Android XML counts only under UI resource directories (`res/layout*`, `drawable*`,
   `values*`, `color*`, `anim*`, `menu*`, `navigation*`, `mipmap*`, `font*`). Tests and snapshots never
   count (`tests/`, `test/`, `__tests__/`, `__snapshots__/`, `androidTest/`, `tests.rs`, `*_test.rs`, `*.test.*`,
@@ -182,7 +182,7 @@ changed total count) waits instead of passing.
 
 ## The PR shepherd
 
-`.github/workflows/pr-shepherd.yml` runs every 5 minutes on the Actions token, from the default branch. GitHub drops
+`.github/workflows/maintenance.yml` runs every 5 minutes on the Actions token, from the default branch. GitHub drops
 scheduled runs on this repository (in one 48-hour stretch it ran twice, and the board went 1,167 minutes stale, #6553),
 so Land nudges it. On each `pull_request_target` event, Land's `nudge` job fetches `pr-board` anonymously with `git`
 and reads `board.json`'s `generatedAt`, the time `scripts/dev/agent/land` measures. When the board is over 5 minutes old

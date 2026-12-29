@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 
+for (const signal of ["SIGTERM", "SIGINT", "SIGQUIT"]) process.on(signal, () => stop(0));
+
 const [entrypoint, ...args] = process.argv.slice(2);
 const nginx = spawn(entrypoint, args, { stdio: "inherit" });
 const server = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", "4319"], {
@@ -28,4 +30,3 @@ for (const child of [nginx, server]) {
   });
   child.once("exit", () => stop(1));
 }
-for (const signal of ["SIGTERM", "SIGINT", "SIGQUIT"]) process.on(signal, () => stop(0));

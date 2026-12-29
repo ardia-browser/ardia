@@ -11,7 +11,7 @@ copy=""
 while read -r id run; do
   [[ -n "$run" ]] || continue
   supplier=$(timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path | split("@")[0]) \(.event)"') || supplier=unknown
-  if [[ "$supplier" == ".github/workflows/mobile-core.yml push" ]]; then
+  if [[ "$supplier" == ".github/workflows/ci.yml push" ]]; then
     copy=$id
     break
   fi

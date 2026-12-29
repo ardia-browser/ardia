@@ -57,7 +57,7 @@ test("only an unexpired build of main's workflow with the exact name is found, a
     const artifact = { name: "NAME", expired: false, expires_at: "2099-01-01T00:00:00Z", ...change, workflow_run: { id: 7, head_branch: "main", head_repository_id: 1, repository_id: 1, ...run } };
     return answer(`artifact = json.loads(${JSON.stringify(JSON.stringify(artifact))})
 artifact["name"] = artifact["name"].replace("NAME", film.name_of("${SHA}"))
-film.output = lambda *command: json.dumps({"path": ${JSON.stringify(path)}} if command[-1].endswith("/runs/7") else {"artifacts": [artifact]})
+film.output = lambda *command: json.dumps({"event": "workflow_dispatch", "display_title": "agent-check sha nonce: command", "path": ${JSON.stringify(path)}} if command[-1].endswith("/runs/7") else {"artifacts": [artifact]})
 print(json.dumps(film.find(film.name_of("${SHA}"))))`);
   };
   assert.equal(found(), `7/${nameOf(SHA)}`);
@@ -68,7 +68,7 @@ print(json.dumps(film.find(film.name_of("${SHA}"))))`);
   assert.equal(found({}, { head_branch: "agent-check/x" }), null);
   assert.equal(found({}, { head_repository_id: 2 }), null);
   assert.equal(found({}, {}, ".github/workflows/agent-check.yml@refs/heads/main"), `7/${nameOf(SHA)}`);
-  assert.equal(found({}, {}, ".github/workflows/linux.yml"), null);
+  assert.equal(found({}, {}, ".github/workflows/ci.yml"), null);
   for (const said of ['"no json"', '"{}"', '(_ for _ in ()).throw(film.Problem("offline"))']) {
     assert.equal(answer(`film.output = lambda *command: ${said}\nprint(json.dumps(film.find(film.name_of("${SHA}", "after-"))))`), null, said);
   }
@@ -79,7 +79,7 @@ function lab(t) {
   const repo = join(dir, "repo");
   const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
   mkdirSync(join(repo, "scripts/dev/agent"), { recursive: true });
-  mkdirSync(join(repo, "scripts/build/linux"));
+  mkdirSync(join(repo, "scripts/build/linux"), { recursive: true });
   cpSync(script, join(repo, "scripts/dev/agent/film-linux-app"));
   cpSync(join(root, "scripts/dev/agent/deadline"), join(repo, "scripts/dev/agent/deadline"));
   cpSync(join(root, "scripts/lib/git-fetch"), join(repo, "scripts/lib/git-fetch"));
@@ -211,7 +211,7 @@ test("both sides build with the same flags, and files the before build left olde
 
 test("only a kept engine that someone built by hand on a branch here is handed to the run", () => {
   const found = (run = {}, artifacts = [{ name: "engine-dev-linux-x64", expired: false }]) => {
-    const said = { path: ".github/workflows/engine-ci.yml", event: "workflow_dispatch", head_branch: "fix", head_repository: { full_name: "ardia-browser/ardia" }, ...run };
+    const said = { path: ".github/workflows/engine.yml", event: "workflow_dispatch", head_branch: "fix", head_repository: { full_name: "ardia-browser/ardia" }, ...run };
     const ran = python(`said, artifacts = json.loads(${JSON.stringify(JSON.stringify([said, artifacts]))})
 film.output = lambda *command: ("${SHA}" if command[0] == "git" else json.dumps(said if command[-1].endswith("/runs/9") else {"artifacts": artifacts}))
 film.find = lambda sha: "7/kept"
@@ -223,7 +223,7 @@ sys.exit(film.main())`);
   };
   assert.equal(found(), "--download 7/kept --download 9/engine-dev-linux-x64\n");
   const byHand = /isn't an Engine CI run that someone started by hand on a branch/;
-  for (const run of [{ event: "pull_request" }, { path: ".github/workflows/linux.yml" }, { head_branch: "main" }, { head_repository: { full_name: "someone/ardia" } }]) assert.match(found(run), byHand, JSON.stringify(run));
+  for (const run of [{ event: "pull_request" }, { path: ".github/workflows/ci.yml" }, { head_branch: "main" }, { head_repository: { full_name: "someone/ardia" } }]) assert.match(found(run), byHand, JSON.stringify(run));
   assert.match(found({ head_repository: null }), /couldn't read run 9/);
   for (const artifacts of [[], [{ name: "engine-dev-linux-x64", expired: true }], [{ name: "engine-dev-win-x64", expired: false }]]) assert.match(found({}, artifacts), /has no engine-dev-linux-x64/);
 });
@@ -353,7 +353,7 @@ test("the workflow keeps only a before build this run made, and a missing one do
   writeFileSync(join(bin, "gh"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
   const download = (wanted) => bash(step("Download artifacts of other runs").run, { PATH: `${bin}:${process.env.PATH}`, AGENT_DOWNLOAD_LIST: wanted, GITHUB_REPOSITORY: "o/r", RUNNER_TEMP: dir }).status;
   assert.equal(download(`7/${nameOf(SHA)}`), 0);
-  assert.notEqual(download("7/linux-ci-bins-x64"), 0);
+  assert.notEqual(download("7/unsigned-linux-x64"), 0);
 });
 
 test("a build that hangs is stopped with everything it started, says what was running and keeps nothing", (t) => {

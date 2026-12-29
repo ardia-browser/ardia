@@ -13,7 +13,6 @@ const YAML = requirePackage("yaml");
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const script = join(root, "scripts/dev/agent/film-macos-app");
 const job = YAML.parse(readFileSync(join(root, ".github/workflows/agent-check.yml"), "utf8")).jobs.run;
-const cacheEnv = YAML.parse(readFileSync(join(root, ".github/workflows/gpui.yml"), "utf8"), { merge: true }).jobs.macos.env;
 const step = (name) => job.steps.find((candidate) => candidate.name === name);
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -61,7 +60,7 @@ test("only an unexpired app from main's Agent check in this repository is found 
     const artifact = { name: "NAME", expired: false, expires_at: "2099-01-01T00:00:00Z", ...change, workflow_run: { id: 7, head_branch: "main", head_repository_id: 1, repository_id: 1, ...run } };
     return answer(`artifact = json.loads(${JSON.stringify(JSON.stringify(artifact))})
 artifact["name"] = artifact["name"].replace("NAME", film.name_of("${SHA}"))
-film.output = lambda *command: json.dumps({"path": ${JSON.stringify(path)}} if command[-1].endswith("/runs/7") else {"artifacts": [artifact]})
+film.output = lambda *command: json.dumps({"event": "workflow_dispatch", "display_title": "agent-check sha nonce: command", "path": ${JSON.stringify(path)}} if command[-1].endswith("/runs/7") else {"artifacts": [artifact]})
 print(json.dumps(film.find(film.name_of("${SHA}"))))`);
   };
   assert.equal(found(), `7/${nameOf(SHA)}`);
@@ -87,7 +86,7 @@ function lab(t) {
   const dir = scratch(t);
   const repo = join(dir, "repo");
   const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-  for (const folder of ["scripts/dev/agent", ".agent-check-tools/scripts/ci", "target"]) mkdirSync(join(repo, folder), { recursive: true });
+  for (const folder of ["scripts/dev/agent", "scripts/build", ".agent-check-tools/scripts/ci", "target"]) mkdirSync(join(repo, folder), { recursive: true });
   for (const one of ["film-macos-app", "film-linux-app", "deadline"]) cpSync(join(root, "scripts/dev/agent", one), join(repo, "scripts/dev/agent", one));
   cpSync(join(root, "scripts/lib/git-fetch"), join(repo, "scripts/lib/git-fetch"));
   cpSync(join(root, "scripts/ci/cache-times.py"), join(repo, ".agent-check-tools/scripts/ci/cache-times.py"));
@@ -221,7 +220,7 @@ test("an app that is cut short, altered or filed under another name is built aga
   });
 });
 
-test("both sides build with the GPUI cache's flags, and only files that match the cache keep its times", (t) => {
+test("both sides build with the same development flags, and only files that match the cache keep its times", (t) => {
   const films = lab(t);
   const old = new Date("2020-01-01");
   const entry = (path) => films.git("ls-tree", films.base, path).split("\t")[0];
@@ -230,9 +229,14 @@ test("both sides build with the GPUI cache's flags, and only files that match th
   utimesSync(join(films.repo, "source"), old, old);
   keepFirst(films);
   const sides = readFileSync(join(films.dir, "env"), "utf8");
-  const cached = Object.entries({ ...cacheEnv, CARGO_TARGET_DIR: join(films.repo, "target") }).filter(([key]) => /^CARGO_(INCREMENTAL|PROFILE_DEV_|TARGET_)/.test(key));
-  assert.equal(cached.length, 6);
-  assert.deepEqual(sides.trim().split("\n").toSorted(), cached.map(([key, value]) => `${key}=${value}`).toSorted(), "the flags of the GPUI job that saves the cache");
+  assert.deepEqual(sides.trim().split("\n").toSorted(), [
+    "CARGO_INCREMENTAL=1",
+    "CARGO_PROFILE_DEV_CODEGEN_UNITS=128",
+    "CARGO_PROFILE_DEV_DEBUG=0",
+    "CARGO_PROFILE_DEV_OPT_LEVEL=0",
+    "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=-C link-arg=-Wl,-no_deduplicate",
+    `CARGO_TARGET_DIR=${join(films.repo, "target")}`,
+  ].toSorted());
   const after = films.run(["after", "--out", films.out], { env: { RUSTFLAGS: "-C x", CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", ARDIACORE_ENGINE_COMMIT: "x" } });
   assert.equal(after.status, 0, after.stderr);
   assert.equal(films.app(), "head", "after replaces the app that was there");
@@ -485,7 +489,7 @@ test("Agent check keeps only an app this run built, for 3 days, never from a for
   writeFileSync(join(bin, "timeout"), `#!/bin/bash\necho "$1 $2" >> "${dir}/limits"\nshift\nexec "$@"\n`, { mode: 0o755 });
   const download = (wanted) => bash(step("Download artifacts of other runs").run, { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, AGENT_DOWNLOAD_LIST: wanted, GITHUB_REPOSITORY: "o/r", RUNNER_TEMP: dir }).status;
   assert.equal(download(`7/${name}`), 0, "a missing app doesn't stop the film");
-  assert.notEqual(download("7/linux-ci-bins-x64"), 0);
+  assert.notEqual(download("7/unsigned-linux-x64"), 0);
   assert.equal(readFileSync(join(dir, "limits"), "utf8"), "600 gh\n600 gh\n");
 });
 

@@ -19,6 +19,19 @@ def executable(path, body):
     path.chmod(0o755)
 
 
+class EngineWorkflowTests(unittest.TestCase):
+    def test_only_non_release_consumers_deepen(self):
+        workflow = (HERE.parents[2] / '.github/workflows/_os-linux.yml').read_text()
+        signing, tests = workflow.split('\n  package:\n')[1].split('\n  test:\n')
+        self.assertIn('engine/scripts/fetch-engine.sh --arch "$ENGINE_ARCH"', signing)
+        self.assertNotIn('--nearest', signing)
+        self.assertEqual(workflow.count('--deepen'), 1)
+        step, = (step for step in tests.split('\n      - ') if '--deepen' in step)
+        self.assertIn("if: inputs.mode == 'ci' && matrix.cpu == 'x64'", step)
+        self.assertIn('scripts/build/linux/fetch-engine.sh --cpu "$CPU" --nearest --deepen', step)
+        self.assertNotIn('git fetch --', tests)
+
+
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux engine fetch')
 class ShallowEngineTests(unittest.TestCase):
     def setUp(self):
@@ -92,16 +105,6 @@ exec "$@"
     def fetch(self, *args, source=False, **env):
         return subprocess.run(['scripts/build/linux/fetch-engine.sh', *args], cwd=self.source if source else self.repo,
                               env={**self.env, **env}, capture_output=True, text=True, timeout=15)
-
-    def test_only_non_release_consumers_deepen(self):
-        workflow = (HERE.parents[2] / '.github/workflows/linux.yml').read_text()
-        self.assertEqual(workflow.count('scripts/build/linux/fetch-engine.sh --print-history'), 1)
-        self.assertEqual(workflow.count('--nearest --deepen'), 2)
-        for job in ('gpui-verify', 'gpui-install'):
-            body = workflow.split(f'\n  {job}:\n', 1)[1].split('\n\n  ', 1)[0]
-            self.assertIn('ARDIA_ENGINE_HISTORY: ${{ needs.identity.outputs.engine_history }}', body)
-            self.assertIn('fetch-engine.sh --arch "$ENGINE_ARCH" --nearest --deepen', body)
-            self.assertNotIn('git fetch --', body)
 
     def test_shared_history_uses_the_closest_row_and_revalidates_the_cache(self):
         history = self.fetch('--print-history', source=True)

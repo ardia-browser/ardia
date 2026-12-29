@@ -349,6 +349,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("control_ops/logpoints.rs HELD", "data"),
     ("coordinator.rs events_ahead", "data"),
     ("coordinator.rs jobs", "token-captured"),
+    ("coordinator/bridge.rs pending_openings", "data"),
     ("download_hooks.rs order", "data"),
     ("download_mover.rs record_order", "data"),
     ("events_pump.rs outer", "data"),
@@ -797,7 +798,9 @@ fn scan_sources(root: &Path, scan: fn(&str, &str) -> Vec<String>) -> Vec<String>
             if test_only(&relative) {
                 continue;
             }
-            let text = std::fs::read_to_string(&file).expect("read Rust source");
+            let text = std::fs::read_to_string(&file)
+                .expect("read Rust source")
+                .replace("\r\n", "\n");
             found.extend(scan(&relative, &text));
         }
     }

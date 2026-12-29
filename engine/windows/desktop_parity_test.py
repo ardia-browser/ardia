@@ -399,7 +399,7 @@ class DesktopHostParityTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('ast-grep'), 'ast-grep is not installed')
     def test_the_lint_rule_finds_nothing_in_either_host(self):
         scan = subprocess.run(
-            ['ast-grep', 'scan', '--filter', 'desktop-host-reimplements-shared-op',
+            ['ast-grep', 'scan', '-c', '.config/sgconfig.yml', '--filter', 'desktop-host-reimplements-shared-op',
              'engine/linux/src', 'engine/windows/src'],
             cwd=REPO, capture_output=True, text=True, timeout=120)
         self.assertEqual(scan.returncode, 0, scan.stdout + scan.stderr)

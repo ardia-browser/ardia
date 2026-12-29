@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { HOSTILE_VALUES, embedded } from "../../../../scripts/security/hostile-inputs.mjs";
+import { HOSTILE_VALUES, embedded } from "../../../../tools/checks/security/hostile-inputs.mjs";
 import { localEvents, localIssues, localStore } from "../lib/backends.mjs";
 import { DONATE_PRODUCT, monthlySessionForm } from "../lib/donate.mjs";
 import { SPONSORS_TIMING, createService } from "../lib/service.mjs";

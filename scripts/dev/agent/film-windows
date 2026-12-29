@@ -16,14 +16,14 @@ import tempfile
 import time
 
 HELP = """Films a Windows change before and after on GitHub's windows-latest, with no Windows machine here. Each side runs the
-x64 app that windows.yml already built, with the engine its commit pins, on the runner's own desktop and with real mouse
+x64 app that ci.yml already built, with the engine its commit pins, on the runner's own desktop and with real mouse
 and keyboard input. The two recordings come back and are stitched side by side, before on the left, after on the right.
 
   scripts/dev/agent/film-windows --scenario FILE --out VIDEO.mp4 [--before REF] [--after REF]
                              [--before-engine RUN] [--after-engine RUN] [--extension FOLDER] [--session FILE] [--minutes N]
                              [--displays 2] [--dry-run]
 
---after is a commit on GitHub whose Windows workflow uploaded windows-x64-bins (default: HEAD). --before defaults to the
+--after is a commit on GitHub whose Windows workflow uploaded unsigned-windows-x64 (default: HEAD). --before defaults to the
 newest main commit at or before the merge base that has one, else the newest on main. A strip along the bottom of the
 picture names the side and its commit and shows what each step answered. Each side starts from a fresh profile.
 The workflow and its driver always come from main, never from the checkout, so filming a pull request runs none of its
@@ -31,7 +31,7 @@ workflow code. Takes about 10 minutes and two runners. Needs ffmpeg here to stit
 
 --after-engine and --before-engine give that side the unpublished engine of an Engine CI run, by its number, instead of
 the one its commit pins. Such a run is started by hand on a branch that changes the engine, with
-scripts/dev/agent/start-workflow engine-ci.yml --ref BRANCH, and keeps its engine for 3 days.
+scripts/dev/agent/start-workflow engine.yml --ref BRANCH, and keeps its engine for 3 days.
 --extension loads an unpacked extension into both sides' fresh profiles. Its files go on a temporary branch of this
 public repository and can still be found by commit after the branch is gone, so never pass a private one. Names that start
 with a dot stay out. Only file types a browser extension is made of are taken, and a file that is named like a secret or
@@ -76,9 +76,9 @@ X,Y counts from the screen's corner; page:X,Y counts from the web page's and win
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 REPO = "ardia-browser/ardia"
-BINS = "windows-x64-bins"
+BINS = "unsigned-windows-x64"
 ENGINE = "engine-dev-win-x64"
-ENGINE_WORKFLOW = ".github/workflows/engine-ci.yml"
+ENGINE_WORKFLOW = ".github/workflows/engine.yml"
 EXTENSION = "extension.tar.gz"
 LARGEST_EXTENSION = 20_000_000
 SESSION = "session.json"
@@ -117,7 +117,7 @@ CUT_ABOVE = 60
 KEPT_OF_A_CUT_WAIT = 11
 LONG_FILMS = "film-windows/long/"
 DISPLAYS = "second-display.ps1"
-WORKFLOW = ".github/workflows/film-windows.yml"
+WORKFLOW = ".github/workflows/maintenance.yml"
 DRIVER = "scripts/dev/film-windows.ps1"
 
 
@@ -172,7 +172,7 @@ def api(path):
 
 def built(sha=None, branch=None):
     query = f"head_sha={sha}" if sha else f"branch={branch}&status=success"
-    for run in api(f"actions/workflows/windows.yml/runs?{query}&per_page=20")["workflow_runs"]:
+    for run in api(f"actions/workflows/ci.yml/runs?{query}&per_page=20")["workflow_runs"]:
         found = api(f"actions/runs/{run['id']}/artifacts?name={BINS}")["artifacts"]
         if any(not artifact["expired"] for artifact in found):
             yield {"run": run["id"], "sha": run["head_sha"]}
@@ -181,9 +181,7 @@ def built(sha=None, branch=None):
 def pick(after, before):
     chosen = next(built(sha=after), None)
     if not chosen:
-        fail(f"no Windows run of {after[:10]} has {BINS}. windows.yml builds the app only when a packaging file changed; "
-             f"for a branch whose last commit this is, start one: scripts/dev/agent/start-workflow windows.yml -R {REPO} --ref BRANCH -f build=x64-app "
-             "(if GitHub doesn't know `build`, merge main into the branch and push first, then film that new commit)")
+        fail(f"no CI run of {after[:10]} has {BINS}. Add the full-ci label to the pull request to build all platforms.")
     if before:
         base = next(built(sha=before), None)
         if not base:
@@ -445,7 +443,7 @@ def scratch_commit(scenario, plan, extension=None, minutes=None, session=None, d
 
 
 def newest_run(branch):
-    runs = api(f"actions/runs?branch={branch}&per_page=1")["workflow_runs"]
+    runs = api(f"actions/workflows/maintenance.yml/runs?event=push&branch={branch}&per_page=1")["workflow_runs"]
     return runs[0] if runs else None
 
 

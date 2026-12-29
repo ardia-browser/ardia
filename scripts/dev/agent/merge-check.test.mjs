@@ -70,7 +70,7 @@ test("CI tests a branch that left main 40 days ago, with the packages of the mer
   for (const name of ["allowFilter", "allowAnySHA1InWant"]) git("config", `uploadpack.${name}`, "true");
   const checkout = join(scratch, "ci");
   git("clone", "-q", "--depth=1", "--filter=blob:none", "--branch=pull", `file://${git("rev-parse", "--show-toplevel")}`, checkout);
-  const { steps } = YAML.parse(readFileSync(new URL("../../../.github/workflows/merge-check.yml", import.meta.url), "utf8")).jobs.merged;
+  const { steps } = YAML.parse(readFileSync(new URL("../../../.github/workflows/maintenance.yml", import.meta.url), "utf8")).jobs.merged;
   const merge = steps.findIndex((step) => step.name === "Merge into the current main");
   assert.ok(merge > 0 && merge < steps.findIndex((step) => step.id === "root-deps"));
   execFileSync("bash", ["-c", steps[merge].run], { cwd: checkout, env: { ...process.env, HEAD_SHA: pull }, stdio: "pipe" });
@@ -81,14 +81,12 @@ test("CI tests a branch that left main 40 days ago, with the packages of the mer
 });
 
 test("CI leaves out no file that Checks downloads for the repository tests", () => {
-  const leftOut = (workflow, job) => {
+  for (const [workflow, job] of [["ci.yml", "checks"], ["maintenance.yml", "merged"]]) {
     const { steps } = YAML.parse(readFileSync(new URL(`../../../.github/workflows/${workflow}`, import.meta.url), "utf8")).jobs[job];
-    const { "sparse-checkout": paths } = steps.find((step) => step.uses?.startsWith("actions/checkout@") && step.with["sparse-checkout"]).with;
-    return paths.split("\n").filter((path) => path.startsWith("!"));
-  };
-  const everyShard = leftOut("checks.yml", "repo");
-  assert.ok(everyShard.length);
-  assert.deepEqual(leftOut("merge-check.yml", "merged").filter((path) => !everyShard.includes(path)), []);
+    const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+    assert.ok(checkout, job);
+    assert.equal(checkout.with["sparse-checkout"], undefined, job);
+  }
 });
 
 test("a conflict is reported without running tests, and a crash still removes the scratch checkout", async (t) => {

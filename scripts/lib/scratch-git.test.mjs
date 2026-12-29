@@ -82,7 +82,6 @@ const PYTHON_HELPER = /^(?:import scratch_git|from scratch_git import SCRATCH_GI
 const NO_UPKEEP = {
   "engine/patches/build/tests/test_linux_distro_packages.py": "runs no git",
   "engine/patches/build/tests/test_platform_tooling.py": "its git calls start no maintenance",
-  "scripts/build/linux/test_install_test_scripts.py": "only looks for the word in a log",
   "engine/windows/prebuilt_test.py": "commits with commit-tree, which starts no maintenance",
 };
 const OWN_CONFIG = {
@@ -132,5 +131,5 @@ test("every Python test that writes to a git repository in a scratch folder uses
   assert.ok(!pythonWithoutTheHelper(`from scratch_git import SCRATCH_GIT_CONFIG\n${body.replace("os.devnull", "SCRATCH_GIT_CONFIG")}`));
   const files = execFileSync("git", ["-C", repo, "ls-files", "-z", "*test*.py"], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter((file) => file && existsSync(join(repo, file)));
   const unusual = files.filter((file) => pythonWithoutTheHelper(readFileSync(join(repo, file), "utf8")));
-  assert.deepEqual(unusual, Object.keys(NO_UPKEEP), "import scripts/lib/scratch_git.py, or say here why git never starts its maintenance");
+  assert.deepEqual(unusual, Object.keys(NO_UPKEEP).sort(), "import scripts/lib/scratch_git.py, or say here why git never starts its maintenance");
 });

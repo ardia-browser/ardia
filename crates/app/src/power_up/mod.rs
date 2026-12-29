@@ -3,8 +3,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ui::ntp::power_up::{PowerUpFrame, PowerUpRequest};
 use parking_lot::{Condvar, Mutex};
+use ui::ntp::power_up::{PowerUpFrame, PowerUpRequest};
 
 pub const PAGE_SCALE: f32 = 0.25;
 pub const HALO_SCALE: f32 = 2.0;

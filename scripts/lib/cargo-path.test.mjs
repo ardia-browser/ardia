@@ -195,7 +195,7 @@ test("the lookup checker flags every way a script reached for ~/.cargo/bin alone
 
 test("scripts find cargo and rustup through their shared helper, never in one home folder alone", () => {
   const known = new Set(["scripts/ci/rustup.sh"]);
-  const dirs = ["scripts", ...["apps", "packages"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
+  const dirs = ["scripts", ...["apps", "crates", "plugins"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
   const offenders = [];
   for (const dir of dirs) {
     for (const entry of fs.readdirSync(path.join(repo, dir), { recursive: true }).map(String)) {
@@ -532,7 +532,7 @@ test("the pin checker flags a script that adds a rustup target and runs a cargo 
 });
 
 test("scripts that run rustup target add build with the pinned rustup cargo through ardia_use_rustup_toolchain", () => {
-  const dirs = ["scripts", ...["apps", "packages"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
+  const dirs = ["scripts", ...["apps", "crates", "plugins"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
   const offenders = [];
   for (const dir of dirs) {
     for (const entry of fs.readdirSync(path.join(repo, dir), { recursive: true }).map(String)) {

@@ -669,6 +669,17 @@ fn copy_tree(src: &Path, dst: &Path) {
     }
 }
 
+fn join_counts(handles: Vec<std::thread::ScopedJoinHandle<'_, usize>>) -> usize {
+    handles
+        .into_iter()
+        .map(|handle| {
+            handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+        .sum()
+}
+
 #[test]
 fn every_stop_and_relaunch_between_tries_loses_nothing_and_never_rewrites_a_backup() {
     let stops: Vec<Stop> = (1..=12)
@@ -683,12 +694,7 @@ fn every_stop_and_relaunch_between_tries_loses_nothing_and_never_rewrites_a_back
             .into_iter()
             .map(|stop| scope.spawn(move || stop_and_relaunches(stop)))
             .collect();
-        runs.into_iter()
-            .map(|run| {
-                run.join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
-            .sum()
+        join_counts(runs)
     });
     assert!(
         scenarios >= 60,
@@ -1323,7 +1329,7 @@ fn overlapping_folders_are_refused() {
     };
     let relative = Layout {
         rnw_chromium: "User Data".into(),
-        ..base.clone()
+        ..base
     };
     for layout in [inside, around, relative] {
         let report = run(&layout, &sealer);
@@ -2210,13 +2216,7 @@ fn rnw_changing_its_key_after_a_profile_is_installed_moves_it_aside_and_installs
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
-            .sum()
+        join_counts(handles)
     });
     assert!(second_stops >= 3, "{second_stops}");
 }

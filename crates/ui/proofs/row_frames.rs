@@ -39,8 +39,8 @@ mod frames {
     include!("../src/sidebar/drag_motion/row_frames.rs");
 }
 
-use state::{GroupId, TabId};
 use frames::{Lane, Metrics, RowFrame, ShownTops, group_tail};
+use state::{GroupId, TabId};
 
 const ROWS: usize = 3;
 

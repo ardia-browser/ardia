@@ -21,10 +21,10 @@ side by side, before in red on the left, after in green on the right. Each step 
 
   scripts/dev/agent/film-gnome --scenario FILE --out VIDEO.mp4 [--before REF] [--after REF] [--dry-run]
 
-Each side is the x64 app that linux.yml already built, packaged with that commit's own scripts and its engine, or the
+Each side is the x64 app that ci.yml already built, packaged with that commit's own scripts and its engine, or the
 nearest older published one, as the Linux workflow does. --after is a commit on GitHub whose Linux workflow uploaded
-linux-ci-bins-x64 (default: HEAD). --before defaults to the newest main commit at or before the merge base that has one,
-else the newest on main. Those builds are kept for one day. Takes about 5 minutes and one runner. Needs ffmpeg here to
+unsigned-linux-x64 (default: HEAD). --before defaults to the newest main commit at or before the merge base that has one,
+else the newest on main. Those builds are kept for three days. Takes about 5 minutes and one runner. Needs ffmpeg here to
 stitch.
 
 A scenario is a text file with one step per line. WINDOW is ardia, settings (Ardia's Settings) or editor.
@@ -55,7 +55,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 DEADLINE = pathlib.Path(__file__).resolve().parent / "deadline"
 OUT = ROOT / "target/film-gnome"
 REPO = "ardia-browser/ardia"
-BINS = "linux-ci-bins-x64"
+BINS = "unsigned-linux-x64"
 SCREEN = (1600, 1000)
 DRAWN_BYTES = 20_000
 SANDBOX_LIMIT = pathlib.Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
@@ -362,15 +362,13 @@ def encode(frames, listing, video):
 
 
 def package(side, sha, run, temp):
-    source, bins, app = temp / "source", temp / f"bins-{side}", temp / f"app-{side}"
+    source, app = temp / "source", temp / f"app-{side}"
     output(str(ROOT / "scripts/lib/git-fetch"), "-C", str(ROOT), "--depth", "1", "origin", sha)
     if not source.exists():
         output("git", "worktree", "add", "--detach", str(source), sha)
     output("git", "checkout", "--force", "--detach", sha, cwd=source)
-    bins.mkdir()
     app.mkdir()
-    archive = pathlib.Path(os.environ["AGENT_DOWNLOADS"]) / run / BINS / "linux-bins.tar.zst"
-    output("tar", "-I", "zstd -d -T0", "-xf", str(archive), "-C", str(bins))
+    bins = pathlib.Path(os.environ["AGENT_DOWNLOADS"]) / run / BINS
     (bins / "ardia-update-verify").chmod(0o755)
     engine = output("engine/scripts/fetch-engine.sh", "--arch", "linux-x86_64", "--nearest", "--deepen", cwd=source).splitlines()[-1]
     output("python3", "scripts/build/linux/package.py", "--cpu", "x64", "--out", engine, "--app-lib", str(bins / "libardia_app_host.so"), "--version", "0.2.99", "--update-verify", str(bins / "ardia-update-verify"), "--destination", str(app / "app.tar.xz"), "--fast", "--allow-host-glibc", cwd=source)
@@ -505,7 +503,7 @@ def on_runner(options):
 
 
 def built(query):
-    for run in json.loads(output("gh", "api", f"repos/{REPO}/actions/workflows/linux.yml/runs?{query}&per_page=40"))["workflow_runs"]:
+    for run in json.loads(output("gh", "api", f"repos/{REPO}/actions/workflows/ci.yml/runs?{query}&per_page=40"))["workflow_runs"]:
         found = json.loads(output("gh", "api", f"repos/{REPO}/actions/runs/{run['id']}/artifacts?name={BINS}"))["artifacts"]
         if any(not artifact["expired"] for artifact in found):
             yield {"run": run["id"], "sha": run["head_sha"]}
@@ -515,7 +513,7 @@ def pick(after, before):
     def exact(sha):
         found = next(built(f"head_sha={sha}"), None)
         if not found:
-            raise Problem(f"no Linux run of {sha[:10]} still has {BINS}, which are kept for one day. For a branch whose last commit this is, start one with: scripts/dev/agent/start-workflow linux.yml -R {REPO} --ref BRANCH -f cpu=x64 -f build=app (if GitHub doesn't know `build`, merge main into the branch and push first, then film that new commit)")
+            raise Problem(f"no CI run of {sha[:10]} still has {BINS}, kept for three days. Add the full-ci label to the pull request to rebuild it.")
         return found
 
     chosen = exact(after)

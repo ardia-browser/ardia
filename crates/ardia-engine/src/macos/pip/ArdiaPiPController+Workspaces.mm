@@ -64,6 +64,10 @@ BOOL FollowsToActiveSpace(NSWindow *opener) {
   return MarkedToJoinFullScreenSpaces(opener) && (opener.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace);
 }
 
+BOOL InActiveFullScreenSpace(NSWindow *opener) {
+  return (opener.styleMask & NSWindowStyleMaskFullScreen) && opener.isOnActiveSpace;
+}
+
 void FloatWithOpener(NSWindow *popup, NSWindow *opener) {
   if (opener.level >= NSFloatingWindowLevel && popup.level < opener.level) popup.level = opener.level;
 }
@@ -87,13 +91,17 @@ void SettleWhenOpenerCloses(NSWindow *popup, NSWindow *opener, NSAccessibilitySu
               }];
 }
 
-void FollowLittleWindow(Class windowClass) {
+void FollowPopupOpener(Class windowClass) {
   ardia_runtime::ReplaceMethod(windowClass, @selector(setCollectionBehavior:), ^id(IMP original) {
     return ^(NSWindow *window, NSWindowCollectionBehavior behavior) {
       if (gPopupOpener && (!gOpeningPopup || gOpeningPopup == window) && !window.visible &&
           (behavior & NSWindowCollectionBehaviorFullScreenPrimary)) {
         gOpeningPopup = window;
-        if (FollowsToActiveSpace(gPopupOpener)) behavior = LittleWindowBehavior(window, behavior);
+        if (FollowsToActiveSpace(gPopupOpener)) {
+          behavior = LittleWindowBehavior(window, behavior);
+        } else if (InActiveFullScreenSpace(gPopupOpener)) {
+          behavior = (behavior & ~NSWindowCollectionBehaviorFullScreenPrimary) | NSWindowCollectionBehaviorFullScreenAuxiliary;
+        }
         FloatWithOpener(window, gPopupOpener);
       }
       ((void (*)(id, SEL, NSWindowCollectionBehavior))original)(window, @selector(setCollectionBehavior:), behavior);
@@ -176,7 +184,7 @@ void ardia_host::ChromeAppWindowFrom(NSWindow *opener) {
   const uint64_t generation = ++gPopupGeneration;
   gOpeningPopup = nil;
   gPopupOpener = nil;
-  if (!opener || (!FollowsToActiveSpace(opener) && opener.level < NSFloatingWindowLevel)) return;
+  if (!opener || (!FollowsToActiveSpace(opener) && !InActiveFullScreenSpace(opener) && opener.level < NSFloatingWindowLevel)) return;
   gPopupOpener = opener;
   dispatch_async(dispatch_get_main_queue(), ^{
     if (generation != gPopupGeneration) return;
@@ -193,7 +201,7 @@ void ardia_host::ChromeAppWindowFrom(NSWindow *opener) {
 @implementation ArdiaPiPController (Workspaces)
 
 + (void)installWorkspaceHooks {
-  FollowLittleWindow(NSClassFromString(@"NativeWidgetMacNSWindow"));
+  FollowPopupOpener(NSClassFromString(@"NativeWidgetMacNSWindow"));
   Class frameless = NSClassFromString(@"NativeWidgetMacFramelessNSWindow");
   if (!frameless) return;
   AnswerSystemFloatingSubrole(frameless);

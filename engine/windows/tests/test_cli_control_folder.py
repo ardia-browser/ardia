@@ -233,7 +233,7 @@ HANDLE Open(const std::wstring& path, DWORD access) {
   return handle;
 }
 
-void Give(const std::wstring& path, const std::wstring& sddl) {
+DWORD Offer(const std::wstring& path, const std::wstring& sddl) {
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
         "read an access list");
@@ -243,12 +243,16 @@ void Give(const std::wstring& path, const std::wstring& sddl) {
   GetSecurityDescriptorOwner(descriptor, &owner, &defaulted);
   GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted);
   HANDLE handle = Open(path, FILE_LIST_DIRECTORY | READ_CONTROL | WRITE_DAC | (owner ? WRITE_OWNER : 0));
-  Check(SetSecurityInfo(handle, SE_FILE_OBJECT,
-                        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION |
-                            (owner ? OWNER_SECURITY_INFORMATION : 0),
-                        owner, nullptr, dacl, nullptr) == ERROR_SUCCESS,
-        "set an access list");
+  const DWORD offered = SetSecurityInfo(handle, SE_FILE_OBJECT,
+                                        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION |
+                                            (owner ? OWNER_SECURITY_INFORMATION : 0),
+                                        owner, nullptr, dacl, nullptr);
   CloseHandle(handle);
+  return offered;
+}
+
+void Give(const std::wstring& path, const std::wstring& sddl) {
+  Check(Offer(path, sddl) == ERROR_SUCCESS, "set an access list");
 }
 
 std::wstring Access(const std::wstring& path) {
@@ -311,8 +315,13 @@ int main() {
 
   const std::wstring left = std::wstring(here) + L"\\left by an administrator start";
   Check(CreateDirectoryW(left.c_str(), nullptr), "make a second data folder");
-  Give(left, L"O:BAD:P" + trusted);
-  Publish(left);
+  const DWORD offered = Offer(left, L"O:BAD:P" + trusted);
+  if (offered == ERROR_INVALID_OWNER) {
+    std::cout << "skipped the administrator start: only an elevated run can make its folder\n";
+  } else {
+    Check(offered == ERROR_SUCCESS, "give the folder to Administrators");
+    Publish(left);
+  }
   std::cout << "control folder scenarios passed\n";
   return 0;
 }
@@ -351,6 +360,8 @@ class ControlFolderTests(unittest.TestCase):
             )
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             self.assertIn("control folder scenarios passed", ran.stdout)
+            if os.environ.get("CI"):
+                self.assertNotIn("skipped", ran.stdout)
 
 
 if __name__ == "__main__":

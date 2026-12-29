@@ -232,7 +232,18 @@ std::optional<policy::Entry> EntryOf(HANDLE handle) {
                        std::move(final_path), std::move(*security)};
 }
 
-DWORD MakeFolderPrivate(const base::FilePath& path,
+bool SameFolder(HANDLE first, HANDLE second) {
+  BY_HANDLE_FILE_INFORMATION one{};
+  BY_HANDLE_FILE_INFORMATION two{};
+  return ::GetFileInformationByHandle(first, &one) &&
+         ::GetFileInformationByHandle(second, &two) &&
+         one.dwVolumeSerialNumber == two.dwVolumeSerialNumber &&
+         one.nFileIndexHigh == two.nFileIndexHigh &&
+         one.nFileIndexLow == two.nFileIndexLow;
+}
+
+DWORD MakeFolderPrivate(HANDLE checked,
+                        const base::FilePath& path,
                         const policy::Identity& who,
                         bool take_ownership) {
   PSECURITY_DESCRIPTOR raw = nullptr;
@@ -263,7 +274,8 @@ DWORD MakeFolderPrivate(const base::FilePath& path,
   if (!folder) {
     return ::GetLastError();
   }
-  if (!policy::CanMakePrivate(*folder, who)) {
+  if (!SameFolder(checked, dir.get()) ||
+      !policy::CanMakePrivate(*folder, who)) {
     return ERROR_SUCCESS;
   }
   const DWORD failed = ::SetSecurityInfo(
@@ -463,7 +475,7 @@ ControlFileError WriteControlFile(const base::FilePath& path,
   }
   DWORD repair_error = ERROR_SUCCESS;
   if (policy::CanMakePrivate(*folder, *who)) {
-    repair_error = MakeFolderPrivate(dir_path, *who,
+    repair_error = MakeFolderPrivate(dir.get(), dir_path, *who,
                                      folder->security.owner != who->user);
     folder = EntryOf(dir.get());
     if (!folder) {

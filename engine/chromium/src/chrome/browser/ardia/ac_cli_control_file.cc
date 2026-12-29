@@ -106,12 +106,14 @@ AclState ExtendedAcl(int fd) {
 #if BUILDFLAG(IS_LINUX)
 enum class MountCheck { kEnforced, kShared, kUnknown };
 
-MountCheck PermissionsOfMount(int dir_fd) {
+MountCheck PermissionsOfMount(int dir_fd, int& system_error) {
+  system_error = 0;
   std::string fdinfo;
   if (!base::ReadFileToString(
           base::FilePath(base::StrCat(
               {"/proc/self/fdinfo/", base::NumberToString(dir_fd)})),
           &fdinfo)) {
+    system_error = errno;
     return MountCheck::kUnknown;
   }
   std::string mount_id;
@@ -123,9 +125,12 @@ MountCheck PermissionsOfMount(int dir_fd) {
     }
   }
   std::string mounts;
-  if (mount_id.empty() ||
-      !base::ReadFileToString(base::FilePath("/proc/self/mountinfo"),
+  if (mount_id.empty()) {
+    return MountCheck::kUnknown;
+  }
+  if (!base::ReadFileToString(base::FilePath("/proc/self/mountinfo"),
                               &mounts)) {
+    system_error = errno;
     return MountCheck::kUnknown;
   }
   for (std::string_view line : base::SplitStringPiece(
@@ -178,7 +183,8 @@ ControlFileError UnsafeControlFolder(int dir_fd, const base::FilePath& dir) {
             "accessList"};
   }
 #if BUILDFLAG(IS_LINUX)
-  switch (PermissionsOfMount(dir_fd)) {
+  int mount_error = 0;
+  switch (PermissionsOfMount(dir_fd, mount_error)) {
     case MountCheck::kEnforced:
       break;
     case MountCheck::kShared:
@@ -193,7 +199,7 @@ ControlFileError UnsafeControlFolder(int dir_fd, const base::FilePath& dir) {
       return {base::StrCat({"Couldn't check the mount ", dir.value(),
                             " is on (/proc/self/mountinfo), so the control "
                             "token isn't published there."}),
-              "readFolder"};
+              "readFolder", static_cast<uint32_t>(mount_error)};
   }
 #endif
 #if BUILDFLAG(IS_MAC)
@@ -207,8 +213,11 @@ ControlFileError UnsafeControlFolder(int dir_fd, const base::FilePath& dir) {
                               "anyone could read the control token there."}),
             "noPermissions"};
   }
-  if (const AclState acl = ExtendedAcl(dir_fd);
-      acl != AclState::kNone && acl != AclState::kDenyOnly) {
+  const AclState acl = ExtendedAcl(dir_fd);
+  if (acl == AclState::kUnknown) {
+    return SystemFailure("readFolder", "read", dir, errno);
+  }
+  if (acl == AclState::kAllows) {
     return {base::StrCat({dir.value(),
                           " has an access list that lets someone else in."}),
             "accessList"};

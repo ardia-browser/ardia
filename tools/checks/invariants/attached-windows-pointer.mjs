@@ -21,6 +21,8 @@ function checkCrossings(body) {
   assert.ok(loop);
   const open = loop.index + loop[0].length - 1;
   const crossing = code.slice(open, closingBrace(code, open));
+  assert.match(crossing, /^\{\s*inputs\.borrow_mut\(\)\.clear\(\);\s*return_to_chrome\(\);\s*assert!\(\s*moves\(inputs\) >= 1,/,
+    "wait for chrome leave tracking before the re-entry assertions");
   const leave = /\bSendMessageW\(\s*hwnd,\s*WM_MOUSELEAVE,/.exec(crossing);
   assert.ok(leave);
   assert.match(crossing.slice(0, leave.index), /pointer_over\(hwnd, on_page, page,\s*\);\s*pump_until\(\s*\|\| exits\(inputs\) > 0,\s*,?\s*\);\s*unsafe \{\s*$/,
@@ -43,6 +45,13 @@ for (const sites of [[1, 2], [1], [2]]) {
     assert.throws(() => checkCrossings(mutated), /before SetCapture/);
   });
 }
+
+test("Windows crossings reject a bare pointer move before the loop's re-entry assertions", () => {
+  const mutated = crossings.replace(/return_to_chrome\(\);(?=\s*assert!\()/,
+    'pointer_over(hwnd, on_chrome, hwnd, "GPUI chrome");');
+  assert.notEqual(mutated, crossings);
+  assert.throws(() => checkCrossings(mutated), /before the re-entry assertions/);
+});
 
 test("Windows crossings reject a synthetic late leave without a native exit", () => {
   const mutated = crossings.replace(/pump_until\(\s*\|\| exits\(inputs\) > 0,[^;]+;/, "");

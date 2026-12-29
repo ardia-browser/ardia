@@ -148,6 +148,17 @@ fn a_window_launch_opens_once_a_full_ardia_frees_a_slot() {
 }
 
 #[test]
+fn a_queued_link_a_full_ardia_turns_away_is_not_kept() {
+    let mut ardia = FullArdia::new(&[]);
+    let code = ardia.launch(|config, queue| super::leave_for_later(config, Some(queue), "Ardia"));
+    assert_eq!(code, Some(1));
+    assert!(
+        take_queued(&ardia.queue).is_empty(),
+        "a link the launch gave up on must not open later"
+    );
+}
+
+#[test]
 fn a_window_launch_to_an_ardia_that_stays_full_says_so() {
     let mut ardia = FullArdia::new(&["--new-window"]);
     let message = ardia

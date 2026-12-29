@@ -15,8 +15,8 @@ use crate::cli::LaunchConfig;
 
 use super::{
     LinkDelivery, MAX_QUEUE_FILE, MAX_QUEUE_FILES, MAX_QUEUED_LINKS, QUEUE_LINKS_REFUSED,
-    QUEUED_LINK_LIFETIME, QueuedRecord, is_full_refusal, is_record_name, left_a_full_refusal,
-    pipe_disconnected, queueable,
+    QUEUED_LINK_LIFETIME, QueuedRecord, every_connection_in_use, is_full_refusal, is_record_name,
+    left_a_full_refusal, links_not_opened, pipe_disconnected, queueable,
 };
 
 mod forward;
@@ -472,12 +472,12 @@ pub(super) fn leave_for_later(
                 log::warn!("the running Ardia didn't answer in time, so it may not have the links");
                 None
             }
-            Ok(Reply::Full) => {
-                log::warn!(
-                    "the running Ardia didn't take the queued links: every control connection is in use"
-                );
-                None
-            }
+            Ok(Reply::Full) if gone => delivered(),
+            Ok(Reply::Full) => finish_queued(&file).then(|| {
+                let missed = links_not_opened(asked);
+                eprintln!("{}", every_connection_in_use(who, &config.data_dir, missed));
+                1
+            }),
             Ok(Reply::Refused { message, .. }) => {
                 log::warn!("the running Ardia didn't take the queued links: {message}");
                 None

@@ -165,7 +165,9 @@ fn a_hand_off_to_an_ardia_that_stays_full_says_so_at_its_deadline() {
         refused.map_err(|problem| problem.to_string()),
         Err("every control connection is in use".to_owned())
     );
-    assert!(started.elapsed() >= wait - Duration::from_millis(100));
+    let waited = started.elapsed();
+    assert!(waited >= wait - Duration::from_millis(100), "{waited:?}");
+    assert!(waited < Duration::from_secs(10), "{waited:?}");
     let code = ardia.launch(|config, queue| hand_off_with(config, None, wait, Some(queue)));
     assert_eq!(code, 1);
     assert_eq!(ardia.opened(), 0);

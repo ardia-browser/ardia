@@ -208,6 +208,14 @@ pub fn claim(data_dir: &Path) -> io::Result<Claim> {
     }
 }
 
+fn links_not_opened(asked: usize) -> &'static str {
+    if asked == 1 {
+        "the link didn't open"
+    } else {
+        "the links didn't open"
+    }
+}
+
 fn every_connection_in_use(who: &str, data_dir: &Path, missed: &str) -> String {
     format!(
         "{who} is running with {}, but every control connection is in use, so {missed}. Try again in a minute.",
@@ -288,11 +296,7 @@ pub fn hand_off_with(
                 return 1;
             }
             Err(problem) if problem.kind() == io::ErrorKind::ResourceBusy => {
-                let missed = if asked == 1 {
-                    "the link didn't open"
-                } else {
-                    "the links didn't open"
-                };
+                let missed = links_not_opened(asked);
                 eprintln!(
                     "{}",
                     every_connection_in_use(&who, &config.data_dir, missed)

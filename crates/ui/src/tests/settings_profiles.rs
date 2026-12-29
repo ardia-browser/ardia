@@ -1505,35 +1505,66 @@ fn spaces_conversion_requires_confirmation_in_both_directions(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn sync_round_trip_invalidates_an_open_spaces_confirmation(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let (handle, _) = open_settings(&browser.host, cx, false, None);
-    browser.host.set_confirm_answer(true);
-    handle
-        .update(cx, |view, window, cx| {
-            let patch = |enabled: bool| SettingsPatch::new().set("spacesEnabled", enabled);
-            view.handle(
-                crate::msg::Msg::Store(crate::settings::panes::update_settings(patch(true))),
-                window,
-                cx,
-            );
-            for enabled in [true, false] {
-                browser.host.dispatch(Action::UpdateSettings {
-                    patch: patch(enabled),
-                    from_sync: true,
-                });
-            }
-        })
-        .unwrap();
-    cx.run_until_parked();
+fn sync_round_trip_cancels_spaces_and_delete_confirmations(cx: &mut TestAppContext) {
+    use crate::msg::Msg;
+    let (browser, studio, handle, _) = studio_settings(cx);
+    let patch = |enabled: bool| SettingsPatch::new().set("spacesEnabled", enabled);
+    let host = &browser.host;
+    host.set_confirm_answer(true);
+    let enable = Msg::Store(crate::settings::panes::update_settings(patch(true)));
+    for (spaces, msg) in [
+        (false, enable),
+        (false, Msg::Command("settings:deleteProfile".into())),
+        (true, Msg::Command("settings:deleteIdentity".into())),
+        (true, Msg::Command("settings:resetIdentity".into())),
+    ] {
+        browser.patch(cx, patch(spaces));
+        handle
+            .update(cx, |view, window, cx| {
+                view.handle(msg, window, cx);
+                for enabled in [!spaces, spaces] {
+                    host.dispatch(Action::UpdateSettings {
+                        patch: patch(enabled),
+                        from_sync: true,
+                    });
+                }
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let state = browser.state();
+        assert_eq!(state.settings.spaces_enabled, spaces);
+        assert!(state.profiles.contains_key(&studio));
+        assert!(state.persisted.data_to_delete.is_empty());
+        assert!(clears(host).is_empty());
+    }
     assert!(
-        browser
-            .host
-            .take_calls()
+        host.calls()
             .iter()
             .any(|c| matches!(c, HostCall::Confirm { .. }))
     );
-    assert!(!browser.state().settings.spaces_enabled);
+}
+
+#[gpui::test]
+fn back_tracks_the_current_space_of_the_saved_profile(cx: &mut TestAppContext) {
+    use crate::settings::panes::selected_profile;
+    use state::profile_circles::Destination::Existing;
+    let (browser, studio, handle, mut v) = studio_settings(cx);
+    let host = &browser.host;
+    add_profiles(host, &["Other"]);
+    let ids = browser.state().profile_order.clone();
+    let other = ids[2].clone();
+    host.dispatch(Action::MoveSpace(other.clone(), Existing(studio.clone())));
+    v.run_until_parked();
+    for (space, expected) in [(studio, Some(other.clone())), (other, None)] {
+        click(&mut v, "settings-pane:General");
+        host.dispatch(Action::MoveSpace(space, Existing(ids[0].clone())));
+        v.run_until_parked();
+        send_settings_command(cx, handle, "settings:back");
+        let selected = handle
+            .update(cx, |view, _, _| selected_profile(view))
+            .unwrap();
+        assert_eq!(selected, expected);
+    }
 }
 
 #[gpui::test]

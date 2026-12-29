@@ -94,6 +94,7 @@ impl SettingsWindowView {
         if spaces && !state::profile_circles::can_delete_space(&self.state, &profile) {
             return;
         }
+        let generation = self.state.spaces_generation;
         let deleted = self.host.data_deleted_with(&profile);
         let platform = crate::platform::current(cx);
         let host = self.host.clone();
@@ -101,6 +102,9 @@ impl SettingsWindowView {
             let Ok(deleted) = deleted.await else {
                 return;
             };
+            if host.store().snapshot().spaces_generation != generation {
+                return;
+            }
             let mut question = delete_profile_question_on(platform, &name, deleted);
             if spaces {
                 question.confirm = crate::i18n::t("Delete Space").to_owned();
@@ -115,7 +119,7 @@ impl SettingsWindowView {
                 return;
             }
             let current = host.store().snapshot();
-            if current.settings.spaces_enabled == spaces
+            if current.spaces_generation == generation
                 && (!spaces || state::profile_circles::can_delete_space(&current, &profile))
             {
                 host.dispatch(if spaces {

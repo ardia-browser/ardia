@@ -56,9 +56,7 @@ impl SettingsWindowView {
     pub(super) fn pick_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.pane == Pane::Profiles && available_profile(&self.state, id) {
             self.identity = Some(id.into());
-            if let Some(space) = representative(&self.state, id) {
-                self.profile = Some(space);
-            }
+            self.profile = representative(&self.state, id);
         } else if self.state.profile(id).is_some() {
             self.identity = None;
             self.profile = Some(ProfileId::new(id));
@@ -160,6 +158,7 @@ impl SettingsWindowView {
             .map(|id| self.state.profiles[id].name.clone())
             .collect::<Vec<_>>()
             .join(", ");
+        let generation = self.state.spaces_generation;
         let question = identity_question(&name, &names, delete);
         let answer = self.host.confirm_attached(window, cx, question);
         let host = self.host.clone();
@@ -168,7 +167,8 @@ impl SettingsWindowView {
                 return;
             }
             let state = host.store().snapshot();
-            if !available_profile(&state, &owner)
+            if state.spaces_generation != generation
+                || !available_profile(&state, &owner)
                 || spaces_for(&state, &owner) != spaces
                 || delete && spaces.len() >= state.profiles.len()
             {

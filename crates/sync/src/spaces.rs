@@ -1,5 +1,5 @@
 use super::*;
-use adapters::profile_config::{PREFIX, SCOPE, legacy_groups, owner_of};
+use adapters::profile_config::{PREFIX, SCOPE, apply_legacy_links, legacy_groups, owner_of};
 use state::{
     Action,
     settings::SettingsPatch,
@@ -273,10 +273,11 @@ impl SyncEngine {
             if let Some(groups) = groups {
                 let targets = vault.restore_profiles(remote, groups)?;
                 let doc = inner.doc.lock().clone();
-                for (id, owner) in &targets {
-                    if !adapters::profile_config::apply_legacy_link(&self.host, &doc, id, owner) {
-                        return Err(incomplete());
-                    }
+                let pairs = targets
+                    .iter()
+                    .map(|(id, owner)| (id.as_str(), owner.as_str()));
+                if !apply_legacy_links(&self.host, &doc, pairs, || self.host.quitting()) {
+                    return Err(incomplete());
                 }
                 links = LegacyLinks::Publish(targets);
             }

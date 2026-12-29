@@ -160,6 +160,12 @@ pub fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
 
 pub fn selected_profile(view: &SettingsWindowView) -> Option<ProfileId> {
     let state = &view.state;
+    if view.pane == Pane::Profiles
+        && let Some(owner) = view.identity.as_deref()
+        && state::profile_circles::available_profile(state, owner)
+    {
+        return state::profile_circles::representative(state, owner);
+    }
     view.profile
         .clone()
         .filter(|p| state.profile(p.as_str()).is_some())

@@ -252,15 +252,16 @@ impl Adapter for ProfileConfig {
         }
         for (id, target, row, key) in &updates {
             let state = host.state();
-            if independent_id(id.as_str()) {
+            if independent_id(record_id(PREFIX, key)) {
                 continue;
             }
             if data_of(&state, id) != Some(target.as_str()) {
-                let destination = if independent_id(target.as_str()) {
-                    Destination::Synced
-                } else {
-                    Destination::Existing
-                };
+                let destination =
+                    if independent_id(target.as_str()) && !has_profile(&state, target.as_str()) {
+                        Destination::Synced
+                    } else {
+                        Destination::Existing
+                    };
                 let action = Action::MoveSpace(id.clone(), destination(target.clone()));
                 if records.held()
                     || host.dispatch_started_by_sync(action).is_err()
@@ -291,7 +292,7 @@ impl Adapter for ProfileConfig {
             let settings = Arc::make_mut(&mut next.settings);
             for (id, _, row, key) in &updates {
                 if !has_profile(state, id.as_str()) {
-                    if independent_id(id.as_str()) {
+                    if independent_id(record_id(PREFIX, key)) {
                         records.defer(key);
                     }
                     continue;
@@ -362,23 +363,45 @@ pub(crate) fn legacy_groups(
     Some(owners)
 }
 
-pub(crate) fn apply_legacy_link(host: &SyncHost, doc: &SyncDoc, id: &str, owner: &str) -> bool {
+pub(crate) fn apply_legacy_links<'a>(
+    host: &SyncHost,
+    doc: &SyncDoc,
+    links: impl Iterator<Item = (&'a str, &'a str)>,
+    held: impl Fn() -> bool,
+) -> bool {
     let state = host.state();
     let linked = |key| crate::links::linked_profile_id(doc, &state, key);
-    let (Some(profile), Some(with)) = (linked(id), linked(owner)) else {
-        return true;
+    let mut local: Vec<_> = links
+        .filter_map(|(id, owner)| linked(id).zip(linked(owner)))
+        .collect();
+    local.sort_by_key(|(id, owner)| id != owner);
+    let matches = |state: &state::BrowserState, (profile, with): &(ProfileId, ProfileId)| {
+        let Some(key) = data_of(state, profile) else {
+            return false;
+        };
+        if profile == with {
+            key == profile.as_str() || state.profiles.get(key).is_none_or(|p| p.data_id.is_some())
+        } else {
+            Some(key) == data_of(state, with)
+        }
     };
-    let key = state.profiles[&profile].data_key();
-    let change = if profile == with {
-        key != profile.as_str() && state.profiles.get(key).is_some_and(|p| p.data_id.is_none())
-    } else {
-        key != state.profiles[&with].data_key()
-    };
-    !change
-        || (!state.settings.spaces_enabled
-            && host
-                .dispatch_started_by_sync(Action::ShareProfileData { profile, with })
-                .is_ok())
+    for pair @ (profile, with) in &local {
+        let state = host.state();
+        if held() || state.settings.spaces_enabled {
+            return false;
+        }
+        if !matches(&state, pair) {
+            let action = Action::ShareProfileData {
+                profile: profile.clone(),
+                with: with.clone(),
+            };
+            if host.dispatch_started_by_sync(action).is_err() {
+                return false;
+            }
+        }
+    }
+    let state = host.state();
+    !state.settings.spaces_enabled && !held() && local.iter().all(|pair| matches(&state, pair))
 }
 
 pub struct SharedDataAdapter {
@@ -463,21 +486,14 @@ impl Adapter for SharedDataAdapter {
             return true;
         }
         let doc = self.cx.doc.lock().clone();
-        for key in changed {
+        let links = changed.iter().filter_map(|key| {
             let id = record_id(SHARE, key);
             let owner = match visible.get(key) {
-                Some(row) => {
-                    let Some(owner) = row["o"].as_str() else {
-                        continue;
-                    };
-                    owner
-                }
+                Some(row) => row["o"].as_str()?,
                 None => id,
             };
-            if records.held() || !apply_legacy_link(&self.cx.host, &doc, id, owner) {
-                records.defer(key);
-            }
-        }
-        true
+            Some((id, owner))
+        });
+        apply_legacy_links(&self.cx.host, &doc, links, || records.held())
     }
 }

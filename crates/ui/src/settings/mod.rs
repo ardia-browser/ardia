@@ -669,7 +669,11 @@ impl SettingsWindowView {
         Place {
             pane: self.pane,
             profile: panes::selected_profile(self),
-            identity: self.identity.clone(),
+            identity: if self.pane == Pane::Profiles && self.state.settings.spaces_enabled {
+                self.selected_identity()
+            } else {
+                self.identity.clone()
+            },
             detail: self.sub.detail.clone(),
         }
     }
@@ -723,9 +727,7 @@ impl SettingsWindowView {
                 pane
             };
             self.identity = identity;
-            if let Some(profile) = profile.filter(|id| self.state.profile(id.as_str()).is_some()) {
-                self.profile = Some(profile);
-            }
+            self.profile = profile.filter(|id| self.state.profile(id.as_str()).is_some());
             if pane == Pane::Automations {
                 crate::settings::automations::live_folders::check_github_session(self);
             }

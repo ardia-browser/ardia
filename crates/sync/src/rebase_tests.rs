@@ -989,6 +989,90 @@ fn move_projects_before_sync(a: &Mac, b: &Mac, folder: &Path) -> (ProfileId, Str
 }
 
 #[test]
+fn converting_spaces_detaches_the_new_owner_before_linking_dependents() {
+    let (folder, a) = (tmp(), mac("owner"));
+    let (work, side, ws, ss) = shared_import(&a, folder.path());
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    a.cycles(2);
+    let b = mac("offline");
+    join(&b, folder.path().to_str().unwrap(), &a.words());
+    let imported = b.engine.add_remote_profile(&ss).unwrap();
+    b.cycles(2);
+    let original = ProfileId::new(&links_to(&b, &ws)[0]);
+    assert_eq!(
+        b.store.snapshot().engine_profile(&imported),
+        original.to_string()
+    );
+    {
+        let mut inner = a.engine.inner.lock();
+        let config = inner.scopes.get_mut("profiles").unwrap();
+        for id in [&ws, &ss] {
+            config.records.get_mut(&format!("pcfg:{id}")).unwrap().v["owner"] = ss.clone().into();
+        }
+        config.records.move_index(
+            config.records.get_index_of(&format!("pcfg:{ws}")).unwrap(),
+            0,
+        );
+    }
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
+    a.cycles(2);
+    b.cycles(2);
+    for (device, owner, dependent) in [(&a, side, work), (&b, imported, original)] {
+        let state = device.store.snapshot();
+        assert!(!state.settings.spaces_enabled);
+        assert_eq!(state.engine_profile(&owner), owner.to_string());
+        assert_eq!(state.engine_profile(&dependent), owner.to_string());
+    }
+}
+
+fn pull_profile_config(m: &Mac, rows: Vec<(&str, Value)>) -> state::sync_engine::scope::ScopeState {
+    use super::adapters::{
+        profile_config::{SCOPE, adapters},
+        tests_support::{MemoryTransport, run_cycle},
+    };
+    let transport = MemoryTransport::default();
+    let mut scope = state::sync_engine::scope::ScopeState::default();
+    let cx = m.engine.context(&m.engine.inner.lock(), &m.name, None);
+    transport.inject(SCOPE, "ZZZZ", rows);
+    for _ in 0..2 {
+        run_cycle(&transport, SCOPE, &mut scope, "AAAA", adapters(&cx));
+    }
+    scope
+}
+
+#[test]
+fn materialized_profiles_can_receive_and_move_spaces() {
+    use serde_json::json;
+    let (folder, m) = (tmp(), mac("materialized"));
+    update_settings(&m, SettingsPatch::new().set("spacesEnabled", true));
+    act(&m, Action::CreateDataProfile("School".into()));
+    for enabled in [false, true] {
+        update_settings(&m, SettingsPatch::new().set("spacesEnabled", enabled));
+    }
+    m.turn_on_dir(folder.path());
+    let school = m.store.snapshot().profile_order[1].clone();
+    let id = school.as_str();
+    assert!(state::profile_circles::independent_id(id));
+    let home = default_profile();
+    let hs = sync_id(&m, &home).unwrap();
+    let ss = sync_id(&m, &school).unwrap();
+    let row = |owner: &str| json!({"version":1, "owner":owner, "topApps":"none"});
+    let scope = pull_profile_config(
+        &m,
+        vec![
+            (&format!("pcfg:{hs}"), row(id)),
+            (&format!("pcfg:{ss}"), row(&hs)),
+            (&format!("pcfg:{id}"), json!({"version":1, "owner":id})),
+        ],
+    );
+    let state = m.store.snapshot();
+    assert_eq!(state.profiles[&school].data_key(), home.as_str());
+    assert_eq!(state.profiles[&school].top_apps_mode(), "none");
+    assert_eq!(state.profiles[&home].data_key(), id);
+    assert!(scope.unapplied.is_empty());
+}
+
+#[test]
 fn disabling_spaces_preserves_a_move_just_pulled_from_another_device() {
     let (folder, a, b) = (tmp(), mac("owner"), mac("offline"));
     let (imported, ss, home) = move_projects_before_sync(&a, &b, folder.path());
@@ -1360,10 +1444,6 @@ fn unreadable_space_assignment_blocks_import() {
 
 #[test]
 fn profile_config_ignores_future_versions_and_keeps_legacy_sharing() {
-    use super::adapters::{
-        profile_config,
-        tests_support::{MemoryTransport, run_cycle},
-    };
     let (folder, m) = (tmp(), mac("legacy"));
     let (owner, side, ws, ss) = shared_import(&m, folder.path());
     m.cycles(2);
@@ -1373,23 +1453,11 @@ fn profile_config_ignores_future_versions_and_keeps_legacy_sharing() {
     assert!(!m.store.snapshot().settings.spaces_enabled);
     let home = sync_id(&m, &default_profile()).unwrap();
     let apply = |version| {
-        let cx = m.engine.context(&m.engine.inner.lock(), "legacy", None);
-        let transport = MemoryTransport::default();
-        let mut scope = state::sync_engine::scope::ScopeState::default();
         let key = format!("pcfg:{ss}");
         let row = serde_json::json!({
             "version": version, "owner": home, "topApps": "none", "name": null, "icon": null
         });
-        transport.inject(profile_config::SCOPE, "ZZZZ", vec![(&key, row.clone())]);
-        for _ in 0..2 {
-            run_cycle(
-                &transport,
-                profile_config::SCOPE,
-                &mut scope,
-                "AAAA",
-                profile_config::adapters(&cx),
-            );
-        }
+        let scope = pull_profile_config(&m, vec![(&key, row.clone())]);
         assert_eq!(scope.records[&key].v, row);
         m.store.snapshot().engine_profile(&side)
     };

@@ -275,7 +275,7 @@ const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
   .community > .support {
     display: grid;
     padding-bottom: var(--ardia-space-small);
-    grid-template-rows: minmax(9rem, 1fr) auto auto auto 3.75rem;
+    grid-template-rows: minmax(9rem, 1fr) auto auto auto 4.75rem;
     grid-template-columns: minmax(0, 1fr);
   }
   .companies + .support {
@@ -283,6 +283,7 @@ const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
   }
   .heart {
     place-self: center;
+    margin-top: var(--ardia-space-small);
     width: min(100%, 265px);
     height: 100%;
     max-height: 128px;
@@ -350,13 +351,14 @@ const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
   }
   .support .donors {
     grid-row: 5;
-    margin-top: var(--ardia-space-tight);
+    margin-top: var(--ardia-space-medium);
     contain: size;
     display: flex;
     flex-direction: column;
   }
   .support .names {
     margin-top: var(--ardia-space-hairline);
+    padding-bottom: var(--ardia-space-tight);
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: thin;
@@ -369,7 +371,7 @@ const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
     border-radius: var(--radius-tray);
     font-size: var(--t-small);
     line-height: 1.3;
-    padding: var(--ardia-space-hairline) var(--ardia-space-small);
+    padding: var(--ardia-space-micro) var(--ardia-space-small);
   }
   .donors > .label {
     display: flex;

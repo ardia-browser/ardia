@@ -75,14 +75,8 @@ fn the_intro_shows_every_frame_at_120_hz_and_pauses_through_a_stall() {
         let frame = super::frame_at(&request, display_tick(start, tick)).expect("the intro runs");
         if drawn(&frame) {
             let index = frame_number(frame.time);
-            assert_eq!(
-                frame.page.is_some(),
-                frame.time < PAGE_FADE_START + PAGE_FADE_DURATION
-            );
-            assert_eq!(
-                frame.halo.is_some(),
-                frame.time < HALO_FADE_START + HALO_FADE_DURATION
-            );
+            assert_eq!(frame.page.is_some(), index < 408);
+            assert_eq!(frame.halo.is_some(), (24..108).contains(&index));
             if changes.last().is_none_or(|&(_, last)| last != index) {
                 changes.push((tick, index));
             }
@@ -114,7 +108,7 @@ fn the_intro_shows_every_frame_at_120_hz_and_pauses_through_a_stall() {
         }
     }
     let last = changes.last().map_or(0, |&(_, index)| index);
-    assert_eq!(last, frame_number(PAGE_FADE_START + PAGE_FADE_DURATION));
+    assert_eq!(last, 408);
 }
 
 #[test]
@@ -237,36 +231,28 @@ fn wait_for_room_wakes_immediately_on_cancel_without_polling() {
 #[test]
 fn page_and_halo_rise_and_fade_on_their_own_clocks() {
     let request = request("envelopes");
-    for (halo, delay, fade, duration) in [
-        (false, PAGE_DELAY, PAGE_FADE_START, PAGE_FADE_DURATION),
-        (true, HALO_DELAY, HALO_FADE_START, HALO_FADE_DURATION),
-    ] {
-        let peak = |time| {
-            let image = if halo {
-                metal::delivered_halo_image(&request, time)
-            } else {
-                metal::delivered_page_image(&request, time)
-            }
-            .expect("the glow renders");
-            glow_pixels::texels(&image)
-                .2
-                .iter()
-                .map(|p| p[3])
-                .fold(0.0, f32::max)
-        };
-        assert_eq!(peak(0.0), 0.0);
-        assert_eq!(peak(delay), 0.0);
-        let rising = [0.06, 0.16, 0.26, 0.36].map(|dt| peak(delay + dt));
-        assert!(
-            rising[0] > 0.0 && rising.windows(2).all(|w| w[0] < w[1]),
-            "{rising:?}"
-        );
-        let falling = [0.0, 0.25, 0.5, 0.75, 1.0].map(|dt| peak(fade + dt * duration));
-        assert!(
-            falling[0] > 0.05 && falling.windows(2).all(|w| w[0] > w[1]),
-            "{falling:?}"
-        );
-        assert_eq!(falling[4], 0.0);
-        assert_eq!(peak(fade + duration + 0.1), 0.0);
-    }
+    let peak = |time, halo| {
+        let image = if halo {
+            metal::delivered_halo_image(&request, time)
+        } else {
+            metal::delivered_page_image(&request, time)
+        }
+        .expect("the glow renders");
+        glow_pixels::texels(&image)
+            .2
+            .iter()
+            .map(|p| p[3])
+            .fold(0.0, f32::max)
+    };
+    let page = [0.0, 0.05, 0.1, 0.3, 0.8, 2.0, 3.2, 3.4, 3.75].map(|t| peak(t, false));
+    assert_eq!(page[0], 0.0);
+    assert!((0.03..0.045).contains(&page[1]));
+    assert!((0.07..0.09).contains(&page[2]));
+    assert!(page[3..8].windows(2).all(|w| w[0] > w[1]), "{page:?}");
+    assert_eq!(page[7..], [0.0, 0.0]);
+    let halo = [0.0, 0.18, 0.2, 0.3, 0.6, 0.7, 0.8, 0.9, 2.0].map(|t| peak(t, true));
+    assert_eq!(halo[..2], [0.0, 0.0]);
+    assert!(halo[2] > 0.0 && halo[2] < halo[3] && halo[3] > 0.4);
+    assert!(halo[3..8].windows(2).all(|w| w[0] > w[1]), "{halo:?}");
+    assert_eq!(halo[7..], [0.0, 0.0]);
 }

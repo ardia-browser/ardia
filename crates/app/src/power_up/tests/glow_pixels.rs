@@ -252,7 +252,7 @@ fn an_eight_bit_window_bands_the_page_glow() {
     );
 }
 
-const PEAK_TIME: f32 = 0.6;
+const PEAK_TIME: f32 = 0.3;
 const ALPHA_LEVELS_AT_LEAST: usize = 250;
 const STRETCH: f32 = 28.0;
 const DISPLAY_LEVELS: f32 = 255.0;
@@ -345,11 +345,12 @@ fn the_delivered_glow_shows_no_dither_pattern_at_28x_contrast() {
 }
 
 #[test]
-fn the_wash_lights_the_upper_center_and_recedes_towards_the_edges() {
-    let frame = composited(PEAK_TIME, true);
-    let top = frame.at(frame.width / 2, 60);
-    let middle = frame.at(frame.width / 2, frame.height / 2);
-    assert!(top > middle && middle > 0.01);
-    assert!(frame.at(0, 60) < top * 0.1);
-    assert!(frame.at(frame.width / 2, frame.height - 1) < middle * 0.1);
+fn the_wash_lifts_the_center_and_widens_toward_the_bottom() {
+    let frame = composited(0.6, true);
+    let middle = frame.at(frame.width / 2, 560);
+    assert!((0.019..0.026).contains(&middle));
+    assert!(frame.at(600, 100) < 0.001);
+    assert!(frame.at(0, 560) < 0.001);
+    assert!(frame.at(200, 560) > frame.at(200, 300));
+    assert!(frame.at(600, 775) < middle * 0.4);
 }

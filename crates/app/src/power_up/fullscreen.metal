@@ -1,19 +1,22 @@
 #include <metal_stdlib>
 using namespace metal;
 
-struct GlowVertex {
-    float4 position [[position]];
+struct LightPoint {
+    float4 clip [[position]];
     float2 uv;
 };
 
-vertex GlowVertex fullscreenVertex(uint index [[vertex_id]]) {
-    float2 uv = float2(index & 1u, index >> 1u);
-    return {float4(uv * float2(2, -2) + float2(-1, 1), 0, 1), uv};
+vertex LightPoint fullscreenVertex(uint corner [[vertex_id]]) {
+    float2 uv = float2(corner & 1u, corner >> 1u);
+    float2 xy = fma(uv, float2(2, -2), float2(-1, 1));
+    return {float4(xy, 0, 1), uv};
 }
 
-float glowEnvelope(float t, float rise, float fadeStart, float duration) {
-    if (t <= 0.0f || t >= fadeStart + duration) return 0.0f;
-    float progress = saturate((t - fadeStart) / max(duration, 1e-6f));
-    float remaining = 0.5f + 0.5f * cos(M_PI_F * progress);
-    return smoothstep(0.0f, rise, t) * remaining;
+float feather(float distance, float range) {
+    return 1.0f - smoothstep(0.0f, max(range, 1e-6f), distance);
+}
+
+float4 lightPixel(float3 tint, float opacity) {
+    float a = saturate(opacity);
+    return float4(saturate(tint) * a, a);
 }

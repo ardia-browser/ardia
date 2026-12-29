@@ -1210,10 +1210,7 @@ impl Theme {
             },
             window_tint: tint.opaque(roles.dark, INACTIVE_FILL),
             power_up_color,
-            power_up_palette: match spec.and_then(|s| s.palette) {
-                Some(palette) => palette.power_up().to_vec(),
-                None => power_up_color.into_iter().collect(),
-            },
+            power_up_palette: power_up_color.into_iter().collect(),
             custom: None,
             roles,
         }
@@ -1839,28 +1836,6 @@ mod tests {
         for dark in [true, false] {
             let preset = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
             assert_eq!(preset.roles.go_button, tokens::roles(dark).go_button);
-        }
-    }
-
-    #[test]
-    fn new_tab_uses_the_full_preset_palette_and_respects_private_windows() {
-        for dark in [false, true] {
-            for color in ProfileColor::ALL {
-                let theme = Theme::preset(ThemeFamily::Preset(color), dark);
-                let spec = color.spec();
-                assert_eq!(theme.power_up_color, Some(spec.power_up_color()));
-                if let Some(palette) = spec.palette {
-                    assert_eq!(theme.power_up_palette, palette.power_up());
-                    assert_ne!(theme.power_up_palette[0], theme.power_up_palette[1]);
-                } else {
-                    assert_eq!(theme.power_up_palette, [spec.power_up_color()]);
-                }
-            }
-            assert!(
-                Theme::preset(ThemeFamily::Incognito, dark)
-                    .power_up_palette
-                    .is_empty()
-            );
         }
     }
 

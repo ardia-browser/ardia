@@ -524,6 +524,7 @@ class PageMediaDocumentTest {
         }
 
         assertFalse(browser.document.admits(staleFrame))
+        assertTrue(browser.posted.contains(pendingFirst to "ardiaMediaDocument:rejoin"))
         assertTrue(promotedNonce1 != null)
         browser.proveFrame(pendingFirst, checkNotNull(promotedNonce1))
         assertTrue(browser.document.admits(pendingFirst))
@@ -553,8 +554,12 @@ class PageMediaDocumentTest {
         assertFalse(latestNonces().containsKey(pendingDoc3))
         assertFalse(browser.document.admits(pendingSecond))
 
+        browser.posted.clear()
+        val scriptsBeforeGone2 = browser.scripts.size
         browser.document.heard(top, true, "ardiaMediaDocument:gone:${docId(2)}")
         assertFalse(browser.document.admits(restoredFrames[1]))
+        assertTrue(browser.posted.contains(pendingSecond to "ardiaMediaDocument:rejoin"))
+        assertFalse(browser.scripts.drop(scriptsBeforeGone2).any { it.contains("__ardiaRelayMediaDocument?.('$pendingDoc4',") })
         var promotedNonce4: String? = null
         repeat(20) {
             if (promotedNonce4 != null) return@repeat
@@ -861,5 +866,89 @@ class PageMediaDocumentTest {
             "new" to "ardiaMediaDocument:frame:new-nonce",
             "top" to "ardiaMediaDocument:gone:$fresh",
         ), posted)
+    }
+
+    @Test
+    fun capacityOverflowIframeRejoinsTopAndAnswersProbeAfterRejoinMessage() {
+        val driver = """
+            const vm = require("node:vm");
+            const { webcrypto } = require("node:crypto");
+            const script = process.argv[1];
+            const maxFrames = Number(process.argv[2]);
+            const prefix = "ardiaMediaDocument:";
+            const messages = [];
+            const root = {};
+            root.top = root;
+            class Target {
+              addEventListener(name, listener) {
+                (this.events ??= {})[name] = listener;
+              }
+            }
+            class Observer {
+              observe() {}
+            }
+            function run(window, label) {
+              const bridge = new Target();
+              bridge.postMessage = (data) => messages.push({ label, data });
+              vm.runInNewContext(script, {
+                window, ardiaPage: bridge, EventTarget: Target, MutationObserver: Observer,
+                document: {}, crypto: webcrypto, setTimeout: () => 1, clearTimeout: () => {}
+              });
+              const join = messages.find(({ label: from, data }) => from === label && data.startsWith(prefix + "join:"));
+              return { bridge, id: join ? join.data.slice((prefix + "join:").length) : null };
+            }
+            function attach(label) {
+              const frame = { top: root, closed: false };
+              const parent = {
+                postMessage(data) {
+                  root.events.message({ data, source: frame, isTrusted: true });
+                }
+              };
+              const child = { top: parent };
+              frame.postMessage = (data) => child.events.message({ data, source: parent, isTrusted: true });
+              const started = run(child, label);
+              return { frame, child, bridge: started.bridge, id: started.id };
+            }
+            run(root, "top");
+            const initial = [];
+            for (let i = 0; i < maxFrames; i++) {
+              initial.push(attach("f" + i));
+            }
+            const overflow = attach("overflow");
+            root.__ardiaRelayMediaDocument(overflow.id, "blocked-nonce");
+            const answeredWhileBlocked = messages.some(
+              ({ label, data }) => label === "overflow" && data === prefix + "frame:blocked-nonce"
+            );
+            initial[0].child.events.pagehide();
+            overflow.bridge.events.message({ data: prefix + "rejoin" });
+            root.__ardiaRelayMediaDocument(overflow.id, "promoted-nonce");
+            const answeredAfterRejoin = messages.some(
+              ({ label, data }) => label === "overflow" && data === prefix + "frame:promoted-nonce"
+            );
+            overflow.bridge.events.message({ data: prefix + "refresh" });
+            let extraRequests = 0;
+            const origMessage = root.events.message;
+            root.events.message = (event) => {
+              if (typeof event.data === "string" && event.data.startsWith(prefix + "request:")) extraRequests++;
+              origMessage(event);
+            };
+            overflow.bridge.events.message({ data: prefix + "rejoin" });
+            console.log(JSON.stringify({
+              answeredWhileBlocked,
+              answeredAfterRejoin,
+              extraRequestsAfterRefresh: extraRequests,
+            }));
+        """.trimIndent()
+        val process = ProcessBuilder("node", "-e", driver, PageMediaDocument.script, PageMediaDocument.MAX_FRAMES.toString())
+            .redirectErrorStream(true).start()
+        val exited = process.waitFor(15, TimeUnit.SECONDS)
+        if (!exited) process.destroyForcibly()
+        assertTrue("rejoin document script finished", exited)
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        assertEquals(output, 0, process.exitValue())
+        val result = JSONObject(output.trim().lines().last())
+        assertFalse(result.getBoolean("answeredWhileBlocked"))
+        assertTrue(result.getBoolean("answeredAfterRejoin"))
+        assertEquals(0, result.getInt("extraRequestsAfterRefresh"))
     }
 }

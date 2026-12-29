@@ -22,12 +22,17 @@ const bridgeListeners = [];
 const documentListeners = {};
 const windowListeners = {};
 const timers = [];
+const docRadios = [];
 class EventTarget {
   addEventListener(type, listener) { this.listeners = this.listeners || {}; (this.listeners[type] = this.listeners[type] || []).push(listener); }
 }
 const document = Object.assign(new EventTarget(), {
   set listeners(value) {},
   get listeners() { return documentListeners; },
+  querySelectorAll(sel) {
+    if (sel !== 'input[type="radio"]') return [];
+    return docRadios.filter((el) => el.isConnected !== false);
+  },
 });
 const context = {
   ardiaPage: { postMessage: (text) => posted.push(text), addEventListener: (type, listener) => bridgeListeners.push(listener) },
@@ -49,18 +54,34 @@ const tell = (data) => bridgeListeners.forEach((fn) => fn({ data }));
 const flushTimers = () => { while (timers.length) timers.shift()(); };
 const makeForm = () => {
   const fields = [];
+  const elements = [];
   return {
     nodeType: 1,
     tagName: "FORM",
     fields,
+    elements,
     contains(el) { return fields.includes(el); },
-    add(el) { el.form = this; fields.push(el); return el; },
+    querySelectorAll(sel) {
+      if (sel !== 'input[type="radio"]') return [];
+      return fields.filter((el) => el.tagName === "INPUT" && el.type === "radio" && el.isConnected !== false);
+    },
+    add(el) { el.form = this; fields.push(el); elements.push(el); return el; },
+    attachExternal(el) { el.form = this; elements.push(el); return el; },
   };
 };
 const makeInput = (type, value = "", defaultValue = "") => ({
   nodeType: 1, tagName: "INPUT", type, value, defaultValue,
   checked: false, defaultChecked: false, disabled: false, readOnly: false, isConnected: true,
 });
+const makeRadio = (name, checked = false, defaultChecked = false, root = null) => {
+  const el = makeInput("radio");
+  el.name = name;
+  el.checked = checked;
+  el.defaultChecked = defaultChecked;
+  el.getRootNode = () => root || document;
+  if (!root) docRadios.push(el);
+  return el;
+};
 const makeTextarea = (value = "", defaultValue = "") => ({
   nodeType: 1, tagName: "TEXTAREA", value, defaultValue, disabled: false, readOnly: false, isConnected: true,
 });
@@ -441,6 +462,239 @@ wsEmpty.textContent = "\u200b";
 fireDoc("input", { target: wsEmpty, isTrusted: true });
 seen.editableClearedToZwspClean = posted[posted.length - 1];
 
+const mixedForm = makeForm();
+const mixedA = mixedForm.add(makeRadio("mixed", true, true));
+const mixedB = mixedForm.attachExternal(makeRadio("mixed", false, false));
+fireDoc("pointerdown", { target: mixedB, isTrusted: true });
+mixedA.checked = false;
+mixedB.checked = true;
+fireDoc("change", { target: mixedB, isTrusted: true });
+seen.mixedRadioDirty = posted[posted.length - 1];
+fireDoc("pointerdown", { target: mixedA, isTrusted: true });
+mixedB.checked = false;
+mixedA.checked = true;
+fireDoc("change", { target: mixedA, isTrusted: true });
+seen.mixedRadioReverted = posted[posted.length - 1];
+
+const extForm = makeForm();
+const extA = extForm.attachExternal(makeRadio("ext", true, false));
+const extB = extForm.attachExternal(makeRadio("ext", false, false));
+fireDoc("pointerdown", { target: extB, isTrusted: true });
+extA.checked = false;
+extB.checked = true;
+fireDoc("change", { target: extB, isTrusted: true });
+seen.externalRadioDirty = posted[posted.length - 1];
+fireDoc("pointerdown", { target: extA, isTrusted: true });
+extB.checked = false;
+extA.checked = true;
+fireDoc("change", { target: extA, isTrusted: true });
+seen.externalRadioReverted = posted[posted.length - 1];
+
+const shadowRadios = [];
+const shadowRoot = {
+  querySelectorAll(sel) {
+    if (sel !== 'input[type="radio"]') return [];
+    return shadowRadios.filter((el) => el.isConnected !== false);
+  },
+};
+const shadowA = makeRadio("shadow", true, true, shadowRoot);
+const shadowB = makeRadio("shadow", false, false, shadowRoot);
+shadowRadios.push(shadowA, shadowB);
+fireDoc("pointerdown", { target: shadowB, isTrusted: true });
+shadowA.checked = false;
+shadowB.checked = true;
+fireDoc("change", { target: shadowB, isTrusted: true });
+seen.shadowRadioDirty = posted[posted.length - 1];
+fireDoc("pointerdown", { target: shadowA, isTrusted: true });
+shadowB.checked = false;
+shadowA.checked = true;
+fireDoc("change", { target: shadowA, isTrusted: true });
+seen.shadowRadioReverted = posted[posted.length - 1];
+
+const prefillResetForm = makeForm();
+const prefillInput = prefillResetForm.add(makeInput("text", "Prefill", ""));
+const externalResetInput = prefillResetForm.attachExternal(makeInput("text", "ExtPrefill", ""));
+fireDoc("focusin", { target: prefillInput, isTrusted: true });
+prefillInput.value = "Prefill edited";
+fireDoc("input", { target: prefillInput, isTrusted: true });
+fireDoc("focusin", { target: externalResetInput, isTrusted: true });
+externalResetInput.value = "ExtPrefill edited";
+fireDoc("input", { target: externalResetInput, isTrusted: true });
+const preventedPrefillReset = { target: prefillResetForm, isTrusted: true, defaultPrevented: false };
+fireDoc("reset", preventedPrefillReset);
+preventedPrefillReset.defaultPrevented = true;
+flushTimers();
+seen.prefillPreventedResetStaysDirty = posted[posted.length - 1];
+fireDoc("reset", { target: prefillResetForm, isTrusted: true, defaultPrevented: false });
+prefillInput.value = "";
+externalResetInput.value = "";
+flushTimers();
+seen.prefillAllowedResetClears = posted[posted.length - 1];
+fireDoc("focusin", { target: prefillInput, isTrusted: true });
+prefillInput.value = "Prefill";
+fireDoc("input", { target: prefillInput, isTrusted: true });
+seen.prefillRetypeAfterResetDirty = posted[posted.length - 1];
+prefillInput.value = "";
+fireDoc("input", { target: prefillInput, isTrusted: true });
+
+const formWithEditableReset = makeForm();
+const formInputReset = formWithEditableReset.add(makeInput("text", "Seed", ""));
+const formEditableKeep = formWithEditableReset.add(makeEditable("Note"));
+fireDoc("focusin", { target: formInputReset, isTrusted: true });
+formInputReset.value = "Seed edited";
+fireDoc("input", { target: formInputReset, isTrusted: true });
+fireDoc("focusin", { target: formEditableKeep, isTrusted: true });
+formEditableKeep.textContent = "Note edited";
+fireDoc("input", { target: formEditableKeep, isTrusted: true });
+fireDoc("reset", { target: formWithEditableReset, isTrusted: true, defaultPrevented: false });
+formInputReset.value = "";
+flushTimers();
+seen.editableStaysDirtyOnAllowedReset = posted[posted.length - 1];
+formEditableKeep.textContent = "Note";
+fireDoc("input", { target: formEditableKeep, isTrusted: true });
+seen.editableClearsAfterManualRestore = posted[posted.length - 1];
+
+const cycleTxt = makeInput("text", "A", "A");
+fireDoc("focusin", { target: cycleTxt, isTrusted: true });
+cycleTxt.value = "B";
+fireDoc("input", { target: cycleTxt, isTrusted: true });
+cycleTxt.value = "A";
+fireDoc("input", { target: cycleTxt, isTrusted: true });
+cycleTxt.value = "C";
+cycleTxt.defaultValue = "C";
+fireDoc("focusin", { target: cycleTxt, isTrusted: true });
+cycleTxt.value = "A";
+fireDoc("input", { target: cycleTxt, isTrusted: true });
+seen.cleanCycleTextDirty = posted[posted.length - 1];
+cycleTxt.value = "C";
+fireDoc("input", { target: cycleTxt, isTrusted: true });
+
+const cycleChk = makeInput("checkbox");
+fireDoc("pointerdown", { target: cycleChk, isTrusted: true });
+cycleChk.checked = true;
+fireDoc("change", { target: cycleChk, isTrusted: true });
+cycleChk.checked = false;
+fireDoc("change", { target: cycleChk, isTrusted: true });
+cycleChk.checked = true;
+cycleChk.defaultChecked = true;
+fireDoc("pointerdown", { target: cycleChk, isTrusted: true });
+cycleChk.checked = false;
+fireDoc("change", { target: cycleChk, isTrusted: true });
+seen.cleanCycleCheckboxDirty = posted[posted.length - 1];
+cycleChk.checked = true;
+fireDoc("change", { target: cycleChk, isTrusted: true });
+
+const cycleRadA = makeRadio("cycleGroup", true, true);
+const cycleRadB = makeRadio("cycleGroup", false, false);
+fireDoc("pointerdown", { target: cycleRadB, isTrusted: true });
+cycleRadA.checked = false;
+cycleRadB.checked = true;
+fireDoc("change", { target: cycleRadB, isTrusted: true });
+fireDoc("pointerdown", { target: cycleRadA, isTrusted: true });
+cycleRadB.checked = false;
+cycleRadA.checked = true;
+fireDoc("change", { target: cycleRadA, isTrusted: true });
+cycleRadA.checked = false;
+cycleRadA.defaultChecked = false;
+cycleRadB.checked = true;
+cycleRadB.defaultChecked = true;
+fireDoc("pointerdown", { target: cycleRadA, isTrusted: true });
+cycleRadB.checked = false;
+cycleRadA.checked = true;
+fireDoc("change", { target: cycleRadA, isTrusted: true });
+seen.cleanCycleRadioDirty = posted[posted.length - 1];
+cycleRadA.checked = false;
+cycleRadB.checked = true;
+fireDoc("change", { target: cycleRadB, isTrusted: true });
+
+const cycleSel = makeSelect();
+fireDoc("pointerdown", { target: cycleSel, isTrusted: true });
+cycleSel.options[0].selected = false;
+cycleSel.options[1].selected = true;
+fireDoc("change", { target: cycleSel, isTrusted: true });
+cycleSel.options[1].selected = false;
+cycleSel.options[0].selected = true;
+fireDoc("change", { target: cycleSel, isTrusted: true });
+cycleSel.options[0].selected = false;
+cycleSel.options[0].defaultSelected = false;
+cycleSel.options[1].selected = true;
+cycleSel.options[1].defaultSelected = true;
+fireDoc("pointerdown", { target: cycleSel, isTrusted: true });
+cycleSel.options[1].selected = false;
+cycleSel.options[0].selected = true;
+fireDoc("change", { target: cycleSel, isTrusted: true });
+seen.cleanCycleSelectDirty = posted[posted.length - 1];
+cycleSel.options[0].selected = false;
+cycleSel.options[1].selected = true;
+fireDoc("change", { target: cycleSel, isTrusted: true });
+
+const cycleEd = makeEditable("A");
+fireDoc("focusin", { target: cycleEd, isTrusted: true });
+cycleEd.textContent = "B";
+fireDoc("input", { target: cycleEd, isTrusted: true });
+cycleEd.textContent = "A";
+fireDoc("input", { target: cycleEd, isTrusted: true });
+cycleEd.textContent = "C";
+fireDoc("focusin", { target: cycleEd, isTrusted: true });
+cycleEd.textContent = "A";
+fireDoc("input", { target: cycleEd, isTrusted: true });
+seen.cleanCycleEditableDirty = posted[posted.length - 1];
+cycleEd.textContent = "C";
+fireDoc("input", { target: cycleEd, isTrusted: true });
+
+const detachedField = makeInput("text", "Original", "Original");
+fireDoc("focusin", { target: detachedField, isTrusted: true });
+detachedField.value = "Draft";
+fireDoc("input", { target: detachedField, isTrusted: true });
+detachedField.isConnected = false;
+fireDoc("focusout", { target: detachedField, isTrusted: true });
+seen.detachedClearsWhileRemoved = posted[posted.length - 1];
+detachedField.defaultValue = "Draft";
+detachedField.isConnected = true;
+fireDoc("focusin", { target: detachedField, isTrusted: true });
+seen.reattachedRestoresDirty = posted[posted.length - 1];
+detachedField.value = "Original";
+fireDoc("input", { target: detachedField, isTrusted: true });
+seen.reattachedClearsOnOriginalRevert = posted[posted.length - 1];
+
+const snapSingleForm = makeForm();
+const snapSingleOptA = { selected: true, defaultSelected: true, disabled: false };
+const snapSingleOptB = { selected: false, defaultSelected: false, disabled: false };
+const snapSingleSelect = snapSingleForm.add({
+  nodeType: 1, tagName: "SELECT", disabled: false, multiple: false, size: 1, isConnected: true,
+  options: [snapSingleOptA, snapSingleOptB],
+});
+fireDoc("pointerdown", { target: snapSingleSelect, isTrusted: true });
+snapSingleOptA.selected = false;
+snapSingleOptB.selected = true;
+fireDoc("change", { target: snapSingleSelect, isTrusted: true });
+snapSingleOptA.defaultSelected = false;
+snapSingleOptB.defaultSelected = true;
+fireDoc("focusout", { target: snapSingleSelect, isTrusted: true });
+seen.selectSingleStaysDirtyAfterDefaultSync = posted[posted.length - 1];
+fireDoc("reset", { target: snapSingleForm, isTrusted: true, defaultPrevented: false });
+flushTimers();
+seen.selectSingleClearsOnReset = posted[posted.length - 1];
+
+const snapMultiForm = makeForm();
+const snapMultiOptA = { nodeType: 1, tagName: "OPTION", selected: true, defaultSelected: true, disabled: false };
+const snapMultiOptB = { nodeType: 1, tagName: "OPTION", selected: false, defaultSelected: false, disabled: false };
+const snapMultiSelect = snapMultiForm.add({
+  nodeType: 1, tagName: "SELECT", disabled: false, multiple: true, size: 2, isConnected: true,
+  options: [snapMultiOptA, snapMultiOptB],
+});
+snapMultiOptA.parentElement = snapMultiSelect;
+snapMultiOptB.parentElement = snapMultiSelect;
+fireDoc("pointerdown", { target: snapMultiOptB, isTrusted: true });
+snapMultiOptB.selected = true;
+fireDoc("change", { target: snapMultiSelect, isTrusted: true });
+snapMultiOptB.defaultSelected = true;
+fireDoc("focusout", { target: snapMultiSelect, isTrusted: true });
+seen.selectMultiStaysDirtyAfterDefaultSync = posted[posted.length - 1];
+fireDoc("reset", { target: snapMultiForm, isTrusted: true, defaultPrevented: false });
+flushTimers();
+seen.selectMultiClearsOnReset = posted[posted.length - 1];
+
 seen.onlyBooleansPosted = posted.every((entry) => entry === "typedText:1" || entry === "typedText:0");
 console.log(JSON.stringify(seen));
 """.trimIndent()
@@ -570,5 +824,44 @@ console.log(JSON.stringify(seen));
         assertEquals("typedText:0", seen.getString("editableClearedToBreakClean"))
         assertEquals("typedText:0", seen.getString("editableClearedToNbspClean"))
         assertEquals("typedText:0", seen.getString("editableClearedToZwspClean"))
+    }
+
+    @Test
+    fun externalAndShadowRadioGroupsRevertCleanly() {
+        assertEquals("typedText:1", seen.getString("mixedRadioDirty"))
+        assertEquals("typedText:0", seen.getString("mixedRadioReverted"))
+        assertEquals("typedText:1", seen.getString("externalRadioDirty"))
+        assertEquals("typedText:0", seen.getString("externalRadioReverted"))
+        assertEquals("typedText:1", seen.getString("shadowRadioDirty"))
+        assertEquals("typedText:0", seen.getString("shadowRadioReverted"))
+    }
+
+    @Test
+    fun allowedFormResetRebasesPrefilledAndExternalControlsWithoutRebasingEditable() {
+        assertEquals("typedText:1", seen.getString("prefillPreventedResetStaysDirty"))
+        assertEquals("typedText:0", seen.getString("prefillAllowedResetClears"))
+        assertEquals("typedText:1", seen.getString("prefillRetypeAfterResetDirty"))
+        assertEquals("typedText:1", seen.getString("editableStaysDirtyOnAllowedReset"))
+        assertEquals("typedText:0", seen.getString("editableClearsAfterManualRestore"))
+    }
+
+    @Test
+    fun cleanCycleRefreshesBaselinesWhileDetachAndReattachPreserveDirtyDrafts() {
+        assertEquals("typedText:1", seen.getString("cleanCycleTextDirty"))
+        assertEquals("typedText:1", seen.getString("cleanCycleCheckboxDirty"))
+        assertEquals("typedText:1", seen.getString("cleanCycleRadioDirty"))
+        assertEquals("typedText:1", seen.getString("cleanCycleSelectDirty"))
+        assertEquals("typedText:1", seen.getString("cleanCycleEditableDirty"))
+        assertEquals("typedText:0", seen.getString("detachedClearsWhileRemoved"))
+        assertEquals("typedText:1", seen.getString("reattachedRestoresDirty"))
+        assertEquals("typedText:0", seen.getString("reattachedClearsOnOriginalRevert"))
+    }
+
+    @Test
+    fun selectSnapshotsStayDirtyAcrossDefaultSelectedMutationsAndClearOnReset() {
+        assertEquals("typedText:1", seen.getString("selectSingleStaysDirtyAfterDefaultSync"))
+        assertEquals("typedText:0", seen.getString("selectSingleClearsOnReset"))
+        assertEquals("typedText:1", seen.getString("selectMultiStaysDirtyAfterDefaultSync"))
+        assertEquals("typedText:0", seen.getString("selectMultiClearsOnReset"))
     }
 }

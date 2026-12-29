@@ -68,8 +68,7 @@ internal class PageTypedText<F : Any>(private val changed: () -> Unit = {}) {
   const MAX_TRACKED = 256;
   const tracked = new Set();
   const baselines = new WeakMap();
-  const controlBaselines = new WeakMap();
-  const selectBaselines = new WeakMap();
+  const touched = new WeakSet();
   let overflowed = false;
   let said = false;
   const send = (dirty) => {
@@ -82,6 +81,8 @@ internal class PageTypedText<F : Any>(private val changed: () -> Unit = {}) {
     const type = String(el.type || "text").toLowerCase();
     return type === "checkbox" || type === "radio";
   };
+  const isRadio = (el) => tagOf(el) === "INPUT" && String(el.type || "").toLowerCase() === "radio";
+  const isPointerControl = (el) => isCheckable(el) || tagOf(el) === "SELECT";
   const isEligibleFormControl = (el) => {
     if (!isElement(el)) return false;
     const tag = tagOf(el);
@@ -109,14 +110,26 @@ internal class PageTypedText<F : Any>(private val changed: () -> Unit = {}) {
     if (isEditableFormField(node)) return node;
     return editableRoot(node);
   };
-  const checkableOf = (node) => {
+  const pointerControlOf = (node) => {
     const direct = resolveTarget(node);
-    if (direct && isCheckable(direct)) return direct;
+    if (direct && isPointerControl(direct)) return direct;
     const el = node && node.nodeType === 3 ? node.parentElement : node;
-    if (isElement(el) && typeof el.closest === "function") {
+    if (!isElement(el)) return null;
+    let cur = el;
+    while (isElement(cur) && (tagOf(cur) === "OPTION" || tagOf(cur) === "OPTGROUP")) {
+      cur = cur.parentElement || cur.parentNode;
+    }
+    if (isElement(cur) && tagOf(cur) === "SELECT") {
+      const select = resolveTarget(cur);
+      if (select) return select;
+    }
+    if (typeof el.closest === "function") {
+      const select = el.closest("select");
+      const resolvedSelect = select ? resolveTarget(select) : null;
+      if (resolvedSelect) return resolvedSelect;
       const label = el.closest("label");
       const control = label && label.control ? resolveTarget(label.control) : null;
-      if (control && isCheckable(control)) return control;
+      if (control && isPointerControl(control)) return control;
     }
     return null;
   };
@@ -128,50 +141,60 @@ internal class PageTypedText<F : Any>(private val changed: () -> Unit = {}) {
     const raw = String(el.textContent || "").replace(/\u200b/g, "");
     return raw.replace(/[\u00a0\s]/g, "").length === 0 ? "" : raw;
   };
-  const rememberControlBaseline = (target) => {
-    if (isCheckable(target)) {
-      if (!controlBaselines.has(target)) {
-        controlBaselines.set(target, Boolean(target.checked));
-      }
-      if (String(target.type || "").toLowerCase() === "radio" && target.name) {
-        const root = target.form || (typeof target.getRootNode === "function" ? target.getRootNode() : document);
-        if (root && typeof root.querySelectorAll === "function") {
-          for (const mate of root.querySelectorAll('input[type="radio"]')) {
-            if (mate.name === target.name && (mate.form || null) === (target.form || null) && !controlBaselines.has(mate)) {
-              controlBaselines.set(mate, Boolean(mate.checked));
-            }
-          }
-        }
-      }
-      return;
-    }
-    if (!controlBaselines.has(target)) {
-      controlBaselines.set(target, String(target.value || ""));
-    }
-  };
   const isOptionDisabled = (opt) => {
     if (!opt || opt.disabled) return true;
     const parent = opt.parentElement || opt.parentNode;
     return isElement(parent) && tagOf(parent) === "OPTGROUP" && Boolean(parent.disabled);
   };
-  const ensureSelectBaseline = (el) => {
-    if (selectBaselines.has(el)) return selectBaselines.get(el);
+  const currentSelectSnapshot = (el) => new Set(Array.from(el.options || []).filter((opt) => Boolean(opt.selected)));
+  const defaultSelectSnapshot = (el) => {
     const options = Array.from(el.options || []);
-    if (options.length === 0 || el.multiple || Number(el.size || 0) > 1 || options.some((opt) => Boolean(opt.defaultSelected))) {
-      return null;
+    if (options.length === 0) return new Set();
+    if (el.multiple || Number(el.size || 0) > 1 || options.some((opt) => Boolean(opt.defaultSelected))) {
+      return new Set(options.filter((opt) => Boolean(opt.defaultSelected)));
     }
-    const baseline = options.find((opt) => !isOptionDisabled(opt)) || null;
-    selectBaselines.set(el, baseline);
-    return baseline;
+    const first = options.find((opt) => !isOptionDisabled(opt));
+    return first ? new Set([first]) : new Set();
+  };
+  const currentSnapshot = (el) => {
+    if (isEligibleFormControl(el)) {
+      const tag = tagOf(el);
+      if (tag === "SELECT") return currentSelectSnapshot(el);
+      if (isCheckable(el)) return Boolean(el.checked);
+      return String(el.value || "");
+    }
+    return editableText(el);
+  };
+  const defaultSnapshot = (el) => {
+    if (isEligibleFormControl(el)) {
+      const tag = tagOf(el);
+      if (tag === "SELECT") return defaultSelectSnapshot(el);
+      if (isCheckable(el)) return Boolean(el.defaultChecked);
+      return String(el.defaultValue || "");
+    }
+    return "";
+  };
+  const radioGroup = (el) => {
+    if (!isRadio(el) || !el.name) return [el];
+    let root = typeof el.getRootNode === "function" ? el.getRootNode() : document;
+    if (!root || typeof root.querySelectorAll !== "function") root = document;
+    const group = [];
+    if (root && typeof root.querySelectorAll === "function") {
+      for (const mate of root.querySelectorAll('input[type="radio"]')) {
+        if (mate.name === el.name && (mate.form || null) === (el.form || null)) {
+          group.push(mate);
+        }
+      }
+    }
+    if (group.indexOf(el) < 0) group.push(el);
+    return group;
   };
   const isSelectDirty = (el) => {
     const options = Array.from(el.options || []);
     if (options.length === 0) return false;
-    if (el.multiple || Number(el.size || 0) > 1 || options.some((opt) => Boolean(opt.defaultSelected))) {
-      return options.some((opt) => Boolean(opt.selected) !== Boolean(opt.defaultSelected));
-    }
-    const baseline = ensureSelectBaseline(el);
-    return options.some((opt) => Boolean(opt.selected) !== (opt === baseline));
+    if (!baselines.has(el)) baselines.set(el, defaultSelectSnapshot(el));
+    const snapshot = baselines.get(el);
+    return options.some((opt) => Boolean(opt.selected) !== snapshot.has(opt));
   };
   const isDirty = (el) => {
     if (!el || el.isConnected === false) return false;
@@ -179,11 +202,11 @@ internal class PageTypedText<F : Any>(private val changed: () -> Unit = {}) {
       const tag = tagOf(el);
       if (tag === "SELECT") return isSelectDirty(el);
       if (isCheckable(el)) {
-        if (!controlBaselines.has(el)) controlBaselines.set(el, Boolean(el.defaultChecked));
-        return Boolean(el.checked) !== controlBaselines.get(el);
+        if (!baselines.has(el)) baselines.set(el, Boolean(el.defaultChecked));
+        return Boolean(el.checked) !== baselines.get(el);
       }
-      if (!controlBaselines.has(el)) controlBaselines.set(el, String(el.defaultValue || ""));
-      return String(el.value || "") !== controlBaselines.get(el);
+      if (!baselines.has(el)) baselines.set(el, String(el.defaultValue || ""));
+      return String(el.value || "") !== baselines.get(el);
     }
     if (el.isContentEditable || baselines.has(el)) {
       const initial = baselines.has(el) ? baselines.get(el) : "";
@@ -193,9 +216,34 @@ internal class PageTypedText<F : Any>(private val changed: () -> Unit = {}) {
   };
   const evaluate = () => {
     for (const el of Array.from(tracked)) {
-      if (!isDirty(el)) tracked.delete(el);
+      if (!tracked.has(el)) continue;
+      if (el.isConnected === false) {
+        tracked.delete(el);
+        continue;
+      }
+      if (!isDirty(el)) {
+        tracked.delete(el);
+        if (isRadio(el) && el.name) {
+          const group = radioGroup(el);
+          if (group.every((mate) => mate.isConnected !== false && !isDirty(mate))) {
+            for (const mate of group) {
+              tracked.delete(mate);
+              touched.delete(mate);
+            }
+          }
+        } else {
+          touched.delete(el);
+        }
+      }
     }
     return tracked.size > 0 || overflowed;
+  };
+  const trackElement = (el) => {
+    if (!tracked.has(el)) {
+      if (tracked.size >= MAX_TRACKED) evaluate();
+      if (tracked.size < MAX_TRACKED) tracked.add(el);
+      else overflowed = true;
+    }
   };
   const report = (force) => {
     const dirty = evaluate();
@@ -203,37 +251,108 @@ internal class PageTypedText<F : Any>(private val changed: () -> Unit = {}) {
     said = dirty;
     send(dirty);
   };
-  const rememberBaseline = (event, requireTrusted, checkableOnly) => {
+  const rememberBaseline = (event, requireTrusted, pointerOnly) => {
     if (requireTrusted && !event.isTrusted) return;
     const node = targetOf(event);
-    const target = checkableOnly ? checkableOf(node) : resolveTarget(node);
+    const target = pointerOnly ? pointerControlOf(node) : resolveTarget(node);
     if (!target) return;
-    if (tagOf(target) === "SELECT") {
-      ensureSelectBaseline(target);
+    if (isRadio(target) && target.name) {
+      const group = radioGroup(target);
+      if (group.some((mate) => touched.has(mate))) {
+        let retracked = false;
+        for (const mate of group) {
+          if (!baselines.has(mate)) baselines.set(mate, Boolean(mate.checked));
+          if (mate.isConnected !== false && isDirty(mate) && !tracked.has(mate)) {
+            trackElement(mate);
+            retracked = true;
+          }
+        }
+        if (retracked) report();
+        return;
+      }
+      for (const mate of group) {
+        baselines.set(mate, Boolean(mate.checked));
+      }
       return;
     }
-    if (isEligibleFormControl(target)) {
-      rememberControlBaseline(target);
+    if (touched.has(target)) {
+      if (target.isConnected !== false && isDirty(target) && !tracked.has(target)) {
+        trackElement(target);
+        report();
+      }
       return;
     }
-    if (target.isContentEditable && !baselines.has(target)) {
-      baselines.set(target, editableText(target));
-    }
+    baselines.set(target, currentSnapshot(target));
   };
   const edited = (event) => {
     if (!event.isTrusted) return;
     const target = resolveTarget(targetOf(event));
     if (!target) return;
-    if (isDirty(target)) {
-      if (!tracked.has(target)) {
-        if (tracked.size >= MAX_TRACKED) evaluate();
-        if (tracked.size < MAX_TRACKED) tracked.add(target);
-        else overflowed = true;
+    if (isRadio(target) && target.name) {
+      const group = radioGroup(target);
+      let anyDirty = false;
+      for (const mate of group) {
+        if (!baselines.has(mate)) baselines.set(mate, Boolean(mate.defaultChecked));
+        if (isDirty(mate)) anyDirty = true;
       }
+      if (anyDirty) {
+        for (const mate of group) {
+          touched.add(mate);
+          if (isDirty(mate)) trackElement(mate);
+          else tracked.delete(mate);
+        }
+      } else {
+        for (const mate of group) {
+          tracked.delete(mate);
+          touched.delete(mate);
+        }
+      }
+      report();
+      return;
+    }
+    if (!baselines.has(target)) baselines.set(target, defaultSnapshot(target));
+    if (isDirty(target)) {
+      trackElement(target);
+      touched.add(target);
     } else {
       tracked.delete(target);
+      touched.delete(target);
     }
     report();
+  };
+  const clearFormResetControls = (form) => {
+    const candidates = new Set(tracked);
+    if (form.elements) {
+      for (const el of Array.from(form.elements)) candidates.add(el);
+    }
+    for (const el of candidates) {
+      if (!isEligibleFormControl(el)) continue;
+      if (el.form === form || (typeof form.contains === "function" && form.contains(el))) {
+        tracked.delete(el);
+        touched.delete(el);
+        baselines.delete(el);
+        if (isRadio(el) && el.name) {
+          for (const mate of radioGroup(el)) {
+            if (mate.form === form || (typeof form.contains === "function" && form.contains(mate))) {
+              tracked.delete(mate);
+              touched.delete(mate);
+              baselines.delete(mate);
+            }
+          }
+        }
+      }
+    }
+  };
+  const onReset = (event) => {
+    const form = targetOf(event);
+    const finish = () => {
+      if (!event.defaultPrevented && isElement(form)) {
+        clearFormResetControls(form);
+      }
+      report();
+    };
+    if (typeof setTimeout === "function") setTimeout(finish, 0);
+    else finish();
   };
   listen.call(document, "focusin", (event) => rememberBaseline(event, false, false), true);
   listen.call(document, "beforeinput", (event) => rememberBaseline(event, true, false), true);
@@ -251,10 +370,7 @@ internal class PageTypedText<F : Any>(private val changed: () -> Unit = {}) {
     if (typeof setTimeout === "function") setTimeout(() => report(), 0);
     else report();
   }, true);
-  listen.call(document, "reset", () => {
-    if (typeof setTimeout === "function") setTimeout(() => report(), 0);
-    else report();
-  }, true);
+  listen.call(document, "reset", onReset, true);
   listenToBridge("message", (event) => {
     if (event.data !== "${PageMediaDocument.REFRESH}") return;
     report(true);

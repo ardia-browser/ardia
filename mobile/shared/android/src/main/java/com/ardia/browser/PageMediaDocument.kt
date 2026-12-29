@@ -173,7 +173,7 @@ internal class PageMediaDocument<R : Any>(
         frame.queued.clear()
     }
 
-    private fun register(reply: R, document: String) {
+    private fun register(reply: R, document: String, rejoin: Boolean = false) {
         if (!committed) {
             val snapshot = stashed
             if (
@@ -194,7 +194,8 @@ internal class PageMediaDocument<R : Any>(
         val frame = Frame(document)
         frames[reply] = frame
         documents[document] = reply
-        if (main != null) probeFrame(frame)
+        if (rejoin) post(reply, REJOIN)
+        if (main != null) probeFrame(frame, if (rejoin) BATCH_MILLIS else 0L)
     }
 
     private fun forget(reply: R, promote: Boolean = true) {
@@ -205,12 +206,12 @@ internal class PageMediaDocument<R : Any>(
     }
 
     private fun promotePendingJoins() {
-        while (committed && frames.size < MAX_FRAMES && pendingJoins.isNotEmpty()) {
+        while (committed && main != null && frames.size < MAX_FRAMES && pendingJoins.isNotEmpty()) {
             val entry = pendingJoins.entries.first()
             val candidateReply = entry.key
             val candidateDoc = entry.value
             pendingJoins.remove(candidateReply)
-            register(candidateReply, candidateDoc)
+            register(candidateReply, candidateDoc, rejoin = true)
         }
     }
 
@@ -219,8 +220,8 @@ internal class PageMediaDocument<R : Any>(
         schedule()
     }
 
-    private fun probeFrame(frame: Frame) {
-        frame.probe = Probe(clock())
+    private fun probeFrame(frame: Frame, delay: Long = 0L) {
+        frame.probe = Probe(clock() + delay)
         schedule()
     }
 
@@ -269,6 +270,7 @@ internal class PageMediaDocument<R : Any>(
         private const val FRAME_ANSWER = PREFIX + "frame:"
         private const val FRAME_REQUEST = PREFIX + "request:"
         private const val FRAME_PROBE = PREFIX + "probe:"
+        private const val REJOIN = PREFIX + "rejoin"
         const val REFRESH = PREFIX + "refresh"
         private const val RETRY_MILLIS = 120L
         internal const val BATCH_MILLIS = 40L
@@ -355,9 +357,13 @@ internal class PageMediaDocument<R : Any>(
       else join();
     });
     listenToBridge("message", (event) => {
-      if (!id || event.data !== "$REFRESH") return;
-      ready = true;
-      clearTimeout(retry);
+      if (!id) return;
+      if (event.data === "$REFRESH") {
+        ready = true;
+        clearTimeout(retry);
+      } else if (event.data === "$REJOIN" && !ready) {
+        top.postMessage("$FRAME_REQUEST" + id, "*");
+      }
     });
     listen.call(window, "pagehide", () => {
       clearTimeout(retry);

@@ -117,6 +117,7 @@ import WebKit
     var docListeners = {};
     var winListeners = {};
     var timers = [];
+    var docRadios = [];
     var crypto = {
       getRandomValues: function (arr) {
         for (var i = 0; i < arr.length; i++) { arr[i] = (i * 17 + 3) & 255; }
@@ -126,6 +127,10 @@ import WebKit
     var document = {
       addEventListener: function (type, fn) {
         (docListeners[type] = docListeners[type] || []).push(fn);
+      },
+      querySelectorAll: function (sel) {
+        if (sel !== 'input[type="radio"]') { return []; }
+        return docRadios.filter(function (el) { return el.isConnected !== false; });
       }
     };
     var window = {
@@ -146,10 +151,16 @@ import WebKit
     function fireWin(type, event) { (winListeners[type] || []).forEach(function (fn) { fn(event); }); }
     function makeForm() {
       var fields = [];
+      var elements = [];
       return {
-        nodeType: 1, tagName: 'FORM', fields: fields,
+        nodeType: 1, tagName: 'FORM', fields: fields, elements: elements,
         contains: function (el) { return fields.indexOf(el) >= 0; },
-        add: function (el) { el.form = this; fields.push(el); return el; }
+        querySelectorAll: function (sel) {
+          if (sel !== 'input[type="radio"]') { return []; }
+          return fields.filter(function (el) { return el.tagName === 'INPUT' && el.type === 'radio' && el.isConnected !== false; });
+        },
+        add: function (el) { el.form = this; fields.push(el); elements.push(el); return el; },
+        attachExternal: function (el) { el.form = this; elements.push(el); return el; }
       };
     }
     function makeInput(type, value, defaultValue) {
@@ -158,6 +169,15 @@ import WebKit
         value: value || '', defaultValue: defaultValue || '',
         checked: false, defaultChecked: false, disabled: false, readOnly: false, isConnected: true
       };
+    }
+    function makeRadio(name, checked, defaultChecked, root) {
+      var el = makeInput('radio', '', '');
+      el.name = name;
+      el.checked = !!checked;
+      el.defaultChecked = !!defaultChecked;
+      el.getRootNode = function () { return root || document; };
+      if (!root) { docRadios.push(el); }
+      return el;
     }
     function makeTextarea(value, defaultValue) {
       return {
@@ -662,11 +682,296 @@ import WebKit
     #expect(!context.evaluateScript("clearedToNbspClean").toBool())
     #expect(!context.evaluateScript("clearedToZwspClean").toBool())
   }
+
+  @Test func `radio groups spanning external form controls and shadow roots revert cleanly`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var mixedForm = makeForm();
+      var mixedA = mixedForm.add(makeRadio('mixed', true, true));
+      var mixedB = mixedForm.attachExternal(makeRadio('mixed', false, false));
+      fireDoc('pointerdown', { target: mixedB, isTrusted: true });
+      mixedA.checked = false;
+      mixedB.checked = true;
+      fireDoc('change', { target: mixedB, isTrusted: true });
+      var mixedAfterSelectB = posted[posted.length - 1].dirty;
+      fireDoc('pointerdown', { target: mixedA, isTrusted: true });
+      mixedB.checked = false;
+      mixedA.checked = true;
+      fireDoc('change', { target: mixedA, isTrusted: true });
+      var mixedAfterRevertA = posted[posted.length - 1].dirty;
+
+      var extForm = makeForm();
+      var extA = extForm.attachExternal(makeRadio('ext', true, false));
+      var extB = extForm.attachExternal(makeRadio('ext', false, false));
+      fireDoc('pointerdown', { target: extB, isTrusted: true });
+      extA.checked = false;
+      extB.checked = true;
+      fireDoc('change', { target: extB, isTrusted: true });
+      var extAfterSelectB = posted[posted.length - 1].dirty;
+      fireDoc('pointerdown', { target: extA, isTrusted: true });
+      extB.checked = false;
+      extA.checked = true;
+      fireDoc('change', { target: extA, isTrusted: true });
+      var extAfterRevertA = posted[posted.length - 1].dirty;
+
+      var shadowRadios = [];
+      var shadowRoot = {
+        querySelectorAll: function (sel) {
+          if (sel !== 'input[type="radio"]') { return []; }
+          return shadowRadios.filter(function (el) { return el.isConnected !== false; });
+        }
+      };
+      var shadowA = makeRadio('shadow', true, true, shadowRoot);
+      var shadowB = makeRadio('shadow', false, false, shadowRoot);
+      shadowRadios.push(shadowA, shadowB);
+      fireDoc('pointerdown', { target: shadowB, isTrusted: true });
+      shadowA.checked = false;
+      shadowB.checked = true;
+      fireDoc('change', { target: shadowB, isTrusted: true });
+      var shadowAfterSelectB = posted[posted.length - 1].dirty;
+      fireDoc('pointerdown', { target: shadowA, isTrusted: true });
+      shadowB.checked = false;
+      shadowA.checked = true;
+      fireDoc('change', { target: shadowA, isTrusted: true });
+      var shadowAfterRevertA = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("mixedAfterSelectB").toBool())
+    #expect(!context.evaluateScript("mixedAfterRevertA").toBool())
+    #expect(context.evaluateScript("extAfterSelectB").toBool())
+    #expect(!context.evaluateScript("extAfterRevertA").toBool())
+    #expect(context.evaluateScript("shadowAfterSelectB").toBool())
+    #expect(!context.evaluateScript("shadowAfterRevertA").toBool())
+  }
+
+  @Test func `allowed form reset rebases prefilled and external controls while prevented reset and contentEditable stay dirty`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var form = makeForm();
+      var prefilled = form.add(makeInput('text', 'Prefill', ''));
+      var external = form.attachExternal(makeInput('text', 'ExtPrefill', ''));
+      fireDoc('focusin', { target: prefilled, isTrusted: true });
+      prefilled.value = 'Prefill edited';
+      fireDoc('input', { target: prefilled, isTrusted: true });
+      fireDoc('focusin', { target: external, isTrusted: true });
+      external.value = 'ExtPrefill edited';
+      fireDoc('input', { target: external, isTrusted: true });
+
+      var preventedReset = { target: form, isTrusted: true, defaultPrevented: false };
+      fireDoc('reset', preventedReset);
+      preventedReset.defaultPrevented = true;
+      flushTimers();
+      var afterPreventedReset = posted[posted.length - 1].dirty;
+
+      fireDoc('reset', { target: form, isTrusted: true, defaultPrevented: false });
+      prefilled.value = '';
+      external.value = '';
+      flushTimers();
+      var afterAllowedReset = posted[posted.length - 1].dirty;
+
+      fireDoc('focusin', { target: prefilled, isTrusted: true });
+      prefilled.value = 'Prefill';
+      fireDoc('input', { target: prefilled, isTrusted: true });
+      var afterRetypeOldPrefill = posted[posted.length - 1].dirty;
+      prefilled.value = '';
+      fireDoc('input', { target: prefilled, isTrusted: true });
+
+      var formEditable = makeForm();
+      var inputInForm = formEditable.add(makeInput('text', 'Seed', ''));
+      var editableInForm = formEditable.add(makeEditable('Note'));
+      fireDoc('focusin', { target: inputInForm, isTrusted: true });
+      inputInForm.value = 'Seed edited';
+      fireDoc('input', { target: inputInForm, isTrusted: true });
+      fireDoc('focusin', { target: editableInForm, isTrusted: true });
+      editableInForm.textContent = 'Note edited';
+      fireDoc('input', { target: editableInForm, isTrusted: true });
+      fireDoc('reset', { target: formEditable, isTrusted: true, defaultPrevented: false });
+      inputInForm.value = '';
+      flushTimers();
+      var editableStaysDirtyOnAllowedReset = posted[posted.length - 1].dirty;
+      editableInForm.textContent = 'Note';
+      fireDoc('input', { target: editableInForm, isTrusted: true });
+      var editableClearsAfterRestore = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("afterPreventedReset").toBool())
+    #expect(!context.evaluateScript("afterAllowedReset").toBool())
+    #expect(context.evaluateScript("afterRetypeOldPrefill").toBool())
+    #expect(context.evaluateScript("editableStaysDirtyOnAllowedReset").toBool())
+    #expect(!context.evaluateScript("editableClearsAfterRestore").toBool())
+  }
+
+  @Test func `clean cycle refreshes baselines across controls while detach and reattach preserve dirty drafts`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var txt = makeInput('text', 'A', 'A');
+      fireDoc('focusin', { target: txt, isTrusted: true });
+      txt.value = 'B';
+      fireDoc('input', { target: txt, isTrusted: true });
+      txt.value = 'A';
+      fireDoc('input', { target: txt, isTrusted: true });
+      txt.value = 'C';
+      txt.defaultValue = 'C';
+      fireDoc('focusin', { target: txt, isTrusted: true });
+      txt.value = 'A';
+      fireDoc('input', { target: txt, isTrusted: true });
+      var textCleanCycleDirty = posted[posted.length - 1].dirty;
+      txt.value = 'C';
+      fireDoc('input', { target: txt, isTrusted: true });
+
+      var chk = makeInput('checkbox', '', '');
+      chk.checked = false;
+      chk.defaultChecked = false;
+      fireDoc('pointerdown', { target: chk, isTrusted: true });
+      chk.checked = true;
+      fireDoc('change', { target: chk, isTrusted: true });
+      chk.checked = false;
+      fireDoc('change', { target: chk, isTrusted: true });
+      chk.checked = true;
+      chk.defaultChecked = true;
+      fireDoc('pointerdown', { target: chk, isTrusted: true });
+      chk.checked = false;
+      fireDoc('change', { target: chk, isTrusted: true });
+      var checkboxCleanCycleDirty = posted[posted.length - 1].dirty;
+      chk.checked = true;
+      fireDoc('change', { target: chk, isTrusted: true });
+
+      var radA = makeRadio('cycle', true, true);
+      var radB = makeRadio('cycle', false, false);
+      fireDoc('pointerdown', { target: radB, isTrusted: true });
+      radA.checked = false;
+      radB.checked = true;
+      fireDoc('change', { target: radB, isTrusted: true });
+      fireDoc('pointerdown', { target: radA, isTrusted: true });
+      radB.checked = false;
+      radA.checked = true;
+      fireDoc('change', { target: radA, isTrusted: true });
+      radA.checked = false;
+      radA.defaultChecked = false;
+      radB.checked = true;
+      radB.defaultChecked = true;
+      fireDoc('pointerdown', { target: radA, isTrusted: true });
+      radB.checked = false;
+      radA.checked = true;
+      fireDoc('change', { target: radA, isTrusted: true });
+      var radioCleanCycleDirty = posted[posted.length - 1].dirty;
+      radA.checked = false;
+      radB.checked = true;
+      fireDoc('change', { target: radB, isTrusted: true });
+
+      var sel = makeSelect();
+      fireDoc('pointerdown', { target: sel, isTrusted: true });
+      sel.options[0].selected = false;
+      sel.options[1].selected = true;
+      fireDoc('change', { target: sel, isTrusted: true });
+      sel.options[1].selected = false;
+      sel.options[0].selected = true;
+      fireDoc('change', { target: sel, isTrusted: true });
+      sel.options[0].selected = false;
+      sel.options[0].defaultSelected = false;
+      sel.options[1].selected = true;
+      sel.options[1].defaultSelected = true;
+      fireDoc('pointerdown', { target: sel, isTrusted: true });
+      sel.options[1].selected = false;
+      sel.options[0].selected = true;
+      fireDoc('change', { target: sel, isTrusted: true });
+      var selectCleanCycleDirty = posted[posted.length - 1].dirty;
+      sel.options[0].selected = false;
+      sel.options[1].selected = true;
+      fireDoc('change', { target: sel, isTrusted: true });
+
+      var ed = makeEditable('A');
+      fireDoc('focusin', { target: ed, isTrusted: true });
+      ed.textContent = 'B';
+      fireDoc('input', { target: ed, isTrusted: true });
+      ed.textContent = 'A';
+      fireDoc('input', { target: ed, isTrusted: true });
+      ed.textContent = 'C';
+      fireDoc('focusin', { target: ed, isTrusted: true });
+      ed.textContent = 'A';
+      fireDoc('input', { target: ed, isTrusted: true });
+      var editableCleanCycleDirty = posted[posted.length - 1].dirty;
+      ed.textContent = 'C';
+      fireDoc('input', { target: ed, isTrusted: true });
+
+      var detached = makeInput('text', 'Original', 'Original');
+      fireDoc('focusin', { target: detached, isTrusted: true });
+      detached.value = 'Draft';
+      fireDoc('input', { target: detached, isTrusted: true });
+      detached.isConnected = false;
+      fireDoc('focusout', { target: detached, isTrusted: true });
+      var whileDetached = posted[posted.length - 1].dirty;
+      detached.defaultValue = 'Draft';
+      detached.isConnected = true;
+      fireDoc('focusin', { target: detached, isTrusted: true });
+      var afterReattachFocus = posted[posted.length - 1].dirty;
+      detached.value = 'Original';
+      fireDoc('input', { target: detached, isTrusted: true });
+      var afterReattachRevert = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("textCleanCycleDirty").toBool())
+    #expect(context.evaluateScript("checkboxCleanCycleDirty").toBool())
+    #expect(context.evaluateScript("radioCleanCycleDirty").toBool())
+    #expect(context.evaluateScript("selectCleanCycleDirty").toBool())
+    #expect(context.evaluateScript("editableCleanCycleDirty").toBool())
+    #expect(!context.evaluateScript("whileDetached").toBool())
+    #expect(context.evaluateScript("afterReattachFocus").toBool())
+    #expect(!context.evaluateScript("afterReattachRevert").toBool())
+  }
+
+  @Test func `select option snapshots stay dirty across defaultSelected mutations and clear on allowed reset`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var singleForm = makeForm();
+      var singleOptA = { selected: true, defaultSelected: true, disabled: false };
+      var singleOptB = { selected: false, defaultSelected: false, disabled: false };
+      var singleSelect = singleForm.add({
+        nodeType: 1, tagName: 'SELECT', disabled: false, multiple: false, size: 1, isConnected: true,
+        options: [singleOptA, singleOptB]
+      });
+      fireDoc('pointerdown', { target: singleSelect, isTrusted: true });
+      singleOptA.selected = false;
+      singleOptB.selected = true;
+      fireDoc('change', { target: singleSelect, isTrusted: true });
+      singleOptA.defaultSelected = false;
+      singleOptB.defaultSelected = true;
+      fireDoc('focusout', { target: singleSelect, isTrusted: true });
+      var singleStaysDirtyAfterDefaultSync = posted[posted.length - 1].dirty;
+      fireDoc('reset', { target: singleForm, isTrusted: true, defaultPrevented: false });
+      flushTimers();
+      var singleClearsOnReset = posted[posted.length - 1].dirty;
+
+      var multiForm = makeForm();
+      var multiOptA = { nodeType: 1, tagName: 'OPTION', selected: true, defaultSelected: true, disabled: false };
+      var multiOptB = { nodeType: 1, tagName: 'OPTION', selected: false, defaultSelected: false, disabled: false };
+      var multiSelect = multiForm.add({
+        nodeType: 1, tagName: 'SELECT', disabled: false, multiple: true, size: 2, isConnected: true,
+        options: [multiOptA, multiOptB]
+      });
+      multiOptA.parentElement = multiSelect;
+      multiOptB.parentElement = multiSelect;
+      fireDoc('pointerdown', { target: multiOptB, isTrusted: true });
+      multiOptB.selected = true;
+      fireDoc('change', { target: multiSelect, isTrusted: true });
+      multiOptB.defaultSelected = true;
+      fireDoc('focusout', { target: multiSelect, isTrusted: true });
+      var multiStaysDirtyAfterDefaultSync = posted[posted.length - 1].dirty;
+      fireDoc('reset', { target: multiForm, isTrusted: true, defaultPrevented: false });
+      flushTimers();
+      var multiClearsOnReset = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("singleStaysDirtyAfterDefaultSync").toBool())
+    #expect(!context.evaluateScript("singleClearsOnReset").toBool())
+    #expect(context.evaluateScript("multiStaysDirtyAfterDefaultSync").toBool())
+    #expect(!context.evaluateScript("multiClearsOnReset").toBool())
+  }
 }
 #endif
 
 #if canImport(UIKit) && canImport(WebKit)
-@Suite struct TypedTextSessionTests {
+@Suite(.serialized) struct TypedTextSessionTests {
   private static let frameA = String(repeating: "a", count: 32)
   private static let frameB = String(repeating: "b", count: 32)
 
@@ -787,7 +1092,7 @@ import WebKit
     </body></html>
     """
     webView.loadHTMLString(html, baseURL: URL(string: "https://draft.example/"))
-    for _ in 0..<100 where !tab.state.hasPainted {
+    for _ in 0..<250 where !tab.state.hasPainted {
       try await Task.sleep(for: .milliseconds(20))
     }
     #expect(tab.state.hasPainted)

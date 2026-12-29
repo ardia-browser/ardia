@@ -1,4 +1,5 @@
 pub mod extras;
+pub mod incognito_eyes;
 pub mod motion;
 pub mod personalize;
 pub mod power_up;
@@ -210,7 +211,7 @@ pub fn opened_just_now(created_at: i64, now: i64) -> bool {
     (0..FRESH_TAB_MS).contains(&now.saturating_sub(created_at))
 }
 
-fn intro_seconds(tab: &TabId, fresh: bool) -> f64 {
+pub(crate) fn intro_seconds(tab: &TabId, fresh: bool) -> f64 {
     INTRO_STARTS.with(|starts| {
         let mut starts = starts.borrow_mut();
         if let Some(found) = starts.get(tab).copied() {
@@ -392,7 +393,17 @@ fn mark(c: &Chrome, tab: &Tab, at: Rect, page: Rect) -> AnyElement {
     .into_any_element()
 }
 
-fn incognito_heading(c: &Chrome, bar: Rect) -> AnyElement {
+fn eyes(c: &Chrome, tab: &Tab, at: Rect, page: Rect) -> AnyElement {
+    incognito_eyes::IncognitoEyes {
+        tab: tab.id.clone(),
+        fresh: fresh(tab),
+        color: c.p.text,
+        at: Rect::new(at.x - page.x, at.y - page.y, at.w, at.h),
+    }
+    .into_any_element()
+}
+
+fn incognito_heading(c: &Chrome, bar: Rect, icon_beside: bool) -> AnyElement {
     let height = bar.y.min(HEADING_HEIGHT);
     let compact = height < theme::tokens::DISPLAY_LINE_HEIGHT;
     let title_size = if compact {
@@ -419,17 +430,20 @@ fn incognito_heading(c: &Chrome, bar: Rect) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(HEADING_ROW_GAP))
-                .child(
-                    div()
-                        .h(px(HEADING_ICON_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .child(icon(
-                            Icon::Incognito,
-                            Icon::Incognito.beside(title_size),
-                            c.p.text,
-                        )),
-                )
+                .when(icon_beside, |this| {
+                    this.child(
+                        div()
+                            .debug_selector(|| "ntp-incognito-icon".into())
+                            .h(px(HEADING_ICON_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .child(icon(
+                                Icon::Incognito,
+                                Icon::Incognito.beside(title_size),
+                                c.p.text,
+                            )),
+                    )
+                })
                 .child(
                     TextRole::Hero
                         .apply(div())
@@ -491,6 +505,7 @@ fn stock_new_tab_page(
     } else {
         local.y
     };
+    let rocks = incognito && c.state.settings.incognito_rock_mode && incognito_eyes::fit(mark_room);
     div()
         .id("new-tab-page")
         .debug_selector(|| "new-tab-page".into())
@@ -506,7 +521,9 @@ fn stock_new_tab_page(
         .when_some(power_up(c, tab, page, local), |this, layer| {
             this.child(layer)
         })
-        .when(show_heading, |this| this.child(incognito_heading(c, local)))
+        .when(show_heading, |this| {
+            this.child(incognito_heading(c, local, !rocks))
+        })
         .when(mark_room > 0.0, |this| {
             this.child(
                 div()
@@ -516,7 +533,11 @@ fn stock_new_tab_page(
                     .when(mark_room < MARK_ABOVE_BAR, |this| {
                         this.scale(mark_room / MARK_ABOVE_BAR)
                     })
-                    .child(mark(c, tab, geometry.mark, page)),
+                    .child(if rocks {
+                        eyes(c, tab, geometry.mark, page)
+                    } else {
+                        mark(c, tab, geometry.mark, page)
+                    }),
             )
         })
         .child(crate::omnibox::view::hero_bar(c, local, hero.is_some()))

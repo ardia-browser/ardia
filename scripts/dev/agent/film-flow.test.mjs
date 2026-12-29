@@ -89,6 +89,7 @@ const EXPECTED_SCENARIOS = [
   "cmd-t-pinned",
   "little-ardia",
   "close-second-window",
+  "incognito-rock-mode",
 ];
 
 process.env.ARDIA_FILM_PLATFORM = "darwin";

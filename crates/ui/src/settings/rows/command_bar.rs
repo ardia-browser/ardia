@@ -75,3 +75,14 @@ pub(super) const SHOW_PINNED: Row = row(
     When::CompactNewTabCommandBar,
     "Set New tab opens to Command bar and choose Compact",
 );
+
+pub(super) const ROCK_MODE: Row = row(
+    "appearance.incognitoRockMode",
+    Pane::Appearance,
+    "Incognito",
+    "Rock Mode",
+    Control::Toggle("incognitoRockMode"),
+)
+.explains("The eyes raise an eyebrow when you go Incognito.")
+.keys("incognito private window eyebrow eyes logo animation new tab page")
+.when(When::NewTabPage, "Set New tab opens to New Tab page");

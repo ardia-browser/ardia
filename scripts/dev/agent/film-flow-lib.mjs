@@ -1073,6 +1073,29 @@ export const SCENARIOS = Object.freeze({
       { label: "after-return", atSec: 6.8 },
     ],
   },
+  "incognito-rock-mode": {
+    name: "incognito-rock-mode",
+    description: "Turn on Rock Mode, then open an Incognito window: the eyes on its New Tab page look around and raise an eyebrow where the logo was",
+    route: "https://example.com/",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-start" },
+      { type: "rpc", method: "settings.set", params: { values: { newTabOpens: "page", incognitoRockMode: true } }, beforeParams: { values: { newTabOpens: "page" } }, label: "turn-on-rock-mode" },
+      { type: "wait", ms: 500, label: "settle-setting", capture: "start" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-shift-n" }] }, label: "open-incognito-window" },
+      { type: "wait", ms: 4000, label: "eyes-look-and-raise", capture: "raised" },
+    ],
+    keyframes: [
+      { label: "start", atSec: 1.8 },
+      { label: "raised", atSec: 5.5 },
+    ],
+  },
   "close-second-window": {
     name: "close-second-window",
     description: "Start with two windows side by side and close the right one: it goes, and the left one stays as it is (Linux only)",

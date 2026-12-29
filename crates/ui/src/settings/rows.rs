@@ -1057,6 +1057,7 @@ pub const ROWS: &[Row] = &[
     command_bar::APPEARANCE_NEW_TAB_OPENS,
     command_bar::NEW_TAB_LAYOUT,
     command_bar::SHOW_PINNED,
+    command_bar::ROCK_MODE,
     page_frame::AROUND_THE_PAGE,
     page_frame::ROUNDED_CORNERS,
     page_frame::IN_FULL_SCREEN,

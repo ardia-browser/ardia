@@ -843,6 +843,7 @@
   "commandBarSwitchToTab": true,
   "commandBarPlacement": "field",
   "commandBarShowPinned": null,
+  "incognitoRockMode": false,
   "commandBarStart": {},
   "newTabCommandBar": "expanded",
   "commandScrollZoom": true,

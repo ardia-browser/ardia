@@ -709,6 +709,14 @@
         "op:tab.callPage"
       ]
     },
+    "incognitoRockMode": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "incognito.rockMode"
+    },
     "interfaceScale": {
       "macos": "implemented",
       "windows": "implemented",

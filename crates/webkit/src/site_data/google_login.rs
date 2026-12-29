@@ -67,6 +67,25 @@ pub fn follows_google_session(session: &str, key: &str) -> bool {
     })
 }
 
+fn only_expiry_changed(
+    session: &str,
+    source: &BTreeMap<String, PageCookie>,
+    dest: &BTreeMap<String, PageCookie>,
+    base: &Base,
+) -> bool {
+    let ((Some(left), None) | (None, Some(left))) = (source.get(session), dest.get(session)) else {
+        return false;
+    };
+    let left = cookie_fingerprint(left);
+    let value = |fingerprint: &str| {
+        fingerprint
+            .rsplit_once('|')
+            .map(|(value, _)| value.to_owned())
+    };
+    base.get(session)
+        .is_some_and(|shared| *shared != left && value(shared) == value(&left))
+}
+
 pub(super) fn keep_google_logins_whole(
     merged: &mut Merged<PageCookie>,
     source: &BTreeMap<String, PageCookie>,
@@ -90,6 +109,10 @@ pub(super) fn keep_google_logins_whole(
                 .any(|(written, _)| written == key)
         };
         let moves = writes(merged, session);
+        let signs_out = moves && !source.contains_key(*session);
+        if !signs_out && only_expiry_changed(session, source, dest, base) {
+            continue;
+        }
         for key in keys
             .iter()
             .filter(|key| follows_google_session(session, key) && differs(key))
@@ -239,6 +262,22 @@ mod tests {
             || session(after) != session(plain)
     }
 
+    fn honest(source: &[PageCookie], after: &[PageCookie], start: &Base, shared: &Base) -> bool {
+        let (source, after) = (base_of(source), base_of(after));
+        source
+            .keys()
+            .chain(after.keys())
+            .chain(start.keys())
+            .all(|key| {
+                let expected = if source.get(key) == after.get(key) {
+                    &source
+                } else {
+                    start
+                };
+                shared.get(key) == expected.get(key)
+            })
+    }
+
     #[test]
     fn a_google_login_carries_whole_or_not_at_all() {
         let states = |other: &str| {
@@ -297,7 +336,8 @@ mod tests {
                                 )
                                 .0;
                                 cases += 1;
-                                if broken(&source, &dest, &after, &plain)
+                                if !honest(&source, &after, &start, &shared)
+                                    || broken(&source, &dest, &after, &plain)
                                     || broken(&after, &source, &returned, &plain_return)
                                 {
                                     wrong.push(format!(
@@ -378,6 +418,23 @@ mod tests {
             assert_eq!(
                 values(&after, |_| true),
                 values(&set(domain, expected), |_| true)
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_session_expiry_brings_back_no_more_than_before() {
+        let base = login("first", 0, 0);
+        let mut signed_in = base.clone();
+        signed_in[0].expires += 86_400.0;
+        for (source, dest, newer, to) in [
+            (&signed_in, &Vec::new(), true, PageEngine::Chromium),
+            (&Vec::new(), &signed_in, false, PageEngine::Webkit),
+        ] {
+            let after = carry(source, dest, &base_of(&base), newer, to, true).0;
+            assert_eq!(
+                values(&after, |_| true).into_keys().collect::<Vec<_>>(),
+                ["SID"]
             );
         }
     }

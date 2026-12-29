@@ -3288,7 +3288,7 @@ fn replay_background_move_19488() {
 
 #[test]
 fn move_tabs_behind_keeps_the_active_page_shown() {
-    let ops = vec![
+    replay(&[
         Op::OpenWindow(0, false),
         Op::Settings(123),
         Op::RemovePane(0),
@@ -3305,6 +3305,81 @@ fn move_tabs_behind_keeps_the_active_page_shown() {
         Op::RestoreLayout(8, 71, false),
         Op::Duplicate(63),
         Op::MoveBehind(150, 73, None),
-    ];
-    keeps_the_state_consistent(&ops).unwrap();
+    ]);
+}
+
+#[test]
+fn move_tabs_behind_macos_19238() {
+    use Op::*;
+    replay(&[
+        NewTab(0, false, None, false),
+        NewTab(0, false, None, false),
+        NewTab(0, false, None, false),
+        TearOff(vec![37]),
+        Close(vec![44, 226], false),
+        Navigate(12),
+        SplitPane(30, 0),
+        CloseWindow(73),
+        TearOff(vec![0]),
+        Reopen(None),
+        Settings(102),
+        DropIntoSplit(1, 94, 0),
+        NewTab(0, false, None, false),
+        ForgetTabs(vec![110, 33]),
+        Pin(106, 1),
+        PinTabs(vec![16], 0),
+        NewTab(0, false, None, false),
+        TearOff(vec![133]),
+        MoveBehind(151, 59, None),
+    ]);
+}
+
+#[test]
+fn move_tabs_behind_windows_19238() {
+    use Op::*;
+    replay(&[
+        PinTabs(vec![0], 1),
+        OpenWindow(0, false),
+        OpenWindow(1, false),
+        Settings(130),
+        SplitBeside(1, 0),
+        SplitBeside(7, 0),
+        SplitBeside(1, 0),
+        Close(vec![18], false),
+        SplitPane(1, 0),
+        PinnedUrl(7, true),
+        Pin(238, 0),
+        NewTab(1, false, None, false),
+        Activate(22),
+        OpenWindow(0, false),
+        MoveBehind(29, 72, None),
+    ]);
+}
+
+#[test]
+fn move_tabs_behind_linux_19382() {
+    use Op::*;
+    replay(&[
+        OpenWindow(0, false),
+        Pin(30, 1),
+        SplitPane(7, 0),
+        TearOff(vec![27, 109]),
+        NewTab(101, false, None, false),
+        CloseWindow(39),
+        NewTab(110, false, None, false),
+        NewTab(7, true, None, false),
+        OpenWindow(0, false),
+        RestoreLayout(43, 159, false),
+        SplitBeside(74, 0),
+        RestoreLayout(9, 1, false),
+        PinTabs(vec![4], 0),
+        Settings(81),
+        RestoreLayout(114, 113, true),
+        OpenWindow(0, true),
+        OpenWindow(1, false),
+        ReplaceSplitPane(98, 0, 35),
+        NewTab(22, false, None, false),
+        RestoreLayout(5, 166, true),
+        MoveBehind(148, 228, None),
+    ]);
 }

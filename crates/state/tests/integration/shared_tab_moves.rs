@@ -438,6 +438,55 @@ fn every_move_of_loose_tabs_keeps_them_where_they_were_dropped() {
 }
 
 #[test]
+fn move_tabs_behind_keeps_the_active_mirror_at_every_landing() {
+    let (w, ids) = world(2, Layout::Loose);
+    for start in [w.state.clone(), reloaded(&w.state, w.now)] {
+        for (from, to) in [(&ids[0], &ids[1]), (&ids[1], &ids[0])] {
+            for shown in &start.windows[to].tab_ids {
+                let mut selected = World::from_state(start.clone());
+                selected.ids = IdGen::with_launch("selection");
+                selected.act(Action::ActivateTab { tab: shown.clone() });
+                let active = selected.active(to);
+                let state = &selected.state;
+                let source: Vec<_> = state.windows[from]
+                    .tab_ids
+                    .iter()
+                    .filter(|id| listed(state, id))
+                    .collect();
+                assert_eq!(source.len(), 3);
+                for mask in 1..8 {
+                    let tabs: Vec<_> = source
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| mask & (1 << i) != 0)
+                        .map(|(_, id)| (*id).clone())
+                        .collect();
+                    for before in std::iter::once(None)
+                        .chain(state.windows[to].tab_ids.iter().cloned().map(Some))
+                    {
+                        let action = Action::MoveTabsBehind {
+                            window: to.clone(),
+                            tabs: tabs.clone(),
+                            before,
+                        };
+                        let want = dropped_rows(state, &action, &tabs, to);
+                        let mut after = World::from_state(state.clone());
+                        after.ids = IdGen::with_launch("move");
+                        let case = format!("{action:?} with {active} active");
+                        after.act(action);
+                        assert_eq!(after.active(to), active, "{case}");
+                        for window in &ids {
+                            assert_eq!(rows(&after.state, window), want, "{case}");
+                        }
+                        assert_pages_kept(state, &after, &case);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn every_move_with_folders_keeps_the_tabs_where_they_were_dropped() {
     walk(2, Layout::Folders, false, true);
     walk(3, Layout::Folders, false, false);

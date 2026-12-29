@@ -366,7 +366,11 @@ impl AppCoordinator {
             .is_some_and(|shown| {
                 shown.kind == WindowKind::Incognito || shown.profile_id.is_incognito()
             });
-        self.ask_for_files_to_open(window, private)
+        let Some(ask) = self.bridge.lock().open_file_asks.ask(window) else {
+            log::debug!("this window's Open File dialog is already open");
+            return Ok(());
+        };
+        self.ask_for_files_to_open(ask, private)
     }
 
     pub(crate) fn say_the_file_picker_failed(&self, window: Option<&WindowId>, problem: &str) {

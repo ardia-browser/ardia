@@ -2577,8 +2577,14 @@ impl X11Client {
         std::future::ready(owner.map(WindowIdentifier::from_xid))
     }
 
-    pub(crate) fn picker_opened(&self) -> Option<crate::linux::open_pickers::OpenPicker> {
-        Some(self.focused_window()?.pickers.opened())
+    pub(crate) fn open_picker(
+        &self,
+    ) -> Result<
+        Option<crate::linux::open_pickers::OpenPicker>,
+        crate::linux::open_pickers::PickerIsOpen,
+    > {
+        let window = self.focused_window();
+        window.map(|window| window.pickers.open()).transpose()
     }
 }
 

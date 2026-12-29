@@ -815,7 +815,7 @@ pub use super::text_input_wrap::{
     visual_target,
 };
 use super::text_input_wrap::{
-    clamp_to_boundary, next_boundary, normalize_newlines, previous_boundary,
+    backspace_boundary, clamp_to_boundary, next_boundary, normalize_newlines, previous_boundary,
 };
 
 fn is_word(piece: &str) -> bool {
@@ -1706,7 +1706,7 @@ impl TextInput {
         let selected = (!self.selection.is_empty()).then(|| self.selection.clone());
         let (range, kind) = match (by, forward) {
             (DeleteBy::Character, false) => (
-                selected.unwrap_or(previous_boundary(&self.text, cursor)..cursor),
+                selected.unwrap_or_else(|| backspace_boundary(&self.text, cursor)..cursor),
                 EditKind::Deleting,
             ),
             (DeleteBy::Character, true) => (
@@ -4505,6 +4505,26 @@ mod tests {
     }
 
     #[test]
+    fn backspace_walks_every_prefix_of_stacked_marks_without_splitting_the_base() {
+        let marks = ['\u{e35}', '\u{e48}', '\u{301}', '\u{323}', '\u{93f}'];
+        for base in ["ก", "e", "👩🏽‍💻", "🇹🇭", "1️⃣", "❤️"] {
+            for first in marks {
+                for second in marks {
+                    let text = format!("x{base}{first}{second}y");
+                    let end = text.len() - 1;
+                    let middle = end - second.len_utf8();
+                    let start = middle - first.len_utf8();
+                    assert_eq!(backspace_boundary(&text, end), middle);
+                    assert_eq!(backspace_boundary(&text, middle), start);
+                    assert_eq!(backspace_boundary(&text, start), 1);
+                    assert_eq!(backspace_boundary(&text, 1), 0);
+                    assert_eq!(backspace_boundary(&text, 0), 0);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn grapheme_boundaries_keep_emoji_whole() {
         let text = "a👍🏽b";
         let after_emoji = next_boundary(text, 1);
@@ -6766,6 +6786,64 @@ mod tests {
         cx.simulate_keystrokes("cmd-z");
         assert_eq!(text_of(&input, cx), "aaaa");
         assert_eq!(selection_of(&input, cx), 3..3);
+    }
+
+    #[gpui::test]
+    fn backspace_peels_typed_marks_on_every_desktop(cx: &mut TestAppContext) {
+        for platform in ardia_state::platform::Platform::ALL {
+            let (input, cx) = field_on(cx, false, platform);
+            for (word, steps) in [
+                ("ที่", &["ที", "ท", ""][..]),
+                ("น้ำ", &["น้", "น", ""]),
+                ("เพื่อ", &["เพื่", "เพื", "เพ", "เ", ""]),
+                ("e\u{301}\u{323}", &["e\u{301}", "e", ""]),
+                ("कि", &["क", ""]),
+                ("שָׁ", &["שָ", "ש", ""]),
+                ("ນ້ຳ", &["ນ້", "ນ", ""]),
+            ] {
+                cx.simulate_input(word);
+                for &expected in steps {
+                    cx.simulate_keystrokes("backspace");
+                    assert_eq!(text_of(&input, cx), expected, "{platform:?} {word}");
+                    assert_eq!(selection_of(&input, cx), expected.len()..expected.len());
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn backspace_keeps_emoji_and_precomposed_letters_whole(cx: &mut TestAppContext) {
+        let (input, cx) = field(cx, false);
+        cx.simulate_input("x");
+        for cluster in ["é", "한", "👍🏽", "👩🏽‍💻", "🏳️‍🌈", "🇹🇭", "❤️", "1️⃣", "👁️‍🗨️"]
+        {
+            cx.simulate_input(cluster);
+            cx.simulate_keystrokes("backspace");
+            assert_eq!(text_of(&input, cx), "x", "{cluster}");
+        }
+    }
+
+    #[gpui::test]
+    fn backspace_in_thai_preserves_navigation_selection_delete_and_undo(cx: &mut TestAppContext) {
+        let (input, cx) = mac_field(cx, false);
+        cx.simulate_input("aที่b");
+        cx.simulate_keystrokes("left left");
+        assert_eq!(selection_of(&input, cx), 1..1);
+        cx.simulate_keystrokes("right");
+        assert_eq!(selection_of(&input, cx), 10..10);
+        cx.simulate_keystrokes("backspace backspace");
+        assert_eq!(text_of(&input, cx), "aทb");
+        assert_eq!(selection_of(&input, cx), 4..4);
+        cx.simulate_keystrokes("cmd-z");
+        assert_eq!(text_of(&input, cx), "aที่b");
+        assert_eq!(selection_of(&input, cx), 10..10);
+        cx.simulate_keystrokes("shift-left");
+        assert_eq!(selection_of(&input, cx), 1..10);
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(text_of(&input, cx), "ab");
+        cx.simulate_input("ที่");
+        cx.simulate_keystrokes("left delete");
+        assert_eq!(text_of(&input, cx), "ab");
     }
 
     #[gpui::test]

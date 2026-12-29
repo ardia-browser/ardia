@@ -382,6 +382,7 @@ mod tests {
     use std::{
         cell::{Cell, RefCell},
         collections::VecDeque,
+        path::PathBuf,
         rc::Rc,
         sync::atomic::{AtomicUsize, Ordering},
     };
@@ -389,6 +390,7 @@ mod tests {
     use gpui::{point, px};
 
     use super::*;
+    use crate::linux::file_uri_list;
 
     #[test]
     fn positions_left_of_or_above_the_screens_origin_keep_their_halves_apart() {
@@ -399,6 +401,30 @@ mod tests {
         });
         assert_eq!((position.x, position.y), (7, -3));
         assert_eq!(position.packed(), 0x0007_fffd);
+    }
+
+    #[test]
+    fn a_file_list_escapes_its_paths_and_skips_those_without_an_address() {
+        for (paths, expected) in [
+            (&[][..], ""),
+            (&["relative"], ""),
+            (
+                &["relative/path", "/tmp/absolute"],
+                "file:///tmp/absolute\r\n",
+            ),
+            (
+                &["/tmp/first", "/tmp/nested directory"],
+                "file:///tmp/first\r\nfile:///tmp/nested%20directory\r\n",
+            ),
+            (
+                &["/tmp/100% Übersicht 報告.pdf", "/tmp/two\r\nlines"],
+                "file:///tmp/100%25%20%C3%9Cbersicht%20%E5%A0%B1%E5%91%8A.pdf\r\nfile:///tmp/two%0D%0Alines\r\n",
+            ),
+        ] {
+            let entry = |path: &&str| (PathBuf::from(path), path.ends_with("directory"));
+            let paths = gpui::FileDragPaths::new(paths.iter().map(entry));
+            assert_eq!(file_uri_list(&paths), expected);
+        }
     }
 
     const APP: xproto::Window = 1;

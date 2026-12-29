@@ -438,6 +438,11 @@ int main() {
         place = inline_body(host, 'bool ApplyPlacement(')
         self.assertLess(place.index('PlaceWaylandPage('), place.index('RoundWaylandPage('))
         self.assertIn('hosted.corners = PageCornersArg(args, *placement);', host)
+        corners = inline_body(host, 'static gfx::RoundedCornersF PageCornersArg(')
+        self.assertIn('args.FindList("radii")', corners)
+        self.assertIn('radii[i] = (*list)[i].GetIfDouble().value_or(0)', corners)
+        self.assertIn('ValidPageCorners(radii, placement)', corners)
+        self.assertRegex(corners, r'RoundedCornersF\(corners.upper_left, corners.upper_right,\s*corners.lower_right, corners.lower_left\)')
         view = inline_body(host, 'base::DictValue PlaceExtensionView(')
         self.assertRegex(view, r'SetCornerRadii\(gfx::ScaleRoundedCorners\(\s*corners, 1\.f / linux_app::WaylandUiScale\(native\)\)\);')
         self.assertIn('hosted->applied_state().ui_scale', patched_function(

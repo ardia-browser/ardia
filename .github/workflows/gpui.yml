@@ -1685,7 +1685,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C link-arg=/DEBUG:NONE
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C link-arg=/DEBUG:NONE -C link-arg=/DEBUG:SYMTAB
       GPUI_CRATES: ${{ needs.plan.outputs.windows_test_crates_csv }}
       HARNESSES: ${{ needs.plan.outputs.windows_tests }}
       PORTABLE_CRATES: ${{ needs.plan.outputs.windows_portable_crates_csv }}

@@ -1119,7 +1119,7 @@ jobs:
           cat > node24.sh <<'BASH'
           set -eo pipefail
           is_node24() {
-            "$1" -e "process.exit(process.versions.node.split('.')[0] === '24' ? 0 : 1)"
+            "$1" -e "process.exitCode = process.versions.node.split('.')[0] === '24' ? 0 : 1"
           }
           if is_node24 node; then
             echo > node24.part

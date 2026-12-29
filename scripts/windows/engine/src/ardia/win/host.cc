@@ -469,13 +469,27 @@ region_shape::Corners PageCorners(HWND parent,
                                   int y,
                                   int width,
                                   int height,
-                                  int radius) {
+                                  const base::DictValue& args,
+                                  double scale) {
   RECT client = {};
   ::GetClientRect(parent, &client);
-  return region_shape::AtLeast(
-      region_shape::WindowCorners(x, y, width, height, client.right,
-                                  client.bottom, WindowCornerRadius(parent)),
-      radius);
+  const auto outer = region_shape::WindowCorners(
+      x, y, width, height, client.right, client.bottom,
+      WindowCornerRadius(parent));
+  const base::ListValue* radii = args.FindList("radii");
+  if (!radii) {
+    return region_shape::AtLeast(
+        outer, Scaled(args.FindDouble("radius").value_or(0), scale));
+  }
+  const double limit = std::max(0, std::min(width, height) / 2) / scale;
+  const auto corner = [&](size_t index, int native) {
+    const double radius = index < radii->size()
+                              ? (*radii)[index].GetIfDouble().value_or(0)
+                              : 0;
+    return std::max(native, Scaled(std::clamp(radius, 0.0, limit), scale));
+  };
+  return {corner(0, outer.top_left), corner(1, outer.top_right),
+          corner(2, outer.bottom_right), corner(3, outer.bottom_left)};
 }
 
 void Shape(HWND window,
@@ -1220,8 +1234,7 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
   hosted.place = gfx::Rect(x, y, width, height);
   Place(window, hosted);
   Shape(window, x, y, width, height,
-        PageCorners(parent, x, y, width, height,
-                    Scaled(args.FindDouble("radius").value_or(0), scale)),
+        PageCorners(parent, x, y, width, height, args, scale),
         args.FindList("holes"), scale);
   if (!::IsWindowVisible(window)) {
     browser->GetWindow()->ShowInactive();

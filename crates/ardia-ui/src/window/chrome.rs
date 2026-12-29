@@ -137,7 +137,7 @@ pub struct Chrome<'a> {
     pub active: Option<&'a Arc<Tab>>,
     pub rename_input: &'a Entity<TextInput>,
     pub sections: &'a std::rc::Rc<Sections>,
-    pub toast_focus: Option<&'a [gpui::FocusHandle; 2]>,
+    pub toast_focus: Option<&'a crate::popovers::toast::ToastFocus>,
 }
 
 impl<'a> Chrome<'a> {

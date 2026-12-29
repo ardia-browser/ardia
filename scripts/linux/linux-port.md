@@ -64,12 +64,17 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
     queue, its daily state) is carried over, so a choice made in the new app, an opt-out included, always stands.
   - Files the GPUI app already had under those names (a 0.2.50-nightly.5 start, which opened onboarding) move to
     `Backups/before-linux-webui-import-<ms>/`, the staged files move in, and `linux-webui-imported.json` is written
-    atomically last. `linux-webui-import.moving` is made durable before the first move and removed after the
-    marker. The web UI's folder is only read, so nothing is ever lost: a failure before anything moves leaves the
-    folder as it was and the start goes on; a crash or failure after that stops the start, and the next start clears
-    the staging folder and imports again, setting what is in the way aside once more. While the flag is there, a
-    retry that can't stage stops the start too, so a half import is never opened, and the marker lands only once
-    every document is in place, so a half import is never taken as done.
+    atomically last. `linux-webui-import.moving` lists the documents of the import and the ones in the way. It is made
+    durable before the first move and removed after the marker. The web UI's folder is only read.
+  - After a stop, the next start finishes from the staged files and doesn't need the web UI's folder any more. If a move
+    fails or a staged file is missing, everything is put back and the start goes on without the documents (#19071). The
+    next start tries again if the web UI's folder can still be read.
+  - An import that is put back after a stop leaves its copies in `Backups/before-linux-webui-import-<ms>-copies/`,
+    because they may be the only ones. If they can't be moved there, they stay in `.linux-webui-import/` until the web
+    UI's folder is imported again.
+  - Ardia doesn't start when putting back fails too, or when `linux-webui-import.moving` can't be read. If it is empty (an
+    older version wrote it) or damaged, Ardia needs the web UI's folder to start. So a half import is never opened, and
+    the marker lands only once every document is in place.
   - Counts: `linux_webui_imports`, `linux_webui_import_failures`.
 
 ## Architecture

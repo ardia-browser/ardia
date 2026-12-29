@@ -797,7 +797,7 @@ async function runMacTests() {
   console.log(`${files.length - failed.length} of ${files.length} test files passed`);
   if (failed.length) {
     console.error(`Failed files: ${failed.map((item) => item.file).join(", ")}`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
@@ -846,7 +846,7 @@ async function runTests() {
   console.log(`Slowest: ${slowest.map((item) => `${item.name} (${(item.durationMs / 1000).toFixed(1)}s${longestTest(item.output)})`).join("\n  ")}`);
   if (failed.length) {
     console.error(`Failed files: ${failed.map((item) => item.name).join(", ")}`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
@@ -866,6 +866,6 @@ if (isMain) {
     await runMacTests();
   } else {
     console.error("Usage: node scripts/ci/select-root-tests.mjs <--scope|--plan|--run|--files FILE…|--plan-mac|--run-mac>");
-    process.exit(64);
+    process.exitCode = 64;
   }
 }

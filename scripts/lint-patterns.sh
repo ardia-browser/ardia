@@ -141,27 +141,28 @@ for (const [spot, entry] of ratchet) {
     console.log(`error[ratchet]: ${spot} dropped to ${count} from ${entry.limit}; lower it with scripts/lint-patterns.sh --update-ratchet\n`);
   }
 }
-if (process.argv[2] === "update") {
-  if (!scanned) {
-    console.log("lint-patterns: --update-ratchet needs a full scan; drop the paths");
-    process.exit(2);
+if (process.argv[2] === "update" && !scanned) {
+  console.log("lint-patterns: --update-ratchet needs a full scan; drop the paths");
+  process.exitCode = 2;
+} else {
+  if (process.argv[2] === "update") {
+    console.log(`lint-patterns: lowered ${RATCHET} (${lowerRatchet(ratchet)} entries)`);
   }
-  console.log(`lint-patterns: lowered ${RATCHET} (${lowerRatchet(ratchet)} entries)`);
-}
-for (const [spot, allow] of allowed) {
-  if (scanned && !allow.used) {
-    errors += 1;
-    console.log(`error[allow-list]: tools/lint-rules/allow.txt names ${spot}, which no finding matches; remove the entry\n`);
+  for (const [spot, allow] of allowed) {
+    if (scanned && !allow.used) {
+      errors += 1;
+      console.log(`error[allow-list]: tools/lint-rules/allow.txt names ${spot}, which no finding matches; remove the entry\n`);
+    }
   }
-}
-for (const [spot, entry] of pending) {
-  if (scanned && !entry.used) {
-    errors += 1;
-    console.log(`error[pending-list]: tools/lint-rules/pending.txt names ${spot}, which no finding matches; remove the entry\n`);
+  for (const [spot, entry] of pending) {
+    if (scanned && !entry.used) {
+      errors += 1;
+      console.log(`error[pending-list]: tools/lint-rules/pending.txt names ${spot}, which no finding matches; remove the entry\n`);
+    }
   }
+  const summary = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([rule, n]) => `${rule}=${n}`).join(" ");
+  console.log(`lint-patterns: ${errors} error(s), ${warnings} warning(s), ${held} pending, ${ratcheted} ratcheted, ${allowedCount} allowed${summary ? " [" + summary + "]" : ""}`);
+  process.exitCode = errors > 0 ? 1 : 0;
 }
-const summary = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([rule, n]) => `${rule}=${n}`).join(" ");
-console.log(`lint-patterns: ${errors} error(s), ${warnings} warning(s), ${held} pending, ${ratcheted} ratcheted, ${allowedCount} allowed${summary ? " [" + summary + "]" : ""}`);
-process.exit(errors > 0 ? 1 : 0);
 ' "$scope" "$([ "$update_ratchet" -eq 1 ] && echo update || echo check)" <"$scan_out"
 exit "$traits_status"

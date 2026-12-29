@@ -816,6 +816,7 @@
         "optionalPayloadKeys": [
           "height",
           "holes",
+          "radii",
           "radius",
           "unit",
           "width",

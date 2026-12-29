@@ -85,6 +85,7 @@ on:
       - "infra/site/nginx.conf"
       - "scripts/lib/cargo-path.sh"
       - "scripts/lib/control-start.mjs"
+      - "scripts/lib/end-soon.mjs"
       - "scripts/lib/engine-fresh.sh"
       - "scripts/lib/engine-newer.py"
       - "scripts/lib/git-fetch"

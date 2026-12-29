@@ -520,7 +520,7 @@ together. Waiting tests are balanced only against each other and keep their own 
 several runs. A test split into parts needs a prefix that covers every part: the rest fall back to an ordinary chunk
 (#19060). When tuning the table, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
-The ten macOS app harnesses share one Cargo target. Run one with
+The eleven macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
 To repeat a flaky check without the rest, add `--only=<part of its name>`: `cargo test --locked -p ardia-app --test

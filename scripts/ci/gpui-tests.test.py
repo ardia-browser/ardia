@@ -20,7 +20,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import scratch_git  # noqa: E402, F401
@@ -2234,7 +2234,7 @@ class RunnerTest(unittest.TestCase):
     def test_linux_starts_expensive_ui_sweeps_on_separate_shards_before_ordinary_batches(self):
         heavy = {
             "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms": 160,
-            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 630,
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_outer_folds_with_the_active_tab_inside_in_the_sidebar": 210,
             "tests::top_apps_boundary::a_row_swept_across_six_top_apps_and_collapsed_pinned_folders_never_flips_back": 370,
             "tests::top_apps_boundary::a_row_swept_across_nine_top_apps_and_collapsed_pinned_folders_never_flips_back": 370,
             "tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_outside_stay_inside_the_frame_budget": 30,
@@ -2262,12 +2262,15 @@ class RunnerTest(unittest.TestCase):
             for layout in ("three", "six", "nine", "balanced")
         ]
         titlebar = "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms"
-        folds = "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar"
+        folds = [
+            f"tests::config_matrix::the_fast_matrix_matches_its_baseline_for_{part}_in_the_sidebar"
+            for part in ("outer_folds_with_the_active_tab_inside", "outer_folds_with_the_active_tab_outside", "inner_folds")
+        ]
         keys = "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar"
         displays = "tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays"
         placement = "groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks"
         ui = [
-            *sweeps, titlebar, folds, displays,
+            *sweeps, titlebar, *folds, displays,
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_above",
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below",
             "tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale",
@@ -2302,7 +2305,7 @@ class RunnerTest(unittest.TestCase):
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
         weights = [sum(j.weight for j in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 4)
-        leaders = {*sweeps, folds, keys}
+        leaders = {*sweeps, keys}
         for count in (8, 12):
             partitions = [gpui.shard_libtest_jobs(jobs, i, count) for i in range(1, count + 1)]
             self.assertCountEqual((j.identity(n) for shard in partitions for j in shard for n in j.names), expected)
@@ -2311,7 +2314,7 @@ class RunnerTest(unittest.TestCase):
             if count == 12:
                 slow = leaders | {displays, gpui.CONTROL_WRITE_ORDERINGS}
                 self.assertEqual(sum(any(j.names[0] in slow for j in shard) for shard in partitions), len(slow))
-        self.assertEqual(gpui.libtest_test_weight(folds), 630)
+        self.assertEqual([gpui.libtest_test_weight(name) for name in folds], [210] * 3)
         self.assertEqual(gpui.libtest_test_weight(keys), 380)
         self.assertEqual(gpui.libtest_test_weight("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write"), 40)
         outliers = set(ui + state)
@@ -2332,7 +2335,9 @@ class RunnerTest(unittest.TestCase):
     def test_linux_isolates_and_spreads_heavy_a11y_focus_keyboard_and_soak_tests(self):
         heavy = {
             "tests::a11y_coverage::old_labels_in_onboarding_checkboxes": 20,
-            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it": 470,
+            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it_in_the_first_third_of_paths": 160,
+            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it_in_the_second_third_of_paths": 160,
+            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it_in_the_last_third_of_paths": 160,
             "tests::keyboard_owner::no_three_moves_of_the_keyboard_leave_ardia_waiting_for_a_key_the_page_hears": 330,
             "tests::command_bar_soak::new_tab_opens_the_bar_after_every_three_things_that_can_happen": 340,
             "tests::a11y_coverage::old_labels_in_onboarding_choices": 20,
@@ -2347,7 +2352,7 @@ class RunnerTest(unittest.TestCase):
         for name, weight in heavy.items():
             self.assertIn((name,), by_names)
             self.assertEqual(by_names[(name,)].weight, weight)
-        shards = [gpui.shard_libtest_jobs(jobs, index, 8) for index in range(1, 9)]
+        shards = [gpui.shard_libtest_jobs(jobs, index, len(heavy)) for index in range(1, len(heavy) + 1)]
         placed = {
             name: index
             for index, shard in enumerate(shards)
@@ -4306,6 +4311,136 @@ class RunnerTest(unittest.TestCase):
             self.assertIn(text, output)
             self.assertEqual("blamed after" in output, looked.called and (text, code) == (gpui.GPU_HANG, 1))
 
+    def program_with_symbols(self, symbols):
+        names, table = bytearray(4), bytearray()
+        for name, address in symbols:
+            encoded = name.encode()
+            if len(encoded) > 8:
+                encoded, long = bytes(4) + len(names).to_bytes(4, "little"), encoded
+                names += long + b"\0"
+            table += encoded.ljust(8, b"\0") + address.to_bytes(4, "little") + (1).to_bytes(2, "little") + bytes([0, 0, 2, 1]) + b"\xff" * 18
+        header = b"PE\0\0" + bytes(2) + (1).to_bytes(2, "little") + bytes(4) + (152).to_bytes(4, "little")
+        header += (2 * len(symbols)).to_bytes(4, "little") + bytes(4)
+        section = b".text".ljust(12, b"\0") + (0x1000).to_bytes(4, "little") + bytes(24)
+        image = (bytes(0x3C) + (0x40).to_bytes(4, "little") + header).ljust(88, b"\0") + section
+        exe = self.scratch / "a-program.exe"
+        exe.write_bytes(image.ljust(152, b"\0") + bytes(table) + bytes(names))
+        return exe
+
+    CRASH_SAID = "\n".join([
+        "CommandLine: a-program.exe planted-secret",
+        "Subcode: 0x7 FAST_FAIL_FATAL_APP_EXIT",
+        "ExceptionAddress: 00007ff700001105 (a_program+0x0000000000001105)",
+        "ExceptionCode: c0000409 (Security check failure or stack buffer overrun)",
+        "   Parameter[0]: 0000000000000007",
+        "Subcode: 0x7 FAST_FAIL_FATAL_APP_EXIT",
+        "rip=00007ff700001105 rsp=000000f18dfff5e0",
+        "00 000000f1`8dfff5e0 00007ff7`00001200     a_program+0x1105",
+        "01 000000f1`8dfff610 00007ffd`e2bedd37     a_program+0x1200",
+        "02 000000f1`8dfff680 00000000`00000000     kernel32!BaseThreadInitThunk+0x17",
+        "other threads",
+        "rip=00007ffdf0dc0014",
+        "rip=00007ff700001190",
+        "   0  Id: 5d0.1b3c Suspend: 0 Teb: 000000f1`8d9c4000 Unfrozen",
+        "00 000000f1`8dfff5e0 00007ff7`00001200     ntdll!NtWaitForSingleObject+0x14",
+        "01 000000f1`8dfff5e0 00000000`00000000     a_program+0x1200",
+        ".  1  Id: 5d0.1b3d Suspend: 0 Teb: 000000f1`8d9c6000 Unfrozen",
+        "00 000000f1`8dfff5e0 00000000`00000000     a_program+0x1190",
+        "00007ff7`00000000 00007ff7`00030000   a_program   (no symbols)",
+    ])
+
+    def test_a_crashed_windows_program_names_its_functions_and_leaves_no_dump(self):
+        exe = self.program_with_symbols([
+            ("_RNvCseNxXbEvwlY8_10probe_dump26a_named_function_that_dies", 0x100), ("_RNCNvCseNxXbEvwlY8_10probe_dump4main0B3_", 0x180), ("next", 0x200),
+        ])
+        dump = self.scratch / "a-program.exe.77.dmp"
+        done = subprocess.CompletedProcess([], 0, self.CRASH_SAID)
+        dump.write_bytes(b"planted-secret")
+        with patch.object(gpui, "crash_dumps", self.scratch), patch.object(gpui.subprocess, "run", return_value=done) as run:
+            shown = gpui.crash_stack(exe, 77, 0xC0000409)
+        self.assertIn(str(dump), run.call_args.args[0])
+        self.assertEqual(shown.strip().splitlines(), [
+            "CRASHED with 0xc0000409, a-program.exe (77):",
+            "ExceptionCode: c0000409 (Security check failure or stack buffer overrun)",
+            "Parameter[0]: 0000000000000007",
+            "Subcode: 0x7 FAST_FAIL_FATAL_APP_EXIT",
+            "00 probe_dump::a_named_function_that_dies+0x5",
+            "01 probe_dump::main+0x80",
+            "02 kernel32!BaseThreadInitThunk+0x17",
+            "other threads",
+            "0  Id: 5d0.1b3c",
+            "00 ntdll!NtWaitForSingleObject+0x14",
+            "01 probe_dump::main+0x80",
+            ".  1  Id: 5d0.1b3d",
+            "00 probe_dump::main+0x10",
+        ])
+        self.assertFalse(dump.exists())
+
+    def test_a_crash_that_cannot_be_read_still_reports_itself_and_deletes_its_dump(self):
+        exe, dump = self.program_with_symbols([]), self.scratch / "a-program.exe.77.dmp"
+        for problem in (FileNotFoundError("no cdb"), subprocess.TimeoutExpired("cdb", 60), subprocess.CalledProcessError(1, "cdb"), MemoryError()):
+            dump.write_bytes(b"")
+            with patch.object(gpui, "crash_dumps", self.scratch), patch.object(gpui.subprocess, "run", side_effect=problem):
+                self.assertIn("its stack can't be read", gpui.crash_stack(exe, 77, 0xC0000005))
+            self.assertFalse(dump.exists())
+        with patch.object(gpui, "crash_dumps", self.scratch), patch.object(gpui, "CRASH_DUMP_BYTES", 1), \
+                patch.object(gpui.subprocess, "run", side_effect=AssertionError("too large to open")):
+            dump.write_bytes(b"22")
+            self.assertIn("the dump has 2 bytes", gpui.crash_stack(exe, 77, 0xC0000005))
+        self.assertFalse(dump.exists())
+        long = "\n".join(f"{index % 256:02x} 0000 0000 ntdll!X" for index in range(4 * gpui.CRASH_ROWS))
+        self.assertEqual(len(gpui.crash_rows(long, [], "a_program")), gpui.CRASH_ROWS)
+
+    def test_only_a_native_crash_on_a_github_windows_runner_is_looked_at(self):
+        with patch.object(gpui.subprocess, "run", side_effect=AssertionError("not a crash")):
+            self.assertEqual(gpui.crash_stack("x.exe", 1, 0xC0000005), "")
+            with patch.object(gpui, "crash_dumps", self.scratch):
+                self.assertEqual([gpui.crash_stack("x.exe", 1, code) for code in (0, 1, 101)], ["", "", ""])
+                for code in (0xC0000005, 0xC0000409, 0x80000003, 0x40000015):
+                    self.assertIn("CRASHED", gpui.crash_stack("x.exe", 1, code))
+        for platform, github in (("linux", "true"), ("darwin", "true"), ("win32", ""), ("win32", "false")):
+            with patch.object(gpui.sys, "platform", platform), patch.dict(os.environ, {"GITHUB_ACTIONS": github}), \
+                    patch.object(gpui.tempfile, "mkdtemp", side_effect=AssertionError("someone's own computer")), \
+                    gpui.keep_crash_dumps():
+                self.assertIsNone(gpui.crash_dumps)
+
+    def test_every_dump_is_deleted_when_the_run_ends(self):
+        registry, windows = MagicMock(), MagicMock()
+        windows.windll.kernel32.GetErrorMode.return_value = 3
+        registry.DeleteValue.side_effect = [FileNotFoundError("already gone"), None, None]
+        with patch.dict(sys.modules, winreg=registry, ctypes=windows), patch.object(gpui.sys, "platform", "win32"), \
+                patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "RUNNER_TEMP": str(self.scratch)}), \
+                self.assertRaisesRegex(ValueError, "a test failed"), gpui.keep_crash_dumps():
+            folder = gpui.crash_dumps
+            (folder / "a-child-of-a-test.exe.5.dmp").write_bytes(b"planted-secret")
+            raise ValueError("a test failed")
+        windows.windll.kernel32.SetErrorMode.assert_called_once_with(1)
+        self.assertEqual(
+            [call.args[1] for call in registry.DeleteValue.call_args_list],
+            [call.args[1] for call in registry.SetValueEx.call_args_list],
+        )
+        self.assertEqual((gpui.crash_dumps, folder.exists()), (None, False))
+
+    def test_encoded_constants_are_not_part_of_a_rust_name(self):
+        for name, readable in (
+            ("_RINvCs1_4demo4fillKj10_KpKRe616263_KB2_Kan5_E", "demo::fill"),
+            ("_RINvC4demo4fillL0_G1_NtB2_4ItemE", "demo::fill::Item"),
+            ("_RINvC4demo4fillAhj10_E", "_RINvC4demo4fillAhj10_E"),
+            ("ZSTD_compress", "ZSTD_compress"),
+        ):
+            self.assertEqual(gpui.readable_name(name), readable)
+
+    def test_a_crash_is_part_of_the_failed_tests_output(self):
+        command = [sys.executable, "-c", "print('said before')"]
+        options = {"cwd": gpui.REPO, "env": os.environ.copy(), "timeout": 30, "label": "crash"}
+        with patch.object(gpui, "crash_stack", return_value="\nCRASHED\n") as looked:
+            _, output = gpui.run_logged(command, **options)
+            with contextlib.redirect_stdout(io.StringIO()) as shown:
+                gpui.run_logged(command, capture_output=False, **options)
+        self.assertRegex(output, r"said before\s+CRASHED")
+        self.assertIn("CRASHED", shown.getvalue())
+        self.assertEqual(looked.call_args.args[0], sys.executable)
+
     def test_a_slow_look_at_earlier_resets_counts_against_the_test_deadline(self):
         order = []
         with (
@@ -4344,7 +4479,7 @@ class RunnerTest(unittest.TestCase):
     def test_macos_app_builds_one_target_and_dispatches_each_case_in_its_own_process(self):
         directory = gpui.REPO / "crates/ardia-app/tests/macos_harnesses"
         names = sorted(path.stem for path in directory.glob("*.rs") if path.name != "main.rs")
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 11)
         self.assertEqual(list(gpui.MACOS_APP_CASES), names)
         dispatch = (directory / "cases/mod.rs").read_text()
         self.assertCountEqual(re.findall(r'Some\("(\w+)"\) => \1::run\(\)', dispatch), names)

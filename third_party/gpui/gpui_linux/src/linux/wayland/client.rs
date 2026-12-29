@@ -2989,10 +2989,15 @@ impl WaylandConnection {
         inner(active_window.map(|aw| aw.surface()))
     }
 
-    pub(crate) fn picker_opened(&self) -> Option<crate::linux::open_pickers::OpenPicker> {
+    pub(crate) fn open_picker(
+        &self,
+    ) -> Result<
+        Option<crate::linux::open_pickers::OpenPicker>,
+        crate::linux::open_pickers::PickerIsOpen,
+    > {
         let state = self.0.borrow();
-        let window = state.keyboard_focused_window.as_ref()?;
-        Some(window.pickers.opened())
+        let window = state.keyboard_focused_window.as_ref();
+        window.map(|window| window.pickers.open()).transpose()
     }
 }
 

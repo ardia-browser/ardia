@@ -754,7 +754,15 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(macos.env.CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS, "-C link-arg=-Wl,-no_deduplicate");
   const gpuiJobs = YAML.parse(workflow("gpui.yml")).jobs;
   const windows = gpuiJobs["windows-build"];
-  assert.equal(windows.env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, "-C link-arg=/DEBUG:NONE");
+  assert.equal(windows.env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, "-C link-arg=/DEBUG:NONE -C link-arg=/DEBUG:SYMTAB");
+  assert.doesNotMatch(JSON.stringify(windows.steps), /crash-dumps|\.dmp/, "a crash dump holds the whole environment, and anyone can download an artifact");
+  const uploads = windows.steps.filter((step) => step.uses?.startsWith("actions/upload-artifact@")).flatMap((step) => step.with.path.trim().split("\n"));
+  assert.ok(uploads.length > 0);
+  const cannotHoldDumps = (path) => /^\$\{\{ runner\.temp \}\}\/gpui-(?!crash)[\w.-]+$/.test(path.trim().replace(/\$\{\{ steps\.[\w.-]+ \}\}/g, "x"));
+  for (const path of uploads) assert.ok(cannotHoldDumps(path), `${path} could include a crash dump`);
+  for (const path of ["", "/", "/*", "/gpui-*", "/gpui-crash-dumps-x", "/gpui-x/..", "/gpui-x/../gpui-crash-dumps-x", "/gpui-[c]rash-dumps-x", "/gpui-${{ env.X }}"]) {
+    assert.ok(!cannotHoldDumps("${{ runner.temp }}" + path), path);
+  }
   assert.equal(windows.env.CARGO_PROFILE_DEV_OPT_LEVEL, "0");
   assert.equal(windows.env.CARGO_PROFILE_DEV_CODEGEN_UNITS, "128");
   assert.equal(gpuiJobs.linux.env.CARGO_PROFILE_DEV_OPT_LEVEL, "0");

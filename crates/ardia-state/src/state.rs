@@ -793,6 +793,11 @@ impl BrowserState {
             .unwrap_or(self.settings.tab_layout)
     }
 
+    pub fn letter_tiles(&self) -> bool {
+        use crate::settings::MinimalismPinnedIcons::Letters;
+        self.settings.minimalism_mode && self.settings.minimalism_pinned_icons == Letters
+    }
+
     pub fn minimalism_in(&self, window: &str) -> bool {
         self.settings.minimalism_mode
             && self

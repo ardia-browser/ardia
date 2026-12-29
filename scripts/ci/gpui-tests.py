@@ -1,4 +1,5 @@
 import argparse
+import bisect
 from collections import Counter
 import concurrent.futures
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -93,6 +94,7 @@ MACOS_APP_CASES = (
     "native_windows",
     "password_popover",
     "quit_question_attached",
+    "translation_errors",
     "webkit_exit_teardown",
     "webkit_native",
     "webkit_tab_stores",
@@ -246,8 +248,6 @@ LIBTEST_WAITING_TESTS = (
 )
 LIBTEST_SINGLETON_WEIGHTS = (
     ("stateright_adapters::model::pinned_peers", 630),
-    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 630),
-    ("tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it", 470),
     ("tests::closed_tab_page_focus::no_control_on_an_internal_page_", 410),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 380),
     ("tests::top_apps_boundary::a_row_swept_across_", 370),
@@ -267,6 +267,8 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::motion_check::folds_keep_drawing_when_only_their_own_frame_requests_drive_them", 250),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_reveal_in_the_sidebar", 240),
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_", 210),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_outer_folds_with_the_active_tab_", 210),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_inner_folds_in_the_sidebar", 210),
     ("tests::config_matrix::a_motion_case_never_runs_", 200),
     ("fast::tests::layers_oracle::accessibility_trees_built_through_scroll_layers_", 200),
     (CONTROL_WRITE_ORDERINGS, 190),
@@ -277,6 +279,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::window_buttons::linux_window_buttons_leave_the_page_with_", 170),
     ("adapters::history::same_page_tests::no_order_of_visits_", 170),
     ("coordinator::quit::saving::tests::answers::a_yes_that_waits_for_a_rejected_update_", 170),
+    ("tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it_", 160),
     ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 160),
     ("tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale", 160),
     ("tests::split_panels::every_panel_keeps_its_size_", 160),
@@ -1969,6 +1972,135 @@ def gpu_resets(earlier):
     return "\n".join(told) or f"no new GPU reset report from macOS within {wait.seconds:.0f} s"
 
 
+CRASH_DUMPS_KEY = r"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
+CRASH_DEBUGGER = Path("C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe")
+CRASH_DEBUGGER_TIMEOUT = 60
+CRASH_DUMP_BYTES = 64 << 20
+CRASH_ROWS = 120
+CRASH_COMMANDS = ".exr -1;.ecxr;r rip;kn 40;.echo other threads;~*r rip;~*kn 10;lm o;q"
+CRASH_FRAME = re.compile(r"^([0-9a-f]{2}) [0-9a-f`]+ ([0-9a-f`]+)\s+(\S.*)$")
+CRASH_CODES_BELOW_ERRORS = (0x80000003, 0x40000015)
+RUST_NAME_PART = re.compile(r"s[0-9A-Za-z]*_(?=\d)|[BGL][0-9A-Za-z]*_|K(?:Re|[a-z]n?)[0-9a-f]*_|(\d+)_?")
+crash_dumps = None
+
+
+@contextmanager
+def keep_crash_dumps():
+    global crash_dumps
+    if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
+        yield
+        return
+    import ctypes
+    import winreg
+    no_crash_reports = 2
+    folder = Path(tempfile.mkdtemp(prefix="gpui-crash-dumps-", dir=os.environ.get("RUNNER_TEMP")))
+    access = winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY
+    values = {"DumpFolder": (winreg.REG_EXPAND_SZ, str(folder)), "DumpType": (winreg.REG_DWORD, 1), "DumpCount": (winreg.REG_DWORD, 10)}
+    try:
+        with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, CRASH_DUMPS_KEY, access=access) as key:
+            for name, (kind, value) in values.items():
+                winreg.SetValueEx(key, name, 0, kind, value)
+        ctypes.windll.kernel32.SetErrorMode(ctypes.windll.kernel32.GetErrorMode() & ~no_crash_reports)
+        crash_dumps = folder
+        yield
+    finally:
+        crash_dumps = None
+        with suppress(OSError), winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, CRASH_DUMPS_KEY, access=access) as key:
+            for name in values:
+                with suppress(OSError):
+                    winreg.DeleteValue(key, name)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def readable_name(name):
+    if not name.startswith("_R"):
+        return name
+    parts, at = [], 2
+    while at < len(name):
+        if name[at] == "A":
+            return name
+        found = RUST_NAME_PART.match(name, at)
+        at = found.end() if found else at + 1
+        if found and found[1]:
+            parts.append(name[at:at + int(found[1])])
+            at += int(found[1])
+    return "::".join(filter(None, parts)) or name
+
+
+def program_symbols(exe):
+    data = Path(exe).read_bytes()
+
+    def number(at, size):
+        return int.from_bytes(data[at:at + size], "little")
+
+    header = number(0x3C, 4) + 4
+    sections, table, count, optional = number(header + 2, 2), number(header + 8, 4), number(header + 12, 4), number(header + 16, 2)
+    starts = [number(header + 20 + optional + 40 * index + 12, 4) for index in range(sections)]
+    names = table + 18 * count
+    symbols, index = [], 0
+    while table and index < count:
+        at = table + 18 * index
+        index += 1 + data[at + 17]
+        section = number(at + 12, 2)
+        if not 1 <= section <= sections:
+            continue
+        name = at if number(at, 4) else names + number(at + 4, 4)
+        end = data.find(b"\0", name, at + 8 if name == at else len(data))
+        symbols.append((starts[section - 1] + number(at + 8, 4), data[name:end if end >= 0 else at + 8].decode(**UTF8_OUTPUT)))
+    return sorted(symbols)
+
+
+def crash_rows(said, symbols, module):
+    def number(text):
+        return int(text.replace("`", ""), 16)
+
+    base = re.search(rf"^([0-9a-f`]+) [0-9a-f`]+\s+{re.escape(module)}\s", said, re.MULTILINE)
+    crashed, _, others = said.partition("\nother threads")
+    rip = re.search(r"\brip=([0-9a-f]+)", crashed)
+    address, rows = number(rip[1]) if rip else None, []
+    starts = iter(re.findall(r"\brip=([0-9a-f]+)", others))
+    for line in said[max(0, said.find("ExceptionAddress:")):].splitlines():
+        if re.match(r"^\s*(?:ExceptionCode|Subcode|Parameter\[\d\]):", line):
+            rows.append(line.strip())
+        elif line.startswith("other threads"):
+            rows.append(line)
+        elif re.match(r"^[.#\s]*\d+\s+Id: ", line):
+            rows.append(line.split(" Suspend:")[0].strip())
+            address = number(next(starts, "0"))
+        elif frame := CRASH_FRAME.match(line):
+            number_of_frame, returns_to, place = frame.groups()
+            offset = address - number(base[1]) if base and address is not None else -1
+            at = bisect.bisect_right(symbols, (offset - (number_of_frame != "00"), "\U0010ffff")) - 1
+            if place.startswith((f"{module}!", f"{module}+")) and offset >= 0 and at >= 0:
+                place = f"{readable_name(symbols[at][1])[:160]}+{offset - symbols[at][0]:#x}"
+            rows.append(f"{number_of_frame} {place[:200]}")
+            address = number(returns_to)
+    return rows[:CRASH_ROWS]
+
+
+def crash_stack(exe, pid, code):
+    if crash_dumps is None or not code or code & 0xC0000000 != 0xC0000000 and code not in CRASH_CODES_BELOW_ERRORS:
+        return ""
+    exe = Path(exe)
+    dump = crash_dumps / f"{exe.name}.{pid}.dmp"
+    try:
+        if dump.stat().st_size > CRASH_DUMP_BYTES:
+            raise ValueError(f"the dump has {dump.stat().st_size} bytes")
+        said = subprocess.run(
+            [str(CRASH_DEBUGGER), "-z", str(dump), "-c", CRASH_COMMANDS],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True,
+            timeout=TEST_DEADLINE.remaining(CRASH_DEBUGGER_TIMEOUT), **UTF8_OUTPUT,
+        ).stdout
+        rows = crash_rows(said, program_symbols(exe), exe.stem.replace("-", "_"))
+        found = "\n".join(rows) or "the debugger named no function"
+    except (MemoryError, OSError, ValueError, IndexError, subprocess.SubprocessError) as error:
+        found = f"its stack can't be read: {error}"
+    finally:
+        with suppress(OSError):
+            dump.unlink()
+    return f"\nCRASHED with {code:#010x}, {exe.name} ({pid}):\n{found}\n"
+
+
 def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancelled=None):
     looks_for_resets = sys.platform == "darwin" and bool(os.environ.get("CI"))
     earlier_resets = recent_gpu_resets(gpu_reset_budget()) if looks_for_resets else set()
@@ -2001,9 +2133,11 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancel
                         print(notice, flush=True)
                 print(f"Output from {label} ({process.pid}):\n{output}", flush=True)
             raise
+        crash = crash_stack(command[0], process.pid, code)
         if log is None:
+            print(crash, end="", flush=True)
             return code, ""
-        output = read_log(log)
+        output = read_log(log) + crash
         if code and GPU_HANG in output and looks_for_resets:
             output += f"\n{gpu_resets(earlier_resets)}\n"
         return code, output
@@ -4880,16 +5014,17 @@ def dispatch(args):
             prune_stale=args.prune_stale_executables,
         )
     elif args.command == "windows" and args.in_place:
-        run_windows_in_place(
-            [c for c in args.crates.split(",") if c],
-            args.report.resolve(),
-            portable_packages=[c for c in args.portable_crates.split(",") if c],
-            run_harnesses=args.harnesses,
-            gpui_windows_checks=args.gpui_windows_checks,
-            unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
-            prune_stale=args.prune_stale_executables,
-            full_windows=args.full_windows,
-        )
+        with keep_crash_dumps():
+            run_windows_in_place(
+                [c for c in args.crates.split(",") if c],
+                args.report.resolve(),
+                portable_packages=[c for c in args.portable_crates.split(",") if c],
+                run_harnesses=args.harnesses,
+                gpui_windows_checks=args.gpui_windows_checks,
+                unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
+                prune_stale=args.prune_stale_executables,
+                full_windows=args.full_windows,
+            )
     elif args.command == "windows":
         if args.unify_crates or args.prune_stale_executables or args.full_windows:
             raise ValueError("--unify-crates, --prune-stale-executables and --full-windows need --in-place")

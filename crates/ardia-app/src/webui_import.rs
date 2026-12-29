@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use crate::sync_engine::store::durable::{Durable, RealFs, write_atomic};
+mod moves;
+
+use moves::{Moves, real_sealed_folders, sync_folders};
 
 pub const MARKER_FILE: &str = "linux-webui-imported.json";
 pub const MOVING_FILE: &str = "linux-webui-import.moving";
@@ -90,6 +92,16 @@ impl Earlier {
 
     fn carries(&self, name: &str) -> bool {
         name == self.session || (name != WEBUI_SESSION && importable(name))
+    }
+
+    fn places(&self, name: &str) -> bool {
+        name == SESSION
+            || (name != WEBUI_SESSION && importable(name))
+            || name.split_once('/').is_some_and(|(folder, file)| {
+                self.sealed.contains(&folder)
+                    && file.ends_with(".dpapi")
+                    && !file.contains(['/', '\\'])
+            })
     }
 
     fn target_name<'a>(&self, name: &'a str) -> &'a str {
@@ -193,6 +205,9 @@ pub fn import_with(
         let _ = std::fs::remove_file(&moving);
         return Ok(Imported::AlreadyImported);
     }
+    if let Some(resumed) = resume(earlier, data_dir, hook) {
+        return resumed;
+    }
     let interrupted = std::fs::symlink_metadata(&moving).is_ok();
     let failed = |problem| {
         if interrupted {
@@ -242,30 +257,76 @@ pub fn import_with(
             data_dir.display()
         ))));
     }
-    for folder in earlier.sealed {
-        let at = data_dir.join(folder);
-        if std::fs::symlink_metadata(&at).is_ok() && !crate::adopt::real_dir(&at).map_err(failed)? {
-            return Err(failed(invalid(format!(
-                "{} isn't a real folder",
-                at.display()
-            ))));
+    real_sealed_folders(earlier, data_dir).map_err(failed)?;
+    let staging = data_dir.join(earlier.staging);
+    let files = match stage(earlier, engine_dir, data_dir, &staging) {
+        Ok(files) => files,
+        Err(problem) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(failed(problem));
+        }
+    };
+    let mut in_the_way = Vec::new();
+    for name in &files {
+        if there(&data_dir.join(name)).map_err(failed)? {
+            in_the_way.push(name.clone());
         }
     }
-    let staging = data_dir.join(earlier.staging);
-    let imported = match stage(earlier, engine_dir, data_dir, &staging) {
-        Ok(targets) => install(
-            earlier,
-            data_dir,
-            &staging,
-            &targets,
-            stamp,
-            interrupted,
-            hook,
-        ),
-        Err(problem) => Err(failed(problem)),
+    let moves = Moves {
+        stamp: stamp as u64,
+        files,
+        in_the_way,
+        undoable: !interrupted,
     };
-    let _ = std::fs::remove_dir_all(&staging);
-    imported
+    if let Err(problem) = moves.save(earlier, data_dir) {
+        if !interrupted {
+            let _ = std::fs::remove_file(&moving);
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+        return Err(failed(problem));
+    }
+    moves.run(earlier, data_dir, false, hook)
+}
+
+pub fn resume(
+    earlier: &Earlier,
+    data_dir: &Path,
+    hook: Hook<'_>,
+) -> Option<Result<Imported, Failure>> {
+    if earlier.has_valid_marker(data_dir) {
+        return None;
+    }
+    let moves = match Moves::read(earlier, data_dir) {
+        Ok(moves) => moves?,
+        Err(problem) => return Some(Err(Failure::Unfinished(problem))),
+    };
+    match moves.whole(earlier, data_dir) {
+        Ok(true) => return Some(moves.run(earlier, data_dir, true, hook)),
+        Ok(false) => {}
+        Err(problem) => return Some(Err(Failure::Unfinished(problem))),
+    }
+    if !moves.undoable {
+        return None;
+    }
+    let mut step = 0;
+    let mut next = || {
+        step += 1;
+        hook(step)
+    };
+    match moves.undo(earlier, data_dir, &mut next) {
+        Ok(()) => log::warn!("a stopped import lost a copy, so everything was put back"),
+        Err(problem) => return Some(Err(Failure::Unfinished(problem))),
+    }
+    None
+}
+
+fn there(path: &Path) -> std::io::Result<bool> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(problem) if matches!(problem.kind(), NotFound | NotADirectory) => Ok(false),
+        Err(problem) => Err(problem),
+    }
 }
 
 fn stage(
@@ -326,7 +387,7 @@ fn stage(
         )?;
     }
     stamp_session(&staging.join(SESSION))?;
-    RealFs.fsync_dir(staging)?;
+    sync_folders(earlier, staging)?;
     Ok(names
         .iter()
         .map(|name| earlier.target_name(name).to_owned())
@@ -350,10 +411,6 @@ fn copy_bounded(
     copy.sync_all()
 }
 
-fn make_parent(path: &Path) -> std::io::Result<()> {
-    path.parent().map_or(Ok(()), std::fs::create_dir_all)
-}
-
 fn stamp_session(path: &Path) -> std::io::Result<()> {
     let mut bytes = std::fs::read(path)?;
     let mut session: serde_json::Value = serde_json::from_slice(&bytes)
@@ -372,85 +429,6 @@ fn stamp_session(path: &Path) -> std::io::Result<()> {
                 "this app wouldn't open the earlier session ({problem})"
             ))
         })
-}
-
-fn install(
-    earlier: &Earlier,
-    data_dir: &Path,
-    staging: &Path,
-    targets: &[String],
-    stamp: u128,
-    interrupted: bool,
-    hook: Hook<'_>,
-) -> Result<Imported, Failure> {
-    let moving = data_dir.join(earlier.moving);
-    let in_the_way: Vec<&String> = targets
-        .iter()
-        .filter(|name| std::fs::symlink_metadata(data_dir.join(name)).is_ok())
-        .collect();
-    let mut kept_aside = None;
-    let mut moved = 0;
-    let installed = (|| {
-        let mut step = 0;
-        let mut next = || {
-            step += 1;
-            hook(step)
-        };
-        if !interrupted {
-            crate::adopt::create_new(&moving)?.sync_all()?;
-        }
-        if !in_the_way.is_empty() {
-            let (backups, _) = crate::adopt::backups_folder(data_dir)?;
-            let aside = backups.join(format!("{}{stamp}", earlier.kept_aside));
-            std::fs::create_dir(&aside)?;
-            RealFs.fsync_dir(&backups)?;
-            kept_aside = Some(aside);
-        }
-        RealFs.fsync_dir(data_dir)?;
-        if let Some(aside) = &kept_aside {
-            for name in &in_the_way {
-                next()?;
-                make_parent(&aside.join(name))?;
-                std::fs::rename(data_dir.join(name), aside.join(name))?;
-                moved += 1;
-            }
-            RealFs.fsync_dir(aside)?;
-        }
-        for name in targets {
-            next()?;
-            make_parent(&data_dir.join(name))?;
-            std::fs::rename(staging.join(name), data_dir.join(name))?;
-            moved += 1;
-        }
-        RealFs.fsync_dir(data_dir)?;
-        let marker = serde_json::json!({
-            "version": 1,
-            "importedAt": stamp as u64,
-            "files": targets,
-            "keptAside": kept_aside.as_ref().map(|_| format!("{}/{}{stamp}", crate::adopt::BACKUPS_DIR, earlier.kept_aside)),
-            "app": crate::cli::current_app_version(),
-        });
-        next()?;
-        write_atomic(
-            &RealFs,
-            data_dir,
-            earlier.marker,
-            &serde_json::to_vec_pretty(&marker)?,
-        )?;
-        std::fs::remove_file(&moving)?;
-        next()
-    })();
-    match installed {
-        Ok(()) => Ok(Imported::Done {
-            files: targets.len(),
-            kept_aside,
-        }),
-        Err(problem) if moved == 0 && !interrupted => {
-            let _ = std::fs::remove_file(&moving);
-            Err(Failure::Untouched(problem))
-        }
-        Err(problem) => Err(Failure::Unfinished(problem)),
-    }
 }
 
 pub fn has_valid_marker(data_dir: &Path) -> bool {
@@ -495,28 +473,29 @@ fn import_earlier(
             config.data_dir.display()
         ))
     };
-    let Some(root) = root else {
-        if std::fs::symlink_metadata(config.data_dir.join(earlier.moving)).is_ok()
-            && !earlier.has_valid_marker(&config.data_dir)
-        {
-            return stopped(Failure::Unfinished(invalid(format!(
-                "the earlier {app} app's profile is gone"
-            ))));
-        }
-        return Ok(());
+    let data_dir = &config.data_dir;
+    let source = root.map_or_else(
+        || "the copies an earlier start prepared".to_owned(),
+        |root| earlier.documents_of(root).display().to_string(),
+    );
+    let imported = match root {
+        Some(root) => import_with(earlier, root, data_dir, crate::adopt::now_ms(), &|_| Ok(())),
+        None => match resume(earlier, data_dir, &|_| Ok(())) {
+            Some(resumed) => resumed,
+            None if there(&data_dir.join(earlier.moving)).unwrap_or(true)
+                && !earlier.has_valid_marker(data_dir) =>
+            {
+                Err(Failure::Unfinished(invalid(format!(
+                    "the earlier {app} app's profile is gone"
+                ))))
+            }
+            None => return Ok(()),
+        },
     };
-    let source = earlier.documents_of(root);
-    match import_with(
-        earlier,
-        root,
-        &config.data_dir,
-        crate::adopt::now_ms(),
-        &|_| Ok(()),
-    ) {
+    match imported {
         Ok(Imported::Done { files, kept_aside }) => {
             log::info!(
-                "carried {files} documents of the earlier {app} app over from {}{}",
-                source.display(),
+                "carried {files} documents of the earlier {app} app over from {source}{}",
                 kept_aside
                     .map(|aside| format!(", keeping what was here in {}", aside.display()))
                     .unwrap_or_default()
@@ -527,8 +506,7 @@ fn import_earlier(
         Ok(Imported::AlreadyImported | Imported::NothingToImport) => Ok(()),
         Err(Failure::Untouched(problem)) => {
             log::error!(
-                "couldn't carry the earlier {app} app's documents over from {}; nothing changed and the next start tries again: {problem}",
-                source.display()
+                "couldn't carry the earlier {app} app's documents over from {source}; nothing changed and the next start tries again: {problem}"
             );
             count_for_start(config, IMPORT_FAILURES);
             Ok(())

@@ -692,11 +692,11 @@ impl<'a> Tx<'a> {
                     }
                 })
                 .map(|_| ()),
-            Action::SetTabIcon { tab, icon } => self
-                .edit_tab(&tab, Topics::TABS, false, |t| {
-                    t.custom_icon = icon.filter(|s| !s.is_empty())
-                })
-                .map(|_| ()),
+            Action::SetTabIcon { tab, icon } => {
+                let letter_tiles = self.s.letter_tiles();
+                let pick = |t: &mut Tab| crate::tile_letters::pick_icon(t, icon, letter_tiles);
+                self.edit_tab(&tab, Topics::TABS, false, pick).map(|_| ())
+            }
             Action::SetMuted { tab, muted } => self
                 .edit_tab(&tab, Topics::TABS, false, |t| t.muted = muted)
                 .map(|_| ()),

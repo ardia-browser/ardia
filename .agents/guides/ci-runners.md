@@ -260,6 +260,11 @@ execution environment.
   spent 30 seconds each on setup, and one NTFS test that takes under 5 seconds on Blacksmith took 41 to 50 there.
 - `GPUI Windows (x64)` runs the desktop harnesses one at a time, and up to two headless sweeps, while Cargo is still compiling
   (#18217). Tests that may open a window wait until the last harness ends.
+- When a test program in `GPUI Windows (x64)` dies with a native code such as `0xC0000409`, `gpui-tests.py` prints
+  `CRASHED with`, the reason and the functions each thread was in (#19048). Programs started from Git Bash inherit an error
+  mode without crash dumps, so the runner turns them back on; its `DLL not found` dialogs stay off, because they would wait
+  for a click. `/DEBUG:SYMTAB` gives the names; without `/DEBUG:NONE` before it, `lld-link` also writes a PDB (179 MB
+  for the app). Never upload a dump: it holds the process's whole environment, and anyone can download this repo's artifacts.
 - `windows-build` and `windows.yml`'s x64 build compile incrementally, except in a release. On 8 vCPUs an `ardia-state` edit
   rebuilds the tests in 30 seconds instead of 102 and the app in 19 instead of 68. Saves keep the state of the slowest
   crates in `target/windows-incremental`, because `rust-cache-save` deletes every `incremental` folder.

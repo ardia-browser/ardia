@@ -793,6 +793,20 @@ impl Browser {
     }
 }
 
+pub fn a11y_focus(browser: &Browser, cx: &mut TestAppContext) -> (gpui::accesskit::Role, String) {
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+    browser.redraw(cx);
+    browser.update(cx, |_, window, _| {
+        let tree = window.a11y_tree_for_tests().expect("an accessibility tree");
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .expect("the focused node is in the tree");
+        (node.role(), node.label().unwrap_or_default().to_owned())
+    })
+}
+
 pub fn outlast_page_focus_wait(cx: &mut TestAppContext) {
     cx.executor().advance_clock(
         crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW

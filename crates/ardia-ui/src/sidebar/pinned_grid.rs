@@ -25,7 +25,7 @@ use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*,
 };
 
-use ardia_state::settings::{MinimalismPinnedIcons, SelectedTopApp};
+use ardia_state::settings::SelectedTopApp;
 use ardia_state::unread::tab_unread;
 
 use crate::look::Look;
@@ -670,12 +670,12 @@ fn tile(
         width,
     );
     let marks = row_look::row_marks(c.state, tab);
-    let glyph = if quiet && c.state.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos
-    {
+    let letters = crate::sidebar::tile_letters::letters_drawn(c.state, tab).filter(|_| quiet);
+    let glyph = if let Some(letters) = letters {
         letter_face(
             c.look,
             tokens,
-            crate::sidebar::tile_letters::tile_letters_of(tab),
+            letters,
             width,
             lit_face,
             tab.page.is_asleep(),

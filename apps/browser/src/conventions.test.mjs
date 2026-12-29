@@ -470,6 +470,19 @@ function countInShell(part, count, depth = 0) {
   return found;
 }
 
+const ENDS_WHAT_KEEPS_RUNNING = "scripts/lib/end-soon.mjs";
+const processExits = ({ code, regexes }) => [...blank(code, regexes).matchAll(/(?<![\w$.])process\s*\.\s*exit\s*\(/g)].length;
+
+const NODE_EVAL = /(?:\bnode|\$\{?\w+\}?)"?(?:[ \t]+-[^\s'"]+)*?[ \t]+(?:-e|--eval|-p|-pe|--print)[ \t]+(?:'([^']*)'|"((?:\\[\s\S]|[^"\\])*)")/g;
+const NODE_HEREDOC = /\bnode\b[^\n]*<<-?[ \t]*(["']?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g;
+
+function nodeCodeInShell(text) {
+  return [
+    ...[...text.matchAll(NODE_EVAL)].map(([, plain, quoted]) => plain ?? quoted.replace(/\\(["$`\\])/g, "$1")),
+    ...[...text.matchAll(NODE_HEREDOC)].map((match) => match[3]),
+  ];
+}
+
 function houseRules(path, src, lang, parts, add, markers) {
   if (CHECKER_FILES.has(path)) return;
   if (!NO_SLEEP_RULE.test(path)) {
@@ -491,7 +504,12 @@ function houseRules(path, src, lang, parts, add, markers) {
       add("exit-output", path, jsOutputReadAtExit(part.code, part.codeAndStrings));
     }
   }
-  if (!TEST_FILE.test(path)) for (const part of parts) if (part.lang === "js") add("process-exit", path, [...blank(part.code, part.regexes).matchAll(/(?<![\w$.])process\s*\.\s*exit\s*\(/g)].length);
+  if (!TEST_FILE.test(path) && path !== ENDS_WHAT_KEEPS_RUNNING) {
+    for (const part of parts) {
+      if (part.lang === "js") add("process-exit", path, processExits(part));
+      if (part.lang === "shell") for (const text of nodeCodeInShell(part.codeAndStrings)) add("process-exit", path, processExits(scanFile(text, "js", { embedded: true })));
+    }
+  }
   for (const part of parts) {
     if (part.lang !== "shell") continue;
     add("mkdir-lock", path, countInShell(part, shellMkdirLocks));
@@ -925,6 +943,25 @@ if (ARGS.includes("--expired")) {
     assert.equal(exits("scripts/hello.mjs", 'process.exitCode = 1;\nprocess.on("exit", done);\nconst text = "process.exit(1)";\nconst matcher = /process.exit(1)/;\nmy.process.exit(1);\n'), 0);
     assert.equal(exits("scripts/hello.mjs", "if (/^a$/.test(b)) process.exit(1);\n"), 1);
     assert.equal(exits("scripts/hello.test.mjs", "process.exit(0);\n"), 0);
+    assert.equal(exits(ENDS_WHAT_KEEPS_RUNNING, "process.exit(0);\n"), 0);
+    const shell = (body) => exits("scripts/hello.sh", `${body}\n`);
+    for (const body of [
+      "node -e 'if (bad) process.exit(1);' <in",
+      'node --no-warnings --eval "process.exit(\\"$a\\" ? 0 : 1)"',
+      '"$node" -p "process.exit(1)"',
+      "node --input-type=module - <<'JS'\nprocess.exit(1);\nJS",
+      "cat <<'BASH'\nnode -e 'process.exit(1)'\nBASH",
+    ]) assert.equal(shell(body), 1, body);
+    for (const body of [
+      "# node -e 'process.exit(1)'",
+      "printf '%s\\n' 'process.exit(1)'",
+      "node -e 'console.log(\"process.exit(1)\")'",
+      'node -e "console.log(\\"process.exit(1)\\")"',
+      "node -e 'const a = /process.exit(1)/;'",
+      "grep -e 'process.exit(1)' a",
+      "node -e 'process.exitCode = 1'",
+    ]) assert.equal(shell(body), 0, body);
+    assert.equal(exits(".github/workflows/hello.yml", 'jobs:\n  a:\n    steps:\n      - run: node -e "process.exit(1)"\n'), 1);
   });
   test("a shell lock taken with a bare mkdir counts, since a SIGKILLed holder leaves it behind (#12194)", () => {
     const locks = (src) => violationsOf("scripts/hello.sh", `#!/bin/bash\n${src}`)["mkdir-lock"] ?? 0;

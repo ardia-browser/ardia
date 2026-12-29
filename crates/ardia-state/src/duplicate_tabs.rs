@@ -472,6 +472,23 @@ mod tests {
     }
 
     #[test]
+    fn empty_url_tabs_are_grouped_and_the_selected_copy_stays() {
+        let (store, window, ids) = store_with(&["", "", ""]);
+        store
+            .dispatch(Action::ActivateTab {
+                tab: ids[1].clone(),
+            })
+            .expect("activate");
+        let state = store.snapshot();
+        let duplicates = duplicate_tab_ids(&state, window.as_str());
+        assert_eq!(duplicates.len(), 3);
+        assert!(duplicates.contains(&ids[0]));
+        assert!(duplicates.contains(&ids[2]));
+        assert!(!duplicates.contains(&ids[1]));
+        assert!(has_duplicate_tabs(&state, window.as_str()));
+    }
+
+    #[test]
     fn a_pinned_copy_holds_the_page_and_its_loose_copies_close() {
         let (store, window, ids) =
             store_with(&["https://a.test/", "https://a.test/", "https://c.test/"]);

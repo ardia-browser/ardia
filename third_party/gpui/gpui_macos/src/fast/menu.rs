@@ -120,7 +120,7 @@ fn with_callback<S, C: ?Sized, R>(
 mod tests;
 
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, runtime::NSObject, sel};
-use objc2_app_kit::{NSApplication, NSImage, NSMenu, NSMenuItem};
+use objc2_app_kit::{NSApplication, NSEvent, NSImage, NSMenu, NSMenuItem, NSWindow};
 use objc2_foundation::{NSPoint, NSString};
 use std::cell::Cell;
 
@@ -157,6 +157,59 @@ pub fn present_popup(menu: &NSMenu, bounds: gpui::Bounds<gpui::Pixels>, selected
     );
     menu.setMinimumWidth(f64::from(f32::from(bounds.size.width)));
     menu.popUpMenuPositioningItem_atLocation_inView(item.as_deref(), point, Some(&view));
+}
+
+fn anchor_window<W>(
+    under_pointer: Option<W>,
+    key: impl FnOnce() -> Option<W>,
+    on_active_space: impl FnOnce(&W) -> bool,
+) -> Option<W> {
+    under_pointer.or_else(|| key().filter(on_active_space))
+}
+
+pub fn present_popup_at_pointer(menu: &NSMenu) {
+    let app = NSApplication::sharedApplication(menu.mtm());
+    let pointer = NSEvent::mouseLocation();
+    let under_pointer =
+        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(pointer, 0, menu.mtm());
+    let window = anchor_window(
+        app.windowWithWindowNumber(under_pointer),
+        || app.keyWindow(),
+        |window| window.isOnActiveSpace(),
+    );
+    present_popup_from_window(menu, window.as_deref(), pointer);
+}
+
+pub fn present_popup_from_window(menu: &NSMenu, window: Option<&NSWindow>, pointer: NSPoint) {
+    let anchor = window.and_then(|window| {
+        let view = window.contentView()?;
+        let location = view.convertPoint_fromView(window.convertPointFromScreen(pointer), None);
+        Some((view, location))
+    });
+    let (view, location) = match anchor {
+        Some((view, location)) => (Some(view), location),
+        None => (None, pointer),
+    };
+    menu.popUpMenuPositioningItem_atLocation_inView(None, location, view.as_deref());
+}
+
+#[test]
+fn a_menu_at_the_pointer_takes_the_window_under_it_before_the_key_window() {
+    for (under_pointer, key, expected) in [
+        (Some("clicked"), Some("key"), Some("clicked")),
+        (None, Some("key"), Some("key")),
+        (None, Some("key elsewhere"), None),
+        (None, None, None),
+    ] {
+        assert_eq!(
+            anchor_window(
+                under_pointer,
+                || key,
+                |window| !window.ends_with("elsewhere")
+            ),
+            expected
+        );
+    }
 }
 
 #[test]

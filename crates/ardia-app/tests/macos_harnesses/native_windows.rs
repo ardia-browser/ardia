@@ -1139,6 +1139,48 @@ mod macos {
         close(drop_native);
     }
 
+    fn a_menu_at_the_pointer_opens_from_its_window(run: &mut Run) {
+        use objc2::runtime::NSObjectProtocol;
+        use objc2::{ClassType, MainThreadOnly, define_class};
+        use objc2_app_kit::{NSMenu, NSMenuItem, NSView, NSWindow};
+
+        static OPENED: std::sync::Mutex<Option<(usize, f64, f64)>> = std::sync::Mutex::new(None);
+
+        define_class!(
+            #[unsafe(super(NSMenu))]
+            #[thread_kind = MainThreadOnly]
+            #[name = "ArdiaNativeTestViewNotingMenu"]
+            struct ViewNotingMenu;
+
+            impl ViewNotingMenu {
+                #[unsafe(method(popUpMenuPositioningItem:atLocation:inView:))]
+                fn open(&self, _: Option<&NSMenuItem>, at: NSPoint, view: Option<&NSView>) -> bool {
+                    let view = view.map_or(0, |view| std::ptr::from_ref(view) as usize);
+                    *OPENED.lock().unwrap() = Some((view, at.x, at.y));
+                    false
+                }
+            }
+
+            unsafe impl NSObjectProtocol for ViewNotingMenu {}
+        );
+
+        let owner = window(120.0, 140.0, 200.0, 200.0, 0);
+        let origin = frame(owner).origin;
+        let menu: Retained<ViewNotingMenu> = unsafe { msg_send![ViewNotingMenu::class(), new] };
+        gpui_macos::present_popup_from_window(
+            &menu,
+            Some(unsafe { &*owner.cast::<NSWindow>() }),
+            NSPoint::new(origin.x + 50.0, origin.y + 60.0),
+        );
+        let content: *mut NSView = unsafe { msg_send![owner, contentView] };
+        run.check(
+            "a menu at the pointer opens from its window's view, at the pointer",
+            *OPENED.lock().unwrap() == Some((content as usize, 50.0, 60.0)),
+        );
+        close(owner);
+        drain_main_queue();
+    }
+
     pub fn run() -> i32 {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -1343,6 +1385,7 @@ mod macos {
         window_frames_released_on_close(&mut run);
         intro_cover(&mut run);
         hidden_page_shelves(&mut run);
+        a_menu_at_the_pointer_opens_from_its_window(&mut run);
 
         let _ = std::fs::remove_dir_all(&scratch);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());

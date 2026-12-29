@@ -1,0 +1,20 @@
+id: menu-opened-at-raw-pointer
+valid:
+  - |
+    fn popup(menu: &NSMenu, mtm: MainThreadMarker) {
+        let corner = fitted_at_pointer(menu, mtm);
+        menu.popUpMenuPositioningItem_atLocation_inView(None, corner, None);
+    }
+  - |
+    fn present(menu: &NSMenu, item: Option<&NSMenuItem>, point: NSPoint, view: &NSView) {
+        menu.popUpMenuPositioningItem_atLocation_inView(item, point, Some(view));
+    }
+invalid:
+  - |
+    fn popup(menu: &NSMenu) {
+        menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
+    }
+  - |
+    fn popup(menu: &NSMenu) {
+        let _ = unsafe { menu.popUpMenuPositioningItem_atLocation_inView(None, objc2_app_kit::NSEvent::mouseLocation(), None) };
+    }

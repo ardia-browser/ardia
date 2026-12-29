@@ -9,15 +9,15 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSControlStateValueOff, NSControlStateValueOn,
-    NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSWindow, NSWindowButton,
-    NSWorkspace,
+    NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSScreen, NSWindow,
+    NSWindowButton, NSWorkspace,
 };
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
     CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
     kCGColorSpaceSRGB,
 };
-use objc2_foundation::{NSDictionary, NSFileManager, NSSize, NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSFileManager, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
 use state::WindowId;
 use ui::NativeMenuItem;
@@ -434,7 +434,8 @@ pub fn popup(
     if let Some(bounds) = bounds {
         gpui_macos::present_popup(&menu, bounds, items.iter().position(|item| item.checked));
     } else {
-        menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
+        let corner = fitted_at_pointer(&menu, mtm);
+        menu.popUpMenuPositioningItem_atLocation_inView(None, corner, None);
     }
     let on_close = CHOSEN.with(Cell::get);
     crate::native_ui::after_menu_actions(
@@ -447,6 +448,39 @@ pub fn popup(
             answer(crate::native_ui::picked(&ids, chosen))
         }),
     );
+}
+
+fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
+    let pointer = NSEvent::mouseLocation();
+    let Some(visible) = visible_frame_at(pointer, mtm) else {
+        return pointer;
+    };
+    let size = menu.size();
+    let (x, y) = crate::native_ui::fitted_menu_corner(
+        (pointer.x, pointer.y),
+        (size.width, size.height),
+        crate::native_ui::ScreenRoom {
+            left: visible.origin.x,
+            bottom: visible.origin.y,
+            right: visible.origin.x + visible.size.width,
+            top: visible.origin.y + visible.size.height,
+        },
+    );
+    NSPoint::new(x, y)
+}
+
+fn visible_frame_at(point: NSPoint, mtm: MainThreadMarker) -> Option<NSRect> {
+    let contains = |frame: NSRect| {
+        point.x >= frame.origin.x
+            && point.x <= frame.origin.x + frame.size.width
+            && point.y >= frame.origin.y
+            && point.y <= frame.origin.y + frame.size.height
+    };
+    NSScreen::screens(mtm)
+        .iter()
+        .find(|screen| contains(screen.frame()))
+        .or_else(|| NSScreen::mainScreen(mtm))
+        .map(|screen| screen.visibleFrame())
 }
 
 pub fn file_icon_png(path: &str, points: f64) -> Option<Vec<u8>> {

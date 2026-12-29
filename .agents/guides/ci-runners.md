@@ -186,9 +186,9 @@ artifact, for at most 2 minutes, and downloads it again. If that fails too, the 
 On `windows-11-arm` the Defender exclusions don't finish when they start with the job, not even in 60 seconds. Repeated
 after the engine is ready they take about 30, so those jobs repeat them before they wait for the build.
 
-A release packs each installer once, with full compression, in `Windows GPUI (x64)` and `(arm64)`. Three `Windows GPUI
+A release packs each installer once, with full compression, in `Windows GPUI (x64)` and `(arm64)`. Four `Windows GPUI
 installer` jobs per CPU then download that `windows-release-<cpu>` artifact, compare it with its `.sha256` and run shards
-`1,6,7`, `2,5` and `3,4` on it (#16308). `windows-sign` waits for all six, so nothing unchecked is signed or
+`1,6,7`, `2`, `5` and `3,4` on it (#16308, #19195). `windows-sign` waits for all eight, so nothing unchecked is signed or
 published. `scripts/ci/windows-workflow-overlap.test.mjs` fails when a shard has no job.
 
 `GPUI macOS (native)` runs on 12 vCPU at $0.160/min so every ready pull request stays under 4 minutes (on 6 vCPU it took 246 s median / 295 s max, whereas warm 12-vCPU runs take ~114–140 s plus queue, keeping billed cost roughly neutral per run). The bundle stays on 6 vCPU: in #8593, packaging on 6 vCPU cut median billed units from 108 to 60 and added 0.3 minutes across eight runs per tier.

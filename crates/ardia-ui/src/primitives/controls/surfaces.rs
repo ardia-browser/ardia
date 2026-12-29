@@ -9,7 +9,7 @@ use gpui::{
 
 use super::BORDER_WIDTH;
 use crate::look::Palette;
-use crate::primitives::glass::GlassRole;
+use crate::primitives::glass::{CONTROL_FILL_SHARE, GlassRole};
 
 pub fn shadow(color: Hsla, y: f32, blur: f32) -> BoxShadow {
     BoxShadow {
@@ -101,6 +101,22 @@ pub fn surface(glass: bool, radius: f32, p: &Palette) -> gpui::Div {
     }
 }
 
+const PILL_LIGHT_INK_SHARE: f32 = 0.04;
+
+pub fn pill_fill(glass: bool, p: &Palette) -> Hsla {
+    match (glass, p.dark) {
+        (false, _) => p.theme_panel,
+        (true, true) => Hsla {
+            a: CONTROL_FILL_SHARE,
+            ..p.glass_panel_tint
+        },
+        (true, false) => Hsla {
+            a: PILL_LIGHT_INK_SHARE,
+            ..p.text
+        },
+    }
+}
+
 pub fn pill_surface(
     id: impl Into<ElementId>,
     glass: bool,
@@ -110,14 +126,21 @@ pub fn pill_surface(
     p: &Palette,
 ) -> gpui::Stateful<gpui::Div> {
     let (hover, pressed) = (p.row_hover, p.toolbar_pressed);
-    surface(glass, ardia_theme::tokens::capsule(height), p)
+    let pill = surface(glass, ardia_theme::tokens::capsule(height), p)
         .id(id)
         .h(px(height))
         .pl(px(leading))
         .pr(px(trailing))
-        .when(!glass, |this| {
-            this.hover(move |style| style.bg(hover))
-                .active(move |style| style.bg(pressed))
+        .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(pressed));
+    if !glass {
+        return pill;
+    }
+    pill.shadow(crate::primitives::glass::control_glass_shadow(p.dark).to_vec())
+        .shadow_outside_only()
+        .glass_surface(gpui::GlassSurfaceStyle {
+            tint: Some(pill_fill(glass, p)),
+            style: gpui::LiquidGlassStyle::Clear,
         })
 }
 
@@ -523,6 +546,19 @@ pub(crate) fn theme_panel_fill(treatment: &ardia_theme::WindowTreatment) -> gpui
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_glass_pill_is_never_whitened_in_light_or_heavy_in_dark() {
+        use ardia_state::persistence::session::{LoadOptions, SessionData};
+        let state =
+            ardia_state::BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        for appearance in [gpui::WindowAppearance::Light, gpui::WindowAppearance::Dark] {
+            let p = crate::look::Look::new(&state, "missing", appearance).p;
+            let tint = pill_fill(true, &p);
+            assert!(tint.a > 0. && tint.a <= CONTROL_FILL_SHARE, "{tint:?}");
+            assert!(tint.l < 0.5, "{appearance:?} lightens the glass: {tint:?}");
+        }
+    }
 
     #[test]
     fn tinted_shadows_scale_the_tint_by_the_level_for_each_appearance() {

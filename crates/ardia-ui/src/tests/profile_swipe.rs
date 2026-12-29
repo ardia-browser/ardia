@@ -648,21 +648,29 @@ fn a_showing_selected_row_pill_clips_to_the_sidebar_on_right_swipe(cx: &mut Test
         let expected_mask = sidebar.scale(scale);
         let max_right = f32::from(sidebar.right()) * scale + 1.0;
         let scene = window.rendered_scene();
-        assert!(
-            !scene.liquid_glass_regions.is_empty(),
-            "expected at least one sidebar glass region mid-swipe"
-        );
-        for region in &scene.liquid_glass_regions {
-            assert_ne!(
-                region.id, 0,
-                "sidebar glass region must carry a stable id: {region:?}"
+        let pills: Vec<_> = scene
+            .groups
+            .iter()
+            .filter_map(|group| group.surface)
+            .collect();
+        assert_eq!(pills.len(), 1, "the pill is one glass surface mid-swipe");
+        let glass = pills
+            .iter()
+            .map(|pill| (pill.id, pill.bounds, pill.content_mask))
+            .chain(
+                scene
+                    .liquid_glass_regions
+                    .iter()
+                    .map(|region| (region.id, region.bounds, region.content_mask)),
             );
-            assert_eq!(region.content_mask, expected_mask);
-            let visible = region.visible_bounds();
+        for (id, bounds, mask) in glass {
+            assert_ne!(id, 0, "sidebar glass must carry a stable id: {bounds:?}");
+            assert_eq!(mask, expected_mask);
+            let visible = bounds.intersect(&mask);
             if !visible.is_empty() {
                 assert!(
                     visible.right().0 <= max_right,
-                    "glass region leaked past sidebar right edge {max_right}: {visible:?}"
+                    "glass leaked past sidebar right edge {max_right}: {visible:?}"
                 );
             }
         }

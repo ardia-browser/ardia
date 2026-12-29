@@ -532,6 +532,9 @@ pub fn install(
     let mut shell = Shell::new(coordinator.clone(), mode);
     bind_launch_shortcuts(&coordinator, cx);
     coordinator.show_windows_before_tabs();
+    if Shell::new_windows_take_the_keyboard() {
+        coordinator.open_the_front_window_last();
+    }
     coordinator.start();
     let opened_first = shell.run_pump(cx);
     cx.spawn(async move |cx| pump::keep_pumping(shell, wakes, opened_first, cx).await)

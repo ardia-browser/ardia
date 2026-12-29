@@ -14,12 +14,17 @@ use std::time::{Duration, Instant};
 const LINK: &str = "https://handed.example/";
 const FREED_AFTER: Duration = Duration::from_millis(300);
 
+fn private(folder: &Path) {
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).expect("private");
+}
+
 fn private_folder(dir: &tempfile::TempDir) -> PathBuf {
+    private(dir.path());
     let folder = std::fs::canonicalize(dir.path())
         .expect("real")
         .join("data");
     std::fs::create_dir(&folder).expect("folder");
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("private");
+    private(&folder);
     folder
 }
 

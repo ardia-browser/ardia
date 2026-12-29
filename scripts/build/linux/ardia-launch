@@ -331,6 +331,91 @@ if [[ -f "$here/libardia_app.so" ]]; then
   fi
   [[ "$platform_chosen" == wayland && -f "$here/libwayland-client.so.0" ]] && set -- --ardia-shared-wayland-display "$@"
 fi
+nix_package=""
+[[ -f "$here/package-manager" && "$(< "$here/package-manager")" == nix ]] && nix_package=${here%/lib/ardia}
+
+web_app_command() {
+  local folder folders
+  if [[ "${APPIMAGE:-}" == /* ]]; then
+    printf '%s' "$APPIMAGE"
+  elif [[ -z "$nix_package" ]]; then
+    printf '%s' "$here/ardia-launch"
+  else
+    IFS=: read -r -a folders <<< "${PATH:-}"
+    for folder in "${folders[@]}"; do
+      if [[ "$folder" == /* && "$folder" != /nix/store/* && "$folder/ardia" -ef "$nix_package/bin/ardia" ]]; then
+        printf '%s' "$folder/ardia"
+        return
+      fi
+    done
+    printf '%s' "$nix_package/bin/ardia"
+  fi
+}
+
+desktop_argument() {
+  local value=${1//\%/%%} reserved=$' \t\n"\'\\><~|&;$*?#()`' quoted='"' plain=1 index character
+  for (( index = 0; index < ${#value}; index++ )); do
+    character=${value:index:1}
+    [[ "$reserved" == *"$character"* ]] && plain=""
+    [[ '"`$\' == *"$character"* ]] && quoted+='\'
+    quoted+=$character
+  done
+  [[ -n "$plain" ]] || value=$quoted'"'
+  printf '%s' "${value//\\/\\\\}"
+}
+
+repair_web_app_entries() {
+  local config_home=${XDG_CONFIG_HOME:-} data_home=${XDG_DATA_HOME:-} desktop="${HOME:-}/Desktop"
+  local engine command entry line lines index value token program changed draft
+  [[ "$config_home" == /* ]] || config_home="${HOME:-}/.config"
+  [[ "$data_home" == /* ]] || data_home="${HOME:-}/.local/share"
+  if [[ -r "$config_home/user-dirs.dirs" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" == 'XDG_DESKTOP_DIR="'*'"' ]] || continue
+      line=${line#*\"}
+      line=${line%\"}
+      desktop=${line/#\$HOME/"${HOME:-}"}
+    done < "$config_home/user-dirs.dirs"
+  fi
+  engine=$(desktop_argument "$browser")
+  command=$(desktop_argument "$CHROME_WRAPPER")
+  for entry in "$data_home"/applications/chrome-*.desktop "$config_home"/autostart/chrome-*.desktop "$desktop"/chrome-*.desktop; do
+    [[ -f "$entry" && ! -L "$entry" && -O "$entry" && -w "$entry" ]] || continue
+    mapfile lines < "$entry"
+    changed=""
+    for index in "${!lines[@]}"; do
+      [[ "${lines[index]}" == Exec=* ]] || continue
+      value=${lines[index]#Exec=}
+      if [[ "$value" == "$engine"[$' \n']* ]]; then
+        token=$engine
+      else
+        if [[ "$value" == \"* ]]; then
+          program=${value:1}
+          program=${program%%\"*}
+          token=\"$program\"
+        else
+          program=${value%%[$' \n']*}
+          token=$program
+        fi
+        [[ "${APPIMAGE:-}" == /* && "$program" == /*/.mount_*/lib/ardia/ardia && ! -e "$program" ]] ||
+          [[ -n "$nix_package" && "$program" == /nix/store/*-ardia-*/lib/ardia/ardia ]] || continue
+      fi
+      lines[index]="Exec=$command${value:${#token}}"
+      changed=1
+    done
+    [[ -n "$changed" ]] || continue
+    draft="${entry%/*}/.${entry##*/}.$$"
+    cp -p -- "$entry" "$draft" && printf '%s' "${lines[@]}" > "$draft" && mv -f -- "$draft" "$entry" || rm -f -- "$draft"
+  done
+}
+
+ardia_flatpak=""
+[[ -f /.flatpak-info && "${FLATPAK_ID:-}" == dev.ardia.Ardia ]] && ardia_flatpak=1
+if [[ -z "$ardia_flatpak" ]]; then
+  export CHROME_WRAPPER="$(web_app_command)"
+  [[ $EUID -eq 0 ]] || repair_web_app_entries
+fi
+
 for argument in "$@"; do
   [[ "$argument" == -- ]] && break
   if [[ "$argument" == --no-sandbox ]]; then
@@ -338,7 +423,7 @@ for argument in "$@"; do
   fi
 done
 
-if [[ -f /.flatpak-info && "${FLATPAK_ID:-}" == dev.ardia.Ardia ]]; then
+if [[ -n "$ardia_flatpak" ]]; then
   [[ -n "${ZYPAK_EXPOSE_WIDEVINE_PATH:-}" ]] || export ZYPAK_EXPOSE_WIDEVINE_PATH="$(chromium_folder "$@")/WidevineCdm"
   exec cobalt "$@"
 fi

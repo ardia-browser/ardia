@@ -329,7 +329,11 @@ class ControlFolderTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
             binary = scratch / "scenarios.exe"
-            platform = [] if WINDOWS else ["-static", "-include", scratch / "wine_access_lists.h"]
+            platform = (
+                ["-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
+                if WINDOWS
+                else ["-static", "-include", scratch / "wine_access_lists.h"]
+            )
             built = subprocess.run(
                 [
                     COMPILER, "-std=c++20", "-DNOMINMAX", *platform,

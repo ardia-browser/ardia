@@ -8,24 +8,24 @@ Ladybird does not currently ship a public `WebView` framework or stable C embedd
 
 Ardia integrates directly with `ladybird-hub` on macOS without Qt or mocks:
 
-1. **Runtime discovery (`crates/ardia-app/src/ladybird/runtime.rs`)**
+1. **Runtime discovery (`crates/app/src/ladybird/runtime.rs`)**
    Locates `ladybird-hub` in order:
    - `ARDIA_LADYBIRD_HUB` (direct path to `ladybird-hub`)
    - `ARDIA_LADYBIRD_APP` (`<app>/Contents/MacOS/ladybird-hub`)
    - `/Applications/Ladybird.app/Contents/MacOS/ladybird-hub`
    - `~/Applications/Ladybird.app/Contents/MacOS/ladybird-hub`
 
-2. **Mach IPC transport & LibIPC codec (`crates/ardia-app/src/ladybird/mach_ipc.rs`, `protocol.rs`, `hub.rs`)**
+2. **Mach IPC transport & LibIPC codec (`crates/app/src/ladybird/mach_ipc.rs`, `protocol.rs`, `hub.rs`)**
    - Registers a Mach bootstrap service (`org.ardia.LadybirdUI.<pid>.<serial>`) and spawns `ladybird-hub` with `--ui-mach-server`, `--ui-pid`, `--ui-info`, and `--profile-path=<ardia_data_dir>/ladybird/<profile>` (or `--temporary-profile` for private/incognito windows).
    - Completes Ladybird's `SELF_TASK_NAME_PORT_MESSAGE_ID` / `IPC_CHANNEL_PORTS_MESSAGE_ID` Mach port handshake and speaks `HubServer` (`0x2518ccc4`) / `HubClient` (`0x657821bc`) directly over Mach inline and out-of-line messages.
    - One `HubSession` runs per Ardia regular profile, plus a temporary-profile hub for incognito windows; shutdown closes views, terminates the child process and joins the IPC reader.
 
-3. **Native CoreAnimation embedding (`crates/ardia-app/src/ladybird/view.rs`, `page.rs`)**
+3. **Native CoreAnimation embedding (`crates/app/src/ladybird/view.rs`, `page.rs`)**
    - `ArdiaLadybirdView` is an `NSView` subclass hosted directly in Ardia's GPUI `web_slot` via `NativeViewHandle`.
    - Hosts a `CALayerHost` sublayer whose `contextId` is bound to the remote CoreAnimation context published by `ladybird-gpu` via `HubClient::view_set_remote_layer`.
    - Forwards AppKit viewport size/scale changes, visibility, focus, mouse/wheel/trackpad gestures, pinch-to-zoom, and keyboard events to `ladybird-hub`.
 
-4. **Engine switching & UI (`crates/ardia-state/src/engines.rs`, `crates/ardia-ui/src/settings/engines.rs`, `crates/ardia-ui/src/site/menus.rs`, `crates/ardia-app/src/ladybird/tabs.rs`)**
+4. **Engine switching & UI (`crates/state/src/engines.rs`, `crates/ui/src/settings/engines.rs`, `crates/ui/src/site/menus.rs`, `crates/app/src/ladybird/tabs.rs`)**
    - Selectable globally via Settings -> General -> Engine (`Automatic` / `Chromium` / `WebKit` / `Ladybird`), as the default engine in `Automatic` mode, via per-site rules (`websiteEngines`), via the Site Controls `Opens in` menu, or via the tab context menu (`Open in Ladybird (Experimental)`).
    - Chrome-internal pages (`chrome://`, `ardia://`, `devtools://`, Chrome Web Store) always remain on Chromium.
    - Switching a tab to or from Ladybird tears down the previous engine's view (Chromium `ArdiaCore` tab, `WKWebView`, or `ArdiaLadybirdView`) and materializes the target engine's view in the same tab.
@@ -57,6 +57,6 @@ Ardia integrates directly with `ladybird-hub` on macOS without Qt or mocks:
 
 ## Reproducing the macOS checks
 
-Install Ladybird 2026.51.1. Run `cargo test -p ardia-app live_ladybird_hub_loads_page_and_provides_remote_layer --lib -- --nocapture` and `cargo test -p ardia-app --test macos_harnesses -- ladybird_native` with the runtime available. Check the output for skips on machines without Ladybird. The first test sends input directly through the hub. The second creates the native view on the main thread. Neither proves physical trackpad or keyboard routing through an active GPUI window.
+Install Ladybird 2026.51.1. Run `cargo test -p app live_ladybird_hub_loads_page_and_provides_remote_layer --lib -- --nocapture` and `cargo test -p app --test macos_harnesses -- ladybird_native` with the runtime available. Check the output for skips on machines without Ladybird. The first test sends input directly through the hub. The second creates the native view on the main thread. Neither proves physical trackpad or keyboard routing through an active GPUI window.
 
 For a packaged smoke test, launch a hidden scratch instance as described in the verification guide. Load a local page that displays `navigator.userAgent` and sets its title from JavaScript. In Settings, switch Chromium → Ladybird → WebKit → Chromium → WebKit → Ladybird → Chromium. Verify the same tab ID and URL, a new request and rendered title from each target, and no leftover hub after quitting. Keep site data transfer disabled for this test.

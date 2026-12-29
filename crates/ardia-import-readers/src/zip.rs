@@ -66,7 +66,11 @@ impl<'a> Archive<'a> {
         let floor = data.len().saturating_sub(MIN_EOCD + 0xFFFF);
         let eocd = (floor..=data.len() - MIN_EOCD)
             .rev()
-            .find(|i| data[*i..*i + 4] == [0x50, 0x4B, 0x05, 0x06])
+            .find(|&i| {
+                data[i..i + 4] == [0x50, 0x4B, 0x05, 0x06]
+                    && u16_at(data, i + 20)
+                        .is_some_and(|len| usize::from(len) == data.len() - i - MIN_EOCD)
+            })
             .ok_or_else(not_zip)?;
         let count = u16_at(data, eocd + 10).ok_or("Damaged zip file")?;
         let dir_offset = u32_at(data, eocd + 16).ok_or("Damaged zip file")?;
@@ -402,6 +406,52 @@ mod tests {
         let archive = Archive::open(&data).unwrap();
         let names: Vec<&str> = archive.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["dos", "kept"]);
+    }
+
+    #[test]
+    fn eocd_comment_length_must_match_the_archive_tail() {
+        let mut out = Vec::new();
+        let body = b"ok";
+        let mut crc = flate2::Crc::new();
+        crc.update(body);
+        let entry = Claim {
+            local: local_entry(&mut out, body),
+            method: 0,
+            crc: crc.sum(),
+            ..claim("note.txt", body.len(), body.len())
+        };
+        let base = with_directory(out, &[entry]);
+
+        let with_comment = |comment: &[u8]| {
+            let mut data = base.clone();
+            let len_at = data.len() - 2;
+            data[len_at..].copy_from_slice(&u16::try_from(comment.len()).unwrap().to_le_bytes());
+            data.extend_from_slice(comment);
+            data
+        };
+
+        let mut decoy_eocd = vec![0x50, 0x4B, 0x05, 0x06];
+        decoy_eocd.extend_from_slice(&[0; 16]);
+        decoy_eocd.extend_from_slice(&99u16.to_le_bytes());
+
+        for comment in [
+            b"plain archive comment".as_slice(),
+            b"prefix PK\x05\x06 suffix".as_slice(),
+            decoy_eocd.as_slice(),
+        ] {
+            let data = with_comment(comment);
+            let archive = Archive::open(&data).unwrap();
+            assert_eq!(archive.entries.len(), 1);
+            assert_eq!(archive.entries[0].name, "note.txt");
+            assert_eq!(archive.extract(&archive.entries[0]), Ok(body.to_vec()));
+        }
+
+        let mut trailing_garbage = base;
+        trailing_garbage.extend_from_slice(b"trailing");
+        assert_eq!(
+            refusal(&trailing_garbage).as_deref(),
+            Some("Not a zip file")
+        );
     }
 
     #[test]

@@ -30,7 +30,7 @@ pub(crate) fn executable_of(pid: u32) -> Option<PathBuf> {
 pub(crate) fn ask(dialog: &Dialog) -> Choice {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
+    use objc2::{class, msg_send, sel};
     use objc2_foundation::NSString;
     unsafe {
         let _: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
@@ -42,14 +42,36 @@ pub(crate) fn ask(dialog: &Dialog) -> Choice {
         let detail = NSString::from_str(&dialog.detail);
         let _: () = msg_send![&*alert, setMessageText: &*title];
         let _: () = msg_send![&*alert, setInformativeText: &*detail];
+        let mut quit: Option<Retained<AnyObject>> = None;
         for (label, choice) in &dialog.buttons {
             let label = NSString::from_str(label);
             let button: Option<Retained<AnyObject>> =
                 msg_send![&*alert, addButtonWithTitle: &*label];
             if *choice == Choice::ContinueWithoutBackup
-                && let Some(button) = button
+                && let Some(button) = &button
             {
-                let _: () = msg_send![&*button, setHasDestructiveAction: true];
+                let _: () = msg_send![&**button, setHasDestructiveAction: true];
+            }
+            if *choice == Choice::Quit && quit.is_none() {
+                quit = button;
+            }
+        }
+        if let Some(quit) = &quit {
+            let escape: Option<Retained<AnyObject>> = msg_send![class!(NSButton), new];
+            let window: Option<Retained<AnyObject>> = msg_send![&*alert, window];
+            let content: Option<Retained<AnyObject>> = match &window {
+                Some(window) => msg_send![&**window, contentView],
+                None => None,
+            };
+            if let (Some(escape), Some(content)) = (escape, content) {
+                let _: () = msg_send![&*escape, setTitle: &*NSString::from_str("")];
+                let _: () = msg_send![&*escape, setBordered: false];
+                let _: () = msg_send![&*escape, setRefusesFirstResponder: true];
+                let _: () = msg_send![&*escape, setAccessibilityElement: false];
+                let _: () = msg_send![&*escape, setKeyEquivalent: &*NSString::from_str("\u{1b}")];
+                let _: () = msg_send![&*escape, setTarget: &**quit];
+                let _: () = msg_send![&*escape, setAction: sel!(performClick:)];
+                let _: () = msg_send![&*content, addSubview: &*escape];
             }
         }
         let response: isize = msg_send![&*alert, runModal];

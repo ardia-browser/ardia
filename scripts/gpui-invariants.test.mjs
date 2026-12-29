@@ -253,12 +253,21 @@ test("getting a lost graphics device back never sleeps on the thread that draws 
 test("macOS attached tests wait for a drawable before asserting a draw, and wait for events instead of a short budget", () => {
   const attached = "third_party/gpui/gpui_platform/tests/attached_macos.rs";
   const files = [attached, ...rust("third_party/gpui/gpui_platform/tests/macos")];
-  const poolCheck = "own_window_fades_a_material_and_its_content_as_one_layer";
+  const draws = /(?:(wait_for_drawable\()[^]*?)?(\S)\s*\b([a-z_]+\.draw)(?=\()/g;
+  const unwaitedDraws = ({ name, body }) => [...body.matchAll(draws)].flatMap((match) => {
+    const [found, waited, before, method] = match;
+    const open = match.index + found.length;
+    const args = expressionAt(body, open);
+    const after = body.slice(open + args.length).trimStart()[0];
+    const ignored = /[;{}]/.test(before) && after === ";";
+    const expectedToFail = before === "!";
+    const retried = after === "{";
+    return waited || ignored || expectedToFail || retried ? [] : [`${name}: ${method}${args}`];
+  });
   for (const path of files) {
-    const fns = rustFns(withoutComments(read(path))).filter((fn) => fn.name !== poolCheck);
-    assert.doesNotMatch(
-      fns.map((fn) => fn.body).join("\n"),
-      /assert!\(\s*[a-z_]+\.draw\(/,
+    assert.deepEqual(
+      rustFns(withoutComments(read(path))).flatMap(unwaitedDraws),
+      [],
       `${path}: assert a draw through drawn(), which waits for its drawable first; a draw that finds the fetch still out is skipped`,
     );
   }
@@ -268,7 +277,7 @@ test("macOS attached tests wait for a drawable before asserting a draw, and wait
   assert.doesNotMatch(until, /for _ in 0\.\./, `${attached}: run_main_queue_until has no fixed number of turns`);
   const drawn = text.match(/fn drawn\([^)]*\)[^{]*\{[\s\S]*?\n    \}\n/)?.[0] ?? "";
   assert.match(drawn, /wait_for_drawable\(window\)[\s\S]*wait_for_group_drawables\(window, scene\)[\s\S]*window\.draw\(scene\)/, `${attached}: drawn() waits for the window's drawable and each group's, then draws`);
-  const timedDraw = rustFns(text).find((fn) => fn.name === poolCheck)?.body ?? "";
+  const timedDraw = rustFns(text).find((fn) => fn.name === "own_window_fades_a_material_and_its_content_as_one_layer")?.body ?? "";
   assert.match(
     timedDraw,
     /run_main_queue_until\(pool_has_room\)\);\s*gpui_macos::wait_for_drawable\(&\*window\)[^;]*;\s*gpui_macos::wait_for_group_drawables\(&\*window, &scene\)[^;]*;\s*let started = [^;]*;\s*assert!\(\s*window\.draw\(&scene\)/,
@@ -1492,7 +1501,25 @@ test("desktop default shortcuts and native menu actions are registered in GPUI",
   const rustSpecs = [...rustCatalog.matchAll(/\bspec\(\s*Command::(\w+),([\s\S]*?)(?=\bspec\(\s*Command::|^\];)/gm)];
   const nativeKeys = new Set(rustSpecs.flatMap(([, id, spec]) => matches(spec, /\.keys\(\s*&\[([\s\S]*?)\]\)/g).flatMap(quoted).map((key) => `${ids.get(id)} ${key}`)));
   const nativeMenus = production(read("crates/ardia-engine/src/macos/menu.rs"));
-  const actions = new Set(matches(nativeMenus, /\bcommand\(\s*(?:&?format!\([^\n]+?\)|&entry\.title|"[^"]+")\s*,\s*"([^"]+)"/g));
+  const menuActions = (source) => {
+    const actions = matches(source, /\bcommand\(\s*(?:&entry\.title|"[^"]+")\s*,\s*"([^"]+)"/g);
+    const masked = maskLiterals(source);
+    for (const match of masked.matchAll(/\bcommand\(\s*&?format!\(/g)) {
+      const start = match.index + match[0].length - 1;
+      const end = closingParen(masked, start);
+      const id = source.slice(end + 1).match(/^\s*,\s*"([^"]+)"/)?.[1];
+      if (id) actions.push(id);
+    }
+    return actions;
+  };
+  assert.deepEqual(menuActions('command(\n    &format!(\n        "Quit {}",\n        title(app.name()),\n    ),\n    "quit",\n)'), ["quit"]);
+  assert.deepEqual(menuActions('command(&format!("Quit {}", title(normalize(app.name()))), "quit")\ncommand(&format!("Quit 1) {app}"), "quit")'), ["quit", "quit"]);
+  assert.deepEqual(menuActions('command(&format!("Open {app}"), id).item(),\nstandard(&format!("Hide {app}"), "hide:")'), []);
+  assert.deepEqual(menuActions('command(&format!(\n    "Quit {}", title(normalize(app.name())),\n), "quit")'), ["quit"]);
+  assert.deepEqual(menuActions('command(&format!(\n    "Quit 1) {app}",\n), "quit")'), ["quit"]);
+  assert.deepEqual(menuActions('command(&format!("{} {}", app.name(), "title"), "quit")'), ["quit"]);
+  assert.deepEqual(menuActions('command(&format!("Open {app}"), id).item(), standard(&format!("Hide {app}"), "hide:")'), []);
+  const actions = new Set(menuActions(nativeMenus));
   for (const id of matches(nativeMenus, /\bentries\(\s*&context\.\w+\s*,\s*"([^"]+)"/g)) actions.add(id);
   const menuBridge = production(read(`${app}/menu_bridge.rs`));
   const appMenuActions = matches(menuBridge, /^\s*"([^"]+)"(?:\s*\|\s*"[^"]+")*\s*=>/gm);
@@ -1503,6 +1530,17 @@ test("desktop default shortcuts and native menu actions are registered in GPUI",
   }
   assert.ok(baseline.defaultShortcuts.some((key) => key.startsWith("tabSwitcher:")), "the baseline declares tab switcher keys");
   requireParity(baseline.defaultShortcuts, nativeKeys);
+});
+
+test("lint rules that read a cfg see one wrapped over several lines", () => {
+  const stopsAtNewline = (regex) => /cfg/.test(regex) && !/^\(\?[a-zA-Z]*s[a-zA-Z]*\)/.test(regex)
+    && /\.[*+]/.test(regex.replace(/\\./g, "_").replace(/\[[^\]]*\]/g, "_"));
+  const found = files("tools/lint-rules", (path) => path.endsWith(".yml")).flatMap((path) => read(path).split("\n").flatMap((line, at) => {
+    const value = line.match(/\bregex:\s*(.+)/)?.[1] ?? "";
+    const regex = value.replace(/^'|'$/g, "").replace(/^"(.*)"$/, (_, text) => text.replaceAll("\\\\", "\\"));
+    return stopsAtNewline(regex) ? [`${path}:${at + 1}`] : [];
+  }));
+  assert.deepEqual(found, [], "match cfg tokens or use (?s) because `.` stops at the line break rustfmt puts in a long cfg");
 });
 
 function expressionAt(source, start) {
@@ -5939,6 +5977,7 @@ test("only a worker asks a folder watcher whether it is live, because the answer
     assert.doesNotMatch(body, /watcher|\.follow\(|\.watch\(|\.stop\(/, `SyncFolderWatch::${name} runs on the main thread, so it only leaves a request`);
   }
   assert.match(functionBody(sync, "start_with"), /\bserve\([^;]*\bengine\.note_folder_changed_paths\(&\[\]\)/, "start_with hands serve the engine's own look at the folder, so a change made before the watch was live isn't missed");
+  assert.match(functionBody(sync, "watcher_telling"), /\bengine\.note_folder_changed_paths\(&paths\)/, "every report reaches the engine: its own opening cycles hide a lost one from the end-to-end test (#15805)");
 });
 
 test("quit hands the theme's folder watcher over instead of waiting for it", () => {

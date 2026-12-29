@@ -8,7 +8,7 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
   public let presentedItemURL: URL?
   public let presentedItemOperationQueue: OperationQueue
   private let state = Mutex<State>(State())
-  private let clock = ContinuousClock()
+  private let now: @Sendable () -> ContinuousClock.Instant
 
   private struct State {
     var watching = false
@@ -51,7 +51,8 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
     }
   }
 
-  init(root: URL) {
+  init(root: URL, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+    self.now = now
     presentedItemURL = root
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
@@ -83,7 +84,7 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
     guard let root = presentedItemURL else { return }
     let rootKey = Self.key(root)
     var path = Self.key(url)
-    let now = clock.now
+    let now = now()
     state.withLock { state in
       state.ownWrites = state.ownWrites.filter { now - $0.value < Self.ownWriteEcho }
       state.ownWrites[path] = now
@@ -113,7 +114,7 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
     let key = url.map(Self.key)
     let checked = ignoringUnchangedContent ? (url ?? presentedItemURL) : nil
     let identity = checked.flatMap { ContentIdentity(of: $0) }
-    let now = clock.now
+    let now = now()
     let callback = state.withLock { state -> (@Sendable () -> Void)? in
       guard state.watching else { return nil }
       if let checked, state.remember(Self.key(checked), identity) { return nil }

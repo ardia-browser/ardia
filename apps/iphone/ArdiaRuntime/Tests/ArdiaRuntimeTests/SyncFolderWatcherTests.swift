@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import ArdiaRuntime
 
-@Suite(.serialized) struct SyncFolderWatcherTests {
+@Suite(.serialized, .timeLimit(.minutes(5))) struct SyncFolderWatcherTests {
   nonisolated private final class Counter: Sendable {
     private let count = Mutex(0)
     func bump() { count.withLock { $0 += 1 } }
@@ -20,30 +20,25 @@ import Testing
     if let thrown { throw thrown }
   }
 
-  private func settle(until done: () -> Bool) async {
-    for _ in 0..<40 where !done() {
-      try? await Task.sleep(for: .milliseconds(50))
-    }
-  }
-
   @Test("A file another process writes into the folder wakes the watcher")
   func externalWriteWakes() async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let folder = CoordinatedSyncFolder(root: scratch.root, securityScoped: false)
-    let changes = Counter()
-    folder.watcher.start { changes.bump() }
+    let (changes, change) = AsyncStream.makeStream(of: Void.self)
+    folder.watcher.start { change.yield() }
     defer { folder.watcher.stop() }
     try externalWrite(Data("from the Mac".utf8), to: scratch.root.appending(path: "manifest.json"))
-    await settle { changes.value > 0 }
-    #expect(changes.value > 0)
+    var wakes = changes.makeAsyncIterator()
+    #expect(await wakes.next() != nil)
   }
 
-  @Test("The phone's own sync writes never wake its watcher")
-  func ownWriteIsQuiet() async throws {
+  @Test("The phone's own sync writes stay quiet during the echo window")
+  func ownWriteIsQuiet() throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
-    let folder = CoordinatedSyncFolder(root: scratch.root, securityScoped: false)
+    let time = Mutex(ContinuousClock.now)
+    let folder = CoordinatedSyncFolder(root: scratch.root, securityScoped: false, now: { time.withLock { $0 } })
     let changes = Counter()
     folder.watcher.start { changes.bump() }
     defer { folder.watcher.stop() }
@@ -51,8 +46,16 @@ import Testing
     try folder.createDirectory(path: "chain")
     try folder.write(path: "chain/entry.nns", bytes: Data("entry".utf8))
     try folder.remove(path: "manifest.json")
-    try? await Task.sleep(for: .seconds(1))
+    time.withLock { $0 += .seconds(5) - .nanoseconds(1) }
+    let entry = scratch.root.appending(path: "chain/entry.nns")
+    folder.watcher.presentedSubitemDidAppear(at: scratch.root.appending(path: "chain"))
+    folder.watcher.presentedSubitemDidAppear(at: entry)
+    folder.watcher.presentedSubitemDidChange(at: scratch.root.appending(path: "manifest.json"))
+    folder.watcher.presentedItemDidChange()
     #expect(changes.value == 0)
+    time.withLock { $0 += .nanoseconds(1) }
+    folder.watcher.presentedSubitemDidAppear(at: entry)
+    #expect(changes.value > 0)
   }
 
   @Test("A directory keeps its own-write key after it appears")
@@ -74,7 +77,8 @@ import Testing
     let chain = root.appending(path: "chain", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: chain, withIntermediateDirectories: true)
     try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
-    let watcher = SyncFolderWatcher(root: alias)
+    let start = ContinuousClock.now
+    let watcher = SyncFolderWatcher(root: alias, now: { start })
     let changes = Counter()
     watcher.start { changes.bump() }
     defer { watcher.stop() }

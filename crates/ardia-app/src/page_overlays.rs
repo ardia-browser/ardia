@@ -324,6 +324,128 @@ mod tests {
     }
 
     #[test]
+    fn sigterm_recovers_only_the_visible_page_once_per_minute() {
+        use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
+        use ardia_engine::mock::MockCall;
+        use ardia_platform::LogicalRect;
+        use ardia_ui::{HostCommand, UiHost};
+        use std::time::{Duration, Instant};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock, window) = notice_app();
+        let hidden = open_behind(&app, &window, "https://background.example/");
+        let tab = open_behind(&app, &window, "https://visible.example/");
+        app.dispatch_action(ardia_state::Action::ActivateTab { tab: tab.clone() })
+            .unwrap();
+        app.pump();
+        let live = app.engine_tab(&tab).unwrap();
+        let other = app.engine_tab(&hidden).unwrap();
+        let host = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
+        let _host = crate::host_window::install_test_bridge(host.clone());
+        let start = Instant::now();
+        let gone = |tab| EngineEvent::RendererGone {
+            tab,
+            status: "killed".into(),
+            code: 15,
+        };
+        let reloads = || {
+            mock.take_calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::Tab(id, TabCommand::Reload) => Some(id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        mock.take_calls();
+        mock.emit(gone(live));
+        app.pump();
+        assert!(reloads().is_empty());
+        host.set_window(
+            window,
+            FakeWindowEntry::visible(1, LogicalRect::new(0., 0., 800., 600.)),
+        );
+        app.set_clock(move || start);
+        mock.emit(gone(other));
+        mock.emit(gone(live));
+        mock.emit(gone(live));
+        app.pump();
+        assert_eq!(reloads(), [live]);
+        assert_eq!(app.page_overlay_of(&tab).gone, None);
+        assert_eq!(app.page_overlay_of(&hidden).gone, Some(PageGone::Crashed));
+        app.set_clock(move || start + Duration::from_millis(59_999));
+        mock.emit(gone(live));
+        app.pump();
+        assert!(reloads().is_empty());
+        assert_eq!(app.page_overlay_of(&tab).gone, Some(PageGone::Crashed));
+        app.send(HostCommand::RecoverCrashedPage(tab.clone()));
+        app.pump();
+        assert_eq!(reloads(), [live]);
+        assert_eq!(app.page_overlay_of(&tab).gone, None);
+        app.set_clock(move || start + Duration::from_secs(60));
+        mock.emit(gone(live));
+        app.pump();
+        assert_eq!(reloads(), [live]);
+    }
+
+    #[test]
+    fn sigterm_recovery_is_independent_across_seven_windows_and_waits_for_commit() {
+        use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
+        use ardia_engine::mock::MockCall;
+        use ardia_platform::LogicalRect;
+        use ardia_state::windows::WindowKind;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock, _) = notice_app();
+        let host = FakeHostWindowBridge::for_profile(DesktopProfile::LinuxWayland);
+        let _host = crate::host_window::install_test_bridge(host.clone());
+        let mut pages = Vec::new();
+        for n in 1..=7 {
+            let window = app
+                .dispatch_action(ardia_state::Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: Some(format!("https://visible-{n}.example/")),
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .unwrap();
+            app.pump();
+            let tab = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .unwrap()
+                .id
+                .clone();
+            host.set_window(
+                window,
+                FakeWindowEntry::visible(n, LogicalRect::new(0., 0., 800., 600.)),
+            );
+            pages.push((app.engine_tab(&tab).unwrap(), tab));
+        }
+        mock.take_calls();
+        for (page, _) in &pages {
+            mock.emit(EngineEvent::RendererGone {
+                tab: *page,
+                status: "killed".into(),
+                code: 15,
+            });
+        }
+        app.apply_counted_events(app.feed.take_counted());
+        let calls = mock.take_calls();
+        for (page, tab) in &pages {
+            assert!(calls.contains(&MockCall::Tab(*page, TabCommand::Reload)));
+            assert_eq!(app.page_overlay_of(tab).gone, Some(PageGone::Crashed));
+        }
+        app.pump();
+        for (_, tab) in &pages {
+            assert_eq!(app.page_overlay_of(tab).gone, None);
+        }
+    }
+
+    #[test]
     fn failed_crash_reload_preserves_recovery_until_commit() {
         use ardia_ui::{HostCommand, UiHost};
 

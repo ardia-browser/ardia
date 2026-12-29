@@ -548,6 +548,7 @@ version = "0.3.0"
 dependencies = [
  "aes",
  "aes-gcm",
+ "ardia-browsing-core",
  "ardia-fs",
  "ardia-import-core",
  "ardia-state",

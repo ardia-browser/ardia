@@ -11,11 +11,15 @@ nonisolated public final class CoordinatedSyncFolder: SyncFolder {
   private let scope: URL
   private let accessing: Bool
 
-  public init(root: URL, subfolder: String? = nil, securityScoped: Bool = true) {
+  public convenience init(root: URL, subfolder: String? = nil, securityScoped: Bool = true) {
+    self.init(root: root, subfolder: subfolder, securityScoped: securityScoped, now: { .now })
+  }
+
+  init(root: URL, subfolder: String? = nil, securityScoped: Bool, now: @escaping @Sendable () -> ContinuousClock.Instant) {
     scope = root
     self.root = (subfolder.map { root.appending(path: $0, directoryHint: .isDirectory) } ?? root).standardizedFileURL
     accessing = securityScoped && root.startAccessingSecurityScopedResource()
-    watcher = SyncFolderWatcher(root: self.root)
+    watcher = SyncFolderWatcher(root: self.root, now: now)
   }
 
   deinit {

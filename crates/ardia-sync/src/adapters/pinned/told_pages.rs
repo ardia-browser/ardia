@@ -229,6 +229,10 @@ pub(super) fn forget_pages_sync_wrote(
     let after = sent_pages(&after, profile, prefix);
     with_told(cx, profile, prefix, |told| {
         told.retain(|key, _| before.get(key) == after.get(key));
+        let became_pins = after.iter().filter(|(key, _)| !before.contains_key(*key));
+        for (key, sent) in became_pins.filter(|_| prefix == PIN_TAB) {
+            told.insert(key.clone(), Told::after(None, sent.clone(), None));
+        }
     });
 }
 

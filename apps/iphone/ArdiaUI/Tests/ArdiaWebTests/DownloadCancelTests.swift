@@ -60,6 +60,8 @@ import WebKit
     try FileManager.default.createDirectory(at: leftover.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(count: 8).write(to: leftover)
     let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let observer = RecordingDownloadObserver()
+    center.observer = observer
     await center.waitForCleanup()
     #expect(!FileManager.default.fileExists(atPath: leftover.path(percentEncoded: false)))
     #expect((try? FileManager.default.contentsOfDirectory(atPath: DownloadCenter.privateTrashDirectory(for: privateRoot).path(percentEncoded: false))) ?? [] == [])
@@ -79,6 +81,8 @@ import WebKit
     #expect(center.finishedFile(for: privateID) == file.resolvingSymlinksInPath().standardizedFileURL)
     #expect(center.finishedFile(for: privateID, allowPrivate: false) == nil)
     #expect(center.items.first?.finishedAt != nil)
+    #expect(center.items.first?.finishedDate != nil)
+    #expect(observer.events.last == center.items.first)
     #expect((try? FileManager.default.contentsOfDirectory(atPath: downloads.path(percentEncoded: false))) ?? [] == [])
     center.forgetPrivate()
     await center.waitForCleanup()

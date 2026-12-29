@@ -9,7 +9,7 @@ import { OfflineError, patchedUblock } from "../../../scripts/lib/ublock-pinned.
 const UBO_SCRIPT = new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url);
 const COMPILE_LISTS = fileURLToPath(new URL("./ubo-compile-lists.mjs", import.meta.url));
 const UBO_VERSION = /^UBO_VERSION="([^"]+)"$/m.exec(readFileSync(UBO_SCRIPT, "utf8"))?.[1];
-const RECORDED = { uboVersion: "1.77.4-5", compiledMagic: 175, digest: "8cc4a6d92a6943756a6614561d1a42bb9d6d2709befb3f0f60950fba8d8faee8" };
+const RECORDED = { uboVersion: "1.77.4-5", compiledMagic: 176, digest: "6d43d93de72f9d7d8eb51743f0634f050d3679f73df8929971b24d0e7872c07a" };
 
 test("the uBlock Origin release and what its packaged lists compile to match the record for compiledMagic, so an update can keep compiled lists", async (t) => {
   let built;

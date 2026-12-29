@@ -620,7 +620,10 @@ struct AdapterTests {
     let privateRoot = scratch.root.appending(path: "PrivateDownloads", directoryHint: .isDirectory)
     let source = scratch.root.appending(path: "secret.pdf")
     try Data(count: 2048).write(to: source)
-    let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let started = Date(timeIntervalSince1970: 1_700_000_000)
+    var wallClock = started
+    var uptime: TimeInterval = 100
+    let center = DownloadCenter(directory: downloads, privateRoot: privateRoot, wallClock: { wallClock }, now: { uptime })
     let web = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: center, sessions: SessionStateStore(directory: nil))
     let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
     center.observer = recorder
@@ -650,6 +653,8 @@ struct AdapterTests {
     let response = URLResponse(url: source, mimeType: "application/pdf", expectedContentLength: 2048, textEncodingName: nil)
     let firstTarget = try #require(await center.download(first, decideDestinationUsing: response, suggestedFilename: "secret.pdf"))
     try Data(count: 2048).write(to: firstTarget)
+    uptime += 5
+    wallClock += 605
     center.downloadDidFinish(first)
 
     model.isIncognito = false
@@ -667,6 +672,10 @@ struct AdapterTests {
     #expect(listed.count == 1)
     #expect(listed.first?.id == firstID.uuidString.lowercased())
     #expect(listed.first?.state == .finished)
+    #expect(listed.first?.startedAt == started)
+    #expect(listed.first?.finishedAt == wallClock)
+    wallClock += 600
+    #expect(try await library.downloads() == listed)
     #expect(listed.first?.fileURL == firstTarget.resolvingSymlinksInPath().standardizedFileURL)
     #expect(try await persistedOnly.downloads().isEmpty)
     #expect(LiveNotifications.finishedFile(for: firstID, in: center) == firstTarget.resolvingSymlinksInPath().standardizedFileURL)
@@ -1021,6 +1030,23 @@ struct AdapterRuleTests {
     #expect(await written.states == [.running, .running, .finished])
   }
 
+  @Test("A download keeps its first start time when the phone sleeps")
+  func downloadStartSurvivesSleep() {
+    var uptime: TimeInterval = 100
+    var wallClock = Date(timeIntervalSince1970: 1_000)
+    let recorder = DownloadRecorder(runtime: CoreRuntime(), forwardingTo: nil, uptime: { uptime }, wallClock: { wallClock })
+    func startedMs(_ id: UUID, _ phase: DownloadCenter.Item.Phase) -> Int64? {
+      recorder.record(for: DownloadCenter.Item(id: id, name: "report.pdf", isPrivate: false, startedAt: 90, phase: phase))?.startedMs
+    }
+    let slept = UUID()
+    #expect(startedMs(slept, .running) == 990_000)
+    #expect(startedMs(UUID(), .failed(.network)) == 990_000)
+    uptime += 3
+    wallClock += 600
+    #expect(startedMs(slept, .running) == 990_000)
+    #expect(startedMs(slept, .failed(.network)) == 990_000)
+  }
+
   @Test("A retried download's old row goes only after the new one is saved")
   func replacedRowOutlivesAFailedSave() async throws {
     let steps = SavedSteps(failures: 2, failedRemovals: 1)
@@ -1169,6 +1195,16 @@ struct AdapterRuleTests {
     #expect(shared.last as? NSObject === page)
     let tabs = [false, true].map { CoreTab(id: "\($0)", url: link, title: "", isPrivate: $0, lastActiveMs: 1) }
     #expect(LiveServices.exportedTabs(tabs, core: runtime) == clean)
+  }
+
+  @Test("A shared summary's title loses its trackers only when the title is an address", arguments: [
+    ("https://news.example/?utm_source=mail", "https://news.example/"),
+    ("https://news.example/?utm_source=mail - Breaking news", "https://news.example/?utm_source=mail - Breaking news"),
+  ])
+  func cleanSummaryTitle(title: String, clean: String) {
+    let summary = PageSummaryResult(text: "Bread rises.", writer: .onDevice, note: "")
+    let shared = summary.sharedText(title: CoreRuntime().cleanLinkTitle(title, url: "https://news.example/?utm_source=mail"))
+    #expect(shared.components(separatedBy: "\n").first == clean)
   }
 
   @Test("Transient folder unavailability maps to notConnected while a missing folder stays folderUnreadable")

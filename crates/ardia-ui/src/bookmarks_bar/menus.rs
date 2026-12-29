@@ -744,7 +744,7 @@ pub fn render_panels(
                 ),
                 (
                     "folder-open-incognito",
-                    "eyeglasses",
+                    "ardia.eyes",
                     "Open All in Incognito Window".to_owned(),
                     OpenAll::Incognito,
                 ),

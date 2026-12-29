@@ -266,9 +266,8 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
       fileURL: record.state == .finished ? saved.file(of: record) : nil)
   }
 
-  @MainActor static func privateItems(from downloads: DownloadCenter, showingPrivate: Bool, wallClock: Date = .now) -> [DownloadItem] {
+  @MainActor static func privateItems(from downloads: DownloadCenter, showingPrivate: Bool) -> [DownloadItem] {
     guard showingPrivate else { return [] }
-    let uptime = downloads.currentUptime
     return downloads.items.compactMap { item in
       guard item.isPrivate else { return nil }
       let state: ArdiaLibrary.DownloadState
@@ -284,8 +283,6 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
         state = .failed
         failure = reason == .cancelled ? String(localized: "Cancelled") : reason.detail
       }
-      let startedAt = wallClock.addingTimeInterval(item.startedAt - uptime)
-      let finishedAt = item.finishedAt.map { wallClock.addingTimeInterval($0 - uptime) }
       return DownloadItem(
         id: item.id.uuidString.lowercased(),
         fileName: shownFileName(name: item.name),
@@ -294,8 +291,8 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
         receivedBytes: item.received,
         state: state,
         failure: failure,
-        startedAt: startedAt,
-        finishedAt: finishedAt,
+        startedAt: item.startedDate,
+        finishedAt: item.finishedDate,
         fileURL: downloads.finishedFile(for: item.id)
       )
     }

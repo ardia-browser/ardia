@@ -9,7 +9,7 @@ import { inflateRawSync } from "node:zlib";
 
 const converter = fileURLToPath(new URL("../../../crates/ardia-app/resources/ubol-webkit.py", import.meta.url));
 
-test("WebKit limits the X startup exception to first-party XHR and Fetch in EasyPrivacy", (t) => {
+test("WebKit limits the X startup and Hotstar watch history exceptions to first-party requests in EasyPrivacy", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ubol-webkit-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const lists = ["easyprivacy", "easylist"];
@@ -27,8 +27,14 @@ test("WebKit limits the X startup exception to first-party XHR and Fetch in Easy
     const lines = readRules(id);
     const allowed = lines.filter((line) => line.startsWith("a")).map((line) => JSON.parse(line.split("\t")[1]));
     assert.equal(lines.filter((line) => line.startsWith("b")).length, 2);
-    assert.equal(allowed.length, id === "easyprivacy" ? 4 : 0);
+    assert.equal(allowed.length, id === "easyprivacy" ? 5 : 0);
     if (id !== "easyprivacy") continue;
+    const [hotstar] = allowed.splice(allowed.findIndex(({ trigger }) => trigger["url-filter"].includes("hotstar")), 1);
+    assert.equal(hotstar.action.type, "ignore-previous-rules");
+    assert.deepEqual(hotstar.trigger["load-type"], ["first-party"]);
+    const watchHistory = new RegExp(hotstar.trigger["url-filter"]);
+    assert.ok(watchHistory.test("https://bifrost-api.hotstar.com/v2/heartbeat"));
+    assert.ok(!watchHistory.test("https://logs.hotstar.com/event") && !watchHistory.test("https://www.hotstar.com/v1/track"));
     for (const { trigger, action } of allowed) {
       assert.equal(action.type, "ignore-previous-rules");
       assert.deepEqual(trigger["load-type"], ["first-party"]);
@@ -43,5 +49,5 @@ test("WebKit limits the X startup exception to first-party XHR and Fetch in Easy
   for (const rule of rules) rule.condition.resourceTypes = ["object"];
   writeFileSync(join(dir, "rulesets/main/easyprivacy.json"), JSON.stringify(rules));
   convert();
-  assert.deepEqual(readRules("easyprivacy").map((line) => line[0]), ["b", "b"]);
+  assert.deepEqual(readRules("easyprivacy").map((line) => line[0]), ["b", "b", "a"]);
 });

@@ -11,6 +11,31 @@
   const matchesPattern = function (text) {
     return apply(regExpExec, this, [text]) !== null;
   };
+  const nativeMatchMedia = window.matchMedia;
+  const mediaQueryMatches = typeof window.MediaQueryList === "function" &&
+    Object.getOwnPropertyDescriptor(window.MediaQueryList.prototype, "matches")?.get;
+  let initialOpener = null;
+  try {
+    initialOpener = window.opener;
+  } catch (e) {}
+  const displayMode = (view, mode) => {
+    if (!view || typeof nativeMatchMedia !== "function") return false;
+    try {
+      const list = apply(nativeMatchMedia, view, [`(display-mode: ${mode})`]);
+      return mediaQueryMatches ? apply(mediaQueryMatches, list, []) === true : !!list && list.matches === true;
+    } catch (e) {
+      return false;
+    }
+  };
+  const appWindow = () => {
+    try {
+      const owner = displayMode(window, "picture-in-picture") ? initialOpener : window;
+      if (!owner) return false;
+      return displayMode(owner, "standalone") || displayMode(owner, "minimal-ui") || displayMode(owner, "window-controls-overlay");
+    } catch (e) {
+      return false;
+    }
+  };
   const clock = window.performance;
   const eventTime = typeof Event === "function" &&
     Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp")?.get;
@@ -190,20 +215,24 @@
       return new Promise((resolve, reject) => {
         const id = ++displaySeq;
         const options = constraints || {};
-        const windowAudio = options.windowAudio === "exclude" || options.windowAudio === "window" ? options.windowAudio : "system";
+        const rawWindowAudio = options.windowAudio;
+        const windowAudio = rawWindowAudio === "exclude" || rawWindowAudio === "window" ? rawWindowAudio : "system";
+        const app = appWindow();
         const message = { id, audio: !!options.audio, systemAudio: options.systemAudio !== "exclude", windowAudio, controller: controller !== undefined };
-        const request = { id, self, resolve, reject, constraints: options, controller };
+        const request = { id, self, resolve, reject, constraints: options, controller, timer: 0 };
         displayRequests.set(id, request);
-        request.timer = apply(scheduleLater, window, [
-          guard(() => {
-            const pending = displayRequests.get(id);
-            if (!pending) return;
-            send("displayMediaCancel", { id });
-            runNative(pending);
-          }),
-          HOST_SILENT_MS,
-        ]);
-        send("displayMedia", { ...message, clicked: !!activation && !!isActive && apply(isActive, activation, []) === true });
+        if (app) {
+          request.timer = apply(scheduleLater, window, [
+            guard(() => {
+              const pending = displayRequests.get(id);
+              if (!pending) return;
+              send("displayMediaCancel", { id });
+              runNative(pending);
+            }),
+            HOST_SILENT_MS,
+          ]);
+        }
+        send("displayMedia", { ...message, clicked: !!activation && !!isActive && apply(isActive, activation, []) === true, appWindow: app });
       });
     });
     proto.getDisplayMedia = displayMediaShim;

@@ -2392,6 +2392,57 @@ fn a_change_that_has_arrived_survives_somebody_going_on_in_the_pin() {
 }
 
 #[test]
+fn a_second_rename_survives_the_return_of_the_only_pin_in_a_folder() {
+    for early in 0..4 {
+        let (macs, _folder) = three_with_a_pin(PinPlace::Loose, false);
+        let [a, b, c] = &macs;
+        put_into(a, "Inbox");
+        settle(&[a, b, c]);
+        let tab = pinned_tab(a, MAIL);
+        let key = a.store.snapshot().tabs[&tab].pin_key().to_owned();
+        show(a, &tab, CHANGED, "Changed");
+        unpin_by_hand(c);
+        settle(&[c, b]);
+        wait_for_later_time(&macs);
+        let rename = |name: &str| {
+            edit(
+                a,
+                Action::RenameTab {
+                    tab: tab.clone(),
+                    title: Some(name.into()),
+                },
+            );
+            a.cycles(1);
+        };
+        let name = |m: &Mac| {
+            let s = m.store.snapshot();
+            s.tabs
+                .values()
+                .find(|t| t.pin.is_some() && t.pin_key() == key)
+                .and_then(|t| t.custom_title.clone())
+        };
+        rename("Manual");
+        for (bit, peer) in [(1, c), (2, b)] {
+            if early & bit != 0 {
+                peer.cycles(1);
+                assert_eq!(name(peer).as_deref(), Some("Manual"));
+            }
+        }
+        rename("Handbook");
+        c.cycles(1);
+        settle(&[a, c, b]);
+        for m in &macs {
+            assert_eq!(
+                name(m).as_deref(),
+                Some("Handbook"),
+                "{} early={early}",
+                m.name
+            );
+        }
+    }
+}
+
+#[test]
 fn a_change_to_a_pin_that_came_back_is_not_undone_by_a_tab_that_was_left_over() {
     let mut undone = Vec::new();
     for way in 0..24 {

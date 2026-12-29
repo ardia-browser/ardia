@@ -58,10 +58,11 @@ impl Little {
             let step = Duration::from_millis(16);
             motion_clock::advance(step);
             cx.executor().advance_clock(step);
-            self.handle.with_view(cx, |_, window, cx| {
+            cx.update_window(self.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx);
                 window.refresh();
-            });
+            })
+            .expect("the window is open");
             cx.run_until_parked();
         }
     }

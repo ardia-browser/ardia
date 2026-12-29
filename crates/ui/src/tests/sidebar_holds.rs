@@ -791,7 +791,7 @@ fn revealed_copy_and_site_controls_sit_right_of_the_pinned_extensions(cx: &mut T
     setting(&browser, cx, "addressBar", "sidebar");
     browser.new_tab(cx, "https://example.com/");
     browser.redraw(cx);
-    point_at(&browser, cx, "arc-address-actions");
+    point_at(&browser, cx, "side-address-actions");
     let extensions = browser.drawn(cx, "sidebar-field-extensions");
     let copy = browser.drawn(cx, "field-copy");
     let site = browser.drawn(cx, "field-site-trailing");
@@ -826,7 +826,7 @@ fn an_extension_dragged_in_the_revealed_sidebar_field_drops_where_it_was_aimed(
     );
     browser.new_tab(cx, "https://example.com/");
     browser.redraw(cx);
-    point_at(&browser, cx, "arc-address-actions");
+    point_at(&browser, cx, "side-address-actions");
     let row = browser.drawn(cx, "sidebar-field-extensions");
     let from = browser.drawn(cx, "toolbar-action:b").center();
     let to = browser.drawn(cx, "toolbar-action:a").center();
@@ -850,7 +850,7 @@ fn an_extension_dragged_in_the_revealed_sidebar_field_drops_where_it_was_aimed(
     visual.run_until_parked();
     assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
 
-    point_at(&browser, cx, "arc-address-actions");
+    point_at(&browser, cx, "side-address-actions");
     let page = gpui::point(from.x + gpui::px(300.0), from.y + gpui::px(200.0));
     drag(cx, page);
     assert!(browser.bounds(cx, "field-site-trailing").is_some());

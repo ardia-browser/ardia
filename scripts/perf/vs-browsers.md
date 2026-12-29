@@ -400,22 +400,23 @@ Paint timing over CDP works with the screen locked: a locked-screen round of Ard
 
 ## Running it
 
-Every stable release re-measures Ardia alone. Keep the stored results for other browsers until a full rerun is due.
+Every stable release re-measures Ardia alone and keeps the stored rivals; Dia and Helium are measured again only when
+a full rerun is due.
 
 ### Ardia alone, every stable release
 
-The release skill's step 4c (`.agents/skills/release/SKILL.md`), after the perf gate, on the build that passed it:
+The release skill's step 4d (`.agents/skills/release/SKILL.md`), after the perf gate, on the build that passed it:
 
 ```sh
 V=<version>; A=dist/$V-rc/export/Ardia.app   # dist/$V/export without an rc
 X=$HOME/ardia-scratch/xbench-$V-$(plutil -extract CFBundleVersion raw $A/Contents/Info.plist)-$(codesign -dvvv $A 2>&1 | sed -n 's/^CDHash=//p' | cut -c1-12)
 mkdir -p $X/apps/ardia && { [ -e $X/apps/ardia/Ardia.app ] || cp -Rc $A $X/apps/ardia/; }
 codesign --force --deep --sign - $X/apps/ardia/Ardia.app   # ad hoc, as the stored rows' Ardia and Helium ran
-node scripts/perf/desktop/xbench.mjs run --out $X/out --apps $X/apps --browsers ardia --rounds 3 --launches 2 \
+node apps/browser/scripts/perf/xbench.mjs run --out $X/out --apps $X/apps --browsers ardia --rounds 3 --launches 2 \
   --gate off --deadline 60   # run_in_background; about 35 min; rerun to resume
-node scripts/perf/desktop/xbench.mjs report --out $X/out --apps $X/apps --browsers ardia \
+node apps/browser/scripts/perf/xbench.mjs report --out $X/out --apps $X/apps --browsers ardia \
   --rivals-from apps/site/src/data/bench.json --json apps/site/src/data/bench.json --md $X/table.md
-node scripts/perf/desktop/xbench.mjs clean --out $X/out --apps $X/apps --browsers ardia
+node apps/browser/scripts/perf/xbench.mjs clean --out $X/out --apps $X/apps --browsers ardia
 ```
 
 - **What the merge keeps.** `--rivals-from` takes every browser the run didn't measure from the stored file with its
@@ -430,17 +431,17 @@ node scripts/perf/desktop/xbench.mjs clean --out $X/out --apps $X/apps --browser
 
 ### Every browser (a full rerun)
 
-Rerun the comparison when the report flags it or the method changes. Use the copies described in Method and
-prepare Helium's background-only copy with `prepare-bg --browsers helium`. It runs as `helium-bg` and appears
-in the report as `helium`. Allow about 2.5 h.
+When it's flagged, or the method changed. It needs the owner for Dia's throwaway sign-in (`signin`), the copies from
+Method (Dia from the vendor's DMG, chmod a-w; Helium's background-only copy from `prepare-bg --browsers helium`, run
+as `helium-bg` and reported as `helium`), and about 2.5 h:
 
 ```sh
 OUT=$HOME/ardia-scratch/xbench-full; APPS=$HOME/ardia-scratch/xbench-apps
-node scripts/perf/desktop/xbench.mjs run --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome --rounds 5 \
-  --launches 2 --gate off --allow-focus --deadline 112   # run_in_background; rerun to resume
-node scripts/perf/desktop/xbench.mjs report --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome \
+node apps/browser/scripts/perf/xbench.mjs run --out $OUT --apps $APPS --browsers ardia,dia,helium-bg,chrome --rounds 5 \
+  --launches 2 --gate off --allow-focus --base dia=$HOME/ardia-scratch/dia-home --deadline 112   # run_in_background; rerun to resume
+node apps/browser/scripts/perf/xbench.mjs report --out $OUT --apps $APPS --browsers ardia,dia,helium-bg,chrome \
   --rivals-from apps/site/src/data/bench.json --json apps/site/src/data/bench.json
-node scripts/perf/desktop/xbench.mjs clean --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome
+node apps/browser/scripts/perf/xbench.mjs clean --out $OUT --apps $APPS --browsers ardia,dia,helium-bg,chrome
 ```
 
 `--rivals-from` with every browser measured replaces all of their xbench rows and still keeps the Speedometer 3 and

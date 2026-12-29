@@ -6265,7 +6265,7 @@ impl BrowserWindowView {
             Vec::new()
         };
         let root = div().id("browser-window");
-        let body = crate::sidebar::drag::track_cross_window(root, &chrome)
+        let body = crate::sidebar::drag::track_cross_window(root, &chrome, strip_cover)
             .key_context(
                 match (
                     page_full,
@@ -6322,6 +6322,7 @@ impl BrowserWindowView {
                 crate::window::layout::frame_drag_rects(&layout, window_full, page_full),
             ))
             .child(chrome_root)
+            .children(crate::sidebar::drag::carried_tab(&chrome, window, cx))
             .when(!crate::window::viewports::idle(self.gpui_window), |this| {
                 this.child(crate::window::viewports::sweep())
             });

@@ -314,7 +314,8 @@ void TestOnlyYourOwnFolderIsMadePrivate() {
                          (ace.sid == kEveryone && ace.mask == kFullControl);
                 });
                 assert(CanMakePrivate(folder, who) ==
-                       (shape && yours && !held && !Accepts(folder, who)));
+                       (shape && yours && has_dacl && !held &&
+                        !Accepts(folder, who)));
                 if (CanMakePrivate(folder, who)) {
                   folder.security = {who.user, true, true,
                                      Folder().security.aces};

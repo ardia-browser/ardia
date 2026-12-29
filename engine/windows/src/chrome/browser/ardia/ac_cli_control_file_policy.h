@@ -164,6 +164,7 @@ inline bool CanMakePrivate(const Entry& folder, const Identity& who) {
   return (step == "accessList" ||
           (step == "owner" &&
            LeftByAdministratorStart(folder.security, who))) &&
+         folder.security.has_dacl &&
          std::ranges::none_of(folder.security.aces, [&](const Ace& ace) {
            return ace.type != kDenyAce && !(ace.flags & kInheritOnlyAce) &&
                   (ace.type != kAllowAce ||

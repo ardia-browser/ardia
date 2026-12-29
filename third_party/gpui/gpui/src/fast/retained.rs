@@ -174,6 +174,7 @@ pub(crate) struct RetainedContext {
     pub(crate) composition_surface: Option<crate::fast::composition::CompositionSurfaceId>,
     /// The popup band it was drawn in (`fast::beyond_window::bands`).
     pub(crate) popup_band: u32,
+    pub(crate) deferred_priority_cap: crate::window::DeferredPriorityCap,
     pub(crate) bounds: Bounds<Pixels>,
     /// The element offset it was prepainted under, which the bounds of what
     /// it laid out are shifted by: equal bounds under another offset (an
@@ -669,17 +670,7 @@ impl RetainedSubtrees {
 
     pub(crate) fn push(&mut self, record: RetainedSubtree) -> usize {
         let index = self.records.len();
-        // Two subtrees with one id can only both be drawn; neither can be
-        // found to be drawn again.
-        match self.by_id.entry(record.id.clone()) {
-            collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(index);
-            }
-            collections::hash_map::Entry::Occupied(entry) => {
-                let other = *entry.get();
-                self.records[other].paint = PaintStatus::Unpainted;
-            }
-        }
+        self.by_id.entry(record.id.clone()).or_insert(index);
         self.records.push(record);
         index
     }
@@ -710,6 +701,16 @@ impl RetainedSubtrees {
                     record.paint = PaintStatus::Painted { source: None };
                 }
                 None => record.paint = PaintStatus::Unpainted,
+            }
+        }
+        if self.by_id.len() < self.records.len() {
+            for index in 0..self.records.len() {
+                let other = self.by_id.get(&self.records[index].id).copied();
+                if let Some(other) = other
+                    && other != index
+                {
+                    self.records[other].paint = PaintStatus::Unpainted;
+                }
             }
         }
     }
@@ -746,6 +747,17 @@ impl Window {
         self.retained_state
             .stale_probes
             .insert(view, Rc::new(stale));
+    }
+
+    #[allow(missing_docs)]
+    pub fn splice_without_asking(&mut self, view: EntityId) {
+        self.retained_state.stale_probes.remove(&view);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(missing_docs)]
+    pub fn splice_probes(&self) -> usize {
+        self.retained_state.stale_probes.len()
     }
 
     /// Sets whether a view is drawn again from what it drew on the last frame
@@ -854,6 +866,7 @@ impl Window {
             && context.text_style == self.text_style()
             && context.composition_surface == crate::fast::composition::input_surface(self)
             && context.popup_band == crate::fast::beyond_window::bands::prepaint_band(self)
+            && context.deferred_priority_cap == self.deferred_priority_cap
     }
 
     /// Lays out the view last frame's record `previous` stands for as it was
@@ -1250,6 +1263,7 @@ impl Window {
                 Rc::new(RetainedContext {
                     composition_surface: None,
                     popup_band: 0,
+                    deferred_priority_cap: crate::window::DeferredPriorityCap::Inherited,
                     bounds: Bounds::default(),
                     element_offset: crate::Point::default(),
                     content_mask: ContentMask::default(),
@@ -1336,6 +1350,7 @@ impl Window {
         let context = RetainedContext {
             composition_surface: crate::fast::composition::input_surface(self),
             popup_band: crate::fast::beyond_window::bands::prepaint_band(self),
+            deferred_priority_cap: self.deferred_priority_cap,
             bounds,
             element_offset: self.element_offset(),
             content_mask: self.content_mask(),

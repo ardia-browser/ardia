@@ -1,4 +1,5 @@
 mod layout;
+mod row;
 mod slots;
 mod suggestions;
 
@@ -7,6 +8,7 @@ use suggestions::suggestion_list;
 
 use layout::{Footer, fit_toolbar, snap};
 pub use layout::{field_height, list_room};
+use row::suggestion_row;
 use std::time::Duration;
 
 use crate::scale::px;
@@ -17,7 +19,7 @@ use ardia_state::tabs::SecurityState;
 use ardia_state::windows::WindowKind;
 use ardia_theme::FieldSurface;
 use ardia_theme::layout::{sidebar, toolbar};
-use ardia_theme::tokens::{icon_button, pill_height};
+use ardia_theme::tokens::{icon_button, pill_height, radius};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
     ParentElement, SharedString, Styled, div, prelude::*,
@@ -28,7 +30,7 @@ use crate::msg::Msg;
 use crate::omnibox::frame::{
     Frame, UrlAnchor, Variant, centred_frame, dropdown_frame, field_frame_for,
 };
-use crate::omnibox::labels::{destination_label, removable_url, row_hint, suggestion_labels};
+use crate::omnibox::labels::destination_label;
 use crate::omnibox::pulse::{
     FILL_DARK, FILL_LIGHT, REST, RING_DARK, RING_LIGHT, RING_WIDTH, RISE_MS, SETTLE_MS, pulse_ink,
     scope_brand_color,
@@ -38,11 +40,12 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections}
 use crate::primitives::controls::{IconButton, PillButton, level_shadow};
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::suggestion;
 use crate::primitives::text_input::{
     AcceptCompletion, Backspace, Copy, InputStyle, NextLine, PreviousLine,
 };
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::ease;
+use crate::primitives::tokens::{ease, space};
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
 
@@ -64,10 +67,18 @@ pub const LIST_X: f32 = 8.0;
 pub const DROPDOWN_LIST_X: f32 = 6.0;
 pub const LIST_BELOW: f32 = 2.0;
 pub const DROPDOWN_LIST_BELOW: f32 = 6.0;
-use crate::primitives::suggestion::{self, ROW_PITCH};
-pub use crate::primitives::suggestion::{
-    ROW_CALC_ICON, ROW_GAP, ROW_GAP_Y, ROW_HEIGHT, ROW_ICON, ROW_ICON_BOX, ROW_PAD_X,
-};
+use crate::primitives::suggestion::ROW_PITCH;
+pub use crate::primitives::suggestion::{ROW_GAP_Y, ROW_HEIGHT, ROW_ICON, ROW_ICON_BOX};
+pub const ROW_RADIUS: f32 = ardia_theme::tokens::concentric(radius::CONTROL, space::XXS);
+pub const ROW_PAD_X: f32 = space::ML;
+pub const ROW_PAD_RIGHT: f32 = space::L;
+pub const ROW_GAP: f32 = space::M;
+pub const ROW_TILE: f32 = 24.0;
+pub const ROW_TILE_RADIUS: f32 = radius::BADGE;
+pub const ROW_ARROW: f32 = 12.0;
+pub const ROW_ARROW_GAP: f32 = space::ML;
+pub const DIVIDER_INSET: f32 = space::XL;
+pub const DIVIDER_HEIGHT: f32 = 1.;
 pub const SCOPE_HEIGHT: f32 = 26.0;
 pub const SCOPE_HERO_HEIGHT: f32 = 28.0;
 pub const SCOPE_LEFT: f32 = 7.0;
@@ -288,7 +299,7 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
     let slot = div()
         .debug_selector(|| "command-leading-icon".into())
         .flex_none()
-        .w(px(ROW_ICON_BOX))
+        .w(px(ROW_TILE))
         .flex()
         .items_center()
         .justify_center();
@@ -424,86 +435,6 @@ fn static_field(c: &Chrome, variant: Variant) -> AnyElement {
         .into_any_element()
 }
 
-fn suggestion_row(
-    c: &Chrome,
-    index: usize,
-    s: &Suggestion,
-    selected: bool,
-    trailing: Option<String>,
-    live: bool,
-) -> AnyElement {
-    let hint = trailing.or_else(|| row_hint(s));
-    let removable = live && removable_url(Some(s)).is_some();
-    let group = SharedString::from(format!("suggestion-row-{index}"));
-    let pick = c.emit.clone();
-    let remove = c.emit.clone();
-    let remove_shown = removable;
-    let (title, detail) = suggestion_labels(s);
-    let spoken = suggestion::spoken(&title, detail.as_deref());
-    let parsed_hint = hint.map(|hint| {
-        match hint
-            .strip_suffix("  \u{21e5}")
-            .or_else(|| hint.strip_suffix('\u{21e5}'))
-        {
-            Some(prefix) => (prefix.trim_end().to_owned(), true),
-            None => (hint, false),
-        }
-    });
-    let spoken = match &parsed_hint {
-        Some((label, true)) => format!("{spoken} \u{2014} {label}, Press Tab"),
-        Some((label, false)) => format!("{spoken} \u{2014} {label}"),
-        None => spoken,
-    };
-    suggestion::option(
-        ("suggestion", index),
-        crate::i18n::shared(spoken.into()),
-        selected,
-        c.look,
-    )
-    .debug_selector(move || format!("suggestion-{index}"))
-    .group(group.clone())
-    .when(live, |this| {
-        this.on_click(move |_, window, cx| pick.send(Msg::Panel(PanelMsg::Pick(index)), window, cx))
-    })
-    .child(
-        div()
-            .flex_none()
-            .debug_selector(move || format!("suggestion-icon-{index}"))
-            .child(suggestion_icon(c, s, c.p.text_secondary)),
-    )
-    .child(
-        suggestion::title(c.p, title, detail, None)
-            .debug_selector(move || format!("suggestion-title-{index}")),
-    )
-    .child(div().flex_1())
-    .when_some(parsed_hint, |this, (label, has_tab)| {
-        this.child(
-            suggestion::hint(c.p, label, has_tab)
-                .debug_selector(move || format!("suggestion-hint-{index}")),
-        )
-    })
-    .when(remove_shown, |this| {
-        this.child(
-            div()
-                .debug_selector(move || format!("suggestion-remove-{index}"))
-                .flex_none()
-                .when(!selected, |this| {
-                    this.opacity(0.)
-                        .group_hover(group.clone(), |style| style.opacity(1.))
-                })
-                .child(
-                    IconButton::new(("suggestion-remove", index), Icon::XMark, c.p)
-                        .size(icon_button::S)
-                        .tooltip("Remove from History", c.p)
-                        .on_click(move |_, window, cx| {
-                            remove.send(Msg::Panel(PanelMsg::Remove(index)), window, cx);
-                        }),
-                ),
-        )
-    })
-    .into_any_element()
-}
-
 pub fn list_below(variant: Variant) -> f32 {
     if variant == Variant::Dropdown {
         DROPDOWN_LIST_BELOW
@@ -629,6 +560,8 @@ fn body(
         None => static_field(c, variant),
     };
     let scope = panel.and_then(|p| p.scope.as_ref());
+    let list = panel.and_then(|p| suggestion_list(c, p, variant));
+    let listed = list.is_some();
     let (list_inset, right) = match variant {
         Variant::Dropdown => (DROPDOWN_LIST_X, DROPDOWN_RIGHT),
         _ => (LIST_X, FIELD_RIGHT),
@@ -642,6 +575,18 @@ fn body(
         .pl(px(ROW_PAD_X))
         .pr(px(right))
         .gap(px(ROW_GAP))
+        .relative()
+        .when(listed && !dropdown, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(px(DIVIDER_INSET - list_inset))
+                    .right(px(DIVIDER_INSET))
+                    .h(px(DIVIDER_HEIGHT))
+                    .bg(c.p.divider),
+            )
+        })
         .child(leading_icon(c, variant, panel))
         .when_some(scope, |this, scope| this.child(scope_chip(c, scope, hero)))
         .child(field)
@@ -661,10 +606,7 @@ fn body(
                 hovered.send(Msg::Panel(PanelMsg::RowsHovered(*over)), window, cx)
             })
         })
-        .when_some(
-            panel.and_then(|p| suggestion_list(c, p, variant)),
-            |this, list| this.child(list),
-        )
+        .when_some(list, |this, list| this.child(list))
         .when(show_footer, |this| {
             this.child(layout::footer(c, hero, width, panel))
         });
@@ -972,8 +914,8 @@ mod tests {
         assert_eq!(field_font(Variant::Panel), 13.0);
         assert_eq!(field_font(Variant::Floating), 15.0);
         assert_eq!(field_font(Variant::Hero), 17.0);
-        assert_eq!(LIST_X + ROW_PAD_X + ROW_ICON_BOX / 2.0, 29.0);
-        assert_eq!(LIST_X + ROW_PAD_X + ROW_ICON_BOX + ROW_GAP, 48.0);
+        assert_eq!(LIST_X + ROW_PAD_X + ROW_TILE / 2.0, 30.0);
+        assert_eq!(LIST_X + ROW_PAD_X + ROW_TILE + ROW_GAP, 50.0);
         assert!((HERO_INSET * 2.0 + HERO_ROW + footer_height(true) - 112.0).abs() < 1e-4);
     }
 }

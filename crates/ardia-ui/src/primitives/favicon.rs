@@ -34,6 +34,8 @@ pub use encoded::{
     ENCODED_DATA_URIS_KEPT, MAX_ENCODED_DATA_URI_BYTES, PreparedImage, encoded_data_uri,
     prepared_data_uri,
 };
+mod image_favicon;
+pub use image_favicon::favicon_of_image;
 mod page_icon;
 use page_icon::page_icon;
 pub use page_icon::{

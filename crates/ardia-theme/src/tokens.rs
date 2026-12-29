@@ -765,6 +765,11 @@ pub const SWIPE_CONFIRMED_WASH: RgbaColor = SPECULAR.with_alpha(0.4);
 
 pub const COMMAND_BAR_POWER_UP_ALPHA_DARK: f32 = 0.56;
 pub const COMMAND_BAR_POWER_UP_ALPHA_LIGHT: f32 = 0.3;
+pub const COMMAND_BAR_SELECTED_TILE: RgbaColor = RgbaColor::white(1.0);
+pub const COMMAND_BAR_SELECTED_DARK_INK: RgbaColor = RgbaColor::black(0.85);
+pub const COMMAND_BAR_SELECTED_TEXT_CONTRAST: f32 = 4.5;
+pub const COMMAND_BAR_LIGHT_SELECTION_CONTRAST: f32 = 3.0;
+pub const COMMAND_BAR_SELECTION_DEEPEN_STEP: f32 = 0.04;
 pub const CARET_DARK: RgbaColor = RgbaColor::WHITE;
 pub const CARET_LIGHT: RgbaColor = hex(0x787D86);
 pub const QUIET_GLYPH_LIGHT: RgbaColor = hexa(0x0000007A);

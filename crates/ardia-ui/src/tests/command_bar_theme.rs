@@ -15,13 +15,13 @@ use crate::primitives::theme_bridge::hsla;
 const SELECTED: [&str; 2] = ["#4A4FD8", "#D84A8F"];
 const PANEL: [&str; 2] = ["#1E1E1F", "#F2EEE4"];
 
-fn theme_file() -> Option<ardia_theme::theme_file::ThemeRoles> {
+fn theme_file(bar_role: &str) -> Option<ardia_theme::theme_file::ThemeRoles> {
     let text = serde_json::json!({
         "dark": {
-            "commandBarSelected": SELECTED[0], "panel": PANEL[0],
+            "commandBarSelected": SELECTED[0], bar_role: PANEL[0],
             "goButton": "#4A4FD8", "onPrimary": "#FFFFFF"
         },
-        "light": {"commandBarSelected": SELECTED[1], "panel": PANEL[1]}
+        "light": {"commandBarSelected": SELECTED[1], bar_role: PANEL[1]}
     })
     .to_string();
     let parsed = parse_theme_file("arc.json", &text);
@@ -166,34 +166,36 @@ fn hex(text: &str) -> Hsla {
 
 #[gpui::test]
 fn the_command_bar_paints_a_theme_files_selected_row_and_panel(cx: &mut TestAppContext) {
-    let _theme = base_theme_here(theme_file());
-    for case in cases() {
-        let browser = open_with_results(case, cx);
-        let dark = browser.view(cx, |view| view.look().dark);
-        assert_eq!(
-            dark,
-            case.appearance == "dark",
-            "{case:?}: the appearance applies"
-        );
-        let side = usize::from(!dark);
-        assert_eq!(
-            browser.view(cx, |view| view.panel.selected_index()),
-            0,
-            "{case:?}: the first row is selected"
-        );
-        let row = fill_of(&browser, cx, "suggestion-0");
-        assert!(
-            same(row, hex(SELECTED[side])),
-            "{case:?}: the selected row paints commandBarSelected {}: {row:?}",
-            SELECTED[side]
-        );
-        let panel = fill_of(&browser, cx, "command-panel");
-        assert!(
-            same(panel, hex(PANEL[side])),
-            "{case:?}: the panel paints the theme's panel {}: {panel:?}",
-            PANEL[side]
-        );
-        close(&browser, cx);
+    for bar_role in ["panel", "ntpBarSolid"] {
+        let _theme = base_theme_here(theme_file(bar_role));
+        for case in cases() {
+            let browser = open_with_results(case, cx);
+            let dark = browser.view(cx, |view| view.look().dark);
+            assert_eq!(
+                dark,
+                case.appearance == "dark",
+                "{case:?}: the appearance applies"
+            );
+            let side = usize::from(!dark);
+            assert_eq!(
+                browser.view(cx, |view| view.panel.selected_index()),
+                0,
+                "{case:?}: the first row is selected"
+            );
+            let row = fill_of(&browser, cx, "suggestion-0");
+            assert!(
+                same(row, hex(SELECTED[side])),
+                "{case:?}: the selected row paints commandBarSelected {}: {row:?}",
+                SELECTED[side]
+            );
+            let panel = fill_of(&browser, cx, "command-panel");
+            assert!(
+                same(panel, hex(PANEL[side])),
+                "{case:?}: the panel paints the theme's {bar_role} {}: {panel:?}",
+                PANEL[side]
+            );
+            close(&browser, cx);
+        }
     }
 }
 
@@ -211,7 +213,7 @@ fn without_a_theme_file_the_command_bar_keeps_its_stock_panel(cx: &mut TestAppCo
             stock.ntp_bar_solid.to_hex()
         );
         let row = fill_of(&browser, cx, "suggestion-0");
-        let tint = browser.view(cx, |view| view.look().theme.command_bar_selected());
+        let tint = browser.view(cx, |view| view.look().theme.command_bar_selection().0);
         assert!(
             same(row, hsla(tint)),
             "{case:?}: the selected row keeps the profile tint: {row:?}"
@@ -265,7 +267,7 @@ fn selection_highlight_follows_the_keyboard_without_moving_results_or_rendering_
     show_results(&browser, "example.com", cx);
     let first = browser.bounds(cx, "suggestion-0").unwrap();
     let next = browser.bounds(cx, "suggestion-1").unwrap();
-    let expected = hsla(browser.view(cx, |view| view.look().theme.command_bar_selected()));
+    let expected = hsla(browser.view(cx, |view| view.look().theme.command_bar_selection().0));
     assert!(browser.bounds(cx, "suggestion-selection").is_none());
     assert!(same(fill_of(&browser, cx, "suggestion-0"), expected));
     assert!(maybe_fill_of(&browser, cx, "suggestion-1").is_none());
@@ -285,4 +287,174 @@ fn selection_highlight_follows_the_keyboard_without_moving_results_or_rendering_
     assert!(maybe_fill_of(&browser, cx, "suggestion-1").is_none());
     assert_eq!(browser.bounds(cx, "suggestion-0"), Some(first));
     assert_eq!(browser.bounds(cx, "suggestion-1"), Some(next));
+}
+
+#[gpui::test]
+fn a_one_colour_site_icon_sits_on_the_white_tile_when_its_row_is_selected(cx: &mut TestAppContext) {
+    const DOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const ICON: &str = "https://docs.example/favicon.ico";
+    let _theme = base_theme_here(None);
+    for appearance in ["dark", "light"] {
+        let browser = Browser::open(cx);
+        let settings = SettingsPatch::new().set("appearance", appearance);
+        browser.patch(cx, settings);
+        let image = crate::primitives::favicon::decode_data_uri(DOT).expect("a png");
+        let inked = image.clone();
+        browser.host.set_favicon_image(ICON, image);
+        let inker = crate::primitives::favicon::FaviconInker::new(move |_| Some(inked.clone()));
+        browser.host.set_favicon_inker(ICON, inker);
+        let docs = browser.new_tab(cx, "https://docs.example/");
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: docs,
+                update: ardia_state::PageUpdate {
+                    favicon: Some(Some(ICON.to_owned())),
+                    ..Default::default()
+                },
+            },
+        );
+        browser.new_tab(cx, "https://other.example/");
+        show_results(&browser, "docs.example", cx);
+
+        let tile = fill_of(&browser, cx, "suggestion-icon-0");
+        let white = hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE);
+        assert!(same(tile, white), "{appearance}: {tile:?}");
+        close(&browser, cx);
+    }
+}
+
+fn solid_png(shade: u8) -> Arc<gpui::Image> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([shade, shade, shade, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("a png");
+    Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        png.into_inner(),
+    ))
+}
+
+#[gpui::test]
+fn a_selected_extension_icon_sits_on_a_tile_it_shows_against(cx: &mut TestAppContext) {
+    let _theme = base_theme_here(None);
+    let white = hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE);
+    for (appearance, shade) in [("dark", 0), ("light", 0), ("dark", 255), ("light", 255)] {
+        let browser = Browser::open_with(cx, |host| {
+            host.set_extensions(vec![crate::host_data::ExtensionItem {
+                id: "fixture".into(),
+                name: "Fixture".into(),
+                icon: Some(solid_png(shade)),
+                enabled: true,
+                has_action: true,
+                ..Default::default()
+            }]);
+        });
+        browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
+        show_results(&browser, "fixture", cx);
+        let at = browser
+            .view(cx, |view| {
+                view.panel.result.items.iter().position(|item| {
+                    matches!(
+                        item,
+                        ardia_state::omnibox::suggest::Suggestion::Extension { .. }
+                    )
+                })
+            })
+            .expect("the extension is a result");
+        while browser.view(cx, |view| view.panel.selected_index()) != at {
+            browser.keys(cx, "down");
+        }
+        browser.redraw(cx);
+        let icon = super::support::leak(format!("suggestion-icon-{at}"));
+        let tile = fill_of(&browser, cx, icon);
+        if shade == 0 {
+            assert!(same(tile, white), "{appearance}: {tile:?}");
+        } else {
+            let faint = tile.a < 0.9 || tile.l > 0.6;
+            assert!(!faint, "{appearance}: a white icon on {tile:?}");
+        }
+        close(&browser, cx);
+    }
+}
+
+#[gpui::test]
+fn the_switch_arrow_shows_on_its_tile_with_a_see_through_selection(cx: &mut TestAppContext) {
+    let text = serde_json::json!({
+        "light": {"commandBarSelected": "#00000020"},
+        "dark": {"commandBarSelected": "#FFFFFF20"}
+    });
+    let _theme = base_theme_here(parse_theme_file("faint.json", &text.to_string()).roles);
+    for appearance in ["dark", "light"] {
+        let browser = Browser::open(cx);
+        browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
+        browser.new_tab(cx, "https://docs.example/");
+        browser.new_tab(cx, "https://other.example/");
+        show_results(&browser, "docs.example", cx);
+
+        let slot = browser.drawn(cx, "suggestion-switch-0");
+        let (arrow, tile) = browser.update(cx, |view, window, _| {
+            let scale = window.scale_factor();
+            let inside = |bounds: gpui::Bounds<gpui::ScaledPixels>| {
+                let at = bounds.center();
+                slot.contains(&gpui::point(
+                    gpui::px(at.x.0 / scale),
+                    gpui::px(at.y.0 / scale),
+                ))
+            };
+            let scene = window.rendered_scene().flatten_groups();
+            let arrow = scene
+                .monochrome_sprites
+                .iter()
+                .find(|sprite| inside(sprite.bounds))
+                .map(|sprite| sprite.color);
+            (
+                arrow.expect("the arrow is drawn"),
+                view.look().theme.command_bar_selection().1,
+            )
+        });
+        let arrow = gpui::Rgba::from(arrow);
+        let arrow = RgbaColor::new(arrow.r, arrow.g, arrow.b, arrow.a).over(tile);
+        let contrast = arrow.contrast_ratio(tile);
+        assert!(
+            contrast >= 3.0,
+            "{appearance}: the arrow shows at {contrast}"
+        );
+        close(&browser, cx);
+    }
+}
+
+#[gpui::test]
+fn a_letter_icon_takes_the_selected_rows_ink(cx: &mut TestAppContext) {
+    let _theme = base_theme_here(None);
+    for appearance in ["dark", "light"] {
+        let browser = Browser::open(cx);
+        browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
+        browser.new_tab(cx, "https://letters.example/");
+        browser.new_tab(cx, "https://other.example/");
+        show_results(&browser, "letters.example", cx);
+
+        let tile = browser.drawn(cx, "suggestion-icon-0");
+        let ink = hsla(browser.view(cx, |view| view.look().theme.command_bar_selection().1));
+        let letter = browser.update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            let inside = |quad: &&gpui::Quad| {
+                let at = quad.bounds.center();
+                let at = gpui::point(gpui::px(at.x.0 / scale), gpui::px(at.y.0 / scale));
+                tile.contains(&at) && quad.bounds.size.width.0 / scale < tile.size.width.into()
+            };
+            let quads = window.painted_quads();
+            quads
+                .iter()
+                .find(inside)
+                .and_then(|quad| quad.background.as_solid())
+        });
+        let letter = letter.expect("the letter has its own tile");
+        let wash = ink.opacity(crate::primitives::tokens::opacity::TINT_WASH);
+        assert!(
+            same(letter, wash),
+            "{appearance}: {letter:?} is not {wash:?}"
+        );
+        close(&browser, cx);
+    }
 }

@@ -3,8 +3,11 @@ use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
 
 use crate::system_state::{MemoryPressure, SystemState, WatchHub};
 
@@ -17,6 +20,41 @@ use psi::{
 
 pub(crate) const CAN_FORCE_LOW_POWER: bool = false;
 const POWER_POLL_WAIT_MS: u64 = 5_000;
+const BATTERY_READ_OVERDUE: Duration = Duration::from_secs(60);
+
+type BatteryReadUnderWay = Arc<Mutex<Option<(Instant, crate::counted::Token)>>>;
+
+struct BatteryWatch {
+    under_way: BatteryReadUnderWay,
+    warned: bool,
+}
+
+impl BatteryWatch {
+    fn warn_if_overdue(&mut self, now: Instant) {
+        if self.warned {
+            return;
+        }
+        let Some((since, consent)) = self.under_way.lock().clone() else {
+            return;
+        };
+        let waited = now.saturating_duration_since(since);
+        if waited <= BATTERY_READ_OVERDUE {
+            return;
+        }
+        self.warned = true;
+        if let Some(client) = ardia_telemetry::client() {
+            client.log(
+                ardia_telemetry::wire::Level::Warn,
+                "A battery read hasn't returned",
+                &serde_json::Map::from_iter([(
+                    "seconds_waited".to_owned(),
+                    waited.as_secs().into(),
+                )]),
+                consent.as_ref(),
+            );
+        }
+    }
+}
 
 pub fn trim_process_memory(_engine_trimmed: bool) {
     #[cfg(target_env = "gnu")]
@@ -378,7 +416,13 @@ impl Watcher {
         }
     }
 
-    fn run(mut self, hub: &WatchHub, memory: impl Fn() -> SystemState, power_due: &SyncSender<()>) {
+    fn run(
+        mut self,
+        hub: &WatchHub,
+        memory: impl Fn() -> SystemState,
+        power_due: &SyncSender<()>,
+        mut battery: BatteryWatch,
+    ) {
         loop {
             self.sample_psi();
             let now = memory();
@@ -387,6 +431,7 @@ impl Watcher {
                 state.physical_memory = now.physical_memory;
             });
             let _ = power_due.try_send(());
+            battery.warn_if_overdue(Instant::now());
             let deadline = Instant::now() + Duration::from_millis(self.next_timeout_ms());
             self.wait_for_cycle(deadline);
         }
@@ -533,11 +578,17 @@ fn read_power_when_due(
     hub: &'static WatchHub,
     files: PowerFiles,
     due: Receiver<()>,
+    under_way: BatteryReadUnderWay,
 ) -> std::io::Result<()> {
     crate::counted::thread_under("ardia-power", crate::counted::token(), move || {
         ardia_platform::scheduling::ThreadRole::Utility.apply();
         while due.recv().is_ok() {
-            hub.refresh_power(|| files.wait_for_power());
+            *under_way.lock() = Some((Instant::now(), crate::counted::current_period()));
+            hub.refresh_power(|| {
+                let power = files.wait_for_power();
+                *under_way.lock() = None;
+                power
+            });
         }
     })
 }
@@ -547,14 +598,24 @@ fn watch_system(
     files: PowerFiles,
     uevents: fn() -> Option<OwnedFd>,
     memory: impl Fn() -> SystemState + Send + 'static,
-    start_reader: impl FnOnce(&'static WatchHub, PowerFiles, Receiver<()>) -> std::io::Result<()>,
+    start_reader: impl FnOnce(
+        &'static WatchHub,
+        PowerFiles,
+        Receiver<()>,
+        BatteryReadUnderWay,
+    ) -> std::io::Result<()>,
 ) -> bool {
     let (power_due, due) = sync_channel(1);
-    if let Err(problem) = start_reader(hub, files.clone(), due) {
+    let under_way = BatteryReadUnderWay::default();
+    if let Err(problem) = start_reader(hub, files.clone(), due, Arc::clone(&under_way)) {
         log::warn!("battery changes aren't read: {problem}");
     }
+    let battery = BatteryWatch {
+        under_way,
+        warned: false,
+    };
     crate::counted::thread_under("ardia-sys-state", crate::counted::token(), move || {
-        Watcher::open(&files, uevents()).run(hub, memory, &power_due);
+        Watcher::open(&files, uevents()).run(hub, memory, &power_due, battery);
     })
     .is_ok()
 }
@@ -573,7 +634,7 @@ pub(crate) fn start_notifications() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
@@ -963,8 +1024,8 @@ mod tests {
     #[test]
     fn memory_pressure_still_arrives_while_the_battery_never_answers_or_has_no_reader() {
         for start_reader in [
-            read_power_when_due as fn(&'static WatchHub, PowerFiles, _) -> std::io::Result<()>,
-            |_, _, _| Err(std::io::Error::other("no more threads")),
+            read_power_when_due as fn(&'static WatchHub, PowerFiles, _, _) -> std::io::Result<()>,
+            |_, _, _, _| Err(std::io::Error::other("no more threads")),
         ] {
             let root = tempfile::tempdir().expect("tempdir");
             silent_battery(root.path());
@@ -1037,5 +1098,127 @@ mod tests {
             read_power_when_due
         ));
         assert_eq!(notices.recv_timeout(GIVE_UP), Ok(shrunk));
+    }
+
+    fn logged(
+        started: &crate::telemetry::test_client::Started,
+    ) -> Vec<(serde_json::Value, serde_json::Value)> {
+        assert!(started.client.persist_now(GIVE_UP));
+        let days = std::fs::read_dir(started.folder().join("Telemetry/local"));
+        days.into_iter()
+            .flatten()
+            .flatten()
+            .map(|day| std::fs::read_to_string(day.path()).unwrap_or_default())
+            .collect::<String>()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|line| line["kind"] == "log")
+            .map(|mut line| {
+                let mut attributes = line["attributes"].take();
+                attributes.as_object_mut().unwrap().remove("$session_id");
+                (
+                    serde_json::json!([line["level"], line["message"], line["sent"]]),
+                    attributes,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_battery_read_over_a_minute_old_is_warned_about_once_and_only_sent_with_consent() {
+        for sharing in [true, false] {
+            let started = crate::telemetry::test_client::start_isolated(sharing);
+            let root = tempfile::tempdir().expect("tempdir");
+            let kind = silent_battery(root.path());
+            let hub: &'static WatchHub = Box::leak(Box::new(WatchHub::new(read_memory_now())));
+            let (tell, notices) = std::sync::mpsc::channel();
+            hub.subscribe(Arc::new(move || {
+                let _ = tell.send(());
+            }));
+            let files = PowerFiles {
+                supplies: root.path().to_path_buf(),
+                profile: root.path().join("missing"),
+            };
+            let under_way = BatteryReadUnderWay::default();
+            let (due, reads) = sync_channel(1);
+            read_power_when_due(hub, files, reads, Arc::clone(&under_way)).expect("reader");
+            due.send(()).unwrap();
+            let mut answer = std::fs::OpenOptions::new().write(true).open(&kind).unwrap();
+            let (since, _) = under_way.lock().clone().expect("a read under way");
+            let mut battery = BatteryWatch {
+                under_way: Arc::clone(&under_way),
+                warned: false,
+            };
+
+            battery.warn_if_overdue(since + BATTERY_READ_OVERDUE);
+            assert_eq!(logged(&started), []);
+            battery.warn_if_overdue(since + Duration::from_secs(61));
+            battery.warn_if_overdue(since + Duration::from_secs(3600));
+            assert_eq!(
+                logged(&started),
+                [(
+                    serde_json::json!(["warn", "A battery read hasn't returned", sharing]),
+                    serde_json::json!({ "seconds_waited": 61 }),
+                )]
+            );
+            assert_eq!(started.client.dev_state().queued_logs, usize::from(sharing));
+
+            let plain = root.path().join("BAT0/plain");
+            std::fs::write(&plain, "Battery\n").unwrap();
+            std::fs::rename(&plain, &kind).unwrap();
+            std::io::Write::write_all(&mut answer, b"Battery\n").unwrap();
+            drop(answer);
+            notices.recv_timeout(GIVE_UP).expect("the answered read");
+            assert!(under_way.lock().is_none());
+        }
+    }
+
+    #[test]
+    fn the_memory_loop_warns_while_a_silent_battery_holds_the_reader() {
+        for behind_the_first_read in [false, true] {
+            let started = crate::telemetry::test_client::start_isolated(true);
+            let root = tempfile::tempdir().expect("tempdir");
+            let kind = silent_battery(root.path());
+            let hub: &'static WatchHub = Box::leak(Box::new(WatchHub::new(read_memory_now())));
+            let files = PowerFiles {
+                supplies: root.path().to_path_buf(),
+                profile: root.path().join("missing"),
+            };
+            let _first_read = behind_the_first_read.then(|| {
+                let files = files.clone();
+                std::thread::spawn(move || hub.refresh_with(|| files.wait_for_state()));
+                std::fs::OpenOptions::new().write(true).open(&kind).unwrap()
+            });
+            let noted = Arc::new(OnceLock::<BatteryReadUnderWay>::new());
+            let seen = Arc::clone(&noted);
+            assert!(watch_system(
+                hub,
+                files,
+                || None,
+                read_memory_now,
+                move |hub, files, due, under_way| {
+                    let _ = seen.set(Arc::clone(&under_way));
+                    read_power_when_due(hub, files, due, under_way)
+                },
+            ));
+            let under_way = noted.get().expect("the reader was started");
+            let asked = Instant::now();
+            loop {
+                if let Some((since, _)) = under_way.lock().as_mut() {
+                    *since -= BATTERY_READ_OVERDUE + Duration::from_secs(1);
+                    break;
+                }
+                assert!(asked.elapsed() < GIVE_UP, "no battery read started");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+
+            while logged(&started).is_empty() {
+                assert!(
+                    asked.elapsed() < GIVE_UP,
+                    "no warning for a battery read that never returned"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
     }
 }

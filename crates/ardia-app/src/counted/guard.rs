@@ -423,6 +423,10 @@ const REVIEWED_SAMPLES: &[(&str, &str)] = &[
     ("gpu_access.rs watch_later current", "current-period"),
     ("live/mod.rs worker current", "current-period"),
     (
+        "system_state/linux.rs read_power_when_due current",
+        "current-period",
+    ),
+    (
         "telemetry/macos.rs share_native_consent current",
         "current-period",
     ),

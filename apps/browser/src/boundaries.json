@@ -150,6 +150,14 @@
       ]
     },
     {
+      "id": "chromium-page-message:displayMediaCancel",
+      "source": "frame",
+      "guard": "Drops only the pending request of the same tab (or popup), frame and page id; a different or newer request stays, and the page gets no answer",
+      "checks": [
+        "crates/ardia-app/src/screen_share.rs#fn share_page_message"
+      ]
+    },
+    {
       "id": "chromium-page-message:displayMediaHello",
       "source": "frame",
       "guard": "Answers configuration to the same frame only",
@@ -407,7 +415,7 @@
       "id": "page-script-message-count:crates/ardia-engine/src/page_script.js",
       "source": "page",
       "guard": "The script the Mac app injects. Every send or post call, including those with a kind computed at run time; each literal kind has its own row. The count changes when a send is added, so a new one gets reviewed",
-      "count": 41,
+      "count": 42,
       "checks": [
         "crates/ardia-engine/src/page_script.js"
       ]

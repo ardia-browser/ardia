@@ -177,9 +177,22 @@ impl AppCoordinator {
         match self.popup_target(popup) {
             Some(target) => self.share_page_message(&target, Some(popup), message),
             None if message.kind == "displayMedia" => {
-                if let Some(page_id) = message.data().as_ref().and_then(display_id) {
+                let Some(data) = message.data() else {
+                    return;
+                };
+                let Some(page_id) = display_id(&data) else {
+                    return;
+                };
+                let app_window = !self.bridge.lock().share.popups.contains_key(&popup)
+                    && data.get("appWindow") == Some(&Value::Bool(true));
+                if app_window {
+                    self.answer_native_display_page(popup, &message.frame_id, page_id);
+                } else {
                     self.answer_engine_page(popup, &message.frame_id, page_id, None, false);
                 }
+            }
+            None if message.kind == "displayMediaCancel" => {
+                self.cancel_display_request(None, Some(popup), message);
             }
             None => {}
         }

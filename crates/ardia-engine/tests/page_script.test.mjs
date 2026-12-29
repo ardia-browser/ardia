@@ -11,7 +11,7 @@ const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url
 
 const LATE_SECURE_OBJECTS = ["MediaKeySystemAccess", "MediaKeys", "MediaKeySession", "MediaKeyStatusMap", "Notification", "ServiceWorkerRegistration"];
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {} } = {}) {
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, displayModes = [], prepare = () => {} } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -548,6 +548,17 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   prepare(document, HTMLElement);
   document.hidden = hidden;
   const navigator = new Navigator();
+  class MediaQueryList {
+    constructor(media, matches) {
+      this.media = media;
+      this._matches = matches === true;
+    }
+    get matches() {
+      return this._matches;
+    }
+    addEventListener() {}
+    removeEventListener() {}
+  }
   const sandbox = {
     location: {
       protocol: "https:",
@@ -600,7 +611,11 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     requestAnimationFrame: (fn) => frames.push(fn),
     queueMicrotask: (fn) => Promise.resolve().then(fn),
     getComputedStyle: (el) => (el && el._style ? el._style : { backgroundColor: pageColor }),
-    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    MediaQueryList,
+    matchMedia: (query) => {
+      const mode = /^\(display-mode: ([^)]+)\)$/.exec(query);
+      return new MediaQueryList(query, !!mode && displayModes.includes(mode[1]));
+    },
   };
 
   Object.defineProperties(sandbox, {
@@ -3887,7 +3902,7 @@ test("the Linux page script keeps password-eye listeners lazy, defers theme chec
   assert.ok(emailRectCalls > 0, "loginFieldKind still runs and measures eligible login inputs");
 });
 
-const displayMediaPage = ({ active, everActive }) => {
+const displayMediaPage = ({ active, everActive, native, modes = [], overrides = {} }) => {
   const state = { active, everActive };
   class UserActivation {
     get isActive() {
@@ -3898,7 +3913,8 @@ const displayMediaPage = ({ active, everActive }) => {
     }
   }
   class MediaDevices {
-    getDisplayMedia() {
+    getDisplayMedia(...args) {
+      if (native) return native(...args);
       return Promise.reject(new Error("the native picker must not open"));
     }
     getUserMedia() {
@@ -3906,7 +3922,10 @@ const displayMediaPage = ({ active, everActive }) => {
     }
   }
   const mediaDevices = new MediaDevices();
-  const env = loadPageScript({ overrides: { navigator: { userActivation: new UserActivation(), mediaDevices } } });
+  const env = loadPageScript({
+    displayModes: modes,
+    overrides: { navigator: { userActivation: new UserActivation(), mediaDevices }, ...overrides },
+  });
   const asks = () => env.messages.filter((m) => m.kind === "displayMedia").map((m) => m.data);
   return { env, mediaDevices, asks };
 };
@@ -3931,6 +3950,275 @@ test("a click's live activation still asks for the screen", () => {
   mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1);
   assert.equal(asks()[0].clicked, true);
+});
+
+test("a native display answer runs the native picker with the original constraints and resolves with its stream", async () => {
+  const stream = { nativeStream: true };
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve(stream);
+    },
+  });
+  const constraints = { video: true, audio: true };
+  const share = mediaDevices.getDisplayMedia(constraints);
+  env.receive("displayMedia", JSON.stringify({ id: asks()[0].id, native: true }));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], constraints, "the native call keeps the page's constraints");
+  assert.equal(await share, stream);
+});
+
+test("a host that never answers falls back to the native picker after the silent timeout", async () => {
+  const stream = { nativeStream: true };
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    modes: ["standalone"],
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve(stream);
+    },
+  });
+  const constraints = { video: true };
+  const share = mediaDevices.getDisplayMedia(constraints);
+  assert.equal(asks().length, 1);
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [1000], "the fallback waits for the host's silent timeout");
+  assert.equal(calls.length, 0, "the native picker does not open before the timeout");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], constraints);
+  assert.equal(await share, stream);
+});
+
+test("a host that acknowledges the request keeps the native picker closed and still answers normally", async () => {
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    modes: ["standalone"],
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ nativeStream: true });
+    },
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  assert.ok(env.pendingDelays().includes(1000), "the request arms the fallback timer before the host answers");
+  env.receive("displayMediaSeen", JSON.stringify({ id }));
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [], "the acknowledgment clears the fallback timer");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 0, "an acknowledged request never falls back to the native picker");
+  env.receive("displayMedia", JSON.stringify({ id, sourceId: "screen:1:0", audio: false }));
+  assert.deepEqual(await share, { native: true });
+});
+
+test("a host that never answers gets a cancel for the request before the native picker opens", async () => {
+  const stream = { nativeStream: true };
+  const seenAtNative = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    modes: ["standalone"],
+    native: (...args) => {
+      seenAtNative.push(env.messages.filter((m) => m.kind.startsWith("displayMedia")).map((m) => m.kind));
+      return Promise.resolve(stream);
+    },
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.runDueTimers(1000);
+  const cancels = env.messages.filter((m) => m.kind === "displayMediaCancel").map((m) => m.data);
+  assert.deepEqual(cancels, [{ id }], "the timer cancels the abandoned request with its id");
+  assert.deepEqual(seenAtNative, [["displayMedia", "displayMediaCancel"]], "the cancel goes out before the native picker opens");
+  assert.equal(await share, stream);
+});
+
+test("an acknowledged request never sends a cancel", async () => {
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    modes: ["standalone"],
+    native: () => Promise.resolve({ nativeStream: true }),
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.receive("displayMediaSeen", JSON.stringify({ id }));
+  env.runDueTimers(1000);
+  env.receive("displayMedia", JSON.stringify({ id, sourceId: "screen:1:0", audio: false }));
+  await share;
+  assert.deepEqual(env.messages.filter((m) => m.kind === "displayMediaCancel"), []);
+});
+
+test("a native display answer never sends a cancel", async () => {
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    modes: ["standalone"],
+    native: () => Promise.resolve({ nativeStream: true }),
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.receive("displayMedia", JSON.stringify({ id, native: true }));
+  env.runDueTimers(1000);
+  await share;
+  assert.deepEqual(env.messages.filter((m) => m.kind === "displayMediaCancel"), []);
+});
+
+test("a throwing option getter rejects without sending a request or arming the native fallback", async () => {
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    modes: ["standalone"],
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ nativeStream: true });
+    },
+  });
+  const failure = new Error("blocked audio");
+  const constraints = {
+    video: true,
+    get audio() {
+      throw failure;
+    },
+  };
+  const share = mediaDevices.getDisplayMedia(constraints);
+  await assert.rejects(share, (error) => error === failure);
+  assert.deepEqual(asks(), [], "no display request goes out");
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [], "no fallback timer stays armed");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 0, "the native picker never opens");
+});
+
+test("a normal tab never opens the native picker when the host is late, silent, or the page is in full screen", async () => {
+  for (const modes of [[], ["fullscreen"]]) {
+    const calls = [];
+    const { env, mediaDevices, asks } = displayMediaPage({
+      active: true,
+      everActive: true,
+      modes,
+      native: (...args) => {
+        calls.push(args);
+        return Promise.resolve({ nativeStream: true });
+      },
+    });
+    const share = mediaDevices.getDisplayMedia({ video: true });
+    const id = asks()[0].id;
+    assert.equal(asks()[0].appWindow, false, "a normal tab, also in page full screen, is not an app window");
+    assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [], "a normal tab never arms the native fallback");
+    env.runDueTimers(1000);
+    env.runDueTimers(10000);
+    env.receive("displayMediaSeen", JSON.stringify({ id }));
+    env.runDueTimers(20000);
+    assert.equal(calls.length, 0, "the native picker never opens in a normal tab");
+    assert.deepEqual(env.messages.filter((m) => m.kind === "displayMediaCancel"), [], "a normal tab never sends a cancel");
+    env.receive("displayMedia", JSON.stringify({ id, sourceId: "screen:1:0", audio: false }));
+    assert.deepEqual(await share, { native: true }, "a late Ardia answer still resolves the request");
+  }
+});
+
+test("each web app display mode falls back to the native picker after the silent timeout", async () => {
+  for (const mode of ["standalone", "minimal-ui", "window-controls-overlay"]) {
+    const calls = [];
+    const { env, mediaDevices, asks } = displayMediaPage({
+      active: true,
+      everActive: true,
+      modes: [mode],
+      native: (...args) => {
+        calls.push(args);
+        return Promise.resolve({ nativeStream: true });
+      },
+    });
+    const constraints = { video: true };
+    mediaDevices.getDisplayMedia(constraints);
+    assert.equal(asks().length, 1);
+    assert.equal(asks()[0].appWindow, true, `${mode} is an app window`);
+    assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [1000], `${mode} arms the fallback`);
+    assert.equal(calls.length, 0, "the native picker does not open before the timeout");
+    env.runDueTimers(1000);
+    assert.equal(calls.length, 1, `${mode} opens the native picker after the timeout`);
+    assert.equal(calls[0][0], constraints);
+  }
+});
+
+test("page code replacing matchMedia or MediaQueryList.prototype.matches after load cannot turn a normal tab into an app window", () => {
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ nativeStream: true });
+    },
+  });
+  env.sandbox.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  env.sandbox.MediaQueryList = class {
+    get matches() {
+      return true;
+    }
+  };
+  mediaDevices.getDisplayMedia({ video: true });
+  assert.equal(asks().length, 1);
+  assert.equal(asks()[0].appWindow, false, "the page's replacement matchMedia is ignored");
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [], "no fallback timer is armed");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 0, "the native picker never opens");
+});
+
+test("a missing MediaQueryList getter never trusts the list's matches property", () => {
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    overrides: {
+      MediaQueryList: undefined,
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    },
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ nativeStream: true });
+    },
+  });
+  mediaDevices.getDisplayMedia({ video: true });
+  assert.equal(asks().length, 1);
+  assert.equal(asks()[0].appWindow, false, "without the native matches getter the page is not an app window");
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [], "no fallback timer is armed");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 0, "the native picker never opens");
+});
+
+test("a windowAudio getter read during a request is read once", async () => {
+  const calls = [];
+  let reads = 0;
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    modes: ["standalone"],
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ nativeStream: true });
+    },
+  });
+  const failure = new Error("changed audio option");
+  const constraints = {
+    video: true,
+    get windowAudio() {
+      reads += 1;
+      if (reads > 1) throw failure;
+      return "exclude";
+    },
+  };
+  const share = mediaDevices.getDisplayMedia(constraints);
+  assert.equal(reads, 1, "windowAudio is read exactly once");
+  assert.equal(asks().length, 1);
+  assert.equal(asks()[0].windowAudio, "exclude");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await share, { nativeStream: true });
 });
 
 test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {

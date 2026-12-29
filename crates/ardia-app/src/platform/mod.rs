@@ -34,6 +34,9 @@ pub(crate) mod calendar;
 #[cfg_attr(windows, path = "../capture/windows.rs")]
 #[cfg_attr(not(windows), path = "../capture/platform.rs")]
 pub(crate) mod capture;
+#[cfg(test)]
+#[path = "../capture/clipboard_tests.rs"]
+mod capture_clipboard_tests;
 #[path = "../child_cpu/stub.rs"]
 pub(crate) mod child_cpu_stub;
 #[path = "../close_warnings/platform.rs"]

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use gpui::TestAppContext;
+use state::model::TabLayout;
 use state::settings::SettingsPatch;
 use state::{PageUpdate, TabId};
 
@@ -116,6 +117,39 @@ fn colourful_favicons_and_light_sidebars_draw_no_chip(cx: &mut TestAppContext) {
                 drawn(&browser, cx, "favicon-chip").is_none(),
                 "{appearance} sidebar, loaded: {loaded}"
             );
+        }
+    }
+}
+
+#[gpui::test]
+fn non_square_favicons_fit_sidebar_and_top_tabs(cx: &mut TestAppContext) {
+    let side = gpui::px(theme::layout::sidebar::ROW_FAVICON);
+    for (width, height) in [(24, 64), (64, 24), (64, 64)] {
+        let pixels = image::RgbaImage::from_pixel(width, height, image::Rgba([200, 30, 30, 255]));
+        let image = crate::primitives::favicon::favicon_from_rgba(pixels);
+        let source = image.size(0);
+        let (browser, tab) = sidebar_with(cx, "light", image, true);
+        for key in ["tab-icon", "strip-icon"] {
+            if key == "strip-icon" {
+                browser.set_tab_layout(cx, TabLayout::Top);
+                browser.redraw(cx);
+            }
+            let slot = drawn(&browser, cx, &format!("{key}:{}", tab.as_str()))
+                .expect("the row's icon is drawn");
+            assert_eq!(slot.size, gpui::size(side, side), "{width}x{height}");
+            browser.visual(cx).update(|window, _| {
+                let expected = gpui::ObjectFit::Contain
+                    .get_bounds(slot, source)
+                    .scale(window.scale_factor());
+                let scene = window.rendered_scene().flatten_groups();
+                assert!(
+                    scene
+                        .polychrome_sprites
+                        .iter()
+                        .any(|sprite| sprite.bounds == expected),
+                    "{key} {width}x{height} should paint at {expected:?}"
+                );
+            });
         }
     }
 }

@@ -608,6 +608,7 @@ fn rounded_image(image: impl Into<gpui::ImageSource>, side: f32) -> AnyElement {
     img(image)
         .flex_none()
         .size(px(side))
+        .aspect_square()
         .rounded(px(favicon_radius(side)))
         .object_fit(ObjectFit::Contain)
         .into_any_element()

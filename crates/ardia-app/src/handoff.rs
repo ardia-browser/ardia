@@ -287,7 +287,6 @@ impl AppCoordinator {
         let Some(listed) = state.tab(tab.as_str()) else {
             return false;
         };
-        let window = listed.window_id.clone();
         let site = site_of(&listed.url);
         let id = next_id();
         let (reply, _answer) = oneshot::channel();
@@ -307,7 +306,7 @@ impl AppCoordinator {
         if self.begin_handoff(tab.clone(), pending).is_err() {
             return false;
         }
-        self.notice_handoff(tab, &window, &id);
+        self.notice_handoff(tab, &id);
         let weak = self.weak();
         let tab = tab.clone();
         self.spawn(async move {

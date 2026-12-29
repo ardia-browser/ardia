@@ -1092,13 +1092,9 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         self.agent_holds(tab_id)
     }
 
-    fn challenge_model(&self) -> serde_json::Value {
+    fn challenge_model(&self, _action: &str) -> serde_json::Value {
         serde_json::Value::Null
     }
-
-    fn challenge_model_download(&self) {}
-
-    fn challenge_model_remove(&self) {}
 
     fn agent_holds(&self, _tab_id: &TabId) -> bool {
         false

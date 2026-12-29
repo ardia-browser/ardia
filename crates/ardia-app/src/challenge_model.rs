@@ -72,6 +72,21 @@ pub fn card_path(c: &AppCoordinator) -> PathBuf {
     model_dir(c).join("model.safetensors")
 }
 
+pub fn act(c: &AppCoordinator, action: &str) -> Value {
+    match action {
+        "download" => download(c),
+        "remove" => remove(c),
+        _ => {}
+    }
+    let status = match status(c) {
+        Status::Absent => json!({ "state": "absent" }),
+        Status::Downloading { done } => json!({ "state": "downloading", "done": done }),
+        Status::Ready => json!({ "state": "ready" }),
+        Status::Failed(problem) => json!({ "state": "failed", "reason": problem }),
+    };
+    json!({ "card": card(), "status": status })
+}
+
 fn set(c: &AppCoordinator, status: Status) {
     BOOK.with(|book| *book = status);
     c.signal.emit(ardia_ui::host_data::HostTopics::SYNC);

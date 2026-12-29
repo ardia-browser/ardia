@@ -115,6 +115,7 @@ const AREAS: &[&[SocketMethod]] = &[
     super::focus::METHODS,
     super::handoff::METHODS,
     super::challenge::METHODS,
+    super::challenge_read::METHODS,
     super::page_window_drag::METHODS,
     super::features::METHODS,
     super::dev::METHODS,

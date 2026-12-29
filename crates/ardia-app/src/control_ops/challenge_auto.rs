@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ardia_state::TabId;
 use ardia_state::model::ChallengeSolver;
@@ -9,6 +9,11 @@ use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
 
 static RUNNING: PerScope<HashSet<TabId>> = PerScope::new();
+
+async fn look(c: &AppCoordinator, tab: &TabId) -> super::challenge::Found {
+    let until = Instant::now() + super::challenge::BUDGET;
+    super::challenge::look_with(c, tab, until, &|| true).await
+}
 
 pub fn start(c: &AppCoordinator, tab: &TabId) {
     if c.store().snapshot().settings.challenge_solver != ChallengeSolver::Auto {
@@ -25,7 +30,7 @@ pub fn start(c: &AppCoordinator, tab: &TabId) {
             let Some(c) = weak.upgrade() else {
                 break;
             };
-            let found = super::challenge::look(&c, &tab).await;
+            let found = look(&c, &tab).await;
             if found.state() == Some("solved") || !found.present() {
                 break;
             }

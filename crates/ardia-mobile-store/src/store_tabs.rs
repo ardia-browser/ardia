@@ -8,7 +8,7 @@ use ardia_omnibox::url::same_page;
 use crate::{
     Delta, IncomingTab, LONGEST_TAB_STATE, OpenRequest, SharedTab, Store, StoreError, StoreEvent,
     StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsDeck, TabsOutcome,
-    TabsSnapshot, check_id, check_url, history, ids, navigation, rows, tabs,
+    TabsSnapshot, check_id, check_url, history, ids, navigation, rows, settings, tabs,
 };
 
 const LONGEST_SNAPSHOT_NAME: usize = 1024;
@@ -122,6 +122,13 @@ impl Store {
         })
     }
 
+    fn save_viewed_space(&self, spaces: &TabSpaces) -> StoreResult<()> {
+        let viewed = spaces.current.clone();
+        self.db
+            .writer()
+            .enqueue(move |tx| settings::write_viewed_space(tx, viewed.as_deref()))
+    }
+
     fn commit_delta(
         &self,
         data: &TabsData,
@@ -133,6 +140,9 @@ impl Store {
     ) -> StoreResult<(TabsOutcome, bool)> {
         let changed = force_changed || !delta.is_empty() || opened.is_some() || spaces.is_some();
         self.persist(&delta)?;
+        if let Some(spaces) = &spaces {
+            self.save_viewed_space(spaces)?;
+        }
         self.forget_fetched(&delta);
         let revision = if changed {
             self.revision
@@ -374,6 +384,10 @@ impl Store {
             if loses_all || data.spaces == learned {
                 return false;
             }
+            if learned.is_split() && !data.spaces.is_split() {
+                let on_screen = data.selected_space(&learned).cloned();
+                learned.current = on_screen.or(learned.current.take());
+            }
             data.spaces = learned;
             true
         })
@@ -385,9 +399,13 @@ impl Store {
     ) -> StoreResult<u64> {
         let revision = {
             let mut data = self.tabs.write();
+            let space_before = data.spaces.current.clone();
             let mut delta = Delta::default();
             if !change(&mut data, &mut delta) {
                 return Ok(self.revision.load(Ordering::Acquire));
+            }
+            if data.spaces.current != space_before {
+                self.save_viewed_space(&data.spaces)?;
             }
             self.persist(&delta)?;
             self.revision

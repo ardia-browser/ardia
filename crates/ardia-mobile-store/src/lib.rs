@@ -217,13 +217,14 @@ impl Store {
             });
         let db = Database::open(&path, quick_check, on_error)?;
         let groups = db.read(tab_groups::load)?;
-        let (open, archived, received, max_visit_id, loaded) = db.read(|conn| {
+        let (open, archived, received, max_visit_id, loaded, viewed_space) = db.read(|conn| {
             Ok((
                 rows::open_tabs(conn)?,
                 rows::archived_count(conn)?,
                 rows::received_receipts(conn)?,
                 history::max_id(conn)?,
                 settings::load(conn)?,
+                settings::viewed_space(conn)?,
             ))
         })?;
         let now = now_ms();
@@ -235,6 +236,7 @@ impl Store {
         db.writer().enqueue(downloads::shorten_finished_addresses)?;
         let mut tabs_data = TabsData::launch(open, archived);
         tabs_data.received_keys.extend(received);
+        tabs_data.spaces.current = viewed_space;
         Ok(Self {
             db,
             data_dir: data_dir.to_path_buf(),

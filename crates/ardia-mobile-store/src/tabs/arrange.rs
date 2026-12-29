@@ -56,6 +56,13 @@ impl TabsData {
     }
 
     #[must_use]
+    pub fn selected_space<'a>(&'a self, spaces: &'a TabSpaces) -> Option<&'a String> {
+        let selected = self.selected_id.as_ref()?;
+        let tab = self.open.iter().find(|tab| &tab.id == selected)?;
+        spaces.space_of(tab.space_id.as_ref())
+    }
+
+    #[must_use]
     pub fn deck_order(&self) -> Vec<Tab> {
         self.space_tabs()
             .chain(self.privates.iter())

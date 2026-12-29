@@ -53,6 +53,22 @@ pub fn write_meta(tx: &Transaction<'_>, key: &str, value: &str) -> StoreResult<(
     Ok(())
 }
 
+const VIEWED_SPACE: &str = "viewed_space";
+
+pub fn viewed_space(conn: &Connection) -> StoreResult<Option<String>> {
+    read_meta(conn, VIEWED_SPACE)
+}
+
+pub fn write_viewed_space(tx: &Transaction<'_>, space: Option<&str>) -> StoreResult<()> {
+    match space {
+        Some(id) => write_meta(tx, VIEWED_SPACE, id)?,
+        None => {
+            tx.execute("DELETE FROM meta WHERE key = ?1", params![VIEWED_SPACE])?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

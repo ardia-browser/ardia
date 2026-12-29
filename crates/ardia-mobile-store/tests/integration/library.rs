@@ -848,3 +848,113 @@ fn a_tab_read_after_switching_spaces_stays_open_and_current_after_a_relaunch() {
         );
     }
 }
+
+fn learn_home_and_work(store: &Store) {
+    let known = vec!["home".to_owned(), "work".to_owned()];
+    store.learn_spaces(Some("home".to_owned()), known).unwrap();
+}
+
+#[test]
+fn the_viewed_space_survives_a_relaunch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = watched_store(dir.path());
+    two_spaces(&store, "home", 0);
+    two_spaces(&store, "work", 1);
+    drop(store);
+
+    let (relaunched, _) = watched_store(dir.path());
+    learn_home_and_work(&relaunched);
+    assert_eq!(relaunched.spaces().current.as_deref(), Some("work"));
+}
+
+#[test]
+fn a_space_viewed_by_opening_its_tab_survives_closing_the_tab_and_a_relaunch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = watched_store(dir.path());
+    two_spaces(&store, "home", 0);
+    let work = open_in(&store, "https://work.example/", Some("work"), 1);
+    store.apply(TabAction::Close { id: work }, 2).unwrap();
+    drop(store);
+
+    let (relaunched, _) = watched_store(dir.path());
+    learn_home_and_work(&relaunched);
+    assert_eq!(relaunched.spaces().current.as_deref(), Some("work"));
+}
+
+#[test]
+fn a_relaunch_views_the_space_of_the_tab_on_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = watched_store(dir.path());
+    two_spaces(&store, "work", 0);
+    let work = open_in(&store, "https://work.example/", Some("work"), 1);
+    two_spaces(&store, "home", 2);
+    assert_eq!(store.snapshot().selected_id, None);
+    drop(store);
+
+    let (relaunched, _) = watched_store(dir.path());
+    learn_home_and_work(&relaunched);
+    let snapshot = relaunched.snapshot();
+    assert_eq!(snapshot.selected_id, Some(work));
+    assert_eq!(snapshot.spaces.current.as_deref(), Some("work"));
+}
+
+#[test]
+fn a_remembered_space_that_is_gone_hides_no_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = watched_store(dir.path());
+    two_spaces(&store, "home", 0);
+    let home = open_in(&store, "https://home.example/", Some("home"), 1);
+    two_spaces(&store, "work", 2);
+    drop(store);
+
+    let (without_sync, _) = watched_store(dir.path());
+    let shown = |store: &Store| {
+        store
+            .deck()
+            .order
+            .into_iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&without_sync), vec![home.clone()]);
+    without_sync
+        .learn_spaces(Some("home".to_owned()), vec!["home".to_owned()])
+        .unwrap();
+    assert_eq!(shown(&without_sync), vec![home]);
+}
+
+#[test]
+fn every_short_session_relaunches_in_the_space_on_screen_or_the_one_last_viewed() {
+    const STEPS: usize = 6;
+    const LENGTH: u32 = 3;
+    for session in 0..STEPS.pow(LENGTH) {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = watched_store(dir.path());
+        two_spaces(&store, "home", 0);
+        let steps: Vec<usize> = (0..LENGTH)
+            .map(|place| session / STEPS.pow(place) % STEPS)
+            .collect();
+        for (step, now) in steps.iter().zip(1..) {
+            match step {
+                0 => two_spaces(&store, "home", now),
+                1 => two_spaces(&store, "work", now),
+                2 => drop(open_in(&store, "https://home.example/", Some("home"), now)),
+                3 => drop(open_in(&store, "https://work.example/", Some("work"), now)),
+                4 => drop(store.apply(TabAction::Select { id: None }, now).unwrap()),
+                _ => drop(store.apply(TabAction::CloseAll, now).unwrap()),
+            }
+        }
+        let left = store.spaces().current;
+        drop(store);
+
+        let (relaunched, _) = watched_store(dir.path());
+        learn_home_and_work(&relaunched);
+        let snapshot = relaunched.snapshot();
+        let on_screen = snapshot
+            .open
+            .iter()
+            .find(|tab| Some(&tab.id) == snapshot.selected_id.as_ref())
+            .and_then(|tab| tab.space_id.clone());
+        assert_eq!(snapshot.spaces.current, on_screen.or(left), "{steps:?}");
+    }
+}

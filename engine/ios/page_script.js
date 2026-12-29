@@ -2262,10 +2262,9 @@
   const whenIdle = (fn) =>
     typeof idleCallback === "function" ? apply(idleCallback, window, [fn, { timeout: THEME_IDLE_WAIT_MS }]) : fn();
   const clock = window.performance;
-  const backgroundOf = (el, styleOf) => el && parse(styleOf(el).backgroundColor);
   const pageBackground = (styleOf) => {
     for (const el of [document.body, document.documentElement]) {
-      const c = backgroundOf(el, styleOf);
+      const c = parse(styleOf(el).backgroundColor);
       if (c && c.a > 0) return c;
     }
     const dark = /dark/.test(styleOf(document.documentElement).colorScheme) && matchMedia("(prefers-color-scheme: dark)").matches;
@@ -2297,13 +2296,10 @@
     "object-position",
   ]);
   const bandWidth = () => (document.documentElement && document.documentElement.clientWidth) || innerWidth;
-  const isBand = (box, width) => {
-    return (
-      box.height * (window.devicePixelRatio || 1) >= BAND_MIN_DEVICE_HEIGHT &&
-      box.width >= width / 3 &&
-      (box.left <= BAND_EDGE_SLOP || box.right >= width - BAND_EDGE_SLOP)
-    );
-  };
+  const isBand = (box, width) =>
+    box.height * (window.devicePixelRatio || 1) >= BAND_MIN_DEVICE_HEIGHT &&
+    box.width >= width / 3 &&
+    (box.left <= BAND_EDGE_SLOP || box.right >= width - BAND_EDGE_SLOP);
   const isPinned = (el, styleOf) => {
     for (let node = el; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
       const position = styleOf(node).position;
@@ -2321,6 +2317,23 @@
   let bandScrollers = new WeakSet();
   let sampledBandElements = new Set();
   const boxOf = ({ left, top, width, height }) => [left, top, width, height].map((n) => Math.round(n)).join(" ");
+  const oncePerElement = (read) => {
+    const values = new Map();
+    return (el) => {
+      if (!values.has(el)) values.set(el, read(el));
+      return values.get(el);
+    };
+  };
+  const rootPicture = (styleOf) => {
+    for (const root of [document.body, document.documentElement]) {
+      const style = styleOf(root);
+      if (parse(style.backgroundColor)?.a > 0) break;
+      if (style.backgroundImage && style.backgroundImage !== "none") {
+        return [style.backgroundImage, style.backgroundPosition, style.backgroundSize, boxOf(root.getBoundingClientRect()), innerHeight].join("|");
+      }
+    }
+    return "";
+  };
   const bandAt = (x, band) => {
     const { page, pinnedOnly, sampled, styleOf, layerOf } = band;
     const layers = [];
@@ -2328,21 +2341,10 @@
     let underPicture = "";
     for (const el of document.elementsFromPoint(x, BAND_PROBE_Y)) {
       if (el === document.body || el === document.documentElement) {
-        if (layers.length) break;
-        if (band.rootPicture !== undefined) {
+        if (!layers.length) {
+          band.rootPicture ??= rootPicture(styleOf);
           underPicture = band.rootPicture;
-          break;
         }
-        for (const root of [document.body, document.documentElement]) {
-          const rs = styleOf(root);
-          const rc = parse(rs.backgroundColor);
-          if (rc && rc.a > 0) break;
-          if (rs.backgroundImage && rs.backgroundImage !== "none") {
-            underPicture = [rs.backgroundImage, rs.backgroundPosition, rs.backgroundSize, boxOf(root.getBoundingClientRect()), innerHeight].join("|");
-            break;
-          }
-        }
-        band.rootPicture = underPicture;
         break;
       }
       const layer = layerOf(el);
@@ -2370,13 +2372,6 @@
   };
   const bandColor = () => {
     const width = bandWidth();
-    const oncePerElement = (read) => {
-      const values = new Map();
-      return (el) => {
-        if (!values.has(el)) values.set(el, read(el));
-        return values.get(el);
-      };
-    };
     const styleOf = oncePerElement((el) => getComputedStyle(el));
     const page = pageBackground(styleOf);
     const scrolled = window.scrollY > 0;

@@ -2455,6 +2455,41 @@ test("the toolbar takes the header painted under it and ignores the page's theme
   assert.deepEqual(page.scrollTo(0), { color: "#010409", source: "header" });
 });
 
+scrollTest("each sample rechecks the same header's size, pinning ancestor and underlying paint", (scriptPath) => {
+  const page = bandPage({ scriptPath });
+  const parent = page.band({ position: "fixed" });
+  const glass = page.band({ background: "rgba(255, 255, 255, 0.5)", parent, front: true });
+  const section = page.band({ background: "rgb(0, 0, 0)" });
+  assert.equal(page.scroll(100).color, "#808080");
+  section._style = { ...section._style, backgroundColor: "rgb(255, 0, 0)" };
+  assert.equal(page.scroll(200).color, "#FF8080");
+  const fullSize = glass.getBoundingClientRect;
+  glass.getBoundingClientRect = () => ({ ...fullSize(), height: 2, bottom: 2 });
+  assert.equal(page.resample().color, "#FFFFFF");
+  glass.getBoundingClientRect = fullSize;
+  parent._style = { ...parent._style, position: "static" };
+  assert.equal(page.resample().color, "#FFFFFF");
+  parent._style = { ...parent._style, position: "sticky" };
+  assert.equal(page.resample().color, "#FF8080");
+  glass._parentElement = page.env.document.body;
+  assert.equal(page.scroll(300).color, "#FFFFFF");
+});
+
+scrollTest("a picture covered at the first probe still wins the other three with one box read", (scriptPath) => {
+  const page = bandPage({ scriptPath });
+  const cover = page.band({ background: "rgba(0, 0, 0, 0.5)" });
+  const hero = page.band({ tag: "img" });
+  const bounds = hero.getBoundingClientRect;
+  let reads = 0;
+  hero.getBoundingClientRect = () => {
+    reads++;
+    return bounds();
+  };
+  page.env.document.elementsFromPoint = (x) => (x === 0 ? [cover, hero] : [hero]);
+  assert.equal(page.fresh().picture, true);
+  assert.equal(reads, 1);
+});
+
 test("once the page is scrolled only a fixed or sticky band colours the toolbar, never the sections passing under it", () => {
   const page = bandPage({ scrollY: 1450 });
   page.band({ height: 700, background: "rgb(26, 35, 126)" });

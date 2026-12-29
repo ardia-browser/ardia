@@ -415,7 +415,7 @@ Paint timing over CDP works with the screen locked: a locked-screen round of Ard
 
 Every stable release re-measures Ardia alone and keeps the stored results for Helium and Chrome until a full rerun is due.
 
-In both examples, a nonzero exit stops the command chain. If `run` exits 75, it reached the deadline.
+In both examples, a nonzero exit stops the command chain. If `run` exits 75, items remain unfinished. The deadline may have passed. Check the log and fix any template or measurement errors before resuming.
 Resume from the `node scripts/perf/desktop/xbench.mjs run` line with the same output directory. Repeat until
 `run` succeeds so `report` has all the measurements. Investigate any other error before continuing.
 

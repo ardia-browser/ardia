@@ -1,3 +1,4 @@
+pub(crate) use crate::platform::chip_name::read as chip;
 use crate::telemetry_events::PrewarmRecord;
 use crate::telemetry_events::platform::Graphics;
 
@@ -10,10 +11,6 @@ pub(crate) fn thermal_state() -> Option<&'static str> {
 }
 
 pub(crate) fn pressure_level() -> Option<i64> {
-    None
-}
-
-pub(crate) fn chip() -> Option<String> {
     None
 }
 

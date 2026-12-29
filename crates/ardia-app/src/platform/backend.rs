@@ -3,6 +3,8 @@ pub(crate) mod account_secrets;
 #[cfg(test)]
 #[path = "../child_cpu/counters.rs"]
 pub(crate) mod child_counters;
+#[path = "../telemetry_events/platform/chip/linux.rs"]
+pub(crate) mod chip_name;
 #[path = "../import_readers/chromium_secrets/platform.rs"]
 pub(crate) mod chromium_secrets;
 #[path = "../cli/platform.rs"]

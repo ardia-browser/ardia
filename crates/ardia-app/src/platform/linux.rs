@@ -7,6 +7,8 @@ mod capture_memory_tests;
 pub(crate) mod child_counters;
 #[path = "../child_cpu/linux.rs"]
 pub(crate) mod child_cpu;
+#[path = "../telemetry_events/platform/chip/linux.rs"]
+pub(crate) mod chip_name;
 #[path = "../import_readers/chromium_secrets/linux.rs"]
 pub(crate) mod chromium_secrets;
 #[path = "../cli/platform.rs"]

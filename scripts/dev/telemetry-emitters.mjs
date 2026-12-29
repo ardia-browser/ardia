@@ -67,7 +67,7 @@ function gpui(profile, report) {
 }
 
 export function emittedKeys(read) {
-  const source = (name) => (file) => read(`crates/ardia-${name}/src/${file}.rs`).replace(/\/\/[^\n]*/g, "");
+  const source = (name) => (file) => read(`crates/${name}/src/${file}.rs`).replace(/\/\/[^\n]*/g, "");
   const profile = source("profile");
   const telemetry = source("telemetry");
   const app = source("app");

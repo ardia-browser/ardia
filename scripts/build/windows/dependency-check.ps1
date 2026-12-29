@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "pe-imports.ps1")
-. (Join-Path $PSScriptRoot "gpui-layout.ps1")
+. (Join-Path $PSScriptRoot "layout.ps1")
 
 $windowsShips = @(
   "advapi32.dll", "bcp47langs.dll", "bcp47mrm.dll", "bcrypt.dll", "bcryptprimitives.dll", "bthprops.cpl",

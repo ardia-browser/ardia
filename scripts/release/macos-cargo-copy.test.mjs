@@ -225,7 +225,7 @@ test("both Mac release builds restore, share and trust their own copy the same w
     const restore = at((step) => step.id === "gpui-cache-copy");
     assert.equal(steps[restore - 1].id, "gpui-cache");
     assert.equal(steps[restore + 1].id, "metal");
-    assert.ok(restore < at((step) => step.run?.includes("start_bg dependencies")) && restore < at((step) => step.run?.includes('gpui-cache-times.py" restore')));
+    assert.ok(restore < at((step) => step.run?.includes("start_bg dependencies")) && restore < at((step) => step.run?.includes('cache-times.py" restore')));
     for (const part of ["steps.gpui-cache.outputs.cache-matched-key == ''", "steps.cargo-inputs.outputs.channel != ''"]) assert.ok(steps[restore].if.includes(part));
     const readers = steps.filter((step) => step.env?.MATCHED);
     assert.equal(readers.length, 3);

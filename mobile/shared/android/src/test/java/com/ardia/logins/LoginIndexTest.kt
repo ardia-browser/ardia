@@ -21,7 +21,8 @@ class LoginIndexTest {
     fun escapedBytesCountsExactlyLikeTheCompanion() {
         val samples = listOf("", "ada", "\"", "\\", "/", "https://shop.example", "\n", "\u0000", "\u001f", "\u2028", "\u2029", "é", "€", "😀", "\ud800", "\udc00", "a\ud83dz", "\ud83d\ude00\ud83d", "\u007f", "\u0080", "\u07ff", "\u0800", "\uffff") +
             SharedFixtures.hostile.map { it.second }
-        assertEquals(SharedFixtures.companionEscapedBytes(samples), samples.map { LoginRows.escapedBytes(it) })
+        for ((text, expected) in SharedFixtures.escapedBytes) assertEquals(expected, LoginRows.escapedBytes(text))
+        assertEquals(samples.map(SharedFixtures::escapedSize), samples.map { LoginRows.escapedBytes(it) })
     }
 
     @Test
@@ -70,12 +71,21 @@ class LoginIndexTest {
         val logins = owners.distinct().associateWith { owner ->
             origins.flatMapIndexed { i, origin -> usernames.mapIndexed { j, username -> Triple(origin, username, seals[(i + j + owner.length) % seals.size]) } }
         }
-        val (view, truncated) = SharedFixtures.companionView(owners, logins)
+        val accepted = setOf("https://shop.example", "https://bank.example:8443", "https://1.2.3.4")
+        val view = owners.distinct().sorted().map { id ->
+            val rows = logins.getValue(id).associateBy { it.first to it.second }.values
+                .filter { (origin, username, sealed) ->
+                    origin in accepted && SharedFixtures.escapedSize(username) <= 512 && sealed in seals.take(3)
+                }
+                .map { (origin, username, sealed) -> SyncedLogin(origin, username, sealed) }
+                .sortedWith(compareBy({ it.origin }, { it.username }))
+            owner(id, *rows.toTypedArray())
+        }
         val emitted = view.flatMap { owner -> owner.logins.map { listOf(owner.owner, it.origin, it.username, it.sealed) } }
         assertTrue(emitted.size > 50)
-        val kept = LoginRows.eligible(view, emptyList(), truncated)
+        val kept = LoginRows.eligible(view, emptyList(), false)
         assertEquals(emitted, kept.rows.map { listOf(it.owner, it.origin, it.username, it.sealed) })
-        assertEquals(truncated, kept.truncated)
+        assertFalse(kept.truncated)
     }
 
     @Test

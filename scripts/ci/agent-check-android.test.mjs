@@ -48,7 +48,7 @@ test("only a command that reaches the Android build asks for the core, also thro
     ["bash lab/loop.sh", false],
     ["bash lab/plain.sh", false],
     ["bash lab/missing.sh", false],
-    ["cargo test -p ardia-state", false],
+    ["cargo test -p state", false],
   ]) {
     const names = readFileSync(SCRIPT, "utf8").split("\ncase ")[0];
     const probe = join(cwd, "probe.sh");
@@ -97,7 +97,7 @@ test("main's copy comes only from a push run of mobile-core.yml", bash, (t) => {
 test("the release's key lists the same files as the shared one, and agent runs restore the core but never save it", () => {
   const listed = (text) => [...text.match(/mobile-core-android-prebuilt-arm64-[^\n]*-\$\{\{ hashFiles\(([^)]*)\) \}\}/)[1].matchAll(/'([^']+)'/g)].map(([, file]) => file).sort();
   const shared = listed(read(".github/actions/android-core/action.yml"));
-  assert.ok(shared.includes("crates/ardia-mobile/**") && shared.includes("scripts/mobile/build-android-core.sh"));
+  assert.ok(shared.includes("crates/mobile/**") && shared.includes("scripts/mobile/build-android-core.sh"));
   assert.deepEqual(listed(read(".github/workflows/android-release.yml")), shared, "the release spells the key out because it can build a commit from before the shared action");
   const spelled = readdirSync(join(REPO, ".github/workflows")).filter((file) => read(`.github/workflows/${file}`).includes("mobile-core-android-prebuilt-arm64-"));
   assert.deepEqual(spelled, ["android-release.yml"], "the others take it from .github/actions/android-core");

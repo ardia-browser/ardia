@@ -38,7 +38,7 @@ class SmallWindowTests(unittest.TestCase):
         self.assertIn('kSmallWindowWidth = 900;', core)
         self.assertIn('kSmallWindowHeight = 640;', core)
         self.assertIn('kSmallWindowLargestShare = 0.8;', core)
-        layout = (REPO / 'crates/ardia-theme/src/layout.rs').read_text()
+        layout = (REPO / 'crates/theme/src/layout.rs').read_text()
         self.assertIn('pub const LITTLE_ARDIA_DEFAULT_SIZE: [f32; 2] = [900.0, 640.0];', layout)
         self.assertIn('pub const LITTLE_ARDIA_MIN_SIZE: [f32; 2] = [420.0, 300.0];', layout)
         self.assertIn('pub const LITTLE_ARDIA_MAX_SHARE: f32 = 0.8;', layout)

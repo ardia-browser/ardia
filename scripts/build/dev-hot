@@ -10,7 +10,7 @@ captured by ardia-hotpatch), launches it on an isolated scratch profile, and kee
 you edit:
   Tier 1  dev-tokens.json in the profile folder: colors, spacing, radii, glass, motion and layout
           tokens apply live in under a millisecond
-  Tier 2  Rust edits in crates/ardia-ui, crates/ardia-theme and crates/ardia-app patch the running
+  Tier 2  Rust edits in crates/ui, crates/theme and crates/app patch the running
           app in place (one crate recompiled, a few object files relinked, state kept)
   Tier 3  struct, enum, static or public signature changes are caught before compiling; press r
 Keys: r rebuild and restart, t show tokens, x reset tokens, q or Ctrl-C quit.
@@ -204,7 +204,7 @@ trap 'exit 130' INT TERM
 
 build_hotpatch() {
   say "building ardia-hotpatch"
-  ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" cargo build -p ardia-hotpatch --manifest-path "$repo/Cargo.toml" 7<&-
+  ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" cargo build -p hotpatch --manifest-path "$repo/Cargo.toml" 7<&-
 }
 
 captured() {
@@ -213,7 +213,7 @@ captured() {
 
 build_app() {
   local crate_dir name
-  for name in ardia_ui ardia_theme ardia_app; do
+  for name in ui theme app; do
     crate_dir="$repo/crates/${name//_/-}"
     captured "$name" || touch "$crate_dir/src/lib.rs"
   done

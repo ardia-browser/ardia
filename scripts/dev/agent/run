@@ -13,7 +13,7 @@
 # scripts/dev/agent/pick-host finds (from AC_RUN_HOSTS, default PICK_HOSTS or mbp1 mini2 mini, this Mac left out; set it
 # empty to skip), exactly as --host does with the same --wait, and goes to CI when no Mac qualifies, the one picked is
 # unreachable, or its slots stay busy. With --local, on another Mac, or when it waits here because gh isn't signed in, the command runs
-# with GPUI_CHECKS_HERE=1, so a gpui-checks.sh in it checks in that slot instead of handing itself back to
+# with GPUI_CHECKS_HERE=1, so a check.sh in it checks in that slot instead of handing itself back to
 # scripts/dev/agent/run. For another Mac or CI the working tree (tracked changes and new files that aren't ignored,
 # secrets-like names and files over 5 MB left out) is committed as a snapshot. For CI it is pushed to
 # agent-check/<nonce>, for up to 3 minutes when the network drops or GitHub's check of the workflow files runs out of
@@ -25,7 +25,7 @@
 #                    on battery or a short disk.
 #   --ci             go straight to CI. Without --runner it picks Ubuntu, unless the command, or a script it runs, needs a
 #                    Mac: Xcode, Swift, Metal, clang, Homebrew, codesign, lldb, an .app or .dmg, the iPhone app, a macos
-#                    path or test, the ardia-webkit or ardia-hotpatch crate, a gpui-checks.sh bundle, a cargo build whose
+#                    path or test, the webkit or hotpatch crate, a check.sh bundle, a cargo build whose
 #                    --artifact comes back here, or an encoded script it can't read. It prints the runner and why. Ubuntu
 #                    never compiles cfg(target_os = "macos") code: use --runner macos to check that.
 #   --runner macos   run it on Blacksmith's macOS 27, or in a free slot here without --ci.
@@ -41,9 +41,9 @@
 #                    Testing gpui_windows without gpui_platform gets a warning, since that test program can't start.
 #                    Use windows-latest for what needs the desktop, such as film-flow. Windows clippy and tests, then
 #                    attached-window captures:
-#                    scripts/dev/agent/run --runner windows -- scripts/build/gpui-checks.sh --touched clippy test
+#                    scripts/dev/agent/run --runner windows -- scripts/check.sh --touched clippy test
 #                    scripts/dev/agent/run --runner windows-latest --artifact target/captures -- bash -c \
-#                      'GPUI_ATTACHED_CAPTURE_DIR="$(cygpath -w "$PWD/target/captures")" scripts/build/gpui-checks.sh attached'
+#                      'GPUI_ATTACHED_CAPTURE_DIR="$(cygpath -w "$PWD/target/captures")" scripts/check.sh attached'
 #   --host HOST      run it on that Mac over SSH (mini2, mini), with no GitHub calls or Actions minutes: the snapshot is
 #                    pushed straight to refs/agent-check/<nonce> in HOST:~/ardia (AC_RUN_REMOTE_REPO), checked out in a
 #                    scratch worktree under ~/.cache/ardia-agent-run, and run there detached (nohup) under
@@ -89,10 +89,10 @@
 #                    at least, and so is the command; tests whose build was checked get 2 minutes at least. The run
 #                    then fails.
 #                    It goes to CI, or to --host, and can't take --local or --artifact:
-#                    scripts/dev/agent/run --fail-on-revert crates/ardia-fs/src/lib.rs -- cargo test -p ardia-app --lib replaced
+#                    scripts/dev/agent/run --fail-on-revert crates/fs/src/lib.rs -- cargo test -p app --lib replaced
 #   --mutants FILE   prove that the command notices each bug in FILE, which looks like a diff without line numbers:
 #                      == any answer is stored
-#                      crates/ardia-app/src/settings_services/reads.rs
+#                      crates/app/src/settings_services/reads.rs
 #                      -self.newest_reads.get(query) != Some(&read)
 #                      +false
 #                    Each "== name" starts a mutant. The - text has to be in the file exactly once; it can be part of a
@@ -115,7 +115,7 @@
 #                    without the change, or a test that only one side has, proves nothing. So the output has to name the
 #                    tests: run Python's unittest or pytest with -v, and cargo test without -q. The two results also land
 #                    beside the log as text files for a proof card:
-#                    scripts/dev/agent/run --ci --runner windows --repeat 200 --busy 16 --compare crates/ardia-fs/src/lib.rs -- cargo test -p ardia-fs --lib replaced
+#                    scripts/dev/agent/run --ci --runner windows --repeat 200 --busy 16 --compare crates/fs/src/lib.rs -- cargo test -p fs --lib replaced
 #   --at-once N      with --repeat: how many run at the same time (default: one for each CPU of the machine).
 #   --busy N         with --repeat: also keep N threads busy, for a test that fails only on a loaded machine.
 #                    A run that takes over 2 minutes, or 10 times what the first took, is stopped and counts as failed.
@@ -325,7 +325,7 @@ validate_crates_list() {
 }
 
 [[ "$1" == "$top/"* ]] && set -- "${1#"$top/"}" "${@:2}"
-if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
+if [[ "$(basename "$1")" == check.sh ]]; then
   args=()
   skip_next=0
   for ((i = 1; i <= $#; i++)); do
@@ -336,15 +336,15 @@ if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
     fi
     if [[ "$arg" == --touched ]]; then
       touched_status=0
-      touched_raw=$(GPUI_CHECKS_HERE=1 "$top/scripts/build/gpui-checks.sh" --print-touched; rc=$?; printf x; exit "$rc") || touched_status=$?
+      touched_raw=$(GPUI_CHECKS_HERE=1 "$top/scripts/check.sh" --print-touched; rc=$?; printf x; exit "$rc") || touched_status=$?
       if ((touched_status != 0)); then
-        say "couldn't resolve --touched crates via scripts/build/gpui-checks.sh --print-touched"
+        say "couldn't resolve --touched crates via scripts/check.sh --print-touched"
         exit 1
       fi
       touched="${touched_raw%x}"
       touched="${touched%$'\n'}"
       if ! validate_crates_list "$touched"; then
-        say "scripts/build/gpui-checks.sh --print-touched returned an invalid crate list: '$touched'"
+        say "scripts/check.sh --print-touched returned an invalid crate list: '$touched'"
         exit 1
       fi
       if [[ "$touched" == none ]]; then
@@ -353,7 +353,7 @@ if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
           exit 1
         fi
         if [[ -n "$dirty_crates" ]]; then
-          say "scripts/build/gpui-checks.sh --print-touched returned 'none' while crates/ has local changes"
+          say "scripts/check.sh --print-touched returned 'none' while crates/ has local changes"
           exit 1
         fi
       fi
@@ -361,12 +361,12 @@ if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
     elif [[ "$arg" == --crates ]]; then
       next_i=$((i + 1))
       if ((next_i > $#)); then
-        say "scripts/build/gpui-checks.sh --crates needs a crate list"
+        say "scripts/check.sh --crates needs a crate list"
         exit 64
       fi
       next_val="${!next_i}"
       if ! validate_crates_list "$next_val"; then
-        say "scripts/build/gpui-checks.sh --crates has an invalid crate list: '$next_val'"
+        say "scripts/check.sh --crates has an invalid crate list: '$next_val'"
         exit 64
       fi
       args+=(--crates "$next_val")
@@ -374,7 +374,7 @@ if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
     elif [[ "$arg" == --crates=* ]]; then
       next_val="${arg#--crates=}"
       if ! validate_crates_list "$next_val"; then
-        say "scripts/build/gpui-checks.sh --crates has an invalid crate list: '$next_val'"
+        say "scripts/check.sh --crates has an invalid crate list: '$next_val'"
         exit 64
       fi
       args+=("$arg")
@@ -401,7 +401,7 @@ gpui_checks_bundles() {
       esac
     done
     if ((steps == 0)); then return 0; fi
-  done < <(LC_ALL=C awk '{ while (at = index($0, "gpui-checks.sh")) { $0 = substr($0, at + 14); part = $0; sub(/[;&|].*/, "", part); print part } }' <<<"$1")
+  done < <(LC_ALL=C awk '{ while (at = index($0, "check.sh")) { $0 = substr($0, at + length("check.sh")); part = $0; sub(/[;&|].*/, "", part); print part } }' <<<"$1")
   return 1
 }
 
@@ -412,27 +412,27 @@ why_a_mac() {
   shopt -s nocasematch
   local text="$* $artifact" rest part word
   local tools='(^|[^a-z0-9_])(xcodebuild|xcrun|xcframework|simctl|swiftc?|codesign|hdiutil|osascript|sw_vers|caffeinate|brew|clang|lldb|verify-ui|film-flow)([^a-z0-9_]|$)'
-  local places='(apps/ios|gpui_apple|gpui_macos|macos_harnesses|build-gpui-macos|apple-darwin|\.app/Contents|\.dmg|AppKit|WebKit\.framework|/System/Library)'
-  local names='(ardia-webkit|ardia-hotpatch|macos|darwin|iphone|(^|[^a-z0-9])mac([^a-z0-9]|$)|\.app([^a-z0-9_]|$)|(^|[^a-z0-9_-])open[[:space:]]|(^|[^a-z0-9_])metal([^a-z0-9_]|$))'
+  local places='(apps/ios|gpui_apple|gpui_macos|macos_harnesses|macos|apple-darwin|\.app/Contents|\.dmg|AppKit|WebKit\.framework|/System/Library)'
+  local names='(webkit|hotpatch|macos|darwin|iphone|(^|[^a-z0-9])mac([^a-z0-9]|$)|\.app([^a-z0-9_]|$)|(^|[^a-z0-9_-])open[[:space:]]|(^|[^a-z0-9_])metal([^a-z0-9_]|$))'
   local builds='cargo[[:space:]]+(build|rustc)([[:space:]]|$)'
   local explicit_target='(^|[[:space:]])--target([[:space:]=]|$)'
   if [[ "$text" =~ $tools ]]; then echo "the command names ${BASH_REMATCH[2]}"; return; fi
   if [[ "$text" =~ $places || "$text" =~ $names ]]; then echo "the command names" ${BASH_REMATCH[1]}; return; fi
   if [[ "$text" =~ H4sI[a-z0-9+/]{40} || "$text" =~ (^|[^a-z0-9_])base64([^a-z0-9_]|$) ]]; then echo "the command carries an encoded script this can't read"; return; fi
   if [[ -n "$artifact" && $no_download == 0 && "$text" =~ $builds && ! "$text" =~ $explicit_target ]]; then echo "--artifact brings back a program built for this Mac"; return; fi
-  if gpui_checks_bundles "$text"; then echo "gpui-checks.sh builds the app bundle"; return; fi
+  if gpui_checks_bundles "$text"; then echo "check.sh builds the app bundle"; return; fi
   local queue=($(words_of "$text")) seen=" " i=0
   while ((i < ${#queue[@]} && i < 400)); do
     word=${queue[$i]}
     [[ "$word" != ./* ]] || word=${word:2}
     i=$((i + 1))
-    case "$word" in *gpui-checks.sh | scripts/ci/*.py | scripts/ci/*.mjs | scripts/ci/*.cjs | scripts/ci/core-smoke.sh | scripts/ci/free-disk.sh | tools/checks/lint-* | scripts/parity-* | *.test.*) continue ;; esac
+    case "$word" in *check.sh | scripts/ci/*.py | scripts/ci/*.mjs | scripts/ci/*.cjs | scripts/ci/core-smoke.sh | scripts/ci/free-disk.sh | tools/checks/lint-* | scripts/parity-* | *.test.*) continue ;; esac
     [[ "$seen" != *" $word "* && -f "$word" && $(wc -c <"$word") -lt 262144 ]] && LC_ALL=C grep -Iq . "$word" || continue
     seen="$seen$word "
     part=$(<"$word")
     if [[ "$part" =~ $tools ]]; then echo "$word uses ${BASH_REMATCH[2]}"; return; fi
     if [[ "$part" =~ $places ]]; then echo "$word uses ${BASH_REMATCH[1]}"; return; fi
-    if gpui_checks_bundles "$part"; then echo "$word runs gpui-checks.sh bundle"; return; fi
+    if gpui_checks_bundles "$part"; then echo "$word runs check.sh bundle"; return; fi
     for rest in $(LC_ALL=C grep -oE '[A-Za-z0-9_./-]+\.sh' "$word" | sort -u); do
       queue+=("$rest" "$(dirname "$word")/${rest##*/}")
     done
@@ -450,7 +450,7 @@ fi
 
 names_a_rust_build() {
   local text="$*" word first shell='^#!.*[/ ](ba|z)?sh( |$)'
-  local builds='(^|[^A-Za-z0-9_.-])(cargo|rustc|gpui-checks\.sh|build-gpui[a-z-]*\.sh|build-xcframework\.sh|film-flow|film-macos-app)([^A-Za-z0-9_.-]|$)'
+  local builds='(^|[^A-Za-z0-9_.-])(cargo|rustc|check\.sh|build[a-z-]*\.sh|build-xcframework\.sh|film-flow|film-macos-app)([^A-Za-z0-9_.-]|$)'
   set -f
   if [[ "$text" =~ $builds ]]; then echo "${BASH_REMATCH[2]}"; return; fi
   for word in $(words_of "$text"); do
@@ -470,7 +470,7 @@ tests_gpui_windows_alone() {
   local tests='(^|[[:space:]/])cargo([[:space:]]+\+[^[:space:]]+)?[[:space:]]+(test|t|nextest)([[:space:]]|$)'
   local package_flag='(^|[[:space:]])(-p[[:space:]=]*|--package[[:space:]=]+)'
   local picks_windows="${package_flag}gpui_windows([[:space:]]|$)"
-  local brings_the_manifest="$package_flag(gpui_platform|gpui|ardia-app|ardia-app-host)([[:space:]]|$)"
+  local brings_the_manifest="$package_flag(gpui_platform|gpui|app|app-host)([[:space:]]|$)"
   while IFS= read -r part; do
     [[ "$part" =~ $tests && "$part" =~ $picks_windows ]] || continue
     [[ "$part" =~ $brings_the_manifest || "$part" =~ (^|[[:space:]])--no-run([[:space:]]|$) ]] || return 0
@@ -594,7 +594,7 @@ add_repeat() {
   add_to_snapshot "$made" || { rm -rf "$made"; say "couldn't prepare the runs; nothing was sent"; exit 1; }
   rm -rf "$made"
 }
-[[ -z "$proof" || "$command_line" != *gpui-checks.sh* ]] || { say "$proof can't tell a failing test from code that doesn't build inside gpui-checks.sh; give it the cargo test command itself"; exit 64; }
+[[ -z "$proof" || "$command_line" != *check.sh* ]] || { say "$proof can't tell a failing test from code that doesn't build inside check.sh; give it the cargo test command itself"; exit 64; }
 case $proof in
   --fail-on-revert) add_revert_check ;;
   --mutants) add_mutants ;;

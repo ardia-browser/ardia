@@ -20,7 +20,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: mobile/core/android/core
-        key: mobile-core-android-prebuilt-arm64-x86_64-mobile-ci-v1-${{ inputs.lock_hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'scripts/lib/cargo-path.sh', 'mobile/core/android/uniffi.toml', 'mobile/core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-flight-recorder/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'spec/data/tlds.ts', 'spec/data/bangList.json') }}
+        key: mobile-core-android-prebuilt-arm64-x86_64-mobile-ci-v1-${{ inputs.lock_hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'scripts/lib/cargo-path.sh', 'mobile/core/android/uniffi.toml', 'mobile/core/android/core.properties', 'crates/mobile/**', 'crates/flight-recorder/**', 'crates/mobile-store/**', 'crates/mobile-sync/**', 'crates/mobile-ux/**', 'crates/browsing/**', 'crates/omnibox/**', 'crates/content-rules/**', 'crates/theme/**', 'crates/sync-merge/**', 'crates/sync-protocol/**', 'crates/uniffi-bindgen/**', 'crates/crypto/**', 'crates/sync-core/**', 'crates/engine-ffi/**', 'crates/import-core/**', 'crates/import-ffi/**', 'spec/data/tlds.ts', 'spec/data/bangList.json') }}
     - id: copy
       name: Fetch main's copy of a core the cache lost
       if: inputs.fallback_artifact == 'true' && steps.cache.outputs.cache-hit != 'true'

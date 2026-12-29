@@ -114,7 +114,7 @@ Shape uses five fixed radii (4, 8, 10, 12 and 16 pt), square edges and height-de
 Choose a component role such as `radius::field()` or `radius::tile()` when styling a control.
 Derive nested corners with `concentric(outer, inset)` and use `capsule(height)` for a full pill.
 Colors starts with 12 semantic swatches and contrast examples. Expand Show all roles to
-inspect the complete inventory. The light and dark neutral scales in `ardia-theme` supply
+inspect the complete inventory. The light and dark neutral scales in `theme` supply
 shared default values. Preserve role names that themes or contrast settings override separately.
 
 Use `.loading(true)` on `PushButton`, `PillButton` and `IconButton` while a request is
@@ -129,8 +129,8 @@ Use `progress_bar` for determinate progress and `spinner` for indeterminate work
    The invariant suite scans public `RenderOnce` primitives, control functions returning
    elements, named variants and theme roles. It also checks indirect examples and excludes
    the nonvisual sheet focus wrapper. Review app-specific compositions in their own context.
-2. Run `tools/checks/lint-patterns.sh --test crates/ardia-ui/src` and
-   `node --test tools/checks/gpui-invariants.test.mjs`. Pattern lint rejects new raw colors,
+2. Run `tools/checks/lint-patterns.sh --test crates/ui/src` and
+   `node --test tools/checks/invariants.test.mjs`. Pattern lint rejects new raw colors,
    corner radii, arbitrary type measurements and styled clickable div chains in feature code.
    Existing findings remain warnings until migrated. Local comparisons use the merge base
    with `origin/main` (or `HEAD` when the remote is absent) and include untracked files.
@@ -145,7 +145,7 @@ glass experiments are developer diagnostics at `ardia://design-system#glass-play
 High contrast and systems without native glass use Classic. Normal release builds exclude the page.
 
 When adding a new control or visual variant, add a live example in
-`crates/ardia-ui/src/pages/components/`. Use the production renderer and its own metrics.
+`crates/ui/src/pages/components/`. Use the production renderer and its own metrics.
 The GPUI invariants check references to control variants and color roles. The browser interaction
 test exercises each section and checks that the examples leave the real tab and settings alone.
 
@@ -153,7 +153,7 @@ Use `--help` for onboarding steps. An optional source such as `arc` applies the 
 can skip questions. Use `fresh` to see the full set. Omit `--watch` for one launch.
 
 The first build prepares the cache. Keep the same checkout, `CARGO_TARGET_DIR` and compiler flags.
-With `--watch`, saving a Rust file in `crates/ardia-ui` or `crates/ardia-theme` starts an incremental
+With `--watch`, saving a Rust file in `crates/ui` or `crates/theme` starts an incremental
 build. A successful build restarts the preview at the requested step and source. In-window edits
 reset on restart. A failed build leaves the previous window running. Ctrl-C stops the watcher.
 
@@ -166,7 +166,7 @@ You need a Mac on macOS 14 or later, Xcode 26+ and the Rust toolchain pinned in 
 installs it on the first build). Node 24 and pnpm 12 run the scripts.
 
 ```sh
-scripts/build/build-gpui-macos.sh --out build
+scripts/build/macos.sh --out build
 open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=/tmp/ardia-dev build/Ardia.app
 ```
 
@@ -186,7 +186,7 @@ Where things live:
 | `spec/data` | Official plugin pins and release history |
 | `engine` | Prebuilt engine index, fetch/strip scripts, and engine fixtures |
 | `spec/data` | Omnibox parsing and suggestions, pure TypeScript with tests |
-| `packages/core-rs`, `packages/sync` | Shared Rust cores, iCloud sync |
+| `crates/sync-core`, `crates/import-core`, `crates/update-core` | Shared Rust cores, iCloud sync |
 | `engine/` | Our patches to Chromium and our Chrome-side code |
 | `apps/site` | ardia.dev (Astro) |
 | `infra/<service>` | Deploy setups, one folder per service |

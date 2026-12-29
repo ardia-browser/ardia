@@ -48,7 +48,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   headless keeps Chromium's throwaway profile. `--dump-dom`, `--print-to-pdf` and `--screenshot` without
   `--headless` still host the GPUI app, so they keep the earlier profile like any other launch. Without that profile,
   Chromium lives in `ardia-gpui/Chromium`.
-- **The documents are imported once** (`crates/ardia-app/src/webui_import.rs`), before the store opens and after
+- **The documents are imported once** (`crates/app/src/webui_import.rs`), before the store opens and after
   any backup of an earlier GPUI or React Native folder is decided and taken. A valid `linux-webui-imported.json`
   counts as adopted (`has_valid_marker`), so a folder only the import filled is never backed up, on that start or a
   later one.
@@ -89,7 +89,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   `ChromeBrowserMainParts::PostBrowserStart()`. Each browser window gets a `ShellHostView` (`ac_linux_host.cc`). It
   lays a WebView over Chromium's `BrowserView` client area and loads `chrome://ardia/` into it. Chromium keeps
   ownership of `Browser`, `BrowserWindow` and `TabStripModel`, and its normal browser delegates.
-- **Assets.** These come from `lib/ardia/ardia-ui` beside the executable, or from `--ardia-ui-dir` during development.
+- **Assets.** These come from `lib/ardia/ui` beside the executable, or from `--ardia-ui-dir` during development.
   The data source serves them only to a host's own shell `WebContents`. An ordinary tab that navigates to
   `chrome://ardia/` gets nothing.
 - **One shell renderer.** The shells of every regular window (Little Ardia and the settings and import windows
@@ -610,7 +610,7 @@ source engine/patches/build/env.sh
 scripts/dev/agent/locked chromium -- engine/patches/build/01-sync.sh --apply
 scripts/dev/agent/locked chromium -- python3 engine/scripts/run-step3.py --platform linux --apply
 scripts/dev/agent/locked chromium -- python3 engine/scripts/run-capture.py --platform linux
-scripts/build/linux/build.sh --apply --generate
+scripts/build/linux/build-engine.sh --apply --generate
 ```
 
 - **Step 3 through the wrappers.** `run-step3.py` runs `03-helium.py` and stamps one full run on a fresh tree.
@@ -631,14 +631,14 @@ scripts/build/linux/build.sh --apply --generate
 After that, rebuild incrementally (add `--generate` when GN arguments change):
 
 ```bash
-scripts/build/linux/build.sh --apply
+scripts/build/linux/build-engine.sh --apply
 ```
 
 `build.sh` holds the chromium lock and runs `04-series.sh`, `02-gn-args.sh` (with `--generate`) and `05-build.sh`.
 To inspect the configuration without touching a tree:
 
 ```bash
-scripts/build/linux/build.sh --print-config
+scripts/build/linux/build-engine.sh --print-config
 python3 engine/patches/series.py files --platform linux
 ```
 
@@ -796,7 +796,7 @@ installing it to you.
 ## Packaging and installing
 
 ```bash
-app_lib=$(scripts/build/linux/build-gpui.sh app-lib)
+app_lib=$(scripts/build/linux/build.sh app-lib)
 source engine/patches/build/env.sh
 python3 scripts/build/linux/package.py \
   --out "$CB/chromium_git/chromium/src/out/$GN_OUT_CONFIGS" \
@@ -805,12 +805,12 @@ python3 scripts/build/linux/package.py \
   --destination "$CB/artifacts/ardia-linux-$AC_TARGET_CPU.tar.xz"
 ```
 
-- **App library.** `--app-lib` is the GPUI app built from `crates/ardia-app-host`; it ships as
-  `lib/ardia/libardia_app.so`, which the engine loads at start. `scripts/build/linux/build-gpui.sh` builds it
+- **App library.** `--app-lib` is the GPUI app built from `crates/app-host`; it ships as
+  `lib/ardia/libardia_app.so`, which the engine loads at start. `scripts/build/linux/build.sh` builds it
   with its pinned cargo-zigbuild and zig against glibc 2.28, and package.py reads its ELF
   version table (`scripts/build/linux/glibc_baseline.py`) and refuses a library that needs a newer glibc or
   any `GLIBC_*` tag that is not a plain version (`GLIBC_ABI_DT_RELR`, `GLIBC_PRIVATE`), so the packages install
-  where the engine runs (RHEL 9 has glibc 2.34). The retired web UI (`--ui`, `lib/ardia/ardia-ui`) is refused.
+  where the engine runs (RHEL 9 has glibc 2.34). The retired web UI (`--ui`, `lib/ardia/ui`) is refused.
 
 - **Formats.** `--deb <path>`, `--rpm <path>` and `--appimage <path>` build a `.deb`, an `.rpm` and an AppImage from
   the same tree. The Flatpak is built from the finished tarball (`linux_formats.py from-tarball --flatpak <path>`).
@@ -852,7 +852,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   - its `.sha256` file, when one sits next to it, must match;
   - every entry must sit under `ardia-cli-<version>/`, including `bin/ardia`.
 - **Content blocker.** `fetch-ubo.sh` prepares the same pinned, patched uBlock Origin build macOS embeds, by running
-  `crates/ardia-app/resources/ubo.sh` with `flock` and `sha256sum` standing in for `lockf` and `shasum`. Without
+  `crates/app/resources/ubo.sh` with `flock` and `sha256sum` standing in for `lockf` and `shasum`. Without
   `--content-blocker` the package has no blocker, and Settings says so.
 - **Blocker layout.** package.py copies the prepared blocker to `lib/ardia/Resources/Extensions/ublock` and writes
   `Resources/Extensions/ublock.fingerprint` beside it, the layout the GPUI app's content blocker reads on every
@@ -872,7 +872,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   - `lib/ardia/Resources/Extensions/ublock` and `Resources/Extensions/ublock.fingerprint`;
   - `lib/ardia/VERSION` (with `--version`), one line with the Ardia version (`0.2.44`, `0.2.44-nightly.3`);
   - `lib/ardia/ardia-update` (mode 0755), the self-update helper, `lib/ardia/ardia-update-verify` (0755, with
-    `--update-verify`), the static `ardia-update-core` verifier it checks every manifest and package with
+    `--update-verify`), the static `update-core` verifier it checks every manifest and package with
     (`scripts/build/linux/update-verify.sh` builds it for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`; a package without it reports
     `unsupported noVerifier` and never updates itself), and `lib/ardia/linux-update.pem` (0644), the Ed25519 public
     key the manifests are signed for;
@@ -885,7 +885,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   - `share/polkit-1/actions/dev.ardia.linux.policy`;
   - `share/apparmor.d/ardia`, the AppArmor profile `install.sh` installs on Ubuntu;
   - `install.sh`.
-- **Running it.** Run the extracted `bin/ardia`. `node scripts/build/linux/smoke-gpui.mjs --package <tarball> --out <dir>`
+- **Running it.** Run the extracted `bin/ardia`. `node scripts/build/linux/smoke.mjs --package <tarball> --out <dir>`
   checks the layout, starts it under Xvfb and drives it over `ArdiaControl.sock`.
   On X11 and on Wayland it also loads a probe extension (`--load-extension`, with
   `--disable-features=DisableLoadExtensionCommandLineSwitch`), opens it from the page menu through Site Controls, and
@@ -1149,8 +1149,8 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   (64 bytes) into a fresh 0700 folder, read by `dd iflag=nofollow,nonblock` running as the calling user (`setpriv`), so
   root never opens a path the caller controls. That reader only gets a pipe that root's `head` empties into the copy,
   never the copy or the lock itself, so a process of the caller that traces it can't change a file after it is
-  verified. The helper parses nothing itself: `lib/ardia/ardia-update-verify manifest` (`packages/core-rs`'s
-  `ardia-update-verify`, a thin command line over `ardia-update-core`) verifies the Ed25519 signature against
+  verified. The helper parses nothing itself: `lib/ardia/ardia-update-verify manifest` (`crates/engine-ffi`'s
+  `ardia-update-verify`, a thin command line over `update-core`) verifies the Ed25519 signature against
   `lib/ardia/linux-update.pem`, parses the manifest strictly (canonical format 1, each package name exactly
   `Ardia-<V>-linux-<cpu>.<deb|tar.xz|AppImage>` for the installed CPU and the `<V>` the file name gives), requires `<V>` to be newer than
   `lib/ardia/VERSION` (a nightly sorts before its stable) and a line for this kind, and answers one line,
@@ -1218,7 +1218,7 @@ node --test engine/linux/tests/bootstrap.test.mjs
 Against a built package:
 
 ```bash
-node scripts/build/linux/smoke.mjs --package <ardia-linux-x64.tar.xz> --results <dir>
+node scripts/build/linux/smoke-webui.mjs --package <ardia-linux-x64.tar.xz> --results <dir>
 ```
 
 - **Smoke gate.** Twelve checks: libraries resolve; the shell renders the packaged UI; the bootstrap reports
@@ -1229,20 +1229,19 @@ node scripts/build/linux/smoke.mjs --package <ardia-linux-x64.tar.xz> --results 
 
 ### The Rust sync core in the engine build
 
-`packages/core-rs` builds inside the Chromium tree too, with Chromium's own Rust toolchain, so Chromium links a single
+`crates/engine-ffi` builds inside the Chromium tree too, with Chromium's own Rust toolchain, so Chromium links a single
 Rust standard library. `//ardia/linux` depends on `//ardia/core_rs:ardia_core`, and `ac_linux_sync_keys.cc` is the only
 caller: sync keys, sealing and opening files and passwords, and the recovery phrase all go through `ardia_core.h`.
 
-- **How it gets in.** `engine/linux/copies.tsv` copies `packages/core-rs` into `//ardia/core_rs`, with the same
-  layout. Those files count toward the Linux engine key only, never the Mac's. `packages/core-rs/BUILD.gn` is the
+- **How it gets in.** `engine/linux/copies.tsv` stages the Rust sources, header and GN file under `//ardia/core_rs`. Those files count toward the Linux engine key only, never the Mac's. `engine/gn/BUILD.gn` is the
   target. A Windows engine can copy the same files in and depend on the same target.
 - **What it builds.**
-  - `ardia_crypto` uses its `boringssl` backend over `//third_party/boringssl:bssl_crypto`. That feature is GN-only,
+  - `crypto` uses its `boringssl` backend over `//third_party/boringssl:bssl_crypto`. That feature is GN-only,
     since `bssl-crypto` isn't on crates.io.
-  - `ardia_sync_core` and `ardia_core_rust`, the C ABI, use Chromium's vendored `base64`, `serde`, `serde_json` and
+  - `sync_core` and `ardia_core_rust`, the C ABI, use Chromium's vendored `base64`, `serde`, `serde_json` and
     `zeroize`.
   - `source_set("ardia_core")` adds `include/ardia_core.h`. C++ depends on that target.
-- **Keeping it in step.** `cargo test -p ardia-ffi --test chromium_build` fails when a crate source is missing from
+- **Keeping it in step.** `cargo test -p engine-ffi --test chromium_build` fails when a crate source is missing from
   `BUILD.gn`, or when `copies.tsv` and `BUILD.gn` list different files.
 - **Running it.** Run this on a Linux builder with the series applied. The `//ardia/linux:core_rs_tests` group pulls
   the targets into the graph. The Rust vector tests read fixtures and the other platforms' wordlists at run time, from
@@ -1263,9 +1262,9 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
   out/Release_GN_linux_x64/ardia_core_rs_unittests --ardia-repo="$AC_REPO" --single-process-tests
   ```
 
-  - `ardia_crypto_known_answers` runs `crates/ardia-crypto/tests/known_answers.rs` against BoringSSL, including
+  - `ardia_crypto_known_answers` runs `crates/crypto/tests/known_answers.rs` against BoringSSL, including
     the Ed25519 small-order refusals.
-  - `ardia_sync_vectors*` are cargo's `ardia-sync-vectors` tests on the GN build. Their `FixtureCrypto` wraps the
+  - `sync_vectors*` are cargo's `sync-vectors` tests on the GN build. Their `FixtureCrypto` wraps the
     build's backend, which is BoringSSL here, and queues the fixture nonces. Every committed byte reproduces through the
     normal `seal`.
   - `ardia_core_rs_unittests` is a gtest. It drives C++ through `ardia_core.h` against `sync-vectors`, the Swift and
@@ -1276,7 +1275,7 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
 
 ### Updates and kill switches
 
-- **GPUI app (#7143, #4078).** The GPUI app's updater (`crates/ardia-app/src/updater/mod.rs`) runs on Linux through the shared
+- **GPUI app (#7143, #4078).** The GPUI app's updater (`crates/app/src/updater/mod.rs`) runs on Linux through the shared
   desktop shell (`updater/desktop/mod.rs`, backed by `linux_update_kind.rs` and `linux_updates.rs`) in place of Sparkle, shared with Windows.
   Both run one session lifecycle (`updater/desktop/lifecycle.rs`: check, plan, stage with monotonic progress, staged slot
   per channel, worker gate), and `linux_updates.rs` only supplies its `UpdateInstaller` adapter,
@@ -1290,7 +1289,7 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     release asset hosts) for its version strings, keeps those newer than this build on the channel (Stable takes only
     stable versions, Nightly both), and for the newest, then older ones up to ten versions in all, fetches
     the installed CPU’s manifest and its `.sig` from the `v<V>` release. The first one there is the offer, once
-    `ardia-update-core` verifies it against the pinned `LINUX_UPDATE_PUBLIC_KEY` and it names the same version; a
+    `update-core` verifies it against the pinned `LINUX_UPDATE_PUBLIC_KEY` and it names the same version; a
     version without them (no Linux build) is skipped, a bad signature fails the check, and so does an appcast that doesn't end in `</rss>` outside a comment or more than ten newer versions without Linux files. It reads no GitHub API, so the
     release list's engine builds can't push a stable release off its first page and no API rate limit applies.
   - **Install kind.** It runs `<lib dir>/ardia-update kind` itself, the way the engine's `installKind` does (clean
@@ -1501,7 +1500,7 @@ longer reached from the GPUI app.
     panel or a plugin dock rail takes its room (`ChromeLayout::unreserved_card`), so the sliding page, side panel and
     rails all pass over them. The toolbar's corner buttons move with the card when a right or top rail takes room.
     No plate cuts a hole in the page for them. Seven tests in
-    `crates/ardia-ui/src/tests/window_buttons.rs` check every combination:
+    `crates/ui/src/tests/window_buttons.rs` check every combination:
     `linux_window_buttons_never_sit_on_the_page_on_any_desktop`,
     `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar` and, one for each cover,
     `linux_window_buttons_never_sit_on_a_side_panel`, `linux_window_buttons_never_sit_on_a_left_dock_rail`,
@@ -1509,14 +1508,14 @@ longer reached from the GPUI app.
     `linux_window_buttons_never_sit_on_a_side_panel_and_every_dock_rail`.
   - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
     Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
-    (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop
+    (`wanted_decorations` and `follow_decorations` in `crates/ui/src/window/client_frame.rs`). From the desktop
     leaves the buttons entirely to the desktop. KDE Plasma can then draw one title bar, while GNOME on Wayland
     without xdg-decoration shows no buttons (#8768, #7352).
     On Wayland, xdg-decoration reports who owns the frame. Hyprland can answer `Server` without drawing any buttons.
     Ardia keeps Native or Traffic lights in that case (#11507). A compositor that forces its own visible title bar
     despite a client request can show two sets. Choose From the desktop there. On X11 without a compositor, GPUI
     falls back to a window manager frame and Ardia suppresses its own buttons. `WindowFrame` in
-    `crates/ardia-ui/src/window/caption_buttons.rs` keeps layout and drawing in agreement. Resize edges and corner
+    `crates/ui/src/window/caption_buttons.rs` keeps layout and drawing in agreement. Resize edges and corner
     radii always follow the actual decorations. A decoration configure fires GPUI's appearance callback to redraw.
     On a tiling desktop (`XDG_CURRENT_DESKTOP`, the list in `client_frame.rs`) the outer corners stay square even in
     Ardia's own frame: niri grants the client frame Ardia asks for and then doesn't report the window as tiled. The
@@ -1636,10 +1635,10 @@ longer reached from the GPUI app.
   `usage_counts.little_ardia_opened_floating` and `utility_windows_opened_floating` count windows that opened with
   Chromium reading the pin, once per window, in the first shell that loads in it.
   The GPUI app's windows advertise the same classes as their Wayland app id and X11 `WM_CLASS`
-  (`WindowClass` in `crates/ardia-ui/src/window/mod.rs`): browser windows, onboarding, alerts and the plugin
+  (`WindowClass` in `crates/ui/src/window/mod.rs`): browser windows, onboarding, alerts and the plugin
   inspector `ardia`, or `FLATPAK_ID` (`dev.ardia.Ardia`) for the main class inside the Flatpak so GNOME Shell and
   Plasma match `dev.ardia.Ardia.desktop`; Little Ardia, Settings and Import `ardia-little`, `ardia-settings` and
-  `ardia-import`. `gpui-invariants.test.mjs` keeps these equal to `linux_formats.py`'s `StartupWMClass` values and
+  `ardia-import`. `invariants.test.mjs` keeps these equal to `linux_formats.py`'s `StartupWMClass` values and
   the host's classes, and fails on a titled window without a class app id (#9000).
 - **Header drag and double-click.** Dragging the header moves the window (`DispatchHostWindowDragMovement`).
   Double-clicking it runs the desktop's titlebar action.
@@ -2082,13 +2081,13 @@ longer reached from the GPUI app.
   cache registry (uBlock Origin ignores a cached entry the registry doesn't list), and keeps only what a new profile
   can't rebuild. CI's Linux X11 package job seeds the prepared blocker (`.github/actions/ubo-seed`) and caches it
   under the `ubo.sh` and `seed.mjs` hash for every Linux and Windows packaging job; `package.py` and
-  `assemble-gpui.ps1` seed the staged copy themselves on a cache miss (`--if-unseeded` skips a valid seed), and
-  `smoke-gpui.mjs --require-ubo` fails a package without one. `--no-ubo-seed` / `-NoUboSeed` opt out.
+  `assemble.ps1` seed the staged copy themselves on a cache miss (`--if-unseeded` skips a valid seed), and
+  `smoke.mjs --require-ubo` fails a package without one. `--no-ubo-seed` / `-NoUboSeed` opt out.
   macOS gets the same seed from the release run itself: `release.yml`'s `ubo-seed` job (`ubuntu-24.04`, the port
   commit) restores the `gpui-ubo-v2` entry at the path the Linux package job saved it from, seeds with the exact Linux
   engine only when `seed.mjs --check` rejects it, and uploads the seeded `ubo/` (with `ubo.sh`'s `.version` stamp) as
   the `ubo-seeded` artifact. Both macOS builds need that job, replace their `gpui-ubo/ubo` with the artifact, check it,
-  and bundle with `ARDIA_REQUIRE_UBO_SEED=1`, so `build-gpui-macos.sh` fails a bundle whose blocker the check rejects.
+  and bundle with `ARDIA_REQUIRE_UBO_SEED=1`, so `macos.sh` fails a bundle whose blocker the check rejects.
   An `actions/cache` entry never crosses operating systems here: the macOS engine is a framework with no standalone
   browser to seed with, and the seed is the same on every platform (`chromium ipaddress native_css_has ublock webext`).
 - **Saved engine.** `ubo.sh` makes uBlock Origin save its compiled engine (its selfie) 3 s after its lists change
@@ -2382,7 +2381,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
 ### Sync
 
 - **Format.** Folder sync uses the macOS format byte for byte, so a Linux and a Mac install can share a Syncthing,
-  Dropbox or NAS folder. The format is the shared Rust core (`packages/core-rs`, BoringSSL inside the engine), called
+  Dropbox or NAS folder. The format is the shared Rust core (BoringSSL inside the engine), called
   through `ac_linux_sync_keys`; `ac_linux_sync_vault` keeps the files.
   - Linux splits a typed phrase into words as it always has (ASCII letters, a separator list), turns any word that
     can't be a list word into `x`, and hands the core those 24 words, so the core checks words, prefixes and the
@@ -2438,7 +2437,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   Helium, plus Flatpak and Snap variants. Also Firefox (native, Flatpak, Snap), LibreWolf and Zen (native and
   Flatpak). Firefox 147 and Zen follow the XDG layout: a new install lives in `$XDG_CONFIG_HOME/mozilla/firefox` or
   `$XDG_CONFIG_HOME/zen`, and an older one stays in `~/.mozilla/firefox` or `~/.zen`. The GPUI app reads the folder
-  whose profiles were written last (`crates/ardia-app/src/import/paths.rs`), chooses the same way for a Chromium
+  whose profiles were written last (`crates/app/src/import/paths.rs`), chooses the same way for a Chromium
   browser between `$XDG_CONFIG_HOME` and `~/.config`, and lists a profile reached through a
   linked folder once. The engine's own importer reads the older folder when it holds a `profiles.ini`, which an
   install from before the change keeps using, and otherwise the XDG one. It also reads the Flatpaks, which have the
@@ -2567,7 +2566,7 @@ It works as on the Mac ([cli.md](../../../spec/cli.md), [automation.md](../../..
   Native crash reports come from Chromium's own crash handler (Crash reports, below); with an engine that doesn't
   list its dumps `ArdiaApp.crashReports` answers an empty list, and "crash reports" there means page-process exits
   and JavaScript errors. The group has no crash-report control of its own to hide.
-- **Crash reports.** The GPUI app writes its dumps to `<profile>/Ardia Crash Reports`: `ardia-launch` always sets `BREAKPAD_DUMP_LOCATION` to it, over any inherited value, and the app (`crates/ardia-telemetry/src/native_crash/dump_folder.rs`) reads that folder only when both agree. The launcher picks that profile by the app's own rule (`app_crash_folder`, checked against the app in `crates/ardia-app/src/hosted_desktop/linux.rs`), not by the engine's `--user-data-dir`; a headless or web UI launch, or one that names two data folders, writes to `Crash Reports`, which the app never reads. The binary started without the launcher writes to the shared default folder below, also never read, unless it inherits a `BREAKPAD_DUMP_LOCATION`. The calls, folders and `.ts` files below served the retired web UI. `chrome_crashpad_handler` runs beside every Ardia process and writes a minidump for each crash of
+- **Crash reports.** The GPUI app writes its dumps to `<profile>/Ardia Crash Reports`: `ardia-launch` always sets `BREAKPAD_DUMP_LOCATION` to it, over any inherited value, and the app (`crates/telemetry/src/native_crash/dump_folder.rs`) reads that folder only when both agree. The launcher picks that profile by the app's own rule (`app_crash_folder`, checked against the app in `crates/app/src/hosted_desktop/linux.rs`), not by the engine's `--user-data-dir`; a headless or web UI launch, or one that names two data folders, writes to `Crash Reports`, which the app never reads. The binary started without the launcher writes to the shared default folder below, also never read, unless it inherits a `BREAKPAD_DUMP_LOCATION`. The calls, folders and `.ts` files below served the retired web UI. `chrome_crashpad_handler` runs beside every Ardia process and writes a minidump for each crash of
   the browser, page, GPU and helper processes into `~/.config/ardia/Crash Reports` (`pending/<uuid>.dmp`), or `<user
   data dir>/Crash Reports` for an instance started with `--user-data-dir` (`ardia-launch` sets
   `BREAKPAD_DUMP_LOCATION`, which Chromium reads before it starts the handler, so a test instance never leaves its
@@ -2591,7 +2590,7 @@ It works as on the Mac ([cli.md](../../../spec/cli.md), [automation.md](../../..
   `systemd-coredump` kept the dead process running for minutes with a core busy, and Ardia didn't see that the page was
   gone (#14134). `ardia-launch` therefore starts the app with a `coredump_filter` that leaves memory out, which page, GPU
   and helper processes inherit, and the app gives its own main process back the filter the launcher found
-  (`crates/ardia-app-host/src/linux.rs`). So a core dump of the main process is as complete as before, except in the first
+  (`crates/app-host/src/linux.rs`). So a core dump of the main process is as complete as before, except in the first
   moments of a launch. To debug a page with a full core dump, start Ardia with `ARDIA_CORE_DUMPS=full`. A filter that
   already asks for more than the kernel's default is left alone, and core size limits are never changed. Ardia's own crash
   dumps (above) don't depend on any of this.
@@ -2681,7 +2680,7 @@ the replies. The file work runs on one thread-pool sequence, never on the UI thr
 - **This copy of Ardia.** The launcher is `<prefix>/bin/ardia`, found from the running `ardia`
   (`<prefix>/lib/ardia/ardia`). A desktop entry counts only when its `Exec` program resolves to that launcher or to
   `ardia` itself (symlinks followed; a bare name is looked up in `PATH`).
-- **The default browser** is the app's alone (`crates/ardia-app/src/system_setup/linux.rs`). The engine had a second copy
+- **The default browser** is the app's alone (`crates/app/src/system_setup/linux.rs`). The engine had a second copy
   of those rules for the old web shell, which nothing called any more (#18573).
 - **`ArdiaSystem.launchAtLoginStatus`** answers `enabled`, `notRegistered` or `notFound` (never the Mac's
   `requiresApproval`). `notFound` means this copy has no launcher to start (a raw build tree) or there is no home
@@ -2727,9 +2726,9 @@ Mac leaves `source` out too when it doesn't know.
   as on the Mac.
 - **`--incognito` and `--new-window` (GPUI app).** The app library adds `--no-startup-window`, so Chromium opens no
   window of its own for either switch. At launch the app reads them from its launch arguments (`take_launch` in
-  `crates/ardia-app/src/launch_open.rs`): a cold `--incognito` launch shows only an Ardia private window
+  `crates/app/src/launch_open.rs`): a cold `--incognito` launch shows only an Ardia private window
   holding all the launch's links, which never reach a regular window or Little Ardia. The session loads, saves and syncs
-  as usual, but its regular windows are held (`crates/ardia-app/src/held_windows.rs`): no native window, no page and no
+  as usual, but its regular windows are held (`crates/app/src/held_windows.rs`): no native window, no page and no
   auto clean-up until something asks for a regular window. `--new-window` with links
   opens them all in a new window after `tab.opening` decides its first link, as for a link from another app. A second
   launch with either switch reaches a running Ardia through Chromium's singleton. `ShellWindowFor`
@@ -2752,7 +2751,7 @@ Ardia. It checks for the control socket, for an `ardia.lock` that another proces
 the socket alone proves nothing. The launcher tests the lock with a shared `flock -n` and lets go at once. When it can't
 tell, for example without `flock` installed, it leaves the decision to the engine. In `BasicStartupComplete` the engine
 checks the original arguments, percent-encodes the non-ASCII characters after each host that the running Ardia refuses
-(`UNSAFE_RANGES` in `crates/ardia-app/src/links.rs`), with each invalid UTF-8 byte as U+FFFD, and uses the existing
+(`UNSAFE_RANGES` in `crates/app/src/links.rs`), with each invalid UTF-8 byte as U+FFFD, and uses the existing
 `ardia.lock` and control socket protocol. Nothing is sent if any link has no host, one of those characters or bytes
 before its path, or an ASCII space, control character or DEL anywhere. It always exits there, including if the browser
 quit. No renderer starts and no sandbox switch is added. An older engine, a missing socket, a missing or unheld lock,
@@ -2772,7 +2771,7 @@ prerequisite for naming the Linux executable `ardia`.
   `ac_linux_hand_off_launch.cc`, with the rules in `ac_linux_hand_off.cc`, no Chromium and no `/proc` in it).
   `chromium-linux-launch-config.patch` calls it in `PostEarlyInitialization` before the process singleton, in every
   mode: the app library, `--headless`, `--ardia-shell=webui`, and launches whose `--data-dir` differs but whose
-  `--user-data-dir` is the same. It tries `flock(LOCK_EX | LOCK_NB)` on `<user data dir>/ardia-profile.lock` (made
+  `--user-data-dir` is the same. It tries `flock(LOCK_EX | LOCK_NB)` on `<user data dir>/profile.lock` (made
   `0600` with the folders `0700` if missing; opened `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` and refused unless it is a
   regular file with one name that belongs to this user). Taken, it writes its pid and keeps the descriptor for the
   life of the process, so the kernel lets go at exit; held, it keeps the descriptor without the lock. Unlike
@@ -2783,7 +2782,7 @@ prerequisite for naming the Linux executable `ardia`.
   would refuse it; any other `flock` error refuses every mode.
 - **The engine lock** (`ClaimEngine`, app-library mode only), taken after the profile lock so that two cold launches
   can't each end up holding one of them (the singleton is a third lock, which the next bullet keeps in step). Only when
-  the profile lock is this launch's does it try `flock(LOCK_EX | LOCK_NB)` on `<data dir>/ardia-engine.lock`, made and
+  the profile lock is this launch's does it try `flock(LOCK_EX | LOCK_NB)` on `<data dir>/engine.lock`, made and
   opened under the same rules. The owner check is the engine's own: the app's `ardia.lock` (`instance::claim`) is
   checked to be a regular file with one name, but not for its owner. Taken, it writes its pid and keeps the descriptor
   for the life of the process, and this launch is the engine for the folder. With the profile lock held elsewhere, or

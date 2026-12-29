@@ -478,7 +478,7 @@ test("arguments: one command at a time, known profiles, sane intervals; --help a
   assert.throws(() => parseArgs(["--install-launchd", "--interval", "5"]), /at least 60/);
   assert.throws(() => parseArgs(["--seed"]), /needs a value/);
   assert.deepEqual(parseArgs(["--sync", "--profiles", "test,release", "--app"]).profiles, ["test", "release"]);
-  assert.equal(profileCommands("release", { appOut: "/x" }).at(-1).join(" "), "scripts/build/build-gpui-macos.sh --release --out /x");
+  assert.equal(profileCommands("release", { appOut: "/x" }).at(-1).join(" "), "scripts/build/macos.sh --release --out /x");
   assert.ok(profileCommands("test").every((command) => command.slice(0, 2).join(" ") === "scripts/dev/agent/locked cargo"));
 
   const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
@@ -771,8 +771,8 @@ test("on a Mac without the Metal compiler, sync builds every snapshot with runti
   assert.ok(lines.some((line) => /cargo test --locked --workspace --features gpui\/runtime_shaders --no-run$/.test(line)), lines.join("\n"));
   assert.ok(lines.some((line) => /cargo clippy --locked --workspace --features gpui\/runtime_shaders /.test(line)), lines.join("\n"));
   assert.ok(lines.some((line) => /cargo kani --workspace --features gpui\/runtime_shaders --only-codegen$/.test(line)), lines.join("\n"));
-  assert.ok(lines.some((line) => /^scripts\/build\/build-gpui-macos\.sh --release --runtime-shaders --out /.test(line)), lines.join("\n"));
-  assert.ok(cltOnly.commands.every((command) => command.shaders === "1"), "gpui-checks and build-gpui-macos see the same choice");
+  assert.ok(lines.some((line) => /^scripts\/build\/macos\.sh --release --runtime-shaders --out /.test(line)), lines.join("\n"));
+  assert.ok(cltOnly.commands.every((command) => command.shaders === "1"), "check and macos see the same choice");
   for (const profile of ["test", "release", "kani"]) assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, profile)).runtimeShaders, true);
   assert.equal(sync(true).result.upToDate, true);
 
@@ -924,12 +924,12 @@ const treeOf = (selection) => {
 };
 const workspaceTree = onMac && hasCargo ? treeOf(["--workspace"]) : null;
 
-test("a focused build with ardia-test-features resolves the features the workspace snapshot was built with", { skip: !workspaceTree && "needs a Mac, whose host features it compares, with cargo and a filled registry cache" }, () => {
-  for (const crate of ["ardia-app", "ardia-ui", "ardia-state"]) {
-    const extra = [...treeOf(["-p", crate, "-p", "ardia-test-features"])].filter((entry) => !workspaceTree.has(entry));
+test("a focused build with test-features resolves the features the workspace snapshot was built with", { skip: !workspaceTree && "needs a Mac, whose host features it compares, with cargo and a filled registry cache" }, () => {
+  for (const crate of ["app", "ui", "state"]) {
+    const extra = [...treeOf(["-p", crate, "-p", "test-features"])].filter((entry) => !workspaceTree.has(entry));
     assert.deepEqual(extra, [], `${crate} would compile these again on a warm target`);
   }
-  assert.notDeepEqual([...treeOf(["-p", "ardia-app"])].filter((entry) => !workspaceTree.has(entry)), [], "alone it still differs, so the extra package is what matches them");
+  assert.notDeepEqual([...treeOf(["-p", "app"])].filter((entry) => !workspaceTree.has(entry)), [], "alone it still differs, so the extra package is what matches them");
 });
 
 test("a list of relocated units that an older sync carried over from another build is ignored for that build's own list", { skip: !onMac && "APFS clones need macOS" }, () => {

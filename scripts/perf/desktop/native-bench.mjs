@@ -209,7 +209,7 @@ import { appIdentity, copyCachedTemplate, defaultCacheDir, fileSha256, keyProble
 import { sideLaunchEnv, startupTrace } from "./launch-env.mjs";
 import { premainOf } from "./premain.mjs";
 import { keepMissingMark, waitForContentMarks } from "./content-marks.mjs";
-import { GpuiControl, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, socketPathProblem, writeGpuiAccess } from "./gpui-driver.mjs";
+import { GpuiControl, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, socketPathProblem, writeGpuiAccess } from "./driver.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: opt } = parseArgs({

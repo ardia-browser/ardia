@@ -74,7 +74,7 @@ test("no rows at all means too little data, not a broken query", async () => {
 });
 
 test("both builds are measured over the same time after they came out", () => {
-  const sql = comparisonSql(NOW, WAS, 24, "source = 'ardia-app'");
+  const sql = comparisonSql(NOW, WAS, 24, "source = 'app'");
   assert.match(sql, /least\(24 \* 3600, min\(dateDiff\('second', began, now64\(6\)\)\)\)/);
   assert.match(sql, /e\.timestamp >= s\.began AND e\.timestamp < s\.began \+/);
   assert.match(sql, /crashed_version/);

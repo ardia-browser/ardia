@@ -163,7 +163,7 @@ test("an empty screen isn't painted, and one with a window is", () => {
   assert.equal(screenPainted(Buffer.alloc(0)), false);
 });
 
-test("Mac chords press the keys Linux binds, as chord_on in ardia-ui's tests does", () => {
+test("Mac chords press the keys Linux binds, as chord_on in ui's tests does", () => {
   const pressed = (key) => pressAsLinux({ window: "main", actions: [{ type: "key", key }] }).actions[0].key;
   assert.equal(pressed("cmd-t"), "ctrl-t");
   assert.equal(pressed("ctrl-cmd-m"), "super-ctrl-m");

@@ -31,7 +31,7 @@ const unguarded = (body) => {
 };
 
 test("a check that was stopped starts nothing more in the seconds it has left to end", () => {
-  const source = readFileSync(new URL("../build/linux/smoke-gpui.mjs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../build/linux/smoke.mjs", import.meta.url), "utf8");
   const smoke = source.slice(source.indexOf("export async function runSmoke("), source.indexOf("\nasync function main("));
   assert.ok(smoke.split("\n").filter((line) => STARTS.test(line)).length >= 8);
   assert.deepEqual(unguarded(smoke), []);

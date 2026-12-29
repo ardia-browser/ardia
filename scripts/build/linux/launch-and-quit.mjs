@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { displayLaunch, quitOnceReady, resolveAppLayout, seedSession, startSway } from "./smoke-gpui.mjs";
+import { displayLaunch, quitOnceReady, resolveAppLayout, seedSession, startSway } from "./smoke.mjs";
 
 const LIMIT_MS = 90_000;
 

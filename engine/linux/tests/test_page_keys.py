@@ -30,9 +30,9 @@ class PageKeysTests(unittest.TestCase):
         core = (DESKTOP / 'ac_desktop_page_keys.h').read_text()
         self.assertIn('kCommandEvent[] = "command"', core)
         self.assertIn('kEscapeCommand[] = "escape"', core)
-        bindings = (REPO / 'crates/ardia-ui/src/keybindings.rs').read_text()
+        bindings = (REPO / 'crates/ui/src/keybindings.rs').read_text()
         self.assertIn('KeyBinding::new("escape", Dismiss, Some(BROWSER_CONTEXT))', bindings)
-        self.assertIn('fn on_dismiss(&mut self, _: &Dismiss,', (REPO / 'crates/ardia-ui/src/window/browser_window.rs').read_text())
+        self.assertIn('fn on_dismiss(&mut self, _: &Dismiss,', (REPO / 'crates/ui/src/window/browser_window.rs').read_text())
 
     def test_the_host_reports_it_to_the_tabs_own_page_and_leaves_the_key_to_chromium(self):
         host = (LINUX / 'ac_linux_host.cc').read_text()

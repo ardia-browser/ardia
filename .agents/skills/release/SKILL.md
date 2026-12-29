@@ -5,7 +5,7 @@ description: Cut and ship an Ardia release end to end, stable or nightly — wri
 
 # Releasing Ardia
 
-The Mac app on both channels, nightly and stable, is the GPUI app (`crates/ardia-app`), released from `main`. The
+The Mac app on both channels, nightly and stable, is the GPUI app (`crates/app`), released from `main`. The
 React Native app, its smoke test, JS ratchet and perf gate live only on the `release/legacy-desktop` branch (the
 rollback path, below).
 
@@ -25,7 +25,7 @@ There are two channels (`.agents/guides/releasing-reference.md` › Channels):
   landing-page refresh. It's a GitHub prerelease, so the site's download,
   the README and fetch-engine (all on `releases/latest`) keep pointing at stable.
 - **Stable** (`0.2.37`): everything below. From the candidate to publish, the checks take about 45 min: CI's
-  `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs (`gpui-smoke.sh` against the newest published stable), then the stable
+  `macos-smoke`, `macos-smoke-rn` and `gpui-update-smoke` jobs (`macos-smoke.sh` against the newest published stable), then the stable
   perf gate's preparation and two timed rounds (about 40 min), all in `scripts/perf/desktop/stable-gate.sh`
   under one perflab lock. The site's benchmarks run on the Mac mini beside them or after publishing, never in front of
   it. Its perf is compared with the previous **stable** release, never a nightly.
@@ -41,7 +41,7 @@ For each fix:
 2. **Fix** it; commit straight to `main` (only your hunks).
 3. **Verify** the fix the same way you reproduced it, once before and once after.
 4. **Run the adjacent tests**: the checks for what changed (its acceptance checks, `spec/data` tests, the shortcut
-   test, a `gpui-ux-invariants.mjs` check), not the full suite.
+   test, a `ux-invariants.mjs` check), not the full suite.
 5. **Release it with one command**, run again after each step (`--help` lists the flags):
    ```bash
    scripts/release/nightly.mjs            # reads the live state: the next step, what it waits for, or what is wrong
@@ -98,14 +98,14 @@ For each fix:
 
 **The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the Mac app): dispatch the
 loop above, or a stable, with `version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must
-be green. CI builds `crates/ardia-app` as `com.ardia.browser`, refuses an engine older than the newest release's
-Chromium, signs and notarizes it, and its `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs (`gpui-smoke.sh` against the newest published build
+be green. CI builds `crates/app` as `com.ardia.browser`, refuses an engine older than the newest release's
+Chromium, signs and notarizes it, and its `macos-smoke`, `macos-smoke-rn` and `gpui-update-smoke` jobs (`macos-smoke.sh` against the newest published build
 of the release's own channel: the appcast item on that channel, Sparkle and, on CI, the delta from that build,
 entitlement parity and data carry-over) must pass before publish. The carry-over is `carryover.sh --gpui` from
 a React Native build (the build it replaces, else the newest React Native stable the feed still offers: 0.2.50 for
 0.2.51 and after it), plus `carryover.sh --gpui-update` once the build it replaces and the newest stable are both the
 GPUI app. Locally:
-`RELEASE_PROVISIONING_PROFILE=<Developer ID profile> scripts/release/release.sh <version>`, then `gpui-smoke.sh dist/<version>
+`RELEASE_PROVISIONING_PROFILE=<Developer ID profile> scripts/release/release.sh <version>`, then `macos-smoke.sh dist/<version>
 <version>` (`SPARKLE_SDK=<folder with the Sparkle release's Sparkle.framework>`, else `scripts/release/sparkle.sh`
 fetches it; `SMOKE_SIGNING_IDENTITY=<hash>` without an Apple Development identity; `GPUI_SMOKE_PLAN=1` prints which
 build each check would run on without running them). The rollback for everyone is the React Native app released again
@@ -140,7 +140,7 @@ git status --short
 git log --oneline v<previous>..HEAD
 ```
 
-Anything modified or untracked under `spec/data`, `crates/ardia-app/assets`, `packages/`, `engine/` or `packaging/macos/dmg` that isn't committed
+Anything modified or untracked under `spec/data`, `crates/app/assets`, `packages/`, `engine/` or `packaging/macos/dmg` that isn't committed
 would end up in the build (release.sh refuses to run with it). If it belongs to a running agent, wait for it or ask; don't commit
 someone else's work in progress. Untracked files under `apps/videos`, `apps/site` or `output/` don't
 affect the app.
@@ -227,7 +227,7 @@ nightly share one feed). `release.sh` and the
 Release workflow's `preflight` job run it first, so a stale build number fails in seconds instead of after the engine
 fetch and the build.
 
-`release.sh` checks everything first, then runs the stages in `scripts/release/` in order: `gpui-archive.sh`,
+`release.sh` checks everything first, then runs the stages in `scripts/release/` in order: `archive.sh`,
 `export-sign.sh`, `verify.sh`, `launch-check.sh`, `notarize.sh`, `package.sh`, `notes.sh`, `appcast.sh`. When one
 fails, read its log in `dist/<version>/` and rerun that stage alone (each prints its usage); `notes.sh` prints the
 GitHub notes without touching anything.
@@ -252,12 +252,12 @@ Notarization adds a few minutes per submission.
 
 ## 4. Smoke test the build
 
-Every release runs `gpui-smoke.sh` before publishing. CI's `gpui-update-smoke` checks the final stapled ZIP, appcast
+Every release runs `macos-smoke.sh` before publishing. CI's `gpui-update-smoke` checks the final stapled ZIP, appcast
 and updates while `dmg` builds and notarizes the Apple Silicon disk image from that ZIP. The update check must pass
 before `publish`. To check a local build from `release.sh`, run
 
 ```bash
-scripts/release/gpui-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
+scripts/release/macos-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
 ```
 
 It compares the release with the newest published build of its own channel (the newest nightly for a
@@ -281,7 +281,7 @@ It compares the release with the newest published build of its own channel (the 
 Everything must pass before publishing. A failure is either a real regression (fix it, commit, rebuild; don't
 publish) or the check itself going stale after an intended change (fix the check and say so). When a release fixes a
 new class of bug that can be observed over CDP or the control socket, add a check for it to
-`tools/checks/gpui-ux-invariants.mjs` or the carry-over so the next release guards it. The feed in the build's Info.plist
+`tools/checks/ux-invariants.mjs` or the carry-over so the next release guards it. The feed in the build's Info.plist
 must answer too (`scripts/release/feed.sh <version> --before-publish <app>`): a 404 means ardia.dev is
 running a deploy without the feed endpoint (`infra/site/nginx.conf`), so deploy the site first, or copies of this
 build never update.
@@ -418,7 +418,7 @@ already ran the smoke test on it (step 4). To run it again locally or gate a sta
 gh run download <id> -R ardia-browser/ardia -n release -D dist/<version>-rc
 gh run download <id> -R ardia-browser/ardia -n release-zip -D dist/<version>-rc
 gh run download <id> -R ardia-browser/ardia -n release-dmg -D dist/<version>-rc
-scripts/release/gpui-smoke.sh dist/<version>-rc <version>
+scripts/release/macos-smoke.sh dist/<version>-rc <version>
 scripts/perf/desktop/stable-gate.sh dist/<version>-rc/Ardia-<version>.dmg      # a stable only (step 4b)
 ```
 
@@ -544,7 +544,7 @@ SHA-256 and size) with the `LINUX_UPDATE_ED_PRIVATE_KEY` secret (the Windows and
 `scripts/build/windows/windows-update.pem`), checks it against both installers with `ardia-update-verify`, and wraps both in
 one envelope, `windows-update.feed` ("ardia-windows-update 1" and a newline, the 64-byte signature, the manifest), so a
 feed and its signature can never drift apart. `publish.sh` puts it on the latest stable release, where installed GPUI
-Windows apps read it (`releases/latest/download/windows-update-<channel>.feed`, `crates/ardia-app/src/windows_updates.rs`):
+Windows apps read it (`releases/latest/download/windows-update-<channel>.feed`, `crates/app/src/windows_updates.rs`):
 a stable attaches it as `windows-update-stable.feed` and `windows-update-nightly.feed` (keeping the live nightly feed
 instead when its build is newer), a nightly uploads it over `windows-update-nightly.feed` unless the live one's build
 is already at or past it. A stable without Windows files carries both live feeds over, so `latest` never loses them.
@@ -560,7 +560,7 @@ lock (`publish-lock.sh`) so no publish moves the feeds meanwhile:
 ```bash
 gh run download <run id> -R ardia-browser/ardia -p 'windows-release-*' -D /tmp/win-artifacts
 mkdir -p /tmp/win && cp /tmp/win-artifacts/windows-release-*/* /tmp/win/
-node scripts/build/windows/sign-update.mjs --release-dir /tmp/win --version <version> --key <pem> --verify-bin packages/core-rs/target/release/ardia-update-verify
+node scripts/build/windows/sign-update.mjs --release-dir /tmp/win --version <version> --key <pem> --verify-bin target/release/ardia-update-verify
 scripts/release/restore-windows-feeds.sh <version> /tmp/win/windows-update.feed
 ```
 
@@ -682,7 +682,7 @@ instances, captured by pid). A film is data, never a copied folder. In `apps/vid
 1. `sessions-<id>.mjs` writes the sessions the scenes start from, with `writeSession`, the shared profile and
    the demo settings from `sessions-lib.mjs`, and the sites with their titles from `stand-ins.mjs`.
 2. `fixes-<id>.json` lists the segments (scene, title, body, cam, lead, tail; `dropEvents` for recorded event kinds the
-   film shouldn't draw). Scenes are `scenes/<name>.mjs`; `gpui-run.mjs <scene>…` films them on both GPUI builds
+   film shouldn't draw). Scenes are `scenes/<name>.mjs`; `desktop-run.mjs <scene>…` films them on both GPUI builds
    (`BEFORE_APP`, `AFTER_APP`, the DMGs' apps) with the frame tap, and `film-<id>.sh` runs the whole film
    (`film-0251n5.sh` is the model; `apps/videos/README.md` › Archived paired recordings).
 3. `python3 gen.py fixes-<id>` writes `src/videos/fixes-<id>/segments.ts`. Run `pnpm -C apps/videos typecheck` after generation. A film that needs more than the shared

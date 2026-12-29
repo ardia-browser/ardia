@@ -46,7 +46,7 @@ UI update still happens.
   that holds its schema and its handler together (`control_ops/table.rs`, checked by `control_ops/schema.rs`). An
   unknown key is `bad_request`, at the top level and inside nested closed objects (`subscribe`'s `idle`), and numbers
   must be finite (`1e999` doesn't parse and is refused). Values the schema leaves open (`apply`'s `ops`,
-  `settings.set`'s `values`) are the handler's to check. All these files are in `crates/ardia-app/src`, as is every
+  `settings.set`'s `values`) are the handler's to check. All these files are in `crates/app/src`, as is every
   other path on this page that names no folder. `ardia methods` prints it and `ardia call <method> [params]` calls any
   of them.
 - **Control off means no more writes.** `control_admits` (`ipc.rs`) checks consent when a request arrives. A handler
@@ -226,7 +226,7 @@ UI update still happens.
 
 ## Inventory
 
-The workspace store (`crates/ardia-state/src/store.rs`) is saved in `session.json`. ✅ means the socket reads and
+The workspace store (`crates/state/src/store.rs`) is saved in `session.json`. ✅ means the socket reads and
 changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not exposed.
 
 | Area | What it holds | Where it persists | Socket |
@@ -350,7 +350,7 @@ the extension (`extensions.setEnabled`, `extensions.uninstall`).
 Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_folders.rs`, `live.rs`, `presets.rs` and
 `air_traffic.rs`, and counts in its own family (`pins`, `favicons`, `shared_folders`, `live`, `presets`, `air_traffic`).
 
-- **Tile folders** (`crates/ardia-state/src/actions/tile_folders.rs`, the same transforms the sidebar's drag and Rename/Remove Folder menu
+- **Tile folders** (`crates/state/src/actions/tile_folders.rs`, the same transforms the sidebar's drag and Rename/Remove Folder menu
   apply). A folder lives in one window's Top Apps for the profile the window shows, so `pins.folders` takes a window;
   `pins.createFolder` pins its tabs as tiles, and every tab must be in one main window and its profile. Removing a
   folder, or a tab from it, leaves the tabs pinned as tiles, as the menu does; a folder left with one tab dissolves.
@@ -391,7 +391,7 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
   one huge item never turns its page into an error; open it with `live.open`.
 - **Presets.** `presets.apply` is Settings › Apply a setup code: the code's settings, and its colour
   and pinned apps on the given or focused main window's profile. `presets.describe` decodes a code without applying it.
-- **Air Traffic Control** (`crates/ardia-state/src/air_traffic.rs`). Rules are `{from, when, profile, open, group}`: `from` an app
+- **Air Traffic Control** (`crates/state/src/air_traffic.rs`). Rules are `{from, when, profile, open, group}`: `from` an app
   (`{name, bundleId?}`, any app when null), `when` a condition (`any`, `site` with `host`, `pattern`, `contains` or
   `equals` with `text`) checked as the Settings pane checks it, `profile` null for the profile used last, `group` a key
   from `airTraffic.rules` and only with `open: "tab"`. `moveRule` takes the new index and saves the new order in one
@@ -412,7 +412,7 @@ every event (`event_line`, `control_events/outbox.rs`).
 
 ### Sync
 
-The sync methods call the sync engine as Settings does (`crates/ardia-app/src/control_ops/sync.rs`), and each refuses while sync is off, unavailable or
+The sync methods call the sync engine as Settings does (`crates/app/src/control_ops/sync.rs`), and each refuses while sync is off, unavailable or
 locked. The writes (`sync.now`, every `sync.set*`, `sync.addRemoteProfile`, `sync.removeRemoteProfile` and `sync.sendTab`) also refuse while sync is starting (its
 saved state isn't loaded yet) or turning off (Settings still shows it on during the last pass), so an `ok` is never
 dropped afterwards. `sync.now` answers after a pass that started after the call: when a pass is already running it
@@ -643,7 +643,7 @@ tells an agent that a page is showing a bot challenge, so it hands the tab to th
 clicking into it. It is a read and never solves anything. Ardia opens a full DevTools session on the tab (the one
 `devtools.attach` uses, under an owner of its own for this one call), auto-attaches to its cross-site iframes, reads every
 frame in an isolated world the page's scripts can't see or change, and closes the session before it answers, within
-1.5 s. What it looks for is one table in `crates/ardia-app/src/control_ops/challenge.rs`: widget selectors and frame
+1.5 s. What it looks for is one table in `crates/app/src/control_ops/challenge.rs`: widget selectors and frame
 addresses for reCAPTCHA (`checkbox`, `image`), hCaptcha (`checkbox`, `image`), Cloudflare Turnstile (`turnstile`,
 `checkbox`), Cloudflare's managed interstitial (`cloudflare`, `interstitial`), GeeTest (`slider`) and Arkose
 (`puzzle`), with each provider's answer token. A widget counts when it is inside the viewport and, for an iframe, when
@@ -739,7 +739,7 @@ bound chrome surfaces also turn on), `uses_chrome_surfaces`, `chrome_surfaces_bo
 `link_frames_deferred` (display link frames dropped because glass layers moved), `composited_frames`, `composited_live`
 and `composited_placed`; elsewhere it is `null`. Only flags, counts and that fixed name, and it stays off `app_stuck`.
 A row never carries a window id, tab, URL, title or profile, so a private window is
-only the category `private`. Plugins can't call it, whatever their grants: a row of a private window would reach a plugin without the Private Windows grant. Rows come from `ardia_profile::expect`'s health table, which the shell refreshes at most
+only the category `private`. Plugins can't call it, whatever their grants: a row of a private window would reach a plugin without the Private Windows grant. Rows come from `profile::expect`'s health table, which the shell refreshes at most
 every 250 ms while it pumps, on every activation change and just before an expectation's deadline; the platform fields
 come from GPUI's `Window::presentation_health` (key, main, on screen, display link, parked drawables, pending presents on
 the Mac; GPUI's active and visibility state elsewhere). The same fields ride on the `app_stuck` event.
@@ -900,7 +900,7 @@ navigation, tab, group, split, sidebar, DevTools and profile-switching commands.
 
 **Commands this system can't run.** A command that can't work on this operating system, or in this build, is left out of
 `commands`, and `run` answers `refused` with the reason, such as "std:hideOtherApplications: can't run here: Hiding apps
-works only on macOS." The list is `Availability::of` in `crates/ardia-state/src/commands/availability.rs`; the command bar,
+works only on macOS." The list is `Availability::of` in `crates/state/src/commands/availability.rs`; the command bar,
 menus, Settings › Shortcuts and default keys read the same list. Command names stay the same on every system.
 
 **Opening a file the socket names is allowed.** `apply`'s `open` op, `windows.create` and `tabs.navigate` load `file:`
@@ -1114,7 +1114,7 @@ no `.` or `..`.
   else back (`sourceLeft` says when it couldn't). Nothing already at the target is ever replaced. Placing runs off the main thread.
 
 **How a panel is answered.** Only the Mac arms files (`supported` in `file_arms/mod.rs`). The engine bridge wraps
-`NSSavePanel`'s sheet (`armed_panels` in `crates/ardia-engine/src/macos/bridge.mm`) and asks the app (`answer_panel` in
+`NSSavePanel`'s sheet (`armed_panels` in `crates/engine/src/macos/bridge.mm`) and asks the app (`answer_panel` in
 `file_arms/mod.rs`). A panel is answered from an arm only when Chromium opened it (its call stack), its window is a
 regular Ardia window whose profile isn't off the record, and an arm of the
 right kind waits for it: a tab arm when its tab is held by that very window and the window still shows that tab's

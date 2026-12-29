@@ -65,13 +65,13 @@ try {
     $wrong = Join-Path $fakeCore "$relativeOut\ardia-update-verify.exe"
     Check "relative -Out returns the caller-relative destination" $expected $copied
     Check "relative -Out copies ardia-update-verify.exe under the caller directory" $true (Test-Path -LiteralPath $expected -PathType Leaf)
-    Check "relative -Out does not write under packages/core-rs" $false (Test-Path -LiteralPath $wrong -PathType Leaf)
+    Check "relative -Out does not write under the workspace root" $false (Test-Path -LiteralPath $wrong -PathType Leaf)
     Check "relative -Out keeps ardia_update_verify.pdb beside the copied exe" $true (Test-Path -LiteralPath (Join-Path $caller "$relativeOut\ardia_update_verify.pdb") -PathType Leaf)
   } finally {
     Pop-Location
   }
   $calls = Read-Log $log
-  Check "the pinned toolchain's cargo builds over a standalone cargo earlier on PATH" $true ($calls -match "(?m)^toolchain:cargo build --locked --release --quiet -p ardia-update-verify --target x86_64-pc-windows-msvc\s*$")
+  Check "the pinned toolchain's cargo builds over a standalone cargo earlier on PATH" $true ($calls -match "(?m)^toolchain:cargo build --locked --release --quiet -p update-verify --target x86_64-pc-windows-msvc\s*$")
   Check "the standalone cargo earlier on PATH never runs" $false ($calls -match "(?m)^standalone:")
   Check "the verifier links with /DEBUG (CARGO_PROFILE_RELEASE_STRIP=none)" $true ($calls -match "(?m)^toolchain:strip=none\s*$")
   Check "the caller's CARGO_PROFILE_RELEASE_STRIP is restored" $true ($null -eq $env:CARGO_PROFILE_RELEASE_STRIP)

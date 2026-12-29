@@ -455,7 +455,7 @@ int main() {
                                              extra_includes=[directory]), 'ok\n')
         info = inline_body(host, 'base::DictValue HostInfo() const')
         self.assertRegex(info, r'if \(IsRunningOnWayland\(\)\) \{\s*capabilities\.Append\(linux_app::kRoundPageCornersCapability\);')
-        loop = (REPO / 'crates/ardia-app-host/src/host_loop.rs').read_text()
+        loop = (REPO / 'crates/app-host/src/host_loop.rs').read_text()
         keys = (LINUX / 'ac_linux_wayland_keys.h').read_text()
         name = re.search(r'kRoundPageCornersCapability\[\] =\s*"([^"]+)"', keys).group(1)
         self.assertIn(f'const ROUNDS_PAGES: &str = "{name}";', loop)

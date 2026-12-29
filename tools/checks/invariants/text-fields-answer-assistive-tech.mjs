@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { maskLiterals, production, read, rust, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
-const field = "crates/ardia-ui/src/primitives/text_input.rs";
-const answers = "crates/ardia-ui/src/primitives/text_input/assistive.rs";
+const field = "crates/ui/src/primitives/text_input.rs";
+const answers = "crates/ui/src/primitives/text_input/assistive.rs";
 const textRoles = /\bRole::(?:TextInput|MultilineTextInput|SearchInput|PasswordInput|EmailInput|NumberInput|PhoneNumberInput|UrlInput|DateInput|DateTimeInput|WeekInput|MonthInput|TimeInput|EditableComboBox)\b/;
 const code = (source) => maskLiterals(withoutComments(production(source)));
 const makersOfFields = (paths, source) => paths.filter((path) => textRoles.test(code(source(path))));

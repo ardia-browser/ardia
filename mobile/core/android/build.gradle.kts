@@ -49,7 +49,7 @@ val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
 
 val buildArdiaCore = tasks.register<Exec>("buildArdiaCore") {
     group = "build"
-    description = "Builds libardia_mobile.so and the Kotlin bindings from crates/ardia-mobile."
+    description = "Builds libardia_mobile.so and the Kotlin bindings from crates/mobile."
     workingDir = repoRoot
     commandLine(
         listOf("bash", coreScript.path, "--abi", coreAbis.joinToString(",")) +

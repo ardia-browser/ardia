@@ -23,11 +23,11 @@ class CastTests(unittest.TestCase):
         core = (LINUX / 'ac_linux_cast_core.h').read_text()
         calls = re.findall(r'inline constexpr char k\w+Call\[\] = "(media\.\w+)";', core)
         self.assertEqual(len(calls), 6)
-        bridge = (REPO / 'crates/ardia-engine/src/macos/bridge.mm').read_text()
+        bridge = (REPO / 'crates/engine/src/macos/bridge.mm').read_text()
         for call in calls:
             method = call.removeprefix('media.')
             self.assertIn(f'@"{method}" :', bridge, call)
-        events = (REPO / 'crates/ardia-engine/src/bridge_event.rs').read_text()
+        events = (REPO / 'crates/engine/src/bridge_event.rs').read_text()
         for event in ('media.castDialog', 'media.castRoutes'):
             self.assertIn(f'"{event}"', core)
             name = event.removeprefix('media.')

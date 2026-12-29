@@ -39,7 +39,7 @@ holds a known kind of key is refused. That can't catch every secret, so read the
 It needs macOS or Linux, because Python on Windows can't read a folder without following its junctions.
 --session starts both sides from a scene you wrote, such as two windows with a folder, with ids the control steps can name.
 It is a JSON file in the form of Ardia's session.json with version, windows and tabs, and where needed profiles,
-profileOrder, windowOrder, focusedWindowId, groups, splits and settings. crates/ardia-state/tests/fixtures/
+profileOrder, windowOrder, focusedWindowId, groups, splits and settings. crates/state/tests/fixtures/
 film-scene-written.json is an example. What it leaves out is filled in, and a setting step wins over its settings. Never
 use a real session: the file goes on the public branch too. Fields a real one has and a scene doesn't need, such as when
 a tab was last used, are refused. Read its texts, all of which --dry-run prints.
@@ -118,7 +118,7 @@ KEPT_OF_A_CUT_WAIT = 11
 LONG_FILMS = "film-windows/long/"
 DISPLAYS = "second-display.ps1"
 WORKFLOW = ".github/workflows/film-windows.yml"
-DRIVER = "scripts/build/windows/film-gpui.ps1"
+DRIVER = "scripts/dev/film-windows.ps1"
 
 
 class Failed(SystemExit):

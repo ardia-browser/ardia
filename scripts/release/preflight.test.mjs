@@ -14,7 +14,7 @@ const YAML = requirePackage("yaml");
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const tool = join(root, "scripts/release/preflight.mjs");
 const VERSION_FILE = "version.env";
-const PLIST = "crates/ardia-app/resources/Info.plist";
+const PLIST = "crates/app/resources/Info.plist";
 const HISTORY = "spec/data/official-plugins-history.json";
 const MAC_SHA = "a".repeat(64);
 const LINUX_SHA = "b".repeat(64);
@@ -479,19 +479,19 @@ function gpuiHistory(commits) {
 }
 
 test("release preflight takes the full GPUI run of the newest main commit before the port commit when none of gpui.yml's paths changed since", () => {
-  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["crates/ardia-app/src/lib.rs", "version.env", "apps/site/notes.md"]) });
+  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["crates/app/src/lib.rs", "version.env", "apps/site/notes.md"]) });
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /::notice::gpui\.yml skipped [0-9a-f]{40} because it touches none of its paths; its full GPUI run is [0-9a-f]{40}'s/);
 });
 
 test("release preflight pages through main's successful GPUI runs to find the one to carry over", () => {
-  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["crates/ardia-app/src/lib.rs", "version.env"]), mainPages: (tested) => ["f".repeat(40), tested] });
+  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["crates/app/src/lib.rs", "version.env"]), mainPages: (tested) => ["f".repeat(40), tested] });
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /its full GPUI run is [0-9a-f]{40}'s/);
 });
 
 test("release preflight refuses a port commit whose GPUI sources changed after main's newest full GPUI run", () => {
-  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["version.env", "crates/ardia-app/src/lib.rs", "apps/site/notes.md"]) });
+  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["version.env", "crates/app/src/lib.rs", "apps/site/notes.md"]) });
   assert.notEqual(result.status, 0);
   assert.match(result.output, /no main commit before it with one leaves gpui.yml's paths as they are/);
 });

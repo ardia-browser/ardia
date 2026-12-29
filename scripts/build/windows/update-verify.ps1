@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
-$core = if ($CoreDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CoreDir) } else { Join-Path $root "packages\core-rs" }
+$core = if ($CoreDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CoreDir) } else { $root }
 $resolvedOut = if ($Out) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out) } else { "" }
 $targets = @{
   x64 = "x86_64-pc-windows-msvc"
@@ -49,7 +49,7 @@ try {
   $env:RUSTFLAGS = if ($previousFlags) { "$previousFlags -C target-feature=+crt-static" } else { "-C target-feature=+crt-static" }
   $env:CARGO_PROFILE_RELEASE_STRIP = "none"
   try {
-    & cargo build --locked --release --quiet -p ardia-update-verify --target $target
+    & cargo build --locked --release --quiet -p update-verify --target $target
     if ($LASTEXITCODE -ne 0) { throw "cargo build ardia-update-verify failed with $LASTEXITCODE" }
   } finally {
     $env:RUSTFLAGS = $previousFlags

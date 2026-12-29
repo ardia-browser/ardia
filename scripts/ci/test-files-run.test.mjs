@@ -60,7 +60,7 @@ test("unhooking a Node test's workflow step, package script, Rust test or fixtur
   assert.ok(lost(checks, "working-directory: apps/vault", "working-directory: apps").includes("apps/vault/test/auth.test.ts"));
   const dropped = lost(checks, '"$@" >"$logs/$name.log"', 'echo "$@" >"$logs/$name.log"');
   assert.ok(dropped.some((path) => path.startsWith("spec/data/")) && dropped.some((path) => path.startsWith("packages/sync/")));
-  assert.deepEqual(lost("crates/ardia-app/tests/integration/capture_target.rs", '"--test"', '"--check"'), ["crates/ardia-app/tests/capture_target/target.test.mjs"]);
+  assert.deepEqual(lost("crates/app/tests/integration/capture_target.rs", '"--test"', '"--check"'), ["crates/app/tests/capture_target/target.test.mjs"]);
   const bootstrap = "engine/linux/tests/bootstrap.test.mjs";
   const withoutBootstrap = { ...repo, fixtureTasks: () => fixtureTasks.split("\n").filter((line) => !line.includes(bootstrap)).join("\n") };
   assert.deepEqual(newOrphans(withoutBootstrap), [bootstrap]);
@@ -126,7 +126,7 @@ test("losing the fixture runner, a suite, an include or a Cargo module is report
   assert.deepEqual(newOrphans(listed), newOrphans(unhooked), "listing the fixtures doesn't run them");
 
   const built = changed(".github/workflows/gpui.yml", (text) => text.replace('args=(macos "$RUNNER_TEMP', 'args=(macos-build "$RUNNER_TEMP'));
-  assert.ok(newOrphans(built).includes("crates/ardia-engine/tests/pip_click.cc"), "building a crate's tests doesn't run them");
+  assert.ok(newOrphans(built).includes("crates/engine/tests/pip_click.cc"), "building a crate's tests doesn't run them");
 
   const token = "engine/chromium/src/chrome/browser/ardia/tests/test_token_policy.py";
   const withoutToken = { ...repo, fixtureTasks: () => fixtureTasks.split("\n").filter((line) => !line.includes("test_token_policy.py")).join("\n") };
@@ -135,8 +135,8 @@ test("losing the fixture runner, a suite, an include or a Cargo module is report
   const layer = "engine/desktop/tests/test_desktop_layer.py";
   assert.deepEqual(newOrphans(changed(layer, (text) => text.replaceAll("quit_stall_test.cc", ""))), ["engine/desktop/tests/quit_stall_test.cc"]);
 
-  const modules = "crates/ardia-engine/tests/integration/macos/mod.rs";
-  assert.deepEqual(newOrphans(changed(modules, (text) => text.replace(/\bmod pip_click;/, ""))), ["crates/ardia-engine/tests/pip_click.cc"]);
+  const modules = "crates/engine/tests/integration/macos/mod.rs";
+  assert.deepEqual(newOrphans(changed(modules, (text) => text.replace(/\bmod pip_click;/, ""))), ["crates/engine/tests/pip_click.cc"]);
 });
 
 const fixture = (files) => ({ files: new Set(Object.keys(files)), read: (path) => files[path], fixtureTasks: () => "" });
@@ -305,8 +305,8 @@ test("a crate's C++ test needs Cargo to run its tests, not only build them", () 
   delete example["crates/tool/tests/probe.rs"];
   assert.deepEqual(testFilesNothingRuns(fixture({ ...example, ".github/workflows/a.yml": step("cargo test -p tool") })), ["crates/tool/tests/probe.cc"], "cargo test only builds examples");
   const runner = (run) => orphansOf(`|\n          args=(macos "$out" --crates tool)\n          ${run}`);
-  assert.deepEqual(runner('python3 -I scripts/ci/gpui-tests.py "${args[@]}"'), []);
-  assert.deepEqual(runner("python3 -I scripts/ci/gpui-tests.py prune-lint"), ["crates/tool/tests/probe.cc"], "arguments that are never passed run nothing");
+  assert.deepEqual(runner('python3 -I scripts/ci/test-runner.py "${args[@]}"'), []);
+  assert.deepEqual(runner("python3 -I scripts/ci/test-runner.py prune-lint"), ["crates/tool/tests/probe.cc"], "arguments that are never passed run nothing");
   for (const run of ["cargo test -p tool --no-run", "cargo nextest run --no-run -p tool", "cargo test --doc -p tool", "cargo test -p tool --test other", "cargo test -p tool --test=other -- --nocapture", "cargo test -p other", "echo cargo test -p tool", "cargo build -p tool"]) {
     assert.deepEqual(orphansOf(run), ["crates/tool/tests/probe.cc"], run);
   }

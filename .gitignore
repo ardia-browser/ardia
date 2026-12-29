@@ -55,8 +55,6 @@ scripts/.notary.env
 
 __pycache__/
 
-/packages/core-rs/target/
-
 /target
 proptest-regressions/
 

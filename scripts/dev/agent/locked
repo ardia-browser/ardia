@@ -20,7 +20,7 @@
 #     it, ARDIA_WARM_PROFILE picks test, release or kani), and a worktree without node_modules is linked
 #     (scripts/dev/agent/worktree-setup --if-missing). A target seeded that way builds without sccache (RUSTC_WRAPPER is
 #     set empty, which also beats a cargo config wrapper) unless the caller set RUSTC_WRAPPER itself: warm targets
-#     make it redundant and local sccache servers have stalled builds for 20+ minutes. Test threads are left alone: the GPUI tests mostly wait, an ardia-ui run used
+#     make it redundant and local sccache servers have stalled builds for 20+ minutes. Test threads are left alone: the GPUI tests mostly wait, an ui run used
 #     0.6 cores uncapped and took 3x as long at two threads (#5517). On the owner's working Mac (the
 #     file ~/.config/ardia/owner-mac exists; AC_OWNER_MAC_MARKER moves it) every slot gets half its usual jobs, so
 #     agents' Rust work stays under half its cores. On a build Mac, ~/.config/ardia/cargo-cap

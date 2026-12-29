@@ -11,13 +11,13 @@ test("a tally kept per consent has no switch of its own (#18772)", () => {
   const locks = ["Mutex", "RwLock", "parking_lot::Mutex", "std::sync::RwLock"];
   const flags = ["AtomicBool", "std::sync::atomic::AtomicBool", ...locks.map((lock) => `${lock}<bool>`)];
   for (const flag of flags) {
-    for (const lock of locks) for (const tally of ["PeriodTally", "ardia_telemetry::PeriodTally"]) {
+    for (const lock of locks) for (const tally of ["PeriodTally", "telemetry::PeriodTally"]) {
       const source = `static TALLY: ${lock}<${tally}<Counts>> = EMPTY;\nstatic ALLOWED: ${flag} = OFF;`;
       assert.deepEqual(switches(source), ["ALLOWED"], source);
     }
     assert.deepEqual(switches(`static ALLOWED: ${flag} = OFF;`), [], "a switch beside no tally is fine");
   }
-  const files = ["ardia-app", "ardia-telemetry", "ardia-ui", "ardia-webkit"]
+  const files = ["app", "telemetry", "ui", "webkit"]
     .flatMap((crate) => rust(`crates/${crate}/src`))
     .map((path) => [path, maskLiterals(production(read(path)))]);
   assert.ok(files.filter(([, source]) => TALLY.test(source)).length >= 4, "the tallies are found");

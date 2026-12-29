@@ -15,8 +15,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "state replay-test-")));
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
-const PLACE = "at crates/ardia-state/tests/integration/action_sequences.rs:1144";
-const TESTS = "crates/ardia-state/tests/integration/action_sequences.rs";
+const PLACE = "at crates/state/tests/integration/action_sequences.rs:1144";
+const TESTS = "crates/state/tests/integration/action_sequences.rs";
 const SOURCE = "fn any_sequence_of_actions_keeps_the_state_consistent(ops in vec(op())) {\n    keeps_it(&ops)?;\n}\n";
 const INPUTS = ["vec![Clear(1)]", "vec![Clear(2)]", "vec![Clear(3)]", "vec![Clear(4)]", "vec![Clear(5)]"];
 
@@ -109,11 +109,11 @@ const git = (repo, ...args) => {
 const project = (name) => {
   const repo = join(scratch, name);
   const bin = join(scratch, `${name} bin`);
-  for (const folder of [bin, join(repo, "scripts/agent"), join(repo, "scripts/lib"), join(repo, dirname(TESTS))]) mkdirSync(folder, { recursive: true });
-  for (const file of ["state-hunt", "state-hunt.mjs", "state-replay.mjs"]) cpSync(join(here, file), join(repo, "scripts/agent", file));
+  for (const folder of [bin, join(repo, "scripts/dev/agent"), join(repo, "scripts/lib"), join(repo, dirname(TESTS))]) mkdirSync(folder, { recursive: true });
+  for (const file of ["state-hunt", "state-hunt.mjs", "state-replay.mjs"]) cpSync(join(here, file), join(repo, "scripts/dev/agent", file));
   for (const file of ["end-group.mjs", "pid.mjs"]) cpSync(join(here, "../../lib", file), join(repo, "scripts/lib", file));
   writeFileSync(join(repo, TESTS), SOURCE);
-  const says = (lines) => writeFileSync(join(repo, "crates/ardia-state/says"), lines.map((line, at) => `${at} ${line}\n`).join(""));
+  const says = (lines) => writeFileSync(join(repo, "crates/state/says"), lines.map((line, at) => `${at} ${line}\n`).join(""));
   const exe = join(bin, "integration-1a2b");
   writeFileSync(exe, `#!/bin/bash
 [[ "$2" == --exact ]] || exit 3
@@ -129,7 +129,7 @@ case "$said" in
 esac
 `);
   writeFileSync(join(bin, "cargo"), `#!/bin/bash
-[ ! -e crates/ardia-state/broken ] || exit 101
+[ ! -e crates/state/broken ] || exit 101
 echo "$CARGO_TARGET_DIR $PWD" >> "${bin}/builds"
 echo '${JSON.stringify({ target: { name: "integration" }, executable: exe })}'
 `);
@@ -165,7 +165,7 @@ test("a replay says what a change that isn't committed yet fixes, and leaves the
   says(["lost a", "lost b", "lost c", "fine", "fine"]);
   const before = commit();
   says(["fine", "lost b", "lost other", "crash", "fine"]);
-  writeFileSync(join(repo, "crates/ardia-state/new.rs"), "");
+  writeFileSync(join(repo, "crates/state/new.rs"), "");
   const status = git(repo, "status", "--short");
   const run = replay("--before", before);
   assert.equal(run.status, 0, run.stderr);
@@ -189,29 +189,29 @@ test("a file that is ignored but staged is part of the checkout", () => {
   says(["fine", "fine", "fine", "fine", "fine"]);
   commit();
   writeFileSync(join(repo, ".git/info/exclude"), "target/\n*.new\n");
-  writeFileSync(join(repo, "crates/ardia-state/staged.new"), "");
-  git(repo, "add", "-f", "crates/ardia-state/staged.new");
+  writeFileSync(join(repo, "crates/state/staged.new"), "");
+  git(repo, "add", "-f", "crates/state/staged.new");
   const cargo = readFileSync(join(bin, "cargo"), "utf8");
-  writeFileSync(join(bin, "cargo"), cargo.replace("[ ! -e", "[ -e crates/ardia-state/staged.new ] || exit 101\n[ ! -e"));
+  writeFileSync(join(bin, "cargo"), cargo.replace("[ ! -e", "[ -e crates/state/staged.new ] || exit 101\n[ ! -e"));
   const run = replay();
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /0 of 5 inputs fail here/);
-  assert.equal(git(repo, "status", "--short"), "A  crates/ardia-state/staged.new");
+  assert.equal(git(repo, "status", "--short"), "A  crates/state/staged.new");
 });
 
 test("a changed file counts even if git was told not to look at it", () => {
   for (const flag of ["assume-unchanged", "skip-worktree"]) {
     const { repo, bin, says, commit, replay } = project(flag);
     says(["fine", "fine", "fine", "fine", "fine"]);
-    writeFileSync(join(repo, "crates/ardia-state/not on disk"), "");
+    writeFileSync(join(repo, "crates/state/not on disk"), "");
     commit();
-    git(repo, "update-index", "--skip-worktree", "crates/ardia-state/not on disk");
-    rmSync(join(repo, "crates/ardia-state/not on disk"));
-    git(repo, "update-index", `--${flag}`, "crates/ardia-state/says");
+    git(repo, "update-index", "--skip-worktree", "crates/state/not on disk");
+    rmSync(join(repo, "crates/state/not on disk"));
+    git(repo, "update-index", `--${flag}`, "crates/state/says");
     says(["lost a", "fine", "fine", "fine", "fine"]);
     const flags = git(repo, "ls-files", "-v");
     const cargo = readFileSync(join(bin, "cargo"), "utf8");
-    writeFileSync(join(bin, "cargo"), cargo.replace("[ ! -e", "[ -e 'crates/ardia-state/not on disk' ] || exit 101\n[ ! -e"));
+    writeFileSync(join(bin, "cargo"), cargo.replace("[ ! -e", "[ -e 'crates/state/not on disk' ] || exit 101\n[ ! -e"));
     const run = replay();
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /1 of 5 inputs fail here/, flag);
@@ -366,10 +366,10 @@ test("a test program from another build is refused, not believed", () => {
 test("a replay that can't run fails and says why", () => {
   const { repo, says, commit, replay } = project("refused");
   says(["fine", "fine", "fine", "fine", "fine"]);
-  writeFileSync(join(repo, "crates/ardia-state/broken"), "");
+  writeFileSync(join(repo, "crates/state/broken"), "");
   const broken = commit();
   assert.match(replay().stderr, /state-hunt: the inputs didn't build here/);
-  rmSync(join(repo, "crates/ardia-state/broken"));
+  rmSync(join(repo, "crates/state/broken"));
   const run = replay("--before", broken);
   assert.equal(run.status, 1);
   assert.match(run.stderr, new RegExp(`state-hunt: the inputs didn't build at ${broken}, which may be older`));

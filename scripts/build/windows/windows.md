@@ -19,7 +19,7 @@ Logic is written once. Only code that calls the OS is written per platform.
 
 ## Status (#5416)
 
-Windows ships the GPUI app: `make-installer.ps1` and `smoke-gpui.ps1` refuse a folder without `ArdiaApp.dll`, so no
+Windows ships the GPUI app: `make-installer.ps1` and `smoke.ps1` refuse a folder without `ArdiaApp.dll`, so no
 installed build opens the WebUI shell, not even when an old shortcut or registration still passes `--ardia-shell=webui`
 (#18837): the engine chooses that shell only where `ArdiaApp.dll` is missing. The WebUI shell this document describes (Chromium's
 `chrome.exe` as `Ardia.exe`, serving the shared desktop UI from `apps/desktop` at `chrome://ardia/`) was removed with
@@ -30,7 +30,7 @@ keeps (#5077, Stage B1). The GPUI app still calls three functions of that layer 
 `ExecuteExtensionAction`, `ExtensionActionStatesOf` and `ExtensionSidePanelUrl` in `webui/webui_extensions.cc`. CI does
 not run the shell's own `tests/webui_*_test.cc`; `scripts/ci/test-files-run.test.mjs` lists them, so take them off that
 list when they go. `engine/windows/inputs` contains the icon and `EngineApi.h` used by the Windows build and engine key.
-`ardia-sync-vectors` keeps the legacy Windows wordlist as a test fixture.
+`sync-vectors` keeps the legacy Windows wordlist as a test fixture.
 
 ## Data from the 0.2.47 app (GPUI)
 
@@ -51,7 +51,7 @@ mistaken for another device's file.
 Those versions kept everything in `%LOCALAPPDATA%\Ardia WebUI`. The first normal start of the GPUI app takes it over (#18882):
 
 - **Browser profile**: before Chromium starts, `main.cc` `BringBackWebUIProfile` asks `ArdiaApp.dll`
-  (`webui_return.rs`) to copy `Chromium` to `%LOCALAPPDATA%\Ardia\User Data` with `ardia-shell-migration`. The
+  (`webui_return.rs`) to copy `Chromium` to `%LOCALAPPDATA%\Ardia\User Data` with `shell-migration`. The
   web version's `Ardia default` becomes `Default`. What `User Data` already held is kept in `webui-return-kept`, and
   `webui-return.json` is written last. The next start finishes a stopped copy from its own
   staged files, without reading the web version's folder again. If that fails, everything is put back as it was before
@@ -73,12 +73,12 @@ Those versions kept everything in `%LOCALAPPDATA%\Ardia WebUI`. The first normal
 ## Updates (GPUI)
 
 An installed GPUI build (`unins000.exe` beside `Ardia.exe`, and an `Ardia.build.json` naming this CPU's `gpui` shell)
-updates itself (`crates/ardia-app/src/windows_updates.rs`, the Windows `UpdateInstaller` adapter of the shared desktop
+updates itself (`crates/app/src/windows_updates.rs`, the Windows `UpdateInstaller` adapter of the shared desktop
 lifecycle in `updater/desktop/lifecycle.rs`, wired into `updater/mod.rs` as the Windows platform); a folder
 build or a scratch data folder shows "Updates aren't set up for this build". It checks on the GPUI app's own cadence
 (`update_cadence.rs`) and on Check Now, Update or a channel switch: it reads one signed envelope,
 `windows-update-stable.feed` or `windows-update-nightly.feed`, from `releases/latest/download/`, following redirects only
-over HTTPS to GitHub's release hosts (none for an `ARDIA_UPDATE_FEED` test feed). `ardia-update-core` verifies it against
+over HTTPS to GitHub's release hosts (none for an `ARDIA_UPDATE_FEED` test feed). `update-core` verifies it against
 the pinned key (`WINDOWS_UPDATE_PUBLIC_KEY`, the same key as `windows-update.pem`), and an offer needs both a newer
 build and a newer version. A newer build for this CPU is downloaded (with automatic updates on, or when asked) into
 `<data dir>\Updates\Ardia-Setup-<build>.exe` through a uniquely named staging file, capped at the signed size and kept
@@ -137,7 +137,7 @@ neither a release nor an update feed.
 
 The engine is Chromium's own browser, built for Windows with our patches (`spec/engine/build-windows.md`). The product
 is one folder: Chromium's launcher as `Ardia.exe`, `chrome.dll` and the engine's files, the shared desktop UI as
-`ardia-ui\` (`pnpm -C apps/desktop build:win`, served from `chrome://ardia/`), `ardia-webui-migrate.exe`,
+`ui\` (`pnpm -C apps/desktop build:win`, served from `chrome://ardia/`), `ardia-webui-migrate.exe`,
 `ardia-update-verify.exe` with the pinned `windows-update.pem`, and `Ardia.build.json`. `scripts/build/windows/assemble-webui.ps1`
 puts an engine and that UI build together and gives the launcher Ardia's icon and name ("Packaging, installing and
 upgrading the WebUI shell" below has its switches). Without `ArdiaApp.dll` beside the launcher, a browser process started without `--ardia-shell` or `--headless` opens the
@@ -170,7 +170,7 @@ The bullets below that name the React Native app describe what it did, for an up
 - Features the engine turns on at launch, in both the GPUI host's `AddLaunchSwitches` and the WebUI shell's
   `BeforeWebUIChromeMain`: `WebContentsDiscard` (GPUI host only) and V8's concurrent Sparkplug with high-priority
   Sparkplug, Maglev and marking threads (`launch_features.h` `kV8HighPriorityThreads`, #9679), the same four the Mac
-  (`crates/ardia-engine/src/launch.rs`, #9356) and Linux (`ac_launch_switches_linux.cc`, #9680) turn on for
+  (`crates/engine/src/launch.rs`, #9356) and Linux (`ac_launch_switches_linux.cc`, #9680) turn on for
   Speedometer 3.1. Each is merged into the launcher's `--enable-features` by name (a `<Trial` or `:param` form the
   launcher passed stays, and a relaunch never repeats one); a launcher's `--disable-features` still wins.
   `tests/launch_features.test.mjs` keeps the three platforms' lists in step. Windows compiles no page script, so the
@@ -316,7 +316,7 @@ The bullets below that name the React Native app describe what it did, for an up
   and whether a security policy blocked it. It writes the file only when none is there, so a start that fails while the
   app reads an earlier record can't replace it, and several failed starts in a row leave the first one's record. The
   next start that works removes the file and then sends it once as `app_start_failed`, if sharing is on and it is newer
-  than the last decision about sharing (`crates/ardia-app/src/launch_guard.rs`). A report the event queue refuses is
+  than the last decision about sharing (`crates/app/src/launch_guard.rs`). A report the event queue refuses is
   lost. An installation with no app library at all never gets here: it starts the web interface instead, whose refusals
   leave no file.
 - The "opened without your last session" message is a window of the engine that nothing waits for, so the start
@@ -331,7 +331,7 @@ The bullets below that name the React Native app describe what it did, for an up
   profile's `GPUCache`, `DawnGraphiteCache`, `DawnWebGPUCache`: a relaunch differs from a first run in what the first
   session wrote there), and says so once it has opened, so a profile that crashes Ardia at every start opens again on
   its own. The app then copies the newest set-aside `session.json` back and opens it with its tabs unloaded
-  (`crates/ardia-state/src/launch_rescue.rs`), since Task Manager or a power cut counts as an unfinished start too. It
+  (`crates/state/src/launch_rescue.rs`), since Task Manager or a power cut counts as an unfinished start too. It
   notes the folder it tried in `launch-rescue.json` first, and forgets it once a start has settled. If the guard fires
   again before that, the app opens empty, so a session that crashes Ardia every time gets an empty start after at most
   four crashes. When Windows asks before a sign-out, the app saves and then renames `launch-starts.txt` to
@@ -342,7 +342,7 @@ The bullets below that name the React Native app describe what it did, for an up
   are caches or looks that Ardia rebuilds, so they stay there. Chromium's profile (bookmarks, history, passwords,
   cookies) isn't touched. #2097's recording (the app gone about 4 s after its window appears, at every launch after
   onboarding) is that shape; the launch log now kept in `Logs` says what ended it.
-- **Crash reports.** The GPUI app reads `<profile>\Crashpad\reports`, where the profile is the one the engine reports (`crates/ardia-telemetry/src/native_crash/dump_folder.rs`), and nothing when `BREAKPAD_DUMP_LOCATION` is set or `host.info` doesn't say `crashesStayInProfile` (#13317). The module and `.ts` files below served the retired shell. `ArdiaApp.crashReports(since)` lists the minidumps Chromium's crash handler (Crashpad) wrote after
+- **Crash reports.** The GPUI app reads `<profile>\Crashpad\reports`, where the profile is the one the engine reports (`crates/telemetry/src/native_crash/dump_folder.rs`), and nothing when `BREAKPAD_DUMP_LOCATION` is set or `host.info` doesn't say `crashesStayInProfile` (#13317). The module and `.ts` files below served the retired shell. `ArdiaApp.crashReports(since)` lists the minidumps Chromium's crash handler (Crashpad) wrote after
   `since` (milliseconds), so the telemetry owner's native-crash report (`reportNativeCrashes`, the same consent as the
   Mac and Linux) can name what ended a run on the next launch. It used to answer an empty list, so a Windows crash left
   no report (#3664). `CrashDumps.h` does the work and uses only the standard library, so a test compiles it on any
@@ -629,18 +629,18 @@ A test instance needs all of:
 
 The alpha publishes the exact installer CI built and tested, so no build flag
 can tell a published build from a tested one. The marker does instead: CI's tour step writes it into a copy of the
-assembled build before `tour-webui.ps1` runs it, `smoke-gpui.ps1` runs its packaged feature checks on a marked
+assembled build before `tour-webui.ps1` runs it, `smoke.ps1` runs its packaged feature checks on a marked
 hard-link copy (`New-GpuiTestCopy`) so the engine opens `ARDIA_REMOTE_DEBUGGING_PORT` while the shippable folder
 stays unmarked, `assemble-webui.ps1` writes it only with `-TestBuild` and refuses it
 with `-Shippable`, `make-installer.ps1` refuses a folder that holds it and `installer-check.ps1` fails when an install
 carries it. The smoke's own uBlock Origin check needs no test key, so it also runs on an unmarked build
-(`smoke-gpui.ps1 -NoFeatures -App <installed folder> -Out <report folder>`): it waits for `features.status` to report uBlock Origin loaded,
+(`smoke.ps1 -NoFeatures -App <installed folder> -Out <report folder>`): it waits for `features.status` to report uBlock Origin loaded,
 ready and on, then opens a local page and requires that its `/ads/cbr.js` script never reaches the server while its
 `/own.js` does, and writes the status row and both request counts to `content-blocker.json` in `-Out`.
 CI runs both in one step: the marked copy first, then the assembled folder itself with `-NoFeatures`, which refuses a
 folder that holds the marker. Both give `scratch-data` an access list of its own (the user, SYSTEM and Administrators): the
 engine turns program control off when anyone else can write to its data folder, and CI's `RUNNER_TEMP` passes on such a
-rule. The unmarked run's report is in `smoke-gpui-unmarked` in the `smoke-gpui-windows-x64` artifact (`testBuild` must read `false`).
+rule. The unmarked run's report is in `smoke-unmarked` in the `smoke-windows-x64` artifact (`testBuild` must read `false`).
 `installer-check.ps1` requires the same status row (`adblock.settings`) of the installed copy. So a build installed
 from the alpha, or updated to by the
 app, ignores test keys. A VM script that tests an installed build with test keys writes the marker into the install

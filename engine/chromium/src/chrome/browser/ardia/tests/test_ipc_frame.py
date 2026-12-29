@@ -11,7 +11,7 @@ from sanitized_scenarios import RUN_SECONDS, build, build_and_run
 TESTS = pathlib.Path(__file__).resolve().parent
 ROOT = TESTS.parent
 REPO = TESTS.parents[6]
-FIXTURE = REPO / "crates/ardia-engine-ipc/tests/fixtures/wire-v1.tsv"
+FIXTURE = REPO / "crates/engine-ipc/tests/fixtures/wire-v1.tsv"
 
 
 @unittest.skipUnless(shutil.which("clang++"), "clang++ is required")
@@ -53,7 +53,7 @@ class IpcFrameTests(unittest.TestCase):
         build_and_run(self, [TESTS / "ipc_pipe/scenarios.cc"], [TESTS / "ipc_pipe", ROOT.parents[2]], "ipc pipe scenarios passed")
 
     def test_both_ends_of_the_windows_pipes_agree(self):
-        shell = REPO / "crates/ardia-engine-ipc/src/process"
+        shell = REPO / "crates/engine-ipc/src/process"
         pipes = (shell / "windows/pipes.rs").read_text()
         engine = (ROOT / "ac_ipc_pipe_win.h").read_text()
         host = (ROOT / "ac_ipc_host.cc").read_text()

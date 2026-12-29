@@ -27,7 +27,7 @@ function changedLines(cwd = process.cwd(), base = process.env.ARDIA_DESIGN_BASE,
     const upstream = git("branch", "-r", "--list", "origin/main").trim();
     base = upstream ? git("merge-base", upstream, "HEAD").trim() : "HEAD";
   }
-  const ui = "crates/ardia-ui/src";
+  const ui = "crates/ui/src";
   const files = new Map();
   for (const path of git("ls-files", "-z", "--others", "--exclude-standard", "--", ui).split("\0")) {
     if (path) files.set(path, [[0, Infinity]]);
@@ -62,7 +62,7 @@ function regression(match, files) {
     return [first, ...looks].some((line) => touches({ start: { line }, end: { line } }));
   }
   if (match.ruleId === "no-local-control") {
-    if (file === "crates/ardia-ui/src/pages/components/glass.rs" &&
+    if (file === "crates/ui/src/pages/components/glass.rs" &&
         (match.text.includes(".group(GLASS_CONTROL_GROUP)") || match.text.includes("glass::merging_glass("))) return false;
     const action = match.metaVariables?.single?.ACTION;
     if (action) return touches(action.range) || touches({ start: match.range.start, end: match.range.start });

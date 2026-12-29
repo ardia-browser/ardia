@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GATE_ROWS } from "./gate-verdict.mjs";
-import { GPUI_PHASES } from "./gpui-driver.mjs";
+import { GPUI_PHASES } from "./driver.mjs";
 import { findPreviousStable, githubPages, PAGE_SIZE, previousStable } from "./stable-gate-previous.mjs";
 import "../../lib/scratch-git.mjs";
 

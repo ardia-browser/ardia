@@ -103,8 +103,8 @@ class Fixture:
         build.mkdir(parents=True)
         (build / 'env.sh').write_text('export CHROMIUM_VERSION=156.0.1.2\n')
         for game in ('offline-game', 'offline-game-pipeline'):
-            (self.repo / 'apps/browser/assets' / game).mkdir(parents=True)
-            (self.repo / 'apps/browser/assets' / game / 'version.txt').write_text('one\n')
+            (self.repo / 'crates/app/assets' / game).mkdir(parents=True)
+            (self.repo / 'crates/app/assets' / game / 'version.txt').write_text('one\n')
         self.git('init', '-q', '-b', 'main')
         self.commit_engine('one')
 
@@ -121,7 +121,7 @@ class Fixture:
         return self.key()
 
     def commit_game(self, content):
-        (self.repo / 'apps/browser/assets/offline-game/version.txt').write_text(content + '\n')
+        (self.repo / 'crates/app/assets/offline-game/version.txt').write_text(content + '\n')
         self.git('add', '-A')
         self.git('commit', '-q', '-m', content)
         return self.key()
@@ -652,7 +652,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual((self.fixture.repo / 'engine/prebuilt/linux-x64.tsv').read_text(), '')
 
     def test_dirty_checkout_is_refused(self):
-        for index, relative in enumerate(('engine/version.txt', 'apps/browser/assets/offline-game-pipeline/version.txt')):
+        for index, relative in enumerate(('engine/version.txt', 'crates/app/assets/offline-game-pipeline/version.txt')):
             with self.subTest(path=relative):
                 self.fixture.git('checkout', '-q', '--', '.')
                 (self.fixture.repo / relative).write_text('dirty\n')
@@ -694,7 +694,7 @@ class PublisherTests(unittest.TestCase):
         self.assertNotEqual(manifest['engine_key'], key)
         self.assertIsNone(manifest['source_commit'])
         (copy / 'engine/version.txt').write_text('two\n')
-        (copy / 'apps/browser/assets/offline-game/version.txt').write_text('changed\n')
+        (copy / 'crates/app/assets/offline-game/version.txt').write_text('changed\n')
         result = self.publish(copy, self.root / 'dest-game')
         self.assertEqual(result.returncode, 0, result.stderr)
         with tarfile.open(result.stdout.splitlines()[0]) as packed:
@@ -848,10 +848,10 @@ class FetcherTests(unittest.TestCase):
         self.assertIn(f'using {engine_only[:12]}, 1 engine commits older', nearest.stderr)
         self.assets.publish(key)
         self.assert_fetched(self.fetch(), key)
-        (self.fixture.repo / 'apps/browser/assets/offline-game/version.txt').write_text('dirty\n')
+        (self.fixture.repo / 'crates/app/assets/offline-game/version.txt').write_text('dirty\n')
         dirty = self.fetch()
         self.assertNotEqual(dirty.returncode, 0)
-        self.assertIn('apps/browser/assets/offline-game', dirty.stderr)
+        self.assertIn('crates/app/assets/offline-game', dirty.stderr)
         self.assertIn('uncommitted', dirty.stderr)
 
     def test_checksum_mismatch_is_rejected_before_unpacking(self):

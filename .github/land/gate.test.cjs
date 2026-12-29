@@ -518,7 +518,7 @@ const linkedNode = { __typename: "CheckRun", databaseId: 4, name: "linked-issue"
 const failedNode = { __typename: "CheckRun", databaseId: 40, name: "late", status: "COMPLETED", conclusion: "FAILURE", checkSuite: { databaseId: 41, app: { slug: "github-actions" }, workflowRun: { databaseId: 400, event: "pull_request", workflow: { name: "Mac" } } } };
 const gateNode = (status, conclusion, title, id = 9) => ({ __typename: "CheckRun", databaseId: id, name: gate.GATE, status, conclusion, title, checkSuite: { databaseId: 90, app: { slug: "github-actions" }, workflowRun: null } });
 
-function graphNode({ number = 1, state = "OPEN", isDraft = false, head = sha(number), baseOid = sha(9), labels = [], defaultLabels = ["vouch:trusted", "land"], contexts = [conventionsNode, coderabbitNode, greptileNode], hasNextPage = false, oid, updatedAt = new Date().toISOString(), suites = [], autoMerge = false, base = "main", repoName = "o/r", body = "Closes #12", bodyHTML = `<p>${body}</p>`, closing = [12], closingTotal, author = { __typename: "User", login: "someone" }, files = ["crates/ardia-state/src/lib.rs"], fileTotal, moreFiles = false, fileCursor = "f1", codex = null, comments, reviewThreads = { totalCount: 0, nodes: [] } } = {}) {
+function graphNode({ number = 1, state = "OPEN", isDraft = false, head = sha(number), baseOid = sha(9), labels = [], defaultLabels = ["vouch:trusted", "land"], contexts = [conventionsNode, coderabbitNode, greptileNode], hasNextPage = false, oid, updatedAt = new Date().toISOString(), suites = [], autoMerge = false, base = "main", repoName = "o/r", body = "Closes #12", bodyHTML = `<p>${body}</p>`, closing = [12], closingTotal, author = { __typename: "User", login: "someone" }, files = ["crates/state/src/lib.rs"], fileTotal, moreFiles = false, fileCursor = "f1", codex = null, comments, reviewThreads = { totalCount: 0, nodes: [] } } = {}) {
   const allLabels = [...defaultLabels, ...labels];
   return {
     number,
@@ -1514,7 +1514,7 @@ test("the privilege check catches a head checkout, an unpinned or unknown action
   assert.match(privilegeProblems("land.yml", { permissions: {}, jobs: { labels: moved.jobs.manage } }).join("\n"), /list writer outside/);
 });
 
-const UI_FILE = "crates/ardia-ui/src/sidebar/row.rs";
+const UI_FILE = "crates/ui/src/sidebar/row.rs";
 const MEDIA = "https://raw.githubusercontent.com/ardia-browser/ardia/media/6859-sidebar";
 const ATTACHMENT = "https://github.com/user-attachments/assets/1f0c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f";
 const SHOT = "https://github.com/user-attachments/assets/2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d";
@@ -1531,7 +1531,7 @@ test("a UI PR with no screenshot or video in its description fails the gate and 
     const [reason] = verdict.reasons;
     assert.match(reason, /^Missing before\/after visual proof for UI changes \(attach a before\/after video or screenshots in the PR body\)/);
     assert.doesNotMatch(reason, /waive/i);
-    assert.match(reason, /crates\/ardia-ui\/src\/sidebar\/row\.rs/);
+    assert.match(reason, /crates\/ui\/src\/sidebar\/row\.rs/);
     assert.match(gate.gateTitle(verdict), /^Blocked: Missing before\/after visual proof for UI changes/);
   }
 });
@@ -1608,10 +1608,10 @@ test("media hidden in comments, pre/code blocks, picture sources, badges and pag
 
 test("test-only, doc-only, CI-only and engine changes need no visual proof", () => {
   const changes = [
-    ["crates/ardia-ui/src/tests/a11y_labels.rs", "crates/ardia-ui/src/onboarding/tests.rs", "crates/ardia-ui/src/sidebar/row_test.rs"],
-    ["crates/ardia-state/src/tabs.rs", "scripts/dev/agent/land", "engine/chromium/ardia/core.cc", ".github/land/gate.cjs", "README.md"],
+    ["crates/ui/src/tests/a11y_labels.rs", "crates/ui/src/onboarding/tests.rs", "crates/ui/src/sidebar/row_test.rs"],
+    ["crates/state/src/tabs.rs", "scripts/dev/agent/land", "engine/chromium/ardia/core.cc", ".github/land/gate.cjs", "README.md"],
     ["apps/site/src/content/release-notes/1.2.0.md", "apps/site/src/data/release.json", "apps/site/src/data/bench.json", "apps/site/src/pages/llms.txt.ts", "apps/site/src/data/paint.test.ts"],
-    ["crates/ardia-ui/src/settings/whats_sent.json", "crates/ardia-theme/src/tests/tokens.rs"],
+    ["crates/ui/src/settings/whats_sent.json", "crates/theme/src/tests/tokens.rs"],
     ["packages/shaders/scripts/meadow.mjs", "packages/shaders/package.json", "packages/shaders/src/generated/native.ts", "packages/shaders/assets/meadow/posters.json", "packages/shaders/src/meadow.test.tsx"],
   ];
   for (const files of changes) {
@@ -1622,8 +1622,8 @@ test("test-only, doc-only, CI-only and engine changes need no visual proof", () 
 
 test("UI source in every visible surface needs visual proof", () => {
   const files = [
-    "crates/ardia-ui/src/sidebar/row.rs",
-    "crates/ardia-theme/src/tokens.rs",
+    "crates/ui/src/sidebar/row.rs",
+    "crates/theme/src/tokens.rs",
     "apps/site/src/components/Hero.astro",
     "apps/site/src/styles/global.css",
     "packages/shaders/src/meadow.tsx",
@@ -2027,13 +2027,13 @@ const PILL_PATCH = [
 
 test("a desktop UI PR adding visible chrome fails the gate until it has ui-approved, even with a bug label and video", async () => {
   const videoBody = `<p>Closes #9161</p><video src="${PRIVATE_VIDEO}"></video>`;
-  const files = ["crates/ardia-ui/src/omnibox/view.rs"];
+  const files = ["crates/ui/src/omnibox/view.rs"];
   const prFiles = { 5: [{ filename: files[0], patch: PILL_PATCH, changes: 2, additions: 1, deletions: 1 }] };
   const blocked = fakeGithub({ pulls: { 5: graphNode({ number: 5, files, bodyHTML: videoBody, labels: ["bug"] }) }, prFiles });
   await gate.gateHead(blocked, REPO, sha(5), [5], null);
   const [create] = writes(blocked);
   assert.equal(create.params.conclusion, "failure");
-  assert.match(create.params.output.summary, /Needs human UI sign-off \(`ui-approved` label\): adds or moves visible UI chrome or Settings controls in `crates\/ardia-ui\/src\/omnibox\/view\.rs` \(new_element, new_chrome_shape\) — a bug-fix issue or label never waives UI design review/);
+  assert.match(create.params.output.summary, /Needs human UI sign-off \(`ui-approved` label\): adds or moves visible UI chrome or Settings controls in `crates\/ui\/src\/omnibox\/view\.rs` \(new_element, new_chrome_shape\) — a bug-fix issue or label never waives UI design review/);
   assert.match(create.params.output.summary, /After reviewing before\/after visual proof, any human contributor or maintainer driving this session can approve the change/);
   assert.match(create.params.output.summary, /add ui-approved or explicitly ask their agent in chat to add it/);
   assert.match(create.params.output.summary, /If neither has label access, ask a maintainer who does/);
@@ -2046,7 +2046,7 @@ test("a desktop UI PR adding visible chrome fails the gate until it has ui-appro
 });
 
 test("non-UI PRs, Dependabot, pure desktop UI bug fixes and reverts pass without ui-approved", async () => {
-  const nonUi = fakeGithub({ pulls: { 1: graphNode({ number: 1, files: ["crates/ardia-state/src/tabs.rs"] }) } });
+  const nonUi = fakeGithub({ pulls: { 1: graphNode({ number: 1, files: ["crates/state/src/tabs.rs"] }) } });
   const pullNonUi = await gate.readPull(nonUi, REPO, 1);
   assert.equal(pullNonUi.uiSurface.state, "unneeded");
   assert.equal(gate.evaluate(pullNonUi).state, "success");
@@ -2144,11 +2144,11 @@ test("unvouched, draft, held or unqueued UI PRs never fetch patches, and cached 
 test("UI surface filenames with backticks or newlines cannot inject Markdown into gate output", () => {
   const verdict = evalGate({
     contexts: green(),
-    uiSurface: { state: "needs_approval", files: ["crates/ardia-ui/src/x` [click](https://phish.example)\n.rs"], signals: ["new_element"], more: false },
+    uiSurface: { state: "needs_approval", files: ["crates/ui/src/x` [click](https://phish.example)\n.rs"], signals: ["new_element"], more: false },
   });
   assert.equal(verdict.state, "failure");
   assert.ok(!verdict.reasons[0].includes("\n"));
-  assert.ok(verdict.reasons[0].includes("`crates/ardia-ui/src/x  [click](https://phish.example) .rs`"));
+  assert.ok(verdict.reasons[0].includes("`crates/ui/src/x  [click](https://phish.example) .rs`"));
 });
 
 test("a mid-fetch head or base move is returned as unknown and never cached under the old UI surface key", async () => {
@@ -2191,7 +2191,7 @@ test("serve() reuses issue, visual, and UI surface caches across passes and into
   const pagedPull = graphNode({
     number: 2,
     head: sha(2),
-    files: ["crates/ardia-state/src/lib.rs"],
+    files: ["crates/state/src/lib.rs"],
     moreFiles: true,
     fileTotal: 2,
     body: "Closes #12",
@@ -2213,11 +2213,11 @@ test("serve() reuses issue, visual, and UI surface caches across passes and into
     pulls: { 1: uiPull, 2: pagedPull },
     issues: { 12: "Issue" },
     filePages: {
-      2: { f1: [sha(2), ["crates/ardia-state/src/other.rs"], false, undefined, sha(9), 2] },
+      2: { f1: [sha(2), ["crates/state/src/other.rs"], false, undefined, sha(9), 2] },
     },
     prFiles: {
       1: [{ filename: UI_FILE, patch: cleanPatch, changes: 2, additions: 1, deletions: 1 }],
-      2: [{ filename: "crates/ardia-state/src/lib.rs", patch: "@@ -1 +1 @@\n-a\n+b", changes: 2, additions: 1, deletions: 1 }],
+      2: [{ filename: "crates/state/src/lib.rs", patch: "@@ -1 +1 @@\n-a\n+b", changes: 2, additions: 1, deletions: 1 }],
     },
   });
   const rawGraphql = github.graphql;

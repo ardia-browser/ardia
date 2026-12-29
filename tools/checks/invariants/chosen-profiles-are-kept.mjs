@@ -24,7 +24,7 @@ test("commands sent with a profile are found in every form", () => {
 });
 
 test("every command a menu or shortcut sends with a profile is tested to open or act in that profile (#18526)", () => {
-  const menus = files("crates/ardia-engine/src/macos", (path) => /(?:dock_menu|\/menu)(?:\/|\.rs$)/.test(path)).map((path) => production(read(path)));
+  const menus = files("crates/engine/src/macos", (path) => /(?:dock_menu|\/menu)(?:\/|\.rs$)/.test(path)).map((path) => production(read(path)));
   const owners = menus.flatMap((code) => matches(code, /\bimpl (\w+) \{(?:(?!\nimpl )[\s\S])*?\bfn command\(&self\b/g));
   assert.deepEqual(owners, ["ProfileEntry"], "in the menus, .command(…) always sends a profile");
   const sent = [...new Set([...menus.flatMap(inMenu), ...[ui, state, app].flatMap(rust).flatMap((path) => inIds(production(read(path))))])].sort();

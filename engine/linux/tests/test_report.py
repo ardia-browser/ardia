@@ -69,7 +69,7 @@ class ReportCoreTests(unittest.TestCase):
         self.assertIn(r'/^crash-[1-9][0-9]?\.ips$/', validate)
         self.assertIn(r'/^attachment-[1-9][0-9]?\.[a-z0-9]{1,8}$/', validate)
         self.assertIn('export const ID_PATTERN = /^FB-[2-9A-HJ-NP-Z]{4,5}$/;', (REPO / 'apps/site/server/lib/ids.mjs').read_text())
-        state = (REPO / 'crates/ardia-ui/src/report/state.rs').read_text()
+        state = (REPO / 'crates/ui/src/report/state.rs').read_text()
         self.assertIn('pub const FEEDBACK_URL: &str = "https://ardia.dev/api/feedback";', state)
         self.assertIn('kEndpoint[] = "https://ardia.dev/api/feedback";', header)
         self.assertIn('pub const INGEST_KEY_HEADER: &str = "X-Ardia-Key";', state)
@@ -202,10 +202,10 @@ class ReportHostTests(unittest.TestCase):
         progress = self.body('  void OnProgress(', '  void OnLoaded(')
         self.assertIn('.Set("type", "upload").Set("id", id_)', progress)
         self.assertIn('if (done_) std::move(done_).Run(true, Reply(0, std::string(), "cancelled"));', self.service)
-        state = (REPO / 'crates/ardia-ui/src/report/state.rs').read_text()
+        state = (REPO / 'crates/ui/src/report/state.rs').read_text()
         for field in ('Uploading {', 'sent: u64,', 'total: u64,'):
             self.assertIn(field, state)
-        app_report = (REPO / 'crates/ardia-app/src/report.rs').read_text()
+        app_report = (REPO / 'crates/app/src/report.rs').read_text()
         self.assertIn('struct JsonReply {', app_report)
         self.assertIn('status: u16,', app_report)
 

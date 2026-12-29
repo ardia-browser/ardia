@@ -87,8 +87,8 @@ jobs:
           CARGO_PROFILE_CI_PACKAGE_STRIP: none
           CARGO_PROFILE_RELEASE_STRIP: none
         run: |
-          cargo build --locked --profile $env:PROFILE -p ardia-app-host --target $env:TARGET
-          if ($LASTEXITCODE -ne 0) { throw "Building ardia-app-host failed" }
+          cargo build --locked --profile $env:PROFILE -p app-host --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { throw "Building app-host failed" }
           $hostDir = "target/$env:TARGET/$env:PROFILE"
           $verify = "$env:RUNNER_TEMP/verify"
           scripts/build/windows/update-verify.ps1 -Cpu $env:CPU -Out $verify
@@ -103,7 +103,7 @@ jobs:
           UBO_VENDOR_DIR: ${{ runner.temp }}/gpui-ubo
           UBO_LOCKED: "1"
           PYTHONUTF8: "1"
-        run: bash crates/ardia-app/resources/ubo.sh
+        run: bash crates/app/resources/ubo.sh
       - name: Assemble the app and stage only Ardia binaries
         run: |
           $app = "$env:RUNNER_TEMP/ArdiaGPUI"
@@ -116,10 +116,10 @@ jobs:
             Version = $env:ARDIA_RELEASE_VERSION
             Build = $env:BUILD
           }
-          scripts/build/windows/assemble-gpui.ps1 @params -Shippable
+          scripts/build/windows/assemble.ps1 @params -Shippable
           scripts/build/windows/dependency-check.ps1 -App $app
           if ($LASTEXITCODE -ne 0) { throw "Windows dependency check failed" }
-          . scripts/build/windows/gpui-layout.ps1
+          . scripts/build/windows/layout.ps1
           $stage = New-Item -ItemType Directory "$env:RUNNER_TEMP/unsigned-binaries"
           foreach ($name in $GpuiLayout.Launcher, $GpuiLayout.AppLibrary, $GpuiLayout.UpdateVerifier) {
             Copy-Item -LiteralPath "$app/$name" -Destination $stage.FullName
@@ -145,7 +145,7 @@ jobs:
           output-artifact-directory: ${{ runner.temp }}/signed-binaries
       - name: Verify the signed binaries and build the installer
         run: |
-          . scripts/build/windows/gpui-layout.ps1
+          . scripts/build/windows/layout.ps1
           $app = "$env:RUNNER_TEMP/ArdiaGPUI"
           foreach ($name in $GpuiLayout.Launcher, $GpuiLayout.AppLibrary, $GpuiLayout.UpdateVerifier) {
             Copy-Item -LiteralPath "$env:RUNNER_TEMP/signed-binaries/$name" -Destination "$app/$name" -Force

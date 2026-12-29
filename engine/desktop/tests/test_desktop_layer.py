@@ -3842,7 +3842,7 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     def test_the_default_size_is_the_apps(self):
         policy = (DESKTOP / 'ac_desktop_extension_windows_policy.h').read_text()
         engine = [int(re.search(rf'kDefault{side} = (\d+);', policy)[1]) for side in ('Width', 'Height')]
-        window = (REPO / 'crates/ardia-ui/src/window/mod.rs').read_text()
+        window = (REPO / 'crates/ui/src/window/mod.rs').read_text()
         app = re.search(r'pub const DEFAULT_SIZE: \[f32; 2\] = \[([\d.]+), ([\d.]+)\];', window)
         self.assertEqual(engine, [int(float(side)) for side in app.groups()])
 
@@ -4414,7 +4414,7 @@ class MediaPolicyTests(unittest.TestCase):
             self.assertIn('ReportVolumeSoon();', body(event), event)
         self.assertIn('media_session_sample_.volume = player_volumes_.Heard();', body('UpdateNowPlaying'))
         self.assertIn('volume_timer_.Stop();', body('WebContentsDestroyed'))
-        app = (REPO / 'crates/ardia-ui/src/media/session.rs').read_text()
+        app = (REPO / 'crates/ui/src/media/session.rs').read_text()
         self.assertIn('payload.Set("volume", ', body('EmitNowPlaying'))
         self.assertIn('fields.get("volume")', app)
         self.assertNotIn('endless', observer)

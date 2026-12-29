@@ -209,8 +209,8 @@ const files = {
   'engine/linux/src/ardia/linux/ac_linux_close_hooks.h': 'linux ac_linux_close_hooks.h\n',
   'engine/linux/src/ardia/linux/ac_linux_content_hooks.h': 'linux ac_linux_content_hooks.h\n',
   'engine/linux/src/ardia/core/ac_linux_core.cc': 'linux core\n',
-  'apps/browser/assets/offline-game/game.js': 'game\n',
-  'apps/browser/assets/offline-game-pipeline/inline.py': 'inline\n',
+  'crates/app/assets/offline-game/game.js': 'game\n',
+  'crates/app/assets/offline-game-pipeline/inline.py': 'inline\n',
   'engine/ios/page_script.js': 'page\n',
   [`${win}/series-win`]: 'chromium chromium-win-own.patch\n',
   [`${win}/patches/chromium-win-own.patch`]: 'windows\n',
@@ -232,7 +232,7 @@ const files = {
   'README.md': 'fixture\n',
   'engine/linux/tests/test_layer.py': 'linux layer test\n',
   'engine/desktop/tests/test_desktop.py': 'desktop layer test\n',
-  'packages/core-rs/tests/chromium/core_unittest.cc': 'core-rs test\n',
+  'crates/import-core/tests/chromium/core_unittest.cc': 'core-rs test\n',
   [`${ardia}/tests/harness.h`]: 'a test harness inside the shared layer source\n',
   [`${ardia}/tests/scenarios/scenarios.cc`]: 'a standalone scenario the layer tests compile\n',
   [`${ardia}/test_helpers.h`]: 'a layer file whose name only starts like tests\n',
@@ -402,8 +402,8 @@ const cases = [
   ['the build scripts', 'engine/patches/build/env.sh', { macos: true, linux: true, win: true }],
   ['the PGO profile manifest', 'engine/pgo-profiles.json', { macos: true, linux: true, win: true }],
   ['series.py, the series parser', 'engine/patches/series.py', { macos: true, linux: true, win: true }],
-  ['the offline game', 'apps/browser/assets/offline-game/game.js', { macos: true, linux: true, win: true }],
-  ['the offline game pipeline', 'apps/browser/assets/offline-game-pipeline/inline.py', { macos: true, linux: true, win: true }],
+  ['the offline game', 'crates/app/assets/offline-game/game.js', { macos: true, linux: true, win: true }],
+  ['the offline game pipeline', 'crates/app/assets/offline-game-pipeline/inline.py', { macos: true, linux: true, win: true }],
   ['the build scripts tests', 'engine/patches/build/tests/test_tooling.py', { macos: false, linux: false, win: false }],
   ['engine-key.py', 'engine/engine-key.py', { macos: false, linux: false, win: false }],
   ['engine-key.test.mjs', 'engine/engine-key.test.mjs', { macos: false, linux: false, win: false }],
@@ -435,7 +435,7 @@ const cases = [
   ['the shared layer apply.sh, which Windows never runs', 'engine/chromium/apply.sh', { macos: true, linux: true, win: false }],
   ['a Linux layer test, which engine-key.test-paths names', 'engine/linux/tests/test_layer.py', { macos: false, linux: false, win: false }],
   ['a desktop layer test, which engine-key.test-paths names', 'engine/desktop/tests/test_desktop.py', { macos: false, linux: false, win: false }],
-  ['a core-rs test, which engine-key.test-paths names', 'packages/core-rs/tests/chromium/core_unittest.cc', { macos: false, linux: false, win: false }],
+  ['a core-rs test, which engine-key.test-paths names', 'crates/import-core/tests/chromium/core_unittest.cc', { macos: false, linux: false, win: false }],
   ['a test harness in the shared layer tests, which engine-key.test-paths names', `${ardia}/tests/harness.h`, { macos: false, linux: false, win: false }],
   ['a nested shared layer test scenario, which engine-key.test-paths names', `${ardia}/tests/scenarios/scenarios.cc`, { macos: false, linux: false, win: false }],
   ['a shared layer file beside its tests folder', `${ardia}/test_helpers.h`, { macos: true, linux: true, win: true }],
@@ -1009,7 +1009,7 @@ describe('engine-key', { concurrency: Math.min(availableParallelism(), 6) }, () 
       assert.equal((await run(['--platform', 'macos'])).status, 0)
       write('engine/ios/page_script.js', 'page\n')
       await commit()
-      await git('rm', '-q', '-r', '--cached', 'apps/browser/assets/offline-game')
+      await git('rm', '-q', '-r', '--cached', 'crates/app/assets/offline-game')
       await git('commit', '-q', '-m', 'no game')
       const result = await run(['--platform', 'macos'])
       assert.equal(result.status, 1)
@@ -1024,7 +1024,7 @@ describe('engine-key', { concurrency: Math.min(availableParallelism(), 6) }, () 
     }
     const [macos, linux] = await Promise.all([pathsOf('macos'), pathsOf('linux')])
     for (const specs of [macos, linux]) {
-      assert.deepEqual(specs.slice(0, 3), ['engine', 'apps/browser/assets/offline-game', 'apps/browser/assets/offline-game-pipeline'])
+      assert.deepEqual(specs.slice(0, 3), ['engine', 'crates/app/assets/offline-game', 'crates/app/assets/offline-game-pipeline'])
       assert.ok(specs.includes(':(exclude,glob)engine/engine-key.*'))
     }
     assert.ok(macos.includes(':(exclude)engine/linux'))

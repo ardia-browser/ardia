@@ -24,9 +24,9 @@ function tool(directory, name, body) {
 }
 
 const fakeTree = join(scratch, "tree");
-mkdirSync(join(fakeTree, "crates", "ardia-ui", "src", "tests"), { recursive: true });
+mkdirSync(join(fakeTree, "crates", "ui", "src", "tests"), { recursive: true });
 mkdirSync(join(fakeTree, "scripts/dev/agent", "config_matrix"), { recursive: true });
-writeFileSync(join(fakeTree, "crates", "ardia-ui", "src", "tests", "config_matrix_known.json"), "[]\n");
+writeFileSync(join(fakeTree, "crates", "ui", "src", "tests", "config_matrix_known.json"), "[]\n");
 writeFileSync(join(fakeTree, "scripts/dev/agent", "config_matrix", "live.py"), "import sys\n");
 
 const dependency = (name, extra = {}) => ({ name, rename: null, kind: null, target: null, optional: false, ...extra });
@@ -34,7 +34,7 @@ const member = (name, features, dependencies) => ({ name, features: Object.fromE
 const metadataFile = join(scratch, "metadata.json");
 writeFileSync(metadataFile, JSON.stringify({
   packages: [
-    member("ardia-ui", [], [
+    member("ui", [], [
       dependency("gpui"),
       dependency("gpui_macos", { target: 'cfg(target_os = "macos")' }),
       dependency("gpui_platform", { kind: "dev", target: 'cfg(target_os = "macos")' }),
@@ -46,7 +46,7 @@ writeFileSync(metadataFile, JSON.stringify({
   ],
 }));
 
-const testBinary = tool(bin, "ardia_ui-test", [
+const testBinary = tool(bin, "ui-test", [
   'echo "test-binary $*" >> "$FAKE_LOG"',
   'echo "running 1 test"',
   'echo "test $1 ... ok"',
@@ -60,7 +60,7 @@ const cargo = tool(bin, "fake-cargo", [
   '  *runtime_shaders*) ;;',
   '  *) if [ "$FAKE_UNAME" = Darwin ] && ! xcrun -sdk "${SDKROOT:-macosx}" metal -c shaders.metal; then echo "error: failed to run custom build command for \\`gpui_apple v0.2.2\\`" >&2; exit 101; fi ;;',
   'esac',
-  `case " $* " in *" --no-run "*) echo '{"reason":"compiler-artifact","profile":{"test":true},"target":{"name":"ardia_ui"},"executable":"${testBinary}"}'; exit 0 ;; esac`,
+  `case " $* " in *" --no-run "*) echo '{"reason":"compiler-artifact","profile":{"test":true},"target":{"name":"ui"},"executable":"${testBinary}"}'; exit 0 ;; esac`,
   '[ -z "$FAKE_TEST_OUTPUT" ] || cat "$FAKE_TEST_OUTPUT"',
   'exit "${FAKE_TEST_EXIT:-0}"',
 ].join("\n"));
@@ -143,12 +143,12 @@ function run(args = [], { shell = bash, os = "Darwin", metal = false, output = n
 }
 
 const runtimeFeatures = "--features gpui_macos/runtime_shaders,gpui_platform/runtime_shaders";
-const fastTest = "cargo test -p ardia-ui --lib config_matrix -- --test-threads 1 --nocapture";
-const runtimeFastTest = `cargo test -p ardia-ui --lib ${runtimeFeatures} config_matrix -- --test-threads 1 --nocapture`;
-const fullBuild = "cargo test -p ardia-ui --lib --no-run --message-format=json";
-const runtimeFullBuild = `cargo test -p ardia-ui --lib ${runtimeFeatures} --no-run --message-format=json`;
-const geometryDump = "cargo test -p ardia-ui --lib tests::config_matrix::dump_live_command_bar_geometry -- --ignored --exact";
-const runtimeGeometryDump = `cargo test -p ardia-ui --lib ${runtimeFeatures} tests::config_matrix::dump_live_command_bar_geometry -- --ignored --exact`;
+const fastTest = "cargo test -p ui --lib config_matrix -- --test-threads 1 --nocapture";
+const runtimeFastTest = `cargo test -p ui --lib ${runtimeFeatures} config_matrix -- --test-threads 1 --nocapture`;
+const fullBuild = "cargo test -p ui --lib --no-run --message-format=json";
+const runtimeFullBuild = `cargo test -p ui --lib ${runtimeFeatures} --no-run --message-format=json`;
+const geometryDump = "cargo test -p ui --lib tests::config_matrix::dump_live_command_bar_geometry -- --ignored --exact";
+const runtimeGeometryDump = `cargo test -p ui --lib ${runtimeFeatures} tests::config_matrix::dump_live_command_bar_geometry -- --ignored --exact`;
 const liveArgs = ["--live", "--tree", fakeTree, "--old", "/Applications/Old.app", "--new", "/Applications/New.app"];
 const fullArgs = ["--full", "--tree", fakeTree, "--shards", "1"];
 
@@ -305,7 +305,7 @@ test("a failed cargo metadata stops the run instead of testing without the featu
     const result = run(args, { env: { FAKE_METADATA_FAILS: "1" } });
     assert.notEqual(result.status, 0, args.join(" "));
     assert.deepEqual(result.tests, [], args.join(" "));
-    assert.match(result.stderr, /^config-matrix: cargo metadata failed, so the runtime_shaders features for ardia-ui are unknown$/m, args.join(" "));
+    assert.match(result.stderr, /^config-matrix: cargo metadata failed, so the runtime_shaders features for ui are unknown$/m, args.join(" "));
     assert.deepEqual(result.network, [], args.join(" "));
   }
 });
@@ -321,7 +321,7 @@ test("config-matrix shares the one probe in scripts/lib/runtime-shaders.sh", () 
   const source = readFileSync(configMatrix, "utf8");
   assert.match(source, /^\. "\$tree\/scripts\/lib\/runtime-shaders\.sh"$/m);
   assert.doesNotMatch(source, /xcrun -sdk "|runtime_shaders_needed\(\) \{|set_shader_flags\(\) \{|has_runtime_shaders/);
-  const cargoTests = source.match(/"\$\{CARGO:-cargo\}" test -p ardia-ui[^\n]*/g);
+  const cargoTests = source.match(/"\$\{CARGO:-cargo\}" test -p ui[^\n]*/g);
   assert.equal(cargoTests.length, 3);
   for (const call of cargoTests) assert.match(call, /\$\{shader_flags\[@\]\+"\$\{shader_flags\[@\]\}"\}/, call);
 });

@@ -251,7 +251,7 @@ function prepareApp(side, given, wanted, work) {
   rmSync(join(app, FRAMEWORK), { recursive: true });
   run("ditto", [framework, join(app, FRAMEWORK)]);
   run("codesign", ["--force", "--deep", "--sign", "-", join(app, FRAMEWORK)]);
-  run("codesign", ["--force", "--sign", "-", "--entitlements", join(ROOT, "crates/ardia-app/resources/Ardia.entitlements"), app]);
+  run("codesign", ["--force", "--sign", "-", "--entitlements", join(ROOT, "crates/app/resources/Ardia.entitlements"), app]);
   run("codesign", ["--verify", "--deep", "--strict", app]);
   const now = engine();
   if (now === own) throw new Error(`--${side}-engine ${wanted} is the engine the app already had`);

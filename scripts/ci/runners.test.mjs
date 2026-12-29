@@ -16,7 +16,7 @@ const GITHUB_MAC_JOBS = {
   "ios-release.yml": ["upload"],
   "mac-keyboard.yml": ["test"],
   "macos-scripts.yml": ["test"],
-  "release.yml": ["macos-tests", "sign-package", "appcast-deltas", "gpui-invariants", "gpui-smoke", "gpui-smoke-rn", "gpui-update-smoke", "intel-sign-package", "intel-appcast-deltas"],
+  "release.yml": ["macos-tests", "sign-package", "appcast-deltas", "invariants", "macos-smoke", "macos-smoke-rn", "gpui-update-smoke", "intel-sign-package", "intel-appcast-deltas"],
 };
 const BLACKSMITH_ALLOWED = {
   "agent-check.yml": { run: ["blacksmith-8vcpu-ubuntu-2404", "blacksmith-8vcpu-windows-2025", "blacksmith-6vcpu-macos-27"] },
@@ -60,7 +60,7 @@ const BLACKSMITH_ALLOWED = {
     android: "blacksmith-16vcpu-ubuntu-2404",
     "android-engine": "blacksmith-4vcpu-ubuntu-2404",
     xcframework: "blacksmith-12vcpu-macos-27",
-    "ardia-ui": "blacksmith-6vcpu-macos-27",
+    "ui": "blacksmith-6vcpu-macos-27",
   },
   "ios-release.yml": { release: "blacksmith-6vcpu-macos-27" },
   "linux.yml": {
@@ -274,7 +274,7 @@ test("a release job that reads a secret runs only on GitHub's runners", () => {
       for (const label of runnerLabels(job)) assert.ok(GITHUB_FREE.has(label), `${name} job ${id} reads a secret, so it can't run on ${label}`);
     }
   }
-  for (const id of ["sign-package", "intel-sign-package", "appcast-deltas", "intel-appcast-deltas", "gpui-smoke", "gpui-smoke-rn", "gpui-update-smoke", "linux-sign", "linux-rpm-sign", "linux-arm64-sign", "windows-sign", "publish", "aur"]) {
+  for (const id of ["sign-package", "intel-sign-package", "appcast-deltas", "intel-appcast-deltas", "macos-smoke", "macos-smoke-rn", "gpui-update-smoke", "linux-sign", "linux-rpm-sign", "linux-arm64-sign", "windows-sign", "publish", "aur"]) {
     assert.ok(readers.includes(id), `${id} reads a secret`);
   }
 });

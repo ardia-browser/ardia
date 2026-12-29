@@ -7,7 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-. (Join-Path $PSScriptRoot "gpui-layout.ps1")
+. (Join-Path $PSScriptRoot "layout.ps1")
 . (Join-Path $PSScriptRoot "inno-compiler.ps1")
 
 $compiler = @{

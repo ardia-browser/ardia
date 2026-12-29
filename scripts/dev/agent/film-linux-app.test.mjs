@@ -95,7 +95,7 @@ printf '%s%s' "$(cat source)" "\${ARDIA_RELEASE_VERSION:+:$ARDIA_RELEASE_VERSION
 if [ -e "${dir}/read" ]; then mkdir -p "${dir}/target/x86_64-unknown-linux-gnu/ci-package"; echo "${dir}/target/built.so: $(cat "${dir}/read")" > "${dir}/target/x86_64-unknown-linux-gnu/ci-package/libardia_app_host.d"; fi
 echo "${dir}/target/built.so"
 `;
-  writeFileSync(join(repo, "scripts/build/linux/build-gpui.sh"), builder, { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/build/linux/build.sh"), builder, { mode: 0o755 });
   const commit = (source) => {
     writeFileSync(join(repo, "source"), source);
     git("add", ".");
@@ -152,7 +152,7 @@ test("a build that failed keeps nothing and can be tried again on the same machi
   writeFileSync(join(films.dir, "target"), "in the way");
   const failed = films.run(before);
   assert.equal(failed.status, 1, failed.stderr);
-  assert.match(failed.stderr, /build-gpui\.sh .* failed with exit code/);
+  assert.match(failed.stderr, /build\.sh .* failed with exit code/);
   assert.equal(existsSync(join(films.dir, "first/film-linux-app")), false);
   rmSync(join(films.dir, "target"));
   const again = films.run(before);
@@ -196,7 +196,7 @@ test("both sides build with the same flags, and files the before build left olde
   const films = lab(t);
   const old = new Date("2020-01-01");
   utimesSync(join(films.repo, "source"), old, old);
-  utimesSync(join(films.repo, "scripts/build/linux/build-gpui.sh"), old, old);
+  utimesSync(join(films.repo, "scripts/build/linux/build.sh"), old, old);
   keepFirst(films);
   const before = readFileSync(join(films.dir, "env"), "utf8");
   const after = films.run(["after", "--out", films.out], { env: { RUSTFLAGS: "-C x", CARGO_INCREMENTAL: "1", CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C y", CARGO_PROFILE_DEV_DEBUG: "0" } });
@@ -205,7 +205,7 @@ test("both sides build with the same flags, and files the before build left olde
   assert.equal(before, "CARGO_INCREMENTAL=0\nCARGO_PROFILE_CI_PACKAGE_OPT_LEVEL=2\n");
   assert.equal(readFileSync(join(films.dir, "env"), "utf8"), before);
   const fresh = (path) => answer(`print(json.dumps(pathlib.Path(${JSON.stringify(join(films.repo, path))}).stat().st_mtime > 1600000000))`);
-  assert.deepEqual([fresh("source"), fresh("scripts/build/linux/build-gpui.sh")], [true, false]);
+  assert.deepEqual([fresh("source"), fresh("scripts/build/linux/build.sh")], [true, false]);
   assert.match(after.stderr, /isn't kept, because it read files unknown/, "cargo has to say what it read");
 });
 
@@ -359,14 +359,14 @@ test("the workflow keeps only a before build this run made, and a missing one do
 test("a build that hangs is stopped with everything it started, says what was running and keeps nothing", (t) => {
   const films = lab(t);
   const pid = join(films.dir, "helper.pid");
-  writeFileSync(join(films.repo, "scripts/build/linux/build-gpui.sh"), `#!/bin/bash\nsleep 600 & echo $! > "${pid}"\nwait\n`, { mode: 0o755 });
+  writeFileSync(join(films.repo, "scripts/build/linux/build.sh"), `#!/bin/bash\nsleep 600 & echo $! > "${pid}"\nwait\n`, { mode: 0o755 });
   const hung = python(`film.system = lambda: tuple(${JSON.stringify(UBUNTU)})\nfilm.LONGEST_STEP = 2\nsys.argv = ["film-linux-app", "after", "--out", ${JSON.stringify(films.out)}]\nsys.exit(film.main())`, {
     file: join(films.repo, "scripts/dev/agent/film-linux-app"),
     env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: films.dir, AGENT_DOWNLOADS: join(films.dir, "downloads"), CARGO_TARGET_DIR: join(films.dir, "target") },
   });
   assert.equal(hung.status, 1, hung.stderr);
   assert.match(hung.stderr, /still running after 2 s[^]*sleep 600/);
-  assert.match(hung.stderr, /film-linux-app: scripts\/build\/linux\/build-gpui\.sh app-lib --cpu was stopped after 2 seconds/);
+  assert.match(hung.stderr, /film-linux-app: scripts\/build\/linux\/build\.sh app-lib --cpu was stopped after 2 seconds/);
   const state = spawnSync("ps", ["-o", "stat=", "-p", readFileSync(pid, "utf8").trim()], { encoding: "utf8" }).stdout.trim();
   assert.ok(!state || state.startsWith("Z"), `its helper still runs: ${state}`);
   assert.equal(existsSync(films.out), false);
@@ -476,7 +476,7 @@ test("an after build isn't kept or reused when its name wouldn't tell what is in
 });
 
 test("the build scripts use nothing from the film folders on CI, because a change there doesn't build the app again", () => {
-  const builders = ["scripts/build/build-gpui-macos.sh", "scripts/build/linux/build-gpui.sh", "scripts/build/linux/app_symbols.py", "scripts/lib/cargo-path.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/releases.sh", "engine/engine-key.sh", "scripts/release/gpui-premain-dylibs.mjs", "scripts/build/ubo/seed.mjs"];
+  const builders = ["scripts/build/macos.sh", "scripts/build/linux/build.sh", "scripts/build/linux/app_symbols.py", "scripts/lib/cargo-path.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/releases.sh", "engine/engine-key.sh", "scripts/release/premain-dylibs.mjs", "scripts/build/ubo/seed.mjs"];
   const uses = builders.flatMap((path) => readFileSync(join(root, path), "utf8").split("\n").filter((line) => !line.startsWith("  ") || line.includes("$repo") || line.includes("$root")).filter((line) => /(^|[\s"'/])(scripts\/dev\/agent|\.agents|film)\//.test(line)).map((line) => line.trim()));
   assert.deepEqual(uses, ['[[ -z "${CI:-}" && -x "$repo/scripts/dev/agent/locked" ]] && slot=("$repo/scripts/dev/agent/locked" cargo --wait 1500 --)']);
 });

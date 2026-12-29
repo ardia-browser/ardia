@@ -23,7 +23,7 @@ if [[ "$HOLD_AT" == "$step" ]]; then
   done
 fi
 case "$step" in
-  tree) echo "ardia-mobile v0.1.0 ($PWD/crates/ardia-mobile)" ;;
+  tree) echo "mobile v0.1.0 ($PWD/crates/mobile)" ;;
   rustc)
     case "$(uname -s)" in Darwin) name=libardia_mobile.dylib ;; *) name=libardia_mobile.so ;; esac
     lib="$CARGO_TARGET_DIR/debug/$name"
@@ -74,7 +74,7 @@ function sandbox(t, { script, folder = "checkout", target, inputs = [] } = {}) {
   }
   if (script) writeFileSync(join(checkout, SCRIPT), script);
   chmodSync(join(checkout, SCRIPT), 0o755);
-  for (const file of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/ardia-mobile/src/lib.rs"]) {
+  for (const file of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/mobile/src/lib.rs"]) {
     mkdirSync(dirname(join(checkout, file)), { recursive: true });
     writeFileSync(join(checkout, file), "");
   }
@@ -260,7 +260,7 @@ test("a checkout path is plain text, so any change to a crate or another input s
     await finishes(box.build("a"));
     assert.equal(readFileSync(join(box.module, "core/stamps/inputs"), "utf8"), "out-d/words.txt\n", folder);
     assert.match((await finishes(box.build("b"))).stdout, /up to date/, folder);
-    for (const [label, file] of [["c", join(box.checkout, "crates/ardia-mobile/src/lib.rs")], ["d", words]]) {
+    for (const [label, file] of [["c", join(box.checkout, "crates/mobile/src/lib.rs")], ["d", words]]) {
       writeFileSync(file, `changed for ${label}`);
       assert.doesNotMatch((await finishes(box.build(label))).stdout, /up to date/, `${folder}: ${file} changed`);
       assert.match((await finishes(box.build(`${label}2`))).stdout, /up to date/, folder);

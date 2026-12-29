@@ -27,7 +27,7 @@ as Chromium's own tools/pgo/generate_profile.py runs them):
                 navigation, back/forward, wheel scrolling, typing, DOM building and sorting, style and layout
                 churn, JSON, canvas and history.pushState, the same sequence every run
 
-  --app <path>           the instrumented Ardia bundle (build-gpui-macos.sh --framework <out/PGO_Instrument_arm64
+  --app <path>           the instrumented Ardia bundle (macos.sh --framework <out/PGO_Instrument_arm64
                          framework>); refused unless one of its frameworks carries __llvm_prf_cnts, and never in
                          /Applications
   --profraw-dir <dir>    raw profiles, one folder per workload, and each workload's merged <workload>.profdata;
@@ -225,7 +225,7 @@ export function appProblem(app) {
     if (r.error) return `otool couldn't read ${binary}: ${r.error.message} (training runs on macOS)`;
     if (r.status === 0 && hasProfileCounters(r.stdout)) return null;
   }
-  return `no framework in ${app} is instrumented (no __llvm_prf_cnts): bundle the --pgo-phase 1 framework with build-gpui-macos.sh --framework`;
+  return `no framework in ${app} is instrumented (no __llvm_prf_cnts): bundle the --pgo-phase 1 framework with macos.sh --framework`;
 }
 
 export function dirProblem(dir) {

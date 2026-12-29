@@ -34,7 +34,7 @@ no-op host callback or the preload will measure only parsing. To test a specific
 commit and `SCRATCH` to a short private directory outside the suite checkout.
 
 ```
-git show "$BASE:crates/ardia-engine/src/page_script.js" > "$SCRATCH/preload.js"
+git show "$BASE:crates/engine/src/page_script.js" > "$SCRATCH/preload.js"
 printf '\n(() => {});\n' >> "$SCRATCH/preload.js"
 node scripts/perf/desktop/speedometer.mjs run --suite "$SUITE" --out "$SCRATCH/out" --rounds 6 \
   --app "ardia-main=$MAIN" --app "ardia-candidate=$CANDIDATE" --app "ardia-tier=$CANDIDATE" \
@@ -311,7 +311,7 @@ ArdiaCore's script readiness waits. It deserves its own page-load measurement.
 
 ## What was ruled out
 
-- **Ardia's page script.** ArdiaCore runs the host's page script (`crates/ardia-engine/src/page_script.js`, 128 KB)
+- **Ardia's page script.** ArdiaCore runs the host's page script (`crates/engine/src/page_script.js`, 128 KB)
   in the main world of every frame, and every Speedometer suite runs in an iframe. Priced by running the same
   script in every frame of Helium (`--preload`, a no-op `post`), six rounds interleaved on session 1's harness: 81.04 with it against
   81.01 without (sd 0.27 and 0.21), and the same renderer CPU. Its capture listeners return early for untrusted
@@ -408,7 +408,7 @@ scripts/dev/agent/engine-build --out-dir PGO_Instrument_arm64 --pgo-phase 1 --pr
 scripts/dev/agent/engine-build --out-dir PGO_Instrument_arm64 --pgo-phase 1
 
 # 2. Instrumented Ardia, and the llvm-profdata that matches the tree's clang
-scripts/build/build-gpui-macos.sh --release --out $PGO/apps/instrumented \
+scripts/build/macos.sh --release --out $PGO/apps/instrumented \
   --framework "$SRC/out/PGO_Instrument_arm64/Chromium Framework.framework"
 node scripts/perf/desktop/pgo-train.mjs fetch-llvm
 
@@ -424,9 +424,9 @@ node scripts/perf/desktop/pgo-train.mjs run --app $PGO/apps/instrumented/Ardia.a
 #    about 5 h), and an Ardia for each
 scripts/dev/agent/engine-build --print-args
 scripts/dev/agent/engine-build
-scripts/build/build-gpui-macos.sh --release --out $PGO/apps/main --local-engine
+scripts/build/macos.sh --release --out $PGO/apps/main --local-engine
 scripts/dev/agent/engine-build --out-dir PGO_Optimized_arm64 --pgo-phase 2 --pgo-data $PGO/ardia.profdata
-scripts/build/build-gpui-macos.sh --release --out $PGO/apps/optimized \
+scripts/build/macos.sh --release --out $PGO/apps/optimized \
   --framework "$SRC/out/PGO_Optimized_arm64/Chromium Framework.framework"
 
 # 5. Interleaved Speedometer 3.1: main's engine, the trained one, Chrome and Helium
@@ -442,7 +442,7 @@ args, so step 4 starts with `--print-args`, which must report that it matches `o
 says the file differs, refresh it with `engine/patches/build/02-gn-args.sh --apply` under the chromium lock before building, or
 the comparison measures more than the profile. Ardia passes
 `--no-sandbox` and `--disable-features` from its command line to the engine unchanged
-(`crates/ardia-engine/src/launch.rs` refuses only `user-data-dir`, test-only and field-trial seed switches), and its
+(`crates/engine/src/launch.rs` refuses only `user-data-dir`, test-only and field-trial seed switches), and its
 helpers inherit `LLVM_PROFILE_FILE`. Keep `ardia.profdata` where it is: `args.gn` names it by absolute path, so the optimized out dir rebuilds from it. The
 trained engine ships only if `ardia-pgo` beats `ardia-main` beyond the paired run-to-run interval with no Speedometer
 suite slower, no JetStream or MotionMark regression past their own spread, and no regression in the browsing perf

@@ -254,7 +254,7 @@ export async function preflight({ version, mode = "release", feed, feedOut, valu
     else fail(history.error?.message || history.stderr.trim() || `couldn't check official plugin history for v${version}`);
   }
 
-  const plistPath = join(root, "crates/ardia-app/resources/Info.plist");
+  const plistPath = join(root, "crates/app/resources/Info.plist");
   const plist = existsSync(plistPath) ? readFileSync(plistPath, "utf8") : "";
   const shortVersion = plistString(plist, "CFBundleShortVersionString");
   const bundleVersion = plistString(plist, "CFBundleVersion");

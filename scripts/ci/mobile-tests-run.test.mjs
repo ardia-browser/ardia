@@ -8,7 +8,6 @@ const POLICY_TEST = `${SHARED_TESTS}com/ardia/research/ResearchAddressPolicyTest
 const DEBUG_ONLY_TEST = "apps/android/app/src/testDebug/kotlin/com/ardia/android/MainThreadPolicyKeepsAndroidsOwnTest.kt";
 const NOT_RUN = {
   "mobile/shared/android/src/androidTest/": { files: 26, why: "needs a device, #13260" },
-  "packages/sync/tests/": { files: 12, why: "tests the Swift sync core no app links, #13153" },
 };
 const MOST_UNCOMPILED = 70;
 
@@ -60,11 +59,11 @@ test("a new test file in no list is reported", () => {
 });
 
 test("a boundary row citing a test CI doesn't run is reported on every platform", () => {
-  const crate = "crates/ardia-demo/src/lib.rs";
+  const crate = "crates/demo/src/lib.rs";
   const vendored = "third_party/gpui/gpui_demo/src/lib.rs";
   const patched = "third_party/gpui/gpui_wgpu/src/demo.rs";
   assert.ok(repo.read("Cargo.toml").includes('"third_party/gpui/gpui_wgpu"'), "named in the manifest, but not a member");
-  const texts = { [patched]: "#[test]\nfn unlisted() {}\n", [crate]: "#[test]\nfn unlisted() {}\n", [vendored]: "#[test]\nfn unlisted() {}\n", "third_party/gpui/gpui_windows/src/demo.rs": "#[test]\nfn kept() {}\n", "crates/ardia-shell/src/demo.rs": "#[test]\n#[ignore]\nfn skipped() {}\n\n#[test]\nfn kept() {}\n\nfn guard() {}\n" };
+  const texts = { [patched]: "#[test]\nfn unlisted() {}\n", [crate]: "#[test]\nfn unlisted() {}\n", [vendored]: "#[test]\nfn unlisted() {}\n", "third_party/gpui/gpui_windows/src/demo.rs": "#[test]\nfn kept() {}\n", "crates/shell/src/demo.rs": "#[test]\n#[ignore]\nfn skipped() {}\n\n#[test]\nfn kept() {}\n\nfn guard() {}\n" };
   const unhooked = "mobile/shared/ios/Demo/Tests/DemoTests/DemoTests.swift";
   const demo = { ...repo, files: [...repo.files, unhooked], read: (path) => texts[path] ?? repo.read(path) };
   const cited = (check) => boundaryTestsNothingRuns([{ id: "demo:row", checks: [check] }], demo).length === 1;
@@ -75,7 +74,7 @@ test("a boundary row citing a test CI doesn't run is reported on every platform"
     `${crate}#unlisted`,
     `${vendored}#unlisted`,
     `${patched}#unlisted`,
-    "crates/ardia-shell/src/demo.rs#skipped",
+    "crates/shell/src/demo.rs#skipped",
     "engine/windows/tests/webui_policy_test.cc#a",
     "engine/linux/tests/nobody_names_this_test.cc",
     "apps/browser/src/nobody.test.mjs",
@@ -83,12 +82,12 @@ test("a boundary row citing a test CI doesn't run is reported on every platform"
   for (const check of [
     `${LOGIN_TEST}#hostileRecordsNeverReachTheIndex`,
     "apps/ios/ArdiaUI/Tests/ArdiaWebTests/MediaReporterTests.swift#a",
-    "crates/ardia-shell/src/demo.rs#kept",
+    "crates/shell/src/demo.rs#kept",
     "third_party/gpui/gpui_windows/src/demo.rs#kept",
-    "crates/ardia-shell/src/demo.rs#guard",
+    "crates/shell/src/demo.rs#guard",
     "engine/windows/tests/profile_op_policy_test.cc",
     "engine/linux/tests/test_hand_off.py#a",
     "engine/linux/tests/page_messages_test.cc",
-    "tools/checks/gpui-invariants.test.mjs",
+    "tools/checks/invariants.test.mjs",
   ]) assert.ok(!cited(check), `${check} runs in CI`);
 });

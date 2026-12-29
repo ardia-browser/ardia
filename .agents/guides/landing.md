@@ -31,7 +31,7 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
    - a PR that changes UI files shows it: its description embeds or links a before/after video, or before and after
      screenshots. No label waives it. See [Visual proof](#visual-proof) below;
    - a PR that adds or moves visible desktop UI chrome (`div`/`svg`/`img`, `Icon::`, pill/border/shadow shapes) or
-     Settings controls/rows in `crates/ardia-ui/src/` or `crates/ardia-theme/src/` (`.github/land/ui-surface.cjs`)
+     Settings controls/rows in `crates/ui/src/` or `crates/theme/src/` (`.github/land/ui-surface.cjs`)
      carries the `ui-approved` label regardless of `bug` labels or external PR scope. Pure bug fixes, color/layout
      tweaks, cross-file helper refactors with net zero additions, and pure removals/reverts pass without `ui-approved`.
      That never exempts a change under golden rules 3 to 5, which the gate doesn't check: see `ui-approved` under
@@ -158,7 +158,7 @@ visual proof in the description) and GitHub's rendered HTML description (`bodyHT
 description re-checks it. A file list GitHub can't page to the end (no cursor, a cursor that doesn't move, or a
 changed total count) waits instead of passing.
 
-- **UI files.** `crates/ardia-ui/src/**` and `crates/ardia-theme/src/**` Rust;
+- **UI files.** `crates/ui/src/**` and `crates/theme/src/**` Rust;
   `apps/ios` and `apps/android` source, layouts and images; `apps/site/src/**` pages, components,
   styles, scripts and assets; `packages/shaders` `src` (except generated native types), `assets` and `windows`
   source, pages and images. Android XML counts only under UI resource directories (`res/layout*`, `drawable*`,
@@ -166,7 +166,7 @@ changed total count) waits instead of passing.
   count (`tests/`, `test/`, `__tests__/`, `__snapshots__/`, `androidTest/`, `tests.rs`, `*_test.rs`, `*.test.*`,
   `*.spec.*`, `*Tests.swift`, `*Test.kt`), and neither do JSON data, docs, phone scripts and config (`res/xml/` backup
   rules, the manifest), the site's release notes and `data/*.json`, or its `.txt`/`.xml` endpoints. Every other directory
-  (`crates/ardia-state`, `engine/`, `scripts/`, `.github/`) needs no proof.
+  (`crates/state`, `engine/`, `scripts/`, `.github/`) needs no proof.
 - **What counts.** The gate scans GitHub's rendered `bodyHTML`, ignoring `<pre>`, `<code>`, and HTML comments, so
   unused link reference definitions and code blocks never count while reference-style images and `alt` text do. Only
   HTTPS links on GitHub's user-attachment hosts (`github.com/user-attachments/assets/...`,
@@ -203,7 +203,7 @@ request activity, so during a quiet stretch with no PR events the board can stil
      "added": "2026-11-30", "expires": "2026-12-14" }]
   ```
 - **JSON-only conflicts.** A trusted, same-repository branch whose only conflicts are in
-  `crates/ardia-ui/src/settings/whats_sent.json` or `tools/checks/security/boundaries.json` gets `main` merged in by `.github/land/json-merge.cjs`. That three-way merge
+  `crates/ui/src/settings/whats_sent.json` or `tools/checks/security/boundaries.json` gets `main` merged in by `.github/land/json-merge.cjs`. That three-way merge
   takes keys and list items both sides added, and stops on a key both sides changed. The push uses the ardia-agents
   App token so CI runs on it, and leaves a note: pull before your next push (`git pull --no-rebase`).
 - **Stalled PRs.** A team PR that has been quiet for 30 minutes and isn't landing gets the `stalled` label and one

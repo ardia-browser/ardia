@@ -9,7 +9,7 @@ const V8_HIGH_PRIORITY_THREADS = [
   "V8ConcurrentMaglevHighPriorityThreads",
   "V8ConcurrentMarkingHighPriorityThreads",
 ];
-const OPTIMIZED_PAGE_SCRIPTS = ["crates/ardia-engine/src/page_script.js", "engine/ios/page_script.js"];
+const OPTIMIZED_PAGE_SCRIPTS = ["crates/engine/src/page_script.js", "engine/ios/page_script.js"];
 
 function cppString(source, name) {
   const start = source.indexOf(name);
@@ -29,7 +29,7 @@ function features(list) {
 }
 
 test("macOS, Linux and Windows each enable all four V8 high-priority concurrent thread features", () => {
-  const mac = read("../../../crates/ardia-engine/src/launch.rs");
+  const mac = read("../../../crates/engine/src/launch.rs");
   const macList = mac.match(/const ENABLED_FEATURES: &str = "([^"]*)"/s)[1].replace(/\\\n/g, "");
   const linux = read("../../../engine/linux/src/ardia/core/ac_launch_switches_linux.cc");
   const windows = read("../src/ardia/win/launch_features.h");
@@ -56,7 +56,7 @@ test("every Windows browser launch path merges the V8 high-priority thread featu
 
 test("macOS, Linux and Windows each disable MemoryMeasurementInFreezingPolicy by default while honoring explicit enables", () => {
   const feature = "MemoryMeasurementInFreezingPolicy";
-  const mac = read("../../../crates/ardia-engine/src/launch.rs");
+  const mac = read("../../../crates/engine/src/launch.rs");
   const macList = mac.match(/const DISABLED_FEATURES: &str = "([^"]*)"/s)[1].replace(/\\\n/g, "");
   const linux = read("../../../engine/linux/src/ardia/core/ac_launch_switches_linux.cc");
   const windows = read("../src/ardia/win/launch_features.h");
@@ -81,7 +81,7 @@ test("macOS, Linux and Windows each disable MemoryMeasurementInFreezingPolicy by
 
 test("macOS, Linux and Windows each parse passkey CBOR and chunked replies in Rust, and none turns on the Rust image decoders", () => {
   const parsers = ["UseRustCborParser", "UseRustCborWriter", "HttpChunkedDecoderInRust"];
-  const mac = read("../../../crates/ardia-engine/src/launch.rs");
+  const mac = read("../../../crates/engine/src/launch.rs");
   const linux = read("../../../engine/linux/src/ardia/core/ac_launch_switches_linux.cc");
   const windows = read("../src/ardia/win/launch_features.h");
   const main = read("../src/ardia/win/main.cc");

@@ -15,8 +15,8 @@ test("every view of ours that takes keys is one the language keys are handled fo
   const takesKeys = [mac, "crates"].flatMap((dir) => files(dir, (path) => path.endsWith(".rs") && !/tests?\.rs$/.test(path)))
     .filter((path) => /(?:sel!|method)\(keyDown:\)/.test(production(read(path))));
   assert.deepEqual(takesKeys.toSorted(), [
-    "crates/ardia-webkit/src/page/macos/webview.rs",
-    "crates/ardia-webkit/src/page_safety.rs",
+    "crates/webkit/src/page/macos/webview.rs",
+    "crates/webkit/src/page_safety.rs",
     `${mac}/window.rs`,
     `${mac}/window/native_views.rs`,
   ], "hand these keys to AppKit in the new view too (fast/input_mode_key.rs), then list its file here");

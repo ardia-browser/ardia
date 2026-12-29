@@ -606,7 +606,7 @@ class LaunchSwitchTests(unittest.TestCase):
     @classmethod
     def other_launchers(cls):
         if not hasattr(cls, 'launchers'):
-            for source in (REPO / 'crates/ardia-engine/src/launch.rs', REPO / 'crates/ardia-engine/src/launch'):
+            for source in (REPO / 'crates/engine/src/launch.rs', REPO / 'crates/engine/src/launch'):
                 (cls.root / source.name).symlink_to(source)
             rust = cls.root / 'mac'
             subprocess.run(['rustc', '--edition=2024', '-Adead_code', '-Ccodegen-units=1', '-', '-o', rust],

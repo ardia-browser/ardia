@@ -45,16 +45,14 @@ export function workspacePackages(root, workspace) {
     if (!name) continue;
     const beforeDev = text.split(/^\[(?:target\.[^\n]*\.)?dev-dependencies\b[^\n]*\]/m);
     const shipped = [beforeDev[0], ...beforeDev.slice(1).map((part) => part.slice(Math.max(0, part.search(/^\[/m))))].join("\n");
-    const dependencies = [...shipped.matchAll(/^((?:ardia|gpui)[\w-]*)(?:\.workspace)?\s*=/gm)].map((match) => match[1]);
+    const dependencies = [...shipped.matchAll(/^([\w-]+)(?:\.workspace)?\s*=/gm)].map((match) => match[1]);
     packages.set(name, { name, directory: posix.dirname(manifest), dependencies });
   }
   return packages;
 }
 
 function suitePackages(suite, root) {
-  const local = workspacePackages(root, suite.workspace ?? ".");
-  const shared = workspacePackages(root, "packages/core-rs");
-  return new Map([...shared, ...local]);
+  return workspacePackages(root, suite.workspace ?? ".");
 }
 
 function closure(names, packages) {
@@ -96,8 +94,7 @@ export function suiteHarnesses(suite, root = REPO) {
     return reachableHarnesses(root, `${found.directory}/src/lib.rs`, cfg).harnesses;
   });
   const directories = closure(suite.packages, packages).map((found) => `${found.directory}/`);
-  const workspaces = [".", "packages/core-rs"].filter((workspace) => workspace === (suite.workspace ?? ".") || directories.some((directory) => directory.startsWith(`${workspace}/`)));
-  const inputs = workspaces.flatMap((workspace) => ["Cargo.toml", "Cargo.lock"].map((file) => posix.join(workspace, file)));
+  const inputs = ["Cargo.toml", "Cargo.lock"];
   return { ...dividePart(suite, harnesses, root), inputs, directories };
 }
 
@@ -114,7 +111,7 @@ export function checkCoverage(root = REPO, files = trackedFiles(root)) {
   for (const { file, fn, at } of declared) {
     if (!covered.has(`${file}@${at}`)) {
       problems.push(
-        `${file}: proof ${fn} is in no suite, so nothing ever runs it. Add its crate or file to ${REGISTRY}, or include the module from crates/ardia-app/proofs/lib.rs`,
+        `${file}: proof ${fn} is in no suite, so nothing ever runs it. Add its crate or file to ${REGISTRY}, or include the module from crates/app/proofs/lib.rs`,
       );
     }
   }

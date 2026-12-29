@@ -7,20 +7,20 @@ Usage: scripts/build/dev-run.sh [options]
 
 Builds the dev Ardia and runs it from a persistent bundle, <target>/dev-app/Ardia.app, that is assembled
 and signed once per key and then only has its executable swapped:
-  cold (no bundle, or its .dev-bundle-key is stale): scripts/build/build-gpui-macos.sh --skip-build --dev-fast
+  cold (no bundle, or its .dev-bundle-key is stale): scripts/build/macos.sh --skip-build --dev-fast
        clones Chromium Framework.framework copy-on-write, caches the icons in <target>/gpui-app-icon and signs
        the bundle once; the key is <engine key>:<Info.plist sha256>:<entitlements sha256>
   warm (every run): Contents/MacOS/ardia is a hard link to the cargo binary, swapped in with ln and mv -f
        whenever it is another file, so current_exe() stays inside Ardia.app and the linker's ad hoc signature
        is kept; with --entitlements it is a copy-on-write clone signed with Ardia.entitlements instead
-The key is rebuilt when Info.plist, Ardia.entitlements, scripts/build/build-gpui-macos.sh, the prebuilt engine table
+The key is rebuilt when Info.plist, Ardia.entitlements, scripts/build/macos.sh, the prebuilt engine table
 or engine/patches/series is newer than it, when the ArdiaCore.h the app builds with ($ARDIACORE_HEADER_DIR, or the
 repository's) isn't the one the bundle was made with, when ARDIACORE_ALLOW_PUBLIC_MISMATCH=1 made the bundle and is
 no longer set, when the bundled engine is gone, or with --rebundle. The engine is then picked again, so one built with
 another ArdiaCore.h is never kept.
 
 Builds link with -C link-arg=-Wl,-no_deduplicate (dev only; release builds keep deduplication), use
-[profile.dev-fast] when Cargo.toml has it and the ardia-app dev-dylib feature when it exists (ardia-app's
+[profile.dev-fast] when Cargo.toml has it and the app dev-dylib feature when it exists (app's
 build.rs bakes the Frameworks, Rust toolchain and target rpaths), symlinking libardia_dev_dylib.dylib into
 Contents/Frameworks.
 
@@ -30,7 +30,7 @@ Options:
   --cranelift          Compile workspace crates with Cranelift and dependencies with LLVM
                        (cargo +nightly -Zcodegen-backend into <target>/cranelift); needs the nightly toolchain
                        with rustc-codegen-cranelift-preview
-  --no-dylib           Link statically even when ardia-app has a dev-dylib feature
+  --no-dylib           Link statically even when app has a dev-dylib feature
   --entitlements       Swap in a copy signed with Ardia.entitlements (camera, microphone, location prompts)
                        instead of the hard link
   --skip-build         Swap in the binary that's already built
@@ -124,10 +124,10 @@ framework_record="$out/.dev-bundle-framework"
 header_record="$out/.dev-bundle-header"
 mismatch_record="$out/.dev-bundle-mismatch"
 header="${ARDIACORE_HEADER_DIR:-$repo/engine/core/src/ardia/core/public}/ArdiaCore.h"
-resources="$repo/crates/ardia-app/resources"
+resources="$repo/crates/app/resources"
 entitlements_file="$resources/Ardia.entitlements"
 
-app_manifest_path="$repo/crates/ardia-app/Cargo.toml"
+app_manifest_path="$repo/crates/app/Cargo.toml"
 facts="$out/.dev-build-facts"
 wanted="$hot_reload $dylib"
 profile=""
@@ -168,7 +168,7 @@ bundle_current() {
   cmp -s "$header" "$header_record" || return 1
   [[ ! -e "$mismatch_record" || "${ARDIACORE_ALLOW_PUBLIC_MISMATCH:-}" == 1 ]] || return 1
   local input
-  for input in "$resources/Info.plist" "$entitlements_file" "$repo/scripts/build/build-gpui-macos.sh" \
+  for input in "$resources/Info.plist" "$entitlements_file" "$repo/scripts/build/macos.sh" \
     "$repo/engine/prebuilt/macos-arm64.tsv" "$repo/engine/patches/series"; do
     [[ ! "$input" -nt "$stamp" ]] || return 1
   done
@@ -184,7 +184,7 @@ sha256() {
 }
 
 build() {
-  [[ "$(uname -m)" == arm64 ]] || fail "dev-run links for Apple Silicon; use scripts/build/build-gpui-macos.sh on an Intel Mac"
+  [[ "$(uname -m)" == arm64 ]] || fail "dev-run links for Apple Silicon; use scripts/build/macos.sh on an Intel Mac"
   local features=() cargo_cmd=(cargo) codegen=() unset_flags=() bootstrap=() link deployment="" line
   if [[ $hot_reload -eq 1 ]]; then
     features+=(--features "$hot_feature")
@@ -205,7 +205,7 @@ build() {
     local section="${profile/debug/dev}"
     cargo_cmd=(cargo +nightly -Zcodegen-backend)
     codegen=(--config "profile.$section.codegen-backend=\"cranelift\"" --config "profile.$section.package.\"*\".codegen-backend=\"llvm\"")
-    [[ $use_dylib -eq 0 ]] || codegen+=(--config "profile.$section.package.ardia-dev-dylib.codegen-backend=\"llvm\"")
+    [[ $use_dylib -eq 0 ]] || codegen+=(--config "profile.$section.package.dev-dylib.codegen-backend=\"llvm\"")
   fi
   while IFS= read -r line; do
     [[ "$line" == ARDIA_MIN_MACOS=* ]] && deployment="${line#ARDIA_MIN_MACOS=}"
@@ -225,13 +225,13 @@ build() {
   local described="$profile"
   [[ ${#features[@]} -eq 0 ]] || described="$described, ${features[*]}"
   [[ $cranelift -eq 0 ]] || described="$described, cranelift"
-  say "building ardia-app ($described)"
+  say "building app ($described)"
   ${slot[@]+"${slot[@]}"} env ${unset_flags[@]+"${unset_flags[@]}"} \
     CARGO_TARGET_DIR="$build_target" ${bootstrap[@]+"${bootstrap[@]}"} \
     CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:+$CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS }$link" \
     ARDIA_LINK_CHROMIUM_FRAMEWORK="$framework/Chromium Framework" \
     MACOSX_DEPLOYMENT_TARGET="$deployment" \
-    "${cargo_cmd[@]}" build -p ardia-app --bin ardia --features bin ${profile_flags[@]+"${profile_flags[@]}"} \
+    "${cargo_cmd[@]}" build -p app --bin ardia --features bin ${profile_flags[@]+"${profile_flags[@]}"} \
     ${features[@]+"${features[@]}"} ${codegen[@]+"${codegen[@]}"} --manifest-path "$repo/Cargo.toml"
 }
 
@@ -239,7 +239,7 @@ assemble() {
   local engine_key bundler_flags=(--skip-build --dev-fast --framework "$framework" --out "$out")
   [[ $hot_reload -eq 0 ]] || bundler_flags+=(--profile dev-hot)
   say "assembling and signing $app once"
-  CARGO_TARGET_DIR="$build_target" bash "$repo/scripts/build/build-gpui-macos.sh" "${bundler_flags[@]}"
+  CARGO_TARGET_DIR="$build_target" bash "$repo/scripts/build/macos.sh" "${bundler_flags[@]}"
   engine_key="$("$repo/engine/engine-key.sh" --platform macos HEAD 2>/dev/null)" || engine_key=unknown
   printf '%s\n' "$framework" >"$framework_record"
   cp -f "$header" "$header_record"
@@ -281,7 +281,7 @@ if ! bundle_current; then
     [[ ! -f "$header_record" || "$bin" -nt "$header_record" ]] || cmp -s "$header" "$header_record" \
       || fail "$bin was built with another ArdiaCore.h than $header; drop --skip-build"
   fi
-  framework="$(bash "$repo/scripts/build/build-gpui-macos.sh" --print-framework)" || fail "couldn't resolve Chromium Framework.framework"
+  framework="$(bash "$repo/scripts/build/macos.sh" --print-framework)" || fail "couldn't resolve Chromium Framework.framework"
 fi
 [[ $skip_build -eq 1 ]] || build
 if ! bundle_current; then

@@ -114,7 +114,7 @@ class PageShortcutsTests(unittest.TestCase):
         self.assertIn('event.Set("key", observer->key());', dispatch)
         self.assertIn('event.Set("shortcut", std::move(payload));', dispatch)
         self.assertIn('Emit("bridge", std::move(event));', dispatch)
-        bridge_event = (REPO / 'crates/ardia-engine/src/bridge_event.rs').read_text()
+        bridge_event = (REPO / 'crates/engine/src/bridge_event.rs').read_text()
         self.assertIn('"extensionActionShortcut" => EngineEvent::ExtensionActionShortcut {', bridge_event)
         self.assertIn('shortcut: object(event, "shortcut")', bridge_event)
 

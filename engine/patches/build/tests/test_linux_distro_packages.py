@@ -522,7 +522,7 @@ class PackageManagerMarkerTests(unittest.TestCase):
         self.assertIn(line, (ARCH / 'PKGBUILD').read_text())
 
     def test_the_app_reads_the_marker_the_packages_write(self):
-        reader = (REPO / 'crates/ardia-app/src/linux_update_kind.rs').read_text()
+        reader = (REPO / 'crates/app/src/linux_update_kind.rs').read_text()
         self.assertIn(f'pub const MARKER_NAME: &str = "{formats.PACKAGE_MANAGER_MARKER}";', reader)
         for manager in formats.PACKAGE_MANAGERS:
             self.assertIn(f'"{manager}" => ', reader)

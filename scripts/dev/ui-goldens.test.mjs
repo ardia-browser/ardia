@@ -24,10 +24,10 @@ function linuxPlatformFeatures(manifest) {
 }
 
 test("a Linux build of the pictures has the features that draw text", () => {
-  const manifest = readFileSync(new URL("../../crates/ardia-ui/Cargo.toml", import.meta.url), "utf8");
+  const manifest = readFileSync(new URL("../../crates/ui/Cargo.toml", import.meta.url), "utf8");
   const features = linuxPlatformFeatures(manifest);
   for (const feature of ["wayland", "x11"]) {
-    assert.ok(features.includes(feature), `ardia-ui's tests don't ask for ${feature} on Linux; with neither wayland nor x11, GPUI draws no text there`);
+    assert.ok(features.includes(feature), `ui's tests don't ask for ${feature} on Linux; with neither wayland nor x11, GPUI draws no text there`);
   }
   assert.deepEqual(linuxPlatformFeatures(manifest.replaceAll(/\r?\n/g, "\r\n")), features, "Windows line endings read the same");
   assert.deepEqual(linuxPlatformFeatures('[dev-dependencies]\ngpui_platform = { features = ["wayland"] } # once features = ["x11"]\n'), ["wayland"], "a comment asks for nothing");
@@ -50,9 +50,9 @@ test("the review page shows before, after and diff, and marks a new image", (t) 
 
 test("accepting an artifact replaces only that OS's references", (t) => {
   const root = scratch(t, "ui-goldens-linux", ["a.after.png", "a.before.png", "a.diff.png"]);
-  assert.deepEqual(acceptFrom(join(root, "ui-goldens-linux"), root), { accepted: ["crates/ardia-ui/tests/shots/goldens/linux/a.png"], removed: [] });
-  assert.equal(readFileSync(join(root, "crates/ardia-ui/tests/shots/goldens/linux/a.png"), "utf8"), "a.after.png");
-  assert.ok(!existsSync(join(root, "crates/ardia-ui/tests/shots/goldens/macos")));
+  assert.deepEqual(acceptFrom(join(root, "ui-goldens-linux"), root), { accepted: ["crates/ui/tests/shots/goldens/linux/a.png"], removed: [] });
+  assert.equal(readFileSync(join(root, "crates/ui/tests/shots/goldens/linux/a.png"), "utf8"), "a.after.png");
+  assert.ok(!existsSync(join(root, "crates/ui/tests/shots/goldens/macos")));
 });
 
 test("a folder that names no OS, or holds no images, is refused", (t) => {
@@ -64,7 +64,7 @@ test("a folder that names no OS, or holds no images, is refused", (t) => {
 
 test("accept replaces a planted symlink instead of writing through it", (t) => {
   const root = scratch(t, "ui-goldens-linux", ["a.after.png"]);
-  const references = join(root, "crates/ardia-ui/tests/shots/goldens/linux");
+  const references = join(root, "crates/ui/tests/shots/goldens/linux");
   mkdirSync(references, { recursive: true });
   writeFileSync(join(root, "victim"), "untouched");
   symlinkSync(join(root, "victim"), join(references, "a.png"));
@@ -76,8 +76,8 @@ test("accept replaces a planted symlink instead of writing through it", (t) => {
 test("accept refuses a linked folder, a linked image and an odd name", (t) => {
   const linked = scratch(t, "ui-goldens-linux", ["a.after.png"]);
   mkdirSync(join(linked, "elsewhere"));
-  mkdirSync(join(linked, "crates/ardia-ui/tests/shots/goldens"), { recursive: true });
-  symlinkSync(join(linked, "elsewhere"), join(linked, "crates/ardia-ui/tests/shots/goldens/linux"));
+  mkdirSync(join(linked, "crates/ui/tests/shots/goldens"), { recursive: true });
+  symlinkSync(join(linked, "elsewhere"), join(linked, "crates/ui/tests/shots/goldens/linux"));
   assert.throws(() => acceptFrom(join(linked, "ui-goldens-linux"), linked), /isn't a plain folder/);
   const named = scratch(t, "ui-goldens-linux", [".after.png"]);
   assert.throws(() => acceptFrom(join(named, "ui-goldens-linux"), named), /isn't a reference image name/);
@@ -88,7 +88,7 @@ test("accept refuses a linked folder, a linked image and an odd name", (t) => {
 
 function withReferences(t, names, files, obsolete) {
   const root = scratch(t, "ui-goldens-linux", files);
-  const references = join(root, "crates/ardia-ui/tests/shots/goldens/linux");
+  const references = join(root, "crates/ui/tests/shots/goldens/linux");
   mkdirSync(references, { recursive: true });
   for (const name of names) writeFileSync(join(references, `${name}.png`), "old");
   if (obsolete !== undefined) writeFileSync(join(root, "ui-goldens-linux/obsolete.txt"), obsolete);
@@ -97,7 +97,7 @@ function withReferences(t, names, files, obsolete) {
 
 test("a rename removes the old reference and leaves unchanged ones alone", (t) => {
   const { root, artifact, left } = withReferences(t, ["old-name", "older-name", "unchanged"], ["new-name.after.png"], "old-name\nolder-name");
-  const folder = "crates/ardia-ui/tests/shots/goldens/linux";
+  const folder = "crates/ui/tests/shots/goldens/linux";
   assert.deepEqual(acceptFrom(artifact, root), {
     accepted: [`${folder}/new-name.png`],
     removed: [`${folder}/old-name.png`, `${folder}/older-name.png`],

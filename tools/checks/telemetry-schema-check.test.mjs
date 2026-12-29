@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { checkEmitters, checkQuery, checkRepository, parseSchema } from "./telemetry-schema-check.mjs";
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-const manifest = read("crates/ardia-telemetry/schema.toml");
+const manifest = read("crates/telemetry/schema.toml");
 const schema = parseSchema(manifest);
 const queries = "infra/queries.sql";
 
@@ -50,7 +50,7 @@ test("renaming a real emitter cannot leave a plausible but stale manifest", () =
     ["app/src/telemetry_events/memory.rs", '"browser_mb"', '"browser_kb"', "perf_memory.browser_mb"],
     ["app/src/telemetry_events/launch.rs", '"main_ms"', '"main_time_ms"', "perf_launch.main_ms"],
   ]) {
-    assert.throws(() => checkEmitters(schema, (file) => file === `crates/ardia-${path}` ? read(file).replace(key, next) : read(file)),
+    assert.throws(() => checkEmitters(schema, (file) => file === `crates/${path}` ? read(file).replace(key, next) : read(file)),
       (error) => error.message.includes(`No emitter for ${expected}`) && error.message.includes("Undeclared emission"));
   }
 });

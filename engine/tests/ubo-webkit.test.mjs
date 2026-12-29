@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
-const converter = fileURLToPath(new URL("../../crates/ardia-app/resources/ubol-webkit.py", import.meta.url));
+const converter = fileURLToPath(new URL("../../crates/app/resources/ubol-webkit.py", import.meta.url));
 
 test("WebKit limits the X startup and Hotstar watch history exceptions to first-party requests in EasyPrivacy", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ubol-webkit-"));

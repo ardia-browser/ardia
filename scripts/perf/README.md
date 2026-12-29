@@ -278,7 +278,7 @@ era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on 
 7. **Clean up.** Afterwards, run `scripts/dev/agent/unregister-builds` and delete your out dir (keep
    `dist/<v>/bench/`: the next gate's control bundle and templates).
 8. **The GPUI app on either side.** native-bench tells the GPUI app by `ArdiaMacApp = gpui` in its Info.plist
-   (`gpui-driver.mjs`) and drives it through its control socket instead of the JS bench channel, so the same rows
+   (`driver.mjs`) and drives it through its control socket instead of the JS bench channel, so the same rows
    mean the same user-visible thing on both apps:
    - For hidden launches (`ARDIA_BACKGROUND=1`), acmark puts both processes in background mode after the pre-main
      mark and before AppKit starts. Older builds could briefly launch as ordinary apps until #16523. That changes
@@ -294,7 +294,7 @@ era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on 
      `IOSurface` as the layer's contents) and the Core Animation commit after it, as the React Native app's is its first
      React content and that commit. When a window never marks one, the bench keeps the app's log, its marks,
      `debug.windows` and, where the Mac allows it, a picture in `<out>/<label>/missing/`, and the verdict names that folder.
-   - GPUI runs the phases `GPUI_PHASES` in `gpui-driver.mjs` lists (launch, session and its parts, windows,
+   - GPUI runs the phases `GPUI_PHASES` in `driver.mjs` lists (launch, session and its parts, windows,
      throttle, churn, sample, prepare). native-bench refuses any other phase against it before it prepares or
      launches anything, and every phase writes `results.json` as it ends, so a phase that fails later never
      loses the earlier timings. `--seed big` gets the same GPUI setup as the one-tab template.
@@ -824,13 +824,13 @@ node scripts/perf/desktop/native-bench.mjs --app $AFTER --control $BEFORE \
   --only coldprofiles --runs 3 --launch-settle 10 --out $OUT/coldprofiles
 ```
 
-## GPUI app profiler (`crates/ardia-profile`)
+## GPUI app profiler (`crates/profile`)
 
 The GPUI app profiles itself all the time, in release too. Every number lives in fixed atomic log-bucket histograms
 (140 buckets, each at most a quarter as wide as its start, so p50/p90/p99 land within about 12%), about 48 KB in all;
 recording a sample is four relaxed atomics, never an allocation or a lock held across a frame. A presented frame costs
 about 26 ns of bookkeeping and an input sample about 6 ns, 0.0003% of an 8.3 ms frame (release, M4 mini:
-`cargo test --release -p ardia-profile -- --ignored --nocapture`).
+`cargo test --release -p profile -- --ignored --nocapture`).
 
 What it measures:
 - **Frames**, per window kind (`main`, `settings`, `onboarding`, `little`), from GPUI's `Window::on_frame_presented`
@@ -873,15 +873,15 @@ in ms for that hour, `input_<window>_<scroll|momentum|magnify>_count`, `_late` a
 `p95_ms`, `max_ms`); and `app_freeze` for a stall of 0.4 s or more (at most 5 a session) with `freeze_ms`,
 `wait`, `cause`, `uptime` and `activity`, the name of what was running. Nothing from before sharing was turned on is sent.
 
-To build without it, turn off `ardia-profile`'s default `enabled` feature; every call then compiles to nothing.
+To build without it, turn off `profile`'s default `enabled` feature; every call then compiles to nothing.
 
 ## GPUI strict mode (debug builds)
 
-Debug builds of the GPUI app also check themselves while they run (`crates/ardia-profile/src/strict.rs`). It is on by
+Debug builds of the GPUI app also check themselves while they run (`crates/profile/src/strict.rs`). It is on by
 default in debug and `ARDIA_STRICT=0` silences it: each finding is logged once per call site (frames once per window,
 again only when one is 1.5 times worse), so a normal session logs a handful of lines, and a check that has to be
 switched on is a check nobody runs. Release builds compile it out: the only strict code left in a release
-`ardia-profile` is the `profile` reply's stub (`strict::snapshot_json`, 860 bytes of text, answering
+`profile` is the `profile` reply's stub (`strict::snapshot_json`, 860 bytes of text, answering
 `{"compiled": false}`); every hook is an empty `#[inline(always)]` function and the counting allocator isn't built
 (measured with `nm` and `size` on release `libardia_profile.rlib` with and without the module).
 
@@ -894,18 +894,18 @@ What it reports (target `ardia::strict`):
   opened on the main thread). A call on the main thread is logged with its caller's file and line
   (`#[track_caller]`), the span it ran inside and a captured backtrace. Lock waits count only past 2 ms
   (`strict::lock(|| mutex.lock())`); the two locks the main thread takes most, the coordinator's `bridge` and the
-  store's commit lock, are `ardia_profile::strict::Mutex`, whose `lock` times the wait (every other method passes
+  store's commit lock, are `profile::strict::Mutex`, whose `lock` times the wait (every other method passes
   straight through). It is parking_lot's lock on Linux. On macOS it is `os_unfair_lock` in release builds
   too: a worker that holds it gets the priority of the thread that waits, so a busy Mac can't leave the main thread
   waiting for a paused worker (#16717). Taking it twice on one thread ends the app there; with parking_lot it hangs.
   Windows has no such lock, so `raw_lock/windows.rs` does the same itself: the lock's word names a holder that runs
   below normal priority, and a thread that isn't low raises it before it waits (#16730). Only `ThreadRole` marks a
   thread as low there; `BackgroundThread::spawn` lowers it from outside, so such a thread must not take these locks.
-  New chokepoints call `ardia_profile::strict::blocking(Blocking::File)` (or
+  New chokepoints call `profile::strict::blocking(Blocking::File)` (or
   `Network`, `Ipc`, `Keychain`).
 - **Frames over 8 ms**, from the same frame records as the profiler (`ProfiledRoot`): the window kind, the phase that
   took longest (layout, prepaint or paint) and the three slowest spans that ran during the frame.
-- **Allocation-heavy frames**: a counting global allocator (debug only, in `ardia-app`'s `main.rs`) counts main-thread
+- **Allocation-heavy frames**: a counting global allocator (debug only, in `app`'s `main.rs`) counts main-thread
   allocations; a frame making more than 5,000 is logged with its window kind and slowest phase.
 
 The socket's read-only `profile` method gains a `strict` section: `compiled`, `enabled`, the limits, `findings` (kind,
@@ -914,7 +914,7 @@ one's time, phase, spans and allocations, and allocation-heavy frames):
 
     printf '%s\n' '{"id":1,"method":"profile"}' | nc -U <data>/ArdiaControl.sock | jq '.result.strict'
 
-The static checks that catch the same problems before a run are in [GPUI fast checks](../../.agents/guides/gpui-checks.md).
+The static checks that catch the same problems before a run are in [GPUI fast checks](../../.agents/guides/desktop-checks.md).
 
 ## Freeze monitoring (#2479)
 

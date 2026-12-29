@@ -3,13 +3,13 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { functionBody, matches, read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
-const HOME = "crates/ardia-app/tests/common/window_server.rs";
+const HOME = "crates/app/tests/common/window_server.rs";
 const APP_ASKS = {
-  "crates/ardia-app/src/link_activation/mac/mod.rs": 1,
-  "crates/ardia-app/src/link_activation/mac/window_list.rs": 2,
-  "crates/ardia-app/src/recorder/macos.rs": 1,
-  "crates/ardia-app/src/sidebar_edge/macos.rs": 4,
-  "crates/ardia-engine/src/macos/pip/ArdiaPiPZoom+Routing.mm": 1,
+  "crates/app/src/link_activation/mac/mod.rs": 1,
+  "crates/app/src/link_activation/mac/window_list.rs": 2,
+  "crates/app/src/recorder/macos.rs": 1,
+  "crates/app/src/sidebar_edge/macos.rs": 4,
+  "crates/engine/src/macos/pip/ArdiaPiPZoom+Routing.mm": 1,
 };
 const asks = (code, path) => (withoutComments(code, path).match(/\bCGWindowList\w+/g) ?? []).length;
 const asksBy = (sources) => Object.fromEntries(sources.map(([path, text]) => [path, asks(text, path)]).filter(([path, count]) => count > 0 && path !== HOME));

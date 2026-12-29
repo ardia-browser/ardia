@@ -1,7 +1,7 @@
 # Conventions
 
 How Ardia's code is laid out and written. `tools/checks/conventions/conventions.test.mjs` enforces the repository-wide rules (see
-[The check](#the-check)) and `tools/checks/gpui-invariants.test.mjs` enforces the GPUI/Rust desktop invariants (new ones: one file each in `tools/checks/invariants/`); the rest is
+[The check](#the-check)) and `tools/checks/invariants.test.mjs` enforces the GPUI/Rust desktop invariants (new ones: one file each in `tools/checks/invariants/`); the rest is
 on review.
 
 ## Backwards compatibility: migrations only
@@ -14,17 +14,17 @@ mismatched engine.
   checks, no metadata probes, no aliases for old names, no duplicate overloads. Keep `respondsToSelector` only for
   private AppKit or Chromium classes looked up at runtime.
 - What stays: versioned on-disk data migrations (Netnyahoo → Ardia included), the versioned sync payload (a nightly Mac
-  syncs with a stable Mac a version behind). The Mac app and its engine bridge build together (`crates/ardia-engine`), so
+  syncs with a stable Mac a version behind). The Mac app and its engine bridge build together (`crates/engine`), so
   there is no app/engine version skew to guard; the desktop hosts check theirs through `NATIVE_API_VERSION`.
 
 ## Folders and import direction
 
-- **Desktop (`crates/`)**: Rust + GPUI workspace (`crates/ardia-app`, `crates/ardia-ui`, `crates/ardia-state`,
-  `crates/ardia-theme`, `crates/ardia-telemetry`, `crates/ardia-profile`, `crates/ardia-engine`, `crates/ardia-webkit`,
-  `crates/ardia-sync`, `crates/ardia-fs`, `crates/ardia-shell`). See `.agents/guides/architecture.md` for the crate map
+- **Desktop (`crates/`)**: Rust + GPUI workspace (`crates/app`, `crates/ui`, `crates/state`,
+  `crates/theme`, `crates/telemetry`, `crates/profile`, `crates/engine`, `crates/webkit`,
+  `crates/sync`, `crates/fs`, `crates/shell`). See `.agents/guides/architecture.md` for the crate map
   and `.agents/skills/design-system/SKILL.md` for desktop UI tokens, surfaces and component rules (enforced by
-  `tools/checks/gpui-invariants.test.mjs`).
-- **Mobile (`apps/ios`, `apps/android`)**: native SwiftUI and Compose apps backed by `crates/ardia-mobile`:
+  `tools/checks/invariants.test.mjs`).
+- **Mobile (`apps/ios`, `apps/android`)**: native SwiftUI and Compose apps backed by `crates/mobile`:
 
 ```
 App.tsx                 entry point
@@ -50,7 +50,7 @@ never import `platform/` or call native functions directly — they call actions
 
 `node tools/checks/parity-check.mjs` (Conventions CI) enforces all of this.
 
-- Every desktop setting (`crates/ardia-state/src/settings.rs`), command (`crates/ardia-state/src/commands.rs`) and domain
+- Every desktop setting (`crates/state/src/settings.rs`), command (`crates/state/src/commands.rs`) and domain
   feature is exposed on mobile or registered in `spec/feature-matrix.json` as `shared`, `implemented`,
   `desktop-only:<reason>` or `tracked:#N`.
 - The matrix has separate `macos`, `windows` and `linux` columns. Claim an OS only when the item really works there. Use
@@ -62,22 +62,22 @@ never import `platform/` or call native functions directly — they call actions
   `spec/desktop-stubs/<module>.json`, whatever its file is called, as `tracked:#N` (an issue about that gap, never one from
   `scripts/umbrella-issues.json`) or `desktop-only:<reason>`. Implement a stub on Linux and Windows and delete its entry:
   these baselines only shrink.
-- Shared logic lives in one core (`crates/ardia-browsing-core`, `crates/ardia-omnibox`, `crates/ardia-mobile`). A raw
+- Shared logic lives in one core (`crates/browsing`, `crates/omnibox`, `crates/mobile`). A raw
   `target_os` split outside an adapter file fails the `os-split-outside-adapter` ast-grep rule.
 
 ## UI and motion
 
 - **Tokens and shared roles**: desktop colours, spacing, radii, typography and shadows live in
-  `crates/ardia-theme/src/tokens.rs` (see `.agents/skills/design-system/SKILL.md`); never hard-code raw surface
-  whites or duplicate colour roles (`tools/checks/gpui-invariants.test.mjs` enforces this in `crates/ardia-ui`).
+  `crates/theme/src/tokens.rs` (see `.agents/skills/design-system/SKILL.md`); never hard-code raw surface
+  whites or duplicate colour roles (`tools/checks/invariants.test.mjs` enforces this in `crates/ui`).
 - **Motion by frequency of use**: high-frequency interactions (tab rows, pinned tiles, folders/groups, toolbar buttons,
   menus, the command bar, tab switches) stay instant and snappy with zero bounce, squish or overshoot; rare larger
   transitions (sidebar open/close, onboarding, sheets) may use soft springs and glass. Motion tests step an injected
-  clock rather than wall-clock sleeps (`tools/checks/gpui-invariants.test.mjs`).
+  clock rather than wall-clock sleeps (`tools/checks/invariants.test.mjs`).
 
 ## Saved documents
 
-Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON documents and atomic durability).
+Desktop persistence lives in `crates/state` (with schema-versioned JSON documents and atomic durability).
 
 - Every persisted JSON document carries a schema version (`version`, except `sync.json` which uses `v` and
   `ardia-cli.json` which uses `schemaVersion`). A shape change bumps the version and adds a migration step rather than
@@ -86,13 +86,13 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   never overwritten until its raw bytes have been copied aside (`<name>-unreadable-<ms>-<n>.json`) and synced to disk.
   Writes wait until that copy lands; recovery, also from a missing `session.json` (#15861), falls back to immutable numbered backups (`session-backup-<n>.json` daily,
   `session-premigration-<n>.json` before migrations from source versions below `WRITTEN_SESSION_VERSION` (11), per
-  `crates/ardia-state/src/persistence/session.rs`), keeping the 7 newest daily backups and 3 newest pre-migration
+  `crates/state/src/persistence/session.rs`), keeping the 7 newest daily backups and 3 newest pre-migration
   snapshots without pruning during recovery.
 - **Rollback safety**: a `session.json` newer than the running build is never overwritten; the older build writes
   `session-older-build-v<version>.json` instead (#3309). The GPUI app stamps `session.json` with
   `WRITTEN_SESSION_VERSION` (11, the newest version the legacy React Native app reads), keeping new fields additive so
   migrations above the written version are no-ops on documents this build wrote (#8689).
-  `crates/ardia-state/tests/integration/react_native_rollback.rs` covers the round trip on every PR.
+  `crates/state/tests/integration/react_native_rollback.rs` covers the round trip on every PR.
 - **Sealed sync files**: `sync-state.nns` and `sync-journal-<n>.nns` carry their own internal `version` inside the
   sealed JSON, separate from `sync.json`'s `v`.
 - **Out of scope**: regenerated `config-schema/*.json` (`spec/config.md`), Keychain token JSON, logs, bench results,
@@ -100,8 +100,8 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 
 ## Workspaces
 
-- Two pnpm workspaces. The root workspace (`pnpm-workspace.yaml`) holds `spec/data` and `packages/sync`; the
-  desktop app is Rust (`crates/`, Cargo), and native iPhone (`apps/ios`) and Android (`apps/android`) link the shared Rust mobile core (`crates/ardia-mobile`). TypeScript packages share `@ardia/core`
+- Two pnpm workspaces. The root workspace (`pnpm-workspace.yaml`) holds `spec/data`; the
+  desktop app is Rust (`crates/`, Cargo), and native iPhone (`apps/ios`) and Android (`apps/android`) link the shared Rust mobile core (`crates/mobile`). TypeScript packages share `@ardia/core`
   linked into the phone.
 - A package belongs to one workspace, never both. Install each from its own root under `scripts/dev/agent/locked pod`.
 
@@ -113,7 +113,7 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 - At most 400 lines per TS/TSX file (`packages/*/src`), 600 per native file (`crates/**/*.rs`,
   `mobile/shared` for Android's Kotlin and Java, `engine/core/src`,
   `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so are
-  the page scripts, `crates/ardia-engine/src/page_script.js` (the Mac app's) and `engine/ios/page_script.js`
+  the page scripts, `crates/engine/src/page_script.js` (the Mac app's) and `engine/ios/page_script.js`
   (the Linux engine's copy), each injected as one closure into every frame so its helpers share builtins captured
   before page code runs.
 - One type per native file, named after it.
@@ -142,21 +142,21 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 ## Translation layer (GPUI ↔ ArdiaCore ↔ `ac_*`)
 
 - **Typed commands vs. named engine services:**
-  - Typed commands (`TabCommand`, `WindowCommand`, `ProfileCommand`, `GlobalCommand` in `crates/ardia-engine/src/commands.rs`)
-    dispatch through `BrowserEngine`: on macOS, `crates/ardia-engine/src/macos/mod.rs` sends serialized ops through
-    `crates/ardia-engine/src/macos/bridge.mm`; on Linux/Windows, `crates/ardia-engine/src/desktop.rs` translates tab
+  - Typed commands (`TabCommand`, `WindowCommand`, `ProfileCommand`, `GlobalCommand` in `crates/engine/src/commands.rs`)
+    dispatch through `BrowserEngine`: on macOS, `crates/engine/src/macos/mod.rs` sends serialized ops through
+    `crates/engine/src/macos/bridge.mm`; on Linux/Windows, `crates/engine/src/desktop.rs` translates tab
     commands (for example `TabCommand::LoadUrl` via `tab_method`) into `tab.call` host requests or dedicated desktop ops.
-  - Named `ac_*` services (`crates/ardia-engine/src/services.rs`) dispatch separately through `call_service` /
-    `call_service_raw` / `call_service_secret` (`crates/ardia-engine/src/abi.rs` on macOS,
-    `crates/ardia-engine/src/desktop.rs` on Linux/Windows). Secret-bearing services and views keep dedicated entry points.
+  - Named `ac_*` services (`crates/engine/src/services.rs`) dispatch separately through `call_service` /
+    `call_service_raw` / `call_service_secret` (`crates/engine/src/abi.rs` on macOS,
+    `crates/engine/src/desktop.rs` on Linux/Windows). Secret-bearing services and views keep dedicated entry points.
 - **Error boundary (`EngineError`):** Rust-side engine calls use `EngineError` / `EngineResult<T>`
-  (`crates/ardia-engine/src/error.rs`: `BadArgument`, `UnknownTab`/`UnknownWindow`/`UnknownProfile`, `Unsupported`,
+  (`crates/engine/src/error.rs`: `BadArgument`, `UnknownTab`/`UnknownWindow`/`UnknownProfile`, `Unsupported`,
   `MissingService`, `Service { service, message }`, `BadReply`, `Cancelled`, `Failed`, etc.). Expected absent or refused
   answers belong in the return type (`Option<…>`, `bool`, empty `Vec`) rather than `Err`. Distinguish synchronous errors
   from host callback failures: `sync` and `Reply<T>` calls surface `EngineError` to the caller, whereas fire-and-forget
-  desktop requests such as `tab.call` via `fire` (`crates/ardia-engine/src/desktop.rs`) return `Ok(())` once dispatched
+  desktop requests such as `tab.call` via `fire` (`crates/engine/src/desktop.rs`) return `Ok(())` once dispatched
   on the owner thread and log host callback failures asynchronously instead of failing the caller.
-- **One event channel per module.** Event names are `domain.event` (`crates/ardia-engine/src/events.rs`); payloads are
+- **One event channel per module.** Event names are `domain.event` (`crates/engine/src/events.rs`); payloads are
   parsed once.
 - **IDs at the API surface** are `tabId` (the app's string), `windowId` and `profileId`. Browser ids, transfer keys,
   adopt ids and Chrome's int tab ids stay internal, resolved by one native registry. Per-tab operations live on the
@@ -166,7 +166,7 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 
 ## Environment variables
 
-Read once, in one place: the GPUI app reads the environment at start in `crates/ardia-app/src/cli/mod.rs` (`LaunchConfig`).
+Read once, in one place: the GPUI app reads the environment at start in `crates/app/src/cli/mod.rs` (`LaunchConfig`).
 No `getenv`, `ProcessInfo…environment`, `base::Environment` or `process.env` anywhere else in app or engine code
 (scripts and tests outside the app runtime are free to). The engine reads command-line switches, never the environment:
 the app passes `--ardia-test=<list>`, `--ardia-trace=<list>`, `--ardia-switches=<list>` and
@@ -178,7 +178,7 @@ any other read in those files still counts:
 | File | Read | Why |
 | --- | --- | --- |
 | `engine/core/src/ardia/core/ac_main_delegate.cc` | `base::Environment` in `EnvironmentThatOpensTheProfile` and `KeepRealProfileClosed` (2 lines, 3 reads) | The profile gate checks for `SSLKEYLOGFILE` and unsets it outside a mock-keychain instance, so nothing records the TLS keys of the real profile. It guards against the environment, so it has to read it. |
-| `engine/chromium/src/chrome/browser/ardia/ac_ipc_host.cc` | `base::Environment` for `ARDIA_ENGINE_EPOCH` and, on Windows, `ARDIA_ENGINE_PIPE` | The out-of-process shell names the engine's epoch and pipes there (`crates/ardia-engine-ipc/src/process.rs`, `process/windows.rs`), where the reference engine reads it too. |
+| `engine/chromium/src/chrome/browser/ardia/ac_ipc_host.cc` | `base::Environment` for `ARDIA_ENGINE_EPOCH` and, on Windows, `ARDIA_ENGINE_PIPE` | The out-of-process shell names the engine's epoch and pipes there (`crates/engine-ipc/src/process.rs`, `process/windows.rs`), where the reference engine reads it too. |
 | `engine/chromium/src/chrome/browser/ardia/ac_scripts_policy.cc` | `getenv("HOME")` | Expands `~` in a user script path the way the shell does. |
 
 | Variable | Value | What it does |
@@ -189,7 +189,7 @@ any other read in those files still counts:
 | `ARDIA_ENGINE_PIPE` | pipe name | Windows: set by the shell for an engine it starts out of process; the engine opens `<name>-commands` and `<name>-events` |
 | `ARDIA_REMOTE_DEBUGGING_PORT` | port | CDP port |
 | `ARDIA_INSTANCE` | `key=value,…` | The few other instance settings (downloads dir, update feed, extra Chromium switches, …) |
-| `ARDIA_TAB_FREEZING` | `off` | macOS only: background tabs stop freezing, as `InfiniteTabsFreezing` (on by default in the Helium engine) goes into `--disable-features` (`crates/ardia-engine/src/launch.rs`). Hosted Linux and Windows start Chromium before the app and set its features natively (`ac_main_delegate.cc`, `engine/windows/src/ardia/win/main.cc`), so the variable does nothing there |
+| `ARDIA_TAB_FREEZING` | `off` | macOS only: background tabs stop freezing, as `InfiniteTabsFreezing` (on by default in the Helium engine) goes into `--disable-features` (`crates/engine/src/launch.rs`). Hosted Linux and Windows start Chromium before the app and set its features natively (`ac_main_delegate.cc`, `engine/windows/src/ardia/win/main.cc`), so the variable does nothing there |
 | `ARDIA_SWITCHES` | `name=on,…` | Feature switch and experiment overrides (`.agents/guides/kill-switches.md`) |
 | `ARDIA_CORE_DUMPS` | `full` | Linux only: page, GPU and helper processes keep their memory in the system's core dumps ([linux-port.md](../../scripts/build/linux/linux-port.md#telemetry), Core dumps) |
 | `ARDIA_TRACE` | `pip,visibility,…` | Trace logging per area |
@@ -210,7 +210,7 @@ any other read in those files still counts:
 
 `tools/checks/conventions/conventions.test.mjs` runs via `node tools/checks/conventions/conventions.test.mjs` in
 `.github/workflows/conventions.yml` on every pull request and push to `main` (plain `node`, no install, no paths
-filter), alongside `tools/checks/gpui-invariants.test.mjs` for GPUI/Rust invariants. Every rule above `comments` covers
+filter), alongside `tools/checks/invariants.test.mjs` for GPUI/Rust invariants. Every rule above `comments` covers
 `packages/*/{src,ios}` and `engine/{ardiacore,chromium}/src`. `comments`, `bare-sleep`, `bash-rc`,
 `exit-output`, `process-exit`, `mkdir-lock`, `mktemp-cd` and `expiring-skip` cover every file git tracks in a language the scanners read
 (`tools/checks/conventions/scanners.mjs` and `tools/checks/conventions/houseRules.mjs`): JS/TS (and

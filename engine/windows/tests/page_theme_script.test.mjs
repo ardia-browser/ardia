@@ -6,7 +6,7 @@ import vm from "node:vm";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const header = read("../src/ardia/win/page_theme_script.h");
 const themeScript = header.slice(header.indexOf('R"JS(') + 5, header.indexOf(')JS"'));
-const macScript = read("../../../crates/ardia-engine/src/page_script.js");
+const macScript = read("../../../crates/engine/src/page_script.js");
 const linkSession = read("../src/ardia/win/page_links_session.cc");
 const pageAgent = read("../src/ardia/win/renderer/win_page_agent.cc");
 const linkHeard = read("../src/ardia/win/page_links.cc");

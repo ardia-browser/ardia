@@ -83,13 +83,13 @@ test("removing or changing any generated platform fails without rewriting the ch
 });
 
 test("platform defaults consume the generated tokens", () => {
-  const rust = read("crates/ardia-theme/src/tokens.rs");
+  const rust = read("crates/theme/src/tokens.rs");
   for (const mode of ["LIGHT", "DARK"]) {
     const palette = rust.split(`pub const ${mode}: ColorRoles = ColorRoles {`)[1].split("};")[0];
     assert.ok(palette.includes(`form_accent: shared::FORM_ACCENT_${mode},`));
     assert.ok(palette.includes(`destructive: shared::DESTRUCTIVE_${mode},`));
   }
-  assert.ok(read("crates/ardia-theme/src/tokens/space.rs").includes("pub use super::shared::space::*;"));
+  assert.ok(read("crates/theme/src/tokens/space.rs").includes("pub use super::shared::space::*;"));
   const swift = read("apps/ios/ArdiaUI/Sources/ArdiaDesign/Color/ColorRoles.swift");
   assert.ok(swift.includes("let formAccent = SharedColors.formAccent"));
   assert.ok(swift.includes("let notSecure = SharedColors.destructive"));

@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import { endGroup } from "../../lib/end-group.mjs";
 import { groupAlive } from "../../lib/pid.mjs";
 
-const HELP = `Runs a random state test of crates/ardia-state for minutes instead of seconds, and groups what fails by kind.
+const HELP = `Runs a random state test of crates/state for minutes instead of seconds, and groups what fails by kind.
 
   scripts/dev/agent/state-hunt [--seconds 540] [--cases 1500] [--jobs <cores>] [--show 3] [--test NAME] [--out DIR]
   scripts/dev/agent/state-hunt --replay LIST [--before COMMIT] [--test NAME] [--jobs <cores>] [--show 3]
@@ -27,7 +27,7 @@ It uses every core, so run it on CI: its 8 cores try about 2.5 million sequences
   --out DIR    where failures.txt gets every failure as it is found (target/state-hunt)
 
 A kind is the message without its ids, addresses and numbers. An input is printed as Rust for a test in
-crates/ardia-state/tests/integration/action_sequences.rs. main fails in known ways too, so compare the kinds
+crates/state/tests/integration/action_sequences.rs. main fails in known ways too, so compare the kinds
 with a hunt on main.
 
 To see what a change fixes, replay the inputs that earlier hunts saved. Two hunts draw different sequences, so a rare
@@ -126,7 +126,7 @@ export function grouped(failures) {
 }
 
 export async function build(root, targetDir, halt) {
-  const args = ["test", "--locked", "-p", "ardia-state", "--test", "integration", "--no-run", "--message-format=json"];
+  const args = ["test", "--locked", "-p", "state", "--test", "integration", "--no-run", "--message-format=json"];
   const env = { ...process.env, CARGO_PROFILE_TEST_OPT_LEVEL: "2", CARGO_PROFILE_DEV_OPT_LEVEL: "2", ...(targetDir && { CARGO_TARGET_DIR: targetDir }) };
   const detached = !!halt && process.platform !== "win32";
   const child = spawn("cargo", args, { cwd: root, env, detached, stdio: ["ignore", "pipe", "inherit"] });
@@ -241,7 +241,7 @@ async function main() {
   let runs = 0;
   let sequences = 0;
   let broken = null;
-  const tests = testRuns(exe, { cwd: join(root, "crates/ardia-state"), cases });
+  const tests = testRuns(exe, { cwd: join(root, "crates/state"), cases });
   const giveUp = (error) => {
     broken ??= error;
     tests.callOff();

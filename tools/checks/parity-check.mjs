@@ -17,7 +17,7 @@ const DESKTOP_OSES = ["macos", "windows", "linux"];
 const MOBILE_PLATFORMS = ["iphone", "android"];
 const PLATFORMS = [...DESKTOP_OSES, ...MOBILE_PLATFORMS];
 const GENERAL_MOBILE_ACTIONS = new Set(["Open", "Update"]);
-const WORKSPACE_CRATE_DIRS = ["crates", "packages/core-rs/crates"];
+const WORKSPACE_CRATE_DIRS = ["crates"];
 
 export const ALLOWED_DESKTOP_ONLY_REASONS = new Set([
   "control-socket",
@@ -134,7 +134,7 @@ export function refusalErrors(commands, refusals) {
       const status = entry?.[os];
       const refused = refusals.get(id)?.includes(os) ?? false;
       if (refused && VALID_SIMPLE_STATUSES.has(status)) {
-        errors.push(`command "${id}" claims "${status}" on ${os}, but Availability::of refuses it there; drop it from crates/ardia-state/src/commands/availability.rs or track the gap`);
+        errors.push(`command "${id}" claims "${status}" on ${os}, but Availability::of refuses it there; drop it from crates/state/src/commands/availability.rs or track the gap`);
       }
       if (!refused && NOT_APPLICABLE_PATTERN.test(status)) {
         errors.push(`command "${id}" is "${status}" on ${os}, but Availability::of still offers it there`);
@@ -507,8 +507,8 @@ export function resolveWorkspaceCrates(repoRoot = REPO_ROOT) {
 
   return {
     workspaceCrates,
-    desktopCrateDeps: collectTransitive("ardia-app"),
-    mobileCrateDeps: collectTransitive("ardia-mobile"),
+    desktopCrateDeps: collectTransitive("app"),
+    mobileCrateDeps: collectTransitive("mobile"),
   };
 }
 
@@ -668,13 +668,13 @@ export function validateParity({
   for (const key of desktopSettings) {
     if (!Object.hasOwn(settingsEntries, key)) {
       errors.push(
-        `Unregistered desktop setting "${key}": expose via crates/ardia-mobile + mobile shells or register in spec/feature-matrix.json`,
+        `Unregistered desktop setting "${key}": expose via crates/mobile + mobile shells or register in spec/feature-matrix.json`,
       );
     }
   }
   for (const key of settingKeys) {
     if (!desktopSettingSet.has(key)) {
-      errors.push(`Stale desktop setting "${key}" in spec/feature-matrix.json is not in crates/ardia-state/src/settings.rs`);
+      errors.push(`Stale desktop setting "${key}" in spec/feature-matrix.json is not in crates/state/src/settings.rs`);
     }
     const entry = settingsEntries[key];
     checkEntryShape(`setting "${key}"`, entry);
@@ -691,7 +691,7 @@ export function validateParity({
     if (hasMobileKey) {
       if (typeof entry.mobileKey !== "string" || !mobileSettingSet.has(entry.mobileKey)) {
         errors.push(
-          `Setting "${key}" references unknown mobileKey "${entry.mobileKey}" (not in crates/ardia-browsing-core/src/settings/mod.rs)`,
+          `Setting "${key}" references unknown mobileKey "${entry.mobileKey}" (not in crates/browsing/src/settings/mod.rs)`,
         );
       }
     }
@@ -718,7 +718,7 @@ export function validateParity({
   }
   for (const id of commandKeys) {
     if (!desktopCommandSet.has(id)) {
-      errors.push(`Stale desktop command "${id}" in spec/feature-matrix.json is not in crates/ardia-state/src/commands.rs`);
+      errors.push(`Stale desktop command "${id}" in spec/feature-matrix.json is not in crates/state/src/commands.rs`);
     }
     const entry = commandEntries[id];
     checkEntryShape(`command "${id}"`, entry);
@@ -737,7 +737,7 @@ export function validateParity({
     if (hasMobileAction) {
       if (typeof entry.mobileAction !== "string" || !mobileActionSet.has(entry.mobileAction)) {
         errors.push(
-          `Command "${id}" references unknown mobileAction "${entry.mobileAction}" (not in crates/ardia-mobile-store/src/lib.rs TabAction)`,
+          `Command "${id}" references unknown mobileAction "${entry.mobileAction}" (not in crates/mobile-store/src/lib.rs TabAction)`,
         );
       } else if (mobileClaimed && !hasMobileBasis && GENERAL_MOBILE_ACTIONS.has(entry.mobileAction)) {
         errors.push(
@@ -800,10 +800,10 @@ export function validateParity({
             errors.push(`Feature "${id}" references unknown core crate "${crateName}" (missing Cargo.toml)`);
           }
         }
-        if (validCoreCrates.includes("ardia-state")) {
+        if (validCoreCrates.includes("state")) {
           for (const platform of MOBILE_PLATFORMS) {
             if (entry?.[platform] === "shared") {
-              errors.push(`Feature "${id}" uses desktop-only core "ardia-state" and cannot claim "shared" on ${platform}`);
+              errors.push(`Feature "${id}" uses desktop-only core "state" and cannot claim "shared" on ${platform}`);
             }
           }
         }
@@ -820,7 +820,7 @@ export function validateParity({
         }
         if (mobileCrateDeps !== null && mobileShared && validCoreCrates.length > 0 && !mobileHasCore) {
           errors.push(
-            `Feature "${id}" claims mobile "shared" without a crates/ardia-mobile Cargo.toml dependency on ${validCoreCrates.join(", ")}`,
+            `Feature "${id}" claims mobile "shared" without a crates/mobile Cargo.toml dependency on ${validCoreCrates.join(", ")}`,
           );
         }
         if (
@@ -869,17 +869,17 @@ export function readMatrix(repoRoot = REPO_ROOT) {
 }
 
 export function checkRepositoryParity(repoRoot = REPO_ROOT) {
-  const desktopSettingsPath = resolve(repoRoot, "crates/ardia-state/src/settings.rs");
-  const desktopCommandsPath = resolve(repoRoot, "crates/ardia-state/src/commands.rs");
-  const mobileSettingsPath = resolve(repoRoot, "crates/ardia-browsing-core/src/settings/mod.rs");
+  const desktopSettingsPath = resolve(repoRoot, "crates/state/src/settings.rs");
+  const desktopCommandsPath = resolve(repoRoot, "crates/state/src/commands.rs");
+  const mobileSettingsPath = resolve(repoRoot, "crates/browsing/src/settings/mod.rs");
   const unreadSettingsPath = resolve(repoRoot, "apps/ios/ArdiaUI/Tests/ArdiaSettingsTests/SettingsItemTests.swift");
-  const mobileStoreLibPath = resolve(repoRoot, "crates/ardia-mobile-store/src/lib.rs");
+  const mobileStoreLibPath = resolve(repoRoot, "crates/mobile-store/src/lib.rs");
 
   const matrix = readMatrix(repoRoot);
   const desktopSettings = extractDesktopSettings(readFileSync(desktopSettingsPath, "utf8"));
   const desktopCommandsSource = readFileSync(desktopCommandsPath, "utf8");
   const desktopCommands = extractDesktopCommands(desktopCommandsSource);
-  const availabilitySource = readFileSync(resolve(repoRoot, "crates/ardia-state/src/commands/availability.rs"), "utf8");
+  const availabilitySource = readFileSync(resolve(repoRoot, "crates/state/src/commands/availability.rs"), "utf8");
   const mobileSettings = extractMobileSettings(readFileSync(mobileSettingsPath, "utf8"));
   const mobileActions = extractMobileActions(readFileSync(mobileStoreLibPath, "utf8"));
   const { workspaceCrates, desktopCrateDeps, mobileCrateDeps } = resolveWorkspaceCrates(repoRoot);

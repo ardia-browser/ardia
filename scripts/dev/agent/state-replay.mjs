@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build, counted, grouped, startProblem, testRuns } from "./state-hunt.mjs";
 
-const TESTS = "crates/ardia-state/tests/integration/action_sequences.rs";
+const TESTS = "crates/state/tests/integration/action_sequences.rs";
 const SIGNALS = ["SIGINT", "SIGTERM"];
 const VERDICTS = [
   ["new", "fail only here"],
@@ -129,7 +129,7 @@ async function replayAt(tree, commit, inputs, { jobs, targetDir, test, halt }) {
   if (!built) return null;
   const exe = join(tree, "..", `tests-${id}`);
   copyFileSync(built, exe);
-  const tests = testRuns(exe, { cwd: join(tree, "crates/ardia-state"), cases: 1 });
+  const tests = testRuns(exe, { cwd: join(tree, "crates/state"), cases: 1 });
   const found = Array(inputs.length);
   let next = 0;
   halt.callOff = tests.callOff;

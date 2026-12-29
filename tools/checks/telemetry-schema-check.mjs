@@ -24,7 +24,7 @@ export function parseSchema(text) {
       continue;
     }
     const match = /^(\w+)\s*=\s*(\[.*)$/.exec(line);
-    if (!event || !match) throw new Error(`Invalid crates/ardia-telemetry/schema.toml line ${i + 1}`);
+    if (!event || !match) throw new Error(`Invalid crates/telemetry/schema.toml line ${i + 1}`);
     const [, type] = match;
     if (event === "query_only" ? type !== "External" : !privacy.has(type)) throw new Error(`Unknown privacy class ${type}`);
     if (groups.has(type)) throw new Error(`Duplicate ${event}.${type}`);
@@ -120,7 +120,7 @@ export function checkQuery(schema, path, text) {
 }
 
 export function checkRepository(extra = []) {
-  const schema = parseSchema(read("crates/ardia-telemetry/schema.toml"));
+  const schema = parseSchema(read("crates/telemetry/schema.toml"));
   checkEmitters(schema);
   const files = [...queryFiles("scripts"), ...queryFiles("infra")];
   let reads = 0;

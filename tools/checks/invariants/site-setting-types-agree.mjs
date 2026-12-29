@@ -4,9 +4,9 @@ import { read } from "../../../scripts/lib/gpui-source.mjs";
 
 const ENGINE = "engine/chromium/src/chrome/browser/ardia/ac_site_settings.cc";
 const LINUX_WEB_INTERFACE = "engine/linux/src/ardia/linux/ac_linux_site_controls.cc";
-const SOCKET = "crates/ardia-app/src/control_ops/sites.rs";
-const SETTINGS = "crates/ardia-ui/src/settings/data.rs";
-const SITE_MENU = "crates/ardia-ui/src/site/model.rs";
+const SOCKET = "crates/app/src/control_ops/sites.rs";
+const SETTINGS = "crates/ui/src/settings/data.rs";
+const SITE_MENU = "crates/ui/src/site/model.rs";
 const NOT_IN_SETTINGS = ["cameraPanTiltZoom", "idleDetection", "keyboardLock", "pointerLock", "sensors"];
 const BEHIND_IN_LINUX_WEB_INTERFACE = ["autoPictureInPicture"];
 

@@ -32,7 +32,7 @@ for arg in "$@"; do
   esac
 done
 scope=partial
-[ ${#paths[@]} -eq 0 ] && { paths=(crates packages/core-rs/crates/ardia-crypto/src packages/core-rs/crates/ardia-import-core/src); scope=full; }
+[ ${#paths[@]} -eq 0 ] && { paths=(crates); scope=full; }
 gpui_rules='^(active-window-from-main-window-alone|clipboard-outside-private-sink|compose-table-read-on-main|gesture-present-anchored-to-delivery|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|no-per-frame-channel-alloc|no-placeholder-macro|no-pointer-address-map-key|no-sync-gpu-wait-on-high-refresh|phase-match-drops-cancel|unbounded-retained-cache|unsafe-value-before-its-check|vec-remove-zero|x11-sync-on-another-connection)$'
 
 if ! rule_tests="$(ast-grep test -c .config/sgconfig.yml --skip-snapshot-tests 2>&1)"; then

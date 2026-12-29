@@ -118,7 +118,7 @@ test("the native and bundle jobs defer installation until compilation for comple
   const out = join(dir, "target/debug/build/gpui_apple/abcd/out");
   mkdirSync(out, { recursive: true });
   for (const name of ["shaders.metallib", "shaders.stamp"]) writeFileSync(join(out, name), "shader");
-  run({ run: `python3() { [[ "$*" == *gpui-cache-times.py* ]] || command python3 "$@"; }\n${save.run}` });
+  run({ run: `python3() { [[ "$*" == *cache-times.py* ]] || command python3 "$@"; }\n${save.run}` });
   assert.match(run(check), /Found cached GPUI Metal shaders/);
   assert.deepEqual(read("calls"), []);
   const fallback = join(readFileSync(env.GITHUB_PATH, "utf8").trim(), "xcrun");

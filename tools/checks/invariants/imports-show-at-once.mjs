@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { functionBody, matches, production, read, rust } from "../../../scripts/lib/gpui-source.mjs";
 
-const app = "crates/ardia-app/src";
+const app = "crates/app/src";
 const writes = /\.history\(\)\s*\.import\(|\.passwords\(\)\s*\.add\(|\.autofill\(\)\s*\.import\(/;
 
 export function hidden(jobs, loop, landed) {

@@ -240,8 +240,8 @@ class ScriptletReviewTest {
 
     private fun sharedHostileStrings(): List<String> {
         var root: File? = File("").absoluteFile
-        while (root != null && !File(root, "scripts/security/hostile-inputs.mjs").exists()) root = root.parentFile
-        val module = File(root ?: error("the repo root was not found"), "scripts/security/hostile-inputs.mjs")
+        while (root != null && !File(root, "tools/checks/security/hostile-inputs.mjs").exists()) root = root.parentFile
+        val module = File(root ?: error("the repo root was not found"), "tools/checks/security/hostile-inputs.mjs")
         TempDirectory().use { directory ->
             val output = File(directory.file, "hostile.json")
             val text = runNode(

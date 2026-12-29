@@ -8,7 +8,7 @@ import unittest
 
 
 SCRIPT = Path(__file__).with_name("apt-install.sh")
-DEV_PACKAGES = SCRIPT.parents[2] / "ci/gpui-linux-dev-packages.sh"
+DEV_PACKAGES = SCRIPT.parents[2] / "ci/linux-dev-packages.sh"
 DPKG = shutil.which("dpkg-query") and shutil.which("dpkg")
 
 

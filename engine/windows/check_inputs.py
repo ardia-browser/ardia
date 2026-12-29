@@ -240,7 +240,7 @@ def observe_into(tree):
         stdout, sys.stdout = sys.stdout, quiet
         try:
             build.cmd_apply(argparse.Namespace(report=os.path.join(tree, 'report.tsv')))
-            game = build.checkout_path('apps/browser/assets/offline-game-pipeline/inline.py')
+            game = build.checkout_path('crates/app/assets/offline-game-pipeline/inline.py')
             argv, sys.argv = sys.argv, [game, os.path.join(tree, 'src/components/neterror/resources/game/game.html')]
             try:
                 runpy.run_path(game, run_name='__main__')

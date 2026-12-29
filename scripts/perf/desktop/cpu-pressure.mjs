@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 import { launch, session, sleep } from "../../lib/instance.mjs";
-import { GpuiControl, writeGpuiAccess } from "./gpui-driver.mjs";
+import { GpuiControl, writeGpuiAccess } from "./driver.mjs";
 import { pressureVerdict, swipeLaps, swipeSeed, switchTimes, typingText } from "./pressure-ratchet.mjs";
 
 const budget = 1000 / 120;

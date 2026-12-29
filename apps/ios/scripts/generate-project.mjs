@@ -323,7 +323,7 @@ const configGroup = id("syncgroup", "Config");
 add("PBXFileSystemSynchronizedRootGroup", configGroup, 'path = Config; sourceTree = "<group>"; ');
 const scriptsGroup = id("syncgroup", "scripts");
 add("PBXFileSystemSynchronizedRootGroup", scriptsGroup, 'path = scripts; sourceTree = "<group>"; ');
-add("PBXFileReference", SITE_ICONS_REF, 'lastKnownFileType = folder; name = "site-icons"; path = "../../crates/ardia-ui/assets/site-icons"; sourceTree = SOURCE_ROOT; ');
+add("PBXFileReference", SITE_ICONS_REF, 'lastKnownFileType = folder; name = "site-icons"; path = "../../crates/ui/assets/site-icons"; sourceTree = SOURCE_ROOT; ');
 add("PBXBuildFile", SITE_ICONS_BUILD_FILE, `fileRef = ${SITE_ICONS_REF}; `);
 add("PBXGroup", PRODUCTS_GROUP, `children = (${targets.map((target) => `${target.productRef}, `).join("")}); name = Products; sourceTree = "<group>"; `);
 add("PBXGroup", MAIN_GROUP, `children = (${[...targets.map((target) => target.group), configGroup, scriptsGroup, SITE_ICONS_REF, PRODUCTS_GROUP].map((value) => `${value}, `).join("")}); sourceTree = "<group>"; `);

@@ -82,11 +82,11 @@ test("a build that could open the real profile is refused before anything starts
   try {
     const app = appIn(home);
     assert.match(whyNotSafe(app, "linux"), /no libardia_app\.so beside it/);
-    writeFileSync(join(home, "app", "ardia-ui"), "");
+    writeFileSync(join(home, "app", "ui"), "");
     assert.match(whyNotSafe(app, "linux"), /no libardia_app\.so beside it/);
     writeFileSync(join(home, "app", "libardia_app.so"), "");
-    assert.match(whyNotSafe(app, "linux"), /comes with ardia-ui/);
-    rmSync(join(home, "app", "ardia-ui"));
+    assert.match(whyNotSafe(app, "linux"), /comes with ui/);
+    rmSync(join(home, "app", "ui"));
     assert.equal(whyNotSafe(app, "linux"), null);
     if (process.platform !== "linux") return;
     rmSync(join(home, "app", "libardia_app.so"));

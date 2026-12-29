@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { read } from "../../../scripts/lib/gpui-source.mjs";
 
-const TESTS = "crates/ardia-engine/tests";
+const TESTS = "crates/engine/tests";
 const ASKS_FOR_THE_SPACE = /\b(?:isOnActiveSpace|onActiveSpace)\b/;
 const STAND_IN = /-\s*\(BOOL\)\s*isOnActiveSpace\s*\{/;
 

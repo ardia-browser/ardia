@@ -174,7 +174,7 @@ const STATES = {
   "another release is live": [{ runs: [publishRun({ id: 66, title: "Publish macOS release 0.2.52", status: "queued", conclusion: null })] }, 75, /waiting +dry run +Release run 66 /],
   "the dry run can start": [{}, 0, /next +dry run[\s\S]*It will run: gh api -X POST \S+release\.yml\/dispatches/],
   "the dry run is building": [{ runs: [dryRun({ status: "in_progress", conclusion: null })], artifacts: [] }, 75, /waiting +dry run +run 77 is building/],
-  "the dry run failed": [{ runs: [dryRun({ conclusion: "failure" })], jobs: [{ name: "gpui-smoke", conclusion: "failure" }, { name: "dmg", conclusion: "success" }] }, 1, /blocked +dry run +run 77 ended failure: gpui-smoke \(failure\)\.[\s\S]*Run: gh run rerun 77 -R ardia-browser\/ardia --failed/],
+  "the dry run failed": [{ runs: [dryRun({ conclusion: "failure" })], jobs: [{ name: "macos-smoke", conclusion: "failure" }, { name: "dmg", conclusion: "success" }] }, 1, /blocked +dry run +run 77 ended failure: macos-smoke \(failure\)\.[\s\S]*Run: gh run rerun 77 -R ardia-browser\/ardia --failed/],
   "the gate can start beside the build": [{ runs: [dryRun({ status: "in_progress", conclusion: null })] }, 0, /running +dry run[\s\S]*next +speed gate[\s\S]*nightly-gate\.sh 0\.2\.53-nightly\.5 77/],
   "the gate passed before the build ended": [{ runs: [dryRun({ status: "in_progress", conclusion: null })], files: { [GATE]: passed() } }, 75, /waiting +dry run +the speed gate passed/],
   "the gate failed": [{ runs: [dryRun()], files: { [GATE]: passed({ exit: 1 }) } }, 1, /blocked +speed gate .*owner has to decide/],

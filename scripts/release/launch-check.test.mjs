@@ -116,7 +116,7 @@ export async function main(args, client) {
   return process.env.FAKE_FEATURES_FAIL === "1" ? 1 : 0;
 }
 `);
-  writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), `
+  writeFileSync(join(fixture, "scripts/release/premain-dylibs.mjs"), `
 import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(events)}, \`premain:\${process.argv[2]}\\n\`);
 process.exit(process.env.FAKE_PREMAIN_FAIL === "1" ? 1 : 0);
@@ -218,7 +218,7 @@ export async function main(args) {
   return 0;
 }
 `);
-  writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), "");
+  writeFileSync(join(fixture, "scripts/release/premain-dylibs.mjs"), "");
   const stub = (name, body) => {
     writeFileSync(join(fixture, "bin", name), `#!/usr/bin/env bash\n${body}\n`);
     chmodSync(join(fixture, "bin", name), 0o755);

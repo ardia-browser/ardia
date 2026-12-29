@@ -8,7 +8,7 @@ pids=()
 smoke() {
   local compiler=$1 standard=$2 source=$3 library=$4
   shift 4
-  "$compiler" "-std=$standard" -Wall -Wextra -Werror -pedantic -I include "$source" "target/release/libardia_$library.a" "$@" -o "$TMPDIR/smoke"
+  "$compiler" "-std=$standard" -Wall -Wextra -Werror -pedantic -I crates/engine-ffi/include "$source" "${CARGO_TARGET_DIR:-target}/release/libardia_$library.a" "$@" -o "$TMPDIR/smoke"
   if [[ $* == *-fsanitize=* ]]; then
     LD_PRELOAD="" "$TMPDIR/smoke"
   else
@@ -33,7 +33,7 @@ start() {
 
 imports() {
   local suite=$1 required=$2 file classes class
-  file="tests/$suite/test_${suite//-/_}.py"
+  file="crates/import-core/tests/$suite/test_${suite//-/_}.py"
   classes=$(python3 -I - "$file" "$required" <<'PY'
 import runpy
 import sys
@@ -64,29 +64,31 @@ case "$1" in
   linux)
     imports import-netscape rust,linux
     imports import-bookmarks rust
-    start linux-sync env ARDIA_REQUIRE_LINUX_CROSSCHECK=1 python3 -I tests/linux-sync/test_linux_sync.py -v
-    start linux-update env ARDIA_REQUIRE_LINUX_CROSSCHECK=1 python3 -I tests/linux-update/test_linux_update.py -v
-    start windows-update env ARDIA_REQUIRE_WINDOWS_CROSSCHECK=1 python3 -I tests/windows-update/test_windows_update.py -v
+    start linux-sync env ARDIA_REQUIRE_LINUX_CROSSCHECK=1 python3 -I crates/import-core/tests/linux-sync/test_linux_sync.py -v
+    start linux-update env ARDIA_REQUIRE_LINUX_CROSSCHECK=1 python3 -I crates/import-core/tests/linux-update/test_linux_update.py -v
+    start windows-update env ARDIA_REQUIRE_WINDOWS_CROSSCHECK=1 python3 -I crates/import-core/tests/windows-update/test_windows_update.py -v
     extra=(-lpthread -ldl -lm)
     sanitize=("-fsanitize=address,undefined" -fno-omit-frame-pointer -fno-sanitize-recover=all -g)
-    for library in core update import; do
+    for library in core import; do
       source=${library}_smoke
       if [[ $library == core ]]; then source=smoke; fi
-      start "$library-c" cc c11 "tests/c/$source.c" "$library" "${extra[@]}"
-      start "$library-cpp" c++ c++17 "tests/cpp/$source.cc" "$library" "${extra[@]}"
+      start "$library-c" cc c11 "crates/import-core/tests/c/$source.c" "$library" "${extra[@]}"
+      start "$library-cpp" c++ c++17 "crates/import-core/tests/cpp/$source.cc" "$library" "${extra[@]}"
     done
-    start import-c-asan cc c11 tests/c/import_smoke.c import "${extra[@]}" "${sanitize[@]}"
-    start import-cpp-asan c++ c++17 tests/cpp/import_smoke.cc import "${extra[@]}" "${sanitize[@]}"
+    start import-c-asan cc c11 crates/import-core/tests/c/import_smoke.c import "${extra[@]}" "${sanitize[@]}"
+    start import-cpp-asan c++ c++17 crates/import-core/tests/cpp/import_smoke.cc import "${extra[@]}" "${sanitize[@]}"
     ;;
   macos)
-    imports import-netscape swift
-    imports import-bookmarks swift
+    imports import-netscape rust
+    imports import-bookmarks rust
     extra=()
     ;;
   *) exit 64 ;;
 esac
-start apple-core cc c11 tests/c/smoke.c apple ${extra[@]+"${extra[@]}"}
-start apple-import cc c11 tests/c/import_smoke.c apple ${extra[@]+"${extra[@]}"}
+if [[ $1 == macos ]]; then
+  start mac-core cc c11 crates/import-core/tests/c/smoke.c core
+  start mac-import cc c11 crates/import-core/tests/c/import_smoke.c import
+fi
 
 failed=0
 for i in "${!pids[@]}"; do

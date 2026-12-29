@@ -64,7 +64,7 @@ class HandOffTests(unittest.TestCase):
             return [(int(low, 16), int(high, 16)) for low, high in re.findall(pair, table)]
 
         sent = ranges(LINUX / 'ac_linux_hand_off.cc', 'kUnsafeRanges[] = {', '};', r'\{(\w+), (\w+)\}')
-        refused = ranges(REPO / 'crates/ardia-app/src/links.rs', 'const UNSAFE_RANGES:', '];', r'\((0x\w+), (0x\w+)\)')
+        refused = ranges(REPO / 'crates/app/src/links.rs', 'const UNSAFE_RANGES:', '];', r'\((0x\w+), (0x\w+)\)')
         self.assertTrue(refused)
         self.assertEqual(sent, refused)
 
@@ -224,9 +224,9 @@ class HandOffTests(unittest.TestCase):
         header = (LINUX / 'ac_linux_hand_off.h').read_text()
         refusal = 'inline constexpr std::string_view kLaunchOnlyRefusal = "This connection can only open links.";'
         self.assertIn(refusal, header)
-        app = (REPO / 'crates/ardia-app/src/launch_open.rs').read_text()
+        app = (REPO / 'crates/app/src/launch_open.rs').read_text()
         self.assertIn('pub const LAUNCH_ONLY_REFUSAL: &str = "This connection can only open links.";', app)
-        self.assertIn('crate::launch_open::LAUNCH_ONLY_REFUSAL', (REPO / 'crates/ardia-app/src/ipc.rs').read_text())
+        self.assertIn('crate::launch_open::LAUNCH_ONLY_REFUSAL', (REPO / 'crates/app/src/ipc.rs').read_text())
 
     def test_every_message_the_hand_off_prints_begins_with_the_marker(self):
         core = (LINUX / 'ac_linux_hand_off.cc').read_text()

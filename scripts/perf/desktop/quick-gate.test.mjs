@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isAlive } from "../../lib/pid.mjs";
-import { SOCKET, socketPathLimit } from "./gpui-driver.mjs";
+import { SOCKET, socketPathLimit } from "./driver.mjs";
 import { findPreviousNightly } from "./quick-gate-previous.mjs";
 import { PAGE_SIZE } from "./stable-gate-previous.mjs";
 import "../../lib/scratch-git.mjs";

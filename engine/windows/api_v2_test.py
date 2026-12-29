@@ -17,7 +17,7 @@ def method_body(source, signature):
 class WindowsApiV2Tests(unittest.TestCase):
     def setUp(self):
         self.api_header = (HERE / 'inputs/EngineApi.h').read_bytes()
-        self.canonical_header = (REPO / 'crates/ardia-engine/include/ardia_engine_api.h').read_bytes()
+        self.canonical_header = (REPO / 'crates/engine/include/ardia_engine_api.h').read_bytes()
         self.api = (WIN / 'api.cc').read_text()
         self.main = (WIN / 'main.cc').read_text()
         self.host = (WIN / 'host.cc').read_text()

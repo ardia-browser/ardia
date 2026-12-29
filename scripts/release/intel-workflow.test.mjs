@@ -46,8 +46,8 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   assert.match(fetch, /PORT_SHA: \$\{\{ needs\.preflight\.outputs\.port_sha \}\}/);
   assert.match(fetch, /git fetch --no-tags --depth 1 origin "\$PORT_SHA"/);
   assert.match(fetch, /release_key=\$\(engine\/engine-key\.sh --platform macos "\$PORT_SHA"\)\n\s+\[ "\$release_key" = "\$key" \]/);
-  assert.match(fetch, /"\$GITHUB_WORKSPACE\/scripts\/build\/build-gpui-macos\.sh" --release --arch x86_64 --engine-commit "\$PORT_SHA" --print-framework/);
-  assert.doesNotMatch(fetch, /"\$GPUI_TREE\/scripts\/build\/build-gpui-macos\.sh"/);
+  assert.match(fetch, /"\$GITHUB_WORKSPACE\/scripts\/build\/macos\.sh" --release --arch x86_64 --engine-commit "\$PORT_SHA" --print-framework/);
+  assert.doesNotMatch(fetch, /"\$GPUI_TREE\/scripts\/build\/macos\.sh"/);
 });
 
 const { env, jobs } = YAML.parse(workflow);
@@ -153,10 +153,10 @@ test("each identity is removed even on failure before any signed artifact upload
 });
 
 test("arm64 smoke jobs run in parallel after signing without waiting on deltas or downloading symbols", () => {
-  assert.equal(jobs["gpui-smoke"].env.GPUI_SMOKE_SCOPE, "carryover-gpui");
-  assert.equal(jobs["gpui-smoke-rn"].env.GPUI_SMOKE_SCOPE, "carryover-rn");
+  assert.equal(jobs["macos-smoke"].env.GPUI_SMOKE_SCOPE, "carryover-gpui");
+  assert.equal(jobs["macos-smoke-rn"].env.GPUI_SMOKE_SCOPE, "carryover-rn");
   assert.equal(jobs["gpui-update-smoke"].env.GPUI_SMOKE_SCOPE, "updates");
-  for (const name of ["gpui-invariants", "gpui-smoke", "gpui-smoke-rn"]) {
+  for (const name of ["invariants", "macos-smoke", "macos-smoke-rn"]) {
     assert.deepEqual(jobs[name].needs, ["preflight", "sign-package"]);
     assert.ok(jobs[name].steps.some((s) => s.uses?.includes("download-artifact") && s.with.name === "release-zip"));
     assert.ok(!jobs[name].steps.some((s) => s.with?.name === "release-symbols"));
@@ -291,7 +291,7 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
 test("publish requires every primary gate or promotion, folds Intel in without blocking Apple Silicon, and downloads in parallel", () => {
   const { publish } = jobs;
   assert.equal(jobs["intel-publish"], undefined);
-  const gates = ["checks", "checks-macos", "sign-package", "appcast-deltas", "gpui-invariants", "gpui-smoke", "gpui-smoke-rn", "gpui-update-smoke"];
+  const gates = ["checks", "checks-macos", "sign-package", "appcast-deltas", "invariants", "macos-smoke", "macos-smoke-rn", "gpui-update-smoke"];
   for (const id of ["preflight", ...gates, "intel-sign-package", "intel-appcast-deltas", "intel-launch"]) assert.ok(publish.needs.includes(id));
   const required = gates.map((id) => "needs." + id + ".result == 'success'").join(" && ");
   assert.equal(publish.if, "${{ !cancelled() && needs.preflight.result == 'success' && ((" + required + ") || needs.preflight.outputs.promoted == 'true') }}");
@@ -447,7 +447,7 @@ test("both Mac builds reuse only matching Swift invocations and pass Metal throu
     assert.ok(build < archive && archive < verify && verify < steps.findIndex((s) => s.id === "prepare-cache"));
     assert.match(steps[verify].run, /if \[ -n "\$\{ARDIA_SWIFT_SHIMS:-\}" \]; then wait_bg swift; fi/);
     const tree = join(dir, name);
-    const swift = join(tree, "crates/ardia-app/swift");
+    const swift = join(tree, "crates/app/swift");
     const folder = join(tree, "prepared");
     for (const module of ["translate", "popovers"]) {
       mkdirSync(join(swift, module), { recursive: true });

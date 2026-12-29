@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { app, read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
 const lab = `${app}/race_lab`;
-const crate = "crates/ardia-app";
+const crate = "crates/app";
 const giveUp = String.raw`(?:super::)*GIVE_UP\b`;
 const sameOpen = String.raw`(?:(?!\.open\()[^;])*`;
 const writeOnly = String.raw`(?<!\.read\(true\)\s*)\.write\(true\)(?!\s*\.read\(true\))`;
@@ -43,8 +43,8 @@ test("a held read in any app test lasts until its test lets go of it (#18550, #1
 });
 
 test("no Rust test starts a process to make a FIFO (#18743)", () => {
-  const sources = ["crates", "packages/core-rs/crates"].flatMap(rustIn);
-  for (const path of ["crates/ardia-mobile-store/src/outbox.rs", "crates/ardia-ui/src/window/page_overlays.rs", "packages/core-rs/crates/ardia-update-verify/tests/cli.rs"]) assert.ok(sources.includes(path), `${path} moved: this check must still read every crate`);
+  const sources = rustIn("crates");
+  for (const path of ["crates/mobile-store/src/outbox.rs", "crates/ui/src/window/page_overlays.rs", "crates/update-verify/tests/cli.rs"]) assert.ok(sources.includes(path), `${path} moved: this check must still read every crate`);
   const found = sources.filter((path) => read(path).includes("mkfifo")).flatMap((path) => offenders(read(path), [fifoProcess]).map((line) => `${path}:${line}`));
   assert.deepEqual(found, [], "make a FIFO with libc::mkfifo");
 });

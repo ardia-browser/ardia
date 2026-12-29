@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { maskLiterals, readCode } from "../../../scripts/lib/gpui-source.mjs";
 
 test("a new page view is fitted when its document commits, not at the next resize (#18857)", () => {
-  const bridge = maskLiterals(readCode("crates/ardia-engine/src/macos/bridge.mm"));
+  const bridge = maskLiterals(readCode("crates/engine/src/macos/bridge.mm"));
   const staging = maskLiterals(readCode("third_party/gpui/gpui_macos/src/window/native_views/staging.rs"));
   assert.match(bridge, /- \(void\)tabDidCommitDocument:\(ArdiaCoreTab \*\)tab \{\s*FitNewPageView\(tab\);/,
     "every reload can make a new page view, and Core Animation rounds its layer up to whole points");

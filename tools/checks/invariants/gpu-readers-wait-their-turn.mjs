@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path/posix";
 import { test } from "node:test";
 import { maskLiterals, read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
-const runner = "scripts/ci/gpui-tests.py";
+const runner = "scripts/ci/test-runner.py";
 const readsBack = /\bcurrent_headless_renderer\b|\bMetalRenderer::new_headless\b|\b(?:capture_screenshot|render_scene_to_image)\s*\(/;
 const rustFiles = ["crates", "third_party/gpui/gpui_apple", "third_party/gpui/gpui_macos"].flatMap((folder) => readdirSync(join(root, folder), { recursive: true }).map((path) => path.replaceAll("\\", "/")).filter((path) => path.endsWith(".rs")).map((path) => `${folder}/${path}`)).sort();
 
@@ -19,7 +19,7 @@ const harnessesIn = (source, name) => {
 };
 const runsOneByOne = (source) => {
   const elsewhere = ["MACOS_HEADLESS_HARNESSES", "MACOS_OWN_LANE_HARNESSES", "MACOS_ATTACHED_HARNESSES"].flatMap((name) => harnessesIn(source, name));
-  const lane = listed(source, "MACOS_APP_CASES").map((name) => `ardia-app/${name}`).filter((harness) => !elsewhere.includes(harness));
+  const lane = listed(source, "MACOS_APP_CASES").map((name) => `app/${name}`).filter((harness) => !elsewhere.includes(harness));
   return harnessesIn(source, "MACOS_ENDS_WEBKIT_HARNESSES").every((harness) => lane.includes(harness)) ? lane : [];
 };
 
@@ -97,9 +97,9 @@ const outside = (paths, source, runnerSource, modules = named) => {
   return [...problems].sort();
 };
 
-const toast = "crates/ardia-app/tests/integration/macos_integration/toast_icons.rs";
-const glow = "crates/ardia-app/src/power_up/tests/glow_pixels.rs";
-const glowName = "ardia-app/ardia_app/platform::power_up::platform::glow_pixels::";
+const toast = "crates/app/tests/integration/macos_integration/toast_icons.rs";
+const glow = "crates/app/src/power_up/tests/glow_pixels.rs";
+const glowName = "app/app/platform::power_up::platform::glow_pixels::";
 
 test("every macOS test that reads pixels back from the GPU takes turns with the harness that ends WebKit (#7980)", () => {
   assert.deepEqual(outside(rustFiles, read, read(runner)), [], `add it to that list in ${runner}, or a WebKit process that ends beside it can fail its frame`);
@@ -109,27 +109,27 @@ test("the check knows the names the test runner sees", () => {
   assert.ok(existsSync(join(root, glow)));
   assert.deepEqual(named.get(glow), [glowName]);
   assert.deepEqual(named.get(toast).map((name) => name.split("::").at(-2)), ["toast_icons"]);
-  const narrow = (name) => read(runner).replace('"ardia-app/ardia_app/platform::power_up::"', `"${name}"`);
+  const narrow = (name) => read(runner).replace('"app/app/platform::power_up::"', `"${name}"`);
   assert.deepEqual(outside([glow], read, narrow(glowName)), []);
-  assert.deepEqual(outside([glow], read, narrow("ardia-app/ardia_app/platform::power_up::tests::")), [`${glowName} isn't in MACOS_READS_GPU_PIXELS`]);
+  assert.deepEqual(outside([glow], read, narrow("app/app/platform::power_up::tests::")), [`${glowName} isn't in MACOS_READS_GPU_PIXELS`]);
 });
 
 test("a pixel test outside its list is noticed", () => {
   const source = (text) => () => text;
   for (const text of ["gpui_platform::current_headless_renderer,", "stage.cx.capture_screenshot(handle)"]) {
-    assert.deepEqual(outside(["new.rs"], source(text), read(runner), new Map([["new.rs", ["ardia-app/integration/new::"]]])), ["ardia-app/integration/new:: isn't in MACOS_READS_GPU_PIXELS"]);
+    assert.deepEqual(outside(["new.rs"], source(text), read(runner), new Map([["new.rs", ["app/integration/new::"]]])), ["app/integration/new:: isn't in MACOS_READS_GPU_PIXELS"]);
     assert.deepEqual(outside(["unreached.rs"], source(text), read(runner), new Map()), ["unreached.rs isn't in MACOS_READS_GPU_PIXELS"]);
   }
   assert.deepEqual(outside(["new.rs"], source("assert!(true)"), read(runner), new Map()), []);
-  const withoutToast = read(runner).replace('    "ardia-app/integration/platform::toast_icons::",\n', "");
-  assert.deepEqual(outside(rustFiles, read, withoutToast), ["ardia-app/integration/platform::toast_icons:: isn't in MACOS_READS_GPU_PIXELS"]);
+  const withoutToast = read(runner).replace('    "app/integration/platform::toast_icons::",\n', "");
+  assert.deepEqual(outside(rustFiles, read, withoutToast), ["app/integration/platform::toast_icons:: isn't in MACOS_READS_GPU_PIXELS"]);
 });
 
 test("a harness counts only in the harness list", () => {
-  const shots = 'frozenset({("ardia-ui", "shots")})';
-  const missing = read(runner).replace(`MACOS_READS_GPU_PIXELS_HARNESSES = ${shots}`, 'MACOS_READS_GPU_PIXELS_HARNESSES = frozenset({("ardia-ui", "other")})')
-    .replace('MACOS_READS_GPU_PIXELS = (\n', 'MACOS_READS_GPU_PIXELS = (\n    "harness ardia-ui/shots",\n    "ardia-ui/shots",\n');
-  assert.deepEqual(outside(rustFiles, read, missing), ["harness ardia-ui/shots isn't in MACOS_READS_GPU_PIXELS_HARNESSES"]);
+  const shots = 'frozenset({("ui", "shots")})';
+  const missing = read(runner).replace(`MACOS_READS_GPU_PIXELS_HARNESSES = ${shots}`, 'MACOS_READS_GPU_PIXELS_HARNESSES = frozenset({("ui", "other")})')
+    .replace('MACOS_READS_GPU_PIXELS = (\n', 'MACOS_READS_GPU_PIXELS = (\n    "harness ui/shots",\n    "ui/shots",\n');
+  assert.deepEqual(outside(rustFiles, read, missing), ["harness ui/shots isn't in MACOS_READS_GPU_PIXELS_HARNESSES"]);
 });
 
 test("a file reached through include! has the name of the module that includes it", () => {
@@ -148,13 +148,13 @@ test("a file reached through include! has the name of the module that includes i
 });
 
 test("a harness that reads pixels outside the list has to run one by one with the harness that ends WebKit", () => {
-  const popover = ["crates/ardia-app/tests/macos_harnesses/password_popover.rs"];
-  const problem = ["harness ardia-app/password_popover isn't in MACOS_READS_GPU_PIXELS_HARNESSES"];
+  const popover = ["crates/app/tests/macos_harnesses/password_popover.rs"];
+  const problem = ["harness app/password_popover isn't in MACOS_READS_GPU_PIXELS_HARNESSES"];
   const ownLane = "MACOS_OWN_LANE_HARNESSES = frozenset({";
   assert.ok(read(runner).includes(ownLane));
   assert.deepEqual(outside(popover, read, read(runner)), []);
   for (const moved of ["password_popover", "webkit_exit_teardown"]) {
-    assert.deepEqual(outside(popover, read, read(runner).replace(ownLane, `${ownLane}("ardia-app", "${moved}"), `)), problem);
+    assert.deepEqual(outside(popover, read, read(runner).replace(ownLane, `${ownLane}("app", "${moved}"), `)), problem);
   }
 });
 

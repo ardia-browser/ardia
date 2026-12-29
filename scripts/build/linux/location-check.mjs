@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { endSoon } from "../../lib/end-soon.mjs";
 import { launchArdia, quitArdia } from "./drm-check.mjs";
-import { checkLayout, resolveAppLayout, seedSession, unpackPackage } from "./smoke-gpui.mjs";
+import { checkLayout, resolveAppLayout, seedSession, unpackPackage } from "./smoke.mjs";
 import { waitForFirstFrame } from "./smoke-start.mjs";
 
 const USAGE = `usage: node scripts/build/linux/location-check.mjs (--app DIR | --package FILE) --out DIR [--no-xvfb] [--no-sandbox] [--allow-old-engine]

@@ -10,7 +10,7 @@ matter: that skips the September history entirely.
 `scripts/dev/stats.mjs` already prints the whole report; these are for what it doesn't cover.
 Everything is in `telemetry.events`: PostHog's event and property naming (`$pageview`, `$lib`…), one row per event, `properties`
 a `Map(String, String)` (booleans are `'true'`/`'false'`). `source` says who sent it: `ardia-site`,
-`ardia-app`, `ardia-feed` (update checks; `netnyahoo-site`, `-app` and `-feed` before the rename) or `posthog-cloud`
+`app`, `ardia-feed` (update checks; `netnyahoo-site`, `-app` and `-feed` before the rename) or `posthog-cloud`
 (history only: events from 2026-09-29 09:04 to 2026-09-30 14:31 UTC, before our own pipeline; nothing new
 arrives with it). Times are UTC.
 
@@ -21,9 +21,9 @@ Common filters. They are not SQL macros: paste the expression in place of the na
 SITE  = (source IN ('ardia-site', 'netnyahoo-site', 'posthog-cloud') AND properties['$lib'] IN ('web', 'ardia-web', 'netnyahoo-web')
          AND properties['$host'] IN ('ardia.dev', 'www.ardia.dev', 'netnyahoo.com', 'www.netnyahoo.com'))
 -- the Mac app's always-on anonymous daily count (one row per copy per UTC day, a fresh random distinct_id each time)
-DAILY = (event = 'daily_active' AND source = 'ardia-app' AND properties['$lib'] = 'ardia-daily' AND properties['$environment'] = 'production')
+DAILY = (event = 'daily_active' AND source = 'app' AND properties['$lib'] = 'ardia-daily' AND properties['$environment'] = 'production')
 -- the Mac app's opted-in telemetry
-APP   = (source IN ('ardia-app', 'netnyahoo-app', 'posthog-cloud') AND properties['$lib'] IN ('ardia-telemetry', 'netnyahoo-telemetry'))
+APP   = (source IN ('app', 'netnyahoo-app', 'posthog-cloud') AND properties['$lib'] IN ('telemetry', 'netnyahoo-telemetry'))
 -- the device the page acted on (Device.astro), with the user-agent rule for events from before 2026-10-29
 MAC   = if(properties['ardia_device'] = '', properties['$os'] = 'Mac OS X' AND properties['$device_type'] = 'Desktop', properties['ardia_device'] = 'mac')
 PHONE = if(properties['ardia_device'] = '', properties['$device_type'] IN ('Mobile', 'Tablet'), properties['ardia_device'] = 'phone')

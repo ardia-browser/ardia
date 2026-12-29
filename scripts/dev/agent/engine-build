@@ -17,7 +17,7 @@
 #      with engine/patches/series.py check (the series reproduces the tree). With --no-series-check, while you're
 #      remaking a patch in the tree, only engine/chromium/apply.sh and engine/core/apply.sh run, so the tree's
 #      patched files stay as you left them;
-#   3. the offline page (crates/ardia-app/assets/offline-game-pipeline/inline.py into
+#   3. the offline page (crates/app/assets/offline-game-pipeline/inline.py into
 #      components/neterror/resources/game/game.html);
 #   4. engine/chromium/apply.sh --check and engine/core/apply.sh --check (the tree matches the repo);
 #   5. gn gen out/Release_GN_arm64 under the build's own environment (below), every time: gn sizes lld's
@@ -243,7 +243,7 @@ if [[ -z "$synced" ]]; then
     step "engine/core/apply.sh" "$repo/engine/core/apply.sh"
   fi
 fi
-step "offline-game-pipeline/inline.py" python3 "$repo/crates/ardia-app/assets/offline-game-pipeline/inline.py" \
+step "offline-game-pipeline/inline.py" python3 "$repo/crates/app/assets/offline-game-pipeline/inline.py" \
   "$src/components/neterror/resources/game/game.html"
 if [[ -z "$synced" ]]; then
   step "engine/chromium/apply.sh --check" "$repo/engine/chromium/apply.sh" --check

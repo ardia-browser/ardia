@@ -6,7 +6,7 @@ import { changeBase, gitIn } from "../../../scripts/lib/change-base.mjs";
 import { root } from "../../../scripts/lib/gpui-source.mjs";
 import { codeOnly } from "../../../scripts/lib/js-code.mjs";
 
-const OLD_FILE = "tools/checks/gpui-invariants.test.mjs";
+const OLD_FILE = "tools/checks/invariants.test.mjs";
 const FOLDER = "tools/checks/invariants";
 const git = gitIn(root);
 const checks = (source) => {

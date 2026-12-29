@@ -10,7 +10,7 @@ import { OfflineError, patchedUblock, verifiedZip } from "../../scripts/lib/ublo
 
 const SCRIPTS = {
   ardiacore: fileURLToPath(new URL("../scripts/ubo.sh", import.meta.url)),
-  gpui: fileURLToPath(new URL("../../crates/ardia-app/resources/ubo.sh", import.meta.url)),
+  gpui: fileURLToPath(new URL("../../crates/app/resources/ubo.sh", import.meta.url)),
 };
 const UPDATE_UBO = fileURLToPath(new URL("../../scripts/update-ubo.sh", import.meta.url));
 const PIN_NAMES = ["UBO_REPO", "UBO_VERSION", "UBO_ASSET_ID", "UBO_SHA256", "UBO_KEY", "UBO_PATCH"];

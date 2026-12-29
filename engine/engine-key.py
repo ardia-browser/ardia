@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOTS = ('engine', 'apps/browser/assets/offline-game', 'apps/browser/assets/offline-game-pipeline')
+ROOTS = ('engine', 'crates/app/assets/offline-game', 'crates/app/assets/offline-game-pipeline')
 TOOLING_PREFIXES = ('engine/engine-key.', 'engine/patches/build/tests/')
 TOOLING_PATHSPECS = (':(exclude,glob)engine/engine-key.*', ':(exclude)engine/patches/build/tests')
 SERIES = 'engine/patches/series'

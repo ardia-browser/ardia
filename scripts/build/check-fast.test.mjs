@@ -33,22 +33,22 @@ function makeTree(name, crates) {
   return tree;
 }
 
-const gpuiTree = makeTree("gpui", ["ardia-theme", "ardia-state", "ardia-ui", "ardia-app"]);
-const plainTree = makeTree("plain", ["ardia-theme", "ardia-state"]);
+const gpuiTree = makeTree("gpui", ["theme", "state", "ui", "app"]);
+const plainTree = makeTree("plain", ["theme", "state"]);
 
 const dependency = (name, extra = {}) => ({ name, rename: null, kind: null, target: null, optional: false, ...extra });
 const member = (name, features, dependencies) => ({ name, features: Object.fromEntries(features.map((feature) => [feature, []])), dependencies });
 const metadataFile = join(root, "metadata.json");
 writeFileSync(metadataFile, JSON.stringify({
   packages: [
-    member("ardia-state", ["test-hooks"], []),
-    member("ardia-theme", ["test-hooks"], []),
-    member("ardia-ui", [], [
+    member("state", ["test-hooks"], []),
+    member("theme", ["test-hooks"], []),
+    member("ui", [], [
       dependency("gpui"),
       dependency("gpui_macos", { target: 'cfg(target_os = "macos")' }),
       dependency("gpui_platform", { kind: "dev", target: 'cfg(target_os = "macos")' }),
     ]),
-    member("ardia-app", [], [dependency("ardia-ui"), dependency("gpui_platform"), dependency("gpui_macos", { target: 'cfg(target_os = "macos")' })]),
+    member("app", [], [dependency("ui"), dependency("gpui_platform"), dependency("gpui_macos", { target: 'cfg(target_os = "macos")' })]),
     member("gpui", ["default"], []),
     member("gpui_apple", ["default", "runtime_shaders"], [dependency("gpui")]),
     member("gpui_macos", ["default", "runtime_shaders"], [dependency("gpui"), dependency("gpui_apple")]),
@@ -59,7 +59,7 @@ writeFileSync(metadataFile, JSON.stringify({
 tool(bin, "cargo", [
   'echo "cargo $*" >> "$FAKE_LOG"',
   'if [ "$1" = metadata ]; then [ -z "$FAKE_METADATA_FAILS" ] || exit 101; cat "$FAKE_METADATA"; exit 0; fi',
-  'case " $* " in *" -p ardia-ui "*|*" -p ardia-app "*) ;; *) exit 0 ;; esac',
+  'case " $* " in *" -p ui "*|*" -p app "*) ;; *) exit 0 ;; esac',
   'case "$*" in *runtime_shaders*) exit 0 ;; esac',
   '[ "$FAKE_UNAME" = Darwin ] || exit 0',
   'if ! xcrun -sdk "${SDKROOT:-macosx}" metal -c shaders.metal; then echo "error: failed to run custom build command for \\`gpui_apple v0.2.2\\`"; exit 101; fi',
@@ -97,9 +97,9 @@ function run(args, { shell = bash, tree = gpuiTree, os = "Darwin", metal = false
   return { ...result, calls, clippy: calls.filter((line) => line.startsWith("cargo clippy")), probes: calls.filter((line) => line.startsWith("xcrun") && line.endsWith(" metal --version")), builds: calls.filter((line) => line.startsWith("xcrun") && line.endsWith(" -c shaders.metal")), metadata: calls.filter((line) => line.startsWith("cargo metadata")) };
 }
 
-const plainClippy = "cargo clippy -p ardia-theme -p ardia-state -p ardia-ui -p ardia-app --no-deps --all-targets --message-format=short -- -D warnings";
-const gpuiClippy = plainClippy.replace(" --no-deps", " -p ardia-test-features --no-deps");
-const runtimeClippy = "cargo clippy -p ardia-theme -p ardia-state -p ardia-ui -p ardia-app -p ardia-test-features --features gpui_macos/runtime_shaders,gpui_platform/runtime_shaders --no-deps --all-targets --message-format=short -- -D warnings";
+const plainClippy = "cargo clippy -p theme -p state -p ui -p app --no-deps --all-targets --message-format=short -- -D warnings";
+const gpuiClippy = plainClippy.replace(" --no-deps", " -p test-features --no-deps");
+const runtimeClippy = "cargo clippy -p theme -p state -p ui -p app -p test-features --features gpui_macos/runtime_shaders,gpui_platform/runtime_shaders --no-deps --all-targets --message-format=short -- -D warnings";
 const passed = (result) => {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /^ok {3}clippy /m);
@@ -140,7 +140,7 @@ test("a Mac with a Metal compiler passes no shader feature", () => {
 test("crates that never build Metal get no feature even when the Mac has no Metal compiler", () => {
   const result = run([], { tree: plainTree });
   passed(result);
-  assert.deepEqual(result.clippy, ["cargo clippy -p ardia-theme -p ardia-state -p ardia-test-features --no-deps --all-targets --message-format=short -- -D warnings"]);
+  assert.deepEqual(result.clippy, ["cargo clippy -p theme -p state -p test-features --no-deps --all-targets --message-format=short -- -D warnings"]);
 });
 
 test("CI never falls back unless GPUI_CHECKS_RUNTIME_SHADERS=1 asks for it", () => {
@@ -151,7 +151,7 @@ test("CI never falls back unless GPUI_CHECKS_RUNTIME_SHADERS=1 asks for it", () 
     assert.deepEqual([...ci.probes, ...ci.metadata], [], `bash ${major}`);
     const forced = run([], { shell: path, env: { CI: "1", GPUI_CHECKS_RUNTIME_SHADERS: "1" } });
     passed(forced);
-    assert.deepEqual(forced.clippy, [runtimeClippy.replace(" -p ardia-test-features", "")], `bash ${major}`);
+    assert.deepEqual(forced.clippy, [runtimeClippy.replace(" -p test-features", "")], `bash ${major}`);
     assert.deepEqual([...forced.probes, ...forced.builds], [], `bash ${major}`);
   }
   const unforced = run([], { env: { CI: "true" } });
@@ -183,21 +183,21 @@ test("a failed cargo metadata fails clippy instead of building without the featu
   assert.equal(result.status, 1);
   assert.deepEqual(result.clippy, []);
   assert.match(result.stdout, /^FAIL clippy \(cargo metadata failed\)$/m);
-  assert.match(result.stderr, /^check-fast: cargo metadata failed, so the runtime_shaders features for ardia-theme ardia-state ardia-ui ardia-app are unknown$/m);
+  assert.match(result.stderr, /^check-fast: cargo metadata failed, so the runtime_shaders features for theme state ui app are unknown$/m);
   assert.doesNotMatch(result.stderr, /No such file/);
 });
 
-test("gpui-checks.sh and check-fast.sh share one copy of the probe", () => {
-  for (const script of ["gpui-checks.sh", "check-fast.sh"]) {
-    const source = readFileSync(join(repo, "scripts/build", script), "utf8");
+test("check.sh and check-fast.sh share one copy of the probe", () => {
+  for (const script of ["check.sh", "build/check-fast.sh"]) {
+    const source = readFileSync(join(repo, "scripts", script), "utf8");
     assert.match(source, /^\. "\$\w+\/scripts\/lib\/runtime-shaders\.sh"$/m, script);
     assert.doesNotMatch(source, /xcrun -sdk "|runtime_shaders_needed\(\) \{|set_shader_flags\(\) \{|has_runtime_shaders/, script);
   }
 });
 
 test("fmt checks changed and new files whatever their names are, and remembers the ones that failed", () => {
-  const names = ["crates/ardia-ui/café.rs", "crates/ardia-ui/new 日本.rs", 'crates/ardia-ui/a"b\\c.rs', "crates/ardia-ui/cut.rs\nb.rs"];
-  const unchanged = "crates/ardia-ui/cut.rs";
+  const names = ["crates/ui/café.rs", "crates/ui/new 日本.rs", 'crates/ui/a"b\\c.rs', "crates/ui/cut.rs\nb.rs"];
+  const unchanged = "crates/ui/cut.rs";
   const oneLine = (name) => name.replace("\n", " and ");
   const listed = (list) => list.map(oneLine).sort();
   const fake = join(root, "fmt-bin");
@@ -211,10 +211,10 @@ test("fmt checks changed and new files whatever their names are, and remembers t
     'for file in "$@"; do one "$file" "$PWD/$file"; if grep -q "mod lost" "$file"; then echo "Error writing files: failed to resolve mod lost"; status=1; fi; done',
     "exit $status",
   ].join("\n"));
-  const parent = "crates/ardia-ui/parent.rs";
+  const parent = "crates/ui/parent.rs";
   for (const all of [false, true]) {
     for (const { path, major } of shells) {
-      const tree = makeTree(`a|b ${all} ${major}`, ["ardia-ui"]);
+      const tree = makeTree(`a|b ${all} ${major}`, ["ui"]);
       const git = (...args) => execFileSync("git", ["-C", tree, ...args]);
       git("init", "-q");
       writeFileSync(join(tree, names[0]), "clean\n");
@@ -264,9 +264,9 @@ test("after a failed --all-files, the next run checks what cargo fmt named and e
   tool(fake, "cargo", 'cat "$FAKE_CARGO"; exit "$FAKE_EXIT"');
   tool(fake, "rustfmt", 'head -1 >> "$FAKE_LOG"');
   for (const { path, major } of shells) {
-    const tree = makeTree(`cargo ${major}`, ["ardia-ui"]);
+    const tree = makeTree(`cargo ${major}`, ["ui"]);
     const git = (...args) => execFileSync("git", ["-C", tree, ...args]);
-    const [reached, late, outside] = ["reached", "late", "outside"].map((name) => `crates/ardia-ui/${name}.rs`);
+    const [reached, late, outside] = ["reached", "late", "outside"].map((name) => `crates/ui/${name}.rs`);
     const write = (name, age) => {
       writeFileSync(join(tree, name), `${name}\n`);
       utimesSync(join(tree, name), Date.now() / 1000 - age, Date.now() / 1000 - age);

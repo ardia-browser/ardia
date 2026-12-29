@@ -13,7 +13,7 @@ function checkPopoversLoadOffMain(source) {
   }
   const waiting = rust("crates").filter((path) => /\bdownloads_(?:panel_size|open_work)\b/.test(production(source(path))));
   assert.deepEqual(waiting, [`${app}/native_popover.rs`], "only the test harness waits for the library, never the app");
-  assert.match(functionBody(production(source(`${app}/coordinator/launch.rs`)), "boot_session"), /after_first_windows\(\|app\| \{\s*ardia_ui::host::UiHost::prepare_native_popovers\(app\);\s*\}\)/, "the load starts after the first window");
+  assert.match(functionBody(production(source(`${app}/coordinator/launch.rs`)), "boot_session"), /after_first_windows\(\|app\| \{\s*ui::host::UiHost::prepare_native_popovers\(app\);\s*\}\)/, "the load starts after the first window");
 }
 
 test("the native popovers load on a worker after the first window, never while drawing (#13769)", () => {
@@ -23,7 +23,7 @@ test("the native popovers load on a worker after the first window, never while d
     [`${app}/native_popover.rs`, "        load_in_background();\n        loaded().is_some()", "        API.get_or_init(open).is_some()"],
     [`${app}/native_popover.rs`, "        let api = loaded()?;", "        let api = wait_until_loaded()?;"],
     [`${app}/native_popover.rs`, "        API.get().is_none_or(Option::is_some)", "        wait_until_loaded().is_some()"],
-    [`${app}/coordinator/launch.rs`, "ardia_ui::host::UiHost::prepare_native_popovers(app);", ""],
+    [`${app}/coordinator/launch.rs`, "ui::host::UiHost::prepare_native_popovers(app);", ""],
   ]) {
     assert.ok(read(path).includes(now), `${path}: ${now}`);
     assert.throws(() => checkPopoversLoadOffMain((asked) => asked === path ? read(asked).replace(now, back) : read(asked)), assert.AssertionError, now);

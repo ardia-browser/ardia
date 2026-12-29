@@ -8,7 +8,7 @@ import unittest
 TESTS = Path(__file__).resolve().parent
 CORE = TESTS.parent / 'src/ardia/core'
 SOURCE = CORE / 'ac_extension_view.mm'
-BRIDGE = TESTS.parents[2] / 'crates/ardia-engine/src/macos'
+BRIDGE = TESTS.parents[2] / 'crates/engine/src/macos'
 
 
 class ExtensionPopupFailureTests(unittest.TestCase):

@@ -70,7 +70,7 @@ class DesktopCoreTests(unittest.TestCase):
         self.assertTrue({'ardia/core/ac_launch_switches_linux.cc', 'ardia/linux/ac_linux_system.cc'} <= set(sources))
         for word in ('xdg-settings', 'default-web-browser', 'isDefaultBrowser', 'setAsDefaultBrowser'):
             self.assertEqual([name for name, text in sources.items() if word in text], [], word)
-        self.assertIn('xdg-settings', (REPO / 'crates/ardia-app/src/system_setup/linux.rs').read_text())
+        self.assertIn('xdg-settings', (REPO / 'crates/app/src/system_setup/linux.rs').read_text())
 
     def test_the_packaged_desktop_entry_is_the_one_the_engine_looks_for(self):
         desktop_id = re.search(r'kDesktopId\[\] = "([^"]+)"', (LINUX / 'ac_linux_desktop_core.h').read_text()).group(1)

@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const LEFT = new Set([
   "apps/dashboard/pipeline/ch_sync.py",
   "scripts/dev/agent/film-gnome",
-  "scripts/ci/gpui-tests.py",
+  "scripts/ci/test-runner.py",
   "engine/scripts/ci/artifact_store.py",
   "engine/scripts/ci/mtime_rescue.py",
   "engine/scripts/ci/snapshot_index.py",

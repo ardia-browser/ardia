@@ -4,13 +4,13 @@ another program	process	sandbox::Credentials::CanCreateProcessInNewUserNS()
 disk	file	(anonymous namespace)::DetectAppSandbox(base::Environment&, base::FilePath const&)
 disk	file	(anonymous namespace)::SymlinkPath(base::FilePath const&, base::FilePath const&)
 disk	file	(anonymous namespace)::UnlinkPath(base::FilePath const&)
-disk	file	<ardia_app::coordinator::AppCoordinator>::restore_saved_history
-disk	file	<ardia_state::persistence::DataDir>::exists
-disk	file	<ardia_state::persistence::locked::LockWait>::read
+disk	file	<app::coordinator::AppCoordinator>::restore_saved_history
+disk	file	<state::persistence::DataDir>::exists
+disk	file	<state::persistence::locked::LockWait>::read
 disk	file	<fontdb::Source>::with_data::<<fontdb::Database>::with_face_data<gpui_wgpu::fast::font_weights::weight_range, core::option::Option<(f32, f32)>>::{closure#0}, core::option::Option<(f32, f32)>>
 disk	file	<gpui_linux::linux::font_index::Scan>::file
 disk	file	<gpui_linux::linux::font_index::Scan>::folder
-disk	file	<gpui_wgpu::wgpu_context::WgpuContext>::instance < ardia_ui::open_browser_window
+disk	file	<gpui_wgpu::wgpu_context::WgpuContext>::instance < ui::open_browser_window
 disk	file	FcConfigFileExists
 disk	file	FcConfigRealFilename
 disk	file	FcDirCacheProcess
@@ -22,46 +22,46 @@ disk	file	__typeid__ZTSFNSt4__Cr8optionalIN4base7SysInfo13DiskSpaceInfoEEERKNS1_
 disk	file	__typeid__ZTSFbRKN4base8FilePathES2_PNS_4File5ErrorEE_global_addr
 disk	file	__typeid__ZTSFbRKN4base8FilePathES2_PNSt4__Cr12basic_stringIDsNS3_11char_traitsIDsEENS3_9allocatorIDsEEEEE_global_addr
 disk	file	__typeid__ZTSFiP9_FcConfigiP4statS2_P7timevalPvE_global_addr
-disk	file	ardia_app::adopt::counts::data_dir_key
-disk	file	ardia_app::adopt::platform::system::engine_lock_holder
-disk	file	ardia_app::automation_rules::stamp_of
-disk	file	ardia_app::cli::folders::resolved_folder
-disk	file	ardia_app::cli::unix::same_folder
-disk	file	ardia_app::content_blocker::bundled_extension_in
-disk	file	ardia_app::content_blocker::migration::is_real_dir
-disk	file	ardia_app::content_blocker::migration::migrate_legacy_storage
-disk	file	ardia_app::download_watch::keep_downloads_in
-disk	file	ardia_app::instance::claim
-disk	file	ardia_app::instance::unix::open_lock_file
-disk	file	ardia_app::ipc::socket::folder::ancestor_problem
-disk	file	ardia_app::ipc::socket::folder::bind_privately
-disk	file	ardia_app::ipc::socket::folder::claim_locked
-disk	file	ardia_app::ipc::socket::folder::folder_problem
-disk	file	ardia_app::ipc::socket::folder::identity
-disk	file	ardia_app::ipc::socket::folder::only_owner_can_connect
-disk	file	ardia_app::ipc::socket::folder::only_owner_can_read
-disk	file	ardia_app::ipc::socket::folder::open_lock_file
-disk	file	ardia_app::live::read_doc
-disk	file	ardia_app::platform::backend::linux_hosts::open_private_folder
-disk	file	ardia_app::platform::backend::linux_hosts::sync_linux_hosts
-disk	file	ardia_app::platform::backend::system_probe::is_flatpak
-disk	file	ardia_app::platform::folder_watch::paths::existing_ancestor
-disk	file	ardia_app::plugins::after_update::take_quit_stops
-disk	file	ardia_app::plugins::folders::is_absent
-disk	file	ardia_app::plugins::folders::read_regular_capped
-disk	file	ardia_app::private_folder::platform::ensure
-disk	file	ardia_app::private_folder::platform::swappable_by_others
-disk	file	ardia_app::private_folder::platform::tighten
-disk	file	ardia_app::webui_import::import_for_start
-disk	file	ardia_fs::atomic::fstat_at::<&std::os::fd::owned::OwnedFd, &&std::ffi::os_str::OsStr>
-disk	file	ardia_fs::atomic::open_at::<&std::os::fd::owned::OwnedFd, &&std::ffi::os_str::OsStr>
-disk	file	ardia_fs::atomic::open_path::<&str>
-disk	file	ardia_fs::fs_modes::platform::is_runnable_file
-disk	file	ardia_fs::opened_file::platform::open
-disk	file	ardia_profile::expect::launched
-disk	file	ardia_state::persistence::locked::open_regular
-disk	file	ardia_telemetry::local::app_files
-disk	file	ardia_telemetry::store::read_json
+disk	file	app::adopt::counts::data_dir_key
+disk	file	app::adopt::platform::system::engine_lock_holder
+disk	file	app::automation_rules::stamp_of
+disk	file	app::cli::folders::resolved_folder
+disk	file	app::cli::unix::same_folder
+disk	file	app::content_blocker::bundled_extension_in
+disk	file	app::content_blocker::migration::is_real_dir
+disk	file	app::content_blocker::migration::migrate_legacy_storage
+disk	file	app::download_watch::keep_downloads_in
+disk	file	app::instance::claim
+disk	file	app::instance::unix::open_lock_file
+disk	file	app::ipc::socket::folder::ancestor_problem
+disk	file	app::ipc::socket::folder::bind_privately
+disk	file	app::ipc::socket::folder::claim_locked
+disk	file	app::ipc::socket::folder::folder_problem
+disk	file	app::ipc::socket::folder::identity
+disk	file	app::ipc::socket::folder::only_owner_can_connect
+disk	file	app::ipc::socket::folder::only_owner_can_read
+disk	file	app::ipc::socket::folder::open_lock_file
+disk	file	app::live::read_doc
+disk	file	app::platform::backend::linux_hosts::open_private_folder
+disk	file	app::platform::backend::linux_hosts::sync_linux_hosts
+disk	file	app::platform::backend::system_probe::is_flatpak
+disk	file	app::platform::folder_watch::paths::existing_ancestor
+disk	file	app::plugins::after_update::take_quit_stops
+disk	file	app::plugins::folders::is_absent
+disk	file	app::plugins::folders::read_regular_capped
+disk	file	app::private_folder::platform::ensure
+disk	file	app::private_folder::platform::swappable_by_others
+disk	file	app::private_folder::platform::tighten
+disk	file	app::webui_import::import_for_start
+disk	file	fs::atomic::fstat_at::<&std::os::fd::owned::OwnedFd, &&std::ffi::os_str::OsStr>
+disk	file	fs::atomic::open_at::<&std::os::fd::owned::OwnedFd, &&std::ffi::os_str::OsStr>
+disk	file	fs::atomic::open_path::<&str>
+disk	file	fs::fs_modes::platform::is_runnable_file
+disk	file	fs::opened_file::platform::open
+disk	file	profile::expect::launched
+disk	file	state::persistence::locked::open_regular
+disk	file	telemetry::local::app_files
+disk	file	telemetry::store::read_json
 disk	file	ardiacore::InitializeLinuxLaunchConfig()
 disk	file	ardiacore::linux_hand_off::(anonymous namespace)::OwnerNamedBy(std::__Cr::basic_string<char, std::__Cr::char_traits<char>, std::__Cr::allocator<char> > const&, ardiacore::linux_hand_off::ProfileProbe const&, bool)
 disk	file	ardiacore::linux_hand_off::(anonymous namespace)::RestampOwnSingletonLock(std::__Cr::basic_string<char, std::__Cr::char_traits<char>, std::__Cr::allocator<char> > const&)
@@ -121,7 +121,7 @@ disk	file	uprv_tzname_78
 disk	file	void std::__Cr::__function::__policy_func<void ()>::__call_func[abi:sqn240000]<ardiacore::HandOffAfterSingleton(void (*)())::$_3>(std::__Cr::__function::__policy_storage const*)
 disk	file	xdg_user_dir_lookup_with_fallback(char const*, char const*)
 disk	library	<gpui_linux::linux::wayland::client::WaylandConnection>::attach
-disk	library	<gpui_wgpu::wgpu_context::WgpuContext>::instance < ardia_ui::open_browser_window
+disk	library	<gpui_wgpu::wgpu_context::WgpuContext>::instance < ui::open_browser_window
 disk	library	ardiacore::StartLinuxAppHost()
 disk	library	gpui_linux::linux::wayland::client::load_wayland_client
 disk	library	gtk::(anonymous namespace)::GetLibGtk3(bool)
@@ -130,23 +130,23 @@ disk	library	libvulkan.so
 display server	poll	libwayland-client.so
 display server	socket	gpui_linux::linux::wayland::client::detect_compositor_gpu
 display server	socket	libwayland-client.so
-kernel	file	<ardia_app::relaunch::RelaunchTarget>::current
+kernel	file	<app::relaunch::RelaunchTarget>::current
 kernel	file	<gpui_linux::linux::dispatcher::LinuxDispatcher>::new
-kernel	file	<gpui_wgpu::wgpu_context::WgpuContext>::instance < ardia_ui::open_browser_window
+kernel	file	<gpui_wgpu::wgpu_context::WgpuContext>::instance < ui::open_browser_window
 kernel	file	FcConfigGetPrgname
-kernel	file	ardia_app::content_blocker::bundled_extension
-kernel	file	ardia_app::platform::backend::control_peer::own_executable
-kernel	file	ardia_app::platform::backend::system_state::open_profile
-kernel	file	ardia_app::platform::backend::system_state::power_state
-kernel	file	ardia_app::platform::backend::system_state::psi::arm
-kernel	file	ardia_app::platform::backend::system_state::psi::open_psi
-kernel	file	ardia_app::platform::backend::system_state::psi::pressure_filesystem
-kernel	file	ardia_app::platform::backend::system_state::read_at_start
-kernel	file	ardia_app::platform::messaging::open_capped
-kernel	file	ardia_app::platform::messaging::sync_manifests
+kernel	file	app::content_blocker::bundled_extension
+kernel	file	app::platform::backend::control_peer::own_executable
+kernel	file	app::platform::backend::system_state::open_profile
+kernel	file	app::platform::backend::system_state::power_state
+kernel	file	app::platform::backend::system_state::psi::arm
+kernel	file	app::platform::backend::system_state::psi::open_psi
+kernel	file	app::platform::backend::system_state::psi::pressure_filesystem
+kernel	file	app::platform::backend::system_state::read_at_start
+kernel	file	app::platform::messaging::open_capped
+kernel	file	app::platform::messaging::sync_manifests
 kernel	file	ardia_app_host::platform::backend::restore_core_dumps_of_this_process
-kernel	file	ardia_fs::platform::backend::text::read_lossy::<&std::path::PathBuf>
-kernel	file	ardia_fs::platform::backend::text::read_lossy::<&str>
+kernel	file	fs::platform::backend::text::read_lossy::<&std::path::PathBuf>
+kernel	file	fs::platform::backend::text::read_lossy::<&str>
 kernel	file	base::(anonymous namespace)::ReadStreamToSpanWithMaxSize(_IO_FILE*, unsigned long, base::FunctionRef<base::span<unsigned char, 18446744073709551615ul, unsigned char*> (unsigned long)>)
 kernel	file	base::DirectoryExists(base::FilePath const&)
 kernel	file	base::File::DoInitialize(base::FilePath const&, unsigned int)
@@ -177,21 +177,21 @@ other	socket	base::UnixDomainSocket::SendMsg(int, base::span<unsigned char const
 other	socket	content::ZygoteCommunication::ReadReply(void*, unsigned long)
 other	socket	crashpad::UnixCredentialSocket::RecvMsg(int, void*, unsigned long, ucred*, std::__Cr::vector<base::ScopedGeneric<int, base::internal::ScopedFDCloseTraits>, std::__Cr::allocator<base::ScopedGeneric<int, base::internal::ScopedFDCloseTraits> > >*)
 other	socket	crashpad::UnixCredentialSocket::SendMsg(int, void const*, unsigned long, int const*, unsigned long)
-own thread	condition	<ardia_app::platform::folder_watch::backend::FolderWatcher>::flush
-own thread	condition	<ardia_app::windows_updates::settings::Prefs>::flush_within
-own thread	condition	<gpui::app::App>::finish_window_update < ardia_app::hosted_desktop::let_go_then::<ardia_app::hosted_desktop::next_start>
+own thread	condition	<app::platform::folder_watch::backend::FolderWatcher>::flush
+own thread	condition	<app::windows_updates::settings::Prefs>::flush_within
+own thread	condition	<gpui::app::App>::finish_window_update < app::hosted_desktop::let_go_then::<app::hosted_desktop::next_start>
 own thread	condition	<gpui_wgpu::fast::rounded_clip::Masks>::bind
 own thread	condition	<gpui_wgpu::wgpu_renderer::WgpuRenderer>::present_rendered
 own thread	condition	<gpui_wgpu::wgpu_renderer::WgpuRenderer>::update_drawable_size
-own thread	condition	ardia_app::boot::shutdown::drain_profile_writers_by
+own thread	condition	app::boot::shutdown::drain_profile_writers_by
 own thread	condition	base::ConditionVariable::Wait(base::Location const&)
 own thread	condition	gpui_wgpu::fast::frame::draw_scene
 own thread	condition	gpui_wgpu::fast::frame::record
 own thread	condition	libglib.so
 own thread	condition	libwayland-client.so
 own thread	condition	mojo::core::ipcz_driver::MojoTrap::RemoveTrigger(unsigned long)
-own thread	join	<ardia_app::coordinator::AppCoordinator>::start_plugins
-own thread	join	<gpui::app::App>::finish_window_update < ardia_app::hosted_desktop::let_go_then::<ardia_app::hosted_desktop::next_start>
-own thread	join	ardia_state::store::load_state
+own thread	join	<app::coordinator::AppCoordinator>::start_plugins
+own thread	join	<gpui::app::App>::finish_window_update < app::hosted_desktop::let_go_then::<app::hosted_desktop::next_start>
+own thread	join	state::store::load_state
 own thread	join	base::PlatformThreadBase::Join(base::PlatformThreadHandle)
 sleep	sleep	ardiacore::linux_hand_off::(anonymous namespace)::AwaitGrace(std::__Cr::basic_string<char, std::__Cr::char_traits<char>, std::__Cr::allocator<char> > const&, ardiacore::linux_hand_off::Pacer&, std::__Cr::function<ardiacore::linux_hand_off::LockState (std::__Cr::basic_string<char, std::__Cr::char_traits<char>, std::__Cr::allocator<char> >*)> const&, std::__Cr::function<std::__Cr::optional<int> ()> const&, std::__Cr::optional<std::__Cr::basic_string<char, std::__Cr::char_traits<char>, std::__Cr::allocator<char> > > const&)

@@ -165,15 +165,15 @@ test("rust-env respects cache_window_hours and hosted UTC windows even when comp
   );
 });
 
-test("rust-env and rust-cache-save pass git rev-parse HEAD to gpui-cache-times.py when HEAD differs from GITHUB_SHA", (t) => {
+test("rust-env and rust-cache-save pass git rev-parse HEAD to cache-times.py when HEAD differs from GITHUB_SHA", (t) => {
   const rustEnv = parse(readFileSync(new URL("../../.github/actions/rust-env/action.yml", import.meta.url), "utf8"));
   const rustSave = parse(readFileSync(new URL("../../.github/actions/rust-cache-save/action.yml", import.meta.url), "utf8"));
   const restoreStep = rustEnv.runs.steps.find((step) => step.name === "Reuse Cargo artifacts for unchanged sources");
   const pruneStep = rustSave.runs.steps.find((step) => step.name === "Prune transient Cargo artifacts");
   assert.match(restoreStep.run, /git rev-parse HEAD/);
   assert.match(pruneStep.run, /git rev-parse HEAD/);
-  assert.doesNotMatch(restoreStep.run, /gpui-cache-times\.py restore "\$GITHUB_SHA"/);
-  assert.doesNotMatch(pruneStep.run, /gpui-cache-times\.py record "\$GITHUB_SHA"/);
+  assert.doesNotMatch(restoreStep.run, /cache-times\.py restore "\$GITHUB_SHA"/);
+  assert.doesNotMatch(pruneStep.run, /cache-times\.py record "\$GITHUB_SHA"/);
 
   const dir = mkdtempSync(join(tmpdir(), "rust-env-head-sha-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -182,7 +182,7 @@ test("rust-env and rust-cache-save pass git rev-parse HEAD to gpui-cache-times.p
   mkdirSync(join(dir, "target"), { recursive: true });
   writeFileSync(join(dir, "Cargo.toml"), "[workspace]\n");
   writeFileSync(join(dir, "crates/demo/lib.rs"), "pub fn v() -> u32 { 1 }\n");
-  writeFileSync(join(dir, "scripts/ci/gpui-cache-times.py"), readFileSync(new URL("./gpui-cache-times.py", import.meta.url)));
+  writeFileSync(join(dir, "scripts/ci/cache-times.py"), readFileSync(new URL("./cache-times.py", import.meta.url)));
   const git = (...args) => execFileSync("git", args, {
     cwd: dir,
     encoding: "utf8",

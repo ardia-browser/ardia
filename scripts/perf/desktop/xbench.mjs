@@ -87,7 +87,7 @@ import { appIdentity, copyCachedTemplate, fileSha256, keyProblems, lookupTemplat
 import { templateSizes } from "./template-state.mjs";
 import { median } from "./median.mjs";
 import { kindOf, processRows } from "./processes.mjs";
-import { isGpuiApp } from "./gpui-driver.mjs";
+import { isGpuiApp } from "./driver.mjs";
 import { chromiumSwitches, gpuiSwitchArgs } from "./scroll-frames-arm.mjs";
 import { onCancel, stopApps } from "./rival-stop.mjs";
 

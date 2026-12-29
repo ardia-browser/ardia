@@ -2,7 +2,7 @@
 # Lists what a packaged Ardia's main thread waits on, and compares it with tools/checks/tripwire/baseline-<display>.txt.
 #
 #   scripts/build/linux/main-thread-waits.sh --display x11|wayland --package FILE --app-library FILE --engine DIR --out DIR
-#                                      [-- <more smoke-gpui.mjs options>]
+#                                      [-- <more smoke.mjs options>]
 #
 # With ENGINE_EXACT=false the package holds the nearest published engine, not this commit's own. The list is recorded and
 # printed, but not compared: another engine waits in other places.
@@ -75,7 +75,7 @@ tar -xJf "$work/$name" -C "$work/symbols"
 
 smoke_status=0
 scripts/build/linux/keyring-session node scripts/ci/tripwire.mjs run --out "$work/waits" --program ardia -- \
-  node scripts/build/linux/smoke-gpui.mjs --package "$package" --out "$work/smoke" --no-features ${smoke[@]+"${smoke[@]}"} 2>&1 | tee "$out/$display.log" || smoke_status=$?
+  node scripts/build/linux/smoke.mjs --package "$package" --out "$work/smoke" --no-features ${smoke[@]+"${smoke[@]}"} 2>&1 | tee "$out/$display.log" || smoke_status=$?
 node scripts/ci/tripwire.mjs report --out "$work/waits" --symbols "$work/symbols" --program ardia --top 0 --json "$out/$display.jsonl"
 node scripts/ci/tripwire.mjs times --top 400 "$out/$display.jsonl" >"$out/$display-times.txt"
 echo "== First launch and use, slowest first"

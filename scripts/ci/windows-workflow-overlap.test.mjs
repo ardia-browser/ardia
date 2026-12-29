@@ -221,7 +221,7 @@ test("only the Arm64 checks shorten the installer's wait, so pull requests on x6
   assert.match(setup, /StrToIntDef\(ExpandConstant\('\{param:waitlimit\|30000\}'\), 30000\);\s+if \(Result < 0\) or \(Result > 30000\) then Result := 30000;/);
   assert.match(setup, /while RelaunchAsked and AppBlocksUpdate and \(Waited < WaitLimit\) do/);
   assert.match(setup, /for ' \+ IntToStr\(Waited\) \+ ' ms, so the update stops/, "the log says how long setup really waited");
-  assert.doesNotMatch(readFileSync(join(REPO, "crates/ardia-app/src/windows_updates/at_quit.rs"), "utf8"), /waitlimit/i);
+  assert.doesNotMatch(readFileSync(join(REPO, "crates/app/src/windows_updates/at_quit.rs"), "utf8"), /waitlimit/i);
 });
 
 test("main shares its x64 and Arm64 Cargo caches after everyone else's files, and only a full cache miss restores them", () => {

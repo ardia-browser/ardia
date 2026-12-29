@@ -244,73 +244,36 @@ object SharedFixtures {
         File(System.getProperty("ardia.syncFixtures") ?: error("ardia.syncFixtures isn't set")).parentFile.parentFile.parentFile.parentFile
     }
 
-    private fun strings(json: String): List<String> = JSONArray(json).let { array -> (0 until array.length()).map { array.getString(it) } }
-
     val hostile: List<Pair<String, String>> by lazy {
-        val module = File(root, "scripts/security/hostile-inputs.mjs")
+        val module = File(root, "tools/checks/security/hostile-inputs.mjs")
         val text = node("import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(m.HOSTILE_STRINGS.map((e) => [e.id, e.value]))))", module.toURI().toString())
         val array = JSONArray(text)
         (0 until array.length()).map { array.getJSONArray(it).let { pair -> pair.getString(0) to pair.getString(1) } }.also { check(it.size > 50) }
     }
 
-    private val origins: Pair<List<String>, List<String>> by lazy {
-        val test = File(root, "packages/sync/src/companion/companion.test.ts")
-        val script = """
-            const fs = require("fs"); const vm = require("vm");
-            const text = fs.readFileSync(process.argv[1], "utf8");
-            const start = text.indexOf("only an origin a browser would write back unchanged");
-            const pick = (name) => {
-              const at = text.indexOf("const " + name + " = [", start);
-              let depth = 0, i = text.indexOf("[", at);
-              const from = i;
-              for (; i < text.length; i++) { if (text[i] === "[") depth++; else if (text[i] === "]" && --depth === 0) break; }
-              return vm.runInNewContext(text.slice(from, i + 1));
-            };
-            process.stdout.write(JSON.stringify([pick("fine"), pick("refused")]));
-        """.trimIndent()
-        val array = JSONArray(node(script, test.absolutePath))
-        strings(array.getJSONArray(0).toString()) to strings(array.getJSONArray(1).toString())
+    private val vectors by lazy {
+        org.json.JSONObject(File(root, "crates/mobile-sync/tests/vectors/pure.json").readText())
     }
 
-    private fun asciiJson(strings: List<String>): String = strings.joinToString(",", "[", "]") { text ->
-        text.map { char -> if (char.code in 0x20..0x7e && char != '"' && char != '\\') char.toString() else "\\u%04x".format(char.code) }.joinToString("", "\"", "\"")
+    private fun origins(fillable: Boolean): List<String> {
+        val rows = vectors.getJSONArray("origins")
+        return (0 until rows.length()).map { rows.getJSONObject(it) }
+            .filter { it.getBoolean("fillable") == fillable }.map { it.getString("origin") }
     }
 
-    fun companionEscapedBytes(strings: List<String>): List<Int> {
-        val logins = File(root, "packages/sync/src/companion/logins.ts")
-        val script = "let input = ''; process.stdin.on('data', (d) => (input += d)); process.stdin.on('end', () => import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(JSON.parse(input).map(m.escapedBytes)))))"
-        val text = runNode(listOf("--experimental-strip-types", "--no-warnings", "-e", script, logins.toURI().toString()), asciiJson(strings).toByteArray(Charsets.US_ASCII))
-        val array = JSONArray(text)
-        return (0 until array.length()).map { array.getInt(it) }
+    val fineOrigins by lazy { origins(true).also { check(it.size > 5) } }
+    val refusedOrigins by lazy { origins(false).also { check(it.size > 20) } }
+
+    val escapedBytes by lazy {
+        val rows = vectors.getJSONArray("escapedBytes")
+        (0 until rows.length()).map { rows.getJSONObject(it) }.map { it.getString("text") to it.getInt("bytes") }
     }
 
-    fun ascii(json: String): String = buildString {
-        for (char in json) if (char.code in 0x20..0x7e) append(char) else append("\\u%04x".format(char.code))
-    }
-
-    fun companionView(owners: List<String>, logins: Map<String, List<Triple<String, String, String>>>): Pair<List<SyncedLoginOwner>, Boolean> {
-        val input = org.json.JSONObject()
-        input.put("owners", JSONArray(owners))
-        val scopes = org.json.JSONObject()
-        for ((owner, list) in logins) {
-            val records = org.json.JSONObject()
-            for ((o, u, s) in list) records.put("pws:$o\n$u", org.json.JSONObject().put("v", org.json.JSONObject().put("o", o).put("u", u).put("s", s)))
-            scopes.put("p:$owner", org.json.JSONObject().put("records", records))
+    fun escapedSize(text: String): Int = text.codePoints().map { code ->
+        when (code) {
+            34, 47, 92 -> 2
+            in 0..31, 0x2028, 0x2029, in 0xd800..0xdfff -> 6
+            else -> String(Character.toChars(code)).toByteArray().size
         }
-        input.put("scopes", scopes)
-        val module = File(root, "packages/sync/src/companion/logins.ts")
-        val script = "let input = ''; process.stdin.on('data', (d) => (input += d)); process.stdin.on('end', () => import(process.argv[1]).then((m) => { const { owners, scopes } = JSON.parse(input); process.stdout.write(JSON.stringify(m.viewLogins(owners, scopes))); }))"
-        val text = runNode(listOf("--experimental-strip-types", "--no-warnings", "-e", script, module.toURI().toString()), ascii(input.toString()).toByteArray(Charsets.US_ASCII))
-        val view = org.json.JSONObject(text)
-        val listed = view.getJSONArray("owners")
-        val result = (0 until listed.length()).map { i ->
-            val entry = listed.getJSONObject(i)
-            val rows = entry.getJSONArray("logins")
-            SyncedLoginOwner(entry.getString("owner"), (0 until rows.length()).map { j -> rows.getJSONObject(j).let { SyncedLogin(it.getString("origin"), it.getString("username"), it.getString("sealed")) } })
-        }
-        return result to view.getBoolean("truncated")
-    }
-
-    val fineOrigins: List<String> get() = origins.first.also { check(it.size > 5) }
-    val refusedOrigins: List<String> get() = origins.second.also { check(it.size > 20) }
+    }.sum()
 }

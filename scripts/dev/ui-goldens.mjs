@@ -6,8 +6,8 @@
 //   scripts/dev/ui-goldens.mjs accept <dir>     take the after images of a CI run's ui-goldens-<os> artifact, and delete
 //                                           the references its obsolete.txt names
 //
-// Draws sidebar, toolbar, command bar, New Tab and Settings offscreen through crates/ardia-ui/tests/shots/golden.rs and
-// compares them with crates/ardia-ui/tests/shots/goldens/<os>. Each changed image gets a before, an after and a diff
+// Draws sidebar, toolbar, command bar, New Tab and Settings offscreen through crates/ui/tests/shots/golden.rs and
+// compares them with crates/ui/tests/shots/goldens/<os>. Each changed image gets a before, an after and a diff
 // PNG in the output folder (default target/ui-goldens) and a row in its index.html. References are per OS because text
 // and blending differ between Metal and Vulkan; use accept for an OS you can't run.
 import { copyFileSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -16,7 +16,7 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
-const REFERENCES = "crates/ardia-ui/tests/shots/goldens";
+const REFERENCES = "crates/ui/tests/shots/goldens";
 const OPERATING_SYSTEMS = ["linux", "macos", "windows"];
 
 const OBSOLETE = "obsolete.txt";
@@ -103,7 +103,7 @@ function draw(mode, args) {
     for (const kind of ["before", "after", "diff"]) rmSync(join(out, `${name}.${kind}.png`), { force: true });
   }
   rmSync(join(out, OBSOLETE), { force: true });
-  const command = ["test", "-p", "ardia-ui", "--test", "shots"];
+  const command = ["test", "-p", "ui", "--test", "shots"];
   if (process.platform === "darwin" && spawnSync("xcrun", ["--find", "metal"], { stdio: "ignore" }).status !== 0) {
     command.push("--features", "gpui_platform/runtime_shaders");
   }

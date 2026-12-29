@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { COLD_PROFILE_COUNT, COLD_PROFILE_ROW_NAMES, COLD_PROFILES_PHASE, coldProfileCount, coldActiveMarker, coldProfileId, coldProfileRows, coldProfileIndex, coldProfilesProblems, coldProfilesSeed, NEXT_FRAMES_EXPRESSION, pagePainted, percentiles, runLaps, swipeLatency } from "./cold-profiles.mjs";
-import { GPUI_PHASES, gpuiPhaseProblems } from "./gpui-driver.mjs";
+import { GPUI_PHASES, gpuiPhaseProblems } from "./driver.mjs";
 import { summary } from "./native-summary.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));

@@ -220,7 +220,7 @@ function blockerDir(t, options) {
 test("a packaged blocker counts as seeded only with the loader and a seed the loader would take", async (t) => {
   assert.deepEqual(await blockerSeedProblems(blockerDir(t)), []);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: null })), [`no readable ${SEED_PATH}`]);
-  assert.deepEqual(await blockerSeedProblems(blockerDir(t, { loader: false })), ["js/start.js doesn't load the package seed (rebuild it with crates/ardia-app/resources/ubo.sh)"]);
+  assert.deepEqual(await blockerSeedProblems(blockerDir(t, { loader: false })), ["js/start.js doesn't load the package seed (rebuild it with crates/app/resources/ubo.sh)"]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ version: "1.77.4b46" }) })), [`the seed is for uBlock Origin 1.77.4b46, not ${FIXTURE_APP_VERSION}`]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: { ...fixtureSeed(), env: ["ublock", "webext"] } })), ["the environment lacks chromium (is the user agent still HeadlessChrome?)"]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ assetCacheRegistry: "UOSC_1" }) })), ["the asset cache registry doesn't list cache/selfie/staticArdia2Main, cache/selfie/staticArdia2NetFilteringEngine, cache/selfie/staticArdia2ExtFilteringEngine, so uBlock Origin would ignore it"]);

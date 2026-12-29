@@ -48,11 +48,11 @@ For a local macOS build, install Xcode 26+ and run these commands from the repos
 
 ```sh
 pnpm install
-scripts/build/build-gpui-macos.sh --out build
+scripts/build/macos.sh --out build
 open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR="$(mktemp -d "$HOME/.ardia.XXXXXX")" build/Ardia.app
 ```
 
-This starts a hidden instance with a fresh profile. Run `scripts/build/gpui-checks.sh` for desktop checks and
+This starts a hidden instance with a fresh profile. Run `scripts/check.sh` for desktop checks and
 `pnpm typecheck` and `pnpm test` for the workspace.
 
 [Contributing](CONTRIBUTING.md) · [Desktop UI preview](CONTRIBUTING.md#preview-a-rust-desktop-view) · [iPhone](apps/ios/AGENTS.md) · [Android](apps/android/README.md) · [Website](apps/site/README.md)

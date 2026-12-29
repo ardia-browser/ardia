@@ -34,7 +34,7 @@ test("any change inside a function that moves the keyboard counts, and one besid
     git("add", "-A");
     git("commit", "-qm", "change");
   };
-  const BRIDGE = "crates/ardia-engine/src/macos/bridge.mm";
+  const BRIDGE = "crates/engine/src/macos/bridge.mm";
   const rust = `impl PlatformWindow for MacWindow {
     fn set_title(&self) {
         let long = 1;

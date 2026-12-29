@@ -191,7 +191,7 @@ class FloatingWindowPackagingTests(unittest.TestCase):
         formats = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(formats)
         self.assertEqual(set(formats.WINDOW_CLASSES), engine)
-        smoke = (REPO / 'scripts/linux/smoke.mjs').read_text()
+        smoke = (REPO / 'scripts/build/linux/smoke-webui.mjs').read_text()
         listed = re.search(r'const WINDOW_DESKTOP_ENTRIES = \[([^\]]*)\]', smoke).group(1)
         self.assertEqual(set(re.findall(r'"([^"]+)\.desktop"', listed)), engine)
 

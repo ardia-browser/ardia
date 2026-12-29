@@ -294,10 +294,10 @@ class AcceptTest(unittest.TestCase):
                       result.stdout)
 
     def test_key_inputs_that_exclude_the_offline_game_assets_are_refused(self):
-        self.declare(lambda declared: declared['excluded'].append('apps/browser/assets/offline-game/assets'))
+        self.declare(lambda declared: declared['excluded'].append('crates/app/assets/offline-game/assets'))
         result = self.accept()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('the Windows build reads apps/browser/assets/offline-game/assets/manifest.js, which the Windows key does not hash',
+        self.assertIn('the Windows build reads crates/app/assets/offline-game/assets/manifest.js, which the Windows key does not hash',
                       result.stdout)
 
     def test_the_observation_leaves_no_scratch_tree(self):

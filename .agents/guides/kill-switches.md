@@ -13,7 +13,7 @@ When wiring a launch-time switch or reintroducing a remote kill-switch consumer:
 
 ## The file and request (not yet consumed by GPUI)
 
-`apps/site/public/switches.json` (served at `https://ardia.dev/switches.json`), the Linux host's `ArdiaShell.fetchKillSwitches` route (`engine/linux/src/ardia/linux/ac_linux_updates_policy.h`) and the disclosure in `crates/ardia-ui/src/settings/whats_sent.json` remain from the legacy registry design:
+`apps/site/public/switches.json` (served at `https://ardia.dev/switches.json`), the Linux host's `ArdiaShell.fetchKillSwitches` route (`engine/linux/src/ardia/linux/ac_linux_updates_policy.h`) and the disclosure in `crates/ui/src/settings/whats_sent.json` remain from the legacy registry design:
 
 ```json
 { "version": 1, "switches": { "exampleSwitch": false } }

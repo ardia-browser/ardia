@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 pin="$root/engine/scripts/ubo.sh"
-gpui_pin="$root/crates/ardia-app/resources/ubo.sh"
+gpui_pin="$root/crates/app/resources/ubo.sh"
 repo="$(sed -n 's/^UBO_REPO="\(.*\)"$/\1/p' "$pin")"
 repo="${repo:-imputnet/uBlock}"
 current="$(sed -n 's/^UBO_VERSION="\(.*\)"$/\1/p' "$pin")"
@@ -80,4 +80,4 @@ sed -i '' "s/^UBO_VERSION=\".*\"$/UBO_VERSION=\"$latest\"/; s/^UBO_ASSET_ID=\".*
 "$root/engine/scripts/ubo.sh" || restore_pin
 [ "$(sed 's/-[^-]*$//' "$ubo/.version")" = "$latest" ] || restore_pin
 echo "uBO $current -> $latest (sha256 $sha)"
-echo "Commit it: git add engine/scripts/ubo.sh crates/ardia-app/resources/ubo.sh && git commit -m \"Content blocker: uBlock Origin $latest\""
+echo "Commit it: git add engine/scripts/ubo.sh crates/app/resources/ubo.sh && git commit -m \"Content blocker: uBlock Origin $latest\""

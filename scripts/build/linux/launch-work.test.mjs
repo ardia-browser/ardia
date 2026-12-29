@@ -92,7 +92,7 @@ test("missing tools skip the check on a developer's machine and never on CI", ()
     assert.equal(skipReason({ browser: "/opt/ardia/lib/ardia/ardia" }, verify, "x64"), null);
     assert.match(skipReason({}, verify, "arm64"), /not arm64/);
     for (const release of [{ CI: "true" }, { CI: "true", RELEASE_MODE: "true" }]) assert.match(skipReason({}, release, "x64"), /never a release/);
-    assert.match(readFileSync(join(root, "scripts/build/linux/smoke-gpui.mjs"), "utf8"), /const info = checkLayout\(layout[^]*skipReason\(\{ \.\.\.options, browser: info\.chrome \}\)/, "the smoke names the browser it launched");
+    assert.match(readFileSync(join(root, "scripts/build/linux/smoke.mjs"), "utf8"), /const info = checkLayout\(layout[^]*skipReason\(\{ \.\.\.options, browser: info\.chrome \}\)/, "the smoke names the browser it launched");
     const workflow = readFileSync(join(root, ".github/workflows/linux.yml"), "utf8");
     const job = (name) => workflow.split(/^(?=  [\w-]+:$)/m).find((text) => text.startsWith(`  ${name}:\n`));
     assert.match(job("gpui-verify"), /^      RELEASE_MODE: \$\{\{ inputs\.version != '' && 'true' \|\| 'false' \}\}$/m);

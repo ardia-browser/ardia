@@ -183,14 +183,14 @@ test("a proof slow enough to hold up its suite alone is named", () => {
 test("a change runs the suites that compile it and no others", () => {
   const affected = (...paths) => affectedSuites(paths).map((suite) => suite.name);
   assert.deepEqual(affected(["docs", "nothing-reads-this.txt"].join("/")), []);
-  assert.deepEqual(affected("crates/ardia-ui/src/content/toolbar.rs"), []);
-  assert.deepEqual(affected("crates/ardia-app/src/reconcile/placement.rs"), ["app"]);
-  assert.ok(affected("packages/core-rs/crates/ardia-sync-core/src/keys.rs").includes("state"), "ardia-state builds against ardia-sync-core");
+  assert.deepEqual(affected("crates/ui/src/content/toolbar.rs"), []);
+  assert.deepEqual(affected("crates/app/src/reconcile/placement.rs"), ["app"]);
+  assert.ok(affected("crates/sync-core/src/keys.rs").includes("state"), "state builds against sync-core");
   assert.ok(affected("third_party/gpui/gpui_apple/src/metal_renderer/transaction_wait.rs").includes("desktop-transitions"));
-  assert.deepEqual(affected("crates/ardia-webkit/assets/webkit/logins.js"), ["webkit"], "include_str! makes an asset a build input");
-  assert.deepEqual(affected("crates/ardia-state/tests/store_scale.rs"), []);
-  assert.ok(affected("crates/ardia-units/README.md").includes("foundations"), "ardia-units compiles its README");
-  const core = affected("packages/core-rs/Cargo.toml");
+  assert.deepEqual(affected("crates/webkit/assets/webkit/logins.js"), ["webkit"], "include_str! makes an asset a build input");
+  assert.deepEqual(affected("crates/state/tests/store_scale.rs"), []);
+  assert.ok(affected("crates/units/README.md").includes("foundations"), "units compiles its README");
+  const core = affected("Cargo.toml");
   assert.ok(core.includes("crypto") && core.includes("state") && !core.includes("app"), core.join());
   assert.ok(affected("Cargo.toml").includes("state"), "crates inherit their dependencies from the workspace manifest");
   assert.equal(affected(REGISTRY).length, readRegistry().suites.length);
@@ -206,7 +206,7 @@ test("a divided package runs every proof once, and a new one joins the part that
     "crates/a/Cargo.toml": '[package]\nname = "ardia-a"\n',
     "crates/a/src/lib.rs": "mod proofs;\n",
     "crates/a/src/proofs.rs": proof("slow") + proof("quick") + proof("brand_new"),
-    "packages/core-rs/crates/.keep": "",
+    "crates/.keep": "",
   });
   const part = (suite) => suiteHarnesses(suite, root).harnesses.map((found) => found.name).sort();
   assert.deepEqual(part(suites[0]), ["proofs::slow"]);
@@ -238,9 +238,9 @@ test("a divided proof crate runs every proof once, and another crate's parts don
 test("each divided crate in the registry runs every proof in exactly one part", () => {
   const { suites } = readRegistry();
   const divided = [
-    ["crates/ardia-ui/proofs/lib.rs", ["desktop-transitions-glass", "desktop-transitions"]],
-    ["crates/ardia-state/src/lib.rs", ["state-windows", "state"]],
-    ["crates/ardia-engine-ipc/src/lib.rs", ["engine-ipc-pool", "engine-ipc"]],
+    ["crates/ui/proofs/lib.rs", ["desktop-transitions-glass", "desktop-transitions"]],
+    ["crates/state/src/lib.rs", ["state-windows", "state"]],
+    ["crates/engine-ipc/src/lib.rs", ["engine-ipc-pool", "engine-ipc"]],
   ];
   assert.deepEqual(suites.filter((suite) => suite.proofs).map((suite) => suite.name).sort(), divided.map(([, [named]]) => named).sort());
   for (const [entry, parts] of divided) {
@@ -288,7 +288,6 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
     "/Cargo.toml",
     "/Cargo.lock",
     "/crates/",
-    "/packages/core-rs/",
     "/third_party/gpui/",
     "/scripts/ci/kani*",
     "/scripts/lib/cargo-path.sh",
@@ -319,7 +318,6 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
     "/engine/core/src/ardia/core/",
     "/engine/desktop/src/ardia/desktop/renderer/favicon_links.js",
     "/engine/chromium/src/chrome/browser/ardia/",
-    "/packages/core-rs/",
     "/scripts/lib/cargo-path.sh",
     "/third_party/gpui/",
   ]) {
@@ -336,7 +334,7 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
   assert.match(String(targetSave.if), /github\.ref == 'refs\/heads\/main'/);
   const cargoSave = proveSteps.findIndex((step) => String(step.uses).startsWith("actions/cache/save@") && String(step.with.key).startsWith("kani-cargo-"));
   const fetchAll = proveSteps[cargoSave - 1];
-  assert.match(fetchAll.run, /^cargo fetch --locked\ncargo fetch --locked --manifest-path packages\/core-rs\/Cargo\.toml$/m, "the job that saves the crates holds both lockfiles' crates");
+  assert.match(fetchAll.run, /^cargo fetch --locked$/m, "the job that saves the crates holds the workspace dependencies");
   assert.equal(fetchAll.if, proveSteps[cargoSave].if);
   const cratesSavedBy = String(fetchAll.if).match(/matrix\.job\.name == '([^']+)'/)?.[1];
   assert.ok(ciJobs(readRegistry().suites).some((job) => job.name === cratesSavedBy), "one job saves the crates, so a small suite can't win the key with its own few");

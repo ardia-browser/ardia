@@ -11,13 +11,13 @@ const script = join(dirname(fileURLToPath(import.meta.url)), "state-hunt");
 const scratch = mkdtempSync(join(tmpdir(), "state-hunt-test-"));
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
-const at = "at crates/ardia-state/tests/integration/action_sequences.rs:1144.";
+const at = "at crates/state/tests/integration/action_sequences.rs:1144.";
 const LOST = `MoveTab { tab: TabId("tab-test-2"), window: WindowId("w-test-4"), index: 0 } lost [TabId("tab-test-6")] for good ${at}`;
 const report = (message, input, successes) => `
 running 1 test
 test action_sequences::any_sequence_of_actions_keeps_the_state_consistent ... FAILED
 
-thread 'action_sequences::any_sequence_of_actions_keeps_the_state_consistent' (7) panicked at crates/ardia-state/tests/integration/action_sequences.rs:1062:1:
+thread 'action_sequences::any_sequence_of_actions_keeps_the_state_consistent' (7) panicked at crates/state/tests/integration/action_sequences.rs:1062:1:
 Test failed: ${message}
 minimal failing input: ops = ${input}
 \tsuccesses: ${successes}
@@ -105,7 +105,7 @@ const hunt = (name, { test: body, cargo = "", mode = 0o755, starts = true }, arg
   mkdirSync(runs, { recursive: true });
   const exe = join(dir, "integration-1a2b");
   writeFileSync(exe, `#!/bin/bash\nmkdir "${runs}/$$"\necho "$1 $ARDIA_STATE_CASES $PROPTEST_DISABLE_FAILURE_PERSISTENCE \${PWD##*/}" > "${runs}/$$/asked"\n${starts ? "echo 'running 1 test'" : ""}\n${body}\n`);
-  const built = [{ reason: "compiler-artifact", target: { name: "integration" }, executable: exe }, { reason: "compiler-artifact", target: { name: "ardia_state" }, executable: null }];
+  const built = [{ reason: "compiler-artifact", target: { name: "integration" }, executable: exe }, { reason: "compiler-artifact", target: { name: "state" }, executable: null }];
   writeFileSync(join(dir, "cargo"), `#!/bin/bash\n${cargo}\ncat <<'EOF'\n${built.map((item) => JSON.stringify(item)).join("\n")}\nEOF\n`);
   chmodSync(join(dir, "cargo"), 0o755);
   chmodSync(exe, mode);
@@ -118,7 +118,7 @@ const print = (text) => `cat <<'EOF'\n${text}\nEOF`;
 test("a hunt groups what it finds, keeps every failure and exits 0", () => {
   const run = hunt("finds", { test: `${print(report(LOST, CLEAR, 9))}\nexit 101` }, ["--jobs", "3", "--show", "1", "--cases", "50"]);
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(run.asked(), Array(3).fill("any_sequence_of_actions_keeps_the_state_consistent 50 1 ardia-state"));
+  assert.deepEqual(run.asked(), Array(3).fill("any_sequence_of_actions_keeps_the_state_consistent 50 1 state"));
   assert.match(run.stdout, /state-hunt: 30 sequences in 3 runs and \d+ s, 3 failures of 1 kind\n\n {4}3x MoveTab {…} lost \[…\] for good\n/);
   assert.equal(run.stdout.match(/vec!\[Close/g).length, 1, "--show 1 prints one input");
   assert.equal(run.stdout.match(/new after/g).length, 1, "a kind is new once");

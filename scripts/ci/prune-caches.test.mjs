@@ -515,7 +515,7 @@ test("the Caches workflow drops Blacksmith-only prefixes and keeps only the newe
     "inno-setup-",
     "checks-turbo-", "checks-root-nm-", "checks-vault-nm-", "deploy-hexclave-nm-",
     "gpui-ubo-v2-", "gpui-ubo-win-v2-", "engine-linux-arm64-v3-", "engine-win-x64-v1-", "engine-win-arm64-v1-", "series-base-",
-    "gpui-smoke-zips-v1-", "sparkle-sdk-v1-",
+    "macos-smoke-zips-v1-", "sparkle-sdk-v1-",
     "apt-v2-ubuntu-24.04-x86_64-linux-release-tar-", "apt-v2-ubuntu-24.04-x86_64-linux-release-deb-",
     "apt-v2-ubuntu-24.04-x86_64-linux-release-rpm-",
     "apt-v2-ubuntu-24.04-x86_64-linux-release-flatpak-",
@@ -1008,7 +1008,7 @@ test("main Linux apt, distro, AppImage, uBO, Windows toolchain, nextest, Verus, 
       lastAccessedAt: "2026-12-20T00:00:00Z",
     })),
     { ...cache(100, "linux-tools-v2-main-full-abc", MAIN, "2026-12-22T14:00:00Z"), size: 1.0 * GB, lastAccessedAt: "2026-12-22T14:00:00Z" },
-    { ...cache(101, "gpui-smoke-zips-v1-0.2.53-nightly.6", MAIN, "2026-12-22T14:05:00Z"), size: 1.0 * GB, lastAccessedAt: "2026-12-22T14:05:00Z" },
+    { ...cache(101, "macos-smoke-zips-v1-0.2.53-nightly.6", MAIN, "2026-12-22T14:05:00Z"), size: 1.0 * GB, lastAccessedAt: "2026-12-22T14:05:00Z" },
   ];
   const doomed = plan({ ...options, caches, openPulls: [] });
   assert.deepEqual(doomed.map((item) => item.id).sort((a, b) => a - b), [100, 101]);

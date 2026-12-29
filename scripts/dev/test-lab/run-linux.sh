@@ -5,8 +5,8 @@ set -euo pipefail
 usage="usage: run-linux.sh [--host HOST] (--release TAG | --package FILE) [--modes x11,wayland] [--out DIR]
                     [--expected-version V] [--timeout-seconds N] [--require-ubo] [--provision]
   Smoke-tests a Linux GPUI x64 package (.tar.xz, .deb, .AppImage, .rpm) in the Tart Ubuntu VM on a lab Mac: syncs this
-  checkout's scripts/dev/test-lab and scripts/build/linux and the package there, boots the VM, runs scripts/build/linux/smoke-gpui.mjs
-  on X11 (Xvfb) and native Wayland (headless sway) in the guest, and pulls back results.json, smoke-gpui.md, logs and
+  checkout's scripts/dev/test-lab and scripts/build/linux and the package there, boots the VM, runs scripts/build/linux/smoke.mjs
+  on X11 (Xvfb) and native Wayland (headless sway) in the guest, and pulls back results.json, smoke.md, logs and
   screenshots (x11/x11-page.png, wayland/wayland-*.png).
   --host HOST        ssh alias of the lab Mac (default ARDIA_LAB_HOST, or this Mac when unset or 'local')
   --release TAG      download Ardia-<version>-linux-x64.tar.xz from that GitHub release on the lab Mac (sha256-checked)

@@ -484,7 +484,7 @@ test("no Python script that acts on a signal waits on its main thread without a 
     if (!statSync(join(root, file), { throwIfNoEntry: false })?.isFile()) return false;
     return file.endsWith(".py") || (/(^|\/)[^./]+$/.test(file) && /^#!.*python/.test(readFileSync(join(root, file), "utf8")));
   });
-  for (const file of ["engine/scripts/fetch_ranges.py", "scripts/ci/gpui-tests.py", "scripts/linux/linux_formats.py", "scripts/linux/browser_slot.py", "engine/scripts/ci/artifact_store.py", "engine/scripts/ci/bin/timeout"]) assert.ok(files.includes(file), file);
+  for (const file of ["engine/scripts/fetch_ranges.py", "scripts/ci/test-runner.py", "scripts/linux/linux_formats.py", "scripts/linux/browser_slot.py", "engine/scripts/ci/artifact_store.py", "engine/scripts/ci/bin/timeout"]) assert.ok(files.includes(file), file);
   assert.deepEqual(files.flatMap((file) => untimedWaitsThatMissInterrupts(readFileSync(join(root, file), "utf8")).map((line) => `${file}: ${line.trim()}`)), [...STORE_URL_LOOKUPS, ...STORE_WAITS_ON_ITS_OWN_THREADS].map((line) => `engine/scripts/ci/artifact_store.py: ${line}`).concat(PACKAGING_WAITS_ON_POOL_THREADS));
 });
 

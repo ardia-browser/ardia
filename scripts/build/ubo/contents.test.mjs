@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { writeInstalledStamp } from "./fixture.mjs";
 
-const script = fileURLToPath(new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url));
+const script = fileURLToPath(new URL("../../../crates/app/resources/ubo.sh", import.meta.url));
 const unixTest = (name, run) => test(name, { skip: process.platform === "win32" && "the stand-in curl is a shell script" }, run);
 
 function vendorFolder(t) {

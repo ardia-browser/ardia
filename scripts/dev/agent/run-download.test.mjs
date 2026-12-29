@@ -337,7 +337,7 @@ test("--no-download refuses to go without --artifact, or with --local or --host"
 });
 
 test("a built program that stays on CI doesn't need a Mac", notWindows, () => {
-  const build = ["--ci", "--artifact", "target/debug/ardia-app", "--", "cargo", "build", "-p", "ardia-app"];
+  const build = ["--ci", "--artifact", "target/debug/app", "--", "cargo", "build", "-p", "app"];
   assert.match(agentRun(...build).dispatch, /inputs\[runner\]=macos /);
   assert.match(agentRun("--no-download", ...build).dispatch, /inputs\[runner\]=ubuntu /);
 });

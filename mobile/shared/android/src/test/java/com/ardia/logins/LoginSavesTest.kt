@@ -464,7 +464,7 @@ class LoginSavesTest {
     @Test
     fun hostileSubmissionsParseExactlyOrNotAtAll() {
         val root = File(System.getProperty("ardia.syncFixtures") ?: error("ardia.syncFixtures isn't set")).parentFile.parentFile.parentFile.parentFile
-        val module = File(root, "scripts/security/hostile-inputs.mjs").toURI().toString()
+        val module = File(root, "tools/checks/security/hostile-inputs.mjs").toURI().toString()
         val script = "import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(m.HOSTILE_STRINGS.map((e) => [e.id, e.value, 'loginSubmit:' + JSON.stringify({ t: process.argv[2], s: process.argv[3], u: e.value, p: e.value })]))))"
         val rows = JSONArray(SharedFixtures.runNode(listOf("-e", script, module, token, submit)))
         assertTrue(rows.length() > 50)

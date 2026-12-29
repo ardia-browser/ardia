@@ -25,7 +25,7 @@ test("retiring a macOS WebKit page defers teardown until fullscreen finishes exi
     false,
   );
 
-  const lifecycle = production(read("crates/ardia-webkit/src/page/macos/lifecycle.rs"));
+  const lifecycle = production(read("crates/webkit/src/page/macos/lifecycle.rs"));
   const retireBody = functionBody(lifecycle, "retire") ?? "";
   assert.ok(retireBody.length > 0, "retire exists");
   assert.equal(
@@ -38,7 +38,7 @@ test("retiring a macOS WebKit page defers teardown until fullscreen finishes exi
   const drainBody = functionBody(lifecycle, "drain_on_exit") ?? "";
   assert.match(drainBody, /drain_retiring_fullscreen_on_exit\(\)/, "drain_on_exit drains deferred fullscreen pages");
 
-  const fullscreen = production(read("crates/ardia-webkit/src/page/macos/fullscreen.rs"));
+  const fullscreen = production(read("crates/webkit/src/page/macos/fullscreen.rs"));
   const completeBody = functionBody(fullscreen, "complete_retire") ?? "";
   assert.match(completeBody, /track_fullscreen_retire\(/, "complete_retire drives FullscreenRetire");
   assert.match(completeBody, /park_retiring_fullscreen\(/, "complete_retire parks fullscreen pages");

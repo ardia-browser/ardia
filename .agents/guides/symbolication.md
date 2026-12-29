@@ -8,7 +8,7 @@ symbols are published. Linux crashes (#13229) send the same fields, with a 40-di
 
 ## Where a freeze's frames come from
 
-`ardia-profile` samples `app_freeze` stacks on the Mac. `freeze/watch.rs` schedules samples, `freeze/macos.rs` reads
+`profile` samples `app_freeze` stacks on the Mac. `freeze/watch.rs` schedules samples, `freeze/macos.rs` reads
 the main thread and dyld images, and `freeze/walk.rs` follows the frame pointers. `freeze/mod.rs` resolves
 the saved addresses and builds the event signature.
 
@@ -56,7 +56,7 @@ reports were read, and never goes back, not even when the clock does. A report c
 
 ## Crash reports that are lost on purpose
 
-The next launch reads the crash reports (`crates/ardia-telemetry/src/native_crash/`). Four rare ones are never sent,
+The next launch reads the crash reports (`crates/telemetry/src/native_crash/`). Four rare ones are never sent,
 because the other choice is sending a crash twice, one from before sharing was on, or one that belongs to another copy:
 
 - **Ardia crashes again while it reports.** Scan progress and the queued crash are saved one after the other by the same

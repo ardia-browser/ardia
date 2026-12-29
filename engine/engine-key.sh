@@ -9,7 +9,7 @@
 #   engine/engine-key.sh [--platform macos|linux|win] --paths      git pathspecs covering the key's inputs in this
 #                                                                  checkout, one per line, for git status and rev-list
 #
-# A macOS or Linux key covers engine/, apps/browser/assets/offline-game and its pipeline, minus what the platform never
+# A macOS or Linux key covers engine/, crates/app/assets/offline-game and its pipeline, minus what the platform never
 # builds:
 #   - the lines engine/patches/series marks only for other platforms, with their patches and layers. A selector is `all`
 #     or platforms joined by commas (`linux`, `win`, `linux,win`); each set is reduced to what it means for the platform

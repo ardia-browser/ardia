@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-pin="$root/crates/ardia-app/resources/ubol-webkit.sh"
+pin="$root/crates/app/resources/ubol-webkit.sh"
 ubol="$root/target/ubol-webkit"
 repo="uBlockOrigin/uBOL-home"
 current="$(sed -n 's/^UBOL_VERSION="\(.*\)"$/\1/p' "$pin")"
@@ -79,4 +79,4 @@ sed -i '' "s/^UBOL_VERSION=\".*\"$/UBOL_VERSION=\"$latest\"/; s/^UBOL_SHA256=\".
 UBOL_VENDOR_DIR="$ubol" "$pin" || restore_pin
 [ "$(cut -d- -f1 "$ubol/.version")" = "$latest" ] || restore_pin
 echo "uBOL $current -> $latest (sha256 $sha)"
-echo "Commit it: git add crates/ardia-app/resources/ubol-webkit.sh && git commit -m \"WebKit content blocker: uBlock Origin Lite $latest\""
+echo "Commit it: git add crates/app/resources/ubol-webkit.sh && git commit -m \"WebKit content blocker: uBlock Origin Lite $latest\""

@@ -95,7 +95,7 @@ def dotted(version):
     return '.'.join(str(part) for part in version)
 
 
-BUILD_ADVICE = 'build it with scripts/build/linux/build-gpui.sh'
+BUILD_ADVICE = 'build it with scripts/build/linux/build.sh'
 
 
 def required_glibc(path, advice=BUILD_ADVICE):

@@ -47,7 +47,7 @@ function fixture(t, { testPaths, resourcesAt = FRAMEWORK_AT } = {}) {
   write(path.join(root, "engine/core/apply.sh"), "#!/usr/bin/env bash\nexit 0\n");
   fs.chmodSync(path.join(root, "engine/core/apply.sh"), 0o755);
   write(
-    path.join(root, "crates/ardia-app/assets/offline-game-pipeline/inline.py"),
+    path.join(root, "crates/app/assets/offline-game-pipeline/inline.py"),
     `import sys\nopen(sys.argv[1], "w").write(${JSON.stringify(GAME)})\n`,
   );
   for (const [relative, text] of Object.entries(chromiumLayer)) {

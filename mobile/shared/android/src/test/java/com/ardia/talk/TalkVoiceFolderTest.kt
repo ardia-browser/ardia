@@ -19,7 +19,7 @@ import org.junit.Test
 class TalkVoiceFolderTest {
     private val repo: File by lazy {
         var root: File? = File("").absoluteFile
-        while (root != null && !File(root, "scripts/security/hostile-inputs.mjs").exists()) root = root.parentFile
+        while (root != null && !File(root, "tools/checks/security/hostile-inputs.mjs").exists()) root = root.parentFile
         root ?: error("the repo root was not found")
     }
 
@@ -550,7 +550,7 @@ class TalkVoiceFolderTest {
     private fun sha256(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private fun sharedHostileStrings(): List<Pair<String, String>> {
-        val module = File(repo, "scripts/security/hostile-inputs.mjs")
+        val module = File(repo, "tools/checks/security/hostile-inputs.mjs")
         val output = Files.createTempFile("hostile", ".json").toFile()
         val process = ProcessBuilder(
             "node",

@@ -95,7 +95,7 @@ test("the build runner checks the same app the same way as the packaging jobs, a
   assert.ok(sources < at((step) => step.uses === "./.github/actions/ubo"));
   const checks = build.slice(sources, at((step) => step.id === "build-failed"));
   for (const step of checks) assert.match(step.if, /env\.SMOKE == 'true'|steps\.prep\.outputs\.engine_ok == 'true'|steps\.assemble\.outcome == 'success'/);
-  for (const name of ["smoke-gpui-windows-${{ env.SLUG }}", "peek-clicks-windows-${{ env.SLUG }}"]) assert.ok(build.some((step) => step.with?.name === name), name);
+  for (const name of ["smoke-windows-${{ env.SLUG }}", "peek-clicks-windows-${{ env.SLUG }}"]) assert.ok(build.some((step) => step.with?.name === name), name);
 });
 
 test("the app builds keep the artifact names the recorder downloads", () => {

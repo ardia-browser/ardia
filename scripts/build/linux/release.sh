@@ -4,10 +4,10 @@ usage='usage: scripts/build/linux/release.sh <version> [--cpu x64|arm64] [--engi
 
 Builds the Linux GPUI release of Ardia <version> (a -nightly.<n> version is
 a nightly), the Linux counterpart of scripts/release/release.sh: it fetches the engine,
-builds libardia_app.so from crates/ardia-app-host with ARDIA_RELEASE_VERSION,
+builds libardia_app.so from crates/app-host with ARDIA_RELEASE_VERSION,
 fetches the pinned ardia CLI,
 builds lib/ardia/ardia-update-verify (scripts/build/linux/update-verify.sh), prepares
-uBlock Origin via crates/ardia-app/resources/ubo.sh, packages
+uBlock Origin via crates/app/resources/ubo.sh, packages
 Ardia-<version>-linux-<cpu>.tar.xz with lib/ardia/VERSION and the CLI, with
 Ardia-<version>-linux-<cpu>-symbols.tar.xz (the app library'"'"'s symbols by build ID,
 scripts/build/linux/app_symbols.py, from the .debug file beside --app-lib), and the
@@ -16,7 +16,7 @@ tarball, Ardia-<version>-linux-<cpu>.rpm (unsigned: packaging/linux/rpm/sign-rel
 signs it and writes its dnf and zypper repository) and the Flatpak bundle
 Ardia-<version>-linux-<cpu>.flatpak (dev.ardia.Ardia), writes
 ardia-bin-<version>.src.tar.gz (the Arch PKGBUILD and .SRCINFO pinned to that
-tarball), the .sha256 files and provenance.txt, runs scripts/build/linux/smoke-gpui.mjs
+tarball), the .sha256 files and provenance.txt, runs scripts/build/linux/smoke.mjs
 on the tarball, the .deb, the .rpm and the AppImage, and writes the self-update
 manifest Ardia-<version>-linux-update.txt (scripts/build/linux/sign-update.mjs).
 
@@ -25,7 +25,7 @@ manifest Ardia-<version>-linux-update.txt (scripts/build/linux/sign-update.mjs).
   --engine nearest     the published engine of this commit'"'"'s engine key, or else the
                        nearest earlier one (only that fallback is a test build)
   --engine DIR         an engine dir or Chromium out dir, read only
-  --app-lib FILE       prebuilt libardia_app_host.so (default: build crates/ardia-app-host)
+  --app-lib FILE       prebuilt libardia_app_host.so (default: build crates/app-host)
   --ubo-dir DIR        prepared uBlock Origin directory (default: scripts/build/linux/fetch-ubo.sh)
   --update-verify FILE prebuilt ardia-update-verify (default: scripts/build/linux/update-verify.sh)
   --out DIR            where the assets go (default dist/<version>/linux)
@@ -38,7 +38,7 @@ manifest Ardia-<version>-linux-update.txt (scripts/build/linux/sign-update.mjs).
   --ci-lane tar|deb|rpm|appimage
                        build one native lane for external verification and assembly
   --allow-dirty        build with uncommitted changes (a test build, never a release)
-  --skip-smoke         skip scripts/build/linux/smoke-gpui.mjs
+  --skip-smoke         skip scripts/build/linux/smoke.mjs
   -h, --help           show this help'
 
 die() { echo "release.sh: $*" >&2; exit 1; }
@@ -167,7 +167,7 @@ project_version=$(app_version)
 notes="apps/site/src/content/release-notes/$version.md"
 [ -f "$notes" ] || die "no release notes: write $notes first"
 
-release_inputs=(version.env crates third_party/gpui Cargo.toml Cargo.lock packages/core-rs engine scripts/build/linux scripts/linux packaging/linux
+release_inputs=(version.env crates third_party/gpui Cargo.toml Cargo.lock engine scripts/build/linux scripts/linux packaging/linux
   scripts/lib/cargo-path.sh packaging/cli/install.sh spec/data/official-plugins.json scripts/release/official-plugins.py)
 dirty=$(git status --porcelain -- "${release_inputs[@]}") || die "git status failed, so the release inputs can't be shown to be committed"
 if [ -n "$dirty" ]; then
@@ -258,8 +258,8 @@ else
 fi
 
 if [ -z "$app_lib" ]; then
-  echo "==> GPUI app library (crates/ardia-app-host)"
-  app_lib=$(ARDIA_RELEASE_VERSION="$version" scripts/build/linux/build-gpui.sh app-lib --cpu "$cpu" 2>"$out/app-lib-build.log") \
+  echo "==> GPUI app library (crates/app-host)"
+  app_lib=$(ARDIA_RELEASE_VERSION="$version" scripts/build/linux/build.sh app-lib --cpu "$cpu" 2>"$out/app-lib-build.log") \
     || { tail -40 "$out/app-lib-build.log" >&2; die "building libardia_app_host.so failed ($out/app-lib-build.log)"; }
   [ -f "$app_lib" ] || die "the build left no $app_lib"
 fi
@@ -276,7 +276,7 @@ else
 fi
 
 if [ -z "$update_verify" ]; then
-  echo "==> ardia-update-verify (packages/core-rs)"
+  echo "==> ardia-update-verify (crates/update-verify)"
   update_verify=$(scripts/build/linux/update-verify.sh --cpu "$cpu" 2>"$out/update-verify.log") \
     || { tail -20 "$out/update-verify.log" >&2; die "building ardia-update-verify failed ($out/update-verify.log)"; }
 fi
@@ -425,7 +425,7 @@ if builds_lane tar; then
       || die "packing the app library's symbols into $symbols_name failed (above)"
     built_names+=("$symbols_name")
   else
-    symbols_dropped="no $app_lib.debug beside the app library (scripts/build/linux/build-gpui.sh writes it)"
+    symbols_dropped="no $app_lib.debug beside the app library (scripts/build/linux/build.sh writes it)"
     warn "$symbols_name is left out: $symbols_dropped"
   fi
 fi
@@ -485,16 +485,16 @@ write_provenance
 
 if [ "$skip_smoke" = 0 ]; then
   echo "==> Smoke (GPUI)"
-  node scripts/build/linux/smoke-gpui.mjs --package "$out/$package_name" --out "$out/smoke" --expected-version "$version" --require-ubo &
+  node scripts/build/linux/smoke.mjs --package "$out/$package_name" --out "$out/smoke" --expected-version "$version" --require-ubo &
   smoke_tar_pid=$!
-  node scripts/build/linux/smoke-gpui.mjs --package "$out/$deb_name" --out "$out/smoke-deb" --expected-version "$version" --require-ubo &
+  node scripts/build/linux/smoke.mjs --package "$out/$deb_name" --out "$out/smoke-deb" --expected-version "$version" --require-ubo &
   smoke_deb_pid=$!
   smoke_rpm_pid=""
   if [ -z "$rpm_dropped" ]; then
-    node scripts/build/linux/smoke-gpui.mjs --package "$out/$rpm_name" --out "$out/smoke-rpm" --expected-version "$version" --require-ubo &
+    node scripts/build/linux/smoke.mjs --package "$out/$rpm_name" --out "$out/smoke-rpm" --expected-version "$version" --require-ubo &
     smoke_rpm_pid=$!
   fi
-  node scripts/build/linux/smoke-gpui.mjs --package "$out/$appimage_name" --out "$out/smoke-appimage" --expected-version "$version" --require-ubo &
+  node scripts/build/linux/smoke.mjs --package "$out/$appimage_name" --out "$out/smoke-appimage" --expected-version "$version" --require-ubo &
   smoke_app_pid=$!
   smoke_tar_rc=0 smoke_deb_rc=0 smoke_rpm_rc=0 smoke_app_rc=0
   wait "$smoke_tar_pid" || smoke_tar_rc=$?

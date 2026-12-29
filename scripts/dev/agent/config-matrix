@@ -10,8 +10,8 @@ config-matrix [--full] [--live] [--tree DIR] [--target-dir DIR] [--out DIR] [--s
 Checks every surface in every configuration (tab layout, sidebar docked/floating/hidden, minimalism, address bar,
 theme, key window, nesting depth, tab count, active page), picked by a pairwise covering array.
 
-  (default)   fast subset: cargo test -p ardia-ui --lib config_matrix, one test per probe group and layout. Fails on any finding
-              that is not in crates/ardia-ui/src/tests/config_matrix_known.json, and on a known finding that
+  (default)   fast subset: cargo test -p ui --lib config_matrix, one test per probe group and layout. Fails on any finding
+              that is not in crates/ui/src/tests/config_matrix_known.json, and on a known finding that
               no longer shows (take it out when you fix it).
   --full      every keyboard entry point from the keymap, every fold, every material probe, plus every
               motion_check case across the layout variants, in N parallel shards (default 8), merged and
@@ -34,7 +34,7 @@ theme, key window, nesting depth, tab count, active page), picked by a pairwise 
 Every filtered test run must run at least one test: a filter that matches nothing fails the script.
 
 Outside CI, on a Mac whose `xcrun -sdk macosx metal` fails, every cargo test adds `--features <dep>/runtime_shaders` for
-ardia-ui's GPUI dependencies (scripts/lib/runtime-shaders.sh, shared with gpui-checks.sh and check-fast.sh), so the
+ui's GPUI dependencies (scripts/lib/runtime-shaders.sh, shared with check.sh and check-fast.sh), so the
 shaders compile at run time. GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it on or off.
 
 Results: OUT/report.json (OUT/report-*.json per fast part), OUT/findings.tsv, and with --live OUT/live/findings.json plus *-pair.png
@@ -86,7 +86,7 @@ export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PA
 export RUSTC_WRAPPER=${RUSTC_WRAPPER:-/opt/homebrew/bin/sccache} SCCACHE_DIR=${SCCACHE_DIR:-$HOME/.cache/sccache-ardia}
 export CARGO_TARGET_DIR=${target:-${CARGO_TARGET_DIR:-$tree/target/config-matrix}}
 mkdir -p "$out"
-known="$tree/crates/ardia-ui/src/tests/config_matrix_known.json"
+known="$tree/crates/ui/src/tests/config_matrix_known.json"
 
 tests_ran() {
   local ran
@@ -113,8 +113,8 @@ if [[ $live == 1 ]]; then
   fi
   python3 "$tree/scripts/dev/agent/config_matrix/live.py" --write-geometry-seeds "$out/geometry-seeds" ${local_seed:+--seed-from "$local_seed"} \
     || { echo "writing the geometry seeds failed" >&2; exit 1; }
-  ( cd "$tree" && set_shader_flags ardia-ui && ARDIA_MATRIX_GEOMETRY="$out/geometry.json" ARDIA_MATRIX_GEOMETRY_SEEDS="$out/geometry-seeds" \
-      "${CARGO:-cargo}" test -p ardia-ui --lib ${shader_flags[@]+"${shader_flags[@]}"} tests::config_matrix::dump_live_command_bar_geometry -- --ignored --exact > "$out/geometry.log" 2>&1 ) \
+  ( cd "$tree" && set_shader_flags ui && ARDIA_MATRIX_GEOMETRY="$out/geometry.json" ARDIA_MATRIX_GEOMETRY_SEEDS="$out/geometry-seeds" \
+      "${CARGO:-cargo}" test -p ui --lib ${shader_flags[@]+"${shader_flags[@]}"} tests::config_matrix::dump_live_command_bar_geometry -- --ignored --exact > "$out/geometry.log" 2>&1 ) \
     || { echo "the command-bar geometry dump failed (see $out/geometry.log)" >&2; exit 1; }
   tests_ran "$out/geometry.log" "the command-bar geometry dump" || exit 1
   [[ -s $out/geometry.json ]] || { echo "the geometry dump wrote no $out/geometry.json" >&2; exit 1; }
@@ -136,10 +136,10 @@ if [[ $live == 1 ]]; then
 fi
 
 cd "$tree"
-set_shader_flags ardia-ui || exit 1
+set_shader_flags ui || exit 1
 if [[ $full == 0 ]]; then
   set +e
-  ARDIA_MATRIX_OUT="$out" "${CARGO:-cargo}" test -p ardia-ui --lib ${shader_flags[@]+"${shader_flags[@]}"} config_matrix -- --test-threads 1 --nocapture 2>&1 \
+  ARDIA_MATRIX_OUT="$out" "${CARGO:-cargo}" test -p ui --lib ${shader_flags[@]+"${shader_flags[@]}"} config_matrix -- --test-threads 1 --nocapture 2>&1 \
     | tee "$out/log.txt" | grep -E "^test |MATRIX fast|^new:|no longer|panicked"
   status=${PIPESTATUS[0]}
   set -e
@@ -152,17 +152,17 @@ if [[ $full == 0 ]]; then
   exit 0
 fi
 
-bin=$("${CARGO:-cargo}" test -p ardia-ui --lib ${shader_flags[@]+"${shader_flags[@]}"} --no-run --message-format=json 2>/dev/null \
+bin=$("${CARGO:-cargo}" test -p ui --lib ${shader_flags[@]+"${shader_flags[@]}"} --no-run --message-format=json 2>/dev/null \
   | python3 -c 'import json,sys
 for line in sys.stdin:
     m = json.loads(line)
-    if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") and m["target"]["name"] == "ardia_ui" and m.get("executable"):
+    if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") and m["target"]["name"] == "ui" and m.get("executable"):
         print(m["executable"])' | tail -1)
-[[ -x $bin ]] || { echo "no ardia-ui test binary" >&2; exit 1; }
+[[ -x $bin ]] || { echo "no ui test binary" >&2; exit 1; }
 pids=()
 for ((i = 0; i < shards; i++)); do
   for t in the_full_matrix_matches_its_baseline the_motion_cases_hold_across_layouts; do
-    ( cd "$tree/crates/ardia-ui" && ARDIA_MATRIX_SHARD="$i/$shards" ARDIA_MATRIX_OUT="$out/$t-$i" \
+    ( cd "$tree/crates/ui" && ARDIA_MATRIX_SHARD="$i/$shards" ARDIA_MATRIX_OUT="$out/$t-$i" \
         timeout 1800 "$bin" "tests::config_matrix::$t" --ignored --exact --nocapture --test-threads 1 \
         > "$out/$t-$i.log" 2>&1 || true ) &
     pids+=($!)
@@ -173,7 +173,7 @@ for log in "$out"/the_*.log; do
   tests_ran "$log" "$(basename "$log" .log)" || exit 1
 done
 cat "$out"/*.log | grep -o "MATRIX	.*" | sort -u > "$out/findings.tsv" || true
-python3 - "$out/findings.tsv" "$known" "$bin" "$tree/crates/ardia-ui" <<'EOF'
+python3 - "$out/findings.tsv" "$known" "$bin" "$tree/crates/ui" <<'EOF'
 import json, os, re, subprocess, sys
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip()]
 known = json.load(open(sys.argv[2]))

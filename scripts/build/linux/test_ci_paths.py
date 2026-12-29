@@ -14,8 +14,8 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / 'scripts/lib'))
 import scratch_git  # noqa: E402, F401
 
-MANIFESTS = ('Cargo.toml', 'packages/core-rs/Cargo.toml')
-BINARIES = ('ardia-app-host',)
+MANIFESTS = ('Cargo.toml',)
+BINARIES = ('app-host',)
 
 
 def linux_pull_request_paths():
@@ -248,7 +248,7 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
     def test_every_in_tree_crate_the_linux_binaries_build_from_triggers_the_linux_workflow(self):
         paths = linux_pull_request_paths()
         crates = in_tree_crates(BINARIES)
-        self.assertIn('crates/ardia-app-host', crates)
+        self.assertIn('crates/app-host', crates)
         missed = [crate for crate in crates if not any(fnmatch.fnmatchcase(f'{crate}/Cargo.toml', glob) for glob in paths)]
         self.assertEqual(missed, [], 'add these crates to the Linux workflow paths in .github/workflows/linux.yml')
 
@@ -259,7 +259,7 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
         for release, fast in (('false', '0'), ('false', '1'), ('true', '0')):
             with self.subTest(release=release, fast=fast), tempfile.TemporaryDirectory() as scratch:
                 root = pathlib.Path(scratch)
-                script = root / 'scripts/build/linux/build-gpui.sh'
+                script = root / 'scripts/build/linux/build.sh'
                 script.parent.mkdir(parents=True)
                 script.write_text('#!/bin/sh\necho "$FAST_CI $CARGO_INCREMENTAL $*"\n')
                 script.chmod(0o755)
@@ -309,7 +309,7 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
                       '          fi\n', workflow)
         verify_job = workflow[workflow.index('\n  gpui-verify:\n'):]
         self.assertIn("      RELEASE_MODE: ${{ inputs.version != '' && 'true' || 'false' }}\n", verify_job[:verify_job.index('    steps:')])
-        for script in ('release.sh', 'release-assets.sh', 'update-helper-test.sh', 'build-gpui.sh'):
+        for script in ('release.sh', 'release-assets.sh', 'update-helper-test.sh', 'build.sh'):
             self.assertNotIn('--allow-host-glibc', (REPO / 'scripts/build/linux' / script).read_text(), script)
 
 

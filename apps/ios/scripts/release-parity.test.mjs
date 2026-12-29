@@ -266,7 +266,7 @@ test("native App Intents and Siri phrases avoid Apple platform names refused by 
 
 const STAGE = join(IPHONE, "scripts", "stage-content-rules");
 const CHECK = join(IPHONE, "scripts", "check-content-rules");
-const UBOL = join(ROOT, "crates", "ardia-app", "resources");
+const UBOL = join(ROOT, "crates", "app", "resources");
 const SHIPPED_LISTS = ["annoyances-cookies", "easylist", "easyprivacy", "pgl", "ublock-filters"];
 
 function ardiaPhases() {

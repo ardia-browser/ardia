@@ -201,10 +201,10 @@ else
     done < <(engine_commits 200)
   done
   if [ -z "$found" ]; then
-    die "no prebuilt Linux engine for engine key ${key:0:12} or any of the 200 commits before it that changed a path the key covers: build this commit's engine on the Linux builder (scripts/build/linux/build.sh --apply), publish it with scripts/build/linux/publish-engine.sh --upload --cpu $cpu and commit engine/$table_name"
+    die "no prebuilt Linux engine for engine key ${key:0:12} or any of the 200 commits before it that changed a path the key covers: build this commit's engine on the Linux builder (scripts/build/linux/build-engine.sh --apply), publish it with scripts/build/linux/publish-engine.sh --upload --cpu $cpu and commit engine/$table_name"
   fi
   if [ "$nearest" = 0 ]; then
-    die "no prebuilt Linux engine for engine key ${key:0:12}: build this commit's engine on the Linux builder (scripts/build/linux/build.sh --apply), publish it with scripts/build/linux/publish-engine.sh --upload --cpu $cpu and commit engine/$table_name, or pass --nearest to use ${found:0:12}, $distance engine commits older"
+    die "no prebuilt Linux engine for engine key ${key:0:12}: build this commit's engine on the Linux builder (scripts/build/linux/build-engine.sh --apply), publish it with scripts/build/linux/publish-engine.sh --upload --cpu $cpu and commit engine/$table_name, or pass --nearest to use ${found:0:12}, $distance engine commits older"
   fi
   echo "warning: no prebuilt Linux engine for engine key ${key:0:12}; using ${found:0:12}, $distance engine commits older, and the app may not match it" >&2
 fi

@@ -65,7 +65,7 @@ test("a call in Android's share sheet doesn't prove the phone has the command", 
   const root = mkdtempSync(join(tmpdir(), "parity-share-sheet-"));
   try {
     const android = join(root, "apps/android/app/src/main/kotlin/com/ardia/android");
-    mkdirSync(join(root, "apps/iphone/ArdiaRuntime/Sources"), { recursive: true });
+    mkdirSync(join(root, "apps/ios/ArdiaRuntime/Sources"), { recursive: true });
     mkdirSync(android, { recursive: true });
     writeFileSync(join(android, "Deck.kt"), "apply(TabAction.Close(id))");
     assert.throws(() => readPhoneSources(root), { code: "ENOENT" });
@@ -85,7 +85,7 @@ test("validateParity rejects unregistered desktop settings and commands", () => 
       features: {
         omnibox: {
           title: "Omnibox",
-          core: "ardia-omnibox",
+          core: "omnibox",
           macos: "shared",
           windows: "shared",
           linux: "shared",
@@ -113,7 +113,7 @@ test("validateParity rejects stale entries, invalid mobileKey, unverified mobile
       features: {
         omnibox: {
           title: "Omnibox",
-          core: "ardia-omnibox",
+          core: "omnibox",
           macos: "desktop-only:not-allowed-on-desktop",
           windows: "desktop-only:not-allowed-on-desktop",
           linux: "desktop-only:not-allowed-on-desktop",
@@ -204,13 +204,13 @@ test("every desktop OS needs its own honest status", () => {
 test("a silent no-op fails: an OS can't claim an item whose engine op or adapter it refuses", () => {
   const unmet = collectUnmetNeeds({
     unsupportedOps: { linux: { "tab.callPage": {} }, windows: {} },
-    stubModules: new Map([["ardia-app.page_swipe", { stubs: new Map([["install", 1]]) }]]),
+    stubModules: new Map([["app.page_swipe", { stubs: new Map([["install", 1]]) }]]),
   });
   const op = checkSetting(osEntry({ needs: ["op:tab.callPage"] }), unmet);
   assert.equal(op.length, 1);
   assert.match(op[0], /^Silent no-op: setting "swipe" claims "implemented" on linux, but op:tab\.callPage/);
   assert.deepEqual(checkSetting(osEntry({ needs: ["op:tab.callPage"], linux: "tracked:#7" }), unmet), []);
-  const stub = checkSetting(osEntry({ needs: ["stub:ardia-app.page_swipe#install"] }), unmet);
+  const stub = checkSetting(osEntry({ needs: ["stub:app.page_swipe#install"] }), unmet);
   assert.deepEqual(stub.map((e) => e.match(/ on (\w+),/)[1]), ["windows", "linux"]);
   assert.ok(checkSetting(osEntry({ needs: ["op:tab.wired"] }), unmet)[0].includes("no desktop OS refuses or stubs any more"));
   assert.ok(checkSetting(osEntry({ needs: ["callPage"] }), unmet)[0].includes("invalid entry"));
@@ -354,15 +354,15 @@ test("extractors parse settings, commands, mobile actions, and Cargo.toml depend
       "[package]",
       'name = "demo"',
       "[dependencies]",
-      "ardia-omnibox.workspace = true",
-      'alias = { package = "ardia-crypto", path = "../ardia-crypto" }',
+      "omnibox.workspace = true",
+      'alias = { package = "crypto", path = "../crypto" }',
       "[target.'cfg(unix)'.dependencies]",
-      "ardia-browsing-core = { workspace = true }",
+      "browsing = { workspace = true }",
       "[dev-dependencies]",
       "ardia-dev-only = { workspace = true }",
     ].join("\n"),
   );
-  assert.deepEqual([...deps].sort(), ["ardia-browsing-core", "ardia-crypto", "ardia-omnibox"]);
+  assert.deepEqual([...deps].sort(), ["browsing", "crypto", "omnibox"]);
 });
 
 test("validateParity verifies shared mobile command actions and bases", () => {
@@ -373,7 +373,7 @@ test("validateParity verifies shared mobile command actions and bases", () => {
       features: {
         omnibox: {
           title: "Omnibox",
-          core: "ardia-omnibox",
+          core: "omnibox",
           macos: "shared",
           windows: "shared",
           linux: "shared",
@@ -482,9 +482,9 @@ test("validateParity verifies shared mobile command actions and bases", () => {
 });
 
 test("validateParity validates feature core crates and Cargo.toml dependencies", () => {
-  const workspaceCrates = new Set(["ardia-browsing-core", "ardia-mobile-store", "ardia-state", "ardia-unused"]);
-  const desktopCrateDeps = new Set(["ardia-app", "ardia-browsing-core", "ardia-state"]);
-  const mobileCrateDeps = new Set(["ardia-mobile", "ardia-browsing-core", "ardia-mobile-store"]);
+  const workspaceCrates = new Set(["browsing", "mobile-store", "state", "ardia-unused"]);
+  const desktopCrateDeps = new Set(["app", "browsing", "state"]);
+  const mobileCrateDeps = new Set(["mobile", "browsing", "mobile-store"]);
 
   const errors = validateParity({
     matrix: {
@@ -493,7 +493,7 @@ test("validateParity validates feature core crates and Cargo.toml dependencies",
       features: {
         desktopMissingDep: {
           title: "Desktop missing dep",
-          core: "ardia-mobile-store",
+          core: "mobile-store",
           macos: "shared",
           windows: "shared",
           linux: "shared",
@@ -520,7 +520,7 @@ test("validateParity validates feature core crates and Cargo.toml dependencies",
         },
         mobileStateClaim: {
           title: "State on mobile",
-          core: "ardia-state",
+          core: "state",
           macos: "shared",
           windows: "shared",
           linux: "shared",
@@ -538,7 +538,7 @@ test("validateParity validates feature core crates and Cargo.toml dependencies",
         },
         validDualCore: {
           title: "Valid dual core",
-          core: "ardia-browsing-core, ardia-mobile-store",
+          core: "browsing, mobile-store",
           macos: "shared",
           windows: "shared",
           linux: "shared",
@@ -559,19 +559,19 @@ test("validateParity validates feature core crates and Cargo.toml dependencies",
 
   assert.ok(errors.some((e) => e.includes('Feature "nativeShared" declares core "platform-native" and cannot claim "shared" on windows')));
   assert.ok(errors.some((e) => e.includes('Feature "nativeShared" declares core "platform-native" and cannot claim "shared" on iphone')));
-  assert.ok(errors.some((e) => e.includes('Feature "mobileStateClaim" uses desktop-only core "ardia-state" and cannot claim "shared" on iphone')));
-  assert.ok(errors.some((e) => e.includes('Feature "mobileStateClaim" uses desktop-only core "ardia-state" and cannot claim "shared" on android')));
+  assert.ok(errors.some((e) => e.includes('Feature "mobileStateClaim" uses desktop-only core "state" and cannot claim "shared" on iphone')));
+  assert.ok(errors.some((e) => e.includes('Feature "mobileStateClaim" uses desktop-only core "state" and cannot claim "shared" on android')));
   assert.ok(errors.some((e) => e.includes('Feature "missingCrate" references unknown core crate "ardia-does-not-exist"')));
   assert.ok(errors.some((e) => e.includes('Feature "desktopMissingDep" claims desktop "shared" without a Cargo.toml dependency')));
-  assert.ok(errors.some((e) => e.includes('Feature "mobileMissingDep" claims mobile "shared" without a crates/ardia-mobile Cargo.toml dependency')));
+  assert.ok(errors.some((e) => e.includes('Feature "mobileMissingDep" claims mobile "shared" without a crates/mobile Cargo.toml dependency')));
   assert.ok(!errors.some((e) => e.includes("validDualCore")));
 
   const repoCrates = resolveWorkspaceCrates(repoRoot);
-  assert.ok(repoCrates.workspaceCrates.has("ardia-omnibox"));
-  assert.ok(repoCrates.workspaceCrates.has("ardia-crypto"));
-  assert.ok(repoCrates.desktopCrateDeps.has("ardia-state"));
-  assert.ok(!repoCrates.mobileCrateDeps.has("ardia-state"));
-  assert.ok(repoCrates.mobileCrateDeps.has("ardia-mobile-store"));
+  assert.ok(repoCrates.workspaceCrates.has("omnibox"));
+  assert.ok(repoCrates.workspaceCrates.has("crypto"));
+  assert.ok(repoCrates.desktopCrateDeps.has("state"));
+  assert.ok(!repoCrates.mobileCrateDeps.has("state"));
+  assert.ok(repoCrates.mobileCrateDeps.has("mobile-store"));
 });
 
 test("validateParity enforces desktop-only allowlist and shrinking catch-all ratchet", () => {
@@ -586,7 +586,7 @@ test("validateParity enforces desktop-only allowlist and shrinking catch-all rat
     features: {
       omnibox: {
         title: "Omnibox",
-        core: "ardia-omnibox",
+        core: "omnibox",
         macos: "shared",
         windows: "shared",
         linux: "shared",
@@ -696,19 +696,19 @@ test("extractCargoDependencies handles inline comments, dependency subtables, an
     "[package] # header comment",
     'name = "demo"',
     "[dependencies] # runtime dependencies",
-    'ardia-omnibox = { path = "../dir#1" } # inline comment',
-    "inline-single = { package = 'ardia-content-rules', workspace = true }",
-    "[dependencies.ardia-browsing-core] # subtable comment",
+    'omnibox = { path = "../dir#1" } # inline comment',
+    "inline-single = { package = 'content-rules', workspace = true }",
+    "[dependencies.browsing] # subtable comment",
     "workspace = true",
     "[dependencies.crypto-alias] # renamed subtable",
-    'package = "ardia-crypto" # keep real package name',
-    'path = "../ardia-crypto"',
+    'package = "crypto" # keep real package name',
+    'path = "../crypto"',
     "[dependencies.single-quoted-alias] # single-quoted package",
-    "package = 'ardia-sync-protocol'",
+    "package = 'sync-protocol'",
     "workspace = true",
     "[target.'cfg(target_os = \"macos\")'.dependencies] # target table",
-    "ardia-theme.workspace = true",
-    "[target.'cfg(unix)'.dependencies.ardia-sync-merge] # target subtable",
+    "theme.workspace = true",
+    "[target.'cfg(unix)'.dependencies.sync-merge] # target subtable",
     "workspace = true",
     "[dev-dependencies] # ignored",
     "ardia-dev-only.workspace = true",
@@ -721,21 +721,21 @@ test("extractCargoDependencies handles inline comments, dependency subtables, an
   assert.deepEqual(
     [...extractCargoDependencies(toml)].sort(),
     [
-      "ardia-browsing-core",
-      "ardia-content-rules",
-      "ardia-crypto",
-      "ardia-omnibox",
-      "ardia-sync-merge",
-      "ardia-sync-protocol",
-      "ardia-theme",
+      "browsing",
+      "content-rules",
+      "crypto",
+      "omnibox",
+      "sync-merge",
+      "sync-protocol",
+      "theme",
     ],
   );
 });
 
-test("validateParity rejects multi-crate ardia-state on mobile and adversarial malformed inputs", () => {
-  const workspaceCrates = new Set(["ardia-browsing-core", "ardia-desktop-only", "ardia-mobile-store", "ardia-state"]);
-  const desktopCrateDeps = new Set(["ardia-app", "ardia-browsing-core", "ardia-desktop-only", "ardia-state"]);
-  const mobileCrateDeps = new Set(["ardia-mobile", "ardia-browsing-core", "ardia-mobile-store"]);
+test("validateParity rejects multi-crate state on mobile and adversarial malformed inputs", () => {
+  const workspaceCrates = new Set(["browsing", "ardia-desktop-only", "mobile-store", "state"]);
+  const desktopCrateDeps = new Set(["app", "browsing", "ardia-desktop-only", "state"]);
+  const mobileCrateDeps = new Set(["mobile", "browsing", "mobile-store"]);
 
   const errors = validateParity({
     matrix: {
@@ -744,7 +744,7 @@ test("validateParity rejects multi-crate ardia-state on mobile and adversarial m
       features: {
         disjointSharedCores: {
           title: "Disjoint desktop and mobile cores",
-          core: "ardia-desktop-only, ardia-mobile-store",
+          core: "ardia-desktop-only, mobile-store",
           macos: "shared",
           windows: "shared",
           linux: "shared",
@@ -762,7 +762,7 @@ test("validateParity rejects multi-crate ardia-state on mobile and adversarial m
         },
         emptyListPart: {
           title: "Empty list part",
-          core: "ardia-browsing-core, , ardia-mobile-store",
+          core: "browsing, , mobile-store",
           macos: "shared",
           windows: "shared",
           linux: "shared",
@@ -779,8 +779,8 @@ test("validateParity rejects multi-crate ardia-state on mobile and adversarial m
           android: "implemented",
         },
         multiCrateState: {
-          title: "Multi-crate ardia-state bypass attempt",
-          core: "ardia-state, ardia-mobile-store",
+          title: "Multi-crate state bypass attempt",
+          core: "state, mobile-store",
           macos: "shared",
           windows: "shared",
           linux: "shared",
@@ -834,8 +834,8 @@ test("validateParity rejects multi-crate ardia-state on mobile and adversarial m
   assert.ok(errors.some((e) => e.includes('Feature "emptyListPart" has invalid core crate name ""')));
   assert.ok(errors.some((e) => e.includes('Feature "invalidCrateName" has invalid core crate name "../escape"')));
   assert.ok(errors.some((e) => e.includes('Feature "invalidCrateName" has invalid core crate name "BadUpper"')));
-  assert.ok(errors.some((e) => e.includes('Feature "multiCrateState" uses desktop-only core "ardia-state" and cannot claim "shared" on iphone')));
-  assert.ok(errors.some((e) => e.includes('Feature "multiCrateState" uses desktop-only core "ardia-state" and cannot claim "shared" on android')));
+  assert.ok(errors.some((e) => e.includes('Feature "multiCrateState" uses desktop-only core "state" and cannot claim "shared" on iphone')));
+  assert.ok(errors.some((e) => e.includes('Feature "multiCrateState" uses desktop-only core "state" and cannot claim "shared" on android')));
   assert.ok(errors.some((e) => e.includes('Invalid iphone status for feature "unknownFeatureReason"')));
   assert.ok(errors.some((e) => e.includes('Generic catch-all "desktop-only:desktop-specific-command" used 1 times, exceeding ratchet ceiling 0')));
   assert.ok(errors.some((e) => e.includes('Generic catch-all "desktop-only:desktop-specific-preference" used 2 times, exceeding ratchet ceiling 1')));
@@ -977,7 +977,7 @@ test("repository desktop stub gate fails when any real baseline file is removed 
   const baselines = readBaselines(repoRoot);
   assert.deepEqual(unresolved, []);
   assert.deepEqual(validateDesktopStubs({ modules, baselines }), []);
-  assert.ok(modules.has("ardia-app.synthetic_input"));
+  assert.ok(modules.has("app.synthetic_input"));
   for (const key of baselines.keys()) {
     const without = new Map(baselines);
     without.delete(key);
@@ -986,10 +986,10 @@ test("repository desktop stub gate fails when any real baseline file is removed 
     assert.match(errors[0], new RegExp(`spec/desktop-stubs/${key.replace(/\./g, "\\.")}\\.json`));
   }
   const grown = new Map(modules);
-  const synthetic = grown.get("ardia-app.synthetic_input");
-  grown.set("ardia-app.synthetic_input", { ...synthetic, stubs: new Map([...synthetic.stubs, ["silently_ignored", 99]]) });
+  const synthetic = grown.get("app.synthetic_input");
+  grown.set("app.synthetic_input", { ...synthetic, stubs: new Map([...synthetic.stubs, ["silently_ignored", 99]]) });
   assert.deepEqual(validateDesktopStubs({ modules: grown, baselines }), [
-    "Un-baselined non-macOS stub crates/ardia-app/src/synthetic_input/platform.rs:99 silently_ignored: implement it for Linux and Windows or list it in spec/desktop-stubs/ardia-app.synthetic_input.json",
+    "Un-baselined non-macOS stub crates/app/src/synthetic_input/platform.rs:99 silently_ignored: implement it for Linux and Windows or list it in spec/desktop-stubs/app.synthetic_input.json",
   ]);
 });
 
@@ -1057,7 +1057,7 @@ test("stub parser sees through turbofish types and return around a no-op", () =>
 
 test("the shared feature catalog names the same settings, phone keys and desktop-only features as the feature matrix", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const catalog = readFileSync(join(root, "crates/ardia-browsing-core/src/features.rs"), "utf8");
+  const catalog = readFileSync(join(root, "crates/browsing/src/features.rs"), "utf8");
   const { settings } = JSON.parse(readFileSync(join(root, "spec/feature-matrix.json"), "utf8"));
   const specs = [...catalog.matchAll(/\bFeatureSpec \{\n([\s\S]*?)\n {4}\}/g)]
     .map(([, body]) => ({
@@ -1118,7 +1118,7 @@ test("a number that says why a tab stays awake means the same to every engine an
     assert.doesNotMatch(source(path.replace(/\.h$/, ".cc")), /\bcodes\.push_back\(\s*\d/, `${path}: name the reason`);
   }
 
-  const app = source("crates/ardia-app/src/tab_lifecycle/engine_codes.rs");
+  const app = source("crates/app/src/tab_lifecycle/engine_codes.rs");
   const arms = /fn engine_code_veto\(code: i32\) -> SleepVeto \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
   const understood = new Map(pairs(arms, /^\s*([\d |]+) => SleepVeto::(\w+),/gm)
     .flatMap(([codes, veto]) => codes.split("|").map((code) => [Number(code), veto])));

@@ -11,7 +11,7 @@ const skill = "scripts/release";
 const PREFIXES = {
   [`${skill}/channel-test.sh`]: "ac-channel-test",
   [`${skill}/delta-test.sh`]: "ac-delta-test",
-  [`${skill}/gpui-smoke.sh`]: "ac-gpui-smoke",
+  [`${skill}/macos-smoke.sh`]: "ac-macos-smoke",
   [`${skill}/update-test.sh`]: "ac-update-test",
   "scripts/release/cli-bootstrap-smoke.sh": "ac-cli",
   "scripts/release/token-smoke.sh": "ac-token",

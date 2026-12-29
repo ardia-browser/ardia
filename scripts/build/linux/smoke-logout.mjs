@@ -85,7 +85,7 @@ export async function verifyLogoutSaves({ dataDir, url, openTab, main, exited, n
   }
   const took = now() - asked;
   await noneLeft();
-  if (!read(session).includes(last)) throw new Error(`logout: ${last}, opened ${CHANGE_TO_LOGOUT_MS} ms before SIGTERM, isn't in session.json; Ardia ended ${took} ms after it. Chromium may answer the signal before Ardia's own handler does (crates/ardia-app/src/hosted_desktop/session_end.rs)`);
+  if (!read(session).includes(last)) throw new Error(`logout: ${last}, opened ${CHANGE_TO_LOGOUT_MS} ms before SIGTERM, isn't in session.json; Ardia ended ${took} ms after it. Chromium may answer the signal before Ardia's own handler does (crates/app/src/hosted_desktop/session_end.rs)`);
   const telemetry = join(dataDir, "telemetry.json");
   const marked = !existsSync(telemetry) || JSON.parse(read(telemetry)).sessionOpen === false;
   if (!marked && took < SAVE_LIMIT_MS) throw new Error("logout: the session isn't marked as ended, so the next start would take the logout for a crash");

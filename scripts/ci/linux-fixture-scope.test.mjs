@@ -8,11 +8,11 @@ import "../lib/scratch-git.mjs";
 import { changedPaths, editsEngine, REPO, scope, suiteFiles, triggered, triggerGlobs } from "./linux-fixture-scope.mjs";
 
 const fake = new Map([
-  ["engine/linux/tests/test_keys.py", "(REPO / 'crates/ardia-ui/src/keybindings.rs').read_text()"],
-  ["engine/linux/tests/test_live.py", "state_live = REPO / 'crates/ardia-state/src/live'"],
+  ["engine/linux/tests/test_keys.py", "(REPO / 'crates/ui/src/keybindings.rs').read_text()"],
+  ["engine/linux/tests/test_live.py", "state_live = REPO / 'crates/state/src/live'"],
   ["engine/linux/tests/test_blocker.py", "run(['node', '--test', TESTS / 'blocker_bridge.test.mjs'])"],
-  ["engine/linux/tests/blocker_bridge.test.mjs", 'readFileSync(new URL("../../../crates/ardia-app/src/content_blocker/scripts.rs", import.meta.url))'],
-  ["engine/linux/tests/orphan.mjs", 'readFileSync("crates/ardia-app/src/orphan.rs")'],
+  ["engine/linux/tests/blocker_bridge.test.mjs", 'readFileSync(new URL("../../../crates/app/src/content_blocker/scripts.rs", import.meta.url))'],
+  ["engine/linux/tests/orphan.mjs", 'readFileSync("crates/app/src/orphan.rs")'],
   ["engine/patches/build/tests/test_docs.py", "(REPO / 'spec/engine/build.md').read_text()"],
   ["engine/patches/build/tests/test_imported.py", "VALUE = 1"],
   ["engine/patches/build/tests/test_importer.py", "from test_imported import VALUE"],
@@ -23,10 +23,10 @@ const fake = new Map([
 ]);
 
 const fakeGlobs = [
-  "crates/ardia-ui/src/keybindings.rs",
-  "crates/ardia-state/src/live/**",
-  "crates/ardia-app/src/content_blocker/scripts.rs",
-  "crates/ardia-app/src/orphan.rs",
+  "crates/ui/src/keybindings.rs",
+  "crates/state/src/live/**",
+  "crates/app/src/content_blocker/scripts.rs",
+  "crates/app/src/orphan.rs",
   "engine/patches/**",
   "engine/chromium/**",
   "engine/desktop/**",
@@ -36,9 +36,9 @@ const fakeGlobs = [
 ];
 
 test("a change whose only fixture inputs are crate sources, suite test entries, or allowlisted text-read files runs just those fixture modules", () => {
-  assert.deepEqual(scope(["crates/ardia-ui/src/keybindings.rs", "crates/ardia-ui/src/unread.rs", "spec/notes.md", "third_party/gpui/gpui/src/app.rs"], fake, fakeGlobs), ["engine/linux/tests/test_keys.py"], "paths that don't start the workflow can't change a fixture");
-  assert.deepEqual(scope(["crates/ardia-state/src/live/new_file.rs"], fake, fakeGlobs), ["engine/linux/tests/test_live.py"]);
-  assert.deepEqual(scope(["crates/ardia-app/src/content_blocker/scripts.rs"], fake, fakeGlobs), ["engine/linux/tests/test_blocker.py"], "a helper's reader is the module that runs it");
+  assert.deepEqual(scope(["crates/ui/src/keybindings.rs", "crates/ui/src/unread.rs", "spec/notes.md", "third_party/gpui/gpui/src/app.rs"], fake, fakeGlobs), ["engine/linux/tests/test_keys.py"], "paths that don't start the workflow can't change a fixture");
+  assert.deepEqual(scope(["crates/state/src/live/new_file.rs"], fake, fakeGlobs), ["engine/linux/tests/test_live.py"]);
+  assert.deepEqual(scope(["crates/app/src/content_blocker/scripts.rs"], fake, fakeGlobs), ["engine/linux/tests/test_blocker.py"], "a helper's reader is the module that runs it");
   const fakeWithTests = [...fakeGlobs, "engine/linux/**"];
   assert.deepEqual(scope(["engine/linux/tests/test_keys.py"], fake, fakeWithTests), ["engine/linux/tests/test_keys.py"]);
   assert.deepEqual(scope(["engine/patches/build/tests/test_docs.py"], fake, fakeWithTests), ["engine/patches/build/tests/test_docs.py"]);
@@ -52,9 +52,9 @@ test("a change whose only fixture inputs are crate sources, suite test entries, 
   assert.equal(scope(["engine/patches/build/tests/test_orphan_imported.py"], fake, fakeWithTests), null, "an orphan helper importing a test entry runs every fixture");
   assert.deepEqual(scope(["spec/engine/build.md"], fake, fakeWithTests), ["engine/patches/build/tests/test_docs.py"]);
   assert.equal(scope(["infra/site/nginx.conf"], fake, fakeWithTests), null, "an allowlisted text-read file with no reader runs every fixture");
-  assert.equal(scope(["crates/ardia-ui/src/keybindings.rs", "infra/site/nginx.conf"], fake, fakeWithTests), null, "an unreadable allowlisted file fails closed even alongside a scoped crate");
+  assert.equal(scope(["crates/ui/src/keybindings.rs", "infra/site/nginx.conf"], fake, fakeWithTests), null, "an unreadable allowlisted file fails closed even alongside a scoped crate");
   assert.deepEqual(
-    scope(["crates/ardia-state/src/live/new_file.rs", "engine/linux/tests/test_keys.py", "spec/engine/build.md"], fake, fakeWithTests),
+    scope(["crates/state/src/live/new_file.rs", "engine/linux/tests/test_keys.py", "spec/engine/build.md"], fake, fakeWithTests),
     ["engine/linux/tests/test_keys.py", "engine/linux/tests/test_live.py", "engine/patches/build/tests/test_docs.py"],
   );
   assert.equal(scope(["engine/linux/tests/orphan.mjs"], fake, fakeWithTests), null, "a non-entry helper file runs every fixture");
@@ -63,33 +63,33 @@ test("a change whose only fixture inputs are crate sources, suite test entries, 
 });
 
 test("a path the workflow leaves out can't widen a scoped change", () => {
-  const globs = ["scripts/build/linux/**", "!scripts/build/linux/**/*.test.mjs", "crates/ardia-ui/src/keybindings.rs"];
+  const globs = ["scripts/build/linux/**", "!scripts/build/linux/**/*.test.mjs", "crates/ui/src/keybindings.rs"];
   assert.deepEqual(["scripts/build/linux/a.sh", "scripts/build/linux/a.test.mjs", "scripts/build/linux/lib/b.test.mjs", "spec/a.md"].map((path) => triggered(globs, path)), [true, false, false, false]);
-  assert.deepEqual(scope(["crates/ardia-ui/src/keybindings.rs", "scripts/build/linux/a.test.mjs"], fake, globs), ["engine/linux/tests/test_keys.py"]);
-  assert.equal(scope(["crates/ardia-ui/src/keybindings.rs", "scripts/build/linux/a.sh"], fake, globs), null);
+  assert.deepEqual(scope(["crates/ui/src/keybindings.rs", "scripts/build/linux/a.test.mjs"], fake, globs), ["engine/linux/tests/test_keys.py"]);
+  assert.equal(scope(["crates/ui/src/keybindings.rs", "scripts/build/linux/a.sh"], fake, globs), null);
 });
 
 test("any other fixture input runs every Linux engine fixture", () => {
   assert.equal(scope([], fake, fakeGlobs), null, "an unknown diff runs everything");
-  assert.equal(scope(["crates/ardia-ui/src/keybindings.rs", "engine/patches/series"], fake, fakeGlobs), null);
-  assert.equal(scope(["crates/ardia-ui/src/keybindings.rs", "packages/sync/package.json"], fake, fakeGlobs), null);
-  assert.equal(scope(["crates/ardia-app/src/orphan.rs"], fake, fakeGlobs), null, "a helper no module runs can't be scoped");
+  assert.equal(scope(["crates/ui/src/keybindings.rs", "engine/patches/series"], fake, fakeGlobs), null);
+  assert.equal(scope(["crates/ui/src/keybindings.rs", "packages/sync/package.json"], fake, fakeGlobs), null);
+  assert.equal(scope(["crates/app/src/orphan.rs"], fake, fakeGlobs), null, "a helper no module runs can't be scoped");
   assert.equal(scope(["spec/notes.md"], fake, fakeGlobs), null, "nothing to pick falls back to everything");
 });
 
 test("real pull requests: macOS and UI crate changes run a few modules, engine, table, script and workflow changes run all", () => {
   const files = suiteFiles();
   const globs = triggerGlobs();
-  for (const path of ["crates/ardia-engine/src/launch.rs", "crates/ardia-engine/src/launch/renderer.rs", "crates/ardia-engine/src/launch/js_flags.rs"]) {
+  for (const path of ["crates/engine/src/launch.rs", "crates/engine/src/launch/renderer.rs", "crates/engine/src/launch/js_flags.rs"]) {
     assert.deepEqual(scope([path], files, globs), ["engine/linux/tests/test_launch_switches.py"], path);
   }
-  assert.deepEqual(scope(["crates/ardia-engine/src/macos/bridge.mm", "crates/ardia-app/src/download.rs", ".agents/guides/gpui.md", "spec/control-socket.md"], files, globs), ["engine/linux/tests/test_cast.py"]);
+  assert.deepEqual(scope(["crates/engine/src/macos/bridge.mm", "crates/app/src/download.rs", ".agents/guides/desktop.md", "spec/control-socket.md"], files, globs), ["engine/linux/tests/test_cast.py"]);
   assert.deepEqual(
-    scope(["crates/ardia-ui/src/sidebar/tab_switcher.rs", "crates/ardia-ui/src/window/browser_window.rs", "crates/ardia-ui/src/sidebar/mod.rs"], files, globs),
+    scope(["crates/ui/src/sidebar/tab_switcher.rs", "crates/ui/src/window/browser_window.rs", "crates/ui/src/sidebar/mod.rs"], files, globs),
     ["engine/linux/tests/test_page_keys.py", "engine/linux/tests/test_switcher_keys.py"],
   );
-  assert.deepEqual(scope(["crates/ardia-ui/src/window/browser_window.rs", "third_party/gpui/gpui/src/window.rs", "third_party/gpui/gpui_windows/src/directx_atlas.rs"], files, globs), ["engine/linux/tests/test_page_keys.py"]);
-  assert.deepEqual(scope(["crates/ardia-app/src/content_blocker/scripts.rs"], files, globs), ["engine/linux/tests/test_site_controls.py"]);
+  assert.deepEqual(scope(["crates/ui/src/window/browser_window.rs", "third_party/gpui/gpui/src/window.rs", "third_party/gpui/gpui_windows/src/directx_atlas.rs"], files, globs), ["engine/linux/tests/test_page_keys.py"]);
+  assert.deepEqual(scope(["crates/app/src/content_blocker/scripts.rs"], files, globs), ["engine/linux/tests/test_site_controls.py"]);
   assert.deepEqual(scope(["engine/linux/tests/test_cast.py"], files, globs), ["engine/linux/tests/test_cast.py"]);
   assert.deepEqual(scope(["engine/linux/tests/bootstrap.test.mjs"], files, globs), ["engine/linux/tests/bootstrap.test.mjs"]);
   assert.deepEqual(
@@ -134,7 +134,7 @@ test("real pull requests: macOS and UI crate changes run a few modules, engine, 
     "scripts/ci/linux-fixture-scope.mjs",
     ".github/workflows/linux-engine-fixtures.yml",
   ]) {
-    assert.equal(scope(["crates/ardia-engine/src/macos/bridge.mm", path], files, globs), null, `${path} runs every fixture`);
+    assert.equal(scope(["crates/engine/src/macos/bridge.mm", path], files, globs), null, `${path} runs every fixture`);
   }
 });
 
@@ -510,9 +510,9 @@ test("only a change to the Linux or shared desktop engine sources runs every fix
     "engine/chromium/src/chrome/browser/ardia/pip/ac_pip_mac.mm",
     "engine/patches/series",
     "engine/core/tests/test_power_reads.py",
-    "crates/ardia-ui/src/window/browser_window.rs",
+    "crates/ui/src/window/browser_window.rs",
     "packages/sync/src/index.ts",
-    "packages/core-rs/Cargo.lock",
+    "Cargo.lock",
     "scripts/build/linux/package.py",
     "engine/windows/series-win",
     "spec/engine/build.md",

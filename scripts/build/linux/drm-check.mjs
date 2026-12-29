@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { CONTROL_PROTOCOL, RUN_MARKER, SOCKET_NAME, checkLayout, launchCommand, resolveAppLayout, seedSession, tryConnectUnix, unpackPackage, watchProcessFamily } from "./smoke-gpui.mjs";
+import { CONTROL_PROTOCOL, RUN_MARKER, SOCKET_NAME, checkLayout, launchCommand, resolveAppLayout, seedSession, tryConnectUnix, unpackPackage, watchProcessFamily } from "./smoke.mjs";
 import { waitForFirstFrame } from "./smoke-start.mjs";
 import { waitForStart } from "../../lib/control-start.mjs";
 import { endSoon } from "../../lib/end-soon.mjs";

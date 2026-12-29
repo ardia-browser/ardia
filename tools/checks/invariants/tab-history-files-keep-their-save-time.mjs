@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { functionBody, production, read } from "../../../scripts/lib/gpui-source.mjs";
 
-const safety = "crates/ardia-webkit/src/page_safety.rs";
-const lists = "crates/ardia-webkit/src/page_safety/saved_lists.rs";
+const safety = "crates/webkit/src/page_safety.rs";
+const lists = "crates/webkit/src/page_safety/saved_lists.rs";
 const steps = [
   [safety, "history_snapshot", /\bsaved: std::time::SystemTime::now\(\),/],
   [lists, "queue_save", /unwritten\.keep\([^;]*\bsave\.saved,/],

@@ -1,10 +1,10 @@
 # Primitives & Token Reference
 
-Single source of truth for Ardia's design tokens (`crates/ardia-theme/src/tokens.rs`, `layout.rs`) and UI primitives (`crates/ardia-ui/src/primitives/`).
+Single source of truth for Ardia's design tokens (`crates/theme/src/tokens.rs`, `layout.rs`) and UI primitives (`crates/ui/src/primitives/`).
 
 ---
 
-## 1. Token Scales (`ardia_theme::tokens` & `primitives::tokens`)
+## 1. Token Scales (`theme::tokens` & `primitives::tokens`)
 
 ### Spacing (`space::*`)
 Use `space::*` for all padding, margins, and flex gaps:
@@ -23,7 +23,7 @@ Use `space::*` for all padding, margins, and flex gaps:
 | `space::HUGE` | `32` | Large layout gutters |
 
 ### Radii (`radius::*` — Role-Named, Never Raw `px(>=4)`)
-Values live in `crates/ardia-theme/src/tokens/radius.rs`. Call the function forms where one exists so a custom theme look (`metrics.radius` in a theme file) applies automatically; the constants are the unthemed bases, for `const` contexts only.
+Values live in `crates/theme/src/tokens/radius.rs`. Call the function forms where one exists so a custom theme look (`metrics.radius` in a theme file) applies automatically; the constants are the unthemed bases, for `const` contexts only.
 
 | Token | Base pt | Theme key | Role |
 | --- | --- | --- | --- |
@@ -73,12 +73,12 @@ Prefer `TextRole` (`primitives/tokens/typography.rs`), which pairs each size wit
 - **Contact lift** (tooltips, small round buttons on a page): `shadow::CONTACT` (`y=1, blur=4`, `0.15` / `0.08`) through `contact_shadows(p)`.
 - **Resting lift** (the New Tab hero bar): `shadow::RESTING_LIFT`, two layers, through `layered_shadows`.
 - **Cards**: `card_shadows(p)` (`shadow::POPOVER` geometry at `p.card_shadow`).
-- **Hairlines**: `HAIRLINE` (`0.5`, from `ardia_theme::tokens::hairline::PANEL`) and `THICK_HAIRLINE` (`1.0`). Border roles build on them: `border::DIVIDER` (`HAIRLINE`), `border::FIELD` (`THICK_HAIRLINE`), `border::FOCUS` (`3`).
+- **Hairlines**: `HAIRLINE` (`0.5`, from `theme::tokens::hairline::PANEL`) and `THICK_HAIRLINE` (`1.0`). Border roles build on them: `border::DIVIDER` (`HAIRLINE`), `border::FIELD` (`THICK_HAIRLINE`), `border::FOCUS` (`3`).
 - **Disabled opacity**: `DISABLED_OPACITY` (`0.45`).
 
 ---
 
-## 2. Canonical Primitive Registry (`crates/ardia-ui/src/primitives/`)
+## 2. Canonical Primitive Registry (`crates/ui/src/primitives/`)
 
 ### Surfaces (Consolidate To These Three — Do Not Add New Shells)
 1. **`glass_panel(id, p.glass, radius, p)`** / **`popover(id, p.glass, width, p)`** (`primitives/controls/surfaces.rs`)
@@ -116,7 +116,7 @@ Prefer `TextRole` (`primitives/tokens/typography.rs`), which pairs each size wit
 
 ## 3. Semantic Color Token Discipline
 
-`ColorRoles` (`crates/ardia-theme/src/tokens.rs`) and `Palette` (`crates/ardia-ui/src/look.rs`) currently suffer from feature-specific token sprawl (`go_button*`, `hud_close_*`, `ring_radio_*`, `ntp_bar_*`, `prompt_fill*`, `command_bar_*`, plus duplicate aliases like `group_fill` vs `group_box`, `divider` vs `hairline`).
+`ColorRoles` (`crates/theme/src/tokens.rs`) and `Palette` (`crates/ui/src/look.rs`) currently suffer from feature-specific token sprawl (`go_button*`, `hud_close_*`, `ring_radio_*`, `ntp_bar_*`, `prompt_fill*`, `command_bar_*`, plus duplicate aliases like `group_fill` vs `group_box`, `divider` vs `hairline`).
 
 **Rule for all new UI:**
 - **Do NOT add a new field to `ColorRoles` or `Palette` for a single feature.**
@@ -127,12 +127,12 @@ Prefer `TextRole` (`primitives/tokens/typography.rs`), which pairs each size wit
   - **Interactive States:** `p.control`, `p.control_hover`, `p.control_pressed`, `p.toolbar_hover`, `p.toolbar_pressed`, `p.row_hover`, `p.row_selected`, `p.menu_hover`, `p.popover_row_pressed`
   - **Chrome Tab States:** `p.tab_hover`, `p.tab_pressed`, `p.tab_selected`, `p.tab_selected_text`, `p.pinned_resting`, `p.pinned_selected_fill`
   - **Semantic Status:** `p.accent`, `p.form_accent`, `p.destructive`, `p.warning`, `p.success`
-- If a feature genuinely needs a new color role used in 2+ places, add it once to `ColorRoles` (both `DARK` and `LIGHT`), verify contrast against all 10 `SATURATED_THEMES` in `crates/ardia-ui/src/tests/visual_invariants.rs`, and wire it cleanly through `Palette`.
+- If a feature genuinely needs a new color role used in 2+ places, add it once to `ColorRoles` (both `DARK` and `LIGHT`), verify contrast against all 10 `SATURATED_THEMES` in `crates/ui/src/tests/visual_invariants.rs`, and wire it cleanly through `Palette`.
 
 ---
 
 ## 4. Structural Consistency Guards
 
 - `tools/checks/lint-patterns.sh` runs the examples and scans source. Check `tools/lint-rules/design-system.cjs` and `tools/lint-rules/rules/` for the current rules and severity.
-- `tools/checks/gpui-invariants.test.mjs` checks shared control gallery coverage and design conventions.
-- Use `visual_invariants.rs` and `a11y_labels.rs` in `crates/ardia-ui/src/tests/` for contrast and accessibility coverage. Add a focused interaction test for changed behavior.
+- `tools/checks/invariants.test.mjs` checks shared control gallery coverage and design conventions.
+- Use `visual_invariants.rs` and `a11y_labels.rs` in `crates/ui/src/tests/` for contrast and accessibility coverage. Add a focused interaction test for changed behavior.

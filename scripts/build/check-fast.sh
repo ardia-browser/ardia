@@ -5,8 +5,8 @@
 #   2. cargo clippy on our crates with the workspace lints, --all-targets, -D warnings (third_party is not linted)
 #   3. rustfmt --check on .rs files under crates/ and third_party/ changed since the last run, plus last run's failures (--all-files checks every file)
 # Outside CI, on a Mac whose `xcrun -sdk macosx metal` fails, clippy adds `--features <dep>/runtime_shaders` for the crates
-# that build GPUI's Metal shaders (scripts/lib/runtime-shaders.sh, shared with gpui-checks.sh). GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it.
-# On a Mac outside CI, clippy also selects ardia-test-features, so it reuses what a workspace build or gpui-checks.sh compiled.
+# that build GPUI's Metal shaders (scripts/lib/runtime-shaders.sh, shared with check.sh). GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it.
+# On a Mac outside CI, clippy also selects test-features, so it reuses what a workspace build or check.sh compiled.
 # Honours CARGO_TARGET_DIR and CARGO_BUILD_JOBS. Exits 1 when any step fails.
 set -uo pipefail
 
@@ -29,9 +29,9 @@ for arg in "$@"; do
 done
 
 crates=(
-  ardia-theme ardia-state ardia-sync-merge ardia-omnibox ardia-content-rules ardia-engine ardia-engine-ipc ardia-ui ardia-app ardia-telemetry ardia-profile ardia-shell ardia-import-readers ardia-fs ardia-platform ardia-sync ardia-webkit ardia-storage
-  ardia-crypto ardia-ffi ardia-import-core ardia-import-ffi ardia-sync-core ardia-sync-vectors
-  ardia-update-core ardia-update-ffi ardia-shell-migration ardia-apple-ffi
+  theme state sync-merge omnibox content-rules engine engine-ipc ui app telemetry profile shell import-readers fs platform sync webkit storage
+  crypto engine-ffi import-core import-ffi sync-core sync-vectors
+  update-core shell-migration
 )
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-fast.XXXXXX")"
@@ -84,12 +84,12 @@ changed_files() {
 }
 
 if [ "$fmt" -eq 1 ] && [ "$all_files" -eq 1 ]; then
-  step fmt fmt_check check_format 2024 'crates/*.rs' 'third_party/*.rs' &
+  step fmt fmt_check check_format "" 'crates/*.rs' 'third_party/*.rs' &
 elif [ "$fmt" -eq 1 ]; then
   [ -f "$fmt_failed" ] || rm -f "$fmt_stamp"
   { changed_files; [ ! -f "$fmt_failed" ] || cat "$fmt_failed"; } | each_once >"$scratch/fmt-wanted"
   if [ -s "$scratch/fmt-wanted" ]; then
-    step fmt fmt_check check_files 2024 <"$scratch/fmt-wanted" &
+    step fmt fmt_check check_files "" <"$scratch/fmt-wanted" &
   else
     mv "$scratch/fmt-stamp-next" "$fmt_stamp"
     : >"$fmt_failed"
@@ -101,7 +101,7 @@ if [ "$clippy" -eq 1 ]; then
   packages=()
   selected=()
   for crate in "${crates[@]}"; do [ -d "crates/$crate" ] && packages+=(-p "$crate") && selected+=("$crate"); done
-  if [ "$(uname -s)" = Darwin ] && [ -z "${CI:-}" ]; then packages+=(-p ardia-test-features); fi
+  if [ "$(uname -s)" = Darwin ] && [ -z "${CI:-}" ]; then packages+=(-p test-features); fi
   if set_shader_flags ${selected[@]+"${selected[@]}"}; then
     step clippy cargo clippy ${packages[@]+"${packages[@]}"} ${shader_flags[@]+"${shader_flags[@]}"} --no-deps --all-targets --message-format=short -- -D warnings
   else

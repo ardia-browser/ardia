@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pairedVerdict } from "../perf-ratchet.mjs";
 import { coldProfileId, SWIPE_FORWARD_DX, SWIPE_SETTLE_MS } from "./cold-profiles.mjs";
-import { gpuiOps } from "./gpui-driver.mjs";
+import { gpuiOps } from "./driver.mjs";
 import { median } from "./median.mjs";
 
 const count = 5;

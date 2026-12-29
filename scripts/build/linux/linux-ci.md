@@ -61,7 +61,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | [`engine/prebuilt/linux-x64.tsv`](../../../engine/prebuilt/linux-x64.tsv) | `key<TAB>tag<TAB>sha256` for each Linux engine published in ardia-browser/ardia, and a fourth field, the key it was published under, when that engine's sources are this key's (rows carried over when the key changed) |
 | `engine/scripts/fetch-engine.sh --arch linux-x86_64` | Dispatches to [`scripts/build/linux/fetch-engine.sh`](fetch-engine.sh); the Mac path is unchanged |
 | [`scripts/build/linux/runtime_files.py`](runtime_files.py) | The one runtime allowlist used by publishing, fetching and packaging, and the safe archive unpacker |
-| [`scripts/build/linux/smoke.mjs`](smoke.mjs) | Strict smoke gate for a packaged tarball |
+| [`scripts/build/linux/smoke-webui.mjs`](smoke-webui.mjs) | Strict smoke gate for a packaged tarball |
 | `scripts/build/linux/release.sh` on the legacy desktop release line | Builds a versioned Linux release with the CLI, smoke-tests it and prints the upload command; the Release workflow's `linux` job runs it |
 | [`scripts/build/linux/linux_formats.py`](linux_formats.py) | Builds the `.deb` (its `Depends` read from the binaries), the `.rpm` (rpm's own dependency generator) and the AppImage from package.py's staged tree, and the Flatpak bundle and its Flathub manifest from the tarball |
 | [`scripts/build/linux/deb-install-test.sh`](deb-install-test.sh) | Upgrades a `.deb` from a pre-rename build of itself while its browser runs, then purges it, in Debian 13 and Ubuntu 24.04 containers |
@@ -87,7 +87,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
     `ac_external_apps.mm`. Headers there stay in both keys, since Linux code may include them.
   - Plus what `engine/linux/copies.tsv` lists (`<source><TAB><target>`, read by `apply.sh` and the key alike):
     a few `engine/core` headers, `engine/ios/page_script.js` and the logos.
-  - Plus `crates/ardia-app/assets/offline-game` and its pipeline, because the Linux build packs the offline game too
+  - Plus `crates/app/assets/offline-game` and its pipeline, because the Linux build packs the offline game too
     (`game-resource.sh`).
   `engine/engine-key.sh --platform linux --paths` gives the git pathspecs of those inputs; uncommitted changes there
   stop the fetcher and the publisher, and a Mac-only edit doesn't.
@@ -194,7 +194,7 @@ package job red after almost every merge.
   These 4-vCPU runners render every Ardia on llvmpipe, so the package smokes and the DRM check each run
   through [`browser_slot.py`](browser_slot.py), which lets half the CPUs' worth of Ardias run at once (two
   here) and queues the rest. Started all at once, six Ardias starve each other's control servers and page loads.
-  `browser-slot.test.mjs` fails any background `smoke-gpui.mjs` or `drm-check.mjs` launch that skips it.
+  `browser-slot.test.mjs` fails any background `smoke.mjs` or `drm-check.mjs` launch that skips it.
   Each export job sends its repository to `release-bundle-<cpu>`. Two more free x64 runners install the same
   x64 export on Ubuntu 24.04 with Widevine and on Fedora 43. Assembly requires both install steps to pass before
   accepting the x64 bundle and records its checksum or omission in provenance. The release caller checks the arm64 bundle before publishing.
@@ -207,7 +207,7 @@ package job red after almost every merge.
      AppImage and `.rpm`), since CI packages are tested and thrown away; `release.sh` never passes it, so releases keep
      `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w9T.zstdio`. package.py prints how long each format took.
   3. For unversioned CI, separate X11 and Wayland jobs package the same compiled binaries and run
-     `scripts/build/linux/smoke-gpui.mjs` under Xvfb and headless sway (`--wayland`) respectively. Only X11 builds
+     `scripts/build/linux/smoke.mjs` under Xvfb and headless sway (`--wayland`) respectively. Only X11 builds
      the AppImage, runs `scripts/build/linux/reauth-check.mjs` on the tarball and then the AppImage, one at a time beside the smoke, once the engine loads `libardia_app.so` (see
      [Reauth check](#reauth-check)). Each launch compiles uBlock Origin's lists on a fresh profile, and the smoke's first page waits for that, so three
      Chromiums at once pushed it past its 30 s load wait (#12876)
@@ -250,8 +250,8 @@ package job red after almost every merge.
      (dependencies resolve, every library is found, `chrome-sandbox` is setuid root, the AppArmor profile only where
      the 4.0 ABI is, `apt purge` leaves nothing); a failure blocks CI or drops the release .deb.
   6. Upload the packages, their SHA-256 files and `provenance.txt` as the `linux` artifact, and the smoke report,
-     videos and recorder logs for 14 days. Unversioned CI keeps X11 results in `smoke-gpui-linux-<cpu>` and
-     Wayland results in `smoke-gpui-linux-<cpu>-wayland` so both survive a failure. When the run records
+     videos and recorder logs for 14 days. Unversioned CI keeps X11 results in `smoke-linux-<cpu>` and
+     Wayland results in `smoke-linux-<cpu>-wayland` so both survive a failure. When the run records
      main-thread waits, the login password and location results are in `reauth-linux-x64` and `reauth-linux-x64-wayland`. A re-run attempt uploads under
      the same name plus `-attempt-<n>`, so a passing re-run never replaces the failed attempt's logs, `sway.log` and
      video. A failed Wayland full-screen stage says whether sway still holds Ardia's window in full screen and lists
@@ -270,7 +270,7 @@ package job red after almost every merge.
   The matrix runs `scripts/build/linux/deb-install-test.sh`,
   `scripts/build/linux/rpm-install-test.sh` (which signs the `.rpm` and its repository with a key made for the run; pull
   requests never see `LINUX_RPM_GPG_PRIVATE_KEY`) and `scripts/build/linux/flatpak-install-test.sh` in parallel. The Flatpak test launches Ardia on Xvfb with a scratch data folder
-  and drives it over its control socket, as `smoke-gpui.mjs` does, since the GPUI app needs X11 and has no DevTools
+  and drives it over its control socket, as `smoke.mjs` does, since the GPUI app needs X11 and has no DevTools
   tabs, then removes the running Ardia's `SingletonSocket` and starts a second `flatpak run` with a link, in a sandbox
   and pid namespace of its own, which must hand that link over `ArdiaControl.sock`, exit 0 within 30 seconds and leave
   it open in the running Ardia (with the socket in place, Chromium's singleton would take the link, and a background
@@ -287,7 +287,7 @@ The Ubuntu compatibility risk is small. The engine builds against Chromium's own
 
 ## Smoke gate
 
-`node scripts/build/linux/smoke.mjs --package <tar.xz|.deb|.rpm|.AppImage> --results <dir>` unpacks the package (`tar`,
+`node scripts/build/linux/smoke-webui.mjs --package <tar.xz|.deb|.rpm|.AppImage> --results <dir>` unpacks the package (`tar`,
 `dpkg-deb -x`, `rpm2cpio | cpio` or `--appimage-extract`) and launches its launcher:
 
 - with headless Ozone and SwiftShader;

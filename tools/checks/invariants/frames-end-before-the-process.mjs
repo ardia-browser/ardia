@@ -7,7 +7,7 @@ import { maskLiterals, read, root, withoutComments } from "../../../scripts/lib/
 const submit = "third_party/gpui/gpui_apple/src/metal_renderer/frames_at_exit.rs";
 const metal = "third_party/gpui/gpui_apple/src/metal_renderer.rs";
 const layerTests = "third_party/gpui/gpui_apple/src/fast/layers/tests.rs";
-const glowTests = "crates/ardia-app/src/power_up/tests/glow_timing.rs";
+const glowTests = "crates/app/src/power_up/tests/glow_timing.rs";
 const metalOnly = /^third_party\/gpui\/gpui_(?:apple|macos)\//;
 const sources = ["third_party/gpui", "crates"].flatMap((folder) => readdirSync(join(root, folder), { recursive: true })
   .map((path) => `${folder}/${path.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".rs"))).sort();

@@ -68,7 +68,7 @@ test("an empty normal window is recognized however it is written", () => {
     "kind, profile, url: Option::default(), frame",
     "kind, profile, url: ::core::option::Option::<String,>::default(), frame",
     "kind, profile, url: Option::<<Result<String, ()> as IntoIterator>::Item>::None, frame",
-    "kind: ardia_state::windows::WindowKind::Main, profile: Some(work.clone()), url: None, frame: None,",
+    "kind: state::windows::WindowKind::Main, profile: Some(work.clone()), url: None, frame: None,",
     "url: None, frame: None, profile: at(|w| { w.id }, 1), kind: WindowKind::Main",
     "kind, profile, url: None, frame: None",
     "url: None, kind, profile, frame",
@@ -87,7 +87,7 @@ test("an empty normal window is recognized however it is written", () => {
     'kind: WindowKind::Main, profile: Some(ProfileId::new("work)")), url: Some(url), frame: None',
     'kind: WindowKind::Main, profile: named(", url: None, "), url, frame: None',
     "url: None, profile, kind: WindowKind::LittleArdia, frame: None",
-    "kind: ardia_state::windows::WindowKind::Incognito, profile, url: None, frame: None",
+    "kind: state::windows::WindowKind::Incognito, profile, url: None, frame: None",
   ]) assert.equal(emptyWindows(`store.dispatch(${OPENS} ${literal} }); let url = None;`), 0, literal);
 });
 

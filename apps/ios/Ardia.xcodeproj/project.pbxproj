@@ -47,7 +47,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		0C79A8D8ADF9654676B09BEE = {isa = PBXFileReference; lastKnownFileType = folder; name = "site-icons"; path = "../../crates/ardia-ui/assets/site-icons"; sourceTree = SOURCE_ROOT; };
+		0C79A8D8ADF9654676B09BEE = {isa = PBXFileReference; lastKnownFileType = folder; name = "site-icons"; path = "../../crates/ui/assets/site-icons"; sourceTree = SOURCE_ROOT; };
 		3883E3B74717CA15BD3047B1 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ArdiaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A7FAB32B968FB9207AF0A7E6 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ardia.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB665A1481CA13A6B31D53D4 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ArdiaOpen.appex; sourceTree = BUILT_PRODUCTS_DIR; };

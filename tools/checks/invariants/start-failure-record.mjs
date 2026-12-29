@@ -4,7 +4,7 @@ import { read } from "../../../scripts/lib/gpui-source.mjs";
 
 test("the app reads the very record of a failed start that the Windows launcher writes", () => {
   const launcher = read("engine/windows/src/ardia/win/start_failure.h");
-  const app = read("crates/ardia-app/src/launch_guard.rs");
+  const app = read("crates/app/src/launch_guard.rs");
   const file = launcher.match(/kRecordFile\[\] = L"([^"]+)"/)?.[1];
   assert.ok(file, "start_failure.h names no file for its record");
   const saved = read("engine/windows/src/ardia/win/main.cc").match(/base::File record\([\s\S]*?\);/)?.[0] ?? "";
@@ -14,6 +14,6 @@ test("the app reads the very record of a failed start that the Windows launcher 
   const written = kinds(launcher, /const std::string name =[\s\S]*?;/);
   assert.equal(written.length, 3);
   assert.deepEqual(kinds(app, /\["library"[^\]]*\]/), written);
-  const left = read("packages/core-rs/crates/ardia-shell-migration/src/names.rs");
+  const left = read("crates/shell-migration/src/names.rs");
   assert.ok(left.includes(`"${file}"`), "a move to another shell leaves the record behind");
 });

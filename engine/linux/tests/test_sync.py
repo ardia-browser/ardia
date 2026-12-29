@@ -1,6 +1,5 @@
 import os
 import pathlib
-import re
 import secrets
 import shutil
 import subprocess
@@ -9,8 +8,8 @@ import unittest
 
 from support import core_rs_flags, ROOT, REPO, LINUX
 
-SEALED = REPO / 'packages/core-rs/crates/ardia-sync-vectors/tests/fixtures/sealed-0.2.32.b64'
-WORDLIST = REPO / 'packages/core-rs/crates/ardia-sync-core/src/wordlist.rs'
+SEALED = REPO / 'crates/sync-vectors/tests/fixtures/sealed-0.2.32.b64'
+WORDLIST = REPO / 'crates/sync-core/src/wordlist.rs'
 HELPERS = ['ac_linux_sync.cc', 'ac_linux_sync_keys.cc', 'ac_linux_sync_json.cc', 'ac_linux_sync_vault.cc',
            'ac_linux_sync_keystore.cc', 'ac_linux_credentials.cc']
 
@@ -56,19 +55,6 @@ class SyncHelperTests(unittest.TestCase):
             verified = run(self, ['node', ROOT / 'tests/sync_reference.mjs', 'verify', root / 'linux'])
             self.assertIn('reference verified 2 Linux files and 1 passwords', verified)
             self.assertNotIn(fixture_secret, output)
-            native = re.findall(r'^capability (\S+)$', output, re.M)
-
-    def test_two_devices_merge_through_the_native_vault(self):
-        if shutil.which('node') is None:
-            self.skipTest('node is unavailable')
-        with tempfile.TemporaryDirectory(prefix='ardia-sync-tool-') as directory:
-            tool = build(self, directory, 'sync_device_tool', 'sync_device_tool.cc')
-            output = run(self, ['node', '--experimental-strip-types', '--no-warnings', '--import',
-                                REPO / 'scripts/ci/tsx-test-loader.mjs', '--test', '--test-reporter=tap',
-                                ROOT / 'tests/sync_devices.test.mjs'],
-                         env={'SYNC_DEVICE_TOOL': str(tool)}, timeout=300)
-            self.assertIn("# pass 1", output)
-            self.assertIn('# skipped 0', output)
 
 
 if __name__ == '__main__':

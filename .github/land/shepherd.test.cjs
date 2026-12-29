@@ -130,16 +130,16 @@ test("JSON merges are tried on trusted same-repository branches into main with c
     nodes: paths.map((file) => (file === null ? null : { path: file })),
   });
   const prs = [
-    conflicted({ number: 1, files: fileConn(["crates/ardia-ui/src/settings/whats_sent.json"]) }),
+    conflicted({ number: 1, files: fileConn(["crates/ui/src/settings/whats_sent.json"]) }),
     conflicted({ number: 2, crossRepo: true }),
     conflicted({ number: 3, labels: [] }),
     conflicted({ number: 4, labels: ["vouch:trusted", "hold"] }),
     pr({ number: 5 }),
     conflicted({ number: 6, head: "b".repeat(40), files: fileConn(["tools/checks/security/boundaries.json"]) }),
     conflicted({ number: 7, base: "release" }),
-    conflicted({ number: 8, files: fileConn(["crates/ardia-app/src/main.rs"]) }),
-    conflicted({ number: 9, files: fileConn(["crates/ardia-app/src/main.rs"], { hasNextPage: true, totalCount: 150 }) }),
-    conflicted({ number: 10, files: fileConn(["crates/ardia-app/src/main.rs", null], { totalCount: 2 }) }),
+    conflicted({ number: 8, files: fileConn(["crates/app/src/main.rs"]) }),
+    conflicted({ number: 9, files: fileConn(["crates/app/src/main.rs"], { hasNextPage: true, totalCount: 150 }) }),
+    conflicted({ number: 10, files: fileConn(["crates/app/src/main.rs", null], { totalCount: 2 }) }),
   ];
   const tried = { 6: { key: `${"b".repeat(40)}:main1` } };
   assert.deepEqual(shepherd.jsonCandidates(prs, tried, "main1", "main").map((candidate) => candidate.number), [1, 9, 10]);
@@ -445,7 +445,7 @@ test("a dry run reads and plans but writes nothing", async () => {
 });
 
 test("conflicting trusted branches go to the JSON merge with the App token and a fresh eligibility check, and the result is noted", async () => {
-  const jsonFiles = ["crates/ardia-ui/src/settings/whats_sent.json"];
+  const jsonFiles = ["crates/ui/src/settings/whats_sent.json"];
   const github = fakeGithub({
     pages: [[node({ number: 1, mergeable: "CONFLICTING", files: jsonFiles }), node({ number: 2, mergeable: "CONFLICTING", files: jsonFiles })]],
     pulls: { 1: { state: "open", draft: false, base: { ref: "main" }, head: { sha: "1".repeat(40) }, labels: [{ name: "vouch:trusted" }, { name: "land" }] }, 2: { state: "open", draft: false, base: { ref: "main" }, head: { sha: "2".repeat(40) }, labels: [{ name: "vouch:trusted" }, { name: "land" }, { name: "hold" }] } },
@@ -456,7 +456,7 @@ test("conflicting trusted branches go to the JSON merge with the App token and a
     for (const candidate of candidates) confirmed.push(await confirm(candidate));
     seen.push({ numbers: candidates.map((candidate) => candidate.number), token, defaultBranch, confirmed });
     return [
-      { number: 1, head: candidates[0].head, outcome: "merged", mainSha: "newmain", files: ["crates/ardia-ui/src/settings/whats_sent.json"] },
+      { number: 1, head: candidates[0].head, outcome: "merged", mainSha: "newmain", files: ["crates/ui/src/settings/whats_sent.json"] },
       { number: 2, head: candidates[1].head, outcome: "refused", mainSha: "mainsha", files: ["a.json"], detail: "$.x: both sides set different values" },
     ];
   };
@@ -469,20 +469,20 @@ test("conflicting trusted branches go to the JSON merge with the App token and a
 });
 
 test("a JSON merge that failed for a passing reason is tried again next run", async () => {
-  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ardia-ui/src/settings/whats_sent.json"] })]] });
+  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ui/src/settings/whats_sent.json"] })]] });
   const board = await shepherd.run({ github, context, core, now: NOW, appToken: "t", mergeCandidates: async ({ candidates }) => [{ number: 1, head: candidates[0].head, outcome: "error", detail: "fetch failed" }] }).catch((error) => error);
   assert.match(String(board.message), /JSON merge #1: fetch failed/);
 });
 
 test("without the App token no branch is touched", async () => {
-  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ardia-ui/src/settings/whats_sent.json"] })]] });
+  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ui/src/settings/whats_sent.json"] })]] });
   let called = false;
   await shepherd.run({ github, context, core, now: NOW, appToken: "", mergeCandidates: async () => ((called = true), []) });
   assert.equal(called, false);
 });
 
 test("a dry run still checks JSON merges, without a token or a push", async () => {
-  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ardia-ui/src/settings/whats_sent.json"] })]] });
+  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ui/src/settings/whats_sent.json"] })]] });
   let options = null;
   await shepherd.run({ github, context, core, now: NOW, appToken: "secret", dryRun: true, mergeCandidates: async (given) => ((options = given), []) });
   assert.equal(options.dryRun, true);
@@ -603,8 +603,8 @@ test("the board shows the verdict GitHub will see for a head shared with a held 
 });
 
 test("a PR the shepherd just merged main into shows its new head and isn't flagged for the conflict it fixed", async () => {
-  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", updatedAt: ago(90), files: ["crates/ardia-ui/src/settings/whats_sent.json"] })]], pulls: { 1: { state: "open", draft: false, base: { ref: "main" }, head: { sha: "1".repeat(40) }, labels: [{ name: "vouch:trusted" }] } } });
-  const mergeCandidates = async ({ candidates }) => [{ number: 1, head: "f".repeat(40), outcome: "merged", mainSha: "mainsha", files: ["crates/ardia-ui/src/settings/whats_sent.json"] }];
+  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", updatedAt: ago(90), files: ["crates/ui/src/settings/whats_sent.json"] })]], pulls: { 1: { state: "open", draft: false, base: { ref: "main" }, head: { sha: "1".repeat(40) }, labels: [{ name: "vouch:trusted" }] } } });
+  const mergeCandidates = async ({ candidates }) => [{ number: 1, head: "f".repeat(40), outcome: "merged", mainSha: "mainsha", files: ["crates/ui/src/settings/whats_sent.json"] }];
   const board = await shepherd.run({ github, context, core, now: NOW, appToken: "t", mergeCandidates });
   const entry = board.prs.find((item) => item.number === 1);
   assert.equal(entry.head, "f".repeat(40));
@@ -639,7 +639,7 @@ test("the board judges the closing issue as the gate does: a PR that closes none
 });
 
 test("the board judges visual proof as the gate does: a UI PR without screenshots or a video is red, even with a visual-proof-waived label, also beside a green head outside the read", async () => {
-  const ui = ["crates/ardia-ui/src/sidebar/row.rs"];
+  const ui = ["crates/ui/src/sidebar/row.rs"];
   const pages = [[node({ number: 1, files: ui }), node({ number: 2, files: ui, bodyHTML: "<p>Closes #12</p><p><a href=\"https://github.com/user-attachments/assets/1f0c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f\">video</a></p>" }), node({ number: 4, files: ui, labels: ["vouch:trusted", "land", "visual-proof-waived"] })]];
   const board = await shepherd.run({ github: fakeGithub({ pages }), context, core, now: NOW, appToken: "", dryRun: true });
   const entry = (number) => board.prs.find((item) => item.number === number);
@@ -655,7 +655,7 @@ test("the board judges visual proof as the gate does: a UI PR without screenshot
 });
 
 test("a PR whose checks span pages has its changed files paged once per read, and a visual-proof-waived label never skips the paging", async () => {
-  const ui = ["crates/ardia-ui/src/sidebar/row.rs"];
+  const ui = ["crates/ui/src/sidebar/row.rs"];
   const first = node({ number: 1, hasNextPage: true, files: ["scripts/a.sh"], moreFiles: true });
   const rest = node({ number: 1, files: ["scripts/a.sh"], moreFiles: true });
   const filePage = { headRefOid: first.headRefOid, baseRefOid: first.baseRefOid, files: { totalCount: 2, pageInfo: { hasNextPage: false, endCursor: null }, nodes: ui.map((path) => ({ path })) } };
@@ -701,7 +701,7 @@ test("PRs sharing a head get one answer: the newest Land gate check any of them 
 
 test("a JSON merge is refused at the last moment when trust was revoked, even with vouch:trusted still on", async () => {
   for (const veto of ["vouch:unvouched", "vouch:denounced"]) {
-    const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ardia-ui/src/settings/whats_sent.json"] })]], pulls: { 1: { state: "open", draft: false, base: { ref: "main" }, head: { sha: "1".repeat(40) }, labels: [{ name: "vouch:trusted" }, { name: "land" }, { name: veto }] } } });
+    const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ui/src/settings/whats_sent.json"] })]], pulls: { 1: { state: "open", draft: false, base: { ref: "main" }, head: { sha: "1".repeat(40) }, labels: [{ name: "vouch:trusted" }, { name: "land" }, { name: veto }] } } });
     const confirmed = [];
     await shepherd.run({ github, context, core, now: NOW, appToken: "t", mergeCandidates: async ({ candidates, confirm }) => (confirmed.push(await confirm(candidates[0])), []) });
     assert.deepEqual(confirmed, [false], veto);
@@ -727,7 +727,7 @@ test("a PR without the land label is the author's to finish: no stall note, no J
 });
 
 test("the last check before a JSON merge push needs the land label still on", async () => {
-  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ardia-ui/src/settings/whats_sent.json"] })]], pulls: { 1: { state: "open", draft: false, base: { ref: "main" }, head: { sha: "1".repeat(40) }, labels: [{ name: "vouch:trusted" }] } } });
+  const github = fakeGithub({ pages: [[node({ number: 1, mergeable: "CONFLICTING", files: ["crates/ui/src/settings/whats_sent.json"] })]], pulls: { 1: { state: "open", draft: false, base: { ref: "main" }, head: { sha: "1".repeat(40) }, labels: [{ name: "vouch:trusted" }] } } });
   const confirmed = [];
   await shepherd.run({ github, context, core, now: NOW, appToken: "t", mergeCandidates: async ({ candidates, confirm }) => (confirmed.push(await confirm(candidates[0])), []) });
   assert.deepEqual(confirmed, [false]);
@@ -857,7 +857,7 @@ test("a green head whose sibling read GitHub nulled stays pending on the board i
 });
 
 test("the board judges UI surface sign-off as the gate does, caches it per head+base, and clears once ui-approved is added", async () => {
-  const ui = ["crates/ardia-ui/src/omnibox/view.rs"];
+  const ui = ["crates/ui/src/omnibox/view.rs"];
   const video = "<p>Closes #12</p><p><a href=\"https://github.com/user-attachments/assets/1f0c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f\">video</a></p>";
   const pill = [{ filename: ui[0], patch: "@@ -1,1 +1,2 @@\n+div().rounded_full()", changes: 1, additions: 1, deletions: 0 }];
   const pull1 = node({ number: 1, files: ui, bodyHTML: video });
@@ -1504,7 +1504,7 @@ const isThreadRead = (query) => query.includes("headRefOid reviewThreads(first:"
 test("a query GitHub refuses while a fact is resolved keeps the last board, while any other failure there only leaves that fact unknown", async () => {
   const last = (await shepherdOnce([unqueued(5)])).board;
   const shown = node({ number: 1 });
-  const uiFile = "crates/ardia-ui/src/omnibox/view.rs";
+  const uiFile = "crates/ui/src/omnibox/view.rs";
   const refusals = [
     { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(NOW / 1000 + 600) } } },
     { errors: [{ type: "RATE_LIMIT" }], headers: { "x-ratelimit-reset": String(NOW / 1000 + 600) } },
@@ -1539,7 +1539,7 @@ test("a UI diff GitHub refuses over REST keeps the last board too", async () => 
   const last = (await shepherdOnce([unqueued(5)])).board;
   const limited = Object.assign(new Error("API rate limit exceeded"), { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(NOW / 1000 + 600) } } });
   const prFiles = { get 1() { throw limited; } };
-  const { board, github } = await shepherdOnce([node({ number: 1, files: ["crates/ardia-ui/src/omnibox/view.rs"] })], last, { prFiles });
+  const { board, github } = await shepherdOnce([node({ number: 1, files: ["crates/ui/src/omnibox/view.rs"] })], last, { prFiles });
   assert.deepEqual(github.calls.map(({ kind }) => kind), ["listFiles"]);
   assert.deepEqual(board, JSON.parse(JSON.stringify(last)));
 });

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { instanceEntries } from "../../lib/launchEnv.mjs";
-import { gpuiSeedSession } from "./gpui-driver.mjs";
+import { gpuiSeedSession } from "./driver.mjs";
 
 const LIST_ENV = new Set(["ARDIA_INSTANCE", "ARDIA_TEST", "ARDIA_TRACE", "ARDIA_SWITCHES"]);
 const UPPER_ENV_KEY = /^[A-Z][A-Z0-9_]*$/;

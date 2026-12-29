@@ -303,7 +303,7 @@ test("check accepts multiple image/PDB pairs in one invocation and fails if any 
 });
 
 test("every Windows app build links /DEBUG and keeps a matching PDB", () => {
-  assert.match(WINDOWS_WORKFLOW, /profile_env=\$\(printf '%s' "\$APP_PROFILE" \| tr 'a-z-' 'A-Z_'\)\n\s+export "CARGO_PROFILE_\$\{profile_env\}_STRIP=none"\n\s+cargo build --locked --profile "\$APP_PROFILE" -p ardia-app-host/);
+  assert.match(WINDOWS_WORKFLOW, /profile_env=\$\(printf '%s' "\$APP_PROFILE" \| tr 'a-z-' 'A-Z_'\)\n\s+export "CARGO_PROFILE_\$\{profile_env\}_STRIP=none"\n\s+cargo build --locked --profile "\$APP_PROFILE" -p app-host/);
   assert.match(WINDOWS_WORKFLOW, /stage_bin "target\/\$TARGET\/\$APP_PROFILE\/ardia_app_host\.pdb" "\$bins\/ardia_app_host\.pdb"\n\s+node scripts\/build\/windows\/app-symbols\.mjs check "\$bins\/ardia-update-verify\.exe" "\$bins\/ardia_update_verify\.pdb" "\$bins\/ardia_app_host\.dll" "\$bins\/ardia_app_host\.pdb"/);
   assert.match(WINDOWS_WORKFLOW, /zstd -T0 -1 ardia_app_host\.dll ardia_app_host\.pdb ardia-update-verify\.exe ardia_update_verify\.pdb\n/);
   assert.match(WINDOWS_WORKFLOW, /zstd -d ardia_app_host\.dll\.zst ardia_app_host\.pdb\.zst ardia-update-verify\.exe\.zst ardia_update_verify\.pdb\.zst\n/);
@@ -315,7 +315,7 @@ test("every Windows app build links /DEBUG and keeps a matching PDB", () => {
 
 test("the update verifier links /DEBUG and every build checks its PDB before shipping it", () => {
   const UPDATE_VERIFY = readFileSync(fileURLToPath(new URL("./update-verify.ps1", import.meta.url)), "utf8");
-  assert.match(UPDATE_VERIFY, /\$env:CARGO_PROFILE_RELEASE_STRIP = "none"\n\s+try \{\n\s+& cargo build --locked --release --quiet -p ardia-update-verify/);
+  assert.match(UPDATE_VERIFY, /\$env:CARGO_PROFILE_RELEASE_STRIP = "none"\n\s+try \{\n\s+& cargo build --locked --release --quiet -p update-verify/);
   assert.match(UPDATE_VERIFY, /Copy-Item -LiteralPath \$symbols -Destination \(Join-Path \$outDir "ardia_update_verify\.pdb"\)/);
   assert.match(WINDOWS_WORKFLOW, /stage_bin "\$RUNNER_TEMP\/win-verify\/ardia_update_verify\.pdb" "\$bins\/ardia_update_verify\.pdb"[\s\S]*node scripts\/build\/windows\/app-symbols\.mjs check "\$bins\/ardia-update-verify\.exe" "\$bins\/ardia_update_verify\.pdb" "\$bins\/ardia_app_host\.dll" "\$bins\/ardia_app_host\.pdb"/);
   assert.match(WINDOWS_WORKFLOW, /node scripts\/build\/windows\/app-symbols\.mjs check "\$verifier" "\$verifier_pdb"; then\n\s+echo "ready=true"/);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { functionBody, production, read, rust } from "../../../scripts/lib/gpui-source.mjs";
 
-const sync = "crates/ardia-sync/src";
+const sync = "crates/sync/src";
 const bodyOf = (path, name) => functionBody(production(read(path)), name) ?? assert.fail(`${path} has no function ${name}: name the one that does its work now`);
 
 test("every save of sync's state follows the computer's clock first (#17717)", () => {
@@ -14,7 +14,7 @@ test("every save of sync's state follows the computer's clock first (#17717)", (
 test("sync reads both clocks from one source that a test can replace (#17717)", () => {
   const readers = rust(sync).filter((path) => /Clocks::read\b/.test(production(read(path))));
   assert.deepEqual(readers, [`${sync}/outside.rs`], "take them from writer.outside().clocks()");
-  const options = production(read("crates/ardia-mobile-sync/src/engine.rs")).split("pub struct EngineOptions {")[1]?.split("\n}")[0] ?? assert.fail("EngineOptions is gone");
+  const options = production(read("crates/mobile-sync/src/engine.rs")).split("pub struct EngineOptions {")[1]?.split("\n}")[0] ?? assert.fail("EngineOptions is gone");
   assert.match(options, /pub clocks: ClockSource,/);
   assert.doesNotMatch(options, /\bnow:/, "a caller that moves the wall clock alone looks like one with a corrected clock");
 });

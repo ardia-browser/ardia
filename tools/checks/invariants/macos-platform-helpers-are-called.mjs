@@ -40,7 +40,7 @@ test("the app calls every macOS platform helper the engine crate offers, so a po
     'fn main() { let _ = "string_only()"; }',
   ].join("\n");
   assert.deepEqual(uncalledFunctions(source, [caller]), ["forgotten", "test_only", "string_only"]);
-  const platform = "crates/ardia-engine/src/macos/platform.rs";
+  const platform = "crates/engine/src/macos/platform.rs";
   const uncalledOnPurpose = {
     answer_terminate: "the app answers a quit through the engine's answerTerminate op",
     background_guard_installed: "AppKit tests read it",

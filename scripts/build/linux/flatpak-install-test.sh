@@ -13,7 +13,7 @@ and the icon are exported under the app id and the entry opens links, cobalt.ini
 display, sound, downloads, keyring and import grants and nothing of the home
 folder beyond them, ardia-update leaves updates to Flatpak (kind: managed),
 Ardia starts on an X server (Xvfb), loads a page and quits over its control
-socket (as smoke-gpui.mjs drives it) with Chromium'"'"'s sandbox through zypak
+socket (as smoke.mjs drives it) with Chromium'"'"'s sandbox through zypak
 (renderers without --no-sandbox), and flatpak uninstall --delete-data
 leaves no app, export or data folder. The images default to ubuntu:24.04 and
 fedora:43. Each image pull is tried 3 times. Images named in

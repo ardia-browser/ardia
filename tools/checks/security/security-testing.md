@@ -108,17 +108,17 @@ plaintext. None of these types implements `Serialize`, so putting one in a paylo
 
 | Type | Holds |
 | --- | --- |
-| `SecretValue` (`crates/ardia-engine/src/services.rs`) | The engine's answer to a secret call, such as a revealed password. Its text is wiped when it is dropped. `expose` and deref give the plain JSON value, which can be serialized, so keep that inside the call that needs it |
-| `Secret` (`crates/ardia-ui/src/settings/data/secret.rs`) | A password or card number on its way from a Settings field |
-| `PhraseText` (`crates/ardia-ui/src/sync_api.rs`) | The recovery phrase in the sync sheets |
-| `SyncKeys` (`crates/ardia-mobile-sync/src/keys.rs`) | Sync keys |
-| `Zeroizing<String>` | Plaintext in transit, wiped when it is dropped. Its `Debug` **does** print the text, so a struct with such a field writes its own `Debug`, as `ImportedCard` and `Cookie` do in `crates/ardia-import-readers` |
+| `SecretValue` (`crates/engine/src/services.rs`) | The engine's answer to a secret call, such as a revealed password. Its text is wiped when it is dropped. `expose` and deref give the plain JSON value, which can be serialized, so keep that inside the call that needs it |
+| `Secret` (`crates/ui/src/settings/data/secret.rs`) | A password or card number on its way from a Settings field |
+| `PhraseText` (`crates/ui/src/sync_api.rs`) | The recovery phrase in the sync sheets |
+| `SyncKeys` (`crates/mobile-sync/src/keys.rs`) | Sync keys |
+| `Zeroizing<String>` | Plaintext in transit, wiped when it is dropped. Its `Debug` **does** print the text, so a struct with such a field writes its own `Debug`, as `ImportedCard` and `Cookie` do in `crates/import-readers` |
 
 **Text that may hold a secret.** A provider can echo a credential in an error message, where no type protects it.
-- Telemetry: `clean_properties` and `scrub_text` (`crates/ardia-telemetry/src/sanitize.rs`) take out GitHub, GitLab, OpenAI
+- Telemetry: `clean_properties` and `scrub_text` (`crates/telemetry/src/sanitize.rs`) take out GitHub, GitLab, OpenAI
   and Anthropic (`sk-`), Stripe, Slack, Google (`AIza`, `ya29.`, `1//0`) and AWS keys, JWTs, Bearer and Basic
   credentials, `password=`-style pairs, private key blocks and long random runs. The tests are in the same file.
-- Control socket: `crates/ardia-app/src/control_ops/redact.rs` scrubs page console text and addresses with its own
+- Control socket: `crates/app/src/control_ops/redact.rs` scrubs page console text and addresses with its own
   redaction rules (separate from telemetry's `sanitize.rs`, so unlabeled tokens such as bare `sk-` keys are covered by
   telemetry rather than the socket redactor), with its cases in `control_ops/fixtures/redaction.json`.
 

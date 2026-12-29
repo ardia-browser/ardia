@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const scripts = readFileSync(new URL("../../crates/ardia-app/src/content_blocker/scripts.rs", import.meta.url), "utf8");
+const scripts = readFileSync(new URL("../../crates/app/src/content_blocker/scripts.rs", import.meta.url), "utf8");
 const ORIGIN = "chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf";
 const PRELUDE = /const PRELUDE: &str = r#"([\s\S]*?)"#;/.exec(scripts)?.[1];
 const LEFT_MS = 5000;

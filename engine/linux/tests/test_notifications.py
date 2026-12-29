@@ -37,13 +37,13 @@ class NotificationTests(unittest.TestCase):
 
     def test_the_reply_and_event_shapes_are_the_macs(self):
         notifications = (
-            (REPO / 'crates/ardia-app/src/notifications/mod.rs').read_text()
+            (REPO / 'crates/app/src/notifications/mod.rs').read_text()
             + '\n'
-            + (REPO / 'crates/ardia-webkit/src/notification.rs').read_text()
+            + (REPO / 'crates/webkit/src/notification.rs').read_text()
         )
         for field in ('pub id: String,', 'pub title: String,', 'pub body: String,', 'pub subtitle: Option<String>,', 'pub silent: bool,', 'pub dismissible: bool,', 'pub action: String,'):
             self.assertIn(field, notifications)
-        freedesktop = (REPO / 'crates/ardia-app/src/notifications_freedesktop.rs').read_text()
+        freedesktop = (REPO / 'crates/app/src/notifications_freedesktop.rs').read_text()
         self.assertIn('action: "click".into(),', freedesktop)
         self.assertIn('action: "close".into(),', freedesktop)
         glue = (LINUX / 'ac_linux_notifications.cc').read_text()

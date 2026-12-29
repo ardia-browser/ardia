@@ -3,7 +3,7 @@ import { globSync } from "node:fs";
 import { test } from "node:test";
 import { maskLiterals, production, read, root } from "../../../scripts/lib/gpui-source.mjs";
 
-const holders = ["third_party/gpui/gpui_macos/src/window/keyboard_holder.rs", "crates/ardia-engine/src/macos/keyboard_holder.h"];
+const holders = ["third_party/gpui/gpui_macos/src/window/keyboard_holder.rs", "crates/engine/src/macos/keyboard_holder.h"];
 const question = "(NSApp.modalWindow ??";
 const native = (text) => text.replace(/@selector\([^)]*\)/g, "");
 const gives = {

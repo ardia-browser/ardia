@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { binaryOf, devtools, launch, processInfo, processTable, withCleanup } from "../../lib/instance.mjs";
-import { gpuiSeedSession, isGpuiApp } from "./gpui-driver.mjs";
+import { gpuiSeedSession, isGpuiApp } from "./driver.mjs";
 import { CaptureRejected, rejectedExitCode, rejectionReport } from "./byte-ledger/capture-outcome.mjs";
 
 const help = `Usage: node scripts/perf/desktop/byte-ledger.mjs --app <scratch GPUI.app>

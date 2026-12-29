@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { forgetApps } from "../../../lib/launchservices.mjs";
 import { appEnv, freePort, isAlive, listenerPids } from "../../../lib/instance.mjs";
-import { GpuiControl, gpuiSeedSession } from "../gpui-driver.mjs";
+import { GpuiControl, gpuiSeedSession } from "../driver.mjs";
 import { bundleVersion, connect, isArdia, json, mainPid } from "../speedometer.mjs";
 import { launchOptions } from "./browsers.mjs";
 import { countWindows } from "./invariants.mjs";

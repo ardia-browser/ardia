@@ -4,19 +4,19 @@ import { functionBody, read } from "../../../scripts/lib/gpui-source.mjs";
 
 test("a window an extension asks for is never smaller than Ardia's smallest, and keeps its top edge (#18040)", () => {
   const constant = (path, name) => Number(read(path).match(new RegExp(`pub const ${name}: f32 = ([\\d.]+);`))[1]);
-  const width = constant("crates/ardia-theme/src/layout.rs", "MIN_WINDOW_WIDTH");
-  const height = constant("crates/ardia-ui/src/window/mod.rs", "MIN_HEIGHT");
-  const bridge = read("crates/ardia-engine/src/macos/bridge.mm");
+  const width = constant("crates/theme/src/layout.rs", "MIN_WINDOW_WIDTH");
+  const height = constant("crates/ui/src/window/mod.rs", "MIN_HEIGHT");
+  const bridge = read("crates/engine/src/macos/bridge.mm");
   assert.ok(bridge.includes(`const CGFloat height = MAX(NSHeight(asked), ${height});`), "the smallest height is MIN_HEIGHT");
   assert.ok(bridge.includes(`return NSMakeRect(NSMinX(asked), NSMaxY(asked) - height, MAX(NSWidth(asked), ${width}), height);`), "the smallest width is MIN_WINDOW_WIDTH, and a taller window grows downwards");
-  const adopt = functionBody(read("crates/ardia-app/src/events_pump.rs"), "adopt_engine_window");
+  const adopt = functionBody(read("crates/app/src/events_pump.rs"), "adopt_engine_window");
   assert.match(adopt, /self\.place_engine_made_window\(&state_window, kind, window, frame\);\s*self\.open_gpui_window\(/, "a window nobody gave a place gets Ardia's before it shows");
 });
 
 const seams = "engine/core/src/ardia/core/ac_seams.mm";
-const bridgePath = "crates/ardia-engine/src/macos/bridge.mm";
+const bridgePath = "crates/engine/src/macos/bridge.mm";
 const patchPath = "engine/patches/chromium-extension-window-asked-bounds.patch";
-const pump = "crates/ardia-app/src/events_pump.rs";
+const pump = "crates/app/src/events_pump.rs";
 const steps = [
   [patchPath, "leaves the bounds empty when the extension gave none", /^\+\s+create_params\.initial_bounds = gfx::Rect\(\);$/m],
   [seams, "reads the bounds Chromium was asked for", /const gfx::Rect& asked = init->create_params\(\)\.initial_bounds;\s*return asked\.IsEmpty\(\) \? NSZeroRect : gfx::ScreenRectToNSRect\(asked\);/],

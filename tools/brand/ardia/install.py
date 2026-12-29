@@ -10,7 +10,7 @@ from PIL import Image
 from phone_app_icons import MAC, ROOT, SOURCE
 
 OUT = ROOT / "output/brand/ardia/final"
-UI = ROOT / "crates/ardia-ui/assets"
+UI = ROOT / "crates/ui/assets"
 ENGINE = ROOT / "engine/chromium/src"
 LZ = Image.Resampling.LANCZOS
 

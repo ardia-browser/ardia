@@ -40,13 +40,13 @@ A manifest 1 plugin made only of `plugin.json` and a README: `"passwordManager":
 ["login","oneTimeCode"], "verificationCodeSetup": "system", "passkeys": "system"}`. Ardia drew the key in the
 field and opened macOS's Passwords panel, which authenticated and typed the login itself; no secret ever
 crossed the plugin. It was retired when Ardia was approved for Apple Passwords directly. The `passwordManager`
-contribution survives in the manifest 1/2 path (`crates/ardia-app/src/plugins/manifest.rs`,
+contribution survives in the manifest 1/2 path (`crates/app/src/plugins/manifest.rs`,
 `PasswordManagerSpec`, `tests/fixtures/plugins/password-manager/plugin.json`); Cloud Vault does **not** use it,
 because it is legacy wiring with only `fill: "system"`.
 
 ### Ardia's current vault code on `main`
 
-- **Ardia Sync** (`crates/ardia-sync/src/vault/mod.rs`, `crates/ardia-sync/src/keys.rs`, `crates/ardia-app/src/sync_engine/keys/mod.rs`, `packages/core-rs/crates/ardia-sync-core`)
+- **Ardia Sync** (`crates/sync/src/vault/mod.rs`, `crates/sync/src/keys.rs`, `crates/app/src/sync_engine/keys/mod.rs`, `crates/sync-core`)
   derives keys from 32 bytes of recovery-phrase entropy with HKDF-SHA256 and labelled infos (`file-key`,
   `password-key`, …), seals files with AES-256-GCM and associated data `MAGIC/chain/scope/file`, pads to 1 KiB,
   and keeps sealed files in an iCloud folder. The passwords adapter (`adapters/passwords.rs`) syncs Chromium's
@@ -163,7 +163,7 @@ Every item row on the server is `(user_id, item_id, kind, version, revision, del
   rebased edit and the acknowledged envelope it rests on always move together, and an equal-version conflict
   seen again on retry is rebased instead of skipped. Writes run one at a time.
 - **Storage budget**: Ardia caps each plugin's storage at 4 MiB (`MAX_STORE_BYTES` in
-  `crates/ardia-app/src/plugins/v3/host/storage.rs`), settings included. Cloud Vault keeps the serialized vault
+  `crates/app/src/plugins/v3/host/storage.rs`), settings included. Cloud Vault keeps the serialized vault
   at most 4 MiB minus 64 KiB and refuses (before writing) a change that would grow it past that, asking the user
   to delete items. A delete drops the item's ciphertext from the local copy, so it always shrinks the vault and
   goes through even when the vault is full. A change that leaves the state as it was (such as recording a fill

@@ -3,12 +3,12 @@ set -euo pipefail
 usage='usage: scripts/build/linux/update-verify.sh [--cpu x64|arm64]
 
 Builds lib/ardia/ardia-update-verify, the verifier lib/ardia/ardia-update checks
-every update manifest and package with, from packages/core-rs: a static
+every update manifest and package with, from crates/update-verify: a static
 x86_64-unknown-linux-musl or aarch64-unknown-linux-musl release build linked
 with rust-lld and a GNU build ID, so it runs on any Linux of that architecture whatever its libc,
 and builds the same from macOS. Prints the binary'"'"'s path, under
 CARGO_TARGET_DIR when it is set. Needs cargo and rustup (the toolchain
-packages/core-rs/rust-toolchain.toml pins, plus the musl target, which it adds).'
+rust-toolchain.toml pins, plus the musl target, which it adds).'
 
 cpu=x64
 while [ $# -gt 0 ]; do
@@ -38,7 +38,7 @@ case "$cpu" in
 esac
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd -P)
-core="$root/packages/core-rs"
+core="$root"
 . "$root/scripts/lib/cargo-path.sh"
 ardia_cargo_on_path cargo rustup
 for tool in cargo rustup; do
@@ -49,7 +49,7 @@ cd "$core"
 rustup target add "$target" >/dev/null 2>&1 || rustup target add "$target" >&2
 ardia_use_rustup_toolchain || exit 1
 build=(env "$linker_env=rust-lld" "$rustflags_env=${!rustflags_env:+${!rustflags_env} }-C link-arg=--build-id=sha1" CARGO_PROFILE_RELEASE_STRIP=symbols \
-  cargo build --locked --release --quiet -p ardia-update-verify --target "$target")
+  cargo build --locked --release --quiet -p update-verify --target "$target")
 if [[ -n ${ARDIA_VERIFY_MESSAGES:-} ]]; then
   "${build[@]}" --message-format=json-render-diagnostics >"$ARDIA_VERIFY_MESSAGES"
 else

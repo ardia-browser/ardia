@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const read = (path) => readFileSync(fileURLToPath(new URL(`../../../${path}`, import.meta.url)), "utf8");
 const engine = read("engine/windows/src/ardia/win/page_links_peek.cc");
-const app = read("crates/ardia-app/src/peek_links.rs");
+const app = read("crates/app/src/peek_links.rs");
 
 const between = (start, end) => {
   const from = engine.indexOf(start);

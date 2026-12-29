@@ -391,7 +391,7 @@ when the app didn't reach it:
 | Field | Stamped | Reads as |
 |---|---|---|
 | `main_ms` | first statement of `main.swift`, before `LaunchConfig` and `LegacyMigration` | the OS's time before our code runs |
-| `premain_ms` | GPUI: first line of `ardia_app::run` (`mark_main_entry`), read as now minus the OS's process start time (macOS `proc_pidinfo`, Linux `/proc/self/stat` on `CLOCK_BOOTTIME`, Windows `GetProcessTimes`); null in the engine-hosted app | the OS loading, mapping and signature-checking the app and every library it links before `main()` |
+| `premain_ms` | GPUI: first line of `app::run` (`mark_main_entry`), read as now minus the OS's process start time (macOS `proc_pidinfo`, Linux `/proc/self/stat` on `CLOCK_BOOTTIME`, Windows `GetProcessTimes`); null in the engine-hosted app | the OS loading, mapping and signature-checking the app and every library it links before `main()` |
 | `premain_offcpu_ms` | same moment: `premain_ms` less the process's user + system CPU time then, never below 0 | of that, the time spent waiting (page-ins, `amfid`) rather than running; a cold stall like #8222's 1.9 to 3.1 s is almost all off-CPU |
 | `startup_ms` | after `ardia_host::PrepareStartup` in `runWithArgc` | `startup_ms - main_ms`: migration, launch config, data directory |
 | `chromium_ms` | just before `ArdiaCoreEngine runWithArgc:` | `chromium_ms - startup_ms`: the rest of our setup |
@@ -424,10 +424,10 @@ release (stapled ticket) passes in ~1.1 s (`GK evaluateScanResult: 3` in `log sh
 (-67018) and is also handed to XProtect's `AnalysisService`, for 2.9 to 3.3 s. So `--fresh-copy` overstates what
 people see after an update by about 2 s; compare its cold rows only with each other. What we control is the bundle's
 size. The Apple Silicon release executable carried 8.8 MB of DWARF `__eh_frame`, because rustc asks for asynchronous
-unwind tables and LLVM gives a function with Rust's personality no compact unwind entry; `build-gpui-macos.sh
+unwind tables and LLVM gives a function with Rust's personality no compact unwind entry; `macos.sh
 --release` now asks for both, which took the stripped executable from 88.8 to 79.4 MB and the median cold
-`--fresh-copy` pre-main from 2800 to 2689 ms (10 interleaved rounds, warm unchanged), and `gpui-archive.sh` refuses
-an arm64 archive whose `__eh_frame` grows past 1 MiB again. The 323 MB Chromium Framework is most of what is left. Two checks stop that shipping: `scripts/release/gpui-premain-dylibs.mjs`
-(run by `build-gpui-macos.sh` and `launch-check.sh`) refuses an executable that makes dyld load anything outside the OS
+`--fresh-copy` pre-main from 2800 to 2689 ms (10 interleaved rounds, warm unchanged), and `archive.sh` refuses
+an arm64 archive whose `__eh_frame` grows past 1 MiB again. The 323 MB Chromium Framework is most of what is left. Two checks stop that shipping: `scripts/release/premain-dylibs.mjs`
+(run by `macos.sh` and `launch-check.sh`) refuses an executable that makes dyld load anything outside the OS
 before `main()`, and the quick nightly gate judges `launch → before main()`, acmark's process start → libraries loaded
 (`native-bench --fresh-copy` measures it cold).

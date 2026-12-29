@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { GpuiControl, gpuiSeedSession, writeGpuiAccess } from "./perf/desktop/gpui-driver.mjs";
+import { GpuiControl, gpuiSeedSession, writeGpuiAccess } from "./perf/desktop/driver.mjs";
 import { devtools, launch, sleep } from "./lib/instance.mjs";
 import { judgeRound } from "./lib/page-stretch-verdict.mjs";
 

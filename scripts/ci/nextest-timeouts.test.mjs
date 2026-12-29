@@ -162,8 +162,8 @@ test("the guard rejects a run without the ci profile, a missing config file, and
   assert.deepEqual(invocationProblems({ ...base, line: "cargo nextest run --locked --profile ci" }, profile), []);
   assert.match(invocationProblems({ ...base, line: "cargo nextest run --locked" }, profile)[0], /does not pass --profile ci/);
   assert.match(invocationProblems({ ...base, line: "cargo nextest run --profile default" }, profile)[0], /does not pass --profile ci/);
-  const nested = { ...base, cwd: "packages/core-rs" };
-  assert.match(invocationProblems({ ...nested, line: "cargo nextest run --profile ci" }, profile)[0], /reads packages\/core-rs\/\.config\/nextest\.toml/);
+  const nested = { ...base, cwd: "crates/crypto" };
+  assert.match(invocationProblems({ ...nested, line: "cargo nextest run --profile ci" }, profile)[0], /reads crates\/crypto\/\.config\/nextest\.toml/);
   assert.deepEqual(invocationProblems({ ...nested, line: "cargo nextest run --config-file ../../.config/nextest.toml --profile ci" }, profile), []);
   assert.match(invocationProblems({ ...base, job: { "timeout-minutes": 20 }, line: "cargo nextest run --profile ci" }, profile)[0], /more than 300s under the 1200s job limit/);
   assert.match(invocationProblems({ ...base, job: {}, line: "cargo nextest run --profile ci" }, profile)[0], /no job timeout-minutes/);
@@ -238,11 +238,11 @@ test("rust.yml disables dev and test debuginfo and incremental bloat and prunes 
   for (const id of ["core-linux", "core-linux-exports", "core-macos", "core-windows"]) {
     const step = workflow.jobs[id].steps.find((item) => item.name === "Record cached source timestamps");
     assert.ok(step?.run, `${id} records source timestamps before cache save`);
-    assert.match(step.run, /rm -rf packages\/core-rs\/target\/debug\/incremental/, `${id} prunes incremental dirs`);
-    assert.match(step.run, /packages\/core-rs\/target\/doc/, `${id} prunes doc dirs`);
-    const save = workflow.jobs[id].steps.find((item) => item.uses?.startsWith("actions/cache/save@") && item.with?.path?.includes("packages/core-rs/target"));
-    assert.ok(save, `${id} saves packages/core-rs/target`);
-    const restore = workflow.jobs[id].steps.find((item) => item.uses?.startsWith("actions/cache/restore@") && item.with?.path?.includes("packages/core-rs/target"));
+    assert.match(step.run, /rm -rf target\/debug\/incremental/, `${id} prunes incremental dirs`);
+    assert.match(step.run, /target\/doc/, `${id} prunes doc dirs`);
+    const save = workflow.jobs[id].steps.find((item) => item.uses?.startsWith("actions/cache/save@") && item.with?.path?.includes("target"));
+    assert.ok(save, `${id} saves target`);
+    const restore = workflow.jobs[id].steps.find((item) => item.uses?.startsWith("actions/cache/restore@") && item.with?.path?.includes("target"));
     assert.match(restore.with.key, /-v3-/, `${id} restores bumped v3 target cache`);
     assert.match(save.with.key, /-v3-|cache-primary-key/, `${id} saves bumped v3 target cache`);
     if (id === "core-windows") {
@@ -259,8 +259,8 @@ test("rust.yml checks the Windows workspace without linking unused test binaries
   const winRun = jobs["core-windows"].steps.find((item) => item.name === "Test and release static libraries")?.run ?? "";
   assert.match(winRun, /cargo check --locked --workspace --all-targets --all-features/);
   assert.doesNotMatch(winRun, /cargo nextest run[^\n]*--no-run/);
-  assert.match(winRun, /cargo nextest run --locked --all-features -p ardia-shell-migration -p ardia-update-verify --config-file \.\.\/\.\.\/\.config\/nextest\.toml --profile ci/);
-  assert.match(winRun, /cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi(?:\s|$)/);
+  assert.match(winRun, /cargo nextest run --locked --all-features -p shell-migration -p update-verify --config-file \.\.\/\.\.\/\.config\/nextest\.toml --profile ci/);
+  assert.match(winRun, /cargo build --locked --release -p engine-ffi -p ardia-update-ffi -p import-ffi(?:\s|$)/);
   assert.doesNotMatch(winRun, /cargo build[^\n]*\bardia-apple-ffi\b/, "core-windows skips compiling the Apple-only static library in release mode");
   for (const id of ["core-macos", "core-windows"]) {
     const steps = jobs[id].steps;
@@ -273,5 +273,5 @@ test("rust.yml checks the Windows workspace without linking unused test binaries
   assert.equal(macSteps.some((item) => item.uses?.startsWith("actions/setup-node@")), false, "core-macos does not need Node once hostile inputs run on Linux");
   const buildStep = macSteps.find((item) => item.run?.includes("ardia-apple-ffi"));
   assert.ok(buildStep, "core-macos builds ardia-apple-ffi");
-  assert.doesNotMatch(buildStep.run, /\bardia-import-ffi\b/, "core-macos skips ardia-import-ffi now that Rust C-ABI import checks run on Linux");
+  assert.doesNotMatch(buildStep.run, /\bimport-ffi\b/, "core-macos skips import-ffi now that Rust C-ABI import checks run on Linux");
 });

@@ -36,7 +36,7 @@ a closed connection) ends the probe at once.
 Launch mode starts a hidden scratch instance of --app (ARDIA_BACKGROUND=1, a scratch ARDIA_DATA_DIR, and on Linux a
 scratch HOME and XDG folders so no launcher can open the real profile; the debugging port is ARDIA_REMOTE_DEBUGGING_PORT
 on macOS and Windows, whose engines open it only for a scratch test instance, and --remote-debugging-port on Linux;
-on Windows that also means a test build, so pass a copy made with New-GpuiTestCopy from scripts/build/windows/gpui-layout.ps1,
+on Windows that also means a test build, so pass a copy made with New-GpuiTestCopy from scripts/build/windows/layout.ps1,
 which carries Ardia.test-build, or the DevTools checks can't reach it), runs the checks, quits it, waits for its
 whole process family to exit and removes the scratch folder. macOS takes an exported or copied Ardia.app outside
 /Applications, never the installed one. Attach mode checks an instance a smoke test already launched, adding no

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import "../../lib/scratch-git.mjs";
 
 const script = fileURLToPath(new URL("./film-windows", import.meta.url));
-const driver = readFileSync(new URL("../../build/windows/film-gpui.ps1", import.meta.url), "utf8");
+const driver = readFileSync(new URL("../../build/windows/film-windows.ps1", import.meta.url), "utf8");
 const secondDisplay = fileURLToPath(new URL("../../build/windows/second-display.ps1", import.meta.url));
 const workflow = readFileSync(new URL("../../../.github/workflows/film-windows.yml", import.meta.url), "utf8");
 const engineCi = readFileSync(new URL("../../../.github/workflows/engine-ci.yml", import.meta.url), "utf8");
@@ -100,7 +100,7 @@ test("filming a branch runs main's workflow and driver, never the branch's own",
     assert.equal(done.status, 0, done.stderr);
     return done.stdout.trim();
   };
-  const files = [".github/workflows/film-windows.yml", "scripts/build/windows/film-gpui.ps1"];
+  const files = [".github/workflows/film-windows.yml", "scripts/dev/film-windows.ps1"];
   const write = (text) => files.forEach((file) => writeFileSync(join(clone, file), text));
   const commit = (...asked) => ran("python3", ["-c", `
 import importlib.machinery, importlib.util, os, sys
@@ -458,11 +458,11 @@ test("the film starts only after the running Ardia showed the engine and the ext
   assert.match(driver, /\$ownTempWithoutShortNames = Join-Path \(\[Environment\]::GetFolderPath\("LocalApplicationData"\)\) "Temp"/, "the engine loads no extension from a short path, and Ardia turns control off in a folder others can write to");
   assert.match(workflow, /"ENGINE_HASH=\$\(\(Get-FileHash -LiteralPath "\$engine\/chrome\.dll"/);
   assert.match(workflow, /-EngineHash \$env:ENGINE_HASH -Extension "\$env:EXTENSION"/);
-  assert.match(workflow, /assemble-gpui\.ps1 -Engine \$engine /);
+  assert.match(workflow, /assemble\.ps1 -Engine \$engine /);
 });
 
 test("the driver works out an extension's id from its key as Chromium does", { skip: spawnSync("pwsh", ["-v"]).error && "needs pwsh" }, () => {
-  const settings = fileURLToPath(new URL("../../../crates/ardia-app/resources/extensions/ublock-lite-settings", import.meta.url));
+  const settings = fileURLToPath(new URL("../../../crates/app/resources/extensions/ublock-lite-settings", import.meta.url));
   const made = driver.slice(driver.indexOf("function Get-UnpackedId"), driver.indexOf("function Confirm-Extension"));
   const done = spawnSync("pwsh", ["-NoProfile", "-Command", `${made}; Get-UnpackedId '${settings}'`], { encoding: "utf8" });
   assert.equal(done.stdout.trim(), "bnjeokpoejhioagiokhkhmdogkhbnbki", done.stderr);
@@ -509,7 +509,7 @@ test("a Windows film gets the pinned ffmpeg, checked, or the same version from C
   assert.equal(run({ has: "" }).log[0], "choco install -y zstandard --no-progress --limit-output");
 });
 
-const fixture = (name) => JSON.parse(readFileSync(new URL(`../../../crates/ardia-state/tests/fixtures/${name}.json`, import.meta.url), "utf8"));
+const fixture = (name) => JSON.parse(readFileSync(new URL(`../../../crates/state/tests/fixtures/${name}.json`, import.meta.url), "utf8"));
 const SCENE = { version: 12, windows: [{ id: "w-left" }], tabs: [{ id: "t-page", windowId: "w-left", url: "https://example.com/" }] };
 const session = (t, content) => {
   const file = join(scratch(t), "scene.json");
@@ -525,7 +525,7 @@ except ValueError as problem:
   return JSON.parse(done.stdout);
 };
 
-test("a written scene becomes the session that ardia-state's film_scene test loads without losing a row", (t) => {
+test("a written scene becomes the session that state's film_scene test loads without losing a row", (t) => {
   assert.deepEqual(session(t, fixture("film-scene-written")).session, fixture("film-scene"));
 });
 
@@ -555,7 +555,7 @@ test("an address without slashes, or without a scheme, is shown too", (t) => {
 });
 
 test("the versions a scene may have are the ones Ardia's loader reads", () => {
-  const rules = readFileSync(new URL("../../../crates/ardia-state/src/persistence/migrations.rs", import.meta.url), "utf8");
+  const rules = readFileSync(new URL("../../../crates/state/src/persistence/migrations.rs", import.meta.url), "utf8");
   const bound = (name) => Number(rules.match(new RegExp(`pub const ${name}: u64 = (\\d+);`))[1]);
   const [oldest, newest] = JSON.parse(python("print(json.dumps([film.SCENE_VERSIONS[0], film.SCENE_VERSIONS[-1]]))").stdout);
   assert.deepEqual([oldest, newest], [bound("OLDEST_SESSION_VERSION"), bound("SESSION_VERSION")]);

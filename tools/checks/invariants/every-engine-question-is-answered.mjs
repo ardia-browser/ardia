@@ -53,7 +53,7 @@ function unanswered(questions, { desktop, policy }) {
   });
 }
 
-const code = { desktop: production(read("crates/ardia-engine/src/desktop/host_questions.rs")), policy: production(read("crates/ardia-engine/src/policy.rs")) };
+const code = { desktop: production(read("crates/engine/src/desktop/host_questions.rs")), policy: production(read("crates/engine/src/policy.rs")) };
 
 test("the app answers every question the Linux and Windows engines ask, since no answer counts as a no (#18597)", () => {
   const questionsOf = (folders) => {

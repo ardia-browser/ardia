@@ -3,7 +3,7 @@
 The Swift package the native iPhone app links to reach the shared Rust core.
 
 - `ArdiaMobileFFI` is a binary target: `ArdiaMobileFFI.xcframework`, one static library per slice (device and
-  simulator) built from `crates/ardia-mobile`, which also carries the `packages/core-rs` C functions.
+  simulator) built from `crates/mobile`, which also carries the `engine-ffi` and `import-ffi` C functions.
 - `ArdiaMobile` is the Swift that UniFFI 0.33 generates from that library.
 - `ArdiaCoreKit` is the small hand-written layer the app imports: `CoreClient`, `CoreEvents` (an `AsyncSequence`
   over the core's event stream), typed `throws(CoreError)` wrappers, `Task` cancellation wired to the core's
@@ -18,7 +18,7 @@ scripts/mobile/build-core.sh
 
 The script hashes its inputs and skips the build when nothing changed (`--force` rebuilds). It builds
 `aarch64-apple-ios` and `aarch64-apple-ios-sim` with the `mobile` cargo profile, generates the Swift with the
-`ardia-uniffi-bindgen` built from the same pinned UniFFI, and puts the C header and its module map in an
+`uniffi-bindgen` built from the same pinned UniFFI, and puts the C header and its module map in an
 `ArdiaMobileFFI` subfolder so the module map never collides with another package's.
 
 Run the Swift tests on a simulator:

@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const scripts = readFileSync(new URL("../../crates/ardia-app/src/content_blocker/scripts.rs", import.meta.url), "utf8");
-const data = readFileSync(new URL("../../crates/ardia-ui/src/settings/data.rs", import.meta.url), "utf8");
+const scripts = readFileSync(new URL("../../crates/app/src/content_blocker/scripts.rs", import.meta.url), "utf8");
+const data = readFileSync(new URL("../../crates/ui/src/settings/data.rs", import.meta.url), "utf8");
 
 const rawString = (name) => {
   const found = new RegExp(`const ${name}: &str = r#"([\\s\\S]*?)"#;`).exec(scripts)?.[1];

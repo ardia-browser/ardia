@@ -37,7 +37,7 @@ if [ -z "$prep" ]; then
 fi
 check_data="$prep/data"
 client_dir="$prep/client"
-node "$root/scripts/release/gpui-premain-dylibs.mjs" "$app" || die "the app's executable loads a library from outside the OS before main(), which stalls a cold launch (scripts/release/gpui-premain-dylibs.mjs)"
+node "$root/scripts/release/premain-dylibs.mjs" "$app" || die "the app's executable loads a library from outside the OS before main(), which stalls a cold launch (scripts/release/premain-dylibs.mjs)"
 host_arch="${LAUNCH_CHECK_HOST_ARCH:-$(uname -m)}"
 features_timeout=90
 launch_timeout=60

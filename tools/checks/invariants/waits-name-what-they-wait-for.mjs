@@ -28,7 +28,7 @@ const offenders = (source) => {
 
 test("no Rust test waits for a condition that is never true, which always burns the whole time limit (#19014)", () => {
   const files = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "crates/*.rs"], { encoding: "utf8" }).split("\0").filter((path) => path && existsSync(join(root, path)));
-  assert.ok(files.includes("crates/ardia-app/src/control_events.rs"));
+  assert.ok(files.includes("crates/app/src/control_events.rs"));
   const found = files.filter((path) => /\bwait_\w+\(/.test(read(path)))
     .flatMap((path) => offenders(read(path)).map((line) => `${path}:${line}`));
   assert.deepEqual(found, [], "wait for the state the test needs; to show that nothing was sent, send one more event through the same queue and check what came before it");

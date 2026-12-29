@@ -154,7 +154,7 @@ test("a command whose wrapper was killed keeps its slot until the command itself
 });
 
 test("every Ardia a Linux workflow step starts in the background holds a browser slot", () => {
-  const launches = workflow.split("\n").filter((line) => /node scripts\/build\/linux\/(?:smoke-gpui|drm-check)\.mjs\b.*&\s*$/.test(line));
+  const launches = workflow.split("\n").filter((line) => /node scripts\/build\/linux\/(?:smoke|drm-check)\.mjs\b.*&\s*$/.test(line));
   assert.ok(launches.length >= 6, `expected the release step's six background checks, found ${launches.length}`);
   const unslotted = launches.filter((line) => !line.includes('"${browser_slot[@]}" timeout '));
   assert.deepEqual(unslotted.map((line) => line.trim()), [], "background Ardia launches must run through browser_slot.py, or they starve each other on a 4-vCPU runner");

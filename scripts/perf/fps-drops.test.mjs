@@ -411,7 +411,7 @@ test("untrusted labels, misleading numeric strings and terminal escapes cannot r
 });
 
 test("the limits named in the help are the ones the app reports by", () => {
-  const limits = readFileSync(new URL("../../crates/ardia-profile/src/record/cadence/limits.rs", import.meta.url), "utf8");
+  const limits = readFileSync(new URL("../../crates/profile/src/record/cadence/limits.rs", import.meta.url), "utf8");
   const constant = (name) => Number(limits.match(new RegExp(`const ${name}: \\w+ = ([\\d_]+);`))?.[1].replaceAll("_", ""));
   assert.deepEqual(visible, {
     missedRefreshes: constant("VISIBLE_STUTTER_MISSED_REFRESHES"),

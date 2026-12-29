@@ -43,7 +43,7 @@ your film script there, and changing it doesn't build the app again. Only runs o
 
 HERE = pathlib.Path(__file__).resolve().parent
 SHARED = HERE / "film-linux-app"
-BUILD = ("scripts/build/build-gpui-macos.sh", "--brand", "dev")
+BUILD = ("scripts/build/macos.sh", "--brand", "dev")
 BUILD_ENV = {
     "CARGO_INCREMENTAL": "1",
     "CARGO_PROFILE_DEV_DEBUG": "0",
@@ -79,7 +79,7 @@ def in_place(sha, name):
     try:
         film.output("git", "checkout", "-q", "--detach", sha)
         times = film.target_dir() / "gpui-source-times.json"
-        film.output(sys.executable, "-I", film.ROOT / ".agent-check-tools/scripts/ci/gpui-cache-times.py", "restore", sha, times)
+        film.output(sys.executable, "-I", film.ROOT / ".agent-check-tools/scripts/ci/cache-times.py", "restore", sha, times)
         yield film.ROOT
     finally:
         film.output("git", "checkout", "-q", "--detach", head)

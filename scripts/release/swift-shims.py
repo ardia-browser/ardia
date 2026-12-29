@@ -23,7 +23,7 @@ def fingerprint(args):
 def prepare(folder):
     folder.mkdir()
     (folder / "xcrun").symlink_to(Path(__file__).resolve())
-    app = Path(os.environ["GPUI_TREE"]).resolve() / "crates/ardia-app"
+    app = Path(os.environ["GPUI_TREE"]).resolve() / "crates/app"
     os.chdir(app)
 
     def compile_shim(name):

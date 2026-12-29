@@ -140,21 +140,21 @@ if [ "$phase" = sign ]; then
   [ -n "$port_sha" ] || die "--phase sign checks the GPUI build against the port commit it was built from: set GPUI_PORT_SHA to that commit (fetched into this checkout), which it reads as data and never runs"
 else
   gpui_tree="$(cd "${GPUI_TREE:-$root}" && pwd -P)"
-  [ -x "$gpui_tree/scripts/build/build-gpui-macos.sh" ] && [ -x "$gpui_tree/engine/engine-key.sh" ] && [ -f "$gpui_tree/engine/patches/build/env.sh" ] \
+  [ -x "$gpui_tree/scripts/build/macos.sh" ] && [ -x "$gpui_tree/engine/engine-key.sh" ] && [ -f "$gpui_tree/engine/patches/build/env.sh" ] \
     || die "$gpui_tree holds no GPUI port: set GPUI_TREE to its checkout"
 fi
 if [ "$phase" != sign ]; then
   if [ -z "${ARDIACORE_FRAMEWORK:-}" ]; then
-    framework_src="$(ARDIA_STRICT_ENGINE=1 "$gpui_tree/scripts/build/build-gpui-macos.sh" --release --print-framework)" \
+    framework_src="$(ARDIA_STRICT_ENGINE=1 "$gpui_tree/scripts/build/macos.sh" --release --print-framework)" \
       || die "couldn't fetch the prebuilt engine for the GPUI port's engine key (above)"
     export ARDIACORE_FRAMEWORK="$framework_src"
     ARDIACORE_FRAMEWORK_ENGINE="$("$gpui_tree/engine/engine-key.sh" --platform macos)"
     export ARDIACORE_FRAMEWORK_ENGINE
   fi
   [ -n "${ARDIACORE_FRAMEWORK_ENGINE:-}" ] || die "the GPUI app is built against a prebuilt engine: set ARDIACORE_FRAMEWORK_ENGINE with ARDIACORE_FRAMEWORK, or neither"
-  bundler_help="$("$gpui_tree/scripts/build/build-gpui-macos.sh" --help 2>&1 || true)"
+  bundler_help="$("$gpui_tree/scripts/build/macos.sh" --help 2>&1 || true)"
   for flag in --release --brand --framework --out --skip-build --print-framework ${arch_suffix:+--arch}; do
-    grep -q -- "$flag" <<<"$bundler_help" || die "the port's scripts/build/build-gpui-macos.sh has no $flag: $gpui_tree isn't a port this release path can build"
+    grep -q -- "$flag" <<<"$bundler_help" || die "the port's scripts/build/macos.sh has no $flag: $gpui_tree isn't a port this release path can build"
   done
 fi
 macos_engine_key() {
@@ -217,9 +217,9 @@ else
   die "no release notes: write apps/site/src/content/release-notes/$version.md first"
 fi
 
-dirty="$(git -C "$root" status --porcelain -- version.env crates/ardia-app/assets spec/data packages engine packaging/macos/dmg || true)"
+dirty="$(git -C "$root" status --porcelain -- version.env crates/app/assets spec/data packages engine packaging/macos/dmg || true)"
 if [ -n "$dirty" ]; then
-  [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in version.env or under crates/ardia-app/assets, spec/data, packages, engine or packaging/macos/dmg (above)"; }
+  [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in version.env or under crates/app/assets, spec/data, packages, engine or packaging/macos/dmg (above)"; }
   echo "warning: the candidate includes uncommitted changes:" >&2
   echo "$dirty" >&2
 fi
@@ -297,7 +297,7 @@ if [ "$phase" != sign ]; then
     echo "framework built $(stat -f '%Sm' "$framework_src/Versions/Current/Chromium Framework")"
     echo "engine key ${head_engine:-$(macos_engine_key)}"
   } > "$dist/provenance.txt"
-  GPUI_TREE="$gpui_tree" "$stages/gpui-archive.sh" "$dist" "$framework_src" "${GPUI_TARGET_DIR:-$gpui_tree/target/release-gpui}" \
+  GPUI_TREE="$gpui_tree" "$stages/archive.sh" "$dist" "$framework_src" "${GPUI_TARGET_DIR:-$gpui_tree/target/release-gpui}" \
     "$version" "$release_build" "$channel" "$min_macos"
 fi
 if [ "$phase" = build ]; then

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Ardia is a browser for macOS, Windows, Linux, iOS and Android: a GPUI/Rust desktop app in `crates/`, the ArdiaCore Chromium framework in `engine/`, native phone apps in `apps/ios/` and `apps/android/`, shared cores in `packages/`.
+Ardia is a browser for macOS, Windows, Linux, iOS and Android: a GPUI/Rust desktop app in `crates/`, the ArdiaCore Chromium framework in `engine/`, native phone apps in `apps/ios/` and `apps/android/`, shared Rust cores in `crates/`.
 
 Every session loads this file, so it holds only rules that apply everywhere. Read the guide for your area, or the nearest nested `AGENTS.md`, before working there. What the person driving the session says explicitly overrides the workflow defaults here.
 
@@ -56,7 +56,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 - **UI**: match Dia's UI and UX (`spec/dia-parity.md`, `spec/dia-spec.md`) with Arc's sidebar layout, checked against captures in the same crop and state across layouts and modes. Frequent interactions are instant, with no bounce or overshoot; only rare large transitions use soft springs and glass.
 - **Video**: a change the user can notice (looks, motion, focus, keyboard, mouse, gestures, menus, windows, tabs, navigation) has a real before/after video on the PR before any human is asked to review or land it. Screenshots or test output alone are enough only for internal changes. Push first and film while CI runs; never land without it (`.agents/guides/git-and-prs.md`).
 - **UI sign-off**: new or moved visible desktop chrome or Settings controls need the `ui-approved` label, whatever other labels the PR has and whoever opened it (`node .github/land/ui-surface.cjs --diff origin/main...HEAD`). A human contributor or maintainer who has seen the before/after proof adds it or explicitly asks their agent in chat to; an agent never adds it on its own. **Exception:** a change under rule 3, 4 or 5 of [The Owner's Golden Rules](#the-owners-golden-rules) needs the owner's own approval. Another contributor's approval, or an agent reporting that the owner agreed, is not enough.
-- **Untrusted input and telemetry**: add a boundary row in `tools/checks/security/boundaries.json` for untrusted input. Telemetry (`crates/ardia-telemetry`) is consent-gated counts, timings and error events, with no URLs, titles or free text.
+- **Untrusted input and telemetry**: add a boundary row in `tools/checks/security/boundaries.json` for untrusted input. Telemetry (`crates/telemetry`) is consent-gated counts, timings and error events, with no URLs, titles or free text.
 
 ## Pull Requests
 
@@ -67,7 +67,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 
 ## Checks and Runtime
 
-- Rust: `scripts/dev/agent/run -- scripts/build/gpui-checks.sh --touched fmt lint clippy test`, plus `--ci --runner ubuntu` for `cfg(not(macos))` code. It takes a free cargo slot here, on another Mac or on CI.
+- Rust: `scripts/dev/agent/run -- scripts/check.sh --touched fmt lint clippy test`, plus `--ci --runner ubuntu` for `cfg(not(macos))` code. It takes a free cargo slot here, on another Mac or on CI.
 - Packages: `node tools/checks/conventions/conventions.test.mjs`, the package's tests and `tsrs`. Phones: build the full app target for Swift or Kotlin changes and keep both apps at feature parity.
 - All agents share one GitHub API budget. Wait with one bounded command that reads the shared cache (`scripts/dev/agent/land --watch <pr>`, `scripts/dev/agent/ci-status --run <id> --wait`), not repeated sleeps and reads.
 - Never pipe `git push` through `tail` or `head`: it hides why a push was refused.
@@ -80,7 +80,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 | --- | --- |
 | Entry files and invariants of each core subsystem (read first) | `spec/code-map.json` |
 | Architecture, stack, ArdiaCore map, UX decisions | `.agents/guides/architecture.md` |
-| GPUI checks, rendering/color/shadows, AX tree, test traps, lldb | `.agents/guides/gpui.md` |
+| GPUI checks, rendering/color/shadows, AX tree, test traps, lldb | `.agents/guides/desktop.md` |
 | Formal verification: Kani vs PDD Kit (Verus, TLA+, LemmaScript), trust gate, SPOTs | `.agents/guides/formal-verification.md` |
 | Chromium Engine CI, seeds, patch series, publishing, prebuilt tables | `.agents/guides/engine.md` |
 | Hidden instances, `cua-driver`, filming, frame analysis, glass parity, launch vars (optional local verification) | `.agents/guides/verification.md` |

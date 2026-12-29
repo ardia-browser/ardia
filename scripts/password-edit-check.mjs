@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { GpuiControl, gpuiSeedSession, writeGpuiAccess } from "./perf/desktop/gpui-driver.mjs";
+import { GpuiControl, gpuiSeedSession, writeGpuiAccess } from "./perf/desktop/driver.mjs";
 import { devtools, freePort, launch } from "./lib/instance.mjs";
 import { openPage } from "./dev/verify-packaged-features.mjs";
 
@@ -131,7 +131,7 @@ async function openOnMac(app, url) {
 }
 
 async function openOnLinux(app, url) {
-  const { RUN_MARKER, SOCKET_NAME, XVFB_SCREEN, captureX11Frame, clickX11, encodePng, finishRecording, keysX11, markedEnvirons, recorderCommand, resolveAppLayout, startRecorder, watchProcessFamily, xDisplayOf } = await import("./build/linux/smoke-gpui.mjs");
+  const { RUN_MARKER, SOCKET_NAME, XVFB_SCREEN, captureX11Frame, clickX11, encodePng, finishRecording, keysX11, markedEnvirons, recorderCommand, resolveAppLayout, startRecorder, watchProcessFamily, xDisplayOf } = await import("./build/linux/smoke.mjs");
   const { CHKPWD_PATHS, CONFIRM_TITLE, LOGIN_PASSWORD_ENV, findField, launchPlan, middleOf, viewableWindow } = await import("./build/linux/reauth-check.mjs");
   const login = process.env[LOGIN_PASSWORD_ENV] ?? "";
   if (!/^[a-z0-9]{8,64}$/.test(login)) throw new Error(`set ${LOGIN_PASSWORD_ENV} to the login password of a throwaway user, 8 to 64 lowercase letters and digits`);

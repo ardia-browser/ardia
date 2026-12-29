@@ -23,9 +23,9 @@ test("a film run gets an empty home folder of its own, whatever the scene asks f
 });
 
 test("the film runner launches with that environment, and HOME is where the app looks for other browsers", () => {
-  const runner = source("apps/videos/scripts/fixes/gpui-run.mjs");
+  const runner = source("apps/videos/scripts/fixes/desktop-run.mjs");
   assert.match(runner, /launched\(app, data, filmEnv\(data, scene\), switches\)/);
   assert.match(runner, /function launched\(app, data, env, [^)]*\)[\s\S]{0,600}?Object\.entries\(env\)[^\n]*"--env"/);
-  assert.match(source("crates/ardia-app/src/import/paths.rs"), /pub fn user_home\(\)[^{]*\{\s*std::env::var_os\(home_variable\(\)\)/);
-  assert.match(source("crates/ardia-app/src/import/platform.rs"), /fn home_variable\(\)[^}]*Platform::Mac \| Platform::Linux => "HOME"/);
+  assert.match(source("crates/app/src/import/paths.rs"), /pub fn user_home\(\)[^{]*\{\s*std::env::var_os\(home_variable\(\)\)/);
+  assert.match(source("crates/app/src/import/platform.rs"), /fn home_variable\(\)[^}]*Platform::Mac \| Platform::Linux => "HOME"/);
 });

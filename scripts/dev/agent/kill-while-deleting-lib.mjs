@@ -88,9 +88,9 @@ export function binaryOf(app) {
 export function whyNotSafe(app, platform = process.platform) {
   if (platform === "darwin") return null;
   const beside = dirname(realpathSync(app));
-  const runtime = [beside, join(beside, "..", "lib", "ardia")].find((folder) => existsSync(join(folder, "libardia_app.so")) || existsSync(join(folder, "ardia-ui")));
+  const runtime = [beside, join(beside, "..", "lib", "ardia")].find((folder) => existsSync(join(folder, "libardia_app.so")) || existsSync(join(folder, "ui")));
   if (!runtime || !existsSync(join(runtime, "libardia_app.so"))) return `${app} has no libardia_app.so beside it, so it may be an old build that ignores the throwaway folder and opens the real profile`;
-  return existsSync(join(runtime, "ardia-ui")) ? `${app} comes with ardia-ui, an old build that ignores the throwaway folder and opens the real profile` : null;
+  return existsSync(join(runtime, "ui")) ? `${app} comes with ui, an old build that ignores the throwaway folder and opens the real profile` : null;
 }
 
 export const LONGEST_SOCKET_PATH = 100;

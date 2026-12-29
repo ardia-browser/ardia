@@ -350,7 +350,7 @@ test("a PR blocked on human UI sign-off needs the agent at once and is never tre
     labels: ["vouch:trusted", "land"],
     issue: linkedIssue,
     visual: { state: "shown" },
-    uiSurface: { state: "needs_approval", files: ["crates/ardia-ui/src/omnibox/view.rs"], signals: ["new_element", "new_chrome_shape"], more: false },
+    uiSurface: { state: "needs_approval", files: ["crates/ui/src/omnibox/view.rs"], signals: ["new_element", "new_chrome_shape"], more: false },
     contexts: gateGreen(),
   });
   assert.equal(verdict.state, "failure");

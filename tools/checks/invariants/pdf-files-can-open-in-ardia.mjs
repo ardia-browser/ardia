@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { app, read } from "../../../scripts/lib/gpui-source.mjs";
 
 test("every desktop system can offer Ardia as the app for PDF files (#18296)", () => {
-  const plist = read("crates/ardia-app/resources/Info.plist");
+  const plist = read("crates/app/resources/Info.plist");
   const documents = /<key>CFBundleDocumentTypes<\/key>\s*<array>([\s\S]*?)<key>CFBundleExecutable<\/key>/.exec(plist)?.[1];
   assert.match(documents ?? "", /<string>com\.adobe\.pdf<\/string>/, "macOS: Info.plist");
 

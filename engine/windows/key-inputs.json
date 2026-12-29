@@ -7,8 +7,8 @@
     "engine/chromium/src",
     "engine/desktop/src",
     "engine/patches/build",
-    "apps/browser/assets/offline-game",
-    "apps/browser/assets/offline-game-pipeline",
+    "crates/app/assets/offline-game",
+    "crates/app/assets/offline-game-pipeline",
     "engine/windows"
   ],
   "files": [

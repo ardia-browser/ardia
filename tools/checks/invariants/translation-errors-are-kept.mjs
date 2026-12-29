@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { read, root } from "../../../scripts/lib/gpui-source.mjs";
 
-const SHIM = "crates/ardia-app/swift/translate";
+const SHIM = "crates/app/swift/translate";
 const HARMLESS = /try\?\s+(?:JSONSerialization\.(?:data|jsonObject)\(|await Task\.sleep\()/g;
 const dropped = (source) => source.split("\n").filter((line) => /\btry\?/.test(line.replace(HARMLESS, ""))).map((line) => line.trim());
 

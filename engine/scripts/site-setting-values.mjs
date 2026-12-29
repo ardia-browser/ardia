@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const HELP = `Writes spec/engine/site-setting-values.json: which of Allow, Block and Ask the pinned Chromium takes for each site
 setting in ac_site_settings.cc, read from Chromium's content_settings_registry.cc. Run it after a Chromium bump or when
-that list changes. scripts/gpui-invariants/site-setting-values.mjs fails until it matches both.
+that list changes. scripts/invariants/site-setting-values.mjs fails until it matches both.
 
   node engine/scripts/site-setting-values.mjs`;
 

@@ -3,8 +3,8 @@ set -uo pipefail
 
 usage="usage: linux-guest-smoke.sh --package FILE --smoke DIR --out DIR [--expected-version V] [--modes x11,wayland] [--timeout-seconds N] [--require-ubo]
   Runs inside the Linux test VM. --smoke is a copy of the repo's scripts/build/linux. For x11 it starts its own Xvfb, runs
-  smoke-gpui.mjs on it with --no-xvfb while scrot grabs the screen, and keeps the grab with the most of the smoke page's
-  magenta as x11-page.png; for wayland it runs smoke-gpui.mjs --wayland on a headless sway (grim writes wayland-*.png).
+  smoke.mjs on it with --no-xvfb while scrot grabs the screen, and keeps the grab with the most of the smoke page's
+  magenta as x11-page.png; for wayland it runs smoke.mjs --wayland on a headless sway (grim writes wayland-*.png).
   Writes <out>/<mode>/results.json per mode and <out>/summary.json, and exits non-zero when any mode failed."
 
 package="" smoke="" out="" expected="" modes="x11,wayland" timeout=180 require_ubo=0
@@ -21,7 +21,7 @@ while [ "$#" -gt 0 ]; do
     *) echo "$usage" >&2; exit 2 ;;
   esac
 done
-[ -f "$package" ] && [ -f "$smoke/smoke-gpui.mjs" ] && [ -n "$out" ] || { echo "$usage" >&2; exit 2; }
+[ -f "$package" ] && [ -f "$smoke/smoke.mjs" ] && [ -n "$out" ] || { echo "$usage" >&2; exit 2; }
 mkdir -p "$out"
 
 common=(--package "$package" --timeout-seconds "$timeout")
@@ -50,7 +50,7 @@ run_x11() {
     done
   ) &
   snap=$!
-  DISPLAY="$display" timeout -k 30s 15m node "$smoke/smoke-gpui.mjs" "${common[@]}" --no-xvfb --out "$dir" >"$dir/run.log" 2>&1
+  DISPLAY="$display" timeout -k 30s 15m node "$smoke/smoke.mjs" "${common[@]}" --no-xvfb --out "$dir" >"$dir/run.log" 2>&1
   status=$?
   kill "$snap" 2>/dev/null
   wait "$snap" 2>/dev/null
@@ -74,7 +74,7 @@ run_x11() {
 run_wayland() {
   local dir="$out/wayland"
   mkdir -p "$dir"
-  env -u DISPLAY -u WAYLAND_DISPLAY timeout -k 30s 15m node "$smoke/smoke-gpui.mjs" "${common[@]}" --wayland --out "$dir" >"$dir/run.log" 2>&1
+  env -u DISPLAY -u WAYLAND_DISPLAY timeout -k 30s 15m node "$smoke/smoke.mjs" "${common[@]}" --wayland --out "$dir" >"$dir/run.log" 2>&1
 }
 
 overall=0

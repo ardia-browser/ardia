@@ -16,7 +16,7 @@ git init -q "$root"
 cat > "$root/bin/cargo" <<'CARGO'
 #!/bin/bash
 [[ "$1" == build ]] || exit 0
-case "$*" in *ardia-uniffi-bindgen*) mine=bindgen other=core ;; *) mine=core other=bindgen ;; esac
+case "$*" in *uniffi-bindgen*) mine=bindgen other=core ;; *) mine=core other=bindgen ;; esac
 if [[ "${FAIL_CARGO:-}" == "$mine" ]]; then exit 43; fi
 if [[ -n "${COMPILER_PID:-}" ]]; then
   if [[ "$mine" == bindgen ]]; then

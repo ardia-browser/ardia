@@ -13,10 +13,6 @@ const SCANNED = [
   "crates",
   "engine",
   "spec/data",
-  "packages/core-rs",
-  "packages/import",
-  "packages/shaders",
-  "packages/sync",
 ];
 
 const NOT_SHIPPED = [

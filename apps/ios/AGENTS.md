@@ -1,6 +1,6 @@
 # Native iPhone app
 
-Rules and map for `apps/ios`, `mobile/core` and the `ardia-mobile*` crates. The root `AGENTS.md` still
+Rules and map for `apps/ios`, `mobile/core` and the `mobile*` crates. The root `AGENTS.md` still
 applies (no comments in code, no attribution, issues first).
 
 ## What this is
@@ -9,7 +9,7 @@ This SwiftUI app is the one `ios-release.yml` ships, in place of the older Expo 
 `apps/android` shares its Rust core. Use UIKit for features such as WKWebView hosting that need it.
 
 Logic shared with the Mac lives in Rust and reaches Swift through UniFFI. UniFFI is pinned to `=0.33.0` and uses proc
-macros. The app links a single Rust static library: `ardia-mobile`, which also re-exports the `packages/core-rs` C
+macros. The app links a single Rust static library: `mobile`, which also re-exports the `engine-ffi` and `import-ffi` C
 functions. Toolchain: Swift 6 language mode, strict concurrency complete, MainActor default isolation, warnings as
 errors, iOS 26 minimum, iPhone only.
 
@@ -66,15 +66,15 @@ Rust and packaging
 - `mobile/core`: the Swift package `ArdiaMobileCore`. It contains `ArdiaMobileFFI.xcframework` (built, not
   committed), `Sources/ArdiaMobile/ArdiaMobile.swift` (generated, not committed) and the hand-written `ArdiaCoreKit`
   (`CoreClient`, `CoreEvents`, typed `throws(CoreError)`, cancellation). See its `README.md`.
-- `crates/ardia-mobile`: the UniFFI facade (core, worker thread, events, library, omnibox, sync, content rules, logging).
-- `crates/ardia-mobile-store`: the SQLite store (schema, migrations, tabs, history, bookmarks, downloads, outbox and the
+- `crates/mobile`: the UniFFI facade (core, worker thread, events, library, omnibox, sync, content rules, logging).
+- `crates/mobile-store`: the SQLite store (schema, migrations, tabs, history, bookmarks, downloads, outbox and the
   Expo import in `legacy.rs`).
-- `crates/ardia-mobile-sync`: the phone's sync engine, a port of the TypeScript companion, checked against the
+- `crates/mobile-sync`: the phone's sync engine, a port of the TypeScript companion, checked against the
   vectors from `scripts/mobile/sync-vectors.mjs`.
-- `crates/ardia-sync-merge`: the HLC and merge, shared with the Mac. `ardia-state` re-exports it.
-- `crates/ardia-omnibox`: omnibox ranking and the single URL and input safety gate. `ardia-state` re-exports it.
-- `crates/ardia-content-rules`: compiles filter lists into WKContentRuleList chunks.
-- `crates/ardia-uniffi-bindgen`: the bindgen binary, built from the same pinned UniFFI.
+- `crates/sync-merge`: the HLC and merge, shared with the Mac. `state` re-exports it.
+- `crates/omnibox`: omnibox ranking and the single URL and input safety gate. `state` re-exports it.
+- `crates/content-rules`: compiles filter lists into WKContentRuleList chunks.
+- `crates/uniffi-bindgen`: the bindgen binary, built from the same pinned UniFFI.
 - `scripts/mobile/build-core.sh`: builds the xcframework (`aarch64-apple-ios` and `aarch64-apple-ios-sim`, cargo
   profile `mobile`) and generates the Swift. It hashes its inputs and skips the build when nothing changed.
   `--force` rebuilds, `--device-only` skips the simulator slice, and `--check` builds nothing and fails when the
@@ -93,7 +93,7 @@ xcodebuild build -project apps/ios/Ardia.xcodeproj -scheme Ardia \
 cd apps/ios/ArdiaUI && swift test
 cd apps/ios/ArdiaRuntime && xcodebuild test -scheme ArdiaRuntime -destination 'platform=iOS Simulator,name=<iPhone>'
 cd mobile/core && xcodebuild test -scheme ArdiaMobileCore -destination 'platform=iOS Simulator,name=<iPhone>'
-cargo test -p ardia-mobile -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-content-rules
+cargo test -p mobile -p mobile-store -p mobile-sync -p omnibox -p sync-merge -p content-rules
 node apps/browser/src/conventions.test.mjs
 ```
 
@@ -104,7 +104,7 @@ node apps/browser/src/conventions.test.mjs
 - Tests keep their store in memory with `ScratchDefaults` (`ArdiaTestSupport`), because every `UserDefaults(suiteName:)` name leaves a plist in
   the Mac's `~/Library/Preferences`.
 - `ArdiaRuntime` and `ArdiaCoreKit` link the static library, so their tests run only on an iOS simulator.
-- Both phone apps sync through `crates/ardia-mobile-sync`. No app runs `packages/sync/src` any more: it is the reference
+- Both phone apps sync through `crates/mobile-sync`. No app runs `packages/sync/src` any more: it is the reference
   for the file format. When the format changes, change it there too, regenerate the vectors with
   `node scripts/mobile/sync-vectors.mjs` and run the `packages/sync` tests.
 
@@ -123,7 +123,7 @@ Storage
   and Siri. It keeps bookmarks, the Reading List, downloads, passwords, per-site choices and settings. Clearing history,
   here or by hand, blanks the addresses of the downloads it covers, and a blanked address stays blank when that
   download ends (#15935). The rules and the `privacy.clearDataOnExitPending` mark live in the Rust core
-  (`ardia-browsing-core/src/exit_clear.rs`, `ClearOnExit`):
+  (`browsing/src/exit_clear.rs`, `ClearOnExit`):
   the mark is set while Ardia is in use and goes only when every part succeeded with no return in between. A launch that
   finds it clears in `CoreRuntime.open` before the core is installed, so no tab can show, for at most 15 seconds.
   Coming back stops a clear that is still running, so it never deletes what the new visit opens, and the next exit
@@ -182,7 +182,7 @@ App identity
   `-journal` into staging, reads the copy in bounded batches that resume after a kill, and records a baseline. If Expo runs
   again, the importer looks for new tabs and visits and carries changed settings over only when the native
   value still matches the original. It does not mirror Expo deletions or send native changes back. Proof:
-  `crates/ardia-mobile-store/src/legacy.rs` tests and `ArdiaRuntimeTests/LegacyImportTests.swift` hold a live WAL
+  `crates/mobile-store/src/legacy.rs` tests and `ArdiaRuntimeTests/LegacyImportTests.swift` hold a live WAL
   connection open, import twice, reset a damaged native store, and compare bytes, inode, mtime and the folder listing.
 - The Expo pairing in `Sync/sync.json` is only read (`LegacySyncPairing.swift`). The device id, folder bookmark,
   subfolder and `chainSeen` carry over, and the existing sync key is reused until the next sync start seals it behind
@@ -196,9 +196,9 @@ App identity
 - Reinstalling the Expo build has to bring the user's data back, except the sync pairing (see above). Keep that true.
 
 Sync
-- The wire format matches the Mac exactly, including the iPhone's `pws:` writes. `ardia-mobile-sync` tests run every
+- The wire format matches the Mac exactly, including the iPhone's `pws:` writes. `mobile-sync` tests run every
   vector in both directions against the Mac's Rust engine and the TypeScript folder.
-- The clock lead rule is shared by Rust (`ardia-sync-merge/src/hlc.rs`, `scope.rs`) and TypeScript
+- The clock lead rule is shared by Rust (`sync-merge/src/hlc.rs`, `scope.rs`) and TypeScript
   (`packages/sync/src/hlc.ts`, `scope.ts`). A stamp more than `MOST_CLOCK_LEAD` (30 days) ahead of the local clock
   stays unapplied. The file becomes eligible for retry when the stamp enters range or the replica reloads.
   Malformed stamps wait until reload. The clock ignores both, and compaction drops tombstones stamped beyond
@@ -319,7 +319,7 @@ UI
   element's selector chain up to the child of `body`; Swift owns the Wider/Narrower ladder, the undo stack and
   persistence (`HiddenElementStore`, backed by the core's `hidden_elements` table). Selectors are ASCII, at most 512
   bytes and never contain braces, `;`, `<`, `>`, a backslash, a backtick, `@` or comment markers (`ElementZapSelector`, matching
-  `ardia-mobile-store`). Hiding injects one `<style>`; when page CSP drops it, matches get an important inline
+  `mobile-store`). Hiding injects one `<style>`; when page CSP drops it, matches get an important inline
   `display: none` and `data-ardia-zapped`. Private tabs apply saved rules but never write or clear them. Duo layouts
   leave the row out until the Duo surfaces host the zap bar. Hide, Undo and Show Hidden Items write through one serial
   chain per tab (`zapWrites`); the navigation read waits for it and rereads when an edit lands meanwhile, and a failed
@@ -337,7 +337,7 @@ UI
 
 Security (every external input is untrusted)
 - Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
-  in `ardia-omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`
+  in `omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`
   is blocked everywhere.
 - An unsigned `ardia://open` is external input. Unsigned links downgrade voice and Incognito to a plain search and
   never auto-submit, and cannot restore an archived tab or read the outbox. Private tabs refuse the `ardia:` scheme.
@@ -348,7 +348,7 @@ Security (every external input is untrusted)
   iPhone is locked.
 - Site icons come from the site itself (`FaviconLoader`), never a third party. The one exception is Google Docs,
   Sheets, Slides, Forms and Drawings: they share `docs.google.com`, so their icons come from Google's own image host,
-  `ssl.gstatic.com`, without cookies (`shared_hosts.rs` in `ardia-browsing-core`). `Favicon` takes `isPrivate` with no
+  `ssl.gstatic.com`, without cookies (`shared_hosts.rs` in `browsing`). `Favicon` takes `isPrivate` with no
   default. Incognito requests and stores no icon and shows one only if a regular tab already loaded it. The core sends
   `IconsUnlisted` after every history delete, and both phones then drop the stored icons `History.listed_icons` no
   longer lists. It must list every row that draws a `Favicon`, so add new kinds of rows there. Icons and
@@ -365,7 +365,7 @@ Security (every external input is untrusted)
   and a search switched to Incognito over a regular page. Keep that check out of `isShowingPrivate`, which also
   decides when Incognito downloads can be listed or removed.
 - Copied and shared page links, and links dragged out of Tabs, the library and search, lose their trackers through
-  `core.cleanLink` (`clean_url` in `crates/ardia-mobile`, the desktop's rule). `LinkPasteboard` takes only a
+  `core.cleanLink` (`clean_url` in `crates/mobile`, the desktop's rule). `LinkPasteboard` takes only a
   `CleanLink`. Files, links that aren't http or https, and links dragged from inside a web page (WebKit's own drag)
   stay as they are.
   A shared summary's title goes through `core.cleanLinkTitle`, which cleans it only when the whole title is an address.
@@ -386,7 +386,7 @@ always the replacement identity.
   agreement: a changed bundle id, app group, scheme, icon name or widget kind strands existing users' data, links,
   icons or placed widgets.
 - `spec/feature-matrix.json` and `scripts/parity-check.mjs` (Conventions CI) track Desktop ↔ iPhone ↔ Android feature,
-  setting, and command parity. When adding or wiring a mobile setting or capability through `crates/ardia-mobile`,
+  setting, and command parity. When adding or wiring a mobile setting or capability through `crates/mobile`,
   update its status in `spec/feature-matrix.json` and run `node scripts/parity-check.mjs`.
 - `scripts/release-ios <build> [--version] [--unsigned | --no-upload | --development [--lab]] [--no-default-browser]`
   takes the Expo script's arguments and runs its checks, plus the identity in every bundle, extension points,
@@ -397,7 +397,7 @@ always the replacement identity.
 - The built-in ad, tracker and cookie banner lists come from a `ContentRules` folder in the app bundle
   (`LiveServices.bundledListIds`). The Ardia target's `Stage Content Rules` build phase runs
   `scripts/stage-content-rules`, which builds the pinned uBlock Origin Lite rules with
-  `crates/ardia-app/resources/ubol-webkit.sh` (the Mac app's converter) and copies the `.rules` files of the lists it
+  `crates/app/resources/ubol-webkit.sh` (the Mac app's converter) and copies the `.rules` files of the lists it
   enables by default plus `annoyances-cookies`. A Release build fails without them, a Debug build warns, and without
   the folder Block Ads falls back to the few dozen hosts in `BuiltInBlockRules.swift`.
 - `ios-release.yml` archives only this app: its `app` input takes `native` and nothing else. `release.yml` passes only
@@ -476,7 +476,7 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   after the waiting page suites. The job fails unless as many tests passed as there are `@Test` declarations (#18388).
 - A page test shows its tab in a `PageWindow`. WebKit treats a web view outside a window as background work and may
   suspend its processes when the Mac is busy; the load then never ends, however long the test waits (#18388).
-  `scripts/gpui-invariants/iphone-pages-in-a-window.mjs` rejects a page suite or download test without one (#18473).
+  `scripts/invariants/iphone-pages-in-a-window.mjs` rejects a page suite or download test without one (#18473).
 - A test that needs WebKit to lose the page it kept answers WebKit only after the website data is gone, as
   `LosesKeptPage` does. A clear that merely starts at that moment can come too late, and then nothing is lost (#18388).
 - Intel and `x86_64` simulators are unsupported (arm64 slices only).

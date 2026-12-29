@@ -28,7 +28,7 @@ test("a CI script test only gives up when it is stuck, never because the compute
 });
 
 test("the stuck limit is longer than any wait a script under test ends by itself, and shorter than a test file may take", () => {
-  assert.ok(STUCK > 120_000, "gpui-linux-sticky.sh gives up on an unmount after 120 s and says so");
+  assert.ok(STUCK > 120_000, "linux-sticky.sh gives up on an unmount after 120 s and says so");
   const minutes = Number(read("scripts/ci/select-root-tests.mjs").match(/FILE_TIMEOUT_MS = (\d+) \* 60_000/)?.[1]);
   assert.ok(STUCK < minutes * 60_000, "or the whole file is stopped before the test can say what hangs");
 });

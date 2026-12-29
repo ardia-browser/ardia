@@ -3,15 +3,15 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { functionBody, matches, read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
-const HOME = "crates/ardia-app/tests/common/window_server.rs";
+const HOME = "crates/app/tests/common/window_server.rs";
 const APP_READS = {
-  "crates/ardia-app/src/hosted_input.rs": 1,
-  "crates/ardia-app/src/link_activation/mac/order.rs": 3,
-  "crates/ardia-app/src/meadow/macos.rs": 1,
-  "crates/ardia-app/src/pip_activation/macos.rs": 2,
-  "crates/ardia-app/src/scripting/mac.rs": 3,
-  "crates/ardia-engine/src/macos/pip/ArdiaPiPController+Swipe.mm": 1,
-  "crates/ardia-engine/src/macos/sheets/kept_panels.mm": 1,
+  "crates/app/src/hosted_input.rs": 1,
+  "crates/app/src/link_activation/mac/order.rs": 3,
+  "crates/app/src/meadow/macos.rs": 1,
+  "crates/app/src/pip_activation/macos.rs": 2,
+  "crates/app/src/scripting/mac.rs": 3,
+  "crates/engine/src/macos/pip/ArdiaPiPController+Swipe.mm": 1,
+  "crates/engine/src/macos/sheets/kept_panels.mm": 1,
   "third_party/gpui/gpui_macos/src/window.rs": 2,
 };
 const reads = (code, path) => (withoutComments(code, path).match(/\bordered(?:Windows|Index)\b/g) ?? []).length;

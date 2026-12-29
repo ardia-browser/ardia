@@ -90,7 +90,7 @@ function lab(t) {
   for (const folder of ["scripts/dev/agent", ".agent-check-tools/scripts/ci", "target"]) mkdirSync(join(repo, folder), { recursive: true });
   for (const one of ["film-macos-app", "film-linux-app", "deadline"]) cpSync(join(root, "scripts/dev/agent", one), join(repo, "scripts/dev/agent", one));
   cpSync(join(root, "scripts/lib/git-fetch"), join(repo, "scripts/lib/git-fetch"));
-  cpSync(join(root, "scripts/ci/gpui-cache-times.py"), join(repo, ".agent-check-tools/scripts/ci/gpui-cache-times.py"));
+  cpSync(join(root, "scripts/ci/cache-times.py"), join(repo, ".agent-check-tools/scripts/ci/cache-times.py"));
   const builder = `#!/bin/bash
 set -e
 echo "$(cat source) $*" >> "${dir}/builds"
@@ -113,7 +113,7 @@ done
 if [ -e "${dir}/read" ]; then mkdir -p "$CARGO_TARGET_DIR/debug"; echo "$CARGO_TARGET_DIR/debug/ardia: $(cat "${dir}/read")" > "$CARGO_TARGET_DIR/debug/ardia.d"; fi
 echo "==> ready: $2/Ardia.app"
 `;
-  writeFileSync(join(repo, "scripts/build/build-gpui-macos.sh"), builder, { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/build/macos.sh"), builder, { mode: 0o755 });
   writeFileSync(join(repo, "steady"), "steady");
   mkdirSync(join(repo, dirname(HEADER)), { recursive: true });
   writeFileSync(join(repo, HEADER), "calls 1\n");
@@ -186,7 +186,7 @@ test("a before build puts the film's commit back, also when it fails, and refuse
   writeFileSync(join(films.dir, "broken"), "");
   const failed = films.before();
   assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /build-gpui-macos\.sh .* failed with exit code/);
+  assert.match(failed.stderr, /macos\.sh .* failed with exit code/);
   assert.equal(existsSync(join(films.dir, "first/film-macos-app")), false, "a failed build keeps nothing");
   intact();
   rmSync(join(films.dir, "broken"));
@@ -527,7 +527,7 @@ test("an app that came out without a part the build can go on without is filmed 
 });
 
 test("the parts an app is checked for are the ones the build script goes on without", () => {
-  const builder = readFileSync(join(root, "scripts/build/build-gpui-macos.sh"), "utf8");
+  const builder = readFileSync(join(root, "scripts/build/macos.sh"), "utf8");
   const said = [...builder.matchAll(/warning: [^\n]*(?:could not be (?:built|prepared|compiled))[^\n]*/g)].map(([line]) => line);
   assert.equal(said.length, 4, `a new part that may be left out needs a line in film-macos-app's BUILT_WITHOUT: ${said.join("\n")}`);
   for (const part of ["Resources/ContentRules/", "Resources/HSTS/", "Resources/Extensions", "libardia_translate.dylib libardia_popovers.dylib"]) assert.ok(builder.includes(part), part);

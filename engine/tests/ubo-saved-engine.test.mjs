@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 import { OfflineError, patchedUblock } from "../../scripts/lib/ublock-pinned.mjs";
 
-const UBO_SCRIPT = new URL("../../crates/ardia-app/resources/ubo.sh", import.meta.url);
+const UBO_SCRIPT = new URL("../../crates/app/resources/ubo.sh", import.meta.url);
 const KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((part) => `selfie/staticArdia2${part}`);
 const CHOSEN = ["user-filters", "easylist", "https://lists.example.com/own.txt"];
 const plain = (value) => JSON.parse(JSON.stringify(value));

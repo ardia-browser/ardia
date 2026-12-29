@@ -23,7 +23,7 @@ export function repository(root = REPO) {
 }
 
 export const isKotlinTest = (path) => /\/src\/(?:test|androidTest)\w*\/.*\.kt$/.test(path);
-export const isSwiftTest = (path) => /\/Tests\/[^/]+\/.*\.swift$|^packages\/sync\/tests\/[^/]+\.swift$/.test(path);
+export const isSwiftTest = (path) => /\/Tests\/[^/]+\/.*\.swift$/.test(path);
 
 const matcher = (glob) => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\0").replace(/\*/g, "[^/]*").replace(/\0/g, ".*")}$`);
 
@@ -109,8 +109,7 @@ function rustTest(path, symbol, read) {
 function rustTestRuns(path, attributes, { read }) {
   if (/#\[ignore\b/.test(attributes)) return false;
   const crate = path.match(/^(crates\/[^/]+|third_party\/gpui\/[^/]+)\//)?.[1];
-  if (crate) return (read("Cargo.toml").match(/^members = \[([^\]]*)\]/m)?.[1] ?? "").includes(`"${crate}"`);
-  return path.startsWith("packages/core-rs/crates/") && /cargo nextest run[^\n]*--all-features/.test(read(".github/workflows/rust.yml"));
+  return !!crate && (read("Cargo.toml").match(/^members = \[([^\]]*)\]/m)?.[1] ?? "").includes(`"${crate}"`);
 }
 
 function nodeTestRuns(path, repo) {
@@ -125,7 +124,7 @@ function namedByARunner(path, repo) {
   if (/^(?:engine\/(?:linux|desktop|patches\/build)\/tests|engine\/chromium\/src\/chrome\/browser\/ardia\/tests)\/test_\w+\.py$/.test(path)) {
     return commandLines(repo).some((line) => line.includes("engine/scripts/linux-fixtures.sh"));
   }
-  const core = path.match(/^packages\/core-rs\/tests\/([\w-]+)\/test_\w+\.py$/)?.[1];
+  const core = path.match(/^crates\/import-core\/tests\/([\w-]+)\/test_\w+\.py$/)?.[1];
   if (core) return new RegExp(`(?:imports|start) ${core}\\b`).test(repo.read("scripts/ci/core-smoke.sh"));
   const folder = path.slice(0, path.indexOf("/tests/") + 7);
   const runners = repo.files.filter((file) => file !== path && file.startsWith(folder) && /(?:\/test_\w+\.py|\.rs)$/.test(file));

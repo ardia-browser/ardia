@@ -28,9 +28,9 @@ function fixture(t) {
   }
   cpSync(join(here, "..", "..", "lib"), join(repo, "scripts", "lib"), { recursive: true, filter: (path) => !path.endsWith(".test.mjs") });
   mkdirSync(join(repo, "scripts/build"), { recursive: true });
-  copyFileSync(join(here, "../../build/gpui-checks.sh"), join(repo, "scripts/build/gpui-checks.sh"));
+  copyFileSync(join(here, "../../build/check.sh"), join(repo, "scripts/check.sh"));
   writeFileSync(join(repo, "Cargo.toml"), "[workspace]\n");
-  for (const crate of ["ardia-ui", "ardia-state"]) {
+  for (const crate of ["ui", "state"]) {
     mkdirSync(join(repo, "crates", crate), { recursive: true });
     writeFileSync(join(repo, "crates", crate, "lib.rs"), "pub fn first() {}\n");
   }
@@ -44,8 +44,8 @@ function fixture(t) {
   const cargo = `#!/bin/bash
 mkdir -p "$CARGO_TARGET_DIR/debug" && : > "$CARGO_TARGET_DIR/CACHEDIR.TAG"
 echo "$AC_LOCKED_CARGO_SLOT|$CARGO_TARGET_DIR|$*" >> "${cargoLog}"
-cat crates/ardia-ui/lib.rs
-[ -z "$FAKE_CARGO_SLEEP" ] || { sleep "$FAKE_CARGO_SLEEP"; cat crates/ardia-ui/lib.rs; }
+cat crates/ui/lib.rs
+[ -z "$FAKE_CARGO_SLEEP" ] || { sleep "$FAKE_CARGO_SLEEP"; cat crates/ui/lib.rs; }
 [ -z "$FAKE_CARGO_ERROR" ] || { echo "$FAKE_CARGO_ERROR" >&2; exit 101; }
 `;
   program(join(bin, "ssh"), `#!/bin/bash
@@ -96,16 +96,16 @@ test("it checks the crates the branch changed, committed or not, and nothing whe
   assert.equal(nothing.status, 0, nothing.stderr);
   assert.match(nothing.stderr, /no crate changed since origin\/main/);
   assert.deepEqual(f.ssh(), [], "no Mac is asked for nothing");
-  f.edit("ardia-state", "pub fn committed() {}\n");
+  f.edit("state", "pub fn committed() {}\n");
   f.git("commit", "-q", "-a", "-m", "state");
-  f.edit("ardia-ui", "pub fn uncommitted() {}\n");
+  f.edit("ui", "pub fn uncommitted() {}\n");
   const both = f.check([], { AC_REMOTE_CHECK_HOSTS: "one" });
   assert.equal(both.status, 0, both.stderr);
   assert.match(both.stdout, /^pub fn uncommitted\(\) \{\}$/m, "the uncommitted edit is checked there");
-  assert.match(f.cargo()[0], /^cargo-check-1\|.*\/one\/ardia\/target\/agent-run-warm-check\|check --locked --tests --message-format=short -p ardia-test-features -p ardia-state -p ardia-ui$/);
-  const named = f.check(["-p", "ardia-ui", "--host", "one"]);
+  assert.match(f.cargo()[0], /^cargo-check-1\|.*\/one\/ardia\/target\/agent-run-warm-check\|check --locked --tests --message-format=short -p test-features -p state -p ui$/);
+  const named = f.check(["-p", "ui", "--host", "one"]);
   assert.equal(named.status, 0, named.stderr);
-  assert.match(f.cargo()[1], /-p ardia-test-features -p ardia-ui$/);
+  assert.match(f.cargo()[1], /-p test-features -p ui$/);
   const all = f.check(["-p", "all", "--host", "one"]);
   assert.equal(all.status, 0, all.stderr);
   assert.match(f.cargo()[2], /--message-format=short --workspace$/);
@@ -116,23 +116,23 @@ test("the next check writes only the files that differ, so cargo reuses the rest
   const home = f.mac("one");
   const kept = join(home, ".cache", "ardia-warm-check", "tree");
   const written = (crate) => statSync(join(kept, "crates", crate, "lib.rs"), { bigint: true }).mtimeNs;
-  f.edit("ardia-ui", "pub fn second() {}\n");
-  writeFileSync(join(f.repo, "crates", "ardia-ui", "new.rs"), "\n");
+  f.edit("ui", "pub fn second() {}\n");
+  writeFileSync(join(f.repo, "crates", "ui", "new.rs"), "\n");
   const first = f.check(["--host", "one"]);
   assert.equal(first.status, 0, first.stderr);
-  assert.ok(existsSync(join(kept, "crates", "ardia-ui", "new.rs")));
-  const before = { ui: written("ardia-ui"), state: written("ardia-state") };
-  f.edit("ardia-ui", "pub fn third() {}\n");
-  rmSync(join(f.repo, "crates", "ardia-ui", "new.rs"));
+  assert.ok(existsSync(join(kept, "crates", "ui", "new.rs")));
+  const before = { ui: written("ui"), state: written("state") };
+  f.edit("ui", "pub fn third() {}\n");
+  rmSync(join(f.repo, "crates", "ui", "new.rs"));
   writeFileSync(join(kept, "left-behind.txt"), "");
-  execFileSync("touch", [join(kept, "crates", "ardia-state", "lib.rs")]);
-  const touched = written("ardia-state");
+  execFileSync("touch", [join(kept, "crates", "state", "lib.rs")]);
+  const touched = written("state");
   const second = f.check(["--host", "one"]);
   assert.equal(second.status, 0, second.stderr);
   assert.match(second.stdout, /^pub fn third\(\) \{\}$/m);
-  assert.ok(written("ardia-ui") > before.ui, "the edited file is new to cargo");
-  assert.equal(written("ardia-state"), touched, "a file with the same content keeps its time, even one with a stale index entry");
-  assert.equal(existsSync(join(kept, "crates", "ardia-ui", "new.rs")), false);
+  assert.ok(written("ui") > before.ui, "the edited file is new to cargo");
+  assert.equal(written("state"), touched, "a file with the same content keeps its time, even one with a stale index entry");
+  assert.equal(existsSync(join(kept, "crates", "ui", "new.rs")), false);
   assert.equal(existsSync(join(kept, "left-behind.txt")), false);
   assert.equal(execFileSync("git", ["-C", join(home, "ardia"), "for-each-ref", "refs/agent-check"], { encoding: "utf8" }), "");
   assert.equal(execFileSync("ls", ["-A", join(home, ".cache", "ardia-agent-run")], { encoding: "utf8" }), "", "the run's own folder is gone");
@@ -145,16 +145,16 @@ test("the next check writes only the files that differ, so cargo reuses the rest
 test("a compiler error comes back with cargo's own status", options, (t) => {
   const f = fixture(t);
   f.mac("one");
-  const failed = f.check(["-p", "ardia-ui", "--host", "one"], { FAKE_CARGO_ERROR: "crates/ardia-ui/lib.rs:1:1: error[E0425]: cannot find value `x`" });
+  const failed = f.check(["-p", "ui", "--host", "one"], { FAKE_CARGO_ERROR: "crates/ui/lib.rs:1:1: error[E0425]: cannot find value `x`" });
   assert.equal(failed.status, 101, failed.stderr);
-  assert.match(failed.stderr, /^crates\/ardia-ui\/lib\.rs:1:1: error\[E0425\]/m);
+  assert.match(failed.stderr, /^crates\/ui\/lib\.rs:1:1: error\[E0425\]/m);
   assert.doesNotMatch(failed.stderr, /no build Mac/);
 });
 
 test("every SSH call after the first shares its connection, the push too, even with a space in the cache path", options, (t) => {
   const f = fixture(t);
   f.mac("one");
-  assert.equal(f.check(["-p", "ardia-ui"], { AC_REMOTE_CHECK_HOSTS: "one" }).status, 0);
+  assert.equal(f.check(["-p", "ui"], { AC_REMOTE_CHECK_HOSTS: "one" }).status, 0);
   const calls = f.ssh();
   assert.ok(calls.every((call) => call.includes(`ControlPath="${join(f.scratch, "a cache", "ardia-ssh", "one")}"`)), calls.join("\n"));
   for (const call of calls) assert.ok(call.startsWith("-F none ") || call.includes("ControlMaster=auto"), `reads the SSH config again: ${call}`);
@@ -165,7 +165,7 @@ test("it takes the first Mac with a free slot and says why it skipped the others
   const f = fixture(t);
   const [one, two] = [f.mac("one"), f.mac("two")];
   const pick = (extra) => {
-    const result = f.check(["-p", "ardia-ui", "--wait", "1"], extra);
+    const result = f.check(["-p", "ui", "--wait", "1"], extra);
     return { ...result, mac: result.stderr.match(/running it on (\w+)/)?.[1] };
   };
   assert.equal(pick().mac, "one");
@@ -203,31 +203,31 @@ test("it takes the first Mac with a free slot and says why it skipped the others
 
 test("without a build Mac it exits 75, names the way out and never runs cargo here", options, (t) => {
   const f = fixture(t);
-  const result = f.check(["-p", "ardia-ui"], { FAKE_DOWN: "one two" });
+  const result = f.check(["-p", "ui"], { FAKE_DOWN: "one two" });
   assert.equal(result.status, 75);
   assert.match(result.stderr, /skipped one: .*\n.*skipped two: /);
   assert.match(result.stderr, /Try again later, name a Mac with --host, or let CI do it: scripts\/dev\/agent\/run --ci/);
   assert.deepEqual(f.cargo(), []);
-  assert.equal(f.check(["-p", "ardia-ui", "--host", "one"], { FAKE_DOWN: "one" }).status, 75);
+  assert.equal(f.check(["-p", "ui", "--host", "one"], { FAKE_DOWN: "one" }).status, 75);
 });
 
 test("a check that outlasts --timeout is stopped there and gives its slot back", options, (t) => {
   const f = fixture(t);
   const home = f.mac("one");
-  const result = f.check(["-p", "ardia-ui", "--host", "one", "--timeout", "2"], { FAKE_CARGO_SLEEP: "30" });
+  const result = f.check(["-p", "ui", "--host", "one", "--timeout", "2"], { FAKE_CARGO_SLEEP: "30" });
   assert.equal(result.status, 75, result.stderr);
   assert.match(result.stderr, /it didn't end within 2s/);
   assert.equal(existsSync(join(home, "locks", "ac-cargo-check-1.holder")), false);
-  assert.equal(f.check(["-p", "ardia-ui", "--host", "one"]).status, 0, "the next check gets the slot and the checkout");
+  assert.equal(f.check(["-p", "ui", "--host", "one"]).status, 0, "the next check gets the slot and the checkout");
 });
 
 test("a check whose connection dropped still stops at --timeout, and frees the checkout and the slot", options, (t) => {
   const f = fixture(t);
   f.mac("one");
-  const cut = f.check(["-p", "ardia-ui", "--host", "one", "--timeout", "3"], { FAKE_CUT: "1", FAKE_CARGO_SLEEP: "300" });
+  const cut = f.check(["-p", "ui", "--host", "one", "--timeout", "3"], { FAKE_CUT: "1", FAKE_CARGO_SLEEP: "300" });
   assert.equal(cut.status, 75, cut.stderr);
   assert.match(cut.stderr, /lost touch with one/);
-  const next = f.check(["-p", "ardia-ui", "--host", "one", "--wait", "30"]);
+  const next = f.check(["-p", "ui", "--host", "one", "--wait", "30"]);
   assert.equal(next.status, 0, next.stderr);
   assert.equal(f.cargo().length, 2);
 });
@@ -237,10 +237,10 @@ test("a Mac whose kept checkout is in use counts as busy, even with a free cargo
   const [one] = [f.mac("one"), f.mac("two")];
   const kept = join(one, ".cache", "ardia-warm-check");
   mkdirSync(kept, { recursive: true });
-  const result = withKernelLock(join(kept, "lock"), () => f.check(["-p", "ardia-ui", "--wait", "1"]));
+  const result = withKernelLock(join(kept, "lock"), () => f.check(["-p", "ui", "--wait", "1"]));
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /running it on two/);
-  assert.match(f.check(["-p", "ardia-ui"]).stderr, /running it on one/, "it is ready again once the lock is free");
+  assert.match(f.check(["-p", "ui"]).stderr, /running it on one/, "it is ready again once the lock is free");
 });
 
 test("a Mac short on space gives up the kept build folder before it is skipped", { skip: process.platform !== "darwin" && "needs lsof and lockf" }, (t) => {
@@ -248,26 +248,26 @@ test("a Mac short on space gives up the kept build folder before it is skipped",
   const home = f.mac("one");
   const target = join(home, "ardia", "target", "agent-run-warm-check");
   const space = { AC_REMOTE_CHECK_HOSTS: "one", AC_REMOTE_CHECK_MIN_FREE_GB: "1000000", FAKE_FREE: "2000000" };
-  assert.equal(f.check(["-p", "ardia-ui"], space).status, 0);
+  assert.equal(f.check(["-p", "ui"], space).status, 0);
   writeFileSync(join(target, "from-the-first-check"), "");
-  const second = f.check(["-p", "ardia-ui"], { ...space, FAKE_FULL_WHILE_KEPT: "1" });
+  const second = f.check(["-p", "ui"], { ...space, FAKE_FULL_WHILE_KEPT: "1" });
   assert.equal(second.status, 0, second.stderr);
   assert.equal(existsSync(join(target, "from-the-first-check")), false);
-  assert.equal(f.check(["-p", "ardia-ui", "--host", "one"], { ARDIA_WARM_CHECK_FREE_GB: "1000000" }).status, 0);
+  assert.equal(f.check(["-p", "ui", "--host", "one"], { ARDIA_WARM_CHECK_FREE_GB: "1000000" }).status, 0);
   assert.equal(existsSync(target), false, "a run that leaves the disk short deletes the folder when it ends");
 });
 
 test("two checks on one Mac take turns in its checkout", options, async (t) => {
   const f = fixture(t);
   f.mac("one");
-  const args = ["-p", "ardia-ui", "--host", "one", "--wait", "30"];
-  f.edit("ardia-ui", "pub fn holder() {}\n");
+  const args = ["-p", "ui", "--host", "one", "--wait", "30"];
+  f.edit("ui", "pub fn holder() {}\n");
   const holder = spawn(join(f.repo, "scripts/dev/agent", "remote-check"), args, { cwd: f.repo, env: f.env({ FAKE_CARGO_SLEEP: "2" }) });
   let seen = "";
   const ended = new Promise((resolve) => holder.on("close", resolve));
   const building = new Promise((resolve) => holder.stdout.on("data", (chunk) => resolve((seen += chunk))));
   await Promise.race([building, ended]);
-  f.edit("ardia-ui", "pub fn waiter() {}\n");
+  f.edit("ui", "pub fn waiter() {}\n");
   const waiter = f.check(args);
   assert.equal(waiter.status, 0, waiter.stderr);
   assert.match(waiter.stdout, /waiter/);
@@ -277,7 +277,7 @@ test("two checks on one Mac take turns in its checkout", options, async (t) => {
 
 test("bad arguments stop before anything is sent", options, (t) => {
   const f = fixture(t);
-  for (const args of [["-p"], ["-p", "a b"], ["-p", "--all"], ["--host", "-oProxyCommand=x"], ["--wait", "soon"], ["--here", "-p", "ardia-ui"], ["other"]]) assert.equal(f.check(args).status, 64, args.join(" "));
+  for (const args of [["-p"], ["-p", "a b"], ["-p", "--all"], ["--host", "-oProxyCommand=x"], ["--wait", "soon"], ["--here", "-p", "ui"], ["other"]]) assert.equal(f.check(args).status, 64, args.join(" "));
   for (const args of [["--warm"], ["--host", "one", "--warm", "--artifact", "x"], ["--host", "one", "--warm", "--fail-on-revert", "scripts"]]) {
     const result = spawnSync(join(f.repo, "scripts/dev/agent", "run"), [...args, "--", "true"], { cwd: f.repo, env: f.env(), encoding: "utf8" });
     assert.equal(result.status, 64, result.stderr);

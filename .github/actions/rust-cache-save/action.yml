@@ -68,7 +68,7 @@ runs:
         python_cmd=python3
         if [ "${RUNNER_OS:-}" = Windows ]; then python_cmd=python; fi
         head_sha=$(git rev-parse HEAD 2>/dev/null || printf '%s' "${GITHUB_SHA:-}")
-        "$python_cmd" -I scripts/ci/gpui-cache-times.py record "$head_sha" "$TIMES_FILE" --crates "${SCOPED_CRATES:-}" &
+        "$python_cmd" -I scripts/ci/cache-times.py record "$head_sha" "$TIMES_FILE" --crates "${SCOPED_CRATES:-}" &
         pids+=($!)
         failed=0
         for pid in "${pids[@]}"; do

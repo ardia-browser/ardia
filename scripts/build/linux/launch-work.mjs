@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { displayLaunch, onPath, PACKAGED_BROWSER, resolveAppLayout, RUN_MARKER, seedSession, unpackPackage, watchProcessFamily } from "./smoke-gpui.mjs";
+import { displayLaunch, onPath, PACKAGED_BROWSER, resolveAppLayout, RUN_MARKER, seedSession, unpackPackage, watchProcessFamily } from "./smoke.mjs";
 
 const USAGE = `usage: node scripts/build/linux/launch-work.mjs (--app DIR | --package FILE) --out DIR [--launches N]
 
@@ -34,7 +34,7 @@ export const COUNTS = {
   },
   threadsJoined: {
     what: "threads the main thread joined",
-    look: "join() calls in crates/ardia-state/src/store.rs, crates/ardia-app/src/boot.rs and crates/ardia-app/src/coordinator/launch.rs",
+    look: "join() calls in crates/state/src/store.rs, crates/app/src/boot.rs and crates/app/src/coordinator/launch.rs",
     from: (call) => (call.startsWith('write(-1, "launch-work: join"') ? "" : undefined),
   },
 };

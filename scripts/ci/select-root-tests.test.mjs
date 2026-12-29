@@ -103,7 +103,7 @@ test("Checks scopes a local merge and push without a PR files API or a second ch
   check("pull_request", { pull_request: { head: { sha: base } } }, all);
   check("pull_request", { pull_request: { head: { sha }, changed_files: 3000 } }, all);
   const merge = git("rev-parse", "HEAD");
-  const translate = commit("crates/ardia-app/src/translate/test.js");
+  const translate = commit("crates/app/src/translate/test.js");
   check("push", { before: merge }, ["repo", "translate"]);
   const manifest = commit("third_party/gpui/Cargo.toml");
   check("push", { before: translate }, ["repo"]);
@@ -145,12 +145,12 @@ test("full runs and unavailable file lists plan ten shards", () => {
 });
 
 test("a PR changing any file the pipefail lint scans runs that lint, wherever the file sits", () => {
-  for (const file of ["engine/scripts/ci/commit-tables.sh", "engine/patches/build/env.sh", "scripts/dev/agent/guard-git", "crates/ardia-app/resources/ubo.sh", "engine/windows/toolchain.bash"]) {
+  for (const file of ["engine/scripts/ci/commit-tables.sh", "engine/patches/build/env.sh", "scripts/dev/agent/guard-git", "crates/app/resources/ubo.sh", "engine/windows/toolchain.bash"]) {
     const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
     assert.equal(full, false, file);
     assert.ok(globs.includes("tools/checks/lint-pipefail-readers.test.mjs"), file);
   }
-  for (const file of ["engine/scripts/ci/superseded_tables.py", "crates/ardia-app/src/lib.rs", "third_party/gpui/script.sh"]) {
+  for (const file of ["engine/scripts/ci/superseded_tables.py", "crates/app/src/lib.rs", "third_party/gpui/script.sh"]) {
     const { globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
     assert.ok(!globs.includes("tools/checks/lint-pipefail-readers.test.mjs"), file);
   }
@@ -310,7 +310,7 @@ test("a pull request that changes a file any root test names runs that test", ()
   const tracked = trackedFiles();
   const tests = rootTests();
   const sources = new Map(tests.map((testFile) => [testFile, testSource(testFile)]));
-  assert.ok(tests.length > 150 && tests.includes("tools/checks/gpui-invariants.test.mjs") && tests.includes("tools/checks/security/boundaries.test.mjs"));
+  assert.ok(tests.length > 150 && tests.includes("tools/checks/invariants.test.mjs") && tests.includes("tools/checks/security/boundaries.test.mjs"));
   const route = routing(tests, sources);
   const routes = new Map();
   const gaps = [];
@@ -329,12 +329,12 @@ test("a pull request that changes a file any root test names runs that test", ()
     gaps.push(...checksGaps(named.filter((file) => !fixtures.includes(file))).map((gap) => `${gap} though ${testFile} reads it`));
   }
   for (const [testFile, path] of [
-    ["tools/checks/gpui-invariants.test.mjs", ".github/land/gate.cjs"],
-    ["tools/checks/gpui-invariants.test.mjs", "tools/lint-rules/design-system.cjs"],
-    ["tools/checks/gpui-invariants.test.mjs", "tools/checks/gpui-invariants-baseline.json"],
+    ["tools/checks/invariants.test.mjs", ".github/land/gate.cjs"],
+    ["tools/checks/invariants.test.mjs", "tools/lint-rules/design-system.cjs"],
+    ["tools/checks/invariants.test.mjs", "tools/checks/invariants-baseline.json"],
     ["engine/scripts/op-coverage.test.mjs", "spec/engine/desktop-tab-ops.json"],
     ["scripts/release/preflight.test.mjs", "spec/data/official-plugins.json"],
-    ["engine/windows/tests/launch_features.test.mjs", "crates/ardia-engine/src/page_script.js"],
+    ["engine/windows/tests/launch_features.test.mjs", "crates/engine/src/page_script.js"],
   ]) {
     assert.ok(namedRepoFiles(testFile, sources.get(testFile), tracked).includes(path), `${testFile} still names ${path}`);
   }
@@ -349,13 +349,13 @@ test("a pull request that changes a root test or one of its checks runs this con
     return full || globs.includes(CONTRACT_TEST);
   };
   assert.deepEqual([...rootTests(), ...checks, "tools/checks/invariants/new.mjs"].filter((file) => !picks(file)), []);
-  assert.ok(!picks("scripts/build/gpui-checks.sh") && !picks("crates/ardia-ui/src/lib.rs"));
+  assert.ok(!picks("scripts/check.sh") && !picks("crates/ui/src/lib.rs"));
 });
 
 function scannedFiles(source, tracked) {
   const corpus = source.match(/const corpusPaths = tracked\(([^)]*)\)\s*\.filter\(\(path\) => \/(.+?)\/\.test\(path\)/);
   const appKit = source.match(/"ls-files", "-z", "--", ((?:"\*\.\w+",?\s*)+)\]/);
-  assert.ok(corpus && appKit, "tools/checks/gpui-invariants.test.mjs no longer scans the pub item corpus or AppKit sources the way this contract reads them");
+  assert.ok(corpus && appKit, "tools/checks/invariants.test.mjs no longer scans the pub item corpus or AppKit sources the way this contract reads them");
   const roots = [...corpus[1].matchAll(/"([^"]+)"/g)].map(([, root]) => root);
   const corpusExtension = new RegExp(corpus[2]);
   const appKitExtensions = [...appKit[1].matchAll(/"\*(\.\w+)"/g)].map(([, extension]) => extension);
@@ -363,8 +363,8 @@ function scannedFiles(source, tracked) {
     || appKitExtensions.some((extension) => file.endsWith(extension)));
 }
 
-test("a pull request that changes a file gpui-invariants scans without naming runs it", () => {
-  const testFile = "tools/checks/gpui-invariants.test.mjs";
+test("a pull request that changes a file invariants scans without naming runs it", () => {
+  const testFile = "tools/checks/invariants.test.mjs";
   const tracked = trackedFiles();
   const scanned = scannedFiles(readFileSync(testFile, "utf8"), tracked);
   for (const prefix of [["apps", "iphone"], ["apps", "android"], ["apps", "dashboard"], ["packages", "core"], ["scripts/dev", "agent"], ["extras", "plugins"]].map(([top, folder]) => `${top}/${folder}/`)) {
@@ -382,7 +382,7 @@ test("a pull request that changes a file gpui-invariants scans without naming ru
 test("a pull request that changes any PowerShell script runs the check that a process's path is read once (#19146)", () => {
   const scripts = trackedFiles().filter((file) => file.endsWith(".ps1"));
   assert.ok(scripts.includes("scripts/build/windows/keep-in-front.ps1") && scripts.some((file) => file.startsWith("scripts/dev/test-lab/")));
-  assert.deepEqual([...scripts, "scripts/dev/agent/new.ps1", "tools/new.psm1"].filter((file) => !picksFor(file)("tools/checks/gpui-invariants.test.mjs")), []);
+  assert.deepEqual([...scripts, "scripts/dev/agent/new.ps1", "tools/new.psm1"].filter((file) => !picksFor(file)("tools/checks/invariants.test.mjs")), []);
 });
 
 test("a pull request that changes anything the privacy host scan reads runs it", () => {
@@ -414,7 +414,7 @@ test("a pull request that changes any Python script runs the thread pool scan", 
     const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: [file] });
     assert.ok(full || globs.includes("scripts/python-pools.test.mjs"), file);
   }
-  assert.ok(!selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: ["scripts/build/linux/smoke-gpui.mjs"] }).globs.includes("scripts/python-pools.test.mjs"));
+  assert.ok(!selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: ["scripts/build/linux/smoke.mjs"] }).globs.includes("scripts/python-pools.test.mjs"));
 });
 
 test("a pull request that changes any script the hello scan reads runs it", () => {
@@ -456,13 +456,13 @@ test("a pull request that changes any file these scans read runs them", () => {
   for (const [testFile, narrow, samples] of [
     ["scripts/lib/ci-status-watchers.test.mjs", () => everything, ["scripts/dev/agent/ci-status-fixtures.mjs", "scripts/build/linux/reauth-check.test.mjs"]],
     ["scripts/lib/scratch-git.test.mjs", () => everything, ["tools/checks/conventions/conventions.test.mjs", "engine/windows/prebuilt_test.py", "engine/patches/build/tests/test_platform_tooling.py"]],
-    ["scripts/lib/packages.test.mjs", matching(/tracked\.filter\(\(name\) => \/(.+?)\/\.test\(name\)/), ["engine/engine-key.test.mjs", ".github/land/gate.cjs", "scripts/build/linux/smoke-gpui.mjs"]],
+    ["scripts/lib/packages.test.mjs", matching(/tracked\.filter\(\(name\) => \/(.+?)\/\.test\(name\)/), ["engine/engine-key.test.mjs", ".github/land/gate.cjs", "scripts/build/linux/smoke.mjs"]],
     ["scripts/build/linux/reauth-check.test.mjs", () => everything, ["scripts/password-edit-check.mjs", "scripts/dev/agent/warm-main-lib.mjs"]],
     ["scripts/release-notes-paths.test.mjs", matching(/filter\(\(file\) => \/(.+?)\/\.test\(file\)/), ["scripts/build/linux/package.py", ".github/workflows/kani.yml", "scripts/release/channel-test.sh"]],
     ["engine/scripts/fetch-ci-engine.test.mjs", (source) => {
       assert.ok(source.includes(python), "the Python scan reads other files now, so match runsPython to it");
       return (file) => file.endsWith(".py") || (/(^|\/)[^./]+$/.test(file) && statSync(file, { throwIfNoEntry: false })?.isFile() && /^#!.*python/.test(readFileSync(file, "utf8")));
-    }, ["scripts/build/linux/package.py", "engine/scripts/ci/bin/timeout", "crates/ardia-web-demo/"]],
+    }, ["scripts/build/linux/package.py", "engine/scripts/ci/bin/timeout", "crates/web-demo/"]],
   ]) {
     const source = readFileSync(testFile, "utf8");
     const scanned = listedBy(source).filter(narrow(source));
@@ -484,14 +484,14 @@ test("a pull request runs the scans that list folders or search text, and leaves
     ["scripts/ci/metal-toolchain.test.mjs", "scripts/release/new.sh", phrase("xcodebuild", "-downloadComponent", "MetalToolchain")],
     ["scripts/lib/cargo-path.test.mjs", "apps/ios/scripts/new", 'PATH="$HOME/.cargo/bin:$PATH"'],
     ["scripts/lib/cargo-path.test.mjs", "scripts/build/windows/new.ps1", '$env:USERPROFILE\\.cargo\\bin'],
-    ["scripts/lib/cargo-path.test.mjs", "packages/core-rs/scripts/new.sh", 'rustup target add "$target"'],
-    ["scripts/release/sparkle-key.test.mjs", "crates/ardia-app/build.rs", ["sign", "update"].join("_")],
+    ["scripts/lib/cargo-path.test.mjs", "scripts/mobile/new.sh", 'rustup target add "$target"'],
+    ["scripts/release/sparkle-key.test.mjs", "crates/app/build.rs", ["sign", "update"].join("_")],
   ]) {
     assert.ok(picksFor(file, () => text ?? "")(testFile), `${file} runs ${testFile}`);
     if (text) assert.ok(!picksFor(file, () => "")(testFile), `${file} without that text leaves out ${testFile}`);
   }
   const scans = ["lib/ci-status-watchers", "lib/scratch-git", "lib/packages", "build/linux/reauth-check", "release-notes-paths", "engine/fetch-ci-engine", "lib/git-fetch", "dev/symbols/build-versions", "ci/app-types", "dev/agent/run", "ci/metal-toolchain", "lib/cargo-path", "release/sparkle-key"].map((name) => `scripts/${name}.test.mjs`);
-  for (const file of ["crates/ardia-ui/src/lib.rs", "crates/ardia-app/Cargo.toml", "third_party/gpui/gpui/src/window.rs", "apps/ios/App/New.swift", "apps/android/app/src/main/New.kt"]) {
+  for (const file of ["crates/ui/src/lib.rs", "crates/app/Cargo.toml", "third_party/gpui/gpui/src/window.rs", "apps/ios/App/New.swift", "apps/android/app/src/main/New.kt"]) {
     assert.deepEqual(scans.filter(picksFor(file, () => "")), [], file);
   }
   const sparkle = "scripts/release/sparkle-key.test.mjs";
@@ -577,7 +577,7 @@ test("the plan counts the tests picked by a changed file's text though its check
 });
 
 test("the named-path contract reads literal, relative and folder paths and flags each gap", () => {
-  const testFile = "tools/checks/gpui-invariants.test.mjs";
+  const testFile = "tools/checks/invariants.test.mjs";
   const tracked = ["tools/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg", "tools/checks/a-baseline.json", "spec/x/one.md", "spec/x/two.md", "spec/y.md", "notes/b.txt", "README.md"];
   const source = 'read("tools/brand/ardia/source/app-icon.svg"); read(`apps/site/src/assets/app-icon.svg`); import x from "./a-baseline.json"; files(\'spec/x\'); read(`${dir}/y.md`); "spec/*.md"; "README.md"; "notes"';
   assert.deepEqual(namedRepoFiles(testFile, source, tracked), [
@@ -599,7 +599,7 @@ test("the named-path contract reads literal, relative and folder paths and flags
   assert.equal(namesFile(new Set(["spec/engine/build"]), "spec/engine/build.md"), false);
 });
 
-test("the gpui-invariants scan contract follows the test's own corpus roots and extensions", () => {
+test("the invariants scan contract follows the test's own corpus roots and extensions", () => {
   const tracked = ["apps/ios/App.swift", "apps/ios/logo.png", "infra/tool.swift", "infra/x.ts", "crates/a/src/lib.rs", "spec/x.md"];
   const source = 'const corpusPaths = tracked("crates", "apps")\n    .filter((path) => /\\.(?:rs|swift)$/.test(path) && ok);\nexecFileSync("git", ["ls-files", "-z", "--", "*.rs", "*.swift"])';
   assert.deepEqual(scannedFiles(source, tracked), ["apps/ios/App.swift", "infra/tool.swift", "crates/a/src/lib.rs"]);
@@ -612,7 +612,7 @@ test("Checks plans scoped shards from the same test sources the run reads", () =
 });
 
 test("a check in its own file counts for the test that runs it", () => {
-  const testFile = "tools/checks/gpui-invariants.test.mjs";
+  const testFile = "tools/checks/invariants.test.mjs";
   const checks = globSync("tools/checks/invariants/*.mjs").map((file) => file.replace(/\\/g, "/"));
   assert.ok(checks.length > 0);
   const named = namedPaths(testFile, testSource(testFile));
@@ -623,7 +623,7 @@ test("a check in its own file counts for the test that runs it", () => {
   }
   assert.ok(named.has("scripts/lib/gpui-source.mjs") && !named.has("lib/gpui-source.mjs"), "a path in a check is relative to the check's own folder");
   assert.match(readFileSync("scripts/ci/select-root-tests.mjs", "utf8"), /macSkipLeftOut\(file, testSource\(file\), reason\)/);
-  assert.equal(testSource("scripts/build/gpui-checks.test.mjs"), readFileSync("scripts/build/gpui-checks.test.mjs", "utf8"));
+  assert.equal(testSource("scripts/check.test.mjs"), readFileSync("scripts/check.test.mjs", "utf8"));
   const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
   assert.ok(steps[0].with["sparse-checkout"].split("\n").includes("/tools/checks/invariants/*.mjs"), "the job that plans the shards can't read those checks");
 });
@@ -793,12 +793,12 @@ test("ordinary crate edits run the fast embed test without the full workflow-pat
   const tests = rootTests();
   const sources = new Map(tests.map((testFile) => [testFile, readFileSync(testFile, "utf8")]));
   const route = routing(tests, sources);
-  for (const file of ["crates/ardia-ui/src/sidebar/row.rs", "crates/ardia-state/src/tabs.rs", "crates/ardia-omnibox/src/lib.rs"]) {
+  for (const file of ["crates/ui/src/sidebar/row.rs", "crates/state/src/tabs.rs", "crates/omnibox/src/lib.rs"]) {
     const picked = route(file);
     assert.ok(picked.includes("scripts/ci/workflow-embeds.test.mjs"), `${file} runs workflow-embeds.test.mjs`);
     assert.ok(!picked.includes("scripts/ci/workflow-paths.test.mjs"), `${file} skips workflow-paths.test.mjs`);
   }
-  for (const file of ["Cargo.toml", "crates/ardia-ui/Cargo.toml", ".github/workflows/gpui.yml", "scripts/lib/cargo-path.sh", "scripts/build/linux/build-gpui.sh", "scripts/dev/agent/locked"]) {
+  for (const file of ["Cargo.toml", "crates/ui/Cargo.toml", ".github/workflows/gpui.yml", "scripts/lib/cargo-path.sh", "scripts/build/linux/build.sh", "scripts/dev/agent/locked"]) {
     assert.ok(route(file).includes("scripts/ci/workflow-paths.test.mjs"), `${file} runs workflow-paths.test.mjs`);
   }
 });
@@ -821,10 +821,10 @@ test("a pull request runs the Mac-only tests it changes or whose scripts it chan
   }
   assert.ok(picked("scripts/release/feed.sh").includes("scripts/release/feed-sh.test.mjs"));
   assert.ok(picked("scripts/build/dev-hot").includes("scripts/build/dev-hot.test.mjs"));
-  assert.ok(picked("packages/core-rs/scripts/build-xcframework.sh").includes("scripts/lib/cargo-path.test.mjs"), "a file named outside the script folders counts too");
+  assert.ok(picked("scripts/mobile/build-core.sh").includes("scripts/lib/cargo-path.test.mjs"), "a file named outside the script folders counts too");
   assert.ok(picked("engine/prebuilt/macos-arm64.tsv").includes("engine/tests/engine-match.test.mjs"));
   assert.ok(picked("engine/core/src/ardia/core/ac_video_upscaling.mm").includes("engine/tests/video-upscaling.test.mjs"));
-  for (const file of ["scripts/release/README.md", "crates/ardia-ui/src/lib.rs", "scripts/ci/promises.test.mjs", "scripts/lib/new.test.mjs"]) assert.deepEqual(picked(file), [], file);
+  for (const file of ["scripts/release/README.md", "crates/ui/src/lib.rs", "scripts/ci/promises.test.mjs", "scripts/lib/new.test.mjs"]) assert.deepEqual(picked(file), [], file);
   const all = picked(".github/workflows/macos-scripts.yml");
   assert.ok(all.length > 25);
   assert.deepEqual(macTestFiles({ changedFiles: null, sources }), all, "an unreadable diff runs them all");

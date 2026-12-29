@@ -23,7 +23,7 @@ const SHA = "a".repeat(40);
 const ALL = Object.values(JOBS).flatMap(({ checks }) => checks);
 
 const SCOPE = {
-  ...Object.fromEntries(Object.values(JOBS).flatMap(({ reads }) => reads).map((name) => [name, name.startsWith("run_") ? "true" : "ardia-ui"])),
+  ...Object.fromEntries(Object.values(JOBS).flatMap(({ reads }) => reads).map((name) => [name, name.startsWith("run_") ? "true" : "ui"])),
   full: "false", linux_shards: "[1,2]", planner_tests_full: "false", windows_tests: "focused", windows_refresh: "false",
 };
 
@@ -122,10 +122,10 @@ test("reports are compared again unless one green run already compared both", ()
   assert.deepEqual([noMac.reports_verified, noMac.linux_reports_run, noMac.macos_reports_run], [undefined, undefined, undefined]);
 });
 
-const FULL = { ...SCOPE, full: "true", planner_tests_full: "true", linux_crates_csv: "ardia-app,ardia-ui" };
+const FULL = { ...SCOPE, full: "true", planner_tests_full: "true", linux_crates_csv: "app,ui" };
 
 test("a job reruns when main added a crate that widens what it covers", () => {
-  const widened = { ...SCOPE, linux_crates_csv: "ardia-new,ardia-ui" };
+  const widened = { ...SCOPE, linux_crates_csv: "ardia-new,ui" };
   const outputs = decide([suite(10)], { scope: widened });
   assert.deepEqual(started(outputs, widened), ["linux", "linux-shards"], "the earlier Linux run never built ardia-new");
   assert.equal(outputs.macos_reports_run, "10");

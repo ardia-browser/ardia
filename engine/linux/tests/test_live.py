@@ -101,8 +101,8 @@ class LiveServiceTests(unittest.TestCase):
 
     def test_native_fixed_requests_match_the_shared_provider_contract(self):
         native = json.loads(run(self, [self.tool, '--contract'])) if self.tool is not None else cpp_contract()
-        state_live = REPO / 'crates/ardia-state/src/live'
-        app_live = REPO / 'crates/ardia-app/src/live'
+        state_live = REPO / 'crates/state/src/live'
+        app_live = REPO / 'crates/app/src/live'
         github = (state_live / 'github.rs').read_text()
         documents = (state_live / 'documents.rs').read_text()
         sources = (app_live / 'sources.rs').read_text()

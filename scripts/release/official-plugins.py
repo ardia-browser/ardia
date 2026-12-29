@@ -503,7 +503,7 @@ def history_check(pin, history_path, upcoming=None):
             continue
         fetched_era = (
             git("cat-file", "-e", f"{tag}:{FETCHED_ERA_MARKER}").returncode == 0
-            or git("grep", "-q", "-F", '"$stages/gpui-archive.sh"', tag, "--", "scripts/release/release.sh", "scripts/release.sh").returncode == 0
+            or git("grep", "-q", "-F", '"$stages/archive.sh"', tag, "--", "scripts/release/release.sh", "scripts/release.sh").returncode == 0
         )
         problems.extend(history_problems(tag, pinned, known, current, fetched_era))
     if problems:

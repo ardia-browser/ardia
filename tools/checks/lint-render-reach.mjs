@@ -26,10 +26,10 @@ const allowPath = "tools/lint-rules/reach-allow.txt";
 const rootName = /^(render|render_root|open_(\w+_)?window(_\w+)?)$/;
 const uiParameter = /^&\s*(?:'\w+\s+)?(?:mut\s+)?(?:gpui::)?(?:App|Window|Context<.*>)$/s;
 const keepsReceiver = /^(?!.*\.\s*(?:map|and_then|zip|then|then_some)\s*\().*\.\s*(?:filter|inspect|take_if)\s*$/s;
-const hostImplementation = "crates/ardia-app/src/coordinator/ui_host.rs";
-const mainThreadType = "crates/ardia-app#AppCoordinator";
+const hostImplementation = "crates/app/src/coordinator/ui_host.rs";
+const mainThreadType = "crates/app#AppCoordinator";
 const sharedHelpers =
-  /^crates\/(ardia-fs\/src|ardia-state\/src\/persistence|ardia-sync\/src\/store\/durable|ardia-app\/src\/(state_files|private_folder|secrets|os_secrets|spawn|plugins\/(secrets|folders|os_fs)))[/.]/;
+  /^crates\/(fs\/src|state\/src\/persistence|sync\/src\/store\/durable|app\/src\/(state_files|private_folder|secrets|os_secrets|spawn|plugins\/(secrets|folders|os_fs)))[/.]/;
 const maxCandidates = 4;
 const standardMethods = new Set(
   "all any append apply as_bytes as_mut as_ref as_str borrow borrow_mut build bytes call chars clear clone close cloned collect contains contains_key copied count default drain drop entry enter eq err exists expect extend filter find finish first flush fmt from get get_mut get_or_init hash id insert into is_empty is_file is_dir is_none is_some iter iter_mut join key keys kill last len load lock map metadata name new next notify ok open output parse path pop position push read recv remove replace reset resize retain run seek send set size sort spawn split start state status stop store swap sync take text then title to_string trim try_lock update url value values wait wake with write".split(" "),

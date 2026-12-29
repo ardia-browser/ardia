@@ -102,7 +102,7 @@ test("the smoke step runs exactly the checks its job names, and refuses to pass 
     sudo() { cat >/dev/null; }
     openssl() { echo fixture; }
     timeout() {
-      case "$*" in *reauth-check*) echo reauth ;; *location-check*) echo location ;; *smoke-gpui*) echo smoke ;; esac >>"$RUNNER_TEMP/ran"
+      case "$*" in *reauth-check*) echo reauth ;; *location-check*) echo location ;; *smoke*) echo smoke ;; esac >>"$RUNNER_TEMP/ran"
       [[ "$*" != *"$FAILS"* ]]
     }
   `;

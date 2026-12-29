@@ -139,7 +139,7 @@ but keeps the last Incognito tab open: closing it ends Incognito, which deletes 
 ## Finding a download's file
 
 A Downloads row finds its file by name, then size, then the time it was made (`saved_file` in
-`crates/ardia-mobile-store/src/downloads.rs`, shared with the iPhone). The size counts only if every listed row with that
+`crates/mobile-store/src/downloads.rs`, shared with the iPhone). The size counts only if every listed row with that
 name has the same number in `received_bytes` and `expected_bytes`. Two rare cases are accepted (#17898), since telling them
 apart would need a new saved field:
 
@@ -156,7 +156,7 @@ page (#15935).
 ## Deleting a site from History
 
 "Delete All Visits to This Site" deletes every page whose host is the one the row shows, in all Spaces: `www.`, http or
-https and the port make no difference, and other subdomains stay (`urls_of_site` in `crates/ardia-mobile-store`).
+https and the port make no difference, and other subdomains stay (`urls_of_site` in `crates/mobile-store`).
 `deleteUrls` takes exact addresses and is only for removals that come from sync (#16480).
 
 ## System entry points

@@ -1,6 +1,6 @@
-# ardia-mobile (Android)
+# mobile (Android)
 
-The Gradle library the Android app links to reach the shared Rust core in `crates/ardia-mobile`.
+The Gradle library the Android app links to reach the shared Rust core in `crates/mobile`.
 
 - `core/jniLibs/<abi>/libardia_mobile.so`: the core for `arm64-v8a` and `x86_64`, built with the `mobile` cargo
   profile, 16 KB page aligned, with a SONAME. AGP strips them when it packages the app.
@@ -8,7 +8,7 @@ The Gradle library the Android app links to reach the shared Rust core in `crate
   through JNA. `Core.close` and `EventStream.close` are `shutdown()` and `stop()` in Kotlin, because every UniFFI
   object already has `close()` to free its handle.
 - `src/main/kotlin/com/ardia/mobile/ValidUnicode.kt`: replaces an unpaired surrogate with U+FFFD. UniFFI's Kotlin throws
-  on one, so `ardia-uniffi-bindgen` puts this call in the single converter every string passes through, and fails the
+  on one, so `uniffi-bindgen` puts this call in the single converter every string passes through, and fails the
   build if a UniFFI update changes that converter. Callers don't clean text for this themselves.
 - `src/main/kotlin/com/ardia/mobile/kit`: `EventStream.asFlow()` and `LogcatCoreLogger`.
 

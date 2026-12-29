@@ -35,6 +35,7 @@ pub(super) fn opening_order<'a>(
         .iter()
         .filter_map(|id| state.window(id.as_str()))
         .map(|window| window.as_ref())
+        .filter(|window| opens_last.is_none() || window.kind.has_tabs())
         .collect();
     windows.sort_by_key(|window| opens_last == Some(&window.id));
     windows

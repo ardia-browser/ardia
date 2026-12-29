@@ -67,6 +67,8 @@ import com.ardia.design.Monogram
 import com.ardia.design.ProfileLook
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,8 +78,16 @@ class SearchWidgetUpgradeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val provider = ComponentName(context, SearchWidgetReceiver::class.java)
-        for (id in AppWidgetManager.getInstance(context).getAppWidgetIds(provider)) {
-            SearchWidgetStyleStore.initialize(context, id)
+        val pending = goAsync()
+        val app = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                for (id in AppWidgetManager.getInstance(app).getAppWidgetIds(provider)) {
+                    SearchWidgetStyleStore.initialize(app, id)
+                }
+            } finally {
+                pending.finish()
+            }
         }
     }
 }
@@ -97,14 +107,18 @@ object ArdiaWidgets {
         val ids = runCatching {
             AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, SearchWidgetReceiver::class.java))
         }.getOrDefault(IntArray(0))
-        for (id in ids) publishSearch(context, id)
+        for (id in ids) {
+            if (!publishSearch(context, id)) SearchWidgetRetry.enqueue(context, id)
+        }
     }
 
-    fun isSearchWidget(context: Context, appWidgetId: Int): Boolean =
-        appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && runCatching {
+    internal fun lookupSearchWidget(context: Context, appWidgetId: Int): Boolean =
+        appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
             AppWidgetManager.getInstance(context).getAppWidgetInfo(appWidgetId)?.provider ==
-                ComponentName(context, SearchWidgetReceiver::class.java)
-        }.getOrDefault(false)
+            ComponentName(context, SearchWidgetReceiver::class.java)
+
+    fun isSearchWidget(context: Context, appWidgetId: Int): Boolean =
+        runCatching { lookupSearchWidget(context, appWidgetId) }.getOrDefault(false)
 
     suspend fun publishSearch(context: Context, appWidgetId: Int): Boolean = withContext(Dispatchers.Default) {
         if (!isSearchWidget(context, appWidgetId)) return@withContext false

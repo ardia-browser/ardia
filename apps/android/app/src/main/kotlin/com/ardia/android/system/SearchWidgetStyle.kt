@@ -1,14 +1,19 @@
 package com.ardia.android.system
 
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.ardia.android.R
 import java.util.UUID
-import java.util.WeakHashMap
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import org.json.JSONException
 import org.json.JSONObject
 
 enum class SearchWidgetIconStyle(val key: String, @param:StringRes val label: Int) {
@@ -183,31 +188,68 @@ data class SearchWidgetStyle(
     }
 }
 
-object SearchWidgetStyleStore {
-    private const val PREFERENCES = "ardia-search-widget"
+internal class WidgetRecords(private val file: File) {
+    private val records = MutableStateFlow(load())
+    val all: Map<String, String> get() = records.value
+    val unsaved = mutableSetOf<Int>()
 
-    private fun preferences(context: Context): SharedPreferences =
-        (context.applicationContext ?: context).getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    private fun load(): Map<String, String> {
+        if (!file.exists()) return emptyMap()
+        return try {
+            val json = JSONObject(file.readText())
+            json.keys().asSequence().associateWith { json.getString(it) }
+        } catch (_: JSONException) {
+            emptyMap()
+        } catch (_: IOException) {
+            emptyMap()
+        }
+    }
+
+    fun styles(key: String) = records.map { SearchWidgetStyle.fromJson(it[key]) }
+
+    fun save(keepDraft: Boolean = false, change: MutableMap<String, String>.() -> Unit): Boolean {
+        val next = all.toMutableMap().apply(change)
+        val temp = File(file.parentFile, file.name + ".tmp")
+        return try {
+            temp.outputStream().use { stream ->
+                stream.write(JSONObject(next).toString().toByteArray())
+                stream.fd.sync()
+            }
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            records.value = next
+            true
+        } catch (_: IOException) {
+            if (keepDraft) records.value = next
+            false
+        }
+    }
+}
+
+object SearchWidgetStyleStore {
+    private var store: WidgetRecords? = null
+
+    @Synchronized
+    private fun records(context: Context): WidgetRecords =
+        store ?: WidgetRecords(File(context.noBackupFilesDir, "search-widgets.json")).also { store = it }
 
     private fun key(appWidgetId: Int): String = "widget_$appWidgetId"
 
     fun contains(context: Context, appWidgetId: Int): Boolean =
-        preferences(context).contains(key(appWidgetId))
+        records(context).all.containsKey(key(appWidgetId))
 
     fun read(context: Context, appWidgetId: Int): SearchWidgetStyle =
-        SearchWidgetStyle.fromJson(preferences(context).getString(key(appWidgetId), null))
+        SearchWidgetStyle.fromJson(records(context).all[key(appWidgetId)])
 
     private const val PENDING = "pending_"
 
     private const val FALLBACK = "fallback_"
     private const val NORMAL = "normal_"
-    private val uncommitted = WeakHashMap<SharedPreferences, MutableSet<Int>>()
 
     fun recover(context: Context) {
-        for (id in recoveryIds(preferences(context))) SearchWidgetRetry.enqueue(context, id)
+        for (id in recoveryIds(records(context))) SearchWidgetRetry.enqueue(context, id)
     }
 
-    internal fun recoveryIds(prefs: SharedPreferences): Set<Int> =
+    internal fun recoveryIds(prefs: WidgetRecords): Set<Int> =
         prefs.all.keys.mapNotNullTo(mutableSetOf()) { key ->
             when {
                 key.startsWith(PENDING) -> key.removePrefix(PENDING).toIntOrNull()
@@ -217,26 +259,29 @@ object SearchWidgetStyleStore {
         }
 
     fun recordFallback(context: Context, id: Int, token: String) =
-        recordFallback(preferences(context), id, token) { ArdiaWidgets.isSearchWidget(context, id) }
+        recordFallback(records(context), id, token) { ArdiaWidgets.isSearchWidget(context, id) }
 
     @Synchronized
-    internal fun recordFallback(prefs: SharedPreferences, id: Int, token: String, isBound: () -> Boolean): Boolean =
-        isBound() && prefs.edit().putString(FALLBACK + id, token).remove(NORMAL + id).commit()
+    internal fun recordFallback(prefs: WidgetRecords, id: Int, token: String, isBound: () -> Boolean): Boolean =
+        isBound() && prefs.save {
+            put(FALLBACK + id, token)
+            remove(NORMAL + id)
+        }
 
     fun submitFallback(context: Context, id: Int, token: String): Boolean =
-        submitFallback(preferences(context), id, token) { ArdiaWidgets.publishInitialSearch(context, id) }
+        submitFallback(records(context), id, token) { ArdiaWidgets.publishInitialSearch(context, id) }
 
     @Synchronized
-    internal fun submitFallback(prefs: SharedPreferences, id: Int, token: String, publish: () -> Boolean): Boolean {
-        val active = prefs.getString(FALLBACK + id, null)
+    internal fun submitFallback(prefs: WidgetRecords, id: Int, token: String, publish: () -> Boolean): Boolean {
+        val active = prefs.all[FALLBACK + id]
         if (active != null && active != token) return false
-        if (prefs.getString(NORMAL + id, null) == token) return true
+        if (prefs.all[NORMAL + id] == token) return true
         return active == token && publish()
     }
 
     @Synchronized
     fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): SearchWidgetSaveResult {
-        val prefs = preferences(context)
+        val prefs = records(context)
         val result = update(prefs, appWidgetId, { ArdiaWidgets.isSearchWidget(context, appWidgetId) }, change)
         if (result == SearchWidgetSaveResult.Saved) SearchWidgetRetry.enqueue(context, appWidgetId, replace = true)
         return result
@@ -244,93 +289,92 @@ object SearchWidgetStyleStore {
 
     @Synchronized
     fun ensureSaved(context: Context, appWidgetId: Int): Boolean {
-        val prefs = preferences(context)
+        val prefs = records(context)
         return ensureSaved(prefs, appWidgetId) { ArdiaWidgets.isSearchWidget(context, appWidgetId) }
     }
 
     @Synchronized
-    internal fun ensureSaved(prefs: SharedPreferences, appWidgetId: Int, isBound: () -> Boolean): Boolean {
-        if (uncommitted[prefs]?.contains(appWidgetId) != true) return true
+    internal fun ensureSaved(prefs: WidgetRecords, appWidgetId: Int, isBound: () -> Boolean): Boolean {
+        if (appWidgetId !in prefs.unsaved) return true
         return update(prefs, appWidgetId, isBound) { it } != SearchWidgetSaveResult.Failed
     }
 
     @Synchronized
     internal fun update(
-        prefs: SharedPreferences,
+        prefs: WidgetRecords,
         appWidgetId: Int,
         isBound: () -> Boolean,
         change: (SearchWidgetStyle) -> SearchWidgetStyle,
     ): SearchWidgetSaveResult {
         if (!isBound()) return SearchWidgetSaveResult.Unchanged
         val key = key(appWidgetId)
-        val latest = SearchWidgetStyle.fromJson(prefs.getString(key, null))
+        val latest = SearchWidgetStyle.fromJson(prefs.all[key])
         val next = change(latest).normalized
-        val retryNeeded = uncommitted[prefs]?.contains(appWidgetId) == true
+        val retryNeeded = appWidgetId in prefs.unsaved
         if (next == latest && !retryNeeded) return SearchWidgetSaveResult.Unchanged
-        val committed = prefs.edit()
-            .putString(key, next.toJson())
-            .putString(PENDING + appWidgetId, UUID.randomUUID().toString())
-            .commit()
+        val committed = prefs.save(keepDraft = true) {
+            put(key, next.toJson())
+            put(PENDING + appWidgetId, UUID.randomUUID().toString())
+        }
         if (committed) {
-            uncommitted[prefs]?.remove(appWidgetId)
+            prefs.unsaved.remove(appWidgetId)
             return SearchWidgetSaveResult.Saved
         }
-        uncommitted.getOrPut(prefs) { mutableSetOf() }.add(appWidgetId)
+        prefs.unsaved.add(appWidgetId)
         return SearchWidgetSaveResult.Failed
     }
 
     internal data class Snapshot(val style: SearchWidgetStyle, val version: String?, val fallback: String?)
 
-    internal fun snapshot(context: Context, id: Int) = snapshot(preferences(context), id)
+    internal fun snapshot(context: Context, id: Int) = snapshot(records(context), id)
 
     @Synchronized
-    internal fun snapshot(prefs: SharedPreferences, id: Int): Snapshot {
+    internal fun snapshot(prefs: WidgetRecords, id: Int): Snapshot {
         val values = prefs.all
         return Snapshot(
-            SearchWidgetStyle.fromJson(values[key(id)] as? String),
-            values[PENDING + id]?.toString(),
-            values[FALLBACK + id] as? String,
+            SearchWidgetStyle.fromJson(values[key(id)]),
+            values[PENDING + id],
+            values[FALLBACK + id],
         )
     }
 
     internal fun submit(context: Context, id: Int, snapshot: Snapshot, publish: () -> Unit): Boolean =
-        submit(preferences(context), id, snapshot, publish)
+        submit(records(context), id, snapshot, publish)
 
     @Synchronized
-    internal fun submit(prefs: SharedPreferences, id: Int, expected: Snapshot, publish: () -> Unit): Boolean {
-        if (snapshot(prefs, id) != expected) return false
+    internal fun submit(prefs: WidgetRecords, id: Int, expected: Snapshot, publish: () -> Unit): Boolean {
+        if (id in prefs.unsaved || snapshot(prefs, id) != expected) return false
         publish()
         if (expected.version != null || expected.fallback != null) {
-            val edit = prefs.edit().remove(PENDING + id).remove(FALLBACK + id)
-            if (expected.fallback != null) edit.putString(NORMAL + id, expected.fallback)
-            edit.apply()
+            return prefs.save {
+                remove(PENDING + id)
+                remove(FALLBACK + id)
+                if (expected.fallback != null) put(NORMAL + id, expected.fallback)
+            }
         }
         return true
     }
 
-    fun observe(context: Context, appWidgetId: Int, onChange: (SearchWidgetStyle) -> Unit): () -> Unit {
-        val prefs = preferences(context)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
-            if (changed == key(appWidgetId)) onChange(read(context, appWidgetId))
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onChange(read(context, appWidgetId))
-        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
+    fun styles(context: Context, appWidgetId: Int) = records(context).styles(key(appWidgetId))
 
-    fun initialize(context: Context, appWidgetId: Int) = initialize(preferences(context), appWidgetId)
+    fun initialize(context: Context, appWidgetId: Int) = initialize(records(context), appWidgetId)
 
     @Synchronized
-    internal fun initialize(prefs: SharedPreferences, appWidgetId: Int) {
+    internal fun initialize(prefs: WidgetRecords, appWidgetId: Int) {
         val key = key(appWidgetId)
-        if (!prefs.contains(key)) prefs.edit().putString(key, SearchWidgetStyle().toJson()).apply()
+        if (key !in prefs.all) prefs.save { put(key, SearchWidgetStyle().toJson()) }
     }
 
     @Synchronized
     fun remove(context: Context, appWidgetId: Int) {
-        val prefs = preferences(context)
-        uncommitted[prefs]?.remove(appWidgetId)
-        prefs.edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).remove(FALLBACK + appWidgetId).remove(NORMAL + appWidgetId).commit()
+        val prefs = records(context)
+        prefs.unsaved.remove(appWidgetId)
+        prefs.save(keepDraft = true) {
+            remove(key(appWidgetId))
+            remove(PENDING + appWidgetId)
+            remove(FALLBACK + appWidgetId)
+            remove(NORMAL + appWidgetId)
+        }
     }
 }
 

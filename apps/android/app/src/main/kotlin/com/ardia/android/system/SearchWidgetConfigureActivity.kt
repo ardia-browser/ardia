@@ -45,7 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -219,7 +219,7 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                                     phase = WidgetPhase.Retry
                                 }
                                 else -> {
-                                    if (firstPlacement) SearchWidgetStyleStore.initialize(app, appWidgetId)
+                                    if (firstPlacement) withContext(Dispatchers.IO) { SearchWidgetStyleStore.initialize(app, appWidgetId) }
                                     setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
                                     finish()
                                 }
@@ -278,12 +278,9 @@ private fun SearchWidgetCustomizeScreen(
     update: ((SearchWidgetStyle) -> SearchWidgetStyle) -> Unit,
 ) {
     val context = LocalContext.current
-    var style by remember(appWidgetId) { mutableStateOf(SearchWidgetStyleStore.read(context, appWidgetId)) }
+    val styles = remember(context, appWidgetId) { SearchWidgetStyleStore.styles(context, appWidgetId) }
+    val style by styles.collectAsState(remember(context, appWidgetId) { SearchWidgetStyleStore.read(context, appWidgetId) })
     var resetCount by rememberSaveable { mutableIntStateOf(0) }
-    DisposableEffect(context, appWidgetId) {
-        val unsubscribe = SearchWidgetStyleStore.observe(context, appWidgetId) { style = it }
-        onDispose { unsubscribe() }
-    }
     fun reset() {
         resetCount++
         update { SearchWidgetStyle() }

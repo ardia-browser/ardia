@@ -1,20 +1,67 @@
 package com.ardia.android.system
 
 import androidx.compose.ui.graphics.Color
-import com.ardia.android.testing.MemorySharedPreferences
 import com.ardia.design.ColorMath
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.w3c.dom.Element
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class SearchWidgetStyleTest {
+    @get:Rule
+    val directory = TemporaryFolder()
+
+    private val file get() = File(directory.root, "search-widgets.json")
+
+    @Test
+    fun `worker retries inconclusive lookups but finishes confirmed removals and successful publications`() = runTest {
+        assertEquals(false, recoverSearchWidget({ error("service unavailable") }) { error("unknown provider") })
+        assertTrue(recoverSearchWidget({ false }) { error("removed") })
+        for (published in listOf(false, true)) {
+            assertEquals(published, recoverSearchWidget({ true }) { published })
+        }
+        val cancelled = CancellationException("cancelled")
+        val thrown = runCatching { recoverSearchWidget({ throw cancelled }) { error("cancelled") } }.exceptionOrNull()
+        assertTrue(thrown === cancelled)
+    }
+
+    @Test
+    fun `per-widget styles and recovery tokens survive a process restart independently`() {
+        for (mask in 0..3) {
+            file.delete()
+            val prefs = WidgetRecords(file)
+            for (id in 1..2) {
+                SearchWidgetStyleStore.update(prefs, id, { true }) { it.copy(transparency = 10 * id) }
+                if (mask and id != 0) {
+                    SearchWidgetStyleStore.recordFallback(prefs, id, "attempt$id") { true }
+                } else {
+                    assertTrue(SearchWidgetStyleStore.submit(prefs, id, SearchWidgetStyleStore.snapshot(prefs, id)) {})
+                }
+            }
+            val restored = WidgetRecords(file)
+            assertEquals((1..2).filter { mask and it != 0 }.toSet(), SearchWidgetStyleStore.recoveryIds(restored))
+            for (id in 1..2) {
+                assertEquals(SearchWidgetStyleStore.snapshot(prefs, id), SearchWidgetStyleStore.snapshot(restored, id))
+                assertEquals(10 * id, SearchWidgetStyleStore.snapshot(restored, id).style.transparency)
+            }
+        }
+    }
+
+    @Test
+    fun `a malformed widget file cannot prevent app startup`() {
+        file.writeText("{")
+        assertTrue(WidgetRecords(file).all.isEmpty())
+    }
+
     @Test
     fun `an edit after deletion cannot recreate style or pending work`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         val changed = SearchWidgetStyleStore.update(prefs, 7, { false }) { error("deleted") }
         assertEquals(SearchWidgetSaveResult.Unchanged, changed)
         assertTrue(prefs.all.isEmpty())
@@ -22,7 +69,7 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `normal publication supersedes only the captured fallback token and rejects a token recorded mid-render`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         val before = SearchWidgetStyleStore.snapshot(prefs, 7)
         SearchWidgetStyleStore.recordFallback(prefs, 7, "first") { true }
         assertEquals(false, SearchWidgetStyleStore.submit(prefs, 7, before) { error("stale") })
@@ -39,19 +86,21 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `a failed commit keeps the retry path open even when the same edit is repeated`() {
-        val prefs = MemorySharedPreferences()
-        prefs.failCommits = true
+        val prefs = WidgetRecords(file)
+        assertTrue(File(directory.root, "search-widgets.json.tmp").mkdir())
         val edit = { style: SearchWidgetStyle -> style.copy(transparency = 45) }
         assertEquals(SearchWidgetSaveResult.Failed, SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
-        assertEquals(45, SearchWidgetStyle.fromJson(prefs.getString("widget_7", null)).transparency)
+        assertEquals(45, SearchWidgetStyle.fromJson(prefs.all["widget_7"]).transparency)
+        val draft = SearchWidgetStyleStore.snapshot(prefs, 7)
+        assertEquals(false, SearchWidgetStyleStore.submit(prefs, 7, draft) { error("unsaved") })
         assertEquals(false, SearchWidgetStyleStore.ensureSaved(prefs, 7) { true })
-        prefs.failCommits = false
+        assertTrue(File(directory.root, "search-widgets.json.tmp").delete())
         assertTrue(SearchWidgetStyleStore.ensureSaved(prefs, 7) { true })
         assertEquals(SearchWidgetSaveResult.Unchanged, SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
-        prefs.failCommits = true
+        assertTrue(File(directory.root, "search-widgets.json.tmp").mkdir())
         val second = { style: SearchWidgetStyle -> style.copy(transparency = 60) }
         assertEquals(SearchWidgetSaveResult.Failed, SearchWidgetStyleStore.update(prefs, 7, { true }, second))
-        prefs.failCommits = false
+        assertTrue(File(directory.root, "search-widgets.json.tmp").delete())
         assertEquals(SearchWidgetSaveResult.Saved, SearchWidgetStyleStore.update(prefs, 7, { true }, second))
         assertEquals(SearchWidgetSaveResult.Unchanged, SearchWidgetStyleStore.update(prefs, 7, { true }, second))
     }
@@ -73,10 +122,10 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `a deleted widget cannot acquire a fallback record`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         assertEquals(false, SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { false })
         assertTrue(SearchWidgetStyleStore.recoveryIds(prefs).isEmpty())
-        assertEquals(0, prefs.writes)
+        assertTrue(!file.exists())
     }
 
     @Test
@@ -95,7 +144,7 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `fallback recovery survives failed publication without any appearance edits`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         val before = SearchWidgetStyleStore.snapshot(prefs, 7)
         assertTrue(SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { true })
         SearchWidgetStyleStore.initialize(prefs, 7)
@@ -110,7 +159,7 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `a fallback and a later edit need only one recovery request`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { true }
         SearchWidgetStyleStore.update(prefs, 7, { true }) { it.copy(transparency = 45) }
         assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
@@ -120,7 +169,7 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `an older publication cannot acknowledge a newer pending edit`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         val old = SearchWidgetStyle(transparency = 12)
         val latest = old.copy(transparency = 81)
         SearchWidgetStyleStore.update(prefs, 7, { true }) { old }
@@ -142,7 +191,7 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `interleaved color sliders keep the latest hue even through black`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         val brighten = { style: SearchWidgetStyle -> style.withSliders(lightness = 0.5f) }
         SearchWidgetStyleStore.update(prefs, 7, { true }) { it.withSliders(lightness = 0f) }
         SearchWidgetStyleStore.update(prefs, 7, { true }) { it.withSliders(hue = 240f) }
@@ -162,28 +211,30 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `late widget initialization cannot replace a saved edit`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         SearchWidgetStyleStore.initialize(prefs, 7)
         SearchWidgetStyleStore.update(prefs, 7, { true }) { it.copy(transparency = 45) }
         SearchWidgetStyleStore.initialize(prefs, 7)
-        SearchWidgetStyleStore.update(prefs, 7, { true }) {
+        val unchanged = SearchWidgetStyleStore.update(prefs, 7, { true }) {
             assertEquals(45, it.transparency)
             it
         }
-        assertEquals(2, prefs.writes)
+        assertEquals(SearchWidgetSaveResult.Unchanged, unchanged)
+        assertEquals(SearchWidgetStyleStore.snapshot(prefs, 7), SearchWidgetStyleStore.snapshot(WidgetRecords(file), 7))
     }
 
     @Test
     fun `interleaved editor changes preserve the other editors latest fields`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         val changeTheme = { style: SearchWidgetStyle -> style.copy(theme = SearchWidgetTheme.Dark) }
         SearchWidgetStyleStore.update(prefs, 7, { true }) { it.copy(transparency = 45) }
         SearchWidgetStyleStore.update(prefs, 7, { true }, changeTheme)
-        SearchWidgetStyleStore.update(prefs, 7, { true }) {
+        val unchanged = SearchWidgetStyleStore.update(prefs, 7, { true }) {
             assertEquals(SearchWidgetStyle(theme = SearchWidgetTheme.Dark, transparency = 45), it)
             it
         }
-        assertEquals(2, prefs.writes)
+        assertEquals(SearchWidgetSaveResult.Unchanged, unchanged)
+        assertEquals(SearchWidgetStyleStore.snapshot(prefs, 7), SearchWidgetStyleStore.snapshot(WidgetRecords(file), 7))
     }
 
     @Test
@@ -220,7 +271,7 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `a late basic layout cannot replace a recovered widget or a newer attempt`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         SearchWidgetStyleStore.recordFallback(prefs, 7, "first") { true }
         SearchWidgetStyleStore.recordFallback(prefs, 7, "second") { true }
         assertEquals(false, SearchWidgetStyleStore.submitFallback(prefs, 7, "first") { error("superseded") })
@@ -231,7 +282,7 @@ class SearchWidgetStyleTest {
 
     @Test
     fun `a basic layout submitted first retains recovery until the normal view publishes`() {
-        val prefs = MemorySharedPreferences()
+        val prefs = WidgetRecords(file)
         SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { true }
         assertTrue(SearchWidgetStyleStore.submitFallback(prefs, 7, "attempt") { true })
         assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))

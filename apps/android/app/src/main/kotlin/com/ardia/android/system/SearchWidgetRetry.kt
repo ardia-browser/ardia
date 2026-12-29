@@ -14,12 +14,25 @@ import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 
+internal suspend fun recoverSearchWidget(lookup: () -> Boolean, publish: suspend () -> Boolean): Boolean {
+    val bound = try {
+        lookup()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        return false
+    }
+    return !bound || publish()
+}
+
 class SearchWidgetRetry(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val id = inputData.getInt(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        if (!ArdiaWidgets.isSearchWidget(applicationContext, id)) return Result.success()
-        val submitted = ArdiaWidgets.publishSearch(applicationContext, id)
-        return if (submitted) Result.success() else if (runAttemptCount < 4) Result.retry() else Result.failure()
+        val complete = recoverSearchWidget(
+            lookup = { ArdiaWidgets.lookupSearchWidget(applicationContext, id) },
+            publish = { ArdiaWidgets.publishSearch(applicationContext, id) },
+        )
+        return if (complete) Result.success() else if (runAttemptCount < 4) Result.retry() else Result.failure()
     }
 
     companion object {

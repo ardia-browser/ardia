@@ -326,3 +326,93 @@ fn escape_closes_downloads_opened_over_a_new_tab_before_cancelling_it(cx: &mut T
         assert_eq!(browser.active(), previous, "{layout:?}");
     }
 }
+
+fn open_downloads_over_a_lone_new_tab(browser: &Browser, cx: &mut TestAppContext) -> TabId {
+    let previous = browser.active();
+    let opened = press_new_tab(browser, cx);
+    browser.act(
+        cx,
+        Action::ForgetTabs {
+            tabs: vec![previous],
+        },
+    );
+    browser.redraw(cx);
+    browser.set_popover(cx, Some(ardia_state::windows::Popover::Downloads));
+    browser.redraw(cx);
+    opened
+}
+
+fn popover_of(browser: &Browser) -> Option<ardia_state::windows::Popover> {
+    browser
+        .state()
+        .window(browser.window.as_str())
+        .and_then(|w| w.chrome.popover.clone())
+}
+
+#[gpui::test]
+fn escape_closes_downloads_over_a_lone_new_tab_with_an_empty_field(cx: &mut TestAppContext) {
+    for layout in LAYOUTS {
+        let browser = open_in(cx, layout);
+        let opened = open_downloads_over_a_lone_new_tab(&browser, cx);
+        browser.keys(cx, "escape");
+        assert_eq!(
+            popover_of(&browser),
+            None,
+            "{layout:?}: the first Esc closes Downloads"
+        );
+        assert!(exists(&browser, &opened), "{layout:?}");
+        browser.keys(cx, "escape");
+        assert!(exists(&browser, &opened), "{layout:?}: the lone tab stays");
+    }
+}
+
+#[gpui::test]
+fn escape_closes_downloads_over_a_lone_new_tab_and_keeps_the_typed_text(cx: &mut TestAppContext) {
+    for layout in LAYOUTS {
+        let browser = open_in(cx, layout);
+        open_downloads_over_a_lone_new_tab(&browser, cx);
+        browser.typed(cx, "weather");
+        browser.keys(cx, "escape");
+        assert_eq!(
+            popover_of(&browser),
+            None,
+            "{layout:?}: the first Esc closes Downloads"
+        );
+        assert_eq!(
+            browser.view(cx, |view| view.panel().typed().to_owned()),
+            "weather",
+            "{layout:?}: the first Esc keeps the text"
+        );
+        browser.keys(cx, "escape");
+        assert_eq!(
+            browser.view(cx, |view| view.panel().typed().to_owned()),
+            "",
+            "{layout:?}: the next Esc clears the text"
+        );
+    }
+}
+
+#[gpui::test]
+fn escape_with_no_panel_open_still_clears_the_typed_text(cx: &mut TestAppContext) {
+    for layout in LAYOUTS {
+        let browser = open_in(cx, layout);
+        let previous = browser.active();
+        let opened = press_new_tab(&browser, cx);
+        browser.act(
+            cx,
+            Action::ForgetTabs {
+                tabs: vec![previous],
+            },
+        );
+        browser.redraw(cx);
+        browser.typed(cx, "weather");
+        browser.keys(cx, "escape");
+        assert_eq!(popover_of(&browser), None, "{layout:?}");
+        assert_eq!(
+            browser.view(cx, |view| view.panel().typed().to_owned()),
+            "",
+            "{layout:?}: Esc clears the text as before"
+        );
+        assert!(exists(&browser, &opened), "{layout:?}");
+    }
+}

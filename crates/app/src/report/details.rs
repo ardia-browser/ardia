@@ -131,6 +131,13 @@ impl ReportHub {
     }
 }
 
+fn os_version_key(os: &str) -> &str {
+    match os {
+        "windows" => "windows_os",
+        other => other,
+    }
+}
+
 fn system(state: Option<&BrowserState>, engine: Option<String>) -> Map<String, Value> {
     let os = std::env::consts::OS;
     let mut system = crate::telemetry_events::hardware_props();
@@ -145,7 +152,10 @@ fn system(state: Option<&BrowserState>, engine: Option<String>) -> Map<String, V
         ),
         ("engine", engine.map(|v| json!(format!("Chromium {v}")))),
         ("os", Some(json!(os))),
-        (os, crate::telemetry::os_version().map(Value::from)),
+        (
+            os_version_key(os),
+            crate::telemetry::os_version().map(Value::from),
+        ),
         ("arch", Some(json!(std::env::consts::ARCH))),
         ("model", crate::telemetry::model().map(Value::from)),
         ("memory_gb", crate::telemetry::memory_gb().map(Value::from)),
@@ -238,6 +248,13 @@ mod tests {
                 row.title
             );
         }
+    }
+
+    #[test]
+    fn the_os_version_never_takes_the_window_counts_key() {
+        assert_eq!(os_version_key("windows"), "windows_os");
+        assert_eq!(os_version_key("macos"), "macos");
+        assert_eq!(os_version_key("linux"), "linux");
     }
 
     struct Failing {

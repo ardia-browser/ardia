@@ -939,8 +939,9 @@ mod tests {
         let second = fetch_failed(&Failure::Checksum, true);
         let offered = managed(PackageManager::Rpm, RpmRepositories::NONE, "0.2.99");
         assert_eq!(show(first.clone(), cx), [first.message]);
-        assert_eq!(show(second.clone(), cx), [second.message.clone()]);
-        assert_eq!(show(offered, cx), [second.message]);
+        let latest = [second.message.clone()];
+        assert_eq!(show(second, cx), latest);
+        assert_eq!(show(offered, cx), latest);
     }
 
     #[test]

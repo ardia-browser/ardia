@@ -41,6 +41,13 @@ struct BrowsingModeTests {
     #expect(!model.showsPrivatePage)
   }
 
+  @Test func `a regular search switched to Incognito can show a private pass`() {
+    let model = model(on: "regular")
+    model.openSearch(SearchSession(anchor: nil, incognito: false))
+    model.isIncognito = true
+    #expect(model.showsPrivatePage)
+  }
+
   @Test(arguments: [false, true])
   func `Browse for Me over a private tab follows its own mode`(incognito: Bool) {
     let model = model(on: "private")
@@ -55,6 +62,8 @@ struct BrowsingModeTests {
     #expect(!model.showsPrivatePage)
     model.deckShowsIncognito = { true }
     #expect(model.showsPrivatePage)
+    model.isIncognito = false
+    #expect(!model.showsPrivatePage)
   }
 
   @Test(arguments: [("regular", true), ("private", false)])

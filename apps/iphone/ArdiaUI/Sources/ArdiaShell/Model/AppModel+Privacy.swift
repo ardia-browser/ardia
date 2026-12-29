@@ -13,9 +13,9 @@ extension AppModel {
   }
 
   public var showsPrivatePage: Bool {
-    if let search = shell.search { return search.incognito && isIncognito }
-    if shell.cover == .browseForMe || shell.cover == .voiceSearch { return isIncognito }
-    return isShowingPrivate && (shell.surface != .deck || deckShowsIncognito())
+    if shell.search != nil || shell.cover == .browseForMe || shell.cover == .voiceSearch { return isIncognito }
+    if shell.surface == .deck { return isIncognito && deckShowsIncognito() }
+    return isShowingPrivate
   }
 
   public func hidesPrivateContent(in phase: ScenePhase) -> Bool {

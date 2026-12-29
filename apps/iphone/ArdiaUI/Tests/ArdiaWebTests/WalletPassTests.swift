@@ -1,33 +1,52 @@
 #if canImport(WebKit)
 import Foundation
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 import WebKit
 @testable import ArdiaWeb
 
 @Suite struct WalletPassTests {
   @Test(arguments: [
-    ("card.pkpass", "application/vnd.apple.pkpass", true),
-    ("card.pkpass", "application/octet-stream", true),
-    ("ticket", "application/vnd.apple.pkpass", true),
-    ("notes.txt", "text/plain", false),
+    ("card.pkpass", "application/vnd.apple.pkpass", false, true),
+    ("card.pkpass", "application/octet-stream", false, true),
+    ("ticket", "application/vnd.apple.pkpass", true, true),
+    ("CARD.PKPASS", "application/octet-stream", true, true),
+    ("bundle.pkpasses", "application/vnd.apple.pkpasses", false, false),
+    ("notes.txt", "text/plain", false, false),
   ])
-  func `a finished download is offered to Wallet only when it is a pass`(name: String, mimeType: String, isPass: Bool) async throws {
+  func `a finished download is offered to Wallet only when it is a pass`(
+    name: String, mimeType: String, isPrivate: Bool, isPass: Bool
+  ) async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-pass-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let source = folder.appending(path: name)
     try Data(count: 512).write(to: source)
-    let center = DownloadCenter(directory: folder.appending(path: "Downloads", directoryHint: .isDirectory), privateRoot: nil)
-    var offered: [URL] = []
-    center.onPass = { file, _ in offered.append(file) }
-    let download = await WKWebView().startDownload(using: URLRequest(url: source))
-    center.track(download, isPrivate: false)
+    let center = DownloadCenter(directory: folder.appending(path: "Downloads"), privateRoot: folder.appending(path: "Private"))
+    var offered: [WalletQueue.Offer] = []
+    center.onPass = { file, privacy in offered.append(.init(file: file, isPrivate: privacy)) }
+    let view = WKWebView()
+    #if os(iOS)
+    let window = try #require((UIWindow.self as NSObject.Type).init() as? UIWindow)
+    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    window.isHidden = false
+    defer { window.isHidden = true }
+    view.frame = window.bounds
+    window.addSubview(view)
+    try #require(view.window != nil)
+    #endif
+    let download = await view.startDownload(using: URLRequest(url: source))
+    center.track(download, isPrivate: isPrivate)
     download.delegate = nil
     let response = URLResponse(url: source, mimeType: mimeType, expectedContentLength: 512, textEncodingName: nil)
     let target = try #require(await center.download(download, decideDestinationUsing: response, suggestedFilename: name))
     try Data(count: 512).write(to: target)
+    #expect(offered.isEmpty)
     center.downloadDidFinish(download)
-    #expect(offered == (isPass ? [target] : []))
+    center.downloadDidFinish(download)
+    #expect(offered == (isPass ? [.init(file: target, isPrivate: isPrivate)] : []))
   }
 
   private let regular = WalletQueue.Offer(file: URL(filePath: "/card.pkpass"), isPrivate: false)
@@ -128,12 +147,27 @@ import WebKit
       reach(next)
     }
     #expect(seen.count > 100)
-    print("WalletQueue states: \(seen.count)")
   }
 
-  @Test(arguments: [(32 * 1024 * 1024, true), (32 * 1024 * 1024 + 1, false)])
-  func `a pass over 32 MiB is not read`(size: Int, fits: Bool) {
-    #expect(WalletPass.fits(size) == fits)
+  @Test func `only complete regular files up to 32 MiB are read`() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-pass-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appending(path: "pass.pkpass")
+    let link = folder.appending(path: "link.pkpass")
+    let bytes = Data([1, 2, 3])
+    try bytes.write(to: file)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+    #expect(WalletPass.read(file) == bytes)
+    #expect(WalletPass.read(link) == nil)
+    #expect(WalletPass.read(folder) == nil)
+    let handle = try FileHandle(forWritingTo: file)
+    defer { try? handle.close() }
+    let limit = 32 * 1024 * 1024
+    try handle.truncate(atOffset: UInt64(limit))
+    #expect(WalletPass.read(file)?.count == limit)
+    try handle.truncate(atOffset: UInt64(limit + 1))
+    #expect(WalletPass.read(file) == nil)
   }
 }
 #endif

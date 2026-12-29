@@ -124,6 +124,11 @@ public final class WebSession {
         MainActor.assumeIsolated { self?.cancelVideoDeparture() }
       },
     ]
+    #if os(iOS)
+    appObservers.append(center.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.wallet.update() }
+    })
+    #endif
     if #available(iOS 27, *) {
       appObservers.append(center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.cancelVideoDeparture() }
@@ -268,7 +273,7 @@ public final class WebSession {
 
   private func appWillResignActive() {
     #if os(iOS)
-    wallet.update(isActive: false)
+    wallet.isActive = false
     #endif
     pictureInPictureReturn.resignedActive()
     cancelVideoDeparture()
@@ -310,7 +315,7 @@ public final class WebSession {
 
   private func appDidBecomeActive() {
     #if os(iOS)
-    wallet.update(isActive: true)
+    wallet.isActive = true
     #endif
     cancelVideoDeparture()
     mediaDeparture.returned()

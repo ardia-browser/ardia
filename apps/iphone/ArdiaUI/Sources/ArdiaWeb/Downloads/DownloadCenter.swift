@@ -30,7 +30,7 @@ public final class DownloadCenter: NSObject {
   public private(set) var unseenFailures = 0
   public private(set) var lastFinishedAt: TimeInterval?
   @ObservationIgnored public var onFailure: ((String, DownloadFailureReason) -> Void)?
-  @ObservationIgnored public var onPass: ((URL, Bool) -> Void)?
+  @ObservationIgnored var onPass: ((URL, Bool) -> Void)?
   @ObservationIgnored private var passes: Set<UUID> = []
   @ObservationIgnored public var observer: (any DownloadObserving)?
   @ObservationIgnored private var downloads: [ObjectIdentifier: (id: UUID, download: WKDownload, isPrivate: Bool)] = [:]

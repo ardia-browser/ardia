@@ -5,45 +5,53 @@ import UIKit
 
 final class WalletPresenter: NSObject, PKAddPassesViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
   var showsPrivate: () -> Bool = { false }
+  var isActive = UIApplication.shared.applicationState == .active {
+    didSet { update() }
+  }
   private var queue = WalletQueue()
+  private var loading: Task<Void, Never>?
   private var sheet: PKAddPassesViewController?
   private var isOnScreen = false
   private var isWatching = false
 
   func offer(_ file: URL, isPrivate: Bool) {
+    guard PKAddPassesViewController.canAddPasses() else { return }
     queue.add(.init(file: file, isPrivate: isPrivate))
     update()
   }
 
-  func update(isActive: Bool = UIApplication.shared.applicationState == .active) {
+  func update() {
     if isOnScreen, sheet?.presentingViewController == nil {
-      sheet = nil
-      isOnScreen = false
-      queue.putBack()
+      giveBack()
     }
     switch queue.next(isActive: isActive, showsPrivate: showsPrivate()) {
     case .keep:
       break
     case .hide:
       dismiss()
-      Task { self.update() }
+      Task { [weak self] in self?.update() }
     case .show(let offer):
-      guard let made = WalletPass.sheet(for: offer.file) else {
-        queue.closed()
-        update(isActive: isActive)
-        return
-      }
-      made.delegate = self
-      let departure = WalletDeparture()
-      departure.onLeave = { [weak self, weak made] in
-        Task {
-          guard let self, let made, made === self.sheet else { return }
-          self.update()
+      loading = Task { [weak self] in
+        let pass = await WalletPass.load(offer.file)
+        guard let self, !Task.isCancelled else { return }
+        loading = nil
+        guard let pass, let made = PKAddPassesViewController(pass: pass) else {
+          queue.closed()
+          update()
+          return
         }
+        made.delegate = self
+        let departure = WalletDeparture()
+        departure.onLeave = { [weak self, weak made] in
+          Task {
+            guard let self, let made, made === self.sheet else { return }
+            self.update()
+          }
+        }
+        made.view.addSubview(departure)
+        sheet = made
+        present(made)
       }
-      made.view.addSubview(departure)
-      sheet = made
-      present(made)
     }
     watch()
   }
@@ -73,9 +81,12 @@ final class WalletPresenter: NSObject, PKAddPassesViewControllerDelegate, UIAdap
   }
 
   private func dismiss() {
-    sheet?.presentingViewController?.dismiss(animated: false)
+    loading?.cancel()
+    loading = nil
+    let previous = sheet
     sheet = nil
     isOnScreen = false
+    previous?.presentingViewController?.dismiss(animated: false)
   }
 
   private func giveBack() {
@@ -88,10 +99,12 @@ final class WalletPresenter: NSObject, PKAddPassesViewControllerDelegate, UIAdap
   private func present(_ made: PKAddPassesViewController) {
     guard made === sheet, let offer = queue.current else { return }
     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
-    guard !offer.isPrivate || showsPrivate(), var top = scene?.keyWindow?.rootViewController else { return giveBack() }
+    guard isActive, !offer.isPrivate || showsPrivate(), var top = scene?.keyWindow?.rootViewController else { return giveBack() }
     while let next = top.presentedViewController {
-      if next.isBeingDismissed, let leaving = next.transitionCoordinator {
-        let queued = leaving.animate(alongsideTransition: nil) { [weak self] _ in self?.present(made) }
+      if next.isBeingDismissed || next.isBeingPresented, let transition = next.transitionCoordinator {
+        let queued = transition.animate(alongsideTransition: nil) { [weak self, weak made] _ in
+          if let made { self?.present(made) }
+        }
         if !queued { giveBack() }
         return
       }

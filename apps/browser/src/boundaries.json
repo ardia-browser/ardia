@@ -610,10 +610,11 @@
     {
       "id": "phone-page:wallet-pass",
       "source": "page",
-      "guard": "A download is offered to Wallet on iPhone only when its type or extension says it is a pass. A file over 32 MiB is never read, PassKit verifies the signature before anything is shown, and the person adds or dismisses the pass in the system sheet.",
+      "guard": "A download is offered to Wallet on iPhone only when its type or extension says it is a pass. The reader rejects symbolic links, nonregular files, files over 32 MiB and incomplete reads. PassKit verifies the pass before the person adds or dismisses it in the system sheet.",
       "detected": false,
       "checks": [
-        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/WalletPassTests.swift#a finished download is offered to Wallet only when it is a pass"
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/WalletPassTests.swift#a finished download is offered to Wallet only when it is a pass",
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/WalletPassTests.swift#only complete regular files up to 32 MiB are read"
       ]
     },
     {

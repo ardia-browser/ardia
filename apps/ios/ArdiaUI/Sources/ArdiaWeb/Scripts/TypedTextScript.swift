@@ -18,6 +18,7 @@ nonisolated public enum TypedTextScript {
     const MAX_TRACKED = 256;
     const tracked = new Set();
     const baselines = new WeakMap();
+    const selectBaselines = new WeakMap();
     let overflowed = false;
     let said = false;
     const isElement = (node) => !!node && node.nodeType === 1;
@@ -62,14 +63,24 @@ nonisolated public enum TypedTextScript {
       const parent = opt.parentElement || opt.parentNode;
       return isElement(parent) && tagOf(parent) === 'OPTGROUP' && Boolean(parent.disabled);
     };
+    const ensureSelectBaseline = (el) => {
+      if (selectBaselines.has(el)) { return selectBaselines.get(el); }
+      const options = Array.from(el.options || []);
+      if (options.length === 0 || el.multiple || Number(el.size || 0) > 1 || options.some((opt) => Boolean(opt.defaultSelected))) {
+        return null;
+      }
+      const baseline = options.find((opt) => !isOptionDisabled(opt)) || null;
+      selectBaselines.set(el, baseline);
+      return baseline;
+    };
     const isSelectDirty = (el) => {
       const options = Array.from(el.options || []);
       if (options.length === 0) { return false; }
       if (el.multiple || Number(el.size || 0) > 1 || options.some((opt) => Boolean(opt.defaultSelected))) {
         return options.some((opt) => Boolean(opt.selected) !== Boolean(opt.defaultSelected));
       }
-      const defaultIndex = options.findIndex((opt) => !isOptionDisabled(opt));
-      return options.some((opt, index) => Boolean(opt.selected) !== (index === defaultIndex));
+      const baseline = ensureSelectBaseline(el);
+      return options.some((opt) => Boolean(opt.selected) !== (opt === baseline));
     };
     const isDirty = (el) => {
       if (!el || el.isConnected === false) { return false; }
@@ -103,7 +114,12 @@ nonisolated public enum TypedTextScript {
     const rememberBaseline = (event, requireTrusted) => {
       if (requireTrusted && !event.isTrusted) { return; }
       const target = resolveTarget(targetOf(event));
-      if (target && target.isContentEditable && !baselines.has(target)) {
+      if (!target) { return; }
+      if (tagOf(target) === 'SELECT') {
+        ensureSelectBaseline(target);
+        return;
+      }
+      if (target.isContentEditable && !baselines.has(target)) {
         baselines.set(target, normalizedText(target));
       }
     };

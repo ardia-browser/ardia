@@ -334,6 +334,112 @@ class PageMediaDocumentTest {
     }
 
     @Test
+    fun iframeJoiningDuringPendingNavigationIsProbedAfterStopAndDiscardedOnCommit() {
+        val browser = Browser()
+        val top = Any()
+        val pendingFrame = Any()
+        val leavingFrame = Any()
+        val committedAwayFrame = Any()
+        val nextTop = Any()
+        val pendingDoc = "b".repeat(32)
+        val leavingDoc = "c".repeat(32)
+        val discardedDoc = "d".repeat(32)
+
+        browser.start()
+        browser.commit(top)
+        browser.start()
+        browser.join(pendingFrame, pendingDoc)
+        browser.join(leavingFrame, leavingDoc)
+        browser.document.heard(leavingFrame, false, "ardiaMediaDocument:leave:$leavingDoc")
+        assertFalse(browser.document.admits(pendingFrame))
+        assertFalse(browser.document.admits(leavingFrame))
+
+        browser.start()
+        browser.stop()
+        assertFalse(browser.document.admits(pendingFrame))
+        assertFalse(browser.document.admits(leavingFrame))
+        browser.advance()
+        assertTrue(browser.scripts.last().contains("__ardiaRelayMediaDocument?.('$pendingDoc',"))
+        assertFalse(browser.scripts.any { it.contains("__ardiaRelayMediaDocument?.('$leavingDoc',") })
+        browser.proveFrame(pendingFrame)
+        assertTrue(browser.document.admits(pendingFrame))
+        browser.document.heard(pendingFrame, false, "typedText:1")
+        browser.advance()
+        browser.proveFrame(pendingFrame)
+        assertTrue(browser.typedText.hasTypedText)
+
+        browser.start()
+        browser.join(committedAwayFrame, discardedDoc)
+        val scriptsBeforeCommit = browser.scripts.size
+        browser.commit(nextTop)
+        browser.advance(400)
+        assertFalse(browser.document.admits(committedAwayFrame))
+        assertFalse(browser.scripts.drop(scriptsBeforeCommit).any { it.contains("__ardiaRelayMediaDocument?.('$discardedDoc',") })
+        browser.document.heard(committedAwayFrame, false, "typedText:1")
+        assertFalse(browser.typedText.hasTypedText)
+    }
+
+    @Test
+    fun dirtyAdmittedIframeRemovedDuringPendingNavigationRetiresAfterStop() {
+        val browser = Browser()
+        val top = Any()
+        val expiredFrame = Any()
+        val goneFrame = Any()
+        val goneDoc = "e".repeat(32)
+
+        browser.start()
+        browser.commit(top)
+        browser.admitFrame(expiredFrame)
+        browser.document.heard(expiredFrame, false, "typedText:1")
+        browser.advance()
+        browser.proveFrame(expiredFrame)
+        assertTrue(browser.typedText.hasTypedText)
+
+        browser.start()
+        browser.stop()
+        assertTrue(browser.typedText.hasTypedText)
+        assertTrue(browser.document.admits(expiredFrame))
+        browser.advance(400)
+        assertFalse(browser.document.admits(expiredFrame))
+        assertFalse(browser.typedText.hasTypedText)
+
+        browser.join(goneFrame, goneDoc)
+        browser.advance()
+        browser.proveFrame(goneFrame)
+        browser.document.heard(goneFrame, false, "typedText:1")
+        browser.advance()
+        browser.proveFrame(goneFrame)
+        assertTrue(browser.typedText.hasTypedText)
+
+        browser.start()
+        browser.stop()
+        assertTrue(browser.typedText.hasTypedText)
+        browser.document.heard(top, true, "ardiaMediaDocument:gone:$goneDoc")
+        assertFalse(browser.document.admits(goneFrame))
+        assertFalse(browser.typedText.hasTypedText)
+    }
+
+    @Test
+    fun clearingDraftWhilePendingClearsNativeStateAfterStopRefresh() {
+        val browser = Browser()
+        val top = Any()
+        browser.start()
+        browser.commit(top)
+        browser.document.heard(top, true, "typedText:1")
+        assertTrue(browser.typedText.hasTypedText)
+
+        browser.start()
+        browser.document.heard(top, true, "typedText:0")
+        assertTrue(browser.typedText.hasTypedText)
+
+        browser.posted.clear()
+        browser.stop()
+        assertTrue(browser.posted.contains(top to PageMediaDocument.REFRESH))
+        browser.document.heard(top, true, "typedText:0")
+        assertFalse(browser.typedText.hasTypedText)
+    }
+
+    @Test
     fun aRestoredDocumentCanUseItsOriginalProxyAndFrameToken() {
         val browser = Browser()
         val restored = Any()

@@ -39,6 +39,7 @@ internal class PageMediaDocument<R : Any>(
 
     private val frames = mutableMapOf<R, Frame>()
     private val documents = mutableMapOf<String, R>()
+    private val pendingJoins = LinkedHashMap<R, String>()
     private val joins = PageMediaBudget.Joins<R>(perFrame = 2, perPage = MAX_FRAMES)
     private var main: R? = null
     private var mainProbe: Probe? = null
@@ -60,6 +61,7 @@ internal class PageMediaDocument<R : Any>(
     fun committed() {
         if (closed) return
         stashed = null
+        pendingJoins.clear()
         committed = true
         if (main == null && mainProbe == null) probeMain()
     }
@@ -68,6 +70,8 @@ internal class PageMediaDocument<R : Any>(
         if (closed || committed) return
         val restored = stashed ?: return
         stashed = null
+        val candidates = pendingJoins.toMap()
+        pendingJoins.clear()
         clear()
         committed = restored.committed
         main = restored.main
@@ -82,16 +86,20 @@ internal class PageMediaDocument<R : Any>(
             post(top, REFRESH)
             for ((reply, frame) in frames) {
                 if (frame.admitted) post(reply, REFRESH)
-                else probeFrame(frame)
+                probeFrame(frame)
             }
         } else {
             probeMain()
+        }
+        for ((reply, doc) in candidates) {
+            register(reply, doc)
         }
     }
 
     fun close() {
         closed = true
         stashed = null
+        pendingJoins.clear()
         clear()
     }
 
@@ -130,7 +138,9 @@ internal class PageMediaDocument<R : Any>(
 
     private fun lifecycle(reply: R, isMain: Boolean, data: String) {
         if (!isMain && data.startsWith(LEAVE)) {
-            if (frames[reply]?.document == data.removePrefix(LEAVE)) forget(reply)
+            val doc = data.removePrefix(LEAVE)
+            if (!committed && pendingJoins[reply] == doc) pendingJoins.remove(reply)
+            else if (frames[reply]?.document == doc) forget(reply)
             return
         }
         if (isMain) {
@@ -165,7 +175,21 @@ internal class PageMediaDocument<R : Any>(
     }
 
     private fun register(reply: R, document: String) {
-        if (!committed || !DOCUMENT_ID.matches(document) || document in documents || frames.size >= MAX_FRAMES) return
+        if (!committed) {
+            val snapshot = stashed
+            if (
+                snapshot != null &&
+                DOCUMENT_ID.matches(document) &&
+                pendingJoins.size < MAX_FRAMES &&
+                document !in pendingJoins.values &&
+                document !in snapshot.documents &&
+                joins.allows(reply, clock())
+            ) {
+                pendingJoins[reply] = document
+            }
+            return
+        }
+        if (!DOCUMENT_ID.matches(document) || document in documents || frames.size >= MAX_FRAMES) return
         if (!joins.allows(reply, clock())) return
         forget(reply)
         val frame = Frame(document)

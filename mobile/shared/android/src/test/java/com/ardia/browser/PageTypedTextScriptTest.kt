@@ -272,6 +272,25 @@ optImplicitDefault.selected = true;
 flushTimers();
 seen.implicitSelectReset = posted[posted.length - 1];
 
+const optStableA = { selected: true, defaultSelected: false, disabled: false };
+const optStableB = { selected: false, defaultSelected: false, disabled: false };
+const stableSelect = {
+  nodeType: 1, tagName: "SELECT", disabled: false, multiple: false, size: 1, isConnected: true,
+  options: [optStableA, optStableB],
+};
+fireDoc("focusin", { target: stableSelect, isTrusted: true });
+optStableA.selected = false;
+optStableB.selected = true;
+fireDoc("change", { target: stableSelect, isTrusted: true });
+optStableA.disabled = true;
+fireDoc("focusout", { target: stableSelect, isTrusted: true });
+seen.implicitSelectStaysDirtyAfterBaselineDisabled = posted[posted.length - 1];
+optStableA.disabled = false;
+optStableB.selected = false;
+optStableA.selected = true;
+fireDoc("change", { target: stableSelect, isTrusted: true });
+seen.implicitSelectRevertedAfterReenable = posted[posted.length - 1];
+
 const chat = makeTextarea();
 chat.value = "sending via enter";
 fireDoc("input", { target: chat, isTrusted: true });
@@ -284,6 +303,15 @@ chat.value = "";
 fireDoc("keydown", { target: chat, key: "Enter", isTrusted: true, repeat: false });
 flushTimers();
 seen.enterClearReevaluated = posted[posted.length - 1];
+
+const pendingClearField = makeInput("text");
+pendingClearField.value = "draft before nav";
+fireDoc("input", { target: pendingClearField, isTrusted: true });
+pendingClearField.value = "";
+fireDoc("input", { target: pendingClearField, isTrusted: true });
+const postedBeforeCleanRefresh = posted.length;
+tell("${PageMediaDocument.REFRESH}");
+seen.refreshPostsCleanWhenAlreadySaidFalse = posted.length === postedBeforeCleanRefresh + 1 && posted[posted.length - 1] === "typedText:0";
 
 const cached = makeInput("text");
 cached.value = "bfcache draft";
@@ -373,6 +401,7 @@ console.log(JSON.stringify(seen));
         assertEquals("typedText:1", seen.getString("refreshReasserts"))
         assertTrue(seen.getBoolean("repeatEnterIgnored"))
         assertEquals("typedText:0", seen.getString("enterClearReevaluated"))
+        assertTrue(seen.getBoolean("refreshPostsCleanWhenAlreadySaidFalse"))
     }
 
     @Test
@@ -387,6 +416,8 @@ console.log(JSON.stringify(seen));
         assertEquals("typedText:1", seen.getString("implicitSelectDirty"))
         assertEquals("typedText:0", seen.getString("implicitSelectReverted"))
         assertEquals("typedText:0", seen.getString("implicitSelectReset"))
+        assertEquals("typedText:1", seen.getString("implicitSelectStaysDirtyAfterBaselineDisabled"))
+        assertEquals("typedText:0", seen.getString("implicitSelectRevertedAfterReenable"))
         assertEquals("typedText:1", seen.getString("overflowStaysDirtyAfterFirst256Clear"))
         assertEquals("typedText:0", seen.getString("overflowClearedByNonPersistedPagehide"))
         assertEquals("typedText:0", seen.getString("overflowDoesNotReassertAfterUnload"))

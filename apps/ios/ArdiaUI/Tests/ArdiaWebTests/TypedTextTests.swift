@@ -475,6 +475,37 @@ import WebKit
     #expect(!context.evaluateScript("afterReset").toBool())
   }
 
+  @Test func `implicit default select keeps initial baseline when original option becomes disabled`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var optA = { selected: true, defaultSelected: false, disabled: false };
+      var optB = { selected: false, defaultSelected: false, disabled: false };
+      var select = {
+        nodeType: 1, tagName: 'SELECT', disabled: false, multiple: false, size: 1, isConnected: true,
+        options: [optA, optB]
+      };
+      fireDoc('focusin', { target: select, isTrusted: true });
+      optA.selected = false;
+      optB.selected = true;
+      fireDoc('change', { target: select, isTrusted: true });
+      var afterSelectB = posted[posted.length - 1].dirty;
+
+      optA.disabled = true;
+      fireDoc('focusout', { target: select, isTrusted: true });
+      var afterDisableABlur = posted[posted.length - 1].dirty;
+
+      optA.disabled = false;
+      optB.selected = false;
+      optA.selected = true;
+      fireDoc('change', { target: select, isTrusted: true });
+      var afterRevertA = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("afterSelectB").toBool())
+    #expect(context.evaluateScript("afterDisableABlur").toBool())
+    #expect(!context.evaluateScript("afterRevertA").toBool())
+  }
+
   @Test func `tracked field overflow past 256 stays dirty until non persisted pagehide`() throws {
     let context = try context()
     context.evaluateScript("""

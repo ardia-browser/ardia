@@ -13,6 +13,13 @@ interface Props {
 const { page = false } = Astro.props;
 const Title = page ? "h1" : "h2";
 const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRabbit };
+const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
+  Array.from({ length: 11 - Math.abs(6 - x) - top }, (_, i) => {
+    const y = top + i;
+    const highlight = (x === 1 && (y === 2 || y === 3)) || (y === 1 && (x === 2 || x === 3));
+    return { x, y, highlight };
+  }),
+);
 ---
 
 <section
@@ -89,20 +96,16 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
           <div class:list={{ support: !page }} id={page ? undefined : "donate"}>
             {!page && (
               <>
-                <svg class="heart" viewBox="0 0 310 150" aria-hidden="true">
+                <svg class="heart" viewBox="0 0 310 150" fill="var(--brand)" aria-hidden="true">
                   <defs>
                     <pattern id="heart-field" width="10" height="10" patternUnits="userSpaceOnUse">
-                      <circle cx="5" cy="5" r="1.6" fill="var(--brand)" opacity=".22" />
-                    </pattern>
-                    <pattern id="heart-dots" width="10" height="10" patternUnits="userSpaceOnUse">
-                      <circle cx="5" cy="5" r="4.25" fill="var(--brand)" />
+                      <circle cx="5" cy="5" r="1.2" opacity=".24" />
                     </pattern>
                   </defs>
                   <rect width="310" height="150" fill="url(#heart-field)" />
-                  <g>
-                    <path fill="url(#heart-dots)" d="M90 40h10V30h10V20h30v10h10v10h10V30h10V20h30v10h10v10h10v30h-10v10h-10v10h-10v10h-10v10h-10v10h-10v10h-10v-10h-10v-10h-10v-10h-10V90h-10V80h-10V70H90Z" />
-                    <path fill="none" stroke="#a4c6ff" stroke-width="8.5" stroke-linecap="round" stroke-dasharray="0 10" d="M115 35h11M105 45v11" />
-                  </g>
+                  {heartDots.map(({ x, y, highlight }) => (
+                    <circle cx={95 + x * 10} cy={25 + y * 10} r="3.1" fill={highlight ? "#99bafe" : undefined} style={`--delay:${x * 24 + y * 12}ms`} />
+                  ))}
                 </svg>
                 <h3>Support Ardia</h3>
                 <p>Your gift helps pay for the tools we use to build the browser.</p>
@@ -269,9 +272,10 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     background: var(--surface-card);
     box-shadow: var(--surface-ring);
   }
-  .support {
+  .community > .support {
     display: grid;
-    grid-template-rows: minmax(8rem, 1fr) auto auto auto 5rem;
+    padding-bottom: var(--ardia-space-small);
+    grid-template-rows: minmax(9rem, 1fr) auto auto auto 3.75rem;
     grid-template-columns: minmax(0, 1fr);
   }
   .companies + .support {
@@ -299,7 +303,7 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     max-width: 30ch;
   }
   .give {
-    margin-top: var(--ardia-space-medium);
+    margin-top: var(--ardia-space-large);
     justify-self: center;
     display: inline-flex;
     align-items: center;
@@ -316,15 +320,13 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     transition: background-color var(--control-motion);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .support:has(.give:is(:hover, :focus-visible)) .heart g {
-      transform-origin: center;
-      animation: beat 580ms ease-in-out;
+    .support:has(.give:is(:hover, :focus-visible), .heart:hover) .heart > circle {
+      animation: wave 420ms ease-in-out var(--delay);
     }
   }
-  @keyframes beat {
-    24% { transform: scale(1.09); }
-    48% { transform: scale(1); }
-    70% { transform: scale(1.05); }
+  @keyframes wave {
+    40% { transform: translateY(-9px); fill: #82baff; }
+    75% { transform: translateY(1px); fill: #325fd2; }
   }
   .company:focus-visible, .give:focus-visible {
     outline: 2px solid var(--ink);
@@ -348,16 +350,22 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
   }
   .support .donors {
     grid-row: 5;
-    margin: var(--ardia-space-small) 0 calc(-1 * var(--ardia-space-small));
+    margin-top: var(--ardia-space-tight);
     contain: size;
     display: flex;
     flex-direction: column;
   }
   .support .names {
-    align-content: flex-start;
-    overflow-y: auto;
+    margin-top: var(--ardia-space-hairline);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
   }
   .support .names :global(.name) {
+    flex: none;
+    max-width: none;
+    min-height: 0;
+    white-space: nowrap;
     border-radius: var(--radius-tray);
     font-size: var(--t-small);
     line-height: 1.3;

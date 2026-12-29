@@ -473,22 +473,71 @@ struct SyncSecretsTests {
     await runtime.close()
   }
 
-  @Test("A pairing isn't stamped as if the Expo sync file were missing when that file can't be read")
-  func unreadExpoStamp() async throws {
+  @Test(
+    "A pairing isn't stamped while the Expo sync file or its handled marker can't be read",
+    arguments: [LegacySyncPairing.expoFile, LegacySyncPairing.handledFile])
+  func unreadExpoStamp(file: String) async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
-    _ = try writeExpo(scratch)
+    let expo = try writeExpo(scratch)
+    try Data(LegacySyncPairing.fingerprint(expo).utf8).write(to: scratch.paths.sync.appending(path: LegacySyncPairing.handledFile))
     var pairing = try pair(scratch)
     pairing.expoSeen = nil
     try SyncPairingStore(directory: scratch.paths.sync).save(pairing)
     try items.write(try derived(entropy), to: material)
-    try setReadable(false, LegacySyncPairing.expoFile, scratch)
+    try setReadable(false, file, scratch)
     let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
     await sync.start()
     #expect(sync.pairing?.deviceId == device)
     #expect(sync.pairing?.expoSeen == nil)
     await runtime.close()
+  }
+
+  @Test(
+    "Connecting again retires an old device that couldn't be read at launch, and turning sync off later leaves it off",
+    arguments: ["expo file", "expo file until relaunch", "expo marker", "expo key", "pairing"])
+  func connectingOverAnUnreadDevice(unread: String) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let file = ["pairing": "pairing.json", "expo marker": LegacySyncPairing.handledFile][unread] ?? LegacySyncPairing.expoFile
+    if unread == "pairing" { _ = try pair(scratch) } else { _ = try writeExpo(scratch) }
+    if unread == "expo marker" { try Data("earlier".utf8).write(to: scratch.paths.sync.appending(path: file)) }
+    if unread == "expo key" {
+      items.state.withLock { $0.readProblem = .unavailable }
+    } else {
+      try setReadable(false, file, scratch)
+    }
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await sync.start()
+    #expect(sync.pairing == nil)
+    items.state.withLock { $0.readProblem = nil }
+    let foundWhileConnecting = unread != "expo file until relaunch"
+    if foundWhileConnecting, unread != "expo marker" { try setReadable(true, file, scratch) }
+    let phrase = try syncPhraseOf(entropy: entropy)
+    #expect(sync.usePhrase(phrase))
+    let folder = scratch.root.appending(path: "New Sync", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    #expect(await sync.useFolder(folder))
+    let connected = try #require(sync.pairing)
+    #expect(connected.deviceId != device)
+    #expect(connected.ghosts == (foundWhileConnecting ? [device] : []))
+    try await sync.session?.retire()
+    await runtime.close()
+    try setReadable(true, file, scratch)
+    let (reopened, _) = await scratch.openRuntime()
+    let relaunched = SyncCoordinator(runtime: reopened, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await relaunched.start()
+    let kept = try #require(relaunched.pairing)
+    #expect(kept.deviceId == connected.deviceId)
+    #expect(kept.ghosts == [device])
+    #expect(await relaunched.stop())
+    let stopped = SyncCoordinator(runtime: reopened, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await stopped.start()
+    #expect(stopped.pairing == nil)
+    #expect(stopped.health == .off)
+    await reopened.close()
   }
 
   @Test("An Expo pairing whose key couldn't be read at launch carries over once it can be")
@@ -643,6 +692,64 @@ struct SyncSecretsTests {
     #expect(try !FileManager.default.contentsOfDirectory(atPath: new.path(percentEncoded: false)).isEmpty)
     #expect(try FileManager.default.contentsOfDirectory(atPath: old.path(percentEncoded: false)).isEmpty)
     await runtime.close()
+  }
+
+  @Test("Choosing the folder that holds Ardia Sync finds the sync folder inside it", .timeLimit(.minutes(1)))
+  func parentOfSyncFolder() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let drive = scratch.root.appending(path: "Drive", directoryHint: .isDirectory)
+    let chain = drive.appending(path: "Ardia Sync/zseyjilvl6xq2alynk5nzp5suy", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: chain, withIntermediateDirectories: true)
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    #expect(sync.usePhrase(try syncPhraseOf(entropy: entropy)))
+    #expect(await sync.useFolder(drive))
+    #expect(sync.pairing?.folderSubfolder == "Ardia Sync")
+    #expect(sync.pairing?.folderName == "Ardia Sync")
+    guard case .ok = sync.health else {
+      Issue.record("sync stayed at \(sync.health)")
+      return
+    }
+    #expect(await sync.useFolder(drive.appending(path: "Ardia Sync", directoryHint: .isDirectory)))
+    #expect(sync.pairing?.folderSubfolder == nil)
+    #expect(sync.usePhrase(try syncPhraseOf(entropy: entropy)))
+    #expect(await sync.useFolder(drive))
+    #expect(sync.pairing?.folderSubfolder == "Ardia Sync")
+    #expect(try !FileManager.default.contentsOfDirectory(atPath: chain.path(percentEncoded: false)).isEmpty)
+    await runtime.close()
+  }
+
+  @Test("The sync folder that matches the code wins, and a chosen sync folder is never replaced by one inside it")
+  func findsMatchingFolder() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let drive = scratch.root.appending(path: "Drive", directoryHint: .isDirectory)
+    let chain = "zseyjilvl6xq2alynk5nzp5suy"
+    func add(_ path: String) throws {
+      try FileManager.default.createDirectory(at: drive.appending(path: path), withIntermediateDirectories: true)
+    }
+    try add("Photos")
+    #expect(await SyncCoordinator.find(secret: entropy, in: drive) == .init(subfolder: nil, check: .noSyncData))
+    try add("Ardia Sync")
+    #expect(await SyncCoordinator.find(secret: entropy, in: drive) == .init(subfolder: "Ardia Sync", check: .noSyncData))
+    try add("Netnyahoo Sync/\(chain)")
+    #expect(await SyncCoordinator.find(secret: entropy, in: drive) == .init(subfolder: "Netnyahoo Sync", check: .matches))
+    try add("Ardia Sync/\(chain)")
+    #expect(await SyncCoordinator.find(secret: entropy, in: drive) == .init(subfolder: "Ardia Sync", check: .matches))
+    try add(chain)
+    #expect(await SyncCoordinator.find(secret: entropy, in: drive) == .init(subfolder: nil, check: .matches))
+  }
+
+  @Test("A sync folder from another recovery phrase is reported, not skipped for an empty one", arguments: [("Ardia Sync", "Netnyahoo Sync"), ("Netnyahoo Sync", "Ardia Sync")])
+  func reportsMismatchedFolder(other: String, empty: String) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let drive = scratch.root.appending(path: "Drive", directoryHint: .isDirectory)
+    for path in ["\(other)/gbcx4r55mk3rlaegbggknyx4ta", empty] {
+      try FileManager.default.createDirectory(at: drive.appending(path: path), withIntermediateDirectories: true)
+    }
+    #expect(await SyncCoordinator.find(secret: entropy, in: drive) == .init(subfolder: other, check: .mismatch))
   }
 
   func paired(_ scratch: Scratch) async throws -> (CoreRuntime, SyncCoordinator) {

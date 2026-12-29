@@ -9,6 +9,7 @@ pub const SWATCH_PRESS_OPACITY: f32 = 0.9;
 pub enum LinkTone {
     Accent,
     Form,
+    Quiet,
 }
 
 impl LinkTone {
@@ -16,6 +17,7 @@ impl LinkTone {
         match self {
             LinkTone::Accent => p.accent,
             LinkTone::Form => p.form_accent,
+            LinkTone::Quiet => p.text_secondary,
         }
     }
 }

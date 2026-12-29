@@ -560,18 +560,25 @@ fn refreshing(
 }
 
 pub fn app_adapters(cx: &CycleContext, retiring: bool) -> Vec<Box<dyn Adapter>> {
+    app_with_links(cx, retiring, Default::default())
+}
+
+pub(crate) fn app_with_links(
+    cx: &CycleContext,
+    retiring: bool,
+    links: crate::spaces::LegacyLinks,
+) -> Vec<Box<dyn Adapter>> {
     if retiring {
         return vec![Box::new(app::DeviceAdapter::new(cx, true))];
     }
-    refreshing(cx, None, app_adapter_list(cx))
-}
-
-fn app_adapter_list(cx: &CycleContext) -> Vec<Box<dyn Adapter>> {
     let mut list: Vec<Box<dyn Adapter>> = Vec::new();
     if cx.types_synced("settings") {
         list.push(from_session(settings::adapter(cx)));
     }
-    list.push(Box::new(app::SharedDataAdapter::new(cx)));
+    list.push(Box::new(app::SharedDataAdapter {
+        cx: cx.clone(),
+        links,
+    }));
     list.push(from_session(Box::new(app::ProfilesAdapter::new(cx))));
     list.push(from_session(Box::new(app::ProfileThemesAdapter::new(cx))));
     list.push(from_session(Box::new(app::ProfileFlagAdapter::top_apps(
@@ -581,7 +588,7 @@ fn app_adapter_list(cx: &CycleContext) -> Vec<Box<dyn Adapter>> {
         cx,
     ))));
     list.push(Box::new(app::DeviceAdapter::new(cx, false)));
-    list
+    refreshing(cx, None, list)
 }
 
 pub fn profile_adapters(

@@ -1,6 +1,56 @@
 use super::*;
 
 impl SettingsWindowView {
+    pub(super) fn confirm_spaces_change(
+        &self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = self.host.clone();
+        let state = host.store().snapshot();
+        if state.settings.spaces_enabled == enabled {
+            return;
+        }
+        let revision = state.settings_meta.choice_revision("spacesEnabled");
+        let (title, message, confirm) = if enabled {
+            (
+                "Enable Spaces?",
+                "Each Profile will become a Space. Update Ardia on every device first. Older versions may show stale data, and their changes won’t sync while Spaces is on.",
+                "Enable Spaces",
+            )
+        } else {
+            (
+                "Disable Spaces?",
+                "Each Space will become a Profile on all synced devices. Profiles that share browsing data will stay linked.",
+                "Disable Spaces",
+            )
+        };
+        let answer = host.confirm_attached(
+            window,
+            cx,
+            crate::host::Confirmation {
+                title: crate::i18n::t(title).to_string(),
+                message: crate::i18n::t(message).to_string(),
+                confirm: crate::i18n::t(confirm).to_string(),
+                destructive: false,
+            },
+        );
+        cx.spawn(async move |_, _| {
+            if answer.await.unwrap_or(false) {
+                let current = host.store().snapshot();
+                if current.settings.spaces_enabled != enabled
+                    && current.settings_meta.choice_revision("spacesEnabled") == revision
+                {
+                    host.dispatch(panes::update_settings(
+                        state::settings::SettingsPatch::new().set("spacesEnabled", enabled),
+                    ));
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn confirm_shortcut_reset(&self, window: &mut Window, cx: &mut Context<Self>) {
         let count = panes::shortcut_override_count(&self.state.settings);
         if count == 0 {

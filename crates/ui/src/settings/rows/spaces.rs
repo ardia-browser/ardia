@@ -92,5 +92,5 @@ pub(super) const CONTAINERS_ENABLED: Row = row(
 .keys("containers cookies accounts");
 
 pub(super) const SPACES_ENABLED: Row = row("advanced.spacesEnabled", Advanced, "Browsing", "Enable Spaces", Toggle("spacesEnabled"))
-        .explains("Spaces are incompatible with older versions of Ardia. Update every device before enabling Spaces. Sync turns Spaces on automatically.")
+        .explains("Turning Spaces on or off affects all synced devices. Update Ardia on every device before enabling Spaces.")
         .keys("workspaces arc profiles spaces");

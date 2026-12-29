@@ -25,11 +25,6 @@ pub struct LeftHistory {
 }
 
 impl LeftHistory {
-    pub(crate) fn entry(left: &[Self]) -> Option<(String, Value)> {
-        let rows = serde_json::to_value(left).ok()?;
-        (!left.is_empty()).then(|| ("leftHistories".to_owned(), rows))
-    }
-
     pub fn row_is_valid(row: &Value) -> bool {
         let filled = |name: &str| {
             let value = row.get(name);

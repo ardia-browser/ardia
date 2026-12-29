@@ -27,6 +27,33 @@ impl Tx<'_> {
         if self.s.settings.spaces_enabled {
             self.join_container_lists();
             self.prune_profile_config();
+            let groups = crate::profile_circles::data_groups(self.s);
+            let names = &mut Arc::make_mut(&mut self.s.settings).local_profile_names;
+            for (index, group) in groups.into_iter().enumerate() {
+                names
+                    .entry(group.data_id)
+                    .or_insert_with(|| format!("Unnamed Profile {}", index + 1));
+            }
+        } else if !self.s.persisted.unassigned_profiles.is_empty() {
+            let unused =
+                std::mem::take(&mut Arc::make_mut(&mut self.s.persisted).unassigned_profiles);
+            for (owner, containers) in unused {
+                let key = ProfileId::new(&owner);
+                let id = if self.s.profiles.contains_key(&key) {
+                    self.ids.profile()
+                } else {
+                    key
+                };
+                let name = crate::profile_circles::local_name(self.s, &owner);
+                let mut profile = Profile::new(id.clone(), &name, ProfileColor::Plum, self.now);
+                profile.data_id = (id.as_str() != owner).then(|| owner.clone());
+                profile.containers = containers;
+                profile.icon = self.s.settings.local_profile_icons.get(&owner).cloned();
+                Arc::make_mut(&mut self.s.profiles).insert(id.clone(), Arc::new(profile));
+                Arc::make_mut(&mut self.s.profile_order).push(id.clone());
+                push_unique(&mut self.out.changes.profiles, &id);
+            }
+            self.out.changes.note(Topics::PROFILES, false);
         }
     }
 

@@ -78,7 +78,9 @@ impl FolderPatience {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct SyncFolder {
+    pub(crate) revision: u64,
     vault: Arc<Vault>,
     patience: Arc<FolderPatience>,
 }
@@ -94,6 +96,7 @@ impl Deref for SyncFolder {
 impl SyncFolder {
     pub(crate) fn new(vault: Vault, patience: &Arc<FolderPatience>) -> Self {
         Self {
+            revision: 0,
             vault: Arc::new(vault.remembering(Arc::clone(&patience.rejected))),
             patience: Arc::clone(patience),
         }
@@ -103,7 +106,7 @@ impl SyncFolder {
         self.unless_quitting(Vault::status)
     }
 
-    fn unless_quitting<T: Send + 'static>(
+    pub(crate) fn unless_quitting<T: Send + 'static>(
         &self,
         access: impl FnOnce(&Vault) -> T + Send + 'static,
     ) -> Option<T> {

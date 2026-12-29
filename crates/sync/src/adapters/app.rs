@@ -20,7 +20,7 @@ use crate::links::{
     theme_from_record, without_angles,
 };
 
-fn profile_extraction(
+pub(super) fn profile_extraction(
     values: IndexMap<String, Value>,
     cycle: &CycleContext,
     cx: &ExtractContext,
@@ -195,70 +195,7 @@ impl Adapter for DeviceAdapter {
     }
 }
 
-pub struct SharedDataAdapter {
-    cx: CycleContext,
-}
-
-impl SharedDataAdapter {
-    pub fn new(cx: &CycleContext) -> Self {
-        SharedDataAdapter { cx: cx.clone() }
-    }
-}
-
-impl Adapter for SharedDataAdapter {
-    fn prefix(&self) -> &str {
-        SHARE
-    }
-
-    fn adopt_remote_on_join(&self) -> bool {
-        true
-    }
-
-    fn publish_after_pull(&self) -> bool {
-        true
-    }
-
-    fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
-        let state = self.cx.view.state();
-        let all = self.cx.doc.lock().profiles.clone();
-        let mut values = IndexMap::new();
-        for (id, link) in &all {
-            let space = ProfileId::new(id.as_str());
-            if !super::profile_config::active(link) || !state.profiles.contains_key(&space) {
-                continue;
-            }
-            let key = format!("{SHARE}{}", link.sync_id);
-            if self.cx.configured.contains(&link.sync_id) {
-                continue;
-            }
-            let owner = state.profiles[&space].data_id.as_ref();
-            if owner.is_none() || state::profile_circles::owns_shared_data(&state, &space) {
-                continue;
-            }
-            let Some(owner) = owner.filter(|owner| {
-                **owner != *id
-                    && all.contains_key(*owner)
-                    && state.profiles.contains_key(&ProfileId::new(owner.as_str()))
-            }) else {
-                continue;
-            };
-            let removed_elsewhere = cx.known(&key) && cx.remote(&key).is_some_and(Value::is_null);
-            if removed_elsewhere || !cx.known(&key) {
-                values.insert(key, json!({ "o": all[owner].sync_id }));
-            }
-        }
-        Some(profile_extraction(values, &self.cx, cx, HashSet::new()))
-    }
-
-    fn apply(
-        &mut self,
-        _visible: &IndexMap<String, Value>,
-        _changed: &IndexSet<String>,
-        _records: &ApplyRecords,
-    ) -> bool {
-        true
-    }
-}
+pub use super::profile_config::SharedDataAdapter;
 
 pub struct ProfilesAdapter {
     cx: CycleContext,

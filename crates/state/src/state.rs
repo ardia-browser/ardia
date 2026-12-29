@@ -1,6 +1,6 @@
 use crate::air_traffic::{AirTrafficConfig, LinkSource, OpenAs, RoutedBy};
 use crate::bookmarks::BookmarkTree;
-use crate::closed::{ClearedTabs, ClosedEntry, ClosedLists, LeftHistory};
+use crate::closed::{ClearedTabs, ClosedEntry, ClosedLists};
 use crate::downloads::DownloadList;
 use crate::groups::{self, Groups, TabGroup};
 use crate::history::{History, HistoryMap};
@@ -10,14 +10,14 @@ use crate::omnibox::suggest::SuggestionIndex;
 use crate::omnibox::typed_redirects::{TypedRedirect, TypedRedirects};
 use crate::persistence::migrations::WRITTEN_SESSION_VERSION;
 use crate::persistence::session::SessionData;
-use crate::profiles::{Profile, ProfileDataToDelete};
+use crate::profiles::Profile;
 use crate::settings::{AddressBar, Appearance, OnLaunch, Settings, SettingsMeta};
 use crate::shortcuts::{Platform, ShortcutMap, default_sources};
 use crate::splits::{MAX_SPLIT_PANES, SplitView};
 use crate::tabs::Tab;
 use crate::windows::{BrowserWindow, WindowKind};
 use indexmap::IndexMap;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use theme::{LookSource, PageFrame, Theme};
@@ -87,10 +87,6 @@ pub struct LinkDecision {
 mod opening_profile;
 mod search_engines;
 mod session;
-
-fn to_json<T: serde::Serialize>(value: &T) -> Value {
-    serde_json::to_value(value).unwrap_or(Value::Null)
-}
 
 pub fn changed_tab_ids(now: &TabMap, was: &TabMap) -> Vec<TabId> {
     now.changed_ids(was)
@@ -1137,201 +1133,6 @@ impl BrowserState {
             .iter()
             .filter_map(|id| self.windows.get(id))
             .filter(|w| w.kind.is_saved())
-    }
-
-    pub fn to_session_value(&self) -> Value {
-        let saved: HashSet<&WindowId> = self.saved_windows().map(|w| &w.id).collect();
-        let public = |p: &ProfileId| !p.is_incognito();
-        let rows = |list: Vec<Value>| -> Value {
-            if self.persisted.row_tables {
-                Value::Object(
-                    list.into_iter()
-                        .filter_map(|row| Some((row.get("id")?.as_str()?.to_owned(), row)))
-                        .collect(),
-                )
-            } else {
-                Value::Array(list)
-            }
-        };
-        let mut out = Map::new();
-        out.insert(
-            "profiles".into(),
-            Value::Object(
-                self.profiles
-                    .iter()
-                    .filter(|(id, _)| public(id))
-                    .map(|(id, p)| (id.to_string(), to_json(&**p)))
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "profileOrder".into(),
-            Value::Array(
-                self.profile_order
-                    .iter()
-                    .filter(|p| public(p))
-                    .map(|p| Value::from(p.as_str()))
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "orphanedProfileData".into(),
-            self.persisted
-                .orphaned_profile_data
-                .iter()
-                .map(|s| Value::from(s.as_str()))
-                .collect(),
-        );
-        if !self.persisted.unassigned_profiles.is_empty() {
-            out.insert(
-                "unassignedProfiles".into(),
-                to_json(&self.persisted.unassigned_profiles),
-            );
-        }
-        out.extend(ProfileDataToDelete::entry(&self.persisted.data_to_delete));
-        out.extend(LeftHistory::entry(&self.closed.left_histories));
-        out.insert("settings".into(), self.settings.to_value());
-        out.insert("settingsMeta".into(), to_json(&*self.settings_meta));
-        out.insert(
-            "windows".into(),
-            rows(self.saved_windows().map(|w| to_json(&**w)).collect()),
-        );
-        out.insert(
-            "windowOrder".into(),
-            Value::Array(
-                self.saved_windows()
-                    .map(|w| Value::from(w.id.as_str()))
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "focusedWindowId".into(),
-            self.focus_order
-                .iter()
-                .find(|id| saved.contains(id))
-                .map_or(Value::Null, |id| Value::from(id.as_str())),
-        );
-        out.insert(
-            "lastProfileId".into(),
-            self.last_profile_id
-                .as_ref()
-                .map_or(Value::Null, |p| Value::from(p.as_str())),
-        );
-        out.insert(
-            "tabs".into(),
-            rows(
-                self.tabs
-                    .values()
-                    .filter(|t| {
-                        saved.contains(&t.window_id) && public(&t.profile_id) && !t.live.peek
-                    })
-                    .map(|t| to_json(&t.saved()))
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "groups".into(),
-            rows(
-                self.groups
-                    .values()
-                    .filter(|g| saved.contains(&g.window_id))
-                    .map(|g| to_json(&**g))
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "splits".into(),
-            rows(
-                self.splits
-                    .values()
-                    .filter(|s| saved.contains(&s.window_id))
-                    .map(|s| to_json(&**s))
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "closedTabs".into(),
-            Value::Array(
-                self.closed
-                    .tabs
-                    .iter()
-                    .filter(|c| public(&c.tab.profile_id))
-                    .map(to_json)
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "closedWindows".into(),
-            Value::Array(
-                self.closed
-                    .windows
-                    .iter()
-                    .filter(|c| c.tabs.iter().all(|t| public(&t.snapshot.profile_id)))
-                    .map(to_json)
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "parkedPins".into(),
-            Value::Object(
-                self.persisted
-                    .parked_pins
-                    .iter()
-                    .filter(|(p, _)| public(p))
-                    .map(|(p, park)| (p.to_string(), to_json(park)))
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "pinChoices".into(),
-            Value::Object(self.persisted.pin_choices.clone()),
-        );
-        out.insert(
-            "pinSync".into(),
-            Value::Object(self.persisted.pin_sync.clone()),
-        );
-        out.insert(
-            "topAppsMerged".into(),
-            Value::from(self.persisted.top_apps_merged.as_str()),
-        );
-        out.insert(
-            "closedGroups".into(),
-            Value::Array(
-                self.closed
-                    .groups
-                    .iter()
-                    .filter(|c| c.tabs.iter().all(|t| public(&t.profile_id)))
-                    .map(to_json)
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "deletedGroups".into(),
-            Value::Array(
-                self.closed
-                    .deleted_groups
-                    .iter()
-                    .filter(|c| c.tabs.iter().all(|t| public(&t.profile_id)))
-                    .map(to_json)
-                    .collect(),
-            ),
-        );
-        out.insert(
-            "cleanedTabs".into(),
-            Value::Array(
-                self.closed
-                    .cleaned_tabs
-                    .iter()
-                    .filter(|c| public(&c.tab.profile_id))
-                    .map(to_json)
-                    .collect(),
-            ),
-        );
-        for (key, value) in &self.persisted.extra {
-            out.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-        out.insert("version".into(), WRITTEN_SESSION_VERSION.into());
-        Value::Object(out)
     }
 
     pub fn profile_index(

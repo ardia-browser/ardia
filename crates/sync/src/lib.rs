@@ -22,6 +22,7 @@ pub mod quit;
 pub mod remote_tab;
 pub mod session_marks;
 mod setting_edits;
+mod spaces;
 pub mod store;
 pub mod summary;
 mod sync_folder;
@@ -1717,7 +1718,7 @@ impl SyncEngine {
                 }
             }
             sync_scope(SyncScopeArgs {
-                scope,
+                scope: &spaces::scope(vault.revision, scope),
                 state: &mut state,
                 transport: vault,
                 adapters,
@@ -1764,7 +1765,7 @@ impl SyncEngine {
         let mut inner = self.inner.lock();
         SyncEngine::same_setup(&mut inner, setup)?;
         SyncEngine::undone_if_it_crashes(&mut inner, |inner| {
-            self.cycle_scopes_of(inner, vault, device, retiring, force_passwords)
+            self.cycle_spaces(inner, vault, device, retiring, force_passwords)
         })
     }
 
@@ -1775,6 +1776,7 @@ impl SyncEngine {
         device: &str,
         retiring: bool,
         force_passwords: bool,
+        links: spaces::LegacyLinks,
     ) -> Result<u64, TransportError> {
         let view = CycleView::captured(&self.host);
         {
@@ -1803,7 +1805,7 @@ impl SyncEngine {
         hook.into_iter().for_each(|hook| hook());
         let mut cx = self.context(inner, device, Some(&view));
         let config_pending = self.sync_profile_config(inner, vault, &mut cx, retiring)?;
-        let mut app_list = adapters::app_adapters(&cx, retiring);
+        let mut app_list = adapters::app_with_links(&cx, retiring, links);
         self.sync_one(inner, APP_SCOPE, vault, device, &mut app_list, Some(&view))?;
         drop(app_list);
         {
@@ -2814,10 +2816,11 @@ fn reseed_one(
             before_durable: Some(Box::new(before_durable)),
             ..ScopeOptions::default()
         };
+        let destination = spaces::scope(spaces::seen_revision(&doc.lock()), scope);
         compact(
             &mut state,
             vault,
-            scope,
+            &destination,
             device,
             now_ms(),
             &mut options,

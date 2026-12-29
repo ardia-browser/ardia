@@ -1179,6 +1179,7 @@ fn toggle_in(
                 &view.look.p,
             )
             .label(toggle_label(key))
+            .asks_first(key == "spacesEnabled")
             .observed_control(observed_control)
             .disabled(disabled)
             .on_toggle(move |value, window, cx| emit.send(msg(value), window, cx)),

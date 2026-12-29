@@ -910,6 +910,171 @@ fn update_settings(m: &Mac, patch: SettingsPatch) {
 }
 
 #[test]
+fn spaces_mode_follows_the_last_conversion_and_ignores_stale_records() {
+    let (folder, a, b, c) = (tmp(), mac("on"), mac("off"), mac("offline"));
+    let (_, side, ws, ss) = shared_import(&a, folder.path());
+    let set =
+        |m: &Mac, value: bool| update_settings(m, SettingsPatch::new().set("spacesEnabled", value));
+    a.cycles(3);
+    assert!(!a.store.snapshot().settings.spaces_enabled);
+    assert_eq!(
+        a.engine.inner.lock().scopes[APP_SCOPE].records[&format!("share:{ss}")].v["o"],
+        ws
+    );
+    use state::sync_engine::scope::Transport;
+    let vault = a.engine.vault(folder.path().to_str().unwrap()).unwrap();
+    let legacy = vault.read(APP_SCOPE, &[]).unwrap();
+    set(&a, true);
+    a.cycles(3);
+    for client in [&b, &c] {
+        join(client, folder.path().to_str().unwrap(), &a.words());
+        client.engine.add_remote_profile(&ss).unwrap();
+        client.cycles(3);
+        assert!(client.store.snapshot().settings.spaces_enabled);
+    }
+    assert_eq!(vault.read(APP_SCOPE, &[]).unwrap(), legacy);
+    set(&b, false);
+    b.cycles(3);
+    for client in [&a, &c, &b] {
+        client.cycles(3);
+        assert!(!client.store.snapshot().settings.spaces_enabled);
+        assert_eq!(
+            client.engine.inner.lock().scopes[APP_SCOPE].records[&format!("share:{ss}")].v["o"],
+            ws
+        );
+    }
+    assert_eq!(a.store.snapshot().profiles[&side].name, "Projects");
+    set(&c, true);
+    c.cycles(3);
+    a.cycles(3);
+    assert!(a.store.snapshot().settings.spaces_enabled);
+}
+
+#[test]
+fn restoring_an_older_session_cannot_publish_an_old_spaces_setting() {
+    let (folder, mut a, b) = (tmp(), mac("restored"), mac("other"));
+    a.turn_on_dir(folder.path());
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    a.cycles(2);
+    let saved = session(&a);
+    join(&b, folder.path().to_str().unwrap(), &a.words());
+    update_settings(&b, SettingsPatch::new().set("spacesEnabled", false));
+    b.cycles(2);
+    a.cycles(2);
+    assert!(!a.store.snapshot().settings.spaces_enabled);
+    relaunch(&mut a, saved, "older");
+    a.cycles(2);
+    b.cycles(2);
+    assert!(!a.store.snapshot().settings.spaces_enabled);
+    assert!(!b.store.snapshot().settings.spaces_enabled);
+}
+
+#[test]
+fn disabling_spaces_publishes_the_last_move_to_offline_and_new_devices() {
+    let (folder, a, b, c) = (tmp(), mac("owner"), mac("offline"), mac("fresh"));
+    let (_, side, _, ss) = shared_import(&a, folder.path());
+    let home = sync_id(&a, &default_profile()).unwrap();
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    a.cycles(3);
+    let path = folder.path().to_str().unwrap();
+    join(&b, path, &a.words());
+    let imported = b.engine.add_remote_profile(&ss).unwrap();
+    b.cycles(3);
+    act(
+        &a,
+        Action::MoveSpace(
+            side,
+            state::profile_circles::Destination::Existing(default_profile()),
+        ),
+    );
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
+    a.cycles(3);
+    assert_eq!(
+        a.engine.inner.lock().scopes[APP_SCOPE].records[&format!("share:{ss}")].v["o"],
+        home
+    );
+    b.cycles(3);
+    assert_eq!(b.store.snapshot().engine_profile(&imported), "");
+    join(&c, path, &a.words());
+    let fresh = c.engine.add_remote_profile(&ss).unwrap();
+    c.cycles(3);
+    assert!(!c.store.snapshot().settings.spaces_enabled);
+    assert_eq!(c.store.snapshot().engine_profile(&fresh), "");
+}
+
+#[test]
+fn disabling_on_a_device_without_the_space_still_restores_its_link() {
+    let (folder, a, b) = (tmp(), mac("work"), mac("home"));
+    let (_, side, _, ss) = shared_import(&a, folder.path());
+    let home = sync_id(&a, &default_profile()).unwrap();
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    a.cycles(2);
+    join(&b, folder.path().to_str().unwrap(), &a.words());
+    assert!(links_to(&b, &ss).is_empty());
+    act(
+        &a,
+        Action::MoveSpace(
+            side,
+            state::profile_circles::Destination::Existing(default_profile()),
+        ),
+    );
+    a.cycles(2);
+    update_settings(&b, SettingsPatch::new().set("spacesEnabled", false));
+    b.cycles(2);
+    a.cycles(2);
+    assert!(!a.store.snapshot().settings.spaces_enabled);
+    assert_eq!(
+        a.engine.inner.lock().scopes[APP_SCOPE].records[&format!("share:{ss}")].v["o"],
+        home
+    );
+}
+
+#[test]
+fn moving_the_original_owner_does_not_relink_the_spaces_left_behind() {
+    let (folder, a) = (tmp(), mac("moved-owner"));
+    let (owner, side, ws, ss) = shared_import(&a, folder.path());
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    a.cycles(2);
+    act(
+        &a,
+        Action::MoveSpace(
+            owner.clone(),
+            state::profile_circles::Destination::Existing(default_profile()),
+        ),
+    );
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
+    a.cycles(3);
+    assert_ne!(
+        a.store.snapshot().engine_profile(&side),
+        a.store.snapshot().engine_profile(&owner)
+    );
+    let home = sync_id(&a, &default_profile()).unwrap();
+    let inner = a.engine.inner.lock();
+    let app = &inner.scopes[APP_SCOPE].records;
+    assert_eq!(app[&format!("share:{ws}")].v["o"], home);
+    assert!(app[&format!("share:{ss}")].v.is_null());
+}
+
+#[test]
+fn incomplete_spaces_conversion_keeps_the_legacy_folder_and_setting_untouched() {
+    use state::sync_engine::scope::Transport;
+    let (folder, a) = (tmp(), mac("conversion"));
+    shared_import(&a, folder.path());
+    let vault = a.engine.vault(folder.path().to_str().unwrap()).unwrap();
+    let legacy = || vault.read(APP_SCOPE, &[]).unwrap();
+    assert!(vault.read("spaces-mode", &[]).unwrap().files.is_empty());
+    let before = legacy();
+    for complete in [true, false] {
+        let row =
+            serde_json::json!({"version":1, "revision":1, "enabled":true, "complete":complete});
+        vault.write("spaces-mode", &row.to_string()).unwrap();
+        a.cycles(2);
+        assert!(!a.store.snapshot().settings.spaces_enabled);
+        assert_eq!(legacy(), before);
+    }
+}
+
+#[test]
 fn imported_spaces_rebind_after_pairing_and_keep_the_original_data_scope() {
     use state::profile_circles::{Destination, data_of, local_name};
     let (folder, a, b) = (tmp(), mac("spaces-a"), mac("spaces-b"));

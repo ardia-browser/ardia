@@ -1594,6 +1594,17 @@ impl SettingsWindowView {
     }
 
     pub(crate) fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        if let Msg::Store(Action::UpdateSettings {
+            patch,
+            from_sync: false,
+        }) = &msg
+            && let Some(enabled) = patch
+                .get("spacesEnabled")
+                .and_then(serde_json::Value::as_bool)
+        {
+            self.confirm_spaces_change(enabled, window, cx);
+            return;
+        }
         let Some(msg) = msg.deliver(&*self.host, None, cx) else {
             self.sync(Topics::ALL, window, cx);
             return;

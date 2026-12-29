@@ -1,10 +1,11 @@
 use super::*;
+use crate::spaces::LegacyLinks;
 use serde_json::json;
 use state::{
     Action,
     profile_circles::{Destination, data_of, has_profile, independent_id},
-    settings::SettingsPatch,
 };
+use std::collections::HashSet;
 
 pub const PREFIX: &str = "pcfg:";
 pub const SCOPE: &str = "profiles";
@@ -71,7 +72,7 @@ impl crate::SyncEngine {
         cx: &mut CycleContext,
         retiring: bool,
     ) -> Result<u64, crate::TransportError> {
-        if retiring {
+        if retiring || !cx.view.state().settings.spaces_enabled {
             return Ok(0);
         }
         let pending = self.sync_one(
@@ -214,19 +215,7 @@ impl Adapter for ProfileConfig {
             return false;
         }
         if !host.state().settings.spaces_enabled {
-            if !changed.iter().any(|key| visible.contains_key(key)) {
-                return true;
-            }
-            if host
-                .dispatch_started_by_sync(Action::UpdateSettings {
-                    patch: SettingsPatch::new().set("spacesEnabled", true),
-                    from_sync: true,
-                })
-                .is_err()
-                || !host.state().settings.spaces_enabled
-            {
-                return false;
-            }
+            return false;
         }
         let links = self.0.doc.lock().profiles.clone();
         let local: HashMap<_, _> = links
@@ -318,5 +307,143 @@ impl Adapter for ProfileConfig {
             }
             ((next.settings != state.settings).then_some(next), true)
         }) == Some(true)
+    }
+}
+
+pub(crate) fn owners(scope: &crate::ScopeState) -> Option<IndexMap<String, String>> {
+    let mut owners = IndexMap::new();
+    for (key, row) in scope.visible(PREFIX) {
+        if !supported(&key, &row) {
+            return None;
+        }
+        let id = record_id(PREFIX, &key);
+        if !independent_id(id) {
+            owners.insert(id.to_owned(), owner_of(&row)?.to_owned());
+        }
+    }
+    Some(owners)
+}
+
+pub struct SharedDataAdapter {
+    pub(super) cx: CycleContext,
+    pub(super) links: LegacyLinks,
+}
+
+impl SharedDataAdapter {
+    pub fn new(cx: &CycleContext) -> Self {
+        SharedDataAdapter {
+            cx: cx.clone(),
+            links: LegacyLinks::Unchanged,
+        }
+    }
+}
+
+impl Adapter for SharedDataAdapter {
+    fn prefix(&self) -> &str {
+        SHARE
+    }
+
+    fn adopt_remote_on_join(&self) -> bool {
+        true
+    }
+
+    fn publish_after_pull(&self) -> bool {
+        true
+    }
+
+    fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
+        let state = self.cx.view.state();
+        let all = self.cx.doc.lock().profiles.clone();
+        let mut values = IndexMap::new();
+        if matches!(self.links, LegacyLinks::Adopt) {
+            return None;
+        }
+        let mut mine = HashSet::new();
+        if let LegacyLinks::Publish(owners) = &self.links {
+            let mut groups = owners.clone();
+            for (id, link) in &all {
+                if active(link)
+                    && let Some(space) = state.profiles.get(id.as_str())
+                {
+                    let key = space.data_key();
+                    if let Some(target) = all
+                        .get(key)
+                        .filter(|l| active(l))
+                        .map(|l| l.sync_id.as_str())
+                        .or_else(|| independent_id(key).then_some(key))
+                    {
+                        groups.insert(link.sync_id.clone(), target.to_owned());
+                    }
+                }
+            }
+            let mut representatives = HashMap::new();
+            for (id, owner) in &groups {
+                let rep = if groups.get(owner) == Some(owner) {
+                    owner
+                } else {
+                    *representatives.entry(owner).or_insert(id)
+                };
+                let key = format!("{SHARE}{id}");
+                if rep != id {
+                    values.insert(key, json!({"o":rep}));
+                } else if cx.known(&key) {
+                    mine.insert(key);
+                }
+            }
+            return Some(app::profile_extraction(values, &self.cx, cx, mine));
+        }
+        for (id, link) in &all {
+            let space = ProfileId::new(id.as_str());
+            if !active(link) || !state.profiles.contains_key(&space) {
+                continue;
+            }
+            let key = format!("{SHARE}{}", link.sync_id);
+            if self.cx.configured.contains(&link.sync_id) {
+                continue;
+            }
+            let Some(owner) = state.profiles[&space].data_id.as_ref() else {
+                continue;
+            };
+            if let Some(target) = all.get(owner)
+                && state
+                    .profiles
+                    .get(owner.as_str())
+                    .is_some_and(|p| p.data_id.is_none())
+                && !state::profile_circles::owns_shared_data(&state, &space)
+                && cx.remote(&key).is_none_or(Value::is_null)
+            {
+                values.insert(key, json!({ "o": target.sync_id }));
+            }
+        }
+        Some(app::profile_extraction(values, &self.cx, cx, mine))
+    }
+
+    fn apply(
+        &mut self,
+        visible: &IndexMap<String, Value>,
+        changed: &IndexSet<String>,
+        records: &ApplyRecords,
+    ) -> bool {
+        if !matches!(self.links, LegacyLinks::Adopt) {
+            return true;
+        }
+        let doc = self.cx.doc.lock().clone();
+        let host = &self.cx.host;
+        let state = host.state();
+        for key in changed {
+            if let Some(owner) = visible.get(key).and_then(|v| v["o"].as_str())
+                && let Some(profile) =
+                    crate::links::linked_profile_id(&doc, &state, record_id(SHARE, key))
+                && let Some(with) = crate::links::linked_profile_id(&doc, &state, owner)
+                && state.profiles[&profile].data_key() != state.profiles[&with].data_key()
+                && (records.held()
+                    || host
+                        .dispatch_started_by_sync(Action::ShareProfileData { profile, with })
+                        .is_err())
+            {
+                records.defer(key);
+            }
+        }
+        true
     }
 }

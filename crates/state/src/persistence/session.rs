@@ -157,6 +157,12 @@ fn upgraded(value: Value) -> Result<(Map<String, Value>, u64), &'static str> {
         return Err("shape");
     };
     let from = version_field(doc.get("version")).ok_or("version")?;
+    if from == super::spaces::VERSION && doc.contains_key("spaces") {
+        if !whole_session(&doc) || !super::spaces::valid(&doc) {
+            return Err("shape");
+        }
+        return Ok((doc, from));
+    }
     if from > SESSION_VERSION {
         return Err("newer");
     }
@@ -230,7 +236,7 @@ fn own_id<T: From<String>>(doc: &mut Map<String, Value>, key: &str) -> Option<T>
     })
 }
 
-fn object(doc: &mut Map<String, Value>, key: &str) -> Fields {
+pub(super) fn object(doc: &mut Map<String, Value>, key: &str) -> Fields {
     match doc.shift_remove(key) {
         Some(Value::Object(fields)) => fields,
         _ => Fields::new(),
@@ -238,6 +244,9 @@ fn object(doc: &mut Map<String, Value>, key: &str) -> Fields {
 }
 
 pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (SessionData, usize) {
+    if doc.get("version").and_then(Value::as_u64) == Some(super::spaces::VERSION) {
+        super::spaces::unpack(&mut doc);
+    }
     let shape = listed_rows(&mut doc);
     let mut dropped = usize::from(shape.misfiled);
     let saved_settings = matches!(doc.get("settings"), Some(Value::Object(_)));

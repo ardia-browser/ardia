@@ -1481,6 +1481,30 @@ fn clears(host: &MockUiHost) -> Vec<(ProfileId, Option<i64>)> {
 }
 
 #[gpui::test]
+fn spaces_conversion_requires_confirmation_in_both_directions(cx: &mut TestAppContext) {
+    for enabled in [true, false] {
+        let browser = Browser::open(cx);
+        browser.patch(cx, SettingsPatch::new().set("spacesEnabled", !enabled));
+        let (_handle, mut v) = open_settings(&browser.host, cx, false, None);
+        click(&mut v, "settings-pane:Advanced");
+        for accepted in [false, true] {
+            browser.host.set_confirm_answer(accepted);
+            let pos = bounds(&mut v, "toggle:spacesEnabled");
+            click_at(&mut v, pos.center());
+            assert!(
+                browser
+                    .host
+                    .take_calls()
+                    .iter()
+                    .any(|call| matches!(call, HostCall::Confirm { .. })),
+                "enable={enabled}, accept={accepted}, toggle={pos:?}"
+            );
+            assert_eq!(browser.state().settings.spaces_enabled, enabled == accepted);
+        }
+    }
+}
+
+#[gpui::test]
 fn profile_reset_and_delete_stop_when_spaces_is_disabled_during_confirmation(
     cx: &mut TestAppContext,
 ) {
@@ -1520,6 +1544,7 @@ fn stale_profile_sheets_cannot_rename_or_create_a_profile(cx: &mut TestAppContex
         "settings:createIdentity",
         "settings:createIdentityHere",
     ] {
+        let names = browser.state().settings.local_profile_names.clone();
         send_settings_command(cx, handle, command);
         bounds(&mut v, "rename-field");
         cx.simulate_input(handle.into(), "Music");
@@ -1527,7 +1552,7 @@ fn stale_profile_sheets_cannot_rename_or_create_a_profile(cx: &mut TestAppContex
         assert!(v.update(|window, _| window.debug_bounds("rename-field").is_none()));
         send_settings_command(cx, handle, "settings:renameSave");
         let state = browser.state();
-        assert!(state.settings.local_profile_names.is_empty(), "{command}");
+        assert_eq!(state.settings.local_profile_names, names, "{command}");
         assert_eq!(state.profiles.len(), 2, "{command}");
         assert_eq!(state.profiles[&studio].name, "Studio");
         browser.patch(cx, SettingsPatch::new().set("spacesEnabled", true));

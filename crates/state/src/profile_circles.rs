@@ -117,22 +117,11 @@ pub fn local_name(state: &BrowserState, owner: &str) -> String {
         .get(owner)
         .cloned()
         .unwrap_or_else(|| {
-            let owners: indexmap::IndexSet<_> = state
-                .profiles
-                .values()
-                .map(|p| p.data_key())
-                .chain(
-                    state
-                        .persisted
-                        .unassigned_profiles
-                        .keys()
-                        .map(String::as_str),
-                )
-                .collect();
-            format!(
-                "Unnamed Profile {}",
-                owners.get_index_of(owner).unwrap_or(0) + 1
-            )
+            let index = data_groups(state)
+                .iter()
+                .position(|group| group.data_id == owner)
+                .unwrap_or(0);
+            format!("Unnamed Profile {}", index + 1)
         })
 }
 
@@ -332,6 +321,51 @@ mod tests {
         );
         assert_eq!(local_name(&state, home.as_str()), "Unnamed Profile 2");
         assert_eq!(state.profiles[&work].name, "Work");
+    }
+
+    #[test]
+    fn spaces_round_trip_uses_two_tables_and_restores_legacy_links() {
+        let (mut initial, work, side, home) = three_profiles();
+        initial.profile_order = Arc::new(vec![home.clone(), side.clone(), work.clone()]);
+        let (_root, dir) = session(&initial);
+        let store = open(&dir);
+        let tab = open_tab(&store, &side, None);
+        spaces(&store, true);
+        let state = store.snapshot();
+        let saved = state.to_session_value();
+        assert_eq!(saved["spaces"].as_object().unwrap().len(), 3);
+        assert_eq!(saved["profiles"].as_object().unwrap().len(), 2);
+        assert_eq!(saved["profiles"]["home"]["name"], "Unnamed Profile 1");
+        assert_eq!(saved["profiles"]["work"]["name"], "Unnamed Profile 2");
+        assert_eq!(saved["spaces"]["side"]["dataId"], "work");
+        assert_eq!(saved["spaces"]["side"]["name"], "Side");
+        let mut broken = saved.clone();
+        broken["spaces"]["side"]["dataId"] = "missing".into();
+        assert_eq!(
+            crate::persistence::session::usable_session(broken.to_string().as_bytes()),
+            Err("shape")
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&state.session_json()).unwrap(),
+            saved
+        );
+        let store = restart(&dir, store);
+        act(&store, Action::CreateDataProfile("Unused".into()));
+        let store = restart(&dir, store);
+        spaces(&store, false);
+        let state = restart(&dir, store).snapshot();
+        let saved = state.to_session_value();
+        assert!(saved.get("spaces").is_none());
+        assert!(saved.get("unassignedProfiles").is_none());
+        assert_eq!(saved["version"], 11);
+        assert_eq!(saved["profiles"]["side"]["dataId"], "work");
+        assert_eq!(state.profiles.len(), 4);
+        assert_eq!(state.tabs[&tab].profile_id, side);
+        assert_eq!(state.engine_profile(&side), state.engine_profile(&work));
+        assert_eq!(
+            state.profiles[state.profile_order.last().unwrap()].name,
+            "Unused"
+        );
     }
 
     #[test]

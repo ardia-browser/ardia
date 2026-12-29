@@ -174,11 +174,6 @@ impl ProfileDataToDelete {
             .filter(usable)
             .collect()
     }
-
-    pub(crate) fn entry(left: &[Self]) -> Option<(String, Value)> {
-        let rows = serde_json::to_value(left).ok()?;
-        (!left.is_empty()).then(|| ("profileDataToDelete".to_owned(), rows))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

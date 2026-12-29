@@ -9,10 +9,15 @@ mod registry;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
+use std::fs::{File, remove_file};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ardia_fs::durable::{self, new_private_file};
+use ardia_fs::opened_file::{Links, Opened, is_link_error, open as open_file};
 use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
@@ -397,12 +402,205 @@ pub(crate) fn before_stall(at_ns: u64) -> Tail {
         .map_or_else(|| Tail::capture(at_ns), |(_, tail)| tail)
 }
 
+enum MarkerRead {
+    Missing,
+    Transient(std::io::Error),
+    Rejected,
+    Bytes(Vec<u8>),
+}
+
+fn read_marker_stream(mut reader: impl Read, capacity: usize, limit: u64) -> MarkerRead {
+    let mut bytes = Vec::with_capacity(capacity);
+    match reader
+        .by_ref()
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+    {
+        Ok(_) if bytes.len() as u64 <= limit => MarkerRead::Bytes(bytes),
+        Ok(_) => MarkerRead::Rejected,
+        Err(problem) => MarkerRead::Transient(problem),
+    }
+}
+
+fn read_marker_opened(opened: Opened, limit: u64) -> MarkerRead {
+    let (file, meta) = match opened {
+        Opened::Missing => return MarkerRead::Missing,
+        Opened::Failed(problem) if is_link_error(&problem) => return MarkerRead::Rejected,
+        Opened::Failed(problem) => return MarkerRead::Transient(problem),
+        Opened::File(file, meta) => (file, meta),
+    };
+    if !meta.is_file() || meta.len() > limit {
+        drop(file);
+        return MarkerRead::Rejected;
+    }
+    let capacity = usize::try_from(meta.len()).unwrap_or(0);
+    read_marker_stream(file, capacity, limit)
+}
+
+fn read_exit_marker_with(
+    path: &Path,
+    now_ms: u64,
+    read: impl FnOnce(&Path) -> MarkerRead,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Option<frustration::Carried> {
+    let bytes = match read(path) {
+        MarkerRead::Missing => return None,
+        MarkerRead::Transient(problem) => {
+            log::debug!("the exit marker wasn't read: {problem}");
+            return None;
+        }
+        MarkerRead::Rejected => None,
+        MarkerRead::Bytes(bytes) => Some(bytes),
+    };
+    let removed = match remove(path) {
+        Ok(()) => true,
+        Err(problem) => {
+            log::debug!(
+                "the exit marker at {} wasn't removed: {problem}",
+                path.display()
+            );
+            false
+        }
+    };
+    let bytes = bytes.filter(|_| removed)?;
+    let marker = std::str::from_utf8(&bytes).ok()?;
+    frustration::read_exit_marker(marker, now_ms)
+}
+
+fn read_exit_marker_with_remove(
+    path: &Path,
+    now_ms: u64,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Option<frustration::Carried> {
+    read_exit_marker_with(
+        path,
+        now_ms,
+        |path| {
+            read_marker_opened(
+                open_file(path, Links::Refuse),
+                frustration::MAX_EXIT_MARKER_BYTES as u64,
+            )
+        },
+        remove,
+    )
+}
+
+fn read_exit_marker_file(path: &Path, now_ms: u64) -> Option<frustration::Carried> {
+    read_exit_marker_with_remove(path, now_ms, |path| remove_file(path))
+}
+
+#[derive(Debug)]
+struct MarkerWriteError {
+    cause: std::io::Error,
+    leftover: Option<(PathBuf, std::io::Error)>,
+}
+
+impl std::fmt::Display for MarkerWriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.cause)?;
+        if let Some((path, cleanup)) = &self.leftover {
+            write!(
+                f,
+                "; staged file {} could not be removed: {cleanup}",
+                path.display()
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for MarkerWriteError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+static STAGED_MARKER_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn staged_marker_path(path: &Path) -> std::io::Result<PathBuf> {
+    let name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the exit marker path names no file",
+        )
+    })?;
+    let mut staged = OsString::from(".");
+    staged.push(name);
+    staged.push(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        STAGED_MARKER_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    Ok(path.with_file_name(staged))
+}
+
+fn create_staged_marker(path: &Path) -> std::io::Result<(PathBuf, File)> {
+    let mut last_error = None;
+    for _ in 0..8 {
+        let staged_path = staged_marker_path(path)?;
+        match new_private_file(&staged_path) {
+            Ok(file) => return Ok((staged_path, file)),
+            Err(problem) if problem.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_error = Some(problem);
+            }
+            Err(problem) => return Err(problem),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "could not allocate a staged exit marker path",
+        )
+    }))
+}
+
+fn rollback_staged(
+    staged_path: PathBuf,
+    cause: std::io::Error,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> MarkerWriteError {
+    let leftover = match remove(&staged_path) {
+        Ok(()) => None,
+        Err(cleanup) => Some((staged_path, cleanup)),
+    };
+    MarkerWriteError { cause, leftover }
+}
+
+fn write_exit_marker_with(
+    path: &Path,
+    marker: &str,
+    write: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
+    publish: impl FnOnce(File, &Path, &Path) -> std::io::Result<()>,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), MarkerWriteError> {
+    let (staged_path, mut file) = create_staged_marker(path).map_err(|cause| MarkerWriteError {
+        cause,
+        leftover: None,
+    })?;
+    if let Err(cause) = write(&mut file, marker.as_bytes()) {
+        drop(file);
+        return Err(rollback_staged(staged_path, cause, remove));
+    }
+    if let Err(cause) = publish(file, &staged_path, path) {
+        return Err(rollback_staged(staged_path, cause, remove));
+    }
+    Ok(())
+}
+
+fn write_exit_marker_file(path: &Path, marker: &str) -> Result<(), MarkerWriteError> {
+    write_exit_marker_with(
+        path,
+        marker,
+        |file, bytes| file.write_all(bytes),
+        |file, staged_path, target| durable::rename(file, staged_path, target).map(|_| ()),
+        |path| remove_file(path),
+    )
+}
+
 pub(crate) fn launched(data_dir: &Path, now_ms: u64) {
     let path = data_dir.join(EXIT_MARKER);
-    if let Ok(marker) = std::fs::read_to_string(&path) {
-        let _ = std::fs::remove_file(&path);
-        let carried = frustration::read_exit_marker(&marker, now_ms);
-        with_watchdog(|watchdog, now| watchdog.carry(carried, now));
+    if let Some(carried) = read_exit_marker_file(&path, now_ms) {
+        with_watchdog(|watchdog, now| watchdog.carry(Some(carried), now));
     }
     let _ = MARKER_PATH.set(path);
 }
@@ -414,8 +612,12 @@ pub(crate) fn quitting(now_ms: u64, epoch: Option<&str>) {
     let Some(marker) = WATCHDOG.lock().exit_marker(now_ns(), now_ms, epoch) else {
         return;
     };
-    if let Err(problem) = std::fs::write(path, marker) {
-        log::debug!("the exit marker wasn't written: {problem}");
+    if let Err(problem) = write_exit_marker_file(path, &marker) {
+        if problem.leftover.is_some() {
+            log::warn!("the exit marker wasn't written: {problem}");
+        } else {
+            log::debug!("the exit marker wasn't written: {problem}");
+        }
     }
 }
 

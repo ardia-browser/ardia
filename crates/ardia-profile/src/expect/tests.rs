@@ -750,3 +750,330 @@ fn a_stall_reports_its_flags_as_a_number_that_every_flag_fits_in() {
         "unknown bits are dropped"
     );
 }
+
+#[cfg(unix)]
+fn make_symlink(target: &Path, link: &Path) -> bool {
+    std::os::unix::fs::symlink(target, link).expect("symlink created");
+    true
+}
+
+#[cfg(windows)]
+fn make_symlink(target: &Path, link: &Path) -> bool {
+    match std::os::windows::fs::symlink_file(target, link) {
+        Ok(()) => true,
+        Err(error) if error.raw_os_error() == Some(1314) => false,
+        Err(error) => panic!("symlink creation failed: {error}"),
+    }
+}
+
+#[test]
+fn exit_marker_parser_rejects_bad_flags_trailing_tokens_and_oversized_input() {
+    for bad in [
+        "50000 bogus epoch",
+        "50000 bogus epoch trailing",
+        "50000 2 epoch",
+        "50000 01 epoch",
+        "50000 0 epoch trailing",
+        "50000 1 epoch extra tokens",
+        "50000 1 ep\u{00A0}och",
+    ] {
+        assert_eq!(read_exit_marker(bad, 55_000), None, "{bad:?}");
+    }
+    let huge_epoch = "e".repeat(frustration::MAX_EXIT_MARKER_BYTES);
+    assert_eq!(frustration::exit_marker(50_000, true, &huge_epoch), None);
+    let oversized = format!("50000 1 {huge_epoch}");
+    assert_eq!(read_exit_marker(&oversized, 55_000), None);
+    let valid = frustration::exit_marker(50_000, false, "epoch").unwrap();
+    assert_eq!(
+        read_exit_marker(&valid, 55_000),
+        Some(frustration::Carried {
+            epoch: "epoch".to_owned(),
+            signals: [None, Some(Signal::RelaunchAfterQuit)],
+        })
+    );
+}
+
+#[test]
+fn exit_marker_file_refuses_symlinks_caps_reads_and_restricts_mode() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join(EXIT_MARKER);
+    let marker = frustration::exit_marker(50_000, true, "epoch").unwrap();
+
+    write_exit_marker_file(&path, &marker).expect("marker written");
+    #[cfg(unix)]
+    {
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        assert_eq!(ardia_fs::fs_modes::mode_of(&meta) & 0o777, 0o600);
+    }
+    assert_eq!(
+        read_exit_marker_file(&path, 55_000),
+        Some(frustration::Carried {
+            epoch: "epoch".to_owned(),
+            signals: [
+                Some(Signal::QuitAfterStuck),
+                Some(Signal::RelaunchAfterQuit),
+            ],
+        })
+    );
+    assert!(!path.exists());
+    assert_eq!(read_exit_marker_file(&path, 55_000), None);
+
+    let oversized = format!(
+        "50000 1 {}",
+        "a".repeat(frustration::MAX_EXIT_MARKER_BYTES + 16)
+    );
+    std::fs::write(&path, oversized).unwrap();
+    assert_eq!(read_exit_marker_file(&path, 55_000), None);
+    assert!(!path.exists());
+
+    std::fs::write(&path, [0xffu8; 32]).unwrap();
+    assert_eq!(read_exit_marker_file(&path, 55_000), None);
+    assert!(!path.exists());
+
+    let outside = dir.path().join("outside");
+    std::fs::write(&outside, &marker).unwrap();
+    if make_symlink(&outside, &path) {
+        assert_eq!(read_exit_marker_file(&path, 55_000), None);
+        assert!(std::fs::symlink_metadata(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), marker);
+
+        assert!(make_symlink(&outside, &path));
+        let fresh = frustration::exit_marker(60_000, false, "next").unwrap();
+        write_exit_marker_file(&path, &fresh).expect("symlink replaced with regular file");
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        assert!(meta.file_type().is_file());
+        #[cfg(unix)]
+        assert_eq!(ardia_fs::fs_modes::mode_of(&meta) & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), marker);
+        assert_eq!(
+            read_exit_marker_file(&path, 61_000),
+            Some(frustration::Carried {
+                epoch: "next".to_owned(),
+                signals: [None, Some(Signal::RelaunchAfterQuit)],
+            })
+        );
+    }
+
+    write_exit_marker_file(&path, &marker).expect("marker written");
+    let carried = read_exit_marker_with_remove(&path, 55_000, |_| {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    });
+    assert_eq!(carried, None);
+    assert!(path.exists());
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn exit_marker_read_preserves_file_on_transient_errors() {
+    struct FailingReader {
+        emitted: bool,
+    }
+
+    impl std::io::Read for FailingReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if !self.emitted {
+                self.emitted = true;
+                let prefix = b"50000 1 ";
+                let n = prefix.len().min(buf.len());
+                buf[..n].copy_from_slice(&prefix[..n]);
+                return Ok(n);
+            }
+            Err(std::io::Error::other("transient read failure"))
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join(EXIT_MARKER);
+    let marker = frustration::exit_marker(50_000, true, "epoch").unwrap();
+    let limit = frustration::MAX_EXIT_MARKER_BYTES as u64;
+
+    let mut remove_called = false;
+    assert_eq!(
+        read_exit_marker_with(
+            &path,
+            55_000,
+            |_| read_marker_opened(Opened::Missing, limit),
+            |_| {
+                remove_called = true;
+                Ok(())
+            },
+        ),
+        None
+    );
+    assert!(!remove_called);
+
+    write_exit_marker_file(&path, &marker).expect("marker written");
+    let mut remove_called = false;
+    let open_failure = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fd limit");
+    assert_eq!(
+        read_exit_marker_with(
+            &path,
+            55_000,
+            |_| read_marker_opened(Opened::Failed(open_failure), limit),
+            |p| {
+                remove_called = true;
+                remove_file(p)
+            },
+        ),
+        None
+    );
+    assert!(!remove_called);
+    assert!(path.exists());
+
+    let mut remove_called = false;
+    assert_eq!(
+        read_exit_marker_with(
+            &path,
+            55_000,
+            |_| read_marker_stream(FailingReader { emitted: false }, 16, limit),
+            |p| {
+                remove_called = true;
+                remove_file(p)
+            },
+        ),
+        None
+    );
+    assert!(!remove_called);
+    assert!(path.exists());
+
+    assert_eq!(
+        read_exit_marker_file(&path, 55_000),
+        Some(frustration::Carried {
+            epoch: "epoch".to_owned(),
+            signals: [
+                Some(Signal::QuitAfterStuck),
+                Some(Signal::RelaunchAfterQuit),
+            ],
+        })
+    );
+    assert!(!path.exists());
+
+    write_exit_marker_file(&path, &marker).expect("marker written");
+    let grown = vec![b'a'; frustration::MAX_EXIT_MARKER_BYTES + 1];
+    let mut remove_called = false;
+    assert_eq!(
+        read_exit_marker_with(
+            &path,
+            55_000,
+            |_| read_marker_stream(grown.as_slice(), 0, limit),
+            |p| {
+                remove_called = true;
+                remove_file(p)
+            },
+        ),
+        None
+    );
+    assert!(remove_called);
+    assert!(!path.exists());
+}
+
+#[test]
+fn exit_marker_write_stages_and_reports_cleanup_failures() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join(EXIT_MARKER);
+    let marker = frustration::exit_marker(50_000, true, "epoch").unwrap();
+
+    let err = write_exit_marker_with(
+        &path,
+        &marker,
+        |file, _| {
+            file.write_all(b"50000 1 ep")?;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "disk full",
+            ))
+        },
+        |_, _, _| panic!("publish must not run after write failure"),
+        |path| remove_file(path),
+    )
+    .expect_err("partial write must fail");
+    assert_eq!(err.cause.kind(), std::io::ErrorKind::WriteZero);
+    assert!(err.leftover.is_none());
+    assert!(!path.exists());
+    assert_eq!(read_exit_marker_file(&path, 55_000), None);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    let err = write_exit_marker_with(
+        &path,
+        &marker,
+        |file, _| {
+            file.write_all(b"50000 1 ep")?;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "disk full",
+            ))
+        },
+        |_, _, _| panic!("publish must not run after write failure"),
+        |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "unlink refused",
+            ))
+        },
+    )
+    .expect_err("partial write with cleanup failure must fail");
+    assert_eq!(err.cause.kind(), std::io::ErrorKind::WriteZero);
+    let (leftover_path, cleanup_err) = err
+        .leftover
+        .as_ref()
+        .expect("cleanup failure must be preserved");
+    assert_eq!(cleanup_err.kind(), std::io::ErrorKind::PermissionDenied);
+    assert_ne!(leftover_path, &path);
+    assert!(leftover_path.exists());
+    let rendered = err.to_string();
+    assert!(rendered.contains("disk full"), "{rendered}");
+    assert!(rendered.contains("unlink refused"), "{rendered}");
+    assert!(
+        rendered.contains(&leftover_path.display().to_string()),
+        "{rendered}"
+    );
+    assert!(!path.exists());
+    assert_eq!(read_exit_marker_file(&path, 55_000), None);
+    remove_file(leftover_path).expect("test cleanup");
+
+    let err = write_exit_marker_with(
+        &path,
+        &marker,
+        |file, bytes| file.write_all(bytes),
+        |_, _, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "rename refused",
+            ))
+        },
+        |path| remove_file(path),
+    )
+    .expect_err("publish failure must fail");
+    assert_eq!(err.cause.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(err.leftover.is_none());
+    assert!(!path.exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    let err = write_exit_marker_with(
+        &path,
+        &marker,
+        |file, bytes| file.write_all(bytes),
+        |_, _, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "rename refused",
+            ))
+        },
+        |_| Err(std::io::Error::other("cleanup refused")),
+    )
+    .expect_err("publish and cleanup failure must preserve both errors");
+    assert_eq!(err.cause.kind(), std::io::ErrorKind::PermissionDenied);
+    let (leftover_path, cleanup_err) = err
+        .leftover
+        .as_ref()
+        .expect("cleanup failure must be preserved");
+    assert_eq!(cleanup_err.kind(), std::io::ErrorKind::Other);
+    assert_ne!(leftover_path, &path);
+    assert!(leftover_path.exists());
+    let rendered = err.to_string();
+    assert!(rendered.contains("rename refused"), "{rendered}");
+    assert!(rendered.contains("cleanup refused"), "{rendered}");
+    assert!(!path.exists());
+    assert_eq!(read_exit_marker_file(&path, 55_000), None);
+    remove_file(leftover_path).expect("test cleanup");
+}

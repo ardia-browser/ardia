@@ -121,7 +121,8 @@ const CODEX_FIELDS = `comments(first: ${COMMENT_PAGE}) { totalCount nodes { auth
 
 const REVIEW_THREAD_FIELDS = `reviewThreads(first: ${THREAD_PAGE}) { totalCount pageInfo { hasNextPage endCursor } nodes { isResolved } }`;
 
-const UI_REVIEW_FIELDS = "latestOpinionatedReviews(first: 100) { nodes { author { __typename login } state commit { oid } } }";
+const UI_REVIEW_PAGE = "{ pageInfo { hasNextPage endCursor } nodes { author { __typename login } state commit { oid } } }";
+const UI_REVIEW_FIELDS = `latestOpinionatedReviews(first: 100) ${UI_REVIEW_PAGE}`;
 
 const FACT_FIELDS = `${UI_REVIEW_FIELDS} ${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS} ${REVIEW_THREAD_FIELDS}`;
 
@@ -168,6 +169,11 @@ function pullsQuery(numbers) {
   const fields = numbers.map((number) => `p${number}: pullRequest(number: ${number}) { ${PULL_FIELDS} }`);
   return `query($owner: String!, $name: String!, $after: String) { ${BUDGET_FIELDS} repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
 }
+
+const UI_REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  ${BUDGET_FIELDS}
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid latestOpinionatedReviews(first: 100, after: $after) ${UI_REVIEW_PAGE} } }
+}`;
 
 const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   ${BUDGET_FIELDS}
@@ -926,6 +932,24 @@ async function resolveUiSurface(github, repo, pull, uiSurfaceCache) {
   if (isVisualExempt(pull)) return { ...pull, uiSurface: { state: "exempt" } };
   if (hasUiApproval(pull)) return { ...pull, uiSurface: { state: "approved" } };
   if (!shouldPageVisual(pull)) return { ...pull, uiSurface: { state: "unknown", detail: "its UI surface check waits until it is vouched and ready to land" } };
+  let info = pull.latestOpinionatedReviews?.pageInfo;
+  const seen = new Set();
+  try {
+    while (info?.hasNextPage) {
+      const after = info.endCursor;
+      if (!after || seen.has(after)) throw new Error(UNPAGED);
+      seen.add(after);
+      const data = await github.graphql(UI_REVIEWS_QUERY, { owner: repo.owner, name: repo.repo, number: pull.number, after });
+      const node = data.repository.pullRequest;
+      const page = node.latestOpinionatedReviews;
+      if (node.headRefOid !== pull.head || !Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") throw new Error(UNPAGED);
+      if (hasUiApproval(node)) return { ...pull, uiSurface: { state: "approved" } };
+      info = page.pageInfo;
+    }
+  } catch (error) {
+    if (limitResetAt(error)) throw error;
+    return { ...pull, uiSurface: { state: "unknown", detail: "GitHub couldn't confirm all UI reviews on this head" } };
+  }
   const baseOid = pull.baseOid || pull.baseRefOid || "";
   const cacheKey = pull.head && baseOid ? `${pull.number}:${pull.head}:${baseOid}` : "";
   const hit = cachedUiSurface(uiSurfaceCache, cacheKey);

@@ -615,7 +615,10 @@ test("only the mock host is excluded, onboarding mock scenes draw real UI", () =
 });
 
 test("cfg variants exclude test fixtures and keep the next production item", () => {
-  for (const cfg of ['all(test, target_os = "macos")', 'any(test, feature = "fixtures")', 'all(unix, test)']) {
+  for (const cfg of [
+    'all(test, target_os = "macos")', "all(any(test, test), unix)", "not(not(test))",
+    "any(test, all(unix, not(unix)))", "all(unix, test)", "all(any(test, unix), not(unix),)",
+  ]) {
     const lines = [`#[cfg(${cfg})]`, "mod probes {", "    fn draw() { div().rounded_full(); }", "}", "fn draw() { svg(); }"];
     assert.deepEqual([...uiSurface.inlineTestLines(lines.join("\n"))], [1, 2, 3, 4]);
     const patch = lines.slice(0, 4).map((line) => "+" + line).join("\n");
@@ -686,4 +689,117 @@ test("moving paint onto a new scroll wrapper or into a clipping helper leaves no
     { filename: "crates/ui/src/content/toolbar.rs", patch: band },
     { filename: "crates/ui/src/content/toolbar/band.rs", patch: helper },
   ]).state, "clean");
+});
+
+function addedSurface(code, whole = false) {
+  const filename = "crates/ui/src/view.rs";
+  const patch = code.split("\n").map((line) => "+" + line).join("\n");
+  return uiSurface.analyzeFiles([whole ? { filename, content: code, status: "added" } : { filename, patch }]);
+}
+
+test("text children make a layout div visible", () => {
+  for (const child of [
+    "child(SharedString::from(lead))", "child(ui::SharedString::new(value))",
+    "child(SharedString::new_static(FIELD_PLACEHOLDER))", "child(String::from(name))",
+    "child(self.step.to_string())", "child(super::alert_title(&event).to_owned())",
+    'child(format!("{count}"))', 'child("New")', 'child(r#"New"#)', "child(self.title.clone())",
+    'child(label("New"))', "child(caption(p, detail))", 'child(progress.notes.join(" "))',
+    "child(crate::i18n::shared(detail))", "child(crate::i18n::text(key))", "child(value.into())",
+    "children([SharedString::from(lead)])", 'children(Some("New"))', 'children(vec!["New"])',
+  ]) assert.deepEqual(addedSurface("div().truncate()." + child).signals, ["new_element"], child);
+  for (const child of ["child(body)", "child(body.into())", "children(rows)", "child(measured(ANCHOR.to_owned()))", "child(div().child(body))"]) {
+    assert.equal(addedSurface("let body = div();\ndiv().flex()." + child).state, "clean", child);
+  }
+});
+
+test("PillButton leading and trailing icons need approval", () => {
+  for (const method of ["leading", "trailing"]) {
+    assert.deepEqual(addedSurface(`.${method}(Icon::Search)`).signals, ["new_icon"]);
+  }
+});
+
+test("rendered icon arguments include shared helpers and exclude data and mappings", () => {
+  for (const code of [
+    ".child(suggestion::glyph_box(Icon::Search, suggestion::ROW_ICON, p.text_secondary))",
+    "Suggestion::Search { .. } => glyph_box(Icon::Search, side, ink),",
+    'IconButton::new(\n    row_id("refresh", &folder.id),\n    Icon::Sync, p)',
+    'glyph_button(view, format!("edit:{id}"), Icon::Pencil, title, action)',
+    "list::empty_state(Icon::Search, title)", "symbol_icon(name.to_owned(), Icon::Link, side, ink)",
+    "panel::icon_tile(crate::primitives::icons::Icon::Pin, color)", "svg(Icon::XMark.svg())",
+    'MenuEntry::submenu("id", "Title", Some(Icon::Folder), items)',
+    ".data(Icon::XMark.svg().as_bytes())", "IconTile::new(Icon::Link)", ".trailing_icon(Icon::Pin)",
+    ".icon(if pinned { Icon::PinSlash } else { Icon::Pin })", ".option(name, Some(Icon::Link))",
+    "glyph_layer(symbol, Icon::Link, color)", "toast_icon_frame(Icon::Link, ink)",
+  ]) assert.ok(addedSurface(code).signals.includes("new_icon"), code);
+  for (const code of [
+    "Mode::Pinned => Icon::Pin,", "Icon::Gear => Some(Icon::Settings),", "return Icon::Pin;", "map_icon(Icon::Pin)",
+    ".child(Entry { glyph: Icon::Link })", "pick(if pinned { Icon::Pin } else { Icon::Link })",
+    "let icon = Icon::Pin;", "let pair = (Icon::Pin, Icon::Gear);", "Entry { glyph: Icon::Link }",
+    "self.trailing_icon = Some(Icon::ChevronRight);", 'sf("link", Icon::Link)', "map(Icon::from_symbol)",
+    "match icon { Icon::Pin => true, _ => false }", "icon_for(mode).unwrap_or(Icon::Laptop)",
+  ]) assert.equal(addedSurface(code).state, "clean", code);
+});
+
+test("cfg expressions with a production assignment preserve chrome in patches and source", () => {
+  for (const cfg of [
+    "any(test, unix)", 'any(test, target_os = "macos")', 'any(test, feature = "fixtures")', "not(test)",
+    'any(test, all(feature = "a", not(feature = "b")))', 'not(all(test, unix))',
+    'any(all(test, unix), all(not(test), windows))', 'any(test, feature = "a,b(c)")',
+  ]) {
+    const code = `#[cfg(${cfg})]\nfn draw() { div().rounded_full(); }`;
+    for (const whole of [false, true]) assert.equal(addedSurface(code, whole).state, "needs_approval", cfg);
+    assert.deepEqual([...uiSurface.inlineTestLines(code)], [], cfg);
+  }
+});
+
+test("multiline cfg and hunk headers keep production alternatives visible", () => {
+  for (const [op, expected] of [["all", "clean"], ["any", "needs_approval"]]) {
+    const code = "#[cfg(" + op + "(\n    test,\n    unix,\n))]\nfn draw() { svg(); }";
+    for (const whole of [false, true]) assert.equal(addedSurface(code, whole).state, expected);
+    const patch = "@@ -8,1 +8,2 @@ #[cfg(" + op + "(test, unix))] mod tests {\n+svg()";
+    assert.equal(uiSurface.analyzeFiles([{ filename: "crates/ui/src/view.rs", patch }]).state, expected);
+  }
+});
+
+test("cfg exclusion agrees with every assignment of two independent flags", () => {
+  const atoms = ["test", "unix", "feature", "not(test)", "not(unix)", "not(feature)"];
+  const assignments = [[], ["unix"], ["feature"], ["unix", "feature"]];
+  const value = (atom, flags) => atom.startsWith("not(") ? !flags.includes(atom.slice(4, -1)) : flags.includes(atom);
+  for (const a of atoms) for (const b of atoms) for (const c of atoms) {
+    const cfg = "all(any(" + a + ", " + b + "), " + c + ")";
+    const production = assignments.some((flags) => (value(a, flags) || value(b, flags)) && value(c, flags));
+    assert.equal(addedSurface("#[cfg(" + cfg + ")]\nfn draw() { svg(); }").state, production ? "needs_approval" : "clean", cfg);
+  }
+});
+
+test("icon bindings only count at rendering calls", () => {
+  assert.deepEqual(addedSurface("let glyph = Icon::Gear;\nicon(glyph)").signals, ["new_icon"]);
+  for (const expr of ["Icon::Gear", "match mode { Mode::Pinned => Icon::Pin, _ => Icon::Gear }"]) {
+    const binding = "let selected = " + expr + ";\n";
+    assert.equal(addedSurface(binding + "save(selected)").state, "clean");
+    for (const render of ["icon(selected)", "suggestion::glyph_box(selected, side, color)", "button.leading(selected)"]) {
+      assert.deepEqual(addedSurface(binding + render).signals, ["new_icon"], render);
+    }
+  }
+});
+
+test("visible div methods after balanced callback bodies still count", () => {
+  const start = 'div().when(active, |this| { log!(")"); this.opacity(amount(0.5)) })';
+  for (const end of ['.child("New")', ".bg(fill)"]) {
+    assert.deepEqual(addedSurface(start + end).signals, ["new_element"]);
+    assert.deepEqual(addedSurface("div().when(active, |this| { this.opacity(0.5) })" + end).signals, ["new_element"]);
+  }
+  assert.equal(addedSurface(start + ".size_full()").state, "clean");
+  assert.notEqual(addedSurface("div().when(active, |this| {").state, "clean");
+});
+
+test("renaming text bindings does not hide or reveal a div", () => {
+  for (const id of ["message", "label", "arbitrary", "body"]) {
+    for (const value of ['"New"', "SharedString::from(lead)", 'format!("{value}")']) {
+      const code = "let " + id + " = " + value + ";\ndiv().child(" + id + ")";
+      assert.deepEqual(addedSurface(code).signals, ["new_element"], code);
+    }
+    assert.equal(addedSurface("let " + id + " = div();\ndiv().child(" + id + ")").state, "clean");
+  }
+  assert.notEqual(addedSurface("div().child(unknown)").state, "clean");
 });

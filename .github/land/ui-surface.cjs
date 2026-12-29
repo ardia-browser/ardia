@@ -14,13 +14,14 @@ const UI_APPROVAL_GUIDANCE = `After reviewing before/after visual proof, a revie
 
 const COUNT_SIGNALS = [
   ["new_element", /\b(?:svg|img|gradient_fill|(?:\w*Button|MenuItem)::new)\s*\(|\bdiv\s*\(\s*\)/g],
-  ["new_icon", /\b(?:(?:icon|child|trailing_icon)\s*\(|IconButton::new\s*\([^,\n]*,)\s*Icon::[A-Z]\w+/g],
+  ["new_icon", countRenderedIcons],
   ["new_chrome_shape", /\.(?:(?:rounded|border)\s*\(\s*[^)\s]|(?:rounded_full|rounded_t[lr]?|rounded_b[lr]?|rounded_[lr](?:_full)?|border_1|border_2|border_[lrtb](?:_\d+)?|shadow_\w*)\s*\()/g],
   ["new_settings_control", /\brow\s*\(\s*"[^"\n]+"\s*,|\bControl::(?:Toggle|Popup|Choice|Cards|Checklist|Button|Action|Link|Slider|Segmented|Custom)\s*\(/g],
 ];
 
 const SETTINGS_ROW_RE = /\brow\s*\(\s*"([^"]+)"\s*,\s*(?:Pane::)?([A-Z]\w+)\s*,/g;
-const CFG_TEST_ATTR_RE = /^\s*#\[\s*cfg\s*\(\s*(?:test|(?:all|any)\s*\(\s*(?:[^(),]+,\s*)*test\s*(?:,[^()]*)?\))\s*\)\s*\]/;
+const CFG_START_RE = /^\s*#\[\s*cfg\s*\(/;
+const CFG_ATTR_RE = /^\s*#\[\s*cfg\s*\(((?:[^"\]]|"(?:\\.|[^"\\])*")*)\)\s*\]/;
 const RUST_ATTR_RE = /^\s*#\[/;
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/;
 const HUNK_TEST_HEADER_RE = /\bmod\s+(?:tests?|\w+_tests?)\b/;
@@ -44,8 +45,54 @@ function braceDelta(line) {
   return delta;
 }
 
+function testOnlyAttribute(line) {
+  const attr = CFG_ATTR_RE.exec(line);
+  if (!attr) return null;
+  const tokens = attr[1].match(/\w+(?:\s*=\s*"(?:\\.|[^"\\])*")?|[^\s]/g) || [];
+  const values = new Map([["test", false], ["true", true], ["false", false]]);
+  let pos;
+  function evaluate() {
+    const token = tokens[pos++];
+    if (!token || !/^\w/.test(token)) throw new Error();
+    if (tokens[pos] !== "(") {
+      const key = token.replace(/\s*=\s*"/, '="');
+      return values.get(key) ?? key;
+    }
+    pos++;
+    const args = [];
+    while (tokens[pos] !== ")") {
+      args.push(evaluate());
+      if (tokens[pos] !== ",") break;
+      pos++;
+    }
+    if (tokens[pos++] !== ")") throw new Error();
+    if (token === "not" && args.length === 1) return typeof args[0] === "boolean" ? !args[0] : args[0];
+    if (token !== "all" && token !== "any") throw new Error();
+    const decisive = token === "any";
+    return args.includes(decisive) ? decisive : args.find((arg) => typeof arg === "string") ?? !decisive;
+  }
+  function possible() {
+    pos = 0;
+    const key = evaluate();
+    if (tokens[pos] === ",") pos++;
+    if (pos !== tokens.length) return true;
+    if (typeof key === "boolean") return key;
+    for (const value of [false, true]) {
+      values.set(key, value);
+      if (possible()) return true;
+    }
+    values.delete(key);
+    return false;
+  }
+  try {
+    return possible() ? null : attr[0];
+  } catch {
+    return null;
+  }
+}
+
 function createTestState() {
-  return { pending: false, inBlock: false, depth: 0, inHeaderTest: false };
+  return { cfg: "", pending: false, inBlock: false, depth: 0, inHeaderTest: false };
 }
 
 function advanceTestState(state, line) {
@@ -61,10 +108,17 @@ function advanceTestState(state, line) {
     }
     return true;
   }
+  if (state.cfg || CFG_START_RE.test(line)) {
+    state.cfg += line + "\n";
+    if (!line.includes("]")) return false;
+    line = state.cfg;
+    state.cfg = "";
+  }
   let code = line;
-  if (CFG_TEST_ATTR_RE.test(line)) {
+  const attr = testOnlyAttribute(line);
+  if (attr) {
     state.pending = true;
-    code = line.replace(CFG_TEST_ATTR_RE, "");
+    code = line.slice(attr.length);
     if (!code.trim()) return true;
   }
   if (!state.pending) return false;
@@ -99,11 +153,13 @@ function inlineTestLines(source) {
 
 function resetHunkTestState(state, headerContext, contiguous) {
   if (!contiguous) {
+    state.cfg = "";
     state.inBlock = false;
     state.depth = 0;
     state.pending = false;
   }
-  state.inHeaderTest = !state.inBlock && (CFG_TEST_ATTR_RE.test(headerContext) || HUNK_TEST_HEADER_RE.test(headerContext));
+  state.inHeaderTest = !state.inBlock && (CFG_START_RE.test(headerContext)
+    ? Boolean(testOnlyAttribute(headerContext)) : HUNK_TEST_HEADER_RE.test(headerContext));
 }
 
 function isRemovedLineInTest(oldLine, newLine, excludedOldLines, excludedNewLines, patchTest) {
@@ -192,28 +248,76 @@ function parsePatchLines(patch, options = {}) {
   return { added, removed, hunks };
 }
 
-function visibleDiv(text, start) {
+const ICON_RENDERER = /^(?:\w*Button::\w+|IconTile::new|(?:\w+_)?(?:button|glyph|tile)|(?:symbol_|trailing_)?icon|glyph_box|close_button_with_radius|child|children|leading|trailing|svg|data|empty_state|action|toolbar|stepper|arrow|field|field_control|chip|submenu|item|page_item|option|toast_card|toast_icon_frame|glyph_layer|(?:copied|idea|new_tab)_layers)$/;
+
+function countRenderedIcons(text) {
+  if (!text.includes("Icon::")) return 0;
+  const stack = [];
+  let count = 0;
+  const tokens = /\/\/[^\n]*|\bIcon::[A-Z]\w*|\b((?:\w+::)?\w+)\s*\(|[(){};\[\]]/g;
+  for (const token of stripRustLiterals(text).matchAll(tokens)) {
+    const [part, call] = token;
+    const parent = stack.at(-1);
+    if (call) {
+      const name = call.split("::").pop();
+      if (name === "Some") stack.push(parent);
+      else stack.push(ICON_RENDERER.test(call) || ICON_RENDERER.test(name) ? { counted: false } : null);
+    } else if (part.startsWith("Icon::")) {
+      if (parent && !parent.counted) {
+        parent.counted = true;
+        count++;
+      }
+    } else if (part === ";") stack.length = 0;
+    else if (part === "{" || part === "[") {
+      stack.push(parent && /^\s*(?:\w+::)*Icon::/.test(token.input.slice(token.index + 1)) ? parent : null);
+    } else if (part === "(") stack.push(null);
+    else if (!part.startsWith("//")) stack.pop();
+  }
+  return count;
+}
+
+function textChild(arg) {
+  return /^(?:r#*"|"|format!|(?:label|title|text|caption)\s*\(|(?:gpui::)?(?:SharedString|String)::(?:from|new|new_static)\b|(?:crate::)?i18n::(?:t|shared|text)\b)/.test(arg)
+    || /^(?:\w+\.)*\w+(?:\.(?:clone|into)\(\))?\s*[,)\]]/.test(arg)
+    || /^[\w.:]+(?:\([^()]*\))?\.(?:to_string\(\)|to_owned\(\)|join\(\s*")/.test(arg);
+}
+
+function divSignals(text, start) {
+  let painted = false;
+  let textChildSeen = false;
   const method = /\s*\.(\w+)\s*\(\s*/y;
-  const args = /(?:[^(){};]|\((?:[^(){};]|\([^(){};]*\))*\))*\)/y;
+  const args = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|\/\/[^\n]*|[()]|\n;\n/g;
   method.lastIndex = start;
   let match;
   while ((match = method.exec(text))) {
-    if (/^(?:bg|rounded\w*|border(?:_\d+)?|shadow\w*|on_click|text_size)$/.test(match[1])) return true;
-    if (match[1] === "child" && /^(?:"|format!|(?:crate::)?i18n::t\b|(?:label|title|text|caption)\b)/.test(text.slice(method.lastIndex))) return true;
+    if (/^(?:bg|rounded\w*|border(?:_\d+)?|shadow\w*|on_click|text_size)$/.test(match[1])) painted = true;
+    if (match[1] === "child" || match[1] === "children") {
+      const arg = text.slice(method.lastIndex);
+      const list = /^(?:(?:vec!)?\[|Some\()\s*/;
+      if (match[1] === "child" ? textChild(arg) : list.test(arg) && textChild(arg.replace(list, ""))) textChildSeen = true;
+      if (painted && textChildSeen) return 2;
+    }
     args.lastIndex = method.lastIndex;
-    if (!args.test(text)) break;
+    let depth = 1;
+    while (depth) {
+      const token = args.exec(text)?.[0];
+      if (!token || token === "\n;\n") return 1;
+      if (token === "(") depth++;
+      if (token === ")") depth--;
+    }
     method.lastIndex = args.lastIndex;
   }
-  return false;
+  return Number(painted) + Number(textChildSeen);
 }
 
 function countMatches(text, pattern) {
   if (!text) return 0;
+  if (typeof pattern === "function") return pattern(text);
   let count = 0;
   const regex = new RegExp(pattern.source, pattern.flags);
   let match;
   while ((match = regex.exec(text))) {
-    if (!match[0].startsWith("div") || visibleDiv(text, regex.lastIndex)) count += 1;
+    count += match[0].startsWith("div") ? divSignals(text, regex.lastIndex) : 1;
   }
   return count;
 }
@@ -252,7 +356,16 @@ function signalText(lines) {
     checkDepth = Math.max(0, checkDepth + braceDelta(line));
     return line.replace(/\bIcon::Check\b/g, "checked");
   });
+  const bindings = new Map();
+  const bindingOrArgument = /"(?:\\.|[^"\\])*"|\/\/[^\n]*|\blet\s+(?:mut\s+)?(\w+)(?:\s*:[^=;]+)?\s*=\s*(?=([^;]+);)|(?<=[(,])\s*(\w+)(?:\.(?:into|clone)\(\))?(?=\s*[,)])/g;
   return rendered.join("\n")
+    .replace(bindingOrArgument, (part, id, expr, arg) => {
+      if (!id) return bindings.get(arg) ?? part;
+      if (/^(?:(?:\w+::)*Icon::[A-Z]|(?:match|if)\b[^;]*\bIcon::[A-Z])/.test(expr)) bindings.set(id, "Icon::Bound");
+      else if (/^div\s*\(/.test(expr)) bindings.set(id, "layout()");
+      else bindings.delete(id);
+      return part;
+    })
     .replace(/\bControl::\w+\s*\([^()]*\)\s*(?==>|else\b|if\b|=)/g, "")
     .replace(/(MenuItem::new\([^\n]*?\)\s*\.icon\()Icon::\w+\)/g, "$1existing)")
     .replace(/(\b\w+\.(?:rounded\w*|border\w*|shadow\w*)\()[^;{}\n]*?\)\s*\}\s*else\s*\{\s*\1/g, "$1");

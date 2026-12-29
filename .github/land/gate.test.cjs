@@ -2924,3 +2924,36 @@ test("a review clears cached UI findings only on that head and never substitutes
   assert.equal((await read()).uiSurface.state, "needs_approval");
   assert.equal(github.calls.filter((call) => call.kind === "listFiles").length, 0);
 });
+
+test("UI approval follows later review pages before reading the cached verdict", async () => {
+  const node = graphNode({ files: [UI_FILE] });
+  const page = (endCursor, nodes = []) => ({ nodes, pageInfo: { hasNextPage: Boolean(endCursor), endCursor } });
+  node.latestOpinionatedReviews = page("one", Array(100).fill({ state: "COMMENTED" }));
+  const review = { state: "APPROVED", author: { __typename: "User", login: "araeyn" }, commit: { oid: node.headRefOid } };
+  const cache = { [`1:${node.headRefOid}:${node.baseRefOid}`]: { state: "needs_approval", files: [UI_FILE] } };
+  for (const [scenario, expected] of [
+    ["approved", "approved"], ["absent", "needs_approval"], ["moved", "unknown"],
+    ["error", "unknown"], ["loop", "unknown"], ["missing", "unknown"],
+  ]) {
+    const github = fakeGithub({ pulls: { 1: node } });
+    const answer = github.graphql;
+    const cursors = [];
+    github.graphql = async (query, vars) => {
+      if (!query.includes("latestOpinionatedReviews(first: 100, after:")) return answer(query, vars);
+      cursors.push(vars.after);
+      assert.equal(queryCost(query), 1);
+      if (scenario === "error") throw new Error("reviews unavailable");
+      const next = vars.after === "one" ? page(scenario === "loop" ? "one" : "two")
+        : page("three", [review]);
+      if (scenario === "absent" && vars.after === "two") return { repository: { pullRequest: { ...node, latestOpinionatedReviews: page(null) } } };
+      return { repository: { pullRequest: {
+        headRefOid: scenario === "moved" ? sha(2) : node.headRefOid,
+        latestOpinionatedReviews: scenario === "missing" ? null : next,
+      } } };
+    };
+    const result = await gate.readPull(github, REPO, 1, undefined, undefined, cache);
+    assert.equal(result.uiSurface.state, expected, scenario);
+    assert.deepEqual(cursors, ["approved", "absent"].includes(scenario) ? ["one", "two"] : ["one"]);
+  }
+  assert.match(gate.QUERIES.PULL_QUERY, /latestOpinionatedReviews\(first: 100\)\s*\{\s*pageInfo/);
+});

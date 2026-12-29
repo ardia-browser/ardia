@@ -131,7 +131,7 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   you own that others can write to (usually an inherited entry), or one an administrator start left to Administrators
   while you keep full control of it, is first given to you with an access list of its own (you, SYSTEM and
   Administrators) that replaces the inherited one, and is then checked again. Links, network drives and other users'
-  folders stay refused. The
+  folders stay refused, as does a folder whose permissions another existing account may change. The
   engine also keeps its bookkeeping: a command must be a JSON object with an integer `id` and a string `method`
   (`params`, if present, an object; `sessionId` naming a session this connection attached), one command per
   (session, id) until its reply, and at most 4096 waiting replies before the connection is closed. Showing a saved

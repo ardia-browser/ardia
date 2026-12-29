@@ -283,12 +283,16 @@ std::wstring Account() {
   return text;
 }
 
-void Publish(const std::wstring& data) {
-  const std::wstring file = data + L"\\ArdiaControl.json";
+std::string Refusal(const std::wstring& data) {
   ardia::SetLiveGeneration(1);
-  const std::string refused = Message(ardia::WriteControlFile(base::FilePath(file), "{}", 1));
+  return Message(ardia::WriteControlFile(base::FilePath(data + L"\\ArdiaControl.json"), "{}", 1));
+}
+
+void Publish(const std::wstring& data) {
+  const std::string refused = Refusal(data);
   Check(refused.empty(), refused);
-  Check(GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES, "the connection file is there");
+  Check(GetFileAttributesW((data + L"\\ArdiaControl.json").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "the connection file is there");
 }
 
 }
@@ -312,6 +316,17 @@ int main() {
   Check(Access(data).find(L";;;WD)") == std::wstring::npos, "nobody else can write to the data folder");
   Check(Access(profile).find(L";;;WD)") == std::wstring::npos, "nobody else can write to what was already in it");
   Publish(data);
+
+  const std::wstring stale = std::wstring(here) + L"\\left by a deleted account";
+  Check(CreateDirectoryW(stale.c_str(), nullptr), "make a stale data folder");
+  Give(stale, L"D:P" + trusted + L"(A;OICI;FA;;;S-1-5-21-1111111111-2222222222-3333333333-4444)");
+  Publish(stale);
+
+  const std::wstring held = std::wstring(here) + L"\\everyone may change permissions";
+  Check(CreateDirectoryW(held.c_str(), nullptr), "make a held data folder");
+  Give(held, L"D:P" + trusted + L"(A;OICI;FA;;;WD)");
+  Check(!Refusal(held).empty(), "a folder an existing account could take back is refused");
+  Check(Access(held).find(L";;;WD)") != std::wstring::npos, "and its access list is left alone");
 
   const std::wstring left = std::wstring(here) + L"\\left by an administrator start";
   Check(CreateDirectoryW(left.c_str(), nullptr), "make a second data folder");

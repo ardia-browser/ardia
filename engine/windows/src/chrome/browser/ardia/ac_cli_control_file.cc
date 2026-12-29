@@ -232,14 +232,31 @@ std::optional<policy::Entry> EntryOf(HANDLE handle) {
                        std::move(final_path), std::move(*security)};
 }
 
-bool SameFolder(HANDLE first, HANDLE second) {
+bool DeletedAccount(const std::wstring& sid) {
+  PSID parsed = nullptr;
+  if (!::ConvertStringSidToSidW(sid.c_str(), &parsed)) {
+    return false;
+  }
+  const Local owned(parsed);
+  DWORD name = 0;
+  DWORD domain = 0;
+  SID_NAME_USE use;
+  return !::LookupAccountSidW(nullptr, parsed, nullptr, &name, nullptr, &domain,
+                              &use) &&
+         ::GetLastError() == ERROR_NONE_MAPPED;
+}
+
+DWORD CompareFolders(HANDLE first, HANDLE second, bool& same) {
   BY_HANDLE_FILE_INFORMATION one{};
   BY_HANDLE_FILE_INFORMATION two{};
-  return ::GetFileInformationByHandle(first, &one) &&
-         ::GetFileInformationByHandle(second, &two) &&
-         one.dwVolumeSerialNumber == two.dwVolumeSerialNumber &&
+  if (!::GetFileInformationByHandle(first, &one) ||
+      !::GetFileInformationByHandle(second, &two)) {
+    return ::GetLastError();
+  }
+  same = one.dwVolumeSerialNumber == two.dwVolumeSerialNumber &&
          one.nFileIndexHigh == two.nFileIndexHigh &&
          one.nFileIndexLow == two.nFileIndexLow;
+  return ERROR_SUCCESS;
 }
 
 DWORD MakeFolderPrivate(HANDLE checked,
@@ -274,8 +291,12 @@ DWORD MakeFolderPrivate(HANDLE checked,
   if (!folder) {
     return ::GetLastError();
   }
-  if (!SameFolder(checked, dir.get()) ||
-      !policy::CanMakePrivate(*folder, who)) {
+  bool same = false;
+  if (const DWORD failed = CompareFolders(checked, dir.get(), same);
+      failed != ERROR_SUCCESS) {
+    return failed;
+  }
+  if (!same || !policy::CanMakePrivate(*folder, who, DeletedAccount)) {
     return ERROR_SUCCESS;
   }
   const DWORD failed = ::SetSecurityInfo(
@@ -474,7 +495,7 @@ ControlFileError WriteControlFile(const base::FilePath& path,
     return SystemFailure("readFolder", cant_read);
   }
   DWORD repair_error = ERROR_SUCCESS;
-  if (policy::CanMakePrivate(*folder, *who)) {
+  if (policy::CanMakePrivate(*folder, *who, DeletedAccount)) {
     repair_error = MakeFolderPrivate(dir.get(), dir_path, *who,
                                      folder->security.owner != who->user);
     folder = EntryOf(dir.get());

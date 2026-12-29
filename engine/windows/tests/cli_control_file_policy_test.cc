@@ -255,6 +255,25 @@ void TestAdministratorLeftover() {
       Identity{}));
 }
 
+void TestNobodyElseCouldPutAccessBack() {
+  const auto exists = [](const std::wstring&) { return false; };
+  const auto deleted = [](const std::wstring&) { return true; };
+  const Ace mine = Allow(kUser, kFullControl);
+  for (const uint32_t mask : {kWriteDacl, kWriteOwner, kGenericAll,
+                              static_cast<uint32_t>(kFullControl)}) {
+    const Entry folder = Folder({mine, Allow(kOtherUser, mask)});
+    assert(!CanMakePrivate(folder, kStandard, exists));
+    assert(CanMakePrivate(folder, kStandard, deleted));
+  }
+  for (const Ace& ace :
+       {Allow(kOtherUser, 0x1301bf),
+        Allow(kOtherUser, kFullControl, kInheritOnlyAce)}) {
+    const Entry folder =
+        Folder({mine, ace, Allow(kEveryone, kAddFile)});
+    assert(CanMakePrivate(folder, kStandard, exists));
+  }
+}
+
 void TestOnlyYourOwnFolderIsMadePrivate() {
   assert(PrivateFolderSddl(kUser) ==
          L"O:" + kUser + L"D:P(A;OICI;FA;;;" + kUser +
@@ -290,13 +309,17 @@ void TestOnlyYourOwnFolderIsMadePrivate() {
                 const bool yours =
                     Owns(who, owner) ||
                     LeftByAdministratorStart(folder.security, who);
-                assert(CanMakePrivate(folder, who) ==
-                       (shape && yours && !Accepts(folder, who)));
-                if (CanMakePrivate(folder, who)) {
+                const bool held = std::ranges::any_of(aces, [](const Ace& ace) {
+                  return ace.sid == kEveryone && ace.mask == kFullControl;
+                });
+                const auto exists = [](const std::wstring&) { return false; };
+                assert(CanMakePrivate(folder, who, exists) ==
+                       (shape && yours && !held && !Accepts(folder, who)));
+                if (CanMakePrivate(folder, who, exists)) {
                   folder.security = {who.user, true, true,
                                      Folder().security.aces};
                   assert(Accepts(folder, who));
-                  assert(!CanMakePrivate(folder, who));
+                  assert(!CanMakePrivate(folder, who, exists));
                 }
               }
             }
@@ -468,6 +491,7 @@ int main() {
   TestFolderOwner();
   TestFolderAccessList();
   TestAdministratorLeftover();
+  TestNobodyElseCouldPutAccessBack();
   TestOnlyYourOwnFolderIsMadePrivate();
   TestEachRefusalNamesItsStep();
   TestFileStaysOwnerOnly();

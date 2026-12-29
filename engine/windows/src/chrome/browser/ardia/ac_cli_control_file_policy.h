@@ -107,6 +107,10 @@ inline bool Owns(const Identity& who, std::wstring_view sid) {
   return ValidSid(sid) && (sid == who.user || sid == who.owner);
 }
 
+inline bool Trusts(const Identity& who, std::wstring_view sid) {
+  return Owns(who, sid) || sid == kLocalSystem || sid == kAdministrators;
+}
+
 inline Refusal UnsafeFolder(const Entry& folder, const Identity& who) {
   if (!(folder.attributes & kDirectoryAttribute)) {
     return {" isn't a folder.", "openFolder"};
@@ -136,10 +140,8 @@ inline Refusal UnsafeFolder(const Entry& folder, const Identity& who) {
     if (ace.type == kDenyAce || (ace.flags & kInheritOnlyAce)) {
       continue;
     }
-    const bool trusted = Owns(who, ace.sid) || ace.sid == kLocalSystem ||
-                         ace.sid == kAdministrators;
     if (ace.type != kAllowAce ||
-        (!trusted && (ace.mask & kFolderWriteAccess))) {
+        (!Trusts(who, ace.sid) && (ace.mask & kFolderWriteAccess))) {
       return {" has an access list that lets someone else write there.",
               "accessList"};
     }
@@ -157,10 +159,20 @@ inline bool LeftByAdministratorStart(const Security& security,
          });
 }
 
-inline bool CanMakePrivate(const Entry& folder, const Identity& who) {
+template <typename Deleted>
+inline bool CanMakePrivate(const Entry& folder,
+                           const Identity& who,
+                           Deleted deleted) {
   const std::string_view step = UnsafeFolder(folder, who).step;
-  return step == "accessList" ||
-         (step == "owner" && LeftByAdministratorStart(folder.security, who));
+  return (step == "accessList" ||
+          (step == "owner" &&
+           LeftByAdministratorStart(folder.security, who))) &&
+         std::ranges::none_of(folder.security.aces, [&](const Ace& ace) {
+           return ace.type == kAllowAce && !(ace.flags & kInheritOnlyAce) &&
+                  !Trusts(who, ace.sid) &&
+                  (ace.mask & (kWriteDacl | kWriteOwner | kGenericAll)) &&
+                  !deleted(ace.sid);
+         });
 }
 
 inline bool OwnerOnlyFile(const Entry& file, const Identity& who) {

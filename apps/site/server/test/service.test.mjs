@@ -334,3 +334,55 @@ test("unreachable storage is blamed on storage, and a bug in the service answers
   assert.equal((await bug.json()).error, "internal");
   assert.ok(broken.logs.some((l) => l.includes("failed (internal): TypeError: boom")));
 });
+
+test("handle validates request target URLs and answers 400 invalid_url when parsing fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ardia-feedback-test-"));
+  dirs.push(dir);
+  const logs = [];
+  const handle = createService({
+    store: localStore(dir), events: localEvents(dir), issues: localIssues(dir), secret: SECRET,
+    publicUrl: () => "https://ardia.example", dashboardUrl: "https://dash.example", rateLimits: false, log: (l) => logs.push(l),
+  });
+  const invoke = async (url, { method = "GET", headers = {}, complete = true } = {}) => {
+    let status;
+    let body = "";
+    let resumed = false;
+    const responseHeaders = {};
+    const req = { method, url, headers, socket: { remoteAddress: "127.0.0.1" }, complete, resume: () => { resumed = true; } };
+    const res = {
+      headersSent: false,
+      setHeader(k, v) { responseHeaders[k.toLowerCase()] = v; },
+      writeHead(code, extra = {}) {
+        status = code;
+        this.headersSent = true;
+        for (const [k, v] of Object.entries(extra)) responseHeaders[k.toLowerCase()] = v;
+      },
+      end(chunk = "") { body += chunk; },
+      destroy() { throw new Error("unexpected destroy"); },
+    };
+    await handle(req, res);
+    return { status, headers: responseHeaders, body: body ? JSON.parse(body) : null, resumed };
+  };
+
+  const health = await invoke("/healthz?check=1");
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.body, { ok: true });
+
+  for (const target of ["http://[invalid", "//[::1"]) {
+    const invalid = await invoke(target, { headers: { "content-length": "0" }, complete: false });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.headers["cache-control"], "no-store");
+    assert.equal(invalid.headers.connection, "close");
+    assert.equal(invalid.resumed, true);
+    assert.deepEqual(invalid.body, { error: "invalid_url", message: "invalid request target" });
+  }
+  assert.deepEqual(logs, []);
+
+  const afterInvalid = await invoke("/healthz");
+  assert.equal(afterInvalid.status, 200);
+  assert.deepEqual(afterInvalid.body, { ok: true });
+
+  const missing = await invoke("/api/nope");
+  assert.equal(missing.status, 404);
+  assert.deepEqual(missing.body, { error: "not_found", message: "no such route" });
+});

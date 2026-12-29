@@ -1,10 +1,11 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { astGrepFolder } from "./lib/ast-grep.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const scratch = mkdtempSync(join(tmpdir(), "render-reach-"));
@@ -14,16 +15,6 @@ const searchPath = [astGrepFolder(), process.env.PATH].filter(Boolean).join(deli
 const app = `crates/${"ardia-app"}/src`;
 const coordinator = (body) => `pub struct AppCoordinator { pub count: usize }\nimpl AppCoordinator {\n${body}\n}\n`;
 const reads = `std::fs::read_to_string("a").ok();`;
-
-function astGrepFolder() {
-  if (spawnSync("ast-grep", ["--version"]).status === 0) return "";
-  const version = /@ast-grep\/cli@([\d.]+)/.exec(readFileSync(join(root, ".github/workflows/gpui.yml"), "utf8"))[1];
-  const prefix = join(scratch, "ast-grep");
-  mkdirSync(prefix);
-  const install = spawnSync("npm", ["install", "--no-save", "--no-package-lock", "--prefix", prefix, `@ast-grep/cli@${version}`], { encoding: "utf8" });
-  assert.equal(install.status, 0, install.stderr);
-  return join(prefix, "node_modules", ".bin");
-}
 
 let trees = 0;
 

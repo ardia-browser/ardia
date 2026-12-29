@@ -2203,9 +2203,8 @@ mod tests {
             done: impl FnOnce() + 'a,
         ) -> LocalBoxFuture<'a, ()> {
             let b = self.binding(None);
-            self.app
-                .run_site_gate(b, o.into(), Instant::now(), t, done)
-                .boxed_local()
+            let app = self.app.weak();
+            AppCoordinator::run_site_gate(app, b, o.into(), Instant::now(), t, done).boxed_local()
         }
 
         fn preflight<'a>(
@@ -2214,7 +2213,9 @@ mod tests {
             o: &'a str,
             exp: Instant,
         ) -> LocalBoxFuture<'a, bool> {
-            self.app.begin_webkit_preflight(b, o, exp).boxed_local()
+            let app = self.app.weak();
+            async move { AppCoordinator::begin_webkit_preflight(&app, b, o, exp).await }
+                .boxed_local()
         }
 
         fn share_profile(&self, name: &str) -> (ProfileId, ProfileId) {

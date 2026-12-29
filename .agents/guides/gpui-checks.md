@@ -18,6 +18,10 @@ The final merge check runs `scripts/check-fast.sh` before the tests. Every PR ru
 ast-grep is the only extra tool: `brew install ast-grep` (or `cargo install ast-grep --locked`). The scripts also use
 `node` (any recent version) and the pinned Rust toolchain's `clippy` and `rustfmt`.
 
+A check in `scripts/gpui-invariants/` that has to follow a value through the code reads the syntax tree with `rustTrees` from
+`scripts/lib/rust-tree.mjs` instead of matching text. `scripts/lib/app-holders.mjs` is the example: it follows the app through
+bindings, branches, loops and `async` blocks.
+
 ## 1. Pattern rules (ast-grep)
 
 `sgconfig.yml` at the repo root points at `tools/lint-rules/`: `rules/` (one rule per file), `utils/` (shared matchers

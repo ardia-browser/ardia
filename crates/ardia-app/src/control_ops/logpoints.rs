@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Weak;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -273,7 +274,7 @@ fn release(key: &Key, only: &Rc<Held>) {
 }
 
 async fn held_for(
-    c: &AppCoordinator,
+    app: &Weak<AppCoordinator>,
     connection: u64,
     tab: &TabId,
 ) -> Result<Rc<Held>, ControlError> {
@@ -297,7 +298,10 @@ async fn held_for(
         let _ = timer(Duration::from_millis(25)).await;
     }
     let opened = async {
-        let inspection = Inspection::open(c, tab).await?;
+        let inspection = {
+            let c = app.upgrade().ok_or_else(|| failed(STOPPED))?;
+            Inspection::open(&c, tab).await?
+        };
         let held = Rc::new(Held {
             inspection,
             book: Mutex::new(ScriptBook::default()),
@@ -345,7 +349,7 @@ struct Request {
 }
 
 async fn set_logpoint(
-    c: &AppCoordinator,
+    app: &Weak<AppCoordinator>,
     request: Request,
     serving: &Serving,
 ) -> Result<Value, ControlError> {
@@ -362,7 +366,7 @@ async fn set_logpoint(
     }
     with_reserved(|r| *r.entry(request.connection).or_default() += 1);
     let key: Key = (request.connection, request.tab.to_string());
-    let held = held_for(c, request.connection, &request.tab).await;
+    let held = held_for(app, request.connection, &request.tab).await;
     let outcome = match &held {
         Err(problem) => Err(problem.clone()),
         Ok(held) => {
@@ -520,9 +524,6 @@ fn logpoint(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                 "url must be a script address or a source path of at most 2048 characters.",
             )));
         }
-        let Some(coordinator) = weak.upgrade() else {
-            return done(Err(failed(STOPPED)));
-        };
         let request = Request {
             connection,
             tab,
@@ -539,7 +540,7 @@ fn logpoint(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         };
-        let answer = set_logpoint(&coordinator, request, &serving).await;
+        let answer = set_logpoint(&weak, request, &serving).await;
         if answer.is_ok() {
             ardia_telemetry::counts::add_for(consent.as_ref(), "cli_devtools_logpoints_set", 1);
         }

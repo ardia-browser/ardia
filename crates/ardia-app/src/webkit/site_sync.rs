@@ -4,7 +4,7 @@ pub(crate) use navigation::SiteVisits;
 
 pub use ardia_webkit::site_sync::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use ardia_state::model::PageEngine;
@@ -562,10 +562,6 @@ impl AppCoordinator {
             site_gate::release(&id);
             return;
         }
-        let Some(me) = self.weak().upgrade() else {
-            site_gate::release(&id);
-            return;
-        };
         let owner_profile = if let Some(owner) = &owner {
             let Some(profile) = self
                 .store()
@@ -584,14 +580,13 @@ impl AppCoordinator {
             "ardia-site-data-gate",
             site_gate::GATE_DEADLINE.saturating_sub(began.elapsed()),
         );
-        self.spawn_under(token(), async move {
-            me.run_site_gate(binding, origin, began, timeout, || site_gate::release(&id))
-                .await;
-        });
+        let release = move || site_gate::release(&id);
+        let gate = Self::run_site_gate(self.weak(), binding, origin, began, timeout, release);
+        self.spawn_under(token(), gate);
     }
 
     pub(super) async fn run_site_gate(
-        &self,
+        app: Weak<Self>,
         binding: WebKitStoreBinding,
         origin: String,
         began: Instant,
@@ -599,17 +594,16 @@ impl AppCoordinator {
         proceed: impl FnOnce(),
     ) {
         let work = async {
-            if !self
-                .begin_webkit_preflight(&binding, &origin, began + site_gate::GATE_DEADLINE)
-                .await
-            {
+            let expires = began + site_gate::GATE_DEADLINE;
+            if !Self::begin_webkit_preflight(&app, &binding, &origin, expires).await {
                 return None;
             }
-            self.watch_webkit_cookies(&binding.store);
+            let me = app.upgrade()?;
+            me.watch_webkit_cookies(&binding.store);
             let preflight_began = Instant::now();
-            let carry = self
-                .prepare_webkit_load(binding, origin, |host| self.learn_domains(vec![host]))
-                .await?;
+            let load = me.prepare_webkit_load(binding, origin, |host| me.learn_domains(vec![host]));
+            drop(me);
+            let carry = load.await?;
             let left = site_gate::CARRY_DEADLINE.saturating_sub(preflight_began.elapsed());
             Some(site_data::with_deadline(carry.map(|_| true), left, false).await)
         }
@@ -633,19 +627,22 @@ impl AppCoordinator {
     }
 
     pub(super) async fn begin_webkit_preflight(
-        &self,
+        app: &Weak<Self>,
         binding: &WebKitStoreBinding,
         origin: &str,
         expires: Instant,
     ) -> bool {
         let _turn = site_data::enter_storage_write_lane(&binding.store, origin).await;
+        let Some(me) = app.upgrade() else {
+            return false;
+        };
         if Instant::now() >= expires
-            || !self.carries_site_data_in_background()
-            || !binding.is_current(self)
+            || !me.carries_site_data_in_background()
+            || !binding.is_current(&me)
         {
             return false;
         }
-        self.bridge.lock().webkit.committed_sites.begin_load(
+        me.bridge.lock().webkit.committed_sites.begin_load(
             binding.page.as_ref().map(|owner| &owner.tab),
             &binding.store,
             origin,
@@ -660,9 +657,6 @@ impl AppCoordinator {
         origin: String,
         learn: impl FnOnce(String) -> LocalBoxFuture<'static, ()>,
     ) -> LocalBoxFuture<'static, Option<LocalBoxFuture<'static, SiteDataCarry>>> {
-        let Some(me) = self.weak().upgrade() else {
-            return futures::future::ready(None).boxed_local();
-        };
         if !self.carries_site_data_in_background()
             || !binding.is_current(self)
             || web_origin(&origin).is_none()
@@ -671,8 +665,10 @@ impl AppCoordinator {
         }
         let host = host_of_origin(&origin);
         let learn = learn(host.clone());
+        let app = self.weak();
         async move {
             learn.await;
+            let me = app.upgrade()?;
             if !me.carries_site_data_in_background() || !binding.is_current(&me) {
                 return None;
             }

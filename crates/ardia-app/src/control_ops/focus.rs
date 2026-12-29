@@ -89,11 +89,12 @@ fn focus(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                 format!("Ardia didn't activate tab {target_tab}: {problem}."),
             )));
         }
+        drop(c);
         settle_pin_move(&weak, &target_tab).await;
         if let Some(holder) = &pin_holder {
             settle_pin_move(&weak, holder).await;
         }
-        let Some(c) = weak.upgrade() else {
+        let Some(mut c) = weak.upgrade() else {
             return;
         };
         if let Err(problem) = c.control_admits(connection, "tabs.focus") {
@@ -140,11 +141,16 @@ fn focus(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                     "focused": true,
                 })));
             }
+            drop(c);
             if let futures::future::Either::Right(_) =
                 futures::future::select(focus_rx, &mut limit).await
             {
                 break;
             }
+            let Some(again) = weak.upgrade() else {
+                return;
+            };
+            c = again;
             focus_rx = c.wait_platform_focus();
         }
         done(Err(ControlError::new(

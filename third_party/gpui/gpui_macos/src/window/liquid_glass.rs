@@ -1,8 +1,9 @@
 use super::{
     is_macos_version_at_least,
     layout_writes::{self, Writer},
-    visual_effect::set_triangle_path,
+    visual_effect::{set_triangle_path, within_noise},
 };
+pub(super) use crate::renderer::with_disabled_actions;
 use core_foundation::base::{CFType, TCFType};
 use gpui::{
     BackdropAppearance, Bounds, DrawOrder, LiquidGlassRegion, LiquidGlassStyle, Rgba, ScaledPixels,
@@ -22,7 +23,6 @@ use objc2_core_graphics::{CGColor, CGMutablePath, CGPath};
 use objc2_foundation::{
     NSComparisonResult, NSOperatingSystemVersion, NSPoint, NSRect, NSSize, NSString,
 };
-use objc2_quartz_core::CATransaction;
 use std::{
     cmp::Ordering,
     ffi::{CStr, c_void},
@@ -1444,9 +1444,10 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         if previous.is_none_or(|previous| previous.frame != placement.frame) {
             note("frame");
             let target = rect(placement.frame);
-            if view.frame() != target {
+            let current = view.frame();
+            if current != target {
                 layout_writes::record_in_view(Writer::LiquidGlass, view);
-                if placed && previous.is_some() && view.frame().size == target.size {
+                if placed && previous.is_some() && current.size == target.size {
                     view.setFrameOrigin(target.origin);
                 } else {
                     mutated = true;
@@ -1468,9 +1469,7 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         }) {
             note("clip");
             mutated |= size_changed
-                || previous.is_none_or(|previous| {
-                    previous.holes != placement.holes || previous.triangle != placement.triangle
-                });
+                || previous.is_none_or(|previous| previous.triangle != placement.triangle);
             set_clip(view, placement);
         }
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
@@ -1492,7 +1491,6 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
                 || (placement.backing.is_some() && size_changed)
         }) {
             note("backing");
-            mutated = true;
             back_glass(view, placement);
         }
         if mutated {
@@ -1520,13 +1518,6 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         }
         view.removeFromSuperview();
     }
-}
-
-fn group_moves_only(previous: &GroupPlacement, placement: &GroupPlacement) -> bool {
-    previous.bounds[2..4] == placement.bounds[2..4]
-        && previous.clip == placement.clip
-        && previous.spacing == placement.spacing
-        && previous.appearance == placement.appearance
 }
 
 struct GroupOps<'a> {
@@ -1590,7 +1581,9 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
         if placed
             && !mutated
             && let Some(previous) = previous
-            && group_moves_only(previous, placement)
+            && previous.clip == placement.clip
+            && previous.spacing == placement.spacing
+            && previous.appearance == placement.appearance
         {
             if previous.bounds == placement.bounds {
                 return;
@@ -1602,7 +1595,10 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
                 placement.bounds[3],
             ]);
             let frame = group.container.frame();
-            if frame.size == target.size {
+            if within_noise(
+                &placement.bounds[2..],
+                &[frame.size.width, frame.size.height],
+            ) {
                 note("group container");
                 if frame.origin != target.origin {
                     layout_writes::record_in_view(Writer::LiquidGlass, &group.container);
@@ -2092,26 +2088,11 @@ fn style_glass(view: &NSView, placement: &GlassPlacement) {
     }
 }
 
-pub(super) fn with_disabled_actions<R>(f: impl FnOnce() -> R) -> R {
-    struct RestoreActions;
-
-    impl Drop for RestoreActions {
-        fn drop(&mut self) {
-            CATransaction::setDisableActions(false);
-        }
-    }
-
-    let _restore = (!CATransaction::disableActions()).then(|| {
-        CATransaction::setDisableActions(true);
-        RestoreActions
-    });
-    f()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{Bounds, point, size};
+    use objc2_quartz_core::CATransaction;
     use std::cell::RefCell;
 
     const DARK: BackdropAppearance = BackdropAppearance::Dark;
@@ -3466,6 +3447,67 @@ mod tests {
     }
 
     #[test]
+    fn sliding_glass_updates_cutouts_and_backings_without_another_view_layout() {
+        if !liquid_glass_available() {
+            return;
+        }
+        let frame = [0., 0., 400., 300.];
+        let edge = scaled_rect(100., 40., 100., 60.);
+        for group in [None, Some(9)] {
+            let layout = |state: u8| {
+                let x = if state & 1 == 0 { 40. } else { 60. };
+                let mut layout = GlassLayout::new(&[region(1, 3, x, group)], [], 2., frame, DARK);
+                if state & 2 != 0 {
+                    layout = layout.with_holes(&[(3, edge)], 2., frame);
+                }
+                if state & 4 != 0 {
+                    layout = layout.with_backings(&[(1, gpui::rgba(0x336699ff), edge)], 2., frame);
+                }
+                layout
+            };
+            let mut fixture = GlassFixture::new();
+            let mut sync = |state| {
+                with_disabled_actions(|| {
+                    fixture
+                        .glass
+                        .sync(&layout(state), &fixture.host, &fixture.gpui_view);
+                });
+                let view = fixture.glass.views.views().next().unwrap();
+                let layer = layer_of(view).unwrap();
+                let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
+                assert_eq!(mask.is_some(), state & 2 != 0);
+                if let Some(mask) = mask {
+                    let path: *const CGPath = unsafe { msg_send![&*mask, path] };
+                    let visible = unsafe {
+                        CGPath::contains_point(
+                            path.as_ref(),
+                            ptr::null(),
+                            objc2_core_foundation::CGPoint::new(25., 15.),
+                            false,
+                        )
+                    };
+                    assert_eq!(visible, state & 1 == 0);
+                }
+                let backing = backing_sublayer(&layer);
+                assert_eq!(backing.is_some(), state & 4 != 0);
+                if let Some(backing) = backing {
+                    let bounds: NSRect = unsafe { msg_send![&*backing, frame] };
+                    assert_eq!(bounds.origin.x, if state & 1 == 0 { 30. } else { 20. });
+                }
+                fixture.glass.subtree_layouts
+            };
+            let initial = sync(0);
+            for before in 0..8 {
+                for after in 0..8 {
+                    sync(before);
+                    assert_eq!(sync(after), initial, "{group:?} {before} -> {after}");
+                }
+            }
+            fixture.glass.remove();
+        }
+    }
+
+    #[test]
     fn glass_on_a_painted_card_is_backed_by_the_card_beyond_its_rim() {
         let card = Bounds {
             origin: point(ScaledPixels(0.), ScaledPixels(0.)),
@@ -3828,6 +3870,40 @@ mod tests {
         let mut wider = tiles(-30.);
         wider[1].bounds.size.width = ScaledPixels(140.);
         fixture.sync(&wider);
+        assert!(fixture.glass.subtree_layouts > layouts);
+        fixture.glass.remove();
+    }
+
+    #[test]
+    fn fractional_swipes_keep_glass_group_size_but_slow_growth_reaches_the_container() {
+        let mut fixture = GlassFixture::new();
+        if group_class().is_none() {
+            return;
+        }
+        let tiles = |x: f32, gap: f32| [region(1, 1, x, Some(9)), region(2, 2, x + gap, Some(9))];
+        fixture.sync(&tiles(20., 120.));
+        let layouts = fixture.glass.subtree_layouts;
+        let container = fixture
+            .glass
+            .groups
+            .views()
+            .next()
+            .unwrap()
+            .container
+            .clone();
+        for step in 1..=120 {
+            let x = 20. - step as f32 * 1.37;
+            fixture.sync(&tiles(x, 120.));
+            assert_eq!(container.frame().origin.x, f64::from(x) / 2.);
+            assert_eq!(container.frame().size.width, 110.);
+            assert_eq!(fixture.glass.subtree_layouts, layouts, "{step}");
+        }
+        for step in 1..=32 {
+            let gap = 120. + step as f32 / 1024.;
+            fixture.sync(&tiles(20., gap));
+            let expected = (100. + f64::from(gap)) / 2.;
+            assert!((container.frame().size.width - expected).abs() < 1. / 512.);
+        }
         assert!(fixture.glass.subtree_layouts > layouts);
         fixture.glass.remove();
     }

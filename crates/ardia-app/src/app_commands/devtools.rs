@@ -23,16 +23,14 @@ fn devtools_tool_step(tool: DevToolsTool, open: bool, shown: Option<DevToolsTool
 
 impl AppCoordinator {
     pub(crate) fn devtools_changed(&self, tab: &TabId, open: bool) {
-        let mut bridge = self.bridge.lock();
-        let engine = &mut bridge.runtime_mut(tab).engine;
-        engine.devtools_open = open;
+        self.devtools_tabs.set(tab.clone(), open.then_some(()));
         if !open {
-            engine.devtools_tool = None;
+            self.bridge.lock().runtime_mut(tab).engine.devtools_tool = None;
         }
     }
 
     pub fn devtools_open(&self, tab: &TabId) -> bool {
-        self.bridge.lock().runtime(tab).engine.devtools_open
+        self.devtools_tabs.contains_key(tab)
     }
 
     pub(crate) fn toggle_devtools(&self, tab: TabId) {
@@ -66,11 +64,8 @@ impl AppCoordinator {
         let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(tab)) else {
             return Err("the page isn't open in the engine".into());
         };
-        let step = {
-            let bridge = self.bridge.lock();
-            let state = &bridge.runtime(tab).engine;
-            devtools_tool_step(tool, state.devtools_open, state.devtools_tool)
-        };
+        let selected = self.bridge.lock().runtime(tab).engine.devtools_tool;
+        let step = devtools_tool_step(tool, self.devtools_open(tab), selected);
         let shown = match step {
             ToolStep::Close => {
                 engine

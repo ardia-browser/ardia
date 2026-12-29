@@ -288,6 +288,31 @@ impl crate::coordinator::AppCoordinator {
     ) -> bool {
         self.run_page_key(engine_window, event, reach)
             || self.keep_key_in_little_ardia(engine_window, event, reach)
+            || self.keep_key_from_hidden_chromium_ui(engine_window, event, reach)
+    }
+
+    fn keep_key_from_hidden_chromium_ui(
+        &self,
+        engine_window: ardia_engine::EngineWindowId,
+        event: &KeyEvent,
+        reach: PageKeyReach,
+    ) -> bool {
+        let toggles_devtools_dock = event.key_code == u16::from(b'D')
+            && event.modifiers.chord() == Modifiers::CONTROL.union(Modifiers::SHIFT);
+        self.backend() == ardia_engine::EngineBackend::Linux
+            && reach == PageKeyReach::Unhandled
+            && chromium_would_act_on_its_hidden_window(event)
+            && !(toggles_devtools_dock && self.shows_devtools(engine_window))
+    }
+
+    fn shows_devtools(&self, engine_window: ardia_engine::EngineWindowId) -> bool {
+        let Some(window) = self.engine_windows.get(&engine_window) else {
+            return false;
+        };
+        let state = self.store().snapshot();
+        state
+            .shown_page(window.as_str())
+            .is_some_and(|page| self.devtools_open(&page.id))
     }
 
     pub(crate) fn keep_key_in_little_ardia(
@@ -307,6 +332,49 @@ impl crate::coordinator::AppCoordinator {
                 })
             })
     }
+}
+
+fn chromium_would_act_on_its_hidden_window(event: &KeyEvent) -> bool {
+    const BARE: Modifiers = Modifiers::NONE;
+    const SHIFT: Modifiers = Modifiers::SHIFT;
+    const CTRL: Modifiers = Modifiers::CONTROL;
+    const ALT: Modifiers = Modifiers::OPTION;
+    const CTRL_SHIFT: Modifiers = CTRL.union(SHIFT);
+    const ALT_SHIFT: Modifiers = ALT.union(SHIFT);
+    const MENU: u8 = 0x12;
+    const NUMPAD_1: u8 = 0x61;
+    const NUMPAD_9: u8 = 0x69;
+    const F6: u8 = 0x75;
+    const F10: u8 = 0x79;
+    const F11: u8 = 0x7A;
+    const LEFT_MENU: u8 = 0xA4;
+    const RIGHT_MENU: u8 = 0xA5;
+    const BROWSER_SEARCH: u8 = 0xAA;
+    const BROWSER_FAVORITES: u8 = 0xAB;
+
+    let Ok(key) = u8::try_from(event.key_code) else {
+        return false;
+    };
+    event.kind == KeyEventKind::Down
+        && matches!(
+            (event.modifiers.chord(), key),
+            (CTRL, b'D' | b'E' | b'K' | b'L' | b'O')
+                | (ALT, b'D' | b'E' | b'F' | MENU | LEFT_MENU | RIGHT_MENU)
+                | (CTRL_SHIFT, b'A' | b'B' | b'D' | b'L' | b'M')
+                | (ALT_SHIFT, b'A' | b'B' | b'N' | b'P' | b'T' | b'X' | b'Z')
+                | (ALT, b'1'..=b'9' | NUMPAD_1..=NUMPAD_9)
+                | (SHIFT, F6)
+                | (
+                    BARE,
+                    F6 | F10
+                        | F11
+                        | MENU
+                        | LEFT_MENU
+                        | RIGHT_MENU
+                        | BROWSER_SEARCH
+                        | BROWSER_FAVORITES
+                )
+        )
 }
 
 pub const CHROMIUM_FINDS_IN_LINUX_PAGES: &[&str] = &[

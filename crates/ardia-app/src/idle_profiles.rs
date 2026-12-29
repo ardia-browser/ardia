@@ -342,7 +342,7 @@ impl AppCoordinator {
         if bridge.media.book.pip_open.contains(tab) {
             return Some("pictureInPicture");
         }
-        if runtime.engine.devtools_open {
+        if self.devtools_open(tab) {
             return Some("devTools");
         }
         None

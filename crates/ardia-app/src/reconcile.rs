@@ -2783,6 +2783,7 @@ impl AppCoordinator {
                 runtime.engine = Default::default();
             }
             bridge.focused_link_frames.remove(tab);
+            bridge.devtools_tabs.remove(tab);
             bridge.asking_tab.take_if(|asking| *asking == *tab);
             bridge.media.waiting_for_wake.remove(tab);
             bridge.clear_tab_icon(tab);
@@ -3142,6 +3143,7 @@ impl crate::coordinator::Bridge {
         let open = |tab: &TabId| state.tab(tab.as_str()).is_some();
         self.tab_icons.retain(|tab, _| open(tab));
         self.focused_link_frames.retain(|tab, _| open(tab));
+        self.devtools_tabs.retain(|tab, _| open(tab));
         self.site.keep_tabs(open);
         self.prompts.keep_popup_tabs(open);
         self.typed_redirects.keep_tabs(open);
@@ -6873,6 +6875,221 @@ mod tests {
         assert!(h.app.take_effects().is_empty());
     }
 
+    fn linux_press(key_code: u16, modifiers: ardia_engine::Modifiers) -> ardia_engine::KeyEvent {
+        ardia_engine::KeyEvent {
+            kind: ardia_engine::KeyEventKind::Down,
+            key_code,
+            characters: String::new(),
+            characters_ignoring_modifiers: char::from_u32(u32::from(key_code))
+                .filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                .map(String::from)
+                .unwrap_or_default(),
+            modifiers,
+            is_repeat: false,
+        }
+    }
+
+    fn page_left_key(h: &SlotApp, window: EngineWindowId, event: &ardia_engine::KeyEvent) -> bool {
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        ardia_engine::HostPolicy::handle_key(&policy, window, event)
+    }
+
+    fn clear_shortcut(h: &SlotApp, id: &str) {
+        h.app
+            .dispatch_action(Action::SetShortcut {
+                id: id.to_owned(),
+                shortcut: None,
+            })
+            .expect("the shortcut can be cleared");
+        h.app.take_effects();
+    }
+
+    #[test]
+    fn a_key_left_by_a_linux_page_opens_no_hidden_chromium_ui() {
+        use ardia_engine::Modifiers;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let none = Modifiers::NONE;
+        let ctrl = Modifiers::CONTROL;
+        let alt = Modifiers::OPTION;
+        let alt_shift = alt | Modifiers::SHIFT;
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        let page = h
+            .app
+            .store()
+            .snapshot()
+            .active_tab(h.window.as_str())
+            .expect("a page")
+            .id
+            .clone();
+        h.app.take_effects();
+        for full_screen in [false, true] {
+            h.app.dispatch_quietly(Action::UpdatePage {
+                tab: page.clone(),
+                update: ardia_state::PageUpdate {
+                    fullscreen: Some(full_screen),
+                    ..Default::default()
+                },
+            });
+            h.app.take_effects();
+            for (key_code, modifiers, opens) in [
+                (0x4B, ctrl, "the search box"),
+                (0x45, ctrl, "the search box"),
+                (0xAA, none, "the search box"),
+                (0x45, alt, "the app menu"),
+                (0x46, alt, "the app menu"),
+                (0x12, none, "the menu bar"),
+                (0x12, alt, "the menu bar"),
+                (0xA4, alt, "the menu bar"),
+                (0xA5, none, "the menu bar"),
+                (0x79, none, "the menu bar"),
+                (0x75, Modifiers::SHIFT, "the previous pane"),
+                (0x41, alt_shift, "a popup's focus"),
+                (0x42, alt_shift, "the bookmarks' focus"),
+                (0x54, alt_shift, "the toolbar's focus"),
+                (0x50, alt_shift, "the new tab group bubble"),
+                (0x4E, alt_shift, "a split view"),
+                (0x32, alt, "another tab"),
+                (0x39, alt, "another tab"),
+                (0x62, alt, "another tab"),
+                (0x69, alt, "another tab"),
+                (0x58, alt_shift, "another tab"),
+                (0x5A, alt_shift, "another tab"),
+                (0xAB, none, "the bookmarks bar"),
+            ] {
+                let event = linux_press(key_code, modifiers);
+                assert!(
+                    page_left_key(&h, engine_window, &event),
+                    "{event:?} would open {opens} where nobody sees it, full screen {full_screen}"
+                );
+                assert!(
+                    !h.app.take_linux_page_shortcut(engine_window, &event),
+                    "the page gets {event:?} first"
+                );
+            }
+        }
+        assert!(h.app.take_effects().is_empty());
+    }
+
+    #[test]
+    fn a_cleared_shortcut_left_by_a_linux_page_opens_no_hidden_chromium_ui() {
+        use ardia_engine::Modifiers;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let ctrl = Modifiers::CONTROL;
+        let ctrl_shift = ctrl | Modifiers::SHIFT;
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        for (id, key_code, modifiers) in [
+            ("bookmarkPage", 0x44, ctrl),
+            ("bookmarkAllTabs", 0x44, ctrl_shift),
+            ("searchTabs", 0x41, ctrl_shift),
+            ("toggleBookmarksBar", 0x42, ctrl_shift),
+            ("focusCommandBar", 0x4C, ctrl),
+            ("focusCommandBar", 0x44, Modifiers::OPTION),
+            ("focusCommandBar", 0x75, Modifiers::NONE),
+            ("toggleSidebar", 0x4C, ctrl_shift),
+            ("openFile", 0x4F, ctrl),
+            ("openProfileMenu", 0x4D, ctrl_shift),
+            ("std:toggleFullScreen:", 0x7A, Modifiers::NONE),
+        ] {
+            clear_shortcut(&h, id);
+            let event = linux_press(key_code, modifiers);
+            assert!(
+                page_left_key(&h, engine_window, &event),
+                "a cleared {id} leaves {event:?} to nobody, not to Chromium"
+            );
+            let ran = h.app.take_effects();
+            assert!(ran.is_empty(), "{id} ran {ran:?}");
+        }
+    }
+
+    #[test]
+    fn keys_chromium_uses_on_a_linux_page_are_not_taken_for_hidden_chromium_ui() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let ctrl = Modifiers::CONTROL;
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        h.app.take_effects();
+        for event in [
+            linux_press(0x43, ctrl),
+            linux_press(0x41, ctrl),
+            linux_press(0x46, ctrl),
+            linux_press(0x50, ctrl),
+            linux_press(0x74, ctrl),
+            linux_press(0x76, Modifiers::NONE),
+            linux_press(0x77, Modifiers::NONE),
+            linux_press(0x24, Modifiers::OPTION),
+            linux_press(0x45, ctrl | Modifiers::SHIFT),
+            linux_press(0x4B, Modifiers::NONE),
+            linux_press(0x4B, Modifiers::OPTION),
+            linux_press(0x4B, Modifiers::COMMAND),
+            KeyEvent {
+                kind: KeyEventKind::Up,
+                ..linux_press(0x4B, ctrl)
+            },
+        ] {
+            assert!(
+                !page_left_key(&h, engine_window, &event),
+                "{event:?} stays with Chromium"
+            );
+        }
+        assert!(h.app.take_effects().is_empty());
+
+        let windows = SlotApp::build(EngineBackend::Windows, false);
+        let windows_window = windows
+            .app
+            .engine_window(&windows.window)
+            .expect("attached");
+        assert!(!page_left_key(
+            &windows,
+            windows_window,
+            &linux_press(0x4B, ctrl)
+        ));
+    }
+
+    #[test]
+    fn open_devtools_keep_their_dock_key_and_hidden_chromium_ui_stays_shut_without_them() {
+        use ardia_engine::Modifiers;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dock_side = linux_press(0x44, Modifiers::CONTROL | Modifiers::SHIFT);
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.slots(Vec::new());
+        clear_shortcut(&h, "bookmarkAllTabs");
+        let main_engine = h.app.engine_window(&h.window).expect("attached");
+        let little = open_window(&h, WindowKind::LittleArdia, None);
+        let little_engine = attach_window(&h, &little, 0x80);
+        for (window, engine_window) in [(h.window.clone(), main_engine), (little, little_engine)] {
+            let page = h
+                .app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .expect("a page")
+                .id
+                .clone();
+            h.app.take_effects();
+            assert!(
+                page_left_key(&h, engine_window, &dock_side),
+                "with no DevTools, Chromium would open its Bookmark All Tabs dialog"
+            );
+            h.app.devtools_changed(&page, true);
+            {
+                let _busy = h.app.bridge.lock();
+                assert!(
+                    !page_left_key(&h, engine_window, &dock_side),
+                    "open DevTools move to the other side"
+                );
+            }
+            h.app.devtools_changed(&page, false);
+            {
+                let _busy = h.app.bridge.lock();
+                assert!(page_left_key(&h, engine_window, &dock_side));
+            }
+            assert!(h.app.take_effects().is_empty());
+        }
+    }
+
     #[test]
     fn a_windows_page_hands_unhandled_reload_and_find_keys_to_its_window() {
         use ardia_engine::Modifiers;
@@ -10125,10 +10342,10 @@ mod tests {
             bridge
                 .focused_link_frames
                 .insert(tab.clone(), "main".into());
+            bridge.devtools_tabs.insert(tab.clone(), ());
             let runtime = bridge.runtime_mut(tab);
             runtime.engine = crate::coordinator::EngineTabState {
                 applied: Some(Default::default()),
-                devtools_open: true,
                 devtools_tool: Some(ardia_ui::DevToolsTool::Network),
                 pending_restore: Some(1),
                 pending_extension: Some(Box::new(crate::extensions::PendingExtension::Action(
@@ -10182,6 +10399,7 @@ mod tests {
         let runtime = &bridge.tab_runtime[tab];
         assert_eq!(runtime.engine, Default::default());
         assert!(!bridge.focused_link_frames.contains_key(tab));
+        assert!(!bridge.devtools_tabs.contains_key(tab));
         assert!(runtime.media_access.is_none());
         assert!(bridge.hard_reload_on_bind(tab));
         assert!(runtime.scrolled_down);

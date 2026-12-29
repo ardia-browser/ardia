@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { CONTROL_PROTOCOL, SOCKET_NAME } from "../../../../../scripts/agent/film-flow-lib.mjs";
+import { CONTROL_PROTOCOL, SOCKET_NAME } from "../../../../../scripts/dev/agent/film-flow-lib.mjs";
 import { CHROME_PRESETS, kitchen, studio, editorial } from "../workspaces.mjs";
 import { apply } from "./cli-tabs.mjs";
 

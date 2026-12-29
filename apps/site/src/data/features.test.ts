@@ -72,7 +72,7 @@ test("guide links resolve to published Ardia docs sources", () => {
 });
 
 test("catalog shortcuts for desktop commands agree with Ardia’s shipped bindings", () => {
-  const file = new URL("../../../../crates/ardia-state/src/shortcuts/shipped_keys.json", import.meta.url);
+  const file = new URL("../../../../crates/state/src/shortcuts/shipped_keys.json", import.meta.url);
   const { keys } = JSON.parse(readFileSync(file, "utf8"));
   const commands = {
     spaces: "nextProfile",

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { CHROME_PRESETS, studio, research, editorial } from "../workspaces.mjs";
 import { commandScene } from "./command-bar.mjs";
 
-const extension = resolve(import.meta.dirname, "../../../../../packages/ardiacore/tests/fixtures/ext");
+const extension = resolve(import.meta.dirname, "../../../../../engine/tests/fixtures/ext");
 
 export default commandScene({
   spaces: [studio, research, editorial],

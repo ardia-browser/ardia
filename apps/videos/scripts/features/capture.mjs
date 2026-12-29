@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { connectControlSocket, CONTROL_PROTOCOL, MAX_DATA_DIR_BYTES, SOCKET_NAME } from "../../../../scripts/agent/film-flow-lib.mjs";
+import { connectControlSocket, CONTROL_PROTOCOL, MAX_DATA_DIR_BYTES, SOCKET_NAME } from "../../../../scripts/dev/agent/film-flow-lib.mjs";
 import { INJECTION_ENTITLEMENTS, markAppCopyForgotten, prepareApp } from "../../../../scripts/lib/app-copy.mjs";
 import { waitForStart } from "../../../../scripts/lib/control-start.mjs";
 import { binaryOf, binaryPids, launch, sleep } from "../../../../scripts/lib/instance.mjs";

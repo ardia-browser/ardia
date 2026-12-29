@@ -132,6 +132,16 @@ class DesktopLayerTests(unittest.TestCase):
         system = re.findall(r'"(Ardia[A-Za-z]+\.[A-Za-z]+)"', listed[:listed.index('};')])
         self.assertEqual(sorted(routed), sorted(system))
 
+    def test_devtools_drawer_tabs_are_not_reported_as_the_shown_panel(self):
+        patches = REPO / 'engine/patches'
+        name = 'chromium-desktop-devtools-drawer-tabs.patch'
+        self.assertIn(f'chromium {name} linux,win', (patches / 'series').read_text().splitlines())
+        patch = (patches / name).read_text()
+        self.assertEqual(['+++ b/third_party/devtools-frontend/src/front_end/ui/legacy/InspectorView.ts',
+                          '+      onTabSelected: () => {},'],
+                         [line for line in patch.splitlines() if line.startswith('+')])
+        self.assertIn('-      onTabSelected: this.tabSelected.bind(this),', patch.splitlines())
+
 
 def run_with_real_code(name, parts):
     program = (ROOT / 'tests' / name).read_text()

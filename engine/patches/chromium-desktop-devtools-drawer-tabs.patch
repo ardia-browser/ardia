@@ -1,0 +1,11 @@
+--- a/third_party/devtools-frontend/src/front_end/ui/legacy/InspectorView.ts
++++ b/third_party/devtools-frontend/src/front_end/ui/legacy/InspectorView.ts
+@@ -207,7 +207,7 @@
+       onToggleOrientation: this.toggleDrawerOrientation.bind(this),
+       onExpandFromMinimized: this.#expandDrawerFromInteraction.bind(this),
+       onMinimizeFromTabInteraction: this.minimizeDrawer.bind(this),
+-      onTabSelected: this.tabSelected.bind(this),
++      onTabSelected: () => {},
+       isConsoleOpenInMainAndDrawer: tabId => tabId === 'console-view' && this.tabbedPane.selectedTabId === 'console',
+       tabDelegate: this.tabDelegate,
+       enableOrientationToggle: Boolean(Root.Runtime.hostConfig.devToolsFlexibleLayout?.verticalDrawerEnabled),

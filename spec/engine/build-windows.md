@@ -447,6 +447,7 @@ a Windows build needs.
 | `chromium-linux-devtools-open-tab.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_devtools_opened_tab`/`-open_url`, widened; with both null the open-in-tab path is stock |
 | `chromium-desktop-devtools-lifecycle.patch` | applies (`linux,win`) | OS-neutral | Windows shares Linux's `DesktopTabObserver` hook for `devToolsChanged` and uses `DevToolsWindow::CloseWindow()` to close the inspected tab's docked or undocked tools |
 | `chromium-media-session-main-frame-handler.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-desktop-devtools-drawer-tabs.patch` | applies (`linux,win`) | OS-neutral | DevTools frontend only; nothing more |
 | `chromium-pip-user-agent-ignores-page-opt-out.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-widevine-without-cdm.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-angle-metal-shader-cache.patch` | left out (`mac`) | Mac only | Adds ANGLE Metal shader data to the macOS framework bundle |

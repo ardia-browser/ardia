@@ -563,7 +563,7 @@ pub fn strip_step(c: &Chrome, ids: &[TabId], cells: &[Vec<TabId>], ring: f32) ->
         next,
         &|key| ids.iter().position(|id| id.as_str() == key).map(center),
         [pitch, ITEM_HEIGHT],
-        !crate::sidebar::dock_drag::active(window),
+        c.state.settings.sliding_tab_highlight && !crate::sidebar::dock_drag::active(window),
     );
     if moving {
         crate::window::parts::note_building_activity();

@@ -12,7 +12,7 @@ const ASK_AGAIN_MS = 60 * 60_000;
 const REST_AFTER_FAILURE_MS = 60_000;
 const PROBLEM = "GitHub hasn't given every version's build IDs, so some Mac crashes count under the version their report names, which can be a newer one.";
 
-export type PublishedBuilds = { builds: BuildVersions; problem: string };
+export type PublishedBuilds = { builds: BuildVersions; versions: ReadonlySet<string>; problem: string };
 
 type Sources = {
   tags: () => Promise<string[]>;
@@ -73,7 +73,7 @@ export function publishedBuildReader({ tags, text, now }: Sources) {
   return async (): Promise<PublishedBuilds> => {
     loading ??= load().finally(() => (loading = null));
     if (unanswered()) await loading;
-    return { builds: versionsOfPublishedBuilds(texts.values()), problem: now() < restUntil || unanswered() ? PROBLEM : "" };
+    return { builds: versionsOfPublishedBuilds(texts.values()), versions: new Set(versions), problem: now() < restUntil || unanswered() ? PROBLEM : "" };
   };
 }
 

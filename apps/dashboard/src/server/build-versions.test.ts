@@ -47,8 +47,9 @@ test("a forged freeze changes nothing: builds come from the published releases a
     if (url.hostname === "github.com") return new Response("", { status: 404 });
     return Response.json({ meta: [], data: [[id(1), "9.9.9"], [id(2), "0.2.52"]], statistics: { elapsed: 0, rows_read: 0, bytes_read: 0 } });
   }) as typeof fetch;
-  const { builds, problem } = await buildVersions();
+  const { builds, versions, problem } = await buildVersions();
   assert.deepEqual([...builds], [[id(1), "0.2.52"]]);
+  assert.deepEqual([...versions], ["0.2.52"]);
   assert.equal(problem, "");
   assert.deepEqual([...hosts].sort(), ["api.github.com", "github.com"]);
 });
@@ -119,7 +120,7 @@ test("when GitHub doesn't answer, what was read stays, the page is told, and it 
   assert.equal(state.tagsAsked, 1);
   state.down = false;
   state.at += MINUTE;
-  assert.deepEqual(await read(), { builds: new Map([[id(1), "0.2.52"]]), problem: "" });
+  assert.deepEqual(await read(), { builds: new Map([[id(1), "0.2.52"]]), versions: new Set(["0.2.52"]), problem: "" });
   state.down = true;
   state.at += 10 * MINUTE;
   await read();
@@ -136,7 +137,7 @@ test("once every list is answered, a slow GitHub never holds a page", async () =
   assert.equal((await read()).builds.size, 1);
   answer = () => new Promise<string[]>(() => {});
   at += 60 * MINUTE;
-  assert.deepEqual(await read(), { builds: new Map([[id(1), "0.2.52"]]), problem: "" });
+  assert.deepEqual(await read(), { builds: new Map([[id(1), "0.2.52"]]), versions: new Set(["0.2.52"]), problem: "" });
 });
 
 test("pages loading together share one read", async () => {

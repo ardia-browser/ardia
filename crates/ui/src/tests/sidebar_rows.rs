@@ -264,12 +264,6 @@ fn empty_new_tab(b: &H, cx: &mut TestAppContext) -> TabId {
     tab
 }
 
-fn wait_landing(b: &H, cx: &mut TestAppContext) {
-    std::thread::sleep(Duration::from_millis(250));
-    b.redraw(cx);
-    b.settle_rows(cx);
-}
-
 fn drop_below_tile(b: &H, cx: &mut TestAppContext, tile: &TabId, tab: &TabId) {
     let (tile, row) = (b.box_of(cx, "tile", tile), b.row(cx, tab));
     let below = point(tile.center().x, tile.bottom() + px(10.));
@@ -1040,6 +1034,7 @@ fn selected_rows_drag_together_and_plain_click_clears_selection(cx: &mut TestApp
 
 #[gpui::test]
 fn dropping_tabs_just_below_the_docked_tile_pins_them(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     let tile = b.one_docked_tile(cx);
     let (above, tab, below) = (
@@ -1057,7 +1052,7 @@ fn dropping_tabs_just_below_the_docked_tile_pins_them(cx: &mut TestAppContext) {
     let pitch = start[1] - start[0];
     drop_below_tile(&b, cx, &tile, &tab);
     assert!(b.is_tile(&tab));
-    wait_landing(&b, cx);
+    b.settle_rows(cx);
     assert!(!b.hidden(&tab) && b.shown(cx, sel("tile", &tab)));
     let end = tops(cx, &[&above, &below]);
     assert!(
@@ -1081,6 +1076,7 @@ fn dropping_tabs_just_below_the_docked_tile_pins_them(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_drop_that_changes_nothing_shows_the_row_once_the_ghost_lands(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (b, [first, second]) = H::open_hosts(cx, ["a", "b"]);
     b.settle_rows(cx);
     let before = b.order();
@@ -1097,7 +1093,7 @@ fn a_drop_that_changes_nothing_shows_the_row_once_the_ghost_lands(cx: &mut TestA
     release(&mut v, row.center());
     assert_eq!(b.order(), before);
     assert!(b.hidden(&second));
-    wait_landing(&b, cx);
+    b.settle_rows(cx);
     assert!(!b.hidden(&second) && !b.hidden(&first));
 }
 

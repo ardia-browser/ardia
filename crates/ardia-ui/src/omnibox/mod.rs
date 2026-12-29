@@ -999,7 +999,7 @@ impl CommandPanel {
         self.completion = rows.completion;
         self.offered = rows.offered;
         self.result = rows.result;
-        self.close_actions_without_a_row();
+        self.keep_actions_on_their_row();
         if !self.shown_completion().is_empty() {
             ardia_telemetry::counts::count("command_bar_inline_completions");
             if self.result.exact_action_yielded {

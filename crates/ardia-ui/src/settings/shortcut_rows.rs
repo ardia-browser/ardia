@@ -47,7 +47,8 @@ pub(super) fn recorded(id: &str, keystroke: &Keystroke) -> Option<Shortcut> {
     let shift_return = keystroke.key == "enter" && keystroke.modifiers == gpui::Modifiers::shift();
     let bar_result = Command::parse_id(id).is_some_and(|(it, _)| it.acts_on_bar_result());
     if !(shift_return && bar_result) {
-        return super::shortcut_of(keystroke);
+        return super::shortcut_of(keystroke)
+            .filter(|keys| !(bar_result && keys.text_field_takes_first(Platform::current())));
     }
     let shift = Modifiers {
         shift: true,
@@ -112,6 +113,21 @@ mod tests {
                     "{platform:?} {command:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn bar_result_commands_refuse_keys_that_type_in_the_bar() {
+        let mac = Platform::current() == Platform::Mac;
+        for (id, keys, taken) in [
+            ("showActions", "alt-j", !mac),
+            ("openResultInBackground", "alt-shift-j", !mac),
+            ("showActions", "alt-enter", true),
+            ("showActions", "ctrl-alt-j", true),
+            ("newTab", "alt-j", true),
+        ] {
+            let pressed = Keystroke::parse(keys).expect("keys");
+            assert_eq!(recorded(id, &pressed).is_some(), taken, "{id} {keys}");
         }
     }
 }

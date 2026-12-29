@@ -116,9 +116,10 @@ impl CommandPanel {
         self.actions_row().is_some()
     }
 
-    pub(super) fn close_actions_without_a_row(&mut self) {
-        if !self.actions_open() {
-            self.row_actions = None;
+    pub(super) fn keep_actions_on_their_row(&mut self) {
+        match self.actions_row().map(|(at, _)| at) {
+            Some(at) => self.set_selection(Some(at)),
+            None => self.row_actions = None,
         }
     }
 
@@ -520,10 +521,8 @@ mod tests {
             assert!(list.selected < actions_for(row, split).len());
             let toggled = matches!(step, Step::List(RowActionsMsg::Toggle));
             assert_eq!(was.is_none(), toggled, "only Actions opens the list");
-            assert!(
-                !toggled || Some(row) == highlighted,
-                "it opens for this row"
-            );
+            let marked = after.highlighted.and_then(|at| sets[after.rows].get(at));
+            assert_eq!(marked, Some(row), "the list and the highlight agree");
         }
         let run = match step {
             Step::List(RowActionsMsg::Run(action)) => was.or(highlighted).map(|row| (row, action)),

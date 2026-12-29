@@ -1791,11 +1791,6 @@ fn validate_xkb_context(context: xkb::Context) -> anyhow::Result<xkb::Context> {
 }
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
-pub(super) const PASSWORD_HINT_TYPE: &str = "x-kde-passwordManagerHint";
-#[cfg(any(feature = "wayland", feature = "x11"))]
-pub(super) const PASSWORD_HINT: &[u8] = b"secret";
-
-#[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) fn clipboard_image(item: &ClipboardItem) -> Option<&gpui::Image> {
     item.entries().iter().find_map(|entry| match entry {
         gpui::ClipboardEntry::Image(image) => Some(image),

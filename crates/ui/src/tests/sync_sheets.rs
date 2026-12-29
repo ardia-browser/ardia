@@ -557,6 +557,7 @@ fn a_copy_of_the_words_that_did_not_happen_says_so_where_it_was_asked(cx: &mut T
         (true, "copyWords", "sync-connect-not-copied"),
         (false, "menu:copy", "sync-failure"),
         (true, "menu:copy", "sync-failure"),
+        (false, "menu:copy", "sync-failure"),
     ] {
         if command == "menu:copy" {
             run(cx, handle, "close");
@@ -565,6 +566,11 @@ fn a_copy_of_the_words_that_did_not_happen_says_so_where_it_was_asked(cx: &mut T
         run(cx, handle, command);
         assert_eq!(shown(cx, handle, notice), !copied, "{command} {copied}");
     }
+    run(cx, handle, "connect");
+    host.queue_sync_answer(SyncAnswer::Flag(true));
+    run(cx, handle, "copyWords");
+    run(cx, handle, "close");
+    assert!(!shown(cx, handle, "sync-failure"), "a later copy worked");
 }
 
 fn click(

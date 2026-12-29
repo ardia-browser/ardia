@@ -6,9 +6,7 @@ pub(super) fn copy_words(
     cx: &mut Context<SettingsWindowView>,
 ) {
     let generation = view.sync.sheet_generation;
-    if !from_sheet {
-        view.sync.failure = None;
-    }
+    view.sync.failure = None;
     ask(
         view,
         SyncAction::CopyRecoveryPhrase,

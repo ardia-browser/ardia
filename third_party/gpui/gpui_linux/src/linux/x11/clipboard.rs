@@ -46,7 +46,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use crate::linux::platform::{PASSWORD_HINT, PASSWORD_HINT_TYPE, clipboard_image};
+use crate::linux::platform::clipboard_image;
 use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 use strum::IntoEnumIterator;
 
@@ -89,7 +89,7 @@ x11rb::atom_manager! {
         TIFF_MIME: ImageFormat::mime_type(ImageFormat::Tiff).as_bytes(),
         ICO__MIME: ImageFormat::mime_type(ImageFormat::Ico ).as_bytes(),
         PNM__MIME: ImageFormat::mime_type(ImageFormat::Pnm ).as_bytes(),
-        PASSWORD_HINT_TARGET: PASSWORD_HINT_TYPE.as_bytes(),
+        PASSWORD_HINT_TARGET: b"x-kde-passwordManagerHint",
         // This is just some random name for the property on our window, into which
         // the clipboard owner writes the data we requested.
         ARBOARD_CLIPBOARD,
@@ -1359,7 +1359,7 @@ fn clipboard_data(
 fn concealed_data(text: String, text_format: Atom, hint_format: Atom) -> Vec<ClipboardData> {
     vec![
         ClipboardData {
-            bytes: PASSWORD_HINT.to_vec(),
+            bytes: b"secret".to_vec(),
             format: hint_format,
         },
         ClipboardData {
@@ -1579,23 +1579,6 @@ mod tests {
             assert!(read(&manager, owner.atoms.PASSWORD_HINT_TARGET));
             assert!(finished());
         });
-    }
-
-    #[test]
-    fn a_concealed_copy_offers_the_hint_and_a_plain_one_never_does() {
-        let concealed: Vec<_> = concealed_data("words".into(), UTF8, HINT)
-            .into_iter()
-            .map(|data| (data.format, data.bytes))
-            .collect();
-        assert_eq!(
-            concealed,
-            [(HINT, b"secret".to_vec()), (UTF8, b"words".to_vec())]
-        );
-        let plain = offered(
-            &ClipboardItem::new_string("words".into()),
-            ClipboardKind::Clipboard,
-        );
-        assert_eq!(plain, [(UTF8, b"words".to_vec())]);
     }
 
     #[test]

@@ -22,7 +22,7 @@ use crate::updater::{
     self, SwitchEvent, current_channel, display_version, note_later, notify_updates, set_pending,
     settle_now,
 };
-use crate::windows_updates::{Failure, Flushed, Prefs};
+use crate::windows_updates::{Flushed, Prefs, TellsClickFailure};
 
 pub(super) const AUTOMATIC_CHECKS_KEY: &str = "SUEnableAutomaticChecks";
 pub(super) const AUTOMATIC_DOWNLOADS_KEY: &str = "SUAutomaticallyUpdate";
@@ -36,7 +36,7 @@ pub(crate) type ReadyOf<D> = <<D as DesktopUpdateDriver>::Backend as SessionBack
 pub(crate) type InstallOf<D> = <<D as DesktopUpdateDriver>::Backend as SessionBackend>::Install;
 
 pub(crate) trait DesktopUpdateDriver: 'static {
-    type Backend: SessionBackend;
+    type Backend: SessionBackend + crate::windows_updates::TellsClickFailure;
 
     const AUTOMATIC_DOWNLOADS_PREF: &'static str;
     const LABELS: DesktopLabels;
@@ -76,8 +76,6 @@ pub(crate) trait DesktopUpdateDriver: 'static {
     fn handle_install_without_ready(_channel: UpdateChannel) -> bool {
         false
     }
-
-    fn tell_click_failed(failure: &Failure, offered: bool);
 
     fn install_ready(
         coordinator: Weak<AppCoordinator>,
@@ -376,7 +374,7 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
                     set_pending(Some(PendingUpdate::available(offer.version)));
                 }
                 if wanted {
-                    D::tell_click_failed(&failure, updater::pending_update().is_some());
+                    backend.tell_click_failed(&failure, updater::pending_update().is_some());
                 }
             }
         }
@@ -751,7 +749,17 @@ pub(super) mod tests {
         held_for_quit: Option<(UpdateChannel, u64)>,
         channel_switches: Vec<UpdateChannel>,
         after_launch_notices: usize,
-        told_click_failed: Vec<(Failure, bool)>,
+    }
+
+    thread_local! {
+        static TOLD: std::cell::RefCell<Vec<(crate::windows_updates::Failure, bool)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    impl crate::windows_updates::TellsClickFailure for FakeBackend {
+        fn tell_click_failed(&self, failure: &crate::windows_updates::Failure, offered: bool) {
+            TOLD.with_borrow_mut(|told| told.push((failure.clone(), offered)));
+        }
     }
 
     thread_local! {
@@ -868,13 +876,6 @@ pub(super) mod tests {
 
         fn installed_awaiting_relaunch() -> bool {
             FAKE_LINUX.with(|state| state.borrow().awaiting_relaunch)
-        }
-
-        fn tell_click_failed(failure: &Failure, offered: bool) {
-            FAKE_LINUX.with(|state| {
-                let told = (failure.clone(), offered);
-                state.borrow_mut().told_click_failed.push(told);
-            });
         }
 
         fn handle_installed_relaunch() -> bool {
@@ -998,13 +999,6 @@ pub(super) mod tests {
                 "SUPublicEDKey" => Some("fake-windows-key".to_owned()),
                 _ => None,
             }
-        }
-
-        fn tell_click_failed(failure: &Failure, offered: bool) {
-            FAKE_WINDOWS.with(|state| {
-                let told = (failure.clone(), offered);
-                state.borrow_mut().told_click_failed.push(told);
-            });
         }
 
         fn on_held_update_dropped() {
@@ -1700,7 +1694,7 @@ pub(super) mod tests {
             Some(PendingUpdate::ready("0.2.100"))
         );
         assert!(!updater::install_when_ready());
-        assert!(FAKE_LINUX.with(|state| state.borrow().told_click_failed.is_empty()));
+        assert!(TOLD.with_borrow(Vec::is_empty));
         assert_eq!(
             take_noted(),
             vec![
@@ -1794,11 +1788,13 @@ pub(super) mod tests {
 
     #[test]
     fn a_clicked_download_that_fails_with_nothing_held_keeps_the_offer_and_is_told_once() {
+        use crate::windows_updates::Failure;
         let _guard = ResetGuard;
         fn run<D>(backend: &FakeBackend, click: bool)
         where
             D: DesktopUpdateDriver<Backend = FakeBackend>,
         {
+            use crate::windows_updates::Failure;
             let sparkle = DesktopSparkle::<D>::from_backend(backend.clone());
             sparkle.begin(false);
             backend.complete_next(Session::Found(FakeOffer {
@@ -1820,13 +1816,12 @@ pub(super) mod tests {
             for click in [true, false] {
                 reset_fake_env();
                 let backend = FakeBackend::new("https://example.invalid/");
-                let told = if windows {
+                if windows {
                     run::<FakeWindowsDriver>(&backend, click);
-                    FAKE_WINDOWS.with(|state| state.borrow().told_click_failed.clone())
                 } else {
                     run::<FakeLinuxDriver>(&backend, click);
-                    FAKE_LINUX.with(|state| state.borrow().told_click_failed.clone())
-                };
+                }
+                let told = TOLD.take();
                 let offered = PendingUpdate::available("0.2.101");
                 assert_eq!(updater::pending_update(), click.then_some(offered));
                 let expected = click.then_some((Failure::Checksum, true));

@@ -10,7 +10,6 @@ use crate::linux_update_kind as kind;
 use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready};
 use crate::net::Transport;
 use crate::updater::lifecycle::SessionBackend;
-use crate::windows_updates::Failure;
 
 const LABELS: DesktopLabels = DesktopLabels {
     platform: "Linux",
@@ -87,10 +86,6 @@ impl DesktopUpdateDriver for LinuxDriver {
 
     fn handle_install_without_ready(channel: UpdateChannel) -> bool {
         kind::show_found_steps(channel)
-    }
-
-    fn tell_click_failed(failure: &Failure, offered: bool) {
-        kind::show(kind::fetch_failed(failure, offered));
     }
 
     fn install_ready(

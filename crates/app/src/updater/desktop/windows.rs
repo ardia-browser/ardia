@@ -136,6 +136,17 @@ pub(super) use WindowsDriver as ActiveDriver;
 
 pub(crate) struct WindowsDriver;
 
+impl crate::windows_updates::TellsClickFailure for Backend {
+    fn tell_click_failed(&self, failure: &Failure, offered: bool) {
+        let notice = updates::fetch_failure_notice(failure, offered);
+        if let Some(coordinator) = attached_coordinator().upgrade()
+            && !coordinator.show_update_notice(notice)
+        {
+            log::info!("[updater] no window to tell about the failed update");
+        }
+    }
+}
+
 impl DesktopUpdateDriver for WindowsDriver {
     type Backend = Backend;
 
@@ -167,15 +178,6 @@ impl DesktopUpdateDriver for WindowsDriver {
 
     fn on_held_update_dropped() {
         INSTALLING.with(|installing| installing.set(false));
-    }
-
-    fn tell_click_failed(failure: &Failure, offered: bool) {
-        let notice = updates::fetch_failure_notice(failure, offered);
-        if let Some(coordinator) = attached_coordinator().upgrade()
-            && !coordinator.show_update_notice(notice)
-        {
-            log::info!("[updater] no window to tell about the failed update");
-        }
     }
 
     fn note_update_at_quit(build: u64) {

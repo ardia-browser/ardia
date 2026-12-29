@@ -192,6 +192,10 @@ const UP_TO_DATE: Checked = Checked::UpToDate {
     newer_than_latest: false,
 };
 
+pub trait TellsClickFailure {
+    fn tell_click_failed(&self, failure: &Failure, offered: bool);
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Unreachable(String),

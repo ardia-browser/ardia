@@ -318,6 +318,12 @@ pub fn fetch_failed(failure: &crate::windows_updates::Failure, offered: bool) ->
     }
 }
 
+impl crate::windows_updates::TellsClickFailure for crate::linux_updates::Backend {
+    fn tell_click_failed(&self, failure: &crate::windows_updates::Failure, offered: bool) {
+        show(fetch_failed(failure, offered));
+    }
+}
+
 pub(crate) struct Found {
     pub(crate) channel: UpdateChannel,
     pub(crate) install: crate::linux_updates::Install,

@@ -211,7 +211,7 @@ pub fn opened_just_now(created_at: i64, now: i64) -> bool {
     (0..FRESH_TAB_MS).contains(&now.saturating_sub(created_at))
 }
 
-pub(crate) fn intro_seconds(tab: &TabId, fresh: bool) -> f64 {
+fn intro_seconds(tab: &TabId, fresh: bool) -> f64 {
     INTRO_STARTS.with(|starts| {
         let mut starts = starts.borrow_mut();
         if let Some(found) = starts.get(tab).copied() {

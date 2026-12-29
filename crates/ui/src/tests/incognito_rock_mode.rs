@@ -1,4 +1,4 @@
-use gpui::{TestAppContext, px, size};
+use gpui::{AppContext as _, TestAppContext, px, size};
 use state::windows::WindowKind;
 
 use super::motion_check::visual;
@@ -78,14 +78,23 @@ fn a_window_too_short_for_a_readable_brow_keeps_the_page_it_has_without_rock_mod
     assert!(browser.bounds(cx, EYES).is_some());
 }
 
+fn drawing_asks_for_another_frame(browser: &Browser, cx: &mut TestAppContext) -> bool {
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        let queued = window.pending_frame_demand().next_frame_callbacks;
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.pending_frame_demand().next_frame_callbacks > queued
+    })
+    .expect("the window draws")
+}
+
 #[gpui::test]
 fn the_eyes_stop_asking_for_frames_once_the_brow_is_up(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = page(cx, WindowKind::Incognito, true);
-    let tab = browser.active();
-    assert!(crate::ntp::intro_seconds(&tab, false) < REST);
+    assert!(drawing_asks_for_another_frame(&browser, cx));
     crate::sidebar::motion_clock::advance(std::time::Duration::from_secs_f64(REST));
     browser.redraw(cx);
-    assert!(crate::ntp::intro_seconds(&tab, false) >= REST);
+    assert!(!drawing_asks_for_another_frame(&browser, cx));
     assert!(browser.bounds(cx, EYES).is_some());
 }

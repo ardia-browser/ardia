@@ -17,6 +17,13 @@ the owner: the methods below don't vary by client. `usage_counts.cli_socket_door
 `unsaved`) count the doorbells a window really showed and how every ask ended; one that closed unanswered has no count of its own. A program the socket admitted can ask it for the engine's DevTools
 token (`control.devtoolsEndpoint`, › The DevTools token) instead of reading `ArdiaControl.json`.
 
+On macOS and Linux a connection refused due to capacity reads the same line with the message that too many programs
+are connected. A second launch with links retries that refusal, or a write the closed socket turned away, within the
+15 s handoff deadline. If Ardia stays full it says every control connection is in use and queues nothing, because the
+running app reads the queue only when asked or restarted. On macOS `--new-window` and `--incognito` retry only the
+refusal of their first request. macOS refuses to set a timeout on a socket the app has already closed (`EINVAL`), so the
+launcher carries on and reads the refusal.
+
 GPUI on Windows uses the same wire format on the local named pipe
 `\\.\pipe\ardia-control-<user SID>-<data-folder key>`. Its profile's `ardia.pipes` file lists up to eight
 additional 32-character IDs, one per line. Append `-` and an ID to the primary pipe name to try another slot

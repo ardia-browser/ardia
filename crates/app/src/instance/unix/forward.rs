@@ -2,20 +2,78 @@ use crate::control_protocol::OPEN_WINDOW;
 use crate::ipc::wire::MAX_LINE;
 use serde_json::{Value, json};
 use std::io;
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::{LaunchConfig, Reply, RunningArdia};
+use crate::instance::{LinkAttempt, LinkDelivery, every_connection_in_use, forward_lines_before};
 use crate::launch_open::{LAUNCH_URLS, LaunchWindow};
+
+impl RunningArdia {
+    fn reconnect(socket: &Path, deadline: Instant) -> Option<Self> {
+        let left = || deadline.saturating_duration_since(Instant::now());
+        std::thread::sleep(left().min(Duration::from_millis(100)));
+        if left().is_zero() {
+            return None;
+        }
+        Self::connect(socket, left())
+            .inspect_err(|problem| {
+                log::warn!("the running Ardia didn't free a control slot: {problem}");
+            })
+            .ok()
+    }
+}
+
+pub(in crate::instance) fn forward_recording(
+    socket: &Path,
+    urls: &[String],
+    deliveries: &mut [LinkDelivery],
+    wait: Duration,
+    activation: engine::LinkActivation,
+) -> io::Result<()> {
+    let deadline = Instant::now() + wait;
+    let mut app = RunningArdia::connect(socket, wait)?;
+    let mut full = false;
+    loop {
+        let attempt = forward_lines_before(
+            &mut app.reader,
+            &mut app.writer,
+            urls,
+            deliveries,
+            activation.clone(),
+            || true,
+        );
+        match attempt {
+            LinkAttempt::Done => return Ok(()),
+            LinkAttempt::Unsent if deliveries.contains(&LinkDelivery::Opened) => return Ok(()),
+            LinkAttempt::Full => full = true,
+            LinkAttempt::Unsent => {}
+        }
+        let Some(next) = RunningArdia::reconnect(socket, deadline) else {
+            break;
+        };
+        app = next;
+    }
+    if full {
+        return Err(io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            "every control connection is in use",
+        ));
+    }
+    Ok(())
+}
 
 pub(crate) fn window(
     config: &LaunchConfig,
     window: LaunchWindow,
     wait: Duration,
-    queue: Option<&std::path::Path>,
+    queue: Option<&Path>,
     who: &str,
 ) -> Result<i32, String> {
     let private = window == LaunchWindow::Private;
-    let mut app = match RunningArdia::connect(&config.socket_path(), wait) {
+    let deadline = Instant::now() + wait;
+    let socket = config.socket_path();
+    let mut app = match RunningArdia::connect(&socket, wait) {
         Ok(app) => app,
         Err(problem) => {
             if !private && let Some(code) = super::leave_for_later(config, queue, who) {
@@ -26,7 +84,16 @@ pub(crate) fn window(
             ));
         }
     };
-    send(&mut app, private, &config.open_urls)?;
+    while !send(&mut app, private, &config.open_urls)? {
+        let Some(next) = RunningArdia::reconnect(&socket, deadline) else {
+            return Err(every_connection_in_use(
+                who,
+                &config.data_dir,
+                "no window opened",
+            ));
+        };
+        app = next;
+    }
     Ok(0)
 }
 
@@ -50,7 +117,7 @@ fn batch(id: usize, private: bool, urls: &[String], continuation: Option<&str>) 
     (count, params)
 }
 
-fn send(app: &mut RunningArdia, private: bool, urls: &[String]) -> Result<(), String> {
+fn send(app: &mut RunningArdia, private: bool, urls: &[String]) -> Result<bool, String> {
     let mut offset = 0;
     let mut accepted = 0;
     let mut continuation: Option<String> = None;
@@ -73,6 +140,13 @@ fn send(app: &mut RunningArdia, private: bool, urls: &[String]) -> Result<(), St
         };
         let reply = match app.ask(offset, OPEN_WINDOW, params) {
             Ok(Reply::Answered(value)) => value,
+            Ok(Reply::Full) if continuation.is_none() => return Ok(false),
+            Ok(Reply::Full) => {
+                return Err(format!(
+                    "{}. Every control connection is in use. Outcome unknown.",
+                    progress()
+                ));
+            }
             Ok(Reply::Refused { code, message })
                 if code == "unknown_method"
                     || (code == "bad_request"
@@ -134,7 +208,7 @@ fn send(app: &mut RunningArdia, private: bool, urls: &[String]) -> Result<(), St
             urls.len()
         ));
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn confirmed(running: &mut RunningArdia, urls: &[String]) -> io::Result<usize> {
@@ -142,7 +216,7 @@ pub(super) fn confirmed(running: &mut RunningArdia, urls: &[String]) -> io::Resu
     for (index, url) in urls.iter().enumerate() {
         match running.ask(index + 1, "open_url", serde_json::json!({ "url": url }))? {
             Reply::Answered(_) => confirmed += 1,
-            Reply::Later | Reply::Refused { .. } => break,
+            Reply::Full | Reply::Later | Reply::Refused { .. } => break,
         }
     }
     Ok(confirmed)

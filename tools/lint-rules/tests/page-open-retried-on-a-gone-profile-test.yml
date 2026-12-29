@@ -74,7 +74,64 @@ valid:
             }
         }
     }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            let done = app.blocker_page(profile, "id", window).is_ok();
+            if done || (app.forgot_dropped_profile(profile)) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                loop {
+                    return;
+                }
+            }
+        }
+    }
 invalid:
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            let done = app.blocker_page(profile, "id", window).is_ok();
+            if done || !(app.forgot_dropped_profile(profile)) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                for window in app.windows() {
+                    return;
+                }
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                app.spawn(move || {
+                    return;
+                });
+            }
+        }
+    }
   - |
     fn call(app: &App, profile: &ProfileId) {
         while let Some(id) = app.engine_profile(profile) {

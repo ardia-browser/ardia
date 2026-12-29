@@ -19,12 +19,22 @@ utils:
     any:
       - matches: asks-whether-the-profile-is-gone
       - all:
+          - kind: parenthesized_expression
+          - has:
+              matches: true-whenever-the-profile-is-gone
+      - all:
           - pattern: $LEFT || $RIGHT
           - has:
               matches: true-whenever-the-profile-is-gone
   takes-break-or-return-for-itself:
     any:
       - kind: loop_expression
+      - kind: while_expression
+      - kind: for_expression
+      - kind: closure_expression
+      - kind: async_block
+  may-skip-its-return:
+    any:
       - kind: while_expression
       - kind: for_expression
       - kind: closure_expression
@@ -81,11 +91,14 @@ rule:
                 matches: true-whenever-the-profile-is-gone
             - has:
                 field: consequence
-                has:
-                  stopBy:
-                    matches: takes-break-or-return-for-itself
-                  any:
-                    - kind: break_expression
-                    - kind: return_expression
+                any:
+                  - has:
+                      stopBy:
+                        matches: takes-break-or-return-for-itself
+                      kind: break_expression
+                  - has:
+                      stopBy:
+                        matches: may-skip-its-return
+                      kind: return_expression
     - not:
         matches: in-test-code

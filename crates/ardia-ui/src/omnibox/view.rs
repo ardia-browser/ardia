@@ -33,7 +33,9 @@ use crate::omnibox::pulse::{
     FILL_DARK, FILL_LIGHT, REST, RING_DARK, RING_LIGHT, RING_WIDTH, RISE_MS, SETTLE_MS, pulse_ink,
     scope_brand_color,
 };
-use crate::omnibox::{CommandPanel, PanelKey, PanelMsg, other_open_tabs};
+use crate::omnibox::{
+    CommandPanel, PanelKey, PanelMsg, hero::closes_extension_popup, other_open_tabs,
+};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections};
 use crate::primitives::controls::{IconButton, PillButton, level_shadow};
 use crate::primitives::favicon::{favicon_of, render_favicon};
@@ -804,6 +806,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         .when_some(dropped_files_land(c, panel).filter(|_| live), |this, to| {
             crate::window::page_overlays::takes_tab_drops(this, c, to)
         })
+        .when(variant.hero(), closes_extension_popup(c.emit.clone()))
         .when(live, |this| {
             this.occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

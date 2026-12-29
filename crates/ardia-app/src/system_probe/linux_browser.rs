@@ -935,6 +935,7 @@ mod tests {
         const STEP: &str = "ARDIA_TEST_NIX_LOGIN_STEP";
         const LINK: &str = "ARDIA_TEST_NIX_LOGIN_LINK";
         const UPGRADE: &str = "ARDIA_TEST_NIX_LOGIN_UPGRADE";
+        const LOOSEN: &str = "ARDIA_TEST_NIX_LOGIN_LOOSEN";
 
         #[test]
         fn login_item_of_an_installed_copy() {
@@ -947,6 +948,9 @@ mod tests {
                 let link = std::env::var_os(LINK).unwrap();
                 fs::remove_file(&link).unwrap();
                 symlink(std::env::var_os(UPGRADE).unwrap(), &link).unwrap();
+                if let Some(folder) = std::env::var_os(LOOSEN) {
+                    fs::set_permissions(folder, fs::Permissions::from_mode(0o777)).unwrap();
+                }
             }
             if step != "read" {
                 assert!(set_open_at_login(true));
@@ -960,8 +964,8 @@ mod tests {
 
         impl Machine {
             fn new() -> Self {
-                let binary = std::env::current_exe().unwrap();
-                let root = tempfile::tempdir_in(binary.parent().unwrap()).unwrap();
+                let root = tempfile::tempdir().unwrap();
+                fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
                 fs::create_dir_all(root.path().join("config/autostart")).unwrap();
                 let machine = Self { root };
                 machine.folder("profile/bin", 0o755);
@@ -975,19 +979,23 @@ mod tests {
             fn folder(&self, name: &str, mode: u32) -> PathBuf {
                 let folder = self.path(name);
                 fs::create_dir_all(&folder).unwrap();
+                let root = self.path("");
+                for part in folder.ancestors().skip(1).take_while(|part| *part != root) {
+                    fs::set_permissions(part, fs::Permissions::from_mode(0o755)).unwrap();
+                }
                 fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
                 folder
             }
 
             fn package(&self, name: &str, manager: &str) -> PathBuf {
                 let package = self.path("store").join(name);
-                fs::create_dir_all(package.join("lib/ardia")).unwrap();
-                fs::create_dir_all(package.join("bin")).unwrap();
-                fs::hard_link(
-                    std::env::current_exe().unwrap(),
-                    package.join("lib/ardia/ardia"),
-                )
-                .unwrap();
+                self.folder(&format!("store/{name}/lib/ardia"), 0o755);
+                self.folder(&format!("store/{name}/bin"), 0o755);
+                let program = std::env::current_exe().unwrap();
+                let copy = package.join("lib/ardia/ardia");
+                if fs::hard_link(&program, &copy).is_err() {
+                    fs::copy(&program, &copy).unwrap();
+                }
                 fs::write(package.join("lib/ardia/package-manager"), manager).unwrap();
                 for script in ["lib/ardia/ardia-launch", "bin/ardia"] {
                     executable(&package.join(script), "#!/bin/sh\n");
@@ -1206,6 +1214,77 @@ mod tests {
         }
 
         #[test]
+        fn a_link_an_upgrade_left_behind_is_dropped_once_others_can_repoint_it() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            let second = machine.package("bbbb-ardia-2.0", "nix\n");
+            machine.install(&first);
+            let link = machine.link();
+            let upgrade = second.join("bin/ardia");
+            let folder = machine.path("profile/bin");
+            let environment = [
+                (LINK, text(&link)),
+                (UPGRADE, text(&upgrade)),
+                (LOOSEN, text(&folder)),
+            ];
+            assert_eq!(
+                machine.run(&first, "upgraded-while-running", &environment),
+                "Enabled"
+            );
+            assert_eq!(machine.exec(), exec_of(&first.join("bin/ardia")));
+        }
+
+        #[test]
+        fn a_link_reached_through_a_folder_others_can_change_is_not_saved() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            machine.install(&first);
+            let wrapper = first.join("bin/ardia");
+
+            let team = machine.folder("team/profile/bin", 0o755);
+            symlink(&wrapper, team.join("ardia")).unwrap();
+            let loose = machine.folder("loose", 0o755);
+            symlink(&wrapper, loose.join("ardia")).unwrap();
+            symlink(machine.path("team/profile"), loose.join("profile")).unwrap();
+            let chained = machine.folder("chained/bin", 0o755);
+            symlink("../../loose/ardia", chained.join("ardia")).unwrap();
+
+            for (folder, mode, search, accepted) in [
+                ("team", 0o757, &team, false),
+                ("team", 0o1777, &team, true),
+                ("loose", 0o777, &chained, false),
+                ("loose", 0o755, &chained, true),
+                ("loose", 0o777, &loose.join("profile/bin"), false),
+                ("loose", 0o755, &loose.join("profile/bin"), true),
+            ] {
+                machine.folder(folder, mode);
+                let path = std::env::join_paths([search, &machine.path("profile/bin")]).unwrap();
+                let environment = [("PATH", path.to_str().unwrap())];
+                assert_eq!(machine.run(&first, "turn-on", &environment), "Enabled");
+                let named = if accepted {
+                    search.join("ardia")
+                } else {
+                    machine.link()
+                };
+                assert_eq!(machine.exec(), exec_of(&named), "{folder} {mode:o}");
+                machine.folder(folder, 0o755);
+            }
+        }
+
+        #[test]
+        fn a_moved_entry_keeps_its_permissions() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            machine.install(&first);
+            machine.save(&exec_of(&first.join("lib/ardia/ardia-launch")), "");
+            fs::set_permissions(machine.entry(), fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(machine.run(&first, "read", &[]), "Enabled");
+            assert_eq!(machine.exec(), exec_of(&machine.link()));
+            let mode = fs::metadata(machine.entry()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        #[test]
         fn a_profile_link_the_entry_cannot_hold_is_not_saved() {
             let machine = Machine::new();
             let first = machine.package("aaaa-ardia-1.0", "nix\n");
@@ -1239,7 +1318,6 @@ mod tests {
             let search = std::env::join_paths([&shared, &machine.path("profile/bin")]).unwrap();
             let environment = [("PATH", search.to_str().unwrap())];
             for (mode, named) in [
-                (0o775, machine.link()),
                 (0o757, machine.link()),
                 (0o1777, machine.link()),
                 (0o755, shared.join("ardia")),

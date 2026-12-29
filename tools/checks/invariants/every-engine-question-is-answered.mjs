@@ -46,14 +46,25 @@ function findTopLevel(code, token, start = 0) {
   return -1;
 }
 
-function splitTopLevel(source, separator) {
+function insidePattern(code) {
+  const outer = [...topLevel(code)].map((at) => code[at]).join("");
+  return /\b(?:let|for)\b(?!.*(?:=|\bin\b))/s.test(outer);
+}
+
+function inHeader(code, open) {
+  const header = code.slice(0, open);
+  const next = /^\s*(&&|\|\||[=!<>]=|\{)/.exec(code.slice(closingBrace(code, open) + 1))?.[1];
+  return insidePattern(header) || (next === "{" ? !/^(?:if|match)\s*$/.test(header) : next !== undefined);
+}
+
+function splitTopLevel(source, separator, endsWithBlock = () => true) {
   const code = maskLiterals(source);
   const items = [];
   let from = 0;
   for (const at of topLevel(code)) {
     const ch = code[at];
     if (ch === "]" && /^\s*#\s*\[/.test(source.slice(from, at))) from = at + 1;
-    const blockEnd = ch === "}" && !/^\s*(?:else\b|[.?,;{]|=>)/.test(source.slice(at + 1));
+    const blockEnd = ch === "}" && !/^\s*(?:else\b|&&|\|\||[=!<>]?=|[.?,;{])/.test(source.slice(at + 1)) && endsWithBlock(code.slice(from, at));
     if (!blockEnd && ch !== separator) continue;
     const item = source.slice(from, blockEnd ? at + 1 : at).trim();
     if (item) items.push(item);
@@ -64,8 +75,14 @@ function splitTopLevel(source, separator) {
   return items;
 }
 
+function valueIsBlock(arm) {
+  const arrow = findTopLevel(arm, "=>");
+  const value = arm.slice(arrow + 2);
+  return arrow >= 0 && /^\s*(?:'\w+\s*:\s*)?(?:(?:unsafe|const|loop)?\s*\{|(?:if|match|while|for)\b)/.test(value) && !insidePattern(value);
+}
+
 function arms(body) {
-  return splitTopLevel(body, ",").map((arm) => {
+  return splitTopLevel(body, ",", valueIsBlock).map((arm) => {
     const arrow = findTopLevel(maskLiterals(arm), "=>");
     assert.ok(arrow >= 0, `cannot read match arm: ${arm}`);
     return { pattern: arm.slice(0, arrow).trim(), value: arm.slice(arrow + 2).trim() };
@@ -111,6 +128,7 @@ function branchOutcomes(expr) {
   } else {
     const code = maskLiterals(expr);
     let open = findTopLevel(code, "{");
+    while (open >= 0 && inHeader(code, open)) open = findTopLevel(code, "{", closingBrace(code, open) + 1);
     assert.ok(open >= 0, `cannot read branches: ${expr}`);
     const condition = expr.slice(0, open).replace(/^(?:match|if)\s*/, "").trimEnd();
     if (/^\(\s*return\b/.test(condition)) return outcomes(condition.slice(1, -1).trim());
@@ -257,6 +275,32 @@ test("a question is refused only when every match arm refuses, including braced 
     "match { if ready { return Some(true); } kind } { _ => { return None; } }",
     "{ match kind { A => { if ready { return Some(true); } return None; }, _ => None } }",
   ]) assert.deepEqual(check(answer), [], answer);
+});
+
+test("braces in a pattern, a guard or a condition don't end a match arm (#18793)", () => {
+  const check = (body) => unanswered(["handleKey"], {
+    policy: `fn decide() { match name { "handleKey" => ${body}, _ => return None } }`,
+    desktop: "",
+  });
+  for (const pattern of [
+    "KeyEvent { characters, .. } if !characters.is_empty()",
+    "KeyEvent { key: Key { code, .. }, .. } if code",
+    "KeyEvent { a, .. } | Other { a }",
+    "KeyEvent { a, .. } if { let b = a; b }",
+    "KeyEvent { a, .. } if match a { 1 => true, _ => false }",
+    "_ if unsafe { ready() } && other",
+    "_ if let KeyEvent { a, .. } = event",
+  ]) {
+    assert.deepEqual(check(`match key_event(question)? { ${pattern} => listening(), _ => None }`), [], pattern);
+    assert.deepEqual(check(`match key_event(question)? { ${pattern} => { return None; } _ => None }`), ["handleKey"], pattern);
+  }
+  for (const head of ["if let KeyEvent { a, .. } = event", "if let A { x } | B { x } = event", "if let A = a && let B { x } = b", "if unsafe { ready() } && other", "if unsafe { ready() }"]) {
+    for (const [body, missing] of [[`${head} { None } else { Some(held()) }`, []], [`${head} { None } else { None }`, ["handleKey"]]]) {
+      assert.deepEqual(check(body), missing, body);
+      assert.deepEqual(check(`match kind { A => ${body} _ => None }`), missing, body);
+    }
+  }
+  assert.deepEqual(check("match kind { A => Weight { a: 1 } + other, _ => None }"), []);
 });
 
 test("holdsTerminate must return before the desktop tries to lock state (#18793)", () => {

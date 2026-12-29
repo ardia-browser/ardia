@@ -139,10 +139,8 @@ pub(crate) struct WindowsDriver;
 impl crate::windows_updates::TellsClickFailure for Backend {
     fn tell_click_failed(&self, failure: &Failure, offered: bool) {
         let notice = updates::fetch_failure_notice(failure, offered);
-        if let Some(coordinator) = attached_coordinator().upgrade()
-            && !coordinator.show_update_notice(notice)
-        {
-            log::info!("[updater] no window to tell about the failed update");
+        if let Some(coordinator) = attached_coordinator().upgrade() {
+            coordinator.tell_update_notice(notice);
         }
     }
 }

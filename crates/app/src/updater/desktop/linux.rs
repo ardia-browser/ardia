@@ -145,6 +145,7 @@ mod tests {
             message: "You have Ardia 0.2.51.".to_owned(),
             release_page: kind::release_page("0.2.99"),
             manager,
+            replaces_open: false,
         }
     }
 
@@ -846,8 +847,8 @@ mod tests {
 
     #[test]
     fn a_clicked_update_that_fails_keeps_the_button_and_says_why() {
-        use ui::host::UpdateCommand;
         use std::sync::atomic::{AtomicBool, Ordering};
+        use ui::host::UpdateCommand;
         let _serial = RELAUNCH_TESTS.lock();
         let appimage = update_core::PackageKind::AppImage;
         let appcast = updates::tests::feed().appcast_url().to_owned();

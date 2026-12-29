@@ -8,6 +8,7 @@ static QUIT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 mod extras;
 #[cfg(any(windows, test))]
 mod held_update;
+pub(super) use held_update::UntoldNotice;
 pub(crate) mod saving;
 mod updates;
 #[cfg(windows)]

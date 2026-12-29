@@ -7,9 +7,7 @@ const EXCLUDED_PATH = /(?:^|\/)(?:tests?|i18n)\/|^crates\/(?:ui|theme)\/src\/moc
 const NAMED_FILES = 3;
 const UI_SURFACE_NEEDS_APPROVAL = "Needs human UI sign-off";
 const UI_APPROVERS = fs.readFileSync(path.join(__dirname, "..", "UI_APPROVERS.td"), "utf8")
-  .split(/\r?\n/)
-  .map((line) => line.trim().toLowerCase())
-  .filter((line) => line && !line.startsWith("#"));
+  .toLowerCase().split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
 const UI_APPROVAL_GUIDANCE = `After reviewing before/after visual proof, a reviewer in .github/UI_APPROVERS.td (${UI_APPROVERS.map((login) => "@" + login).join(", ")}) can approve the current head on GitHub. A human contributor or maintainer who reviewed the proof can also add ui-approved or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does. Exception: a change under rule 3, 4 or 5 of The Owner's Golden Rules in AGENTS.md needs the owner's own approval. Another contributor's approval, or an agent reporting that the owner agreed, is not enough.`;
 
 const COUNT_SIGNALS = [
@@ -227,16 +225,12 @@ function parsePatchLines(patch, options = {}) {
   return { added, removed, hunks };
 }
 
-const LAYOUT = new Set([
-  "id", "absolute", "relative", "inset_0", "size_0", "size_full", "flex", "flex_none", "flex_col", "min_w_0",
-  "w", "h", "px", "ml", "gap", "overflow_hidden", "on_mouse_down_out", "into_any_element",
-  "left_0", "right_0", "top", "mt", "justify_end", "justify_center", "items_center", "debug_selector",
-  "flex_wrap", "max_w", "key_context", "track_focus",
-]);
+const LAYOUT = new Set(("id absolute relative inset_0 size_0 size_full flex flex_none flex_col min_w_0 w h px ml gap overflow_hidden " +
+  "on_mouse_down_out into_any_element left_0 right_0 top mt justify_end justify_center items_center debug_selector flex_wrap max_w key_context track_focus").split(" "));
 
 function countSignals(text) {
   const counts = Object.fromEntries(COUNT_SIGNALS.map(([name, pattern]) => [name, pattern ? (text.match(pattern) || []).length : 0]));
-  const tokens = text.match(/\/\/[^\n]*|'(?:\\.|[^'\\])'|::|=>|==|!=|\w+|\S/g) || [];
+  const tokens = text.match(/\/\/[^\n]*|'(?:\\.|[^'\\])'|(?:\\")+|::|=>|->|==|!=|\w+|\S/g) || [];
   const stack = [], matches = [];
   let div;
   for (let i = 0; i < tokens.length; i++) {
@@ -245,9 +239,11 @@ function countSignals(text) {
     if (token === "\0") matches.length = 0;
     const macro = matches.at(-1);
     if (macro?.depth === stack.length) {
-      if (token === "," && !macro.phase) macro.phase = "pattern";
+      if (token === "<" && (macro.angles || tokens[i - 1] === "::" || "([{".includes(tokens[i - 1]))) macro.angles++;
+      if (token === ">" && macro.angles) macro.angles--;
+      if (token === "," && !macro.phase && !macro.angles) macro.phase = "pattern";
       if (token === "if" && macro.phase === "pattern") macro.phase = "guard";
-      if (token === ")") matches.pop();
+      if (token === macro.close) matches.pop();
     }
     if (macro?.phase !== "pattern" && token === "Icon" && tokens[i + 1] === "::" && /^[A-Z]/.test(tokens[i + 2])
       && !["==", "!="].includes(tokens[i - 1]) && !["=>", "==", "!="].includes(tokens[i + 3])) counts.new_icon++;
@@ -262,21 +258,20 @@ function countSignals(text) {
         && (tokens[i + 3] === "div" && tokens[i + 4] === "(" && tokens[i + 5] === ")"
           || /^(?:svg|img|gradient_fill)$/.test(tokens[i + 3]) && tokens[i + 4] === "("
           || /^(?:IconButton|PillButton)$/.test(tokens[i + 3]) && tokens[i + 4] === "::" && tokens[i + 5] === "new" && tokens[i + 6] === "(");
-      if (method === "bg") {
-        if (!div.painted) counts.background++;
-        div.painted = true;
-      } else if (!wrapper && !LAYOUT.has(method) && !div.visible) {
-        counts.new_element++;
-        div.visible = true;
-      }
+      const visible = method !== "bg" && !wrapper && !LAYOUT.has(method);
+      if (method === "bg" && !div.painted) counts.background++;
+      if (visible && !div.visible) counts.new_element++;
+      div.painted ||= method === "bg";
+      div.visible ||= visible;
       stack.push(div);
       div = null;
       i += 2;
     } else if (")]}".includes(token)) div = stack.pop();
     else {
       if (div && token === "." && !div.visible) counts.new_element++;
-      if ("([{".includes(token)) stack.push(null);
-      if (token === "(" && tokens[i - 1] === "!" && tokens[i - 2] === "matches") matches.push({ depth: stack.length });
+      const close = ")]}"["([{".indexOf(token)];
+      if (close) stack.push(null);
+      if (close && tokens[i - 1] === "!" && tokens[i - 2] === "matches") matches.push({ depth: stack.length, close, angles: 0 });
       div = null;
     }
   }
@@ -312,16 +307,18 @@ function productionLines(source) {
 }
 
 function returnedListWrappers({ before, after }) {
+  const lists = new Set();
   let count = 0;
-  for (let i = 0, j = 0; i < before.length && j < after.length; i++, j++) {
-    if (before[i] === after[j] || before[i + 1]?.trim() !== "}" || after[j].trim() !== "div()") continue;
-    const name = before[i].trim();
-    if (!/^[a-z_]\w*$/.test(name)) continue;
-    let k = j + 1;
-    while (LAYOUT.has(/^\.(\w+)\((?:px\([\w:]+\))?\)$/.exec(after[k]?.trim())?.[1])) k++;
-    if (after[k]?.trim() === ".children(" + name + ")" && after[k + 1]?.trim() === "}") {
-      count++;
-      j = k;
+  for (const lines of [before, after]) {
+    for (let i = 0, fn = ""; i < lines.length; i++) {
+      const line = lines[i].trim();
+      fn = /\bfn\s+(\w+)/.exec(line)?.[1] ?? fn;
+      if (lines === before && /^[a-z_]\w*$/.test(line) && lines[i + 1]?.trim() === "}") lists.add(fn + ":" + line);
+      if (lines !== after || line !== "div()") continue;
+      let k = i + 1;
+      while (LAYOUT.has(/^\.(\w+)\((?:px\([\w:]+\))?\)$/.exec(lines[k]?.trim())?.[1])) k++;
+      const name = /^\.children\((\w+)\)$/.exec(lines[k]?.trim())?.[1];
+      if (name && lines[k + 1]?.trim() === "}" && lists.delete(fn + ":" + name)) count++;
     }
   }
   return count;
@@ -333,24 +330,44 @@ const TRAILING_SLOT = new RegExp(/\.when\(trailing_check,\s*\|this\|\s*\{\s*this
 function countMoves(before, after, removed) {
   const delta = (pattern) => (before.match(pattern) || []).length - (after.match(pattern) || []).length;
   const paired = (...counts) => Math.max(0, Math.min(...counts));
-  const split = paired(delta(/let check_in_slot = self\.checked && !self\.check_column;/g),
+  const trailing = paired(delta(/let check_in_slot = self\.checked && !self\.check_column;/g),
     -delta(/let trailing_check = self\.check_slot == CheckSlot::Trailing;/g), -delta(TRAILING_SLOT));
+  const split = paired(trailing, -delta(/let check_in_slot = self\.checked && self\.check_slot == CheckSlot::Inline;/g),
+    ...[before, after].map((text) => (text.match(/\.when\(check_in_slot && has_glyph,\s*\|this\|\s*\{\s*this\.child\(icon\(Icon::Check,/g) || []).length));
   const direct = paired(delta(/this\.child\(icon\(Icon::Check,\s*[\w:]+,\s*[\w.]+\)\)/g), -delta(CHECK_SLOT) - split);
   const scroll = paired(delta(/\.overflow_y_scroll\(\)/g), -delta(/let body = div\(\)/g),
     -delta(/\.child\(\s*(?:crate::primitives::sheets::)?window_scroll_body\((?:[^()]*,)?\s*body,?\s*\),?\s*\)/g));
-  removed.new_element += direct + 2 * split + scroll;
+  removed.new_element += direct + paired(direct, trailing - split) + 2 * split + scroll;
   removed.new_icon += split;
 }
 
 function signalText(lines, other) {
   let text = lines.join("\n");
   if (other.some((line) => line.includes("MenuItem::new("))) text = text.replace(/(MenuItem::new\([^()\n]*\)\s*\.icon\()Icon::\w+\)(?=\s*\.checked\()/g, "$1existing)");
-  let incomplete = false;
-  const masked = text.replace(/\/\/[^\n]*|'(?:\\.|[^'\\])'|\b(?:br|r)(#{0,255})"[\s\S]*?(?:"\1|$)|"(?:\\[\s\S]|[^"\\])*"|"/g, (literal, hashes) => {
-    if (literal === '"' || hashes != null && !literal.endsWith('"' + hashes)) incomplete = true;
-    return literal.startsWith("//") ? "" : '"_"';
-  });
-  return (incomplete ? text : masked)
+  const start = /\/\/[^\n]*|\/\*|\b(?:br|r)(#{0,255})"|b?'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|.)|[^'\\])'|b?"/gu;
+  let masked = "", from = 0, match;
+  while ((match = start.exec(text))) {
+    const [token, hashes] = match;
+    let i = start.lastIndex;
+    if (token === "/*") {
+      const markers = /\/\*|\*\//g;
+      markers.lastIndex = i;
+      for (let depth = 1; depth && markers.exec(text);) depth += text[markers.lastIndex - 1] === "*" ? 1 : -1;
+      i = markers.lastIndex;
+      if (!i) break;
+    } else if (hashes != null) {
+      const end = text.indexOf('"' + hashes, i);
+      if (end < 0) break;
+      i = end + 1 + hashes.length;
+    } else if (token === '"' || token === 'b"') {
+      while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+      if (i >= text.length) break;
+      i++;
+    }
+    masked += text.slice(from, match.index) + (token.startsWith("/") ? " " : '"_"');
+    from = start.lastIndex = i;
+  }
+  return (match ? text : masked + text.slice(from))
     .replace(/\bControl::\w+\s*\([^()]*\)\s*(?==>|else\b|if\b|=)/g, "")
     .replace(/(\b\w+\.(?:rounded\w*|border\w*|shadow\w*)\()(?:[^;{}()\n]|\([^()]*\))*\)\s*\}\s*else\s*\{\s*\1/g, "$1");
 }
@@ -364,6 +381,7 @@ function analyzeFiles(files) {
   const addedRows = new Set();
   const removedRows = new Set();
   const truncatedFiles = [];
+  let missingAdditions = false;
 
   for (const file of qualifying) {
     const filename = fileNameOf(file);
@@ -372,7 +390,8 @@ function analyzeFiles(files) {
       const before = file.status === "added" ? "" : file.beforeContent;
       const after = file.status === "removed" ? "" : file.content;
       if (typeof before !== "string" || typeof after !== "string") {
-        truncatedFiles.push(file);
+        truncatedFiles.push(filename);
+        missingAdditions ||= file.additions !== 0;
         continue;
       }
       hunks = [{ before: productionLines(before), after: productionLines(after) }];
@@ -388,8 +407,7 @@ function analyzeFiles(files) {
     for (const hunk of hunks) removed.new_element += returnedListWrappers(hunk);
     const fileCounts = {};
     for (const [name] of COUNT_SIGNALS) {
-      const a = added[name];
-      const r = removed[name];
+      const a = added[name], r = removed[name];
       totals[name].added += a;
       totals[name].removed += r;
       fileCounts[name] = { added: a, removed: r };
@@ -418,18 +436,7 @@ function analyzeFiles(files) {
   const newRows = [...addedRows].filter((key) => !removedRows.has(key));
   if (newRows.length) signals.push("settings_row_changed");
 
-  if (truncatedFiles.some((file) => file.additions !== 0 || signals.length)) {
-    const shown = truncatedFiles.map(fileNameOf).slice(0, NAMED_FILES).join(", ") + (truncatedFiles.length > NAMED_FILES ? " and more" : "");
-    return {
-      state: "unknown",
-      detail: `GitHub omitted the patch for ${shown}`,
-      files: truncatedFiles.map(fileNameOf),
-      signals: [],
-      counts: totals,
-    };
-  }
-
-  if (signals.length) {
+  if (signals.length && !truncatedFiles.length) {
     const newRowSet = new Set(newRows);
     const offending = [];
     for (const entry of perFile) {
@@ -441,6 +448,17 @@ function analyzeFiles(files) {
       state: "needs_approval",
       files: offending.length ? offending : qualifying.map(fileNameOf),
       signals: [...new Set(signals.map((name) => name === "background" ? "new_element" : name))],
+      counts: totals,
+    };
+  }
+
+  if (truncatedFiles.length && (missingAdditions || signals.length)) {
+    const shown = truncatedFiles.slice(0, NAMED_FILES).join(", ") + (truncatedFiles.length > NAMED_FILES ? " and more" : "");
+    return {
+      state: "unknown",
+      detail: `GitHub omitted the patch for ${shown}`,
+      files: truncatedFiles,
+      signals: [],
       counts: totals,
     };
   }

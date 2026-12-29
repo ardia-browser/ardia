@@ -963,7 +963,7 @@ test("unchanged checks cannot erase additional check slots", () => {
   const column = "let check_in_slot = self.checked && !self.check_column;";
   const trailing = "let trailing_check = self.check_slot == CheckSlot::Trailing;";
   const placed = ".when(trailing_check, |this| { this.child(div()" + slot + ") })";
-  checkBothSources(column, trailing + placed, "clean");
+  checkBothSources(column, trailing + placed, "needs_approval");
   checkBothSources(column, trailing + placed + placed, "needs_approval");
   checkBothSources(column, column + trailing + placed, "needs_approval");
   checkBothSources(column, trailing + added, "needs_approval");
@@ -985,4 +985,64 @@ test("long multiline and unterminated literals take linear work", () => {
   timedSource('let s = r##"' + 'Icon::Pin "#\n'.repeat(20000) + '"##;', "clean", 500);
   timedSource('let s = "' + "word\n".repeat(50000) + 'div().child(label)', "needs_approval", 500);
   timedSource('r###"fragment\n'.repeat(20000) + 'div().child(label)', "needs_approval", 500);
+});
+
+test("escaped quotes without a closing quote take linear work", () => {
+  timedSource('\\"'.repeat(240000), "clean", 500);
+});
+
+test("quotes inside block comments cannot hide intervening chrome", () => {
+  for (const comment of ['/* " */', "/* x */", '/* /* nested */ " */', '// "']) {
+    checkBothSources("", comment + "\ndiv().rounded_full()\n" + comment, "needs_approval");
+  }
+  checkBothSources("", "/* /* nested */ Icon::Gear */", "clean");
+  for (const literal of ['br##"/* " Icon::Pin */"##', 'b"// Icon::Pin"', "'\"'", "b'\"'", "'🦀'", "'\\''", "b'\\x22'", "'\\u{22}'"]) {
+    checkBothSources("", "fn f<'a>(s: &'a str) { let c = " + literal + "; draw(Icon::Gear); }", "needs_approval");
+    checkBothSources("", "let c = " + literal + ";", "clean");
+  }
+  checkBothSources("", "/* incomplete\ndiv().rounded_full()", "needs_approval");
+});
+
+test("all matches delimiters isolate patterns from values and guards", () => {
+  for (const [open, close] of ["[]", "{}", "()"]) {
+    const macro = (body) => "matches!" + open + body + close;
+    checkBothSources("", macro("x, Icon::Pin"), "clean");
+    for (const code of [macro("draw(Icon::Gear), Icon::Pin"), macro("x, Icon::Pin if draw(Icon::Gear)"), macro("x, Icon::Pin") + "; draw(Icon::Gear)"]) {
+      for (const whole of [false, true]) assert.equal(addedSurface(code, whole).counts.new_icon.added, 1, code);
+    }
+  }
+});
+
+test("generic argument commas stay in the matches scrutinee", () => {
+  for (const types of ["u8, u16", "Map<A, B>, Vec<C>", "fn() -> A, B", "A, [u8; 2]"]) {
+    checkBothSources("", "matches!(make::<" + types + ">(Icon::Gear), Some(_))", "needs_approval");
+    checkBothSources("", "matches![make::<" + types + ">(x), Some(Icon::Gear)]", "clean");
+  }
+  checkBothSources("", "matches!(a < b, Icon::Gear)", "clean");
+  checkBothSources("", "matches!(<Map<A, B> as Trait>::make(Icon::Gear), Some(_))", "needs_approval");
+});
+
+test("returned lists still match after inserted lines within their function", () => {
+  const old = "fn a() {\n    fields\n}";
+  const wrapped = "fn a() {\n    let extra = 1;\n    div()\n        .flex_wrap()\n        .children(fields)\n}";
+  checkBothSources(old, wrapped, "clean");
+  checkBothSources(old, wrapped.replace("fn a", "fn b"), "needs_approval");
+  checkBothSources(old, old + "\n" + wrapped.replace("fn a", "fn b"), "needs_approval");
+  checkBothSources(old, wrapped.replace("fields", "other"), "needs_approval");
+});
+
+test("renaming a check declaration alone cannot offset the first rendered check", () => {
+  const column = "let check_in_slot = self.checked && !self.check_column;";
+  const trailing = "let trailing_check = self.check_slot == CheckSlot::Trailing;";
+  const placed = ".when(trailing_check, |this| { this.child(div().when(self.checked, |this| { this.child(div().child(icon(Icon::Check, size, ink))) })) })";
+  const old = column + '\nsave(check_in_slot);\ndiv().child("Existing")';
+  const next = trailing + '\nsave(trailing_check);\ndiv().child("Existing")' + placed;
+  checkBothSources(old, next, "needs_approval");
+  const check = ".when(check_in_slot && has_glyph, |this| { this.child(icon(Icon::Check, size, ink)) })";
+  const inline = "let check_in_slot = self.checked && self.check_slot == CheckSlot::Inline;";
+  checkBothSources(column + check, trailing + placed, "clean");
+  checkBothSources(column + check, trailing + placed + "; draw(Icon::Gear)", "needs_approval");
+  checkBothSources(column + check, trailing + inline + placed + check, "clean");
+  checkBothSources(column + check, trailing + inline + placed + check + placed, "needs_approval");
+  checkBothSources(column + check, trailing + placed + check, "needs_approval");
 });

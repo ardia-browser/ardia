@@ -201,3 +201,51 @@ fn going_back_to_a_copy_from_before_a_jump_moves_its_waits_once() {
         }
     }
 }
+
+#[test]
+fn clone_with_clock_keeps_pull_first_armed() {
+    let mut state = ScopeState::default();
+    assert!(!state.needs_pull_first());
+    state.require_pull_first();
+    assert!(state.needs_pull_first());
+    assert!(state.clone_with_clock().needs_pull_first());
+    assert!(!state.clone().needs_pull_first());
+}
+
+#[test]
+fn pull_first_ignores_damaged_files_and_releases_pending_after_short_wait() {
+    let mut damaged_only = ScopeState::default();
+    damaged_only.damaged.insert("bad".to_owned(), NOW);
+    assert!(holds_back(&damaged_only, NOW, DAY));
+    assert!(!pending_hold(&damaged_only, NOW, PULL_FIRST_WAIT));
+
+    let mut pending = ScopeState::default();
+    pending
+        .pending_since
+        .get_or_insert_with(IndexMap::new)
+        .insert("slow".to_owned(), NOW);
+    assert!(pending_hold(&pending, NOW, PULL_FIRST_WAIT));
+    assert!(pending_hold(
+        &pending,
+        NOW + PULL_FIRST_WAIT,
+        PULL_FIRST_WAIT
+    ));
+    assert!(!pending_hold(
+        &pending,
+        NOW + PULL_FIRST_WAIT + 1,
+        PULL_FIRST_WAIT
+    ));
+
+    WALL.set(NOW);
+    PASSED.set(0);
+    let mut state = ScopeState::default();
+    state.require_pull_first();
+    let folder = StuckFiles::default();
+    round(&mut state, &folder);
+    assert!(state.needs_pull_first());
+    WALL.set(NOW + PULL_FIRST_WAIT + 1);
+    PASSED.set(PULL_FIRST_WAIT + 1);
+    round(&mut state, &folder);
+    assert!(!state.needs_pull_first());
+    assert!(holds_back(&state, NOW + PULL_FIRST_WAIT + 1, DAY));
+}

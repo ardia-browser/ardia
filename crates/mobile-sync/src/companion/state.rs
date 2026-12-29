@@ -384,6 +384,7 @@ impl Companion {
                 continue;
             }
             let target = state.scopes.entry(scope.clone()).or_default();
+            target.require_pull_first();
             restore_journal(target, &mine, &mut clock, 0);
             restored = true;
         }
@@ -437,11 +438,20 @@ impl Companion {
         host: &dyn Host,
         now: Millis,
     ) -> Result<Saved, CompanionError> {
-        let previous = self.loaded.clone().ok_or(CompanionError::NotLoaded)?;
+        let had_pull_first: Vec<String> = self
+            .loaded
+            .as_ref()
+            .into_iter()
+            .flat_map(|s| s.scopes.iter())
+            .filter(|(_, sc)| sc.needs_pull_first())
+            .map(|(name, _)| name.clone())
+            .collect();
+        let mut previous = self.loaded.clone().ok_or(CompanionError::NotLoaded)?;
         let mut clock = clock::clock(&previous.device, previous.clock.as_deref(), now);
         let mut scopes = IndexMap::new();
         for (name, old) in &previous.scopes {
             let mut state = ScopeState::default();
+            state.require_pull_first();
             let mine: Vec<LogFile> = old
                 .journal
                 .iter()
@@ -497,6 +507,11 @@ impl Companion {
         self.loaded = Some(next);
         let saved = self.save(true, host);
         if !saved {
+            for name in had_pull_first {
+                if let Some(scope) = previous.scopes.get_mut(&name) {
+                    scope.require_pull_first();
+                }
+            }
             self.loaded = Some(previous);
             self.saved_json = saved_json;
             self.saved_print = saved_print;

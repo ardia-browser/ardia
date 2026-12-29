@@ -24,7 +24,10 @@ pub use apply_records::ApplyRecords;
 pub use drops::drop_keys;
 pub use parts::{Outline, Overview, PART_BYTES};
 pub use turns::put_back;
-pub use waits::{holds_back, note_file_health, note_saved_waits, pull_settled, restore_saved};
+use waits::PULL_FIRST_WAIT;
+pub use waits::{
+    holds_back, note_file_health, note_saved_waits, pending_hold, pull_settled, restore_saved,
+};
 
 pub type Origin = (String, u64);
 
@@ -442,6 +445,14 @@ impl ScopeState {
             Some(first) => self.seq.min(first.saturating_sub(1)),
             None => self.seq,
         }
+    }
+
+    pub fn require_pull_first(&mut self) {
+        self.runtime.pull_first = true;
+    }
+
+    pub fn needs_pull_first(&self) -> bool {
+        self.runtime.pull_first
     }
 
     pub(crate) fn see(&mut self, device: &str, at: Millis) {
@@ -2051,10 +2062,15 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
     state.runtime.has_pulled = true;
     state.seq = state.seq.max(highest_applied(state, device));
     let held = holds_back(state, waits_now(), options.damaged_give_up);
-    if !held {
+    let pull_waits = defer_publish
+        && pending_hold(
+            state,
+            waits_now(),
+            PULL_FIRST_WAIT.min(options.damaged_give_up),
+        );
+    if !pull_waits {
         state.runtime.pull_first = false;
     }
-    let pull_waits = defer_publish && held;
     let mut keys: IndexSet<String> = state
         .unapplied
         .iter()

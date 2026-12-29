@@ -563,14 +563,16 @@ pub fn fresh_scope_after(before: Option<ScopeState>, device: &str) -> ScopeState
             );
         }
     }
-    ScopeState {
+    let mut out = ScopeState {
         seq: before.seq,
         outbox: before.outbox.clone(),
         unapplied: records.keys().cloned().collect(),
         records,
         journal: before.journal.clone().filter(|j| !j.is_empty()),
         ..fresh
-    }
+    };
+    out.require_pull_first();
+    out
 }
 
 pub fn without_angles(theme: &Value) -> Value {

@@ -2,6 +2,7 @@ use super::*;
 use crate::clocks::Clocks;
 
 const LEAST_MOVE: Millis = 60_000;
+pub(crate) const PULL_FIRST_WAIT: Millis = 60_000;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct ClockWatch {
@@ -50,6 +51,7 @@ impl ScopeState {
     pub fn clone_with_clock(&self) -> ScopeState {
         let mut copy = self.clone();
         copy.runtime.clock = self.runtime.clock;
+        copy.runtime.pull_first = self.runtime.pull_first;
         copy
     }
 
@@ -157,12 +159,15 @@ pub fn note_file_health(
     }
 }
 
+pub fn pending_hold(state: &ScopeState, now: Millis, window: Millis) -> bool {
+    state
+        .pending_since
+        .as_ref()
+        .is_some_and(|p| p.values().any(|at| now.saturating_sub(*at) <= window))
+}
+
 pub fn holds_back(state: &ScopeState, now: Millis, window: Millis) -> bool {
-    !state.damaged.is_empty()
-        || state
-            .pending_since
-            .as_ref()
-            .is_some_and(|p| p.values().any(|at| now.saturating_sub(*at) <= window))
+    !state.damaged.is_empty() || pending_hold(state, now, window)
 }
 
 pub fn pull_settled(state: &ScopeState) -> bool {

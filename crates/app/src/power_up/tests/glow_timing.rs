@@ -27,11 +27,11 @@ fn drawn(frame: &PowerUpFrame) -> bool {
     frame.page.is_some() || frame.halo.is_some() || frame.done
 }
 
-fn sixtieths(time: f32) -> u32 {
+fn frame_number(time: f32) -> u32 {
     let steps = time / FRAME_SECONDS;
     assert!(
         (steps - steps.round()).abs() < 1e-3,
-        "a frame was drawn at {time}s, between the old app's 1/60 s steps"
+        "a frame was drawn at {time}s, off the {FRAME_SECONDS}s clock"
     );
     steps.round() as u32
 }
@@ -67,7 +67,7 @@ fn first_drawn_frame(key: &str) -> Duration {
 }
 
 #[test]
-fn the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall() {
+fn the_intro_shows_every_frame_at_120_hz_and_pauses_through_a_stall() {
     let _one = ONE_PLAYER.lock();
     let key = "glow-timing";
     let request = request(key);
@@ -76,7 +76,7 @@ fn the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall()
     for tick in 0..2_000 {
         let frame = super::frame_at(&request, display_tick(start, tick)).expect("the intro runs");
         if drawn(&frame) {
-            let index = sixtieths(frame.time);
+            let index = frame_number(frame.time);
             if changes.last().is_none_or(|&(_, last)| last != index) {
                 changes.push((tick, index));
             }
@@ -92,7 +92,7 @@ fn the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall()
         assert_eq!(
             after,
             before + 1,
-            "at display tick {tick} the glow jumped from frame {before} to {after}: it skipped frames the old app would have drawn"
+            "at display tick {tick} the glow jumped from frame {before} to {after}"
         );
         let refreshes = tick - before_tick;
         if tick == STALL_AT_TICK {
@@ -110,7 +110,7 @@ fn the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall()
     let last = changes.last().map_or(0, |&(_, index)| index);
     assert!(
         shader_time(last) >= PAGE_SECONDS,
-        "the intro ended at frame {last}, before the old app's {PAGE_SECONDS}s"
+        "the intro ended at frame {last}, before {PAGE_SECONDS}s"
     );
 }
 
@@ -197,7 +197,7 @@ fn a_second_intro_reuses_the_compiled_shaders() {
     let first = first_drawn_frame("glow-reuse-a");
     let second = first_drawn_frame("glow-reuse-b");
     let compile = Instant::now();
-    let _ = metal::Renderer::new();
+    metal::Renderer::new().expect("all four Metal pipelines compile");
     eprintln!(
         "first intro drew after {first:?}, the second after {second:?}; compiling the shaders takes {:?}",
         compile.elapsed()
@@ -229,4 +229,41 @@ fn wait_for_room_wakes_immediately_on_cancel_without_polling() {
     clip.cancel();
     assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(false));
     handle.join().unwrap();
+}
+
+#[test]
+fn page_and_halo_rise_and_fade_on_their_own_clocks() {
+    let request = request("envelopes");
+    for (halo, delay, fade, duration) in [
+        (false, PAGE_DELAY, PAGE_FADE_START, PAGE_FADE_DURATION),
+        (true, HALO_DELAY, HALO_FADE_START, HALO_FADE_DURATION),
+    ] {
+        let peak = |time| {
+            let image = if halo {
+                metal::delivered_halo_image(&request, time)
+            } else {
+                metal::delivered_page_image(&request, time)
+            }
+            .expect("the glow renders");
+            glow_pixels::texels(&image)
+                .2
+                .iter()
+                .map(|p| p[3])
+                .fold(0.0, f32::max)
+        };
+        assert_eq!(peak(0.0), 0.0);
+        assert_eq!(peak(delay), 0.0);
+        let rising = [0.06, 0.16, 0.26, 0.36].map(|dt| peak(delay + dt));
+        assert!(
+            rising[0] > 0.0 && rising.windows(2).all(|w| w[0] < w[1]),
+            "{rising:?}"
+        );
+        let falling = [0.0, 0.25, 0.5, 0.75, 1.0].map(|dt| peak(fade + dt * duration));
+        assert!(
+            falling[0] > 0.05 && falling.windows(2).all(|w| w[0] > w[1]),
+            "{falling:?}"
+        );
+        assert_eq!(falling[4], 0.0);
+        assert_eq!(peak(fade + duration + 0.1), 0.0);
+    }
 }

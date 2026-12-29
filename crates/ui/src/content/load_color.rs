@@ -41,10 +41,9 @@ impl LoadColors {
 
     pub fn preset(color: theme::ProfileColor) -> Self {
         let spec = color.spec();
-        let second = spec.palette.map(|palette| palette.power_up()[2]);
         LoadColors {
             primary: hsla(spec.swatch),
-            secondary: hsla(second.unwrap_or(spec.swatch)),
+            secondary: hsla(spec.load_secondary()),
         }
     }
 

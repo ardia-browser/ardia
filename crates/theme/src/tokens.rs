@@ -508,54 +508,54 @@ impl AreaLightPalette {
 
     pub const fn power_up(self) -> [RgbaColor; 5] {
         match self {
-            AreaLightPalette::Pink => [
-                hex(0xFF6AFF),
-                hex(0xFE8097),
-                hex(0xFF9966),
-                hex(0xFCE0FF),
-                hex(0xFA62B1),
+            Self::Pink => [
+                hex(0xCF588B),
+                hex(0xF28AA7),
+                hex(0xFFC1B6),
+                hex(0xE796C4),
+                hex(0xB961A1),
             ],
-            AreaLightPalette::Purple => [
-                hex(0x7293FF),
-                hex(0x7D5DFF),
-                hex(0xE263FF),
-                hex(0xFF81EE),
-                hex(0xA585FF),
+            Self::Purple => [
+                hex(0x7753BA),
+                hex(0xA68CF2),
+                hex(0xD4BAFA),
+                hex(0xA993E1),
+                hex(0x7468CB),
             ],
-            AreaLightPalette::Red => [
-                hex(0xFD3131),
-                hex(0xFA607C),
-                hex(0xFDA733),
-                hex(0xFFEBC9),
-                hex(0xF55F5D),
+            Self::Red => [
+                hex(0xCC4558),
+                hex(0xF47766),
+                hex(0xFFAD91),
+                hex(0xEF8087),
+                hex(0xBB4164),
             ],
-            AreaLightPalette::Orange => [
-                hex(0xFFBB62),
-                hex(0xFE8026),
-                hex(0xFF7C5F),
-                hex(0xFFFCBE),
-                hex(0xFF9D00),
+            Self::Orange => [
+                hex(0xD25E39),
+                hex(0xF89B4E),
+                hex(0xFFCA87),
+                hex(0xF78C60),
+                hex(0xDB654C),
             ],
-            AreaLightPalette::Yellow => [
-                hex(0xFFD11A),
-                hex(0xFFE23E),
-                hex(0xFFA144),
-                hex(0xF8FFB5),
-                hex(0xFFE30A),
+            Self::Yellow => [
+                hex(0xD59229),
+                hex(0xEEBE39),
+                hex(0xFFE899),
+                hex(0xF8C764),
+                hex(0xEAA044),
             ],
-            AreaLightPalette::Green => [
-                hex(0x90CE01),
-                hex(0x43CC60),
-                hex(0x0CD9EB),
-                hex(0xC3EEAF),
-                hex(0x9EDD73),
+            Self::Green => [
+                hex(0x269D79),
+                hex(0x5CC987),
+                hex(0xA3EBC0),
+                hex(0x63D6BA),
+                hex(0x319C99),
             ],
-            AreaLightPalette::Blue => [
-                hex(0x4ACCFF),
-                hex(0x5FADFF),
-                hex(0x60F0CF),
-                hex(0x9CEEFF),
-                hex(0x72C1FF),
+            Self::Blue => [
+                hex(0x4478CA),
+                hex(0x59AFEF),
+                hex(0xA1DEF5),
+                hex(0x7AACF6),
+                hex(0x666ACE),
             ],
         }
     }
@@ -577,6 +577,19 @@ impl ProfileColorSpec {
         match self.palette {
             Some(_) => self.power_up.unwrap_or(self.swatch),
             None => NEUTRAL_GREY,
+        }
+    }
+
+    pub fn load_secondary(&self) -> RgbaColor {
+        match self.color {
+            ProfileColor::Plum | ProfileColor::Pink => hex(0xFF9966),
+            ProfileColor::Purple => hex(0xE263FF),
+            ProfileColor::Red => hex(0xFDA733),
+            ProfileColor::Orange => hex(0xFF7C5F),
+            ProfileColor::Yellow => hex(0xFFA144),
+            ProfileColor::Green => hex(0x0CD9EB),
+            ProfileColor::Blue => hex(0x60F0CF),
+            ProfileColor::Neutral => self.swatch,
         }
     }
 

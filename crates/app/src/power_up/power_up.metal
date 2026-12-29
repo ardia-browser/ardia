@@ -1,161 +1,45 @@
-static inline float easeOutExpo(float t) {
-    return (t == 1.0f) ? 1.0f : 1.0f - pow(2.0f, -10.0f * t);
+float3 glowSRGB(float3 lab) {
+    float3 roots = lab.x + lab.y * float3(0.39633778f, -0.10556135f, -0.08948418f)
+                          + lab.z * float3(0.21580376f, -0.06385417f, -1.29148555f);
+    float3 lms = roots * roots * roots;
+    float3 rgb = saturate(float3(
+        dot(lms, float3(4.07674166f, -3.30771159f, 0.23096993f)),
+        dot(lms, float3(-1.26843800f, 2.60975740f, -0.34131940f)),
+        dot(lms, float3(-0.00419609f, -0.70341861f, 1.70761470f))));
+    float3 encoded = 1.055f * pow(rgb, float3(1.0f / 2.4f)) - 0.055f;
+    return saturate(select(encoded, rgb * 12.92f, rgb <= 0.0031308f));
 }
 
-static inline float easeInOutQuart(float t) {
-    return (t < 0.5f) ? 8.0f * t * t * t * t
-                      : 1.0f - pow(-2.0f * t + 2.0f, 4.0f) * 0.5f;
-}
+fragment float4 powerUpFragment(
+    GlowVertex in [[stage_in]],
+    constant int &direction [[buffer(0)]],
+    constant int &colorCount [[buffer(1)]],
+    constant float4 *colors [[buffer(2)]],
+    constant float &time [[buffer(3)]],
+    constant float &speed [[buffer(4)]],
+    constant float &delay [[buffer(5)]],
+    constant float &fadeStart [[buffer(6)]],
+    constant float &fadeDuration [[buffer(7)]],
+    constant float &origin [[buffer(8)]]) {
+    float t = (time - delay) * speed;
+    float envelope = glowEnvelope(t, 0.35f, fadeStart, fadeDuration);
+    if (envelope <= 0.0f) return 0.0f;
 
-static inline float shiftCenter(float v, float o) {
-    float mid = 1.0f - o;
-    return (v <= 0.5f) ? v * 2.0f * mid
-                       : mid + o * 2.0f * (v - 0.5f);
-}
+    float x = in.uv.x - saturate(origin);
+    float y = direction == 0 ? in.uv.y : 1.0f - in.uv.y;
+    float drift = sin(1.35f * t + 3.2f * y);
+    float fan = (x - 0.043f * y * drift) / (0.21f + 0.33f * y);
+    float core = exp(-1.7f * fan * fan - 2.8f * y * y);
+    float wing = abs(fan) - 0.82f;
+    float wings = exp(-4.7f * wing * wing - 5.1f * y * y);
+    float folds = cos(9.0f * fan + drift) * cos(4.0f * fan - 1.1f * t);
+    float light = (0.135f * core + 0.054f * wings) * (0.91f + 0.09f * folds);
+    light *= 1.0f - smoothstep(0.64f, 1.0f, y);
 
-static inline float3 oklabToLinearSRGB(float3 lab) {
-    float3 lms = float3(dot(lab, float3(1.0f,  0.396337777f,   0.215803757f)),
-                        dot(lab, float3(1.0f, -0.105561346f,  -0.0638541728f)),
-                        dot(lab, float3(1.0f, -0.0894841775f, -1.29148555f)));
-    lms = pow(lms, float3(3.0f));
-    return float3(dot(lms, float3( 4.0767417f,     -3.3077116f,    0.230969936f)),
-                  dot(lms, float3(-1.26843798f,     2.60975742f,  -0.341319382f)),
-                  dot(lms, float3(-0.00419608643f, -0.703418612f,  1.70761466f)));
-}
-
-static inline float linearToSRGB(float c) {
-    float ac = abs(c);
-    if (ac <= 0.00313080009f) {
-        return c * 12.9200001f;
-    }
-    return sign(c) * (pow(ac, 0.416666657f) * 1.05499995f - 0.0549999997f);
-}
-
-static inline float4 samplePalette(constant float4 *colors, int n1, float v) {
-    float f  = float(n1) * v;
-    int   i  = int(floor(f));
-    float4 a = colors[i];
-    float4 b = colors[min(i + 1, n1)];
-    return mix(a, b, smoothstep(0.0f, 1.0f, f - float(i)));
-}
-
-float mask(float2 uv, float width, float start, float end, float skew, int direction) {
-    float left, right, top, bottom;
-    if (direction == 0 || direction == 2) {
-        float k = (uv.y - 0.5f) * skew;
-        left  = smoothstep(0.0f, width, uv.x + k);
-        right = 1.0f - smoothstep(1.0f - width, 1.0f, uv.x - k);
-        if (direction == 0) {
-            top    = smoothstep(0.0f, start, uv.y);
-            bottom = 1.0f - smoothstep(1.0f - end, 1.0f, uv.y);
-        } else {
-            top    = 1.0f - smoothstep(1.0f - end, 1.0f, 1.0f - uv.y);
-            bottom = smoothstep(0.0f, start, 1.0f - uv.y);
-        }
-    } else {
-        float k = (uv.x - 0.5f) * skew;
-        top    = smoothstep(0.0f, width, uv.y + k);
-        bottom = 1.0f - smoothstep(1.0f - width, 1.0f, uv.y - k);
-        if (direction == 1) {
-            left  = 1.0f - smoothstep(1.0f - end, 1.0f, 1.0f - uv.x);
-            right = smoothstep(0.0f, start, 1.0f - uv.x);
-        } else {
-            left  = smoothstep(0.0f, start, uv.x);
-            right = 1.0f - smoothstep(1.0f - end, 1.0f, uv.x);
-        }
-    }
-    return left * right * top * bottom;
-}
-
-float4 gradient(float2 uv, constant float4 *colors, int numberOfColors,
-                float progress, int direction)
-{
-    float c = (direction == 0 || direction == 2) ? uv.x : uv.y;
-    float p;
-    if (c >= 0.200000003f && c < 0.400000006f) {
-        p = progress - 0.0250000004f;
-    } else if (c >= 0.400000006f && c < 0.600000024f) {
-        p = progress - 0.0500000007f;
-    } else {
-        p = (c >= 0.600000024f && c < 0.800000012f) ? progress - 0.0250000004f : progress;
-    }
-    p = clamp(p, 0.0f, 1.0f);
-
-    float head = 1.0f - easeInOutQuart(p) * 0.949999988f;
-
-    float crossPos, alongPos;
-    switch (direction) {
-        case 0:  crossPos = uv.x; alongPos = uv.y;        break;
-        case 2:  crossPos = uv.x; alongPos = 1.0f - uv.y; break;
-        case 1:  crossPos = uv.y; alongPos = 1.0f - uv.x; break;
-        default: crossPos = uv.y; alongPos = uv.x;        break;
-    }
-    float along = alongPos * 0.400000006f;
-    float bend  = (1.0f - pow(abs(crossPos - 0.5f) + 0.5f, 5.0f)) * -0.0500000007f;
-
-    int   n1    = numberOfColors - 1;
-    bool  past  = along > head;
-    float v     = past ? 1.0f : max(bend + along / head, 0.0f);
-    float4 col  = samplePalette(colors, n1, v);
-    col.a *= p * 0.5f + 0.5f;
-
-    if (past) {
-        float4 trail = samplePalette(colors, n1, max(bend + along, 0.0f));
-        trail.a *= p * 0.5f;
-        float edge = easeOutExpo(1.0f - p) * 0.0500000007f;
-        col = mix(col, trail, clamp((along - head) / edge, 0.0f, 1.0f));
-    }
-
-    float3 lin = oklabToLinearSRGB(col.rgb);
-    return float4(linearToSRGB(lin.r), linearToSRGB(lin.g), linearToSRGB(lin.b),
-                  col.a * 0.100000001f);
-}
-
-fragment float4 powerUpFragment(FullscreenOut in                 [[stage_in]],
-                                constant int    &direction       [[buffer(0)]],
-                                constant int    &numberOfColors  [[buffer(1)]],
-                                constant float4 *colors          [[buffer(2)]],
-                                constant float  &time            [[buffer(3)]],
-                                constant float  &speed           [[buffer(4)]],
-                                constant float  &delay           [[buffer(5)]],
-                                constant float  &fadeOutStart    [[buffer(6)]],
-                                constant float  &fadeOutDuration [[buffer(7)]],
-                                constant float  &origin          [[buffer(8)]])
-{
-    if ((uint)direction >= 4u) {
-        return float4(0.0f);
-    }
-
-    float o = mix(origin, 0.5f, clamp(time * 1.5f, 0.0f, 1.0f));
-
-    float2 uv;
-    switch (direction) {
-        case 0:
-            uv = float2(shiftCenter(in.uv.x, o),
-                        clamp((in.uv.y - 0.200000003f) * 1.25f, 0.0f, 1.0f));
-            break;
-        case 2:
-            uv = float2(shiftCenter(in.uv.x, o),
-                        1.0f - clamp((0.800000012f - in.uv.y) * 1.25f, 0.0f, 1.0f));
-            break;
-        case 1:
-            uv = float2(clamp((0.800000012f - in.uv.x) * 1.25f, 0.0f, 1.0f),
-                        shiftCenter(in.uv.y, o));
-            break;
-        default:
-            uv = float2(1.0f - clamp((in.uv.x - 0.200000003f) * 1.25f, 0.0f, 1.0f),
-                        shiftCenter(in.uv.y, o));
-            break;
-    }
-
-    float t = time * 0.75f * speed + 0.449999988f - delay;
-
-    float4 col = gradient(uv, colors, numberOfColors, t, direction);
-    float  m   = mask(uv, 0.449999988f, 0.200000003f, 0.150000006f, 0.25f, direction);
-    col.a = col.a * m * clamp(time * 10.0f, 0.0f, 1.0f);
-
-    if (t > fadeOutStart) {
-        col.a *= 1.0f - clamp((t - fadeOutStart) / fadeOutDuration, 0.0f, 1.0f);
-    }
-    return float4(col.rgb * col.a, col.a);
+    int last = clamp(colorCount, 1, 8) - 1;
+    float stop = saturate(0.5f + 0.44f * fan + 0.085f * drift) * float(last);
+    int left = int(stop);
+    float4 lab = mix(colors[left], colors[min(left + 1, last)], smoothstep(0.0f, 1.0f, fract(stop)));
+    float alpha = saturate(envelope * light * lab.a);
+    return float4(glowSRGB(lab.xyz) * alpha, alpha);
 }

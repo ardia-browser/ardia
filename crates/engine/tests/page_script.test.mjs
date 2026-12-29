@@ -2177,10 +2177,15 @@ scrollTest("the toolbar tint is sampled at once when the page returns to the top
 
 scrollTest("a translucent fixed header keeps sampling at most every 100 ms while scrolling mid-page", (scriptPath) => {
   const page = scrollingPage(scriptPath);
+  let rectReads = 0;
+  const bandRect = (height) => () => {
+    rectReads++;
+    return { left: 0, right: 1280, top: 0, bottom: height, width: 1280, height };
+  };
   const glass = new page.env.sandbox.HTMLElement({ localName: "header" });
-  glass.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 60, width: 1280, height: 60 });
+  glass.getBoundingClientRect = bandRect(60);
   const section = new page.env.sandbox.HTMLElement({ localName: "section" });
-  section.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 });
+  section.getBoundingClientRect = bandRect(800);
   page.env.sandbox.getComputedStyle = (el) => {
     page.reads.style++;
     if (el === glass) return { backgroundColor: "rgba(255, 255, 255, 0.6)", backgroundImage: "none", position: "fixed", opacity: "1", visibility: "visible" };
@@ -2195,6 +2200,7 @@ scrollTest("a translucent fixed header keeps sampling at most every 100 ms while
   page.gesture(60, 40);
   assert.equal(page.framesAsked, 5, "translucent pinned header samples at most every 100 ms during a 480 ms gesture");
   assert.equal(page.reads.hits, 20);
+  assert.deepEqual({ style: page.reads.style, rect: rectReads }, { style: 15, rect: 10 }, "each of five samples reads three styles and two boxes once across all four probes");
   page.settle(400);
   assert.equal(page.reads.hits, 24);
   page.reads.hits = 0;

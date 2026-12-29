@@ -298,6 +298,20 @@ test("Node annotations distinguish executed tests without changing their occurre
   assert.deepEqual(read(output).tests, [id(["race"], 1, " # TODO"), id(["race"], 2, " # TODO"), id(["race"], 4, " # SKIP"), id(["race"], 5)]);
 });
 
+test("a duration in a Node annotation or suite name isn't taken for the row's own", () => {
+  const notes = ["takes (100ms)", "takes (100ms) # or (2ms)", "(100ms)"];
+  for (const note of notes) for (const end of ["\n", "\r\n"]) {
+    const tests = (ms, output) => read(output.replaceAll("MS", `(${ms}ms)`).replaceAll("\n", end)).tests;
+    for (const ms of [0.5, 12.25]) {
+      assert.deepEqual(tests(ms, `✔ race MS # ${note}\nℹ tests 1\nℹ suites 0\n`), [id(["race"], 1, ` # ${note}`)]);
+      for (const suite of ["suite", "suite (1ms) # b", "suite (1ms) # b\nc", "suite\nc (1ms) # b"]) {
+        assert.deepEqual(tests(ms, `▶ ${suite}\n  ✔ race MS\n✔ ${suite} MS # ${note}\nℹ tests 1\nℹ suites 1\n`), [id([suite, "race"]), id([suite], 1, ` # ${note}`)].sort(), suite);
+      }
+    }
+  }
+  assert.equal(read("▶ a (1ms) # b\n  ✔ race (1ms)\n✔ a (2ms)\nℹ tests 1\nℹ suites 1").tests, null);
+});
+
 test("wrapped Node runs require complete names, matching suites and totals", () => {
   const tests = (output) => read(output, { command: ["npm", "test"] }).tests;
   for (const output of [
@@ -371,6 +385,14 @@ test("skipping an executed TODO cannot hide an error after the test returns", ()
   const { status, said } = check(checkout("old", "new", sides(run("todo"), run("skip"))), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]);
   assert.equal(status, 1, said);
   assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: race/);
+});
+
+test("a fix behind a TODO whose note holds a duration is proven", () => {
+  const options = '{ todo: "takes (100ms)" }';
+  const late = (body) => `test("race", ${options}, () => { ${body} }); describe("suite", ${options}, () => { test("inner", () => {}); });`;
+  const compare = (after) => check(checkout("old", "new", sides(late('setImmediate(() => { throw Error("lost"); });'), after)), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]).said;
+  assert.match(compare(late("")), /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+  assert.match(compare(late("").replace("100ms", "200ms")), /NOT PROVEN: without the change this didn't run: race # takes \(200ms\)/);
 });
 
 test("a test that is skipped, renamed or gone with the change is never proof", () => {

@@ -49,7 +49,7 @@ function showName(id) {
 const MAX_NAME_BYTES = 64 * 1024;
 const SWIFT_PASS = /^✔ (?:Test|Suite) .+ passed after [\d.]+ seconds\.$/;
 const NODE_ROW = /^((?: {2})*)(?:\u001b\[[\d;]*m)*([▶✔✖﹣⚠]) (.*)$/s;
-const NODE_END = /^(.*) (?:\u001b\[[\d;]*m)*\([\d.]+ms\)(?:\u001b\[[\d;]*m)*( # .*)?\r?$/s;
+const NODE_END = /^(.*?) (?:\u001b\[[\d;]*m)*\([\d.]+ms\)(?:\u001b\[[\d;]*m)*( # .*)?\r?$/s;
 
 export function reader(command = []) {
   const seen = new Map();
@@ -100,21 +100,27 @@ export function reader(command = []) {
     }
     const { depth, mark } = pending;
     const part = row ? row[3] : raw;
-    const end = mark !== "▶" && part.match(NODE_END);
-    const more = (row ? "" : "\n") + (end ? end[1] : part);
+    const lead = row ? "" : "\n";
+    const crlf = raw.endsWith("\r");
+    let [, name, note] = (mark !== "▶" && part.match(NODE_END)) || [];
+    if (name !== undefined && depth < suites.length) {
+      const suite = suites.at(-1).slice(pending.name.length + lead.length, crlf ? -1 : undefined);
+      const [, extra, after] = (part.startsWith(suite) && part.slice(suite.length).match(NODE_END)) || [];
+      [name, note] = extra === "" ? [suite, after] : [];
+    }
+    const more = lead + (name ?? part);
     pending.bytes += Buffer.byteLength(more);
     if (pending.bytes > MAX_NAME_BYTES || depth > suites.length || (mark === "▶" && depth !== suites.length)) {
       invalid = true;
       return;
     }
     pending.name += more;
-    if (!end) return;
-    const crlf = raw.endsWith("\r");
+    if (name === undefined) return;
     const header = crlf ? pending.name + "\r" : pending.name;
     if (depth < suites.length) invalid = depth !== suites.length - 1 || suites.pop() !== header;
     const parts = [...suites, header];
     const path = crlf ? parts.map((part) => part.replace(/\r(?=\n|$)/g, "")) : parts;
-    record(path, mark === "﹣", stripVTControlCharacters(end[2] ?? "").trimEnd());
+    record(path, mark === "﹣", stripVTControlCharacters(note ?? "").trimEnd());
     rows++;
     pending = null;
   };

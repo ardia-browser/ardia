@@ -91,7 +91,7 @@ class SearchEngineProfiles : public ProfileManagerObserver {
     }
     const SearchTermsData& terms = service->search_terms_data();
     TemplateURLData desired;
-    std::string host;
+    std::string desired_url;
     if (!request.url.empty()) {
       desired.SetShortName(base::UTF8ToUTF16(request.name));
       desired.SetKeyword(policy::kOwnedEngineKeyword);
@@ -99,7 +99,7 @@ class SearchEngineProfiles : public ProfileManagerObserver {
       desired.sync_guid = policy::kOwnedEngineGuid;
       const GURL search = TemplateURL(desired).GenerateSearchURL(terms);
       if (!search.is_valid() || desired.keyword().empty()) return Outcome::kSkipped;
-      host = std::string(search.host());
+      desired_url = search.spec();
     }
 
     std::vector<TemplateURL*> turls;
@@ -110,10 +110,11 @@ class SearchEngineProfiles : public ProfileManagerObserver {
       turls.push_back(turl);
       engines.push_back(policy::Engine{
           base::UTF16ToUTF8(turl->short_name()),
-          std::string(search.host()),
+          search.is_valid() ? search.spec() : std::string(),
           normal && turl->starter_pack_id() == template_url_starter_pack_data::StarterPackId::kNone &&
               !turl->CreatedByNonDefaultSearchProviderPolicy() && turl->SupportsReplacement(terms),
           normal && turl->sync_guid() == policy::kOwnedEngineGuid,
+          turl->prepopulate_id() > 0,
       });
     }
 
@@ -124,7 +125,7 @@ class SearchEngineProfiles : public ProfileManagerObserver {
                       owned->url() == desired.url();
     }
 
-    const policy::Plan plan = policy::Decide(request, host, engines, owned_current);
+    const policy::Plan plan = policy::Decide(request, desired_url, engines, owned_current);
     switch (plan.step) {
       case policy::Step::kNoMatch:
         return Outcome::kNoMatch;

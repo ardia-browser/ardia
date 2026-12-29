@@ -1389,7 +1389,7 @@ mod tests {
 
     use super::{
         Clipboard, ClipboardData, ClipboardKind, Error, Inner, ManagerHandoverState, WaitConfig,
-        XContext, clipboard_data, concealed_data, handover_is_complete, serve_requests,
+        XContext, clipboard_data, handover_is_complete, serve_requests,
     };
     use gpui::{ClipboardItem, Image, ImageFormat};
     use x11rb::{

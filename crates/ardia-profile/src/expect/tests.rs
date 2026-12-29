@@ -8,7 +8,7 @@ use super::registry::{Began, COOLDOWN_NS, Registry, SESSION_CAP, SLOTS};
 use super::*;
 
 #[allow(dead_code, clippy::duplicate_mod)]
-#[path = "../stuck_note/tests/links.rs"]
+#[cfg_attr(not(windows), path = "../stuck_note/tests/links.rs")]
 #[cfg_attr(windows, path = "../stuck_note/tests/windows.rs")]
 mod links;
 mod walk;

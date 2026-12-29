@@ -71,20 +71,53 @@ const closureParameters = (rest) => {
   return topLevelArgs(params.startsWith("(") ? params : `(${params})`).map((arg) => arg.split(/\s*:/, 1)[0]);
 };
 
+const loopHeader = (code, at) => {
+  const pattern = /^(?!\s*:)[^{};=]*?\bin\b/.exec(code.slice(at))?.[0];
+  if (!pattern) return;
+  const end = at + pattern.length;
+  let open = end;
+  for (let depth = 0; open < code.length && (depth || code[open] !== "{"); open++) {
+    if ("([{".includes(code[open])) depth++;
+    if (")]}".includes(code[open]) && --depth < 0) return;
+  }
+  const binding = pattern.replace(/\s*\bin$/, "").replace(/^\s*(?:try\s+)?(?:await\s+)?/, "");
+  const names = /^case\b(?!\s+(?:let|var)\b)/.test(binding)
+    ? [...binding.matchAll(/\b(?:let|var)\s+(\w+|\([^()]*\))/g)].map((match) => match[1]).join()
+    : binding.replace(/^(?:case\s+)?(?:let|var)\b/, "").replace(/^\s*(\w+|\([^()]*\))\s*:.*$/s, "$1");
+  const items = /^\s*\[/.exec(code.slice(end, open))?.[0];
+  const close = items && endOf(code, end + items.length, "[", "]");
+  const whole = items && /^\s*(?:where\b|$)/.test(code.slice(close, open));
+  return {
+    end, open, waits: /\bawait\b/.test(pattern),
+    names: [...names.matchAll(/(?<![.\w])\w+\b(?!\s*:)/g)].map(([name]) => name),
+    items: whole && !names.includes("(") ? topLevelArgs(`(${code.slice(end + items.length, close - 1)})`) : [],
+  };
+};
+
 const uses = (body, page, start = 0, callback) => {
   const fields = new Map(), scopes = [new Map()];
   const scopeOf = (name) => name.startsWith("self.") ? fields : scopes.findLast((scope) => scope.has(name)) ?? fields;
   const key = (name) => name.replace(/^self\./, "");
   const isPage = (name) => name && scopeOf(name).get(key(name));
   let active = false, loaded = false, shown = false, waited = false, conditional = false;
-  let depth = 0, bindingDepth = -1, nextBinding = -1;
+  let depth = 0, bindingDepth = -1, nextBinding = -1, patternEnd = 0;
+  const loops = new Map();
   const tokens = /[{}()[\];\n]|,\s*(?=\w+\s*(?::|=(?!=)))|\bload\w*\(|(?<![.\w])(?:(let|var)\s+)?((?:self\.)?\w+)/g;
   for (const { 0: token, 1: keyword, 2: word, index } of body.matchAll(tokens)) {
     if (!active && index >= start) {
       scopeOf(page).set(key(page), true);
       active = true;
     }
+    if (index < patternEnd) continue;
     const end = index + token.length, rest = body.slice(end);
+    const loop = word === "for" && !keyword && loopHeader(body, end);
+    if (loop) {
+      const tracked = active && loop.items.some((item) => isPage(pageArgument(item)));
+      loops.set(loop.open, loop.names.map((name) => [name, tracked]));
+      patternEnd = loop.end;
+      waited ||= active && loop.waits;
+      continue;
+    }
     if (keyword) bindingDepth = depth;
     if (token.endsWith("(") || token === "[") depth++;
     else if (token === ")" || token === "]") depth--;
@@ -99,6 +132,7 @@ const uses = (body, page, start = 0, callback) => {
       if (!conditional) scopes.push(new Map());
       const forwarded = callback?.test(body.slice(0, index));
       for (const name of closureParameters(rest)) scopes.at(-1).set(name, forwarded && name === page);
+      for (const [name, tracked] of loops.get(index) ?? []) scopes.at(-1).set(name, tracked);
       conditional = false;
     } else if (token === "}") scopes.pop();
     else if (!active) {
@@ -285,6 +319,15 @@ for (const [name, source, expected = 1] of [
   ["unrelated closure parameter", "struct A { func layout() { tab.makeLive() }\n@Test func check() { run { tab in tab.load(page) } } }", 0],
   ...["page", "(first, page)", "[weak self] first, page"].map((params) => [`closure shadow: ${params}`, untagged(`let view = WKWebView(); let page = view; try withExtendedLifetime(other) { ${params} in try window.show(page) }; view.load(request)`)]),
   ...["let first = 0, page", "var first = pair(1, 2), page", "let first = [1, 2],\n page"].map((binding) => [`local binding ${binding.trim().replace(/\s+/g, " ")}`, untagged(`let view = WKWebView(); let page = other; do { ${binding} = view }; try window.show(page); view.load(request)`)]),
+  ...["page in [other]", "page: WKWebView in [other]", "case let page in [other]", "case let page? in [other]", "case .some(let page) in [other]", "(index, page) in [other].enumerated()",
+    "case let (index, page) in [other].enumerated()", "page in [other] where page.isLoading", "page in others.filter({ $0.isLoading })", "try await page in others"].map((loop) =>
+    [`loop shadow: for ${loop}`, untagged(`let view = WKWebView(); let page = view; for ${loop} { try window.show(page) }; view.load(request)`)]),
+  ...["page", "case let page", "case let (index, page)"].map((pattern) =>
+    [`outer alias after a loop over ${pattern}`, untagged(`let view = WKWebView(); let page = view; for ${pattern} in others { _ = page }; page.load(request)`)]),
+  ["load of a loop shadow", untagged("let view = WKWebView(); let page = view; for page in [other] { page.load(request) }"), 0],
+  ["loop label beside an alias", untagged("let view = WKWebView(); let page = view; for case let .ready(page: item) in others { try window.show(page) }; view.load(request)"), 0],
+  ["loop over the page itself", untagged("let view = WKWebView(); let page = view; for page in [page] { page.load(request) }")],
+  ["hosting in a loop over the page", untagged("let view = WKWebView(); for page in [view, other] { try window.show(page) }; view.load(request)"), 0],
 ]) test(`iPhone page window (#18520) — ${name}`, () => assert.equal(unhosted(source).length, expected, source));
 
 test("only a loaded page needs hosting in an untagged test", () => {

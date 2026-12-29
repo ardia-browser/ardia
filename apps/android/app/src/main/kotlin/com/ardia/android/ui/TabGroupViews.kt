@@ -22,8 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -235,47 +236,35 @@ internal fun DeckGroupsGrid(
     onUngroup: (TabGroup) -> Unit,
     onCloseGroup: (TabGroup) -> Unit,
 ) {
-    val rows = remember(groups, grid.columns) { groups.chunked(grid.columns) }
-    val scroll = rememberScrollState()
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scroll)
-            .padding(
-                start = grid.side.dp,
-                end = grid.side.dp,
-                top = topPadding,
-                bottom = bottomPadding,
-            ),
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(grid.columns),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = grid.side.dp,
+            end = grid.side.dp,
+            top = topPadding,
+            bottom = bottomPadding,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        rows.forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
-            ) {
-                row.forEach { group ->
-                    val members = group.tabIds.mapNotNull { tabsById[it] }
-                    DeckGroupCard(
-                        browser = browser,
-                        group = group,
-                        tabs = members,
-                        cardWidth = grid.columnWidth.dp,
-                        cardHeight = grid.faceHeight.dp,
-                        corner = grid.corner.dp,
-                        pictureRevision = pictureRevision,
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        onOpen = { onOpenGroup(group) },
-                        onRename = { onRenameGroup(group) },
-                        onUngroup = { onUngroup(group) },
-                        onCloseAll = { onCloseGroup(group) },
-                    )
-                }
-                repeat(grid.columns - row.size) {
-                    Box(Modifier.width(grid.columnWidth.dp))
-                }
-            }
+        items(groups, key = { it.id }) { group ->
+            val members = group.tabIds.mapNotNull { tabsById[it] }
+            DeckGroupCard(
+                browser = browser,
+                group = group,
+                tabs = members,
+                cardWidth = grid.columnWidth.dp,
+                cardHeight = grid.faceHeight.dp,
+                corner = grid.corner.dp,
+                pictureRevision = pictureRevision,
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope,
+                onOpen = { onOpenGroup(group) },
+                onRename = { onRenameGroup(group) },
+                onUngroup = { onUngroup(group) },
+                onCloseAll = { onCloseGroup(group) },
+            )
         }
     }
 }
@@ -333,6 +322,7 @@ private fun DeckGroupCard(
             ) {
                 stacked.forEachIndexed { index, tab ->
                     val depth = count - 1 - index
+                    val lift = liftOf(if (depth == 0) 8.dp else 4.dp)
                     val scale = 1f - depth * 0.06f
                     val scaledWidth = (faceWidth.value * scale).dp
                     val scaledHeight = (faceHeight.value * scale).dp
@@ -340,7 +330,7 @@ private fun DeckGroupCard(
                     val trailing = peekStep * depth + centerShift + (faceWidth - scaledWidth)
                     val shape = Corners.of(scaledCorner)
                     var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
-                    LaunchedEffect(tab.snapshotFile, pictureRevision) {
+                    LaunchedEffect(tab.id, tab.snapshotFile, pictureRevision) {
                         picture = browser.pictures.load(tab.id, tab.snapshotFile) ?: picture
                     }
                     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
@@ -357,7 +347,7 @@ private fun DeckGroupCard(
                                     boundsTransform = LocalDeckBounds.current,
                                 )
                                 .graphicsLayer {
-                                    shadowElevation = (if (depth == 0) 8.dp else 4.dp).toPx()
+                                    shadowElevation = lift.toPx()
                                     this.shape = shape
                                     clip = true
                                 }

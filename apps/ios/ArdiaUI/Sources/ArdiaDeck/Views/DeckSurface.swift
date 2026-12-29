@@ -110,9 +110,9 @@ struct DeckSurface: View {
             .gesture(
               DeckPanGesture(
                 shouldBegin: { point in driver.shouldBegin(at: unshifted(point), deck: deck, geometry: geometry) },
-                onTouch: { point in driver.press(at: point.map(unshifted), deck: deck, geometry: geometry) },
+                onTouch: { point in driver.press(at: point.map(unshifted), deck: deck, geometry: deck.placed(geometry)) },
                 onTap: { point in tap(at: unshifted(point)) },
-                onEvent: { event in driver.handle(unshifted(event), deck: deck, geometry: geometry, reduceMotion: reduceMotion) }
+                onEvent: { event in driver.handle(unshifted(event), deck: deck, geometry: deck.placed(geometry), reduceMotion: reduceMotion) }
               )
             )
           case .grid:

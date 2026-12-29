@@ -106,7 +106,7 @@ public struct BrowsingRoot: View {
     let line = tabs.line(isPrivate: core.isPrivate, frozen: frozenOrder, scope: model.spaceScope, selectedId: core.id)
     let index = line.firstIndex { $0.id == core.id } ?? 0
     let shown = shownTab(line: line, index: index) ?? tab
-    let activeGroup = core.isPrivate ? nil : tabGrouping?.tabGroups(among: line.map(\.id)).first { $0.tabIDs.contains(core.id) }
+    let activeGroup = shown.isPrivate ? nil : tabGrouping?.tabGroups(among: line.map(\.id)).first { $0.tabIDs.contains(shown.id) }
     ZStack {
       StageBackdrop(transition: deckTransition, canvas: Color(rgb: SpaceInk.windowTintStops(for: model.spaceLook, dark: page.isPrivate || appScheme == .dark).0))
       pageStack(tab: tab, line: line, index: index, geometry: geometry, safe: safe, bottomInset: bottomInset, endRoom: endRoom)

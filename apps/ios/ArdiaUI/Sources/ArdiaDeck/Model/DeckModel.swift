@@ -375,10 +375,14 @@ public final class DeckModel {
     showingGroups = false
     activeGroupID = nil
     query = ""
+    restoreSideTabs()
+  }
+
+  private func restoreSideTabs() {
     snapshot = shownSnapshot()
     tabs = filtered()
     centre(animated: false)
-    let restored = savedScroll[target] ?? DeckGeometry.initialScroll(count: tabs.count)
+    let restored = savedScroll[side] ?? DeckGeometry.initialScroll(count: tabs.count)
     scroll.set(Double(min(max(restored, 0), CGFloat(max(tabs.count - 1, 0)))))
   }
 
@@ -408,12 +412,7 @@ public final class DeckModel {
       activeGroupID = nil
     }
     query = ""
-    snapshot = shownSnapshot()
-    if !showingGroups {
-      tabs = filtered()
-      let restored = savedScroll[side] ?? DeckGeometry.initialScroll(count: tabs.count)
-      scroll.set(Double(min(max(restored, 0), CGFloat(max(tabs.count - 1, 0)))))
-    }
+    restoreSideTabs()
     if let outgoing, pageKey != outgoing.key { slide(from: outgoing) }
   }
 
@@ -424,19 +423,32 @@ public final class DeckModel {
     activeGroupID = id
     query = ""
     tabs = filtered()
+    centre(animated: false)
     scroll.set(Double(DeckGeometry.initialScroll(count: tabs.count)))
   }
 
   public func closeGroup() {
     guard activeGroupID != nil else { return }
-    activeGroupID = nil
-    query = ""
+    selectSegment(.groups, reduceMotion: true)
   }
 
   public func closeTabGroup(_ group: TabGroupEntry) {
-    guard !group.tabIDs.isEmpty, source.perform(.close(ids: group.tabIDs)) else { return }
-    app.haptics.play(.impact)
+    let live = source.snapshot
+    let requested = Set(group.tabIDs)
+    guard side == .normal, !requested.isEmpty,
+          live.currentSpace?.id == snapshot.currentSpace?.id,
+          let current = live.groups(on: .normal).first(where: { $0.id == group.id }),
+          Set(current.tabIDs) == requested else {
+      refresh()
+      return
+    }
+    source.perform(.close(ids: current.tabIDs))
     refresh()
+    guard requested.isDisjoint(with: snapshot.tabs.map(\.id)) else {
+      app.toasts.show(Toast(key: "deckGroupCloseFailed", title: "Couldn’t close all tabs in the group", tone: .warning, outcome: .error))
+      return
+    }
+    app.haptics.play(.impact)
   }
 
   @discardableResult
@@ -858,12 +870,12 @@ public final class DeckModel {
   }
 
   public func selectSpace(_ space: DeckSpace) {
-    guard let current = snapshot.currentSpace, space.id != current.id else { return }
+    guard let current = snapshot.currentSpace, space.id != current.id,
+          source.perform(.selectSpace(id: space.id)) else { return }
     let keeps = side == .normal && !isSearching
     if keeps { spaceScroll[current.id] = CGFloat(scroll.target) }
     savedScroll[.normal] = nil
     activeGroupID = nil
-    guard source.perform(.selectSpace(id: space.id)) else { return }
     if keeps, scroll.isAnimating { settle(spaceID: current.id) } else if settlingSpace?.id == space.id { settlingSpace = nil }
     app.syncedLook = space.look
     snapshot = shownSnapshot()

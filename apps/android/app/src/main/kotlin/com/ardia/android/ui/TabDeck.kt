@@ -114,6 +114,7 @@ import androidx.compose.ui.zIndex
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.StackOrder
 import com.ardia.android.browse.TabGroupLayout
+import com.ardia.android.browse.closeTabGroup
 import com.ardia.android.browse.parseTone
 import com.ardia.android.browse.ungroupTabGroup
 import com.ardia.android.theme.LocalAppDark
@@ -475,7 +476,7 @@ fun TabDeck(
                                 },
                                 onRenameGroup = { group -> naming = GroupNaming.Rename(group.id, group.name) },
                                 onUngroup = { group -> browser.ungroupTabGroup(group.id) },
-                                onCloseGroup = { group -> group.tabIds.forEach { browser.closeTab(it) } },
+                                onCloseGroup = browser::closeTabGroup,
                             )
                         }
                     } else if (branchTabs.isEmpty()) {
@@ -570,6 +571,7 @@ fun TabDeck(
         BarPlace(Modifier.graphicsLayer { translationY = -imeAboveNavigation.getBottom(this).toFloat() }) {
             if (flying != null) {
                 val morph = flying.pose.barMorph(transitionProgress)
+                val lift = liftOf(2.dp)
                 val pillColor = barFill()
                 val plusColor = barLook.plusTint ?: pillColor
                 Box(Modifier.fillMaxWidth().height(Bar.height)) {
@@ -581,7 +583,7 @@ fun TabDeck(
                                 translationX = (Bar.pad * (1f - morph)).toPx()
                                 alpha = morph
                                 shape = CircleShape
-                                shadowElevation = (2.dp * morph).toPx()
+                                shadowElevation = lift.toPx() * morph
                             }
                             .background(pillColor, CircleShape),
                     )
@@ -598,7 +600,7 @@ fun TabDeck(
                             }
                             .graphicsLayer {
                                 shape = CircleShape
-                                shadowElevation = 2.dp.toPx()
+                                shadowElevation = lift.toPx()
                             }
                             .background(pillColor, CircleShape),
                     )
@@ -610,7 +612,7 @@ fun TabDeck(
                                 translationX = (-Bar.pad * (1f - morph)).toPx()
                                 alpha = morph
                                 shape = CircleShape
-                                shadowElevation = (2.dp * morph).toPx()
+                                shadowElevation = lift.toPx() * morph
                             }
                             .background(plusColor, CircleShape),
                     )
@@ -988,6 +990,14 @@ private fun GridTile(
         if (exiting) swipe.snapTo(0f)
     }
     val tileBoundsRef = remember(tab.id) { arrayOfNulls<DeckRect>(1) }
+    val openTile = {
+        if (!exiting) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            val rect = tileBoundsRef[0]
+            if (rect != null) onOpenTab(tab, rect, g.corner, 6f) else browser.showTab(tab.id)
+        }
+    }
+    val latestOpen by rememberUpdatedState(openTile)
     var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
     LaunchedEffect(tab.snapshotFile, pictureRevision) {
         picture = browser.pictures.load(tab.id, tab.snapshotFile) ?: picture
@@ -1088,14 +1098,7 @@ private fun GridTile(
                     .semantics {
                         contentDescription = "$title, ${shownHost(tab.url)}"
                         this.selected = selected
-                        onClick(label = "Open") {
-                            if (!exiting) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val rect = tileBoundsRef[0]
-                                if (rect != null) onOpenTab(tab, rect, g.corner, 6f) else browser.showTab(tab.id)
-                            }
-                            true
-                        }
+                        onClick(label = "Open") { openTile(); true }
                         onLongClick(label = DeckMenuWords.tabOptions) {
                             if (!exiting) {
                                 menuOffset = Offset.Zero
@@ -1106,13 +1109,7 @@ private fun GridTile(
                     }
                     .pointerInput(tab.id, exiting) {
                         detectTapGestures(
-                            onTap = {
-                                if (!exiting) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    val rect = tileBoundsRef[0]
-                                    if (rect != null) onOpenTab(tab, rect, g.corner, 6f) else browser.showTab(tab.id)
-                                }
-                            },
+                            onTap = { latestOpen() },
                             onLongPress = { offset ->
                                 if (!exiting) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)

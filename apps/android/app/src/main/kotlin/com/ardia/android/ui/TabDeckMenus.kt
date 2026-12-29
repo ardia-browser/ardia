@@ -50,11 +50,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.GroupMove
+import com.ardia.android.browse.acceptsGroupDestination
 import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.TabGroupWords
 import com.ardia.android.browse.addToTabGroup
 import com.ardia.android.browse.closeDuplicateTabs
 import com.ardia.android.browse.duplicateTabIds
+import com.ardia.android.browse.moveGroupMember
 import com.ardia.android.browse.recentlyClosedTabs
 import com.ardia.android.browse.removeFromTabGroups
 import com.ardia.android.browse.reopenClosedTab
@@ -130,13 +133,25 @@ fun deckCardMenuModel(
     )
 }
 
-internal fun moveTabToSpace(browser: Browser, tab: Tab, target: ViewProfile): Boolean {
-    if (tab.isPrivate || target.syncId.isNullOrEmpty()) return false
-    val inGroup = browser.store.groups.value.any { tab.id in it.tabIds }
-    if (inGroup && !browser.removeFromTabGroups(listOf(tab.id))) return false
-    if (browser.store.apply(TabAction.MoveToSpace(tab.id, target.syncId)) == null) return false
-    browser.notice(DeckMenuWords.movedToSpace(target.name))
-    return true
+internal fun moveTabToSpace(browser: Browser, tab: Tab, target: ViewProfile, profiles: List<ViewProfile>): Boolean {
+    val destination = target.syncId
+    val result = moveGroupMember(
+        move = {
+            !tab.isPrivate && acceptsGroupDestination(destination, profiles.map { it.syncId }, browser.store.snapshot.value.spaces.known) &&
+                browser.store.apply(TabAction.MoveToSpace(tab.id, destination))?.upserted?.any {
+                    it.id == tab.id && it.spaceId == destination
+                } == true
+        },
+        detach = { browser.store.attemptGroups { it.removeTabs(listOf(tab.id)) } },
+    )
+    browser.notice(
+        when (result) {
+            GroupMove.Failed -> "Couldn’t move the tab"
+            GroupMove.Moved -> DeckMenuWords.movedToSpace(target.name)
+            GroupMove.DetachFailed -> "Moved to ${target.name}, but couldn’t remove the tab from its group"
+        },
+    )
+    return result == GroupMove.Moved
 }
 
 @Composable
@@ -162,7 +177,8 @@ internal fun DeckCardMenu(
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val snapshot by browser.snapshot.collectAsState()
-    val syncState = syncStateOf(rememberAndroidSync())
+    val sync = rememberAndroidSync()
+    val syncState = syncStateOf(sync)
     val syncEnabled = syncState?.isEnabled == true
     val profiles = syncedView(syncState)?.profiles.orEmpty()
     val currentSpaceId = shownProfile(syncedView(syncState), snapshot.spaces)?.syncId
@@ -298,7 +314,7 @@ internal fun DeckCardMenu(
                         },
                         onClick = {
                             onDismiss()
-                            moveTabToSpace(browser, tab, space)
+                            moveTabToSpace(browser, tab, space, syncedView(sync?.state?.value)?.profiles.orEmpty())
                         },
                     )
                 }

@@ -147,7 +147,7 @@ fun BarSurface(modifier: Modifier = Modifier, plain: Boolean = false, content: @
         modifier = modifier.fillMaxWidth().height(Bar.height),
         shape = CircleShape,
         color = if (plain) Color.Transparent else barFill(),
-        shadowElevation = if (plain) 0.dp else liftOf(2.dp),
+        shadowElevation = liftOf(if (plain) 0.dp else 2.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxHeight().padding(horizontal = Bar.pad),
@@ -600,7 +600,7 @@ fun DeckBar(
                         modifier = Modifier.size(Bar.touchTarget),
                         shape = CircleShape,
                         color = if (sharedBackground) Color.Transparent else (barLook.plusTint ?: barFill()),
-                        shadowElevation = if (sharedBackground) 0.dp else 2.dp,
+                        shadowElevation = liftOf(if (sharedBackground) 0.dp else 2.dp),
                     ) {
                         Box(
                             Modifier
@@ -639,7 +639,7 @@ fun DeckBar(
                 .height(Bar.touchTarget + (Bar.height - Bar.touchTarget) * fraction),
             shape = CircleShape,
             color = if (sharedBackground) Color.Transparent else barFill(),
-            shadowElevation = if (sharedBackground) 0.dp else 2.dp,
+            shadowElevation = liftOf(if (sharedBackground) 0.dp else 2.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxSize(),
@@ -658,20 +658,22 @@ fun DeckBar(
                 if (searching || fraction > 0f) {
                     Box(Modifier.weight(1f).padding(end = if (query.isEmpty()) 16.dp else 0.dp).graphicsLayer { alpha = fraction }, contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
-                        BasicTextField(
-                            value = query,
-                            enabled = searching,
-                            onValueChange = onQuery,
-                            singleLine = true,
-                            textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
-                            cursorBrush = SolidColor(scheme.secondary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                if (query.isEmpty()) searching = false
-                            }),
-                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                            decorationBox = fieldLabel("Search Tabs"),
-                        )
+                        NoPersonalizedLearning(incognito) {
+                            BasicTextField(
+                                value = query,
+                                enabled = searching,
+                                onValueChange = onQuery,
+                                singleLine = true,
+                                textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
+                                cursorBrush = SolidColor(scheme.secondary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    if (query.isEmpty()) searching = false
+                                }),
+                                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                                decorationBox = fieldLabel("Search Tabs"),
+                            )
+                        }
                     }
                     if (searching && query.isNotEmpty()) {
                         BarIconButton(ArdiaSymbols.xmark, "Clear text", { onQuery("") }, size = 20.dp)
@@ -768,7 +770,7 @@ private fun DeckSegmentedPill(
             modifier = modifier.height(Bar.touchTarget),
             shape = CircleShape,
             color = if (sharedBackground) Color.Transparent else barFill(),
-            shadowElevation = if (sharedBackground) 0.dp else 2.dp,
+            shadowElevation = liftOf(if (sharedBackground) 0.dp else 2.dp),
         ) {
             Box(
                 modifier = Modifier

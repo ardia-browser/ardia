@@ -61,7 +61,7 @@ private struct DeckGroupBackPill: View {
       .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
     }
     .buttonStyle(.ardiaGlyphOnGlass)
-    .accessibilityLabel("Back to Tab Groups")
+    .accessibilityLabel("Back to Tab Groups, \(name)")
   }
 }
 

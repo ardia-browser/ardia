@@ -83,8 +83,13 @@ pub(super) fn menu(c: &Chrome, panel: &CommandPanel) -> Option<AnyElement> {
     )
 }
 
-pub(super) fn title() -> SharedString {
-    crate::i18n::t("Actions").into()
+pub(super) fn title(c: &Chrome) -> SharedString {
+    let label = crate::i18n::t("Actions");
+    let command = state::commands::Command::ShowActions;
+    match crate::keybindings::hint(c.state, command.id()) {
+        Some(keys) => format!("{label}  {keys}").into(),
+        None => label.into(),
+    }
 }
 
 pub(super) fn chip(c: &Footer, title: SharedString, offered: bool, compact: bool) -> AnyElement {

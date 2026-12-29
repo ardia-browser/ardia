@@ -12,6 +12,8 @@ use crate::primitives::icons::Icon;
 use crate::primitives::text_input::{InputEvent, SubmitKind, copy_text};
 use crate::window::browser_window::BrowserWindowView;
 
+pub const KEY_CONTEXT: &str = "CommandPanel";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowAction {
     Open,
@@ -57,7 +59,9 @@ impl RowAction {
         match self {
             RowAction::Open | RowAction::SwitchToTab => enter(false, false),
             RowAction::OpenInSplitView => enter(true, !platform.is_mac()),
-            RowAction::OpenInBackground => None,
+            RowAction::OpenInBackground => {
+                crate::keybindings::hint(state, Command::OpenResultInBackground.id())
+            }
             RowAction::CopyUrl => state
                 .shortcut_map(platform)
                 .primary(Command::CopyUrl.id())
@@ -252,6 +256,10 @@ impl BrowserWindowView {
         if matches!(event, InputEvent::Changed { .. }) {
             self.panel.copying = None;
         }
+        if let Some(command) = self.own_return_command(event) {
+            self.run_bar_result_command(command, window, cx);
+            return true;
+        }
         if !self.panel.actions_open() {
             return false;
         }
@@ -282,6 +290,38 @@ impl BrowserWindowView {
                 view.dismiss_bar(window, cx);
             }
         });
+    }
+
+    fn own_return_command(&self, event: &InputEvent) -> Option<Command> {
+        let held = Modifiers {
+            shift: matches!(event, InputEvent::Submit(SubmitKind::Shift)),
+            command: matches!(event, InputEvent::Submit(SubmitKind::Alternate)),
+            ..Modifiers::NONE
+        };
+        if held == Modifiers::NONE {
+            return None;
+        }
+        let map = self
+            .state
+            .shortcut_map(crate::platform::Platform::current());
+        map.holders(&Shortcut::new(Key::Enter, held))
+            .iter()
+            .filter_map(|id| Command::parse_id(id))
+            .map(|(command, _)| command)
+            .find(|command| command.acts_on_bar_result())
+    }
+
+    pub fn run_bar_result_command(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let msg = match command {
+            Command::OpenResultInBackground => RowActionsMsg::Run(RowAction::OpenInBackground),
+            _ => RowActionsMsg::Toggle,
+        };
+        self.panel_msg(PanelMsg::RowActions(msg), window, cx);
     }
 
     fn background_tab(&self) -> state::NewTab {

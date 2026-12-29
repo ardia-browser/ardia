@@ -86,7 +86,7 @@ pub(super) fn footer(c: &Chrome, hero: bool, width: f32, panel: Option<&CommandP
         live: panel.is_some(),
         actions: panel
             .filter(|panel| !panel.result.items.is_empty())
-            .map(|panel| (actions::title(), panel.offers_actions())),
+            .map(|panel| (actions::title(c), panel.offers_actions())),
         menu: panel.and_then(|panel| actions::menu(c, panel)),
     }
 }

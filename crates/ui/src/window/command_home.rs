@@ -58,6 +58,8 @@ pub fn home_on(platform: state::platform::Platform, command: Command) -> Command
         | ReopenClosedTab
         | ClearRecentlyClosed
         | FocusCommandBar
+        | ShowActions
+        | OpenResultInBackground
         | CloseTab
         | CloseAllTabs
         | CloseDuplicateTabs

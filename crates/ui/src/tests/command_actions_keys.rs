@@ -9,6 +9,17 @@ use crate::omnibox::PanelMsg;
 use crate::omnibox::frame::Variant;
 use crate::omnibox::row_actions::{RowAction, RowActionsMsg};
 
+fn rebind(browser: &Browser, cx: &mut TestAppContext, id: &str, glyphs: Option<&str>) {
+    browser.act(
+        cx,
+        Action::SetShortcut {
+            id: id.to_owned(),
+            shortcut: glyphs.map(|glyphs| Shortcut::parse_glyphs(glyphs).expect("keys")),
+        },
+    );
+    browser.redraw(cx);
+}
+
 fn open_actions(browser: &Browser, cx: &mut TestAppContext) {
     let toggle = PanelMsg::RowActions(RowActionsMsg::Toggle);
     let sent = (browser.handle).update(cx, |view, window, cx| view.panel_msg(toggle, window, cx));
@@ -305,14 +316,10 @@ fn the_list_shows_the_keys_that_work(cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-shift-c");
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("https://example.org"));
-    browser.act(
-        cx,
-        Action::SetShortcut {
-            id: "newTab".into(),
-            shortcut: Shortcut::parse_glyphs(split),
-        },
-    );
-    browser.redraw(cx);
+    rebind(&browser, cx, "openResultInBackground", Some("⇧↩"));
+    assert_eq!(keys(cx, RowAction::OpenInBackground), label("⇧↩"));
+    rebind(&browser, cx, "openResultInBackground", Some(split));
+    assert_eq!(keys(cx, RowAction::OpenInBackground), label(split));
     assert_eq!(keys(cx, RowAction::OpenInSplitView), None);
 }
 
@@ -363,4 +370,94 @@ fn an_empty_bar_shows_no_copy_key_for_another_tab(cx: &mut TestAppContext) {
     });
     assert_eq!((typed.as_str(), first), ("", Some(RowAction::SwitchToTab)));
     assert_eq!(copy, None);
+}
+
+#[gpui::test]
+fn the_actions_shortcut_is_a_remappable_command(cx: &mut TestAppContext) {
+    let browser = bar_with_results(cx);
+    browser.keys(cx, "cmd-k");
+    assert!(!actions_open(&browser, cx), "no key by default");
+    rebind(&browser, cx, "showActions", Some("⌘K"));
+    browser.keys(cx, "cmd-k");
+    assert!(actions_open(&browser, cx));
+    browser.keys(cx, "escape");
+    rebind(&browser, cx, "showActions", Some("⌥⌘J"));
+    browser.keys(cx, "cmd-k");
+    assert!(!actions_open(&browser, cx));
+    browser.keys(cx, "cmd-alt-j");
+    assert!(actions_open(&browser, cx));
+    browser.keys(cx, "escape");
+
+    rebind(&browser, cx, "showActions", None);
+    browser.keys(cx, "cmd-alt-j");
+    browser.keys(cx, "cmd-k");
+    assert!(!actions_open(&browser, cx));
+    assert_eq!(
+        crate::keybindings::hint(&browser.state(), "showActions"),
+        None
+    );
+}
+
+#[gpui::test]
+fn command_k_outside_the_bar_leaves_the_page_its_key(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    rebind(&browser, cx, "showActions", Some("⌘K"));
+    let tabs = browser.tab_count();
+    browser.keys(cx, "cmd-k");
+    assert!(!browser.view(cx, |view| view.panel.is_open()));
+    assert_eq!(browser.tab_count(), tabs);
+}
+
+#[gpui::test]
+fn the_list_opens_under_the_sidebar_address_field(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    rebind(&browser, cx, "showActions", Some("⌘K"));
+    browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
+    browser.new_tab(cx, "https://news.example/story");
+    settle(&browser, cx);
+    browser.keys(cx, "cmd-l");
+    settle(&browser, cx);
+    browser.typed(cx, "example.com");
+    settle(&browser, cx);
+    assert_eq!(
+        browser.view(cx, |view| view.panel.variant),
+        Variant::Dropdown
+    );
+    assert!(browser.bounds(cx, "command-actions").is_none());
+    let tabs = browser.tab_count();
+    browser.keys(cx, "cmd-k");
+    settle(&browser, cx);
+    let list = browser.bounds(cx, "command-row-actions").expect("the list");
+    assert!(list.left() >= gpui::px(0.) && list.top() >= gpui::px(0.));
+    browser.keys(cx, "down");
+    browser.keys(cx, "enter");
+    assert_eq!(browser.tab_count(), tabs + 1);
+}
+
+#[gpui::test]
+fn own_shortcuts_run_on_the_highlighted_result(cx: &mut TestAppContext) {
+    for background in ["⇧↩", "⌘J"] {
+        let browser = bar_with_results(cx);
+        rebind(&browser, cx, "showActions", Some("⌘K"));
+        rebind(&browser, cx, "openResultInBackground", Some(background));
+        let press = if background == "⌘J" {
+            "cmd-j"
+        } else {
+            "shift-enter"
+        };
+        for open_list_first in [false, true] {
+            let (active, tabs) = (browser.active(), browser.tab_count());
+            if !browser.view(cx, |view| view.panel.is_open()) {
+                browser.keys(cx, "cmd-l");
+                browser.typed(cx, "example");
+            }
+            if open_list_first {
+                browser.keys(cx, "cmd-k");
+                assert!(actions_open(&browser, cx));
+            }
+            browser.keys(cx, press);
+            assert_eq!(browser.tab_count(), tabs + 1, "{background}");
+            assert_eq!(browser.active(), active, "{background}");
+        }
+    }
 }

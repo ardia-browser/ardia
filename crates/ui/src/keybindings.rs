@@ -194,7 +194,7 @@ impl MouseShortcutTable {
 
     pub fn of(state: &BrowserState) -> Self {
         Self::new(state.settings.mouse_shortcuts.iter(), |id| {
-            crate::settings::shortcut_rows::has_default(state, id).is_some()
+            crate::settings::shortcut_rows::takes_mouse(state, id)
         })
     }
 
@@ -1906,6 +1906,10 @@ mod tests {
         assert_eq!(contexts_for("closeAllTabs"), &[BROWSER_CONTEXT]);
         assert_eq!(contexts_for("reload"), &[BROWSER_CONTEXT, LITTLE_CONTEXT]);
         assert!(contexts_for("nope").is_empty());
+        assert_eq!(
+            contexts_for("showActions"),
+            &[crate::omnibox::row_actions::KEY_CONTEXT]
+        );
     }
 
     #[test]

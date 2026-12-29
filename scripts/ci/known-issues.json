@@ -19,11 +19,6 @@
       "a_standard_window_snapshots_in_float_at_eight_bits"
     ]
   },
-  "10161": {
-    "tests": [
-      "same_site_titles_for_hundreds_of_tabs_take_milliseconds"
-    ]
-  },
   "11595": {
     "tests": [
       "concurrent_readers_always_find_the_launcher_and_both_version_pointers"

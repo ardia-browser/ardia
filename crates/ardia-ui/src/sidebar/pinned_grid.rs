@@ -857,7 +857,7 @@ fn tile(
             );
             ghost.tile_art = folder_drag
                 .is_none()
-                .then(|| ghost_look::tile_art(&c, &dragged, width));
+                .then(|| ghost_look::tile_art(&c, &dragged, width, joined));
             let folder = folder_drag.as_ref().map(|(folder, members)| {
                 (
                     &folder.id,

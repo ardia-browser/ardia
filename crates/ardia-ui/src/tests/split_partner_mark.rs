@@ -1,10 +1,12 @@
 use ardia_state::actions::GroupPatch;
-use ardia_state::model::TabPin;
+use ardia_state::model::{Orientation, TabPin};
 use ardia_state::splits::SplitSide;
 use ardia_state::{Action, TabId};
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, point, px};
 
-use super::support::{Browser, FRAME, SETTLE_FRAMES, SteppedClock, id_selector as selector};
+use super::support::{
+    Browser, FRAME, SETTLE_FRAMES, SteppedClock, float_the_sidebar, id_selector as selector,
+};
 
 fn play_out(browser: &Browser, cx: &mut TestAppContext) {
     for _ in 0..SETTLE_FRAMES {
@@ -441,5 +443,48 @@ fn a_top_apps_folder_that_holds_the_other_pane_is_marked(cx: &mut TestAppContext
         face(&browser, cx, selector("folder-member", app.as_str())),
         face(&browser, cx, selector("folder-member", other.as_str())),
         "the open folder marks the app that is the other pane"
+    );
+}
+
+#[gpui::test]
+fn a_lifted_tile_of_two_joined_top_apps_takes_no_partner_fill(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tile_pin = TabPin::Tile { folder: None };
+    let first = pinned(&browser, cx, "https://first.test/", tile_pin.clone());
+    let second = pinned(&browser, cx, "https://second.test/", tile_pin);
+    let outside = browser.new_tab(cx, "https://outside.test/");
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![first.clone(), second.clone()],
+            orientation: Orientation::Horizontal,
+        },
+    );
+    browser.settle_rows(cx);
+    float_the_sidebar(&browser, cx);
+
+    let lifted = |focused: &TabId, cx: &mut TestAppContext| {
+        switch_to(&browser, cx, focused);
+        let from = browser.drawn(cx, tile(&second)).center();
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        for lift in [-12., -14.] {
+            let at = from + point(px(0.), px(lift));
+            visual.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+            play_out(&browser, cx);
+        }
+        assert_eq!(&browser.active(), focused, "lifting picks no tab yet");
+        let ghost = wash(&browser, cx, "drag-ghost-tile-look");
+        visual.simulate_mouse_up(from, MouseButton::Left, Modifiers::none());
+        play_out(&browser, cx);
+        ghost
+    };
+
+    let idle = lifted(&outside, cx);
+    assert_eq!(
+        lifted(&first, cx),
+        idle,
+        "the split's frame marks a joined pair, so neither tile is filled"
     );
 }

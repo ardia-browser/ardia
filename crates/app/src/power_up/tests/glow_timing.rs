@@ -1,7 +1,5 @@
 use std::time::{Duration, Instant};
 
-use ui::ntp::power_up::PAGE_SECONDS;
-
 use super::*;
 
 const DISPLAY_TICK: Duration = Duration::from_micros(8_333);
@@ -77,6 +75,14 @@ fn the_intro_shows_every_frame_at_120_hz_and_pauses_through_a_stall() {
         let frame = super::frame_at(&request, display_tick(start, tick)).expect("the intro runs");
         if drawn(&frame) {
             let index = frame_number(frame.time);
+            assert_eq!(
+                frame.page.is_some(),
+                frame.time < PAGE_FADE_START + PAGE_FADE_DURATION
+            );
+            assert_eq!(
+                frame.halo.is_some(),
+                frame.time < HALO_FADE_START + HALO_FADE_DURATION
+            );
             if changes.last().is_none_or(|&(_, last)| last != index) {
                 changes.push((tick, index));
             }
@@ -108,10 +114,7 @@ fn the_intro_shows_every_frame_at_120_hz_and_pauses_through_a_stall() {
         }
     }
     let last = changes.last().map_or(0, |&(_, index)| index);
-    assert!(
-        shader_time(last) >= PAGE_SECONDS,
-        "the intro ended at frame {last}, before {PAGE_SECONDS}s"
-    );
+    assert_eq!(last, frame_number(PAGE_FADE_START + PAGE_FADE_DURATION));
 }
 
 #[test]

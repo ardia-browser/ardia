@@ -33,6 +33,7 @@ no-raw-radius-const crates/ui/src/primitives/favicon.rs::LETTER_TILE_RADIUS a fr
 no-raw-radius-const crates/ui/src/primitives/controls/native_tooltip.rs::NATIVE_TOOLTIP_RADIUS matches the macOS native tooltip it stands in for
 no-raw-radius-const crates/ui/src/sidebar/group_list/folder_art.rs::REAR_CORNER_RADIUS the folder illustration's rear sheet
 no-raw-radius-const crates/ui/src/sidebar/group_list/folder_art.rs::FRONT_CORNER_RADIUS the folder illustration's front sheet
+no-raw-radius-const crates/ui/src/ntp/incognito_eyes.rs::LID_CORNER a point on the drawn Incognito eyes, in the icon's own 16 unit grid
 no-raw-spacing-const crates/ui/src/onboarding/parts.rs::SECTION_GAP an onboarding page distance, beyond the spacing scale
 no-raw-spacing-const crates/ui/src/onboarding/parts.rs::PANE_PAD an onboarding page distance, beyond the spacing scale
 no-raw-spacing-const crates/ui/src/omnibox/view.rs::COMPACT_PAD the command panel's measured geometry

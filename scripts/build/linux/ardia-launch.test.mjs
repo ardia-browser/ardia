@@ -640,6 +640,12 @@ test("a web app entry that runs this engine is moved to the launcher wherever Ch
   for (const path of Object.keys(files)) assert.equal(after[path], webApp("ROOT/lib/ardia/ardia-launch"), path);
 });
 
+test("a web app entry from before the engine was renamed from chrome is moved to the launcher too", REPAIRS, (t) => {
+  const files = Object.fromEntries(ENTRY_FOLDERS.map((folder) => [`${folder}/chrome-abc-Default.desktop`, webApp("ROOT/lib/ardia/chrome")]));
+  const after = repaired(t, files);
+  for (const path of Object.keys(files)) assert.equal(after[path], webApp("ROOT/lib/ardia/ardia-launch"), path);
+});
+
 test("the desktop folder is the one the desktop's settings name", REPAIRS, (t) => {
   const files = { "home/Bureau/chrome-abc-Default.desktop": webApp("ROOT/lib/ardia/ardia") };
   const setup = (root) => entries(root, { "home/.config/user-dirs.dirs": '# comment\nXDG_DESKTOP_DIR="$HOME/Bureau"\n' });
@@ -659,6 +665,8 @@ test("Chrome's, Helium's and another Ardia install's entries of the same name ar
     "data/applications/chrome-ghi-Default.desktop": webApp("/tmp/.mount_heliumAbC123/opt/helium/helium"),
     "data/applications/chrome-jkl-Default.desktop": webApp("ROOT/other/lib/ardia/ardia"),
     "data/applications/chrome-mno-Default.desktop": webApp("ROOT/lib/ardia/ardia-nightly"),
+    "data/applications/chrome-pqr-Default.desktop": webApp("ROOT/other/lib/ardia/chrome"),
+    "data/applications/chrome-stu-Default.desktop": webApp("ROOT/lib/ardia/chrome-sandbox"),
     "data/applications/ardia-mine.desktop": webApp("ROOT/lib/ardia/ardia"),
   };
   const after = repaired(t, files);
@@ -666,12 +674,14 @@ test("Chrome's, Helium's and another Ardia install's entries of the same name ar
 });
 
 test("an entry left naming a gone AppImage mount is moved to the AppImage, by an AppImage only", REPAIRS, (t) => {
-  const gone = "/tmp/.mount_Ardia-gOnE42/lib/ardia/ardia";
   const path = "data/applications/chrome-abc-Default.desktop";
   const env = { APPIMAGE: "ROOT/My Apps/Ardia 100%.AppImage", APPDIR: "ROOT" };
-  assert.equal(repaired(t, { [path]: webApp(gone) }, { env })[path], webApp('"ROOT/My Apps/Ardia 100%%.AppImage"'));
-  assert.equal(repaired(t, { [path]: webApp(`"/tmp/.mount_Ardia gOnE42/lib/ardia/ardia"`) }, { env })[path], webApp('"ROOT/My Apps/Ardia 100%%.AppImage"'));
-  assert.equal(repaired(t, { [path]: webApp(gone) })[path], webApp(gone));
+  for (const engine of ["ardia", "chrome"]) {
+    const gone = `/tmp/.mount_Ardia-gOnE42/lib/ardia/${engine}`;
+    assert.equal(repaired(t, { [path]: webApp(gone) }, { env })[path], webApp('"ROOT/My Apps/Ardia 100%%.AppImage"'), engine);
+    assert.equal(repaired(t, { [path]: webApp(`"/tmp/.mount_Ardia gOnE42/lib/ardia/${engine}"`) }, { env })[path], webApp('"ROOT/My Apps/Ardia 100%%.AppImage"'), engine);
+    assert.equal(repaired(t, { [path]: webApp(gone) })[path], webApp(gone), engine);
+  }
 });
 
 test("an AppImage path is written into an entry the way Chromium writes it", REPAIRS, (t) => {

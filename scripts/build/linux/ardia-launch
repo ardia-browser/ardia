@@ -368,7 +368,7 @@ desktop_argument() {
 
 repair_web_app_entries() {
   local config_home=${XDG_CONFIG_HOME:-} data_home=${XDG_DATA_HOME:-} desktop="${HOME:-}/Desktop"
-  local engine command entry line lines index value token program changed draft
+  local engine shim command entry line lines index value token program changed draft
   [[ "$config_home" == /* ]] || config_home="${HOME:-}/.config"
   [[ "$data_home" == /* ]] || data_home="${HOME:-}/.local/share"
   if [[ -r "$config_home/user-dirs.dirs" ]]; then
@@ -381,6 +381,7 @@ repair_web_app_entries() {
     done < "$config_home/user-dirs.dirs"
   fi
   engine=$(desktop_argument "$browser")
+  shim=$(desktop_argument "$here/chrome")
   command=$(desktop_argument "$CHROME_WRAPPER")
   for entry in "$data_home"/applications/chrome-*.desktop "$config_home"/autostart/chrome-*.desktop "$desktop"/chrome-*.desktop; do
     [[ -f "$entry" && ! -L "$entry" && -O "$entry" && -w "$entry" ]] || continue
@@ -391,6 +392,8 @@ repair_web_app_entries() {
       value=${lines[index]#Exec=}
       if [[ "$value" == "$engine"[$' \n']* ]]; then
         token=$engine
+      elif [[ "$value" == "$shim"[$' \n']* ]]; then
+        token=$shim
       else
         if [[ "$value" == \"* ]]; then
           program=${value:1}
@@ -400,7 +403,7 @@ repair_web_app_entries() {
           program=${value%%[$' \n']*}
           token=$program
         fi
-        [[ "${APPIMAGE:-}" == /* && "$program" == /*/.mount_*/lib/ardia/ardia && ! -e "$program" ]] ||
+        [[ "${APPIMAGE:-}" == /* && ( "$program" == /*/.mount_*/lib/ardia/ardia || "$program" == /*/.mount_*/lib/ardia/chrome ) && ! -e "$program" ]] ||
           [[ -n "$nix_package" && "$token" != "$command" &&
             ( "$program" == /nix/store/*-ardia-*/lib/ardia/ardia || "$program" == /nix/store/*-ardia-*/bin/ardia ) ]] || continue
       fi

@@ -1925,23 +1925,16 @@ pub fn extension_candidates(list: &crate::host_data::ExtensionList) -> Vec<Exten
         .collect()
 }
 
-fn row_identity(row: &Suggestion) -> String {
-    match row {
-        Suggestion::Page {
-            tab_id: Some(tab), ..
-        } => format!("tab:{}", tab.as_str()),
-        _ => row.key(),
-    }
-}
-
 pub fn held_key(items: &[Suggestion], selected: usize, typed: &str) -> Option<String> {
     let current = items.get(selected)?;
-    (selected > 0 || typed.trim().is_empty()).then(|| row_identity(current))
+    (selected > 0 || typed.trim().is_empty()).then(|| row_actions::row_identity(current))
 }
 
 pub fn held_index(items: &[Suggestion], held: Option<&str>) -> Option<usize> {
     let key = held?;
-    items.iter().position(|s| row_identity(s) == key)
+    items
+        .iter()
+        .position(|s| row_actions::row_identity(s) == key)
 }
 
 pub fn is_bookmarklet(url: &str) -> bool {

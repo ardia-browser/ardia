@@ -7,7 +7,7 @@ use ardia_state::windows::NewTabTarget;
 
 use gpui::{Context, Window};
 
-use super::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg, row_identity};
+use super::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg};
 use crate::primitives::icons::Icon;
 use crate::primitives::text_input::{InputEvent, SubmitKind};
 use crate::window::browser_window::BrowserWindowView;
@@ -96,6 +96,18 @@ pub fn actions_for(row: &Suggestion, can_split: bool) -> Vec<RowAction> {
         .chain(can_split.then_some(RowAction::OpenInSplitView))
         .chain([RowAction::CopyUrl])
         .collect()
+}
+
+pub(super) fn row_identity(row: &Suggestion) -> String {
+    match row {
+        Suggestion::Page {
+            tab_id: Some(tab), ..
+        } => format!("tab:{}", tab.as_str()),
+        Suggestion::Provider {
+            provider_id, url, ..
+        } => format!("provider:{provider_id}:{url}"),
+        _ => row.key(),
+    }
 }
 
 impl CommandPanel {
@@ -377,7 +389,28 @@ mod tests {
         RowAction::CopyUrl,
     ];
 
-    fn row_sets() -> [Vec<Suggestion>; 5] {
+    fn provider(url: &str) -> Suggestion {
+        Suggestion::Provider {
+            provider_id: "docs".into(),
+            provider: "Docs".into(),
+            title: "guide".into(),
+            url: url.into(),
+            subtitle: None,
+            icon: None,
+        }
+    }
+
+    #[test]
+    fn provider_results_on_one_page_stay_apart() {
+        let rows = [
+            provider("https://docs.example/guide"),
+            provider("https://docs.example/guide#install"),
+        ];
+        let held = super::super::held_key(&rows, 1, "guide");
+        assert_eq!(super::super::held_index(&rows, held.as_deref()), Some(1));
+    }
+
+    fn row_sets() -> [Vec<Suggestion>; 6] {
         let (first, tab) = (
             page("https://a.example/", false),
             page("https://b.example/", true),
@@ -402,6 +435,10 @@ mod tests {
             vec![same_page, tab, first.clone()],
             vec![first],
             vec![command],
+            vec![
+                provider("https://docs.example/guide"),
+                provider("https://docs.example/guide#install"),
+            ],
             Vec::new(),
         ]
     }

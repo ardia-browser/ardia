@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from document_host_fixture import ROOT, SOURCES, PRELUDE, WRITER, close_invoke, host_methods, values
+from support import method
 
 
 SUPPORT = r'''
@@ -127,6 +128,12 @@ int main(int argc, char** argv) {
       assert(!host.native.widget.IsClosed());
       Drain(); assert(host.native.widget.IsClosed() && replies == 2);
     }
+  }
+  if (mode == "headless") {
+    headless_run = true;
+    ShellHostView host; host.handler.authorized = false; host.ArmWindowClose();
+    host.native.widget.Close();
+    assert(host.native.widget.IsClosed() && host.events.empty());
   }
   if (mode == "races") {
     ShellHostView host; Watch(host); host.ArmWindowClose();
@@ -521,6 +528,17 @@ class DocumentCloseTests(unittest.TestCase):
 
     def test_drain_transition_is_authenticated_idempotent_and_rejects_stale_identity(self):
         self.run_mode('transition')
+
+    def test_a_headless_window_closes_without_the_shell(self):
+        self.run_mode('headless')
+
+    def test_a_headless_run_leaves_closing_and_quitting_to_chromium(self):
+        host = (ROOT / 'src/ardia/linux/ac_linux_host.cc').read_text()
+        start = method(host, 'void StartLinuxHost()')
+        self.assertIn('if (!browser || HeadlessRun()) return false;', start)
+        hooks = method(start, 'if (!HeadlessRun())')
+        self.assertIn('g_ardia_linux_close_hooks = {', hooks)
+        self.assertIn('SetLinuxQuitAsksAboutDownloads(true);', hooks)
 
     def test_seal_requires_the_draining_phase(self):
         self.run_mode('seal-gate')

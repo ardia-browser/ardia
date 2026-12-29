@@ -32,7 +32,7 @@ function changedLines(cwd = process.cwd(), base = process.env.ARDIA_DESIGN_BASE,
   for (const path of git("ls-files", "-z", "--others", "--exclude-standard", "--", ui).split("\0")) {
     if (path) files.set(path, [[0, Infinity]]);
   }
-  const diff = git("-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0", base, "--", ui);
+  const diff = git("-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", base, "--", ui);
   let ranges;
   for (const line of diff.split("\n")) {
     if (line.startsWith("+++ b/")) {

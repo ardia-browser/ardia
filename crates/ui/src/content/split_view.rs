@@ -1912,6 +1912,10 @@ mod tests {
                     let p = place_held_pane(s.x, loc(s), nat.x, loc(nat), ras);
                     let nw_d = ras.snap_pane(0., 0., nat.w).1;
                     assert!(p.vp_width == nw_d && p.vis_right - p.vis_left <= p.vp_width);
+                    let edges = (ras.device_dots(raw.x), ras.device_dots(raw.right()));
+                    if edges.1 - edges.0 <= nw_d {
+                        assert_eq!((p.vis_left, p.vis_right), edges, "{spec:?} {raw:?}");
+                    }
                     for split in &splits {
                         let pg = quantize_held_card(raw, nat, Some(split), gap, ras);
                         let held = crate::content::held_viewport::held_split_at(

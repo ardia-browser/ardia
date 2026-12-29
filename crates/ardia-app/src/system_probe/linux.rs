@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 use crate::platform::linux_login::{
     linux_autostart_dir, linux_is_flatpak, linux_login_executable, linux_login_item_in,
@@ -59,7 +59,7 @@ fn search_path() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
 }
 
-static SAVED_ENTRY: Once = Once::new();
+static SAVED_ENTRY: nix::SavedEntry = nix::SavedEntry::new();
 
 fn repair_saved_entry(autostart: &Path) {
     if let Some(package) = crate::control_peer::remembered_executable().and_then(nix::package) {
@@ -74,7 +74,7 @@ pub fn login_item() -> LoginItem {
     let Some(dir) = autostart_dir() else {
         return LoginItem::NotRegistered;
     };
-    SAVED_ENTRY.call_once(|| repair_saved_entry(&dir));
+    SAVED_ENTRY.move_once(|| repair_saved_entry(&dir));
     let Some(exe) = resolved_executable() else {
         return LoginItem::NotFound;
     };
@@ -94,15 +94,16 @@ pub fn set_open_at_login(on: bool) -> bool {
         log::warn!("open-at-login: no XDG_CONFIG_HOME or HOME available");
         return false;
     };
-    SAVED_ENTRY.call_once(|| {});
-    if !on {
-        return linux_set_open_at_login_in(&dir, Path::new(""), false);
-    }
-    let Some(exe) = resolved_executable() else {
-        log::warn!("open-at-login: couldn't resolve current executable");
-        return false;
-    };
-    linux_set_open_at_login_in(&dir, &exe, true)
+    SAVED_ENTRY.switch(|| {
+        if !on {
+            return linux_set_open_at_login_in(&dir, Path::new(""), false);
+        }
+        let Some(exe) = resolved_executable() else {
+            log::warn!("open-at-login: couldn't resolve current executable");
+            return false;
+        };
+        linux_set_open_at_login_in(&dir, &exe, true)
+    })
 }
 
 #[test]

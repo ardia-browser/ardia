@@ -807,3 +807,43 @@ fn revealed_copy_and_site_controls_sit_right_of_the_pinned_extensions(cx: &mut T
         "Always show keeps its own order"
     );
 }
+
+#[gpui::test]
+fn an_extension_dragged_in_the_revealed_sidebar_field_drops_where_it_was_aimed(
+    cx: &mut TestAppContext,
+) {
+    let sharing = sharing_on("sidebar-field-extension-drag");
+    let pins = ["a", "b"].into_iter().enumerate();
+    let pins = pins.map(|(index, id)| ExtensionItem {
+        pinned_index: Some(index as u32),
+        ..pinned(id)
+    });
+    let browser = Browser::open_with(cx, |host| host.set_extensions(pins.collect()));
+    setting(&browser, cx, "addressBar", "sidebar");
+    browser.patch(
+        cx,
+        state::settings::SettingsPatch::new().set("sidebarWidth", 300.0),
+    );
+    browser.new_tab(cx, "https://example.com/");
+    browser.redraw(cx);
+    point_at(&browser, cx, "arc-address-actions");
+    let row = browser.drawn(cx, "sidebar-field-extensions");
+    let from = browser.drawn(cx, "toolbar-action:b").center();
+    let to = browser.drawn(cx, "toolbar-action:a").center();
+    let _ = sharing.taken();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+    for step in 1..=8 {
+        let x = from.x + (to.x - from.x) * (step as f32 / 8.0);
+        let at = gpui::point(x, from.y);
+        visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), Modifiers::none());
+    }
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(browser.drawn(cx, "sidebar-field-extensions"), row);
+    assert!(browser.bounds(cx, "field-site-trailing").is_some());
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
+}

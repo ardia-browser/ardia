@@ -15,13 +15,6 @@ pub use profile_patch::ProfilePatch;
 mod new_tab;
 pub use new_tab::NewTab;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProfileLane {
-    List(Option<GroupId>),
-    Row,
-    Tile,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     OpenWindow {

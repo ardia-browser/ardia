@@ -70,7 +70,7 @@ mod window_ops;
 mod window_placement;
 
 use crate::omnibox::url::same_page;
-pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch};
+pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfilePatch};
 pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, DownloadChange, Topics};
 use changes::{push_unique, push_unique_tracked};
@@ -80,6 +80,7 @@ pub use pin_homes::{
     address_form, away_from_home, keeps_last_page, left_home, left_pinned_page,
     reopens_at_pinned_url, same_address, went_on_in,
 };
+pub use profile_moves::ProfileLane;
 use shown_counts::shown_change_counts;
 use top_app_mirror::WindowRestore;
 pub(crate) use window_ops::{HistoryPageLookup, parked_tab_snapshot_with};

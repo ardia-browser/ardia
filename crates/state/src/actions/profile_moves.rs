@@ -1,6 +1,13 @@
 use super::*;
 use crate::downloads::engine_profile_of_folder;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProfileLane {
+    List(Option<GroupId>),
+    Row,
+    Tile,
+}
+
 type Arrivals = HashMap<(WindowId, u8), TabId>;
 
 impl Tx<'_> {

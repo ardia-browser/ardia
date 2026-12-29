@@ -1,6 +1,6 @@
 # Engine pool: one engine per profile, started on demand
 
-Status: the pool exists in `crates/ardia-engine-ipc/src/pool.rs`; nothing in the app uses it yet. Issue: #17733. Part of
+Status: the pool exists in `crates/engine-ipc/src/pool.rs`; nothing in the app uses it yet. Issue: #17733. Part of
 the out-of-process engine ([out-of-process-architecture.md](out-of-process-architecture.md), #12430).
 
 `EngineHost` supervises one engine, and the pool decides how many hosts there are. Today Incognito is an off-the-record
@@ -20,11 +20,12 @@ profile inside the regular profile's engine; the pool gives each Incognito sessi
   Engines in use may go over the cap: a window never loses its pages to save memory.
 - **Incognito.** Closing the session stops its engine at once. A closed session can't be reopened; the next Incognito
   window gets a new `SessionId`. An open session is never stopped for memory, because its cookies exist nowhere else.
-- **One engine per profile folder.** A profile demanded again while its old engine is still stopping waits until the
-  old host has finished its teardown, then starts. A failed kill is only logged today, so the pool can't see it. Fix
-  that before the app uses the pool (#17782).
+- **One engine per profile folder.** A profile demanded again while its old engine is still stopping, or after that
+  engine failed on its own, waits until the old process tree is confirmed gone, then starts. If it can't be confirmed,
+  the pool reports `TeardownFailed` and the profile stays closed. The keeper keeps trying while the pool exists, and
+  the profile starts once the tree is gone.
 
-These follow what the app does today (`crates/ardia-app/src/idle_profiles.rs`): shown and held profiles stay loaded,
+These follow what the app does today (`crates/app/src/idle_profiles.rs`): shown and held profiles stay loaded,
 Incognito is not unloaded, and turning Memory Saver off turns unloading off. That code also never unloads the personal
 profile, or the only profile. The caller keeps both rules by leaving those profiles in use.
 
@@ -37,11 +38,20 @@ serial the pool never reuses. Every `PoolEvent` carries its lease, so (lease, ep
 
 `EngineHost::shutdown` joins its supervisor, which may wait `shutdown_grace_ms` for the engine to exit. Each engine
 therefore has a keeper thread that owns its host (`pool/keeper.rs`). To stop an engine the pool drops the keeper's
-channel. The keeper then shuts the host down, which kills and reaps the process tree, and reports back. `pump` picks
-that up without waiting. The `engine-ipc-client-blocking` ast-grep rule covers `pool.rs` and `pool/plan.rs`.
+channel. The keeper then shuts the host down, which kills and reaps the process tree, and reports the outcome. `pump`
+picks that up without waiting. The `engine-ipc-client-blocking` ast-grep rule covers `pool.rs` and `pool/plan.rs`.
 
 An engine being stopped still uses memory for up to `shutdown_grace_ms`, so for that time there can be more processes
-than `max_live_engines`. Before the app quits it calls `shutdown` and keeps calling `pump` until `is_drained`.
+than `max_live_engines`.
+
+**Quitting.** Before the app quits it calls `shutdown` and keeps calling `pump` until one of these is true:
+
+- `is_drained()`: every engine is confirmed gone.
+- The app's own deadline has passed. Set it above `shutdown_grace_ms` plus the 5 s a teardown may take.
+
+The deadline is required. An engine that reported `TeardownFailed` keeps `is_drained()` false until its processes are
+gone, which may be never. That event alone is no reason to quit, because other engines may still be stopping. At the
+deadline the app drops the pool. Each keeper that is retrying then tries one last kill and ends, within about 250 ms.
 
 ## Calling it
 
@@ -49,7 +59,9 @@ than `max_live_engines`. Before the app quits it calls `shutdown` and keeps call
   waiting. Idle profiles are also checked there, so an idle app still needs a slow timer.
 - After `Started`, send the profile's tabs to `client(lease)`. It returns `None` when that engine has already been
   replaced; its successor has its own `Started`.
-- After `Failed`, show the engine error page. The next `demand` tries again.
+- After `Failed`, show the engine error page. The next `demand` tries again once the failed engine's processes are gone.
+- After `TeardownFailed`, tell the person the profile can't reopen yet. `Started` follows if it was demanded and its old
+  processes end.
 - `now_ms` is any clock that never goes backwards.
 - The launch closure runs on the calling thread and must not block. It gives every key its own data folder.
 
@@ -68,6 +80,9 @@ once for both checkers.
 | `a_closed_private_session_never_starts_an_engine_again` | No input revives a closed session. |
 | `shutdown_stops_every_engine` | From any state, shutdown stops every engine and the pool drains. |
 | `a_closing_pool_never_starts_an_engine_again` | No input starts an engine after shutdown. |
+
+CI runs the crate's proofs in two parts, `engine-ipc-pool` (the four slowest pool proofs) and `engine-ipc` (every other
+one), listed in `scripts/ci/kani-suites.json`.
 
 - `cargo test` walks every reachable state of the same pool for each cap from 0 to 3, with and without idle eviction.
 - `tests/engine_pool.rs` runs real child processes: a killed engine leaves the others' processes running, closed and

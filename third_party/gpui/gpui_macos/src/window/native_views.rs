@@ -2397,7 +2397,8 @@ fn is_full_bounds_sublayer(sublayer: &AnyObject, parent_bounds: NSRect) -> bool 
     let within_drift = |a: f64, b: f64| (a - b).abs() <= MAX_AUTORESIZING_DRIFT;
     let matches_parent = within_drift(frame.origin.x, parent_bounds.origin.x)
         && within_drift(frame.origin.y, parent_bounds.origin.y)
-        && frame.size == parent_bounds.size;
+        && frame.size.width >= parent_bounds.size.width
+        && frame.size.height >= parent_bounds.size.height;
     if matches_parent {
         mark_full_bounds(sublayer);
     }
@@ -3318,6 +3319,12 @@ pub(super) unsafe fn route_send_event(
             return call_super();
         };
         reclaim_root_input_before_key_down(&window_state, this, event);
+        let interrupt = || {
+            pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+        };
+        if crate::fast::input_mode_key::taken_from_native_text(this, event, interrupt) {
+            return;
+        }
         if let Some(key_down) = key_down_for_native_view(&window_state, this, event) {
             let key_code: u16 = msg_send![event, keyCode];
             if native_editor_accepts_option(this, &key_down) {
@@ -3780,7 +3787,10 @@ fn pass_key_down_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, key_down: Key
 }
 
 /// Dispatches input in GPUI, and returns whether GPUI used it.
-fn pass_input_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, input: PlatformInput) -> bool {
+pub(super) fn pass_input_to_gpui(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    input: PlatformInput,
+) -> bool {
     let Some(mut callback) = window_state.lock().event_callback.take() else {
         return false;
     };
@@ -5572,6 +5582,57 @@ mod tests {
                 let unflipped_after: NSRect = msg_send![&*unflipped, frame];
                 assert_ne!(unflipped_after, next, "step {step}");
             }
+        }
+    }
+
+    #[test]
+    fn a_page_stays_in_place_through_full_screen_at_every_frame_and_interface_scale() {
+        let full = [1496., 967.];
+        let mut rounded = 0;
+        for frame in 0..=12 {
+            for percent in (80..=150).step_by(5) {
+                for toolbar in [36., 40., 44., 52.] {
+                    let scale = f64::from(percent) / 100.;
+                    let inset = f64::from(frame) * scale;
+                    let small = [full[0] - 2. * inset, full[1] - toolbar * scale - inset];
+                    rounded += usize::from(page_layer_follows(small, full));
+                    for backing in [1., 2., 3.] {
+                        let snapped = small.map(|side: f64| (side * backing).round() / backing);
+                        rounded += usize::from(page_layer_follows(snapped, full));
+                    }
+                }
+            }
+        }
+        assert!(
+            rounded > 1000,
+            "Core Animation rounded only {rounded} layers, so this test no longer shows the drift"
+        );
+    }
+
+    fn page_layer_follows(small: [f64; 2], full: [f64; 2]) -> bool {
+        let rect = |[width, height]: [f64; 2]| {
+            NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height))
+        };
+        unsafe {
+            let root: Retained<AnyObject> = msg_send![class!(CALayer), layer];
+            let page = chromium_flipped_layer(rect([0., 0.]));
+            let _: () = msg_send![&*root, addSublayer: &*page];
+            let _: () = msg_send![&*root, setBounds: rect(small)];
+            let first: NSRect = msg_send![&*page, frame];
+            for (step, size) in [small, full, small, full, small, full, small]
+                .into_iter()
+                .enumerate()
+            {
+                let _: () = msg_send![&*root, setBounds: rect(size)];
+                assert!(install_full_size_sublayer_fit(&root));
+                let shown: NSRect = msg_send![&*page, frame];
+                assert_eq!(
+                    shown,
+                    rect(size),
+                    "step {step} between {small:?} and {full:?}"
+                );
+            }
+            first != rect(small)
         }
     }
 

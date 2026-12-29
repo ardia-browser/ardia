@@ -74,6 +74,9 @@ mod catch_panic_tests;
 mod control_click;
 #[cfg(test)]
 mod drag_frame_tests;
+pub(crate) mod drop_answer;
+#[cfg(test)]
+mod drop_answer_tests;
 #[allow(missing_docs, clippy::missing_safety_doc)]
 mod external_surface;
 mod frame_shown;
@@ -91,8 +94,9 @@ mod visual_effect;
 pub use a11y::A11ySubtreeBuilder;
 pub use control_click::ControlClick;
 pub use external_surface::{
-    DmaBufPlane, ExternalSurface, ExternalSurfaceFrame, ExternalSurfaceHandle, ExternalSurfaceSlot,
-    ExternalSurfaceView, PlatformExternalSurface,
+    DmaBufPlane, ExternalSurface, ExternalSurfaceBackoff, ExternalSurfaceFrame,
+    ExternalSurfaceHandle, ExternalSurfaceSlot, ExternalSurfaceView, PlatformExternalSurface,
+    UnsupportedExternalSurface,
 };
 pub use liquid_glass::{PaintGlassSurface, PaintLiquidGlass};
 pub use native_view::NativeViewInputStep;
@@ -2757,6 +2761,7 @@ pub struct Window {
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
     pub(crate) default_prevented: bool,
+    pub(crate) drop_answer: Option<bool>,
     pub(crate) mouse_position: Point<Pixels>,
     pub(crate) mouse_hit_test: HitTest,
     pointer_exited: bool,
@@ -3403,7 +3408,7 @@ impl Window {
             }
             let initial_tree = accesskit::TreeUpdate {
                 nodes: vec![(ROOT_NODE_ID, initial_root_node)],
-                tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
+                tree: Some(accesskit::TreeInfo::new(ROOT_NODE_ID)),
                 tree_id: accesskit::TreeId::ROOT,
                 focus: ROOT_NODE_ID,
             };
@@ -4174,6 +4179,7 @@ impl Window {
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
             default_prevented: true,
+            drop_answer: None,
             mouse_position,
             mouse_hit_test: HitTest::default(),
             pointer_exited: false,
@@ -5032,6 +5038,12 @@ impl Window {
             self.next_frame_origin
                 .set(Some(std::panic::Location::caller()));
         }
+        self.watch_next_frame(callback);
+    }
+
+    #[allow(missing_docs)]
+    #[track_caller]
+    pub fn watch_next_frame(&self, callback: impl FnOnce(&mut Window, &mut App) + 'static) {
         #[cfg(any(test, feature = "test-support"))]
         {
             let site = std::panic::Location::caller();
@@ -5074,6 +5086,11 @@ impl Window {
     #[allow(missing_docs)]
     pub fn redraw_this_turn(&mut self) {
         self.request_redraw();
+        self.platform_window.draw_with_next_commit();
+    }
+
+    #[allow(missing_docs)]
+    pub fn serve_frame_this_turn(&self) {
         self.platform_window.draw_with_next_commit();
     }
 
@@ -5164,9 +5181,14 @@ impl Window {
     #[allow(missing_docs)]
     #[track_caller]
     pub fn request_interactive_frame(&self) {
+        self.continue_interactive_motion();
+        self.request_animation_frame();
+    }
+
+    #[allow(missing_docs)]
+    pub fn continue_interactive_motion(&self) {
         self.platform_window.continue_gesture_motion();
         self.hold_interactive_motion();
-        self.request_animation_frame();
     }
 
     #[allow(missing_docs)]
@@ -10749,6 +10771,9 @@ impl Window {
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
 
+        let drop_moment = drop_answer::DropMoment::of(&event);
+        self.drop_answer = None;
+
         let replayed_drag = self.pointer_exited && self.replays_last_drag(&event);
         self.note_drag_move(&event);
 
@@ -10900,6 +10925,7 @@ impl Window {
         crate::fast::dependencies::AmbientInput::stamp_changes(ambient, self, cx);
         crate::fast::layers::input::before_dispatch(self, cx, &event);
 
+        let own_drag = drop_moment.is_some() && self.carries_own_drag(cx);
         let native_target = crate::fast::composition::event_target(self, &event);
         if native_target.is_some()
             && matches!(
@@ -10957,8 +10983,16 @@ impl Window {
         #[cfg(feature = "profiler")]
         self.window_profiler.end_input(caused_invalidation);
 
+        if drop_moment == Some(drop_answer::DropMoment::Over) && !own_drag {
+            self.ask_for_drop(cx);
+        }
+        let propagate = match drop_moment {
+            Some(_) => !own_drag && self.drop_answer != Some(true),
+            None => cx.propagate_event,
+        };
+
         DispatchEventResult {
-            propagate: cx.propagate_event,
+            propagate,
             default_prevented: self.default_prevented,
             invalidated: caused_invalidation,
         }
@@ -12432,12 +12466,23 @@ impl Window {
         action: accesskit::Action,
         cx: &mut App,
     ) {
+        self.perform_a11y_action_with_data_for_tests(node, action, None, cx);
+    }
+
+    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
+    pub fn perform_a11y_action_with_data_for_tests(
+        &mut self,
+        node: accesskit::NodeId,
+        action: accesskit::Action,
+        data: Option<accesskit::ActionData>,
+        cx: &mut App,
+    ) {
         self.handle_a11y_action(
             accesskit::ActionRequest {
                 action,
                 target_tree: accesskit::TreeId::ROOT,
                 target_node: node,
-                data: None,
+                data,
             },
             cx,
         );
@@ -14029,6 +14074,46 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_frame_names_what_asked_for_it_and_never_what_only_watches_it(cx: &mut TestAppContext) {
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let window = cx.add_window(|_, _| EmptyView);
+        let platform = cx.test_window(window.into());
+        platform.simulate_frame_request(RequestFrameOptions::default());
+        let origins = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = window
+            .update(cx, |_, window, _| {
+                let origins = origins.clone();
+                window.on_frame_activity(move |event, _, _| {
+                    origins
+                        .borrow_mut()
+                        .extend(event.map(|event| event.origin.map(|site| site.line())));
+                })
+            })
+            .expect("window");
+        let watched = Rc::new(Cell::new(0));
+        let mut asked_at = None;
+        for asks in [false, true] {
+            window
+                .update(cx, |_, window, _| {
+                    let watched = watched.clone();
+                    window.watch_next_frame(move |_, _| watched.set(watched.get() + 1));
+                    if asks {
+                        asked_at = Some(line!() + 1);
+                        window.on_next_frame(|_, _| {});
+                    }
+                    window.refresh();
+                })
+                .expect("window");
+            platform.simulate_frame_request(RequestFrameOptions {
+                require_presentation: true,
+                ..Default::default()
+            });
+        }
+        assert_eq!(watched.get(), 2);
+        assert_eq!(origins.borrow().as_slice(), &[None, asked_at]);
+    }
+
+    #[gpui::test]
     fn frame_activity_ends_once_when_the_platform_stops_retrying(cx: &mut TestAppContext) {
         cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
         let window = cx.add_window(|_, _| EmptyView);
@@ -14089,6 +14174,7 @@ mod tests {
                         event.work,
                     ));
                 });
+                window.presentation_retry = None;
                 window.unpresented_frame = Some(draw);
                 window.report_frame_attempt(true, None, start..at(42), None, cx);
                 window.unpresented_frame = Some(draw);
@@ -14877,6 +14963,18 @@ mod tests {
             })
             .unwrap();
         assert!(refreshing, "draw_this_turn still refreshes every view");
+
+        cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.test_window(any).take_commit_draw_requests();
+        let dirty = cx
+            .update_window(any, |_, window, _| {
+                window.serve_frame_this_turn();
+                window.invalidator.is_dirty()
+            })
+            .unwrap();
+        assert!(!dirty, "a frame that is only served draws nothing new");
+        assert_eq!(cx.test_window(any).take_commit_draw_requests(), 1);
     }
 
     #[gpui::test]

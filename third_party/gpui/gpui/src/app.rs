@@ -2393,7 +2393,7 @@ impl App {
         self.power_mode = power_mode;
     }
 
-    /// Writes data to the platform clipboard. Returns whether it is there now.
+    #[allow(missing_docs)]
     pub fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
         match &self.private_clipboard {
             Some(private) => {
@@ -3724,6 +3724,13 @@ impl App {
         };
         self.active_drag = Some(drag);
         true
+    }
+
+    pub(crate) fn restored_platform_drag(&self, source_window: WindowId) -> bool {
+        self.platform_owned_drag.as_ref().is_some_and(|drag| {
+            drag.source_window == source_window
+                && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
+        })
     }
 
     pub(crate) fn hand_restored_drag_to_platform(&mut self, source_window: WindowId) -> bool {

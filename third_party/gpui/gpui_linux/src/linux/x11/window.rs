@@ -3,11 +3,12 @@ use x11rb::connection::RequestConnection;
 
 use crate::linux::{X11ClientStatePtr, open_pickers::OpenPickers};
 use gpui::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
-    Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, Size,
-    Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError, px,
+    AnyWindowHandle, Bounds, Decorations, DevicePixels, FileDropEvent, ForegroundExecutor,
+    GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    ResizeEdge, ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
+    popup::PopupNotSupportedError, px,
 };
 use gpui_wgpu::{CompositorGpuHint, DeviceRecovery, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
@@ -49,12 +50,13 @@ x11rb::atom_manager! {
         XdndTypeList,
         XdndActionCopy,
         TextUriList: b"text/uri-list",
+        MozUrl: b"text/x-moz-url",
+        INCR,
         UTF8_STRING,
         TEXT,
         STRING,
         TEXT_PLAIN_UTF8: b"text/plain;charset=utf-8",
         TEXT_PLAIN: b"text/plain",
-        XDND_DATA,
         WM_PROTOCOLS,
         WM_DELETE_WINDOW,
         WM_CHANGE_STATE,
@@ -1463,6 +1465,19 @@ impl X11WindowStatePtr {
         }
     }
 
+    #[must_use]
+    pub(crate) fn takes_file_drop(&self, event: FileDropEvent) -> bool {
+        if self.is_blocked() {
+            return false;
+        }
+        let Some(mut callback) = self.callbacks.borrow_mut().input.take() else {
+            return false;
+        };
+        let result = callback(PlatformInput::FileDrop(event));
+        self.callbacks.borrow_mut().input = Some(callback);
+        !result.propagate
+    }
+
     pub fn handle_input(&self, input: PlatformInput) {
         if self.is_blocked() {
             return;
@@ -2283,6 +2298,10 @@ impl PlatformWindow for X11Window {
         view: NonNull<c_void>,
     ) -> Option<Box<dyn std::any::Any>> {
         self.0.native_views.attach(id, view)
+    }
+
+    fn native_view_frame_shown(&self, id: gpui::NativeViewId) -> Option<bool> {
+        self.0.native_views.frame_shown(id)
     }
 
     fn leave_keys_to_pointer(&self, leaves: bool) {

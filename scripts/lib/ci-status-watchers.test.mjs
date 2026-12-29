@@ -55,7 +55,7 @@ test("it refuses anything but a folder scratchFolder made in the temp folder", a
 test("it picks this folder's ci-status watcher and readers and nothing else", () => {
   const folder = "/tmp/x-abc123";
   const row = (pid, args, rest = {}) => ({ pid, ppid: 1, pgid: pid, uid: 501, started: "Tue Dec 22 23:12:04 2026", args, ...rest });
-  const watcher = `/usr/bin/python3 ${folder}/repo/scripts/agent/ci-status --serve`;
+  const watcher = `/usr/bin/python3 ${folder}/repo/scripts/dev/agent/ci-status --serve`;
   const picked = (rows, before = []) => watchersIn(folder, rows, new Set(before), 900, 501).map(({ pid }) => pid);
   assert.deepEqual(picked([row(10, watcher), row(11, `python3 ${folder}/ci-status --serve`), row(12, `/Library/Python.app/Contents/MacOS/Python ${folder}/ci-status --serve`), row(13, `/usr/bin/python3 ${folder}/ci-status --run 5 --wait`)]), [10, 11, 12, 13]);
   for (const args of [
@@ -65,7 +65,7 @@ test("it picks this folder's ci-status watcher and readers and nothing else", ()
     `/usr/bin/python3 ${folder}4/ci-status --serve`,
     `/usr/bin/python3 /elsewhere${folder}/ci-status --serve`,
     `/usr/bin/python3 ${folder}/not-ci-status --serve`,
-    `/usr/bin/python3 /home/me/ardia/scripts/agent/ci-status --serve`,
+    `/usr/bin/python3 /home/me/ardia/scripts/dev/agent/ci-status --serve`,
     `${watcher} # looked up by an agent`,
     "/Applications/Ardia.app/Contents/MacOS/Ardia",
   ]) assert.deepEqual(picked([row(10, args)]), [], args);
@@ -79,7 +79,7 @@ async function runningWatcher(t) {
   const folder = scratchFolder("ci-status-watchers-");
   const bin = join(folder, "bin");
   mkdirSync(bin);
-  copyFileSync(join(repo, "scripts", "agent", "ci-status"), join(folder, "ci-status"));
+  copyFileSync(join(repo, "scripts/dev/agent", "ci-status"), join(folder, "ci-status"));
   writeFileSync(join(bin, "gh"), `#!/bin/bash\nfor ((n = 0; ; n++)); do mkdir -p "${folder}"; : > "${folder}/late.$n"; sleep 0.002; done\n`);
   chmodSync(join(bin, "gh"), 0o755);
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AC_CI_CACHE: join(folder, "cache"), AC_CI_REPO: "example/repo", AC_CI_POLL: "0.05", AC_CI_IDLE_EXIT: "20" };
@@ -129,10 +129,39 @@ test("a watcher that won't end is named instead of waited for", { skip }, async 
   await assert.rejects(endCiStatusWatchers(folder, -1), /ci-status watchers still run in .*\n.*ci-status --serve/);
 });
 
+test("a watcher that dies between the look and the signal is ended, not reported", { skip }, async (t) => {
+  const { folder, ended } = await runningWatcher(t);
+  const kill = process.kill.bind(process);
+  const signalled = [];
+  const reported = t.mock.method(process, "kill", (target, signal) => {
+    signalled.push(target);
+    kill(target, signal);
+    const left = () => execFileSync("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8" }).split("\n").map((line) => line.trim().split(/\s+/)).filter(([, pgid]) => Number(pgid) === -target);
+    for (const deadline = Date.now() + 20_000; left().some(([, , stat]) => !stat.startsWith("Z")); ) assert.ok(Date.now() < deadline, "the group still runs");
+    assert.ok(left().some(([pid]) => Number(pid) === -target), "the dead watcher waits for this process to collect it");
+    if (process.platform === "darwin") assert.throws(() => kill(target, signal), { code: "EPERM" });
+    throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+  });
+  await endCiStatusWatchers(folder).finally(() => reported.mock.restore());
+  assert.equal(signalled.length, 1);
+  assert.ok(signalled[0] < 0);
+  assert.deepEqual(await ended, [null, "SIGKILL"]);
+});
+
+test("a watcher this process may not signal is named", { skip }, async (t) => {
+  const { folder } = await runningWatcher(t);
+  const refused = t.mock.method(process, "kill", () => {
+    throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+  });
+  const ending = endCiStatusWatchers(folder, 300).finally(() => refused.mock.restore());
+  await assert.rejects(ending, /ci-status watchers still run in .*\n.*ci-status --serve/);
+  assert.ok(refused.mock.callCount() > 0);
+});
+
 test("the script tests that run ci-status end its watchers and delete once", () => {
   const files = execFileSync("git", ["-C", repo, "ls-files", "-z", "scripts/*.test.mjs", "scripts/*-fixtures.mjs"], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter((file) => file && existsSync(join(repo, file)) && file !== "scripts/lib/ci-status-watchers.test.mjs");
   const text = (file) => readFileSync(join(repo, file), "utf8");
   const running = files.filter((file) => /["']ci-status["']/.test(text(file)));
-  assert.deepEqual(running, ["scripts/agent/ci-status-fixtures.mjs", "scripts/agent/run.test.mjs"]);
+  assert.deepEqual(running, ["scripts/dev/agent/ci-status-fixtures.mjs", "scripts/dev/agent/run.test.mjs"]);
   assert.deepEqual(running.filter((file) => !/await endCiStatusWatchers\(scratch\);\n\s*rmSync\(scratch, \{ recursive: true, force: true \}\);/.test(text(file)) || /\bmaxRetries\b/.test(text(file))), []);
 });

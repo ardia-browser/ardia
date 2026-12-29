@@ -1,4 +1,4 @@
-use super::{Candidate, Millis, PageRow, SavedRow, SuggestionIndex};
+use super::{Candidate, Millis, PageRow, SavedRow, SuggestionIndex, log_visits, page_key};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -112,6 +112,17 @@ impl IncrementalIndex {
         (found == key).then(|| self.history.get(url)).flatten()
     }
 
+    fn key_visits(&self, key: &Arc<str>) -> u32 {
+        self.by_key
+            .range((key.clone(), Rank::Start)..)
+            .take_while(|(found, _)| found == key)
+            .filter_map(|(_, rank)| match rank {
+                Rank::Visit(_, url) => self.history.get(url).map(|entry| entry.row.visits),
+                _ => None,
+            })
+            .fold(0u32, u32::saturating_add)
+    }
+
     pub fn update_history(&mut self, url: &str, row: Option<PageRow<'_>>, limit: usize) -> bool {
         let boundary = (self.history.len() >= limit)
             .then(|| self.recent.last().cloned())
@@ -127,6 +138,46 @@ impl IncrementalIndex {
             };
             changed.push((added.key.clone(), added.slash.clone()));
         }
+        self.finish_update(changed, boundary, limit)
+    }
+
+    pub fn update_page(&mut self, url: &str, row: Option<PageRow<'_>>, limit: usize) -> bool {
+        let boundary = (self.history.len() >= limit)
+            .then(|| self.recent.last().cloned())
+            .flatten();
+        let target_key: Arc<str> = page_key(url).into();
+        let existing: Vec<Arc<str>> = self
+            .by_key
+            .range((target_key.clone(), Rank::Start)..)
+            .take_while(|(found, _)| found == &target_key)
+            .filter_map(|(_, rank)| match rank {
+                Rank::Visit(_, url) => Some(url.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut changed = Vec::with_capacity(existing.len() + 1);
+        for old_url in existing {
+            if let Some(gone) = self.remove(&old_url) {
+                changed.push((gone.key, gone.slash));
+            }
+        }
+        if let Some(row) = row.filter(|row| page_key(row.url) == target_key.as_ref()) {
+            let inserted_url = row.url;
+            self.insert(row);
+            let Some(added) = self.history.get(inserted_url) else {
+                return false;
+            };
+            changed.push((added.key.clone(), added.slash.clone()));
+        }
+        self.finish_update(changed, boundary, limit)
+    }
+
+    fn finish_update(
+        &mut self,
+        mut changed: Vec<(Arc<str>, Arc<str>)>,
+        boundary: Option<Rank>,
+        limit: usize,
+    ) -> bool {
         while self.history.len() > limit {
             let Some(Rank::Visit(_, last)) = self.recent.last().cloned() else {
                 break;
@@ -136,15 +187,25 @@ impl IncrementalIndex {
             };
             changed.push((gone.key, gone.slash));
         }
-        changed.sort_unstable();
-        changed.dedup();
+        let mut keys = Vec::with_capacity(changed.len());
+        let mut slashes = Vec::with_capacity(changed.len());
         for (key, slash) in changed {
+            keys.push(key);
+            slashes.push(slash);
+        }
+        slashes.sort_unstable();
+        slashes.dedup();
+        for slash in slashes {
             let visit = self.first(&self.by_slash, &slash).map(|e| e.row.clone());
             if let Some(row) = visit {
                 self.ranking.visits_at.insert(slash, row);
             } else {
                 self.ranking.visits_at.remove(&slash);
             }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        for key in keys {
             if self.ranking.remove_ranked(&key).is_none() {
                 return false;
             }
@@ -180,6 +241,8 @@ impl IncrementalIndex {
 
     fn history_candidate(&self, entry: &HistoryEntry) -> Candidate {
         let mut c = Candidate::from_saved(&entry.row, entry.last_visit, entry.key.clone());
+        c.visits = self.key_visits(&entry.key);
+        c.visit_score = log_visits(c.visits);
         if let Some(mark) = self
             .mark_of
             .get(&entry.key)
@@ -367,5 +430,136 @@ mod tests {
         assert_eq!(index.ranking.pages[0].url.as_ref(), "https://c.example/");
         assert_eq!(index.ranking.by_key.get("https://c.example"), Some(&0));
         assert!(!index.update_history("https://a.example/", None, 3));
+    }
+
+    fn page_key_summary<'a>(saved: &Saved, target_url: &str) -> Option<PageRow<'a>> {
+        let target = page_key(target_url);
+        let mut best_url: Option<(&'static str, Millis)> = None;
+        let mut best_title: Option<(&'static str, Millis, &'static str)> = None;
+        let mut visits = 0u32;
+        for (&url, &(title, count, last_visit)) in saved {
+            if page_key(url) != target {
+                continue;
+            }
+            visits = visits.saturating_add(count);
+            if best_url.is_none_or(|(prev_url, prev_ms)| {
+                last_visit > prev_ms || (last_visit == prev_ms && url < prev_url)
+            }) {
+                best_url = Some((url, last_visit));
+            }
+            if !title.is_empty()
+                && best_title.is_none_or(|(_, prev_ms, prev_url)| {
+                    last_visit > prev_ms || (last_visit == prev_ms && url < prev_url)
+                })
+            {
+                best_title = Some((title, last_visit, url));
+            }
+        }
+        let (url, last_visit) = best_url?;
+        Some(PageRow {
+            url,
+            title: best_title.map_or("", |(title, _, _)| title),
+            favicon: None,
+            visits,
+            last_visit,
+        })
+    }
+
+    fn rebuilt_by_page_key(
+        saved: &Saved,
+        marks: &[(usize, usize)],
+        limit: usize,
+    ) -> IncrementalIndex {
+        let mut keys = Vec::new();
+        for &url in saved.keys() {
+            let key = page_key(url);
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        let mut rows: Vec<PageRow<'_>> = keys
+            .iter()
+            .filter_map(|key| page_key_summary(saved, key))
+            .collect();
+        rows.sort_by(|a, b| b.last_visit.cmp(&a.last_visit).then(a.url.cmp(b.url)));
+        rows.truncate(limit);
+        IncrementalIndex::build(
+            rows,
+            marks.iter().map(|&(url, title)| PageRow {
+                url: URLS[url],
+                title: TITLES[title],
+                favicon: None,
+                visits: 0,
+                last_visit: 0,
+            }),
+        )
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        #[test]
+        fn updating_one_page_key_at_a_time_matches_a_full_rebuild(
+            marks in prop::collection::vec((0..URLS.len(), 0..TITLES.len()), 0..5),
+            steps in prop::collection::vec(step(), 1..40),
+            limit in 1usize..8,
+        ) {
+            let mut saved = Saved::new();
+            let mut index = rebuilt_by_page_key(&saved, &marks, limit);
+            for step in steps {
+                let url = match step {
+                    Step::Visit { url, title, visits, last_visit } => {
+                        saved.insert(URLS[url], (TITLES[title], visits, last_visit));
+                        URLS[url]
+                    }
+                    Step::Forget { url } => {
+                        saved.remove(URLS[url]);
+                        URLS[url]
+                    }
+                };
+                let row = page_key_summary(&saved, url);
+                let expected = rebuilt_by_page_key(&saved, &marks, limit);
+                if !index.update_page(url, row, limit) {
+                    index = rebuilt_by_page_key(&saved, &marks, limit);
+                }
+                prop_assert_eq!(&index, &expected);
+            }
+        }
+    }
+
+    #[test]
+    fn anchor_split_visits_sum_for_segment_completion() {
+        let rows = [
+            PageRow {
+                url: "https://example.com/alpha",
+                title: "Alpha",
+                favicon: None,
+                visits: 1,
+                last_visit: 30,
+            },
+            PageRow {
+                url: "https://example.com/alpine/team",
+                title: "Alpine Team",
+                favicon: None,
+                visits: 3,
+                last_visit: 20,
+            },
+            PageRow {
+                url: "https://example.com/alpha#overview",
+                title: "Alpha Overview",
+                favicon: None,
+                visits: 100,
+                last_visit: 10,
+            },
+        ];
+        let full = SuggestionIndex::build(rows, []);
+        let incremental = IncrementalIndex::build(rows, []);
+        let engines = crate::engines::built_in_engines();
+        let options = super::super::SuggestOptions::new(&engines[0], 40);
+        let full_result = super::super::build_suggestions("example.com/al", &full, &[], &options);
+        let inc_result =
+            super::super::build_suggestions("example.com/al", &incremental.ranking, &[], &options);
+        assert_eq!(full_result.completion, "pha");
+        assert_eq!(inc_result, full_result);
     }
 }

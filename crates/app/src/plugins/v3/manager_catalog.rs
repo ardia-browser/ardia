@@ -525,17 +525,14 @@ impl Manager {
                 secrets: None,
             };
         }
-        match self.uninstall_locked(id) {
-            Ok(()) => PluginRemoval {
-                removed: true,
-                reason: None,
-                secrets: None,
-            },
-            Err(problem) => PluginRemoval {
-                removed: !self.ids().iter().any(|known| known == id),
-                reason: Some(problem),
-                secrets: None,
-            },
+        let (removed, reason) = match self.uninstall_locked(id) {
+            Ok(()) => (true, None),
+            Err(problem) => (!self.ids().iter().any(|known| known == id), Some(problem)),
+        };
+        PluginRemoval {
+            removed,
+            reason,
+            secrets: removed.then(|| self.clear_secrets_later(id)).flatten(),
         }
     }
 

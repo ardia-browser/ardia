@@ -1131,7 +1131,8 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     let remove_line = if detail.official {
         "Removes its download and its commands on your PATH. Its data stays.".to_owned()
     } else {
-        "Removes it and the access you gave it. Its data stays.".to_owned()
+        "Removes it, the access you gave it and its saved secrets, such as sign-ins. Its other data stays."
+            .to_owned()
     };
     blocks.push(
         div()

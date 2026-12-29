@@ -626,6 +626,62 @@ fn remove_with_a_slow_secret_store(
     assert_eq!(said(cx), with(answer));
 }
 
+fn remove_your_own_with_a_slow_secret_store(cx: &mut TestAppContext, answer: Option<&str>) {
+    let (host, handle) = plugins_pane(cx);
+    host.set_confirm_answer(true);
+    let finish = host.hold_plugin_removal();
+    click(cx, handle.into(), "plugin:demo");
+    send(cx, handle, "settings:extras:remove:demo");
+    cx.run_until_parked();
+
+    let (tell, left) = futures::channel::oneshot::channel();
+    let mut others = details();
+    others.retain(|detail| detail.name != "demo");
+    host.set_plugin_details(others);
+    finish
+        .send(PluginRemoval {
+            removed: true,
+            reason: None,
+            secrets: Some(SecretsLeft {
+                meanwhile: "They may still be there.".into(),
+                left,
+            }),
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let said = |cx: &mut TestAppContext| {
+        handle.read_view(cx, |view, _| {
+            assert!(view.extras.official_failures.is_empty());
+            let note = view.extras.removal_notes.get("demo");
+            note.map(|note| (note.title.clone(), note.reason.clone()))
+        })
+    };
+    let noted = |text: &str| Some(("Demo".to_owned(), text.to_owned()));
+    assert_eq!(said(cx), None, "a quick answer needs no warning");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(10));
+    cx.run_until_parked();
+    assert_eq!(said(cx), noted("They may still be there."));
+    assert!(shown(cx, handle.into(), "plugin-removed:demo"));
+    tell.send(answer.map(str::to_owned)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(said(cx), answer.and_then(noted));
+    assert_eq!(
+        shown(cx, handle.into(), "plugin-removed:demo"),
+        answer.is_some()
+    );
+}
+
+#[gpui::test]
+fn removing_your_own_plugin_says_which_secrets_were_left(cx: &mut TestAppContext) {
+    remove_your_own_with_a_slow_secret_store(cx, Some("The keyring refused."));
+}
+
+#[gpui::test]
+fn your_own_plugins_waiting_note_goes_away_once_its_secrets_are_cleared(cx: &mut TestAppContext) {
+    remove_your_own_with_a_slow_secret_store(cx, None);
+}
+
 #[gpui::test]
 fn settings_stays_usable_while_a_plugin_is_removed_and_says_later_what_was_left(
     cx: &mut TestAppContext,

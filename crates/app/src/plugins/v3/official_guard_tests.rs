@@ -22,6 +22,8 @@ use super::test_support::{NoBrowser, Quiet};
 use crate::plugins::official::CANCELLED;
 use crate::plugins::programs::tests::{program_file, write_script};
 use crate::plugins::programs::{self, Bin, Places, owned_launchers, remove_still_held};
+use crate::plugins::secrets::PluginSecrets;
+use crate::plugins::secrets::silent::SilentStore;
 
 #[test]
 fn relinking_after_plugin_json_changes_stages_nothing_unreviewed() {
@@ -761,11 +763,7 @@ fn startup_heals_verified_official_plugin_with_stale_approved_hash() {
     second.shutdown();
 }
 
-#[test]
-fn removing_your_own_plugin_leaves_its_secrets_as_they_are() {
-    let bench = bench();
-    let secrets = crate::plugins::secrets::PluginSecrets::isolated(bench.data.clone());
-    secrets.set("v3.mine", "token", "still here").unwrap();
+fn add_your_own_plugin(bench: &Bench) -> PathBuf {
     let dir = bench.data.join("Plugins").join("mine");
     write_plugin(
         &dir,
@@ -773,17 +771,69 @@ fn removing_your_own_plugin_leaves_its_secrets_as_they_are() {
         &["mine"],
     );
     enable(&bench.manager, "mine");
+    dir
+}
+
+#[test]
+fn removing_your_own_plugin_clears_its_secrets_and_no_one_elses() {
+    let bench = bench();
+    let secrets = PluginSecrets::isolated(bench.data.clone());
+    secrets.set("v3.mine", "token", "saved sign-in").unwrap();
+    secrets.set("mine", "token", "saved by manifest 2").unwrap();
+    secrets.set("v3.other", "token", "keep").unwrap();
+    let dir = add_your_own_plugin(&bench);
     let identity = bench.manager.user_removal_identity("mine").unwrap();
 
     let removal =
         futures::executor::block_on(bench.manager.remove_in_background("mine", &identity)).unwrap();
 
     assert!(removal.removed, "{removal:?}");
-    assert!(removal.secrets.is_none());
     assert!(!dir.exists());
+    if let Some(clearing) = removal.secrets {
+        assert_eq!(futures::executor::block_on(clearing.left), Ok(None));
+    }
     assert_eq!(
-        secrets.get("v3.mine", "token").unwrap().as_deref(),
-        Some("still here")
+        secrets.get("v3.mine", "token").unwrap(),
+        None,
+        "the removed plugin's sign-in is still stored"
     );
+    assert_eq!(secrets.get("mine", "token").unwrap(), None);
+    assert_eq!(
+        secrets.get("v3.other", "token").unwrap().as_deref(),
+        Some("keep")
+    );
+    add_your_own_plugin(&bench);
+    assert_eq!(secrets.get("v3.mine", "token").unwrap(), None);
+    bench.manager.shutdown();
+}
+
+#[test]
+fn removing_your_own_plugin_says_when_its_secrets_could_not_be_cleared() {
+    let bench = bench();
+    let store = Arc::new(SilentStore::never_asked_on_this_thread());
+    bench.manager.answer_secrets_with(Arc::clone(&store));
+    add_your_own_plugin(&bench);
+    let identity = bench.manager.user_removal_identity("mine").unwrap();
+
+    let removal =
+        futures::executor::block_on(bench.manager.remove_in_background("mine", &identity)).unwrap();
+
+    assert!(removal.removed, "{removal:?}");
+    let mut clearing = removal.secrets.expect("its secrets are being cleared");
+    assert!(
+        clearing.meanwhile.contains("secrets may still be"),
+        "{:?}",
+        clearing.meanwhile
+    );
+    store.wait_until_asked();
+    assert_eq!(
+        clearing.left.try_recv(),
+        Ok(None),
+        "nothing is called clean yet"
+    );
+    store.answer(Err("The keyring stayed locked.".into()));
+    let said = futures::executor::block_on(clearing.left).unwrap().unwrap();
+    assert!(said.contains("The keyring stayed locked."), "{said:?}");
+    assert!(said.contains("secrets may still be"), "{said:?}");
     bench.manager.shutdown();
 }

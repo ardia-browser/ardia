@@ -1,10 +1,9 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use futures::future::{Either, select};
 use gpui::{Context, Window};
 
-use super::RemovalNote;
+use super::{Extras, RemovalNote};
 use crate::host::{Confirmation, PluginCommand, PluginDetail};
 use crate::plugins::model::{PluginRemoval, SecretsLeft};
 use crate::settings::SettingsWindowView;
@@ -57,6 +56,11 @@ pub(super) fn remove_plugin(
             return;
         };
         let removal = removing.await.unwrap_or_default();
+        let owner = NoteOwner {
+            official,
+            name: &name,
+            title: &title,
+        };
         if removal.removed && confirmed.is_some() {
             telemetry::counts::add_for(consent.as_ref(), "plugin_removals", 1);
         }
@@ -77,7 +81,7 @@ pub(super) fn remove_plugin(
                         name.clone(),
                         RemovalNote {
                             removed: removal.removed,
-                            title,
+                            title: title.clone(),
                             reason,
                         },
                     );
@@ -106,7 +110,7 @@ pub(super) fn remove_plugin(
             None => {
                 let _ = this.update(cx, |view, cx| {
                     if view.host.plugin_detail(&name).is_none() {
-                        say(&mut view.extras.official_failures, &name, &meanwhile);
+                        say(&mut view.extras, owner, &meanwhile);
                         cx.notify();
                     }
                 });
@@ -115,9 +119,9 @@ pub(super) fn remove_plugin(
         };
         let answer = answer.unwrap_or_else(|_| Some(meanwhile.clone()));
         let _ = this.update(cx, |view, cx| {
-            unsay(&mut view.extras.official_failures, &name, &meanwhile);
+            unsay(&mut view.extras, owner, &meanwhile);
             if let Some(left) = answer {
-                say(&mut view.extras.official_failures, &name, &left);
+                say(&mut view.extras, owner, &left);
             }
             cx.notify();
         });
@@ -125,23 +129,56 @@ pub(super) fn remove_plugin(
     .detach();
 }
 
-fn say(notes: &mut HashMap<String, String>, name: &str, text: &str) {
-    let note = notes.entry(name.to_owned()).or_default();
+#[derive(Clone, Copy)]
+struct NoteOwner<'a> {
+    official: bool,
+    name: &'a str,
+    title: &'a str,
+}
+
+fn say(extras: &mut Extras, owner: NoteOwner, text: &str) {
+    let name = owner.name.to_owned();
+    let note = if owner.official {
+        extras.official_failures.entry(name).or_default()
+    } else {
+        let kept = extras
+            .removal_notes
+            .entry(name)
+            .or_insert_with(|| RemovalNote {
+                removed: true,
+                title: owner.title.to_owned(),
+                reason: String::new(),
+            });
+        &mut kept.reason
+    };
     if !note.is_empty() {
         note.push(' ');
     }
     note.push_str(text);
 }
 
-fn unsay(notes: &mut HashMap<String, String>, name: &str, text: &str) {
-    let Some(kept) = notes.get(name).and_then(|note| note.strip_suffix(text)) else {
+fn unsay(extras: &mut Extras, owner: NoteOwner, text: &str) {
+    let note = if owner.official {
+        extras.official_failures.get_mut(owner.name)
+    } else {
+        let kept = extras.removal_notes.get_mut(owner.name);
+        kept.map(|kept| &mut kept.reason)
+    };
+    let Some(note) = note else {
         return;
     };
-    let kept = kept.trim_end().to_owned();
-    if kept.is_empty() {
-        notes.remove(name);
+    let Some(kept) = note.strip_suffix(text) else {
+        return;
+    };
+    let kept = kept.trim_end().len();
+    note.truncate(kept);
+    if !note.is_empty() {
+        return;
+    }
+    if owner.official {
+        extras.official_failures.remove(owner.name);
     } else {
-        notes.insert(name.to_owned(), kept);
+        extras.removal_notes.remove(owner.name);
     }
 }
 
@@ -151,7 +188,7 @@ fn removal_question(detail: &PluginDetail) -> Confirmation {
         message: if detail.official {
             "Its download and its commands on your PATH are removed. Its data and secrets stay, so installing it again picks up where you left off.".to_owned()
         } else {
-            "It's deleted from Ardia's plugins folder along with the access you gave it. Its data stays."
+            "It's deleted from Ardia's plugins folder, along with the access you gave it and the secrets it saved, such as sign-ins. Its other data stays."
                 .to_owned()
         },
         confirm: "Remove".to_owned(),

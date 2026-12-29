@@ -150,6 +150,180 @@ fn a_page_the_engine_opened_is_let_go_early_while_blocking_is_off() {
     assert!(engine.calls()[since..].iter().any(early));
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wait {
+    NotStarted,
+    ForItsTurn,
+    ForTheExtension,
+    ForAHiddenWindow,
+    ForThePage,
+    ForTheAnswer,
+    ToRetryARefusedPage,
+    ToRetryAFailedAnswer,
+}
+
+const WAITS: [Wait; 8] = [
+    Wait::NotStarted,
+    Wait::ForItsTurn,
+    Wait::ForTheExtension,
+    Wait::ForAHiddenWindow,
+    Wait::ForThePage,
+    Wait::ForTheAnswer,
+    Wait::ToRetryARefusedPage,
+    Wait::ToRetryAFailedAnswer,
+];
+
+fn drop_the_profile_during(wait: Wait, takes_its_pages: bool, loads_profile: bool) {
+    let at = format!("{wait:?}, pages taken {takes_its_pages}, loads {loads_profile}");
+    let world = BlockerWorld::new();
+    let app = &world.world.app;
+    let engine = &world.world.engine;
+    app.set_content_blocker_idle(Duration::from_secs(60));
+    let profile = world.load();
+    world.wait("the blocker never settled", || {
+        let bridge = app.bridge.lock();
+        bridge.blocker.loaded.contains_key(&profile)
+            && bridge.blocker.inheriting.is_empty()
+            && !bridge.blocker.is_busy(profile)
+    });
+    let ask = |loads| Box::pin(app.blocker_call(profile, "null".into(), loads));
+    futures::executor::block_on(ask(false)).unwrap();
+    let page = || app.bridge.lock().blocker.pages.get(&profile).copied();
+    let (window, tab) = page().expect("the call left its page open");
+    let hold_answers = || {
+        engine
+            .gate()
+            .hold(|kind| matches!(kind, ardia_engine::mock_gate::HeldKind::Evaluate { .. }))
+    };
+    let mut ahead = None;
+    match wait {
+        Wait::NotStarted => {}
+        Wait::ForItsTurn => {
+            hold_answers();
+            let mut first = ask(false);
+            assert!((&mut first).now_or_never().is_none(), "{at}");
+            ahead = Some(first);
+        }
+        Wait::ForTheExtension => {
+            app.bridge.lock().blocker.loaded.remove(&profile);
+            engine.defer_component_loads(true);
+        }
+        Wait::ForAHiddenWindow => {
+            app.close_blocker_page(profile);
+            app.close_blocker_window(profile);
+            world.world.pump();
+            let start = Instant::now();
+            app.set_clock(move || start);
+            ardia_ui::sidebar::pager::with_pager(world.window.as_str(), |pager| {
+                pager.sync(&world.personal, Some(0), start);
+                pager.page_to(&world.work, 1, start, true);
+            });
+        }
+        Wait::ForThePage => {
+            let url = engine.tab_info(tab).unwrap().url;
+            engine.set_page(tab, &url, true).unwrap();
+        }
+        Wait::ForTheAnswer => hold_answers(),
+        Wait::ToRetryARefusedPage => engine.fail_tab_listing(window, true),
+        Wait::ToRetryAFailedAnswer => {
+            let failed = std::sync::atomic::AtomicBool::new(false);
+            engine.set_evaluator(move |_, _| {
+                Ok(Some(if failed.swap(true, Ordering::SeqCst) {
+                    json!({"value": null})
+                } else {
+                    json!({"error": "no answer"})
+                }))
+            });
+        }
+    }
+    let mut call = ask(loads_profile);
+    if wait != Wait::NotStarted {
+        assert!((&mut call).now_or_never().is_none(), "{at}: never waited");
+    }
+
+    app.hold_blocker_navigations(profile);
+    let since = engine.calls().len();
+    let left_open = page().map(|(_, tab)| tab);
+    engine.close_profile(profile);
+    if let Some(tab) = left_open.filter(|_| takes_its_pages) {
+        let _ = engine.tab_command(tab, TabCommand::CloseNow);
+    }
+    engine.gate().stop_holding();
+    engine.gate().release_all();
+    engine.defer_component_loads(false);
+    engine.finish_component_loads();
+    if wait == Wait::ForAHiddenWindow {
+        app.set_clock(move || Instant::now() + Duration::from_secs(1));
+    }
+    if wait == Wait::ForThePage {
+        let url = engine.tab_info(tab).map(|info| info.url);
+        let _ = url.and_then(|url| engine.set_page(tab, &url, false));
+    }
+    let ahead = ahead.map(futures::executor::block_on);
+    let answers = [
+        ahead.unwrap_or(Ok(Value::Null)),
+        futures::executor::block_on(call),
+        futures::executor::block_on(ask(loads_profile)),
+    ];
+
+    let windows_opened = engine.calls()[since..]
+        .iter()
+        .filter(|call| {
+            matches!(
+                call,
+                ardia_engine::mock::MockCall::Window(
+                    _,
+                    ardia_engine::WindowCommand::SetInternal { on: true }
+                )
+            )
+        })
+        .count();
+    assert!(
+        windows_opened <= 1,
+        "{at}: {windows_opened} hidden windows, {answers:?}"
+    );
+    if app.engine_profile(&world.work) == Some(profile) {
+        assert!(
+            !takes_its_pages && answers.iter().all(Result::is_ok),
+            "{at}: the dropped profile is still in use, {answers:?}"
+        );
+        return;
+    }
+    {
+        let bridge = app.bridge.lock();
+        assert!(!bridge.blocker.loaded.contains_key(&profile), "{at}");
+        assert!(!bridge.blocker.pages.contains_key(&profile), "{at}");
+        assert!(!bridge.blocker.holds.is_held(profile), "{at}");
+    }
+    world.wait("a hidden window stayed with the dropped profile", || {
+        app.hidden_wake();
+        app.hidden(|book| {
+            book.windows_of(Some(profile), Some(crate::hidden_windows::Purpose::Blocker))
+        })
+        .is_empty()
+    });
+    world.show(&world.work);
+    world.wait("the profile never came back with its blocker", || {
+        app.engine_profile(&world.work).is_some_and(|fresh| {
+            fresh != profile && app.bridge.lock().blocker.loaded.contains_key(&fresh)
+        })
+    });
+}
+
+#[test]
+fn every_wait_of_a_blocker_call_survives_the_engine_dropping_its_profile() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for wait in WAITS {
+        for takes_its_pages in [false, true] {
+            for loads_profile in [false, true] {
+                if loads_profile || wait != Wait::ForTheExtension {
+                    drop_the_profile_during(wait, takes_its_pages, loads_profile);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_call_on_a_released_profile_ends_at_once_and_the_profile_loads_again() {
     let _scope = crate::control_scope::ControlScope::isolated();

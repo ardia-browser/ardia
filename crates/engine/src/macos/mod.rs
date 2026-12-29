@@ -91,9 +91,11 @@ fn shielded<T>(fallback: T, body: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
 }
 
-static OPEN_URLS_OBSERVER: std::sync::OnceLock<fn(&[String])> = std::sync::OnceLock::new();
+type OpenUrlsObserver = fn(&[String], Option<&crate::UrlSender>);
 
-pub fn set_open_urls_observer(observer: fn(&[String])) {
+static OPEN_URLS_OBSERVER: std::sync::OnceLock<OpenUrlsObserver> = std::sync::OnceLock::new();
+
+pub fn set_open_urls_observer(observer: OpenUrlsObserver) {
     let _ = OPEN_URLS_OBSERVER.set(observer);
 }
 
@@ -102,10 +104,10 @@ unsafe extern "C" fn host_event(_: *mut c_void, json: *const c_char) {
         if let (Some(shared), Some(json)) = (HOST.current(), text_of(json))
             && let Some(event) = decode_bridge_event(&json)
         {
-            if let (crate::events::EngineEvent::OpenUrls { urls, .. }, Some(observer)) =
+            if let (crate::events::EngineEvent::OpenUrls { urls, sender, .. }, Some(observer)) =
                 (&event, OPEN_URLS_OBSERVER.get())
             {
-                shielded((), || observer(urls));
+                shielded((), || observer(urls, sender.as_ref()));
             }
             shared.bus.publish(event);
         }

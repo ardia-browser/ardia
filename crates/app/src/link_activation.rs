@@ -45,20 +45,6 @@ pub fn report(kept: Kept) {
     telemetry::counts::count(kept.field());
 }
 
-pub fn opens_in_little_ardia(links_open_in_little_ardia: bool, urls: &[String]) -> bool {
-    let [url] = urls else {
-        return false;
-    };
-    if !links_open_in_little_ardia {
-        return false;
-    }
-    let Some((scheme, _)) = url.split_once(':') else {
-        return false;
-    };
-    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
-        && crate::links::admit_incoming_url(url).is_some()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub number: i64,
@@ -611,6 +597,13 @@ mod tests {
 
     #[test]
     fn only_a_single_web_link_with_the_setting_on_opens_in_little_ardia() {
+        use state::persistence::session::{LoadOptions, SessionData};
+        let mut state =
+            state::BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1);
+        let mut opens_in_little_ardia = |enabled, urls: &[String]| {
+            std::sync::Arc::make_mut(&mut state.settings).open_links_in_little_ardia = enabled;
+            crate::links::opens_in_little_ardia(&state, urls, &Default::default())
+        };
         let one = |url: &str| vec![url.to_owned()];
         assert!(opens_in_little_ardia(true, &one("https://ardia.dev")));
         assert!(opens_in_little_ardia(true, &one("HTTP://ardia.dev")));

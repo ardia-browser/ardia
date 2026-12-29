@@ -98,10 +98,6 @@ fn coordinator() -> Option<Arc<AppCoordinator>> {
     with(|order| order.coordinator.as_ref().and_then(ArcWeak::upgrade))
 }
 
-fn links_open_in_little_ardia() -> bool {
-    coordinator().is_some_and(|c| c.store().snapshot().settings.open_links_in_little_ardia)
-}
-
 fn little_links_possible() -> bool {
     coordinator().is_some_and(|c| {
         let state = c.store().snapshot();
@@ -130,7 +126,15 @@ pub fn install(coordinator: &Arc<AppCoordinator>) {
         return;
     }
     stage_manager::watch();
-    engine::macos::set_open_urls_observer(link_arrived);
+    engine::macos::set_open_urls_observer(|urls, sender| {
+        let source = sender
+            .map(|sender| state::air_traffic::LinkSource {
+                bundle_id: sender.bundle_id.clone(),
+                app_name: sender.app_name.clone(),
+            })
+            .unwrap_or_default();
+        link_arrived(urls, &source);
+    });
     observe(
         "NSApplicationWillBecomeActiveNotification",
         will_become_active,
@@ -155,11 +159,13 @@ fn observe(name: &str, handler: fn()) {
     );
 }
 
-pub fn link_arrived(urls: &[String]) {
+pub fn link_arrived(urls: &[String], source: &state::air_traffic::LinkSource) {
     if !on_main_thread() || !INSTALLED.get() {
         return;
     }
-    if !opens_in_little_ardia(links_open_in_little_ardia(), urls) {
+    if !coordinator()
+        .is_some_and(|c| crate::links::opens_in_little_ardia(&c.store().snapshot(), urls, source))
+    {
         with(|order| order.little_link_at = None);
         return release(true, true);
     }
@@ -304,7 +310,6 @@ fn will_become_active() {
         !order.placements.is_empty()
     });
     let hold_pending = !expected
-        && links_open_in_little_ardia()
         && may_carry
         && activated_without_windows()
         && !stage_manager_orders_windows()

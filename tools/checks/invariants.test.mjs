@@ -6526,7 +6526,10 @@ test("a video in Picture in Picture never pulls the browser past a Little Ardia 
   assert.match(functionBody(pip, "came_forward"), /little_ardia_expected\(\)[^]*?activation_may_bring_a_link\(\)/);
   assert.match(functionBody(pip, "settle_focus"), /came\.next\([^]*?browser_candidates\(/);
   assert.match(functionBody(links, "little_ardia_expected"), /shortcut_at[^]*?little_link_expected/);
-  assert.match(functionBody(links, "will_become_active"), /let expected = little_ardia_expected\(\);/);
+  const activating = functionBody(links, "will_become_active");
+  assert.match(activating, /let expected = little_ardia_expected\(\);/);
+  assert.doesNotMatch(activating, /links_open_in_little_ardia\(/, "a rule can send a link to Little Ardia with the setting off");
+  assert.match(functionBody(links, "link_arrived"), /opens_in_little_ardia\([^]*?source/, "keep the sending app when matching link rules");
 });
 
 test("every new Little Ardia, from a link too, is brought to the Space being looked at before anything else", () => {

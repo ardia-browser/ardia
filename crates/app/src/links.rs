@@ -212,6 +212,48 @@ fn is_web_link(url: &str) -> bool {
     head.starts_with("http://") || head.starts_with("https://")
 }
 
+enum Destination<'a> {
+    Private(&'a FrontIncognito),
+    Routed(state::state::LinkDecision),
+}
+
+fn destination<'a>(
+    state: &BrowserState,
+    url: &str,
+    source: &LinkSource,
+    batch_len: usize,
+    front_incognito: Option<&'a FrontIncognito>,
+) -> Destination<'a> {
+    let mut decision = state.route_link(url, source);
+    let by_rule = matches!(decision.by, Some(state::air_traffic::RoutedBy::Rule(_)));
+    if !by_rule
+        && is_web_link(url)
+        && let Some(private) = front_incognito
+    {
+        return Destination::Private(private);
+    }
+    if !by_rule
+        && decision.open == OpenAs::LittleArdia
+        && (batch_len != 1 || !state::engines::is_web_page_url(url))
+    {
+        decision.open = OpenAs::Tab;
+    }
+    Destination::Routed(decision)
+}
+
+pub fn opens_in_little_ardia(state: &BrowserState, urls: &[String], source: &LinkSource) -> bool {
+    let private = front_incognito(state);
+    !urls.is_empty()
+        && urls.iter().all(|url| {
+            is_web_link(url)
+                && admit_incoming_url(url).is_some()
+                && matches!(
+                    destination(state, url, source, urls.len(), private.as_ref()),
+                    Destination::Routed(decision) if decision.open == OpenAs::LittleArdia
+                )
+        })
+}
+
 pub fn plan_link(
     state: &BrowserState,
     url: &str,
@@ -219,24 +261,16 @@ pub fn plan_link(
     batch: Batch,
     front_incognito: Option<&FrontIncognito>,
 ) -> LinkPlan {
-    let mut decision = state.route_link(url, source);
-    let by_rule = matches!(decision.by, Some(state::air_traffic::RoutedBy::Rule(_)));
-    if !by_rule
-        && is_web_link(url)
-        && let Some(private) = front_incognito
-    {
-        return LinkPlan::NewTab {
-            window: private.window.clone(),
-            profile: private.profile.clone(),
-            group: None,
-        };
-    }
-    if !by_rule
-        && decision.open == OpenAs::LittleArdia
-        && (batch.len != 1 || !state::engines::is_web_page_url(url))
-    {
-        decision.open = OpenAs::Tab;
-    }
+    let decision = match destination(state, url, source, batch.len, front_incognito) {
+        Destination::Private(private) => {
+            return LinkPlan::NewTab {
+                window: private.window.clone(),
+                profile: private.profile.clone(),
+                group: None,
+            };
+        }
+        Destination::Routed(decision) => decision,
+    };
     match decision.by {
         Some(state::air_traffic::RoutedBy::Rule(_)) => {
             telemetry::counts::count("air_traffic_rule_links")
@@ -796,6 +830,17 @@ mod tests {
             ),
             "a rule beats the setting"
         );
+        let source = LinkSource::default();
+        assert!(opens_in_little_ardia(
+            &s,
+            &["https://news.example/today".into()],
+            &source
+        ));
+        assert!(!opens_in_little_ardia(
+            &s,
+            &["https://other.example".into()],
+            &source
+        ));
         assert!(matches!(
             plan_link(
                 &s,

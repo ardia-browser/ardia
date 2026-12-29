@@ -401,7 +401,7 @@ fn middle_click_closes_no_tab_when_the_setting_is_off(cx: &mut TestAppContext) {
         cx,
         Action::SetPin {
             tab: tile.clone(),
-            pin: Some(ardia_state::model::TabPin::TILE),
+            pin: Some(state::model::TabPin::TILE),
         },
     );
     let row = browser.new_tab(cx, "https://row.test/");
@@ -409,7 +409,7 @@ fn middle_click_closes_no_tab_when_the_setting_is_off(cx: &mut TestAppContext) {
         cx,
         Action::SetPin {
             tab: row.clone(),
-            pin: Some(ardia_state::model::TabPin::Row),
+            pin: Some(state::model::TabPin::Row),
         },
     );
     let plain = browser.new_tab(cx, "https://plain.test/");
@@ -421,7 +421,7 @@ fn middle_click_closes_no_tab_when_the_setting_is_off(cx: &mut TestAppContext) {
         },
     );
     browser.redraw(cx);
-    let loading = |tab: &ardia_state::TabId| {
+    let loading = |tab: &state::TabId| {
         browser
             .state()
             .tab(tab.as_str())

@@ -450,7 +450,7 @@ pub(super) fn shoot_middle_click_closes_tabs() {
         shot.cx
             .update_window(shot.handle, |root, _, cx| {
                 let view = root
-                    .downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .downcast::<ui::settings::SettingsWindowView>()
                     .expect("the settings view");
                 view.update(cx, |view, cx| {
                     view.search_for("middle click", cx);

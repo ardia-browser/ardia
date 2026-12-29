@@ -18,6 +18,7 @@ pub mod host_idn;
 mod ids;
 pub mod local_file;
 pub mod new_tab;
+mod possible_host;
 pub mod providers;
 pub mod readable;
 pub mod safety;

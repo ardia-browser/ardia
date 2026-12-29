@@ -254,6 +254,9 @@ fn is_tld(part: &str) -> bool {
 }
 
 fn is_host_name(name: &str) -> bool {
+    if !crate::possible_host::maps_to_a_host(name.as_bytes()) {
+        return false;
+    }
     if name.eq_ignore_ascii_case("localhost") || is_ipv4(name) {
         return true;
     }
@@ -395,6 +398,11 @@ fn fixup(raw: &str) -> Option<String> {
         if is_known_scheme(scheme)
             && (rest.starts_with("//") || !rest.starts_with(|c: char| c.is_ascii_digit()))
         {
+            if matches!(scheme.as_str(), "http" | "https" | "ftp")
+                && !crate::possible_host::holds_a_host(rest)
+            {
+                return None;
+            }
             return Some(format!(
                 "{scheme}:{}",
                 rest.split(char::is_whitespace)

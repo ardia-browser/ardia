@@ -688,6 +688,13 @@ fn launch_ordering_waits_for_focused_window_profile_and_plugin_discovery() {
     assert!(app.first_window_tabs_shown.load(Ordering::Acquire));
 }
 
+trait LaunchOrderOptIn {
+    #[allow(dead_code)]
+    fn open_the_front_window_last(&self) {}
+}
+
+impl LaunchOrderOptIn for AppCoordinator {}
+
 #[test]
 fn a_linux_restart_leaves_the_keyboard_in_the_window_that_was_in_front() {
     for count in 2..=3 {

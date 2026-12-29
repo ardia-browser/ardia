@@ -185,6 +185,43 @@ fn more_visits_or_a_later_visit_never_lower_a_page() {
 }
 
 #[test]
+fn a_leaf_visited_only_with_an_anchor_completes_to_its_saved_address() {
+    let row = |url, visits, days_ago| PageRow {
+        url,
+        title: "Page",
+        favicon: None,
+        visits,
+        last_visit: NOW - days_ago * DAY,
+    };
+    let busy = row("https://example.com/alpha#overview", 100, 1);
+    let plain = row("https://example.com/alpha", 3, 2);
+    let team = row("https://example.com/alpine/team", 3, 3);
+    let engines = built_in_engines();
+    let options = SuggestOptions::new(&engines[0], NOW);
+    for (history, marks, opened) in [
+        (
+            vec![busy, team],
+            vec![row("https://example.com/alpha/", 0, 0)],
+            "https://example.com/alpha/",
+        ),
+        (
+            vec![busy, team],
+            vec![row("https://example.com/alpha", 0, 0)],
+            "https://example.com/alpha",
+        ),
+        (vec![busy, plain, team], vec![], "https://example.com/alpha"),
+    ] {
+        let full = SuggestionIndex::build(history.clone(), marks.clone());
+        let phone = IncrementalIndex::build(history, marks);
+        for index in [&full, &phone.ranking] {
+            let result = build_suggestions("example.com/al", index, &[], &options);
+            assert_eq!(result.completion, "pha", "{opened}");
+            assert_eq!(result.items.first().and_then(Suggestion::url), Some(opened));
+        }
+    }
+}
+
+#[test]
 fn redirect_visits_keep_tied_suggestions_in_the_same_order_as_a_fresh_index() {
     use ardia_omnibox::typed_redirects::{RedirectVisit, TypedRedirect, TypedRedirects};
 

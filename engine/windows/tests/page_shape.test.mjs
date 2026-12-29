@@ -37,10 +37,10 @@ using HWND = FakeWindow*;
 std::set<HRGN> live;
 int made_from_rows = 0, combined = 0;
 int refused_from_rows = 0, refused_combine = 0;
-bool refuse_set = false;
+bool refuse_empty = false, refuse_set = false, refuse_clear = false;
 
 HRGN Make() { return *live.insert(new FakeRegion).first; }
-HRGN CreateRectRgn(int, int, int, int) { return Make(); }
+HRGN CreateRectRgn(int, int, int, int) { return refuse_empty ? nullptr : Make(); }
 HRGN ExtCreateRegion(const void*, DWORD, const RGNDATA*) {
   return ++made_from_rows == refused_from_rows ? nullptr : Make();
 }
@@ -52,7 +52,7 @@ int CombineRgn(HRGN into, HRGN from, HRGN cut, int) {
   return 3;
 }
 int SetWindowRgn(HWND window, HRGN region, BOOL) {
-  if (region && (refuse_set || !live.erase(region))) {
+  if (region ? refuse_set || !live.erase(region) : refuse_clear) {
     return 0;
   }
   delete window->region;
@@ -98,21 +98,32 @@ base::Value Hole(double left) {
 }
 
 template <typename Window>
-bool Show(Window window) {
-  const base::ListValue holes{Hole(10), Hole(100)};
-  const ardia_win::region_shape::Corners corners{12, 12, 12, 12};
+bool Place(Window window, const ardia_win::region_shape::Corners& corners, const base::ListValue* holes) {
   made_from_rows = combined = 0;
-  if constexpr (std::is_void_v<decltype(ardia_win::Shape(window, 0, 0, 800, 600, corners, &holes, 1.0))>) {
-    ardia_win::Shape(window, 0, 0, 800, 600, corners, &holes, 1.0);
+  if constexpr (std::is_void_v<decltype(ardia_win::Shape(window, 0, 0, 800, 600, corners, holes, 1.0))>) {
+    ardia_win::Shape(window, 0, 0, 800, 600, corners, holes, 1.0);
     return true;
   } else {
-    return ardia_win::Shape(window, 0, 0, 800, 600, corners, &holes, 1.0);
+    return ardia_win::Shape(window, 0, 0, 800, 600, corners, holes, 1.0);
   }
 }
 
-void Refused(const char* scenario, void (*refuse)()) {
+bool Show(FakeWindow* window) {
+  const base::ListValue holes{Hole(10), Hole(100)};
+  return Place(window, {12, 12, 12, 12}, &holes);
+}
+
+bool Uncut(FakeWindow* window) {
+  return Place(window, {}, nullptr);
+}
+
+void Allow() {
   refused_from_rows = refused_combine = 0;
-  refuse_set = false;
+  refuse_empty = refuse_set = refuse_clear = false;
+}
+
+void Refused(const char* scenario, void (*refuse)()) {
+  Allow();
   FakeWindow window;
   Check(Show(&window) && window.region && window.region->cuts == 2, scenario, "the page is cut before GDI refuses");
   refuse();
@@ -130,19 +141,42 @@ void Refused(const char* scenario, void (*refuse)()) {
   delete window.region;
 }
 
-void Uncut() {
+void NothingLeftToCut() {
+  Allow();
   FakeWindow window;
   Show(&window);
-  ardia_win::Shape(&window, 0, 0, 800, 600, {}, nullptr, 1.0);
-  Check(!window.region && live.empty(), "nothing left to cut", "the page keeps its old cut");
+  Check(Uncut(&window) && !window.region && live.empty(), "nothing left to cut", "the page keeps its old cut");
+}
+
+void ClearRefused() {
+  Allow();
+  FakeWindow window;
+  Show(&window);
+  refuse_clear = true;
+  Check(!Uncut(&window) && window.region, "clearing the cut refused", "tab.show still answers ok");
+  refused_combine = 1;
+  Check(!Show(&window) && live.empty(), "clearing the cut refused", "a failed cut leaks a region or answers ok");
+  delete window.region;
+}
+
+void EmptyHoleRefused() {
+  Allow();
+  FakeWindow window;
+  Show(&window);
+  refuse_empty = true;
+  const base::ListValue holes{base::Value{std::nullopt, {{10, {}}, {10, {}}, {0, {}}, {0, {}}}}};
+  Check(!Place(&window, {}, &holes), "GDI refused an empty hole", "tab.show still answers ok");
+  Check(!window.region && live.empty(), "GDI refused an empty hole", "the page keeps a cut or leaks a region");
 }
 
 int main() {
-  Uncut();
+  NothingLeftToCut();
   Refused("SetWindowRgn refused", [] { refuse_set = true; });
   Refused("CombineRgn returned ERROR", [] { refused_combine = 2; });
   Refused("GDI refused the page's rounded region", [] { refused_from_rows = 1; });
   Refused("GDI refused a rounded hole", [] { refused_from_rows = 3; });
+  ClearRefused();
+  EmptyHoleRefused();
   return failures ? 1 : 0;
 }
 `;

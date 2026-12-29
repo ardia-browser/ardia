@@ -1,5 +1,6 @@
 use state::new_tab_home::home_url;
 use state::settings::{NewTabOpens, Settings};
+use state::tabs::is_new_tab_url;
 
 use super::{Cards, Control, Custom, Pane, Row, When, row};
 
@@ -82,7 +83,8 @@ pub(super) const SHOW_PINNED: Row = row(
 pub(super) fn incognito_opens_new_tab_page(settings: &Settings) -> bool {
     settings.new_tab_opens == NewTabOpens::Page
         && !settings.minimalism_mode
-        && home_url(settings).is_none_or(|url| url.starts_with("chrome-extension://"))
+        && home_url(settings)
+            .is_none_or(|url| url.starts_with("chrome-extension://") || is_new_tab_url(&url))
 }
 
 pub(super) const ROCK_MODE: Row = row(

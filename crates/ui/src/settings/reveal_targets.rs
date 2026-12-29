@@ -129,6 +129,8 @@ mod tests {
         assert_eq!(shown(&settings), Some("tabs.newTabUrl"));
         settings.new_tab_url = format!("chrome-extension://{}/new.html", "a".repeat(32));
         assert_eq!(shown(&settings), Some("appearance.incognitoRockMode"));
+        settings.new_tab_url = "ardia://newtab".into();
+        assert_eq!(shown(&settings), Some("appearance.incognitoRockMode"));
         settings.minimalism_mode = true;
         assert_eq!(shown(&settings), Some("appearance.minimalismMode"));
         settings.new_tab_opens = NewTabOpens::CommandBar;

@@ -6,7 +6,18 @@ valid:
   - "fn t() { app.poll_parked(); assert_eq!(app.queued_jobs(), 1); }"
   - "fn t() { assert!(poll_until(|| { app.poll_parked(); done() }), \"never\"); }"
   - "fn t() { assert!(poll_until(|| app.poll_parked() == 0), \"never\"); }"
+  - "fn t() { assert!(poll_until(|| world.app.poll_parked() == 0)); }"
+  - 'fn t() { assert!(poll_until(|| h.app().poll_parked() == 0), "the \"last\" one"); }'
+  - "fn t() { assert!(\n    poll_until(|| app.poll_parked() == 0),\n    \"it, too, ends\",\n); }"
 invalid:
+  - 'fn t() { assert!(poll_until(|| app.poll_parked() == 0), "a \"b\": {}", other.poll_parked() == expected); }'
+  - "fn t() { assert!(ready || app.poll_parked() == 0); }"
+  - "fn t() { assert!(poll_until(|| app.poll_parked() == 0) && other.poll_parked() == expected); }"
+  - "fn t() { assert!(other.poll_parked() == expected && poll_until(|| app.poll_parked() == 0)); }"
+  - "fn t() { assert!(poll_until(|| app.poll_parked() == 0), \"left: {}\", other.poll_parked() == expected); }"
+  - "fn t() { assert!(poll_until(|| ready || app.poll_parked() == 0)); }"
+  - "fn t() { assert!(poll_until(|| app.poll_parked() == 0) || app.poll_parked() == 1); }"
+  - "fn t() { assert_eq!(poll_until(|| app.poll_parked() == 0), other.poll_parked() == expected); }"
   - "fn t() { assert!(poll_until(|| app.poll_parked() == others)); }"
   - "fn t() { act(); assert!(app.poll_parked() == 0); }"
   - "fn t() { let others = app.poll_parked(); act(); }"

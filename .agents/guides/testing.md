@@ -60,6 +60,9 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `FILLS_A_RUNNER`, which spreads those over the shards. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
   shard 1 allowance uses fixed weights for four workers per runner, independent of local CPU availability.
+- The root suite's checkout (`repo` in `checks.yml`) gets one minute, since GitHub sometimes stalls on its
+  `blob:limit=300k` filter. A failed one doesn't fail the job: the next steps end the `git` it left running, empty the
+  workspace and check out again with `blob:none` (#19220).
 - **A rule `main` already fails**: when a rule in `scripts/ci/main-already-fails.json` fails on a pull request, `--run` runs
   it on the `main` it is merged into, too. The same findings there, in files the pull request doesn't touch, don't fail it
   (#18436). `main` stays strict, so fix it at once. List only a rule whose last assertion compares its whole list of
@@ -556,7 +559,7 @@ draft ready for review runs them, and the Land gate refuses a draft. `GPUI macOS
 ready, only with `land` or `full-ci`, and on every `main` push that touches packaging inputs and every release tag. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
-`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `6`; without `-Shard` it runs everything.
+`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `7`; without `-Shard` it runs everything.
 Give a new slow check a shard, and keep the jobs about equally long ([CI runners](ci-runners.md)). A release runs them on
 the installer it ships.
 

@@ -24,7 +24,7 @@ const CACHE_SOURCE = SELFIE_KEYS.map((key) => `'${key}',`).join("\n");
 
 function storage(overrides = {}) {
   const base = { version: VERSION, selectedFilterLists: ["user-filters", "ublock-filters", "easylist"], "cache/easylist": "raw", "cache/compiled/easylist": "compiled", "cache/compiled/ublock-filters": "compiled", "cache/assets.json": "{}", assetCacheRegistry: "UOSC_1 easylist assets.json", ardiaReloadPending: true };
-  for (const key of SELFIE_KEYS) base[key] = `selfie ${key} builtFrom`;
+  for (const key of SELFIE_KEYS) base[key] = JSON.stringify({ key, builtFrom: { chosen: overrides.selectedFilterLists ?? base.selectedFilterLists } });
   return { ...base, ...overrides };
 }
 
@@ -151,7 +151,7 @@ test("the seed discovers the bundled snapshot keys and requires one key per comp
 });
 
 test("a seed must hold a saved engine compiled from every default list and no other", () => {
-  const validate = (input) => seedProblems(input, ASSETS, SELFIE_KEYS);
+  const validate = (input) => seedProblems(input, ASSETS, SELFIE_KEYS, JSON.parse);
   assert.deepEqual(validate(storage()), []);
   assert.deepEqual(validate(storage({ [SELFIE_KEYS[1]]: "" })), [`no ${SELFIE_KEYS[1]}`]);
   assert.deepEqual(validate(storage({ [SELFIE_KEYS[0]]: "engine" })), ["the saved engine doesn't name the lists it was built from, so uBlock Origin would ignore it"]);
@@ -226,6 +226,13 @@ test("a packaged blocker counts as seeded only with the loader and a seed the lo
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: { ...fixtureSeed(), env: ["ublock", "webext"] } })), ["the environment lacks chromium (is the user agent still HeadlessChrome?)"]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ assetCacheRegistry: "UOSC_1" }) })), ["the asset cache registry doesn't list cache/assets.json, so uBlock Origin would ignore it"]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ selectedFilterLists: ["user-filters"] }) })), ["misses default lists: easylist"]);
+  assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({}, ["easylist", "user-filters"]) })), []);
+  for (const [chosen, differing] of [[["user-filters"], "easylist"], [["user-filters", "easylist", "DEU-0"], "DEU-0"]]) {
+    assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({}, chosen) })), [`the saved engine was built from other lists than selectedFilterLists (they differ in ${differing}), so uBlock Origin would ignore it`]);
+  }
+  const unreadable = blockerDir(t);
+  rmSync(join(unreadable, "js/s14e-serializer.js"));
+  assert.deepEqual(await blockerSeedProblems(unreadable), ["js/s14e-serializer.js doesn't load, so the saved engine can't be read"]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: "{" })), [`no readable ${SEED_PATH}`]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ selectedFilterLists: "all" }) })), ["no selectedFilterLists"]);
 });
@@ -242,7 +249,7 @@ test("the command line writes a fresh seed the packaged loader takes and exits c
   const blocker = blockerDir(t, { seed: null });
   const parts = JSON.stringify(SELFIE_KEYS).replaceAll('"', "'");
   writeFileSync(join(blocker, "js/cachestorage.js"), `if (!self.µBlock) throw new Error("loaded before uBlock Origin started");\nexport default { loadSnapshot: async () => ${parts} };`);
-  writeFileSync(join(blocker, "js/s14e-serializer.js"), "export const serialize = (part, { compress }) => compress ? `packed ${part}` : `${part} builtFrom`;");
+  writeFileSync(join(blocker, "js/s14e-serializer.js"), `export const deserialize = JSON.parse;\nexport const serialize = (part, { compress }) => compress ? "packed " + part : JSON.stringify({ part, builtFrom: { chosen: ["easylist", "user-filters"] } });`);
   const local = { ...settings(), version: FIXTURE_APP_VERSION, selectedFilterLists: ["user-filters", "easylist"], "cache/compiled/ublock-filters": undefined, assetCacheRegistry: "UOSC_1 easylist assets.json compiled/easylist", ardiaSnapshotGeneration: "g1" };
   for (const key of SELFIE_KEYS) local[key] = "kept here while IndexedDB fails";
   const chrome = join(dirname(blocker), "engine.mjs");
@@ -274,7 +281,7 @@ writeFileSync(option("--user-data-dir=") + "/DevToolsActivePort", String(port));
   assert.equal(made.stdout.trim(), join(blocker, SEED_PATH));
   assert.match(made.stderr, new RegExp(`^ubo-seed: \\d+ bytes, uBlock Origin ${FIXTURE_APP_VERSION}, environment ${FIXTURE_ENV.join(" ")}, \\d+ ms\n$`));
   const { storage: shipped } = JSON.parse(readFileSync(join(blocker, SEED_PATH), "utf8"));
-  assert.deepEqual(SELFIE_KEYS.map((key) => shipped[key]), SELFIE_KEYS.map((key, i) => i ? `packed ${key}` : `${key} builtFrom`));
+  assert.deepEqual(SELFIE_KEYS.map((key) => shipped[key]), SELFIE_KEYS.map((key, i) => i ? `packed ${key}` : JSON.stringify({ part: key, builtFrom: { chosen: ["easylist", "user-filters"] } })));
   assert.ok(!("ardiaSnapshotGeneration" in shipped), "the seed carries no generation, so a profile only gets one from its own save");
   assert.equal(spawnSync(process.execPath, [script, "--check", "--blocker", blocker]).status, 0);
 });

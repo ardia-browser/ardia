@@ -72,6 +72,10 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   - An import that is put back after a stop leaves its copies in `Backups/before-linux-webui-import-<ms>-copies/`,
     because they may be the only ones. If they can't be moved there, they stay in `.linux-webui-import/` until the web
     UI's folder is imported again.
+  - Its `originalsAside` says whether every file that was in the way is in `Backups` and copies may have moved in. So an
+    original that was deleted there, or is out of reach because `Backups` was moved away or replaced, isn't taken for one
+    that was put back already. Ardia then keeps the record, moves nothing and doesn't start until the original is back
+    (#19134). Putting back works without updating it when the disk is full, unless a copy of such a file is lost too.
   - Ardia doesn't start when putting back fails too, or when `linux-webui-import.moving` can't be read. If it is empty (an
     older version wrote it) or damaged, Ardia needs the web UI's folder to start. So a half import is never opened, and
     the marker lands only once every document is in place.
@@ -2743,16 +2747,18 @@ Mac leaves `source` out too when it doesn't know.
 ### A second launch beside a running Ardia
 
 If the AppImage launcher cannot start Chromium’s sandbox, it can still pass HTTP and HTTPS links to an already running
-Ardia. It checks for the control socket and for the engine’s retained `--ardia-hand-off-only` marker before invoking
-that mode. In `BasicStartupComplete` the engine checks the original arguments, percent-encodes the non-ASCII
-characters after each host that the running Ardia refuses (`UNSAFE_RANGES` in `crates/ardia-app/src/links.rs`), with
-each invalid UTF-8 byte as U+FFFD, and uses the existing `ardia.lock` and control socket protocol. Nothing is sent if
-any link has no host, one of those characters or bytes before its path, or an ASCII space, control character or DEL
-anywhere. It always exits there, including if the browser quit. No renderer starts and no sandbox switch is added. An
-older engine, a missing socket, files or additional switches leave the sandbox refusal in place. Exit zero means the
-running browser accepted the links for processing. An opening rule can still cancel or redirect them. If the
-connection closes or the reply times out after sending, check the running browser before retrying. The launcher never
-resends an unconfirmed request.
+Ardia. It checks for the control socket, for an `ardia.lock` that another process holds, and for the engine’s retained
+`--ardia-hand-off-only` marker before invoking that mode. A crash or a killed Ardia leaves the socket file behind, so
+the socket alone proves nothing. The launcher tests the lock with a shared `flock -n` and lets go at once. When it can't
+tell, for example without `flock` installed, it leaves the decision to the engine. In `BasicStartupComplete` the engine
+checks the original arguments, percent-encodes the non-ASCII characters after each host that the running Ardia refuses
+(`UNSAFE_RANGES` in `crates/ardia-app/src/links.rs`), with each invalid UTF-8 byte as U+FFFD, and uses the existing
+`ardia.lock` and control socket protocol. Nothing is sent if any link has no host, one of those characters or bytes
+before its path, or an ASCII space, control character or DEL anywhere. It always exits there, including if the browser
+quit. No renderer starts and no sandbox switch is added. An older engine, a missing socket, a missing or unheld lock,
+files or additional switches leave the sandbox refusal in place. Exit zero means the running browser accepted the links
+for processing. An opening rule can still cancel or redirect them. If the connection closes or the reply times out after
+sending, check the running browser before retrying. The launcher never resends an unconfirmed request.
 
 When the engine hosts the GPUI app, a second launch for the same data folder never becomes a second browser. A launch
 normally reaches the running browser through Chromium's process singleton, which hands over its command line as stock:

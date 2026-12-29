@@ -2009,7 +2009,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1,6,7", "2,5", "3,4"]
+        shard: ["1,6,7", "2", "5", "3,4"]
     env:
       SLUG: x64
       FULL: "true"
@@ -2059,7 +2059,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1,6,7", "2,5", "3,4"]
+        shard: ["1,6,7", "2", "5", "3,4"]
     env:
       SLUG: arm64
       FULL: "true"

@@ -64,6 +64,10 @@ pub(super) struct Moves {
     pub(super) files: Vec<String>,
     pub(super) in_the_way: Vec<String>,
     pub(super) undoable: bool,
+    #[serde(default)]
+    pub(super) originals_aside: bool,
+    #[serde(skip)]
+    pub(super) unsaved: bool,
 }
 
 type Next<'a> = &'a mut dyn FnMut() -> std::io::Result<()>;
@@ -124,7 +128,35 @@ impl Moves {
             }
             real_sealed_folders(earlier, root)?;
         }
+        for name in &self.in_the_way {
+            let can_be_here = !self.originals_aside || there(&staging.join(name))?;
+            if !there(&aside.join(name))? && !(can_be_here && there(&data_dir.join(name))?) {
+                return Err(invalid(format!(
+                    "an original can't be found (put back {})",
+                    aside.join(name).display()
+                )));
+            }
+        }
         Ok([staging, aside])
+    }
+
+    fn record(
+        &mut self,
+        earlier: &Earlier,
+        data_dir: &Path,
+        originals_aside: bool,
+        next: Next<'_>,
+    ) -> std::io::Result<()> {
+        if self.originals_aside == originals_aside && !self.unsaved {
+            return Ok(());
+        }
+        next()?;
+        self.originals_aside = originals_aside;
+        self.unsaved = true;
+        self.save(earlier, data_dir)?;
+        next()?;
+        self.unsaved = false;
+        Ok(())
     }
 
     fn imported(
@@ -152,7 +184,7 @@ impl Moves {
     }
 
     pub(super) fn undo(
-        &self,
+        &mut self,
         earlier: &Earlier,
         data_dir: &Path,
         next: Next<'_>,
@@ -160,8 +192,14 @@ impl Moves {
         self.put_back(earlier, data_dir, next)?;
         let staging = data_dir.join(earlier.staging);
         let copies = data_dir.join(format!("{}-copies", self.kept_aside(earlier)));
-        let kept = crate::adopt::backups_folder(data_dir).and_then(|(backups, _)| {
-            std::fs::rename(&staging, copies)?;
+        let kept = crate::adopt::backups_folder(data_dir).and_then(|(backups, made)| {
+            if made {
+                note(MADE, &backups);
+            }
+            sync(data_dir)?;
+            std::fs::rename(&staging, &copies)?;
+            note(MOVED_FROM, &staging);
+            note(MOVED_TO, &copies);
             sync(&backups)?;
             sync(data_dir)
         });
@@ -184,7 +222,7 @@ impl Moves {
     }
 
     pub(super) fn run(
-        &self,
+        mut self,
         earlier: &Earlier,
         data_dir: &Path,
         resumed: bool,
@@ -220,7 +258,12 @@ impl Moves {
         result
     }
 
-    fn finish(&self, earlier: &Earlier, data_dir: &Path, next: Next<'_>) -> std::io::Result<()> {
+    fn finish(
+        &mut self,
+        earlier: &Earlier,
+        data_dir: &Path,
+        next: Next<'_>,
+    ) -> std::io::Result<()> {
         let [staging, aside] = self.folders(earlier, data_dir)?;
         if !self.in_the_way.is_empty() {
             let (backups, made) = crate::adopt::backups_folder(data_dir)?;
@@ -230,12 +273,14 @@ impl Moves {
             make(&aside)?;
             sync(&backups)?;
             sync(data_dir)?;
-            for name in &self.in_the_way {
-                if there(&staging.join(name))? && !there(&aside.join(name))? {
-                    carry(data_dir, &aside, name, next)?;
+            for name in self.in_the_way.clone() {
+                if there(&staging.join(&name))? && !there(&aside.join(&name))? {
+                    self.record(earlier, data_dir, false, next)?;
+                    carry(data_dir, &aside, &name, next)?;
                 }
             }
             sync_folders(earlier, &aside)?;
+            self.record(earlier, data_dir, true, next)?;
         }
         for name in &self.files {
             if there(&staging.join(name))? {
@@ -262,7 +307,12 @@ impl Moves {
         next()
     }
 
-    fn put_back(&self, earlier: &Earlier, data_dir: &Path, next: Next<'_>) -> std::io::Result<()> {
+    fn put_back(
+        &mut self,
+        earlier: &Earlier,
+        data_dir: &Path,
+        next: Next<'_>,
+    ) -> std::io::Result<()> {
         let folders = self.folders(earlier, data_dir)?;
         let [staging, aside] = &folders;
         make(staging)?;
@@ -272,12 +322,22 @@ impl Moves {
                 carry(data_dir, staging, name, next)?;
             }
         }
+        sync_folders(earlier, staging)?;
+        sync_folders(earlier, data_dir)?;
+        let mut lost_a_copy = false;
+        for name in &self.in_the_way {
+            lost_a_copy |= !there(&staging.join(name))?;
+        }
+        if let Err(problem) = self.record(earlier, data_dir, false, next)
+            && lost_a_copy
+        {
+            return Err(problem);
+        }
         for name in &self.in_the_way {
             if there(&aside.join(name))? && !there(&data_dir.join(name))? {
                 carry(aside, data_dir, name, next)?;
             }
         }
-        sync_folders(earlier, staging)?;
         sync_folders(earlier, data_dir)?;
         next()?;
         std::fs::remove_file(data_dir.join(earlier.moving))?;

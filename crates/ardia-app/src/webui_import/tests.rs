@@ -431,7 +431,8 @@ fn fresh_nightly_start() -> tempfile::TempDir {
 
 const ASIDE_MOVES: usize = 2;
 const MOVES_IN: usize = 3;
-const MARKER_STEP: usize = ASIDE_MOVES + MOVES_IN + 1;
+const FIRST_MOVE_IN: usize = ASIDE_MOVES + 3;
+const MARKER_STEP: usize = FIRST_MOVE_IN + MOVES_IN;
 const AFTER_MARKER: usize = MARKER_STEP + 1;
 
 fn documents(data: &Path) -> Vec<(String, Vec<u8>)> {
@@ -830,7 +831,12 @@ fn originals_that_cannot_be_reached_right_now_keep_the_flag_until_they_are_back(
             let (engine, current) = three_documents();
             let data = fresh_nightly_start();
             let before = documents(data.path());
-            assert!(crashes(&LINUX, engine.path(), data.path(), ASIDE_MOVES + 2));
+            assert!(crashes(
+                &LINUX,
+                engine.path(),
+                data.path(),
+                FIRST_MOVE_IN + 1
+            ));
             if loses_a_copy {
                 let copy = data.path().join(STAGING_DIR).join("sync-state.nns");
                 std::fs::remove_file(copy).unwrap();
@@ -867,7 +873,7 @@ fn a_flag_that_cannot_be_read_right_now_changes_nothing() {
     use std::os::unix::fs::PermissionsExt;
     let (engine, current) = three_documents();
     let data = fresh_nightly_start();
-    assert!(crashes(&LINUX, engine.path(), data.path(), ASIDE_MOVES + 1));
+    assert!(crashes(&LINUX, engine.path(), data.path(), FIRST_MOVE_IN));
     let before = snapshot(data.path());
     let flag = data.path().join(MOVING_FILE);
     let mode = |bits| std::fs::set_permissions(&flag, std::fs::Permissions::from_mode(bits));
@@ -1150,3 +1156,5 @@ fn a_linked_sealed_folder_in_the_app_is_refused_before_anything_moves() {
         );
     }
 }
+
+mod undone_after_harm;

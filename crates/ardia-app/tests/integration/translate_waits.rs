@@ -74,6 +74,20 @@ const ALL: [Step; 14] = [
     Step::ShowOriginal,
 ];
 
+const SECOND_STEPS: [&[Step]; 4] = [
+    &[Step::Ask, Step::Pass],
+    &[
+        Step::AnswerOldest,
+        Step::AnswerNewest,
+        Step::ReloadStarts,
+        Step::ReloadEnds,
+        Step::Never,
+        Step::AllowAgain,
+    ],
+    &[Step::Downloaded, Step::TimeIsUp, Step::Leave, Step::Return],
+    &[Step::SettingsFile, Step::ShowOriginal],
+];
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Text {
     #[default]
@@ -314,30 +328,53 @@ fn explore<P: Fn(u64)>(h: &Harness, pass: &P, steps: &mut Vec<Step>, tried: &mut
     }
 }
 
-#[test]
-fn no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does() {
+fn explore_second_steps(seconds: &[Step]) -> usize {
     let mut tried = 0;
-    std::thread::scope(|scope| {
-        let parts: Vec<_> = ALL
-            .into_iter()
-            .map(|second| {
-                scope.spawn(move || {
-                    let h = Harness::new(false);
-                    let pass = h.hold_clock();
-                    h.model.holds_answers.store(true, Ordering::SeqCst);
-                    let first = follow(&h, &pass, &[Step::Ask]).expect("it waits");
-                    let mut tried = 1;
-                    if first.possible(second) {
-                        explore(&h, &pass, &mut vec![Step::Ask, second], &mut tried);
-                    }
-                    tried
-                })
-            })
-            .collect();
-        for part in parts {
-            tried += part.join().unwrap();
+    for second in seconds {
+        let _scope = ardia_app::control_scope::ControlScope::isolated();
+        let h = Harness::new(false);
+        let pass = h.hold_clock();
+        h.model.holds_answers.store(true, Ordering::SeqCst);
+        let first = follow(&h, &pass, &[Step::Ask]).expect("it waits");
+        tried += 1;
+        if first.possible(*second) {
+            explore(&h, &pass, &mut vec![Step::Ask, *second], &mut tried);
         }
-    });
-    eprintln!("{tried} orders tried");
-    assert!(tried > 3000, "only {tried} orders were tried");
+    }
+    tried
+}
+
+#[test]
+fn the_four_parts_take_every_second_step_exactly_once() {
+    let taken = SECOND_STEPS.concat();
+    assert_eq!(taken.len(), ALL.len());
+    for step in ALL {
+        let times = taken.iter().filter(|second| **second == step).count();
+        assert_eq!(times, 1, "{step:?}");
+    }
+}
+
+#[test]
+fn no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_one() {
+    let tried = explore_second_steps(SECOND_STEPS[0]);
+    assert!(tried > 2400, "only {tried} orders were tried");
+}
+
+#[test]
+fn no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_two() {
+    let tried = explore_second_steps(SECOND_STEPS[1]);
+    assert!(tried > 2900, "only {tried} orders were tried");
+}
+
+#[test]
+fn no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_three()
+{
+    let tried = explore_second_steps(SECOND_STEPS[2]);
+    assert!(tried > 2900, "only {tried} orders were tried");
+}
+
+#[test]
+fn no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_four() {
+    let tried = explore_second_steps(SECOND_STEPS[3]);
+    assert!(tried > 2100, "only {tried} orders were tried");
 }

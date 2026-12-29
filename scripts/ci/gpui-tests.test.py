@@ -2363,6 +2363,27 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(set(placed.values())), len(heavy))
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
 
+    def test_linux_starts_each_part_of_the_translation_waits_first_on_a_shard_of_its_own(self):
+        source = (gpui.REPO / "crates/ardia-app/tests/integration/translate_waits.rs").read_text()
+        names = [f"translate::waits::{name}" for name in re.findall(r"#\[test\]\s+fn (\w+)", source)]
+        parts = [name for name in names if gpui.is_singleton_libtest(name)]
+        self.assertEqual(
+            {name.rpartition("_part_")[2]: gpui.libtest_test_weight(name) for name in parts},
+            {"one": 400, "two": 540, "three": 480, "four": 380},
+        )
+        self.assertEqual(
+            [name for name in names if name not in parts],
+            ["translate::waits::the_four_parts_take_every_second_step_exactly_once"],
+        )
+        ordinary = [f"sidebar::fast_{i}" for i in range(800)]
+        standard = [("ardia-app", "integration", ("test",), Path("integration"), self.scratch)]
+        with patch.object(gpui, "list_libtests", side_effect=[[], [*ordinary, *names]]), \
+                patch.object(gpui, "manifest_custom_harnesses", return_value=[]):
+            jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
+        shards = [gpui.shard_libtest_jobs(jobs, index, 4) for index in range(1, 5)]
+        self.assertCountEqual([shard[0].names for shard in shards], [[name] for name in parts])
+        self.assertCountEqual([job.identity(n) for shard in shards for job in shard for n in job.names], expected)
+
     def test_linux_splits_slow_ui_and_app_batches_and_frontloads_timeouts(self):
         ui = [
             "onboarding::setup_code::tests::lines_describe_what_a_code_brings",

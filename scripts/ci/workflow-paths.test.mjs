@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -4112,7 +4113,8 @@ for (const file of desktopWorkflows) test(`${file} bounds every checkout and pas
         Object.assign(settings, Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map((line) => line.split("="))));
       }
       if (!step.uses?.startsWith("actions/checkout@")) continue;
-      assert.equal(step["timeout-minutes"], 6, id);
+      const limit = file !== "checks.yml" || id !== "repo" ? 6 : step.id === "checkout" ? 1 : 5;
+      assert.equal(step["timeout-minutes"], limit, id);
       assert.ok(job["timeout-minutes"] > step["timeout-minutes"], id);
       const git = spawnSync("git", ["config", "--list", "--show-scope"], {
         cwd: dir, encoding: "utf8", env: { ...baseEnv, ...settings, ...step.env },
@@ -6364,10 +6366,44 @@ test("engine-series.yml uses blobless sparse checkout, main-only cache save, and
   assert.equal(save.with.key, restore.with.key);
   const checker = steps.find((step) => step.name === "Checker tests");
   assert.equal(checker.if, "steps.since.outputs.run_checker_tests == 'true'");
-  const checksRepo = YAML.parse(workflow("checks.yml")).jobs.repo.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-  assert.equal(checksRepo.filter, "blob:limit=300k");
   const conv = YAML.parse(workflow("conventions.yml")).jobs.conventions.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
   assert.equal(conv.filter, "blob:none");
+});
+
+test("a stalled Checks checkout is cut off after a minute, cleared and fetched again without blobs (#19220)", async (t) => {
+  const { steps } = YAML.parse(workflow("checks.yml")).jobs.repo;
+  const checkouts = steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.equal(checkouts.length, 2);
+  const [first, retry] = checkouts;
+  const at = steps.indexOf(first);
+  const clear = steps[at + 1];
+  assert.equal(steps[at + 2], retry);
+  assert.deepEqual([first.id, first.if, first["timeout-minutes"], first["continue-on-error"], first.with.filter], ["checkout", undefined, 1, true, "blob:limit=300k"]);
+  assert.deepEqual([retry.uses, retry["timeout-minutes"], retry["continue-on-error"]], [first.uses, 5, undefined]);
+  assert.deepEqual(retry.with, { ...first.with, filter: "blob:none" });
+  assert.equal(retry.with["persist-credentials"], false);
+  for (const step of [clear, retry]) assert.equal(step.if, "steps.checkout.outcome != 'success'");
+  assert.deepEqual([clear["continue-on-error"], clear["working-directory"]], [undefined, "${{ runner.temp }}"]);
+
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "stalled-checkout-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [workspace, temp] = [join(dir, "work"), join(dir, "temp")];
+  mkdirSync(join(workspace, ".git/objects/pack"), { recursive: true });
+  mkdirSync(temp);
+  for (const file of [".git/shallow.lock", ".git/objects/pack/tmp_pack_1", "-partial", "a file"]) writeFileSync(join(workspace, file), "");
+  for (const file of ["git-credentials-1a.config", "kept"]) writeFileSync(join(temp, file), "");
+  const [stalled, other] = [workspace, dir].map((cwd) => spawn("sleep", ["600"], { cwd, stdio: "ignore" }));
+  t.after(() => [stalled, other].forEach((child) => child.kill("SIGKILL")));
+  const ended = once(stalled, "exit");
+  const run = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", clear.run], {
+    cwd: temp,
+    encoding: "utf8",
+    env: { ...process.env, GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual([readdirSync(workspace), readdirSync(temp)], [[], ["kept"]]);
+  if (process.platform === "linux") assert.deepEqual(await ended, [null, "SIGKILL"], "a git left running can't write into the next checkout");
+  assert.doesNotThrow(() => process.kill(other.pid, 0));
 });
 
 test("engine-series.yml runs the checker's test files side by side, one per processor, and fails when any does (#18039)", (t) => {

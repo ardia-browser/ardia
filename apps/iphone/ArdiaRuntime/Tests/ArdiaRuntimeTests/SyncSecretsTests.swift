@@ -509,6 +509,36 @@ struct SyncSecretsTests {
     await runtime.close()
   }
 
+  @Test("Connecting again keeps the old Expo device ids when their list couldn't be read at launch", arguments: [true, false])
+  func unreadRetireList(readableAgain: Bool) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    _ = try writeExpo(scratch)
+    items.delete(.expoSyncEntropy(deviceId: device))
+    let earlier = "phoneoldexpo00000000000000"
+    let list = scratch.paths.sync.appending(path: LegacySyncPairing.retireFile)
+    try JSONEncoder().encode(LegacySyncPairing.RetireList(deviceIds: [earlier])).write(to: list)
+    try setReadable(false, LegacySyncPairing.retireFile, scratch)
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await sync.start()
+    #expect(sync.health == .pairingLost)
+    if readableAgain { try setReadable(true, LegacySyncPairing.retireFile, scratch) }
+    let phrase = try syncPhraseOf(entropy: entropy)
+    #expect(sync.usePhrase(phrase))
+    let folder = scratch.root.appending(path: "New Sync", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    #expect(await sync.useFolder(folder))
+    let pairing = try #require(sync.pairing)
+    #expect(pairing.ghosts == (readableAgain ? [device, earlier] : [device]))
+    #expect(FileManager.default.fileExists(atPath: list.path(percentEncoded: false)) == !readableAgain)
+    if !readableAgain {
+      try setReadable(true, LegacySyncPairing.retireFile, scratch)
+      #expect(try LegacySyncPairing.retiring(directory: scratch.paths.sync) == [earlier])
+    }
+    await runtime.close()
+  }
+
   func startHeldBeforeItsSession(_ scratch: Scratch) async throws -> (CoreRuntime, SyncCoordinator, Task<Void, Never>) {
     _ = try pair(scratch)
     try syncPrepareFresh(store: ProtectedLocalStore(directory: scratch.paths.sync), deviceId: device, ghosts: [])
@@ -542,14 +572,18 @@ struct SyncSecretsTests {
     await runtime.close()
   }
 
-  func syncing(_ scratch: Scratch) async throws -> (CoreRuntime, SyncCoordinator) {
+  func paired(_ scratch: Scratch) async throws -> (CoreRuntime, SyncCoordinator) {
     let (runtime, _) = await scratch.openRuntime()
     _ = try pair(scratch)
     let chain = scratch.root.appending(path: "Ardia Sync/zseyjilvl6xq2alynk5nzp5suy", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: chain, withIntermediateDirectories: true)
     try syncPrepareFresh(store: ProtectedLocalStore(directory: scratch.paths.sync), deviceId: device, ghosts: [])
     try items.write(try derived(entropy), to: material)
-    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    return (runtime, SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets))
+  }
+
+  func syncing(_ scratch: Scratch) async throws -> (CoreRuntime, SyncCoordinator) {
+    let (runtime, sync) = try await paired(scratch)
     await sync.start()
     guard case .ok = sync.health else {
       Issue.record("sync didn't start: \(sync.health)")
@@ -574,6 +608,46 @@ struct SyncSecretsTests {
     }
     #expect(await sync.stop())
     #expect(items[material] == nil)
+    await runtime.close()
+  }
+
+  func holdWriting(_ folder: URL) async throws -> DispatchSemaphore {
+    let release = DispatchSemaphore(value: 0)
+    try await withCheckedThrowingContinuation { (held: CheckedContinuation<Void, any Error>) in
+      Thread.detachNewThread { @Sendable in
+        var failure: NSError?
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: folder, options: [], error: &failure) { _ in
+          held.resume()
+          release.wait()
+        }
+        if let failure { held.resume(throwing: failure) }
+      }
+    }
+    return release
+  }
+
+  @Test("Renaming this phone while a new folder is being checked keeps the new name", .timeLimit(.minutes(1)), arguments: [true, false])
+  func renameDuringFolderCheck(hasSession: Bool) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, sync) = try await paired(scratch)
+    let old = scratch.root.appending(path: "Ardia Sync", directoryHint: .isDirectory)
+    let new = scratch.root.appending(path: "Moved Sync", directoryHint: .isDirectory)
+    try FileManager.default.copyItem(at: old, to: new)
+    if !hasSession { try FileManager.default.removeItem(at: old) }
+    await sync.start()
+    #expect((sync.session != nil) == hasSession)
+    let release = try await holdWriting(new)
+    items.state.withLock { $0.reads = [] }
+    let choosing = Task { await sync.useFolder(new) }
+    while !items.state.withLock({ $0.reads.contains(material) }), !Task.isCancelled { await Task.yield() }
+    #expect(sync.pairing?.folderName == "Ardia Sync")
+    sync.setDeviceName("Renamed")
+    release.signal()
+    #expect(await choosing.value)
+    #expect(sync.pairing?.deviceName == "Renamed")
+    #expect(sync.pairing?.folderName == "Moved Sync")
+    #expect(try sync.pairingStore.load() == sync.pairing)
     await runtime.close()
   }
 

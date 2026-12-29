@@ -277,6 +277,8 @@ pub fn import_with(
         files,
         in_the_way,
         undoable: !interrupted,
+        originals_aside: false,
+        unsaved: false,
     };
     if let Err(problem) = moves.save(earlier, data_dir) {
         if !interrupted {
@@ -296,7 +298,7 @@ pub fn resume(
     if earlier.has_valid_marker(data_dir) {
         return None;
     }
-    let moves = match Moves::read(earlier, data_dir) {
+    let mut moves = match Moves::read(earlier, data_dir) {
         Ok(moves) => moves?,
         Err(problem) => return Some(Err(Failure::Unfinished(problem))),
     };

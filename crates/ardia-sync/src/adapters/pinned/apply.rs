@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use ardia_state::actions::went_on_in;
 use ardia_state::closed::{ParkedGroup, ParkedPins, ParkedTab};
 use ardia_state::groups::{self, Groups, TabGroup};
 use ardia_state::model::{TabPage, TabPin};
@@ -18,6 +19,7 @@ use super::open_copies::{OpenTab, take_places_of_copies};
 use super::removed_pins::LeftOver;
 use super::shared_key::SharedKeys;
 use super::small::arrange_window;
+use super::told_pages::HeldPages;
 use super::tree::Tree;
 use super::{
     GROUP_LOOK, PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ORDER, PIN_ROW, PIN_TAB, ROW,
@@ -262,9 +264,10 @@ pub fn apply_pinned(
         return true;
     }
     let left = super::removed_pins::left_over(cx, profile);
+    let held = super::told_pages::held_pages(cx, profile);
     cx.host
-        .update_state(
-            |orig| match pinned_state(orig, profile, visible, changed, records, &left) {
+        .update_state(|orig| {
+            match pinned_state(orig, profile, visible, changed, records, (&left, &held)) {
                 Some(next) => {
                     let folds =
                         super::folds_of(&next.state, profile, true, PIN_NEST_GROUP, visible);
@@ -276,8 +279,8 @@ pub fn apply_pinned(
                     )
                 }
                 None => (None, (false, Vec::new(), None, Vec::new())),
-            },
-        )
+            }
+        })
         .is_some_and(|(applied, folds, wrote, open)| {
             if !open.is_empty() {
                 let take = |s: &BrowserState| (take_places_of_copies(s, profile, &open), ());
@@ -301,7 +304,7 @@ pub fn pinned_state(
     visible: &IndexMap<String, Value>,
     changed: &IndexSet<String>,
     records: &ApplyRecords,
-    left: &LeftOver,
+    (left, held): (&LeftOver, &HeldPages),
 ) -> Option<Applied> {
     let now = records.now;
     let base = |k: &str| records.base(k);
@@ -706,8 +709,10 @@ pub fn pinned_state(
             let Some(w) = s.windows.get(&t.window_id) else {
                 return false;
             };
-            let kept =
-                t.page.has_page() || w.active_tab_ids.values().any(|a| a.as_str() == id.as_str());
+            let is_shown = w.active_tab_ids.values().any(|a| a.as_str() == id.as_str());
+            let is_behind = !scope.contains(&t.window_id);
+            let has_own_page = held.has(t) || is_behind && went_on_in(t);
+            let kept = t.page.has_page() || is_shown || has_own_page;
             let stays = |other: &TabId| {
                 other.as_str() != id.as_str() && !gone_tabs.contains(other.as_str())
             };
@@ -799,7 +804,8 @@ pub fn pinned_state(
         if let Some(old) = s.tabs.get(id.as_str()).cloned() {
             let key = old.pin_key().to_owned();
             let home_synced = synced_home(base(&format!("{PIN_HOME_KEY}{key}")).as_ref());
-            let keeps_page = ardia_state::actions::keeps_last_page(&s.settings, old.as_ref());
+            let known = held.keeps(&old, base(&format!("{PIN_TAB}{key}")), (&v.g, &v.u));
+            let keeps_page = known || ardia_state::actions::keeps_last_page(&s.settings, &old);
             let tab = tab_mut(&mut s, id).expect("the tab exists");
             tab.pin = if group.is_some() {
                 None

@@ -16,6 +16,27 @@ that is now the id of a tab with another key.
 
 Otherwise both are kept. `old_key_tests.rs` has the cases with three computers.
 
+### A page never undoes somebody's change
+
+A pin's page, folder, place, name and icon are one record, and the later one wins as a whole. So a page that somebody goes on to
+could undo a move that had already arrived in the folder (#19109, #19113). Each sync looks for changes twice, before and after
+it reads the others' files (`ExtractContext::has_pulled`). A new page is decided the second time, and it waits one sync if the
+others have a new folder, place, name or icon. If they've removed the pin, it stays removed, and the page stays open as an
+ordinary tab. A tab in another window stays open as well if somebody has opened it there and it's on another page than the pin's
+own address. A pin removed on this computer closes such a tab as before. A sleeping pin's page waits like any other, and it's
+kept meanwhile. Nothing is remembered for this, so a restart doesn't matter. Two things don't wait: a new own address of a
+loose pin, and the page of a pin without an open window, because applying the other record would replace the saved one. If the
+other change is still on its way, the later one wins. If the sync folder can't be read, the page waits until it can.
+
+### A sleeping pin keeps its page
+
+A sleeping pin that shows another page than its own address stays on it when a pin changes elsewhere (#19116). It only takes the
+page of its record if that is new (`brings_a_page`): the pin was removed or never here, a loose pin or Top App got another own
+address, or somebody went on in a pin in a folder. A sleeping pin on its own address always follows its record.
+
+A pin that is moved into or out of a folder elsewhere takes the page of its record too. In a folder, the page is part of the
+record. If a pin kept its older page there, that would go out at the next sync, or after a restart, and replace the newer one.
+
 What stays:
 
 - If the later computer gave a pin another address before it joined, both pins are kept. Nothing tells whether it still means the
@@ -62,6 +83,14 @@ beside the pin, and no page is lost.
 
 A returning pin takes no tab in a split view, in any window. The split remembers what the tab was when the split was made. Ending
 it would make the tab an ordinary one again, and the pin would be gone. The pin gets a new tab, and the open one stays beside it.
+
+A pin in a folder has two records: the page it shows (`pin:t:`) and its own address (`pgh:`). A removal deletes both. If the pin
+comes back from a computer that was offline, that computer sends the address again in the same sync, although it hasn't changed.
+Otherwise the others would use the page the pin shows as its address and send that to everybody (#18558).
+
+An open tab that becomes the pin again shows the pin's own address, while the record can have another page. That isn't a page
+somebody went on to, so it's noted as known and isn't sent (`forget_pages_sync_wrote`). The note is only in memory. After a
+restart the page can go out once.
 
 What stays:
 

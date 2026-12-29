@@ -207,7 +207,7 @@ SELECT
     lower(referring_domain) LIKE '%brave%', 'Brave Search',
     lower(referring_domain) LIKE '%bing%', 'Bing',
     lower(referring_domain) LIKE '%kagi%', 'Kagi',
-    lower(referring_domain) LIKE '%byearc%' OR lower(referring_domain) LIKE '%arclikes%' OR lower(referring_domain) LIKE '%alternativeto%' OR lower(referring_domain) LIKE '%opensourcealternatives%', 'Directories',
+    lower(referring_domain) LIKE '%alternativeto%' OR lower(referring_domain) LIKE '%opensourcealternatives%', 'Directories',
     'Other'
   ) AS channel,
   uniqExactIf(distinct_id, event = '$pageview') AS visitors,
@@ -228,7 +228,7 @@ SELECT
   round(100.0 * downloads / greatest(visitors, 1), 1) AS conv_pct
 FROM telemetry.events
 WHERE event IN ('$pageview', 'download_clicked') AND SITE AND timestamp > now() - INTERVAL 30 DAY
-  AND pathname IN ('/', '/arc/', '/cli/', '/benchmarks/', '/downloads/', '/vs/dia/', '/vs/helium/', '/guides/import-from-arc/', '/try/', '/press/')
+  AND pathname IN ('/', '/cli/', '/benchmarks/', '/downloads/', '/vs/helium/', '/try/', '/press/')
 GROUP BY pathname
 ORDER BY visitors DESC;
 

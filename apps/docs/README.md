@@ -19,7 +19,7 @@ Only the sources are committed. The built site (`out/`) is made from them every 
 
 ## Run it locally
 
-On Linux, and on Windows inside WSL, install `bloody` once. It is one file and goes to `~/.local/bin`.
+On a Mac with Apple Silicon and macOS 15 or later, on Linux, and on Windows inside WSL, install `bloody` once. It is one file and goes to `~/.local/bin`.
 
 ```bash
 curl -fsSL https://bloodydocs.com/install.sh | sh -s -- --version 0.3.0
@@ -27,7 +27,7 @@ cd apps/docs
 bloody dev
 ```
 
-On a Mac, run it in Docker, from the repository root. There is no `bloody` for macOS yet. The second command alone is enough from then on.
+On an older Mac, run it in Docker, from the repository root. The second command alone is enough from then on.
 
 ```bash
 docker build --platform linux/amd64 --target bloody --tag ardia-docs --file infra/docs/Dockerfile apps/docs

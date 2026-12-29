@@ -13,7 +13,7 @@ const UI_APPROVERS = fs.readFileSync(path.join(__dirname, "..", "UI_APPROVERS.td
 const UI_APPROVAL_GUIDANCE = `After reviewing before/after visual proof, a reviewer in .github/UI_APPROVERS.td (${UI_APPROVERS.map((login) => "@" + login).join(", ")}) can approve the current head on GitHub. A human contributor or maintainer who reviewed the proof can also add ui-approved or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does. Exception: a change under rule 3, 4 or 5 of The Owner's Golden Rules in AGENTS.md needs the owner's own approval. Another contributor's approval, or an agent reporting that the owner agreed, is not enough.`;
 
 const COUNT_SIGNALS = [
-  ["new_element", /\b(?:svg|img|gradient_fill|(?:\w*Button|MenuItem)::new)\s*\(/g],
+  ["new_element", /\b(?:svg|img|gradient_fill|(?:\w*Button|MenuItem)\s*::\s*new)\s*\(/g],
   ["background", null],
   ["new_icon", null],
   ["new_chrome_shape", /\.(?:(?:rounded|border)\s*\(\s*[^)\s]|(?:rounded_full|rounded_t[lr]?|rounded_b[lr]?|rounded_[lr](?:_full)?|border_1|border_2|border_[lrtb](?:_\d+)?|shadow_\w*)\s*\()/g],
@@ -228,7 +228,7 @@ function parsePatchLines(patch, options = {}) {
 }
 
 const LAYOUT = new Set([
-  "absolute", "relative", "inset_0", "size_0", "size_full", "flex", "flex_none", "flex_col", "min_w_0",
+  "id", "absolute", "relative", "inset_0", "size_0", "size_full", "flex", "flex_none", "flex_col", "min_w_0",
   "w", "h", "px", "ml", "gap", "overflow_hidden", "on_mouse_down_out", "into_any_element",
   "left_0", "right_0", "top", "mt", "justify_end", "justify_center", "items_center", "debug_selector",
   "flex_wrap", "max_w", "key_context", "track_focus",
@@ -236,22 +236,32 @@ const LAYOUT = new Set([
 
 function countSignals(text) {
   const counts = Object.fromEntries(COUNT_SIGNALS.map(([name, pattern]) => [name, pattern ? (text.match(pattern) || []).length : 0]));
-  if (!text.includes("div") && !text.includes("Icon")) return counts;
-  const tokens = text.match(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\])'|::|=>|==|!=|\w+|\S/g) || [];
-  const stack = [];
+  const tokens = text.match(/\/\/[^\n]*|'(?:\\.|[^'\\])'|::|=>|==|!=|\w+|\S/g) || [];
+  const stack = [], matches = [];
   let div;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (token.startsWith("//")) continue;
-    if (token === "Icon" && tokens[i + 1] === "::" && /^[A-Z]/.test(tokens[i + 2])
+    if (token === "\0") matches.length = 0;
+    const macro = matches.at(-1);
+    if (macro?.depth === stack.length) {
+      if (token === "," && !macro.phase) macro.phase = "pattern";
+      if (token === "if" && macro.phase === "pattern") macro.phase = "guard";
+      if (token === ")") matches.pop();
+    }
+    if (macro?.phase !== "pattern" && token === "Icon" && tokens[i + 1] === "::" && /^[A-Z]/.test(tokens[i + 2])
       && !["==", "!="].includes(tokens[i - 1]) && !["=>", "==", "!="].includes(tokens[i + 3])) counts.new_icon++;
+    if ((!div || div.visible) && token === "." && /^child(?:ren)?$/.test(tokens[i + 1]) && tokens[i + 2] === "("
+      && /^(?:still|surface_popover|window_scroll_body)$/.test(tokens[i + 3]) && tokens[i + 4] === "(") counts.new_element++;
     if (token === "div" && tokens[i + 1] === "(" && tokens[i + 2] === ")") {
       div = { visible: false, painted: false };
       i += 2;
     } else if (div && token === "." && tokens[i + 2] === "(") {
       const method = tokens[i + 1];
       const wrapper = (method === "child" || method === "children")
-        && /^(?:div|still|surface_popover|window_scroll_body)$/.test(tokens[i + 3]) && tokens[i + 4] === "(";
+        && (tokens[i + 3] === "div" && tokens[i + 4] === "(" && tokens[i + 5] === ")"
+          || /^(?:svg|img|gradient_fill)$/.test(tokens[i + 3]) && tokens[i + 4] === "("
+          || /^(?:IconButton|PillButton)$/.test(tokens[i + 3]) && tokens[i + 4] === "::" && tokens[i + 5] === "new" && tokens[i + 6] === "(");
       if (method === "bg") {
         if (!div.painted) counts.background++;
         div.painted = true;
@@ -262,10 +272,11 @@ function countSignals(text) {
       stack.push(div);
       div = null;
       i += 2;
-    } else if (token === ")") div = stack.pop();
+    } else if (")]}".includes(token)) div = stack.pop();
     else {
       if (div && token === "." && !div.visible) counts.new_element++;
-      if (token === "(") stack.push(null);
+      if ("([{".includes(token)) stack.push(null);
+      if (token === "(" && tokens[i - 1] === "!" && tokens[i - 2] === "matches") matches.push({ depth: stack.length });
       div = null;
     }
   }
@@ -300,30 +311,46 @@ function productionLines(source) {
   return source.split(/\r?\n/).filter((_, i) => !excluded.has(i + 1));
 }
 
-function wrapsReturnedList({ before, after }) {
-  const start = before.findIndex((line, i) => line !== after[i]);
-  if (start < 0 || before[start + 1]?.trim() !== "}" || after[start]?.trim() !== "div()") return false;
-  const name = before[start].trim();
-  if (!/^[a-z_]\w*$/.test(name)) return false;
-  const children = ".children(" + name + ")";
-  for (let i = start + 1; i < after.length; i++) {
-    const line = after[i].trim();
-    if (line === children) return after[i + 1]?.trim() === "}";
-    if (!LAYOUT.has(/^\.(\w+)\((?:px\([\w:]+\))?\)$/.exec(line)?.[1])) return false;
+function returnedListWrappers({ before, after }) {
+  let count = 0;
+  for (let i = 0, j = 0; i < before.length && j < after.length; i++, j++) {
+    if (before[i] === after[j] || before[i + 1]?.trim() !== "}" || after[j].trim() !== "div()") continue;
+    const name = before[i].trim();
+    if (!/^[a-z_]\w*$/.test(name)) continue;
+    let k = j + 1;
+    while (LAYOUT.has(/^\.(\w+)\((?:px\([\w:]+\))?\)$/.exec(after[k]?.trim())?.[1])) k++;
+    if (after[k]?.trim() === ".children(" + name + ")" && after[k + 1]?.trim() === "}") {
+      count++;
+      j = k;
+    }
   }
-  return false;
+  return count;
 }
 
 const CHECK_SLOT = /\.when\(self\.checked,\s*\|this\|\s*\{\s*this\.child\(\s*div\(\)\s*(?:\.debug_selector\(move \|\| \{\s*format!\("[^"]*"\)\s*\}\)\s*)?\.child\(icon\(Icon::Check,\s*[\w:]+,\s*[\w.]+\)\),?\s*\)\s*\}\)/g;
+const TRAILING_SLOT = new RegExp(/\.when\(trailing_check,\s*\|this\|\s*\{\s*this\.child\(\s*div\(\)(?:\s*\.\w+\((?:px\([\w:]+\))?\))*\s*/.source + CHECK_SLOT.source, "g");
+
+function countMoves(before, after, removed) {
+  const delta = (pattern) => (before.match(pattern) || []).length - (after.match(pattern) || []).length;
+  const paired = (...counts) => Math.max(0, Math.min(...counts));
+  const split = paired(delta(/let check_in_slot = self\.checked && !self\.check_column;/g),
+    -delta(/let trailing_check = self\.check_slot == CheckSlot::Trailing;/g), -delta(TRAILING_SLOT));
+  const direct = paired(delta(/this\.child\(icon\(Icon::Check,\s*[\w:]+,\s*[\w.]+\)\)/g), -delta(CHECK_SLOT) - split);
+  const scroll = paired(delta(/\.overflow_y_scroll\(\)/g), -delta(/let body = div\(\)/g),
+    -delta(/\.child\(\s*(?:crate::primitives::sheets::)?window_scroll_body\((?:[^()]*,)?\s*body,?\s*\),?\s*\)/g));
+  removed.new_element += direct + 2 * split + scroll;
+  removed.new_icon += split;
+}
 
 function signalText(lines, other) {
   let text = lines.join("\n");
-  if (other.some((line) => line.includes("icon(Icon::Check,"))) text = text.replace(CHECK_SLOT, "");
-  if (other.some((line) => line.includes("MenuItem::new("))) {
-    text = text.replace(/(MenuItem::new\([^()\n]*\)\s*\.icon\()Icon::\w+\)(?=\s*\.checked\()/g, "$1existing)");
-  }
-  return text
-    .replace(/\bcrate::primitives::sheets::window_scroll_body\(/g, "window_scroll_body(")
+  if (other.some((line) => line.includes("MenuItem::new("))) text = text.replace(/(MenuItem::new\([^()\n]*\)\s*\.icon\()Icon::\w+\)(?=\s*\.checked\()/g, "$1existing)");
+  let incomplete = false;
+  const masked = text.replace(/\/\/[^\n]*|'(?:\\.|[^'\\])'|\b(?:br|r)(#{0,255})"[\s\S]*?(?:"\1|$)|"(?:\\[\s\S]|[^"\\])*"|"/g, (literal, hashes) => {
+    if (literal === '"' || hashes != null && !literal.endsWith('"' + hashes)) incomplete = true;
+    return literal.startsWith("//") ? "" : '"_"';
+  });
+  return (incomplete ? text : masked)
     .replace(/\bControl::\w+\s*\([^()]*\)\s*(?==>|else\b|if\b|=)/g, "")
     .replace(/(\b\w+\.(?:rounded\w*|border\w*|shadow\w*)\()(?:[^;{}()\n]|\([^()]*\))*\)\s*\}\s*else\s*\{\s*\1/g, "$1");
 }
@@ -354,9 +381,11 @@ function analyzeFiles(files) {
       const excludedOldLines = typeof file.beforeContent === "string" ? inlineTestLines(file.beforeContent) : null;
       hunks = parsePatchLines(file.patch, { excludedNewLines, excludedOldLines }).hunks;
     }
-    const added = countSignals(hunks.map((hunk) => signalText(hunk.after, hunk.before)).join("\n;\n"));
-    const removed = countSignals(hunks.map((hunk) => signalText(hunk.before, hunk.after)).join("\n;\n"));
-    removed.new_element += hunks.filter(wrapsReturnedList).length;
+    const before = hunks.map((hunk) => signalText(hunk.before, hunk.after)).join("\n;\0\n");
+    const after = hunks.map((hunk) => signalText(hunk.after, hunk.before)).join("\n;\0\n");
+    const added = countSignals(after), removed = countSignals(before);
+    countMoves(before, after, removed);
+    for (const hunk of hunks) removed.new_element += returnedListWrappers(hunk);
     const fileCounts = {};
     for (const [name] of COUNT_SIGNALS) {
       const a = added[name];

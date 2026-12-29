@@ -632,14 +632,14 @@ test("invisible wrappers, existing menu states and Control patterns add no chrom
   const filename = "crates/ui/src/settings/view.rs";
   for (const patch of [
     "+div()\n+    .absolute()\n+    .size_0()\n+    .on_mouse_down_out(close_on_press(c))",
-    "+div().size_full().children(still(Some(last)))",
+    "-.children(still(picture))\n+div().size_full().children(still(Some(last)))",
     "+div().flex_none().h(px(gap))",
     '+let existing = row("general.secureDns");',
     "+Control::Toggle => true,\n+Control::Popup(key, options) => render(key, options),",
     "+let Control::Button(_, action) = control else { return };",
     "+Icon::Gear => true,\n+if glyph == Icon::Pin || Icon::Gear != other {}",
     " MenuItem::new(\"compact\", \"Compact Toolbar\")\n+    .icon(Icon::TopStrip)\n     .checked(compact)",
-    "+.when(self.checked, |this| {\n+    this.child(div().child(icon(Icon::Check, size, ink)))\n+})\n this.child(icon(Icon::Check, size, ink))",
+    "+.when(self.checked, |this| {\n+    this.child(div().child(icon(Icon::Check, size, ink)))\n+})\n-this.child(icon(Icon::Check, size, ink))",
     "-el.rounded(px(r))\n+if tall { el.rounded(px(r)) } else { el.rounded(px(s)) }",
   ]) assert.equal(uiSurface.analyzeFiles([{ filename, patch }]).state, "clean", patch);
 });
@@ -679,11 +679,14 @@ test("whole source restores omitted deletions across splits and still catches ne
 test("moving paint onto a new scroll wrapper or into a clipping helper leaves no net new element", () => {
   const filename = "crates/ui/src/plugins/inspector/view.rs";
   const scroll = [
-    "-div().id(\"inspector\").size_full().bg(panel).child(header)",
+    "-div().id(\"inspector\").size_full().bg(panel).overflow_y_scroll().child(header)",
     "+let body = div().flex().flex_col().child(header);",
     "+div().size_full().flex().flex_col().bg(panel).child(window_scroll_body(body))",
   ].join("\n");
   assert.equal(uiSurface.analyzeFiles([{ filename, patch: scroll }]).state, "clean");
+  assert.equal(uiSurface.analyzeFiles([{ filename, patch: scroll.replace(".overflow_y_scroll()", "") }]).state, "needs_approval");
+  assert.equal(uiSurface.analyzeFiles([{ filename, patch: scroll.replace("window_scroll_body(body)", 'window_scroll_body(SharedString::new_static("New"))') }]).state, "needs_approval");
+  checkBothSources('div().child(rows)', 'div().id("list").overflow_y_scroll().child(rows)', "clean");
   const band = "-div().absolute().rounded_tl(left).rounded_tr(right).bg(fill)\n+top_band(div().absolute(), fill)";
   const helper = "+div().overflow_hidden().child(div().rounded_tl(left).rounded_tr(right).bg(fill))";
   assert.equal(uiSurface.analyzeFiles([
@@ -893,4 +896,93 @@ test("uncertain test predicates retain production signals", () => {
   for (const cfg of ["not(not(test))", "any()", "any(test, all(unix, not(unix)))", "all(any(test, unix), not(unix))"]) {
     assert.equal(addedSurface("#[cfg(" + cfg + ")]\nfn draw() { svg(); }").state, "needs_approval", cfg);
   }
+});
+
+function checkBothSources(beforeContent, content, state, patch) {
+  const filename = "crates/ui/src/view.rs";
+  patch ??= [beforeContent && beforeContent.replace(/^/gm, "-"), content.replace(/^/gm, "+")].filter(Boolean).join("\n");
+  for (const input of [{ patch }, { beforeContent, content }]) {
+    assert.equal(uiSurface.analyzeFiles([{ filename, ...input }]).state, state, JSON.stringify(input));
+  }
+}
+
+test("painted helpers and helpers accepting arbitrary children require approval", () => {
+  for (const child of [
+    'surface_popover("new-panel", false, 200.0, p)',
+    'window_scroll_body("panel", 8.0, scroll, canvas, false, window, SharedString::new_static("New"))',
+    "still(Some(last))", "div(model)", "helper(body)",
+  ]) checkBothSources("", "div().child(" + child + ")", "needs_approval");
+  checkBothSources("div().child(label)", 'div().child(label).child(surface_popover("more", false, 200., p))', "needs_approval");
+  for (const call of ["svg()", "img(data)", "gradient_fill(color, rows)", 'IconButton::new("x", glyph, p)', 'PillButton::new("x", title, p)']) {
+    checkBothSources(call, "div().child(" + call + ")", "clean");
+  }
+});
+
+test("div IDs are metadata and cannot mask visible children", () => {
+  const wrapper = 'div().id("wrapper").size_full()';
+  checkBothSources(wrapper, wrapper + '.child("New")', "needs_approval");
+  checkBothSources("div().size_full()", wrapper, "clean");
+  checkBothSources("", wrapper + ".bg(fill)", "needs_approval");
+});
+
+test("matches patterns exclude icons only between the outer comma and guard", () => {
+  const patch = "@@ -1 +1 @@\n+matches!(x, Icon::Pin |\n@@ -40 +40 @@\n+draw(Icon::Gear)";
+  checkBothSources("", "matches!(x, Icon::Pin | Icon::Link); draw(Icon::Gear)", "needs_approval", patch);
+  for (const pattern of ["Icon::SpeakerSlash", "Icon::Pin | Icon::Gear", "Some((Icon::Pin, Icon::Gear))"]) {
+    checkBothSources("", "let muted = matches!(get(a, b), " + pattern + ");", "clean");
+  }
+  for (const code of [
+    "matches!((a, Icon::Pin), (_, Icon::Gear))", "matches!([a, Icon::Pin], [_, Icon::Gear])",
+    "matches!(x, Icon::Pin if check(Icon::Gear))", "matches!(x, Icon::Pin); draw(Icon::Gear)",
+    "matches!(x, Icon::Pin if matches!(y, Icon::Gear) && check(Icon::Link))",
+    "matches!(matches!(x, Icon::Pin), true); draw(Icon::Gear)",
+  ]) for (const whole of [false, true]) assert.equal(addedSurface(code, whole).counts.new_icon.added, 1, code);
+});
+
+test("multiline Rust strings preserve following code and incomplete fragments stay conservative", () => {
+  checkBothSources("", 'let s = "first\nsecond"; div().child("New");\nlet broken = "unfinished', "needs_approval");
+  for (const literal of ['"first\nsecond"', '"first\\\nsecond"', 'r"first\nsecond"', 'r##"first " Icon::Pin "#\nsecond"##']) {
+    checkBothSources("", 'let s = ' + literal + '; div().child("New")', "needs_approval");
+    checkBothSources("", 'let s = ' + literal + ';', "clean");
+  }
+  for (const start of ['"first', 'r###"first']) {
+    checkBothSources("", start + '\ndiv().child("New")', "needs_approval");
+    checkBothSources("", start + '\ndiv().child(label)', "needs_approval");
+  }
+});
+
+test("unchanged checks cannot erase additional check slots", () => {
+  const direct = "this.child(icon(Icon::Check, size, ink))";
+  const old = "fn old() { " + direct + " }";
+  const slot = ".when(self.checked, |this| { this.child(div().child(icon(Icon::Check, size, ink))) })";
+  const added = "fn new() { div()" + slot + " }";
+  checkBothSources(old, old + "\n" + added, "needs_approval", " " + old + "\n+" + added);
+  checkBothSources(direct, slot, "clean");
+  checkBothSources(direct, slot + "\n" + slot, "needs_approval");
+  checkBothSources(old + "\n" + slot, slot + "\nsvg()", "needs_approval");
+  const column = "let check_in_slot = self.checked && !self.check_column;";
+  const trailing = "let trailing_check = self.check_slot == CheckSlot::Trailing;";
+  const placed = ".when(trailing_check, |this| { this.child(div()" + slot + ") })";
+  checkBothSources(column, trailing + placed, "clean");
+  checkBothSources(column, trailing + placed + placed, "needs_approval");
+  checkBothSources(column, column + trailing + placed, "needs_approval");
+  checkBothSources(column, trailing + added, "needs_approval");
+});
+
+test("each unchanged returned list can acquire a wrapper in the same source", () => {
+  const before = (fn) => "fn " + fn + "() {\n    fields\n}";
+  const after = (fn) => before(fn).replace("fields", "div()\n        .flex_wrap()\n        .max_w(px(WIDTH))\n        .children(fields)");
+  const hunk = (fn, n) => "@@ -" + n + ",3 +" + n + ",6 @@\n fn " + fn + "() {\n-    fields\n+    div()\n+        .flex_wrap()\n+        .max_w(px(WIDTH))\n+        .children(fields)\n }";
+  const from = before("a") + "\n" + before("b");
+  const to = after("a") + "\n" + after("b");
+  checkBothSources(from, to, "clean", hunk("a", 1) + "\n" + hunk("b", 20));
+  checkBothSources(from, to, "clean");
+  checkBothSources(from, after("a") + "\n" + after("b").replace("fields", "other"), "needs_approval");
+  checkBothSources(from, to + "\nsvg()", "needs_approval");
+});
+
+test("long multiline and unterminated literals take linear work", () => {
+  timedSource('let s = r##"' + 'Icon::Pin "#\n'.repeat(20000) + '"##;', "clean", 500);
+  timedSource('let s = "' + "word\n".repeat(50000) + 'div().child(label)', "needs_approval", 500);
+  timedSource('r###"fragment\n'.repeat(20000) + 'div().child(label)', "needs_approval", 500);
 });

@@ -500,9 +500,6 @@ pub trait Platform: 'static {
     fn unhide_other_apps(&self);
 
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>>;
-    /// Returns the display with the given ID as of the last display change
-    /// notification, so one unplugged since then may still be returned. Use
-    /// [`Self::displays`] to place a window.
     fn known_display(&self, id: DisplayId) -> Option<Rc<dyn PlatformDisplay>> {
         self.displays()
             .into_iter()
@@ -1597,7 +1594,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 
     #[allow(missing_docs)]
     fn new_external_surface(&self) -> Result<Rc<dyn crate::PlatformExternalSurface>> {
-        anyhow::bail!("this platform cannot show a surface from another process")
+        anyhow::bail!(crate::UnsupportedExternalSurface(
+            "this platform cannot show a surface from another process"
+        ))
     }
 
     /// Gives keyboard input to the native view, or back to the window's own

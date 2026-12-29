@@ -3726,7 +3726,7 @@ scrollTest("a pane cached as small is measured again on the next wheel gesture a
   assert.ok(page.framesAsked > framesBefore, "a new wheel gesture measures the grown pane again instead of dropping its scrolls for 5 s");
 });
 
-const linuxScriptPath = new NativeURL("../../../packages/ardiacore/ios/page_script.js", import.meta.url);
+const linuxScriptPath = new NativeURL("../../../engine/ios/page_script.js", import.meta.url);
 
 for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
   const platform = scriptPath === defaultScriptPath ? "GPUI" : "Linux";

@@ -322,29 +322,29 @@ test("fmt works in a checkout whose path holds characters sed would read as synt
   }
 });
 
-test("fmt reads file names as data, checks files a sparse checkout left out, and skips only the vendored PDF engine under extras", () => {
+test("fmt reads file names as data, checks files a sparse checkout left out, and skips only the vendored PDF engine under plugins", () => {
   const git = (...args) => execFileSync("git", ["-C", tree, ...args]);
-  const names = ["-dash.rs", "third_party/é.rs", "third_party/a|e id;&.rs", "extras/plugins/other/lib.rs", "apps/left-out.rs"];
-  const engine = "extras/plugins/pdf-viewer/engine/lib.rs";
+  const names = ["-dash.rs", "third_party/é.rs", "third_party/a|e id;&.rs", "plugins/other/lib.rs", "apps/left-out.rs"];
+  const engine = "plugins/pdf-viewer/engine/lib.rs";
   for (const name of [...names, engine]) {
     mkdirSync(dirname(join(tree, name)), { recursive: true });
     writeFileSync(join(tree, name), "drift\n");
   }
   try {
-    git("add", "--", "apps/left-out.rs", "extras/plugins/other/lib.rs");
+    git("add", "--", "apps/left-out.rs", "plugins/other/lib.rs");
     git("update-index", "--skip-worktree", "apps/left-out.rs");
     rmSync(join(tree, "apps/left-out.rs"));
     const drifted = run(["fmt"]);
     assert.equal(drifted.status, 1, drifted.stderr);
     assert.deepEqual(drifted.stdout.split("\n").filter((line) => line.startsWith("Diff in ")).sort(), names.map((name) => `Diff in ${tree}/${name}:1:`).sort());
     git("rm", "-q", "--sparse", "--cached", "--", "apps/left-out.rs");
-    rmSync(join(tree, "extras/plugins/other/lib.rs"));
+    rmSync(join(tree, "plugins/other/lib.rs"));
     for (const name of names.slice(0, 3)) writeFileSync(join(tree, name), "clean\n");
     const clean = run(["fmt"]);
     assert.equal(clean.status, 0, `a deleted file is skipped: ${clean.stdout}${clean.stderr}`);
   } finally {
-    git("rm", "-q", "-r", "--sparse", "--cached", "--ignore-unmatch", "--", "apps", "extras");
-    for (const name of ["-dash.rs", "third_party", "apps", "extras"]) rmSync(join(tree, name), { recursive: true, force: true });
+    git("rm", "-q", "-r", "--sparse", "--cached", "--ignore-unmatch", "--", "apps", "plugins");
+    for (const name of ["-dash.rs", "third_party", "apps", "plugins"]) rmSync(join(tree, name), { recursive: true, force: true });
   }
 });
 

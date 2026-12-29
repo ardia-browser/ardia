@@ -28,9 +28,9 @@ const NOTES = "apps/site/src/content/release-notes";
 const HISTORY = "spec/data/official-plugins-history.json";
 export const PINS = ["apps/site/src/data/release.json", "packaging/nix/nightly.json"];
 const ENGINES = {
-  macos: ["packages/ardiacore/prebuilt-engines.tsv", "packages/ardiacore/prebuilt-engines-mac-x64.tsv"],
-  linux: ["packages/ardiacore/prebuilt-engines-linux.tsv", "packages/ardiacore/prebuilt-engines-linux-arm64.tsv"],
-  win: ["scripts/windows/engine/prebuilt.json"],
+  macos: ["engine/prebuilt/macos-arm64.tsv", "engine/prebuilt/macos-x64.tsv"],
+  linux: ["engine/prebuilt/linux-x64.tsv", "engine/prebuilt/linux-arm64.tsv"],
+  win: ["engine/windows/prebuilt.json"],
 };
 const PLACEHOLDER = "REPLACE ME";
 const BENCH = "mini";

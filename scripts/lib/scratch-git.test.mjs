@@ -83,7 +83,7 @@ const NO_UPKEEP = {
   "engine/patches/build/tests/test_linux_distro_packages.py": "runs no git",
   "engine/patches/build/tests/test_platform_tooling.py": "its git calls start no maintenance",
   "scripts/build/linux/test_install_test_scripts.py": "only looks for the word in a log",
-  "scripts/windows/engine/prebuilt_test.py": "commits with commit-tree, which starts no maintenance",
+  "engine/windows/prebuilt_test.py": "commits with commit-tree, which starts no maintenance",
 };
 const OWN_CONFIG = {
   "tools/checks/conventions/conventions.test.mjs": "copies itself elsewhere, so it clears git's variables itself and passes maintenance.auto=false to its git calls",

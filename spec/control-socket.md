@@ -1,6 +1,6 @@
 # The control socket
 
-The `ardia` command (github.com/ardia-browser/plugins, `plugins/cli`) drives Ardia through one Unix socket,
+The `ardia` command (`plugins/cli`) drives Ardia through one Unix socket,
 `<data dir>/ArdiaControl.sock`: newline-delimited JSON, one request per line (`{"id", "method", "params"}`), one reply
 per request (`{"id", "result"}` or `{"id", "error": {"code", "message"}}`), and events on subscribed connections
 (`{"event", "time", "data"}`). The `cliControl` setting gates the socket and defaults to on. The official **Command Line**
@@ -918,7 +918,7 @@ nothing else: the menu isn't kept, so there is nothing to list or pick from. The
 it came from, and nothing the app can read (the main world's `document.activeElement` included, which the page controls)
 binds an edit to that frame. The app doesn't watch AppKit menu tracking, so no other menu gets an event.
 
-**Needs engine code (joins the engine/next build or a later key).** These change `engine/ardiacore/src/ardia/core`,
+**Needs engine code (joins the engine/next build or a later key).** These change `engine/core/src/ardia/core`,
 which is frozen outside the engine/next build (#2328, #2808), so they move the engine key and aren't in this change.
 Until they land, answering permission and password prompts is refused and page menus can't be picked from.
 

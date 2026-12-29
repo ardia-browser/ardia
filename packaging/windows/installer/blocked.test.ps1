@@ -55,7 +55,7 @@ end;
   foreach ($case in $cases) {
     $variant = Join-Path $scratch "blocked-$($case.Code).iss"
     [System.IO.File]::WriteAllText($variant, (Edit-Once $case.Script "1260, 4551," "1260, $($case.Code),"))
-    Invoke-Compiler "/Q", "/DSource=$source", "/DOut=$scratch", "/DCpu=$($case.Code)", "/DAllowed=x64compatible", "/DVersion=2", "/DIcon=$(Join-Path $windows "engine\inputs\Ardia.ico")", "/DCompressionLevel=none", "/DSolidCompressionMode=no", "/DNoLzmaThreads", $variant
+    Invoke-Compiler "/Q", "/DSource=$source", "/DOut=$scratch", "/DCpu=$($case.Code)", "/DAllowed=x64compatible", "/DVersion=2", "/DIcon=$(Join-Path $windows "..\..\engine\windows\inputs\Ardia.ico")", "/DCompressionLevel=none", "/DSolidCompressionMode=no", "/DNoLzmaThreads", $variant
     $setup = Join-Path $scratch "Ardia-Setup-$($case.Code).exe"
 
     New-Item -ItemType Directory -Force -Path $folder | Out-Null

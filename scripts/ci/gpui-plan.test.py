@@ -86,7 +86,7 @@ class MacosLintTest(unittest.TestCase):
     def test_every_rust_file_runs_the_lint_job_that_checks_its_format(self):
         for path in ("third_party/gpui/gpui_macos/proofs/first_responder.rs", "third_party/gpui/gpui_wgpu/src/wgpu_atlas.rs",
                      "crates/ardia-web-demo/src/lib.rs", "crates/ardia-ui/proofs/lib.rs", "scripts/ci/gpui-rustdoc.rs",
-                     "scripts/format_probe.rs", "apps/site/probe.rs", "extras/plugins/probe/src/lib.rs", "probe.rs"):
+                     "scripts/format_probe.rs", "apps/site/probe.rs", "plugins/probe/src/lib.rs", "probe.rs"):
             for land in (False, True):
                 self.assertTrue(planner.plan(self.packages, [path], land=land)["run_lint"], (path, land))
         for path in ("third_party/gpui/gpui_macos/proofs/first_responder.rs", "scripts/format_probe.rs", "apps/site/probe.rs"):
@@ -95,7 +95,7 @@ class MacosLintTest(unittest.TestCase):
                          "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
                 self.assertFalse(scope[flag], (path, flag))
         for path in ("crates/ardia-mobile/src/lib.rs", "packages/core-rs/crates/ardia-ffi/src/lib.rs",
-                     "extras/plugins/pdf-viewer/engine/daemon/src/main.rs"):
+                     "plugins/pdf-viewer/engine/daemon/src/main.rs"):
             self.assertFalse(planner.plan(self.packages, [path], land=True)["run_lint"], path)
 
     def test_linux_draws_the_reference_images_for_every_shared_ui_change(self):
@@ -104,8 +104,8 @@ class MacosLintTest(unittest.TestCase):
         self.assertFalse(planner.plan(self.packages, ["crates/ardia-app/src/view_mac.rs"])["linux_visual"])
 
     def test_only_desktop_assets_select_macos_or_bundle(self):
-        for path in ("apps/iphone/View.swift", "apps/phone/View.mm", "apps/iphone/App.xcassets/icon.png",
-                     "packages/phone/resources/file", "apps/site/icons/test.svg", "apps/iphone/app.icns"):
+        for path in ("apps/ios/View.swift", "apps/phone/View.mm", "apps/ios/App.xcassets/icon.png",
+                     "mobile/shared/resources/file", "apps/site/icons/test.svg", "apps/ios/app.icns"):
             scope = planner.plan(self.packages, [path], land=True)
             self.assertFalse(scope["run_macos"] or scope["run_macos_bundle"], path)
         for path in ("engine/chromium/app.icns", "third_party/gpui/resources/file", "crates/ardia-app/icons/file",
@@ -115,12 +115,12 @@ class MacosLintTest(unittest.TestCase):
     def test_package_builds_ignore_test_and_mac_inputs_but_keep_production_sources(self):
         for platform in ("windows", "linux"):
             paths = ["crates/ardia-app-host/tests/fake_engine/main.rs", "crates/ardia-engine/src/tests.rs",
-                     f"crates/ardia-engine/src/{platform}_tests.rs", "engine/ardiacore-linux/tests/test.py",
+                     f"crates/ardia-engine/src/{platform}_tests.rs", "engine/linux/tests/test.py",
                      "crates/ardia-engine/src/macos/bridge.mm", "engine/Panel.swift", "engine/View.mm"]
             self.assertEqual(planner.package_cfg_candidates(platform, paths), [])
             self.assertFalse(planner.package_depth(platform, paths)["build"])
             self.assertTrue(planner.package_depth(platform, paths + ["crates/ardia-engine/src/lib.rs"])["build"])
-            linux = ["engine/ardiacore-linux/src/view.cc"]
+            linux = ["engine/linux/src/view.cc"]
             self.assertFalse(planner.package_depth(platform, linux)["full"], platform)
             self.assertFalse(planner.package_depth(platform, linux)["build"], platform)
 
@@ -143,7 +143,7 @@ class MacosLintTest(unittest.TestCase):
             for path, macro in (
                 ("engine/chromium/src/chrome/browser/ardia/service.mm", "AC_ENGINE_CALL(ac_service)"),
                 ("engine/chromium/src/chrome/browser/ardia/service.cc", "AC_PROFILE_CALL(ac_profile_service)"),
-                ("engine/ardiacore/src/ardia/core/args.cc", "AC_ARGS_CALL(ac_args_service)"),
+                ("engine/core/src/ardia/core/args.cc", "AC_ARGS_CALL(ac_args_service)"),
             ):
                 source = Path(directory) / path
                 source.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +196,7 @@ class MacosLintTest(unittest.TestCase):
             ".github/actions/rust-cache-save/action.yml",
             ".github/actions/rust-env/install-nextest/action.yml",
             "engine/chromium/src/chrome/browser/ardia/ac_downloads.cc",
-            "engine/ardiacore/src/ardia/core/ac_tab.cc",
+            "engine/core/src/ardia/core/ac_tab.cc",
             "engine/patches/mac.patch",
         ):
             depth = planner.package_depth("linux", [path], push=False)
@@ -207,10 +207,10 @@ class MacosLintTest(unittest.TestCase):
         for path in (
             ".github/actions/rust-env/install-nextest/action.yml",
             "engine/chromium/src/chrome/browser/ardia/ac_downloads.cc",
-            "engine/ardiacore/src/ardia/core/ac_tab.cc",
+            "engine/core/src/ardia/core/ac_tab.cc",
             "engine/patches/mac.patch",
-            "scripts/windows/engine/05-build.sh",
-            "scripts/windows/engine/patches/sample.patch",
+            "engine/windows/05-build.sh",
+            "engine/windows/patches/sample.patch",
             "scripts/build/windows/film-gpui.ps1",
             "scripts/build/windows/keep-in-front.ps1",
             "scripts/build/windows/second-display.ps1",
@@ -222,10 +222,10 @@ class MacosLintTest(unittest.TestCase):
             ".github/actions/rust-env/action.yml",
             ".github/actions/rust-env/windows-cache.sh",
             ".github/actions/rust-cache-save/action.yml",
-            "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js",
+            "engine/desktop/src/ardia/desktop/renderer/favicon_links.js",
         ):
             self.assertTrue(planner.package_depth("windows", [path], push=False)["build"], path)
-        self.assertTrue(planner.package_depth("linux", ["engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"], push=False)["build"])
+        self.assertTrue(planner.package_depth("linux", ["engine/desktop/src/ardia/desktop/renderer/favicon_links.js"], push=False)["build"])
         for path in ("packaging/linux/arch/PKGBUILD", "packaging/linux/deb/postinst", "packaging/linux/rpm/post", "packaging/linux/flathub/zypak-bus-wait.patch"):
             depth = planner.package_depth("linux", [path], push=False)
             self.assertTrue(depth["full"] and depth["build"], path)
@@ -233,8 +233,8 @@ class MacosLintTest(unittest.TestCase):
         self.assertTrue(linux_icon["full"] and linux_icon["build"])
         self.assertFalse(planner.package_depth("windows", ["engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png"], push=False)["build"])
         for path in (
-            "scripts/windows/engine/prebuilt.json",
-            "scripts/windows/engine/inputs/Ardia.ico",
+            "engine/windows/prebuilt.json",
+            "engine/windows/inputs/Ardia.ico",
             "scripts/build/windows/assemble-gpui.ps1",
         ):
             depth = planner.package_depth("windows", [path], push=False)
@@ -392,16 +392,16 @@ class MacosLintTest(unittest.TestCase):
     def test_non_gpui_paths_never_leak_into_shared_or_fallback_builds(self):
         packages = workspace_packages()
         non_gpui = [
-            "packages/ardiacore/prebuilt-engines-mac.tsv",
-            "packages/ardiacore/prebuilt-engines-linux.tsv",
-            "packages/ardiacore/prebuilt-engines-windows.tsv",
+            "engine/prebuilt/prebuilt-engines-mac.tsv",
+            "engine/prebuilt/linux-x64.tsv",
+            "engine/prebuilt/prebuilt-engines-windows.tsv",
             "README.md",
             "spec/dia-spec.md",
             ".agents/guides/gpui.md",
-            "apps/iphone/Ardia/App.swift",
+            "apps/ios/Ardia/App.swift",
             "apps/site/src/pages/index.astro",
             "scripts/build/windows/make-installer.ps1",
-            "scripts/windows/engine/accepted-patches.txt",
+            "engine/windows/accepted-patches.txt",
             "scripts/build/linux/build-gpui.sh",
             "scripts/ci/metal-inputs.test.py",
         ]
@@ -413,7 +413,7 @@ class MacosLintTest(unittest.TestCase):
         self.assertEqual(empty["crates"], [])
         self.assertEqual(empty["windows_tests"], "none")
 
-        mac_plus_docs = planner.plan(packages, ["crates/ardia-app/src/view_mac.rs", "README.md", "apps/iphone/Ardia/App.swift"])
+        mac_plus_docs = planner.plan(packages, ["crates/ardia-app/src/view_mac.rs", "README.md", "apps/ios/Ardia/App.swift"])
         self.assertTrue(mac_plus_docs["run_macos"] and mac_plus_docs["run_macos_lint"] and mac_plus_docs["run_lint"])
         self.assertFalse(mac_plus_docs["run_linux_portable"] or mac_plus_docs["run_linux_clippy"] or mac_plus_docs["run_windows_tests"])
         self.assertEqual(mac_plus_docs["crates"], ["ardia-app", "ardia-app-host"])
@@ -588,12 +588,12 @@ class MacosLintTest(unittest.TestCase):
                      "scripts/build/linux/test_package.py", "test_top.py"):
             for platform in ("linux", "windows"):
                 self.assertFalse(planner.package_depth(platform, [path])["build"], (platform, path))
-        for path in ("packages/ardiacore/prebuilt-engines-mac.tsv", "packages/ardiacore/prebuilt-engines-windows.tsv",
-                     "packages/ardiacore/README.md"):
+        for path in ("engine/prebuilt/prebuilt-engines-mac.tsv", "engine/prebuilt/prebuilt-engines-windows.tsv",
+                     "engine/README.md"):
             self.assertFalse(planner.package_depth("linux", [path])["build"], path)
-        for path in ("packages/ardiacore/prebuilt-engines-linux.tsv",
-                     "packages/ardiacore/prebuilt-engines-linux-arm64.tsv",
-                     "packages/ardiacore/scripts/fetch-engine.sh"):
+        for path in ("engine/prebuilt/linux-x64.tsv",
+                     "engine/prebuilt/linux-arm64.tsv",
+                     "engine/scripts/fetch-engine.sh"):
             self.assertTrue(planner.package_depth("linux", [path])["build"], path)
 
 

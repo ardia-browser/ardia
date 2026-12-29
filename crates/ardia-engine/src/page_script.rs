@@ -1,6 +1,6 @@
 pub const PAGE_SCRIPT: &str = concat!(
     "(function (post) {",
-    include_str!("../../../engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"),
+    include_str!("../../../engine/desktop/src/ardia/desktop/renderer/favicon_links.js"),
     r#"(url => post("faviconLinks", JSON.stringify({url}))); return "#,
     include_str!("page_script.js"),
     "(post); })"

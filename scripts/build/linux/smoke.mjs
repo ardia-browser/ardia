@@ -142,7 +142,7 @@ const RPM_ARCH = { x64: "x86_64", arm64: "aarch64" };
 export const packageCpu = (path) => (/-linux-arm64(?:[.-]|$)/.test(basename(path ?? "")) ? "arm64" : "x64");
 export const cliTarball = (version, cpu = "x64") => `ardia-cli-${version}-linux-${cpu}.tar.gz`;
 const CLI_VERSION_LINE = /^ardia [0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$/;
-const BRIDGE_DIR = new URL("../../../engine/ardiacore-linux/content-blocker/", import.meta.url);
+const BRIDGE_DIR = new URL("../../../engine/linux/content-blocker/", import.meta.url);
 const DEFAULT_TIMEOUT_MS = 300000;
 
 export function packageFormat(path) {
@@ -798,7 +798,7 @@ class Smoke {
       const shipped = await readFile(join(blocker, name)).catch(() => null);
       const source = await readFile(new URL(name, BRIDGE_DIR));
       if (!shipped) missing.push(name);
-      else if (!shipped.equals(source)) missing.push(`${name} (differs from engine/ardiacore-linux/content-blocker)`);
+      else if (!shipped.equals(source)) missing.push(`${name} (differs from engine/linux/content-blocker)`);
     }
     if (missing.length) throw new Error(`lib/ardia/extensions/ublock lacks ${missing.join(", ")}`);
     const manifest = JSON.parse(await readFile(join(blocker, "manifest.json"), "utf8"));

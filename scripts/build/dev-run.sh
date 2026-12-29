@@ -123,7 +123,7 @@ stamp="$out/.dev-bundle-key"
 framework_record="$out/.dev-bundle-framework"
 header_record="$out/.dev-bundle-header"
 mismatch_record="$out/.dev-bundle-mismatch"
-header="${ARDIACORE_HEADER_DIR:-$repo/engine/ardiacore/src/ardia/core/public}/ArdiaCore.h"
+header="${ARDIACORE_HEADER_DIR:-$repo/engine/core/src/ardia/core/public}/ArdiaCore.h"
 resources="$repo/crates/ardia-app/resources"
 entitlements_file="$resources/Ardia.entitlements"
 
@@ -169,7 +169,7 @@ bundle_current() {
   [[ ! -e "$mismatch_record" || "${ARDIACORE_ALLOW_PUBLIC_MISMATCH:-}" == 1 ]] || return 1
   local input
   for input in "$resources/Info.plist" "$entitlements_file" "$repo/scripts/build/build-gpui-macos.sh" \
-    "$repo/packages/ardiacore/prebuilt-engines.tsv" "$repo/engine/patches/series"; do
+    "$repo/engine/prebuilt/macos-arm64.tsv" "$repo/engine/patches/series"; do
     [[ ! "$input" -nt "$stamp" ]] || return 1
   done
 }

@@ -340,10 +340,10 @@ test("cargo test on a developer's machine optimizes the workspace as much as CI 
 });
 
 test("Linux and Windows tab PiP can reach a player without a media session", () => {
-  for (const host of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc", "scripts/windows/engine/src/ardia/win/tab_calls.cc"]) {
+  for (const host of ["engine/linux/src/ardia/linux/ac_linux_app_host.cc", "engine/windows/src/ardia/win/tab_calls.cc"]) {
     assert.match(readCode(host), /ardia::desktop::DispatchDesktopTabOp\(/, host);
   }
-  const desktop = readCode("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc");
+  const desktop = readCode("engine/desktop/src/ardia/desktop/ac_desktop_tab_calls.cc");
   const enter = block(desktop, /if \(op == "enterPip"\) \{([\s\S]*?)\n  \}/, "desktop enterPip");
   assert.match(enter, /ArdiaMainFrameHandlesEnterPictureInPicture\(contents\)[\s\S]*?session->EnterPictureInPicture\(\);/);
   assert.match(enter, /else if \(RequestPlayerPictureInPicture\(contents\)\)/);
@@ -353,7 +353,7 @@ test("Linux and Windows tab PiP can reach a player without a media session", () 
 });
 
 test("every engine mute names Ardia as its reason, so Chromium keeps it across reloads and wakes", () => {
-  const roots = ["engine/ardiacore/src", "engine/ardiacore-desktop/src", "engine/ardiacore-linux/src", "engine/chromium/src/chrome/browser/ardia", "scripts/windows/engine/src"];
+  const roots = ["engine/core/src", "engine/desktop/src", "engine/linux/src", "engine/chromium/src/chrome/browser/ardia", "engine/windows/src"];
   const sources = roots.flatMap((dir) => files(dir, (path) => /\.(?:cc|mm|h)$/.test(path)));
   assert.ok(sources.length > 100, "cannot read the engine sources");
   const muting = [];
@@ -366,10 +366,10 @@ test("every engine mute names Ardia as its reason, so Chromium keeps it across r
     }
   }
   assert.deepEqual([...new Set(muting)].sort(), [
-    "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc",
-    "engine/ardiacore-linux/src/ardia/linux/ac_linux_host.cc",
-    "engine/ardiacore/src/ardia/core/ardiacore_tab.mm",
-    "scripts/windows/engine/src/ardia/win/webui/webui_host_tabs.cc",
+    "engine/desktop/src/ardia/desktop/ac_desktop_tab_calls.cc",
+    "engine/linux/src/ardia/linux/ac_linux_host.cc",
+    "engine/core/src/ardia/core/ardiacore_tab.mm",
+    "engine/windows/src/ardia/win/webui/webui_host_tabs.cc",
   ]);
 });
 
@@ -763,7 +763,7 @@ test("the pinned tab PiP badge raises its own window without activating the tab"
   assert.match(badge, /on_click\([\s\S]*?stop_propagation\(\);[\s\S]*?HostCommand::EnterPip\(/);
   assert.match(production(read(`${app}/coordinator/host_commands.rs`)), /HostCommand::EnterPip\(tab\) => self\.enter_pip\(tab\)[\s\S]*?engine\.enter_pip\(engine_tab,/);
   assert.match(readCode("crates/ardia-engine/src/macos/bridge.mm"), /@"enterPip"\]\) \{\s*if \(\[\[ACPiPSource existingForTab:tab\] raisePictureInPicture\]\)/);
-  const desktop = readCode("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc");
+  const desktop = readCode("engine/desktop/src/ardia/desktop/ac_desktop_tab_calls.cc");
   assert.match(desktop, /if \(already_open\) \{\s*RaisePictureInPicture\(contents, manager\);/);
   assert.match(block(desktop, /void RaisePictureInPicture\([^{]+\{([\s\S]*?)\n\}/, "raise PiP"), /manager->GetWebContents\(\) != contents[\s\S]*?window->Activate\(\);/);
 });
@@ -1471,7 +1471,7 @@ test("Mac preflight yields only the default Copy URL binding to focused docked D
 
 test("Windows hosted pages resolve Copy URL with Chromium's docked DevTools focus", () => {
   const hook = production(read(`${app}/page_keys.rs`));
-  const host = read("scripts/windows/engine/src/ardia/win/host.cc");
+  const host = read("engine/windows/src/ardia/win/host.cc");
   const message = block(hook, /RegisterWindowMessageW\(windows_sys::w!\("([^"]+)"\)/, "Windows focus query");
   assert.ok(host.includes(`RegisterWindowMessageW(L"${message}")`));
   assert.match(host, /message == devtools_focus\) \{\s*return Host::Get\(\)->DockedDevToolsFocused\(window\)/);
@@ -2619,7 +2619,7 @@ test("the argument check sees names in objects, later assignments and engine hel
   assert.ok(services.get("ac_passwords_add").has("password"));
 });
 
-const faviconLinks = "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js";
+const faviconLinks = "engine/desktop/src/ardia/desktop/renderer/favicon_links.js";
 const webkitPage = "crates/ardia-webkit/src/page/mod.rs";
 
 function webkitFallbackPage(href) {
@@ -2722,8 +2722,8 @@ test("a loaded document reports icon removal, blank href and repeated links with
     };
     const adapter = {
       mac: ["crates/ardia-engine/src/page_script.rs", /r#"(\(url => post[\s\S]*?;) return "#/],
-      linux: ["engine/ardiacore-linux/src/ardia/linux/renderer/ac_linux_page_agent.cc", /R"\((\(url => post[\s\S]*?;) return \)"/],
-      windows: ["scripts/windows/engine/src/ardia/win/renderer/win_page_agent.cc", /R"\((\(url => globalThis\.ardiaPeekSend[\s\S]*?;)\)"/],
+      linux: ["engine/linux/src/ardia/linux/renderer/ac_linux_page_agent.cc", /R"\((\(url => post[\s\S]*?;) return \)"/],
+      windows: ["engine/windows/src/ardia/win/renderer/win_page_agent.cc", /R"\((\(url => globalThis\.ardiaPeekSend[\s\S]*?;)\)"/],
       webkit: [webkitPage, /r#"(\(url => window\.webkit[\s\S]*?;)"#/],
     }[platform];
     runInNewContext(read(faviconLinks) + block(read(adapter[0]), adapter[1], platform), context);
@@ -2758,8 +2758,8 @@ test("a loaded document reports icon removal, blank href and repeated links with
 });
 
 test("all desktop page channels forward missing driver updates and revalidate icon bytes", () => {
-  const linux = "engine/ardiacore-linux/src/ardia/linux";
-  const win = "scripts/windows/engine/src/ardia/win";
+  const linux = "engine/linux/src/ardia/linux";
+  const win = "engine/windows/src/ardia/win";
   for (const file of ["crates/ardia-engine/src/page_script.rs", webkitPage]) {
     const include = block(read(file), /include_str!\(\s*"([^"]+favicon_links\.js)"\s*\)/, file);
     assert.equal(posix.join(posix.dirname(file), include), faviconLinks);
@@ -2770,7 +2770,7 @@ test("all desktop page channels forward missing driver updates and revalidate ic
   assert.match(read(linux + "/ac_linux_page_channel.cc"), /case LinuxPageMessageKind::kFaviconLinks:[\s\S]*?tab->Send\("favicon",/);
   assert.match(read(win + "/page_links.cc"), /"faviconLinks" && frame->IsInPrimaryMainFrame\(\)[\s\S]*?tab->Send\("favicon",/);
   assert.match(read("crates/ardia-engine/src/bridge_event.rs"), /"pageMessage" if event\["kind"\] == "faviconLinks"[\s\S]*?EngineEvent::FaviconChanged/);
-  for (const file of ["engine/ardiacore/src/ardia/core/ac_icon_fetch.mm", "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc"]) {
+  for (const file of ["engine/core/src/ardia/core/ac_icon_fetch.mm", "engine/desktop/src/ardia/desktop/ac_desktop_profile_ops.cc"]) {
     assert.match(read(file), /request->load_flags = net::LOAD_VALIDATE_CACHE;/);
   }
 });
@@ -2816,7 +2816,7 @@ test("a live favicon report can replace cached pixels even at the same URL", () 
 });
 
 test("an explicit favicon clear cannot restore the last badge from pin or page history", () => {
-  const observer = read("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc");
+  const observer = read("engine/desktop/src/ardia/desktop/ac_desktop_tab_observer.cc");
   const update = block(observer, /void DesktopTabObserver::OnFaviconUpdated\(([\s\S]*?)\n}/, "desktop favicon observer");
   assert.doesNotMatch(update, /if\s*\(!icon_url\.is_valid\(\)\)\s*\{?\s*return/);
   const pinned = production(read(`${ui}/primitives/favicon/pinned_site_icons.rs`));
@@ -4528,10 +4528,10 @@ test("menu slots require a target route and a renderer that consumes it", () => 
 });
 
 const extensionTabHosts = {
-  mac: "engine/ardiacore/src/ardia/core/ardiacore_window.mm",
-  macStrip: "engine/ardiacore/src/ardia/core/ac_window_host_tabs.mm",
-  windows: "scripts/windows/engine/src/ardia/win/host.cc",
-  linux: "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc",
+  mac: "engine/core/src/ardia/core/ardiacore_window.mm",
+  macStrip: "engine/core/src/ardia/core/ac_window_host_tabs.mm",
+  windows: "engine/windows/src/ardia/win/host.cc",
+  linux: "engine/linux/src/ardia/linux/ac_linux_app_host.cc",
 };
 
 function hostBody(code, signature) {
@@ -4542,11 +4542,11 @@ function hostBody(code, signature) {
 }
 
 test("Little Ardia refreshes pending web modals on desktop host reveal", () => {
-  const core = "engine/ardiacore/src/ardia/core";
+  const core = "engine/core/src/ardia/core";
   const hosts = [
     `${core}/ac_host_visibility.mm`,
-    "engine/ardiacore-linux/src/ardia/linux/ac_linux_host_shown.cc",
-    "scripts/windows/engine/src/ardia/win/host_visibility.cc",
+    "engine/linux/src/ardia/linux/ac_linux_host_shown.cc",
+    "engine/windows/src/ardia/win/host_visibility.cc",
   ];
   for (const path of hosts) {
     const note = hostBody(readCode(path), /void NoteTabShownByHost\([^)]*\) \{/);
@@ -4561,7 +4561,7 @@ test("Little Ardia refreshes pending web modals on desktop host reveal", () => {
   assert.match(view, /level = GetZOrderLevel\(\);[\s\S]*widget_->SetZOrderLevel\(level\);[\s\S]*return gfx::NativeView\(host_view_\)/);
   const browser = hostBody(read(`${core}/ac_browser_window.mm`), /ACBrowserWindow::GetZOrderLevel\(\) const \{/);
   assert.match(browser, /host_->GetZOrderLevel\(\)/, "floating browser windows cannot always report kNormal");
-  for (const path of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_host.cc", "scripts/windows/engine/src/ardia/win/webui/webui_host_view.cc"]) {
+  for (const path of ["engine/linux/src/ardia/linux/ac_linux_host.cc", "engine/windows/src/ardia/win/webui/webui_host_view.cc"]) {
     const attach = hostBody(readCode(path), /void ShellHostView::ReattachViewports\(\) \{/);
     assert.match(attach, /page->SetWebContents\(contents\);\s*ardia::RefreshWebModalDialogs\(contents\);/, path);
   }
@@ -4682,7 +4682,7 @@ test("the extension tab home rule rejects every guard it targets when that guard
 const waylandClient = "third_party/gpui/gpui_linux/src/linux/wayland/client.rs";
 
 test("Wayland external links forward the launch token to the routed surface", () => {
-  const linux = "engine/ardiacore-linux/src/ardia/linux";
+  const linux = "engine/linux/src/ardia/linux";
   const fn = (path, name) => rustFns(production(read(path))).find((item) => item.name === name)?.body ?? "";
   const launch = readCode(`${linux}/ac_linux_launch_urls.cc`);
   assert.match(launch, /LinkActivation\([\s\S]*kXdgActivationTokenSwitch[\s\S]*kDesktopStartupIdSwitch[\s\S]*Pending\(\)\.Add\(launch.urls, std::move\(activation\)\)/);
@@ -4871,7 +4871,7 @@ test("the window classes match the packaged desktop entries and the Chromium hos
     ...matches(block(formats, /^MAIN_DESKTOP_ENTRY = ([\s\S]*?)\nWINDOW_CLASSES/m, "MAIN_DESKTOP_ENTRY"), /StartupWMClass=([\w-]+)\\n/g),
     ...matches(block(formats, /^WINDOW_CLASSES = \{(.*)\}$/m, "WINDOW_CLASSES"), /'([\w-]+)':/g),
   ].sort();
-  const host = matches(read("engine/ardiacore-linux/src/ardia/linux/ac_linux_window_lifecycle.h"), /k\w+WindowClass\[\] = "([^"]+)"/g);
+  const host = matches(read("engine/linux/src/ardia/linux/ac_linux_window_lifecycle.h"), /k\w+WindowClass\[\] = "([^"]+)"/g);
   assert.deepEqual(classes, packaged, "each GPUI window class needs a desktop entry with that StartupWMClass");
   assert.deepEqual([...host, "ardia"].sort(), classes, "GPUI and the Chromium host give the same windows the same class");
 });
@@ -6319,7 +6319,7 @@ test("history changes coalesce before publication and queries decode on workers"
 });
 
 test("product strings reuse the resource bundle result for unchanged text", () => {
-  const source = read("engine/ardiacore/src/ardia/core/ac_strings.cc");
+  const source = read("engine/core/src/ardia/core/ac_strings.cc");
   const lookup = block(source, /bool GetLocalizedString\([^{]*\{([\s\S]*?)\n  \}/, "localized strings");
   assert.match(lookup, /RenameProduct\(\*value\);\s*return true;/);
 });
@@ -6972,8 +6972,8 @@ test("every desktop launch starts profiling and attached loops report their turn
 });
 
 test("every uBlock Origin bridge answers once uBO filters, never only when its start sequence settles", () => {
-  const knownSiblings = { "engine/ardiacore-linux/content-blocker/ardia-linux-bridge.js": "#12436" };
-  const bridges = ["crates", "engine/ardiacore", "engine/ardiacore-desktop", "engine/ardiacore-linux"]
+  const knownSiblings = { "engine/linux/content-blocker/ardia-linux-bridge.js": "#12436" };
+  const bridges = ["crates", "engine/core", "engine/desktop", "engine/linux"]
     .flatMap((dir) => files(dir, (path) => /\.(?:rs|js|mjs|cc|mm)$/.test(path)))
     .filter((path) => {
       const text = read(path);
@@ -6988,7 +6988,7 @@ test("every uBlock Origin bridge answers once uBO filters, never only when its s
   const offenders = bridges.filter((path) => waitsOnStartOnly(read(path)));
   assert.deepEqual(offenders.filter((path) => !knownSiblings[path]), [], "a bridge must return on µBlock.readyToFilter before waiting on isReadyPromise, which can stall after uBO already filters");
   assert.deepEqual(Object.keys(knownSiblings).filter((path) => !offenders.includes(path)), [], "remove fixed bridges from knownSiblings");
-  for (const path of ["crates/ardia-app/resources/ubo.sh", "packages/ardiacore/scripts/ubo.sh"]) {
+  for (const path of ["crates/ardia-app/resources/ubo.sh", "engine/scripts/ubo.sh"]) {
     const ubo = read(path);
     assert.match(ubo, /"    µb\.readyToFilter = true;\\n"\n\s+"    ardiaFilteringReady\(\);\\n"\)/, `${path} resolves µb.ardiaFilteringReady the moment uBO starts filtering`);
     assert.match(ubo, /"        return µb\.isReadyPromise\.then\(\( \) => \{\\n",\n\s+"    case 'getLists':\\n"\n\s+"        return µb\.ardiaFilteringReady\.then\(\( \) => \{\\n"\)/, `${path} answers uBO's dashboard getLists once uBO filters, not when its whole start sequence settles`);
@@ -7001,7 +7001,7 @@ test("a desktop engine serves page views exactly when its host answers the nativ
   assert.ok(serves, "coordinator.rs names the engines that serve page views in engine_serves_page_views");
   const named = new Set(matches(serves[1], /EngineBackend::(\w+)/g));
   assert.ok(named.has("Mac"), "the Mac engine serves page views through its bridge");
-  const hosts = { Linux: "engine/ardiacore-linux/src", Windows: "scripts/windows/engine/src" };
+  const hosts = { Linux: "engine/linux/src", Windows: "engine/windows/src" };
   for (const [backend, dir] of Object.entries(hosts)) {
     const registers = files(dir, (path) => /\.(cc|h|mm)$/.test(path))
       .some((path) => /\bhooks\.native_view\s*=/.test(withoutComments(read(path))));
@@ -7440,7 +7440,7 @@ test("the app, its launcher and its installer agree on which Windows errors are 
   };
   const app = codes("crates/ardia-app/src/windows_updates/blocks.rs", /fn block_of\([\s\S]*?\n}/);
   assert.ok(app.includes("4551"));
-  const launcher = readFileSync(new URL("../../scripts/windows/engine/src/ardia/win/start_failure.h", import.meta.url), "utf8");
+  const launcher = readFileSync(new URL("../../engine/windows/src/ardia/win/start_failure.h", import.meta.url), "utf8");
   const blocked = /BlockedByPolicy\(uint32_t error\)[\s\S]*?\n}/.exec(launcher)?.[0].match(/(?<=case )\w+/g) ?? [];
   assert.deepEqual(blocked.map((name) => new RegExp(`${name} = (\\d+);`).exec(launcher)?.[1]).sort(), app);
   assert.deepEqual(codes("packaging/windows/installer/Ardia.iss", /function IsAppControlBlock\([\s\S]*?\nend;/), app);
@@ -7459,7 +7459,7 @@ test("a message in a sheet is announced to screen readers, never only drawn", ()
 });
 
 test("the app renames the very file in which Windows' launch guard counts starts, and the guard reads a missing one as 0", () => {
-  const guard = read("scripts/windows/engine/src/ardia/win/launch_guard.cc");
+  const guard = read("engine/windows/src/ardia/win/launch_guard.cc");
   const app = read("crates/ardia-state/src/launch_rescue/sign_out.rs");
   const counted = guard.match(/kStartsFile\[\] = L"([^"]+)"/)?.[1];
   assert.ok(counted, "launch_guard.cc names no file for its count");

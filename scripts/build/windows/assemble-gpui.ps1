@@ -84,7 +84,7 @@ if ($LauncherName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.exe$') { throw "-
 if ($Shippable -and $LauncherName -ine $GpuiLayout.Launcher) { throw "a shippable GPUI build starts from $($GpuiLayout.Launcher), not ${LauncherName}" }
 $renamed = $LauncherName -ine $engineLauncher
 $branded = $Shippable -or ($LauncherName -ieq $GpuiLayout.Launcher) -or [bool]$AppIcon
-if (-not $AppIcon) { $AppIcon = Join-Path $repository "scripts\windows\engine\inputs\Ardia.ico" }
+if (-not $AppIcon) { $AppIcon = Join-Path $repository "engine\windows\inputs\Ardia.ico" }
 
 $engineRoot = Resolve-Folder $Engine "The engine" $engineLauncher
 if (-not (Test-Path -LiteralPath $AppDll -PathType Leaf)) { throw "The GPUI app library '$AppDll' was not found" }

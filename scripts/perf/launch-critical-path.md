@@ -167,7 +167,7 @@ warm tab, gets a page at launch).
 
 ## Done in this sprint
 
-- **9ce39c96** `release.sh` strips the engine (`packages/ardiacore/scripts/strip-engine.sh`): the framework 441 → 266 MB,
+- **9ce39c96** `release.sh` strips the engine (`engine/scripts/strip-engine.sh`): the framework 441 → 266 MB,
   the bundle 592 → 418 MB, UUIDs and exports unchanged (the script checks), unstripped files kept locally in
   `dist/<v>/symbols` and never uploaded (they hold only the names the official build left in). `publish-engine.sh`
   uploads a separate symbols archive with each engine, `ArdiaCore-<key>-symbols.tar.xz` with the build's dSYMs, and

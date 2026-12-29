@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Ardia is a browser for macOS, Windows, Linux, iOS and Android: a GPUI/Rust desktop app in `crates/`, the ArdiaCore Chromium framework in `engine/`, native phone apps in `apps/iphone/` and `apps/android/`, shared cores in `packages/`.
+Ardia is a browser for macOS, Windows, Linux, iOS and Android: a GPUI/Rust desktop app in `crates/`, the ArdiaCore Chromium framework in `engine/`, native phone apps in `apps/ios/` and `apps/android/`, shared cores in `packages/`.
 
 Every session loads this file, so it holds only rules that apply everywhere. Read the guide for your area, or the nearest nested `AGENTS.md`, before working there. What the person driving the session says explicitly overrides the workflow defaults here.
 
@@ -33,8 +33,8 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 - **No comments in code**, in any source, script or config file. Only tool-read directives stay: shebangs, license headers, compiler, linter and type directives, and a script's `--help` header (`.agents/guides/conventions.md`). Put the "why" in the commit message. A deliberate choice that looks like a bug also gets one line, with its PR number, in the nearest `README.md` or `AGENTS.md`.
 - **Never steal focus or touch user data.** Launch test builds only as hidden instances (`open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=<short scratch dir under ~> ...`). What a hidden instance can't show (activation, key-window changes, native menus, alerts, open and save panels) is filmed from a visible scratch copy under `scripts/dev/agent/locked pointer`, on an unlocked test Mac nobody is using. Never touch live profiles, keychain, sync folders, the general pasteboard, `~/Downloads`, `~/Documents` or `~/Desktop`, and never click system permission dialogs. Before launching on a copied profile, delete `Chromium/Singleton*` and `Chromium/ardia-profile-owner` and disable sync (`.agents/guides/verification.md`).
 - **Local builds are never required** before a push or a PR: CI runs the full suite. Never start a full local app build, or refuse to push, when the user wants to skip local builds or lacks the toolchain.
-- **Engine builds run on Engine CI**, for all six desktop targets; no local Chromium checkout is needed. A fix that belongs in `engine/` is made there, not worked around in UI code. Check patches with `scripts/engine/series-zero-fuzz.py --platform all` (`.agents/guides/engine.md`).
-- **AI only through the plugin.** The base browser contains and runs no AI code. AI ships as an opt-in first-party plugin on public extension points. Phone exceptions are in `apps/iphone/AGENTS.md`.
+- **Engine builds run on Engine CI**, for all six desktop targets; no local Chromium checkout is needed. A fix that belongs in `engine/` is made there, not worked around in UI code. Check patches with `engine/scripts/series-zero-fuzz.py --platform all` (`.agents/guides/engine.md`).
+- **AI only through the plugin.** The base browser contains and runs no AI code. AI ships as an opt-in first-party plugin on public extension points. Phone exceptions are in `apps/ios/AGENTS.md`.
 - **Keep the CLI backwards compatible**: `ardia` commands and control-socket contracts keep working through aliases or fallbacks, and nightly CLI builds go out under `@nightly`. Errors tell apart Ardia not running, `cliControl` being off, and a protocol or version mismatch, and say how to fix each.
 - **Stay on the user's chosen provider and harness.** Keep repo guidance provider-agnostic, and never start another provider's subagents unless the user names that provider or model.
 - **No attribution lines** in commits or PR descriptions: no `Co-Authored-By: <agent>`, `Generated with ...` or session links.
@@ -88,7 +88,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 | Worktrees, opt-in push guard, stacked PRs, PR media, landing, second-opinion reviews | `.agents/guides/git-and-prs.md` |
 | Nightly/stable releases, perf gate, site deploys, symbolication | `.agents/guides/releasing.md` |
 | Product specs: Dia parity, config, control socket, CLI, plugins, privacy, known issues | `spec/` |
-| Native iPhone app (SwiftUI + Rust core via UniFFI): layout, build, decisions, gaps | `apps/iphone/AGENTS.md` |
+| Native iPhone app (SwiftUI + Rust core via UniFFI): layout, build, decisions, gaps | `apps/ios/AGENTS.md` |
 | Native Android app (Compose + Rust core via UniFFI): layout, build, architecture | `apps/android/README.md` |
 | Ardia maintainer skills (`release`, `stats`, `optimize-ci`, `design-system`) | `.agents/skills/<name>/SKILL.md` |
 | Personal workflow and generic design, motion, or language skills | Each contributor's own user skills directory, never this repo (repo rules win on any conflict) |

@@ -5,18 +5,18 @@ import { fileURLToPath } from "node:url";
 import { globToRegExp } from "./select-root-tests.mjs";
 
 export const REPO = fileURLToPath(new URL("../../", import.meta.url));
-const FIXTURES = "scripts/engine/linux-fixtures.sh";
+const FIXTURES = "engine/scripts/linux-fixtures.sh";
 const FIXTURE_DIRS = {
   chromium: "engine/chromium/src/chrome/browser/ardia/tests",
   patches: "engine/patches/build/tests",
-  desktop: "engine/ardiacore-desktop/tests",
-  module: "engine/ardiacore-linux/tests",
+  desktop: "engine/desktop/tests",
+  module: "engine/linux/tests",
 };
 const NATIVE = /\.(?:cc|cpp|cxx|c|mm|m)$/;
 const NATIVE_NAMES = /[\w./+-]+\.(?:cc|cpp|cxx|c|mm|m)\b/g;
 const NODE_NAMES = /[\w./+-]+\.test\.[cm]?[jt]sx?\b/g;
 const CARGO_RUNNER = "scripts/ci/gpui-tests.py";
-const PARALLEL_RUNNER = "scripts/engine/ci/parallel_tests.py";
+const PARALLEL_RUNNER = "engine/scripts/ci/parallel_tests.py";
 const PREFIX = String.raw`^\s*(?:[{!]\s*|(?:if|elif|then|else|while|until|do|exec|env)\s+|timeout(?:\s+-k\s+\S+)?\s+\S+\s+|\w+=(?:"[^"]*"|'[^']*'|\$\(\)|[^\s"'(])*\s+|(?:launch|run_task)\s+\S+\s+)*`;
 const SHELL = String.raw`(?:bash|sh|zsh)\s+(?:-[eux]+\s+)*`;
 const INLINE_SHELL = new RegExp(`${PREFIX}(?:bash|sh|zsh)\\s+-[eux]*c\\s+(?:'([^']*)'|"([^"]*)")`);
@@ -30,13 +30,13 @@ const NODE = new RegExp(`${PREFIX}node\\s+(.*)$`);
 const ROOT_TESTS = new RegExp(`${PREFIX}node\\s+scripts/ci/select-root-tests\\.mjs\\s+--run\\s*$`);
 const NAMED_TESTS = new RegExp(`${PREFIX}node\\s+scripts/ci/select-root-tests\\.mjs\\s+--files\\s+(.*)$`);
 const PACKAGE_SCRIPT = new RegExp(`${PREFIX}pnpm\\s+(?:(?:-C|--dir)\\s+(\\S+)\\s+)?(?:run\\s+)?(test[\\w:-]*)(?=\\s|$)`);
-const TURBO = /^\s*turbo\s+run\s+(\S+)((?:\s+--filter=!\S+)*)\s*$/;
+const FILTERED_SCRIPT = /^\s*pnpm\s+--filter\s+(\S+)\s+run\s+(test[\w:-]*)\s*$/;
 export const KNOWN_WAYS = [
   "node --test <files or globs>, node <file> alone, pnpm [-C <folder>] [run] <a package.json script that does>, or test:root in package.json",
   "a Rust or Python test already run this way that names the Node test and starts node --test",
   "a .test.sh file invoked by name, or a shell or Python test that a Node test already run this way starts",
   "any of these in a run step of a workflow that pull requests start, or in a shell script that such a step or script invokes or sources by name",
-  "python3 <file> when the file calls unittest.main(), python3 -m unittest <file or module>, python3 -m unittest discover -s <its folder>, or scripts/engine/ci/parallel_tests.py <its folder>",
+  "python3 <file> when the file calls unittest.main(), python3 -m unittest <file or module>, python3 -m unittest discover -s <its folder>, or engine/scripts/ci/parallel_tests.py <its folder>",
   'python3 -m unittest "$file" inside a for loop over files or globs, or over an array of them',
   "a compiler command with -o <binary>, then <binary> itself later in the same script",
   "launch and launch_cc, while the wrapper's own body runs what it is given or built",
@@ -52,7 +52,7 @@ const isNativeTest = (path) => NATIVE.test(path) && (/(?:^|\/)tests?\//.test(pat
 const isNodeTest = (path) => /\.test\.[cm]?[jt]sx?$/.test(path);
 const isShellTest = (path) => path.endsWith(".test.sh");
 export const isStandaloneTest = (path) => isNodeTest(path) || isShellTest(path)
-  || (/^(?:engine|scripts|crates|apps|infra|extras|\.github)\//.test(path) && isPythonTest(path))
+  || (/^(?:engine|scripts|crates|apps|infra|plugins|integrations|mobile|\.github)\//.test(path) && isPythonTest(path))
   || (/^(?:engine|scripts|crates)\//.test(path) && isNativeTest(path));
 
 export function repository(root = REPO) {
@@ -316,7 +316,7 @@ function nodeTestsRunBy(entry, tests) {
 function packageCommands(entry, { files, read }, seen) {
   if (dropsItsCommand(entry)) return [];
   const [, folder = ".", script] = entry.command.match(PACKAGE_SCRIPT) ?? [];
-  const [, task, filters] = entry.command.match(TURBO) ?? [];
+  const [, filter, task] = entry.command.match(FILTERED_SCRIPT) ?? [];
   const manifest = (dir) => {
     const path = posix.join(dir, "package.json");
     return files.has(path) ? JSON.parse(read(path)) : {};
@@ -326,7 +326,7 @@ function packageCommands(entry, { files, read }, seen) {
   if (script) scripts.push([posix.join(entry.dir, folder), script]);
   if (task) {
     const workspaces = [...read("pnpm-workspace.yaml").matchAll(/^ {2}- (\S+)$/gm)].map(([, dir]) => dir);
-    scripts.push(...workspaces.filter((dir) => !filters.split(/\s+/).includes(`--filter=!${manifest(dir).name}`)).map((dir) => [dir, task]));
+    scripts.push(...workspaces.filter((dir) => manifest(dir).name === filter).map((dir) => [dir, task]));
   }
   return scripts.flatMap(([dir, name]) => {
     const text = manifest(dir).scripts?.[name];

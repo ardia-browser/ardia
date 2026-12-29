@@ -135,7 +135,7 @@ or `Resize` until its `Close`. It is a bare hidden `WebContents`: it refuses dow
 Chrome's tab helpers yet, so extensions, passwords and permission prompts don't work in it. An address over the frame cap
 is logged and not reported. `Shutdown`, a closed channel, a broken frame, a failed write, a missing epoch or more than
 4 MiB of replies the shell hasn't read quits the engine.
-`engine/ardiacore-linux/tests/out_of_process_engine.py` drives a built engine through all of this in Engine CI.
+`engine/linux/tests/out_of_process_engine.py` drives a built engine through all of this in Engine CI.
 `crates/ardia-engine-ipc/tests/real_engine.rs` starts a built engine from the real Rust host; Engine CI runs it on Windows
 for every branch dispatch, so the two ends of the pipes can't drift apart. `GPUI engine smoke` in `gpui.yml` runs it on
 Linux and Windows for pull requests that change either end, against the published engine (on Linux the nearest one), so
@@ -406,7 +406,7 @@ Tab recovery holds a map of strings, so it is walked exhaustively in `cargo test
    epoch fencing, the supervisor, the OS process adapter, the non-blocking `EngineClient`, a reference engine
    (`ardia-engine-stub`) and the proofs. Nothing in the app depends on it yet.
 2. **Headless engine host behind a flag.** An `ArdiaCore` entry point that runs Chromium's browser main without
-   top-level windows and speaks the protocol on its stdio channel (`engine/ardiacore`, Engine CI). The shell gains
+   top-level windows and speaks the protocol on its stdio channel (`engine/core`, Engine CI). The shell gains
    `ARDIA_ENGINE_OUT_OF_PROCESS=1`, which starts `EngineHost` and routes the existing `crates/ardia-engine` command
    table through `EngineClient` for navigation, tab lifecycle and resize. In-process stays the default.
 

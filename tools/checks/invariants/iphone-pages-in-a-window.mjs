@@ -40,7 +40,7 @@ const unhosted = (code) => codeOnly(code).split(/^\}\s*$/m).flatMap((type) => ty
   })));
 
 test("every page an iPhone runtime test loads is in a window, so WebKit doesn't suspend it (#18473)", () => {
-  const files = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "apps/iphone/ArdiaRuntime/Tests/*.swift"], { encoding: "utf8" }).split("\0").filter(Boolean);
+  const files = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "apps/ios/ArdiaRuntime/Tests/*.swift"], { encoding: "utf8" }).split("\0").filter(Boolean);
   assert.ok(files.filter((path) => loadsPages(read(path))).length >= 8);
   const found = files.flatMap((path) => unhosted(read(path)).map((call) => `${path}: ${call}`));
   assert.deepEqual(found, [], "show it in a PageWindow named window before the next await: WebKit may suspend a page outside a window on a busy Mac, and its load then never ends");

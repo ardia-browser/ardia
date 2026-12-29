@@ -26,7 +26,7 @@ manually, dispatch Linux with `cpu=arm64` or `cpu=x64` (default). Leave the vers
 Add `build=app` to stop after `linux-ci-bins-<cpu>`, which is all that filming needs. It skips the script, verify and
 install jobs, so it proves nothing about the packages. A run with a version ignores it.
 Engine CI cross-compiles Linux arm64 on main and records its own SHA-256 in
-`packages/ardiacore/prebuilt-engines-linux-arm64.tsv`. Wait for the row for the release commit's Linux
+`engine/prebuilt/linux-arm64.tsv`. Wait for the row for the release commit's Linux
 engine key. Releases require that exact key for each CPU. After a self-update policy change, wait for
 Engine CI to publish both rows before tagging. An older engine may select the wrong update manifest.
 
@@ -56,10 +56,10 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | --- | --- |
 | [`.github/workflows/linux-engine-fixtures.yml`](../../../.github/workflows/linux-engine-fixtures.yml) | Runs on pull requests and pushes to `main` that touch what the Linux build and its fixture suites read (not the Mac, iPhone, Android or Windows native code beyond the few files the parity fixtures compare against, which `scripts/ci/workflow-paths.test.mjs` checks), and by hand: a vouch `gate` job for pull requests from forks, then one free `ubuntu-24.04` job for scoped pull requests or five for the full suite |
 | [`.github/actions/linux-setup`](../../../.github/actions/linux-setup/action.yml) | Ubuntu packages for the fixtures (clang, dbus, NSS tools, gnome-keyring, PyGObject), Node 24, pnpm and `pnpm install --frozen-lockfile`. Packages go through [`scripts/build/linux/apt-install.sh`](apt-install.sh): no Recommends, and the package lists and `.deb`s a run fetched are kept in the actions cache (one entry per job and package list, renewed weekly), so a run installs them without the Ubuntu mirror and updates the lists only when they no longer suffice. Node and pnpm setup overlap apt on the sync shard. Workspace installation and sandbox setup wait for apt. Pull requests and exact cache hits skip repacking the cache |
-| [`scripts/engine/linux-fixtures.sh`](../../engine/linux-fixtures.sh) | Runs the bootstrap test and the Python engine suites. `--shard I/N` selects a subset, and the suites and fixture modules share one `--jobs` pool, longest estimated task first. Split import tests by class because each class compiles a private binary. Keep the single Zen class intact. Shared desktop operations and the CLI sanitizer scenarios use a private directory per method, so each method can run separately. When updating weights, use the task timings in the fixture logs from a full matrix run. A Chromium-side test that compiles C++ scenarios under ASan/UBSan builds them through [`sanitized_scenarios.py`](../../../engine/chromium/src/chrome/browser/ardia/tests/sanitized_scenarios.py): one object per source in parallel, each with its own 180 s budget, at `-O0` unless the scenario binary's runtime needs `-O1`, so no single serial `-O2` compile of many sources outruns its budget while it shares the runner with every other fixture module |
+| [`engine/scripts/linux-fixtures.sh`](../../engine/linux-fixtures.sh) | Runs the bootstrap test and the Python engine suites. `--shard I/N` selects a subset, and the suites and fixture modules share one `--jobs` pool, longest estimated task first. Split import tests by class because each class compiles a private binary. Keep the single Zen class intact. Shared desktop operations and the CLI sanitizer scenarios use a private directory per method, so each method can run separately. When updating weights, use the task timings in the fixture logs from a full matrix run. A Chromium-side test that compiles C++ scenarios under ASan/UBSan builds them through [`sanitized_scenarios.py`](../../../engine/chromium/src/chrome/browser/ardia/tests/sanitized_scenarios.py): one object per source in parallel, each with its own 180 s budget, at `-O0` unless the scenario binary's runtime needs `-O1`, so no single serial `-O2` compile of many sources outruns its budget while it shares the runner with every other fixture module |
 | [`scripts/build/linux/publish-engine.sh`](publish-engine.sh) | Builder side: stages, strips and archives an engine from a Chromium out dir; `--upload` publishes it and adds its table row |
-| [`packages/ardiacore/prebuilt-engines-linux.tsv`](../../../packages/ardiacore/prebuilt-engines-linux.tsv) | `key<TAB>tag<TAB>sha256` for each Linux engine published in ardia-browser/ardia, and a fourth field, the key it was published under, when that engine's sources are this key's (rows carried over when the key changed) |
-| `packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64` | Dispatches to [`scripts/build/linux/fetch-engine.sh`](fetch-engine.sh); the Mac path is unchanged |
+| [`engine/prebuilt/linux-x64.tsv`](../../../engine/prebuilt/linux-x64.tsv) | `key<TAB>tag<TAB>sha256` for each Linux engine published in ardia-browser/ardia, and a fourth field, the key it was published under, when that engine's sources are this key's (rows carried over when the key changed) |
+| `engine/scripts/fetch-engine.sh --arch linux-x86_64` | Dispatches to [`scripts/build/linux/fetch-engine.sh`](fetch-engine.sh); the Mac path is unchanged |
 | [`scripts/build/linux/runtime_files.py`](runtime_files.py) | The one runtime allowlist used by publishing, fetching and packaging, and the safe archive unpacker |
 | [`scripts/build/linux/smoke.mjs`](smoke.mjs) | Strict smoke gate for a packaged tarball |
 | `scripts/build/linux/release.sh` on the legacy desktop release line | Builds a versioned Linux release with the CLI, smoke-tests it and prints the upload command; the Release workflow's `linux` job runs it |
@@ -80,13 +80,13 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 
 - **Key.** The engine is keyed by `engine/engine-key.sh --platform linux` (`engine/engine-key.py`), the Mac by
   `--platform macos`: one hash of every file the Linux build reads.
-  - `engine/` without the `mac` lines of `engine/patches/series`, their patches and `engine/ardiacore`. The series is
+  - `engine/` without the `mac` lines of `engine/patches/series`, their patches and `engine/core`. The series is
     read with `engine/patches/series.py`'s own parser and validation, so the key and the build never disagree about a
     line (CRLF, comments, an unknown platform), and it counts as its lines for Linux: a new `mac` line changes nothing.
   - Without the translation units a `BUILD.gn` under `engine/` lists only inside `if (is_mac)`, such as
     `ac_external_apps.mm`. Headers there stay in both keys, since Linux code may include them.
-  - Plus what `engine/ardiacore-linux/copies.tsv` lists (`<source><TAB><target>`, read by `apply.sh` and the key alike):
-    a few `engine/ardiacore` headers, `packages/ardiacore/ios/page_script.js` and the logos.
+  - Plus what `engine/linux/copies.tsv` lists (`<source><TAB><target>`, read by `apply.sh` and the key alike):
+    a few `engine/core` headers, `engine/ios/page_script.js` and the logos.
   - Plus `crates/ardia-app/assets/offline-game` and its pipeline, because the Linux build packs the offline game too
     (`game-resource.sh`).
   `engine/engine-key.sh --platform linux --paths` gives the git pathspecs of those inputs; uncommitted changes there
@@ -136,7 +136,7 @@ source engine/patches/build/env.sh
 scripts/build/linux/publish-engine.sh \
   --out "$CB/chromium_git/chromium/src/out/$GN_OUT_CONFIGS" \
   --source <the Ardia checkout the engine was built from> --upload
-git add packages/ardiacore/prebuilt-engines-linux.tsv
+git add engine/prebuilt/linux-x64.tsv
 ```
 
 Without `--upload` it only writes the archive and the symbols archive and prints the table row.
@@ -169,7 +169,7 @@ package job red after almost every merge.
 - **`checks`.** It needs no engine. It runs:
   - the `scripts/build/linux` unit tests and the ArdiaCore bootstrap test;
   - the Python and Node suites under `engine/patches/build/tests`, `engine/chromium/src/chrome/browser/ardia/tests` and
-    `engine/ardiacore-linux/tests`.
+    `engine/linux/tests`.
 
   On failure it uploads every check's log.
 - **`gpui-x64` and `gpui-arm64`.** The paid runners compile `libardia_app_host.so` and `ardia-update-verify`

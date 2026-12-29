@@ -155,7 +155,7 @@ class TargetTests(unittest.TestCase):
             self.assertEqual('use_vaapi=true' in result.stdout, platform == 'linux')
 
     def test_linux_layer_materializes_launch_target_and_detects_drift(self):
-        layer = REPO / 'engine/ardiacore-linux'
+        layer = REPO / 'engine/linux'
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
             env = dict(os.environ, CHROMIUM_SRC=str(root))
@@ -175,14 +175,14 @@ class TargetTests(unittest.TestCase):
                 self.assertNotEqual(apply('--check').returncode, 0, path)
                 self.assertEqual(apply().returncode, 0)
                 self.assertEqual((root / path).read_bytes(), original)
-            self.assertEqual((root / 'ardia/core/ac_launch_switches.h').read_bytes(), (REPO / 'engine/ardiacore/src/ardia/core/ac_launch_switches.h').read_bytes())
+            self.assertEqual((root / 'ardia/core/ac_launch_switches.h').read_bytes(), (REPO / 'engine/core/src/ardia/core/ac_launch_switches.h').read_bytes())
             build = (root / 'ardia/core/BUILD.gn').read_text()
             self.assertIn('assert(is_linux)', build)
             self.assertNotIn('frameworks', build)
             self.assertNotIn('//ardia/linux"', build)
 
     def test_linux_layer_replaces_helium_window_logos_with_ardia(self):
-        layer = REPO / 'engine/ardiacore-linux'
+        layer = REPO / 'engine/linux'
         self.assertLessEqual(set(LINUX_LOGOS), {path for path, directory in series.layer_paths(str(layer)) if not directory})
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)

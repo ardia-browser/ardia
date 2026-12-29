@@ -3,7 +3,7 @@ import { globSync } from "node:fs";
 import { test } from "node:test";
 import { readCode, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
-const SOURCES = ["engine/**/*.{cc,mm,h}", "scripts/windows/engine/src/**/*.{cc,h}"];
+const SOURCES = ["engine/**/*.{cc,mm,h}", "engine/windows/src/**/*.{cc,h}"];
 const count = (code, pattern) => code.match(pattern)?.length ?? 0;
 
 test("C++ block comments close at the first terminator even after a wildcard", () => {

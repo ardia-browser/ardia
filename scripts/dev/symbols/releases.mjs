@@ -13,7 +13,7 @@ const UUIDS_ASSET = /^[A-Za-z0-9._-]+-uuids\.txt$/;
 const MAP_ASSET = /^[A-Za-z0-9._-]+-symbol-map\.tsv\.gz$/;
 const DWARF_PATH = /^[A-Za-z0-9 ._()+-]+\.dSYM\/Contents\/Resources\/DWARF\/[A-Za-z0-9 ._()+-]+$/;
 const LINUX_ARCHIVE = /^Ardia-[0-9A-Za-z.-]+-linux-(x64|arm64)-symbols\.tar\.xz$/;
-const LINUX_ENGINES = { x64: "prebuilt-engines-linux.tsv", arm64: "prebuilt-engines-linux-arm64.tsv" };
+const LINUX_ENGINES = { x64: "linux-x64.tsv", arm64: "linux-arm64.tsv" };
 const DEBUG_PATH = /^(?:ardiacore-linux-(?:x64|arm64)-symbols\/)?\.build-id\/([0-9a-f]{2})\/([0-9a-f]{38})\.debug$/;
 const LINUX_DOWNLOADS = 24;
 
@@ -83,7 +83,7 @@ export class SymbolStore {
         const res = await this.fetch(url, { headers, redirect: "follow", signal: AbortSignal.timeout(300_000) });
         if (res.ok) return res;
         await res.body?.cancel?.().catch(() => {});
-        if (res.status < 500 || attempt >= 3) throw Object.assign(new Error(`GET ${url}: HTTP ${res.status}`), { final: true });
+        if (res.status < 500 || attempt >= 3) throw Object.assign(new Error(`GET ${url}: HTTP ${res.status}`), { final: true, status: res.status });
       } catch (error) {
         if (error.final || attempt >= 3) throw error;
       }
@@ -176,7 +176,13 @@ export class SymbolStore {
       const engines = [];
       for (const cpu of archives.map((name) => name.match(LINUX_ARCHIVE)[1])) {
         try {
-          const table = await (await this.get(`https://raw.githubusercontent.com/${this.repo}/${tag}/packages/ardiacore/${LINUX_ENGINES[cpu]}`)).text();
+          const base = `https://raw.githubusercontent.com/${this.repo}/${tag}`;
+          const response = await this.get(`${base}/engine/prebuilt/${LINUX_ENGINES[cpu]}`).catch((error) => {
+            if (error.status !== 404) throw error;
+            const suffix = cpu === "arm64" ? "-arm64" : "";
+            return this.get(`${base}/packages/ardiacore/prebuilt-engines-linux${suffix}.tsv`);
+          });
+          const table = await response.text();
           const rows = table.split("\n").map((row) => row.split("\t")[1] ?? "").filter((engine) => /^engine-[0-9a-f]{12}$/.test(engine));
           rows.slice(-2).reverse().forEach((engine, age) => engines.push({ age, tag: engine, archive: `${engine.replace("engine-", "ArdiaCore-")}-linux-${cpu}-symbols.tar.xz` }));
         } catch (error) {

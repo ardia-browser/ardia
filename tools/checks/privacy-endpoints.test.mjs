@@ -12,14 +12,11 @@ const SCANNED = [
   "spec/data/official-plugins.json",
   "crates",
   "engine",
-  "packages/ardiacore",
-  "packages/core",
+  "spec/data",
   "packages/core-rs",
   "packages/import",
   "packages/shaders",
   "packages/sync",
-  "scripts/windows/engine/src",
-  "scripts/windows/engine/patches",
 ];
 
 const NOT_SHIPPED = [
@@ -32,7 +29,7 @@ const NOT_SHIPPED = [
   /(^|\/)(tests|proofs|mock|preview)\.rs$/,
   /\.sh$/,
   /(^|\/)engine\/patches\/build\//,
-  /^packages\/core\/src\/bangList\.json$/,
+  /^spec\/data\/bangList\.json$/,
   /\.(md|lock|podspec|png|jpe?g|gif|ico|icns|webp|pak|zip|car|mp4|wasm|ttf|otf|woff2?|pdf)$/i,
   /(^|\/)(package|turbo|tsconfig[^/]*)\.json$/,
   /(^|\/)(THIRD_PARTY_NOTICES|LICENSE|NOTICE)[^/]*$/,

@@ -50,14 +50,14 @@ GPUI_INPUTS = (
     "scripts/ci/metal-toolchain.sh", "scripts/ci/rustup.sh",
     "scripts/ci/gpui-rustdoc.rs",
     "scripts/ci/gpui-tests.py", "scripts/ci/gpui-tests.test.py", "scripts/ci/known-issues.json",
-    "scripts/ci/xcode-cache-build.sh", "engine/chromium/src/chrome/browser/ardia/*", "engine/ardiacore/src/ardia/core/*",
-    "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js",
-    "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_crash.h",
-    "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc",
-    "engine/ardiacore-linux/src/ardia/linux/ac_linux_page_status.cc",
+    "scripts/ci/xcode-cache-build.sh", "engine/chromium/src/chrome/browser/ardia/*", "engine/core/src/ardia/core/*",
+    "engine/desktop/src/ardia/desktop/renderer/favicon_links.js",
+    "engine/desktop/src/ardia/desktop/ac_desktop_crash.h",
+    "engine/desktop/src/ardia/desktop/ac_desktop_tab_observer.cc",
+    "engine/linux/src/ardia/linux/ac_linux_page_status.cc",
     "engine/patches/build/env.sh", "spec/data/official-plugins.json",
-    "packages/core/src/tlds.ts", "packages/core/src/bangList.json",
-    "extras/plugins/opencode-sidechat/plugin.json", "extras/plugins/zen-tiling-shell/plugin.json",
+    "spec/data/tlds.ts", "spec/data/bangList.json",
+    "plugins/opencode-sidechat/plugin.json", "plugins/zen-tiling-shell/plugin.json",
     ".github/workflows/gpui.yml",
 )
 MAC_SOURCES = ("crates/*.mm", "third_party/*.mm", "engine/*.mm", "crates/*.swift", "third_party/*.swift", "engine/*.swift")
@@ -74,7 +74,7 @@ MAC_ONLY = (
 )
 LINUX_ONLY = (
     "third_party/gpui/gpui_linux/*", "*/linux/*", "*_linux.rs", "crates/ardia-engine/src/linux.rs",
-    "crates/ardia-app/src/linux_update*.rs", "engine/ardiacore-linux/*",
+    "crates/ardia-app/src/linux_update*.rs", "engine/linux/*",
     "scripts/build/linux/*", "scripts/linux/*", "scripts/ci/gpui-linux-*", "scripts/ci/linux-node24.sh",
     ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", ".github/workflows/linux.yml",
 )
@@ -91,8 +91,8 @@ BROWSER_WINDOW_SOURCES = (
 )
 LINTED_ON_EVERY_BUILD = ("crates/ardia-app/src/updater/*", "crates/ardia-app/src/updater_progress*")
 WINDOWS_ENGINE_PACKAGE_INPUTS = (
-    "scripts/windows/engine/prebuilt.json",
-    "scripts/windows/engine/inputs/Ardia.ico",
+    "engine/windows/prebuilt.json",
+    "engine/windows/inputs/Ardia.ico",
 )
 WINDOWS_NON_PACKAGE_SCRIPTS = (
     "scripts/build/windows/film-gpui.ps1",
@@ -101,12 +101,12 @@ WINDOWS_NON_PACKAGE_SCRIPTS = (
 )
 ENGINE_SERVICE_MM = (
     "engine/chromium/src/chrome/browser/ardia/*.mm",
-    "engine/ardiacore/src/ardia/core/*.mm",
+    "engine/core/src/ardia/core/*.mm",
 )
 ENGINE_SERVICE_SOURCES = (
     *ENGINE_SERVICE_MM,
     "engine/chromium/src/chrome/browser/ardia/*.cc",
-    "engine/ardiacore/src/ardia/core/*.cc",
+    "engine/core/src/ardia/core/*.cc",
 )
 READ_ON_EVERY_PLATFORM = (
     "crates/ardia-engine/src/macos/bridge.mm",
@@ -129,7 +129,7 @@ ENGINE_SMOKE_INPUTS = (
 BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple"}}
 MOBILE_ONLY = frozenset({"ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"})
 MOBILE_ONLY_PATHS = ("crates/ardia-mobile/*", "crates/ardia-mobile-store/*", "crates/ardia-uniffi-bindgen/*")
-FORMATTED_ELSEWHERE = MOBILE_ONLY_PATHS + ("packages/core-rs/*", "extras/plugins/pdf-viewer/engine/*")
+FORMATTED_ELSEWHERE = MOBILE_ONLY_PATHS + ("packages/core-rs/*", "plugins/pdf-viewer/engine/*")
 MACOS_IGNORED = ("*/proofs/*", "*.md")
 PLANNER_ONLY = (
     "scripts/ci/gpui-plan.py", "scripts/ci/gpui-*.test.py", "scripts/ci/metal-inputs.test.py", "scripts/ci/known-issues.json",
@@ -137,7 +137,7 @@ PLANNER_ONLY = (
 PACKAGE_IGNORED = MOBILE_ONLY_PATHS + (
     "*/tests/*", "*_tests.rs", "*/tests.rs", "tests.rs", "*.swift", "*.mm",
     "*.md", "*/proofs/*", "*.test.mjs", "*.test.ps1", "*/test_*.py", "test_*.py",
-    ".github/actions/rust-env/install-nextest/*", "engine/ardiacore-linux/*",
+    ".github/actions/rust-env/install-nextest/*", "engine/linux/*",
 )
 ALL_OS = frozenset(BACKENDS)
 ALL_BUILDS = frozenset((os_name, test) for os_name in ALL_OS for test in (False, True))
@@ -239,9 +239,9 @@ def mac_only(path):
 def is_windows_package_script(path):
     if not path.startswith(("scripts/build/windows/", "scripts/windows/")) or path in WINDOWS_NON_PACKAGE_SCRIPTS:
         return False
-    if path.startswith("scripts/windows/engine/"):
+    if path.startswith("engine/windows/"):
         return path in WINDOWS_ENGINE_PACKAGE_INPUTS
-    return True
+    return path.startswith("scripts/windows/") and path not in WINDOWS_NON_PACKAGE_SCRIPTS
 
 
 def platform_path(path):
@@ -949,15 +949,15 @@ def input_roots(packages, path, platform):
     owners = {pkg for pkg in packages if path.startswith(pkg + "/")}
     if owners:
         return owners
-    if platform and not path.startswith("engine/ardiacore-linux/"):
+    if platform and not path.startswith("engine/linux/"):
         return {pkg for pkg in packages if packages[pkg]["name"] in BACKENDS[platform] | {"ardia-app"}}
     if path.startswith("packages/core-rs/crates/"):
         return {"/".join(path.split("/")[:4])}
-    if path.startswith("packages/core/src/"):
+    if path.startswith("spec/data/"):
         return {"crates/ardia-omnibox"}
     if path.startswith("engine/"):
         return {"crates/ardia-engine"}
-    if path.startswith(("spec/data/official-plugins", "extras/plugins/")):
+    if path.startswith(("spec/data/official-plugins", "plugins/")):
         return {"crates/ardia-app"}
     if path.startswith("third_party/"):
         return set(packages)
@@ -1204,7 +1204,7 @@ def package_rules(platform, *, push=True):
     build = (
         ".github/actions/ubo/*", ".github/actions/ubo-seed/*", "crates/ardia-app/resources/ubo.sh", "scripts/build/ubo/*",
         "crates/ardia-engine/*", "crates/ardia-app-host/*",
-        "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js",
+        "engine/desktop/src/ardia/desktop/renderer/favicon_links.js",
         "packages/core-rs/Cargo.toml", "packages/core-rs/Cargo.lock", "packages/core-rs/rust-toolchain.toml",
         "packages/core-rs/crates/ardia-update-verify/*", "packages/core-rs/crates/ardia-update-core/*",
         "packages/core-rs/crates/ardia-crypto/*", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
@@ -1213,7 +1213,7 @@ def package_rules(platform, *, push=True):
     )
     if platform == "linux":
         build += (
-            "packages/ardiacore/prebuilt-engines-linux*.tsv", "packages/ardiacore/scripts/fetch-engine.sh",
+            "engine/prebuilt/-linux*.tsv", "engine/scripts/fetch-engine.sh",
             "packaging/cli/install.sh", "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh", "scripts/lib/git-fetch",
             "scripts/dev/verify-packaged-features*", "scripts/ci/free-disk.sh",
         )
@@ -1250,7 +1250,7 @@ def package_depth(platform, paths, changes=None, *, push=True):
     )
     result = {"full": full, "build": full or any(platform_path(path) == platform or matches(path, build) for path in relevant)}
     if platform == "linux":
-        result["arm64"] = any(path == "packages/ardiacore/prebuilt-engines-linux-arm64.tsv" for path in relevant)
+        result["arm64"] = any(path == "engine/prebuilt/linux-arm64.tsv" for path in relevant)
     return result
 
 

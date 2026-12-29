@@ -11,7 +11,7 @@ UI one privileged bridge, `window.__ardiaHost`. ArdiaCore is linked into `chrome
 
 **Status (#5416).** No Linux app ships until Linux runs on the GPUI app. The web UI this document describes
 (`apps/desktop`, the shell served from `chrome://ardia/`) was removed; the last tree that had it is `da91d83d26`. The
-engine layer (`engine/ardiacore-linux`, the Linux patches) still builds on CI, and the sections on the shell stay as
+engine layer (`engine/linux`, the Linux patches) still builds on CI, and the sections on the shell stay as
 the record of what the engine host serves until the GPUI port decides what it keeps. CI is in
 [linux-ci.md](linux-ci.md).
 
@@ -19,7 +19,7 @@ the record of what the engine host serves until the GPUI port decides what it ke
 
 | Path | What |
 | --- | --- |
-| `engine/ardiacore-linux` | The Aura host and every Linux-only native service (`src/ardia/linux/ac_linux_*`), the content blocker's bridge page, and their tests. It is the Linux patch-series layer. |
+| `engine/linux` | The Aura host and every Linux-only native service (`src/ardia/linux/ac_linux_*`), the content blocker's bridge page, and their tests. It is the Linux patch-series layer. |
 | `engine/chromium/src/chrome/browser/ardia` | The shared engine services (`ac_*`), the `ardia` command's token server (`ac_cli_control.cc`, `ac_cli_token_policy*`) included. Linux-only parts are `ac_reauth_linux.*`, `pip/ac_pip_linux.cc` and `pip/ac_pip_hyprland.*`, behind `is_linux` in `BUILD.gn`. |
 | `engine/patches/chromium-linux-*.patch` | Chromium hooks the Linux host needs. They are selected with `linux` in `engine/patches/series`. |
 | `scripts/build/linux` | Build, package, install, engine publish and fetch, smoke gate, CI checks, the polkit policy and the Arch `PKGBUILD`. |
@@ -124,7 +124,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   only while sharing is on. Pages can read both files but not write or remove them. Exhaustion is reported at the next
   launch because by then no shell is left to report it. On the dashboard, a session with `exhausted` above 0 is one
   that left windows blank.
-- **What the tests cover.** `engine/ardiacore-desktop/tests/test_desktop_layer.py` runs the policy test
+- **What the tests cover.** `engine/desktop/tests/test_desktop_layer.py` runs the policy test
   (`webui_process_policy_test.cc`) and compiles each host's real `CreateShellContents` and `ShellRecovery` against
   stubbed content and base types to drive crashes, close and quit waits, cancellations, uncommitted recovery
   navigations and pre-commit crashes. Only a built
@@ -422,7 +422,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
     `chrome.tabs.create`) maps a second toplevel. A
     widgetless `BrowserWindow` (as
     macOS's `ACBrowserWindow`) was the alternative; on Linux it would need the `BrowserWindowCreateParams::window`
-    `CHECK_IS_TEST` lifted and the viewless accommodations `engine/ardiacore/apply.sh` makes for the Mac in about ten
+    `CHECK_IS_TEST` lifted and the viewless accommodations `engine/core/apply.sh` makes for the Mac in about ten
     Chromium files, and `BrowserView::GetBrowserViewForBrowser` would resolve an adapter to the wrong Browser.
   - The companion `BrowserView` still attaches its active tab to its own contents view; after every change to any
     member's strip the host detaches every member's contents view before reattaching its viewports.
@@ -456,14 +456,14 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   saved, then closes each tab keeping its history (`KeepTabHistoryWhenClosed`, no closed-tab entry), closes the empty
   companions, drops the profile's first-window keep-alive and answers `released` (the profile is gone) or `pending`,
   with the unloaded tabs' keys in `tabs`. A profile that isn't loaded answers `released`. Test:
-  `engine/ardiacore-linux/tests/test_idle_profiles.py`. When the profile opens again, `tab.create` for a tab of a
+  `engine/linux/tests/test_idle_profiles.py`. When the profile opens again, `tab.create` for a tab of a
   regular profile with no adoption id reads the history the engine kept for its key (`Ardia Tab History/<hex key>`)
   on a background thread and recreates the tab from it when the file is version 1, its URL or virtual URL is the
   tab's (fragment aside) and its generation is the profile's (`ac_tab_history_generation`, else the
   `Ardia Tab History Cleared` marker), as macOS's `RestoreSavedHistory` does; otherwise the URL loads. A line break
   at the marker's end means that files from before the last clear may be left (#17669); readers trim it. Private
   profiles, temporary views and user navigations never read it (`ac_linux_saved_history.cc`, Chrome glue in
-  `ac_linux_saved_history_engine.cc`). Test: `engine/ardiacore-linux/tests/test_saved_history.py`. As macOS's
+  `ac_linux_saved_history_engine.cc`). Test: `engine/linux/tests/test_saved_history.py`. As macOS's
   `loadURL:` does, the shell drops the first `loadUrl` of the URL a tab was created with when it comes within 2 s
   (`HostTab.repeatsCreate`), so it doesn't add a second entry after the restored ones.
 - **The window's active engine profile.** The Linux shell tells the host which engine profile the window shows
@@ -553,7 +553,7 @@ fake device, "Ardia Test Sink", and records routes without sending anything anyw
 ## How macOS stays unchanged
 
 - **GN.** Linux sources are behind `is_linux` in `engine/chromium/src/chrome/browser/ardia/BUILD.gn` and in the
-  `engine/ardiacore-linux` layer. The Mac layer (`engine/ardiacore`) is selected only for `mac`.
+  `engine/linux` layer. The Mac layer (`engine/core`) is selected only for `mac`.
 - **Patch series.** Manifest entries are `chromium <patch> [mac|linux|all]` and `layer <dir> [mac|linux|all]`; an
   omitted selector means shared. Apply, capture-base, materialize, files and check all use the same selection.
 - **Series bases.** Mac arm64 keeps `series-base`. Other targets use `series-base-<os>-<cpu>`, and recorded platform
@@ -576,7 +576,7 @@ fake device, "Ardia Test Sink", and records routes without sending anything anyw
   Its wording transforms (`src/platform/linux/wording/`: `linuxWording.ts`, `credentialWording.ts`, `syncWording.ts`, `calendarWording.ts`) rewrite
   exact strings at build time and fail the build when a shared string they replace changes. Mac wording can't ship on
   Linux, and the Linux copy can't drift silently.
-- **Engine fetch.** `packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64` dispatches to
+- **Engine fetch.** `engine/scripts/fetch-engine.sh --arch linux-x86_64` dispatches to
   `scripts/build/linux/fetch-engine.sh`; without `--arch` the Mac path is unchanged.
 - **Proof.** `pnpm --filter @ardia/desktop test:graph` asserts that the Linux production module graph loads nothing
   from `packages/demo` and only the Linux adapters it means to.
@@ -585,7 +585,7 @@ fake device, "Ardia Test Sink", and records routes without sending anything anyw
 
 x64 Linux engine builds and development run in **`msi`'s WSL 2 Ubuntu**. For ARM64 Linux builds use
 `AC_TARGET_CPU=arm64`. To use a prebuilt engine on an aarch64 machine, run
-`packages/ardiacore/scripts/fetch-engine.sh --arch linux-arm64`. The package and release commands
+`engine/scripts/fetch-engine.sh --arch linux-arm64`. The package and release commands
 default to x64, so pass `--cpu arm64` explicitly. See [Linux CI](linux-ci.md) for the release gates.
 
 Use a dedicated build root, apart from any Mac Chromium tree. `01-sync.sh` is for a fresh tree and refuses to run
@@ -608,8 +608,8 @@ git -C "$AC_CHROMIUM_BUILD/helium" fetch --depth 1 origin "$(sed -n 's/^helium_c
 
 source engine/patches/build/env.sh
 scripts/dev/agent/locked chromium -- engine/patches/build/01-sync.sh --apply
-scripts/dev/agent/locked chromium -- python3 scripts/engine/run-step3.py --platform linux --apply
-scripts/dev/agent/locked chromium -- python3 scripts/engine/run-capture.py --platform linux
+scripts/dev/agent/locked chromium -- python3 engine/scripts/run-step3.py --platform linux --apply
+scripts/dev/agent/locked chromium -- python3 engine/scripts/run-capture.py --platform linux
 scripts/build/linux/build.sh --apply --generate
 ```
 
@@ -1199,8 +1199,8 @@ These checks need no Chromium tree. `scripts/build/linux/ci-checks.sh` runs all 
 ```bash
 python3 -m unittest discover -s engine/patches/build/tests
 python3 -m unittest discover -s engine/chromium/src/chrome/browser/ardia/tests
-python3 -m unittest discover -s engine/ardiacore-linux/tests
-node --test engine/ardiacore-linux/tests/bootstrap.test.mjs
+python3 -m unittest discover -s engine/linux/tests
+node --test engine/linux/tests/bootstrap.test.mjs
 ```
 
 - **Patch tooling tests.** These cover platform selection, separate bases, repeat application, materialization,
@@ -1233,7 +1233,7 @@ node scripts/build/linux/smoke.mjs --package <ardia-linux-x64.tar.xz> --results 
 Rust standard library. `//ardia/linux` depends on `//ardia/core_rs:ardia_core`, and `ac_linux_sync_keys.cc` is the only
 caller: sync keys, sealing and opening files and passwords, and the recovery phrase all go through `ardia_core.h`.
 
-- **How it gets in.** `engine/ardiacore-linux/copies.tsv` copies `packages/core-rs` into `//ardia/core_rs`, with the same
+- **How it gets in.** `engine/linux/copies.tsv` copies `packages/core-rs` into `//ardia/core_rs`, with the same
   layout. Those files count toward the Linux engine key only, never the Mac's. `packages/core-rs/BUILD.gn` is the
   target. A Windows engine can copy the same files in and depend on the same target.
 - **What it builds.**
@@ -1929,7 +1929,7 @@ longer reached from the GPUI app.
   back to the tab.
 - **Manual PiP.** It picks a candidate from the whole primary page, iframes included, ranked by unmuted, main frame,
   playing, then size. It never grants the page user activation.
-- **Corner throws.** The gesture (`packages/ardiacore/ios/ArdiaPiPController+Swipe.mm`) is Mac-only. Wayland's
+- **Corner throws.** The gesture (`engine/ios/ArdiaPiPController+Swipe.mm`) is Mac-only. Wayland's
   `xdg_toplevel` doesn't let a client place itself, so a throw would need compositor integration.
 - **Hyprland placement.** Hyprland 0.56.2's floating layout evaluates a `window_w` rule against the initial client
   width. Omarchy's PiP rule (600×338 at `monitor_w-window_w-40`) can therefore place a PiP window off the right edge.
@@ -2114,14 +2114,14 @@ longer reached from the GPUI app.
 - **Scope.** State and mode are app-wide local state. The site list goes to every loaded regular profile, and private
   profiles are refused.
 - **Startup.** Helium's `memory-saving-by-default.patch` applies on Linux, and the app pushes its setting at launch.
-- **Tests.** `engine/ardiacore-linux/tests/test_memory_saver.py` and `apps/desktop/src/hostCapabilities.test.mjs`.
+- **Tests.** `engine/linux/tests/test_memory_saver.py` and `apps/desktop/src/hostCapabilities.test.mjs`.
 - **Tab protection.** Unknown protection state counts as protected. `unsavedInput: null` protects a tab.
 - **Loaded tab budget.** The shared budget (`state/tabs/loadedTabBudget.ts`) asks a hidden tab to sleep through its
   WebView handle's `sleepIfHidden(seconds)`, the `sleepIfHidden` tab command (`ac_linux_tab_sleep.cc`). As on the Mac,
   Chrome decides: `DiscardEligibilityPolicy` with the proactive reason and that hidden time, then
   `PageDiscardingHelper`'s own discard. The answer is `[]` when the tab slept, Chrome's `CannotDiscardReason` codes
   when something kept it, and `[-1]` when Chrome's performance manager has no page for it. The hidden time must be
-  0 to 7 days. Test: `engine/ardiacore-linux/tests/test_tab_sleep.py`.
+  0 to 7 days. Test: `engine/linux/tests/test_tab_sleep.py`.
 - **What keeps a tab awake.** `ac_linux_kept_awake.cc` adds what Chrome doesn't check: a page that came from sending a
   form (100), a leave warning on a page someone clicked or typed in (101), a running download (102), a live connection
   (106), a held web lock (107) and an IndexedDB lock another page waits for (108). The app host passes it as the `kept_awake` hook, so it covers
@@ -2130,7 +2130,7 @@ longer reached from the GPUI app.
   (#2050), and a closed WebSocket still counts (#10084). Chrome's own discards ask the same check through
   `chromium-embedder-discard-veto.patch` (`AskBeforeLinuxDiscards`), and Memory Saver's timer asks again within 10
   minutes. On Linux that timer is the only one that runs by itself: Chrome's low-memory signal is off by default, and
-  the app turns off the memory check on frozen pages. An extension's `tabs.discard` never asks. Test: `engine/ardiacore-linux/tests/test_kept_awake.py`.
+  the app turns off the memory check on frozen pages. An extension's `tabs.discard` never asks. Test: `engine/linux/tests/test_kept_awake.py`.
 - **Memory pressure.** Read from PSI, falling back to `MemAvailable`. Power state comes from UPower and
   power-profiles-daemon signals.
 

@@ -15,7 +15,7 @@ runs:
         PULL: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
-        inputs="${{ hashFiles('scripts/mobile/phonon/build-phonon-android', 'scripts/lib/cargo-path.sh', 'scripts/mobile/phonon/phonon-notices.py', 'scripts/mobile/phonon/phonon-check.py', 'packages/phone/ios/ArdiaTalk/Package.resolved') }}"
+        inputs="${{ hashFiles('scripts/mobile/phonon/build-phonon-android', 'scripts/lib/cargo-path.sh', 'scripts/mobile/phonon/phonon-notices.py', 'scripts/mobile/phonon/phonon-check.py', 'mobile/shared/ios/ArdiaTalk/Package.resolved') }}"
         name="arm64-v8a-$inputs"
         echo "name=$name" >> "$GITHUB_OUTPUT"
         echo "trusted=phonon-android-v1-$name" >> "$GITHUB_OUTPUT"

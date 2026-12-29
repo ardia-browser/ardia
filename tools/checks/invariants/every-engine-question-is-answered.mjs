@@ -3,10 +3,10 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { functionBody, matches, production, read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
-const SHARED = ["engine/ardiacore-desktop/src", "engine/chromium/src"];
+const SHARED = ["engine/desktop/src", "engine/chromium/src"];
 const ENGINES = {
-  Linux: ["engine/ardiacore-linux/src", ...SHARED],
-  Windows: ["scripts/windows/engine/src", ...SHARED],
+  Linux: ["engine/linux/src", ...SHARED],
+  Windows: ["engine/windows/src", ...SHARED],
 };
 
 const unread = (name) => `a question named by ${name}`;

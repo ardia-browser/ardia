@@ -8,7 +8,7 @@ the plan and the state of the port. The request is issue #351.
 
 | Layer | Shared | Language |
 | --- | --- | --- |
-| UI and app logic (`apps/browser/src`, `packages/core`) | Yes | TypeScript |
+| UI and app logic (`apps/browser/src`, `spec/data`) | Yes | TypeScript |
 | Browser logic (ArdiaCore's shared core, `engine/chromium`) | Yes | C++ |
 | Chromium and the patches that apply on every OS | Yes | C++ |
 | The `ac_*` C API between the UI and the core | Yes | C |
@@ -25,11 +25,11 @@ installed build opens the WebUI shell, not even when an old shortcut or registra
 `chrome.exe` as `Ardia.exe`, serving the shared desktop UI from `apps/desktop` at `chrome://ardia/`) was removed with
 its packaging, installer, `windows-alpha` feed and `windows.yml`; the last tree that had them is `da91d83d26`. The
 Windows engine still builds (x64 on CI's engine workflows, ARM64 on `mini`, `spec/engine/build-windows.md`) from
-`scripts/windows/engine/`, and its native layer, the WebUI host included, stays until the GPUI port decides what it
+`engine/windows/`, and its native layer, the WebUI host included, stays until the GPUI port decides what it
 keeps (#5077, Stage B1). The GPUI app still calls three functions of that layer from `tab_calls.cc`:
 `ExecuteExtensionAction`, `ExtensionActionStatesOf` and `ExtensionSidePanelUrl` in `webui/webui_extensions.cc`. CI does
 not run the shell's own `tests/webui_*_test.cc`; `scripts/ci/test-files-run.test.mjs` lists them, so take them off that
-list when they go. `scripts/windows/engine/inputs` contains the icon and `EngineApi.h` used by the Windows build and engine key.
+list when they go. `engine/windows/inputs` contains the icon and `EngineApi.h` used by the Windows build and engine key.
 `ardia-sync-vectors` keeps the legacy Windows wordlist as a test fixture.
 
 ## Data from the 0.2.47 app (GPUI)
@@ -151,7 +151,7 @@ The bullets below that name the React Native app describe what it did, for an up
 - Both Windows launch paths keep native window occlusion off (#18918). A rectangle can cover a page while the page
   still shows through it. A window can also change its backdrop or opacity without moving. Keep drawing until the
   engine can prove the page is invisible and resume with a correctly sized frame.
-- Features the engine turns off at launch (`AddLaunchSwitches` in `scripts/windows/engine/src/ardia/win/main.cc`,
+- Features the engine turns off at launch (`AddLaunchSwitches` in `engine/windows/src/ardia/win/main.cc`,
   appended to any `--disable-features` the launcher passed, which a launcher's `--enable-features` can't undo):
   `CalculateNativeWinOcclusion`, and `SettingsGlowupJourneys` (engine `windows-engine-20261117-9`, #2326). The latter
   feeds Chrome's own guided tours, which Ardia never shows, and its chrome://settings handlers CHECK for a tracked
@@ -193,7 +193,7 @@ The bullets below that name the React Native app describe what it did, for an up
   the whole library with Windows error 126 (#18666). Look the function up where it is used (`windows_cloud.rs`) or
   delay-load the DLL, and do without it when it is missing. `dependency-check.ps1` fails on a start requirement.
 
-- `//ardia/win` (`scripts/windows/engine/src/ardia/win`, copied into the tree by `series_win.py`) is the engine's side.
+- `//ardia/win` (`engine/windows/src/ardia/win`, copied into the tree by `series_win.py`) is the engine's side.
   It starts Chromium with no window of its own, turns the launch variables into switches as the Mac's launcher does
   (`ARDIA_DATA_DIR` keeps Chromium's data in `<dir>\Chromium`; `ARDIA_REMOTE_DEBUGGING_PORT`, `ARDIA_TEST` and
   `ARDIA_TRACE` only count in a test instance, see Test instances; a remote debugging switch or an Ardia test switch on
@@ -566,7 +566,7 @@ The bullets below that name the React Native app describe what it did, for an up
   noted as the app opens its windows in `modules.ts`, like the Mac's `ardia.window.small`), and when no page of its
   profile is listening. An extension's pop-up never comes this way: Chromium makes it as its own pop-up browser. The
   setting only decides for new pop-ups, so a pop-up window already open stays one.
-- CI takes its engine from a GitHub release: `scripts/windows/engine/prebuilt.json` names the release and each
+- CI takes its engine from a GitHub release: `engine/windows/prebuilt.json` names the release and each
   CPU's zip with its SHA-256, `fetch-engine.ps1` downloads and checks it, and the Windows workflow assembles the app
   with it, launches it with the self-check (which then loads a page through the engine) and runs the tour's pages
   part. The release is a draft, so only the repository's own runs can fetch it; a fork's pull request skips those
@@ -615,7 +615,7 @@ The bullets below that name the React Native app describe what it did, for an up
 ## Test instances
 
 Whether a launch is a test instance is decided once, by the engine, before Chromium starts (`DecideTestGate` in
-`main.cc`, the rule in `scripts/windows/engine/src/ardia/win/test_gate.cc`), from `ARDIA_DATA_DIR`,
+`main.cc`, the rule in `engine/windows/src/ardia/win/test_gate.cc`), from `ARDIA_DATA_DIR`,
 `ARDIA_REMOTE_DEBUGGING_PORT`, `ARDIA_TEST` and `ARDIA_TRACE`. The WebUI shell reads nothing else from the environment
 to get test powers, and `EngineApi.h`'s `testGateRefusal()` hands the same decision to anything that asks later.
 

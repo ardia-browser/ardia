@@ -11,8 +11,8 @@ import {
   mergeFinalArgs, mergeWorkloadArgs, options, parseCounts, parseShow, parseWorkloads, planLines, probeCount, profileEnv, profrawFiles,
   speedometerArgv, suiteSource, trainingLlvm, driveBrowsing, toolProblem, speedometerResults, timeLeft, STOP_SIGNALS,
 } from "./pgo-train.mjs";
-import { merge } from "../../engine/pgo/merge.mjs";
-import { mix } from "../../engine/pgo/train.mjs";
+import { merge } from "../../../engine/scripts/pgo/merge.mjs";
+import { mix } from "../../../engine/scripts/pgo/train.mjs";
 import { QUIT_SIGNALS } from "./speedometer.mjs";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "pgo-train.mjs");

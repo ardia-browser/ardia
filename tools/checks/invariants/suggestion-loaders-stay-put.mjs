@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readCode } from "../../../scripts/lib/gpui-source.mjs";
 
-const LOADERS = ["engine/chromium/src/chrome/browser/ardia/ac_search_suggest.cc", "engine/ardiacore-linux/src/ardia/linux/ac_linux_suggest.cc"];
+const LOADERS = ["engine/chromium/src/chrome/browser/ardia/ac_search_suggest.cc", "engine/linux/src/ardia/linux/ac_linux_suggest.cc"];
 
 for (const path of LOADERS) {
   test(`${path} only asks the HTTPS address it was given (#17773)`, () => {

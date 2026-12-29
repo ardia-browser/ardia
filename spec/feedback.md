@@ -12,7 +12,7 @@ contract the app, the CLI, the feedback service and the dashboard build against.
 - **Session id**: a UUIDv7 made at each app launch, sent as `$session_id` on every app event and saved as
   `sessionId` in `telemetry.json` while the app runs. CLI events carry the app's `sessionId` when the app
   session is open, else a UUIDv7 per CLI process.
-- **Name and avatar**: `packages/core/src/anonymousIdentity.ts` turns an id into `{ name, avatar }`.
+- **Name and avatar**: `spec/data/anonymousIdentity.ts` turns an id into `{ name, avatar }`.
   Name: adjective + animal ("Brave Otter"). Avatar: three colours and an angle for a gradient blob. Pure and
   deterministic; never stored, never sent. The app, the feedback service and the dashboard all use it.
 - **Daily count** (`daily_active`) stays unlinkable: a fresh id per ping.
@@ -111,7 +111,7 @@ ARDIA_FEEDBACK_URL=http://127.0.0.1:4319                          # in the app's
   in local mode). `FEEDBACK_UPLOAD_SECRET` is optional there; without it a secret is made once and kept in
   `<dir>/.upload-secret`, so tokens survive a restart. `--help` lists the production env.
 - It checks everything production checks, `X-Ardia-Key` included (the app key with `source: app`, the CLI key
-  with `source: cli`; keys in `packages/core/src/ingestKeys.ts`).
+  with `source: cli`; keys in `spec/data/ingestKeys.ts`).
 - `upload_urls` is an object, attachment name → absolute URL to PUT. Every PUT must send exactly the declared
   `bytes` (else 400 or 413). The token lasts 24 hours and only works for its own report.
 - Errors are `{ error, message }`: 400 `invalid` (the message names the field), 401 `token_*`, 403 `bad_key`,

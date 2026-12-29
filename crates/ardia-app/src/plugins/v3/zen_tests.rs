@@ -18,7 +18,7 @@ use super::ui::{UiOp, UiState};
 
 const ZEN: &str = "zen-tiling-shell";
 const OWNER: &str = "plugin:zen-tiling-shell";
-const MANIFEST: &str = include_str!("../../../../../extras/plugins/zen-tiling-shell/plugin.json");
+const MANIFEST: &str = include_str!("../../../../../plugins/zen-tiling-shell/plugin.json");
 const COMMANDS: [&str; 4] = [
     "zen.split",
     "zen.close",
@@ -61,7 +61,7 @@ impl World {
 }
 
 fn zen_source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extras/plugins/zen-tiling-shell")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/zen-tiling-shell")
 }
 
 #[test]

@@ -1857,7 +1857,7 @@ fn pdf_viewer_manifest_registers_its_page_and_entry_points() {
 }
 
 fn sidechat_source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extras/plugins/opencode-sidechat")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/opencode-sidechat")
 }
 
 fn mock_command(installed: &Path) -> Value {

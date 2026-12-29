@@ -109,7 +109,7 @@
         "crates/ardia-engine/src/macos/bridge.mm": "calls ArdiaCore.h",
         "crates/ardia-engine/src/desktop.rs": "Linux and Windows calls",
         "crates/ardia-engine/src/events.rs": "events from the engine",
-        "engine/ardiacore/src/ardia/core/public/ArdiaCore.h": "ArdiaCore's public interface"
+        "engine/core/src/ardia/core/public/ArdiaCore.h": "ArdiaCore's public interface"
       },
       "invariants": [
         "App and engine ship together, so new selectors are called directly.",

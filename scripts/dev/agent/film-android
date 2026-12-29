@@ -241,7 +241,7 @@ def install_sdk(sdk, api):
     manager = sdk / "cmdline-tools/latest/bin/sdkmanager"
     with contextlib.suppress(RuntimeError):
         run(["sh", "-c", f"yes | {manager} --licenses"], os.devnull, limit=300)
-    ndk = re.search(r"(?m)^ndkVersion=(.+)$", (ROOT / "packages/mobile-core/android/core.properties").read_text())[1]
+    ndk = re.search(r"(?m)^ndkVersion=(.+)$", (ROOT / "mobile/core/android/core.properties").read_text())[1]
     image = f"system-images;android-{api};google_apis;x86_64"
     for package in ("emulator", "platform-tools", image, "platforms;android-36", "platforms;android-37.0", "build-tools;37.0.0", f"ndk;{ndk}"):
         for _ in range(4):

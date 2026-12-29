@@ -774,4 +774,4 @@ The app side is Rust tests beside the code and in `crates/ardia-app/tests/integr
 their runner and hooks with control off; `control_methods.rs` for `run` and which commands it refuses;
 `automation_rules.rs` (in `ardia-state` and `ardia-app`) for hooks.json, approvals and links that wait for them;
 `apply_moves.rs`, `apply_closes.rs` and `socket_methods.rs` for the tab and group operations over the socket. The CLI's
-own tests are with it, in github.com/ardia-browser/plugins.
+own tests are in `plugins/cli/ts/tests`.

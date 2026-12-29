@@ -1,14 +1,14 @@
 #!/bin/bash
-# Builds the Android Rust core into packages/mobile-core/android/core: libardia_mobile.so per ABI and the Kotlin bindings.
+# Builds the Android Rust core into mobile/core/android/core: libardia_mobile.so per ABI and the Kotlin bindings.
 # Usage: scripts/mobile/build-android-core.sh [--force] [--check|--print-hash] [--abi <abi>[,<abi>]]... [--profile <name>] [--host|--host-only] [--ndk <dir>]
-# ABIs: arm64-v8a, x86_64, armeabi-v7a, x86 (default: the abis line of packages/mobile-core/android/core.properties).
+# ABIs: arm64-v8a, x86_64, armeabi-v7a, x86 (default: the abis line of mobile/core/android/core.properties).
 # --host also builds this machine's library into core/host for JVM unit tests; --host-only builds just that.
 # --check builds nothing and fails when an output is missing or older than the Rust inputs; --print-hash prints their hash.
-# Honors CARGO_TARGET_DIR, ARDIA_MOBILE_PROFILE, ANDROID_NDK_HOME, ANDROID_HOME and TMPDIR. One build at a time per checkout, under a kernel lock on packages/mobile-core/android/.core.lockf.
+# Honors CARGO_TARGET_DIR, ARDIA_MOBILE_PROFILE, ANDROID_NDK_HOME, ANDROID_HOME and TMPDIR. One build at a time per checkout, under a kernel lock on mobile/core/android/.core.lockf.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
-module="$root/packages/mobile-core/android"
+module="$root/mobile/core/android"
 out="$module/core"
 properties="$module/core.properties"
 force=0
@@ -196,7 +196,7 @@ source_hash() {
   {
     printf '%s\n' "$rustc_version" "$crates"
     shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-android-core.sh scripts/lib/cargo-path.sh \
-      packages/mobile-core/android/uniffi.toml packages/mobile-core/android/core.properties
+      mobile/core/android/uniffi.toml mobile/core/android/core.properties
     printf '%s\n' "$crates" | while read -r crate; do
       find "$crate" -type f -not -path '*/target/*' -not -name '.DS_Store'
     done | LC_ALL=C sort | while read -r file; do

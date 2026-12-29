@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-pin="$root/packages/ardiacore/scripts/ubo.sh"
+pin="$root/engine/scripts/ubo.sh"
 gpui_pin="$root/crates/ardia-app/resources/ubo.sh"
 repo="$(sed -n 's/^UBO_REPO="\(.*\)"$/\1/p' "$pin")"
 repo="${repo:-imputnet/uBlock}"
@@ -29,7 +29,7 @@ print(r["tag_name"], a["browser_download_url"], digest or "-", a["id"])
 
 if [ "$latest" = "$current" ] && [ "$latest" = "$gpui_current" ]; then
   echo "uBO $current is the latest release"
-  "$root/packages/ardiacore/scripts/ubo.sh"
+  "$root/engine/scripts/ubo.sh"
   exit 0
 fi
 if ! python3 -I -c '
@@ -46,7 +46,7 @@ if [ "${1:-}" = "--check" ]; then
 fi
 [ "$digest" != "-" ] || { echo "error: GitHub gives no digest for $url; not updating" >&2; exit 1; }
 
-ubo="$root/packages/ardiacore/vendor/ubo"
+ubo="$root/engine/vendor/ubo"
 zip="$ubo/uBlock0_$latest.chromium.zip"
 mkdir -p "$ubo"
 echo "Downloading $url"
@@ -77,7 +77,7 @@ restore_pin() {
   exit 1
 }
 sed -i '' "s/^UBO_VERSION=\".*\"$/UBO_VERSION=\"$latest\"/; s/^UBO_ASSET_ID=\".*\"$/UBO_ASSET_ID=\"$asset_id\"/; s/^UBO_SHA256=\".*\"$/UBO_SHA256=\"$sha\"/" "$pin" "$gpui_pin" || restore_pin
-"$root/packages/ardiacore/scripts/ubo.sh" || restore_pin
+"$root/engine/scripts/ubo.sh" || restore_pin
 [ "$(sed 's/-[^-]*$//' "$ubo/.version")" = "$latest" ] || restore_pin
 echo "uBO $current -> $latest (sha256 $sha)"
-echo "Commit it: git add packages/ardiacore/scripts/ubo.sh crates/ardia-app/resources/ubo.sh && git commit -m \"Content blocker: uBlock Origin $latest\""
+echo "Commit it: git add engine/scripts/ubo.sh crates/ardia-app/resources/ubo.sh && git commit -m \"Content blocker: uBlock Origin $latest\""

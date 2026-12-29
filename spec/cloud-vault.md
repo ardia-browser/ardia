@@ -1,6 +1,6 @@
 # Cloud Vault: a zero-knowledge password manager on Plugins v3
 
-Cloud Vault is an opt-in Plugins v3 plugin (`extras/plugins/cloud-vault/`) and its sync service
+Cloud Vault is an opt-in Plugins v3 plugin (`plugins/cloud-vault/`) and its sync service
 (`apps/vault/`, deployed from `infra/vault/` on Hexclave). It stores logins, verification codes, cards,
 addresses, secure notes and passkey records, encrypts them on the device with a key derived from the master
 password, and syncs only ciphertext. This spec records what came before, the threat model, the cryptography,
@@ -93,7 +93,7 @@ fewer than 600,000 rounds).
   the wrapping key.
 - Every envelope has a fresh random 96-bit IV. The associated data binds user, item id, per-item version, kind
   and schema, so swapping envelopes between items or users, replaying an old version under a new one, or
-  relabelling a login as a note fails authentication (tests: `extras/plugins/cloud-vault/test/crypto.test.ts`).
+  relabelling a login as a note fails authentication (tests: `plugins/cloud-vault/test/crypto.test.ts`).
 - Plaintext is padded to 256-byte blocks (Ardia Sync pads to 1 KiB) to hide small size differences.
 - Lock wipes the vault key buffer and every decrypted item; derived keys are wiped right after use.
 - KDF settings are created at sign-up and stored on the user row, so a new device fetches them

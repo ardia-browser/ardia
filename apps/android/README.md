@@ -28,14 +28,14 @@ Use `-Pardia.core.abis=arm64-v8a` for a phone or `-Pardia.core.abis=x86_64` for 
 `-PardiaBuildRoot=<absolute-directory>` redirects Gradle output.
 
 The engine and app share Kotlin sources, the design module (`ardia-design`), the launcher, system and shortcut
-resources (`res-launcher`, `res-system`, `res-shortcuts`) and the development key from `packages/phone/android`.
-The seeded Material palettes come from `packages/phone/src/materialSchemes.ts`. The build reads nothing from
+resources (`res-launcher`, `res-system`, `res-shortcuts`) and the development key from `mobile/shared/android`.
+The seeded Material palettes come from `mobile/shared/src/materialSchemes.ts`. The build reads nothing from
 `apps/phone`.
 
 ## Shared tests
 
-Tests of Kotlin shared from `packages/phone/android` stay in `packages/phone/android/src/test`.
-`packages/phone/android/test-modules.json` says which module compiles each one: `app`, `engine`, or `uncompiled` when no
+Tests of Kotlin shared from `mobile/shared/android` stay in `mobile/shared/android/src/test`.
+`mobile/shared/android/test-modules.json` says which module compiles each one: `app`, `engine`, or `uncompiled` when no
 module compiles its subject. A test goes with the module that lists its subject. `engineSupport` names main sources only
 the engine's tests need. Run one class with `./gradlew :engine:testDebugUnitTest --tests '*LoginStoreTest'`.
 `scripts/ci/mobile-tests-run.test.mjs` fails when CI runs a Kotlin or Swift test file nowhere, and `boundaries.test.mjs`
@@ -46,7 +46,7 @@ fails when a boundary row cites a test CI doesn't run. Robolectric uses the Andr
 
 Use a disposable profile. Install an Expo development build as `com.ardia.browser.android.dev`, create
 tabs, history and settings, then build with `-PardiaUpgradeTarget=dev` and install the APK as an update.
-That build signs with the public Android debug key in `packages/phone/android/debug.keystore`, the same key
+That build signs with the public Android debug key in `mobile/shared/android/debug.keystore`, the same key
 as the Expo development build, so Android accepts the update. Default and store builds don't use it.
 Uninstalling first deletes the data under test.
 
@@ -219,7 +219,7 @@ when its `ardia_release_version` string is stamped and it isn't a debug build. A
 releases. Settings › About shows the update. Tapping Download hands the APK to DownloadManager. Before installing,
 Ardia checks the APK against the release's `.sha256` file and GitHub's digest, then asks Android's installer to
 confirm. The download, checksum and install code is the Expo app's `AppUpdateHandoff.kt` and
-`AppUpdateInstaller.kt`, shared from `packages/phone/android`. `REQUEST_INSTALL_PACKAGES` and the install receiver
+`AppUpdateInstaller.kt`, shared from `mobile/shared/android`. `REQUEST_INSTALL_PACKAGES` and the install receiver
 are declared only in `src/store/AndroidManifest.xml`, so default and dev builds can't install packages.
 
 With usage sharing on, the `app_update_*` daily counts are the same as the Expo app's.

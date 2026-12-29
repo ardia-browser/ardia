@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { app, functionBody, production, read, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
-const hostFile = "scripts/windows/engine/src/ardia/win/host.cc";
+const hostFile = "engine/windows/src/ardia/win/host.cc";
 const pumpFile = `${app}/events_pump.rs`;
 const method = (code, name) => new RegExp(`\\nvoid Host::${name}\\([^)]*\\) \\{\\n([\\s\\S]*?)\\n\\}\\n`).exec(code)?.[1] ?? "";
 

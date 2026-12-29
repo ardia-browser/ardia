@@ -13,7 +13,7 @@ test("a window an extension asks for is never smaller than Ardia's smallest, and
   assert.match(adopt, /self\.place_engine_made_window\(&state_window, kind, window, frame\);\s*self\.open_gpui_window\(/, "a window nobody gave a place gets Ardia's before it shows");
 });
 
-const seams = "engine/ardiacore/src/ardia/core/ac_seams.mm";
+const seams = "engine/core/src/ardia/core/ac_seams.mm";
 const bridgePath = "crates/ardia-engine/src/macos/bridge.mm";
 const patchPath = "engine/patches/chromium-extension-window-asked-bounds.patch";
 const pump = "crates/ardia-app/src/events_pump.rs";

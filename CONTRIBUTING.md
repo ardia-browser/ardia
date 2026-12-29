@@ -171,7 +171,7 @@ open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=/tmp/ardia-dev build/Ar
 ```
 
 You don't need to build Chromium. The app's build downloads the prebuilt engine that matches your checkout's macOS
-engine key (`engine/engine-key.sh --platform macos`) from `packages/ardiacore/prebuilt-engines*.tsv`. To change the
+engine key (`engine/engine-key.sh --platform macos`) from `engine/prebuilt/*.tsv`. To change the
 engine, change `engine/` in your branch and let Engine CI build it (`.agents/guides/engine.md`).
 
 Every test instance gets a throwaway `ARDIA_DATA_DIR`, so it never touches the Ardia you browse with, and
@@ -184,8 +184,8 @@ Where things live:
 | `crates/` | The GPUI desktop app |
 | `tools/checks` | Repo conventions, invariants and security boundary table |
 | `spec/data` | Official plugin pins and release history |
-| `packages/ardiacore` | Prebuilt engine index, fetch/strip scripts, and engine fixtures |
-| `packages/core` | Omnibox parsing and suggestions, pure TypeScript with tests |
+| `engine` | Prebuilt engine index, fetch/strip scripts, and engine fixtures |
+| `spec/data` | Omnibox parsing and suggestions, pure TypeScript with tests |
 | `packages/core-rs`, `packages/sync` | Shared Rust cores, iCloud sync |
 | `engine/` | Our patches to Chromium and our Chrome-side code |
 | `apps/site` | ardia.dev (Astro) |
@@ -278,7 +278,7 @@ a PR use neutral pages, never someone's feed or personal data.
 
 Chromium builds are incremental. Never run `gn clean` or `gclient sync` on a tree you care about, and don't delete
 `out/`: a full rebuild costs about five hours. Patches go in `engine/patches/` in the order `engine/patches/series`
-gives, and our Chrome-side code lives in `engine/chromium` and `engine/ardiacore`. `spec/engine/build.md` covers
+gives, and our Chrome-side code lives in `engine/chromium` and `engine/core`. `spec/engine/build.md` covers
 both. A PR that changes `engine/` means the next release publishes a new prebuilt engine, so say so in the
 description.
 

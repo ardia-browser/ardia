@@ -328,7 +328,7 @@ fn turning_off_the_kitchen_sink_leaves_no_extension_style_theme_or_thread_behind
     });
     let data = tempfile::tempdir().unwrap();
     let config = tempfile::tempdir().unwrap();
-    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extras/plugins/kitchen-sink");
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/kitchen-sink");
     copy_folder(&reference, &data.path().join("Plugins").join(KITCHEN));
     let manager = Manager::new(
         ManagerConfig::isolated(data.path(), config.path(), false),

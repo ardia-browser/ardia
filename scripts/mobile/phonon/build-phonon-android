@@ -4,7 +4,7 @@
 #   scripts/mobile/phonon/build-phonon-android [--abi arm64-v8a[,x86_64]] [--cache DIR] [--print-dir]
 #   scripts/mobile/phonon/build-phonon-android -h | --help
 #
-# Builds gradium-ai/xn-ptts' ptts-ffi at the commit packages/phone/ios/ArdiaTalk/Package.resolved pins, with Rust
+# Builds gradium-ai/xn-ptts' ptts-ffi at the commit mobile/shared/ios/ArdiaTalk/Package.resolved pins, with Rust
 # 1.99.1 and NDK 27.1.12297006, for each --abi (default arm64-v8a; x86_64 only for emulators on an x86 machine), as
 # upstream's android/build.sh does with ARM64_FEATURES empty: the generic arm64 build, which runs on every arm64
 # phone. Writes DIR/<key>/jniLibs/<abi>/libptts_ffi.so and DIR/<key>/assets/phonon/THIRD_PARTY_NOTICES.txt (the
@@ -38,7 +38,7 @@ apiLevel=29
 headerSha=f01108336807a04aec25e90e096aa660b68627ed0a39f9ebb6d24d49da06eaca
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 root="${ARDIA_BUILD_ROOT:-$(cd "$here/../../.." && pwd -P)}"
-resolved="$root/packages/phone/ios/ArdiaTalk/Package.resolved"
+resolved="$root/mobile/shared/ios/ArdiaTalk/Package.resolved"
 die() { echo "build-phonon-android: $*" >&2; exit 1; }
 say() { if [ "$printDir" = 1 ]; then echo "$*" >&2; else echo "$*"; fi; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -115,7 +115,7 @@ mkdir -p "$cache/src"
 git -C "$src" cat-file -e "$revision^{commit}" 2>/dev/null || git -C "$src" fetch -q origin
 git -C "$src" checkout -q --force --detach "$revision"
 [ "$(git -C "$src" rev-parse HEAD)" = "$revision" ] || die "xn-ptts is not at $revision"
-[ "$(sha "$src/ptts-ffi/include/ptts.h")" = "$headerSha" ] || die "ptts.h changed at $revision: check the declarations in packages/phone/android/src/main/cpp/ardia_talk.cpp, then pin its SHA-256 here"
+[ "$(sha "$src/ptts-ffi/include/ptts.h")" = "$headerSha" ] || die "ptts.h changed at $revision: check the declarations in mobile/shared/android/src/main/cpp/ardia_talk.cpp, then pin its SHA-256 here"
 
 stage="$cache/$key.partial.$$"
 rm -rf "$stage"

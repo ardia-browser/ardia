@@ -72,7 +72,7 @@ test("a full lint holds each file to its own count: more fails, and fewer fails 
 });
 
 test("lowering one entry leaves every other file as it is", (t) => {
-  const engine = "engine/ardiacore/src/page.mm";
+  const engine = "engine/core/src/page.mm";
   const tree = treeWith(t, { [held(ONE)]: "2 first reason\n", [held(engine)]: "1 two  spaces" });
   const ratchet = readRatchet(tree);
   assert.deepEqual([...ratchet.keys()], [`held-rule ${ONE}`, `held-rule ${engine}`]);

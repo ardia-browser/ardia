@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pinnedChromium, siteSettingTypes, valuesIn } from "../../../scripts/engine/site-setting-values.mjs";
+import { pinnedChromium, siteSettingTypes, valuesIn } from "../../../engine/scripts/site-setting-values.mjs";
 import { app, functionBody, production, quoted, read, ui } from "../../../scripts/lib/gpui-source.mjs";
 
 const RULE = `${ui}/site/choices.rs`;
-const AGAIN = "run node scripts/engine/site-setting-values.mjs";
+const AGAIN = "run node engine/scripts/site-setting-values.mjs";
 
 test("Ardia offers Ask for exactly the site settings whose Ask the pinned Chromium takes", () => {
   const { chromium, settings } = JSON.parse(read("spec/engine/site-setting-values.json"));

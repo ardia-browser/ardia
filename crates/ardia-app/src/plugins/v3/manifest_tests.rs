@@ -1,7 +1,7 @@
 use super::*;
 
 pub const SIDECHAT: &str =
-    include_str!("../../../../../extras/plugins/opencode-sidechat/plugin.json");
+    include_str!("../../../../../plugins/opencode-sidechat/plugin.json");
 
 #[test]
 fn the_reference_plugin_manifest_parses() {

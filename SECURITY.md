@@ -67,8 +67,8 @@ In scope:
 
 - The browser app on macOS, Linux and Windows (this repository), including ArdiaCore, the control socket and its
   token, the `ardia` command, sync, import and the updater.
-- Ardia's engine patches on top of Chromium and Helium (`engine/`, `scripts/windows/engine/`).
-- The phone apps for iPhone (`apps/iphone`) and Android (`apps/android`).
+- Ardia's engine patches on top of Chromium and Helium (`engine/`, `engine/windows/`).
+- The phone apps for iPhone (`apps/ios`) and Android (`apps/android`).
 - ardia.dev and its services: the site, the problem-report and telemetry endpoints.
 - The plugins and the command-line tool in [ardia-browser/plugins](https://github.com/ardia-browser/plugins).
 

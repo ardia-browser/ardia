@@ -145,7 +145,7 @@ mod tests {
     fn kitchen_sink() -> ManifestV3 {
         let text = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../extras/plugins/kitchen-sink/plugin.json"),
+                .join("../../plugins/kitchen-sink/plugin.json"),
         )
         .unwrap();
         super::super::super::manifest::parse(&text).expect("the kitchen sink parses")

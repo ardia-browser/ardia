@@ -11,7 +11,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const GUARDED = [
   "scripts/perf/desktop/seed.mjs",
   "apps/android/scripts/android-version.ts",
-  "engine/ardiacore-linux/tests/sync_reference.mjs",
+  "engine/linux/tests/sync_reference.mjs",
   "scripts/lib/release-note.mjs",
   "scripts/perf/desktop/gate-verdict.mjs",
   "scripts/perf/desktop/bench-sweep.mjs",
@@ -20,7 +20,7 @@ const GUARDED = [
   "scripts/release/preflight.mjs",
   "scripts/release/artifact-entry-fetch.mjs",
   "tools/checks/lint-pipefail-readers.mjs",
-  "scripts/engine/upstream-pins.mjs",
+  "engine/scripts/upstream-pins.mjs",
   "tools/checks/gpui-ux-invariants.mjs",
   "scripts/build/linux/smoke.mjs",
   "scripts/build/linux/smoke-gpui.mjs",
@@ -45,7 +45,7 @@ const GUARDED = [
 const ARGV1 = String.raw`process\.argv\s*\[\s*1\s*\]`;
 const EXISTS = new RegExp(String.raw`\bexistsSync\(\s*${ARGV1}\s*\)`);
 const RESOLVES = new RegExp(String.raw`\brealpathSync\(\s*${ARGV1}\s*\)`);
-const OPTIONAL_PACKAGES = new Set(["@ardia/core", "yaml"]);
+const OPTIONAL_PACKAGES = new Set(["yaml"]);
 
 function guardProblems(text) {
   const problems = [];

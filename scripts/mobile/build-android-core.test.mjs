@@ -9,7 +9,7 @@ import { endGroup } from "../lib/end-group.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = "scripts/mobile/build-android-core.sh";
-const COPIED = [SCRIPT, "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "packages/mobile-core/android/core.properties", "packages/mobile-core/android/uniffi.toml"];
+const COPIED = [SCRIPT, "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "mobile/core/android/core.properties", "mobile/core/android/uniffi.toml"];
 const HOST_RUST_ENV = new Set(["CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC", "RUSTC_WRAPPER", "CARGO", "HOMEBREW_PREFIX"]);
 const onUnix = { skip: process.platform === "win32" && "the Android core builds only on macOS and Linux" };
 
@@ -87,7 +87,7 @@ function sandbox(t, { script, folder = "checkout", target, inputs = [] } = {}) {
   const home = join(work, "home");
   for (const dir of [markers, scratch, home]) mkdirSync(dir, { recursive: true });
   const hostEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !HOST_RUST_ENV.has(name)));
-  const module = join(checkout, "packages/mobile-core/android");
+  const module = join(checkout, "mobile/core/android");
   const builds = [];
   const box = {
     checkout,

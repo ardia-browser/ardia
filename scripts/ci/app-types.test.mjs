@@ -13,8 +13,8 @@ const ENDINGS = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts"];
 const isFile = (path) => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
 const APPS = {
-  site: { scripts: ["typecheck", "check"], reads: ["crates/ardia-web-demo/src/seed/sites.rs", "packages/core/src/ingestKeys.ts"] },
-  dashboard: { scripts: ["typecheck"], reads: ["apps/site/src/data/telemetry.ts", "packages/core/src/anonymousIdentity.ts"] },
+  site: { scripts: ["typecheck", "check"], reads: ["crates/ardia-web-demo/src/seed/sites.rs", "spec/data/ingestKeys.ts"] },
+  dashboard: { scripts: ["typecheck"], reads: ["apps/site/src/data/telemetry.ts", "spec/data/anonymousIdentity.ts"] },
 };
 
 const readFromOutside = (app) => [...new Set(globSync(`apps/${app}/{*.{ts,mjs},{src,scripts}/**/*.{ts,tsx,mjs,js,astro}}`).flatMap((file) =>

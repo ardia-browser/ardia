@@ -64,9 +64,9 @@ test("a Mac engine tree's index is uploaded only after every part it lists", () 
 
 test("every Windows engine step that runs gn or a compiler mounts the toolchain's case-insensitive view first", () => {
   const code = (path) => read(path).split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
-  for (const step of ["scripts/windows/engine/02-gn-args.sh", "scripts/windows/engine/05-build.sh", "scripts/windows/engine/06-package.sh"]) {
+  for (const step of ["engine/windows/02-gn-args.sh", "engine/windows/05-build.sh", "engine/windows/06-package.sh"]) {
     const text = code(step);
-    const mount = text.indexOf("scripts/windows/engine/toolchain-mount.sh");
+    const mount = text.indexOf("engine/windows/toolchain-mount.sh");
     const tool = text.search(/^[^"'\n]*\b(?:gn gen|gn args|autoninja|siso|ninja|llvm-\w+|lld-link|makensis)\b/m);
     assert.ok(mount >= 0, `${step} mounts the toolchain`);
     assert.ok(tool < 0 || mount < tool, `${step} mounts the toolchain before it runs a tool`);
@@ -74,7 +74,7 @@ test("every Windows engine step that runs gn or a compiler mounts the toolchain'
 });
 
 test("a Windows engine job reinstalls a package dpkg only half knows, and skips apt when all are installed", () => {
-  const install = read("scripts/engine/ci/tree.sh").match(/^win_packages\(\) \{\n[\s\S]*?\n\}$/m)?.[0];
+  const install = read("engine/scripts/ci/tree.sh").match(/^win_packages\(\) \{\n[\s\S]*?\n\}$/m)?.[0];
   assert.ok(install, "tree.sh defines win_packages");
   const asked = (status) => {
     const stubs = `dpkg-query() { [ "$4" != fuse3 ] || { ${status}; return; }; echo 'install ok installed'; }\nsudo() { echo "$*"; }`;

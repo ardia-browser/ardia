@@ -5,7 +5,7 @@
 # and the commit and release version stamped in its resources. --format apk (default) builds the direct GitHub APK
 # (-PardiaUpgradeTarget=store, with the in-app updater); --format aab builds the Google Play App Bundle
 # (-PardiaUpgradeTarget=play, without REQUEST_INSTALL_PACKAGES or the in-app updater). --prebuilt tells Gradle the
-# Android Rust core in packages/mobile-core/android/core is already built. It builds only from a clean checkout and
+# Android Rust core in mobile/core/android/core is already built. It builds only from a clean checkout and
 # fails when the build changes a tracked or untracked file. Writes <out dir>/android-<RELEASE>.<ext> and
 # android-<RELEASE>.txt beside it. Talk to Me's engine comes from --phonon (a build-phonon-android folder) or is built
 # with scripts/mobile/phonon/build-phonon-android for the ABIs. Gradle's output goes to a private folder under TMPDIR that

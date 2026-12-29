@@ -99,7 +99,7 @@ const REFUSALS = {
   "a tampered SHA-256 in a table": [(s) => (s.after[LINUX] = s.after[LINUX].replace(/[0-9a-f]{64}\n$/, `${"0".repeat(64)}\n`)), /linux-x64 .*the table says SHA-256 0{64}/],
   "a tampered SHA-256 in the Windows pin": [(s) => s.repin({ arm64: { ...s.windows.arm64, sha256: "0".repeat(64) } }), /win-arm64 .*the table says SHA-256 0{64}/],
   "a file outside the five tables": [(s) => s.files.push({ filename: EXTRA, status: "modified", sha: EXTRA }), /"scripts\/release\/release\.sh", which isn't an engine table/],
-  "a new file named like a table": [(s) => s.files.push({ filename: "packages/ardiacore/prebuilt-engines-evil.tsv", status: "added", sha: "x" }), /which isn't an engine table/],
+  "a new file named like a table": [(s) => s.files.push({ filename: "engine/prebuilt/-evil.tsv", status: "added", sha: "x" }), /which isn't an engine table/],
   "a deleted table": [(s) => (s.files[0].status = "removed"), /is removed, not modified/],
   "a table renamed onto another": [(s) => (s.files[0].status = "renamed"), /is renamed, not modified/],
   "an empty diff": [(s) => (s.files = []), /changes no engine table/],
@@ -201,7 +201,7 @@ test("an unreadable GitHub answer fails the run instead of passing or labelling"
 });
 
 test("the tables, assets and pin format are the ones Engine CI publishes and main holds", () => {
-  const publisher = fs.readFileSync(path.join(ROOT, "scripts/engine/ci/tables_complete.py"), "utf8");
+  const publisher = fs.readFileSync(path.join(ROOT, "engine/scripts/ci/tables_complete.py"), "utf8");
   for (const [file, { platform, asset }] of Object.entries(tables.TABLES)) {
     assert.ok(publisher.includes(`"${platform}": "${file}"`), file);
     assert.ok(publisher.includes(`"${platform}": ("engine", "${asset}")`), asset);

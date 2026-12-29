@@ -29,7 +29,7 @@ fn open(cx: &mut TestAppContext) -> Opened {
 }
 
 fn plugin_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extras/plugins/zen-tiling-shell")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/zen-tiling-shell")
 }
 
 fn tab_json(tab: &TabId, active: bool) -> Value {

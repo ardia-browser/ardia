@@ -26,7 +26,7 @@ const ALL = ciJobs(suites);
 const BLOCKING = ciJobs(suites.filter((suite) => PR_BLOCKING_SUITES.has(suite.name)));
 const KANI = { matrix: ALL, only: "" };
 const FULL = { matrix: [1, 2, 3, 4, 5], only: "" };
-const ONE = { matrix: [1], only: "engine/ardiacore-linux/tests/test_cast.py" };
+const ONE = { matrix: [1], only: "engine/linux/tests/test_cast.py" };
 const WAITING = { matrix: [], only: "" };
 
 const checksOf = (kind, scope) => WORKFLOWS[kind].groups(scope).flatMap(({ checks }) => checks);
@@ -64,7 +64,7 @@ test("land still starts every fixture shard the first time, and none that a full
   assert.deepEqual(left("fixtures", [suite("fixtures", 10, FULL)], FULL), [], "land after full-ci");
   assert.deepEqual(left("fixtures", [suite("fixtures", 10, ONE)], ONE), [], "land after a scoped run");
   assert.deepEqual(left("fixtures", [suite("fixtures", 10, ONE)], FULL), FULL.matrix, "full-ci widens a scoped run whose shard has the same name");
-  assert.deepEqual(left("fixtures", [suite("fixtures", 10, ONE)], { ...ONE, only: "engine/ardiacore-linux/tests/test_live.py" }), [1]);
+  assert.deepEqual(left("fixtures", [suite("fixtures", 10, ONE)], { ...ONE, only: "engine/linux/tests/test_live.py" }), [1]);
 });
 
 test("a job that failed, was cancelled, was skipped or still runs is never reused, and one bad fixture shard reruns all five", () => {

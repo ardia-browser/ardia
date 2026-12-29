@@ -1079,18 +1079,18 @@ test("the shared feature catalog names the same settings, phone keys and desktop
 test("a number that says why a tab stays awake means the same to every engine and to the app (#15795)", () => {
   const source = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
   const pairs = (text, pattern) => [...text.matchAll(pattern)].map((match) => [match[1], match[2]]);
-  const shared = pairs(source("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_sleep_core.h"), /\bkDesktopKeptBy(\w+)\s*=\s*(\d+);/g);
+  const shared = pairs(source("engine/desktop/src/ardia/desktop/ac_desktop_sleep_core.h"), /\bkDesktopKeptBy(\w+)\s*=\s*(\d+);/g);
   const number = new Map(shared.map(([reason, code]) => [reason, Number(code)]));
   assert.ok(number.size >= 10, "the shared list of reasons moved: point this test at it");
   assert.equal(new Set(number.values()).size, shared.length, "two reasons share a number");
 
-  const mac = /enum class DiscardVeto \{([^}]*)\}/.exec(source("engine/ardiacore/src/ardia/core/ac_discard_veto.h"))?.[1] ?? "";
+  const mac = /enum class DiscardVeto \{([^}]*)\}/.exec(source("engine/core/src/ardia/core/ac_discard_veto.h"))?.[1] ?? "";
   const macReasons = pairs(mac, /\bk(\w+)\s*=\s*(\d+)/g);
   assert.ok(macReasons.length >= 5, "the Mac's reasons moved: point this test at them");
   for (const [reason, code] of macReasons) assert.equal(Number(code), number.get(reason), `the Mac's ${reason}`);
 
   const hosts = {
-    "engine/ardiacore-linux/src/ardia/linux/ac_linux_tab_sleep.h": {
+    "engine/linux/src/ardia/linux/ac_linux_tab_sleep.h": {
       kLinuxKeptByPostedDocument: "PostedDocument",
       kLinuxKeptByBeforeUnload: "BeforeUnload",
       kLinuxKeptByDownload: "Download",
@@ -1099,7 +1099,7 @@ test("a number that says why a tab stays awake means the same to every engine an
       kLinuxKeptByWebLock: "WebLock",
       kLinuxKeptByIndexedDBLock: "IndexedDBLock",
     },
-    "scripts/windows/engine/src/ardia/win/kept_pages.h": {
+    "engine/windows/src/ardia/win/kept_pages.h": {
       kAnswersForm: "PostedDocument",
       kRunsDownload: "Download",
       kOpensLivePage: "OpenedPage",

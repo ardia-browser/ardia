@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage='usage: scripts/build/linux/fetch-engine.sh [--cpu x64|arm64] [--nearest [--deepen] | --print-history]
-       packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64|linux-arm64 [--nearest]
+       engine/scripts/fetch-engine.sh --arch linux-x86_64|linux-arm64 [--nearest]
 
 Downloads, verifies and caches the prebuilt Linux ArdiaCore engine whose
 engine key (engine/engine-key.sh --platform linux: engine/ but for the mac
@@ -18,8 +18,8 @@ scripts/build/linux/package.py --out.
   --print-history  print the checkout key and recent candidate keys for CI,
               stopping at the first checked-in row without fetching an engine
 
-Rows come from packages/ardiacore/prebuilt-engines-linux.tsv (or
-prebuilt-engines-linux-arm64.tsv for arm64)
+Rows come from engine/prebuilt/linux-x64.tsv (or
+linux-arm64.tsv for arm64)
 (key<TAB>tag<TAB>sha256[<TAB>built key]), then from the published table. A
 row with a built key serves an engine published under that other key (one the
 engine key changed from) built from the sources of this key. The .complete of
@@ -56,8 +56,8 @@ done
 if (( (deepen && !nearest) || (nearest && print_history) )); then echo "$usage" >&2; exit 64; fi
 cpu=${cpu:-x64}
 case "$cpu" in
-  x64) table_name=prebuilt-engines-linux.tsv; arch=linux-x86_64 ;;
-  arm64) table_name=prebuilt-engines-linux-arm64.tsv; arch=linux-arm64 ;;
+  x64) table_name=linux-x64.tsv; arch=linux-x86_64 ;;
+  arm64) table_name=linux-arm64.tsv; arch=linux-arm64 ;;
   *) echo "$usage" >&2; exit 64 ;;
 esac
 
@@ -65,9 +65,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 repo=${ARDIACORE_PREBUILT_REPO:-ardia-browser/ardia}
 assets=${ARDIACORE_PREBUILT_ASSETS:-https://github.com/$repo/releases/download}
-table=${ARDIACORE_PREBUILT_LINUX_TABLE:-$root/packages/ardiacore/$table_name}
+table=${ARDIACORE_PREBUILT_LINUX_TABLE:-$root/engine/prebuilt/$table_name}
 store=$root/apps/browser/build-ardiacore/prebuilt-$arch
-table_url=${ARDIACORE_PREBUILT_TABLE_URL:-https://raw.githubusercontent.com/$repo/main/packages/ardiacore/$table_name}
+table_url=${ARDIACORE_PREBUILT_TABLE_URL:-https://raw.githubusercontent.com/$repo/main/engine/prebuilt/$table_name}
 archive_root=ardiacore-linux-$cpu
 die() { echo "fetch-engine.sh: $*" >&2; exit 1; }
 
@@ -201,10 +201,10 @@ else
     done < <(engine_commits 200)
   done
   if [ -z "$found" ]; then
-    die "no prebuilt Linux engine for engine key ${key:0:12} or any of the 200 commits before it that changed a path the key covers: build this commit's engine on the Linux builder (scripts/build/linux/build.sh --apply), publish it with scripts/build/linux/publish-engine.sh --upload --cpu $cpu and commit packages/ardiacore/$table_name"
+    die "no prebuilt Linux engine for engine key ${key:0:12} or any of the 200 commits before it that changed a path the key covers: build this commit's engine on the Linux builder (scripts/build/linux/build.sh --apply), publish it with scripts/build/linux/publish-engine.sh --upload --cpu $cpu and commit engine/$table_name"
   fi
   if [ "$nearest" = 0 ]; then
-    die "no prebuilt Linux engine for engine key ${key:0:12}: build this commit's engine on the Linux builder (scripts/build/linux/build.sh --apply), publish it with scripts/build/linux/publish-engine.sh --upload --cpu $cpu and commit packages/ardiacore/$table_name, or pass --nearest to use ${found:0:12}, $distance engine commits older"
+    die "no prebuilt Linux engine for engine key ${key:0:12}: build this commit's engine on the Linux builder (scripts/build/linux/build.sh --apply), publish it with scripts/build/linux/publish-engine.sh --upload --cpu $cpu and commit engine/$table_name, or pass --nearest to use ${found:0:12}, $distance engine commits older"
   fi
   echo "warning: no prebuilt Linux engine for engine key ${key:0:12}; using ${found:0:12}, $distance engine commits older, and the app may not match it" >&2
 fi

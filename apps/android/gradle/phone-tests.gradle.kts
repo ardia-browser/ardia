@@ -1,7 +1,7 @@
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 val repository = rootDir.resolve("../..").canonicalFile
-val phonePackage = repository.resolve("packages/phone")
+val phonePackage = repository.resolve("mobile/shared")
 val syncFixtures = repository.resolve("packages/core-rs/crates/ardia-sync-vectors/tests/fixtures")
 val stageRobolectricImages = rootProject.tasks.named<Sync>("stageRobolectricImages")
 
@@ -25,10 +25,10 @@ tasks.withType<Test>().configureEach {
         phonePackage.resolve("research-addresses.json"),
         phonePackage.resolve("ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/Scriptlets"),
         phonePackage.resolve("ios/ArdiaKit/Sources/ArdiaShared/Scripts/PageMedia"),
-        repository.resolve("apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift"),
-        repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaSearch/Model/SearchOutcome.swift"),
-        repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaWeb/Policy/NavigationPolicy.swift"),
-        repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaWeb/Summary/ReadableContent.swift"),
+        repository.resolve("apps/ios/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift"),
+        repository.resolve("apps/ios/ArdiaUI/Sources/ArdiaSearch/Model/SearchOutcome.swift"),
+        repository.resolve("apps/ios/ArdiaUI/Sources/ArdiaWeb/Policy/NavigationPolicy.swift"),
+        repository.resolve("apps/ios/ArdiaUI/Sources/ArdiaWeb/Summary/ReadableContent.swift"),
         phonePackage.resolve("android/src/main"),
         repository.resolve("tools/checks/security/hostile-inputs.mjs"),
     ).withPropertyName("sharedTestSources").withPathSensitivity(PathSensitivity.RELATIVE)

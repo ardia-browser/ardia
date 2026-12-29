@@ -18,7 +18,7 @@ const step = (name) => job.steps.find((candidate) => candidate.name === name);
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
 const [OWN, OLDER, SHARED, NEWEST] = ["1", "2", "3", "4"].map((digit) => digit.repeat(40));
-const HEADER = "engine/ardiacore/src/ardia/core/public/ArdiaCore.h";
+const HEADER = "engine/core/src/ardia/core/public/ArdiaCore.h";
 const MAC = ["Darwin", "arm64", "macos", "27"];
 
 function python(body, { file = script, env = {} } = {}) {
@@ -117,11 +117,11 @@ echo "==> ready: $2/Ardia.app"
   writeFileSync(join(repo, "steady"), "steady");
   mkdirSync(join(repo, dirname(HEADER)), { recursive: true });
   writeFileSync(join(repo, HEADER), "calls 1\n");
-  mkdirSync(join(repo, "packages/ardiacore"), { recursive: true });
+  mkdirSync(join(repo, "engine/prebuilt"), { recursive: true });
   writeFileSync(join(repo, "engine/engine-key.sh"), `#!/bin/bash\ncat "${dir}/key"\n`, { mode: 0o755 });
   writeFileSync(join(dir, "key"), OWN);
   const engines = [["# the engines"], [OWN, "engine-own", "sum-own"], [OLDER, "engine-older", "sum-older", SHARED], [NEWEST, "engine-newest", "sum-newest"]];
-  writeFileSync(join(repo, "packages/ardiacore/prebuilt-engines.tsv"), engines.map((row) => `${row.join("\t")}\n`).join(""));
+  writeFileSync(join(repo, "engine/prebuilt/macos-arm64.tsv"), engines.map((row) => `${row.join("\t")}\n`).join(""));
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
   writeFileSync(join(repo, ".git/info/exclude"), "/target/\n/.agent-check-tools/\n");
   const commit = (source) => {
@@ -252,7 +252,7 @@ test("an app gets its commit's own engine, or the newest one its commit lists, n
   assert.deepEqual(engineFor(OWN), [`${OWN}\tengine-own\tsum-own\t${OWN}\n`, false]);
   assert.deepEqual(engineFor(OLDER), [`${OLDER}\tengine-older\tsum-older\t${SHARED}\n`, false]);
   assert.deepEqual(engineFor(SHA), [`${SHA}\tengine-newest\tsum-newest\t${NEWEST}\n`, true]);
-  const table = join(films.repo, "packages/ardiacore/prebuilt-engines.tsv");
+  const table = join(films.repo, "engine/prebuilt/macos-arm64.tsv");
   writeFileSync(table, `${readFileSync(table, "utf8")}${SHA}\tengine-listed\tsum-listed\n`);
   assert.deepEqual(engineFor(SHA), [`${SHA}\tengine-listed\tsum-listed\t${SHA}\n`, false]);
   assert.match(readFileSync(join(films.dir, "bundled"), "utf8"), /engine-listed/, "an engine listed since isn't taken from the older one's download");
@@ -292,7 +292,7 @@ test("find refuses an engine that doesn't fit before any run starts, and names t
   const before = find(["--before", films.changed]);
   assert.equal(before.status, 1);
   assert.equal(before.stdout, STOPS_RUN);
-  assert.match(before.stderr, /the before app can't be filmed: its \S+prebuilt-engines\.tsv doesn't list its own engine aaaaaaaaaaaa, and engine 444444444444 was built with another ArdiaCore\.h.*pass --before with a commit that lists its own engine/);
+  assert.match(before.stderr, /the before app can't be filmed: its \S+macos-arm64\.tsv doesn't list its own engine aaaaaaaaaaaa, and engine 444444444444 was built with another ArdiaCore\.h.*pass --before with a commit that lists its own engine/);
   const after = find(["--before", films.fits, "--after"]);
   assert.equal(after.status, 1);
   assert.equal(after.stdout, STOPS_RUN);
@@ -365,7 +365,7 @@ test("a find that crashes stops the run too", () => {
 
 test("the newest engine is also checked when a numbered release holds it", (t) => {
   const films = lab(t);
-  const table = join(films.repo, "packages/ardiacore/prebuilt-engines.tsv");
+  const table = join(films.repo, "engine/prebuilt/macos-arm64.tsv");
   writeFileSync(table, `${readFileSync(table, "utf8")}${OTHER}\t0.2.43-nightly.3\tsum-numbered\n`);
   films.git("commit", "-qam", "a numbered release");
   films.git("tag", "v0.2.43-nightly.3");

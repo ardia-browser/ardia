@@ -19,8 +19,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 import runtime_files
 
-TABLES = {'x64': CHECKOUT / 'packages/ardiacore/prebuilt-engines-linux.tsv',
-          'arm64': CHECKOUT / 'packages/ardiacore/prebuilt-engines-linux-arm64.tsv'}
+TABLES = {'x64': CHECKOUT / 'engine/prebuilt/linux-x64.tsv',
+          'arm64': CHECKOUT / 'engine/prebuilt/linux-arm64.tsv'}
 HOST_CPUS = {'x86_64': 'x64', 'amd64': 'x64', 'aarch64': 'arm64', 'arm64': 'arm64'}
 CROSS_PREFIXES = {'x64': 'x86_64-linux-gnu-', 'arm64': 'aarch64-linux-gnu-'}
 CROSS_PACKAGES = {'x64': 'binutils-x86-64-linux-gnu', 'arm64': 'binutils-aarch64-linux-gnu'}

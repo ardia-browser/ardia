@@ -1,9 +1,8 @@
 # The `ardia` command
 
-The `ardia` command drives a running Ardia from the terminal. It is its own project now: source, tests, CI, version
-and releases live in github.com/ardia-browser/plugins (`plugins/cli`), and its manual is
-[plugins/cli/docs/cli.md](https://github.com/ardia-browser/plugins/blob/main/plugins/cli/docs/cli.md) there. This page
-is what Ardia does for it: how it ships, how it's installed, and the contract the two keep.
+The `ardia` command drives a running Ardia from the terminal. Its source and tests are in
+[plugins/cli](../plugins/cli/), alongside the [command manual](../plugins/cli/docs/cli.md). The app bundles
+the release selected by its official plugin pin.
 
 ## How Ardia ships it
 

@@ -316,8 +316,8 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
   const sparseLines = proveCheckout.with["sparse-checkout"].trim().split("\n").map((line) => line.trim());
   for (const required of [
     "/crates/",
-    "/engine/ardiacore/src/ardia/core/",
-    "/engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js",
+    "/engine/core/src/ardia/core/",
+    "/engine/desktop/src/ardia/desktop/renderer/favicon_links.js",
     "/engine/chromium/src/chrome/browser/ardia/",
     "/packages/core-rs/",
     "/scripts/lib/cargo-path.sh",

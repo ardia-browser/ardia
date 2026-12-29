@@ -41,12 +41,12 @@ if ! rule_tests="$(ast-grep test -c .config/sgconfig.yml --skip-snapshot-tests 2
   exit 1
 fi
 
-[ "$scope" = full ] && paths+=(engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc scripts/windows/engine/src/ardia/win)
+[ "$scope" = full ] && paths+=(engine/linux/src/ardia/linux/ac_linux_app_host.cc engine/windows/src/ardia/win)
 
 scan_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-scan.XXXXXX")"
 trap 'rm -f "$scan_out"' EXIT
 if [ "$scope" = full ]; then
-  paths+=(engine/chromium/src engine/ardiacore/src engine/ardiacore-desktop/src engine/ardiacore-linux/src scripts/windows/engine/src)
+  paths+=(engine/chromium/src engine/core/src engine/desktop/src engine/linux/src engine/windows/src)
 fi
 scan_status=0
 ast-grep scan -c .config/sgconfig.yml --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null || scan_status=$?

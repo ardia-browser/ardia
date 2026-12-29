@@ -45,7 +45,7 @@ for 3 days), then add --engine and the number of that run to find here and to af
 one of those and prints its engine as another --download. after checks the engine against its checksum and against the engine
 sources of the filmed checkout, and unpacks it to DIR/engine, the folder scripts/build/linux/package.py takes as --out. An engine
 that doesn't fit is refused. The before side keeps the engine your film gives it, such as the one its commit pins:
-packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64 --nearest --deepen
+engine/scripts/fetch-engine.sh --arch linux-x86_64 --nearest --deepen
 
 Each writes DIR/libardia_app_host.so (x64). A before build is kept for 3 days under a name made of its full commit, which pins the
 sources, toolchain and engine, and a hash of this script, which holds the profile, flags and runner system. An after build is kept

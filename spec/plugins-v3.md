@@ -493,7 +493,7 @@ that window's own tabs.
 
 ## Reference plugins
 
-`extras/plugins/opencode-sidechat`, `extras/plugins/kitchen-sink` and
-`extras/plugins/zen-tiling-shell`, which replaces `window.root` with a tiling shell of two to four
+`plugins/opencode-sidechat`, `plugins/kitchen-sink` and
+`plugins/zen-tiling-shell`, which replaces `window.root` with a tiling shell of two to four
 live `TabViewport` panes and an embedded `NativeSlot`. Each window keeps its own panes; selecting a
 tab shows it in the focused pane, and moving pane focus activates that pane's tab.

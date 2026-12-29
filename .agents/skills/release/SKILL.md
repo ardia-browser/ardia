@@ -40,7 +40,7 @@ For each fix:
 1. **Reproduce** it in a hidden instance (or the test that shows it) before touching code.
 2. **Fix** it; commit straight to `main` (only your hunks).
 3. **Verify** the fix the same way you reproduced it, once before and once after.
-4. **Run the adjacent tests**: the checks for what changed (its acceptance checks, `packages/core` tests, the shortcut
+4. **Run the adjacent tests**: the checks for what changed (its acceptance checks, `spec/data` tests, the shortcut
    test, a `gpui-ux-invariants.mjs` check), not the full suite.
 5. **Release it with one command**, run again after each step (`--help` lists the flags):
    ```bash
@@ -121,7 +121,7 @@ everything since the previous stable, nightlies included.
 ## Ground rules (why they exist)
 
 - **Use published CI prebuilt engines.** `release.sh` and the Release workflow fetch prebuilt engines automatically
-  from `packages/ardiacore/prebuilt-engines*.tsv` and `scripts/windows/engine/prebuilt.json` (no local
+  from `engine/prebuilt/*.tsv` and `engine/windows/prebuilt.json` (no local
   Chromium checkout is needed). When `engine/` changed, wait for Engine CI (`.github/workflows/engine-ci.yml`)
   on `main` to publish the new engines and merge its `engine-tables/*` PR before cutting the release.
 - **Never launch or touch `/Applications/Ardia.app`** (`Netnyahoo.app` until the owner updates past the rename) —
@@ -180,16 +180,16 @@ update themselves from the network, as uBO's do everywhere):
 
 ```bash
 scripts/build/update-ubo.sh     # "uBO <x> is the latest release", or "uBO <old> -> <new> (sha256 …)"
-git add packages/ardiacore/scripts/ubo.sh && git commit -m "Content blocker: uBlock Origin <new>"   # only if it moved
+git add engine/scripts/ubo.sh && git commit -m "Content blocker: uBlock Origin <new>"   # only if it moved
 scripts/build/update-ubol.sh    # WebKit pages: uBlock Origin Lite's Safari rulesets, converted to WebKit content rules
-git add packages/ardiacore/scripts/ubol.sh && git commit -m "WebKit content blocker: uBlock Origin Lite <new>"   # only if it moved
+git add engine/scripts/ubol.sh && git commit -m "WebKit content blocker: uBlock Origin Lite <new>"   # only if it moved
 ```
 
 WebKit pages block with uBlock Origin Lite's rulesets (its Safari build), which, like uBOL everywhere, change only
 with a new uBOL release, so they are as fresh as the last Ardia release that moved `UBOL_VERSION`.
 
 It checks the zip against GitHub's SHA-256 digest and the manifest's version, rewrites the pin in
-`packages/ardiacore/scripts/ubo.sh` and installs it into `packages/ardiacore/vendor/ubo`. Verify after release.sh
+`engine/scripts/ubo.sh` and installs it into `engine/vendor/ubo`. Verify after release.sh
 that the export carries it: `python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])'
 dist/<version>/export/Ardia.app/Contents/Resources/Extensions/ublock/manifest.json` prints the
 pinned `UBO_VERSION` followed by ubo.sh's patch level as a fourth part (`1.75.0.8`: uBO refreshes its cached
@@ -198,7 +198,7 @@ the release is odd (no digest, a version mismatch): keep the old pin and say so 
 
 Profiles updating from `1.77.4b45` or later keep their compiled filter lists while `compiledMagic` is unchanged. When the
 pin moves, always raise `compiledMagic` in both `ubo.sh` copies, then run
-`node --test packages/ardiacore/tests/ubo-compiled-lists.test.mjs` and record the values it reports in that file.
+`node --test engine/tests/ubo-compiled-lists.test.mjs` and record the values it reports in that file.
 
 For a stable bump (`nightly.mjs` does it for a nightly), append a row to `plugins.<name>` in `spec/data/official-plugins-history.json`
 for each plugin with a published `macos-arm64` artifact in `spec/data/official-plugins.json`, even when the pin
@@ -236,14 +236,14 @@ To release from CI instead, push the commit and dispatch the Release workflow (s
 on GitHub's runner, so everything below about what it checks holds there too.
 When `engine/` changed since the last published engine, wait for Engine CI (`.github/workflows/engine-ci.yml`) on
 `main` to build and publish all six targets (`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`,
-`win-arm64`) and merge its `engine-tables/*` PR (`packages/ardiacore/prebuilt-engines*.tsv` and
-`scripts/windows/engine/prebuilt.json`) before cutting the release, or CI has nothing to link. (Manual local fallback
+`win-arm64`) and merge its `engine-tables/*` PR (`engine/prebuilt/*.tsv` and
+`engine/windows/prebuilt.json`) before cutting the release, or CI has nothing to link. (Manual local fallback
 only if building from `AC_CHROMIUM_BUILD`: `scripts/publish-engine.sh`.)
 
 `ARDIA_BUILD` in `version.env` is the build number Sparkle compares — it must go up every release, nightlies included
 (release.sh refuses one that isn't above every build in the published feed; read the current value with `grep ARDIA_BUILD version.env`). release.sh refuses to run
 if `ARDIA_VERSION` doesn't match, the notes file is missing, the tree has uncommitted app or engine
-changes, or `prebuilt-engines*.tsv` lacks a published engine for HEAD's engine key (`.agents/guides/releasing-reference.md` lists what it checks). It notarizes the app and the DMG with the
+changes, or `*.tsv` lacks a published engine for HEAD's engine key (`.agents/guides/releasing-reference.md` lists what it checks). It notarizes the app and the DMG with the
 `ardia` notarytool profile (an App Store Connect API key in the login keychain, set up 2026-09-26) and
 ends with "Notarized and stapled." If it says "NOT notarized.", the profile is gone or invalid
 (`xcrun notarytool history --keychain-profile ardia` shows why): stop and tell the user rather than
@@ -445,7 +445,7 @@ The engine is never packed by a release: when `engine/` changed since the last p
 until the new engine is published and pinned. Engine CI (`.github/workflows/engine-ci.yml`) on `main` publishes
 `engine-<key:12>` (with the Helium source and unstripped symbols that `scripts/dev/symbolicate-crash.sh` reads) and
 `windows-engine-<key:12>`, and opens an `engine-tables/*` PR adding the rows to
-`packages/ardiacore/prebuilt-engines*.tsv` and `scripts/windows/engine/prebuilt.json`; merge that PR before
+`engine/prebuilt/*.tsv` and `engine/windows/prebuilt.json`; merge that PR before
 cutting the release. Every release's notes end
 with a Source section linking its tag, so never delete or move a published tag (`.agents/guides/releasing-reference.md` › Source and
 licenses).
@@ -527,8 +527,8 @@ missing secret, only shows the commit it would push.
 
 Linux engines (`linux-x64` and `linux-arm64`) are built and published on Blacksmith Engine CI
 (`.github/workflows/engine-ci.yml`) on `main`, which publishes the `engine-<key12>` prerelease assets and opens an
-`engine-tables/*` PR updating `packages/ardiacore/prebuilt-engines-linux.tsv` and
-`packages/ardiacore/prebuilt-engines-linux-arm64.tsv`. Merge that PR before dispatching the release; fetches also read
+`engine-tables/*` PR updating `engine/prebuilt/linux-x64.tsv` and
+`engine/prebuilt/linux-arm64.tsv`. Merge that PR before dispatching the release; fetches also read
 the tables on `main`, so older commits find them.
 
 To add Linux to a release that shipped without it: wait for Engine CI to publish the engine and merge its table PR,

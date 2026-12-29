@@ -107,7 +107,7 @@ The same job, store, maps and table name Linux crash frames. Only the reading di
   0.2.53-nightly.3. The browser binary, crash handler and GPU libraries: `ArdiaCore-<key:12>-linux-<cpu>-symbols.tar.xz`
   on `engine-<key:12>`. Each holds `.build-id/<2>/<38>.debug` files.
 - **Finding a build ID.** Linux publishes no `-uuids.txt`. The job opens the archives of the newest release first, then
-  the last 2 engines in that release's own `prebuilt-engines-linux*.tsv`, at most 24 archives a run. It keeps the IDs
+  the last 2 engines in that release's own `linux-x64*.tsv`, at most 24 archives a run. It keeps the IDs
   an archive holds in `maps/<tag>--<archive>.ids`, so an archive without the wanted ID isn't downloaded again.
 - **Untrusted archives.** Only entries with that exact path are read, through a pipe and never onto disk, up to 512 MB
   each. The ELF file's own build ID must be the wanted one.

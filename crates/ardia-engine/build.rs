@@ -7,7 +7,7 @@ use std::process::Command;
 const SERVICE_MACROS: [&str; 3] = ["AC_ENGINE_CALL(", "AC_PROFILE_CALL(", "AC_ARGS_CALL("];
 const SERVICE_SOURCES: [&str; 2] = [
     "engine/chromium/src/chrome/browser/ardia",
-    "engine/ardiacore/src/ardia/core",
+    "engine/core/src/ardia/core",
 ];
 
 fn main() {
@@ -123,7 +123,7 @@ fn build_bridge(manifest: &Path, repo: &Path) {
     let custom_header_dir = env::var_os("ARDIACORE_HEADER_DIR").map(PathBuf::from);
     let header_dir = custom_header_dir
         .clone()
-        .unwrap_or_else(|| repo.join("engine/ardiacore/src/ardia/core/public"));
+        .unwrap_or_else(|| repo.join("engine/core/src/ardia/core/public"));
     let header = header_dir.join("ArdiaCore.h");
     if !header.is_file() {
         panic!(
@@ -165,7 +165,7 @@ fn build_bridge(manifest: &Path, repo: &Path) {
     if custom_header_dir.is_some() {
         println!("cargo:rerun-if-changed={}", header.display());
     } else {
-        println!("cargo:rerun-if-changed=../../engine/ardiacore/src/ardia/core/public/ArdiaCore.h");
+        println!("cargo:rerun-if-changed=../../engine/core/src/ardia/core/public/ArdiaCore.h");
     }
     let mut bridge = cc::Build::new();
     bridge

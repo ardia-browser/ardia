@@ -7,7 +7,7 @@
 // QUESTION is warning ("Warn before quitting"), download (a running download) or page (a page's "Leave site?").
 // QUIT is cli (as `ardia quit` asks, which never shows the quit warning) or dock (as the Dock's Quit asks). KEY is escape or return, pressed at the end. The default is warning:dock,download:dock,page:cli.
 // APP is an Ardia.app, or a .tar, .tar.zst or .zip that holds one, such as the Ardia.app.tar.zst that film-macos-app keeps.
-// ENGINE is a key, or at least its first 7 characters, from packages/ardiacore/prebuilt-engines.tsv, or an ArdiaCore .tar.xz.
+// ENGINE is a key, or at least its first 7 characters, from engine/prebuilt/macos-arm64.tsv, or an ArdiaCore .tar.xz.
 // Without one, the app keeps its own. The engine each app really has is printed.
 //
 // Each film: TextEdit goes in front, Ardia is asked to quit, TextEdit comes back, and Ardia is asked again. Both sides follow the

@@ -1344,7 +1344,7 @@ const ENGINE_TOKEN_INPUTS = {
   repositories: "${{ vars.ENGINES_REPO_NAME || 'engines' }}",
   "permission-contents": "write",
 };
-const ENGINE_STORE_RUN = 'scripts/engine/ci/store-pr-engines.sh --run "$RUN_ID" --attempt "$ATTEMPT" --pr "$PR" --head "$HEAD" --engines "$ENGINES" --work "$RUNNER_TEMP/store"';
+const ENGINE_STORE_RUN = 'engine/scripts/ci/store-pr-engines.sh --run "$RUN_ID" --attempt "$ATTEMPT" --pr "$PR" --head "$HEAD" --engines "$ENGINES" --work "$RUNNER_TEMP/store"';
 const NUDGE_BOARD_RUN = [
   'dir="$RUNNER_TEMP/pr-board"',
   'git -c init.defaultBranch=board init -q "$dir"',
@@ -1399,7 +1399,7 @@ function privilegeProblems(file, doc) {
         const paths = String(inputs["sparse-checkout"] || "").trim();
         const forListWriter = vouchManage && hasOnlyKeys(inputs, ["ref"]);
         const withoutCredentials = inputs["persist-credentials"] === false && hasOnlyKeys(inputs, ["ref", "persist-credentials", "sparse-checkout"]) &&
-          ([".github", ".github/land"].includes(paths) || (engineStore && paths === ".github\nscripts/engine/ci"));
+          ([".github", ".github/land"].includes(paths) || (engineStore && paths === ".github\nengine/scripts/ci"));
         trustedCheckout = !step.if && !step.env && inputs.ref === DEFAULT_BRANCH_REF && (forListWriter || withoutCredentials);
         if (!trustedCheckout) flag(name, `${label} doesn't check out the default branch with reviewed inputs`);
       }
@@ -1778,10 +1778,10 @@ test("a Dependabot PR never pages its changed files, while a PR labelled visual-
 });
 
 test("snapshot images and Android config XML aren't UI changes, while Android resources are", () => {
-  for (const file of ["packages/phone/android/res-system/xml/backup_rules.xml", "packages/phone/android/src/main/java/com/ardia/sync/SyncJoin.kt"]) {
+  for (const file of ["mobile/shared/android/res-system/xml/backup_rules.xml", "mobile/shared/android/src/main/java/com/ardia/sync/SyncJoin.kt"]) {
     assert.equal(gate.isUiFile(file), false, file);
   }
-  for (const file of ["packages/phone/android/res-system/layout/widget_mac_tabs_initial.xml", "packages/phone/android/res-launcher/mipmap-anydpi-v26/ic_launcher.xml", "packages/phone/android/ardia-design/src/main/java/com/ardia/design/Colors.kt", "packages/phone/android/ardia-design/src/main/res/values/strings.xml", "packages/phone/src/materialSchemes.ts"]) {
+  for (const file of ["mobile/shared/android/res-system/layout/widget_mac_tabs_initial.xml", "mobile/shared/android/res-launcher/mipmap-anydpi-v26/ic_launcher.xml", "mobile/shared/android/design/src/main/java/com/ardia/design/Colors.kt", "mobile/shared/android/design/src/main/res/values/strings.xml", "mobile/shared/src/materialSchemes.ts"]) {
     assert.equal(gate.isUiFile(file), true, file);
   }
 });

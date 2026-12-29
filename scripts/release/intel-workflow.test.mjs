@@ -30,7 +30,7 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   const check = step(build, "Intel engine");
   assert.match(check, /echo "ARDIACORE_ENGINE_TABLE=\$table" >> "\$GITHUB_ENV"/);
   assert.match(check, /echo "key=\$key" >> "\$GITHUB_OUTPUT"/);
-  assert.match(check, /\$GITHUB_WORKSPACE\/packages\/ardiacore\/prebuilt-engines-mac-x64\.tsv/);
+  assert.match(check, /\$GITHUB_WORKSPACE\/engine\/prebuilt\/macos-x64\.tsv/);
   assert.match(check, /git -C "\$tree" rev-parse HEAD\)" = "\$PORT_SHA"/);
   const fetch = step(build, "Start Intel engine download");
   assert.match(fetch, /ENGINE_KEY: \$\{\{ steps\.engine\.outputs\.key \}\}/);

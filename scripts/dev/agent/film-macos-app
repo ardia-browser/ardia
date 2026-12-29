@@ -34,7 +34,7 @@ sources of the filmed checkout, and bundles it in the app. An engine that doesn'
 its commit lists.
 
 Each writes DIR/Ardia.app, a debug build. A before build checks its commit out in the runner's checkout, where the restored Cargo
-cache fits, and then puts the film's commit back. An app whose own engine isn't in its commit's prebuilt-engines.tsv gets the
+cache fits, and then puts the film's commit back. An app whose own engine isn't in its commit's macos-arm64.tsv gets the
 newest one there, so both sides film the same engine; one built with another ArdiaCore.h is refused, because the app would crash.
 find checks that for each side that isn't kept, and prints an option that scripts/dev/agent/run refuses, so no CI run starts. A before app is kept for 3 days under a name made of its full commit, which pins the
 sources, toolchain and engine, and a hash of this script and film-linux-app, which hold the build command, flags and runner
@@ -54,8 +54,8 @@ BUILD_ENV = {
 BUNDLE = "Ardia.app"
 FRAMEWORK = "Chromium Framework.framework"
 ENGINE_OF_RUN = {}
-ENGINES = "packages/ardiacore/prebuilt-engines.tsv"
-HEADER = "engine/ardiacore/src/ardia/core/public/ArdiaCore.h"
+ENGINES = "engine/prebuilt/macos-arm64.tsv"
+HEADER = "engine/core/src/ardia/core/public/ArdiaCore.h"
 PACKED = ("--use-compress-program", "zstd -9 -T0") if shutil.which("zstd") else ()
 BUILT_WITHOUT = {
     "WebKit's content rules": "Resources/ContentRules/rulesets.json",
@@ -85,10 +85,18 @@ def in_place(sha, name):
         film.output("git", "checkout", "-q", "--detach", head)
 
 
+def engine_file(tree, path):
+    try:
+        return film.output("git", "show", f"{tree}:{path}")
+    except film.Problem:
+        previous = "packages/ardiacore/prebuilt-engines.tsv" if path == ENGINES else HEADER.replace("engine/core/", "engine/ardiacore/")
+        return film.output("git", "show", f"{tree}:{previous}")
+
+
 def header_of(release, *depth):
     tag = f"v{release}" if release[0].isdigit() else release
     film.output(film.GIT_FETCH, "--quiet", "--no-tags", *depth, "origin", f"refs/tags/{tag}")
-    return film.output("git", "show", f"FETCH_HEAD:{HEADER}")
+    return engine_file("FETCH_HEAD", HEADER)
 
 
 def engine_for(key, listed):
@@ -105,8 +113,8 @@ def another_header(row):
 def check(side, tree):
     try:
         key = film.output("engine/engine-key.sh", "--platform", "macos", tree)
-        row = engine_for(key, film.output("git", "show", f"{tree}:{ENGINES}"))
-        fits = row[0] == key or header_of(row[1]) == film.output("git", "show", f"{tree}:{HEADER}")
+        row = engine_for(key, engine_file(tree, ENGINES))
+        fits = row[0] == key or header_of(row[1]) == engine_file(tree, HEADER)
     except film.Problem as problem:
         print(f"film-macos-app: couldn't check the engine of the {side} app here, so the run checks it ({problem})", file=sys.stderr)
         return
@@ -117,10 +125,10 @@ def check(side, tree):
 
 def engine(tree):
     key = film.output(tree / "engine/engine-key.sh", "--platform", "macos", "HEAD", cwd=tree)
-    row = engine_for(key, (tree / ENGINES).read_text())
+    row = engine_for(key, (tree / ENGINES).read_text() if (tree / ENGINES).is_file() else engine_file("HEAD", ENGINES))
     if row[0] != key:
         print(f"film-macos-app: {ENGINES} has no engine {key[:12]}, so this app gets its newest, {row[0][:12]}; later engine changes aren't in the film", file=sys.stderr)
-        if header_of(row[1], "--depth=1") != (tree / HEADER).read_text().strip():
+        if header_of(row[1], "--depth=1") != ((tree / HEADER).read_text().strip() if (tree / HEADER).is_file() else engine_file("HEAD", HEADER)):
             raise film.Problem(f"{another_header(row)}; pass --engine with an Engine CI run of this checkout, or film a commit with a published engine")
     cache = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-macos-app-engines" / row[2]
     cache.mkdir(parents=True, exist_ok=True)

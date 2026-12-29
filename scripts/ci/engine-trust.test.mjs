@@ -135,13 +135,13 @@ test("the trusted half of a workflow_run checks out only the default branch", ()
 });
 
 test("the Mac tree is fetched only from trusted runs", () => {
-  const store = readFileSync(join(REPO, "scripts/engine/ci/artifact_store.py"), "utf8");
+  const store = readFileSync(join(REPO, "engine/scripts/ci/artifact_store.py"), "utf8");
   assert.match(store, /TRUSTED_EVENTS = \{"push", "workflow_dispatch", "schedule"\}/);
   assert.match(store, /head == \(run\.get\("repository"\) or \{\}\)\.get\("id"\)/);
 });
 
 test("only main's engine jobs publish, each in the main-only engine-publish environment", () => {
-  const PUBLISHERS = /scripts\/engine\/ci\/(publish|commit-tables)\.sh|gh release (create|upload)|scripts\/(linux\/)?publish-engine\.sh|series-base-pack\.py publish/;
+  const PUBLISHERS = /engine\/scripts\/ci\/(publish|commit-tables)\.sh|gh release (create|upload)|scripts\/(linux\/)?publish-engine\.sh|series-base-pack\.py publish/;
   let publishers = 0;
   for (const name of ENGINE) {
     const text = read(name);
@@ -158,7 +158,7 @@ test("only main's engine jobs publish, each in the main-only engine-publish envi
     }
   }
   assert.ok(publishers >= 3, "the scan finds main-tree, main-mac and tables");
-  const publish = readFileSync(join(REPO, "scripts/engine/ci/publish.sh"), "utf8");
+  const publish = readFileSync(join(REPO, "engine/scripts/ci/publish.sh"), "utf8");
   assert.match(publish, /\[ "\$\{GITHUB_REF:-\}" = refs\/heads\/main \] \|\|/);
   assert.match(publish, /merge-base --is-ancestor HEAD origin\/main/);
   assert.doesNotMatch(publish, /--clobber/, "a CI publish never replaces an asset a pending table row names");
@@ -182,7 +182,7 @@ test("Engine CI's only App token opens the tables pull request, and can't write 
   assert.doesNotMatch(steps[minted], /^          (owner|repositories):/m, "the token reaches this repository only");
   const users = steps.filter((step) => step.includes("steps.app.outputs.token"));
   assert.equal(users.length, 1);
-  assert.match(users[0], /TABLES_PR_TOKEN: \$\{\{ steps\.app\.outputs\.token \}\}\n        run: scripts\/engine\/ci\/commit-tables\.sh /);
+  assert.match(users[0], /TABLES_PR_TOKEN: \$\{\{ steps\.app\.outputs\.token \}\}\n        run: engine\/scripts\/ci\/commit-tables\.sh /);
 });
 
 test("main's engine runs start only from main or a dispatch", () => {
@@ -213,7 +213,7 @@ test("the series base dispatch packs with read-only credentials and takes only p
     assert.ok(guard >= 0 && pr > guard, `${job} checks the pull request number before it checks the pull request out`);
     assert.match(steps[pr], /persist-credentials: false/);
     assert.match(steps[pr], /sparse-checkout: engine\/patches$/);
-    assert.match(steps[pr + 1], /scripts\/engine\/ci\/series_overlay\.py --from pr-series --to \. && rm -rf pr-series/);
+    assert.match(steps[pr + 1], /engine\/scripts\/ci\/series_overlay\.py --from pr-series --to \. && rm -rf pr-series/);
     assert.ok(steps.slice(pr + 2).every((step) => !step.includes("pr-series")), `${job} runs something from the pull request`);
     assert.doesNotMatch(body, /run:[^\n]*\$\{\{ inputs\./, `${job} interpolates an input into a script`);
   }

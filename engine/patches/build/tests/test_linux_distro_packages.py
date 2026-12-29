@@ -572,7 +572,7 @@ class FlatpakTests(unittest.TestCase):
                 self.assertNotIn(grant.split(':')[0], ('home', 'host', '~', 'xdg-config'))
 
     def test_every_browser_import_reads_is_granted_read_only(self):
-        source = (REPO / 'engine/ardiacore-linux/src/ardia/linux/ac_linux_import_readers.cc').read_text()
+        source = (REPO / 'engine/linux/src/ardia/linux/ac_linux_import_readers.cc').read_text()
         table = source[source.index('kBrowsers[] = {'):source.index('};', source.index('kBrowsers[] = {'))]
         rows = re.findall(r'\{"\w+", "[^"]+", Family::k\w+, (true|false), "([^"]+)", (?:true|false), (true|false), (?:"([^"]+)"|nullptr)', table)
         self.assertGreater(len(rows), 20)

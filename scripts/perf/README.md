@@ -920,7 +920,7 @@ The static checks that catch the same problems before a run are in [GPUI fast ch
 
 Every copy watches two threads for stalls: the app's main thread (AppKit, our native code and Chromium's browser UI
 thread, which are one thread: `ChromeMain` runs in our process) and the Hermes JS thread that runs the interface.
-`ArdiaFreezeWatch.mm` (packages/ardiacore) adds two `CFRunLoopObserver`s to each run loop in the common modes: one at
+`ArdiaFreezeWatch.mm` (engine) adds two `CFRunLoopObserver`s to each run loop in the common modes: one at
 the lowest order for after-waiting (a busy stretch starts) and one at the highest for before-waiting (it ends). A
 stretch of 250 ms or more is a stall. There is no timer: the observers run only when the loop wakes, so a sleeping app
 pays nothing. On the JS thread the watch also reads Hermes's cumulative GC time (`HermesInternal.getInstrumentedStats()`

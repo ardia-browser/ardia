@@ -164,7 +164,7 @@ export function unreadSettingErrors(settings, unread) {
 
 const PHONE_ACTION_CALLS = {
   iphone: {
-    folder: "apps/iphone/ArdiaRuntime/Sources",
+    folder: "apps/ios/ArdiaRuntime/Sources",
     extension: ".swift",
     call: (action) => new RegExp(`\\b(?:run|apply|applyMobile)\\(\\s*\\.${action[0].toLowerCase()}${action.slice(1)}\\b`),
   },
@@ -872,7 +872,7 @@ export function checkRepositoryParity(repoRoot = REPO_ROOT) {
   const desktopSettingsPath = resolve(repoRoot, "crates/ardia-state/src/settings.rs");
   const desktopCommandsPath = resolve(repoRoot, "crates/ardia-state/src/commands.rs");
   const mobileSettingsPath = resolve(repoRoot, "crates/ardia-browsing-core/src/settings/mod.rs");
-  const unreadSettingsPath = resolve(repoRoot, "apps/iphone/ArdiaUI/Tests/ArdiaSettingsTests/SettingsItemTests.swift");
+  const unreadSettingsPath = resolve(repoRoot, "apps/ios/ArdiaUI/Tests/ArdiaSettingsTests/SettingsItemTests.swift");
   const mobileStoreLibPath = resolve(repoRoot, "crates/ardia-mobile-store/src/lib.rs");
 
   const matrix = readMatrix(repoRoot);

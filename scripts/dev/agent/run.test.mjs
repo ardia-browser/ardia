@@ -1298,7 +1298,7 @@ test("--ci without --runner keeps a Mac for commands that need one and names the
     [/names film-flow/, "scripts/dev/agent/film-flow", "--list"],
     [/names verify-ui/, "verify-ui"],
     [/names xcframework/, "packages/core-rs/scripts/build-xcframework.sh"],
-    [/names apps\/iphone/, "ls", "apps/iphone"],
+    [/names apps\/ios/, "ls", "apps/ios"],
     [/names gpui_apple/, "cargo", "test", "-p", "gpui_apple"],
     [/names gpui_macos/, "cargo", "test", "-p", "gpui_macos"],
     [/names macos_harnesses/, "cargo", "test", "-p", "ardia-app", "--test", "macos_harnesses"],

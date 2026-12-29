@@ -19,7 +19,7 @@ function writeTool(file, body) {
   chmodSync(file, 0o755);
 }
 
-const headerPath = "engine/ardiacore/src/ardia/core/public/ArdiaCore.h";
+const headerPath = "engine/core/src/ardia/core/public/ArdiaCore.h";
 const appHeader = "- (id)engineWindowOfType:(int)type bounds:(NSRect)bounds;\n";
 const otherHeader = "- (id)engineWindowOfType:(int)type;\n";
 
@@ -44,12 +44,12 @@ function fakeTree(t, { published = false, git = true } = {}) {
   const calls = join(work, "calls");
   mkdirSync(join(repo, "scripts/build"), { recursive: true });
   mkdirSync(join(repo, "scripts/lib"), { recursive: true });
-  mkdirSync(join(repo, "packages/ardiacore"), { recursive: true });
+  mkdirSync(join(repo, "engine"), { recursive: true });
   copyFileSync(join(root, "scripts/build/build-gpui-macos.sh"), join(repo, "scripts/build/build-gpui-macos.sh"));
   copyFileSync(join(root, "scripts/lib/releases.sh"), join(repo, "scripts/lib/releases.sh"));
   copyFileSync(join(root, "scripts/lib/runtime-shaders.sh"), join(repo, "scripts/lib/runtime-shaders.sh"));
   const row = (key) => `${key}\tengine-${key.slice(0, 12)}\t${"0".repeat(64)}\n`;
-  writeFileSync(join(repo, "packages/ardiacore/prebuilt-engines.tsv"), published ? `# key\tversion\tsha256\n${row(older)}${row(requested)}` : "");
+  writeFileSync(join(repo, "engine/prebuilt/macos-arm64.tsv"), published ? `# key\tversion\tsha256\n${row(older)}${row(requested)}` : "");
   mkdirSync(dirname(join(repo, headerPath)), { recursive: true });
   writeFileSync(join(repo, headerPath), appHeader);
   const gitIn = (...args) => {
@@ -108,7 +108,7 @@ exit "$DECODER_STATUS"`);
   assert.match(run(["--release"], env).stderr, /doesn't match its SHA-256/);
   assert.throws(() => readFileSync(archive + ".decoded"), { code: "ENOENT" });
   const sha = createHash("sha256").update(readFileSync(archive)).digest("hex");
-  writeFileSync(join(work, "repo/packages/ardiacore/prebuilt-engines.tsv"), `${requested}\tengine-fixture\t${sha}\n`);
+  writeFileSync(join(work, "repo/engine/prebuilt/macos-arm64.tsv"), `${requested}\tengine-fixture\t${sha}\n`);
   const failed = run(["--release"], env);
   assert.notEqual(failed.status, 0);
   assert.match(failed.stderr, /holds no Chromium Framework/);
@@ -171,7 +171,7 @@ test("an Intel dev build falls back only to a cached Intel engine", (t) => {
   assert.equal(result.stdout.trim(), join(cache, "444444444444-mac-x64", framework));
 });
 
-const nextStep = /pass --local-engine, pass --framework <path> \(scripts\/engine\/fetch-ci-engine\.sh .* or check out a commit with a published engine/;
+const nextStep = /pass --local-engine, pass --framework <path> \(engine\/scripts\/fetch-ci-engine\.sh .* or check out a commit with a published engine/;
 
 test("a dev build refuses cached engines built with another ArdiaCore.h and says what to do (#18286)", (t) => {
   const { cache, run } = fakeTree(t);
@@ -222,7 +222,7 @@ test("an engine cached without its ArdiaCore.h is judged by its release tag here
   const unknown = run();
   assert.equal(unknown.stdout.trim(), fits);
   assert.match(unknown.stderr, /the cached engine 444444444444 .* can't be checked against \S+: neither git nor GitHub has the ArdiaCore\.h it was built with/);
-  assert.match(curlCalls(), /--retry 2 .*raw\.githubusercontent\.com\/ardia-browser\/ardia\/engine-444444444444\/engine\/ardiacore\/src\/ardia\/core\/public\/ArdiaCore\.h/);
+  assert.match(curlCalls(), /--retry 2 .*raw\.githubusercontent\.com\/ardia-browser\/ardia\/engine-444444444444\/engine\/core\/src\/ardia\/core\/public\/ArdiaCore\.h/);
   writeTool(join(bin, "curl"), "echo 'curl: (22) The requested URL returned error: 429' >&2\nexit 22");
   assert.match(run().stderr, /returned error: 429\n.*the cached engine 444444444444 .* can't be checked/);
   writeFileSync(join(work, "served.h"), appHeader);
@@ -271,7 +271,7 @@ test("an engine that downloads while the checkout moves on is judged by the comm
   const source = cacheEngine(work, "source", { key: requested });
   assert.equal(spawnSync("tar", ["-cf", archive, "-C", dirname(source), framework]).status, 0);
   const sha = createHash("sha256").update(readFileSync(archive)).digest("hex");
-  writeFileSync(join(repo, "packages/ardiacore/prebuilt-engines.tsv"), `${requested}\tengine-${requested.slice(0, 12)}\t${sha}\n`);
+  writeFileSync(join(repo, "engine/prebuilt/macos-arm64.tsv"), `${requested}\tengine-${requested.slice(0, 12)}\t${sha}\n`);
   writeFileSync(join(work, "moved.h"), otherHeader);
   writeTool(join(bin, "xz"), 'for last; do :; done\n[[ -f "$last" ]] && exec cat "$last"\nexec cat');
   writeTool(join(bin, "curl"), `case "$*" in *releases/download/*) ;; *) exit 22 ;; esac
@@ -348,7 +348,7 @@ test("the dev loop picks its engine again once the ArdiaCore.h the app builds wi
   const soon = new Date(Date.now() + 30_000);
   utimesSync(built, soon, soon);
   const past = new Date(Date.UTC(2026, 0, 1));
-  for (const file of ["crates/ardia-app/resources/Info.plist", "crates/ardia-app/resources/Ardia.entitlements", "engine/patches/series", "packages/ardiacore/prebuilt-engines.tsv", "scripts/build/build-gpui-macos.sh", headerPath]) {
+  for (const file of ["crates/ardia-app/resources/Info.plist", "crates/ardia-app/resources/Ardia.entitlements", "engine/patches/series", "engine/prebuilt/macos-arm64.tsv", "scripts/build/build-gpui-macos.sh", headerPath]) {
     utimesSync(join(repo, file), past, past);
   }
   const loop = (headers = "", allow = "") =>
@@ -450,7 +450,7 @@ test("a dev build in a tree without .git bundles the cached engine of the table'
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), newest);
-  assert.match(result.stderr, /has no \.git, so its engine key is unknown; bundling the newest engine in packages\/ardiacore\/prebuilt-engines\.tsv \(abcdef012345\)/);
+  assert.match(result.stderr, /has no \.git, so its engine key is unknown; bundling the newest engine in engine\/prebuilt\/macos-arm64\.tsv \(abcdef012345\)/);
   assert.doesNotMatch(result.stderr, /couldn't compute the engine key/);
   assert.equal(curlCalls(), "");
 });

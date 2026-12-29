@@ -7,7 +7,7 @@ import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 BUILD = REPO / 'engine/patches/build'
-WIN_DEFINES = REPO / 'scripts/windows/engine/gn_defines.sh'
+WIN_DEFINES = REPO / 'engine/windows/gn_defines.sh'
 PATCHES = REPO / 'engine/patches'
 
 REQUIRED = {
@@ -41,7 +41,7 @@ TARGETS = (
 
 ARGS_WRITERS = {
     'engine/patches/build/02-gn-args.sh': 'source "$(dirname "$0")/gn_defines.sh"',
-    'scripts/windows/engine/02-gn-args.sh': 'source "$(dirname "$0")/gn_defines.sh"',
+    'engine/windows/02-gn-args.sh': 'source "$(dirname "$0")/gn_defines.sh"',
     'scripts/agent/engine-build': 'source "$repo/engine/patches/build/gn_defines.sh"',
 }
 WRITER_WRITES = {
@@ -49,7 +49,7 @@ WRITER_WRITES = {
         'printf \'%s\\n\' "${_gn_args[@]}" | sort >"$args_tmp"',
         'mv -f "$args_tmp" "$out_dir/args.gn"',
     ],
-    'scripts/windows/engine/02-gn-args.sh': [
+    'engine/windows/02-gn-args.sh': [
         'printf \'%s\\n\' "${_gn_args[@]}" | sort >"$args_tmp"',
         'mv -f "$args_tmp" "$out_dir/args.gn"',
     ],
@@ -148,7 +148,7 @@ class SpeedCriticalGnArgsTest(unittest.TestCase):
     def test_ardia_patches_leave_compiler_pgo_and_allocator_build_config_alone(self):
         offenders = []
         for series, patches in ((PATCHES / 'series', PATCHES),
-                                (REPO / 'scripts/windows/engine/series-win', REPO / 'scripts/windows/engine/patches')):
+                                (REPO / 'engine/windows/series-win', REPO / 'engine/windows/patches')):
             for entry in series.read_text().splitlines():
                 fields = entry.split()
                 if len(fields) < 2 or fields[0] != 'chromium':

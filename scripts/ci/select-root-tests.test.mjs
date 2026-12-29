@@ -115,12 +115,12 @@ test("Checks scopes a local merge and push without a PR files API or a second ch
   check("push", { before: vault }, all, "");
   check("push", { before: vault, forced: true }, all, merge);
   const last = git("rev-parse", "HEAD");
-  const shared = commit("packages/core/src/other.ts");
+  const shared = commit("spec/data/other.ts");
   check("push", { before: last }, ["code", "repo"]);
   commit("apps/site/src/page.astro");
   check("push", { before: shared }, ["repo", "site"]);
   const page = git("rev-parse", "HEAD");
-  commit("packages/core/src/ingestKeys.ts");
+  commit("spec/data/ingestKeys.ts");
   check("push", { before: page }, ["code", "repo", "site"]);
   const keys = git("rev-parse", "HEAD");
   commit("apps/site/src/data/telemetry.ts");
@@ -145,12 +145,12 @@ test("full runs and unavailable file lists plan ten shards", () => {
 });
 
 test("a PR changing any file the pipefail lint scans runs that lint, wherever the file sits", () => {
-  for (const file of ["scripts/engine/ci/commit-tables.sh", "engine/patches/build/env.sh", "scripts/dev/agent/guard-git", "crates/ardia-app/resources/ubo.sh", "scripts/windows/engine/toolchain.bash"]) {
+  for (const file of ["engine/scripts/ci/commit-tables.sh", "engine/patches/build/env.sh", "scripts/dev/agent/guard-git", "crates/ardia-app/resources/ubo.sh", "engine/windows/toolchain.bash"]) {
     const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
     assert.equal(full, false, file);
     assert.ok(globs.includes("tools/checks/lint-pipefail-readers.test.mjs"), file);
   }
-  for (const file of ["scripts/engine/ci/superseded_tables.py", "crates/ardia-app/src/lib.rs", "third_party/gpui/script.sh"]) {
+  for (const file of ["engine/scripts/ci/superseded_tables.py", "crates/ardia-app/src/lib.rs", "third_party/gpui/script.sh"]) {
     const { globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
     assert.ok(!globs.includes("tools/checks/lint-pipefail-readers.test.mjs"), file);
   }
@@ -261,7 +261,7 @@ const trackedFiles = () => execFileSync("git", ["ls-files", "-z"], { encoding: "
 const CONTRACT_TEST = "scripts/ci/select-root-tests.test.mjs";
 const FIXTURE_NAMES = {
   "engine/engine-key.test.mjs": [".gitignore", "README.md"],
-  "packages/ardiacore/tests/engine-match.test.mjs": [".gitignore"],
+  "engine/tests/engine-match.test.mjs": [".gitignore"],
   "scripts/dev/agent/run.test.mjs": [".gitignore"],
   "scripts/dev/agent/warm-main.test.mjs": [".gitignore"],
   "scripts/ci/linux-fixture-scope.test.mjs": ["spec/control-socket.md"],
@@ -332,9 +332,9 @@ test("a pull request that changes a file any root test names runs that test", ()
     ["tools/checks/gpui-invariants.test.mjs", ".github/land/gate.cjs"],
     ["tools/checks/gpui-invariants.test.mjs", "tools/lint-rules/design-system.cjs"],
     ["tools/checks/gpui-invariants.test.mjs", "tools/checks/gpui-invariants-baseline.json"],
-    ["scripts/engine/op-coverage.test.mjs", "spec/engine/desktop-tab-ops.json"],
+    ["engine/scripts/op-coverage.test.mjs", "spec/engine/desktop-tab-ops.json"],
     ["scripts/release/preflight.test.mjs", "spec/data/official-plugins.json"],
-    ["scripts/windows/engine/tests/launch_features.test.mjs", "crates/ardia-engine/src/page_script.js"],
+    ["engine/windows/tests/launch_features.test.mjs", "crates/ardia-engine/src/page_script.js"],
   ]) {
     assert.ok(namedRepoFiles(testFile, sources.get(testFile), tracked).includes(path), `${testFile} still names ${path}`);
   }
@@ -410,7 +410,7 @@ test("a pull request that changes any script the entry guard scan reads runs it"
 });
 
 test("a pull request that changes any Python script runs the thread pool scan", () => {
-  for (const file of ["scripts/build/linux/new.py", "scripts/release/new.py", "apps/dashboard/pipeline/new.py", "scripts/dev/agent/film-gnome", "scripts/engine/ci/bin/timeout"]) {
+  for (const file of ["scripts/build/linux/new.py", "scripts/release/new.py", "apps/dashboard/pipeline/new.py", "scripts/dev/agent/film-gnome", "engine/scripts/ci/bin/timeout"]) {
     const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: [file] });
     assert.ok(full || globs.includes("scripts/python-pools.test.mjs"), file);
   }
@@ -455,14 +455,14 @@ test("a pull request that changes any file these scans read runs them", () => {
   };
   for (const [testFile, narrow, samples] of [
     ["scripts/lib/ci-status-watchers.test.mjs", () => everything, ["scripts/dev/agent/ci-status-fixtures.mjs", "scripts/build/linux/reauth-check.test.mjs"]],
-    ["scripts/lib/scratch-git.test.mjs", () => everything, ["tools/checks/conventions/conventions.test.mjs", "scripts/windows/engine/prebuilt_test.py", "engine/patches/build/tests/test_platform_tooling.py"]],
+    ["scripts/lib/scratch-git.test.mjs", () => everything, ["tools/checks/conventions/conventions.test.mjs", "engine/windows/prebuilt_test.py", "engine/patches/build/tests/test_platform_tooling.py"]],
     ["scripts/lib/packages.test.mjs", matching(/tracked\.filter\(\(name\) => \/(.+?)\/\.test\(name\)/), ["engine/engine-key.test.mjs", ".github/land/gate.cjs", "scripts/build/linux/smoke-gpui.mjs"]],
     ["scripts/build/linux/reauth-check.test.mjs", () => everything, ["scripts/password-edit-check.mjs", "scripts/dev/agent/warm-main-lib.mjs"]],
     ["scripts/release-notes-paths.test.mjs", matching(/filter\(\(file\) => \/(.+?)\/\.test\(file\)/), ["scripts/build/linux/package.py", ".github/workflows/kani.yml", "scripts/release/channel-test.sh"]],
-    ["scripts/engine/fetch-ci-engine.test.mjs", (source) => {
+    ["engine/scripts/fetch-ci-engine.test.mjs", (source) => {
       assert.ok(source.includes(python), "the Python scan reads other files now, so match runsPython to it");
       return (file) => file.endsWith(".py") || (/(^|\/)[^./]+$/.test(file) && statSync(file, { throwIfNoEntry: false })?.isFile() && /^#!.*python/.test(readFileSync(file, "utf8")));
-    }, ["scripts/build/linux/package.py", "scripts/engine/ci/bin/timeout", "crates/ardia-web-demo/"]],
+    }, ["scripts/build/linux/package.py", "engine/scripts/ci/bin/timeout", "crates/ardia-web-demo/"]],
   ]) {
     const source = readFileSync(testFile, "utf8");
     const scanned = listedBy(source).filter(narrow(source));
@@ -482,7 +482,7 @@ test("a pull request runs the scans that list folders or search text, and leaves
     ["scripts/dev/agent/run.test.mjs", "scripts/build/linux/new.sh", phrase("gh", "auth", "status")],
     ["scripts/dev/agent/run.test.mjs", "engine/new.sh", phrase("gh", "auth", "status")],
     ["scripts/ci/metal-toolchain.test.mjs", "scripts/release/new.sh", phrase("xcodebuild", "-downloadComponent", "MetalToolchain")],
-    ["scripts/lib/cargo-path.test.mjs", "apps/iphone/scripts/new", 'PATH="$HOME/.cargo/bin:$PATH"'],
+    ["scripts/lib/cargo-path.test.mjs", "apps/ios/scripts/new", 'PATH="$HOME/.cargo/bin:$PATH"'],
     ["scripts/lib/cargo-path.test.mjs", "scripts/build/windows/new.ps1", '$env:USERPROFILE\\.cargo\\bin'],
     ["scripts/lib/cargo-path.test.mjs", "packages/core-rs/scripts/new.sh", 'rustup target add "$target"'],
     ["scripts/release/sparkle-key.test.mjs", "crates/ardia-app/build.rs", ["sign", "update"].join("_")],
@@ -491,7 +491,7 @@ test("a pull request runs the scans that list folders or search text, and leaves
     if (text) assert.ok(!picksFor(file, () => "")(testFile), `${file} without that text leaves out ${testFile}`);
   }
   const scans = ["lib/ci-status-watchers", "lib/scratch-git", "lib/packages", "build/linux/reauth-check", "release-notes-paths", "engine/fetch-ci-engine", "lib/git-fetch", "dev/symbols/build-versions", "ci/app-types", "dev/agent/run", "ci/metal-toolchain", "lib/cargo-path", "release/sparkle-key"].map((name) => `scripts/${name}.test.mjs`);
-  for (const file of ["crates/ardia-ui/src/lib.rs", "crates/ardia-app/Cargo.toml", "third_party/gpui/gpui/src/window.rs", "apps/iphone/App/New.swift", "apps/android/app/src/main/New.kt"]) {
+  for (const file of ["crates/ardia-ui/src/lib.rs", "crates/ardia-app/Cargo.toml", "third_party/gpui/gpui/src/window.rs", "apps/ios/App/New.swift", "apps/android/app/src/main/New.kt"]) {
     assert.deepEqual(scans.filter(picksFor(file, () => "")), [], file);
   }
   const sparkle = "scripts/release/sparkle-key.test.mjs";
@@ -504,7 +504,7 @@ test("a pull request runs the scans that list folders or search text, and leaves
   for (const [text, picked] of [[`${"x".repeat(7999)}\0${tool}`, false], [`${"x".repeat(8000)}\0${tool}`, true]]) {
     assert.equal(picksFor("apps/dashboard/src/new.pdf", () => text)(sparkle), picked, "git grep -I calls a file binary when its first 8000 bytes hold a NUL");
   }
-  const python = "scripts/engine/fetch-ci-engine.test.mjs";
+  const python = "engine/scripts/fetch-ci-engine.test.mjs";
   assert.ok(!picksFor("scripts/dev/agent/new", () => "#!/usr/bin/env node\n")(python) && !picksFor("scripts/build/linux/new.mjs", () => "")(python) && !picksFor("third_party/gpui/new.py")(python));
   assert.ok(picksFor("scripts/dev/agent/new", () => "#!/usr/bin/env python3\n")(python) && picksFor("scripts/dev/agent/new", () => null)(python));
 });
@@ -584,13 +584,13 @@ test("the named-path contract reads literal, relative and folder paths and flags
     "README.md", "apps/site/src/assets/app-icon.svg", "tools/brand/ardia/source/app-icon.svg", "spec/x/one.md", "spec/x/two.md", "tools/checks/a-baseline.json",
   ]);
   assert.deepEqual(namedPathGaps(testFile, ["tools/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg"]), []);
-  assert.deepEqual(namedPathGaps(testFile, ["apps/iphone/Ardia/App.swift", "notes/b.txt", "README.md"], { fixtures: ["README.md"] }), [
+  assert.deepEqual(namedPathGaps(testFile, ["apps/ios/Ardia/App.swift", "notes/b.txt", "README.md"], { fixtures: ["README.md"] }), [
     "notes/b.txt never starts Checks",
     "notes/b.txt never starts the repository job",
   ]);
-  const opCoverage = "scripts/engine/op-coverage.test.mjs";
-  const sources = new Map([[opCoverage, 'readFileSync("spec/engine/desktop-tab-ops.json"); scan("scripts/windows/engine/src/ardia/win")']]);
-  assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json", "scripts/windows/engine/src/ardia/win/tab.cc"], { sources }), []);
+  const opCoverage = "engine/scripts/op-coverage.test.mjs";
+  const sources = new Map([[opCoverage, 'readFileSync("spec/engine/desktop-tab-ops.json"); scan("engine/windows/src/ardia/win")']]);
+  assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json", "engine/windows/src/ardia/win/tab.cc"], { sources }), []);
   assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json"], { sources: new Map([[opCoverage, ""]]) }), [
     `spec/engine/desktop-tab-ops.json leaves ${opCoverage} out of the scoped run`,
   ]);
@@ -600,9 +600,9 @@ test("the named-path contract reads literal, relative and folder paths and flags
 });
 
 test("the gpui-invariants scan contract follows the test's own corpus roots and extensions", () => {
-  const tracked = ["apps/iphone/App.swift", "apps/iphone/logo.png", "infra/tool.swift", "infra/x.ts", "crates/a/src/lib.rs", "spec/x.md"];
+  const tracked = ["apps/ios/App.swift", "apps/ios/logo.png", "infra/tool.swift", "infra/x.ts", "crates/a/src/lib.rs", "spec/x.md"];
   const source = 'const corpusPaths = tracked("crates", "apps")\n    .filter((path) => /\\.(?:rs|swift)$/.test(path) && ok);\nexecFileSync("git", ["ls-files", "-z", "--", "*.rs", "*.swift"])';
-  assert.deepEqual(scannedFiles(source, tracked), ["apps/iphone/App.swift", "infra/tool.swift", "crates/a/src/lib.rs"]);
+  assert.deepEqual(scannedFiles(source, tracked), ["apps/ios/App.swift", "infra/tool.swift", "crates/a/src/lib.rs"]);
 });
 
 test("Checks plans scoped shards from the same test sources the run reads", () => {
@@ -639,11 +639,11 @@ test("--run adds the root tests that name a changed path and only those", (t) =>
     writeFileSync(join(cwd, path), text);
   };
   git("init", "-q", "-b", "base");
-  write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs"' } }));
+  write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs" "engine/scripts/**/*.test.mjs"' } }));
   write("spec/engine/desktop-tab-ops.json", "{}");
   write("spec/engine/unread.json", "{}");
   const pass = 'import { test } from "node:test"; test("ok", () => {});';
-  write("scripts/engine/op-coverage.test.mjs", `const spec = "spec/engine/desktop-tab-ops.json";\n${pass}`);
+  write("engine/scripts/op-coverage.test.mjs", `const spec = "spec/engine/desktop-tab-ops.json";\n${pass}`);
   write("scripts/dev/agent/other.test.mjs", `const spec = "spec/engine/other.json";\n${pass}`);
   git("add", ".");
   git("commit", "-qm", "base");
@@ -669,7 +669,7 @@ test("--run adds the root tests that name a changed path and only those", (t) =>
   };
   assert.deepEqual(run("spec/engine/desktop-tab-ops.json"), {
     plan: "Planned root tests: full=false files=1 shards=[1]\n",
-    ran: ["scripts/engine/op-coverage.test.mjs"],
+    ran: ["engine/scripts/op-coverage.test.mjs"],
   });
   assert.deepEqual(run("spec/engine/unread.json").ran, []);
 });
@@ -822,8 +822,8 @@ test("a pull request runs the Mac-only tests it changes or whose scripts it chan
   assert.ok(picked("scripts/release/feed.sh").includes("scripts/release/feed-sh.test.mjs"));
   assert.ok(picked("scripts/build/dev-hot").includes("scripts/build/dev-hot.test.mjs"));
   assert.ok(picked("packages/core-rs/scripts/build-xcframework.sh").includes("scripts/lib/cargo-path.test.mjs"), "a file named outside the script folders counts too");
-  assert.ok(picked("packages/ardiacore/prebuilt-engines.tsv").includes("packages/ardiacore/tests/engine-match.test.mjs"));
-  assert.ok(picked("engine/ardiacore/src/ardia/core/ac_video_upscaling.mm").includes("packages/ardiacore/tests/video-upscaling.test.mjs"));
+  assert.ok(picked("engine/prebuilt/macos-arm64.tsv").includes("engine/tests/engine-match.test.mjs"));
+  assert.ok(picked("engine/core/src/ardia/core/ac_video_upscaling.mm").includes("engine/tests/video-upscaling.test.mjs"));
   for (const file of ["scripts/release/README.md", "crates/ardia-ui/src/lib.rs", "scripts/ci/promises.test.mjs", "scripts/lib/new.test.mjs"]) assert.deepEqual(picked(file), [], file);
   const all = picked(".github/workflows/macos-scripts.yml");
   assert.ok(all.length > 25);

@@ -224,7 +224,7 @@ if [ -n "$dirty" ]; then
   echo "$dirty" >&2
 fi
 
-[ -d "$framework_src" ] || die "no ArdiaCore framework at $framework_src (engine/ardiacore/apply.sh, then build chrome_framework)"
+[ -d "$framework_src" ] || die "no ArdiaCore framework at $framework_src (engine/core/apply.sh, then build chrome_framework)"
 [ "$phase" = sign ] || [[ " $(lipo -archs "$framework_src/Versions/Current/Chromium Framework" 2>/dev/null) " == *" $arch "* ]] \
   || die "the ArdiaCore framework at $framework_src has no $arch slice"
 if [ "$phase" = sign ]; then
@@ -241,17 +241,17 @@ if [ "$phase" != build ]; then
   engine_tree="$(macos_engine_key)"
   engine_table_name="$(mac_engine_table "$arch")"
   if [ -n "$gpui_tree" ]; then
-    engine_table="$gpui_tree/packages/ardiacore/$engine_table_name"
+    engine_table="$gpui_tree/engine/prebuilt/$engine_table_name"
   else
     engine_table="$work/port-engines.tsv"
-    git -C "$root" show "$port_sha:packages/ardiacore/$engine_table_name" > "$engine_table" \
-      || die "the port commit $port_sha has no packages/ardiacore/$engine_table_name"
+    git -C "$root" show "$port_sha:engine/prebuilt/$engine_table_name" > "$engine_table" \
+      || die "the port commit $port_sha has no engine/prebuilt/$engine_table_name"
   fi
   [ -f "$engine_table" ] || die "no engine table at $engine_table"
   if ! awk -v t="$engine_tree" '$1 == t { found = 1 } END { exit !found }' "$engine_table" \
-    && awk -v t="$engine_tree" '$1 == t { found = 1 } END { exit !found }' "$ardiacore/$engine_table_name"; then
+    && awk -v t="$engine_tree" '$1 == t { found = 1 } END { exit !found }' "$ardiacore/prebuilt/$engine_table_name"; then
     echo "engine: the port commit's table predates ${engine_tree:0:12}'s row; using the release commit's"
-    engine_table="$ardiacore/$engine_table_name"
+    engine_table="$ardiacore/prebuilt/$engine_table_name"
   fi
   read -r engine_release engine_built <<<"$(awk -v t="$engine_tree" '$1 == t { print $2, ($4 == "" ? $1 : $4); exit }' "$engine_table")"
   [ -n "$engine_release" ] \

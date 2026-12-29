@@ -81,7 +81,7 @@ test("a package that can't be linked names the fix and why; an error inside a pa
 });
 
 test("no root check or script it imports loads an npm package except through requirePackage", () => {
-  const tracked = execFileSync("git", ["-C", REPO, "ls-files", "-z", "scripts", "engine/*.mjs", "apps/docs/scripts", "tools/checks", ".github", "packages/ardiacore/tests"], { encoding: "utf8" }).split("\0");
+  const tracked = execFileSync("git", ["-C", REPO, "ls-files", "-z", "scripts", "engine/*.mjs", "apps/docs/scripts", "tools/checks", ".github", "engine/tests"], { encoding: "utf8" }).split("\0");
   const bare = /^\s*(?:import|export)\b[^"'\n]*\bfrom\s*["'](?![./]|node:|#)([^"']+)["']|^import\s*["'](?![./]|node:)([^"']+)["']|\brequire\(["'](yaml|typescript|playwright|esbuild)["']\)/gm;
   const { builtinModules } = process.getBuiltinModule("node:module");
   const offenders = [];

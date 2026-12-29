@@ -380,7 +380,7 @@ test("a job that installs zstd, itself or through mac_tree.sh, does it before it
   };
   const restore = { uses: "actions/cache/restore@abc" };
   const install = { run: "command -v zstd >/dev/null || brew install -q zstd" };
-  const tree = { run: "scripts/engine/ci/mac_tree.sh prefix" };
+  const tree = { run: "engine/scripts/ci/mac_tree.sh prefix" };
   assert.ok(late([tree, restore, tree]));
   assert.ok(late([restore, install]));
   assert.ok(!late([install, restore, tree]));

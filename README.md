@@ -55,7 +55,7 @@ open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR="$(mktemp -d "$HOME/.ar
 This starts a hidden instance with a fresh profile. Run `scripts/build/gpui-checks.sh` for desktop checks and
 `pnpm typecheck` and `pnpm test` for the workspace.
 
-[Contributing](CONTRIBUTING.md) · [Desktop UI preview](CONTRIBUTING.md#preview-a-rust-desktop-view) · [iPhone](apps/iphone/AGENTS.md) · [Android](apps/android/README.md) · [Website](apps/site/README.md)
+[Contributing](CONTRIBUTING.md) · [Desktop UI preview](CONTRIBUTING.md#preview-a-rust-desktop-view) · [iPhone](apps/ios/AGENTS.md) · [Android](apps/android/README.md) · [Website](apps/site/README.md)
 
 ## Sponsors
 

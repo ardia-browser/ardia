@@ -24,7 +24,7 @@ mismatched engine.
   `crates/ardia-sync`, `crates/ardia-fs`, `crates/ardia-shell`). See `.agents/guides/architecture.md` for the crate map
   and `.agents/skills/design-system/SKILL.md` for desktop UI tokens, surfaces and component rules (enforced by
   `tools/checks/gpui-invariants.test.mjs`).
-- **Mobile (`apps/iphone`, `apps/android`)**: native SwiftUI and Compose apps backed by `crates/ardia-mobile`:
+- **Mobile (`apps/ios`, `apps/android`)**: native SwiftUI and Compose apps backed by `crates/ardia-mobile`:
 
 ```
 App.tsx                 entry point
@@ -100,8 +100,8 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 
 ## Workspaces
 
-- Two pnpm workspaces. The root workspace (`pnpm-workspace.yaml`) holds `packages/core` and `packages/sync`; the
-  desktop app is Rust (`crates/`, Cargo), and native iPhone (`apps/iphone`) and Android (`apps/android`) link the shared Rust mobile core (`crates/ardia-mobile`). TypeScript packages share `@ardia/core`
+- Two pnpm workspaces. The root workspace (`pnpm-workspace.yaml`) holds `spec/data` and `packages/sync`; the
+  desktop app is Rust (`crates/`, Cargo), and native iPhone (`apps/ios`) and Android (`apps/android`) link the shared Rust mobile core (`crates/ardia-mobile`). TypeScript packages share `@ardia/core`
   linked into the phone.
 - A package belongs to one workspace, never both. Install each from its own root under `scripts/dev/agent/locked pod`.
 
@@ -111,9 +111,9 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   modules are `camelCase.ts`, and platform twins add their suffix (`.macos`, `.ios`, `.windows`, `.linux`, `.win`,
   `.mac`, `.desktop`, `.web`, `.native`).
 - At most 400 lines per TS/TSX file (`packages/*/src`), 600 per native file (`crates/**/*.rs`,
-  `packages/phone` for Android's Kotlin and Java, `engine/ardiacore/src`,
+  `mobile/shared` for Android's Kotlin and Java, `engine/core/src`,
   `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so are
-  the page scripts, `crates/ardia-engine/src/page_script.js` (the Mac app's) and `packages/ardiacore/ios/page_script.js`
+  the page scripts, `crates/ardia-engine/src/page_script.js` (the Mac app's) and `engine/ios/page_script.js`
   (the Linux engine's copy), each injected as one closure into every frame so its helpers share builtins captured
   before page code runs.
 - One type per native file, named after it.
@@ -177,7 +177,7 @@ any other read in those files still counts:
 
 | File | Read | Why |
 | --- | --- | --- |
-| `engine/ardiacore/src/ardia/core/ac_main_delegate.cc` | `base::Environment` in `EnvironmentThatOpensTheProfile` and `KeepRealProfileClosed` (2 lines, 3 reads) | The profile gate checks for `SSLKEYLOGFILE` and unsets it outside a mock-keychain instance, so nothing records the TLS keys of the real profile. It guards against the environment, so it has to read it. |
+| `engine/core/src/ardia/core/ac_main_delegate.cc` | `base::Environment` in `EnvironmentThatOpensTheProfile` and `KeepRealProfileClosed` (2 lines, 3 reads) | The profile gate checks for `SSLKEYLOGFILE` and unsets it outside a mock-keychain instance, so nothing records the TLS keys of the real profile. It guards against the environment, so it has to read it. |
 | `engine/chromium/src/chrome/browser/ardia/ac_ipc_host.cc` | `base::Environment` for `ARDIA_ENGINE_EPOCH` and, on Windows, `ARDIA_ENGINE_PIPE` | The out-of-process shell names the engine's epoch and pipes there (`crates/ardia-engine-ipc/src/process.rs`, `process/windows.rs`), where the reference engine reads it too. |
 | `engine/chromium/src/chrome/browser/ardia/ac_scripts_policy.cc` | `getenv("HOME")` | Expands `~` in a user script path the way the shell does. |
 
@@ -189,7 +189,7 @@ any other read in those files still counts:
 | `ARDIA_ENGINE_PIPE` | pipe name | Windows: set by the shell for an engine it starts out of process; the engine opens `<name>-commands` and `<name>-events` |
 | `ARDIA_REMOTE_DEBUGGING_PORT` | port | CDP port |
 | `ARDIA_INSTANCE` | `key=value,…` | The few other instance settings (downloads dir, update feed, extra Chromium switches, …) |
-| `ARDIA_TAB_FREEZING` | `off` | macOS only: background tabs stop freezing, as `InfiniteTabsFreezing` (on by default in the Helium engine) goes into `--disable-features` (`crates/ardia-engine/src/launch.rs`). Hosted Linux and Windows start Chromium before the app and set its features natively (`ac_main_delegate.cc`, `scripts/windows/engine/src/ardia/win/main.cc`), so the variable does nothing there |
+| `ARDIA_TAB_FREEZING` | `off` | macOS only: background tabs stop freezing, as `InfiniteTabsFreezing` (on by default in the Helium engine) goes into `--disable-features` (`crates/ardia-engine/src/launch.rs`). Hosted Linux and Windows start Chromium before the app and set its features natively (`ac_main_delegate.cc`, `engine/windows/src/ardia/win/main.cc`), so the variable does nothing there |
 | `ARDIA_SWITCHES` | `name=on,…` | Feature switch and experiment overrides (`.agents/guides/kill-switches.md`) |
 | `ARDIA_CORE_DUMPS` | `full` | Linux only: page, GPU and helper processes keep their memory in the system's core dumps ([linux-port.md](../../scripts/build/linux/linux-port.md#telemetry), Core dumps) |
 | `ARDIA_TRACE` | `pip,visibility,…` | Trace logging per area |
@@ -199,7 +199,7 @@ any other read in those files still counts:
 - `ARDIA_TEST` and `ARDIA_TRACE` work only in a test instance (not signed for distribution, a scratch data dir, the
   mock keychain); a release build ignores them and logs that once. CDP, argv and extra switches reach Chrome only with
   the mock keychain.
-- On Windows the engine's test gate (`scripts/windows/engine/src/ardia/win/test_gate.cc`) decides. Windows builds aren't signed,
+- On Windows the engine's test gate (`engine/windows/src/ardia/win/test_gate.cc`) decides. Windows builds aren't signed,
   so a test instance there is an absolute scratch `ARDIA_DATA_DIR` that isn't, inside or around the real profile
   folders (compared by final path) and an `Ardia.test-build` marker beside `Ardia.exe`, which only test harnesses
   write and no installer ships. The test-only `ARDIA_INSTANCE` keys need it too

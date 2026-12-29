@@ -15,7 +15,7 @@ const hasNoLimit = (code) => code.split(/^\}\s*$/m).some((type) =>
   /@Test\b/.test(type) && /\bwait(?:ForPage|Until)\(/.test(type) && !/\.timeLimit\(/.test(type.split(/^(?:@?\w+ )*(?:struct|class|actor|enum|extension)\b/m, 1)[0]));
 
 test("iPhone page tests wait for the page and leave giving up to the suite's time limit (#16083)", () => {
-  const files = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "apps/iphone/ArdiaRuntime/Tests/*.swift"], { encoding: "utf8" }).split("\0").filter(Boolean);
+  const files = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "apps/ios/ArdiaRuntime/Tests/*.swift"], { encoding: "utf8" }).split("\0").filter(Boolean);
   assert.ok(files.length > 20);
   const timed = files.filter((path) => hasDeadline(read(path))).map((path) => basename(path)).sort();
   assert.deepEqual(timed, Object.keys(KEEPS_A_DEADLINE), "use waitForPage: a deadline of its own measures how busy the Mac is, not whether the page is right");

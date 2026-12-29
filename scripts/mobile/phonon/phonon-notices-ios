@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Write the iPhone's Talk to Me notices, the licence of every Rust crate in PhononCore.xcframework, which
 # Settings › About Ardia › Open Source Licenses › Talk to Me's Engine shows:
-# apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json
+# apps/ios/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json
 #
 #   scripts/mobile/phonon/phonon-notices-ios [--out FILE]
 #   scripts/mobile/phonon/phonon-notices-ios -h | --help
 #
-# The iPhone links PhononCore from xn-ptts' release at the revision apps/iphone/ArdiaUI/Package.resolved pins.
+# The iPhone links PhononCore from xn-ptts' release at the revision apps/ios/ArdiaUI/Package.resolved pins.
 # Upstream's ios/build-xcframework.sh builds it from ptts-ffi with its default features for aarch64-apple-ios and
 # aarch64-apple-ios-sim. This checks the checksum pinned in upstream's Package.swift and scans both archives for
 # Rust runtime crates. It adds them to the Cargo tree and fails on any crate it can't cover. When the xn-ptts
@@ -16,7 +16,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$(cd "$here/../../.." && pwd -P)"
-out="$root/apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json"
+out="$root/apps/ios/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json"
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) [ $# -ge 2 ] || { echo "--out needs a file" >&2; exit 64; }; out="$2"; shift ;;
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 done
 
 die() { echo "phonon-notices-ios: $*" >&2; exit 1; }
-resolved="$root/apps/iphone/ArdiaUI/Package.resolved"
+resolved="$root/apps/ios/ArdiaUI/Package.resolved"
 pin="$(python3 -I -c 'import json,sys; pins=[p["state"] for p in json.load(open(sys.argv[1]))["pins"] if p["identity"] == "xn-ptts"]; print(pins[0]["revision"], pins[0]["version"]) if len(pins) == 1 else None' "$resolved")"
 read -r revision version <<<"$pin" || true
 [[ "${revision:-}" =~ ^[0-9a-f]{40}$ && -n "${version:-}" ]] || die "no xn-ptts pin in $resolved"

@@ -66,7 +66,7 @@ export function parseArgs(argv) {
 export function engineNamed(wanted, table) {
   const rows = table.split("\n").filter((line) => /^[0-9a-f]{40}\t/.test(line)).map((line) => line.split("\t"));
   const found = /^[0-9a-f]{7,40}$/.test(wanted) ? rows.filter(([key]) => key.startsWith(wanted)) : [];
-  if (found.length !== 1) throw new UsageError(`${wanted} names ${found.length} engines in prebuilt-engines.tsv; give one key, or the path of an ArdiaCore .tar.xz`);
+  if (found.length !== 1) throw new UsageError(`${wanted} names ${found.length} engines in macos-arm64.tsv; give one key, or the path of an ArdiaCore .tar.xz`);
   const [key, release, sha256, archive] = found[0];
   const tag = /^\d/.test(release) ? `v${release}` : release;
   return { key, sha256, url: `${RELEASES}/${tag}/ArdiaCore-${(archive || key).slice(0, 12)}.tar.xz` };
@@ -238,10 +238,10 @@ function prepareApp(side, given, wanted, work) {
   if (!wanted) return { app, engine: own, from: "its own" };
   let archive = resolve(wanted);
   if (!existsSync(archive)) {
-    const { key, sha256, url } = engineNamed(wanted, readFileSync(join(ROOT, "packages/ardiacore/prebuilt-engines.tsv"), "utf8"));
+    const { key, sha256, url } = engineNamed(wanted, readFileSync(join(ROOT, "engine/prebuilt/macos-arm64.tsv"), "utf8"));
     archive = join(work, basename(url));
     if (!existsSync(archive)) run("curl", ["-fsSL", "--retry", 3, "--max-time", 170, "-o", archive, url]);
-    if (sha256Of(archive) !== sha256) throw new Error(`the engine ${key} doesn't match its SHA-256 in prebuilt-engines.tsv`);
+    if (sha256Of(archive) !== sha256) throw new Error(`the engine ${key} doesn't match its SHA-256 in macos-arm64.tsv`);
   }
   const unpacked = join(dir, "engine");
   mkdirSync(unpacked);

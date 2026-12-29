@@ -95,7 +95,7 @@ jobs:
           sparse-checkout: |
             version.env
             engine
-            packages/ardiacore/ios
+            engine/ios
             packages/core-rs
             scripts/lib
             scripts/release
@@ -1166,7 +1166,7 @@ jobs:
             /engine/
             /crates/ardia-app/assets/offline-game/
             /crates/ardia-app/assets/offline-game-pipeline/
-            /packages/ardiacore/ios/page_script.js
+            /engine/ios/page_script.js
             /packages/core-rs/
       - *release-videos
       - &mac-node-probe
@@ -1746,11 +1746,11 @@ jobs:
             /crates/ardia-app/assets/offline-game-pipeline/
             /crates/ardia-app/resources/ubo.sh
             /engine/
-            /packages/ardiacore/ios/page_script.js
+            /engine/ios/page_script.js
             /packages/ardiacore/prebuilt-engines.tsv
             /packages/ardiacore/prebuilt-engines-linux.tsv
             /packages/ardiacore/scripts/engine-match.sh
-            /packages/ardiacore/scripts/fetch-engine.sh
+            /engine/scripts/fetch-engine.sh
             /packages/core-rs/
             /scripts/lib/cargo-path.sh
             /scripts/lib/git-fetch
@@ -1782,7 +1782,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH")
+          dir=$(engine/scripts/fetch-engine.sh --arch "$ENGINE_ARCH")
           [ -n "$dir" ]
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
       - if: steps.seeded.outputs.valid != 'true'

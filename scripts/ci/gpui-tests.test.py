@@ -5988,9 +5988,9 @@ class ScopeTest(unittest.TestCase):
                 self.assertFalse(depth["build"], f"{platform}: {path}")
                 self.assertFalse(depth["full"], f"{platform}: {path}")
         for platform in ("linux", "windows"):
-            self.assertFalse(self.planner.package_depth(platform, ["engine/ardiacore/src/ardia/core/view.mm"])["build"])
+            self.assertFalse(self.planner.package_depth(platform, ["engine/core/src/ardia/core/view.mm"])["build"])
         self.assertTrue(self.planner.package_depth("linux", ["scripts/ci/gpui-tests.py"])["build"])
-        self.assertTrue(self.planner.package_depth("linux", ["packages/ardiacore/prebuilt-engines-linux-arm64.tsv"])["arm64"])
+        self.assertTrue(self.planner.package_depth("linux", ["engine/prebuilt/linux-arm64.tsv"])["arm64"])
         self.assertFalse(self.planner.package_depth("linux", ["scripts/build/linux/package.py"])["arm64"])
         full = self.plan(full=True)
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
@@ -6121,8 +6121,8 @@ class ScopeTest(unittest.TestCase):
     def test_windows_only_and_mixed_scopes_stay_focused_while_keeping_native_conformance(self):
         packages = self.planner.cargo_packages()
         paths = [
-            "engine/ardiacore-linux/src/ardia/linux/ac_linux_page_status.cc",
-            "engine/ardiacore/src/ardia/core/view.cc",
+            "engine/linux/src/ardia/linux/ac_linux_page_status.cc",
+            "engine/core/src/ardia/core/view.cc",
             "scripts/build/windows/sign-update.mjs",
             "scripts/release/windows-feeds.sh",
         ]
@@ -6618,7 +6618,7 @@ class ScopeTest(unittest.TestCase):
             "crates/ardia-engine/src/macos/bridge.mm",
             "crates/ardia-ui/tests/fixtures/WindowTreatmentView.swift",
             "engine/chromium/src/chrome/browser/ardia/ac_external_apps.mm",
-            "engine/ardiacore/src/ardia/core/services/ac_probe.mm",
+            "engine/core/src/ardia/core/services/ac_probe.mm",
             "crates/ardia-app/src/webkit/page.rs",
             "crates/ardia-webkit/src/page/mod.rs",
         ):
@@ -6628,9 +6628,9 @@ class ScopeTest(unittest.TestCase):
             "crates/ardia-engine/src/macos/pip/probe.mm",
             "crates/ardia-engine/src/macos/bridge.h.mm",
             "crates/ardia-ui/tests/fixtures/Other.swift",
-            "engine/ardiacore/src/ardia/coreprobe.mm",
+            "engine/core/src/ardia/coreprobe.mm",
             "engine/chromium/src/chrome/browser/ardia/pip/Probe.swift",
-            "engine/ardiacore/src/ardia/core/Probe.swift",
+            "engine/core/src/ardia/core/Probe.swift",
         ):
             self.assertFalse(self.plan(path)["run_linux_portable"], path)
 
@@ -6848,7 +6848,7 @@ class ScopeTest(unittest.TestCase):
     def test_external_embeds_select_their_consumers_without_enabling_full_ci(self):
         self.packages["crates/ardia-omnibox"] = {"name": "ardia-omnibox", "dependencies": []}
         self.packages["crates/ardia-state"]["dependencies"].append(self.dependency("ardia-omnibox"))
-        for path in ("packages/core/src/tlds.ts", "packages/core/src/bangList.json", "packaging/linux/rpm/ardia.repo"):
+        for path in ("spec/data/tlds.ts", "spec/data/bangList.json", "packaging/linux/rpm/ardia.repo"):
             scope = self.plan(path)
             self.assertFalse(scope["full"], path)
             self.assertIn("ardia-app", scope["crates"], path)
@@ -8193,8 +8193,8 @@ class WindowsArchiveTest(unittest.TestCase):
         spec.loader.exec_module(planner)
         discovered = planner.cargo_packages()
         engine_tables = planner.plan(discovered, [
-            "packages/ardiacore/prebuilt-engines-mac.tsv",
-            "packages/ardiacore/prebuilt-engines-linux.tsv",
+            "engine/prebuilt/prebuilt-engines-mac.tsv",
+            "engine/prebuilt/linux-x64.tsv",
             "README.md",
         ])
         self.assertFalse(engine_tables["run_linux_portable"] or engine_tables["run_macos"] or engine_tables["run_windows_tests"])
@@ -8202,7 +8202,7 @@ class WindowsArchiveTest(unittest.TestCase):
         mac_plus_iphone = planner.plan(discovered, [
             "crates/ardia-app/src/view_mac.rs",
             "README.md",
-            "apps/iphone/Ardia/App.swift",
+            "apps/ios/Ardia/App.swift",
         ])
         self.assertTrue(mac_plus_iphone["run_macos"])
         self.assertFalse(mac_plus_iphone["run_linux_portable"])

@@ -241,7 +241,7 @@ class SharedWaylandContractTests(unittest.TestCase):
         key = 'a' * 40
         directory = engine(self.root / key[:12], chrome(), shared_wayland())
         write_manifest(directory, key)
-        table = self.root / 'prebuilt-engines-linux.tsv'
+        table = self.root / 'linux-x64.tsv'
         with mock.patch.object(runtime_files, 'sha256_of', wraps=runtime_files.sha256_of) as digest:
             self.assertTrue(runtime_files.serves(directory, key, table))
             self.assertFalse(runtime_files.serves(directory, 'b' * 40, table))
@@ -251,7 +251,7 @@ class SharedWaylandContractTests(unittest.TestCase):
         key = 'a' * 40
         directory = engine(self.root / key[:12], chrome(), shared_wayland())
         write_manifest(directory, key)
-        table = self.root / 'prebuilt-engines-linux.tsv'
+        table = self.root / 'linux-x64.tsv'
         with mock.patch.object(runtime_files, 'dispatch_problems', return_value=[]):
             self.assertTrue(runtime_files.serves(directory, key, table))
         failure = [f'{WAYLAND} dies with SIGILL when it hands an event to a wl_proxy dispatcher']

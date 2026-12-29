@@ -13,24 +13,24 @@ die() { echo "error: $*" >&2; exit 1; }
 case "$out" in *.tar.xz) ;; *) die "$out doesn't end in .tar.xz" ;; esac
 [ ! -e "$out" ] || die "$out already exists"
 commit="$(git -C "$root" rev-parse --verify "$commit_rev^{commit}")" || die "no commit $commit_rev in this checkout"
-prebuilt="$(git -C "$root" show "$commit:scripts/windows/engine/prebuilt.json")" || die "$commit has no scripts/windows/engine/prebuilt.json"
+prebuilt="$(git -C "$root" show "$commit:engine/windows/prebuilt.json")" || die "$commit has no engine/windows/prebuilt.json"
 engine_source_rev="$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("source", ""))' <<<"$prebuilt")"
 if [ -z "$engine_source_rev" ]; then
   engine_source_rev="$commit"
 fi
-[[ "$engine_source_rev" =~ ^[0-9a-f]{40}$ ]] || die "scripts/windows/engine/prebuilt.json at $commit names no full source commit for its engine"
+[[ "$engine_source_rev" =~ ^[0-9a-f]{40}$ ]] || die "engine/windows/prebuilt.json at $commit names no full source commit for its engine"
 if ! git -C "$root" cat-file -e "$engine_source_rev^{commit}" 2>/dev/null; then
   git -C "$root" fetch --quiet --no-tags --depth=1 origin "$engine_source_rev" \
     || die "couldn't fetch $engine_source_rev (the prebuilt engine's source) from origin"
 fi
 engine_source="$(git -C "$root" rev-parse --verify "$engine_source_rev^{commit}")" || die "no commit $engine_source_rev (the prebuilt engine's source) in this checkout"
-pins="$(git -C "$root" show "$engine_source:scripts/windows/engine/helium-pins.ini")" || die "$engine_source has no scripts/windows/engine/helium-pins.ini"
+pins="$(git -C "$root" show "$engine_source:engine/windows/helium-pins.ini" 2>/dev/null || git -C "$root" show "$engine_source:scripts/windows/engine/helium-pins.ini")" || die "$engine_source has no engine/windows/helium-pins.ini"
 pin() { awk -v section="[$1]" -v key="$2" '$0 == section { inside = 1; next } /^\[/ { inside = 0 } inside && $1 == key { print $3; exit }' <<<"$pins"; }
 chromium="$(pin chromium version)"
 helium="$(pin helium-chromium tag)"
 helium_windows="$(pin helium-windows tag)"
 if [ -z "$chromium" ] || [ -z "$helium" ] || [ -z "$helium_windows" ]; then
-  die "scripts/windows/engine/helium-pins.ini at $commit pins no Chromium and Helium versions"
+  die "engine/windows/helium-pins.ini at $commit pins no Chromium and Helium versions"
 fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/ardia-windows-source.XXXXXX")"

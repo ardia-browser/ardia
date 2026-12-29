@@ -200,7 +200,7 @@ async function engineStoredComment(args) {
   const number = Number(process.env.PR);
   const stored = JSON.parse(fs.readFileSync(process.env.STORED, "utf8")).filter((x) => ENGINE_PLATFORMS.includes(x.platform));
   if (!stored.length) return;
-  const lines = stored.map((x) => `- \`${x.platform}\`: \`scripts/engine/fetch-ci-engine.sh --pr ${number} --platform ${x.platform}\``);
+  const lines = stored.map((x) => `- \`${x.platform}\`: \`engine/scripts/fetch-ci-engine.sh --pr ${number} --platform ${x.platform}\``);
   const marker = "<!-- engine-ci-stored -->";
   const body = `${marker}\nEngines for ${stored[0].head.slice(0, 12)}, for vouched contributors and maintainers:\n\n${lines.join("\n")}\n`;
   const comments = await s.github.paginate(s.github.rest.issues.listComments, { ...s.repo, issue_number: number, per_page: 100 });

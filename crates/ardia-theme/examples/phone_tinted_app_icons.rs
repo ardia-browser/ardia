@@ -13,7 +13,7 @@ const ADAPTIVE_SIDE: u32 = 432;
 const ADAPTIVE_MARK_SIDE: u32 = 260;
 const IPHONE_CATALOGS: [&str; 2] = [
     "apps/phone/ios/App/Assets.xcassets",
-    "apps/iphone/App/Assets.xcassets",
+    "apps/ios/App/Assets.xcassets",
 ];
 
 fn repo_root() -> PathBuf {
@@ -135,7 +135,7 @@ fn write_choice(root: &Path, color: ProfileColor, dark: bool) {
         true,
     );
 
-    let launcher = root.join("packages/phone/android/res-launcher");
+    let launcher = root.join("mobile/shared/android/res-launcher");
     let plate = rasterize(&palette.render_plate_svg(ADAPTIVE_SIDE), ADAPTIVE_SIDE);
     assert_opaque(&plate, &id);
     write_webp(

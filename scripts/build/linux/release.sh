@@ -227,8 +227,8 @@ export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
 
 echo "==> Engine ($engine_mode)"
 case "$engine_mode" in
-  exact) engine=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$engine_arch") || die "no published Linux engine for this commit's engine key: publish it with scripts/build/linux/publish-engine.sh --upload" ;;
-  nearest) engine=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$engine_arch" --nearest) || die "no published Linux engine near this commit's engine key" ;;
+  exact) engine=$(engine/scripts/fetch-engine.sh --arch "$engine_arch") || die "no published Linux engine for this commit's engine key: publish it with scripts/build/linux/publish-engine.sh --upload" ;;
+  nearest) engine=$(engine/scripts/fetch-engine.sh --arch "$engine_arch" --nearest) || die "no published Linux engine near this commit's engine key" ;;
   "") die "--engine needs exact, nearest or a directory" ;;
   *) [ -d "$engine_mode" ] || die "--engine $engine_mode is neither exact, nearest nor a directory"; engine=$(cd "$engine_mode" && pwd -P) ;;
 esac

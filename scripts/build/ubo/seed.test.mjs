@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { FIXTURE_APP_VERSION, fixtureSeed, writeSeededBlocker } from "./fixture.mjs";
 import { blockerSeedProblems, browserArguments, launchPlan, testEngine, WINDOWS_TEST_BUILD_MARKER, defaultLists, envProblems, headfulUserAgent, loaderProblems, parse, patchStart, saved, seed, SEED_LOADER_CALL, SEED_PATH, seedDocument, seedLoaderPatch, seedProblems, seedStorage, selfieKeys, UBO_SCRIPT, uboAppVersion } from "./seed.mjs";
 
-const UBO_SCRIPTS = [UBO_SCRIPT, fileURLToPath(new URL("../../../packages/ardiacore/scripts/ubo.sh", import.meta.url))];
+const UBO_SCRIPTS = [UBO_SCRIPT, fileURLToPath(new URL("../../../engine/scripts/ubo.sh", import.meta.url))];
 const UBO = readFileSync(UBO_SCRIPT, "utf8");
 const START = "const x = 1;\n\nµb.isReadyPromise = (async function start() {\n    try {\n        await µb.restoreAdminSettings();\n    } catch (ex) {}\n})();\n";
 const ASSETS = {

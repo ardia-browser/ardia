@@ -87,7 +87,7 @@ test("the Windows driver runs every step the script accepts, and no other", () =
 });
 
 test("each side runs the engine its own commit pins, read before the engine is fetched", () => {
-  const pinned = workflow.indexOf("contents/scripts/windows/engine/prebuilt.json?ref=$($build.sha)");
+  const pinned = workflow.indexOf("contents/engine/windows/prebuilt.json?ref=$($build.sha)");
   assert.ok(pinned > 0 && pinned < workflow.indexOf("fetch-engine.ps1 -Cpu"));
 });
 

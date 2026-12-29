@@ -346,7 +346,7 @@ if __name__ == "__main__":
             "crates",
             "third_party/gpui",
             "packages/core-rs",
-            "packages/core/src",
+            "spec/data",
             "spec",
             "version.env",
         ],

@@ -793,8 +793,8 @@ test("an unknown architecture is refused before anything runs", onMac, (t) => {
 test("the Intel build picks the mac-x64 engine table and archive", () => {
   const names = spawnSync("bash", ["-c", `. scripts/lib/releases.sh; mac_engine_table x86_64; mac_engine_table arm64; mac_engine_asset 0123456789abcdef x86_64; mac_engine_asset 0123456789abcdef arm64; mac_engine_asset 0123456789abcdef x86_64 -source`], { cwd: root, encoding: "utf8" });
   assert.deepEqual(names.stdout.trim().split("\n"), [
-    "prebuilt-engines-mac-x64.tsv",
-    "prebuilt-engines.tsv",
+    "macos-x64.tsv",
+    "macos-arm64.tsv",
     "ArdiaCore-0123456789ab-mac-x64.tar.xz",
     "ArdiaCore-0123456789ab.tar.xz",
     "ArdiaCore-0123456789ab-mac-x64-source.tar.xz",
@@ -882,7 +882,7 @@ test("ARDIACORE_ENGINE_TABLE names the table the Intel engine's row is read from
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const key = spawnSync(join(root, "engine/engine-key.sh"), ["--platform", "macos"], { cwd: root, encoding: "utf8" }).stdout.trim();
   assert.match(key, /^[0-9a-f]{40}$/);
-  const table = join(work, "prebuilt-engines-mac-x64.tsv");
+  const table = join(work, "macos-x64.tsv");
   writeFileSync(table, `${key}\tengine-from-release-checkout\t${"0".repeat(64)}\n`);
   const result = spawnSync("bash", [bundler, "--dry-run", "--arch", "x86_64", "--print-framework"], {
     cwd: root,
@@ -901,7 +901,7 @@ test("ARDIACORE_ENGINE_TABLE serves --engine-commit's key, as the Release workfl
   assert.match(commit, /^[0-9a-f]{40}$/);
   const key = spawnSync(join(root, "engine/engine-key.sh"), ["--platform", "macos", commit], { cwd: root, encoding: "utf8" }).stdout.trim();
   assert.match(key, /^[0-9a-f]{40}$/);
-  const table = join(work, "prebuilt-engines-mac-x64.tsv");
+  const table = join(work, "macos-x64.tsv");
   writeFileSync(table, `${key}\tengine-pinned-port\t${"0".repeat(64)}\n`);
   const result = spawnSync("bash", [bundler, "--dry-run", "--arch", "x86_64", "--engine-commit", commit, "--print-framework"], {
     cwd: root,

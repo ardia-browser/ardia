@@ -11,7 +11,7 @@ const YAML = requirePackage("yaml");
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SCRIPT = join(REPO, "scripts/ci/agent-check-android.sh");
 const FETCH = join(REPO, ".github/actions/android-core/fetch.sh");
-const CORE = "packages/mobile-core/android/core";
+const CORE = "mobile/core/android/core";
 const bash = { skip: process.platform === "win32" && "drives bash scripts" };
 const read = (path) => readFileSync(join(REPO, path), "utf8");
 const steps = (file, job) => YAML.parse(read(`.github/workflows/${file}`)).jobs[job].steps;

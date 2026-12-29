@@ -129,8 +129,8 @@ or calls a script other than its reviewed entry point.
 `.github/workflows/land-tables.yml` (`.github/land/engine-tables.cjs`) checks every head of a PR from an
 `engine-tables/<run>` branch of this repository and adds `land` once all of this holds:
 
-- the diff changes only the four `packages/ardiacore/prebuilt-engines*.tsv` tables and
-  `scripts/windows/engine/prebuilt.json`, and GitHub listed as many files as the PR says it changes;
+- the diff changes only the four `engine/prebuilt/*.tsv` tables and
+  `engine/windows/prebuilt.json`, and GitHub listed as many files as the PR says it changes;
 - a table only gains rows, each for a key it doesn't have yet. The Windows pin moves to a new key whose source commit
   comes after the old one, with the Chromium version that commit builds;
 - each row's release is a prerelease that Engine CI published from a commit on `main`, and its archive has the name and
@@ -159,7 +159,7 @@ description re-checks it. A file list GitHub can't page to the end (no cursor, a
 changed total count) waits instead of passing.
 
 - **UI files.** `crates/ardia-ui/src/**` and `crates/ardia-theme/src/**` Rust;
-  `apps/iphone` and `apps/android` source, layouts and images; `apps/site/src/**` pages, components,
+  `apps/ios` and `apps/android` source, layouts and images; `apps/site/src/**` pages, components,
   styles, scripts and assets; `packages/shaders` `src` (except generated native types), `assets` and `windows`
   source, pages and images. Android XML counts only under UI resource directories (`res/layout*`, `drawable*`,
   `values*`, `color*`, `anim*`, `menu*`, `navigation*`, `mipmap*`, `font*`). Tests and snapshots never

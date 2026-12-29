@@ -6,7 +6,7 @@ trap 'rm -rf "$root"' EXIT
 export HOME="$root/home" TMPDIR="$root/temp files/" CARGO_TARGET_DIR="$root/target"
 export PATH="$root/bin:$PATH"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-package="$root/packages/mobile-core"
+package="$root/mobile/core"
 framework="$package/ArdiaMobileFFI.xcframework"
 build="$root/scripts/mobile/build-core.sh"
 mkdir -p "$root/bin" "$root/scripts/mobile" "$root/scripts/lib" "$TMPDIR" "$package" "$CARGO_TARGET_DIR/debug"

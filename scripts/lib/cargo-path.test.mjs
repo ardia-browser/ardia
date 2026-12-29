@@ -246,11 +246,11 @@ function runIn(dir, script, args, env) {
   return spawnSync(path.join(dir, script), args, { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
 }
 
-test("apps/iphone/scripts/release-ios refuses to archive while scripts/lib/cargo-path.sh has uncommitted changes", () => {
+test("apps/ios/scripts/release-ios refuses to archive while scripts/lib/cargo-path.sh has uncommitted changes", () => {
   const { env } = sandbox("release-ios", { overrides: { uname: "echo Darwin", xcodebuild: "exit 0" } });
-  const dir = miniRepo("release-ios-tree", { copy: ["apps/iphone/scripts/release-ios", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh", "version.env"] });
+  const dir = miniRepo("release-ios-tree", { copy: ["apps/ios/scripts/release-ios", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh", "version.env"] });
   touchHelper(dir);
-  const result = runIn(dir, "apps/iphone/scripts/release-ios", ["1", "--unsigned"], env);
+  const result = runIn(dir, "apps/ios/scripts/release-ios", ["1", "--unsigned"], env);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /the native tree has uncommitted changes, commit them first: scripts\/lib\/cargo-path\.sh/);
 });
@@ -291,7 +291,7 @@ test("scripts/mobile/build-android-core.sh's source hash changes when scripts/li
   fs.writeFileSync(path.join(rust, "cargo"), '#!/bin/bash\n[ "$1" = tree ] && echo "ardia-mobile v0.1.0 ($PWD/crates/ardia-mobile)"\nexit 0\n', { mode: 0o755 });
   const dir = miniRepo("android-tree", {
     git: false,
-    copy: ["scripts/mobile/build-android-core.sh", "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "packages/mobile-core/android/core.properties", "packages/mobile-core/android/uniffi.toml"],
+    copy: ["scripts/mobile/build-android-core.sh", "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "mobile/core/android/core.properties", "mobile/core/android/uniffi.toml"],
     write: { "Cargo.toml": "", "Cargo.lock": "", "rust-toolchain.toml": "", "crates/ardia-mobile/src/lib.rs": "" },
   });
   const hash = () => {
@@ -415,10 +415,10 @@ test("scripts/mobile/build-android-core.sh hashes and builds with the pinned rus
   const toolchain = pinnedToolchain(base);
   const dir = miniRepo("android-pinned-tree", {
     git: false,
-    copy: ["scripts/mobile/build-android-core.sh", "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "packages/mobile-core/android/core.properties", "packages/mobile-core/android/uniffi.toml"],
+    copy: ["scripts/mobile/build-android-core.sh", "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "mobile/core/android/core.properties", "mobile/core/android/uniffi.toml"],
     write: { "Cargo.toml": "", "Cargo.lock": "", "rust-toolchain.toml": "", "crates/ardia-mobile/src/lib.rs": "" },
   });
-  const ndkVersion = fs.readFileSync(path.join(dir, "packages/mobile-core/android/core.properties"), "utf8").match(/^ndkVersion=(.+)$/m)[1];
+  const ndkVersion = fs.readFileSync(path.join(dir, "mobile/core/android/core.properties"), "utf8").match(/^ndkVersion=(.+)$/m)[1];
   const ndk = fakeNdk(path.join(base, "ndk", ndkVersion), ndkVersion, process.platform === "darwin" ? "darwin-x86_64" : "linux-x86_64");
   const runEnv = { ...env, PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, CARGO_TARGET_DIR: path.join(base, "target"), RUST_TOOLCHAIN_RETRY_DELAYS: "" };
   const hashed = runIn(dir, "scripts/mobile/build-android-core.sh", ["--print-hash"], runEnv);
@@ -448,7 +448,7 @@ test("scripts/build/linux/update-verify.sh builds with the pinned rustup toolcha
 });
 
 test("scripts/mobile/phonon/build-phonon-android builds with Rust's pinned rustup cargo over a standalone cargo earlier on PATH", () => {
-  const revision = fs.readFileSync(path.join(repo, "packages/phone/ios/ArdiaTalk/Package.resolved"), "utf8").match(/"revision" *: *"([0-9a-f]{40})"/)[1];
+  const revision = fs.readFileSync(path.join(repo, "mobile/shared/ios/ArdiaTalk/Package.resolved"), "utf8").match(/"revision" *: *"([0-9a-f]{40})"/)[1];
   const phonon = fs.readFileSync(path.join(repo, "scripts/mobile/phonon/build-phonon-android"), "utf8");
   const headerSha = phonon.match(/^headerSha=([0-9a-f]{64})$/m)[1];
   const ndkVersion = phonon.match(/^ndkVersion=(.+)$/m)[1];

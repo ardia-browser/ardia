@@ -1,12 +1,12 @@
 #!/bin/bash
-# Builds the iPhone Rust core into packages/mobile-core/ArdiaMobileFFI.xcframework and regenerates the Swift bindings.
+# Builds the iPhone Rust core into mobile/core/ArdiaMobileFFI.xcframework and regenerates the Swift bindings.
 # Usage: scripts/mobile/build-core.sh [--force] [--device-only|--sim-only] [--profile <name>] [--check|--print-hash]
 # Honors CARGO_TARGET_DIR, ARDIA_MOBILE_PROFILE, ARDIA_MOBILE_SIM_ONLY and TMPDIR. Skips the build when no input changed since the last run.
 # --check builds nothing and fails when the XCFramework is missing or older than the Rust inputs.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-package="$root/packages/mobile-core"
+package="$root/mobile/core"
 force=0
 check=0
 print_hash=0
@@ -57,7 +57,7 @@ framework="$package/ArdiaMobileFFI.xcframework"
 generated="$package/Sources/ArdiaMobile/ArdiaMobile.swift"
 
 inputs_hash() {
-  local omnibox_inputs=(packages/core/src/tlds.ts packages/core/src/bangList.json) rustc_version
+  local omnibox_inputs=(spec/data/tlds.ts spec/data/bangList.json) rustc_version
   cd "$root"
   rustc_version=$(ardia_rustc_version) || return 1
   {

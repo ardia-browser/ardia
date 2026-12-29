@@ -71,12 +71,12 @@ const HEAVY_SECONDS = {
   "scripts/dev/agent/kill-while-deleting.test.mjs": 29,
   "scripts/release/appcast.test.mjs": 26,
   "scripts/release/publish.test.mjs": 26,
-  "scripts/engine/fetch-ci-engine.test.mjs": 22,
+  "engine/scripts/fetch-ci-engine.test.mjs": 22,
   "engine/engine-key.test.mjs": 20,
   "scripts/ci/linux-fixture-scope.test.mjs": 18,
   "tools/checks/gpui-invariants.test.mjs": 18,
   "scripts/build/linux/smoke-gpui.test.mjs": 18,
-  "packages/ardiacore/tests/ubo-ad-shield.test.mjs": 17,
+  "engine/tests/ubo-ad-shield.test.mjs": 17,
   "scripts/find-replace-page.test.mjs": 17,
   "scripts/build/linux/smoke-gpui-record.test.mjs": 17,
   "scripts/release/preflight.test.mjs": 17,
@@ -89,8 +89,8 @@ const HEAVY_SECONDS = {
   "scripts/release/smoke-harness.test.mjs": 12,
   "scripts/perf/desktop/processes.test.mjs": 11,
   "scripts/lib/cargo-path.test.mjs": 11,
-  "packages/ardiacore/tests/ubo-dom-watcher.test.mjs": 10,
-  "packages/ardiacore/tests/ubo-hiding-cleanup.test.mjs": 10,
+  "engine/tests/ubo-dom-watcher.test.mjs": 10,
+  "engine/tests/ubo-hiding-cleanup.test.mjs": 10,
   "scripts/dev/agent/run-download.test.mjs": 10,
   "scripts/build/build-gpui-macos-engine-fallback.test.mjs": 9,
   "scripts/lib/worktree-deps.test.mjs": 9,
@@ -101,37 +101,37 @@ const HEAVY_SECONDS = {
   "scripts/dev/agent/deadline.test.mjs": 8,
   "scripts/dev/agent/guard-git.test.mjs": 8,
   "scripts/dev/agent/locked.test.mjs": 8,
-  "packages/ardiacore/tests/mac-crash-guards-wiring.test.mjs": 7,
+  "engine/tests/mac-crash-guards-wiring.test.mjs": 7,
   "scripts/dev/agent/disk-guard.test.mjs": 7,
   "tools/checks/lint-render-reach.test.mjs": 7,
   "scripts/release/artifact-entry-fetch.test.mjs": 7,
-  "packages/ardiacore/tests/engine-match.test.mjs": 6,
+  "engine/tests/engine-match.test.mjs": 6,
   "scripts/dev/agent/ci-status.test.mjs": 6,
   "scripts/dev/agent/film-flow-windows.test.mjs": 6,
   "scripts/dev/agent/film-gnome.test.mjs": 6,
   "scripts/dev/agent/run-revert.test.mjs": 6,
   "scripts/dev/symbolicate-crash.test.mjs": 6,
   "scripts/dev/verify-packaged-features.test.mjs": 6,
-  "packages/ardiacore/tests/ubo-my-filters.test.mjs": 5,
+  "engine/tests/ubo-my-filters.test.mjs": 5,
   "scripts/dev/agent/guard-kill.test.mjs": 5,
   "scripts/dev/agent/land.test.mjs": 5,
   "scripts/dev/agent/pick-host.test.mjs": 5,
   "scripts/build/linux/smoke-logout.test.mjs": 5,
   "scripts/release/update-tap.test.mjs": 5,
-  "packages/ardiacore/tests/fullscreen-own-capture-wiring.test.mjs": 4,
+  "engine/tests/fullscreen-own-capture-wiring.test.mjs": 4,
   "scripts/dev/agent/ci-status-heads.test.mjs": 4,
   "scripts/build/gpui-checks-touched.test.mjs": 4,
   "scripts/release/intel-workflow.test.mjs": 4,
   "scripts/release/nightly.test.mjs": 4,
   "scripts/release/site-version.test.mjs": 4,
-  "packages/ardiacore/tests/ubo-compiled-lists.test.mjs": 3,
+  "engine/tests/ubo-compiled-lists.test.mjs": 3,
   "scripts/dev/agent/ci-status-limits.test.mjs": 3,
   "scripts/dev/agent/engine-build.test.mjs": 3,
   "scripts/dev/agent/fetch-ci.test.mjs": 3,
   "scripts/dev/agent/film-flow.test.mjs": 3,
   "scripts/perf/desktop/bench-sweep.test.mjs": 3,
   "scripts/ci/kani.test.mjs": 3,
-  "scripts/engine/upstream-pins.test.mjs": 3,
+  "engine/scripts/upstream-pins.test.mjs": 3,
   "scripts/build/linux/ardia-launch.test.mjs": 3,
   "scripts/build/linux/browser-slot.test.mjs": 3,
   "scripts/build/linux/location-check.test.mjs": 3,
@@ -285,7 +285,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
     if (ENTRY_GUARDS_SCAN_PATTERN.test(file)) selected.add("scripts/lib/entry-guards.test.mjs");
     if (CONTROL_START_SCAN_PATTERN.test(file)) selected.add("scripts/lib/control-start.test.mjs");
     if (END_GROUP_SCAN_PATTERN.test(file)) selected.add("scripts/lib/end-group.test.mjs");
-    if (runsPython(file, textOf)) selected.add("scripts/engine/fetch-ci-engine.test.mjs");
+    if (runsPython(file, textOf)) selected.add("engine/scripts/fetch-ci-engine.test.mjs");
     for (const [testFile, paths] of SCANNED_PATHS) if (paths.test(file)) selected.add(testFile);
     for (const [testFile, [paths, text, { skipsBinary = false } = {}]] of SCANNED_TEXT) {
       if (!paths.test(file)) continue;
@@ -306,25 +306,25 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
       }
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");
-      selected.add("scripts/engine/op-coverage.test.mjs");
+      selected.add("engine/scripts/op-coverage.test.mjs");
       selected.add("tools/checks/security/boundaries.test.mjs");
       if (UBO_SOURCE_PATTERN.test(file)) {
-        selected.add("packages/ardiacore/tests/ubo-*.test.mjs");
+        selected.add("engine/tests/ubo-*.test.mjs");
       }
-    } else if (file.startsWith("engine/") || file.startsWith("crates/ardia-app/assets/offline-game") || file.startsWith("packages/ardiacore/")) {
+    } else if (file.startsWith("engine/") || file.startsWith("crates/ardia-app/assets/offline-game") || file.startsWith("engine/")) {
       selected.add("engine/*.test.mjs");
-      selected.add("packages/ardiacore/tests/*.test.mjs");
-      selected.add("scripts/engine/*.test.mjs");
+      selected.add("engine/tests/*.test.mjs");
+      selected.add("engine/scripts/*.test.mjs");
       selected.add("tools/checks/gpui-invariants.test.mjs");
       selected.add("scripts/ci/workflow-paths.test.mjs");
       selected.add("scripts/ci/engine-trust.test.mjs");
-      selected.add("scripts/windows/engine/tests/*.test.mjs");
+      selected.add("engine/windows/tests/*.test.mjs");
       selected.add("scripts/build/build-gpui-macos*.test.mjs");
       selected.add("scripts/release/engine-checks.test.mjs");
       selected.add("scripts/release/shipped-engine.test.mjs");
       selected.add("tools/checks/security/boundaries.test.mjs");
     } else if (file.startsWith("packages/")) {
-      selected.add("packages/ardiacore/tests/*.test.mjs");
+      selected.add("engine/tests/*.test.mjs");
       selected.add("tools/checks/gpui-invariants.test.mjs");
       selected.add("scripts/ci/workflow-paths.test.mjs");
       selected.add("scripts/ci/parity-tests.test.mjs");
@@ -349,7 +349,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
     } else if (file.startsWith("spec/data/official-plugins") || file.startsWith("tools/checks/security/")) {
       if (file === "spec/data/official-plugins.json") selected.add("apps/docs/scripts/cli-examples.test.mjs");
       selected.add("tools/checks/security/boundaries.test.mjs");
-      selected.add("packages/ardiacore/tests/*.test.mjs");
+      selected.add("engine/tests/*.test.mjs");
       selected.add("scripts/release/official-plugins.test.mjs");
       selected.add("scripts/release/official-signatures.test.mjs");
       selected.add("tools/checks/gpui-invariants.test.mjs");
@@ -361,7 +361,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
     } else if (SCANNED_ONLY_APP_PATTERN.test(file)) {
       continue;
     } else if (file.startsWith("extras/")) {
-      selected.add("extras/raycast-ardia/src/scripts.test.ts");
+      selected.add("integrations/raycast/src/scripts.test.ts");
       selected.add("tools/checks/gpui-invariants.test.mjs");
     } else if (DOT_CONFIG_PATTERN.test(file)) {
       selected.add("scripts/ci/*.test.mjs");

@@ -5,12 +5,12 @@ import { fileURLToPath } from "node:url";
 
 export const REPO = fileURLToPath(new URL("../../", import.meta.url));
 export const SUITES = [
-  "engine/ardiacore-linux/tests",
+  "engine/linux/tests",
   "engine/patches/build/tests",
   "engine/chromium/src/chrome/browser/ardia/tests",
-  "engine/ardiacore-desktop/tests",
+  "engine/desktop/tests",
 ];
-export const DIRECT_ENTRIES = ["engine/ardiacore-linux/tests/bootstrap.test.mjs"];
+export const DIRECT_ENTRIES = ["engine/linux/tests/bootstrap.test.mjs"];
 export const SCOPABLE_EXACT_FILES = new Set([
   "scripts/build/linux/linux-port.md",
   "spec/engine/build.md",
@@ -93,7 +93,7 @@ const globPattern = (glob) =>
 export const triggered = (globs, path) => globs.findLast((glob) => globPattern(glob.replace(/^!/, "")).test(path))?.startsWith("!") === false;
 
 export const editsEngine = (paths, globs) =>
-  paths.some((path) => /^engine\/ardiacore-(linux|desktop)\/.*(?<!\.md)$/.test(path) && triggered(globs, path));
+  paths.some((path) => /^engine\/(linux|desktop)\/.*(?<!\.md)$/.test(path) && triggered(globs, path));
 
 const isSuiteEntry = (path, files) =>
   SUITES.includes(posix.dirname(path)) && isEntry(path) && files.has(path);

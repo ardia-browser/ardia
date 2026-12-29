@@ -13,5 +13,5 @@ test("the Mac engine reports every page event that Linux and Windows report (#17
   const sent = arms.filter((arm) => sources.includes(`@${arm.match(/^"\w+"/)[0]}`));
   const missing = [...elsewhere].filter((event) => !sent.some((arm) => new RegExp(`EngineEvent::${event}\\b`).test(arm)));
   assert.deepEqual(missing, [], "send it from the Mac bridge and decode it in decode_bridge_value");
-  assert.match(read("engine/ardiacore/src/ardia/core/ac_tab_bridge.mm"), /notify:@selector\(tabDidShowQuestion:\)/, "the engine says when a page asks");
+  assert.match(read("engine/core/src/ardia/core/ac_tab_bridge.mm"), /notify:@selector\(tabDidShowQuestion:\)/, "the engine says when a page asks");
 });

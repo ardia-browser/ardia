@@ -90,10 +90,10 @@ test("platform defaults consume the generated tokens", () => {
     assert.ok(palette.includes(`destructive: shared::DESTRUCTIVE_${mode},`));
   }
   assert.ok(read("crates/ardia-theme/src/tokens/space.rs").includes("pub use super::shared::space::*;"));
-  const swift = read("apps/iphone/ArdiaUI/Sources/ArdiaDesign/Color/ColorRoles.swift");
+  const swift = read("apps/ios/ArdiaUI/Sources/ArdiaDesign/Color/ColorRoles.swift");
   assert.ok(swift.includes("let formAccent = SharedColors.formAccent"));
   assert.ok(swift.includes("let notSecure = SharedColors.destructive"));
-  const kotlin = read("packages/phone/android/ardia-design/src/main/java/com/ardia/design/Tokens.kt");
+  const kotlin = read("mobile/shared/android/design/src/main/java/com/ardia/design/Tokens.kt");
   assert.ok(kotlin.includes("val formAccent = SharedColors.formAccent"));
   assert.ok(kotlin.includes("val red = SharedColors.destructive"));
   const css = read("apps/site/src/styles/global.css");

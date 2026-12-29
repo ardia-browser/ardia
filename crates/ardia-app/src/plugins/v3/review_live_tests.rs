@@ -78,7 +78,7 @@ fn a_late_webkit_update_from_a_retired_instance_is_ignored() {
 
 fn kitchen_themes() -> PluginThemes {
     let manifest =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extras/plugins/kitchen-sink/plugin.json");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/kitchen-sink/plugin.json");
     let parsed = super::manifest::parse(&std::fs::read_to_string(manifest).unwrap())
         .expect("the kitchen sink manifest parses");
     PluginThemes::from_contributions(&parsed.contributions.themes)

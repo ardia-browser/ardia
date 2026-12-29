@@ -48,7 +48,7 @@ Options:
   --arch <arm64|x86_64>
                        The Mac CPU to build for (default: $ARDIA_ARCH, else this Mac's own build). x86_64
                        builds the Rust binaries with --target x86_64-apple-darwin (rustup adds the target),
-                       bundles the Intel engine from packages/ardiacore/prebuilt-engines-mac-x64.tsv
+                       bundles the Intel engine from engine/prebuilt/macos-x64.tsv
                        (ArdiaCore-<key:12>-mac-x64.tar.xz; with --local-engine out/Release_GN_x64) and checks
                        that every binary it bundles has an x86_64 slice
   --runtime-shaders    Build GPUI's Metal shaders at run time (--features <dep>/runtime_shaders), for a Mac
@@ -114,7 +114,7 @@ Environment:
                        Seconds the gh fallback may take to download the engine after curl fails (default 1800)
 
 The prebuilt engine is the row for the engine key (engine/engine-key.sh --platform macos) in
-packages/ardiacore/prebuilt-engines.tsv, read from the commit, then the working tree, then
+engine/prebuilt/macos-arm64.tsv, read from the commit, then the working tree, then
 origin/main, then GitHub's main. It is downloaded once from its release, checked against its
 SHA-256 and kept in ARDIA_ENGINE_CACHE/<key:12>. When no engine is published for the key, or it can't be
 downloaded, a debug dev build bundles the newest complete engine in ARDIA_ENGINE_CACHE for its CPU instead,
@@ -315,8 +315,8 @@ default_framework="$HOME/chromium-build/chromium_git/chromium/src/out/Release_GN
 engine_cache="${ARDIA_ENGINE_CACHE:-$HOME/Library/Caches/ardia-engines}"
 engine_cache_suffix="$(engine_cpu_suffix "$engine_cpu")"
 prebuilt_repo="${ARDIACORE_PREBUILT_REPO:-ardia-browser/ardia}"
-prebuilt_table="packages/ardiacore/$(mac_engine_table "${arch:-arm64}")"
-public_header="engine/ardiacore/src/ardia/core/public/ArdiaCore.h"
+prebuilt_table="engine/prebuilt/$(mac_engine_table "${arch:-arm64}")"
+public_header="engine/core/src/ardia/core/public/ArdiaCore.h"
 app_header="${ARDIACORE_HEADER_DIR:-$repo/${public_header%/*}}/ArdiaCore.h"
 
 prebuilt_row() {
@@ -412,7 +412,7 @@ fetch_engine_header() {
   local dir="$1" ref="$2" partial
   [[ -n "$ref" ]] || return 1
   partial="$(mktemp "$dir/.header.XXXXXX")" || return 1
-  if git -C "$repo" show "$ref:$public_header" >"$partial" 2>/dev/null || curl -fsSL --retry 2 --connect-timeout 5 --max-time 20 -o "$partial" \
+  if git -C "$repo" show "$ref:$public_header" >"$partial" 2>/dev/null || git -C "$repo" show "$ref:engine/ardiacore/src/ardia/core/public/ArdiaCore.h" >"$partial" 2>/dev/null || curl -fsSL --retry 2 --connect-timeout 5 --max-time 20 -o "$partial" \
     "https://raw.githubusercontent.com/$prebuilt_repo/$ref/$public_header"; then
     mv -f "$partial" "$dir/ArdiaCore.h" && return 0
   fi
@@ -460,7 +460,7 @@ header_problem() {
 }
 
 header_advice="The app crashes when an engine makes a call it doesn't have. Build the engine and pass --local-engine, \
-pass --framework <path> (scripts/engine/fetch-ci-engine.sh downloads one Engine CI built), or check out a commit with a published engine. \
+pass --framework <path> (engine/scripts/fetch-ci-engine.sh downloads one Engine CI built), or check out a commit with a published engine. \
 ARDIACORE_ALLOW_PUBLIC_MISMATCH=1 bundles it anyway"
 
 require_engine_header() {

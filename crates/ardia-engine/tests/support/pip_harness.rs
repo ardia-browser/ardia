@@ -26,7 +26,7 @@ fn build(scratch: &Path, executable: &Path, test_source: &str) -> Output {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let headers = std::env::var_os("ARDIACORE_HEADER_DIR")
         .map(|path| std::path::absolute(path).expect("headers path"))
-        .unwrap_or_else(|| manifest.join("../../engine/ardiacore/src/ardia/core/public"));
+        .unwrap_or_else(|| manifest.join("../../engine/core/src/ardia/core/public"));
     let pip = manifest.join("src/macos/pip");
     let mut sources: Vec<_> = std::fs::read_dir(&pip)
         .expect("pip sources")

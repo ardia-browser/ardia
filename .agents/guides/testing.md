@@ -1,8 +1,8 @@
 # Testing
 
 `pnpm test` at the root runs every workspace package's tests through Turbo, then the root's own `node --test` (`test:root`
-in `package.json`) over `extras/raycast-ardia/src/scripts.test.ts`, `scripts/**/*.test.mjs`, `engine/*.test.mjs`,
-`packages/ardiacore/tests/*.test.mjs`, `apps/site/src/**/*.test.ts`, `apps/docs/scripts/*.test.mjs` and
+in `package.json`) over `integrations/raycast/src/scripts.test.ts`, `scripts/**/*.test.mjs`, `engine/*.test.mjs`,
+`engine/tests/*.test.mjs`, `apps/site/src/**/*.test.ts`, `apps/docs/scripts/*.test.mjs` and
 `tools/checks/security/boundaries.test.mjs`. Turbo caches the results; a cold run spends most of its time in `swift test`'s
 first build. Each area also runs on its own:
 
@@ -11,11 +11,11 @@ first build. Each area also runs on its own:
 | `crates/` (GPUI desktop) | `scripts/build/gpui-checks.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/gpui-checks.md`) |
 | Conventions & invariants | `node tools/checks/conventions/conventions.test.mjs` and `node --test tools/checks/gpui-invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/conventions.yml`). A new GPUI check goes in its own file in `tools/checks/invariants/`; the command above finds it, and `scripts/lib/gpui-source.mjs` has the shared helpers |
 | Verus proofs (PDD Kit) | `pdd-kit tool verus trust --crate crates/ardia-sync-merge` | Verifies each crate with `[package.metadata.verus]`, its SPOTs and refuted twins, and requires a justified trust account (`.agents/guides/formal-verification.md`, `.github/workflows/verus.yml`) |
-| `packages/core` | `pnpm --filter @ardia/core test` | `src/**/*.test.ts` |
+| `spec/data` | `pnpm run test:portable:packages` | Shared data and Android release tests |
 | `packages/sync` | `pnpm --filter @ardia/sync test` | `swift test`, `node --test`, then the rename's launch migration end to end (`packages/sync/scripts/legacy-migration-e2e.mjs`) |
 | `packages/shaders` | `node packages/shaders/scripts/meadow.mjs --check` | Generated meadow shader check |
-| `packages/ardiacore` | `node --test "packages/ardiacore/tests/*.test.mjs"` | Engine wiring, uBlock Origin filters/scriptlets and Chromium helper tests |
-| `extras/raycast-ardia` | `node --test extras/raycast-ardia/src/scripts.test.ts` | AppleScript quoting and parsing |
+| `engine` | `node --test "engine/tests/*.test.mjs"` | Engine wiring, uBlock Origin filters/scriptlets and Chromium helper tests |
+| `integrations/raycast` | `node --test integrations/raycast/src/scripts.test.ts` | AppleScript quoting and parsing |
 
 End-to-end checks need a built app and are run by hand. Checks written in Node start their hidden instances through
 `scripts/lib/instance.mjs`.
@@ -39,7 +39,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 - `checks.yml` starts only on the paths one of its jobs reads. The `which checks run` job uses a local Git diff
   against the merge commit’s first parent on PRs and the previous tip on pushes. It selects `typecheck and tests`
   for workspace packages and `repository, vouch and stale tests` (`test:root`) for `scripts/`, `engine/`, `.github/`,
-  `.agents/`, `packaging/`, `packages/ardiacore/tests/`, the site, the release notes, `spec/dia-parity.md` and any test file
+  `.agents/`, `packaging/`, `engine/tests/`, the site, the release notes, `spec/dia-parity.md` and any test file
   (for the promises lock and the parity citations). Changes to `apps/docs/` also run the docs upload check.
   Every job runs if the diff is unavailable, the second parent differs from the PR head, a push is forced, a PR
   has at least 3,000 files, or `which checks run` fails. `scripts/ci/workflow-paths.test.mjs` keeps the
@@ -104,7 +104,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `expiring-skips.yml` runs its expiry part every Monday and lists skips past their date, as warnings, in the run's
   summary.
 - `conventions.yml` starts its test files through `node scripts/ci/select-root-tests.mjs --files …`, which stops a file after 120 s and names the test and the processes that were still running (#19050). `node --test` prints nothing about a file that hangs, and `--test-timeout` can't stop a test that waits in `spawnSync`.
-- **`process.exit()` can freeze Node 24 for good** (nodejs/node#66171, not in a Node 24 release up to 24.24.0): it waits for V8's compile threads while one of them waits for the main thread. A script that CI or a release waits for sets `process.exitCode` and lets Node end by itself; `apps/iphone/scripts/asc.mjs` throws `Ended` for that (#19050).
+- **`process.exit()` can freeze Node 24 for good** (nodejs/node#66171, not in a Node 24 release up to 24.24.0): it waits for V8's compile threads while one of them waits for the main thread. A script that CI or a release waits for sets `process.exitCode` and lets Node end by itself; `apps/ios/scripts/asc.mjs` throws `Ended` for that (#19050).
 - CI runs short jobs on GitHub's runners and heavy ones on Blacksmith; the [runner guide](ci-runners.md) lists which.
   On fresh Mac releases, `gpui-smoke`, `gpui-smoke-rn` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
   Sparkle updates on `macos-26`. Both `gpui-update-smoke` and `publish` require that feed.
@@ -146,7 +146,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 ## iPhone password filling
 
 Use a scratch sync chain and a development or simulator build made by
-Build and run `apps/iphone` on a Mac simulator (`apps/iphone/AGENTS.md`). Enable simulated
+Build and run `apps/ios` on a Mac simulator (`apps/ios/AGENTS.md`). Enable simulated
 Face ID through the device session, then turn on Settings › Passwords › Fill Passwords from Your Mac. Leave the
 system's AutoFill providers off: the app's page-menu action must work without the old credential-provider route.
 Keep all fixture data, recordings and build output in the task's temporary directory.
@@ -276,8 +276,7 @@ and filming rules, and `.agents/guides/conventions.md` › Environment variables
   `bundledPlugins`): on macOS a test instance links built-in plugins' programs only into `cliBinDir`, takes its program
   registry from the bundled manifests' `claim`s, and adopts an old install only from `cliHome`, so it never touches the
   real home; give it the plugin folder with `ARDIA_TEST bundledPlugins=<dir>`
-  (`scripts/release/official-plugins.py bundle <dir>` for the pinned ones, or `plugins/cli/build.sh <dir>` in
-  ardia-browser/plugins for a local one), since a Debug build bundles none. On Linux a test instance installs or
+  (`scripts/release/official-plugins.py bundle <dir>` for the pinned ones, or `plugins/cli/build.sh <dir>` for a local one), since a Debug build bundles none. On Linux a test instance installs or
   upgrades only with the first two set. Its `--remote-debugging-port` makes the "Let the ardia command control Ardia"
   setting stand aside; test that setting in an instance launched without one.
 
@@ -317,7 +316,7 @@ High-value regression tests guard data loss, privacy, security boundaries and st
 | `crates/ardia-omnibox/tests/safety_corpus.rs` | Shared hostile inputs (`tools/checks/security/security-testing.md`) against addresses from outside the app and file names |
 | `tools/checks/conventions/conventions.test.mjs`, `tools/checks/gpui-invariants.test.mjs` | Repository-wide conventions, agent-doc path check, dated skips and GPUI/Rust static invariants |
 | `crates/ardia-omnibox` (`tests/old_app_cases.json` holds the old app's cases) | URL fixup, IDN homograph protection, tracking-parameter stripping and omnibox suggestion ranking |
-| `extras/raycast-ardia` | AppleScript quoting and profile matching |
+| `integrations/raycast` | AppleScript quoting and profile matching |
 
 Every `cargo nextest run` in a workflow passes `--profile ci` from the root `.config/nextest.toml` (jobs in
 `packages/core-rs` add `--config-file ../../.config/nextest.toml`). That profile reports a test after each 60 s,
@@ -423,8 +422,8 @@ everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS`
 
 `kani.yml` and `linux-engine-fixtures.yml` follow the same rules through `scripts/ci/matrix-reuse.mjs`, which takes passed jobs
 out of the matrix. Kani drops each job on its own. Fixture shards are dropped together or not at all, since which test runs in
-which shard depends on the number of shards. A pull request that edits `engine/ardiacore-linux/` or the
-`engine/ardiacore-desktop/` it shares with Windows, other than a `.md`, and can't be scoped to a few fixtures runs them all
+which shard depends on the number of shards. A pull request that edits `engine/linux/` or the
+`engine/desktop/` it shares with Windows, other than a `.md`, and can't be scoped to a few fixtures runs them all
 at once: a fixture that slices the text of such a file breaks with it (#18667, #18697). Any other change that can't be scoped,
 also elsewhere in `engine/`, waits for `land` or `full-ci`, which then runs them all.
 

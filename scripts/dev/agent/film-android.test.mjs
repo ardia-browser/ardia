@@ -98,7 +98,7 @@ print(Fake().step("hold", "Bob", None) if setattr(film.time, "sleep", lambda _: 
 test("the runner's half refuses any machine but a GitHub-hosted runner and changes nothing there", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "film-android-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const files = ["scripts/dev/agent/film-android", "scripts/dev/agent/film-android-prepare.kt", "apps/android/app/build.gradle.kts", "packages/mobile-core/android/core.properties"];
+  const files = ["scripts/dev/agent/film-android", "scripts/dev/agent/film-android-prepare.kt", "apps/android/app/build.gradle.kts", "mobile/core/android/core.properties"];
   for (const file of files) cpSync(join(root, file), join(dir, file));
   mkdirSync(join(dir, "target/film-android"), { recursive: true });
   writeFileSync(join(dir, "target/film-android/kept.mp4"), "an earlier recording");

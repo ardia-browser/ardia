@@ -110,22 +110,22 @@ class IpcFrameTests(unittest.TestCase):
 
 class OutOfProcessSwitchTests(unittest.TestCase):
     def test_the_socket_leaves_stdin_before_chromium_starts_a_child(self):
-        mac = (REPO / "engine/ardiacore/src/ardia/core/ac_main_delegate.cc").read_text()
+        mac = (REPO / "engine/core/src/ardia/core/ac_main_delegate.cc").read_text()
         startup = mac.split("ACMainDelegate::BasicStartupComplete() {", 1)[1].split("\n}\n", 1)[0]
         steps = ['KeepRealProfileClosed(command_line, "at startup");', "if (OutOfProcessEngine()) {\n      ardia::ipc::HoldShellSocket();",
                  "ChromeMainDelegate::BasicStartupComplete()"]
         self.assertEqual(sorted(steps, key=startup.index), steps)
-        linux = (REPO / "engine/ardiacore-linux/src/ardia/core/ac_launch_switches_linux.cc").read_text()
+        linux = (REPO / "engine/linux/src/ardia/core/ac_launch_switches_linux.cc").read_text()
         launch = linux.split("void InitializeLinuxLaunchConfig() {", 1)[1].split("\n}\n", 1)[0]
         steps = ["HasSwitch(switches::kProcessType)", "if (OutOfProcessEngine()) {\n    ardia::ipc::HoldShellSocket();", "base::CommandLine::ForCurrentProcess()"]
         self.assertEqual(sorted(steps, key=launch.index), steps)
 
     def test_the_switch_is_stripped_wherever_a_real_profile_is_guarded(self):
-        for path in ("engine/ardiacore/src/ardia/core/ac_main_delegate.cc", "scripts/windows/engine/src/ardia/win/main.cc"):
+        for path in ("engine/core/src/ardia/core/ac_main_delegate.cc", "engine/windows/src/ardia/win/main.cc"):
             source = (REPO / path).read_text()
             listed = source.split("kSwitchesThatOpenTheProfile[] = {", 1)[1].split("};", 1)[0]
             self.assertIn('"ardia-out-of-process-engine"', listed, path)
-        switches = (REPO / "engine/ardiacore/src/ardia/core/ac_launch_switches.h").read_text()
+        switches = (REPO / "engine/core/src/ardia/core/ac_launch_switches.h").read_text()
         self.assertRegex(switches, r'kOutOfProcessEngineSwitch\[\] =\s*"ardia-out-of-process-engine";')
 
 

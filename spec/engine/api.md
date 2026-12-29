@@ -4,7 +4,7 @@ The GPUI app (`crates/ardia-app`) drives Chromium through one C table, `ArdiaEng
 The canonical header is [`crates/ardia-engine/include/ardia_engine_api.h`](../../crates/ardia-engine/include/ardia_engine_api.h);
 its Rust mirror is `crates/ardia-engine/src/engine_api.rs`. The header lives in the crate, not under `engine/`, so
 changing it never moves an engine key; an engine copies it when it builds against a new version
-(`scripts/windows/engine/inputs/EngineApi.h` on Windows, its Linux twin under `engine/ardiacore-linux`).
+(`engine/windows/inputs/EngineApi.h` on Windows, its Linux twin under `engine/linux`).
 
 macOS keeps its own bridge (`crates/ardia-engine/src/macos/bridge.h`), but this API is shaped after it: the same
 process model, the same JSON `op` payloads, the same event names. A command or event that exists on the Mac means
@@ -21,7 +21,7 @@ GPUI runs attached to Chromium's message pump instead of running its own loop (o
 | | Windows | Linux |
 |---|---|---|
 | App library | `ArdiaApp.dll` beside `Ardia.exe` | `libardia_app.so` beside `ardia` |
-| Loaded by | `LoadLibraryExW` in `PostBrowserStart` (`scripts/windows/engine/src/ardia/win/main.cc`, `StartApp`) | `dlopen(RTLD_NOW \| RTLD_LOCAL)` at the same point (new) |
+| Loaded by | `LoadLibraryExW` in `PostBrowserStart` (`engine/windows/src/ardia/win/main.cc`, `StartApp`) | `dlopen(RTLD_NOW \| RTLD_LOCAL)` at the same point (new) |
 | Pump | `MessagePumpForUI`; Win32 messages reach the app through `ArdiaAppPreTranslateMessage` and GPUI's own windows | `MessagePumpGlib`/epoll; the app's fds join it through `watchFd` |
 | App wakeups | `postTask` (or GPUI's own posted Win32 messages) | `postTask` and `watchFd` |
 | Tab content | the engine's page window owned by and placed over the app's `HWND` | an X11 child window reparented into the app's toplevel, or a `wl_subsurface` of the app's `wl_surface` |
@@ -200,7 +200,7 @@ only the fields its `size` covers. The table itself starts with `version` and th
   reads each later field only when `size` covers it whole; an uncovered field is treated as `NULL`
   (`ArdiaEngineApi::read`). A v1 Windows engine keeps working with a v2 app; a v3 engine works with this app.
 - New fields are only ever appended. A field is never removed, reordered or retyped, and the v1 prefix is
-  byte-identical to `scripts/windows/engine/inputs/EngineApi.h`.
+  byte-identical to `engine/windows/inputs/EngineApi.h`.
 - An app built before v2 refuses any table whose `version` isn't exactly 1. A v2 engine finds such an app by its
   missing `ArdiaAppAbiVersion` export and hands it a v1 view instead: the same functions with `version` 1 and `size`
   40. That app then works as it does today.
@@ -623,11 +623,11 @@ macOS, Linux and Windows all build. Tracing is the example to copy.
 2. **Call it from Rust.** One method in `crates/ardia-engine/src/wire_engine/mod.rs` serves every OS:
    `self.call_service("ac_tracing_begin", "", "{}").field("started")`.
 3. **For a new file only,** add its name to the shared list in that folder's `BUILD.gn` and to
-   `scripts/windows/engine/accepted-layer-sources.txt`.
+   `engine/windows/accepted-layer-sources.txt`.
 4. **Test the rules** in that folder's `tests/`. `test_tracing.py` compiles `ac_tracing.cc` against small stubs with a
    clock the test moves, and CI runs every `test_*.py` there.
 
-`scripts/engine/op-coverage.test.mjs` fails when a service isn't built for macOS, Linux and Windows. If an OS really
+`engine/scripts/op-coverage.test.mjs` fails when a service isn't built for macOS, Linux and Windows. If an OS really
 goes without one, list it as `service.<name>` in `engine/desktop-unsupported-ops.json`, with the reason or an open issue.
 It also fails when the app calls a service that no engine source defines.
 

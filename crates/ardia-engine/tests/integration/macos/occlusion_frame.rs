@@ -13,7 +13,7 @@ fn an_occluded_page_keeps_pixels_behind_the_replacement_compositor() {
             "-Wno-incomplete-implementation",
             "-Isrc/macos",
             "-isystem",
-            "../../engine/ardiacore/src/ardia/core/public",
+            "../../engine/core/src/ardia/core/public",
             "tests/occlusion_frame.mm",
             "-framework",
             "AppKit",

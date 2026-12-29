@@ -19,7 +19,7 @@
 # check compiles every crate in the workspace, third_party/gpui included, with all its targets.
 # fmt checks every tracked or new .rs file, whatever --crates says: all workspace members, then the files cargo fmt can't
 # reach (crates outside the workspace, proofs, modules declared in a macro). packages/core-rs has its own check, and the
-# vendored PDF engine in extras/plugins/pdf-viewer/engine keeps its upstream format.
+# vendored PDF engine in plugins/pdf-viewer/engine keeps its upstream format.
 # Linux and Windows run check, clippy and test; bundle runs on macOS. On Windows the test groups
 # run without scripts/dev/agent/deadline, whose process-tree walk needs ps -A (Git Bash lacks it); the CI job timeout bounds them.
 # attached runs this OS's fake-host harness for GPUI attached to a host loop (Linux under xvfb-run, Windows, macOS).
@@ -223,7 +223,7 @@ done
 for step in "${steps[@]}"; do
   echo "==> $step"
   case "$step" in
-    fmt) check_format 2024 '*.rs' ':!packages/core-rs' ':!extras/plugins/pdf-viewer/engine' ;;
+    fmt) check_format 2024 '*.rs' ':!packages/core-rs' ':!plugins/pdf-viewer/engine' ;;
     check)
       set_shader_flags --workspace
       cargo check --locked --workspace --all-targets ${shader_flags[@]+"${shader_flags[@]}"}

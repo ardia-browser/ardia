@@ -642,6 +642,17 @@ test("a damaged or truncated ELF file is refused", () => {
   assert.throws(damaged((b, at) => b.writeUInt32LE(1, at + 64 + 4)), /no slice of this file/);
 });
 
+test("Linux releases before the engine move still resolve their pinned symbols", async () => {
+  const { fetch, fetched } = github([], {
+    "v0.2.52/packages/ardiacore/prebuilt-engines-linux-arm64.tsv": "key\tengine-87710368d9fc\tdigest\n",
+  });
+  const store = new SymbolStore({ cache: join(scratch, "legacy-linux-cache"), repo: "ardia-browser/ardia", fetch });
+  store.linuxReleases = [{ tag: "v0.2.52", archives: ["Ardia-0.2.52-linux-arm64-symbols.tar.xz"] }];
+  const entries = await Array.fromAsync(store.linuxArchives());
+  assert.deepEqual(fetched, ["linux-arm64.tsv", "prebuilt-engines-linux-arm64.tsv"]);
+  assert.equal(entries[1].archive, "ArdiaCore-87710368d9fc-linux-arm64-symbols.tar.xz");
+});
+
 test("end to end: Linux frames are named from the app's archive and the engine its release shipped, each downloaded once", { skip: !haveXz && "needs tar and xz" }, async () => {
   const app = "Ardia-0.2.53-nightly.4-linux-x64-symbols.tar.xz";
   const engine = "ArdiaCore-87710368d9fc-linux-x64-symbols.tar.xz";
@@ -649,14 +660,14 @@ test("end to end: Linux frames are named from the app's archive and the engine i
   const { fetch, fetched } = github([{ tag_name: "v0.2.53-nightly.4", assets: [{ name: app }] }, { tag_name: "v0.2.52", assets: [{ name: "Ardia-0.2.52-linux-x64.deb" }] }], {
     [`v0.2.53-nightly.4/${app}`]: pack(app, { [debugPath(LINUX_APP)]: linuxLibrary() }),
     [`engine-87710368d9fc/${engine}`]: pack(engine, { [`ardiacore-linux-x64-symbols/${debugPath(LINUX_ENGINE)}`]: linuxLibrary(LINUX_ENGINE) }),
-    "v0.2.53-nightly.4/packages/ardiacore/prebuilt-engines-linux.tsv": row("493bad209b8c") + row("f3ba3f965d51") + row("87710368d9fc"),
+    "v0.2.53-nightly.4/engine/prebuilt/linux-x64.tsv": row("493bad209b8c") + row("f3ba3f965d51") + row("87710368d9fc"),
   });
   const event = linuxCrash({ "libardia app.so": LINUX_APP, ardia: LINUX_ENGINE }, [["libc.so.6", "0x10"], ["libardia app.so", "0x1010"], ["ardia", "0x1204"]]);
   const cache = join(scratch, "linux-cache");
   const go = (images = event) => run({ reader: async () => JSON.stringify(images), sandbox: null, dryRun: true, store: new SymbolStore({ cache, repo: "ardia-browser/ardia", fetch }) });
   const { rows } = await go();
   assert.deepEqual(rows.map((r) => [r.image, r.symbol, r.symbol_offset, r.source]), [["libardia app.so", "ardia_start", 0x10, "dsym"], ["ardia", "unsized_asm", 4, "dsym"]]);
-  assert.deepEqual(fetched, [app, "prebuilt-engines-linux.tsv", engine]);
+  assert.deepEqual(fetched, [app, "linux-x64.tsv", engine]);
   fetched.length = 0;
   assert.deepEqual((await go()).rows.map((r) => r.symbol), ["ardia_start", "unsized_asm"]);
   assert.deepEqual(fetched, [], "cached maps need no download");

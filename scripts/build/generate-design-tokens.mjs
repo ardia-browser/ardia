@@ -106,7 +106,7 @@ ${lines(colors, n => lines(modes, m => `  --ardia-${kebab(n)}-${m}: ${palette[n]
 `;
   return {
     "crates/ardia-theme/src/tokens/shared.rs": rust,
-    "apps/iphone/ArdiaUI/Sources/ArdiaDesign/Tokens/Spacing.swift": swift,
+    "apps/ios/ArdiaUI/Sources/ArdiaDesign/Tokens/Spacing.swift": swift,
     "apps/android/design/src/main/java/com/ardia/design/SharedTokens.kt": kotlin,
     "apps/site/src/styles/design-tokens.css": css,
   };

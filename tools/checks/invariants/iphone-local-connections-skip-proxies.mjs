@@ -10,7 +10,7 @@ const connections = (code) => [...code.matchAll(/\bNWConnection\s*\(((?:[^()]|\(
 });
 
 test("every connection the iPhone app and its tests open skips the system's proxies (#17653)", () => {
-  const files = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "apps/iphone/*.swift"], { encoding: "utf8" }).split("\0").filter(Boolean);
+  const files = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "apps/ios/*.swift"], { encoding: "utf8" }).split("\0").filter(Boolean);
   const found = files.flatMap((path) => connections(read(path)).map((direct) => ({ path, direct })));
   assert.ok(found.length >= 3, `only ${found.length} connections were found`);
   assert.deepEqual(found.filter(({ direct }) => !direct).map(({ path }) => path), [], "set preferNoProxies: without it macOS at times refuses a connection to a new local listener with Address already in use");

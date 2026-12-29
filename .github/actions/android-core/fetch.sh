@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-core=packages/mobile-core/android/core
+core=mobile/core/android/core
 copies="repos/$GITHUB_REPOSITORY/actions/artifacts"
 stage=$(mktemp -d "$RUNNER_TEMP/android-core.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT

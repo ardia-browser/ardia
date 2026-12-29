@@ -784,7 +784,7 @@ mod tests {
         });
         world.act(Action::SplitTabs {
             tabs: vec![app.clone(), page.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
+            orientation: state::model::Orientation::Horizontal,
         });
         let state = &world.state;
         assert_eq!(
@@ -815,7 +815,7 @@ mod tests {
         let y = tab(&mut world, &window, "https://y.example");
         world.act(Action::SplitTabs {
             tabs: vec![x.clone(), y.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
+            orientation: state::model::Orientation::Horizontal,
         });
         assert!(
             !split_partner(&world.state, Some(&x), &y),

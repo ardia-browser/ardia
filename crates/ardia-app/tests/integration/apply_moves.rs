@@ -273,7 +273,6 @@ fn a_pin_the_command_moves_into_a_folder_keeps_its_own_address() {
     for (from, op, elsewhere) in cases {
         let refused = match from {
             "tile" => op != "tab.move" || elsewhere,
-            "nested" => op == "group.create" && !elsewhere,
             "split" => elsewhere,
             _ => false,
         };
@@ -320,7 +319,7 @@ fn a_pin_the_command_moves_into_a_folder_keeps_its_own_address() {
             .group
             .expect("a folder")
         };
-        let group = folder(vec![other]);
+        let group = folder(vec![other.clone()]);
         match from {
             "row" | "tile" => {
                 h.act(Action::SetPin {
@@ -333,14 +332,14 @@ fn a_pin_the_command_moves_into_a_folder_keeps_its_own_address() {
                 });
             }
             "split" => {
-                folder(vec![page.clone(), partner.clone(), mate]);
+                folder(vec![page.clone(), partner.clone(), mate.clone()]);
                 h.act(Action::SplitTabs {
                     tabs: vec![page.clone(), partner.clone()],
                     orientation: Orientation::Horizontal,
                 });
             }
             _ => {
-                folder(vec![page.clone(), mate]);
+                folder(vec![page.clone(), mate.clone()]);
                 if from == "nested" {
                     folder(vec![page.clone()]);
                 }
@@ -378,8 +377,19 @@ fn a_pin_the_command_moves_into_a_folder_keeps_its_own_address() {
         assert!(home.pinned, "{from} {op}");
         if op == "group.create" {
             assert!(home.parent_id.is_none(), "{from} {op}");
-            let mut moved: Vec<TabId> = (from == "split").then_some(partner).into_iter().collect();
-            moved.push(page.clone());
+            let mut moved = vec![page.clone()];
+            if from == "split" {
+                moved.push(partner);
+            }
+            let mut expected = moved.clone();
+            if from == "row" && !elsewhere {
+                expected.push(other);
+            } else {
+                expected.insert(0, other);
+                if !elsewhere {
+                    expected.push(mate);
+                }
+            }
             let order: Vec<TabId> = state.windows[&window]
                 .tab_ids
                 .iter()
@@ -387,9 +397,9 @@ fn a_pin_the_command_moves_into_a_folder_keeps_its_own_address() {
                 .filter(|t| state.in_pinned_container(t.as_str()))
                 .cloned()
                 .collect();
-            if home.tab_ids != moved || !order.ends_with(&moved) {
+            if home.tab_ids != moved || order != expected {
                 lost.push(format!(
-                    "{from} {op} {elsewhere}: {:?} in {order:?} instead of {moved:?}",
+                    "{from} {op} {elsewhere}: {:?} in {order:?} instead of {moved:?} in {expected:?}",
                     home.tab_ids
                 ));
             }
@@ -402,6 +412,64 @@ fn a_pin_the_command_moves_into_a_folder_keeps_its_own_address() {
         }
     }
     assert!(lost.is_empty(), "{lost:#?}");
+}
+
+#[test]
+fn a_tab_moved_to_the_top_of_another_profile_goes_after_its_tabs() {
+    for pin in [None, Some(TabPin::Row)] {
+        let h = harness();
+        let window = h.window();
+        let page = h.open(&window, "https://page.example/");
+        let work = h
+            .act(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .profile
+            .expect("a profile");
+        let apply = |op: serde_json::Value| {
+            let answer = h
+                .app
+                .answer_control("apply", &json!({ "ops": [op] }))
+                .expect("apply answers");
+            h.pump();
+            assert_eq!(answer["ok"], true, "{pin:?}: {answer}");
+            answer
+        };
+        let opened = apply(json!({
+            "op": "open",
+            "urls": ["https://other.example/"],
+            "window": window.as_str(),
+            "profile": work.as_str(),
+        }));
+        let other = TabId::new(opened["results"][0]["tabs"][0].as_str().expect("a tab"));
+        for tab in [&page, &other] {
+            h.act(Action::SetPin {
+                tab: tab.clone(),
+                pin: pin.clone(),
+            });
+        }
+        let order = || {
+            let state = h.state();
+            state.windows[&window]
+                .tab_ids
+                .iter()
+                .filter(|id| [&page, &other].contains(id))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(), [page.clone(), other.clone()], "{pin:?}");
+        apply(json!({
+            "op": "tab.move",
+            "tabs": [page.as_str()],
+            "group": null,
+            "profile": work.as_str(),
+        }));
+        assert_eq!(h.state().tabs[&page].profile_id, work);
+        assert_eq!(h.state().tabs[&page].pin, pin);
+        assert_eq!(order(), [other.clone(), page.clone()], "{pin:?}");
+    }
 }
 
 #[test]

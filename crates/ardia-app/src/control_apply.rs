@@ -1387,7 +1387,7 @@ impl<'a> Runner<'a> {
     fn besides_own_group(&self, ids: &[TabId], to: &Space) -> Option<TabId> {
         let state = self.s();
         let first = state.tab(ids.first()?.as_str())?;
-        if first.window_id != to.window {
+        if first.window_id != to.window || first.profile_id != to.profile {
             return None;
         }
         let skip: HashSet<TabId> = ids.iter().cloned().collect();

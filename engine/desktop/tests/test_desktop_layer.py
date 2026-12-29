@@ -3745,6 +3745,10 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         start = self.patch.index(' int GetWindowIdOfGroup(')
         end = self.patch.index('\n }\n', start)
         resolve = re.sub(r'(?m)^[+ ]', '', self.patch[start:end]) + '\n}'
+        start = self.patch.index('       case TabGroupChange::kClosed: {')
+        end = self.patch.index('\n@@ ', start)
+        closed = re.sub(r'(?m)^[+ ]', '', self.patch[start:end])
+
         def additions(start, end):
             first = self.patch.index(start)
             lines = self.patch[first:self.patch.index(end, first)].splitlines()
@@ -3754,6 +3758,7 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
             'RESOLVE': resolve,
             'REMOVAL': additions('+  void TabGroupedStateChanged(', '+#endif') + '\n' +
                        additions('+  std::map<tab_groups::TabGroupId, int>', '+#endif'),
+            'CLOSED': closed,
             'FILTER': additions('+  int window_id = params->query_info.window_id', '   ForEachCurrentBrowser'),
             'APPEND': additions('+          auto group =', '\n         }'),
         })
@@ -3763,7 +3768,6 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         query = self.patch[start:self.patch.index('\ndiff --git ', start)]
         self.assertIn('-              browser_window_interface != current_browser', query)
         self.assertIn('-          if (window_id >= 0 && window_id != ExtensionTabUtil::GetWindowId(', query)
-        self.assertIn('RememberWindow(change.group, tabs.front())', self.patch)
         self.assertIn('platform_delegate_->TakeClosingWindow(group)', self.patch)
         self.assertIn('tab_group->window_id = *window', self.patch)
 

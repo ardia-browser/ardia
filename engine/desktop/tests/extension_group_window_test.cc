@@ -43,9 +43,33 @@ int WindowIdOfHost(BrowserWindowInterface* browser) { return *browser->parent; }
 
 struct TabStripModel {
   bool empty;
+  bool present = true;
+  bool null_lookup = false;
   TabStripModel* group_model() { return this; }
-  TabStripModel* GetTabGroup(int) { return this; }
+  bool ContainsTabGroup(int) const { return present; }
+  const TabStripModel* GetTabGroup(int id) const {
+    assert(ContainsTabGroup(id));
+    return null_lookup ? nullptr : this;
+  }
   bool IsEmpty() const { return empty; }
+};
+
+struct TabGroupChange {
+  enum Type { kClosed };
+  enum class TabGroupClosureReason { kGroupClosed, kDetachedToAnotherTabstrip };
+  struct CloseChange {
+    TabGroupClosureReason cause;
+    std::vector<tabs::TabInterface*> detached;
+    auto reason() const { return cause; }
+    auto GetDetachedTabs() const {
+      assert(cause == TabGroupClosureReason::kDetachedToAnotherTabstrip);
+      return detached;
+    }
+  };
+  Type type;
+  int group;
+  CloseChange close;
+  const CloseChange* GetCloseChange() const { return &close; }
 };
 
 struct Observer {
@@ -55,6 +79,18 @@ struct Observer {
 
 struct Router : Observer {
 @@REMOVAL@@
+  Router* owner_ = this;
+  std::optional<int> removed_window;
+
+  void DispatchGroupRemoved(int group) {
+    removed_window = TakeClosingWindow(group);
+  }
+
+  void OnTabGroupChanged(const TabGroupChange& change) {
+    switch (change.type) {
+@@CLOSED@@
+    }
+  }
 };
 
 void CheckRemoval() {
@@ -88,8 +124,25 @@ void CheckRemoval() {
   tabs::TabInterface member{2, 10};
   router.TabGroupedStateChanged(&model, 2, std::nullopt, &member, 0);
   assert(!router.TakeClosingWindow(2));
-  router.RememberWindow(2, &member);
-  assert(router.TakeClosingWindow(2) == 10);
+  using Reason = TabGroupChange::TabGroupClosureReason;
+  tabs::TabInterface second{2, 20};
+  router.OnTabGroupChanged({TabGroupChange::kClosed, 2,
+                            {Reason::kDetachedToAnotherTabstrip, {&member, &second}}});
+  assert(router.removed_window == 10);
+  assert(!router.TakeClosingWindow(2));
+  router.OnTabGroupChanged({TabGroupChange::kClosed, 2,
+                            {Reason::kDetachedToAnotherTabstrip, {}}});
+  assert(!router.removed_window);
+  model.empty = true;
+  router.TabGroupedStateChanged(&model, 2, std::nullopt, &second, 0);
+  router.OnTabGroupChanged({TabGroupChange::kClosed, 2, {Reason::kGroupClosed, {}}});
+  assert(router.removed_window == 20);
+  model.null_lookup = true;
+  router.TabGroupedStateChanged(&model, 2, std::nullopt, &member, 0);
+  assert(!router.TakeClosingWindow(2));
+  model.present = false;
+  router.TabGroupedStateChanged(&model, 2, std::nullopt, &member, 0);
+  assert(!router.TakeClosingWindow(2));
 }
 
 namespace extension_misc {

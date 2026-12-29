@@ -168,7 +168,7 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_event_router.cc
  #include "chrome/browser/extensions/extension_tab_util.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-@@ -137,6 +143,32 @@
+@@ -137,6 +143,37 @@
    ~PlatformDelegate() override = default;
 
    void Init() { browser_tab_strip_tracker_.Init(); }
@@ -179,7 +179,12 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_event_router.cc
 +                              std::optional<tab_groups::TabGroupId>,
 +                              ::tabs::TabInterface* tab,
 +                              int) override {
-+    if (old_group && model->group_model()->GetTabGroup(*old_group)->IsEmpty()) {
++    const auto* groups = model->group_model();
++    if (!old_group || !groups || !groups->ContainsTabGroup(*old_group)) {
++      return;
++    }
++    const auto* group = groups->GetTabGroup(*old_group);
++    if (group && group->IsEmpty()) {
 +      RememberWindow(*old_group, tab);
 +    }
 +  }
@@ -201,7 +206,7 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_event_router.cc
 
    // TabStripModelObserver:
    void OnTabGroupChanged(const TabGroupChange& change) override {
-@@ -155,6 +187,16 @@
+@@ -155,6 +192,16 @@
          break;
        }
        case TabGroupChange::kClosed: {
@@ -218,7 +223,7 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_event_router.cc
          owner_->DispatchGroupRemoved(change.group);
          break;
        }
-@@ -183,6 +225,9 @@
+@@ -183,6 +230,9 @@
    const raw_ptr<TabGroupsEventRouter> owner_;
    const raw_ptr<Profile> profile_;
    BrowserTabStripTracker browser_tab_strip_tracker_;
@@ -228,7 +233,7 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_event_router.cc
  };
 
  #endif  // BUILDFLAG(IS_ANDROID)
-@@ -212,6 +257,12 @@
+@@ -212,6 +262,12 @@
  void TabGroupsEventRouter::DispatchGroupRemoved(tab_groups::TabGroupId group) {
    std::optional<api::tab_groups::TabGroup> tab_group =
        ExtensionTabUtil::CreateTabGroupObject(group);

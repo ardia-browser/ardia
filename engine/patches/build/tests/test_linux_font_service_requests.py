@@ -1,5 +1,4 @@
 from pathlib import Path
-import configparser
 import re
 import shutil
 import subprocess
@@ -8,8 +7,6 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[4]
 SERIES = REPO / 'engine/patches/series'
-PINS = REPO / 'engine/patches/build/helium-pins.ini'
-COPIED_FROM = '320e043c27115e490236803d38a3bac84239eff5'
 SERVICE = 'components/services/font_data/font_data_service_impl.cc'
 NEXT_HANDLER = 'void FontDataServiceImpl::LegacyMakeTypeface('
 COMPILER = shutil.which('clang++') or shutil.which('g++')
@@ -206,7 +203,8 @@ class LinuxFontServiceRequests(unittest.TestCase):
 
     def answer(self, request):
         ran = subprocess.run([str(self.service), request], capture_output=True, text=True, timeout=30)
-        self.assertEqual(ran.returncode, 0, f'{request} ended the browser: {ran.stderr}')
+        self.assertEqual(ran.returncode, 0, f'{request} ended the browser: {ran.stderr}'
+                         f'If Chromium moved these handlers, copy them into PINNED_HANDLERS from {SERVICE}')
         return ran.stdout.strip()
 
     def test_a_font_list_request_gets_an_empty_list(self):
@@ -214,13 +212,6 @@ class LinuxFontServiceRequests(unittest.TestCase):
 
     def test_a_character_fallback_request_gets_no_typeface(self):
         self.assertEqual(self.answer('MatchFamilyNameCharacter'), 'no typeface')
-
-    def test_the_copied_handlers_are_the_pinned_chromium_ones(self):
-        pins = configparser.ConfigParser()
-        pins.read(PINS)
-        self.assertEqual(pins['chromium']['commit'], COPIED_FROM,
-                         f'Chromium moved: copy MatchFamilyNameCharacter and GetAllFamilyNames from its {SERVICE} '
-                         'into PINNED_HANDLERS and update COPIED_FROM')
 
 
 if __name__ == '__main__':

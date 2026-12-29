@@ -523,6 +523,7 @@ settings! {
     engine_switch_asks_about_unsaved_work: "engineSwitchAsksAboutUnsavedWork" => bool = true, any, false;
     engine_switch_carries_site_data: "engineSwitchCarriesSiteData" => bool = true, any, false;
     webkit_fraud_warnings: "webKitFraudWarnings" => bool = false, any, false;
+    webkit_extensions: "webKitExtensions" => bool = false, any, false;
     launch_actions: "launchActions" => Vec<String> = Vec::new(), |v: &Vec<String>| launch_actions(v), false;
     omnibox_providers: "omniboxProviders" => Value = empty_array(), providers, false;
     reader_text_size: "readerTextSize" => ReaderTextSize = ReaderTextSize::Medium, any, true;

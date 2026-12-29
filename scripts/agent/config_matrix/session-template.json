@@ -153,6 +153,7 @@
   "engineSwitchKeepsPage": true,
   "engineSwitchAsksAboutUnsavedWork": true,
   "engineSwitchCarriesSiteData": true,
+  "webKitExtensions": false,
   "webKitFraudWarnings": false,
   "launchActions": [],
   "omniboxProviders": [],

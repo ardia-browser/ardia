@@ -28,3 +28,4 @@ pub mod swap;
 pub mod tabs;
 pub mod telemetry;
 mod visits;
+mod web_extensions;

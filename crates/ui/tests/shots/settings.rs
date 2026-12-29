@@ -476,11 +476,8 @@ pub(super) fn shoot_middle_click_autoscroll_in_settings() {
 
 pub(super) fn shoot_a_hidden_commands_key_hit_opening_shortcuts() {
     let mut shot = settings_shot("en", Pane::General);
-    let keys = if cfg!(target_os = "macos") {
-        "⌥⇧⌘P"
-    } else {
-        "F11"
-    };
+    let mac = state::shortcuts::Platform::current().is_mac();
+    let keys = if mac { "⌥⇧⌘P" } else { "F11" };
     shot.cx
         .update_window(shot.handle, |root, _, cx| {
             let view = root
@@ -491,7 +488,7 @@ pub(super) fn shoot_a_hidden_commands_key_hit_opening_shortcuts() {
         .expect("the window is open");
     shot.settle();
     shot.save("hidden-command-key-hit", 0, 700);
-    let hit = if cfg!(target_os = "macos") {
+    let hit = if mac {
         "settings-keys:pluginInspector"
     } else {
         "settings-keys:std:toggleFullScreen:"

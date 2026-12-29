@@ -91,16 +91,23 @@ pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> 
             )
         })
         .child(if entry.fixed {
-            fixed_key_field(view, entry)
+            fixed_key_field(view, entry).into_any_element()
         } else {
-            shortcut_key_fields(view, entry, "shortcut")
+            shortcut_key_fields(view, entry, "shortcut").into_any_element()
         })
         .into_any_element()
 }
 
-fn fixed_key_field(view: &SettingsWindowView, entry: &ShortcutEntry) -> gpui::Div {
+fn fixed_key_field(view: &SettingsWindowView, entry: &ShortcutEntry) -> gpui::Stateful<gpui::Div> {
     let id = entry.id.clone();
     div()
+        .id(SharedString::from(format!("shortcut-fixed:{id}")))
+        .role(gpui::accesskit::Role::Label)
+        .aria_value(format!(
+            "{}, {}",
+            crate::i18n::tr(&entry.title),
+            crate::i18n::tf("Shortcut {keys}", &[("keys", &entry.shown)])
+        ))
         .debug_selector(move || format!("shortcut-fixed:{id}"))
         .min_w(px(110.))
         .max_w_full()

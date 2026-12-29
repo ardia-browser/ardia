@@ -547,3 +547,25 @@ fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppC
     assert_eq!(listed(cx, handle), ["std:toggleFullScreen:"]);
     assert!(on_screen(cx, handle, "shortcut:std:toggleFullScreen:").is_some());
 }
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn a_fixed_key_is_read_out_with_its_command(cx: &mut TestAppContext) {
+    let handle = settings(cx);
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+    search(cx, handle, "ctrl+c");
+    handle.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
+    cx.run_until_parked();
+    handle.with_view(cx, |_, window, _| window.refresh());
+    cx.run_until_parked();
+    let tree = handle
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
+        .expect("an accessibility tree");
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, node)| node.value() == Some("Copy, Shortcut Ctrl+C")),
+        "the fixed field names Copy and its keys"
+    );
+}

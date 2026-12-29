@@ -398,7 +398,9 @@ async function updatingProfile(source, disk, replies) {
     i18n$: String,
     orphanizeString: String,
     Blob,
-    Date: { now: time.now },
+    Date: class extends Date {
+      static now = time.now;
+    },
     cacheStorage: {
       get: async (key) => vm.runInContext(`(${JSON.stringify({ [key]: cache[key] })})`, context),
       set: async (bin) => {
@@ -423,7 +425,7 @@ async function updatingProfile(source, disk, replies) {
     io.addObserver(µb.assetObserver.bind(µb));
     µb.scheduleAssetUpdater({ auto: true, updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000 });
   `, context);
-  return { time, writes, requests, cache, µb };
+  return { time, writes, requests, cache, µb, context, network };
 }
 
 test("three warm profiles check unchanged lists at launch and an hour later without rewriting cached lists or engines", async (t) => {
@@ -485,14 +487,47 @@ test("identical bytes still repair missing lists and missing cached content", as
   assert.deepEqual(plain(cache[`cache/${KEYS[0]}`].builtFrom.missing), []);
 });
 
-test("a validated diff that leaves the text unchanged follows the no-diff path", async (t) => {
+test("an unchanged validated diff repairs only a selected list missing from the saved engine", async (t) => {
   const source = await sources(t);
   if (!source) return;
-  const apply = vm.runInNewContext(`${source.diff}\napplyPatchAndValidate`, { crypto, TextEncoder, postMessage() {} });
-  const asset = { text: "rule" };
-  const checksum = Buffer.from(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(asset.text))).toString("hex");
-  assert.equal(await apply(asset, { diff: "d1 1\na1 1\nrule", checksum }), false);
-  assert.equal(asset.status, "nodiff");
+  const key = lists[0];
+  const checksum = Buffer.from(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(texts[key]))).toString("hex");
+  const patch = `diff name:${key} checksum:${checksum} lines:3\nd1 1\na1 1\n${texts[key]}`;
+  for (const missing of [false, true]) {
+    const { disk } = await nextStart(source, {}, { arrives: missing ? { [key]: { fails: true } } : {} });
+    const { cache, context, time, network, writes, requests } = await updatingProfile(source, disk, {});
+    assert.equal(network.active.includes(key), !missing);
+    for (const list of lists) cache["assetSourceRegistry:assets.json"][list].updateAfter = 7;
+    Object.assign(cache.assetCacheRegistry[key], { diffPath: "1970.1.1.1.diff", diffExpires: 0, diffName: key });
+    if (missing) delete cache[`cache/compiled/${key}`];
+    const done = Promise.withResolvers();
+    context.Worker = class {
+      postMessage = vm.runInNewContext(`${source.diff}\ndata => onmessage({ data })`, {
+        AbortController,
+        TextEncoder,
+        URL,
+        crypto,
+        Date: context.Date,
+        clearTimeout: time.clear,
+        setTimeout: time.set,
+        fetch: async (url) => ({ ok: true, url: url.href, text: async () => patch }),
+        postMessage: (data) => queueMicrotask(() => this.onmessage({ data })),
+      });
+      terminate = done.resolve;
+    };
+    await time.runTo(660_000);
+    await done.promise;
+    await time.runTo(680_000);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(plain(cache[`cache/${KEYS[0]}`].builtFrom.missing), []);
+    if (missing) {
+      assert.ok(network.active.includes(`1\n${texts[key]}`));
+      assert.ok(cache[`cache/${KEYS[2]}`].active.includes(`1\n${texts[key]}`));
+      assert.deepEqual(writes.toSorted(), [key, `compiled/${key}`, ...KEYS].map((name) => `cache/${name}`).sort());
+    } else {
+      assert.deepEqual(writes, []);
+    }
+  }
 });
 
 test("a queued save alarm at startup leaves a valid engine untouched", async (t) => {

@@ -83,6 +83,7 @@
  "This card will no longer be offered at checkout.": "结账时将不再提供这张卡。",
  "This removes all custom keyboard and mouse shortcuts ({count}), including hidden ones.": "将移除全部 {count} 项自定义键盘和鼠标快捷键，包括当前隐藏的快捷键。",
  "This rule drops the link, so nothing opens.": "此规则会忽略链接，不会打开任何页面。",
+ "Turn off Minimalism mode, set New tab opens to New Tab page and leave Custom address empty": "请关闭极简模式，将“新标签页打开”设为“新标签页”，并将自定义地址留空",
  "Turn off Minimalism mode and set the page frame above 0": "关闭极简模式并将页面边框设为大于 0",
  "Turn off Minimalism mode to use this": "请先关闭极简模式",
  "Turn on Memory Saver or busy tab warnings to use this": "请先开启内存节省模式或标签页繁忙警告",

@@ -165,6 +165,7 @@ pub enum When {
     Framed,
     Frameless,
     NewTabPage,
+    IncognitoNewTabPage,
     RecentTabs,
     NeverCleansUp,
     NotDefaultBrowser,
@@ -291,6 +292,7 @@ impl Row {
             | When::Framed
             | When::Frameless
             | When::NewTabPage
+            | When::IncognitoNewTabPage
             | When::RecentTabs
             | When::NeverCleansUp
             | When::SharedDownloads
@@ -356,6 +358,7 @@ impl Row {
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
             }
+            When::IncognitoNewTabPage => command_bar::incognito_opens_new_tab_page(settings),
             When::NewTabCommandBar => settings.new_tab_opens() == NewTabOpens::CommandBar,
             When::CompactNewTabCommandBar => {
                 settings.new_tab_opens() == NewTabOpens::CommandBar

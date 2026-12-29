@@ -1,3 +1,6 @@
+use state::new_tab_home::home_url;
+use state::settings::{NewTabOpens, Settings};
+
 use super::{Cards, Control, Custom, Pane, Row, When, row};
 
 const COMMAND_BAR_LAYOUTS: Cards = &[("expanded", "Expanded", ""), ("compact", "Compact", "")];
@@ -76,6 +79,12 @@ pub(super) const SHOW_PINNED: Row = row(
     "Set New tab opens to Command bar and choose Compact",
 );
 
+pub(super) fn incognito_opens_new_tab_page(settings: &Settings) -> bool {
+    settings.new_tab_opens == NewTabOpens::Page
+        && !settings.minimalism_mode
+        && home_url(settings).is_none_or(|url| url.starts_with("chrome-extension://"))
+}
+
 pub(super) const ROCK_MODE: Row = row(
     "appearance.incognitoRockMode",
     Pane::Appearance,
@@ -86,6 +95,6 @@ pub(super) const ROCK_MODE: Row = row(
 .explains("The eyes raise an eyebrow when you go Incognito.")
 .keys("incognito private window eyebrow eyes logo animation new tab page")
 .when(
-    When::NewTabPage,
-    "Turn off Minimalism mode and set New tab opens to New Tab page",
+    When::IncognitoNewTabPage,
+    "Turn off Minimalism mode, set New tab opens to New Tab page and leave Custom address empty",
 );

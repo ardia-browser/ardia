@@ -38,7 +38,12 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::CentredCommandBar if !minimalism => "appearance.commandBarPlacement",
         When::Framed if !minimalism => "appearance.pageFrame",
         When::Frameless => "appearance.pageFrame",
-        When::NewTabPage if settings.new_tab_opens != NewTabOpens::Page => "tabs.newTabOpens",
+        When::NewTabPage | When::IncognitoNewTabPage
+            if settings.new_tab_opens != NewTabOpens::Page =>
+        {
+            "tabs.newTabOpens"
+        }
+        When::IncognitoNewTabPage if !minimalism => "tabs.newTabUrl",
         When::NewTabCommandBar if settings.new_tab_opens() != NewTabOpens::CommandBar => {
             "appearance.newTabOpens"
         }
@@ -56,7 +61,8 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         | When::ToolbarAddress
         | When::CentredCommandBar
         | When::Framed
-        | When::NewTabPage => "appearance.minimalismMode",
+        | When::NewTabPage
+        | When::IncognitoNewTabPage => "appearance.minimalismMode",
         When::NeverCleansUp => "tabs.cleanUp",
         When::SharedDownloads | When::SeparateDownloads => "general.separateDownloadFolders",
         When::KeptSites | When::MemorySaver => "advanced.memorySaver",
@@ -109,5 +115,23 @@ mod tests {
             target("general.syncFolder", &settings, &system).map(|row| row.id),
             Some("general.sync")
         );
+    }
+
+    #[test]
+    fn rock_mode_shows_only_while_incognito_opens_ardias_own_new_tab_page() {
+        let system = System::default();
+        let shown = |settings: &Settings| {
+            target("appearance.incognitoRockMode", settings, &system).map(|row| row.id)
+        };
+        let mut settings = Settings::default();
+        assert_eq!(shown(&settings), Some("appearance.incognitoRockMode"));
+        settings.new_tab_url = "https://example.com".into();
+        assert_eq!(shown(&settings), Some("tabs.newTabUrl"));
+        settings.new_tab_url = format!("chrome-extension://{}/new.html", "a".repeat(32));
+        assert_eq!(shown(&settings), Some("appearance.incognitoRockMode"));
+        settings.minimalism_mode = true;
+        assert_eq!(shown(&settings), Some("appearance.minimalismMode"));
+        settings.new_tab_opens = NewTabOpens::CommandBar;
+        assert_eq!(shown(&settings), Some("tabs.newTabOpens"));
     }
 }

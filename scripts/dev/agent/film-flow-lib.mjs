@@ -1081,14 +1081,17 @@ export const SCENARIOS = Object.freeze({
     window: "main",
     seed: {
       sidebarOpen: true,
-      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      settings: { tabLayout: "sidebar", addressBar: "toolbar", cliPrivateWindows: true },
       env: {},
     },
     actions: [
       { type: "wait", ms: 1500, label: "settle-start" },
       { type: "rpc", method: "settings.set", params: { values: { newTabOpens: "page", incognitoRockMode: true } }, beforeParams: { values: { newTabOpens: "page" } }, label: "turn-on-rock-mode" },
       { type: "wait", ms: 500, label: "settle-setting", capture: "start" },
-      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-shift-n" }] }, label: "open-incognito-window" },
+      { type: "rpc", method: "windows.create", params: { private: true }, saveAs: "private", label: "open-incognito-window" },
+      { type: "rpc", method: "windows.close", params: { window: "w1" }, label: "close-the-window-in-front" },
+      { type: "wait", ms: 700, label: "settle-incognito" },
+      { type: "rpc", method: "input", params: { window: "$private.id", actions: [{ type: "key", key: "cmd-t" }] }, label: "open-incognito-tab" },
       { type: "wait", ms: 4000, label: "eyes-look-and-raise", capture: "raised" },
     ],
     keyframes: [

@@ -7,7 +7,7 @@ use ardia_state::windows::NewTabTarget;
 
 use gpui::{Context, Window};
 
-use super::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg};
+use super::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg, row_identity};
 use crate::primitives::icons::Icon;
 use crate::primitives::text_input::{InputEvent, SubmitKind};
 use crate::window::browser_window::BrowserWindowView;
@@ -109,7 +109,7 @@ impl CommandPanel {
             .items
             .iter()
             .enumerate()
-            .find(|(_, row)| &row.key() == wanted)
+            .find(|(_, row)| &row_identity(row) == wanted)
     }
 
     pub fn actions_open(&self) -> bool {
@@ -167,7 +167,7 @@ impl CommandPanel {
                 } else {
                     self.add_menu = None;
                     self.chosen().map(|row| RowActions {
-                        row_key: row.key(),
+                        row_key: row_identity(row),
                         selected: 0,
                     })
                 };
@@ -421,6 +421,10 @@ mod tests {
             page("https://a.example/", false),
             page("https://b.example/", true),
         );
+        let mut same_page = page("https://b.example/#part", true);
+        if let Suggestion::Page { tab_id, .. } = &mut same_page {
+            *tab_id = Some(ardia_state::TabId::new("t2"));
+        }
         let command = Suggestion::Action {
             id: "newTab".into(),
             title: "New Tab".into(),
@@ -428,8 +432,13 @@ mod tests {
             icon: None,
         };
         [
-            vec![first.clone(), tab.clone(), command.clone()],
-            vec![tab, first.clone()],
+            vec![
+                first.clone(),
+                tab.clone(),
+                same_page.clone(),
+                command.clone(),
+            ],
+            vec![same_page, tab, first.clone()],
             vec![first],
             vec![command],
             Vec::new(),
@@ -486,7 +495,10 @@ mod tests {
             RowAction::OpenInBackground => Outcome::Background(url),
             RowAction::CopyUrl => Outcome::CopyAndDismiss(url),
             RowAction::SwitchToTab => Outcome::Switch {
-                tab: ardia_state::TabId::new("t1"),
+                tab: match row {
+                    Suggestion::Page { tab_id, .. } => tab_id.clone().expect("an open tab"),
+                    other => panic!("{other:?} is not a tab"),
+                },
                 url,
                 disposition: Disposition::Current,
             },
@@ -497,7 +509,9 @@ mod tests {
         let sets = row_sets();
         let row_of = |shown: &Shown| {
             let list = shown.list.as_ref()?;
-            let row = sets[shown.rows].iter().find(|r| r.key() == list.row_key);
+            let mut rows = (sets[shown.rows].iter()).filter(|r| row_identity(r) == list.row_key);
+            let row = rows.next();
+            assert!(rows.next().is_none(), "an open list belongs to one row");
             Some(row.expect("an open list belongs to a row that is shown"))
         };
         let highlighted = before.highlighted.and_then(|at| sets[before.rows].get(at));
@@ -506,6 +520,10 @@ mod tests {
             assert!(list.selected < actions_for(row, split).len());
             let toggled = matches!(step, Step::List(RowActionsMsg::Toggle));
             assert_eq!(was.is_none(), toggled, "only Actions opens the list");
+            assert!(
+                !toggled || Some(row) == highlighted,
+                "it opens for this row"
+            );
         }
         let run = match step {
             Step::List(RowActionsMsg::Run(action)) => was.or(highlighted).map(|row| (row, action)),
@@ -534,7 +552,7 @@ mod tests {
             Step::List(RowActionsMsg::Hover(to)) => at.map(|_| to.min(last)),
             Step::Rows(set) => at.filter(|_| {
                 let key = &before.list.as_ref().expect("open").row_key;
-                sets[set].iter().any(|row| &row.key() == key)
+                sets[set].iter().any(|row| &row_identity(row) == key)
             }),
             Step::List(_) | Step::Pick => None,
         };
@@ -593,16 +611,13 @@ mod tests {
                     }
                 }
             }
-            let most = |url: &str| {
-                let key = page(url, url.contains('b')).key();
-                (seen.iter().filter_map(|shown| shown.list.as_ref()))
-                    .filter(|list| list.row_key == key)
+            for row in &row_sets()[0][..3] {
+                let most = (seen.iter().filter_map(|shown| shown.list.as_ref()))
+                    .filter(|list| list.row_key == row_identity(row))
                     .map(|list| list.selected + 1)
-                    .max()
-            };
-            let all = Some(if split { 4 } else { 3 });
-            assert_eq!(most("https://a.example/"), all);
-            assert_eq!(most("https://b.example/"), all);
+                    .max();
+                assert_eq!(most, Some(actions_for(row, split).len()));
+            }
         }
     }
 }

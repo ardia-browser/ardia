@@ -46,6 +46,25 @@ fn the_page_blends_stops_in_oklab_and_follows_the_origin() {
 }
 
 #[test]
+fn the_upper_bloom_is_wider_near_the_left_corner_during_the_sweep() {
+    let image = metal::delivered_halo_image(&request(), 0.4).expect("halo renders");
+    let (w, _, pixels) = texels(&image);
+    let pad = (HALO_INSET * HALO_SCALE) as usize;
+    let glow = |start: usize| {
+        pixels
+            .chunks_exact(w)
+            .take(pad - 8)
+            .skip(pad - 42)
+            .flat_map(|row| &row[start..start + 100])
+            .map(|p| p[3])
+            .sum::<f32>()
+    };
+    let left = glow(w / 2 - 600);
+    let right = glow(w / 2 + 500);
+    assert!(right > 0.0 && left > 1.15 * right, "{left} vs {right}");
+}
+
+#[test]
 fn the_halo_tapers_before_every_border_in_both_modes() {
     let mut request = request();
     let mut peaks = Vec::new();

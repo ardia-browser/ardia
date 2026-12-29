@@ -4,10 +4,29 @@ float perimeterPhase(float2 axis, int edge) {
     return atan2(abs(local.x), local.y) / M_PI_F;
 }
 
-float ripple(float2 p, float seconds) {
-    float2 waves = float2(dot(p, float2(3.1f, 2.4f)), dot(p, float2(-4.2f, 5.3f)));
-    waves += seconds * float2(5.6f, -3.8f);
-    return saturate(0.5f + 0.29f * sin(waves.x) + 0.18f * cos(waves.y + sin(waves.x)));
+float cornerLight(float3 cell, float3 delta) {
+    float support = max(0.6f - dot(delta, delta), 0.0f);
+    float square = support * support;
+    float3 seed = fract(cell * float3(0.1031f, 0.11369f, 0.13787f));
+    float3 key = seed + dot(seed, 19.19f + seed.yxz);
+    float3 products = float3((key.x + key.y) * key.z,
+                             (key.x + key.z) * key.y,
+                             (key.y + key.z) * key.x);
+    float3 gradient = 2.0f * fract(products) - 1.0f;
+    return dot(gradient, delta) * square * square;
+}
+
+float ripple(float3 samplePoint) {
+    float3 cell = floor(samplePoint + dot(samplePoint, float3(1.0f / 3.0f)));
+    float3 local = samplePoint - cell + dot(cell, float3(1.0f / 6.0f));
+    float3 wins = step(local.yzx, local);
+    float3 rank = wins + (1.0f - wins.zxy);
+    float3 first = step(float3(2.0f), rank);
+    float3 pair = step(float3(1.0f), rank);
+    float sum = cornerLight(cell, local) + cornerLight(cell + 1.0f, local - 0.5f);
+    sum += cornerLight(cell + first, local - first + 1.0f / 6.0f);
+    sum += cornerLight(cell + pair, local - pair + 1.0f / 3.0f);
+    return 0.5f + 31.316f * sum;
 }
 
 fragment float4 haloFragment(
@@ -36,7 +55,8 @@ fragment float4 haloFragment(
     if (distance >= padding || all(offset == 0.0f)) return 0.0f;
 
     float arc = feather(abs(perimeterPhase(offset / halfBar, edge) - sweep), 0.22f);
-    float shimmer = ripple(offset / unit, seconds);
+    if (arc == 0.0f) return 0.0f;
+    float shimmer = ripple(float3(offset / size.y, seconds));
     float4 tint = mix(inks[0], inks[1], shimmer);
     float rim = arc * feather(distance, unit * 0.025f) * (night ? 0.4f : 1.0f);
     float aura = feather(distance, unit * (0.1f + 0.1f * shimmer))

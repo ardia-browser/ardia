@@ -646,6 +646,7 @@ pub const LANGUAGES: Options = &[
     ("system", "System default"),
     ("en", "English"),
     ("zh-Hans", "简体中文"),
+    ("ru", "Русский"),
 ];
 const SUGGEST: Options = &[
     ("searchSuggestions", "Searches"),
@@ -659,7 +660,7 @@ pub const ROWS: &[Row] = &[
         .when(When::NotDefaultBrowser, ""),
     row("general.language", General, "Language", "Language", Popup("language", LANGUAGES))
         .says("Used for Ardia's menus, settings and sidebar.")
-        .keys("language locale interface translate translation chinese simplified english system 语言 中文 简体 英文"),
+        .keys("language locale interface translate translation chinese simplified english russian русский system 语言 中文 简体 英文"),
     row("general.openAtLogin", General, "Startup and quitting", "Open Ardia at login", Control::Custom(C::OpenAtLogin))
         .keys("startup launch login items boot")
         .when(When::LoginItems, ""),
@@ -1459,12 +1460,16 @@ fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
 fn row_words() -> &'static [RowWords] {
     static ENGLISH: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     static CHINESE: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
+    static RUSSIAN: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     match crate::i18n::active() {
         crate::i18n::Locale::English => {
             ENGLISH.get_or_init(|| row_words_in(crate::i18n::Locale::English))
         }
         crate::i18n::Locale::SimplifiedChinese => {
             CHINESE.get_or_init(|| row_words_in(crate::i18n::Locale::SimplifiedChinese))
+        }
+        crate::i18n::Locale::Russian => {
+            RUSSIAN.get_or_init(|| row_words_in(crate::i18n::Locale::Russian))
         }
     }
 }

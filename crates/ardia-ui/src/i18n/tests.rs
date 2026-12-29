@@ -18,6 +18,13 @@ fn simplified_chinese_tags_pick_simplified_chinese() {
 }
 
 #[test]
+fn russian_tags_pick_russian() {
+    for tag in ["ru", "ru-RU", "ru-UA", "ru_BY", "RU", "ru_RU.UTF-8"] {
+        assert_eq!(locale_for_tag(tag), Locale::Russian, "{tag}");
+    }
+}
+
+#[test]
 fn traditional_chinese_and_other_tags_fall_back_to_english() {
     for tag in [
         "zh-Hant",
@@ -47,6 +54,7 @@ fn an_explicit_language_overrides_the_system() {
         resolve(Language::SimplifiedChinese, english_system),
         Locale::SimplifiedChinese
     );
+    assert_eq!(resolve(Language::Russian, chinese_system), Locale::Russian);
     assert_eq!(
         resolve(Language::System, chinese_system),
         Locale::SimplifiedChinese
@@ -86,6 +94,9 @@ fn sync_follows_the_language_setting() {
         assert!(sync(Language::SimplifiedChinese));
         assert_eq!(active(), Locale::SimplifiedChinese);
         assert!(!sync(Language::SimplifiedChinese));
+        assert!(sync(Language::Russian));
+        assert_eq!(active(), Locale::Russian);
+        assert!(!sync(Language::Russian));
         assert!(sync(Language::English));
         assert_eq!(active(), Locale::English);
     });
@@ -114,12 +125,39 @@ fn the_table_parses_with_no_empty_or_untrimmed_translations() {
 }
 
 #[test]
+fn the_russian_table_parses_with_no_empty_or_untrimmed_translations() {
+    let parsed: HashMap<String, String> = serde_json::from_str(RU_SOURCE).expect("ru.json parses");
+    assert!(!parsed.is_empty(), "Russian translation table is empty");
+    for (english, russian) in &parsed {
+        assert!(!english.is_empty());
+        assert!(!russian.trim().is_empty(), "{english:?} has no translation");
+        assert_eq!(
+            english.starts_with(char::is_whitespace),
+            russian.starts_with(char::is_whitespace),
+            "{english:?} -> {russian:?} leading space"
+        );
+        assert_eq!(
+            english.ends_with(char::is_whitespace),
+            russian.ends_with(char::is_whitespace),
+            "{english:?} -> {russian:?} trailing space"
+        );
+    }
+}
+
+#[test]
 fn every_translation_keeps_its_placeholders() {
     for (english, chinese) in entries(Locale::SimplifiedChinese) {
         assert_eq!(
             placeholders(english),
             placeholders(chinese),
             "{english:?} -> {chinese:?}"
+        );
+    }
+    for (english, russian) in entries(Locale::Russian) {
+        assert_eq!(
+            placeholders(english),
+            placeholders(russian),
+            "{english:?} -> {russian:?}"
         );
     }
 }

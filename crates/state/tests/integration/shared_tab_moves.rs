@@ -438,8 +438,56 @@ fn every_move_of_loose_tabs_keeps_them_where_they_were_dropped() {
 }
 
 #[test]
+fn move_tabs_behind_leaves_the_blank_at_the_old_mirror_position() {
+    let mut w = World::new();
+    let to = w.open();
+    let blank = w.active(&to);
+    let from = w.open();
+    w.set_setting("shareTabsAcrossWindows", true);
+    let a = w.open_tab(&to, "a.com");
+    let c = w.open_tab(&to, "c.com");
+    w.act(Action::MoveTabs {
+        window: to.clone(),
+        tabs: vec![a.clone(), blank.clone(), c.clone()],
+        before: None,
+    });
+    w.act(Action::SleepTabs {
+        tabs: vec![a.clone()],
+    });
+    w.act(Action::ActivateTab { tab: a.clone() });
+    let copy = copy_in(&w.state, &from, &a);
+    assert!(!w.state.tabs[&a].page.has_page());
+    assert!(!w.state.tabs[&copy].page.has_page());
+    assert!(w.state.tabs[&blank].url.is_empty());
+    assert_eq!(w.active(&to), a);
+    assert_eq!(w.order(&to), [a.clone(), blank.clone(), c.clone()]);
+    w.act(Action::MoveTabsBehind {
+        window: to.clone(),
+        tabs: vec![copy],
+        before: None,
+    });
+    assert_eq!(w.active(&to), a);
+    assert_eq!(w.order(&to), [blank, c, a]);
+    check_invariants(&w.state);
+}
+
+#[test]
 fn move_tabs_behind_keeps_the_active_mirror_at_every_landing() {
-    let (w, ids) = world(2, Layout::Loose);
+    fn keys<'a>(state: &'a BrowserState, order: &[TabId]) -> Vec<&'a str> {
+        order.iter().map(|id| state.tabs[id].pin_key()).collect()
+    }
+
+    let (mut w, ids) = world(2, Layout::Loose);
+    for window in &ids {
+        w.act(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                index: Some(2),
+                background: true,
+                ..NewTab::default()
+            },
+        });
+    }
     for start in [w.state.clone(), reloaded(&w.state, w.now)] {
         for (from, to) in [(&ids[0], &ids[1]), (&ids[1], &ids[0])] {
             for shown in &start.windows[to].tab_ids {
@@ -461,13 +509,16 @@ fn move_tabs_behind_keeps_the_active_mirror_at_every_landing() {
                         .filter(|(i, _)| mask & (1 << i) != 0)
                         .map(|(_, id)| (*id).clone())
                         .collect();
-                    for before in std::iter::once(None)
-                        .chain(state.windows[to].tab_ids.iter().cloned().map(Some))
-                    {
+                    let copies: Vec<_> = tabs.iter().map(|id| copy_in(state, to, id)).collect();
+                    let local = &state.windows[to].tab_ids;
+                    for at in 0..=local.len() {
+                        let mut expected = local.clone();
+                        expected.splice(at..at, tabs.iter().cloned());
+                        expected.retain(|id| !copies.contains(id));
                         let action = Action::MoveTabsBehind {
                             window: to.clone(),
                             tabs: tabs.clone(),
-                            before,
+                            before: local.get(at).cloned(),
                         };
                         let want = dropped_rows(state, &action, &tabs, to);
                         let mut after = World::from_state(state.clone());
@@ -475,6 +526,11 @@ fn move_tabs_behind_keeps_the_active_mirror_at_every_landing() {
                         let case = format!("{action:?} with {active} active");
                         after.act(action);
                         assert_eq!(after.active(to), active, "{case}");
+                        assert_eq!(
+                            keys(&after.state, &after.order(to)),
+                            keys(state, &expected),
+                            "{case}"
+                        );
                         for window in &ids {
                             assert_eq!(rows(&after.state, window), want, "{case}");
                         }

@@ -1,4 +1,5 @@
 const test = require("node:test");
+const { runInNewContext } = require("node:vm");
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -616,8 +617,8 @@ test("only the mock host is excluded, onboarding mock scenes draw real UI", () =
 
 test("cfg variants exclude test fixtures and keep the next production item", () => {
   for (const cfg of [
-    'all(test, target_os = "macos")', "all(any(test, test), unix)", "not(not(test))",
-    "any(test, all(unix, not(unix)))", "all(unix, test)", "all(any(test, unix), not(unix),)",
+    'all(test, target_os = "macos")', "all(any(test, test), unix)", "all(unix, test)",
+    "any(all(test, unix), all(test, windows))", "all(not(unix), test,)",
   ]) {
     const lines = [`#[cfg(${cfg})]`, "mod probes {", "    fn draw() { div().rounded_full(); }", "}", "fn draw() { svg(); }"];
     assert.deepEqual([...uiSurface.inlineTestLines(lines.join("\n"))], [1, 2, 3, 4]);
@@ -636,9 +637,9 @@ test("invisible wrappers, existing menu states and Control patterns add no chrom
     '+let existing = row("general.secureDns");',
     "+Control::Toggle => true,\n+Control::Popup(key, options) => render(key, options),",
     "+let Control::Button(_, action) = control else { return };",
-    "+Icon::Gear => Some(Icon::Settings),\n+Mode::Pinned => Icon::Pin,",
+    "+Icon::Gear => true,\n+if glyph == Icon::Pin || Icon::Gear != other {}",
     " MenuItem::new(\"compact\", \"Compact Toolbar\")\n+    .icon(Icon::TopStrip)\n     .checked(compact)",
-    "+.when(self.checked, |this| {\n+    this.child(div().child(icon(Icon::Check, size, ink)))\n+})",
+    "+.when(self.checked, |this| {\n+    this.child(div().child(icon(Icon::Check, size, ink)))\n+})\n this.child(icon(Icon::Check, size, ink))",
     "-el.rounded(px(r))\n+if tall { el.rounded(px(r)) } else { el.rounded(px(s)) }",
   ]) assert.equal(uiSurface.analyzeFiles([{ filename, patch }]).state, "clean", patch);
 });
@@ -708,7 +709,7 @@ test("text children make a layout div visible", () => {
     "children([SharedString::from(lead)])", 'children(Some("New"))', 'children(vec!["New"])',
   ]) assert.deepEqual(addedSurface("div().truncate()." + child).signals, ["new_element"], child);
   for (const child of ["child(body)", "child(body.into())", "children(rows)", "child(measured(ANCHOR.to_owned()))", "child(div().child(body))"]) {
-    assert.equal(addedSurface("let body = div();\ndiv().flex()." + child).state, "clean", child);
+    assert.equal(addedSurface("let body = div();\ndiv().flex()." + child).state, "needs_approval", child);
   }
 });
 
@@ -718,7 +719,7 @@ test("PillButton leading and trailing icons need approval", () => {
   }
 });
 
-test("rendered icon arguments include shared helpers and exclude data and mappings", () => {
+test("icon values count in helpers, data and match results unless used as patterns or comparisons", () => {
   for (const code of [
     ".child(suggestion::glyph_box(Icon::Search, suggestion::ROW_ICON, p.text_secondary))",
     "Suggestion::Search { .. } => glyph_box(Icon::Search, side, ink),",
@@ -730,13 +731,14 @@ test("rendered icon arguments include shared helpers and exclude data and mappin
     ".data(Icon::XMark.svg().as_bytes())", "IconTile::new(Icon::Link)", ".trailing_icon(Icon::Pin)",
     ".icon(if pinned { Icon::PinSlash } else { Icon::Pin })", ".option(name, Some(Icon::Link))",
     "glyph_layer(symbol, Icon::Link, color)", "toast_icon_frame(Icon::Link, ink)",
-  ]) assert.ok(addedSurface(code).signals.includes("new_icon"), code);
-  for (const code of [
     "Mode::Pinned => Icon::Pin,", "Icon::Gear => Some(Icon::Settings),", "return Icon::Pin;", "map_icon(Icon::Pin)",
     ".child(Entry { glyph: Icon::Link })", "pick(if pinned { Icon::Pin } else { Icon::Link })",
     "let icon = Icon::Pin;", "let pair = (Icon::Pin, Icon::Gear);", "Entry { glyph: Icon::Link }",
-    "self.trailing_icon = Some(Icon::ChevronRight);", 'sf("link", Icon::Link)', "map(Icon::from_symbol)",
-    "match icon { Icon::Pin => true, _ => false }", "icon_for(mode).unwrap_or(Icon::Laptop)",
+    "self.trailing_icon = Some(Icon::ChevronRight);", 'sf("link", Icon::Link)', "icon_for(mode).unwrap_or(Icon::Laptop)",
+  ]) assert.ok(addedSurface(code).signals.includes("new_icon"), code);
+  for (const code of [
+    "map(Icon::from_symbol)", "match icon { Icon::Pin => true, _ => false }",
+    "if x == Icon::Pin {}", "if Icon::Gear != x {}", 'let text = "Icon::Gear";',
   ]) assert.equal(addedSurface(code).state, "clean", code);
 });
 
@@ -761,24 +763,27 @@ test("multiline cfg and hunk headers keep production alternatives visible", () =
   }
 });
 
-test("cfg exclusion agrees with every assignment of two independent flags", () => {
+test("cfg exclusion never drops a production assignment of two independent flags", () => {
   const atoms = ["test", "unix", "feature", "not(test)", "not(unix)", "not(feature)"];
   const assignments = [[], ["unix"], ["feature"], ["unix", "feature"]];
   const value = (atom, flags) => atom.startsWith("not(") ? !flags.includes(atom.slice(4, -1)) : flags.includes(atom);
   for (const a of atoms) for (const b of atoms) for (const c of atoms) {
     const cfg = "all(any(" + a + ", " + b + "), " + c + ")";
     const production = assignments.some((flags) => (value(a, flags) || value(b, flags)) && value(c, flags));
-    assert.equal(addedSurface("#[cfg(" + cfg + ")]\nfn draw() { svg(); }").state, production ? "needs_approval" : "clean", cfg);
+    const excluded = addedSurface("#[cfg(" + cfg + ")]\nfn draw() { svg(); }").state === "clean";
+    assert.equal(excluded, (a === "test" && b === "test") || c === "test", cfg);
+    assert.ok(!production || !excluded, cfg);
   }
 });
 
-test("icon bindings only count at rendering calls", () => {
+test("icon bindings count once per variant independently of subsequent references", () => {
   assert.deepEqual(addedSurface("let glyph = Icon::Gear;\nicon(glyph)").signals, ["new_icon"]);
   for (const expr of ["Icon::Gear", "match mode { Mode::Pinned => Icon::Pin, _ => Icon::Gear }"]) {
     const binding = "let selected = " + expr + ";\n";
-    assert.equal(addedSurface(binding + "save(selected)").state, "clean");
+    const count = expr.startsWith("match") ? 2 : 1;
+    assert.equal(addedSurface(binding + "save(selected)").counts.new_icon.added, count);
     for (const render of ["icon(selected)", "suggestion::glyph_box(selected, side, color)", "button.leading(selected)"]) {
-      assert.deepEqual(addedSurface(binding + render).signals, ["new_icon"], render);
+      assert.equal(addedSurface(binding + render).counts.new_icon.added, count, render);
     }
   }
 });
@@ -789,7 +794,7 @@ test("visible div methods after balanced callback bodies still count", () => {
     assert.deepEqual(addedSurface(start + end).signals, ["new_element"]);
     assert.deepEqual(addedSurface("div().when(active, |this| { this.opacity(0.5) })" + end).signals, ["new_element"]);
   }
-  assert.equal(addedSurface(start + ".size_full()").state, "clean");
+  assert.equal(addedSurface(start + ".size_full()").state, "needs_approval");
   assert.notEqual(addedSurface("div().when(active, |this| {").state, "clean");
 });
 
@@ -799,7 +804,93 @@ test("renaming text bindings does not hide or reveal a div", () => {
       const code = "let " + id + " = " + value + ";\ndiv().child(" + id + ")";
       assert.deepEqual(addedSurface(code).signals, ["new_element"], code);
     }
-    assert.equal(addedSurface("let " + id + " = div();\ndiv().child(" + id + ")").state, "clean");
+    assert.equal(addedSurface("let " + id + " = div();\ndiv().child(" + id + ")").state, "needs_approval");
   }
   assert.notEqual(addedSurface("div().child(unknown)").state, "clean");
+});
+
+test("conditional paint and unfamiliar builders need sign-off", () => {
+  for (const chain of [
+    ".w(px(3.0)).h(px(18.0)).when(selected, |el| el.bg(fill))",
+    ".when_some(color, |el, color| el.bg(color))", ".map(style)", ".custom_style()", ".custom::<Style>()",
+    ".child(div()).when(selected, |el| el.bg(fill))",
+  ]) assert.deepEqual(addedSurface("div()" + chain).signals, ["new_element"], chain);
+});
+
+test("match arms in icon calls and leading slots count even behind unknown helpers", () => {
+  for (const code of [
+    ".child(icon(match side { Side::Above => Icon::ArrowUp, Side::Below => Icon::ArrowDown }, ARROW, ink))",
+    "button.leading(match mode { Mode::Pinned => Icon::Pin, _ => Icon::Gear })",
+    "new_helper(Icon::Pin, Icon::Gear)",
+  ]) assert.equal(addedSurface(code).counts.new_icon.added, 2, code);
+});
+
+test("removing paint from text cannot offset a new SVG", () => {
+  const filename = "crates/ui/src/view.rs";
+  const beforeContent = 'div().bg(fill).child("Old")';
+  const content = 'div().child("Old"); svg()';
+  for (const file of [{ patch: "-" + beforeContent + "\n+" + content }, { beforeContent, content }]) {
+    assert.deepEqual(uiSurface.analyzeFiles([{ filename, ...file }]).signals, ["new_element"]);
+  }
+});
+
+test("conditional children and shadowed bindings remain potentially visible", () => {
+  for (const code of [
+    'div().flex().child(if c { "A" } else { "B" })',
+    'div().child(match m { Mode::A => "A", _ => "B" })',
+    "fn a() { let body = div(); drop(body); }\nfn b(body: SharedString) -> impl IntoElement { div().child(body) }",
+    'fn a() { let body = div(); drop(body); }\nfn b() { let body = "New"; div().child(body) }',
+  ]) for (const whole of [false, true]) assert.deepEqual(addedSurface(code, whole).signals, ["new_element"], code);
+});
+
+function timedSource(source, expected, limit) {
+  const start = performance.now();
+  const result = runInNewContext("analyze()", { analyze: () => addedSurface(source, true) }, { timeout: 2000 });
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < limit, `analysis took ${elapsed} ms, budget ${limit} ms`);
+  assert.equal(result.state, expected);
+}
+
+test("nested containers take linear work", () => {
+  timedSource("div().child(".repeat(20000) + 'div().child("A")' + ")".repeat(20000), "needs_approval", 500);
+});
+
+test("semicolon-free source takes linear work", () => {
+  timedSource("let a = ".repeat(50000), "clean", 500);
+});
+
+test("contradictory cfg terms take linear work", () => {
+  const terms = Array.from({ length: 31 }, (_, i) => `all(f${i},not(f${i}))`);
+  timedSource(`#[cfg(any(${terms.join(",")}))]\nfn draw() { svg(); }`, "needs_approval", 50);
+});
+
+test("deep cfg nesting uses an explicit stack", () => {
+  const cfg = "all(".repeat(10000) + "test" + ")".repeat(10000);
+  assert.equal(addedSurface(`#[cfg(${cfg})]\nfn draw() { svg(); }`).state, "clean");
+});
+
+test("only an unchanged returned list can move into a layout wrapper", () => {
+  const filename = "crates/ui/src/settings/view.rs";
+  const patch = "-    fields\n+    div()\n+        .flex_wrap()\n+        .max_w(px(WIDTH))\n+        .children(fields)\n }";
+  assert.equal(uiSurface.analyzeFiles([{ filename, patch }]).state, "clean");
+  for (const edit of [
+    patch.replace("children(fields)", "children(message)"),
+    patch.replace("flex_wrap()", "when(selected, |el| el.bg(fill))"),
+    patch + "\n+svg()", patch.replace("max_w(px(WIDTH))", "bg(fill)"),
+  ]) assert.equal(uiSurface.analyzeFiles([{ filename, patch: edit }]).state, "needs_approval", edit);
+});
+
+test("new menu states count unless the hunk already contains the menu or check", () => {
+  const slot = ".when(self.checked, |this| { this.child(div().child(icon(Icon::Check, size, ink))) })";
+  for (const code of [slot, 'MenuItem::new("compact", title).icon(Icon::TopStrip).checked(value)']) {
+    assert.ok(addedSurface(code).signals.includes("new_icon"), code);
+  }
+  const patch = " this.child(icon(Icon::Check, size, ink))\n+" + slot.replace("div()", "div().bg(fill)");
+  assert.equal(uiSurface.analyzeFiles([{ filename: "crates/ui/src/menu.rs", patch }]).state, "needs_approval");
+});
+
+test("uncertain test predicates retain production signals", () => {
+  for (const cfg of ["not(not(test))", "any()", "any(test, all(unix, not(unix)))", "all(any(test, unix), not(unix))"]) {
+    assert.equal(addedSurface("#[cfg(" + cfg + ")]\nfn draw() { svg(); }").state, "needs_approval", cfg);
+  }
 });

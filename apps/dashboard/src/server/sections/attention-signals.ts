@@ -1,6 +1,7 @@
 import { windowFor, type RangeKey } from "../../lib/range";
 import { THRESHOLDS, type RuleKey } from "../../lib/thresholds";
 import { compareVersions, isEligibleStableVersion, isPublishedVersion, isReleaseVersion } from "../../lib/versions";
+import { publishedReleaseVersions } from "../github";
 import { errorsExceptions } from "./errors";
 import { funnelsRetention, funnelsSite } from "./funnels";
 import { healthVersions } from "./health";
@@ -43,7 +44,7 @@ export function newestPair<T extends { version: string; nightly: boolean; users?
 
 export async function attention(range: RangeKey, signal?: AbortSignal) {
   const w = windowFor(range);
-  const [users, health, perf, site, retention, friction, errors] = await Promise.allSettled([
+  const [users, health, perf, site, retention, friction, errors, publishedRes] = await Promise.allSettled([
     usersActive(range, signal),
     healthVersions(range, signal),
     performanceAll(range, signal),
@@ -51,6 +52,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
     funnelsRetention(range, signal),
     siteFriction(range, signal),
     errorsExceptions(range, signal),
+    publishedReleaseVersions(signal),
   ]);
   const items: Item[] = [];
   const unavailable = (name: string, to: Page, result: PromiseRejectedResult) =>
@@ -174,24 +176,43 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
       { key: "switch", label: "Profile switch", pick: (r) => r.switching, format: ms, minDelta: d.switch },
       { key: "memory", label: "Memory", pick: (r) => r.memory, format: (n) => `${whole(n)} MB`, minDelta: d.memory },
     ];
-    const published = health.status === "fulfilled" ? health.value.publishedVersions : null;
+    const published =
+      health.status === "fulfilled" && health.value.publishedVersions.length > 0
+        ? health.value.publishedVersions
+        : publishedRes.status === "fulfilled"
+          ? publishedRes.value
+          : null;
+    const hasPublished = Boolean(published && ("has" in published ? published.size > 0 : published.length > 0));
     const usersByVersion = new Map(health.status === "fulfilled" ? health.value.versions.map((v) => [v.version, v.users]) : []);
-    for (const m of metrics) {
-      const pair = newestPair(p.versions, (r) => enough(m.pick(r)), published, usersByVersion);
-      if (!pair.newest || !pair.previous) continue;
-      const a = m.pick(pair.newest)!;
-      const b = m.pick(pair.previous)!;
-      if (b.p50 > 0 && a.p50 >= b.p50 * (1 + THRESHOLDS.perfWorse) && a.p50 - b.p50 >= m.minDelta) {
-        items.push({
-          key: `perf-${m.key}`,
-          rule: "perf",
-          severity: "medium",
-          title: `${m.label} regressed on ${pair.newest.version}`,
-          value: `${m.format(a.p50)} median, ${whole(a.count)} samples`,
-          comparison: `${pair.previous.version}: ${m.format(b.p50)}, +${Math.round((a.p50 / b.p50 - 1) * 100)}%`,
-          to: "/performance",
-          score: a.p50 / b.p50,
-        });
+    if (!hasPublished && health.status === "rejected") {
+      items.push({
+        key: "unavailable-perf-versions",
+        rule: "unavailable",
+        severity: "low",
+        title: "Couldn't check performance regressions by version",
+        value: "Published release list and app health user counts were both unavailable",
+        comparison: "Overall launch checks still ran.",
+        to: "/performance",
+        score: 0,
+      });
+    } else {
+      for (const m of metrics) {
+        const pair = newestPair(p.versions, (r) => enough(m.pick(r)), published, usersByVersion);
+        if (!pair.newest || !pair.previous) continue;
+        const a = m.pick(pair.newest)!;
+        const b = m.pick(pair.previous)!;
+        if (b.p50 > 0 && a.p50 >= b.p50 * (1 + THRESHOLDS.perfWorse) && a.p50 - b.p50 >= m.minDelta) {
+          items.push({
+            key: `perf-${m.key}`,
+            rule: "perf",
+            severity: "medium",
+            title: `${m.label} regressed on ${pair.newest.version}`,
+            value: `${m.format(a.p50)} median, ${whole(a.count)} samples`,
+            comparison: `${pair.previous.version}: ${m.format(b.p50)}, +${Math.round((a.p50 / b.p50 - 1) * 100)}%`,
+            to: "/performance",
+            score: a.p50 / b.p50,
+          });
+        }
       }
     }
     const warm = p.launch.find((g) => g.group === "warm");

@@ -96,7 +96,7 @@ export type RegressionRow = {
 
 export async function versionsOn(channel: Channel, signal?: AbortSignal) {
   const [published, rows] = await Promise.all([
-    publishedReleaseVersions(),
+    publishedReleaseVersions(signal),
     query(
       `SELECT toString(AppVersion) AS v, uniq(DistinctId), countIf(Event = 'app_launched'), max(toUnixTimestamp64Milli(Timestamp))
        FROM ${otelLogs(Date.now() - LOOKBACK_DAYS * 86_400_000)}

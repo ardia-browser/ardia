@@ -147,23 +147,22 @@ function handlers(body) {
   let locked = false;
   for (const [i, statement] of statements.entries()) {
     const code = maskLiterals(statement);
-    const head = /^(?:return\s+)?(Some\s*\(\s*)?match\b/.exec(code);
+    const head = /^(?:return\s+)?(?:Some\s*\(\s*)?match\b/.exec(code);
     const open = head ? findTopLevel(code, "{", head[0].length) : -1;
     const lock = code.search(STATE_LOCK);
     const beforeLock = !locked && (lock < 0 || lock > open);
     locked ||= lock >= 0;
     if (open < 0) continue;
     const close = closingBrace(code, open);
-    const suffix = statement.slice(close + 1).trim();
-    const complete = head[1] ? /^,?\s*\)$/.test(suffix) : !suffix;
-    const tail = complete && i === statements.length - 1 && !/;\s*}$/.test(body);
+    const tail = i === statements.length - 1 && !/;\s*}$/.test(body);
+    const returned = (tail || code.startsWith("return")) && !STATE_LOCK.test(code.slice(close + 1));
     for (const { pattern, value } of arms(statement.slice(open + 1, close))) {
       if (/\bif\b/.test(maskLiterals(pattern))) continue;
       const names = matches(pattern, /"(\w+)"/g);
       if (!names.length) continue;
       const paths = outcomes(value);
       const refuses = paths.every((path) => path.refuses);
-      const exits = tail || code.startsWith("return") || paths.every((path) => path.exits);
+      const exits = returned || paths.every((path) => path.exits);
       const early = beforeLock && exits && !STATE_LOCK.test(maskLiterals(value));
       for (const name of names) found.push({ name, refuses, early });
     }
@@ -271,8 +270,13 @@ test("holdsTerminate must return before the desktop tries to lock state (#18793)
   const wrapped = 'Some(match name { Some("holdsTerminate") => held(), _ => return None })';
   assert.deepEqual(check(wrapped), []);
   assert.deepEqual(check(`return ${wrapped};`), []);
+  const mapped = 'match name { Some("holdsTerminate") => Some(held()), _ => None }.map(Value::Bool)';
+  for (const early of [mapped, `return ${mapped};`, wrapped.replace(" })", " }).map(Value::Bool)"), `${mapped.replace("Some(held())", "return Some(held())")}.or_else(|| self.state.try_lock())`]) assert.deepEqual(check(early), [], early);
   for (const late of [
     `${wrapped}; ${lock}`,
+    `${mapped}; ${lock}`,
+    `${mapped}.and_then(|_| self.state.try_lock())`,
+    `return ${mapped}.and_then(|_| self.state.try_lock());`,
     `${lock} ${dispatch(answer)}`,
     `${dispatch(answer).replace("=>", "if ready =>")} ${lock}`,
     dispatch(`${lock} ${answer}`),

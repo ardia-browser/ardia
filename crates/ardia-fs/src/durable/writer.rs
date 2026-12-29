@@ -93,9 +93,17 @@ fn next_retry(queue: &Queue) -> Option<Instant> {
 }
 
 fn next_job(queue: &mut Queue, now: Instant) -> Option<Job> {
+    next_matching_job(queue, now, |_| true)
+}
+
+fn next_matching_job(
+    queue: &mut Queue,
+    now: Instant,
+    wanted: impl Fn(&Path) -> bool,
+) -> Option<Job> {
     let ended = &queue.ended;
     queue.entries.iter_mut().find_map(|(path, entry)| {
-        if entry.retry_at.is_some_and(|at| at > now) || is_ended(ended, path) {
+        if !wanted(path) || entry.retry_at.is_some_and(|at| at > now) || is_ended(ended, path) {
             return None;
         }
         let ticket = entry.ledger.take()?;
@@ -182,20 +190,6 @@ fn work(inner: &Inner) {
                 .unwrap_or_else(PoisonError::into_inner),
         };
     }
-}
-
-fn run_one_inline(inner: &Inner) -> bool {
-    let mut queue = lock(inner);
-    let Some(job) = next_job(&mut queue, Instant::now()) else {
-        return false;
-    };
-    drop(queue);
-    let outcome = run_job(inner, &job);
-    queue = lock(inner);
-    finish(&mut queue, &job, outcome, Instant::now());
-    drop(queue);
-    inner.settled.notify_all();
-    true
 }
 
 fn run_inline(inner: &Inner) {
@@ -382,10 +376,12 @@ impl Writer {
             }
             if !self.ensure_worker(&mut queue) {
                 retry_now(&mut queue);
-                drop(queue);
-                let ran = run_one_inline(&self.inner);
-                queue = lock(&self.inner);
-                if ran {
+                if let Some(job) = next_matching_job(&mut queue, Instant::now(), wanted) {
+                    drop(queue);
+                    let outcome = run_job(&self.inner, &job);
+                    queue = lock(&self.inner);
+                    finish(&mut queue, &job, outcome, Instant::now());
+                    self.inner.settled.notify_all();
                     continue;
                 }
             }

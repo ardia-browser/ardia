@@ -136,6 +136,8 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
 - `middleClickAutoscroll` (`false`) turns on Chromium's middle-click autoscroll on the Mac, as Chrome has on Windows
   and Linux: press the middle button on a page, then move the pointer to scroll. The engine reads it only at launch,
   so a change takes effect after Ardia quits and reopens.
+- `middleClickClosesTabs` (`true`) is Settings › Shortcuts › Clicks › Middle-click closes tabs: off, a middle click on
+  a tab row, Top App tile or top-strip tab does nothing. Links and toolbar buttons keep their middle-click actions.
 - On macOS, `openLinksInApps` (`true`, synced) is Settings › Tabs › Links › Open links in installed apps.
   Ardia opens links in an installed app when the origin and profile match, just like Open in App. This applies
   to links from other apps when Ardia is the default browser and plain mouse clicks on `_blank` links that

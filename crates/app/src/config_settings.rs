@@ -178,6 +178,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("mouseShortcuts", "must be an object"),
     ("mouseGestures", "must be true or false"),
     ("middleClickAutoscroll", "must be true or false"),
+    ("middleClickClosesTabs", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
     ("openLinksInApps", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),

@@ -440,6 +440,79 @@ pub(super) fn shoot_the_theme_editor_hex_field_in_settings() {
     }
 }
 
+pub(super) fn shoot_middle_click_closes_tabs() {
+    for appearance in ["light", "dark"] {
+        let mut shot = Shot::settings(
+            Pane::Shortcuts,
+            SettingsPatch::new().set("appearance", appearance),
+            |_| {},
+        );
+        shot.cx
+            .update_window(shot.handle, |root, _, cx| {
+                let view = root
+                    .downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .expect("the settings view");
+                view.update(cx, |view, cx| {
+                    view.search_for("middle click", cx);
+                    view.preview_selected(cx);
+                });
+            })
+            .expect("the window is open");
+        shot.settle();
+        let (top, height) = reveal(&mut shot, "setting:shortcuts.middleClickClosesTabs");
+        shot.save(
+            &format!("middle-click-closes-tabs-settings-{appearance}"),
+            top,
+            height,
+        );
+    }
+    for closes in [true, false] {
+        let mut tabs = Vec::new();
+        let mut shot = Shot::open(|host, window| {
+            tabs = titled_tabs(host, window, 3);
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("appearance", "light")
+                    .set("middleClickClosesTabs", closes),
+                from_sync: false,
+            });
+        });
+        let name = if closes {
+            "middle-click-closes-tabs-on"
+        } else {
+            "middle-click-closes-tabs-off"
+        };
+        let at = bounds_of(&mut shot, &format!("tab-row:{}", tabs[1].as_str())).center();
+        shot.pointer(at);
+        shot.film_frame(name, 0, 480, 420);
+        for input in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Middle,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Middle,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }),
+        ] {
+            mouse(&mut shot, input);
+        }
+        shot.settle();
+        shot.film_frame(name, 1, 480, 420);
+        let state = shot.host.store().snapshot();
+        assert_eq!(
+            state.tabs.contains_key(&tabs[1]),
+            !closes,
+            "{name}: middle click keeps the tab only when the setting is off"
+        );
+    }
+}
+
 pub(super) fn shoot_middle_click_autoscroll_in_settings() {
     for appearance in ["light", "dark"] {
         let mut shot = Shot::settings(

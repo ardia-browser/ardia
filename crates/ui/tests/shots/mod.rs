@@ -615,6 +615,10 @@ pub fn main() {
             overlay_stage::film_handoffs_in_both_split_panes,
         ),
         (
+            "middle-click-closes-tabs",
+            settings::shoot_middle_click_closes_tabs,
+        ),
+        (
             "middle-click-autoscroll-settings",
             settings::shoot_middle_click_autoscroll_in_settings,
         ),

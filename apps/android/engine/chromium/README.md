@@ -60,7 +60,7 @@ as a CI artifact for three days. The WebView control uses `-PardiaEngineComparis
 and the package `com.ardia.browser.webview.preview`. Both apps use the same ABI and
 native library packaging. Install all four APKs on one dedicated test phone with
 fresh preview profiles. Keep brightness, refresh rate, temperature and power state
-stable. Use `scripts/agent/locked perflab -- python3 scripts/engine/android/compare.py SERIAL`
+stable. Use `scripts/dev/agent/locked perflab -- python3 scripts/engine/android/compare.py SERIAL`
 with the Android test device serial and adb on PATH.
 
 The test opens the same loopback page with 1,200 articles and scrolls for ten seconds.

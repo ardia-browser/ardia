@@ -221,7 +221,7 @@ impl Patcher {
                 .map(|name| demangled(name))
                 .collect();
             return Err(PatchError::Fallback(format!(
-                "the patch reads statics the base binary doesn't export ({}); build it with scripts/dev-hot",
+                "the patch reads statics the base binary doesn't export ({}); build it with scripts/build/dev-hot",
                 shown.join(", ")
             )));
         }

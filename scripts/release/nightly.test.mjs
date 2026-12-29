@@ -167,7 +167,7 @@ const STATES = {
   "preflight.mjs refuses the bump": [{ ...fresh, files: {}, preflight: { status: 1, stderr: "FAIL  the build number (170) must be above" } }, 1, /blocked +notes and bump +FAIL {2}the build number/],
   "the bump PR can be opened": [{ ...fresh, files: {} }, 0, /next +bump PR/],
   "the bump PR is open": [{ ...fresh, pulls: [{ number: 12, ref: `release/prep-${V5}` }] }, 75, /waiting +bump PR +PR #12/],
-  "main's GPUI run is going": [{ gpui: { id: 5, status: "in_progress", sha: OLD } }, 75, /waiting +main's checks +main's GPUI run for bbbbbbbbbb hasn't finished\. A merge that changes the app starts this wait again.*\n.*\nRun: scripts\/agent\/ci-status --run 5 --wait/],
+  "main's GPUI run is going": [{ gpui: { id: 5, status: "in_progress", sha: OLD } }, 75, /waiting +main's checks +main's GPUI run for bbbbbbbbbb hasn't finished\. A merge that changes the app starts this wait again.*\n.*\nRun: scripts\/dev\/agent\/ci-status --run 5 --wait/],
   "other checks are running": [{ plan: redPlan(`the port commit ${MAIN} still has checks running: in_progress null kani;`) }, 75, /waiting +main's checks .*kani/],
   "a check failed": [{ plan: redPlan(`the port commit ${MAIN} has failed checks: completed failure lint;`) }, 1, /blocked +main's checks .*failure lint/],
   "the checkout isn't at main": [{ head: OLD }, 1, /blocked +main's checks[\s\S]*Run: git checkout --detach a{40}/],
@@ -241,7 +241,7 @@ test("--go writes the bump, a plugin row and a notes skeleton on a new branch, t
   const { code, text } = await run(V5, "--go");
   assert.equal(code, 0, text);
   assert.ok(text.indexOf("owner's word") < text.indexOf("$ git switch"));
-  assert.deepEqual(writes, [`git switch -c release/prep-${V5} ${MAIN}`, "write version.env", "write apps/browser/official-plugins-history.json", `write ${NOTES}`]);
+  assert.deepEqual(writes, [`git switch -c release/prep-${V5} ${MAIN}`, "write version.env", "write spec/data/official-plugins-history.json", `write ${NOTES}`]);
   assert.equal(w.files["version.env"], versionEnv(V5, 171));
   assert.match(w.files[NOTES], /^---\ndate: 2026-12-23\nheadline: /);
   writes.length = 0;
@@ -392,7 +392,7 @@ test("the gate's verdict is kept with the run and DMG it judged, and only a pass
   assert.equal((await good.run("--go")).code, 0);
   assert.deepEqual(JSON.parse(good.w.files[GATE]), { run: 77, artifact: 900, exit: 0 });
   assert.match((await good.run()).text, /next +publish/);
-  const gate = ".agents/skills/release/scripts/nightly-gate.sh";
+  const gate = "scripts/release/nightly-gate.sh";
   const bad = world({ runs, exits: { [gate]: 1 } });
   assert.match((await bad.run("--go")).text, /owner has to decide/);
   bad.writes.length = 0;
@@ -442,7 +442,7 @@ test("a GitHub read is tried three times, then the command stops", async () => {
 test("after publishing, --go updates the tap, then opens the downloads PR", async () => {
   const tap = world({ ...out, cask: V4 });
   await tap.run("--go");
-  assert.deepEqual(tap.writes, [`.agents/skills/release/scripts/update-tap.sh ${V5}`]);
+  assert.deepEqual(tap.writes, [`scripts/release/update-tap.sh ${V5}`]);
   const site = world({ ...out, pins: V4, onWrite: (line, w) => line.includes("site-version") && PINS.forEach((file, i) => (w.files[file] = pins(V5)[i])) });
   const { code, text } = await site.run("--go", "--issue", "7");
   assert.equal(code, 0, text);
@@ -464,8 +464,8 @@ test("only the nightly on main or the next one is taken, and a stable goes to th
 });
 
 test("the plugin history gains one row and keeps the file's layout", () => {
-  const text = repoFile("apps/browser/official-plugins-history.json");
-  const pin = JSON.parse(repoFile("apps/browser/official-plugins.json"));
+  const text = repoFile("spec/data/official-plugins-history.json");
+  const pin = JSON.parse(repoFile("spec/data/official-plugins.json"));
   const next = historyWith(text, pin, "9.9.9-nightly.1");
   const added = next.split("\n").filter((line) => !text.split("\n").includes(line));
   assert.ok(added.some((line) => line.includes('"release": "v9.9.9-nightly.1"')));

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publishes this checkout's arm64 engine for CI releases: packs the local Chromium Framework (stripped, unpruned, as
 # release.sh packs it), the dSYMs the build wrote beside it (ArdiaCore-<key:12>-symbols.tar.xz, with
-# ArdiaCore-<key:12>-uuids.txt naming the dSYM of each image by its UUID: scripts/symbolicate-crash.sh reads them) and
+# ArdiaCore-<key:12>-uuids.txt naming the dSYM of each image by its UUID: scripts/dev/symbolicate-crash.sh reads them) and
 # its source, then uploads them to the GitHub prerelease engine-<engine key:12> (never latest) and appends the key's
 # line to packages/ardiacore/prebuilt-engines.tsv. The key (engine/engine-key.sh --platform macos) covers what the macOS
 # engine is built from: engine/ but for Linux's lines of the series, and the offline game the framework packs.
@@ -87,7 +87,7 @@ echo "==> Copy the engine"
 copy=(bash -c 'cp -cR "$1" "$2" && mkdir -p "$4" && find "$3" -maxdepth 1 -name "*.dSYM" -exec cp -cR {} "$4/" ";"' copy
   "$framework" "$work/Ardia.app/Contents/Frameworks/" "$(dirname "$framework")" "$out/dsyms")
 case "$framework" in
-  "$chromium_src/"*) "$root/scripts/agent/locked" chromium --wait 500 -- "${copy[@]}" ;;
+  "$chromium_src/"*) "$root/scripts/dev/agent/locked" chromium --wait 500 -- "${copy[@]}" ;;
   *) "${copy[@]}" ;;
 esac
 source_pid=""
@@ -118,7 +118,7 @@ assets=("$archive" "$archive.sha256" "$symbols_archive" "$uuids_file" "$source_a
 line="$(printf '%s\t%s\t%s' "$tree" "$tag" "$sha")"
 
 echo "==> Publish"
-notes="ArdiaCore's macOS engines for engine key $tree (engine/engine-key.sh --platform macos, commit $commit), for builds without a Chromium tree (packages/ardiacore/scripts/fetch-engine.sh), with their dSYMs for scripts/symbolicate-crash.sh: arm64 as ArdiaCore-$short.tar.xz, Intel as ArdiaCore-$short-mac-x64.tar.xz. Not an app release."
+notes="ArdiaCore's macOS engines for engine key $tree (engine/engine-key.sh --platform macos, commit $commit), for builds without a Chromium tree (packages/ardiacore/scripts/fetch-engine.sh), with their dSYMs for scripts/dev/symbolicate-crash.sh: arm64 as ArdiaCore-$short.tar.xz, Intel as ArdiaCore-$short-mac-x64.tar.xz. Not an app release."
 if [ "$dry" = 1 ] || ! gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
   run gh release create "$tag" -R "$REPO" --prerelease --latest=false --target "$commit" --title "Engine $short" --notes "$notes" ||
     gh release view "$tag" -R "$REPO" >/dev/null || die "couldn't create or read the release $tag"

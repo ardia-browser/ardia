@@ -211,9 +211,9 @@ class MacosLintTest(unittest.TestCase):
             "engine/patches/mac.patch",
             "scripts/windows/engine/05-build.sh",
             "scripts/windows/engine/patches/sample.patch",
-            "scripts/windows/film-gpui.ps1",
-            "scripts/windows/keep-in-front.ps1",
-            "scripts/windows/second-display.ps1",
+            "scripts/build/windows/film-gpui.ps1",
+            "scripts/build/windows/keep-in-front.ps1",
+            "scripts/build/windows/second-display.ps1",
         ):
             depth = planner.package_depth("windows", [path], push=False)
             self.assertFalse(depth["build"], f"windows: {path}")
@@ -235,8 +235,7 @@ class MacosLintTest(unittest.TestCase):
         for path in (
             "scripts/windows/engine/prebuilt.json",
             "scripts/windows/engine/inputs/Ardia.ico",
-            "scripts/windows/assemble-gpui.ps1",
-            "packaging/windows/installer/Ardia.iss",
+            "scripts/build/windows/assemble-gpui.ps1",
         ):
             depth = planner.package_depth("windows", [path], push=False)
             self.assertTrue(depth["full"] and depth["build"], path)
@@ -401,9 +400,9 @@ class MacosLintTest(unittest.TestCase):
             ".agents/guides/gpui.md",
             "apps/iphone/Ardia/App.swift",
             "apps/site/src/pages/index.astro",
-            "scripts/windows/make-installer.ps1",
+            "scripts/build/windows/make-installer.ps1",
             "scripts/windows/engine/accepted-patches.txt",
-            "scripts/linux/build-gpui.sh",
+            "scripts/build/linux/build-gpui.sh",
             "scripts/ci/metal-inputs.test.py",
         ]
         empty = planner.plan(packages, non_gpui)
@@ -426,7 +425,7 @@ class MacosLintTest(unittest.TestCase):
     def test_lint_and_windows_action_files_do_not_trigger_full_three_os_builds(self):
         packages = workspace_packages()
         for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", ".config/sgconfig.yml",
-                     "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs"):
+                     "tools/checks/lint-patterns.sh", "tools/checks/lint-render-reach.mjs"):
             scope = planner.plan(packages, [path])
             self.assertFalse(scope["full"], path)
             self.assertTrue(scope["run_lint"], path)
@@ -446,7 +445,7 @@ class MacosLintTest(unittest.TestCase):
             self.assertFalse(clippy[flag], flag)
 
         for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", ".config/sgconfig.yml",
-                     "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs"):
+                     "tools/checks/lint-patterns.sh", "tools/checks/lint-render-reach.mjs"):
             pushed = planner.plan(packages, [path], land=True)
             self.assertFalse(pushed["full"], path)
             self.assertTrue(pushed["run_lint"], path)
@@ -462,7 +461,7 @@ class MacosLintTest(unittest.TestCase):
         for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_tests"):
             self.assertFalse(pushed_clippy[flag], flag)
 
-        for path in ("scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh"):
+        for path in ("scripts/build/gpui-checks.sh", "scripts/lib/runtime-shaders.sh"):
             pr_checks = planner.plan(packages, [path])
             self.assertFalse(pr_checks["full"], path)
             self.assertTrue(pr_checks["run_lint"] and pr_checks["run_linux_clippy"] and pr_checks["run_macos_lint"], path)
@@ -483,7 +482,7 @@ class MacosLintTest(unittest.TestCase):
                          "run_windows_lint", "run_windows_tests"):
                 self.assertFalse(land_checks[flag], (path, flag))
 
-        mixed_checks = planner.plan(packages, ["scripts/gpui-checks.sh", "crates/ardia-state/src/lib.rs"])
+        mixed_checks = planner.plan(packages, ["scripts/build/gpui-checks.sh", "crates/ardia-state/src/lib.rs"])
         self.assertFalse(mixed_checks["full"])
         self.assertTrue(
             mixed_checks["run_lint"] and mixed_checks["run_linux_clippy"]
@@ -496,8 +495,8 @@ class MacosLintTest(unittest.TestCase):
             self.assertFalse(mixed_checks[flag], flag)
 
         for path in (
-            "scripts/build-gpui-macos.test.mjs",
-            "scripts/build-gpui-macos-engine-fallback.test.mjs",
+            "scripts/build/build-gpui-macos.test.mjs",
+            "scripts/build/build-gpui-macos-engine-fallback.test.mjs",
             "scripts/release/gpui-archive.sh",
             "scripts/release/gpui-archive.test.mjs",
             "scripts/release/gpui-premain-dylibs.test.mjs",
@@ -527,7 +526,7 @@ class MacosLintTest(unittest.TestCase):
                      "run_macos", "run_macos_lint", "run_windows_lint", "run_windows_tests"):
             self.assertFalse(premain[flag], flag)
 
-        for helper in ("scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh", "scripts/agent/deadline"):
+        for helper in ("scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh", "scripts/dev/agent/deadline"):
             helper_pr = planner.plan(packages, [helper])
             self.assertTrue(helper_pr["run_lint"] and helper_pr["run_linux_clippy"] and helper_pr["run_macos_lint"])
             for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle",
@@ -585,8 +584,8 @@ class MacosLintTest(unittest.TestCase):
 
     def test_package_ignored_and_linux_ardiacore_narrowing(self):
         for path in ("crates/ardia-engine/README.md", "crates/ardia-engine/proofs/src/lib.rs",
-                     "scripts/linux/smoke.test.mjs", "scripts/windows/check.test.ps1",
-                     "scripts/linux/test_package.py", "test_top.py"):
+                     "scripts/build/linux/smoke.test.mjs", "scripts/build/windows/check.test.ps1",
+                     "scripts/build/linux/test_package.py", "test_top.py"):
             for platform in ("linux", "windows"):
                 self.assertFalse(planner.package_depth(platform, [path])["build"], (platform, path))
         for path in ("packages/ardiacore/prebuilt-engines-mac.tsv", "packages/ardiacore/prebuilt-engines-windows.tsv",

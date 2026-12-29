@@ -618,8 +618,8 @@ jobs:
             /Cargo.lock
             /rust-toolchain.toml
             /version.env
-            /apps/browser/assets/offline-game/
-            /apps/browser/assets/offline-game-pipeline/
+            /crates/ardia-app/assets/offline-game/
+            /crates/ardia-app/assets/offline-game-pipeline/
             /.github/actions/rust-env/
             /.github/release/mac-setup.sh
             /.github/release/macos-cargo-copy.sh
@@ -1164,8 +1164,8 @@ jobs:
             /packages/ardiacore/prebuilt-engines.tsv
             /packages/ardiacore/prebuilt-engines-mac-x64.tsv
             /engine/
-            /apps/browser/assets/offline-game/
-            /apps/browser/assets/offline-game-pipeline/
+            /crates/ardia-app/assets/offline-game/
+            /crates/ardia-app/assets/offline-game-pipeline/
             /packages/ardiacore/ios/page_script.js
             /packages/core-rs/
       - *release-videos
@@ -1742,8 +1742,8 @@ jobs:
           sparse-checkout: |
             /.github/actions/ubo/
             /.github/actions/ubo-seed/
-            /apps/browser/assets/offline-game/
-            /apps/browser/assets/offline-game-pipeline/
+            /crates/ardia-app/assets/offline-game/
+            /crates/ardia-app/assets/offline-game-pipeline/
             /crates/ardia-app/resources/ubo.sh
             /engine/
             /packages/ardiacore/ios/page_script.js

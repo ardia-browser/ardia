@@ -419,7 +419,7 @@ test("the toolchain cache restores before rustup starts, and only a push to main
 
 const RAW_RUSTUP = /\brustup\s+(?:toolchain\s+install|component\s+add|target\s+add|install|update)\b|rustup-init|sh\.rustup\.rs/;
 
-const CI_BUILD_SCRIPTS = ["packages/core-rs/scripts/build-xcframework.sh", "scripts/phonon/build-phonon-android"];
+const CI_BUILD_SCRIPTS = ["packages/core-rs/scripts/build-xcframework.sh", "scripts/mobile/phonon/build-phonon-android"];
 
 export function rawRustupInstalls(root) {
   const files = [
@@ -483,7 +483,7 @@ test("the checker catches each way a workflow can download Rust without retries"
 });
 
 test("Phonon's Android build falls back to rustup when the helper script is absent", () => {
-  const phonon = readFileSync(join(REPO, "scripts/phonon/build-phonon-android"), "utf8");
+  const phonon = readFileSync(join(REPO, "scripts/mobile/phonon/build-phonon-android"), "utf8");
   assert.match(phonon, /^\[ -x "\$retriedRustup" \] \|\| retriedRustup=rustup$/m, "an older tools archive without the helper still builds");
 });
 

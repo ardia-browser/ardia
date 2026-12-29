@@ -69,7 +69,7 @@ GCLIENT
   fi
   python3 "$repo/scripts/engine/android/prepare.py" "$PWD"
   gn_flags=$(python3 "$repo/scripts/engine/android/prepare.py" --gn-args "$cpu")
-  PYTHONPATH="$repo/scripts/agent/python-worker-cap${PYTHONPATH:+:$PYTHONPATH}" \
+  PYTHONPATH="$repo/scripts/dev/agent/python-worker-cap${PYTHONPATH:+:$PYTHONPATH}" \
     gn gen out/Ardia --root-target="//ardia/android:all" --args="$gn_flags"
   gn check out/Ardia --root-target="//ardia/android:all" "//ardia/android:*"
   autoninja -j "$(nproc)" -C out/Ardia ardia/android:ardia_chromium_apk ardia/android:ardia_chromium_aar

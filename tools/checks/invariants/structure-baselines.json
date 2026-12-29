@@ -1,0 +1,1055 @@
+{
+  "crates/ardia-app/src/bookmark_engine.rs": {
+    "productionLines": 3713,
+    "structBools": {
+      "EngineState": 6
+    }
+  },
+  "crates/ardia-app/src/bookmark_merge.rs": {
+    "productionLines": 916
+  },
+  "crates/ardia-app/src/busy_tabs.rs": {
+    "productionLines": 1197
+  },
+  "crates/ardia-app/src/config_settings.rs": {
+    "productionLines": 773
+  },
+  "crates/ardia-app/src/content_blocker/mod.rs": {
+    "productionLines": 1835
+  },
+  "crates/ardia-app/src/control_apply.rs": {
+    "productionLines": 2440
+  },
+  "crates/ardia-app/src/control_decide.rs": {
+    "productionLines": 1484
+  },
+  "crates/ardia-app/src/control_events.rs": {
+    "productionLines": 1920
+  },
+  "crates/ardia-app/src/control_methods.rs": {
+    "productionLines": 741
+  },
+  "crates/ardia-app/src/control_ops/cascade.rs": {
+    "productionLines": 702,
+    "structBools": {
+      "Candidate": 6
+    }
+  },
+  "crates/ardia-app/src/control_ops/challenge.rs": {
+    "productionLines": 1258
+  },
+  "crates/ardia-app/src/control_ops/devtools.rs": {
+    "productionLines": 766
+  },
+  "crates/ardia-app/src/control_ops/live.rs": {
+    "productionLines": 638
+  },
+  "crates/ardia-app/src/control_ops/logpoints.rs": {
+    "productionLines": 648
+  },
+  "crates/ardia-app/src/control_ops/settings.rs": {
+    "productionLines": 809
+  },
+  "crates/ardia-app/src/control_ops/tab_engine.rs": {
+    "productionLines": 1507
+  },
+  "crates/ardia-app/src/control_ops/trace.rs": {
+    "productionLines": 1178
+  },
+  "crates/ardia-app/src/control_ops/windows.rs": {
+    "productionLines": 802
+  },
+  "crates/ardia-app/src/control_protocol.rs": {
+    "productionLines": 670
+  },
+  "crates/ardia-app/src/control_tabs.rs": {
+    "productionLines": 973
+  },
+  "crates/ardia-app/src/coordinator.rs": {
+    "structBools": {
+      "CoordinatorConfig": 11,
+      "QuitAttempt": 5
+    }
+  },
+  "crates/ardia-app/src/coordinator/bridge.rs": {
+    "structBools": {
+      "TabRuntime": 5
+    }
+  },
+  "crates/ardia-app/src/coordinator/ui_host.rs": {
+    "productionLines": 1552
+  },
+  "crates/ardia-app/src/events_pump.rs": {
+    "productionLines": 3445
+  },
+  "crates/ardia-app/src/extensions.rs": {
+    "productionLines": 2154
+  },
+  "crates/ardia-app/src/favicons.rs": {
+    "productionLines": 744
+  },
+  "crates/ardia-app/src/file_arms/mod.rs": {
+    "productionLines": 1383,
+    "structBools": {
+      "Arm": 7,
+      "PanelAsk": 5
+    }
+  },
+  "crates/ardia-app/src/full_screen_menu_bar/visibility.rs": {
+    "structBools": {
+      "MenuBarSample": 4
+    }
+  },
+  "crates/ardia-app/src/hidden_windows.rs": {
+    "productionLines": 725
+  },
+  "crates/ardia-app/src/idle_profiles.rs": {
+    "productionLines": 861
+  },
+  "crates/ardia-app/src/import_apply.rs": {
+    "productionLines": 648
+  },
+  "crates/ardia-app/src/import_readers/dia_tabs.rs": {
+    "structBools": {
+      "FakeDia": 4
+    }
+  },
+  "crates/ardia-app/src/import_run/mod.rs": {
+    "structBools": {
+      "DiaOutcome": 5
+    }
+  },
+  "crates/ardia-app/src/link_activation.rs": {
+    "structBools": {
+      "KeyCandidate": 6
+    }
+  },
+  "crates/ardia-app/src/linux_updates.rs": {
+    "productionLines": 685
+  },
+  "crates/ardia-app/src/live/mod.rs": {
+    "productionLines": 1719
+  },
+  "crates/ardia-app/src/live/sources.rs": {
+    "productionLines": 1572
+  },
+  "crates/ardia-app/src/media.rs": {
+    "productionLines": 748
+  },
+  "crates/ardia-app/src/notifications_freedesktop.rs": {
+    "productionLines": 1783,
+    "structBools": {
+      "Shown": 4
+    }
+  },
+  "crates/ardia-app/src/notifications_toast.rs": {
+    "productionLines": 672
+  },
+  "crates/ardia-app/src/pip_activation.rs": {
+    "structBools": {
+      "Scene": 6
+    }
+  },
+  "crates/ardia-app/src/plugins/programs.rs": {
+    "productionLines": 1319
+  },
+  "crates/ardia-app/src/plugins/v3/event_journal.rs": {
+    "productionLines": 661
+  },
+  "crates/ardia-app/src/plugins/v3/grants.rs": {
+    "structBools": {
+      "Effective": 11
+    }
+  },
+  "crates/ardia-app/src/plugins/v3/host/browser.rs": {
+    "productionLines": 948,
+    "structBools": {
+      "TabInfo": 11
+    }
+  },
+  "crates/ardia-app/src/plugins/v3/host/storage.rs": {
+    "productionLines": 685
+  },
+  "crates/ardia-app/src/plugins/v3/manager.rs": {
+    "productionLines": 674
+  },
+  "crates/ardia-app/src/policy.rs": {
+    "productionLines": 715
+  },
+  "crates/ardia-app/src/program_control.rs": {
+    "productionLines": 755,
+    "structBools": {
+      "Applied": 4
+    }
+  },
+  "crates/ardia-app/src/reconcile.rs": {
+    "productionLines": 3149
+  },
+  "crates/ardia-app/src/recorder/macos.rs": {
+    "productionLines": 1109
+  },
+  "crates/ardia-app/src/report.rs": {
+    "productionLines": 1343
+  },
+  "crates/ardia-app/src/screen_share.rs": {
+    "productionLines": 663
+  },
+  "crates/ardia-app/src/scripting.rs": {
+    "productionLines": 645
+  },
+  "crates/ardia-app/src/scripting/mac.rs": {
+    "productionLines": 869
+  },
+  "crates/ardia-app/src/settings_services.rs": {
+    "productionLines": 1155
+  },
+  "crates/ardia-app/src/shell/dock.rs": {
+    "structBools": {
+      "ShownWindow": 6
+    }
+  },
+  "crates/ardia-app/src/shell/menu.rs": {
+    "structBools": {
+      "MenuSyncKey": 4
+    }
+  },
+  "crates/ardia-app/src/shell/mod.rs": {
+    "structBools": {
+      "Shell": 4
+    }
+  },
+  "crates/ardia-app/src/sidebar_edge.rs": {
+    "structBools": {
+      "Fake": 4
+    }
+  },
+  "crates/ardia-app/src/sidebar_edge/macos.rs": {
+    "productionLines": 807,
+    "structBools": {
+      "Watcher": 4
+    }
+  },
+  "crates/ardia-app/src/site.rs": {
+    "productionLines": 1054
+  },
+  "crates/ardia-app/src/sync_engine/ui_bridge.rs": {
+    "productionLines": 677
+  },
+  "crates/ardia-app/src/tab_lifecycle.rs": {
+    "productionLines": 1920,
+    "structBools": {
+      "TabSleepFacts": 8
+    }
+  },
+  "crates/ardia-app/src/translate/mod.rs": {
+    "productionLines": 1373
+  },
+  "crates/ardia-app/src/update_prewarm.rs": {
+    "productionLines": 1628,
+    "structBools": {
+      "AttemptInner": 4
+    }
+  },
+  "crates/ardia-app/src/updater/mod.rs": {
+    "structBools": {
+      "Updater": 5
+    }
+  },
+  "crates/ardia-app/src/user_scripts.rs": {
+    "structBools": {
+      "Inner": 9
+    }
+  },
+  "crates/ardia-app/src/webkit/media.rs": {
+    "structBools": {
+      "TabMedia": 4
+    }
+  },
+  "crates/ardia-app/src/webkit/notifications.rs": {
+    "productionLines": 1464
+  },
+  "crates/ardia-app/src/webkit/site_data.rs": {
+    "productionLines": 1933
+  },
+  "crates/ardia-app/src/webkit/site_sync.rs": {
+    "productionLines": 982
+  },
+  "crates/ardia-app/src/webkit/tabs.rs": {
+    "productionLines": 2302
+  },
+  "crates/ardia-app/tests/macos_harnesses/webkit_native.rs": {
+    "structBools": {
+      "PromptField": 4
+    }
+  },
+  "crates/ardia-content-rules/src/user_filters.rs": {
+    "productionLines": 796
+  },
+  "crates/ardia-engine/src/desktop.rs": {
+    "productionLines": 3329
+  },
+  "crates/ardia-engine/src/desktop_ops.rs": {
+    "productionLines": 800
+  },
+  "crates/ardia-engine/src/events.rs": {
+    "productionLines": 1252
+  },
+  "crates/ardia-engine/src/launch.rs": {
+    "structBools": {
+      "LaunchOptions": 10
+    }
+  },
+  "crates/ardia-engine/src/lib.rs": {
+    "productionLines": 601
+  },
+  "crates/ardia-engine/src/macos/dialogs.rs": {
+    "structBools": {
+      "FilePanel": 4
+    }
+  },
+  "crates/ardia-engine/src/macos/menu.rs": {
+    "productionLines": 990,
+    "structBools": {
+      "CommandItem": 4
+    }
+  },
+  "crates/ardia-engine/src/macos/mod.rs": {
+    "productionLines": 1736
+  },
+  "crates/ardia-engine/src/mock.rs": {
+    "productionLines": 2462,
+    "structBools": {
+      "MockState": 19
+    }
+  },
+  "crates/ardia-engine/src/policy.rs": {
+    "structBools": {
+      "FilePanelAsk": 5
+    }
+  },
+  "crates/ardia-engine/src/types.rs": {
+    "productionLines": 948,
+    "structBools": {
+      "ProfileInfo": 6,
+      "TabInfo": 13,
+      "WindowInfo": 4
+    }
+  },
+  "crates/ardia-fs/src/beneath_windows.rs": {
+    "productionLines": 927
+  },
+  "crates/ardia-import-readers/src/arc_extras.rs": {
+    "productionLines": 630
+  },
+  "crates/ardia-import-readers/src/favicons.rs": {
+    "productionLines": 603
+  },
+  "crates/ardia-import-readers/src/platform/macos/dia_sidebar.rs": {
+    "productionLines": 663
+  },
+  "crates/ardia-import-readers/src/sqlite.rs": {
+    "productionLines": 725
+  },
+  "crates/ardia-omnibox/src/calc.rs": {
+    "productionLines": 699
+  },
+  "crates/ardia-omnibox/src/host_idn.rs": {
+    "productionLines": 852
+  },
+  "crates/ardia-omnibox/src/providers.rs": {
+    "productionLines": 669
+  },
+  "crates/ardia-omnibox/src/site_search.rs": {
+    "productionLines": 706,
+    "structBools": {
+      "KeyModifiers": 4
+    }
+  },
+  "crates/ardia-omnibox/src/suggest.rs": {
+    "productionLines": 1389
+  },
+  "crates/ardia-omnibox/src/url.rs": {
+    "productionLines": 964
+  },
+  "crates/ardia-shell/src/quickjs.rs": {
+    "productionLines": 717
+  },
+  "crates/ardia-shell/src/runtime.rs": {
+    "productionLines": 1440
+  },
+  "crates/ardia-shell/src/style.rs": {
+    "productionLines": 1221
+  },
+  "crates/ardia-shell/src/ui_runtime.rs": {
+    "productionLines": 779
+  },
+  "crates/ardia-state/src/actions/action.rs": {
+    "productionLines": 683
+  },
+  "crates/ardia-state/src/actions/changes.rs": {
+    "structBools": {
+      "ChangeSet": 4
+    }
+  },
+  "crates/ardia-state/src/actions/closing.rs": {
+    "productionLines": 1253
+  },
+  "crates/ardia-state/src/actions/group_ops.rs": {
+    "productionLines": 865
+  },
+  "crates/ardia-state/src/actions/layout_restore.rs": {
+    "productionLines": 684
+  },
+  "crates/ardia-state/src/actions/mod.rs": {
+    "productionLines": 1159
+  },
+  "crates/ardia-state/src/actions/pin_mirror.rs": {
+    "productionLines": 1291
+  },
+  "crates/ardia-state/src/actions/reopen.rs": {
+    "productionLines": 821
+  },
+  "crates/ardia-state/src/actions/split_ops.rs": {
+    "productionLines": 640
+  },
+  "crates/ardia-state/src/actions/tab_mirror.rs": {
+    "productionLines": 973
+  },
+  "crates/ardia-state/src/actions/tab_ops.rs": {
+    "productionLines": 1350
+  },
+  "crates/ardia-state/src/actions/window_ops.rs": {
+    "productionLines": 1396
+  },
+  "crates/ardia-state/src/automation_rules.rs": {
+    "productionLines": 861
+  },
+  "crates/ardia-state/src/bookmarks.rs": {
+    "productionLines": 751
+  },
+  "crates/ardia-state/src/closed.rs": {
+    "productionLines": 852
+  },
+  "crates/ardia-state/src/commands.rs": {
+    "productionLines": 861
+  },
+  "crates/ardia-state/src/groups.rs": {
+    "productionLines": 879
+  },
+  "crates/ardia-state/src/live.rs": {
+    "productionLines": 1588,
+    "structBools": {
+      "LiveFolder": 4
+    }
+  },
+  "crates/ardia-state/src/persistence/documents.rs": {
+    "productionLines": 634
+  },
+  "crates/ardia-state/src/persistence/session.rs": {
+    "productionLines": 837,
+    "structBools": {
+      "SessionFiles": 6
+    }
+  },
+  "crates/ardia-state/src/pin_share.rs": {
+    "productionLines": 653
+  },
+  "crates/ardia-state/src/profiles.rs": {
+    "structBools": {
+      "Profile": 4
+    }
+  },
+  "crates/ardia-state/src/settings.rs": {
+    "productionLines": 769
+  },
+  "crates/ardia-state/src/shared_folders.rs": {
+    "productionLines": 2137
+  },
+  "crates/ardia-state/src/shortcuts.rs": {
+    "productionLines": 706,
+    "structBools": {
+      "Modifiers": 5
+    }
+  },
+  "crates/ardia-state/src/splits.rs": {
+    "productionLines": 645
+  },
+  "crates/ardia-state/src/state.rs": {
+    "productionLines": 1271
+  },
+  "crates/ardia-state/src/store.rs": {
+    "productionLines": 991,
+    "structBools": {
+      "Dirty": 5,
+      "SaveQueue": 6
+    }
+  },
+  "crates/ardia-state/src/sync_api.rs": {
+    "structBools": {
+      "FolderInfo": 6
+    }
+  },
+  "crates/ardia-state/src/tabs.rs": {
+    "structBools": {
+      "TabLive": 8
+    }
+  },
+  "crates/ardia-sync-merge/src/apply_batches.rs": {
+    "productionLines": 1099
+  },
+  "crates/ardia-sync-merge/src/scope.rs": {
+    "productionLines": 2108
+  },
+  "crates/ardia-sync/src/adapters/extensions.rs": {
+    "productionLines": 1029,
+    "structBools": {
+      "LocalExtension": 5
+    }
+  },
+  "crates/ardia-sync/src/adapters/pinned/apply.rs": {
+    "productionLines": 1104
+  },
+  "crates/ardia-sync/src/adapters/pinned/open_tabs.rs": {
+    "productionLines": 1228
+  },
+  "crates/ardia-sync/src/adapters/pinned/small.rs": {
+    "productionLines": 1053
+  },
+  "crates/ardia-sync/src/adapters/tabs.rs": {
+    "productionLines": 671
+  },
+  "crates/ardia-sync/src/commits.rs": {
+    "productionLines": 728
+  },
+  "crates/ardia-sync/src/drive.rs": {
+    "productionLines": 708
+  },
+  "crates/ardia-sync/src/lib.rs": {
+    "productionLines": 2742
+  },
+  "crates/ardia-sync/src/links.rs": {
+    "productionLines": 1010
+  },
+  "crates/ardia-sync/src/store/migrate.rs": {
+    "productionLines": 1835
+  },
+  "crates/ardia-sync/src/store/writer.rs": {
+    "productionLines": 1292
+  },
+  "crates/ardia-telemetry/src/client.rs": {
+    "productionLines": 1713
+  },
+  "crates/ardia-telemetry/src/native_crash.rs": {
+    "productionLines": 1077
+  },
+  "crates/ardia-theme/src/layout.rs": {
+    "structBools": {
+      "FrameRules": 6
+    }
+  },
+  "crates/ardia-theme/src/profile_theme.rs": {
+    "productionLines": 1466
+  },
+  "crates/ardia-theme/src/tokens.rs": {
+    "productionLines": 982
+  },
+  "crates/ardia-ui/src/bookmarks_bar/dialog.rs": {
+    "productionLines": 971
+  },
+  "crates/ardia-ui/src/bookmarks_bar/menus.rs": {
+    "productionLines": 927
+  },
+  "crates/ardia-ui/src/bookmarks_bar/mod.rs": {
+    "productionLines": 2035
+  },
+  "crates/ardia-ui/src/chrome_slots.rs": {
+    "productionLines": 1398
+  },
+  "crates/ardia-ui/src/content/auto_hide.rs": {
+    "structBools": {
+      "ModeInput": 4
+    }
+  },
+  "crates/ardia-ui/src/content/load_fill.rs": {
+    "productionLines": 665
+  },
+  "crates/ardia-ui/src/content/nav_buttons.rs": {
+    "productionLines": 663
+  },
+  "crates/ardia-ui/src/content/pane_handle.rs": {
+    "structBools": {
+      "HandlePane": 4
+    }
+  },
+  "crates/ardia-ui/src/content/peek_motion.rs": {
+    "productionLines": 738
+  },
+  "crates/ardia-ui/src/content/split_empty.rs": {
+    "productionLines": 732
+  },
+  "crates/ardia-ui/src/content/split_view.rs": {
+    "productionLines": 1498
+  },
+  "crates/ardia-ui/src/content/toolbar.rs": {
+    "productionLines": 2025,
+    "structBools": {
+      "FieldButtons": 9,
+      "FieldInputs": 9
+    }
+  },
+  "crates/ardia-ui/src/content/web_slot.rs": {
+    "productionLines": 949
+  },
+  "crates/ardia-ui/src/host.rs": {
+    "productionLines": 1596,
+    "structBools": {
+      "NativeMenuItem": 4,
+      "OnboardingSystem": 4,
+      "PluginDetail": 10,
+      "ProfileFlags": 4,
+      "UpdaterState": 5
+    }
+  },
+  "crates/ardia-ui/src/host_data.rs": {
+    "productionLines": 922,
+    "structBools": {
+      "ExtensionItem": 7,
+      "ImportBrowser": 4,
+      "SyncStatus": 4
+    }
+  },
+  "crates/ardia-ui/src/icon_picker/mod.rs": {
+    "productionLines": 663
+  },
+  "crates/ardia-ui/src/import/mod.rs": {
+    "productionLines": 1873,
+    "structBools": {
+      "ImportWindowView": 6
+    }
+  },
+  "crates/ardia-ui/src/keybindings.rs": {
+    "productionLines": 889
+  },
+  "crates/ardia-ui/src/keybindings/plugins.rs": {
+    "productionLines": 844
+  },
+  "crates/ardia-ui/src/little_ardia/mod.rs": {
+    "productionLines": 1881,
+    "structBools": {
+      "LittleArdiaWindowView": 5
+    }
+  },
+  "crates/ardia-ui/src/live/card.rs": {
+    "productionLines": 727
+  },
+  "crates/ardia-ui/src/live/mod.rs": {
+    "productionLines": 727
+  },
+  "crates/ardia-ui/src/live/views.rs": {
+    "productionLines": 900
+  },
+  "crates/ardia-ui/src/media/mini_player.rs": {
+    "productionLines": 871
+  },
+  "crates/ardia-ui/src/media/session.rs": {
+    "productionLines": 771
+  },
+  "crates/ardia-ui/src/media/share.rs": {
+    "productionLines": 876
+  },
+  "crates/ardia-ui/src/media/sidebar_player.rs": {
+    "productionLines": 1689,
+    "structBools": {
+      "Motion": 5,
+      "Stepped": 5
+    }
+  },
+  "crates/ardia-ui/src/media/volume.rs": {
+    "productionLines": 665
+  },
+  "crates/ardia-ui/src/mock.rs": {
+    "productionLines": 2612,
+    "structBools": {
+      "Recorded": 11
+    }
+  },
+  "crates/ardia-ui/src/ntp/extras.rs": {
+    "productionLines": 1001
+  },
+  "crates/ardia-ui/src/omnibox/mod.rs": {
+    "productionLines": 1850,
+    "structBools": {
+      "CommandPanel": 8
+    }
+  },
+  "crates/ardia-ui/src/omnibox/view.rs": {
+    "productionLines": 892
+  },
+  "crates/ardia-ui/src/onboarding/flow.rs": {
+    "productionLines": 805
+  },
+  "crates/ardia-ui/src/onboarding/mock.rs": {
+    "productionLines": 3502,
+    "structBools": {
+      "SceneOpts": 4
+    }
+  },
+  "crates/ardia-ui/src/onboarding/mod.rs": {
+    "productionLines": 1493
+  },
+  "crates/ardia-ui/src/onboarding/screens.rs": {
+    "productionLines": 1497
+  },
+  "crates/ardia-ui/src/onboarding/source.rs": {
+    "productionLines": 1055
+  },
+  "crates/ardia-ui/src/onboarding/tour.rs": {
+    "productionLines": 608
+  },
+  "crates/ardia-ui/src/pages/bookmarks.rs": {
+    "productionLines": 1515,
+    "structBools": {
+      "RowData": 5
+    }
+  },
+  "crates/ardia-ui/src/pages/downloads.rs": {
+    "productionLines": 874
+  },
+  "crates/ardia-ui/src/pages/history.rs": {
+    "productionLines": 1469,
+    "structBools": {
+      "ClearDialog": 5
+    }
+  },
+  "crates/ardia-ui/src/pages/history_model.rs": {
+    "productionLines": 631
+  },
+  "crates/ardia-ui/src/plugins/markdown.rs": {
+    "productionLines": 662
+  },
+  "crates/ardia-ui/src/popovers/context_menu.rs": {
+    "productionLines": 2171,
+    "structBools": {
+      "MenuItem": 4
+    }
+  },
+  "crates/ardia-ui/src/popovers/downloads.rs": {
+    "productionLines": 1174
+  },
+  "crates/ardia-ui/src/popovers/menu_items.rs": {
+    "productionLines": 1884,
+    "structBools": {
+      "Facts": 7
+    }
+  },
+  "crates/ardia-ui/src/popovers/toast.rs": {
+    "productionLines": 1072
+  },
+  "crates/ardia-ui/src/primitives/controls/buttons.rs": {
+    "productionLines": 1582
+  },
+  "crates/ardia-ui/src/primitives/controls/forms.rs": {
+    "productionLines": 1114,
+    "structBools": {
+      "Checkbox": 4
+    }
+  },
+  "crates/ardia-ui/src/primitives/controls/menu.rs": {
+    "structBools": {
+      "MenuRow": 6
+    }
+  },
+  "crates/ardia-ui/src/primitives/favicon.rs": {
+    "productionLines": 716
+  },
+  "crates/ardia-ui/src/primitives/list.rs": {
+    "structBools": {
+      "HoverMotion": 4
+    }
+  },
+  "crates/ardia-ui/src/primitives/text_editing.rs": {
+    "productionLines": 624,
+    "structBools": {
+      "FieldEditState": 6,
+      "Substitutions": 6,
+      "TextMenuContext": 8
+    }
+  },
+  "crates/ardia-ui/src/primitives/text_input.rs": {
+    "productionLines": 3910,
+    "structBools": {
+      "TextInputOptions": 6
+    }
+  },
+  "crates/ardia-ui/src/primitives/virtual_list.rs": {
+    "productionLines": 897
+  },
+  "crates/ardia-ui/src/profiles/layer.rs": {
+    "productionLines": 719
+  },
+  "crates/ardia-ui/src/report/mod.rs": {
+    "structBools": {
+      "Attach": 4
+    }
+  },
+  "crates/ardia-ui/src/report/sheet.rs": {
+    "productionLines": 765
+  },
+  "crates/ardia-ui/src/report/state.rs": {
+    "structBools": {
+      "ReportView": 7
+    }
+  },
+  "crates/ardia-ui/src/settings/automations/parts.rs": {
+    "structBools": {
+      "Choice": 5
+    }
+  },
+  "crates/ardia-ui/src/settings/automations/rules.rs": {
+    "productionLines": 771
+  },
+  "crates/ardia-ui/src/settings/data.rs": {
+    "productionLines": 959,
+    "structBools": {
+      "InstalledExtension": 6
+    }
+  },
+  "crates/ardia-ui/src/settings/engines.rs": {
+    "productionLines": 751
+  },
+  "crates/ardia-ui/src/settings/extras.rs": {
+    "productionLines": 1850,
+    "structBools": {
+      "OfficialView": 5
+    }
+  },
+  "crates/ardia-ui/src/settings/general_subpages.rs": {
+    "productionLines": 1496
+  },
+  "crates/ardia-ui/src/settings/mini_window.rs": {
+    "productionLines": 613
+  },
+  "crates/ardia-ui/src/settings/mod.rs": {
+    "productionLines": 2794,
+    "structBools": {
+      "SettingsWindowView": 8
+    }
+  },
+  "crates/ardia-ui/src/settings/panes.rs": {
+    "productionLines": 3913
+  },
+  "crates/ardia-ui/src/settings/profiles.rs": {
+    "productionLines": 1185
+  },
+  "crates/ardia-ui/src/settings/rows.rs": {
+    "productionLines": 1445,
+    "structBools": {
+      "System": 11
+    }
+  },
+  "crates/ardia-ui/src/settings/subpages.rs": {
+    "structBools": {
+      "SubState": 5
+    }
+  },
+  "crates/ardia-ui/src/settings/sync_sheets.rs": {
+    "productionLines": 2167
+  },
+  "crates/ardia-ui/src/settings/updates.rs": {
+    "structBools": {
+      "CheckNow": 4
+    }
+  },
+  "crates/ardia-ui/src/shell_widgets.rs": {
+    "productionLines": 1617
+  },
+  "crates/ardia-ui/src/shell_widgets/tab_faces.rs": {
+    "structBools": {
+      "TabFace": 9
+    }
+  },
+  "crates/ardia-ui/src/sidebar/drag.rs": {
+    "productionLines": 4566
+  },
+  "crates/ardia-ui/src/sidebar/drag_motion.rs": {
+    "productionLines": 741
+  },
+  "crates/ardia-ui/src/sidebar/edge_peek.rs": {
+    "structBools": {
+      "PeekGate": 5
+    }
+  },
+  "crates/ardia-ui/src/sidebar/footer.rs": {
+    "productionLines": 758
+  },
+  "crates/ardia-ui/src/sidebar/group_list.rs": {
+    "productionLines": 1556
+  },
+  "crates/ardia-ui/src/sidebar/header.rs": {
+    "productionLines": 906
+  },
+  "crates/ardia-ui/src/sidebar/hover_card.rs": {
+    "productionLines": 1260
+  },
+  "crates/ardia-ui/src/sidebar/list_motion.rs": {
+    "productionLines": 668
+  },
+  "crates/ardia-ui/src/sidebar/live_folders.rs": {
+    "productionLines": 1334
+  },
+  "crates/ardia-ui/src/sidebar/mod.rs": {
+    "productionLines": 2087,
+    "structBools": {
+      "PageSnapKey": 10
+    }
+  },
+  "crates/ardia-ui/src/sidebar/pinned_grid.rs": {
+    "productionLines": 1445
+  },
+  "crates/ardia-ui/src/sidebar/row_look.rs": {
+    "productionLines": 626
+  },
+  "crates/ardia-ui/src/sidebar/search_tabs.rs": {
+    "productionLines": 983
+  },
+  "crates/ardia-ui/src/sidebar/strip_drag.rs": {
+    "productionLines": 945
+  },
+  "crates/ardia-ui/src/sidebar/strip_layout.rs": {
+    "productionLines": 861
+  },
+  "crates/ardia-ui/src/sidebar/strip_modes.rs": {
+    "productionLines": 689,
+    "structBools": {
+      "ModeViewInput": 4
+    }
+  },
+  "crates/ardia-ui/src/sidebar/tab_row.rs": {
+    "productionLines": 2226
+  },
+  "crates/ardia-ui/src/sidebar/tab_strip.rs": {
+    "productionLines": 4274
+  },
+  "crates/ardia-ui/src/sidebar/tab_switcher.rs": {
+    "productionLines": 2143
+  },
+  "crates/ardia-ui/src/sidebar/tab_switcher/deck.rs": {
+    "productionLines": 609
+  },
+  "crates/ardia-ui/src/site/mod.rs": {
+    "structBools": {
+      "SiteUi": 4
+    }
+  },
+  "crates/ardia-ui/src/site/model.rs": {
+    "productionLines": 1230,
+    "structBools": {
+      "DeviceAsk": 6,
+      "InUse": 4
+    }
+  },
+  "crates/ardia-ui/src/site/parts.rs": {
+    "productionLines": 784
+  },
+  "crates/ardia-ui/src/site/prompts.rs": {
+    "productionLines": 1095
+  },
+  "crates/ardia-ui/src/theme_editor.rs": {
+    "productionLines": 833
+  },
+  "crates/ardia-ui/src/window/browser_window.rs": {
+    "productionLines": 6624,
+    "structBools": {
+      "BrowserWindowView": 9
+    }
+  },
+  "crates/ardia-ui/src/window/caption_buttons.rs": {
+    "productionLines": 1323
+  },
+  "crates/ardia-ui/src/window/chrome.rs": {
+    "structBools": {
+      "ChromeUi": 7
+    }
+  },
+  "crates/ardia-ui/src/window/commands.rs": {
+    "productionLines": 1700
+  },
+  "crates/ardia-ui/src/window/hover_hold.rs": {
+    "structBools": {
+      "Holders": 9
+    }
+  },
+  "crates/ardia-ui/src/window/layout.rs": {
+    "productionLines": 685,
+    "structBools": {
+      "ChromeLayout": 4,
+      "LayoutInput": 6
+    }
+  },
+  "crates/ardia-ui/src/window/page_overlays.rs": {
+    "productionLines": 1891
+  },
+  "crates/ardia-ui/src/window/sidebar_peek.rs": {
+    "structBools": {
+      "PeekHolders": 7
+    }
+  },
+  "crates/ardia-ui/src/window/swipe_overlay.rs": {
+    "productionLines": 710
+  },
+  "crates/ardia-webkit/src/autofill.rs": {
+    "productionLines": 615
+  },
+  "crates/ardia-webkit/src/certs.rs": {
+    "productionLines": 622
+  },
+  "crates/ardia-webkit/src/content_rules/mac.rs": {
+    "productionLines": 900,
+    "structBools": {
+      "Blocker": 7
+    }
+  },
+  "crates/ardia-webkit/src/context_menu.rs": {
+    "structBools": {
+      "Target": 6
+    }
+  },
+  "crates/ardia-webkit/src/downloads/mod.rs": {
+    "structBools": {
+      "PauseSettled": 4
+    }
+  },
+  "crates/ardia-webkit/src/media.rs": {
+    "structBools": {
+      "AutoPip": 10
+    }
+  },
+  "crates/ardia-webkit/src/page/mod.rs": {
+    "structBools": {
+      "PageSpec": 4
+    }
+  },
+  "crates/ardia-webkit/src/page_safety.rs": {
+    "productionLines": 3329,
+    "structBools": {
+      "Safety": 7
+    }
+  },
+  "crates/ardia-webkit/src/page_text.rs": {
+    "productionLines": 807
+  },
+  "crates/ardia-webkit/src/plugin_bridge.rs": {
+    "structBools": {
+      "WebKitScript": 4
+    }
+  },
+  "crates/ardia-webkit/src/site_data/native.rs": {
+    "productionLines": 1019
+  },
+  "crates/ardia-webkit/src/telemetry.rs": {
+    "productionLines": 631,
+    "structBools": {
+      "EngineSwap": 4
+    }
+  }
+}

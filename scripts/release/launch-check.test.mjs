@@ -25,7 +25,7 @@ test("release scripts and workflows only invoke local scripts that exist", () =>
   const relRefPattern = /(\$(?:here|stages))\/([\w./-]+)/g;
   const optional = new Set(["scripts/.notary.env"]);
   const missing = [];
-  for (const folder of ["scripts/release", ".github/release", ".github/workflows", ".agents/skills/release/scripts"]) {
+  for (const folder of ["scripts/release", ".github/workflows"]) {
     for (const file of walk(join(root, folder))) {
       const lines = readFileSync(file, "utf8").split("\n");
       lines.forEach((line, index) => {
@@ -67,6 +67,7 @@ test("launch-check.sh launches, runs the packaged feature checks, quits cleanly,
   const fixture = testFolder("ac-launch-check-");
   mkdirSync(join(fixture, "scripts/release"), { recursive: true });
   mkdirSync(join(fixture, "scripts/lib"), { recursive: true });
+  mkdirSync(join(fixture, "scripts/dev"), { recursive: true });
   mkdirSync(join(fixture, "bin"), { recursive: true });
   mkdirSync(join(fixture, "Ardia.app"), { recursive: true });
   copyFileSync(join(root, "scripts/release/launch-check.sh"), join(fixture, "scripts/release/launch-check.sh"));
@@ -97,7 +98,7 @@ export function attach(dir) {
   };
 }
 `);
-  writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), `
+  writeFileSync(join(fixture, "scripts/dev/verify-packaged-features.mjs"), `
 ${fakeClient}
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -188,7 +189,7 @@ process.exit(process.env.FAKE_PREMAIN_FAIL === "1" ? 1 : 0);
 
 test("launch-check.sh runs an Intel app under Rosetta, and without Rosetta checks its x86_64 slice instead of launching", () => {
   const fixture = testFolder("ac-launch-intel-");
-  for (const dir of ["scripts/release", "scripts/lib", "bin", "Ardia.app/Contents/MacOS"]) mkdirSync(join(fixture, dir), { recursive: true });
+  for (const dir of ["scripts/release", "scripts/lib", "scripts/dev", "bin", "Ardia.app/Contents/MacOS"]) mkdirSync(join(fixture, dir), { recursive: true });
   copyFileSync(join(root, "scripts/release/launch-check.sh"), join(fixture, "scripts/release/launch-check.sh"));
   copyFileSync(join(root, "scripts/release/lib.sh"), join(fixture, "scripts/release/lib.sh"));
   copyFileSync(join(root, "scripts/lib/releases.sh"), join(fixture, "scripts/lib/releases.sh"));
@@ -208,7 +209,7 @@ export async function launch(app, opts) {
 }
 export function attach() { return { async quit() { appendFileSync(${JSON.stringify(events)}, "quit\\n"); } }; }
 `);
-  writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), `
+  writeFileSync(join(fixture, "scripts/dev/verify-packaged-features.mjs"), `
 import { appendFileSync } from "node:fs";
 ${fakeClient}
 export function seedSession() {}

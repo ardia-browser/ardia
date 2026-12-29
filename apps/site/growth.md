@@ -122,10 +122,10 @@ takes effect with the first release after 0.2.13):
 Where it's disclosed: Settings › General › "Check for updates automatically", the What's Sent sheet in
 Settings › Privacy & Security, and the site's Q&A ("What does it collect?").
 
-**Read the counts:** `node scripts/update-checks.mjs [days]` (reads ClickHouse with the credentials in
+**Read the counts:** `node tools/checks/update-checks.mjs [days]` (reads ClickHouse with the credentials in
 `~/.config/ardia/telemetry.env`, see Telemetry). It prints, per version, DMG downloads, first launches,
 first/DMG, update downloads and GitHub feed fetches, then checks and first launches per day and version.
-Without the env file it prints the GitHub columns. The same query with `node scripts/telemetry-sql.mjs`:
+Without the env file it prints the GitHub columns. The same query with `node scripts/dev/telemetry-sql.mjs`:
 
 ```sql
 SELECT toDate(timestamp) AS day, properties['version'] AS version,
@@ -181,8 +181,8 @@ owner's Mac ──▶ ardia.dev/_ch/ (read-only ClickHouse user)   ardia.dev/_re
   `telemetry.logs` holds plain warnings/errors from the site and app (kept 90 days).
   `telemetry.replay_sessions` has one row per recorded session. Events are kept; replays 30 days.
 - **Reading it:** `~/.config/ardia/telemetry.env` (not in git, mode 600) has the read-only ClickHouse user
-  and the replay token. Use `node scripts/telemetry-sql.mjs "<SQL>"`, `node scripts/update-checks.mjs`, and
-  `node scripts/replay.mjs --list` / `<session-id>`. The stats skill's queries are in
+  and the replay token. Use `node scripts/dev/telemetry-sql.mjs "<SQL>"`, `node tools/checks/update-checks.mjs`, and
+  `node scripts/perf/replay.mjs --list` / `<session-id>`. The stats skill's queries are in
   `.agents/skills/stats/queries.md`. Secrets are Hexclave project secrets (`TELEMETRY_*`); a backup is in
   `~/.config/ardia/telemetry-secrets.env`.
   hekuto reads the same tables as `reader` through a Composio ClickHouse connection (Basic auth, base URL
@@ -325,7 +325,7 @@ owner's Mac ──▶ ardia.dev/_ch/ (read-only ClickHouse user)   ardia.dev/_re
     `automations`, `plugins`, `shortcuts`, `advanced`; #5381), and the front tab's page counts again once another
     window is active or Settings closes. Watch `settings/*` entries in `ctx_webui_pages` on native crashes.
   - Chromium Framework frames are named from the engine's own symbols, which the engine release publishes with
-    their UUIDs (#1054: `publish-engine.sh` uploads the build's dSYMs, `scripts/symbolicate-crash.sh` resolves a
+    their UUIDs (#1054: `publish-engine.sh` uploads the build's dSYMs, `scripts/dev/symbolicate-crash.sh` resolves a
     crash event's frames by the `crash_images` UUID). Nothing is sent from the app for this.
   - `crash_js_fatal` is data only, to find why the app's JS stops the app. Two crashes name no reason without it.
     A Hermes abort (0.2.45–0.2.46 `SIGABRT`s from `hermes + 0x19bea4`, #1980) is a Hades GC out-of-memory: resolved
@@ -383,7 +383,7 @@ The 2026-09-30 switch's checklist; the Before column is history.
 | Exceptions | `capture_exceptions` | `$exception` with `$exception_list`, `_types`, `_values`… (site and app) | thrown errors; app harness live |
 | Web vitals | `capture_performance` | `$web_vitals` (web-vitals 6.2.2, loaded after the page) | local run |
 | Console warnings/errors | PostHog Logs | `telemetry.logs` (site and app) | local run; app harness live |
-| Session replay | PostHog recordings, inputs masked | rrweb (@rrweb/record 2.1.6, loaded after the page): inputs and `.ac-private` text masked, no canvas, network or console; sessions over 4 s; kept 30 days | live session replayed with `scripts/replay.mjs` |
+| Session replay | PostHog recordings, inputs masked | rrweb (@rrweb/record 2.1.6, loaded after the page): inputs and `.ac-private` text masked, no canvas, network or console; sessions over 4 s; kept 30 days | live session replayed with `scripts/perf/replay.mjs` |
 | Custom events and `data-track*` props | posthog.capture | same names and props | local run |
 | Referrer, UTM, device, OS, browser | posthog-js | same props; UA parsed in the page (matches PostHog on 849 real UAs) | offline check |
 | Country | PostHog GeoIP | collector GeoIP (DB-IP City Lite since 2026-10-14), IP dropped | live |

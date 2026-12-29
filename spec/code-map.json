@@ -1,5 +1,5 @@
 {
-  "about": "Where each core subsystem starts and what must stay true in it. Read this before searching. scripts/code-map.test.mjs checks every path against git; a PR that moves a listed file updates it here.",
+  "about": "Where each core subsystem starts and what must stay true in it. Read this before searching. tools/checks/code-map.test.mjs checks every path against git; a PR that moves a listed file updates it here.",
   "subsystems": [
     { "id": "gpui-core",
       "files": {
@@ -189,11 +189,11 @@
     { "id": "release",
       "files": {
         ".github/workflows/release.yml": "builds, signs, tests and publishes",
-        "scripts/release.sh": "macOS release build",
+        "scripts/release/release.sh": "macOS release build",
         "scripts/release/nightly.mjs": "the next step of a nightly",
         "scripts/release/preflight.mjs": "checks before a release starts",
-        ".agents/skills/release/scripts/nightly-gate.sh": "nightly speed gate",
-        "scripts/benchmarks/desktop/stable-gate.sh": "stable speed gate"
+        "scripts/release/nightly-gate.sh": "nightly speed gate",
+        "scripts/perf/desktop/stable-gate.sh": "stable speed gate"
       },
       "invariants": [
         "Nothing is released or published unless the owner asks for that version.",
@@ -208,11 +208,11 @@
         ".github/workflows/conventions.yml": "checks that run on every PR",
         ".github/workflows/engine-ci.yml": "engine builds",
         ".github/land/gate.cjs": "Land gate",
-        "scripts/gpui-checks.sh": "Rust checks",
+        "scripts/build/gpui-checks.sh": "Rust checks",
         "scripts/ci/select-root-tests.mjs": "picks the tests a PR needs",
-        "scripts/agent/run": "runs a check here, on another Mac or on CI",
-        "scripts/agent/ci-status": "shared CI status cache",
-        "scripts/agent/land": "PR board"
+        "scripts/dev/agent/run": "runs a check here, on another Mac or on CI",
+        "scripts/dev/agent/ci-status": "shared CI status cache",
+        "scripts/dev/agent/land": "PR board"
       },
       "invariants": [
         "Agents read CI through the shared cache, not their own polling loops.",

@@ -15,7 +15,7 @@ const [HEAD, MERGE_BASE, OLD_SOURCE, SOURCE] = ["head", "base", "old source", "s
 const KEYS = { mac: hex("mac"), linux: hex("linux"), win: hex("win") };
 const [MAC, MAC_X64, LINUX, LINUX_ARM64] = Object.keys(tables.TABLES);
 const OLD_ROW = `${hex("old key")}\t0.2.33\t${hex("old archive", 64)}\n`;
-const EXTRA = "scripts/release.sh";
+const EXTRA = "scripts/release/release.sh";
 
 function world() {
   const before = Object.fromEntries(Object.keys(tables.TABLES).map((file) => [file, `# engines\n${OLD_ROW}`]));
@@ -98,7 +98,7 @@ test("a PR for one platform passes too", async () => {
 const REFUSALS = {
   "a tampered SHA-256 in a table": [(s) => (s.after[LINUX] = s.after[LINUX].replace(/[0-9a-f]{64}\n$/, `${"0".repeat(64)}\n`)), /linux-x64 .*the table says SHA-256 0{64}/],
   "a tampered SHA-256 in the Windows pin": [(s) => s.repin({ arm64: { ...s.windows.arm64, sha256: "0".repeat(64) } }), /win-arm64 .*the table says SHA-256 0{64}/],
-  "a file outside the five tables": [(s) => s.files.push({ filename: EXTRA, status: "modified", sha: EXTRA }), /"scripts\/release\.sh", which isn't an engine table/],
+  "a file outside the five tables": [(s) => s.files.push({ filename: EXTRA, status: "modified", sha: EXTRA }), /"scripts\/release\/release\.sh", which isn't an engine table/],
   "a new file named like a table": [(s) => s.files.push({ filename: "packages/ardiacore/prebuilt-engines-evil.tsv", status: "added", sha: "x" }), /which isn't an engine table/],
   "a deleted table": [(s) => (s.files[0].status = "removed"), /is removed, not modified/],
   "a table renamed onto another": [(s) => (s.files[0].status = "renamed"), /is renamed, not modified/],
@@ -185,7 +185,7 @@ test("the comparison asks for full pages, so a page size that also cut files wou
   };
   const read = { ...world().read, compare: tables.reader({ rest: { repos: { compareCommitsWithBasehead } } }, { owner: "o", repo: "r" }).compare };
   const { problems } = await tables.verify(read, { base: "main", head: HEAD, changed: files.length, repoUrl: REPO_URL });
-  assert.match(problems.join(), /"scripts\/release\.sh", which isn't an engine table/);
+  assert.match(problems.join(), /"scripts\/release\/release\.sh", which isn't an engine table/);
 });
 
 test("an unreadable GitHub answer fails the run instead of passing or labelling", async () => {

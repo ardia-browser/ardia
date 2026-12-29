@@ -15,7 +15,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const tool = join(root, "scripts/release/preflight.mjs");
 const VERSION_FILE = "version.env";
 const PLIST = "crates/ardia-app/resources/Info.plist";
-const HISTORY = "apps/browser/official-plugins-history.json";
+const HISTORY = "spec/data/official-plugins-history.json";
 const MAC_SHA = "a".repeat(64);
 const LINUX_SHA = "b".repeat(64);
 
@@ -33,7 +33,7 @@ function pluginFixture(dir, version) {
     name, [{ release: `v${version}`, version: pinned, artifact: artifacts["macos-arm64"].sha256 }],
   ]));
   mkdirSync(dirname(join(dir, HISTORY)), { recursive: true });
-  writeFileSync(join(dir, "apps/browser/official-plugins.json"), JSON.stringify({ version: 1, plugins }));
+  writeFileSync(join(dir, "spec/data/official-plugins.json"), JSON.stringify({ version: 1, plugins }));
   writeFileSync(join(dir, HISTORY), JSON.stringify({ version: 1, plugins: entries }));
 }
 
@@ -831,6 +831,6 @@ test("preflight skips MP4 existence only when checkVideo is false, and release.s
   assert.equal(cliHelp.status, 0);
   assert.match(cliHelp.stdout, /--skip-video-check/);
 
-  const releaseScript = readFileSync(join(root, "scripts/release.sh"), "utf8");
+  const releaseScript = readFileSync(join(root, "scripts/release/release.sh"), "utf8");
   assert.match(releaseScript, /\[ "\$phase" = build \] && preflight_args\+\=\(--skip-video-check\)/);
 });

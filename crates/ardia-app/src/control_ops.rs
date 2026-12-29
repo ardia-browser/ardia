@@ -855,7 +855,7 @@ pub(crate) mod tests {
         static RAW: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
         RAW.get_or_init(|| {
             let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../scripts/security/hostile-inputs.mjs");
+                .join("../../tools/checks/security/hostile-inputs.mjs");
             let script = std::fs::canonicalize(script).expect("the shared hostile corpus is here");
             let program = "const { pathToFileURL } = await import('node:url'); \
                 const corpus = await import(pathToFileURL(process.argv[1]).href); \

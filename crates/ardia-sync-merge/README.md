@@ -14,7 +14,7 @@ The ten Cargo proofs cover the stamp transition, record selection and ties, sequ
 ## Deterministic replay
 
 ```sh
-scripts/agent/run -- cargo test -p ardia-sync-merge --test simulation -- --nocapture
+scripts/dev/agent/run -- cargo test -p ardia-sync-merge --test simulation -- --nocapture
 ```
 
 Seed `0x5eed3651` schedules 10,000 edits across five replicas with independent clocks. The in-memory transport lists files through `ardia-sync-core`. It withholds one direction of a link, drops individual deliveries, reorders and duplicates messages, and interrupts writes both after journal persistence and after upload. Each crash discards volatile state and replays the serialized journal over the preceding checkpoint.
@@ -26,7 +26,7 @@ The simulation keeps the logs available and stays within tombstone retention. It
 ## Every order of clean-up
 
 ```sh
-scripts/agent/run -- cargo test -p ardia-sync-merge --test prune_interleavings -- --nocapture
+scripts/dev/agent/run -- cargo test -p ardia-sync-merge --test prune_interleavings -- --nocapture
 ```
 
 This test removes files. It runs the shipped `flush`, `pull` and `compact` through every order of a few steps on a folder in memory: write, read the whole folder or one more file from an old listing, write a snapshot, clean up with or without one, crash before or during the removals, and wait an hour. Each removal is its own step, so other devices can act in between. Four walks cover two keys, a deletion that passes its 45-day limit once every device has it, a key added again after its deletion, and three devices. Each allows two or three writes and two snapshots.
@@ -38,8 +38,8 @@ A snapshot can happen at any moment, so the thresholds in `compaction_due` aren'
 Two standalone proofs use the production modules directly. They cover revocation during one pending owner check and two ASCII bytes following a fragment delimiter. Native tests cover prompt callbacks, vault read outcomes and bookmark imports.
 
 ```sh
-scripts/agent/run -- cargo test -p ardia-sync-merge -p ardia-sync-protocol -p ardia-sync -p ardia-mobile-sync
-scripts/agent/run -- cargo test -p ardia-app --lib bookmark_merge
+scripts/dev/agent/run -- cargo test -p ardia-sync-merge -p ardia-sync-protocol -p ardia-sync -p ardia-mobile-sync
+scripts/dev/agent/run -- cargo test -p ardia-app --lib bookmark_merge
 ```
 
 The native suites enumerate short delivery histories, repeated and reordered chunks, gap closure by logs or snapshots, profile retirement, and boundary values for wide counters and clocks. They also exercise serialization and the complete clock, ordering and merge paths. The proofs exclude OS prompts, filesystem scheduling and network delivery.

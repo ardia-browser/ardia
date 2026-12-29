@@ -196,7 +196,7 @@ test("only ephemeral host installs opt into the apt speedups", () => {
     const { jobs } = YAML.parse(readFileSync(join(REPO, `.github/workflows/${workflow}.yml`), "utf8"));
     for (const [id, job] of Object.entries(jobs)) {
       for (const step of job.steps ?? []) {
-        if (!step.run?.includes("scripts/linux/apt-install.sh")) continue;
+        if (!step.run?.includes("scripts/build/linux/apt-install.sh")) continue;
         assert.equal(step.env?.ARDIA_APT_EATMYDATA, id.startsWith("release-") ? undefined : "1", `${workflow} ${id}`);
         assert.doesNotMatch(step.run, /sudo LD_PRELOAD=|export -f sudo|apt-bin\./);
       }
@@ -242,10 +242,10 @@ test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", (
         assert.ok(overlap.some((step) => step.id === cache), cache);
       }
       assert.match(steps[start].run, /nohup bash .* &\n/);
-      assert.match(steps[start].run, /scripts\/linux\/apt-install\.sh .*\|\| rc=\$\?/);
+      assert.match(steps[start].run, /scripts\/build\/linux\/apt-install\.sh .*\|\| rc=\$\?/);
       const run = steps[wait].run;
       const join = run.indexOf('status="$RUNNER_TEMP/apt-install.status"');
-      const pack = run.indexOf("python3 scripts/linux/package.py");
+      const pack = run.indexOf("python3 scripts/build/linux/package.py");
       assert.ok(join >= 0 && pack > join);
       assert.match(run.slice(join, pack), /cat "\$RUNNER_TEMP\/apt-install.log"[\s\S]*apt_rc=\$\(cat "\$status"\)[\s\S]*if \[ "\$apt_rc" != 0 \]; then[\s\S]*exit 1/);
       continue;
@@ -286,8 +286,8 @@ test("Linux setup joins apt after Node setup and propagates package failures bef
   assert.match(steps[start].env.ARDIA_APT_CACHE_READ_ONLY, /steps\.apt-cache\.outputs\.cache-hit == 'true' \|\| github\.event_name == 'pull_request'/);
   const dir = mkdtempSync(join(tmpdir(), "linux-setup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, "scripts/linux"), { recursive: true });
-  writeFileSync(join(dir, "scripts/linux/apt-install.sh"), '#!/bin/bash\necho "$@"\nexit "$APT_RC"\n', { mode: 0o755 });
+  mkdirSync(join(dir, "scripts/build/linux"), { recursive: true });
+  writeFileSync(join(dir, "scripts/build/linux/apt-install.sh"), '#!/bin/bash\necho "$@"\nexit "$APT_RC"\n', { mode: 0o755 });
   for (const installNode of ["true", "false"]) {
     for (const rc of [0, 42]) {
       const output = join(dir, "output");

@@ -2156,7 +2156,7 @@ fn every_fast_matrix_case_and_known_finding_has_exactly_one_part() {
 }
 
 #[gpui::test]
-#[ignore = "@mantrakp04 until 2027-02-28: opt-in, takes minutes, run it with scripts/agent/config-matrix --full, #4901"]
+#[ignore = "@mantrakp04 until 2027-02-28: opt-in, takes minutes, run it with scripts/dev/agent/config-matrix --full, #4901"]
 fn the_motion_cases_hold_across_layouts(cx: &mut TestAppContext) {
     let (found, cases) = motion_cases_across_layouts(cx);
     let n = found.len();
@@ -2172,7 +2172,7 @@ fn the_motion_cases_hold_across_layouts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[ignore = "@mantrakp04 until 2027-02-28: opt-in, the full sweep takes minutes, run it with scripts/agent/config-matrix --full, #4901"]
+#[ignore = "@mantrakp04 until 2027-02-28: opt-in, the full sweep takes minutes, run it with scripts/dev/agent/config-matrix --full, #4901"]
 fn the_full_matrix_matches_its_baseline(cx: &mut TestAppContext) {
     assert_matrix(true, "full", cx);
 }
@@ -2256,7 +2256,7 @@ fn command_bar_shapes(browser: &Browser, cx: &mut Cx) -> Value {
 }
 
 #[gpui::test]
-#[ignore = "@mantrakp04 until 2027-02-28: opt-in, writes the port's geometry for live.py from its seeds, run it with scripts/agent/config-matrix --live, #4901"]
+#[ignore = "@mantrakp04 until 2027-02-28: opt-in, writes the port's geometry for live.py from its seeds, run it with scripts/dev/agent/config-matrix --live, #4901"]
 fn dump_live_command_bar_geometry(cx: &mut TestAppContext) {
     let (Some(out), Some(seeds)) = (
         std::env::var_os("ARDIA_MATRIX_GEOMETRY"),

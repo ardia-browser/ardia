@@ -51,7 +51,7 @@ test("each thing that holds a PR is named", () => {
 });
 
 test("green without auto-merge is a reason only once the repository allows auto-merge", () => {
-  assert.match(shepherd.stalledReasons(pr({ autoMerge: false }), ok, "main", null, { team })[0], /scripts\/agent\/land 7/);
+  assert.match(shepherd.stalledReasons(pr({ autoMerge: false }), ok, "main", null, { team })[0], /scripts\/dev\/agent\/land 7/);
   assert.deepEqual(shepherd.stalledReasons(pr({ autoMerge: false }), ok, "main", null, { team, autoMergeAllowed: false }), []);
 });
 
@@ -135,7 +135,7 @@ test("JSON merges are tried on trusted same-repository branches into main with c
     conflicted({ number: 3, labels: [] }),
     conflicted({ number: 4, labels: ["vouch:trusted", "hold"] }),
     pr({ number: 5 }),
-    conflicted({ number: 6, head: "b".repeat(40), files: fileConn(["apps/browser/src/boundaries.json"]) }),
+    conflicted({ number: 6, head: "b".repeat(40), files: fileConn(["tools/checks/security/boundaries.json"]) }),
     conflicted({ number: 7, base: "release" }),
     conflicted({ number: 8, files: fileConn(["crates/ardia-app/src/main.rs"]) }),
     conflicted({ number: 9, files: fileConn(["crates/ardia-app/src/main.rs"], { hasNextPage: true, totalCount: 150 }) }),

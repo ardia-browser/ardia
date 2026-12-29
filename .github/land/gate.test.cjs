@@ -1609,7 +1609,7 @@ test("media hidden in comments, pre/code blocks, picture sources, badges and pag
 test("test-only, doc-only, CI-only and engine changes need no visual proof", () => {
   const changes = [
     ["crates/ardia-ui/src/tests/a11y_labels.rs", "crates/ardia-ui/src/onboarding/tests.rs", "crates/ardia-ui/src/sidebar/row_test.rs"],
-    ["crates/ardia-state/src/tabs.rs", "scripts/agent/land", "engine/chromium/ardia/core.cc", ".github/land/gate.cjs", "README.md"],
+    ["crates/ardia-state/src/tabs.rs", "scripts/dev/agent/land", "engine/chromium/ardia/core.cc", ".github/land/gate.cjs", "README.md"],
     ["apps/site/src/content/release-notes/1.2.0.md", "apps/site/src/data/release.json", "apps/site/src/data/bench.json", "apps/site/src/pages/llms.txt.ts", "apps/site/src/data/paint.test.ts"],
     ["crates/ardia-ui/src/settings/whats_sent.json", "crates/ardia-theme/src/tests/tokens.rs"],
     ["packages/shaders/scripts/meadow.mjs", "packages/shaders/package.json", "packages/shaders/src/generated/native.ts", "packages/shaders/assets/meadow/posters.json", "packages/shaders/src/meadow.test.tsx"],

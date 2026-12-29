@@ -44,7 +44,7 @@ pub struct Metadata {
     pub telemetry: Option<TelemetryDisclosure>,
 }
 
-const CATALOG_TEXT: &str = include_str!("../../../../../apps/browser/official-plugins.json");
+const CATALOG_TEXT: &str = include_str!("../../../../../spec/data/official-plugins.json");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reservations {

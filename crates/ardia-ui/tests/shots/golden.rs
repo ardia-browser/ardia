@@ -450,7 +450,7 @@ pub(super) fn run(mode: &str) {
     }
     assert!(
         problems.is_empty(),
-        "{} image(s) changed. Look at the before, after and diff images in {}, then run scripts/ui-goldens.mjs update if the change is meant:\n  {}",
+        "{} image(s) changed. Look at the before, after and diff images in {}, then run scripts/dev/ui-goldens.mjs update if the change is meant:\n  {}",
         problems.len(),
         out.display(),
         problems.join("\n  ")

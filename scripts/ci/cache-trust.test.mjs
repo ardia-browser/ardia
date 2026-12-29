@@ -243,7 +243,7 @@ test("Linux saves the restored Flatpak paths only after a trusted cache miss and
     assert.equal(restore.with["restore-keys"], "linux-tools-v2${{ env.SUFFIX }}-main-full-");
     assert.ok(restore.with.key.startsWith(restore.with["restore-keys"]));
     assert.ok(restore.with.key.includes(prune.run));
-    assert.equal(prune.run, "scripts/linux/prune-flatpak-cache.sh");
+    assert.equal(prune.run, "scripts/build/linux/prune-flatpak-cache.sh");
     assert.match(save.uses, /^actions\/cache\/save@/);
     assert.equal(save.with.path, restore.with.path);
     assert.equal(save.with.key, "${{ steps.tools-cache.outputs.cache-primary-key }}");

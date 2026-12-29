@@ -1,13 +1,13 @@
 # Stats queries (ClickHouse)
 
-Run with `node scripts/telemetry-sql.mjs "<query>; <query>; …"` (read-only user from `~/.config/ardia/telemetry.env`).
+Run with `node scripts/dev/telemetry-sql.mjs "<query>; <query>; …"` (read-only user from `~/.config/ardia/telemetry.env`).
 Put every query you need in one call, separated by `;` (or pipe them on stdin): they run 4 at a time and print
 in order under `== n` headers. Each request costs about 0.35 s of network on top of the query, so one call with
 ten queries takes about as long as two calls with one each. Most queries take 0.1–0.2 s on the server; the
 slow ones are those without an `event` filter, which decode every row's `properties` map. Always filter on
 `event` (both tables sort by event, then date), and add a `timestamp >` filter when only recent events
 matter: that skips the September history entirely.
-`scripts/stats.mjs` already prints the whole report; these are for what it doesn't cover.
+`scripts/dev/stats.mjs` already prints the whole report; these are for what it doesn't cover.
 Everything is in `telemetry.events`: PostHog's event and property naming (`$pageview`, `$lib`…), one row per event, `properties`
 a `Map(String, String)` (booleans are `'true'`/`'false'`). `source` says who sent it: `ardia-site`,
 `ardia-app`, `ardia-feed` (update checks; `netnyahoo-site`, `-app` and `-feed` before the rename) or `posthog-cloud`
@@ -140,7 +140,7 @@ SELECT properties['$app_version'] AS version, properties['channel'] AS channel, 
        properties['arch'] AS arch, count()
 FROM telemetry.events WHERE DAILY AND toDate(timestamp) = yesterday() GROUP BY version, channel, macos, arch ORDER BY 5 DESC;
 
--- First launches and checks per version (also: node scripts/update-checks.mjs)
+-- First launches and checks per version (also: node tools/checks/update-checks.mjs)
 SELECT properties['version'] AS v, countIf(properties['first'] = 'true') AS first_launches, count() AS checks
 FROM telemetry.events WHERE event = 'update_check' AND match(v, '^[0-9]+\\.[0-9]+\\.[0-9]+$')
 GROUP BY v ORDER BY v;
@@ -187,12 +187,12 @@ A native crash is sent by the next launch, so `$app_version` names the build tha
 
 ## Replays
 
-`node scripts/replay.mjs --list` lists recorded sessions (`telemetry.replay_sessions`); `node scripts/replay.mjs <session>`
+`node scripts/perf/replay.mjs --list` lists recorded sessions (`telemetry.replay_sessions`); `node scripts/perf/replay.mjs <session>`
 plays one locally. Find the session of an event with `session_id` on `telemetry.events`.
 
 ## AEO & Organic Search
 
-Run the full summary in one command with `node scripts/aeo-stats.mjs [days]` (default 30 days).
+Run the full summary in one command with `node scripts/dev/aeo-stats.mjs [days]` (default 30 days).
 
 ```sql
 -- AI, search, and directory channels with download conversion (last 30 d; includes utm_source=chatgpt.com)

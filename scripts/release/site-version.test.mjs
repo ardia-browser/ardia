@@ -10,7 +10,7 @@ import "../lib/scratch-git.mjs";
 
 const YAML = requirePackage("yaml");
 
-const script = fileURLToPath(new URL("../../.agents/skills/release/scripts/site-version.mjs", import.meta.url));
+const script = fileURLToPath(new URL("./site-version.mjs", import.meta.url));
 const digest = "sha256:fa6aefa51ff6bab3ed9955c96435d95367622e8c0c9746675f9e15fbf7658a48";
 
 function checkout(t) {
@@ -228,7 +228,7 @@ test("one site lock covers pin resolution through deployment on separate runners
   assert.equal(build.outputs.sha, "${{ steps.checkout.outputs.commit }}");
   assert.equal(deploy.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with.ref, "${{ needs.build.outputs.sha }}");
   const steps = build.steps.map((step) => step.run);
-  const resolve = steps.indexOf("node .agents/skills/release/scripts/site-version.mjs --published");
+  const resolve = steps.indexOf("node scripts/release/site-version.mjs --published");
   assert.ok(resolve >= 0 && resolve < steps.indexOf("infra/site/deploy.sh build"));
   assert.doesNotMatch(JSON.stringify(build), /HEXCLAVE_SECRET_SERVER_KEY/);
   assert.equal(deploy.needs, "build");

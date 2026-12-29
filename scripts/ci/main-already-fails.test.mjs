@@ -61,12 +61,12 @@ test("a rule main may fail for everyone compares its whole list of findings last
 test("a change to the file a finding is about is seen in the way each listed rule names it", () => {
   const samples = {
     "scripts/ci/select-root-tests.test.mjs": ["scripts/lib/new.mjs", "scripts/lib/new.mjs leaves scripts/lib/new.test.mjs out of the scoped run"],
-    "scripts/ci/workflow-paths.test.mjs": [".github/workflows/linux.yml", "linux.yml on.pull_request.paths names scripts/linux/release.sh without scripts/lib/cargo-path.sh"],
+    "scripts/ci/workflow-paths.test.mjs": [".github/workflows/linux.yml", "linux.yml on.pull_request.paths names scripts/build/linux/release.sh without scripts/lib/cargo-path.sh"],
     "scripts/lib/cargo-path.test.mjs": ["scripts/new.sh", 'scripts/new.sh: PATH="$HOME/.cargo/bin:$PATH"'],
-    "scripts/lib/control-start.test.mjs": ["scripts/linux/new.mjs", "linux/new.mjs"],
+    "scripts/lib/control-start.test.mjs": ["scripts/build/linux/new.mjs", "build/linux/new.mjs"],
     "scripts/lib/entry-guards.test.mjs": ["scripts/new.mjs", "scripts/new.mjs:unresolved: 3: if (script === self) {"],
     "scripts/lib/packages.test.mjs": ["scripts/ci/kani.test.mjs", "scripts/ci/kani.test.mjs: yaml"],
-    "scripts/lint-pipefail-readers.test.mjs": [".github/workflows/linux.yml", ".github/workflows/linux.yml:12: head under pipefail: head -1"],
+    "tools/checks/lint-pipefail-readers.test.mjs": [".github/workflows/linux.yml", ".github/workflows/linux.yml:12: head under pipefail: head -1"],
   };
   const spaced = { file: "rules.test.mjs", failures: [{ actual: ["linux release (x64).yml on.push.paths names a.sh"], expected: [] }] };
   assert.ok(touches([".github/workflows/linux release (x64).yml"], spaced), "a name with spaces");

@@ -50,7 +50,7 @@ def dispatch(folder, args):
         try:
             output, key = fingerprint(args)
             if os.getenv("ARDIA_SWIFT_SHIMS") and not (folder / key).is_file():
-                setup = Path(__file__).resolve().parents[2] / ".github/release/mac-setup.sh"
+                setup = Path(__file__).resolve().parents[2] / "scripts/release/macos-setup.sh"
                 subprocess.run(["bash", "-ec", '. "$1"; wait_bg swift', "swift", setup], check=True)
             if (folder / key).is_file():
                 shutil.copy2(folder / key, output)

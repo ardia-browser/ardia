@@ -246,8 +246,8 @@ export async function preflight({ version, mode = "release", feed, feedOut, valu
   if (mode !== "candidate") {
     const history = spawnSync("python3", [
       "-I", join(ROOT, "scripts/release/official-plugins.py"),
-      "--pin", "apps/browser/official-plugins.json",
-      "--history", "apps/browser/official-plugins-history.json",
+      "--pin", "spec/data/official-plugins.json",
+      "--history", "spec/data/official-plugins-history.json",
       "history-check", "--upcoming", `v${version}`,
     ], { cwd: root, encoding: "utf8", timeout: PARSE_TIMEOUT_MS });
     if (history.status === 0) pass(history.stdout.trim());

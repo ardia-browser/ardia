@@ -57,10 +57,10 @@ test("Windows packaging overlaps dependency-check with make-installer and releas
     const expectedUpload = cpu === "x64" ? "windows-release-${{ env.SLUG }}" : "windows-release-arm64";
     const releaseUpload = steps.find((step) => step.with?.name === expectedUpload);
     assert.match(dep.if, cpu === "x64" ? /env\.SMOKE == 'true'/ : /env\.FULL != 'true'/);
-    assert.match(installer.run, /scripts\/windows\/dependency-check\.ps1/);
-    assert.match(installer.run, /scripts\/windows\/make-installer\.ps1/);
-    assert.match(check.run, /scripts\/windows\/release-files\.ps1/);
-    assert.match(check.run, /scripts\/windows\/installer-check\.ps1/);
+    assert.match(installer.run, /scripts\/build\/windows\/dependency-check\.ps1/);
+    assert.match(installer.run, /scripts\/build\/windows\/make-installer\.ps1/);
+    assert.match(check.run, /scripts\/build\/windows\/release-files\.ps1/);
+    assert.match(check.run, /scripts\/build\/windows\/installer-check\.ps1/);
     assert.match(releaseUpload.if, /steps\.installer-check\.outcome == 'success'/);
     assert.equal(steps.some((step) => step.id === "release-files"), false);
   }
@@ -68,7 +68,7 @@ test("Windows packaging overlaps dependency-check with make-installer and releas
 
 test("every Windows installer check runs once per CPU, and a release runs them on the installer it ships", () => {
   const { jobs } = workflow();
-  const script = readFileSync(join(REPO, "scripts/windows/installer-check.ps1"), "utf8");
+  const script = readFileSync(join(REPO, "scripts/build/windows/installer-check.ps1"), "utf8");
   const parts = ["1", "2", "3", "4", "5", "6", "7"];
   assert.match(script, /\[ValidateSet\("all", "1", "2", "3", "4", "5", "6", "7"\)\]\[string\[\]\]\$Shard = "all"/);
   assert.match(script, /function Test-InShard\(\[string\]\$part\) \{ return \$Shard -contains "all" -or \$Shard -contains \$part \}/);
@@ -83,7 +83,7 @@ test("every Windows installer check runs once per CPU, and a release runs them o
   for (const [cpu, runner] of [["x64", "windows-latest"], ["arm64", "windows-11-arm"]]) {
     const first = jobs[`gpui-${cpu}`].steps.find((step) => step.id === "installer-check");
     assert.equal(first.env.RELEASE_VERSION, "${{ inputs.version }}");
-    assert.match(first.run, /if \(-not \$env:RELEASE_VERSION\) \{ scripts\/windows\/installer-check\.ps1 /);
+    assert.match(first.run, /if \(-not \$env:RELEASE_VERSION\) \{ scripts\/build\/windows\/installer-check\.ps1 /);
     const update = jobs[`gpui-${cpu}-update`];
     assert.equal(update["runs-on"], runner);
     assert.match(update.if, /inputs\.version == ''/);
@@ -213,7 +213,7 @@ test("only the Arm64 checks shorten the installer's wait, so pull requests on x6
   assert.equal(jobs["gpui-x64-update"].env.WAIT_LIMIT_MS, "30000");
   assert.equal(jobs["gpui-arm64-update"].env.WAIT_LIMIT_MS, "3000");
   for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-installer", "gpui-arm64-installer"]) assert.doesNotMatch(JSON.stringify(jobs[id]), /WaitLimitMs|WAIT_LIMIT_MS/, id);
-  const check = readFileSync(join(REPO, "scripts/windows/installer-check.ps1"), "utf8");
+  const check = readFileSync(join(REPO, "scripts/build/windows/installer-check.ps1"), "utf8");
   assert.match(check, /\[ValidateRange\(1000, 30000\)\]\[int\]\$WaitLimitMs = 30000/);
   assert.match(check, /if \(\$WaitLimitMs -ne 30000\) \{ \$arguments \+= "\/waitlimit=\$WaitLimitMs" \}/);
   assert.match(check, /if \(-not \$case\.Installs -and \$update\.Waited -lt \$WaitLimitMs\) \{ throw /);

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { describeOrphan, ignoredTestSources, isStandaloneTest, KNOWN_WAYS, repository, runBlocks, testFilesNothingRuns } from "./test-files-run.mjs";
 import "../lib/scratch-git.mjs";
 
-const DORMANT_SHELL = "covers only the Windows WebUI shell, which no package starts (scripts/windows/windows.md); #5077 deletes both";
+const DORMANT_SHELL = "covers only the Windows WebUI shell, which no package starts (scripts/build/windows/windows.md); #5077 deletes both";
 const NOT_RUN = {
   "apps/site/scripts/web-vitals.test.mjs": "needs the site's packages, #13675",
   "engine/chromium/src/chrome/browser/ardia/tests/extension_summary.m": "a benchmark that extension_summary.sh runs by hand against a built engine framework",

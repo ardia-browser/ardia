@@ -94,8 +94,8 @@ test("only a run that verifies packages looks up the engine history", () => {
 });
 
 test("each filming command starts only the build whose binaries the recorder downloads", () => {
-  for (const path of ["scripts/agent/film-gnome", ".agents/guides/verification.md"]) {
-    const commands = read(path).match(/scripts\/agent\/start-workflow linux\.yml(?: -R \{REPO\})? --ref \S+(?: -f \w+=\w+)+/g) ?? [];
+  for (const path of ["scripts/dev/agent/film-gnome", ".agents/guides/verification.md"]) {
+    const commands = read(path).match(/scripts\/dev\/agent\/start-workflow linux\.yml(?: -R \{REPO\})? --ref \S+(?: -f \w+=\w+)+/g) ?? [];
     assert.ok(commands.length, `${path} says how to start a build`);
     for (const command of commands) {
       const inputs = Object.fromEntries([...command.matchAll(/ -f (\w+)=(\w+)/g)].map(([, name, chosen]) => [name, chosen]));
@@ -105,5 +105,5 @@ test("each filming command starts only the build whose binaries the recorder dow
   }
   const upload = jobs["gpui-x64"].steps.find((step) => step.with?.name === "linux-ci-bins-${{ env.CPU }}");
   assert.ok(upload);
-  assert.ok(read("scripts/agent/film-gnome").includes(`BINS = "linux-ci-bins-${jobs["gpui-x64"].env.CPU}"`));
+  assert.ok(read("scripts/dev/agent/film-gnome").includes(`BINS = "linux-ci-bins-${jobs["gpui-x64"].env.CPU}"`));
 });

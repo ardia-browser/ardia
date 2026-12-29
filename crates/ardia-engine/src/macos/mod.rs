@@ -2162,7 +2162,7 @@ mod tests {
             .args([
                 "--input-type=module",
                 "-e",
-                "import {HOSTILE_VALUES} from './scripts/security/hostile-inputs.mjs'; console.log(JSON.stringify(HOSTILE_VALUES.map(row => JSON.stringify({eligible: row.value}))));",
+                "import {HOSTILE_VALUES} from './tools/checks/security/hostile-inputs.mjs'; console.log(JSON.stringify(HOSTILE_VALUES.map(row => JSON.stringify({eligible: row.value}))));",
             ])
             .output()
             .expect("node runs the shared hostile inputs");

@@ -118,7 +118,7 @@ test("the Agent check run builds tests with the Cargo profile the GPUI job cache
     assert.ok(Object.keys(cached).length, `gpui.yml's ${jobName} job sets its test profile`);
     assert.deepEqual(profileEnv(agentEnv, runner, "TEST"), cached, `${runner} matches gpui.yml's ${jobName} job`);
   }
-  assert.deepEqual(profileEnv(agentEnv, "macos", "DEV"), {}, "debug builds a run sends back, such as scripts/build-gpui-macos.sh's, keep their debug info");
+  assert.deepEqual(profileEnv(agentEnv, "macos", "DEV"), {}, "debug builds a run sends back, such as scripts/build/build-gpui-macos.sh's, keep their debug info");
   const overrides = [...gpuiTests.matchAll(/profile\.test\.package\.([\w-]+)\.opt-level=(\d+)/g)].flatMap(([, name, level]) => [name, level]);
   assert.ok(overrides.length, "gpui-tests.py raises some packages' test opt-level");
   assert.match(gpuiTests, /CARGO_PROFILE_TEST_OPT_LEVEL"\) == "0"/, "gpui-tests.py raises them only at test opt-level 0");

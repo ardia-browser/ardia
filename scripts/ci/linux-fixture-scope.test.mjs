@@ -63,10 +63,10 @@ test("a change whose only fixture inputs are crate sources, suite test entries, 
 });
 
 test("a path the workflow leaves out can't widen a scoped change", () => {
-  const globs = ["scripts/linux/**", "!scripts/linux/**/*.test.mjs", "crates/ardia-ui/src/keybindings.rs"];
-  assert.deepEqual(["scripts/linux/a.sh", "scripts/linux/a.test.mjs", "scripts/linux/lib/b.test.mjs", "spec/a.md"].map((path) => triggered(globs, path)), [true, false, false, false]);
-  assert.deepEqual(scope(["crates/ardia-ui/src/keybindings.rs", "scripts/linux/a.test.mjs"], fake, globs), ["engine/ardiacore-linux/tests/test_keys.py"]);
-  assert.equal(scope(["crates/ardia-ui/src/keybindings.rs", "scripts/linux/a.sh"], fake, globs), null);
+  const globs = ["scripts/build/linux/**", "!scripts/build/linux/**/*.test.mjs", "crates/ardia-ui/src/keybindings.rs"];
+  assert.deepEqual(["scripts/build/linux/a.sh", "scripts/build/linux/a.test.mjs", "scripts/build/linux/lib/b.test.mjs", "spec/a.md"].map((path) => triggered(globs, path)), [true, false, false, false]);
+  assert.deepEqual(scope(["crates/ardia-ui/src/keybindings.rs", "scripts/build/linux/a.test.mjs"], fake, globs), ["engine/ardiacore-linux/tests/test_keys.py"]);
+  assert.equal(scope(["crates/ardia-ui/src/keybindings.rs", "scripts/build/linux/a.sh"], fake, globs), null);
 });
 
 test("any other fixture input runs every Linux engine fixture", () => {
@@ -115,15 +115,15 @@ test("real pull requests: macOS and UI crate changes run a few modules, engine, 
     ],
   );
   assert.deepEqual(scope(["engine/ardiacore-desktop/tests/test_desktop_layer.py"], files, globs), ["engine/ardiacore-desktop/tests/test_desktop_layer.py"]);
-  assert.deepEqual(scope(["scripts/linux/linux-port.md"], files, globs), ["engine/ardiacore-linux/tests/test_borderless_frame.py", "engine/ardiacore-linux/tests/test_window_corners.py"]);
+  assert.deepEqual(scope(["scripts/build/linux/linux-port.md"], files, globs), ["engine/ardiacore-linux/tests/test_borderless_frame.py", "engine/ardiacore-linux/tests/test_window_corners.py"]);
   assert.deepEqual(scope(["spec/engine/build.md"], files, globs), ["engine/patches/build/tests/test_patch_docs.py"]);
   assert.deepEqual(scope(["spec/engine/build-windows.md"], files, globs), ["engine/patches/build/tests/test_patch_docs.py"]);
   assert.deepEqual(scope(["infra/site/nginx.conf"], files, globs), ["engine/patches/build/tests/test_linux_distro_packages.py"]);
-  assert.deepEqual(scope(["scripts/agent/engine-build"], files, globs), ["engine/patches/build/tests/test_speed_critical_gn_args.py"]);
+  assert.deepEqual(scope(["scripts/dev/agent/engine-build"], files, globs), ["engine/patches/build/tests/test_speed_critical_gn_args.py"]);
   assert.equal(scope(["engine/ardiacore-linux/tests/support.py"], files, globs), null, "shared test helpers run every fixture");
   assert.equal(scope(["engine/ardiacore-desktop/tests/layout_sync_test.cc"], files, globs), null, "desktop test C++ sources run every fixture");
   assert.equal(scope(["engine/chromium/src/chrome/browser/ardia/tests/sanitized_scenarios.py"], files, globs), null, "chromium test helpers run every fixture");
-  assert.equal(scope(["scripts/linux/linux-ci.md"], files, globs), null, "non-allowlisted scripts/linux docs run every fixture");
+  assert.equal(scope(["scripts/build/linux/linux-ci.md"], files, globs), null, "non-allowlisted scripts/build/linux docs run every fixture");
   assert.equal(scope(["packages/sync/ios/Core/Wordlist.swift"], files, globs), null, "package sources run every fixture");
   for (const path of [
     "engine/chromium/src/chrome/browser/ardia/pip/ac_pip_linux.cc",
@@ -513,7 +513,7 @@ test("only a change to the Linux or shared desktop engine sources runs every fix
     "crates/ardia-ui/src/window/browser_window.rs",
     "packages/sync/src/index.ts",
     "packages/core-rs/Cargo.lock",
-    "scripts/linux/package.py",
+    "scripts/build/linux/package.py",
     "scripts/windows/engine/series-win",
     "spec/engine/build.md",
     "packages/sync/package.json",

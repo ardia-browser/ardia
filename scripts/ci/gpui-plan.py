@@ -19,12 +19,12 @@ WORKSPACE = (
 )
 LINT_ONLY = (
     "rustfmt.toml", "tools/lint-rules/*", ".config/sgconfig.yml",
-    "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs",
+    "tools/checks/lint-patterns.sh", "tools/checks/lint-render-reach.mjs",
 )
 CLIPPY_ONLY = ("clippy.toml",)
 CHECKS_SCRIPTS = (
-    "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
-    "scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh", "scripts/agent/deadline",
+    "scripts/build/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
+    "scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh", "scripts/dev/agent/deadline",
 )
 MAC_BUNDLE_ONLY = ("scripts/release/gpui-premain-dylibs.mjs",)
 GPUI_INPUTS = (
@@ -33,19 +33,19 @@ GPUI_INPUTS = (
     "packages/core-rs/crates/ardia-import-core/*", "packages/core-rs/crates/ardia-update-core/*",
     "packages/core-rs/crates/ardia-shell-migration/*",
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml",
-    "scripts/build-gpui-macos.sh", "scripts/release/gpui-premain-dylibs.mjs",
+    "scripts/build/build-gpui-macos.sh", "scripts/release/gpui-premain-dylibs.mjs",
     "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-linux-*", "scripts/ci/linux-node24.sh",
-    "scripts/linux/apt-install.sh", "scripts/linux/install.sh", "scripts/linux/package.py",
-    "scripts/linux/ardia-launch", "scripts/linux/linux_formats.py", "packaging/linux/rpm/*.repo",
-    "scripts/windows/sign-update.mjs", "scripts/release/windows-feeds.sh",
+    "scripts/build/linux/apt-install.sh", "scripts/build/linux/install.sh", "scripts/build/linux/package.py",
+    "scripts/build/linux/ardia-launch", "scripts/build/linux/linux_formats.py", "packaging/linux/rpm/*.repo",
+    "scripts/build/windows/sign-update.mjs", "scripts/release/windows-feeds.sh",
     "scripts/ci/gpui-plan.py", "scripts/ci/gpui-plan.test.py",
     "engine/chromium/*.icns", "engine/chromium/resources/*", "engine/chromium/*/resources/*",
     "engine/patches/build/chromium-originals/resources/*", "engine/patches/build/chromium-originals/*/resources/*",
     ".github/actions/rust-env/*", ".github/actions/rust-cache-save/*",
-    ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", "scripts/gpui-checks.sh",
+    ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", "scripts/build/gpui-checks.sh",
     "scripts/lib/runtime-shaders.sh", "scripts/lib/cargo-path.sh", "scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh",
-    "scripts/lib/releases.sh", "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs",
-    ".config/sgconfig.yml", "tools/lint-rules/*", "scripts/agent/deadline",
+    "scripts/lib/releases.sh", "tools/checks/lint-patterns.sh", "tools/checks/lint-render-reach.mjs",
+    ".config/sgconfig.yml", "tools/lint-rules/*", "scripts/dev/agent/deadline",
     "scripts/ci/metal-inputs.py", "scripts/ci/metal-inputs.test.py", "scripts/ci/metal-fallback/xcrun",
     "scripts/ci/metal-toolchain.sh", "scripts/ci/rustup.sh",
     "scripts/ci/gpui-rustdoc.rs",
@@ -55,7 +55,7 @@ GPUI_INPUTS = (
     "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_crash.h",
     "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc",
     "engine/ardiacore-linux/src/ardia/linux/ac_linux_page_status.cc",
-    "engine/patches/build/env.sh", "apps/browser/official-plugins.json",
+    "engine/patches/build/env.sh", "spec/data/official-plugins.json",
     "packages/core/src/tlds.ts", "packages/core/src/bangList.json",
     "extras/plugins/opencode-sidechat/plugin.json", "extras/plugins/zen-tiling-shell/plugin.json",
     ".github/workflows/gpui.yml",
@@ -69,13 +69,13 @@ MAC_ONLY = (
     "crates/ardia-engine/tests/appkit_main_thread/*", "crates/ardia-engine/tests/framework_load/*",
     *MAC_TESTED_PROOFS, "*/macos/*", "*_macos.rs", "*_mac.rs",
     *MAC_SOURCES,
-    "scripts/build-gpui-macos.sh",
+    "scripts/build/build-gpui-macos.sh",
     "scripts/ci/metal-inputs.py", "scripts/ci/metal-fallback/xcrun", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
 )
 LINUX_ONLY = (
     "third_party/gpui/gpui_linux/*", "*/linux/*", "*_linux.rs", "crates/ardia-engine/src/linux.rs",
     "crates/ardia-app/src/linux_update*.rs", "engine/ardiacore-linux/*",
-    "scripts/linux/*", "scripts/ci/gpui-linux-*", "scripts/ci/linux-node24.sh",
+    "scripts/build/linux/*", "scripts/linux/*", "scripts/ci/gpui-linux-*", "scripts/ci/linux-node24.sh",
     ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", ".github/workflows/linux.yml",
 )
 WINDOWS_ONLY = (
@@ -95,9 +95,9 @@ WINDOWS_ENGINE_PACKAGE_INPUTS = (
     "scripts/windows/engine/inputs/Ardia.ico",
 )
 WINDOWS_NON_PACKAGE_SCRIPTS = (
-    "scripts/windows/film-gpui.ps1",
-    "scripts/windows/keep-in-front.ps1",
-    "scripts/windows/second-display.ps1",
+    "scripts/build/windows/film-gpui.ps1",
+    "scripts/build/windows/keep-in-front.ps1",
+    "scripts/build/windows/second-display.ps1",
 )
 ENGINE_SERVICE_MM = (
     "engine/chromium/src/chrome/browser/ardia/*.mm",
@@ -116,7 +116,7 @@ READ_ON_EVERY_PLATFORM = (
 MAC_BUNDLE = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "*/Cargo.toml",
     "*/build.rs", "build.rs",
-    "scripts/build-gpui-macos.sh", "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
+    "scripts/build/build-gpui-macos.sh", "scripts/build/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
     "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh",
     "scripts/release/gpui-premain-dylibs.mjs",
     "crates/*/resources/*", "third_party/*/resources/*", "crates/*/icons/*",
@@ -237,7 +237,7 @@ def mac_only(path):
 
 
 def is_windows_package_script(path):
-    if not path.startswith("scripts/windows/") or path in WINDOWS_NON_PACKAGE_SCRIPTS:
+    if not path.startswith(("scripts/build/windows/", "scripts/windows/")) or path in WINDOWS_NON_PACKAGE_SCRIPTS:
         return False
     if path.startswith("scripts/windows/engine/"):
         return path in WINDOWS_ENGINE_PACKAGE_INPUTS
@@ -249,7 +249,7 @@ def platform_path(path):
         return "macos"
     if matches(path, LINUX_ONLY):
         return "linux"
-    if path.startswith("scripts/windows/"):
+    if path.startswith(("scripts/build/windows/", "scripts/windows/")):
         return "windows" if is_windows_package_script(path) else None
     if matches(path, WINDOWS_ONLY) and not matches(path, BROWSER_WINDOW_SOURCES):
         return "windows"
@@ -957,7 +957,7 @@ def input_roots(packages, path, platform):
         return {"crates/ardia-omnibox"}
     if path.startswith("engine/"):
         return {"crates/ardia-engine"}
-    if path.startswith(("apps/browser/", "extras/plugins/")):
+    if path.startswith(("spec/data/official-plugins", "extras/plugins/")):
         return {"crates/ardia-app"}
     if path.startswith("third_party/"):
         return set(packages)
@@ -1191,31 +1191,31 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
 def package_rules(platform, *, push=True):
     if platform == "linux":
         release = (
-            "scripts/linux/*", "packaging/linux/*",
+            "scripts/build/linux/*", "packaging/linux/*",
             ".github/workflows/linux.yml",
             "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png",
         )
     else:
         release = (
             ".github/workflows/windows.yml", "packaging/windows/*",
-            "scripts/verify-packaged-features.mjs",
+            "scripts/dev/verify-packaged-features.mjs",
             "scripts/release/windows-*",
         )
     build = (
-        ".github/actions/ubo/*", ".github/actions/ubo-seed/*", "crates/ardia-app/resources/ubo.sh", "scripts/ubo/*",
+        ".github/actions/ubo/*", ".github/actions/ubo-seed/*", "crates/ardia-app/resources/ubo.sh", "scripts/build/ubo/*",
         "crates/ardia-engine/*", "crates/ardia-app-host/*",
         "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js",
         "packages/core-rs/Cargo.toml", "packages/core-rs/Cargo.lock", "packages/core-rs/rust-toolchain.toml",
         "packages/core-rs/crates/ardia-update-verify/*", "packages/core-rs/crates/ardia-update-core/*",
         "packages/core-rs/crates/ardia-crypto/*", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
-        "apps/browser/official-plugins.json", "scripts/lib/instance.mjs", "scripts/lib/control-start.mjs", "scripts/lib/end-soon.mjs", "scripts/ci/rustup.sh",
+        "spec/data/official-plugins.json", "scripts/lib/instance.mjs", "scripts/lib/control-start.mjs", "scripts/lib/end-soon.mjs", "scripts/ci/rustup.sh",
         f"crates/*/{platform}_*",
     )
     if platform == "linux":
         build += (
             "packages/ardiacore/prebuilt-engines-linux*.tsv", "packages/ardiacore/scripts/fetch-engine.sh",
             "packaging/cli/install.sh", "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh", "scripts/lib/git-fetch",
-            "scripts/verify-packaged-features*", "scripts/ci/free-disk.sh",
+            "scripts/dev/verify-packaged-features*", "scripts/ci/free-disk.sh",
         )
         if push:
             build += ("scripts/ci/gpui-tests.py",)

@@ -89,6 +89,6 @@ test("a boundary row citing a test CI doesn't run is reported on every platform"
     "scripts/windows/engine/tests/profile_op_policy_test.cc",
     "engine/ardiacore-linux/tests/test_hand_off.py#a",
     "engine/ardiacore-linux/tests/page_messages_test.cc",
-    "scripts/gpui-invariants.test.mjs",
+    "tools/checks/gpui-invariants.test.mjs",
   ]) assert.ok(!cited(check), `${check} runs in CI`);
 });

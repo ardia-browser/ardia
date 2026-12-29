@@ -106,7 +106,7 @@ What the build adds:
 | `chromium-password-string-erase.patch` | A `PasswordString` that holds its password as a plain `std::u16string` (Chrome's default; the process-bound backing, `kUseProcessBoundPasswordString`, is off) zeroes it, every byte of its capacity, when it is destroyed, cleared or assigned over. Chrome only cleared it, so every saved password a store read decrypted stayed in freed memory, including the results Chrome drops when their consumer has gone (`ConsumerReplyConverter`). Only `password_string.cc` changes, so the header and its ~180 includers don't rebuild. `ac_passwords_logins` (sync's read) refuses to run with the process-bound backing on, since that backing's buffer isn't erased | Chromium zeroes a plain `PasswordString` itself, or turns `kUseProcessBoundPasswordString` on |
 | `chromium-os-crypt-decrypt-erase.patch` | `os_crypt_async::Encryptor`'s decrypt paths zero their plaintext temporaries, every byte of their capacity, before they're freed: the byte vector a key decrypts into (`DecryptData`), the string `DecryptString` copies from (it now assigns straight into the caller's string, with no temporary in between) and `DecryptString16`'s UTF-8 copy. What they return is unchanged; cookies and every other os_crypt user decrypt exactly as before. Without it a saved password's plaintext stayed in freed memory twice on every read, before it reached the `PasswordString` that `chromium-password-string-erase.patch` erases | Chromium zeroes `os_crypt_async::Encryptor`'s decrypt temporaries itself |
 | `chromium-tab-sharing-capturer.patch` | Each tab-sharing infobar remembers the frame whose capture it's for (`TabSharingInfoBarDelegate::capturer_id()`): a tab shows one infobar per share, and "Share this tab instead" moves only that share, never another call's | Chromium keys each tab-sharing infobar by its capturer |
-| `chromium-keep-old-frame-on-swap.patch` | A same-site click swaps the page's view: `RenderFrameHostManager::CommitPending` hides the old view before the new view's `TakeFallbackContentFrom`. ArdiaCore hosts each page's NSView itself, so each page view has its own `BrowserCompositorMac` (Chrome's pages sit in Views layers and never lose theirs), and the hide dropped the old view's compositor, with the frame's `CALayerParams` and the GPU process's `CAContext`, so the new view showed the page's root background until its own first frame (GitHub issue #795). Now `TransitionToState(HasNoCompositor)` keeps a view's compositor that has a frame as `retired_compositor_`, suspended and detached, with a clone of its last `CALayerParams` (`GetLastCALayerParams` answers from it when the view's own compositor has none); a view hidden before its own first frame keeps the one it inherited instead. The new view's `TakeFallbackContentFrom` takes it over for at most 4 s, and its first `CALayerParams` (`AcceleratedWidgetCALayerParamsUpdated`) releases it 50 ms later, after the NSView has the new contents. A retired compositor that no view takes over (a tab switch hides a view the same way) is released after 100 ms, and destroying the view releases it. Measured in `scripts/benchmarks/perf/vs-browsers.md` › Same-site link click | Never while ArdiaCore hosts each page's NSView with its own `BrowserCompositorMac`; or Chromium keeps the old compositor until the new view takes its fallback |
+| `chromium-keep-old-frame-on-swap.patch` | A same-site click swaps the page's view: `RenderFrameHostManager::CommitPending` hides the old view before the new view's `TakeFallbackContentFrom`. ArdiaCore hosts each page's NSView itself, so each page view has its own `BrowserCompositorMac` (Chrome's pages sit in Views layers and never lose theirs), and the hide dropped the old view's compositor, with the frame's `CALayerParams` and the GPU process's `CAContext`, so the new view showed the page's root background until its own first frame (GitHub issue #795). Now `TransitionToState(HasNoCompositor)` keeps a view's compositor that has a frame as `retired_compositor_`, suspended and detached, with a clone of its last `CALayerParams` (`GetLastCALayerParams` answers from it when the view's own compositor has none); a view hidden before its own first frame keeps the one it inherited instead. The new view's `TakeFallbackContentFrom` takes it over for at most 4 s, and its first `CALayerParams` (`AcceleratedWidgetCALayerParamsUpdated`) releases it 50 ms later, after the NSView has the new contents. A retired compositor that no view takes over (a tab switch hides a view the same way) is released after 100 ms, and destroying the view releases it. Measured in `scripts/perf/vs-browsers.md` › Same-site link click | Never while ArdiaCore hosts each page's NSView with its own `BrowserCompositorMac`; or Chromium keeps the old compositor until the new view takes its fallback |
 | `chromium-keep-compositor-on-occlusion.patch` | A window on another macOS Space is occluded (`WebContentsImpl` hides its page views with `OCCLUDED`, after the 1 s delay in `web_contents_view_cocoa.mm`), and `RenderWidgetHostViewMac::WasOccluded` calls `SetRenderWidgetHostIsHidden(true)` the way a tab switch does, so `UpdateState` moved the page's `BrowserCompositorMac` to `HasNoCompositor` and the view lost its compositor and last frame; on return the page was blank until the renderer drew a new frame (GitHub issue #662). Now `UpdateState` keeps `HasOwnCompositor` when the host is hidden but the view's root layer is still visible, which is the occluded case: the renderer still gets `WasHidden` and stops, but the compositor, the NSView's `CALayerParams` and the locked frame stay (`DelegatedFrameHostIsVisible` stays true, so the frame evictor does not run), and `SetRenderWidgetHostIsHidden(false)` calls `DelegatedFrameHost::WasShown` itself because the state doesn't change. A real hide (`RenderWidgetHostViewMac::Hide`: a tab switch or a closed tab) sets the layer invisible before `WasOccluded`, and `SetViewVisible(false)` runs `UpdateState` for a held compositor, so it retires and releases after 100 ms as `chromium-keep-old-frame-on-swap.patch` made it. Held for at most 10 minutes: every window `[NSWindow isOccluded]` reports (on another Space, minimised or covered by other windows) that has drawn a frame keeps its compositor's GPU memory and the frame's IOSurface (measured 10-30 MB a window) until it returns, the view hides, the page closes, 10 minutes pass (`BrowserCompositorMac::ReleaseHeld`, then the window comes back blank until the renderer draws, as without the hold) or memory pressure starts (a `base::MemoryConsumer`, driven by the browser's `MemoryPressureListenerPolicy`; no compositor is held while the system is under pressure). The hold time is the `hold_for` param of the `HoldCompositorWhileOccluded` feature (the patch defaults to 10 minutes; Ardia launches with `HoldCompositorWhileOccluded:hold_for/120s`, and `--enable-features=HoldCompositorWhileOccluded:hold_for/5s` overrides it for tests; disabling the feature turns the hold off). Trace events `BrowserCompositorMac::HoldForOcclusion`, `BrowserCompositorMac::ShowHeld` and `BrowserCompositorMac::ReleaseHeld` (category `content`). Each hold and each release, at the time limit or under memory pressure, also goes through `g_ardia_kept_frame_counted` (set by `ac_engine_counts.mm`), which ArdiaCore sends the app as one `engine.counts` event per count, stamped with the wall-clock time of the hook (the app drops a count stamped before the current sharing period began), counted as `usage_counts.kept_frames_held`, `kept_frames_released_at_limit` and `kept_frames_released_under_pressure` (#2606) | Never while ArdiaCore hosts each page's NSView itself; or Chromium keeps an occluded view's compositor and last frame |
 | `chromium-hold-compositor-for-recent-tabs.patch` | An opt-in macOS experiment suspends recently hidden tabs’ compositors so switching back can reuse the last frame and root frame sink. It defaults to off. With the feature enabled, up to four views across all windows keep their compositors for five minutes. Showing or closing the tab, a compositor state change, or memory pressure ends the hold. The oldest hold expires first when the limit is reached. The renderer stays hidden and its frame remains evictable. The `BrowserCompositorMac::HoldHiddenTab` trace event records the hold separately from the occlusion counters. To try two views for 30 seconds, use `--enable-features=HoldCompositorForRecentTabs:tabs/2/hold_for/30s` | Chromium reuses recent tabs’ compositors on macOS, or the experiment ends |
 | `chromium-mac-async-root-frame-sink-teardown.patch` | Mac only. A window's root compositor frame sink goes without the browser waiting on the GPU process (#3688). `HostFrameSinkManager::InvalidateFrameSinkId` sent `DestroyCompositorFrameSink` as a synchronous mojo call for every root sink made with GPU compositing, so closing a window (`ViewsNSWindowDelegate windowWillClose:` → `~NativeWidgetMacNSWindowHost`) or retiring a page compositor (`BrowserCompositorMac::ReleaseRetiredCompositor`) held the UI thread until viz answered: the top main-thread freeze of 0.2.47 and 0.2.48. That wait keeps a GL surface from outliving its X11 window or a non-DirectComposition HWND; on macOS viz draws into IOSurfaces handed to the browser as `CALayerParams` and never holds the NSWindow, the case Windows already exempts for DirectComposition. `VizProcessTransportFactory` now creates the Mac root sink with `maybe_wait_on_destruction` false, so it goes with the ordered, asynchronous `InvalidateFrameSinkId`, which erases the root sink in viz. `--disable-features=AsyncRootFrameSinkTeardown` brings the wait back. The series line is `mac`, so neither Linux nor Windows applies it | Chromium stops waiting on viz when a Mac root frame sink is destroyed |
@@ -289,17 +289,17 @@ Removed, all in git history:
 
 ## Using it
 
-The GPUI app's build (`scripts/build-gpui-macos.sh`) downloads the prebuilt engine matching its macOS engine key
+The GPUI app's build (`scripts/build/build-gpui-macos.sh`) downloads the prebuilt engine matching its macOS engine key
 (`--framework <path>` or `--local-engine` bundles another framework instead; `engine/engine-key.sh --platform
 macos`: one hash of every file the framework is built from, which is `engine/` but for the lines of
 `engine/patches/series` only for other platforms (`linux`, `win`, `linux,win`; read with `series.py`'s parser), their
 patches and layers, and the translation units a `BUILD.gn` lists only under conditions the Mac never takes (`is_linux`,
 `is_win`, `is_linux || is_win`, `!is_mac`), and the tests and dev-only files `engine/engine-key.test-paths` lists,
-plus `apps/browser/assets/offline-game` with its pipeline; a Linux-only change keeps the key, and Linux has its own,
+plus `crates/ardia-app/assets/offline-game` with its pipeline; a Linux-only change keeps the key, and Linux has its own,
 as Windows does (`--platform win`, the inputs `scripts/windows/engine/key-inputs.json` declares;
 `spec/engine/build-windows.md`), which adds nothing to the other two; `packages/ardiacore/scripts/fetch-engine.sh`,
 published with each release whose engine changed; `.agents/guides/releasing-reference.md`). After an engine change,
-Engine CI's Mac leg rebuilds incrementally with `scripts/agent/engine-build` (it brings the tree to the checkout's series
+Engine CI's Mac leg rebuilds incrementally with `scripts/dev/agent/engine-build` (it brings the tree to the checkout's series
 with `sync_tree.py` first, so a patch change needs no separate step 4). Never call `autoninja` directly in a tree: the
 script caps siso's parallel jobs by RAM, and siso's defaults ran ~150 mojom generators at once and ran a 32 GB Mac out
 of memory (two kernel watchdog panics, 2026-11-11). Don't run `gn` in the tree either: `engine-build` runs it under the same Python worker cap, and gn sizes lld's `--read-workers` from the CPU count it sees, so a gn run outside the script changes every link command, relinks every build tool and rebuilds what they generate (69,881 steps for an 89-step change, 2026-11-28). `engine-build --dry-run` prints the planned step count; siso's dry run leaves out steps whose command line changed.
@@ -413,7 +413,7 @@ request itself and its other transports are untouched.
 Wherever Chrome would start the dino (`LocalizedError::IsOfflineError`: `ERR_INTERNET_DISCONNECTED`, or a DNS
 probe that ends in `DNS_PROBE_FINISHED_NO_INTERNET`; main frames only; not with `--disable-dinosaur-easter-egg`),
 `NetErrorHelper` serves `IDR_ARDIA_GAME_HTML` instead of `neterror.html`: the game from
-`apps/browser/assets/offline-game`, one self-contained document (3.8 MB, brotli in `resources.pak`: CSS, scripts and
+`crates/ardia-app/assets/offline-game`, one self-contained document (3.8 MB, brotli in `resources.pak`: CSS, scripts and
 manifest inline, every WebP a `data:` URL, a CSP that allows exactly those inline blocks by hash). Its
 `<script type="application/json" id="game-error">` block gets `{code, url}` of the failed load, which the game reads as
 `window.GAME_ERROR`. Every other error keeps Chrome's page. A DNS probe that turns the page offline after it loaded
@@ -432,9 +432,9 @@ whose page plays the game on its own, without the offline header. Tabs, popups a
 all of them show it.
 
 The resource file is generated, not patched in: `game-resource.sh` runs
-`apps/browser/assets/offline-game-pipeline/inline.py` (Python standard library only) into
+`crates/ardia-app/assets/offline-game-pipeline/inline.py` (Python standard library only) into
 `components/neterror/resources/game/game.html` of the Chromium tree. `apply-chromium-patches.sh` and step 5 run it,
-and `scripts/agent/engine-build` runs `inline.py` itself (it rewrites the file only when it changed), so every build ships the game folder as it is; `AC_REPO` (in `env.sh`, default the checkout `env.sh` is in, or
+and `scripts/dev/agent/engine-build` runs `inline.py` itself (it rewrites the file only when it changed), so every build ships the game folder as it is; `AC_REPO` (in `env.sh`, default the checkout `env.sh` is in, or
 `~/Documents/ardia` for the step scripts' copy in `~/chromium-build/scripts`) says where the checkout is. The sprites stay at the art pipeline's 400 px: at the default zoom the front rows already draw them at
 about 1:1 on a 2x screen, so 256 px sprites (about 1 MB) would be visibly soft.
 
@@ -459,7 +459,7 @@ found one writer (2026-09-25):
   first launch of a build that loads it from the bundle deletes the old `Built-in Extensions` folder.
 
 Everything else Chrome writes (component updater, caches, extension installs) goes to the user data dir, and
-`MacAppCodeSignClone` is disabled (`ArdiaHost+Launch.mm`). `scripts/release.sh` launches the exported app once and verifies
+`MacAppCodeSignClone` is disabled (`ArdiaHost+Launch.mm`). `scripts/release/release.sh` launches the exported app once and verifies
 the signature again, so a new writer fails the release.
 
 ## ArdiaCore's layer: `//ardia/core`
@@ -562,7 +562,7 @@ so writing them moves no key.
 
 - `apply`: applies the series to the tree, skipping what is applied. Step 4 doesn't use it any more:
   `apply-chromium-patches.sh` checks the tree (`sync_tree.py --preflight`), captures the base and then runs
-  `scripts/engine/ci/sync_tree.py`. Engine CI and `scripts/agent/engine-build` run `sync_tree.py` alone, without
+  `scripts/engine/ci/sync_tree.py`. Engine CI and `scripts/dev/agent/engine-build` run `sync_tree.py` alone, without
   `capture-base` (requiring a matching `.ardia-series-target` in the base so a missing or wrong-target base is refused
   before anything is written; `engine-build` also passes `--backup-dir <build_root>/sync-backup` so any modified file
   about to be overwritten is saved under `<build_root>/sync-backup/<timestamp>/` first). It materializes the whole
@@ -656,9 +656,9 @@ names it. A base is captured once per step-3 run, so that re-pack also starts fr
 step 4); the base can't be topped up later. On each builder, after step 4 and from a full checkout of the commit the tree was built from (the Linux
 layer copies files from `packages/`), run:
 
-    scripts/agent/locked chromium --take <you>
+    scripts/dev/agent/locked chromium --take <you>
     python3 scripts/engine/series-base-pack.py pack --platform mac --dest <scratch dir>
-    scripts/agent/locked chromium --release <you>
+    scripts/dev/agent/locked chromium --release <you>
 
 Without a builder's tree, the Engine series base workflow (`.github/workflows/engine-series-base.yml`, dispatched on
 main, optionally with `pr=<number>`) does the same on fresh CI trees: `scripts/engine/ci/tree.sh base` runs steps 1, 3,
@@ -672,9 +672,9 @@ in the `engine-publish` environment runs `series-base-pack.py publish` for each 
 domain substitution: the base then holds Chromium's own file from the pinned tag, substituted when Helium lists it. On each builder, from a checkout with the new series (the patch not
 applied to the tree):
 
-    scripts/agent/locked chromium --take <you>
+    scripts/dev/agent/locked chromium --take <you>
     python3 scripts/engine/series-base-pack.py extend --platform mac --dest <scratch dir>
-    scripts/agent/locked chromium --release <you>
+    scripts/dev/agent/locked chromium --release <you>
 
 `extend --check-only` answers in seconds whether `extend` can work, with no tree: it fetches the pinned archive when
 it isn't cached, asks googlesource.com whether the tag, or a DEPS checkout it links, holds each file, reads Helium
@@ -794,12 +794,12 @@ pathbuilder, which doesn't read CRLSets.
 Engine CI builds engine changes incrementally on Blacksmith, seeds its trees with **Engine seed**, and publishes
 main's engines for all six desktop targets ([engine-ci.md](ci.md)). Its sticky-disk trees are the only Chromium trees;
 no Mac keeps one. Each tree lives outside the repo, and Engine CI points every step script, `series.py`, both
-`apply.sh` and `scripts/agent/engine-build` at it with `AC_CHROMIUM_BUILD`, `CHROMIUM_SRC` and `AC_LOCK_ROOT`
+`apply.sh` and `scripts/dev/agent/engine-build` at it with `AC_CHROMIUM_BUILD`, `CHROMIUM_SRC` and `AC_LOCK_ROOT`
 (`scripts/engine/ci/tree.sh`); without them they fall back to `~/chromium-build`. `03-helium.py` puts its `--work`,
 `--domsub-cache` and `--report` in a temp dir for any other tree unless they are passed.
 
 The step scripts are in `engine/patches/build/`. Each refuses to run
-without `--apply` and the chromium lock (`scripts/agent/locked chromium`); `--help` prints its usage. Run them in the
+without `--apply` and the chromium lock (`scripts/dev/agent/locked chromium`); `--help` prints its usage. Run them in the
 order 1, 3, 4, 2, 5 on a fresh checkout (`gn gen` once the tree is patched). Run step 3 as one full
 `scripts/engine/run-step3.py --apply` run (same arguments as `03-helium.py`), then `scripts/engine/run-capture.py`
 (same arguments as `series.py capture-base`) before step 4, both under the chromium lock. The first stamps the inputs
@@ -903,7 +903,7 @@ fetched, and the hunks of its patches that edit them are left out.
 | `helium/macos/updater/{sparkle-glue,sparkle2-integration}`, helium-macos's `helium/macos/updater/sparkle-sources` | Sparkle inside the framework (and Sparkle's own sources, never downloaded); the app has its own updater |
 | `helium/ui/crash-dialog` | a startup infobar asking to upload crashes to `crash.helium.computer` |
 | `helium/build/use-system-python3`, `helium/core/rbe-nativelink-config`, `helium/build/rbe-mac-linux-clang-wrapper` | Helium's build setup (`.gn`'s `script_executable` would rerun every action; its remote build) |
-| `helium/macos/chromium-signing` | Helium's signing flow; `scripts/release.sh` signs Ardia |
+| `helium/macos/chromium-signing` | Helium's signing flow; `scripts/release/release.sh` signs Ardia |
 | `helium/core/pins/{pin-state,pin-sync,sync-splits,sync-drags,hibernate-on-close,pinned-url,open-links-outside,persistent-pins-pref}`, `helium/core/containers/pins`, `helium/ui/{pins-ui,drag-to-pin}`, `helium/ui/containers/tab-menus` | Helium 0.22.2's shared pinned tabs (and 0.22.4's pref that turns them off), their tab-strip UI, 0.22.4's pinning by drag, and 0.23.3's container pin/tab-menu patches that depend on them; Ardia keeps its own pins and tab menus in the sidebar |
 | `helium/core/drm-consent`, `helium/settings/drm-settings`, `helium/ui/{drm-page-info,drm-permission-prompt}` | Helium 0.23's Widevine consent: every page's key systems lose Widevine until a local-state consent pref and a site permission allow it, granted from Chrome's own prompt and Settings; Ardia keeps its own Widevine flow (`chromium-widevine-without-cdm`, the component updater). The guard fails on any applied patch that reaches the gate (`WidevineConsent`, `IsWidevineAllowed`, `RequestWidevineAccess`) |
 | `helium/core/disable-payment-apis` | Helium 0.23 turns off the Payment Request API, payment apps and Secure Payment Confirmation; Ardia keeps the web payment APIs it ships (its payment sheet is planned in [control-socket.md](../control-socket.md)) |
@@ -1278,7 +1278,7 @@ files stay Apache-2.0. Our patches that change Helium's code say so in their `SP
 header; the ones carried from ungoogled-chromium keep `BSD-3-Clause`.
 
 Every release links its Corresponding Source: the repo at its tag, plus `ArdiaCore-<tree>-source.tar.xz`, which
-`scripts/release.sh` packs with `scripts/engine-source.sh` for each new engine. It holds Helium's two tags, the
+`scripts/release/release.sh` packs with `scripts/engine-source.sh` for each new engine. It holds Helium's two tags, the
 onboarding and uBlock Origin versions Helium's `deps.ini` pins, and where Chromium's tag and source tarball are.
 chrome://credits keeps Helium's entry (`third_party/helium`). Helium's name appears nowhere else in the UI.
 

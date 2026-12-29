@@ -1,17 +1,17 @@
 # GPUI fast checks
 
-Three layers find slow or broken GPUI code without running the app or the test suites. `scripts/check-fast.sh` runs
+Three layers find slow or broken GPUI code without running the app or the test suites. `scripts/build/check-fast.sh` runs
 the first two in about a minute on a warm target dir; the third runs inside debug builds.
 
 ```sh
-scripts/check-fast.sh              # pattern rules, render reach, clippy, rustfmt on files changed since the last run
-scripts/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
-scripts/check-fast.sh --all-files  # rustfmt every .rs file under crates/ and third_party/, not only changed ones
-scripts/lint-patterns.sh           # the ast-grep rules alone, after their own snippet tests
-node scripts/lint-render-reach.mjs # main-thread code that can reach a blocking call
+scripts/build/check-fast.sh              # pattern rules, render reach, clippy, rustfmt on files changed since the last run
+scripts/build/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
+scripts/build/check-fast.sh --all-files  # rustfmt every .rs file under crates/ and third_party/, not only changed ones
+tools/checks/lint-patterns.sh           # the ast-grep rules alone, after their own snippet tests
+node tools/checks/lint-render-reach.mjs # main-thread code that can reach a blocking call
 ```
 
-The final merge check runs `scripts/check-fast.sh` before the tests. Every PR runs the pattern rules too: `scripts/gpui-checks.sh lint` (`scripts/lint-patterns.sh --test`) is a step of the GPUI crates job, so an error-level finding fails CI.
+The final merge check runs `scripts/build/check-fast.sh` before the tests. Every PR runs the pattern rules too: `scripts/build/gpui-checks.sh lint` (`tools/checks/lint-patterns.sh --test`) is a step of the GPUI crates job, so an error-level finding fails CI.
 
 ## Setup
 
@@ -87,12 +87,11 @@ as `pending` and don't fail. `tools/lint-rules/allow.txt` lists statics and cons
 <reason>`). Both lists only shrink: a full scan fails on an entry in either one that no finding matches, so fixed code
 takes its entry with it, and a new finding in a listed file still needs its own entry in `allow.txt` or a fix.
 
-Two counted baselines keep one small file per source file, so two pull requests conflict only when they change the same
-source file's count (#18067). Both only shrink:
+Both counted baselines only shrink.
 
 - `tools/lint-rules/ratchet/`: `<rule>/<source path>.txt` holds `<count> <reason>`. More findings fail, and so do fewer
-  until `scripts/lint-patterns.sh --update-ratchet` lowers the count or deletes the file.
-- `scripts/gpui-invariants/structure-baselines/`: `<source path>.json` holds `productionLines` for a file over 600
+  until `tools/checks/lint-patterns.sh --update-ratchet` lowers the count or deletes the file.
+- `tools/checks/invariants/structure-baselines.json` maps each source path to `productionLines` for a file over 600
   production lines and `structBools` for its structs with more than three `bool` fields. More fails; when the source file
   or struct goes, delete its entry.
   Two pull requests can each pass and still go over a limit together. `main` then fails until someone trims the file. A
@@ -106,9 +105,9 @@ entity or task that owns it. Only an id generator, a cache keyed by its inputs, 
 
 ### Render reach
 
-`scripts/lint-render-reach.mjs` finds file, keychain, network and other blocking calls that main-thread code can reach.
+`tools/checks/lint-render-reach.mjs` finds file, keychain, network and other blocking calls that main-thread code can reach.
 It starts from main-thread functions, follows their calls through every crate under `crates/` to any depth, and prints
-the full call chain. `scripts/gpui-checks.sh lint` runs it in CI, so a new one fails the GPUI lint job.
+the full call chain. `scripts/build/gpui-checks.sh lint` runs it in CI, so a new one fails the GPUI lint job.
 
 **Where it starts.** `render`, `render_root` and `open_*window*` functions, functions that take `&mut App`, `&mut Window`
 or `&mut Context<..>`, every method in `coordinator/ui_host.rs`, and every `AppCoordinator` method, except one that is
@@ -148,9 +147,9 @@ moving the work to a worker over adding an entry; an entry needs a reason you ch
 issue.
 
 ```sh
-node scripts/lint-render-reach.mjs                          # the check, about 5 seconds
-node scripts/lint-render-reach.mjs --from official_plugins  # everything one function reaches, accepted or not
-node --test scripts/lint-render-reach.test.mjs              # small fixture crates run through the real script
+node tools/checks/lint-render-reach.mjs                          # the check, about 5 seconds
+node tools/checks/lint-render-reach.mjs --from official_plugins  # everything one function reaches, accepted or not
+node --test tools/checks/lint-render-reach.test.mjs              # small fixture crates run through the real script
 ```
 
 **What it can't see:**
@@ -188,7 +187,7 @@ Metal Toolchain entry in [gpui.md](gpui.md)).
 
 ## 3. Strict mode (debug builds)
 
-See [Strict mode](../../scripts/benchmarks/perf/README.md#gpui-strict-mode-debug-builds) in the perf guide: main-thread blocking, frames over
+See [Strict mode](../../scripts/perf/README.md#gpui-strict-mode-debug-builds) in the perf guide: main-thread blocking, frames over
 8 ms and allocation-heavy frames, logged once per call site and listed under `strict` in the socket's `profile` reply.
 
 ## 4. Scale gate (frames per interaction)
@@ -219,7 +218,7 @@ copy of the profile that lags (never the live one) to see which interaction and 
 
 ## Native quit questions on macOS
 
-`scripts/gpui-checks.sh dialogs` runs `cargo test --locked -p ardia-app -p ardia-test-features --test macos_harnesses -- quit_question_attached` on macOS.
+`scripts/build/gpui-checks.sh dialogs` runs `cargo test --locked -p ardia-app -p ardia-test-features --test macos_harnesses -- quit_question_attached` on macOS.
 It uses an attached GPUI application, the real AppKit quit warning and the coordinator's engine-event pump.
 It waits for the native window and its Quit and suppression controls, then ends that quit with
 `terminateUnanswered` from a native timer that also runs the shell pump. The alert must become invisible without an answer.

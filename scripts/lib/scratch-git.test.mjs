@@ -82,13 +82,13 @@ const PYTHON_HELPER = /^(?:import scratch_git|from scratch_git import SCRATCH_GI
 const NO_UPKEEP = {
   "engine/patches/build/tests/test_linux_distro_packages.py": "runs no git",
   "engine/patches/build/tests/test_platform_tooling.py": "its git calls start no maintenance",
-  "scripts/linux/test_install_test_scripts.py": "only looks for the word in a log",
+  "scripts/build/linux/test_install_test_scripts.py": "only looks for the word in a log",
   "scripts/windows/engine/prebuilt_test.py": "commits with commit-tree, which starts no maintenance",
 };
 const OWN_CONFIG = {
-  "apps/browser/src/conventions.test.mjs": "copies itself elsewhere, so it clears git's variables itself and passes maintenance.auto=false to its git calls",
-  "scripts/agent/git-upkeep.test.mjs": "tests git's maintenance itself, and passes maintenance.auto=false to its other git calls",
-  "scripts/agent/guard-git.test.mjs": "tests a global config file, in two calls that write to no repository",
+  "tools/checks/conventions/conventions.test.mjs": "copies itself elsewhere, so it clears git's variables itself and passes maintenance.auto=false to its git calls",
+  "scripts/dev/agent/git-upkeep.test.mjs": "tests git's maintenance itself, and passes maintenance.auto=false to its other git calls",
+  "scripts/dev/agent/guard-git.test.mjs": "tests a global config file, in two calls that write to no repository",
   "scripts/lib/scratch-git.test.mjs": "measures git with and without the helper",
 };
 

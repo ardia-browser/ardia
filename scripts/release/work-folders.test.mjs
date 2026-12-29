@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const skill = ".agents/skills/release/scripts";
+const skill = "scripts/release";
 const PREFIXES = {
   [`${skill}/channel-test.sh`]: "ac-channel-test",
   [`${skill}/delta-test.sh`]: "ac-delta-test",

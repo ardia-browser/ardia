@@ -7,7 +7,7 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
 
 ## How Ardia ships it
 
-- **The pin.** `apps/browser/official-plugins.json` names each official plugin Ardia bundles: its version, the GitHub
+- **The pin.** `spec/data/official-plugins.json` names each official plugin Ardia bundles: its version, the GitHub
   release it comes from and the SHA-256 of each artifact (`macos-arm64`, `linux-x64`, `linux-arm64`, `windows-x64` and
   `windows-arm64`, the plugin folders; `<platform>-standalone`, the command's tarballs; `installer`, `install.sh`). A `null` SHA-256 means not published yet, and every release step that needs it
   refuses. `scripts/release/official-plugins.py pin cli <version>` writes the hashes of a published release, and
@@ -22,7 +22,7 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
   signing identity. The release no longer publishes an `ardia-cli-*.tar.gz` of its own.
 - **Linux** has no plugins yet, so the package carries the command for its installer: `official-plugins.py linux-cli
   <app version>` fetches the pinned linux-x64 tarball, checks it, and renames it `ardia-cli-<app version>-linux-x64.tar.gz`
-  with that top folder, the name the Linux engine's installer (`ac_linux_cli.cc`) expects; `scripts/linux/package.py`
+  with that top folder, the name the Linux engine's installer (`ac_linux_cli.cc`) expects; `scripts/build/linux/package.py`
   puts it in `lib/ardia/cli/` with `packaging/cli/install.sh` and its digest. The smoke's `cli-install` checks that the
   installed `ardia --version` prints a version (the command's own, not the app's).
 - **Windows** installs the same way as macOS and Linux, from the `windows-x64` or `windows-arm64` plugin folder (its
@@ -32,7 +32,7 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
   and `ardia-cli-<version>-windows-{x64,arm64}.tar.gz` (tag `cli-v<version>`), then `official-plugins.py pin cli
   <version>` here pins all four alongside the macOS and Linux ones. After a release pins them, every later
   `pin cli` requires them.
-- **`packaging/cli/install.sh`** is the one file of the command kept here: `scripts/linux/package.py` puts it in the Linux
+- **`packaging/cli/install.sh`** is the one file of the command kept here: `scripts/build/linux/package.py` puts it in the Linux
   packages. It is a copy of the pinned release's `install.sh`, and `scripts/release/official-plugins.py check` fails
   when it isn't.
 

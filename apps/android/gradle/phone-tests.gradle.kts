@@ -30,7 +30,7 @@ tasks.withType<Test>().configureEach {
         repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaWeb/Policy/NavigationPolicy.swift"),
         repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaWeb/Summary/ReadableContent.swift"),
         phonePackage.resolve("android/src/main"),
-        repository.resolve("scripts/security/hostile-inputs.mjs"),
+        repository.resolve("tools/checks/security/hostile-inputs.mjs"),
     ).withPropertyName("sharedTestSources").withPathSensitivity(PathSensitivity.RELATIVE)
     doFirst { systemProperty("robolectric.dependency.dir", stageRobolectricImages.get().destinationDir.path) }
 }

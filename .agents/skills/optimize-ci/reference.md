@@ -40,4 +40,4 @@ Whenever you modify a workflow or CI script, run and update the matching tests:
 | `.github/workflows/caches.yml` or any `actions/cache/save` | `scripts/ci/prune-caches.test.mjs`, `scripts/ci/cache-trust.test.mjs` |
 | `.github/workflows/deploy.yml`, `.github/workflows/deploy-site.yml`, `infra/{docs,dashboard}/**`, `infra/lib.sh` | `scripts/ci/infra-deploy.test.mjs`, `scripts/release/site-version.test.mjs`, `scripts/ci/workflow-paths.test.mjs` |
 | `.github/workflows/land.yml` or privileged workflows | `.github/land/gate.test.cjs` |
-| Any modified file | `apps/browser/src/conventions.test.mjs` |
+| Any modified file | `tools/checks/conventions/conventions.test.mjs` |

@@ -61,7 +61,7 @@ Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboar
 Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
 says it has no special access. Installing an official plugin turns it on.
 
-Official plugins follow Ardia's pinned catalog (`apps/browser/official-plugins.json`). When Ardia
+Official plugins follow Ardia's pinned catalog (`spec/data/official-plugins.json`). When Ardia
 launches with a newer pin for an official plugin you installed, it updates it in the background:
 the download must match the pinned SHA-256 before the copy is swapped in, an enabled plugin stops,
 restarts on the new version and relinks its programs, and a turned-off one updates in place and
@@ -72,7 +72,7 @@ background pass runs on every platform after any kind of browser update (Sparkle
 an installer or a replaced binary), because the pin ships inside the build. It also moves an official
 plugin still on its manifest 2 copy, on or off, and records the version whose plugins are current in
 `PluginsV3/browser-upgrade.json`. No step of it turns a plugin off: only your switch or an uninstall
-does (`scripts/gpui-invariants.test.mjs` checks the update paths). The first launch of a build with
+does (`tools/checks/gpui-invariants.test.mjs` checks the update paths). The first launch of a build with
 this pass turns an installed Command Line on, with control, exactly once; turning it off afterwards
 stays off, and Ardia never installs it for you. It records the step before it turns anything on and
 keeps a backup of the record. A damaged record, or a backup without one, counts as already done, so

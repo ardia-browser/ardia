@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage="usage: GPUI_TREE=<port checkout> scripts/release/gpui-archive.sh <dist> <framework> <cargo target dir> <version> <build number> <channel> <min macOS>
-  Builds the GPUI app (crates/ardia-app) with the port's scripts/build-gpui-macos.sh and lays it out as
+  Builds the GPUI app (crates/ardia-app) with the port's scripts/build/build-gpui-macos.sh and lays it out as
   <dist>/Ardia.xcarchive, the archive the React Native build makes: Ardia.app as com.ardia.browser with the
   executable Ardia, the release version and build number, Sparkle.framework and the update keys, and
   dSYMs/Ardia.app.dSYM. The sign phase (export-sign.sh, verify.sh) takes it unchanged.
@@ -34,8 +34,8 @@ app="$archive/Products/Applications/Ardia.app"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ac-gpui-archive.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-[ -x "$gpui/scripts/build-gpui-macos.sh" ] && [ -f "$gpui/crates/ardia-app/Cargo.toml" ] \
-  || die "$gpui holds no GPUI port (crates/ardia-app, scripts/build-gpui-macos.sh): set GPUI_TREE"
+[ -x "$gpui/scripts/build/build-gpui-macos.sh" ] && [ -f "$gpui/crates/ardia-app/Cargo.toml" ] \
+  || die "$gpui holds no GPUI port (crates/ardia-app, scripts/build/build-gpui-macos.sh): set GPUI_TREE"
 [[ "$target" == /* ]] || target="$PWD/$target"
 
 echo "==> GPUI port"
@@ -46,8 +46,8 @@ if [ -n "$port_dirty" ] && [ "${GPUI_ALLOW_DIRTY:-0}" != 1 ]; then
   echo "$port_dirty" >&2
   die "the GPUI port has uncommitted changes (above): a release builds a commit (GPUI_ALLOW_DIRTY=1 for a local candidate)"
 fi
-cmp -s "$gpui/apps/browser/official-plugins.json" "$root/apps/browser/official-plugins.json" \
-  || die "the port's apps/browser/official-plugins.json (compiled into the GPUI app) isn't this release's pin"
+cmp -s "$gpui/spec/data/official-plugins.json" "$root/spec/data/official-plugins.json" \
+  || die "the port's spec/data/official-plugins.json (compiled into the GPUI app) isn't this release's pin"
 python3 -I - "$port_entitlements" "$release_entitlements" <<'PY' || die "the port's entitlements ask for something the release doesn't sign with (above)"
 import plistlib, sys
 port, *release = (plistlib.load(open(path, "rb")) for path in sys.argv[1:])
@@ -58,7 +58,7 @@ if missing:
 PY
 
 if [ "${ARDIA_WAIT_FOR_METAL:-}" = 1 ]; then
-  . "$root/.github/release/mac-setup.sh"
+  . "$root/scripts/release/macos-setup.sh"
   wait_bg metal
 fi
 echo "==> Build the GPUI app (release)"
@@ -66,7 +66,7 @@ build_args=(--release --brand release --framework "$framework" --out "$work/out"
 [ "$arch" = arm64 ] || build_args+=(--arch "$arch")
 [ "${GPUI_SKIP_BUILD:-0}" = 1 ] && build_args+=(--skip-build)
 (cd "$gpui" && ARDIA_RELEASE_VERSION="$version" CARGO_TARGET_DIR="$target" CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
-  CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed "$gpui/scripts/build-gpui-macos.sh" "${build_args[@]}") > "$dist/gpui-build.log" 2>&1 \
+  CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed "$gpui/scripts/build/build-gpui-macos.sh" "${build_args[@]}") > "$dist/gpui-build.log" 2>&1 \
   || { grep -E -A12 "^(error|warning: unused)" "$dist/gpui-build.log" | awk 'NR <= 80' >&2; tail -15 "$dist/gpui-build.log" >&2; die "the GPUI app didn't build ($dist/gpui-build.log)"; }
 built="$work/out/Ardia.app"
 [ -x "$built/Contents/MacOS/ardia" ] || die "build-gpui-macos.sh made no Contents/MacOS/ardia"

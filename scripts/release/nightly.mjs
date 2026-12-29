@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { gitIn, lookAtLane, writeLane } from "../agent/ci-lane.mjs";
+import { gitIn, lookAtLane, writeLane } from "../dev/agent/ci-lane.mjs";
 import { REPO } from "../lib/repo.mjs";
 import { HOLD_MINUTES, holdCi, reviewHold } from "./nightly-hold.mjs";
 import { COMMIT_FIELDS, PULL_FIELDS, handles, missingCredits } from "./note-credits.mjs";
@@ -17,15 +17,15 @@ const USAGE = `usage: scripts/release/nightly.mjs [status] [<version>]    only r
        scripts/release/nightly.mjs <version> --publish     publishes the dry run whose speed gate passed, nothing else
   --issue <n>   the release issue, for the two steps that open a PR
   --credit-checked <PR>   a person read this PR and its thanks are right, whatever the check says; once for each PR
-While a build it started runs, other agents' checks on CI wait (scripts/agent/ci-lane), for ${HOLD_MINUTES} minutes at most.
+While a build it started runs, other agents' checks on CI wait (scripts/dev/agent/ci-lane), for ${HOLD_MINUTES} minutes at most.
 It never merges, labels, reruns or cancels. Exits 0 when a step is ready or done, 75 while it waits, 1 when
 something is wrong, 64 for a wrong command.`;
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SELF = "scripts/release/nightly.mjs";
-const SKILL = ".agents/skills/release/scripts";
+const SKILL = "scripts/release";
 const API = `repos/${REPO}`;
 const NOTES = "apps/site/src/content/release-notes";
-const HISTORY = "apps/browser/official-plugins-history.json";
+const HISTORY = "spec/data/official-plugins-history.json";
 export const PINS = ["apps/site/src/data/release.json", "packaging/nix/nightly.json"];
 const ENGINES = {
   macos: ["packages/ardiacore/prebuilt-engines.tsv", "packages/ardiacore/prebuilt-engines-mac-x64.tsv"],
@@ -102,7 +102,7 @@ async function survey(io, wanted, issue, checked) {
     const [count] = await github(`${API}/actions/runs?status=queued&per_page=1`, ".total_count");
     return count > 20 ? `. ${count} runs are queued in CI, so its jobs may wait for machines` : "";
   };
-  const watch = (run) => ({ run: ["scripts/agent/ci-status", "--run", String(run.id), "--wait"] });
+  const watch = (run) => ({ run: ["scripts/dev/agent/ci-status", "--run", String(run.id), "--wait"] });
 
   const change = (argv, answers = [0]) => {
     io.say(`$ ${argv.join(" ")}`);
@@ -243,7 +243,7 @@ async function survey(io, wanted, issue, checked) {
         act() {
           startBranch(branch);
           save("version.env", mainEnv.replace(/^ARDIA_VERSION=.*$/m, `ARDIA_VERSION=${version}`).replace(/^ARDIA_BUILD=(\d+)$/m, (_, build) => `ARDIA_BUILD=${Number(build) + 1}`));
-          save(HISTORY, historyWith(io.readFile(HISTORY), JSON.parse(io.readFile("apps/browser/official-plugins.json")), version));
+          save(HISTORY, historyWith(io.readFile(HISTORY), JSON.parse(io.readFile("spec/data/official-plugins.json")), version));
           if (!io.exists(notes)) save(notes, `---\ndate: ${io.today()}\nheadline: "${PLACEHOLDER}: one dry, true sentence of 30 to 60 characters."\n---\n\n## Fixed\n\n- **${PLACEHOLDER}: what works again, from the user's side.** At most three plain sentences.\n`);
         },
       });

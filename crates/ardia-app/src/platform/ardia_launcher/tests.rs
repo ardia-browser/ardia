@@ -82,7 +82,7 @@ fn other_programs_named_ardia_never_count() {
 
 #[test]
 fn the_stubs_are_the_ones_the_installers_write() {
-    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/linux");
+    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/build/linux");
     let install = std::fs::read_to_string(scripts.join("install.sh")).unwrap();
     let written = format!(
         "printf '{}%s{}' \"$prefix\"",

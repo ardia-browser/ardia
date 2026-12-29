@@ -24,6 +24,7 @@ Thumbs.db
 
 build/
 !engine/patches/build/
+!/scripts/build/
 build-*/
 DerivedData/
 *.xcuserstate
@@ -53,7 +54,6 @@ scripts/.notary.env
 *.p8
 
 __pycache__/
-apps/browser/sim-out/
 
 /packages/core-rs/target/
 
@@ -68,5 +68,3 @@ report.*.json
 apps/site/public/demo/*.wasm
 !/tools/lint-rules/ratchet/**/
 !/tools/lint-rules/ratchet/**/*.txt
-!/scripts/gpui-invariants/structure-baselines/**/
-!/scripts/gpui-invariants/structure-baselines/**/*.json

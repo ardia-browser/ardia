@@ -40,7 +40,7 @@ test("only a command that reaches the Android build asks for the core, also thro
   for (const [command, wanted] of [
     ["scripts/mobile/build-android-core.sh --host", true],
     ["bash -c 'cd apps/android && ./gradlew test'", true],
-    ["python3 -I scripts/agent/film-android --on-runner --api 35", true],
+    ["python3 -I scripts/dev/agent/film-android --on-runner --api 35", true],
     ["bash lab/outer.sh", true],
     ["cd lab && bash inner.sh", true],
     ["bash -c 'cd lab; ./inner.sh'", true],

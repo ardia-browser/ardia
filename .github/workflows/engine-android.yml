@@ -89,7 +89,7 @@ jobs:
         if: env.CPU == 'x64'
         run: sudo chown "$(id -u)" /dev/kvm
       - name: Build Chromium with Android navigation
-        run: scripts/agent/locked chromium -- scripts/engine/android/build.sh "$CPU"
+        run: scripts/dev/agent/locked chromium -- scripts/engine/android/build.sh "$CPU"
       - name: Save Android comparison files
         if: ${{ !cancelled() && env.CPU == 'arm64' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

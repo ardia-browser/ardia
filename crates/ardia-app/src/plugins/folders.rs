@@ -8,7 +8,7 @@ pub use platform::{PLATFORM_ARTIFACT, account_home, folder_id};
 pub const OFFICIAL_FOLDER: &str = "OfficialPlugins";
 pub const OFFICIAL_PREFIX: &str = "official-";
 pub const BUNDLED_FOLDER_ID: &str = "bundled";
-const PIN_TEXT: &str = include_str!("../../../../apps/browser/official-plugins.json");
+const PIN_TEXT: &str = include_str!("../../../../spec/data/official-plugins.json");
 const TRUSTED_HISTORY: [&str; 8] = [
     "076c2139d35b59acc826ea4db8dbce4526f6406bc8e3b2ef5de440d0d28be022",
     "5f6442242c0a7d42d9ec592c599a167faa3675dbbc18999ef2cf34fc2336339e",

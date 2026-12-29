@@ -262,7 +262,7 @@ test("SignPath preserves symbols matched to the signed app and update verifier",
 test("Windows PR checks run the Authenticode tests", () => {
   const { jobs } = YAML.parse(readFileSync(join(WORKFLOWS, "windows.yml"), "utf8"));
   const prep = jobs["gpui-x64"].steps.find((step) => step.id === "prep");
-  assert.match(prep.run, /"scripts\/windows\/verify-authenticode\.test\.ps1"/);
+  assert.match(prep.run, /"scripts\/build\/windows\/verify-authenticode\.test\.ps1"/);
 });
 
 test("a release job that reads a secret runs only on GitHub's runners", () => {

@@ -13,13 +13,13 @@ for layer in ardiacore chromium; do
 done
 newest="$(python3 -I -B "$root/scripts/lib/engine-newer.py" "$framework_src" "$chromium_src")" \
   || die "couldn't compare the engine sources with the framework (scripts/lib/engine-newer.py)"
-[ -z "$newest" ] || die "$newest is newer than the framework: rebuild chrome_framework (scripts/agent/engine-build, spec/engine/build.md)"
+[ -z "$newest" ] || die "$newest is newer than the framework: rebuild chrome_framework (scripts/dev/agent/engine-build, spec/engine/build.md)"
 game="$chromium_src/components/neterror/resources/game/game.html"
 game_now="$(mktemp -d "${TMPDIR:-/tmp}/ac-engine-fresh.XXXXXX")"
 trap 'rm -rf "$game_now"' EXIT
-python3 -I "$root/apps/browser/assets/offline-game-pipeline/inline.py" "$game_now/game.html" >/dev/null \
-  || die "couldn't pack the offline game (apps/browser/assets/offline-game-pipeline/inline.py)"
+python3 -I "$root/crates/ardia-app/assets/offline-game-pipeline/inline.py" "$game_now/game.html" >/dev/null \
+  || die "couldn't pack the offline game (crates/ardia-app/assets/offline-game-pipeline/inline.py)"
 cmp -s "$game_now/game.html" "$game" \
-  || die "$game isn't apps/browser/assets/offline-game as it is now: rebuild chrome_framework (scripts/agent/engine-build)"
+  || die "$game isn't crates/ardia-app/assets/offline-game as it is now: rebuild chrome_framework (scripts/dev/agent/engine-build)"
 [ ! "$game" -nt "$framework_src/Versions/Current/Chromium Framework" ] \
-  || die "$game is newer than the framework: rebuild chrome_framework (scripts/agent/engine-build)"
+  || die "$game is newer than the framework: rebuild chrome_framework (scripts/dev/agent/engine-build)"

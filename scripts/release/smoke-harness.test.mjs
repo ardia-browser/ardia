@@ -8,7 +8,7 @@ import test from "node:test";
 import { testFolder } from "../lib/test-folder.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const harness = join(root, ".agents/skills/release/scripts/lib/harness.sh");
+const harness = join(root, "scripts/release/lib/harness.sh");
 const onMac = process.platform === "darwin";
 
 function stubs(dir, openBody) {

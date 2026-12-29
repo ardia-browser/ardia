@@ -46,8 +46,8 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   assert.match(fetch, /PORT_SHA: \$\{\{ needs\.preflight\.outputs\.port_sha \}\}/);
   assert.match(fetch, /git fetch --no-tags --depth 1 origin "\$PORT_SHA"/);
   assert.match(fetch, /release_key=\$\(engine\/engine-key\.sh --platform macos "\$PORT_SHA"\)\n\s+\[ "\$release_key" = "\$key" \]/);
-  assert.match(fetch, /"\$GITHUB_WORKSPACE\/scripts\/build-gpui-macos\.sh" --release --arch x86_64 --engine-commit "\$PORT_SHA" --print-framework/);
-  assert.doesNotMatch(fetch, /"\$GPUI_TREE\/scripts\/build-gpui-macos\.sh"/);
+  assert.match(fetch, /"\$GITHUB_WORKSPACE\/scripts\/build\/build-gpui-macos\.sh" --release --arch x86_64 --engine-commit "\$PORT_SHA" --print-framework/);
+  assert.doesNotMatch(fetch, /"\$GPUI_TREE\/scripts\/build\/build-gpui-macos\.sh"/);
 });
 
 const { env, jobs } = YAML.parse(workflow);
@@ -66,9 +66,9 @@ test("only fresh Mac packaging jobs import Developer ID and notarize once per ta
     assert.ok(!steps.some((s) => s.uses?.includes("actions/cache")));
     const restore = steps.findIndex((s) => s.run?.includes("unpack-build.py"));
     assert.match(steps[restore].run, /port_build_matches/);
-    const keys = steps.findIndex((s) => s.run === ".github/release/signing.sh package");
+    const keys = steps.findIndex((s) => s.run === "scripts/release/signing.sh package");
     const pack = steps.findIndex((s) => s.run?.includes("scripts/release/notarize.sh"));
-    const cleanup = steps.findIndex((s) => s.run === ".github/release/signing.sh cleanup");
+    const cleanup = steps.findIndex((s) => s.run === "scripts/release/signing.sh cleanup");
     assert.ok(restore >= 0 && keys > restore && pack > keys && cleanup > pack);
     assert.equal(steps[keys].env.ALLOW_MISSING_NOTARY, "${{ inputs.dry_run && '1' || '0' }}");
     const script = steps[pack].run;
@@ -130,9 +130,9 @@ for (const prefix of ["", "intel-"]) {
     assert.equal(deltas.env.APPCAST_DELTA_SKIP_FIRST_APPLY, "1");
     assert.doesNotMatch(JSON.stringify(deltas), /MACOS_CERTIFICATE_P12|MACOS_CERTIFICATE_PASSWORD|MACOS_PROVISIONING_PROFILE|NOTARY_KEY/);
     assert.ok(!deltas.steps.some((s) => s.uses?.includes("actions/cache")));
-    const sparkleKey = deltas.steps.findIndex((s) => s.run === ".github/release/signing.sh sparkle");
+    const sparkleKey = deltas.steps.findIndex((s) => s.run === "scripts/release/signing.sh sparkle");
     const buildDeltas = deltas.steps.findIndex((s) => s.run?.includes("scripts/release/appcast.sh"));
-    const deltaCleanup = deltas.steps.findIndex((s) => s.run === ".github/release/signing.sh cleanup");
+    const deltaCleanup = deltas.steps.findIndex((s) => s.run === "scripts/release/signing.sh cleanup");
     const checkSparkle = deltas.steps.findIndex((s) => s.run?.includes("check-sparkle.sh"));
     const uploadRelease = deltas.steps.findIndex((s) => s.uses?.includes("upload-artifact") && s.with?.name === prefix + "release");
     assert.ok(sparkleKey >= 0 && buildDeltas > sparkleKey && deltaCleanup > buildDeltas && checkSparkle > deltaCleanup && uploadRelease > checkSparkle);
@@ -141,11 +141,11 @@ for (const prefix of ["", "intel-"]) {
 }
 
 test("each identity is removed even on failure before any signed artifact upload", () => {
-  const imports = Object.values(jobs).filter((candidate) => candidate.steps?.some((s) => s.run?.includes(".github/release/signing.sh ")));
+  const imports = Object.values(jobs).filter((candidate) => candidate.steps?.some((s) => s.run?.includes("scripts/release/signing.sh ")));
   assert.equal(imports.length, 7);
   for (const { steps } of imports) {
-    const setup = steps.findIndex((s) => s.run?.includes(".github/release/signing.sh "));
-    const cleanup = steps.findIndex((s) => s.run === ".github/release/signing.sh cleanup");
+    const setup = steps.findIndex((s) => s.run?.includes("scripts/release/signing.sh "));
+    const cleanup = steps.findIndex((s) => s.run === "scripts/release/signing.sh cleanup");
     assert.ok(cleanup > setup);
     assert.equal(steps[cleanup].if, "always()");
     assert.ok(!steps.slice(setup, cleanup).some((s) => s.uses?.includes("upload-artifact")));
@@ -442,7 +442,7 @@ test("both Mac builds reuse only matching Swift invocations and pass Metal throu
     assert.match(steps[start].run, /ARDIA_SWIFT_SHIMS=.*GITHUB_ENV/);
     const build = steps.findIndex((s) => s.name === "Build");
     const verify = steps.findIndex((s) => s.run?.includes("wait_bg swift"));
-    assert.match(steps[build].run, /scripts\/release.sh/);
+    assert.match(steps[build].run, /scripts\/release\/release\.sh/);
     const archive = steps.findIndex((s) => s.run?.includes("start_bg archive"));
     assert.ok(build < archive && archive < verify && verify < steps.findIndex((s) => s.id === "prepare-cache"));
     assert.match(steps[verify].run, /if \[ -n "\$\{ARDIA_SWIFT_SHIMS:-\}" \]; then wait_bg swift; fi/);
@@ -492,14 +492,14 @@ test("pre-tag validation joins failures from each platform and Intel outcomes ga
   const dist = join(dir, "dist", version);
   const intel = dist + "-x86_64";
   const windows = join(dist, "windows");
-  for (const folder of [intel, windows, join(dir, "scripts/linux"), join(dist, "linux")]) mkdirSync(folder, { recursive: true });
+  for (const folder of [intel, windows, join(dir, "scripts/build/linux"), join(dist, "linux")]) mkdirSync(folder, { recursive: true });
   const summary = join(dir, "summary");
   const execute = (step, env) => spawnSync("bash", ["-ec", step.run], {
     cwd: dir, encoding: "utf8",
     env: { PATH: process.env.PATH, VERSION: version, GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: join(dir, "outputs"), ...env },
   });
   const gate = jobs.publish.steps.find((step) => step.id === "linux-assets");
-  writeFileSync(join(dir, "scripts/linux/release-assets.sh"), '#!/bin/bash\nexit "$LINUX_STATUS"\n', { mode: 0o755 });
+  writeFileSync(join(dir, "scripts/build/linux/release-assets.sh"), '#!/bin/bash\nexit "$LINUX_STATUS"\n', { mode: 0o755 });
   writeFileSync(join(dist, "linux/Ardia-1.2.3-linux-x64.tar.xz.sha256"), "a".repeat(64));
   writeFileSync(join(intel, "provenance.txt"), "version 1.2.3, build 1\ncommit source\ngpui port port\n");
   writeFileSync(join(intel, "release-notes.md"), "Signed with Developer ID and notarized by Apple:");

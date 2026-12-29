@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 fn corpus() -> Vec<String> {
     let script =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/security/hostile-inputs.mjs");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/checks/security/hostile-inputs.mjs");
     let script =
         std::fs::canonicalize(&script).expect("the shared hostile corpus is in the repository");
     let program = "const { pathToFileURL } = await import('node:url'); \

@@ -47,7 +47,7 @@ The standalone command runs the thirty-sixth proof. It includes the production g
 
 `any_sequence_of_actions_keeps_the_state_consistent` (`tests/integration/action_sequences.rs`) tries 400 random sequences in a normal run. Some bugs need millions, so after a fix found by it, and before saying that a cause is gone, run it for longer:
 
-`scripts/agent/run --ci --runner ubuntu --timeout 1500 --artifact target/state-hunt -- scripts/agent/state-hunt`
+`scripts/dev/agent/run --ci --runner ubuntu --timeout 1500 --artifact target/state-hunt -- scripts/dev/agent/state-hunt`
 
 `state-hunt` groups the failures by kind and prints the shortest inputs of each as Rust for a test. `main` still fails in known ways, so run it on `main` as well and compare the kinds. To see what a change fixes, replay the inputs that hunts saved, here and at the commit before it: `state-hunt --replay LIST --before COMMIT`. That is a surer answer than two hunts, which draw different sequences. Don't loop `cargo test` for this: proptest saves the first failure and replays it first in every later run.
 

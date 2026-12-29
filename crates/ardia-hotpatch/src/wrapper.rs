@@ -42,7 +42,7 @@ impl Invocations {
     pub(crate) fn load(path: &Path) -> Result<Self> {
         let text = fs::read_to_string(path).with_context(|| {
             format!(
-                "no captured rustc invocations at {}; build with scripts/dev-hot first",
+                "no captured rustc invocations at {}; build with scripts/build/dev-hot first",
                 path.display()
             )
         })?;

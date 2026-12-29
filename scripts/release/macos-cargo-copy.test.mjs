@@ -11,7 +11,7 @@ import { testFolder } from "../lib/test-folder.mjs";
 
 const YAML = requirePackage("yaml");
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
-const SCRIPT = join(REPO, ".github/release/macos-cargo-copy.sh");
+const SCRIPT = join(REPO, "scripts/release/macos-cargo-copy.sh");
 const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/release.yml"), "utf8"));
 const ARTIFACT = "macos-arm64-release-cargo-1.90.0-27A1.tar.zst";
 const release = { path: ".github/workflows/release.yml", event: "workflow_dispatch" };
@@ -221,7 +221,7 @@ test("both Mac release builds restore, share and trust their own copy the same w
       assert.ok(index >= 0, `${id} has no ${match}`);
       return index;
     };
-    assert.match(steps[at((step) => step.uses?.startsWith("actions/checkout@"))].with["sparse-checkout"], /^\/\.github\/release\/macos-cargo-copy\.sh$/m);
+    assert.match(steps[at((step) => step.uses?.startsWith("actions/checkout@"))].with["sparse-checkout"], /^\/scripts\/release\/macos-cargo-copy\.sh$/m);
     const restore = at((step) => step.id === "gpui-cache-copy");
     assert.equal(steps[restore - 1].id, "gpui-cache");
     assert.equal(steps[restore + 1].id, "metal");

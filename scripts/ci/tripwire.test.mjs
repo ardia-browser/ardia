@@ -122,7 +122,7 @@ test("the recorder's own frames are left out, and frames it guessed are marked",
 });
 
 test("kinds and layout match the recorder's header", () => {
-  const header = readFileSync(new URL("../tripwire/recorder.h", import.meta.url), "utf8");
+  const header = readFileSync(new URL("../../tools/checks/tripwire/recorder.h", import.meta.url), "utf8");
   const listed = [...header.matchAll(/^ {2}TRIPWIRE_([A-Z]+)(?: = 1)?,$/gm)].map(([, name]) => name.toLowerCase());
   assert.deepEqual(KINDS.slice(1), listed);
   assert.match(header, /TRIPWIRE_MAGIC 0x3330455249575254ull/);
@@ -130,7 +130,7 @@ test("kinds and layout match the recorder's header", () => {
 
 test("the recorder never asks a file system about a handle before it writes the wait down", () => {
   for (const name of ["linux.c", "posix.h", "recorder.c"]) {
-    const source = readFileSync(new URL(`../tripwire/${name}`, import.meta.url), "utf8");
+    const source = readFileSync(new URL(`../../tools/checks/tripwire/${name}`, import.meta.url), "utf8");
     assert.doesNotMatch(source, /raw5?\(SYS_(fstat|newfstatat|fstatfs|lseek)\b/, name);
     for (const [call] of source.matchAll(/raw5?\(SYS_statx\b[^;]*;/g)) assert.match(call, /AT_STATX_DONT_SYNC, STATX_TYPE,/, name);
   }
@@ -254,14 +254,14 @@ test("the renderer's waits for other threads are one line, whatever made it draw
 });
 
 test("every run says on its own page whether its list was clean", () => {
-  const file = "scripts/tripwire/baseline-x11.txt";
+  const file = "tools/checks/tripwire/baseline-x11.txt";
   assert.equal(verdict(file, { added: [], gone: [] }), "::notice title=Main-thread waits (x11)::clean, the same waits as the baseline");
   assert.equal(verdict(file, { added: ["a", "b"], gone: ["c"] }), "::warning title=Main-thread waits (x11)::2 new and 1 gone. This job's log names them");
 });
 
 test("the baselines are sorted, name each wait once, and give every line a service, a kind and a place", () => {
   for (const display of ["x11", "wayland"]) {
-    const lines = readBaseline(readFileSync(new URL(`../tripwire/baseline-${display}.txt`, import.meta.url), "utf8"));
+    const lines = readBaseline(readFileSync(new URL(`../../tools/checks/tripwire/baseline-${display}.txt`, import.meta.url), "utf8"));
     assert.ok(lines.size > 100, display);
     for (const line of lines) assert.match(line, /^[^\t]+\t[a-z]+\t[^\t]+$/, line);
   }
@@ -380,7 +380,7 @@ test("the CI step also runs when only the nearest engine is published, and says 
   const condition = /^ +if: (.*)$/m.exec(step)[1];
   assert.doesNotMatch(condition, /engine_exact/);
   assert.match(step, /ENGINE_EXACT: \$\{\{ steps\.prep\.outputs\.engine_exact \}\}/);
-  const script = readFileSync(new URL("../linux/main-thread-waits.sh", import.meta.url), "utf8");
+  const script = readFileSync(new URL("../build/linux/main-thread-waits.sh", import.meta.url), "utf8");
   assert.match(script, /if \[\[ "\$exact" != true \]\]; then\n  echo "::notice::[^\n]*isn't compared"\n  exit "\$unwatched"/);
   assert.match(script, /^node scripts\/ci\/tripwire\.mjs unwatched "\$library" \|\| unwatched=\$\?$/m, "a call that is not watched still leaves a recording");
 });

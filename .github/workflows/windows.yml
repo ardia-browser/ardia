@@ -29,13 +29,13 @@ on:
       - "engine/chromium/src/chrome/browser/ardia/**"
       - "engine/ardiacore/src/ardia/core/**"
       - "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"
-      - "scripts/windows/**"
+      - "scripts/build/windows/**"
       - "!scripts/windows/engine/**"
       - "scripts/windows/engine/prebuilt.json"
       - "scripts/windows/engine/inputs/Ardia.ico"
-      - "!scripts/windows/film-gpui.ps1"
-      - "!scripts/windows/keep-in-front.ps1"
-      - "!scripts/windows/second-display.ps1"
+      - "!scripts/build/windows/film-gpui.ps1"
+      - "!scripts/build/windows/keep-in-front.ps1"
+      - "!scripts/build/windows/second-display.ps1"
       - "scripts/release/windows-*"
       - "scripts/verify-packaged-features.mjs"
       - "scripts/lib/control-start.mjs"
@@ -62,7 +62,7 @@ on:
         type: string
         default: ""
       build:
-        description: What to build; x64-app and arm64-app stop after the app library, for filming with scripts/agent/film-windows
+        description: What to build; x64-app and arm64-app stop after the app library, for filming with scripts/dev/agent/film-windows
         type: choice
         options: [everything, x64-app, arm64-app]
         default: everything
@@ -227,21 +227,21 @@ jobs:
                 try {
                   ({ full, build } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "windows", "--base", base], { encoding: "utf8" })));
                   const arm64Scripts = new Set([
-                    "scripts/windows/app-symbols.mjs",
-                    "scripts/windows/assemble-gpui.ps1",
-                    "scripts/windows/dependency-check.ps1",
-                    "scripts/windows/fetch-engine.ps1",
-                    "scripts/windows/gpui-layout.ps1",
-                    "scripts/windows/inno-compiler.ps1",
-                    "scripts/windows/installer-check.ps1",
-                    "scripts/windows/launcher-identity.ps1",
-                    "scripts/windows/make-installer.ps1",
-                    "scripts/windows/pe-imports.ps1",
-                    "scripts/windows/project-version.ps1",
-                    "scripts/windows/release-files.ps1",
-                    "scripts/windows/update-verify.ps1",
-                    "scripts/windows/vc-runtime.ps1",
-                    "scripts/windows/windows-update.pem",
+                    "scripts/build/windows/app-symbols.mjs",
+                    "scripts/build/windows/assemble-gpui.ps1",
+                    "scripts/build/windows/dependency-check.ps1",
+                    "scripts/build/windows/fetch-engine.ps1",
+                    "scripts/build/windows/gpui-layout.ps1",
+                    "scripts/build/windows/inno-compiler.ps1",
+                    "scripts/build/windows/installer-check.ps1",
+                    "scripts/build/windows/launcher-identity.ps1",
+                    "scripts/build/windows/make-installer.ps1",
+                    "scripts/build/windows/pe-imports.ps1",
+                    "scripts/build/windows/project-version.ps1",
+                    "scripts/build/windows/release-files.ps1",
+                    "scripts/build/windows/update-verify.ps1",
+                    "scripts/build/windows/vc-runtime.ps1",
+                    "scripts/build/windows/windows-update.pem",
                     "scripts/windows/engine/prebuilt.json",
                     ".github/workflows/windows.yml",
                     "Cargo.lock",
@@ -250,7 +250,7 @@ jobs:
                   ]);
                   const arm64Prefixes = [
                     "engine/",
-                    "scripts/windows/installer/",
+                    "scripts/build/windows/installer/",
                     "scripts/windows/engine/inputs/",
                     "crates/ardia-engine/",
                     "crates/ardia-app-host/",
@@ -329,7 +329,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/source/Ardia-$VERSION-windows-source.tar.xz"
           mkdir -p "$(dirname "$out")"
-          scripts/windows/engine-source.sh "$GITHUB_SHA" "$VERSION" "$BUILD" "$out"
+          scripts/build/windows/engine-source.sh "$GITHUB_SHA" "$VERSION" "$BUILD" "$out"
           (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
           echo "- Windows engine source: $(basename "$out"), $(du -h "$out" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -495,10 +495,10 @@ jobs:
             /engine/ardiacore/src/ardia/core/**/*.cc
             /engine/ardiacore/src/ardia/core/**/*.mm
             /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
-            /scripts/windows/update-verify.ps1
-            /scripts/windows/vc-runtime.ps1
-            /scripts/windows/pe-imports.ps1
-            /scripts/windows/app-symbols.mjs
+            /scripts/build/windows/update-verify.ps1
+            /scripts/build/windows/vc-runtime.ps1
+            /scripts/build/windows/pe-imports.ps1
+            /scripts/build/windows/app-symbols.mjs
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/sources.status"
@@ -647,7 +647,7 @@ jobs:
           path: |
             ${{ runner.temp }}/win-verify/ardia-update-verify.exe
             ${{ runner.temp }}/win-verify/ardia_update_verify.pdb
-          key: gpui-win-verifier-v2-${{ env.SLUG }}-${{ env.TARGET }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/crates/ardia-update-verify/**', 'packages/core-rs/crates/ardia-update-core/**', 'packages/core-rs/crates/ardia-crypto/**', 'scripts/windows/update-verify.ps1') }}
+          key: gpui-win-verifier-v2-${{ env.SLUG }}-${{ env.TARGET }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/crates/ardia-update-verify/**', 'packages/core-rs/crates/ardia-update-core/**', 'packages/core-rs/crates/ardia-crypto/**', 'scripts/build/windows/update-verify.ps1') }}
       - &check-verifier
         id: check-verifier
         if: env.PACKAGE_BUILD == 'true' && steps.verifier.outputs.cache-hit == 'true'
@@ -655,7 +655,7 @@ jobs:
         run: |
           verifier="$RUNNER_TEMP/win-verify/ardia-update-verify.exe"
           verifier_pdb="$RUNNER_TEMP/win-verify/ardia_update_verify.pdb"
-          if [[ -s "$verifier" && -s "$verifier_pdb" ]] && node scripts/windows/app-symbols.mjs check "$verifier" "$verifier_pdb"; then
+          if [[ -s "$verifier" && -s "$verifier_pdb" ]] && node scripts/build/windows/app-symbols.mjs check "$verifier" "$verifier_pdb"; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Cached update verifier or its PDB missing, empty or mismatched, rebuilding"
@@ -695,7 +695,7 @@ jobs:
           builds=("app:$!")
           verifier="$RUNNER_TEMP/win-verify/ardia-update-verify.exe"
           if [[ "$VERIFIER_READY" != true ]]; then
-            CARGO_INCREMENTAL=0 pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/win-verify" >"$work/verify.log" 2>&1 &
+            CARGO_INCREMENTAL=0 pwsh -NoProfile -File scripts/build/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/win-verify" >"$work/verify.log" 2>&1 &
             builds+=("verify:$!")
           fi
           failed=0
@@ -716,7 +716,7 @@ jobs:
           stage_bin "$RUNNER_TEMP/win-verify/ardia_update_verify.pdb" "$bins/ardia_update_verify.pdb"
           stage_bin "target/$TARGET/$APP_PROFILE/ardia_app_host.dll" "$bins/ardia_app_host.dll"
           stage_bin "target/$TARGET/$APP_PROFILE/ardia_app_host.pdb" "$bins/ardia_app_host.pdb"
-          node scripts/windows/app-symbols.mjs check "$bins/ardia-update-verify.exe" "$bins/ardia_update_verify.pdb" "$bins/ardia_app_host.dll" "$bins/ardia_app_host.pdb"
+          node scripts/build/windows/app-symbols.mjs check "$bins/ardia-update-verify.exe" "$bins/ardia_update_verify.pdb" "$bins/ardia_app_host.dll" "$bins/ardia_app_host.pdb"
           rm -f "$work/zstd.started" "$work/zstd.status" "$work/zstd.status.part" "$work/zstd.log"
           if command -v zstd >/dev/null; then
             touch "$work/zstd.started"
@@ -850,12 +850,12 @@ jobs:
             /scripts/lib/launchEnv.mjs
             /scripts/lib/pid.mjs
             /scripts/verify-packaged-features.mjs
-            /scripts/windows/*.ps1
-            /scripts/windows/app-symbols.mjs
-            /scripts/windows/installer/
+            /scripts/build/windows/*.ps1
+            /scripts/build/windows/app-symbols.mjs
+            /scripts/build/windows/installer/
             /scripts/windows/engine/prebuilt.json
             /scripts/windows/engine/inputs/Ardia.ico
-            /scripts/windows/windows-update.pem
+            /scripts/build/windows/windows-update.pem
             /crates/ardia-app/resources/ubo.sh
             /crates/ardia-app/resources/extensions/ublock-lite-settings/
             /scripts/ubo/
@@ -908,12 +908,12 @@ jobs:
           Set-Content -LiteralPath $testsScript -Value @'
           $ErrorActionPreference = "Stop"
           foreach ($test in @(
-            "scripts/windows/gpui-layout.test.ps1",
-            "scripts/windows/pe-imports.test.ps1",
-            "scripts/windows/inno-compiler.test.ps1",
-            "scripts/windows/smoke-gpui.test.ps1",
-            "scripts/windows/update-verify.test.ps1",
-            "scripts/windows/verify-authenticode.test.ps1"
+            "scripts/build/windows/gpui-layout.test.ps1",
+            "scripts/build/windows/pe-imports.test.ps1",
+            "scripts/build/windows/inno-compiler.test.ps1",
+            "scripts/build/windows/smoke-gpui.test.ps1",
+            "scripts/build/windows/update-verify.test.ps1",
+            "scripts/build/windows/verify-authenticode.test.ps1"
           )) {
             $global:LASTEXITCODE = 0
             & $test
@@ -944,7 +944,7 @@ jobs:
               } else {
                 if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
                 $global:LASTEXITCODE = 0
-                & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
+                & scripts/build/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
                 $engineCode = $LASTEXITCODE
                 if ($engineCode -eq 0) { $engineOk = $true }
               }
@@ -985,11 +985,11 @@ jobs:
         id: assemble
         if: ${{ !cancelled() && steps.prep.outputs.engine_ok == 'true' }}
         shell: pwsh
-        run: &assemble-windows scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
+        run: &assemble-windows scripts/build/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
       - name: Verify every DLL dependency
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.SMOKE == 'true' }}
         shell: pwsh
-        run: scripts/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
+        run: scripts/build/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
       - name: Smoke test and Peek clicks
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.SMOKE == 'true' }}
         timeout-minutes: 30
@@ -999,14 +999,14 @@ jobs:
           app="$RUNNER_TEMP/ArdiaGPUI"
           ready="$RUNNER_TEMP/smoke.ready"
           rm -f "$ready"
-          pwsh -NoProfile -File scripts/windows/smoke-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/smoke-gpui" -ExpectedVersion "$VERSION" -ReadyFile "$ready" > "$RUNNER_TEMP/smoke-gpui.log" 2>&1 &
+          pwsh -NoProfile -File scripts/build/windows/smoke-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/smoke-gpui" -ExpectedVersion "$VERSION" -ReadyFile "$ready" > "$RUNNER_TEMP/smoke-gpui.log" 2>&1 &
           smoke=$!
           run_peek_clicks() {
             while [[ ! -f "$ready" ]] && kill -0 "$smoke" 2>/dev/null; do
               if (( SECONDS >= 300 )); then echo "Smoke navigation timed out before Peek could start"; return 1; fi
               sleep 0.1
             done
-            pwsh -NoProfile -File scripts/windows/peek-clicks-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/peek-clicks"
+            pwsh -NoProfile -File scripts/build/windows/peek-clicks-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/peek-clicks"
           }
           run_peek_clicks > "$RUNNER_TEMP/peek-clicks.log" 2>&1 &
           peek=$!
@@ -1027,7 +1027,7 @@ jobs:
           done
           rc=0
           echo "::group::smoke-gpui-unmarked"
-          pwsh -NoProfile -File scripts/windows/smoke-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/smoke-gpui-unmarked" -ExpectedVersion "$VERSION" -NoFeatures || rc=$?
+          pwsh -NoProfile -File scripts/build/windows/smoke-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/smoke-gpui-unmarked" -ExpectedVersion "$VERSION" -NoFeatures || rc=$?
           echo "::endgroup::"
           summary="$RUNNER_TEMP/smoke-gpui-unmarked/smoke-gpui.md"
           if [[ -f "$summary" ]]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -1219,7 +1219,7 @@ jobs:
         name: Check blocked installers while the build runs
         if: env.FULL == 'true' && inputs.version == ''
         shell: pwsh
-        run: scripts/windows/installer/blocked.test.ps1
+        run: scripts/build/windows/installer/blocked.test.ps1
       - &await-windows-bins
         name: Wait for the build's binaries
         if: env.PACKAGE_BUILD == 'true'
@@ -1316,10 +1316,10 @@ jobs:
           if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }
           $depOut = Join-Path $env:RUNNER_TEMP "dependency-check.out.log"
           $depErr = Join-Path $env:RUNNER_TEMP "dependency-check.err.log"
-          $depProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", "scripts/windows/dependency-check.ps1", "-App", "${{ runner.temp }}/ArdiaGPUI") -NoNewWindow -PassThru -RedirectStandardOutput $depOut -RedirectStandardError $depErr
+          $depProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", "scripts/build/windows/dependency-check.ps1", "-App", "${{ runner.temp }}/ArdiaGPUI") -NoNewWindow -PassThru -RedirectStandardOutput $depOut -RedirectStandardError $depErr
           $installerErr = $null
           try {
-            scripts/windows/make-installer.ps1 @installerParams
+            scripts/build/windows/make-installer.ps1 @installerParams
           } catch {
             $installerErr = $_
           } finally {
@@ -1343,12 +1343,12 @@ jobs:
           $relScript = Join-Path $env:RUNNER_TEMP "run-release-files.ps1"
           Set-Content -LiteralPath $relScript -Value @'
           $ErrorActionPreference = "Stop"
-          scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
+          scripts/build/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
           '@
           $relProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $relScript) -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
           $checkErr = $null
           try {
-            if (-not $env:RELEASE_VERSION) { scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard 1 }
+            if (-not $env:RELEASE_VERSION) { scripts/build/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard 1 }
           } catch {
             $checkErr = $_
           } finally {
@@ -1450,7 +1450,7 @@ jobs:
               $engineOk = $true
             } else {
               if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
-              & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
+              & scripts/build/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               $engineOk = $true
             }
@@ -1470,7 +1470,7 @@ jobs:
         id: assemble
         if: ${{ !cancelled() && steps.prep.outputs.engine_ok == 'true' && steps.bins.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
+        run: scripts/build/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
       - name: Smoke test and Peek clicks
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         timeout-minutes: 30
@@ -1643,7 +1643,7 @@ jobs:
         if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
         shell: pwsh
         run: |
-          . scripts/windows/vc-runtime.ps1
+          . scripts/build/windows/vc-runtime.ps1
           $redist = Find-VcRedist "arm64" ""
           $dest = Join-Path $env:RUNNER_TEMP "win-bins\vc-redist"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
@@ -1777,7 +1777,7 @@ jobs:
               } else {
                 if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
                 $global:LASTEXITCODE = 0
-                & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
+                & scripts/build/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
                 $engineCode = $LASTEXITCODE
                 if ($engineCode -eq 0) { $engineOk = $true }
               }
@@ -1820,11 +1820,11 @@ jobs:
         id: assemble
         if: ${{ !cancelled() && steps.prep.outputs.engine_ok == 'true' && steps.bins.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VcRedist "${{ runner.temp }}/win-bins/vc-redist" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
+        run: scripts/build/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VcRedist "${{ runner.temp }}/win-bins/vc-redist" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
       - name: Verify every DLL dependency
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.FULL != 'true' }}
         shell: pwsh
-        run: scripts/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
+        run: scripts/build/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
       - name: Make the GPUI installer
         id: installer
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.FULL == 'true' }}
@@ -1836,10 +1836,10 @@ jobs:
           if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }
           $depOut = Join-Path $env:RUNNER_TEMP "dependency-check.out.log"
           $depErr = Join-Path $env:RUNNER_TEMP "dependency-check.err.log"
-          $depProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", "scripts/windows/dependency-check.ps1", "-App", "${{ runner.temp }}/ArdiaGPUI") -NoNewWindow -PassThru -RedirectStandardOutput $depOut -RedirectStandardError $depErr
+          $depProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", "scripts/build/windows/dependency-check.ps1", "-App", "${{ runner.temp }}/ArdiaGPUI") -NoNewWindow -PassThru -RedirectStandardOutput $depOut -RedirectStandardError $depErr
           $installerErr = $null
           try {
-            scripts/windows/make-installer.ps1 @installerParams
+            scripts/build/windows/make-installer.ps1 @installerParams
           } catch {
             $installerErr = $_
           } finally {
@@ -1863,12 +1863,12 @@ jobs:
           $relScript = Join-Path $env:RUNNER_TEMP "run-release-files.ps1"
           Set-Content -LiteralPath $relScript -Value @'
           $ErrorActionPreference = "Stop"
-          scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
+          scripts/build/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
           '@
           $relProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $relScript) -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
           $checkErr = $null
           try {
-            if (-not $env:RELEASE_VERSION) { scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard 1 }
+            if (-not $env:RELEASE_VERSION) { scripts/build/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard 1 }
           } catch {
             $checkErr = $_
           } finally {
@@ -1949,14 +1949,14 @@ jobs:
         id: installer
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows/make-installer.ps1 -Source "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/installer-gpui" -Cpu $env:SLUG -Version $env:VERSION -FastCompression
+        run: scripts/build/windows/make-installer.ps1 -Source "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/installer-gpui" -Cpu $env:SLUG -Version $env:VERSION -FastCompression
       - &check-updates
         name: Update the GPUI build in place or while its files are open
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         shell: pwsh
         env:
           CHECK_SHARD: ${{ matrix.shard }}
-        run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -WaitLimitMs $env:WAIT_LIMIT_MS -Shard $env:CHECK_SHARD
+        run: scripts/build/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -WaitLimitMs $env:WAIT_LIMIT_MS -Shard $env:CHECK_SHARD
 
   gpui-arm64-update:
     name: Windows GPUI update (arm64, part ${{ matrix.shard }})
@@ -2046,7 +2046,7 @@ jobs:
           if ($recorded -cne "$hash  $name") { throw "$name has SHA-256 $hash, but its .sha256 says '$recorded'" }
           Move-Item -LiteralPath $shipped -Destination $setup
           Write-Host "Checking $name, SHA-256 $hash"
-          scripts/windows/installer-check.ps1 -Setup $setup -Shard ($env:CHECK_SHARD -split ",")
+          scripts/build/windows/installer-check.ps1 -Setup $setup -Shard ($env:CHECK_SHARD -split ",")
 
   gpui-arm64-installer:
     name: Windows GPUI installer (arm64, part ${{ matrix.shard }})

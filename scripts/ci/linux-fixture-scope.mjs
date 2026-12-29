@@ -12,11 +12,11 @@ export const SUITES = [
 ];
 export const DIRECT_ENTRIES = ["engine/ardiacore-linux/tests/bootstrap.test.mjs"];
 export const SCOPABLE_EXACT_FILES = new Set([
-  "scripts/linux/linux-port.md",
+  "scripts/build/linux/linux-port.md",
   "spec/engine/build.md",
   "spec/engine/build-windows.md",
   "infra/site/nginx.conf",
-  "scripts/agent/engine-build",
+  "scripts/dev/agent/engine-build",
 ]);
 const QUOTES = ["'", '"', "`"];
 

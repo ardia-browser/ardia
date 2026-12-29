@@ -30,7 +30,7 @@ mod tests {
     use crate::cli::same_folder;
     use crate::hosted_desktop::launch_config_with;
 
-    const LAUNCHER: &str = include_str!("../../../../scripts/linux/ardia-launch");
+    const LAUNCHER: &str = include_str!("../../../../scripts/build/linux/ardia-launch");
     const ENGINE: &str =
         "#!/usr/bin/env bash\nprintf '%s\\0' \"$BREAKPAD_DUMP_LOCATION\" \"$0\" \"$@\"\n";
 

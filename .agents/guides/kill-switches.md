@@ -23,7 +23,7 @@ Only names the app knows and booleans count; anything else is ignored. Leaving a
 
 ## For a bench or a test instance
 
-`ARDIA_SWITCHES="name=off,other=on"` overrides switches for a launch. Engine launch code reads `--ardia-switches` / `ARDIA_SWITCHES` (`engine/ardiacore/src/ardia/core/ac_launch_switches.h`, `engine/ardiacore/src/ardia/core/ac_launch_switches.cc`, `engine/ardiacore-linux/src/ardia/core/ac_launch_switches_linux.cc`, `scripts/windows/engine/src/ardia/win/main.cc`), and benchmark harnesses forward it via `scripts/lib/launchEnv.mjs` and `scripts/benchmarks/desktop/launch-env.mjs`. Test instances never fetch remote switches.
+`ARDIA_SWITCHES="name=off,other=on"` overrides switches for a launch. Engine launch code reads `--ardia-switches` / `ARDIA_SWITCHES` (`engine/ardiacore/src/ardia/core/ac_launch_switches.h`, `engine/ardiacore/src/ardia/core/ac_launch_switches.cc`, `engine/ardiacore-linux/src/ardia/core/ac_launch_switches_linux.cc`, `scripts/windows/engine/src/ardia/win/main.cc`), and benchmark harnesses forward it via `scripts/lib/launchEnv.mjs` and `scripts/perf/desktop/launch-env.mjs`. Test instances never fetch remote switches.
 
 ## Experiments
 
@@ -31,4 +31,4 @@ An experiment under evaluation stays off by default until `ARDIA_SWITCHES` turns
 
 ## Staged rollout
 
-Because remote switch back-out is unavailable in the current GPUI app, use staged rollouts (`scripts/release.sh <version> --phased <seconds>` and the `release` skill's staged rollout steps) to limit blast radius for risky releases.
+Because remote switch back-out is unavailable in the current GPUI app, use staged rollouts (`scripts/release/release.sh <version> --phased <seconds>` and the `release` skill's staged rollout steps) to limit blast radius for risky releases.

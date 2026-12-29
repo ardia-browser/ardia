@@ -63,7 +63,7 @@ async function download(target, attempts = 3) {
 export async function verifiedZip(root = ROOT) {
   const vendored = join(root, `packages/ardiacore/vendor/ubo/${ZIP}`);
   if (existsSync(vendored) && sha256(vendored) === UBLOCK_SHA256) return vendored;
-  const cache = join(root, "apps/browser/node_modules/.cache/ublock");
+  const cache = join(root, "node_modules/.cache/ublock");
   const cached = join(cache, `${UBLOCK_SHA256}.zip`);
   if (existsSync(cached)) {
     if (sha256(cached) === UBLOCK_SHA256) return cached;

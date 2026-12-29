@@ -17,7 +17,7 @@ One example worth preserving is `push_look`. Primary buttons keep their rest fil
 
 ## Enforcement today
 
-At `0f011a9b10` (17 December 2026), `scripts/lint-patterns.sh --test` with the CI version of ast-grep (0.51.3) reports 0 errors across `crates/`. The design rules are errors, so any new finding fails the run.
+At `0f011a9b10` (17 December 2026), `tools/checks/lint-patterns.sh --test` with the CI version of ast-grep (0.51.3) reports 0 errors across `crates/`. The design rules are errors, so any new finding fails the run.
 
 | Rule | Level | Findings |
 | --- | --- | ---: |
@@ -28,7 +28,7 @@ At `0f011a9b10` (17 December 2026), `scripts/lint-patterns.sh --test` with the C
 
 `tools/lint-rules/allow.txt` excuses only named statics and consts, each with a reason, and an entry no finding matches is itself an error. `tools/lint-rules/design-system.cjs` fails color, radius, typography and local-control findings on lines a branch changes even when the file is held in `tools/lint-rules/pending.txt`. The remaining warnings come from non-design rules such as nested options and I/O unwraps.
 
-The original scan, at `e597190f6f` on 13 December 2026, found `no-raw-color-literal` (82 findings in 25 files) and `no-raw-rounded-literal` (55 in 26 files) as warnings. Those literals have since moved behind roles and tokens, and both rules were promoted to errors. The [white surface invariant](../../scripts/gpui-invariants.test.mjs) still records the owning function, reason and exact count of intentional exceptions.
+The original scan, at `e597190f6f` on 13 December 2026, found `no-raw-color-literal` (82 findings in 25 files) and `no-raw-rounded-literal` (55 in 26 files) as warnings. Those literals have since moved behind roles and tokens, and both rules were promoted to errors. The [white surface invariant](../../tools/checks/gpui-invariants.test.mjs) still records the owning function, reason and exact count of intentional exceptions.
 
 ## What other browsers enforce
 

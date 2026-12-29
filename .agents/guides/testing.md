@@ -3,13 +3,13 @@
 `pnpm test` at the root runs every workspace package's tests through Turbo, then the root's own `node --test` (`test:root`
 in `package.json`) over `extras/raycast-ardia/src/scripts.test.ts`, `scripts/**/*.test.mjs`, `engine/*.test.mjs`,
 `packages/ardiacore/tests/*.test.mjs`, `apps/site/src/**/*.test.ts`, `apps/docs/scripts/*.test.mjs` and
-`apps/browser/src/boundaries.test.mjs`. Turbo caches the results; a cold run spends most of its time in `swift test`'s
+`tools/checks/security/boundaries.test.mjs`. Turbo caches the results; a cold run spends most of its time in `swift test`'s
 first build. Each area also runs on its own:
 
 | Area | Command | What runs |
 | --- | --- | --- |
-| `crates/` (GPUI desktop) | `scripts/gpui-checks.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/gpui-checks.md`) |
-| Conventions & invariants | `node apps/browser/src/conventions.test.mjs` and `node --test scripts/gpui-invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/conventions.yml`). A new GPUI check goes in its own file in `scripts/gpui-invariants/`; the command above finds it, and `scripts/lib/gpui-source.mjs` has the shared helpers |
+| `crates/` (GPUI desktop) | `scripts/build/gpui-checks.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/gpui-checks.md`) |
+| Conventions & invariants | `node tools/checks/conventions/conventions.test.mjs` and `node --test tools/checks/gpui-invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/conventions.yml`). A new GPUI check goes in its own file in `tools/checks/invariants/`; the command above finds it, and `scripts/lib/gpui-source.mjs` has the shared helpers |
 | Verus proofs (PDD Kit) | `pdd-kit tool verus trust --crate crates/ardia-sync-merge` | Verifies each crate with `[package.metadata.verus]`, its SPOTs and refuted twins, and requires a justified trust account (`.agents/guides/formal-verification.md`, `.github/workflows/verus.yml`) |
 | `packages/core` | `pnpm --filter @ardia/core test` | `src/**/*.test.ts` |
 | `packages/sync` | `pnpm --filter @ardia/sync test` | `swift test`, `node --test`, then the rename's launch migration end to end (`packages/sync/scripts/legacy-migration-e2e.mjs`) |
@@ -22,9 +22,9 @@ End-to-end checks need a built app and are run by hand. Checks written in Node s
 
 | Check | Run | Guards |
 | --- | --- | --- |
-| Release smoke test | `.agents/skills/release/scripts/gpui-smoke.sh` (the `release` skill; CI's `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs) | Every release, whole |
+| Release smoke test | `scripts/release/gpui-smoke.sh` (the `release` skill; CI's `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs) | Every release, whole |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`spec/engine/build.md`) |
-| Native perf | `node scripts/benchmarks/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/benchmarks/perf/README.md`) |
+| Native perf | `node scripts/perf/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/perf/README.md`) |
 | Password save offer | `node scripts/password-save-check.mjs <Ardia.app>` (Mac) | A sign-in on a real form makes the engine offer to save the login (`chromium-password-bubble-hook.patch`, #11119). Run it when that patch or its Chromium base changes |
 | Saved password edit | `node scripts/password-edit-check.mjs <Ardia.app or Linux package folder>`; `--help` lists what it needs | A password edited in Settings is the one a login form then gets (#14142). On a Mac it runs only in a GitHub-hosted job and can't unlock Settings yet (#14418) |
 
@@ -32,7 +32,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 
 ## CI
 
-- **When you suspect two PRs clash**, `node scripts/agent/merge-check.mjs <head>` (or the manual `Merge check` workflow) merges the PR into the current `main` in a scratch
+- **When you suspect two PRs clash**, `node scripts/dev/agent/merge-check.mjs <head>` (or the manual `Merge check` workflow) merges the PR into the current `main` in a scratch
   checkout and runs the repository tests either side changed. Nothing else runs a finished PR again after `main`
   moves, which is how two green PRs broke `main` together (#13508). The Land gate doesn't require it (#16252). It took 9 to 32 s on a hosted runner. It doesn't
   compile Rust, so two PRs whose code clashes still need CI.
@@ -83,10 +83,10 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   the tests in one file one after another, and a test that blocks on `spawnSync` never overlaps another even in a
   concurrent `describe`. Node sorts the files it runs by path, so their order in `test:root` doesn't decide which
   start first.
-- `conventions.yml` runs `apps/browser/src/conventions.test.mjs` (`.agents/guides/conventions.md` › The check),
+- `conventions.yml` runs `tools/checks/conventions/conventions.test.mjs` (`.agents/guides/conventions.md` › The check),
   `apps/videos/scripts/check-design.mjs`, and the parity, schema, App Store Connect and plugin tests on every pull
   request and every push to `main`, with no paths filter and no install, so a file in a folder no other workflow
-  watches is checked too (`scripts/gpui-invariants.test.mjs` runs in `checks.yml` `repo` / `test:root`).
+  watches is checked too (`tools/checks/gpui-invariants.test.mjs` runs in `checks.yml` `repo` / `test:root`).
   It also runs `scripts/ci/test-files-run.test.mjs`, which fails when no workflow that pull requests start runs a
   Node (`.test.ts`, `.test.mjs`) or shell (`.test.sh`) test, a Python test outside `packages/`, or a C++ test under
   `engine/`, `scripts/` or `crates/`: directly, through a script, package script or test it reaches, or through a Cargo
@@ -117,7 +117,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   Versioned Linux builds fan out to three free native packaging jobs per CPU. The tar lane runs X11 and
   Wayland and publishes Arch and CLI assets. On x64, Debian runs the Widevine and Debian smokes alongside
   its install test, while RPM and AppImage share the third runner. Keep each runner within two browser slots.
-  To run `python3 -m unittest discover -s scripts/linux -p 'test_*.py'` on macOS, put Bash 5 and Python 3.12+
+  To run `python3 -m unittest discover -s scripts/build/linux -p 'test_*.py'` on macOS, put Bash 5 and Python 3.12+
   on PATH for the container fixture's associative arrays and the tar extraction filter.
 - `linux.yml` starts on what the Linux fixture suites read (the desktop packages' sources, the engine sources, its
   scripts, and the few Mac files the parity fixtures compare against, which `workflow-paths.test.mjs` finds in the
@@ -132,7 +132,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   superseded pull request runs: each push runs on its own). A new manual run of a topic branch cancels the previous
   one in `linux.yml`, `kani.yml`, `linux-engine-fixtures.yml` and `perf-gate.yml`; other manual runs, and all on `main`,
   tags or with a version, each have their own group and are never cancelled.
-- `linux-engine-fixtures.yml` lists the `scripts/lib` files its fixtures reach and leaves out `scripts/linux` tests and a few
+- `linux-engine-fixtures.yml` lists the `scripts/lib` files its fixtures reach and leaves out `scripts/build/linux` tests and a few
   scripts none reaches. `workflow-paths.test.mjs` follows the names from the fixtures and fails when a reached file is missing.
 - A push to main scopes `linux.yml`, `windows.yml` and `mobile-core.yml` from everything that changed since main's last
   green run of the same workflow, so a red or cancelled run's changes are covered by the next one. Without a green run to compare with,
@@ -164,7 +164,7 @@ removal preserves an unrelated app Keychain item. Do not claim a dispatched WebK
 original-document/field binding and count success only after the DOM acknowledgement.
 
 Use the existing sync-logins suites for storage, bounds and transition invariants, through
-`scripts/agent/run --check` on the Mac with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. Follow the whole-suite and
+`scripts/dev/agent/run --check` on the Mac with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. Follow the whole-suite and
 repeat guidance above when those paths change. Screens and native input belong in the real app, not a replacement
 picker or mocked fill sink. Record short action-only clips and decode them before reporting; align video timestamps
 from the visible events, not input-dispatch logs alone. State the exact commit/build and which configurations passed,
@@ -172,11 +172,11 @@ failed or were not run. Simulator Face ID and Keychain checks do not prove hardw
 
 ## The Mac app (GPUI)
 
-The Mac app's tests are written in Rust. `scripts/gpui-checks.sh` runs the Rust checks locally, and
-`scripts/check-fast.sh` runs the quick subset (`.agents/guides/gpui-checks.md`). View tests render
+The Mac app's tests are written in Rust. `scripts/build/gpui-checks.sh` runs the Rust checks locally, and
+`scripts/build/check-fast.sh` runs the quick subset (`.agents/guides/gpui-checks.md`). View tests render
 without a window (`ARDIA_SHOTS=<dir> cargo test -p ardia-ui --test shots`; on Linux add `--features gpui_platform/x11` and
 `FONTCONFIG_FILE=third_party/gpui/gpui_linux/src/linux/test-fonts.conf`, or no text is drawn), the configuration matrix runs every layout
-and mode (`scripts/agent/config-matrix`), and a hidden instance is driven through its control socket
+and mode (`scripts/dev/agent/config-matrix`), and a hidden instance is driven through its control socket
 (`spec/control-socket.md`; `ARDIA_TEST_INPUT=1` for real mouse and keys) and CDP for pages. The React Native Mac app's
 harnesses (`apps/browser/scripts/*-test.mjs`, the ArdiaCore acceptance run) were deleted with it; git history keeps
 them.
@@ -188,8 +188,8 @@ Measure history writes through `BrowserStore::dispatch_at` with earlier snapshot
 same test binary source on the base and candidate builds, with one timing run at a time.
 
 ```sh
-ARDIA_RUNTIME_BENCH=1 scripts/agent/run --local -- cargo test --release -p ardia-state --test hot_path_scale bench_history_store_snapshots -- --nocapture
-ARDIA_RUNTIME_BENCH=1 scripts/agent/run --local -- cargo test --release -p ardia-state --test tab_membership tab_membership_scale -- --nocapture
+ARDIA_RUNTIME_BENCH=1 scripts/dev/agent/run --local -- cargo test --release -p ardia-state --test hot_path_scale bench_history_store_snapshots -- --nocapture
+ARDIA_RUNTIME_BENCH=1 scripts/dev/agent/run --local -- cargo test --release -p ardia-state --test tab_membership tab_membership_scale -- --nocapture
 z3 crates/ardia-state/tests/previously_active.smt2
 z3 crates/ardia-ui/tests/store_link.smt2
 z3 crates/ardia-app/tests/renderer_sleep.smt2
@@ -298,7 +298,7 @@ telemetry is tagged `test`, and the release-notes page stays closed unless `rele
 ## Hover never moves anything
 
 Hover controls in the sidebar, tab strip and toolbar must never shift sibling layout when revealed.
-The static check in `scripts/gpui-invariants.test.mjs` only checks that horizontal `flex_none` rows in
+The static check in `tools/checks/gpui-invariants.test.mjs` only checks that horizontal `flex_none` rows in
 `crates/ardia-ui/src/sidebar` and `crates/ardia-ui/src/content` set a width constraint (`w`, `w_full`, `max_w`) or clip
 horizontal overflow (`overflow_hidden`, `overflow_x_hidden`, `overflow_x_scroll`); it does not inspect hover children
 or whether hover-revealed controls reserve space. Verify actual hover layout stability separately with `crates/ardia-ui`
@@ -313,9 +313,9 @@ High-value regression tests guard data loss, privacy, security boundaries and st
 | `crates/ardia-state/tests/integration/session_compat.rs`, `crates/ardia-state/tests/integration/react_native_rollback.rs`, `crates/ardia-state/tests/integration/state_invariants.rs` | Session persistence, v11 rollback compatibility, store invariants, tabs, groups, splits and pinned-tab lifecycle |
 | `crates/ardia-state/tests/integration/sync_parity.rs`, `crates/ardia-app/src/sync_engine/pinned_tests.rs`, `packages/sync` | Concurrent pinned-tab sync convergence, wire interop and vault encryption (`packages/sync/sync.md`) |
 | `crates/ardia-telemetry` | Consent-gated metrics with zero URLs, titles or free text |
-| `apps/browser/src/boundaries.test.mjs` | Untrusted-input boundary table (`apps/browser/src/boundaries.json`) |
-| `crates/ardia-omnibox/tests/safety_corpus.rs` | Shared hostile inputs (`scripts/security/security-testing.md`) against addresses from outside the app and file names |
-| `apps/browser/src/conventions.test.mjs`, `scripts/gpui-invariants.test.mjs` | Repository-wide conventions, agent-doc path check, dated skips and GPUI/Rust static invariants |
+| `tools/checks/security/boundaries.test.mjs` | Untrusted-input boundary table (`tools/checks/security/boundaries.json`) |
+| `crates/ardia-omnibox/tests/safety_corpus.rs` | Shared hostile inputs (`tools/checks/security/security-testing.md`) against addresses from outside the app and file names |
+| `tools/checks/conventions/conventions.test.mjs`, `tools/checks/gpui-invariants.test.mjs` | Repository-wide conventions, agent-doc path check, dated skips and GPUI/Rust static invariants |
 | `crates/ardia-omnibox` (`tests/old_app_cases.json` holds the old app's cases) | URL fixup, IDN homograph protection, tracking-parameter stripping and omnibox suggestion ranking |
 | `extras/raycast-ardia` | AppleScript quoting and profile matching |
 
@@ -360,7 +360,7 @@ prints each row with its tests.
 ## GPUI CI
 
 CI runs these checks on every PR, so running them locally before pushing is optional. When you have the
-toolchain, `scripts/gpui-checks.sh --touched fmt lint clippy test` runs them for your Rust changes. Pass
+toolchain, `scripts/build/gpui-checks.sh --touched fmt lint clippy test` runs them for your Rust changes. Pass
 `--crates all` for the complete local suite.
 
 GPUI PR tests include changed crates and their workspace reverse dependents. Shared inputs such as
@@ -392,7 +392,7 @@ so they run on Linux only.
 
 Other shared code, such as `ardia-state`, and other portable tests still run on Linux only, so green CI doesn't prove them on
 Windows or a Mac. Before asking for `land`, show
-the new tests passing by name on Windows and on a Mac (`scripts/agent/run --ci --runner windows`, and a build Mac or
+the new tests passing by name on Windows and on a Mac (`scripts/dev/agent/run --ci --runner windows`, and a build Mac or
 `--runner macos`), or write "Linux only" in the pull request.
 
 **A failure with an open issue names it.** When a test in `scripts/ci/known-issues.json` fails or hangs, `gpui-tests.py` ends
@@ -468,7 +468,7 @@ reports linked test executables. The final archive list still comes from the sel
 libraries. Both packing and doctests must finish before pruning the target or writing the manifest. Linux readers
 unmount the disposable overlay during upload and check the unmount result before sticky disk post actions.
 A process left running with a file open under `target` keeps that overlay busy, which fails these jobs. An agent run
-(`scripts/agent/run --ci --runner ubuntu`) stops such processes itself and names them in a warning; still stop what your
+(`scripts/dev/agent/run --ci --runner ubuntu`) stops such processes itself and names them in a warning; still stop what your
 script starts, an emulator for example (#17614).
 With `--in-place`, each harness and the `gpui_windows` checks start as soon as Cargo links them, one at a time because they
 share the desktop. Every other chunk waits until the last of them ends. With `--archive`, those chunks run first, then the
@@ -553,13 +553,13 @@ job checks the inventories against the passing reports. Tests already marked ign
 separately. `GPUI Linux (x64) build` runs on `blacksmith-16vcpu-ubuntu-2404`. Both lint jobs use
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
 `GPUI Windows (x64)` builds and tests on
-`blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache (`scripts/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` and `XCFramework and Swift package` run on `blacksmith-12vcpu-macos-27`, `GPUI macOS bundle` and `iPhone UI tests` on `blacksmith-6vcpu-macos-27`.
+`blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache (`scripts/dev/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` and `XCFramework and Swift package` run on `blacksmith-12vcpu-macos-27`, `GPUI macOS bundle` and `iPhone UI tests` on `blacksmith-6vcpu-macos-27`.
 `GPUI macOS (native)` and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a
 draft ready for review runs them, and the Land gate refuses a draft. `GPUI macOS bundle` runs on a pull request, draft or
 ready, only with `land` or `full-ci`, and on every `main` push that touches packaging inputs and every release tag. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
-`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `7`; without `-Shard` it runs everything.
+`windows.yml` splits `scripts/build/windows/installer-check.ps1` into shards `1` to `7`; without `-Shard` it runs everything.
 Give a new slow check a shard, and keep the jobs about equally long ([CI runners](ci-runners.md)). A release runs them on
 the installer it ships.
 

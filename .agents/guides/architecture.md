@@ -21,8 +21,8 @@ Ardia is a desktop and mobile browser aiming for full feature and visual parity 
 - **Shared cores**: `packages/core` (the bang and TLD lists the Rust omnibox embeds, plus the small TS helpers the site, dashboard and release scripts import), `packages/sync`, and `packages/core-rs` (Rust cores for sync, import, update, migration linked by GPUI and phone).
 - **Mobile (`apps/iphone`, `apps/android`, `packages/phone`)**: native SwiftUI iPhone app and native Compose Android app backed by the shared Rust core (`crates/ardia-mobile`). See `apps/iphone/AGENTS.md` and `apps/android/README.md`.
 - **Site, docs, dashboard, videos**: `apps/site` (ardia.dev, Astro), `apps/docs` (ardia.dev/docs, Doccupine), `apps/dashboard` (telemetry and triage), `apps/videos` (Remotion), `infra/` (deploy configs), `extras/` (Raycast extension).
-- **CLI**: the `ardia` command lives in `ardia-browser/plugins` (`plugins/cli`), pinned in `apps/browser/official-plugins.json` as the Command Line plugin.
-- **Patched npm dependencies**: live in `patches/` (`patchedDependencies` in `pnpm-workspace.yaml`). To edit one: `pnpm patch <pkg>@<version> --edit-dir <scratch>`, edit, then `scripts/agent/locked pod -- pnpm patch-commit <scratch>` and inspect the diff (drop bogus `deleted file` entries if pnpm emits them, then reinstall under the same lock).
+- **CLI**: the `ardia` command lives in `ardia-browser/plugins` (`plugins/cli`), pinned in `spec/data/official-plugins.json` as the Command Line plugin.
+- **Patched npm dependencies**: live in `patches/` (`patchedDependencies` in `pnpm-workspace.yaml`). To edit one: `pnpm patch <pkg>@<version> --edit-dir <scratch>`, edit, then `scripts/dev/agent/locked pod -- pnpm patch-commit <scratch>` and inspect the diff (drop bogus `deleted file` entries if pnpm emits them, then reinstall under the same lock).
 
 ## ArdiaCore Code Map
 
@@ -103,9 +103,9 @@ A function missing from one file is then a compile error, which is the point. So
 
 | You wrote | Check | Fix |
 | --- | --- | --- |
-| `cfg(unix)`, `cfg!(windows)`, `OsKind::current()`, `.is_mac()` or `PLATFORM` in shared code | `os-split-outside-adapter` in `scripts/lint-patterns.sh` | adapter file or named capability |
+| `cfg(unix)`, `cfg!(windows)`, `OsKind::current()`, `.is_mac()` or `PLATFORM` in shared code | `os-split-outside-adapter` in `tools/checks/lint-patterns.sh` | adapter file or named capability |
 | a default in a trait written once per OS | `adapter-trait-default` in the same script | write it for every OS |
-| an empty function for Linux or Windows | "Un-baselined non-macOS stub" from `scripts/parity-check.mjs` | implement it, or list it with a reason |
+| an empty function for Linux or Windows | "Un-baselined non-macOS stub" from `tools/checks/parity-check.mjs` | implement it, or list it with a reason |
 | a matrix row that claims a stub works | "Silent no-op" from the same script | set `tracked:#N` |
 
 Old cases are held in `tools/lint-rules/ratchet/os-split-outside-adapter` (one file per source file; `native`: needs the OS, `history`: could be shared today) and `tools/lint-rules/adapter-traits.json`. Both only shrink.

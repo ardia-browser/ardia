@@ -124,17 +124,17 @@ test("ardia_cargo_on_path survives set -euo pipefail with several candidate fold
 
 for (const rustIn of ["brew", "cargo-home"]) {
   const where = rustIn === "brew" ? "Homebrew's keg-only rustup" : "a custom CARGO_HOME";
-  test(`scripts/linux/update-verify.sh finds cargo and rustup in ${where}`, () => {
+  test(`scripts/build/linux/update-verify.sh finds cargo and rustup in ${where}`, () => {
     const { env, base, calls } = sandbox(`update-verify-${rustIn}`, { rustIn });
-    const result = ended(run("scripts/linux/update-verify.sh", ["--cpu", "x64"], { ...env, CARGO_TARGET_DIR: path.join(base, "target") }), 1, /cargo built no /);
+    const result = ended(run("scripts/build/linux/update-verify.sh", ["--cpu", "x64"], { ...env, CARGO_TARGET_DIR: path.join(base, "target") }), 1, /cargo built no /);
     assert.doesNotMatch(result.stderr, /is required/);
     assert.match(calls(), /^rustup target add x86_64-unknown-linux-musl$/m);
     assert.match(calls(), /^cargo build --locked --release --quiet -p ardia-update-verify --target x86_64-unknown-linux-musl$/m);
   });
 
-  test(`scripts/phonon/build-phonon-android finds rustup in ${where}`, () => {
+  test(`scripts/mobile/phonon/build-phonon-android finds rustup in ${where}`, () => {
     const { env, base } = sandbox(`phonon-${rustIn}`, { rustIn, overrides: { uname: "echo Linux" } });
-    const result = ended(run("scripts/phonon/build-phonon-android", [], { ...env, ARDIA_PHONON_CACHE: path.join(base, "cache"), ANDROID_HOME: path.join(base, "sdk") }), 1, /no NDK 27\.1\.12297006/);
+    const result = ended(run("scripts/mobile/phonon/build-phonon-android", [], { ...env, ARDIA_PHONON_CACHE: path.join(base, "cache"), ANDROID_HOME: path.join(base, "sdk") }), 1, /no NDK 27\.1\.12297006/);
     assert.doesNotMatch(result.stderr, /rustup is missing/);
   });
 
@@ -255,15 +255,15 @@ test("apps/iphone/scripts/release-ios refuses to archive while scripts/lib/cargo
   assert.match(result.stderr, /the native tree has uncommitted changes, commit them first: scripts\/lib\/cargo-path\.sh/);
 });
 
-test("scripts/linux/release.sh refuses a release while scripts/lib/cargo-path.sh has uncommitted changes", () => {
+test("scripts/build/linux/release.sh refuses a release while scripts/lib/cargo-path.sh has uncommitted changes", () => {
   const { env } = sandbox("linux-release");
   const version = fs.readFileSync(path.join(repo, "version.env"), "utf8").match(/^ARDIA_VERSION=(.+)$/m)[1];
   const dir = miniRepo("linux-release-tree", {
-    copy: ["scripts/linux/release.sh", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh", "version.env"],
+    copy: ["scripts/build/linux/release.sh", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh", "version.env"],
     write: { [`apps/site/src/content/release-notes/${version}.md`]: "notes\n" },
   });
   touchHelper(dir);
-  const result = runIn(dir, "scripts/linux/release.sh", [version, "--cpu", "x64"], env);
+  const result = runIn(dir, "scripts/build/linux/release.sh", [version, "--cpu", "x64"], env);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /^ M scripts\/lib\/cargo-path\.sh$/m);
   assert.match(result.stderr, /uncommitted changes in the release inputs/);
@@ -438,18 +438,18 @@ test("scripts/mobile/build-android-core.sh --check with a prebuilt core never in
   assert.equal(calls(), "");
 });
 
-test("scripts/linux/update-verify.sh builds with the pinned rustup toolchain over a standalone cargo earlier on PATH", () => {
+test("scripts/build/linux/update-verify.sh builds with the pinned rustup toolchain over a standalone cargo earlier on PATH", () => {
   const { env, base, calls } = sandbox("update-verify-pinned");
   const toolchain = pinnedToolchain(base);
-  ended(run("scripts/linux/update-verify.sh", ["--cpu", "x64"], { ...env, PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, CARGO_TARGET_DIR: path.join(base, "target") }), 1, /cargo built no /);
+  ended(run("scripts/build/linux/update-verify.sh", ["--cpu", "x64"], { ...env, PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, CARGO_TARGET_DIR: path.join(base, "target") }), 1, /cargo built no /);
   assert.doesNotMatch(calls(), /^standalone:/m);
   assert.match(calls(), /^rustup target add x86_64-unknown-linux-musl$/m);
   assert.match(calls(), /^toolchain:cargo build --locked --release --quiet -p ardia-update-verify --target x86_64-unknown-linux-musl$/m);
 });
 
-test("scripts/phonon/build-phonon-android builds with Rust's pinned rustup cargo over a standalone cargo earlier on PATH", () => {
+test("scripts/mobile/phonon/build-phonon-android builds with Rust's pinned rustup cargo over a standalone cargo earlier on PATH", () => {
   const revision = fs.readFileSync(path.join(repo, "packages/phone/ios/ArdiaTalk/Package.resolved"), "utf8").match(/"revision" *: *"([0-9a-f]{40})"/)[1];
-  const phonon = fs.readFileSync(path.join(repo, "scripts/phonon/build-phonon-android"), "utf8");
+  const phonon = fs.readFileSync(path.join(repo, "scripts/mobile/phonon/build-phonon-android"), "utf8");
   const headerSha = phonon.match(/^headerSha=([0-9a-f]{64})$/m)[1];
   const ndkVersion = phonon.match(/^ndkVersion=(.+)$/m)[1];
   const { env, base, calls } = sandbox("phonon-pinned", {
@@ -462,7 +462,7 @@ test("scripts/phonon/build-phonon-android builds with Rust's pinned rustup cargo
   });
   const toolchain = pinnedToolchain(base);
   const ndk = fakeNdk(path.join(base, "ndk", ndkVersion), ndkVersion, "linux-x86_64");
-  const result = ended(run("scripts/phonon/build-phonon-android", [], { ...env, PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, ANDROID_NDK_HOME: ndk, ARDIA_PHONON_CACHE: path.join(base, "cache"), RUST_TOOLCHAIN_RETRY_DELAYS: "" }), 1, /libptts_ffi\.so'?: No such file or directory/);
+  const result = ended(run("scripts/mobile/phonon/build-phonon-android", [], { ...env, PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, ANDROID_NDK_HOME: ndk, ARDIA_PHONON_CACHE: path.join(base, "cache"), RUST_TOOLCHAIN_RETRY_DELAYS: "" }), 1, /libptts_ffi\.so'?: No such file or directory/);
   assert.doesNotMatch(result.stderr, /no NDK|rustup is missing|could not/);
   assert.doesNotMatch(calls(), /^standalone:/m);
   assert.match(calls(), /^rustup target add --toolchain 1\.\d+\.\d+ aarch64-linux-android x86_64-linux-android$/m);
@@ -482,13 +482,13 @@ function fakeZigbuild(cache) {
 
 for (const native of [true, false]) {
   const how = native ? "a native cargo build" : "cargo-zigbuild";
-  test(`scripts/linux/build-gpui.sh builds through ${how} with the pinned rustup toolchain over a standalone cargo earlier on PATH`, () => {
+  test(`scripts/build/linux/build-gpui.sh builds through ${how} with the pinned rustup toolchain over a standalone cargo earlier on PATH`, () => {
     const { env, base, calls } = sandbox(`linux-gpui-${native ? "native" : "zig"}`, { overrides: { uname: LINUX_X64, curl: "exit 1" } });
     const toolchain = pinnedToolchain(base);
     const cache = path.join(base, "cache");
     fakeZigbuild(cache);
     const target = path.join(base, "target");
-    ended(run("scripts/linux/build-gpui.sh", ["app-lib", "--cpu", "x64", ...(native ? ["--native"] : []), "--target-dir", target], { ...env, PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, XDG_CACHE_HOME: cache }), 1, /built no /);
+    ended(run("scripts/build/linux/build-gpui.sh", ["app-lib", "--cpu", "x64", ...(native ? ["--native"] : []), "--target-dir", target], { ...env, PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, XDG_CACHE_HOME: cache }), 1, /built no /);
     assert.doesNotMatch(calls(), /^standalone:/m);
     assert.match(calls(), /^rustup which cargo$/m);
     assert.match(calls(), /^rustup target add x86_64-unknown-linux-gnu$/m);
@@ -500,9 +500,9 @@ for (const native of [true, false]) {
 const FALLBACK_RUSTUP = ["/opt/homebrew/opt/rustup/bin/rustup", "/usr/local/opt/rustup/bin/rustup"].find((file) => fs.existsSync(file));
 const NO_RUSTUP = { skip: FALLBACK_RUSTUP && `${FALLBACK_RUSTUP} is a fallback the helper always searches` };
 
-test("scripts/linux/build-gpui.sh stops with a clear error when no rustup can be found", NO_RUSTUP, () => {
+test("scripts/build/linux/build-gpui.sh stops with a clear error when no rustup can be found", NO_RUSTUP, () => {
   const { env, base, calls } = sandbox("linux-gpui-no-rustup", { rustIn: "none", overrides: { uname: LINUX_X64 } });
-  const result = run("scripts/linux/build-gpui.sh", ["app-lib", "--native", "--target-dir", path.join(base, "target")], { ...env, PATH: standaloneAhead(env, base) });
+  const result = run("scripts/build/linux/build-gpui.sh", ["app-lib", "--native", "--target-dir", path.join(base, "target")], { ...env, PATH: standaloneAhead(env, base) });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /rustup is required to add x86_64-unknown-linux-gnu/);
   assert.doesNotMatch(calls(), /cargo build/);
@@ -511,11 +511,11 @@ test("scripts/linux/build-gpui.sh stops with a clear error when no rustup can be
 const DARWIN_ARM64 = 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) echo "Darwin arm64" ;; esac';
 
 for (const arch of ["x86_64", "arm64"]) {
-  test(`scripts/build-gpui-macos.sh --arch ${arch} builds with the pinned rustup toolchain over a standalone cargo earlier on PATH`, () => {
+  test(`scripts/build/build-gpui-macos.sh --arch ${arch} builds with the pinned rustup toolchain over a standalone cargo earlier on PATH`, () => {
     const { env, base, calls } = sandbox(`macos-gpui-${arch}`, { overrides: { uname: DARWIN_ARM64, curl: "exit 1" } });
     const toolchain = pinnedToolchain(base);
     const target = path.join(base, "target");
-    ended(run("scripts/build-gpui-macos.sh", ["--release", "--arch", arch, "--no-framework", "--out", path.join(base, "out")], { ...env, CI: "1", PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, CARGO_TARGET_DIR: target }), 1, /isn't built; drop --skip-build/);
+    ended(run("scripts/build/build-gpui-macos.sh", ["--release", "--arch", arch, "--no-framework", "--out", path.join(base, "out")], { ...env, CI: "1", PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, CARGO_TARGET_DIR: target }), 1, /isn't built; drop --skip-build/);
     assert.doesNotMatch(calls(), /^standalone:/m);
     assert.match(calls(), /^rustup which cargo$/m);
     if (arch === "x86_64") assert.match(calls(), /^rustup target add x86_64-apple-darwin$/m);
@@ -524,20 +524,20 @@ for (const arch of ["x86_64", "arm64"]) {
   });
 }
 
-test("scripts/build-gpui-macos.sh --print-framework never runs rustup or cargo, so the release jobs' background toolchain install has nothing to race", () => {
+test("scripts/build/build-gpui-macos.sh --print-framework never runs rustup or cargo, so the release jobs' background toolchain install has nothing to race", () => {
   const { env, base, calls } = sandbox("macos-gpui-print-framework", { overrides: { uname: DARWIN_ARM64 } });
   const framework = path.join(base, "Chromium Framework.framework");
   fs.mkdirSync(framework, { recursive: true });
   fs.writeFileSync(path.join(framework, "Chromium Framework"), "", { mode: 0o755 });
-  const result = run("scripts/build-gpui-macos.sh", ["--release", "--arch", "x86_64", "--framework", framework, "--print-framework"], { ...env, CI: "1", PATH: standaloneAhead(env, base), CARGO_TARGET_DIR: path.join(base, "target") });
+  const result = run("scripts/build/build-gpui-macos.sh", ["--release", "--arch", "x86_64", "--framework", framework, "--print-framework"], { ...env, CI: "1", PATH: standaloneAhead(env, base), CARGO_TARGET_DIR: path.join(base, "target") });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), framework);
   assert.equal(calls(), "");
 });
 
-test("scripts/build-gpui-macos.sh --arch x86_64 stops with a clear error when no rustup can be found", NO_RUSTUP, () => {
+test("scripts/build/build-gpui-macos.sh --arch x86_64 stops with a clear error when no rustup can be found", NO_RUSTUP, () => {
   const { env, base, calls } = sandbox("macos-gpui-no-rustup", { rustIn: "none", overrides: { uname: DARWIN_ARM64, curl: "exit 1" } });
-  const result = run("scripts/build-gpui-macos.sh", ["--release", "--arch", "x86_64", "--no-framework", "--out", path.join(base, "out")], { ...env, CI: "1", PATH: standaloneAhead(env, base), CARGO_TARGET_DIR: path.join(base, "target") });
+  const result = run("scripts/build/build-gpui-macos.sh", ["--release", "--arch", "x86_64", "--no-framework", "--out", path.join(base, "out")], { ...env, CI: "1", PATH: standaloneAhead(env, base), CARGO_TARGET_DIR: path.join(base, "target") });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /rustup is required to add x86_64-apple-darwin/);
   assert.doesNotMatch(calls(), /cargo build/);

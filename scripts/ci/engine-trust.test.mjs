@@ -168,7 +168,7 @@ test("only main's engine jobs publish, each in the main-only engine-publish envi
   assert.ok((publish.match(/scripts\/publish-engine\.sh"/g) || []).length >= 1, "the scan finds the Mac publisher call");
   const mac = readFileSync(join(REPO, "scripts/publish-engine.sh"), "utf8");
   assert.match(mac, /if \[ "\$keep" = 1 \]; then\n  run gh release upload "\$tag" -R "\$REPO" "\$\{assets\[@\]\}"\n/);
-  assert.doesNotMatch(readFileSync(join(REPO, "scripts/linux/publish_engine.py"), "utf8"), /--clobber/);
+  assert.doesNotMatch(readFileSync(join(REPO, "scripts/build/linux/publish_engine.py"), "utf8"), /--clobber/);
 });
 
 test("Engine CI's only App token opens the tables pull request, and can't write anything else", () => {

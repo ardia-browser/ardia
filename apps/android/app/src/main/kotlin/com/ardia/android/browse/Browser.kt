@@ -849,7 +849,7 @@ class Browser(
         reading.closeSummary()
         val ids = (store.snapshot.value.open + store.snapshot.value.privates).map { it.id }
         val tabsGone = store.apply(TabAction.ForgetAll) != null
-        ElementZapController.endPrivateSession(this)
+        ElementZapController.endAllSessions(this)
         ids.forEach { forgetPage(it); pictures.forget(it) }
         surfaceState.value = Surface.Start
         searchState.value = null

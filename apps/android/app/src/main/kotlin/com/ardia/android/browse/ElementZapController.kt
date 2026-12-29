@@ -180,6 +180,18 @@ internal class ZapWrites {
     var privateSession = 0L
         private set
 
+    private var regularSession = 0L
+
+    fun generation(privateMode: Boolean) = if (privateMode) privateSession else regularSession
+
+    fun endAllSessions() {
+        regularSession++
+        privateSession++
+        pending.clear()
+        lastSaved.clear()
+        updateNotice()
+    }
+
     fun endPrivateSession() {
         privateSession++
         pending.removeAll { it.privateMode }
@@ -256,12 +268,12 @@ internal class ZapWrites {
         return next
     }
 
-    fun deferUndo(host: String, change: ZapChange.Cleared, limit: ULong, privateMode: Boolean = false, session: Long = privateSession) {
+    fun deferUndo(host: String, change: ZapChange.Cleared, limit: ULong, privateMode: Boolean = false, session: Long = generation(privateMode)) {
         offer(InterruptedRestore(host, change.selectors, version(host), limit = limit, privateMode = privateMode), session)
     }
 
-    fun offer(edit: InterruptedRestore, session: Long = privateSession) {
-        if (edit.privateMode && session != privateSession) return
+    fun offer(edit: InterruptedRestore, session: Long = generation(edit.privateMode)) {
+        if (session != generation(edit.privateMode)) return
         if (edit.sequence != version(edit.host)) return
         pending.add(edit)
         updateNotice()
@@ -447,7 +459,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         val current = session ?: return
         val target = page ?: return
         val change = state.value?.history?.lastOrNull() ?: return
-        val generation = writes.privateSession
+        val generation = writes.generation(target.isPrivate)
         mutate(current, target) {
             val saved = when (change) {
                 is ZapChange.Hidden -> elements.removeAndList(current.host, change.selector).let {
@@ -511,7 +523,8 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     private fun mutate(current: ZapSession, target: Page, action: suspend () -> SavedRules?) {
         val before = state.value ?: return
-        val generation = writes.privateSession
+        val generation = writes.generation(target.isPrivate)
+        val exitGeneration = writes.generation(false)
         val host = current.host
         if (before.busy || !writes.begin(host)) {
             browser.notice("Saving hidden items. Try again in a moment.")
@@ -522,6 +535,13 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             try {
                 if (session !== current || page !== target || !showing(target, host)) return@launch
                 val saved = action() ?: return@launch
+                if (generation != writes.generation(target.isPrivate)) {
+                    if (target.isPrivate && exitGeneration == writes.generation(false) && saved.removed.isNotEmpty()) {
+                        val restored = elements.restoreForHost(host, saved.removed)
+                        if (exitGeneration == writes.generation(false)) writes.rememberRules(host, restored.selectors)
+                    }
+                    return@launch
+                }
                 val sequence = writes.commit(host, saved.affected, if (saved.clearedSite) target.isPrivate else null)
                 if (saved.removed.isNotEmpty()) {
                     if (session === current && showing(target, host)) {
@@ -534,7 +554,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {
-                if (noticeMode() == target.isPrivate) browser.notice("Couldn't update hidden items")
+                if (generation == writes.generation(target.isPrivate) && noticeMode() == target.isPrivate) browser.notice("Couldn't update hidden items")
             } finally {
                 writes.finish(host)
                 if (session === current) stateFlow.value = state.value?.copy(busy = false)
@@ -551,14 +571,18 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             browser.notice("Undo unavailable while hidden items are changing.")
             return
         }
+        val generation = writes.generation(edit.privateMode)
         scope.launch {
             try {
+                if (generation != writes.generation(edit.privateMode)) return@launch
                 val saved = elements.restoreForHost(edit.host, edit.selectors)
+                if (generation != writes.generation(edit.privateMode)) return@launch
                 writes.commit(edit.host, edit.selectors)
                 applyRules(edit.host, saved.selectors, privateMode = edit.privateMode)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
+                if (generation != writes.generation(edit.privateMode)) return@launch
                 writes.retry(edit, (error as? CoreException.TooLarge)?.limit)
                 if (error !is CoreException.TooLarge && noticeMode() == edit.privateMode) browser.notice("Couldn't undo the restore. Try again.")
             } finally {
@@ -779,6 +803,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         internal fun closePicker(browser: Browser) {
             val controller = synchronized(controllers) { controllers[browser] } ?: return
             if (controller.page != null) controller.done()
+        }
+
+        internal fun endAllSessions(browser: Browser) {
+            val controller = synchronized(controllers) { controllers[browser] } ?: return
+            controller.writes.endAllSessions()
+            controller.done()
         }
 
         internal fun endPrivateSession(browser: Browser) {

@@ -272,6 +272,26 @@ class ElementZapTest {
     }
 
     @Test
+    fun exitClearingRejectsQueuedAndLateRecoveryInBothModes() {
+        for (mode in listOf(false, true)) {
+            val writes = ZapWrites()
+            val host = "a.example"
+            val before = writes.generation(mode)
+            val edit = InterruptedRestore(host, listOf("#item"), 0L, privateMode = mode)
+            writes.showNoticesFor(mode)
+            writes.offer(edit)
+            assertTrue(writes.hasRecovery(host, mode))
+            writes.endAllSessions()
+            writes.offer(edit, before)
+            writes.deferUndo(host, ZapChange.Cleared(edit.selectors), 100uL, mode, before)
+            assertNull(writes.interruptedRestore.value)
+            assertFalse(writes.hasRecovery(host, mode))
+            writes.offer(edit)
+            assertTrue(writes.hasRecovery(host, mode))
+        }
+    }
+
+    @Test
     fun endingIncognitoRevokesPendingAndLateRecoveryOnlyForThatSession() {
         val writes = ZapWrites()
         val host = "a.example"

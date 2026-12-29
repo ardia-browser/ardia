@@ -58,7 +58,7 @@ impl World {
     fn offered(&self, window: &WindowId, cx: &mut gpui::TestAppContext) -> Vec<String> {
         let mut panel = cx.update(CommandPanel::new);
         panel.action_window = self.state.focus_order.first().cloned();
-        cx.update(|cx| panel.refresh_actions(&self.state, cx));
+        cx.update(|cx| panel.refresh_actions(&self.state, window, cx));
         ids(&panel, &self.state, window)
     }
 
@@ -174,7 +174,7 @@ fn the_rows_follow_a_page_that_changes_while_the_bar_is_open(cx: &mut gpui::Test
     for (url, listed) in [("", false), (PAGE, true), (HISTORY, false), (PAGE, true)] {
         let tabs = Arc::make_mut(&mut state.tabs);
         Arc::make_mut(tabs.get_mut(&tab).unwrap()).url = url.into();
-        cx.update(|cx| panel.refresh_actions(&state, cx));
+        cx.update(|cx| panel.refresh_actions(&state, &world.window, cx));
         let offered = ids(&panel, &state, &world.window);
         assert_eq!(offered.contains(&id), listed, "on {url:?}");
     }

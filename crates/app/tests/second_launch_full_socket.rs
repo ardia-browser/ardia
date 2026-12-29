@@ -18,6 +18,7 @@ fn turn_away_one(listener: UnixListener, then: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         let (mut launch, _) = listener.accept().expect("the launch");
         then();
+        drop(listener);
         writeln!(launch, "{}", refusal_line(Outcome::Full)).expect("turned away");
     });
 }
@@ -58,8 +59,7 @@ impl FullArdia {
             ),
             state::ids::IdGen::with_launch("full-socket"),
         ));
-        let engine: Arc<dyn engine::BrowserEngine> =
-            Arc::new(engine::MockBrowserEngine::started());
+        let engine: Arc<dyn engine::BrowserEngine> = Arc::new(engine::MockBrowserEngine::started());
         let app = AppCoordinator::new(
             store,
             engine,

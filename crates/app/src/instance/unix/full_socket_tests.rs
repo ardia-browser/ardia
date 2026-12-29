@@ -35,8 +35,7 @@ impl FullArdia {
             ),
             state::ids::IdGen::with_launch("full-socket"),
         ));
-        let engine: Arc<dyn engine::BrowserEngine> =
-            Arc::new(engine::MockBrowserEngine::started());
+        let engine: Arc<dyn engine::BrowserEngine> = Arc::new(engine::MockBrowserEngine::started());
         let app = AppCoordinator::new(
             store,
             engine,

@@ -3383,3 +3383,17 @@ fn move_tabs_behind_linux_19382() {
         MoveBehind(148, 228, None),
     ]);
 }
+
+#[test]
+fn move_tabs_behind_returns_the_live_page_to_its_frozen_copy() {
+    use Op::*;
+    replay(&[
+        Activate(0),
+        ClosePeek(0),
+        Navigate(0),
+        Settings(123),
+        OpenWindow(0, false),
+        Activate(47),
+        MoveBehind(15, 134, None),
+    ]);
+}

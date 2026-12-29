@@ -19,8 +19,12 @@ fn browser_with_tabs(cx: &mut TestAppContext) -> Browser {
 }
 
 fn open(browser: &Browser, cx: &mut TestAppContext) {
+    open_with(browser, cx, "ctrl-tab");
+}
+
+fn open_with(browser: &Browser, cx: &mut TestAppContext, keys: &str) {
     crate::sidebar::motion_clock::step_by_hand();
-    browser.keys(cx, "ctrl-tab");
+    browser.keys(cx, keys);
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -352,6 +356,80 @@ fn option_held(visual: &mut VisualTestContext, held: bool) {
         ..gpui::Modifiers::none()
     });
     visual.run_until_parked();
+}
+
+#[gpui::test]
+fn custom_switcher_keys_cycle_without_closing_tabs(cx: &mut TestAppContext) {
+    use crate::sidebar::tab_switcher::peek;
+
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
+    let browser = browser_with_tabs(cx);
+    bind_switcher(&browser, cx, "⌃⇧⌘W", "⌃⇧⌘Q");
+    let count = browser.tab_count();
+    let active = browser.active();
+    let window = browser.window.as_str();
+    let forward = "ctrl-shift-cmd-w";
+    browser
+        .visual(cx)
+        .simulate_modifiers_change(gpui::Modifiers {
+            control: true,
+            shift: true,
+            platform: true,
+            ..gpui::Modifiers::none()
+        });
+    open_with(&browser, cx, forward);
+    let first = peek(window).expect("open");
+    browser.keys(cx, forward);
+    assert_eq!(browser.tab_count(), count);
+    assert_eq!(peek(window).expect("open").index, (first.index + 1) % count);
+    browser.visual(cx).simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("cmd-w").expect("a key"),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert_eq!(
+        browser.tab_count(),
+        count,
+        "a repeat is not a fresh close press"
+    );
+    browser.keys(cx, "ctrl-shift-cmd-q");
+    assert_eq!(peek(window).expect("open").chosen(), first.chosen());
+    assert_eq!(browser.active(), active);
+
+    browser
+        .visual(cx)
+        .simulate_modifiers_change(gpui::Modifiers::none());
+    browser.redraw(cx);
+    assert!(peek(window).is_none());
+    assert_eq!(Some(&browser.active()), first.chosen());
+    browser.keys(cx, "cmd-w");
+    assert_eq!(browser.tab_count(), count - 1);
+    assert!(
+        browser
+            .state()
+            .tab(first.chosen().unwrap().as_str())
+            .is_none()
+    );
+}
+
+#[gpui::test]
+fn switcher_bindings_take_precedence_over_close_and_commit(cx: &mut TestAppContext) {
+    use crate::sidebar::tab_switcher::peek;
+
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
+    let browser = browser_with_tabs(cx);
+    bind_switcher(&browser, cx, "⌃W", "⌃↩");
+    let window = browser.window.as_str();
+    let count = browser.tab_count();
+    open_with(&browser, cx, "ctrl-w");
+    let first = peek(window).expect("open").index;
+    browser.keys(cx, "ctrl-w");
+    assert_eq!(peek(window).expect("open").index, (first + 1) % count);
+    browser.keys(cx, "ctrl-enter");
+    assert_eq!(peek(window).expect("open").index, first);
+    browser.keys(cx, "ctrl-alt-w");
+    assert_eq!(browser.tab_count(), count);
+    assert_eq!(peek(window).expect("open").index, first);
 }
 
 #[gpui::test]

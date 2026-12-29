@@ -141,11 +141,16 @@ mod tests {
 
     fn notice(manager: Option<PackageManager>) -> UpdateNotice {
         UpdateNotice {
-            title: "Ardia 0.2.99 is available".to_owned(),
             message: "You have Ardia 0.2.51.".to_owned(),
-            release_page: kind::release_page("0.2.99"),
             manager,
-            replaces_open: false,
+            ..kind::offer(
+                &InstallKind::AppImage,
+                PackageManager::Package,
+                RpmRepositories::NONE,
+                "0.2.51",
+                "0.2.99",
+                "0.2.99",
+            )
         }
     }
 

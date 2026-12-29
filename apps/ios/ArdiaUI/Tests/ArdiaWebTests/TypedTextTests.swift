@@ -530,6 +530,138 @@ import WebKit
     #expect(!context.evaluateScript("afterUnload").toBool())
     #expect(!context.evaluateScript("afterPageshow").toBool())
   }
+
+  @Test func `form control baselines stay stable across defaultValue defaultChecked mutations and refocus`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var form = makeForm();
+      var input = form.add(makeInput('text', 'Initial', 'Initial'));
+      fireDoc('focusin', { target: input, isTrusted: true });
+      input.value = 'Initial edited';
+      fireDoc('input', { target: input, isTrusted: true });
+      input.defaultValue = input.value;
+      fireDoc('focusout', { target: input, isTrusted: true });
+      fireDoc('focusin', { target: input, isTrusted: true });
+      fireDoc('focusout', { target: input, isTrusted: true });
+      var textStaysDirtyAfterDefaultSync = posted[posted.length - 1].dirty;
+      input.value = 'Initial';
+      fireDoc('input', { target: input, isTrusted: true });
+      var textClearsOnRevert = posted[posted.length - 1].dirty;
+
+      var resetForm = makeForm();
+      var resetField = resetForm.add(makeInput('text', 'Seed', 'Seed'));
+      fireDoc('focusin', { target: resetField, isTrusted: true });
+      resetField.value = 'Seed changed';
+      fireDoc('input', { target: resetField, isTrusted: true });
+      fireDoc('reset', { target: resetForm, isTrusted: true, defaultPrevented: false });
+      resetField.value = resetField.defaultValue;
+      flushTimers();
+      var resetClearsStableField = posted[posted.length - 1].dirty;
+
+      var check = makeInput('checkbox', '', '');
+      check.checked = true;
+      check.defaultChecked = false;
+      fireDoc('pointerdown', { target: check, isTrusted: true });
+      check.checked = false;
+      fireDoc('change', { target: check, isTrusted: true });
+      var precheckedUncheckDirty = posted[posted.length - 1].dirty;
+      check.defaultChecked = check.checked;
+      fireDoc('pointerdown', { target: check, isTrusted: true });
+      fireDoc('focusout', { target: check, isTrusted: true });
+      var checkboxStaysDirtyAfterDefaultSync = posted[posted.length - 1].dirty;
+      check.checked = true;
+      fireDoc('change', { target: check, isTrusted: true });
+      var checkboxClearsOnRevert = posted[posted.length - 1].dirty;
+
+      var syntheticText = makeInput('text', '', '');
+      syntheticText.value = 'typed without focus';
+      fireDoc('input', { target: syntheticText, isTrusted: true });
+      syntheticText.defaultValue = syntheticText.value;
+      fireDoc('focusout', { target: syntheticText, isTrusted: true });
+      var syntheticTextStaysDirty = posted[posted.length - 1].dirty;
+      syntheticText.value = '';
+      fireDoc('input', { target: syntheticText, isTrusted: true });
+      var syntheticTextClears = posted[posted.length - 1].dirty;
+
+      var syntheticCheck = makeInput('checkbox', '', '');
+      syntheticCheck.checked = true;
+      fireDoc('change', { target: syntheticCheck, isTrusted: true });
+      syntheticCheck.defaultChecked = true;
+      fireDoc('focusout', { target: syntheticCheck, isTrusted: true });
+      var syntheticCheckStaysDirty = posted[posted.length - 1].dirty;
+      syntheticCheck.checked = false;
+      fireDoc('change', { target: syntheticCheck, isTrusted: true });
+      var syntheticCheckClears = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("textStaysDirtyAfterDefaultSync").toBool())
+    #expect(!context.evaluateScript("textClearsOnRevert").toBool())
+    #expect(!context.evaluateScript("resetClearsStableField").toBool())
+    #expect(context.evaluateScript("precheckedUncheckDirty").toBool())
+    #expect(context.evaluateScript("checkboxStaysDirtyAfterDefaultSync").toBool())
+    #expect(!context.evaluateScript("checkboxClearsOnRevert").toBool())
+    #expect(context.evaluateScript("syntheticTextStaysDirty").toBool())
+    #expect(!context.evaluateScript("syntheticTextClears").toBool())
+    #expect(context.evaluateScript("syntheticCheckStaysDirty").toBool())
+    #expect(!context.evaluateScript("syntheticCheckClears").toBool())
+  }
+
+  @Test func `contentEditable preserves meaningful whitespace edits while treating empty fillers as clean`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var word = makeEditable('Hello');
+      fireDoc('focusin', { target: word, isTrusted: true });
+      word.textContent = ' Hello';
+      fireDoc('input', { target: word, isTrusted: true });
+      var leadingSpaceDirty = posted[posted.length - 1].dirty;
+      word.textContent = 'Hello';
+      fireDoc('input', { target: word, isTrusted: true });
+      var leadingSpaceReverted = posted[posted.length - 1].dirty;
+      word.textContent = 'Hello ';
+      fireDoc('input', { target: word, isTrusted: true });
+      var trailingSpaceDirty = posted[posted.length - 1].dirty;
+      word.textContent = 'Hello';
+      fireDoc('input', { target: word, isTrusted: true });
+      var trailingSpaceReverted = posted[posted.length - 1].dirty;
+
+      var phrase = makeEditable('Hello world');
+      fireDoc('focusin', { target: phrase, isTrusted: true });
+      phrase.textContent = 'Hello\\u00a0world';
+      fireDoc('input', { target: phrase, isTrusted: true });
+      var nbspEditDirty = posted[posted.length - 1].dirty;
+      phrase.textContent = 'Hello world';
+      fireDoc('input', { target: phrase, isTrusted: true });
+      var nbspEditReverted = posted[posted.length - 1].dirty;
+
+      var emptyEditor = makeEditable('');
+      fireDoc('focusin', { target: emptyEditor, isTrusted: true });
+      emptyEditor.textContent = 'Draft';
+      fireDoc('input', { target: emptyEditor, isTrusted: true });
+      emptyEditor.textContent = '\\n';
+      fireDoc('input', { target: emptyEditor, isTrusted: true });
+      var clearedToBreakClean = posted[posted.length - 1].dirty;
+      emptyEditor.textContent = 'Draft';
+      fireDoc('input', { target: emptyEditor, isTrusted: true });
+      emptyEditor.textContent = '\\u00a0';
+      fireDoc('input', { target: emptyEditor, isTrusted: true });
+      var clearedToNbspClean = posted[posted.length - 1].dirty;
+      emptyEditor.textContent = 'Draft';
+      fireDoc('input', { target: emptyEditor, isTrusted: true });
+      emptyEditor.textContent = '\\u200b';
+      fireDoc('input', { target: emptyEditor, isTrusted: true });
+      var clearedToZwspClean = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("leadingSpaceDirty").toBool())
+    #expect(!context.evaluateScript("leadingSpaceReverted").toBool())
+    #expect(context.evaluateScript("trailingSpaceDirty").toBool())
+    #expect(!context.evaluateScript("trailingSpaceReverted").toBool())
+    #expect(context.evaluateScript("nbspEditDirty").toBool())
+    #expect(!context.evaluateScript("nbspEditReverted").toBool())
+    #expect(!context.evaluateScript("clearedToBreakClean").toBool())
+    #expect(!context.evaluateScript("clearedToNbspClean").toBool())
+    #expect(!context.evaluateScript("clearedToZwspClean").toBool())
+  }
 }
 #endif
 

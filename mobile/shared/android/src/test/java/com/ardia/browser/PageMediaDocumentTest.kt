@@ -440,6 +440,148 @@ class PageMediaDocumentTest {
     }
 
     @Test
+    fun capacityBlockedPendingJoinsStayQueuedUntilRestoredFramesRetire() {
+        val browser = Browser()
+        val top = Any()
+        fun docId(number: Int) = number.toString(16).padStart(32, '0')
+        val relayPattern = Regex("""__ardiaRelayMediaDocument\?\.\('([a-f0-9]{32})', '([^']*)'\)""")
+
+        fun latestNonces(): Map<String, String> {
+            val found = LinkedHashMap<String, String>()
+            for (script in browser.scripts) {
+                for (match in relayPattern.findAll(script)) {
+                    val nonce = match.groupValues[2]
+                    if (nonce.isNotEmpty()) found[match.groupValues[1]] = nonce
+                }
+            }
+            return found
+        }
+
+        browser.start()
+        browser.commit(top)
+
+        val restoredFrames = List(PageMediaDocument.MAX_FRAMES) { Any() }
+        val docToFrame = LinkedHashMap<String, Any>()
+        restoredFrames.forEachIndexed { index, frame ->
+            val id = docId(index + 1)
+            docToFrame[id] = frame
+            browser.join(frame, id)
+        }
+        repeat(PageMediaDocument.MAX_FRAMES / PageMediaDocument.BATCH_SIZE + 2) {
+            browser.advance()
+            for ((doc, nonce) in latestNonces()) {
+                val frame = docToFrame[doc] ?: continue
+                if (!browser.document.admits(frame)) browser.proveFrame(frame, nonce)
+            }
+        }
+        assertTrue(restoredFrames.all { browser.document.admits(it) })
+
+        val pendingFirst = Any()
+        val pendingLeaving = Any()
+        val pendingGone = Any()
+        val pendingSecond = Any()
+        val pendingDoc1 = docId(1_001)
+        val pendingDoc2 = docId(1_002)
+        val pendingDoc3 = docId(1_003)
+        val pendingDoc4 = docId(1_004)
+
+        browser.start()
+        browser.join(pendingFirst, pendingDoc1)
+        browser.join(pendingLeaving, pendingDoc2)
+        browser.join(pendingGone, pendingDoc3)
+        browser.join(pendingSecond, pendingDoc4)
+
+        browser.stop()
+        assertFalse(browser.document.admits(pendingFirst))
+        assertFalse(browser.document.admits(pendingLeaving))
+        assertFalse(browser.document.admits(pendingGone))
+        assertFalse(browser.document.admits(pendingSecond))
+        assertFalse(latestNonces().containsKey(pendingDoc1))
+
+        browser.document.heard(pendingLeaving, false, "ardiaMediaDocument:leave:$pendingDoc2")
+        browser.document.heard(top, true, "ardiaMediaDocument:gone:$pendingDoc3")
+
+        val staleFrame = restoredFrames[0]
+        val staleDoc = docId(1)
+        var inspectedScripts = browser.scripts.size
+        var promotedNonce1: String? = null
+        repeat(40) {
+            if (promotedNonce1 != null) return@repeat
+            browser.advance()
+            val newScripts = browser.scripts.subList(inspectedScripts, browser.scripts.size)
+            inspectedScripts = browser.scripts.size
+            for (script in newScripts) {
+                for (match in relayPattern.findAll(script)) {
+                    val doc = match.groupValues[1]
+                    val nonce = match.groupValues[2]
+                    if (doc == pendingDoc1 && nonce.isNotEmpty()) {
+                        promotedNonce1 = nonce
+                    } else if (doc != staleDoc && nonce.isNotEmpty()) {
+                        docToFrame[doc]?.let { browser.proveFrame(it, nonce) }
+                    }
+                }
+            }
+        }
+
+        assertFalse(browser.document.admits(staleFrame))
+        assertTrue(promotedNonce1 != null)
+        browser.proveFrame(pendingFirst, checkNotNull(promotedNonce1))
+        assertTrue(browser.document.admits(pendingFirst))
+        browser.document.heard(pendingFirst, false, "typedText:1")
+        var typedTextNonce: String? = null
+        repeat(20) {
+            if (typedTextNonce != null) return@repeat
+            browser.advance()
+            val newScripts = browser.scripts.subList(inspectedScripts, browser.scripts.size)
+            inspectedScripts = browser.scripts.size
+            for (script in newScripts) {
+                for (match in relayPattern.findAll(script)) {
+                    val doc = match.groupValues[1]
+                    val nonce = match.groupValues[2]
+                    if (doc == pendingDoc1 && nonce.isNotEmpty()) {
+                        typedTextNonce = nonce
+                    } else if (doc != staleDoc && nonce.isNotEmpty()) {
+                        docToFrame[doc]?.let { browser.proveFrame(it, nonce) }
+                    }
+                }
+            }
+        }
+        browser.proveFrame(pendingFirst, checkNotNull(typedTextNonce))
+        assertTrue(browser.typedText.hasTypedText)
+
+        assertFalse(latestNonces().containsKey(pendingDoc2))
+        assertFalse(latestNonces().containsKey(pendingDoc3))
+        assertFalse(browser.document.admits(pendingSecond))
+
+        browser.document.heard(top, true, "ardiaMediaDocument:gone:${docId(2)}")
+        assertFalse(browser.document.admits(restoredFrames[1]))
+        var promotedNonce4: String? = null
+        repeat(20) {
+            if (promotedNonce4 != null) return@repeat
+            browser.advance()
+            val newScripts = browser.scripts.subList(inspectedScripts, browser.scripts.size)
+            inspectedScripts = browser.scripts.size
+            for (script in newScripts) {
+                for (match in relayPattern.findAll(script)) {
+                    val doc = match.groupValues[1]
+                    val nonce = match.groupValues[2]
+                    if (doc == pendingDoc4 && nonce.isNotEmpty()) {
+                        promotedNonce4 = nonce
+                    } else if (doc != staleDoc && nonce.isNotEmpty()) {
+                        docToFrame[doc]?.let { browser.proveFrame(it, nonce) }
+                    }
+                }
+            }
+        }
+        assertTrue(promotedNonce4 != null)
+        browser.proveFrame(pendingSecond, checkNotNull(promotedNonce4))
+        assertTrue(browser.document.admits(pendingSecond))
+        assertFalse(browser.document.admits(pendingLeaving))
+        assertFalse(browser.document.admits(pendingGone))
+        assertEquals(1, browser.mostPendingWakes)
+    }
+
+    @Test
     fun aRestoredDocumentCanUseItsOriginalProxyAndFrameToken() {
         val browser = Browser()
         val restored = Any()

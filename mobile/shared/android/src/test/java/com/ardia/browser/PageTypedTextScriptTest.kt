@@ -2,6 +2,7 @@ package com.ardia.browser
 
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -339,6 +340,107 @@ seen.overflowClearedByNonPersistedPagehide = posted[posted.length - 1];
 fireWin("pageshow", { persisted: true });
 seen.overflowDoesNotReassertAfterUnload = posted[posted.length - 1];
 
+const stableForm = makeForm();
+const stableInput = stableForm.add(makeInput("text", "Initial", "Initial"));
+fireDoc("focusin", { target: stableInput, isTrusted: true });
+stableInput.value = "Initial edited";
+fireDoc("input", { target: stableInput, isTrusted: true });
+stableInput.defaultValue = stableInput.value;
+fireDoc("focusout", { target: stableInput, isTrusted: true });
+fireDoc("focusin", { target: stableInput, isTrusted: true });
+fireDoc("focusout", { target: stableInput, isTrusted: true });
+seen.stableTextStaysDirtyAfterDefaultSync = posted[posted.length - 1];
+stableInput.value = "Initial";
+fireDoc("input", { target: stableInput, isTrusted: true });
+seen.stableTextClearsOnRevert = posted[posted.length - 1];
+
+const stableResetForm = makeForm();
+const stableResetField = stableResetForm.add(makeInput("text", "Seed", "Seed"));
+fireDoc("focusin", { target: stableResetField, isTrusted: true });
+stableResetField.value = "Seed changed";
+fireDoc("input", { target: stableResetField, isTrusted: true });
+fireDoc("reset", { target: stableResetForm, isTrusted: true, defaultPrevented: false });
+stableResetField.value = stableResetField.defaultValue;
+flushTimers();
+seen.stableResetClears = posted[posted.length - 1];
+
+const stableCheck = makeInput("checkbox");
+stableCheck.checked = true;
+stableCheck.defaultChecked = false;
+fireDoc("pointerdown", { target: stableCheck, isTrusted: true });
+stableCheck.checked = false;
+fireDoc("change", { target: stableCheck, isTrusted: true });
+seen.precheckedUncheckDirty = posted[posted.length - 1];
+stableCheck.defaultChecked = stableCheck.checked;
+fireDoc("pointerdown", { target: stableCheck, isTrusted: true });
+fireDoc("focusout", { target: stableCheck, isTrusted: true });
+seen.stableCheckStaysDirtyAfterDefaultSync = posted[posted.length - 1];
+stableCheck.checked = true;
+fireDoc("change", { target: stableCheck, isTrusted: true });
+seen.stableCheckClearsOnRevert = posted[posted.length - 1];
+
+const syntheticText = makeInput("text");
+syntheticText.value = "typed without focus";
+fireDoc("input", { target: syntheticText, isTrusted: true });
+syntheticText.defaultValue = syntheticText.value;
+fireDoc("focusout", { target: syntheticText, isTrusted: true });
+seen.syntheticTextStaysDirty = posted[posted.length - 1];
+syntheticText.value = "";
+fireDoc("input", { target: syntheticText, isTrusted: true });
+seen.syntheticTextClears = posted[posted.length - 1];
+
+const syntheticCheck = makeInput("checkbox");
+syntheticCheck.checked = true;
+fireDoc("change", { target: syntheticCheck, isTrusted: true });
+syntheticCheck.defaultChecked = true;
+fireDoc("focusout", { target: syntheticCheck, isTrusted: true });
+seen.syntheticCheckStaysDirty = posted[posted.length - 1];
+syntheticCheck.checked = false;
+fireDoc("change", { target: syntheticCheck, isTrusted: true });
+seen.syntheticCheckClears = posted[posted.length - 1];
+
+const wsWord = makeEditable("Hello");
+fireDoc("focusin", { target: wsWord, isTrusted: true });
+wsWord.textContent = " Hello";
+fireDoc("input", { target: wsWord, isTrusted: true });
+seen.editableLeadingSpaceDirty = posted[posted.length - 1];
+wsWord.textContent = "Hello";
+fireDoc("input", { target: wsWord, isTrusted: true });
+seen.editableLeadingSpaceReverted = posted[posted.length - 1];
+wsWord.textContent = "Hello ";
+fireDoc("input", { target: wsWord, isTrusted: true });
+seen.editableTrailingSpaceDirty = posted[posted.length - 1];
+wsWord.textContent = "Hello";
+fireDoc("input", { target: wsWord, isTrusted: true });
+seen.editableTrailingSpaceReverted = posted[posted.length - 1];
+
+const wsPhrase = makeEditable("Hello world");
+fireDoc("focusin", { target: wsPhrase, isTrusted: true });
+wsPhrase.textContent = "Hello\u00a0world";
+fireDoc("input", { target: wsPhrase, isTrusted: true });
+seen.editableNbspEditDirty = posted[posted.length - 1];
+wsPhrase.textContent = "Hello world";
+fireDoc("input", { target: wsPhrase, isTrusted: true });
+seen.editableNbspEditReverted = posted[posted.length - 1];
+
+const wsEmpty = makeEditable("");
+fireDoc("focusin", { target: wsEmpty, isTrusted: true });
+wsEmpty.textContent = "Draft";
+fireDoc("input", { target: wsEmpty, isTrusted: true });
+wsEmpty.textContent = "\n";
+fireDoc("input", { target: wsEmpty, isTrusted: true });
+seen.editableClearedToBreakClean = posted[posted.length - 1];
+wsEmpty.textContent = "Draft";
+fireDoc("input", { target: wsEmpty, isTrusted: true });
+wsEmpty.textContent = "\u00a0";
+fireDoc("input", { target: wsEmpty, isTrusted: true });
+seen.editableClearedToNbspClean = posted[posted.length - 1];
+wsEmpty.textContent = "Draft";
+fireDoc("input", { target: wsEmpty, isTrusted: true });
+wsEmpty.textContent = "\u200b";
+fireDoc("input", { target: wsEmpty, isTrusted: true });
+seen.editableClearedToZwspClean = posted[posted.length - 1];
+
 seen.onlyBooleansPosted = posted.every((entry) => entry === "typedText:1" || entry === "typedText:0");
 console.log(JSON.stringify(seen));
 """.trimIndent()
@@ -351,10 +453,22 @@ console.log(JSON.stringify(seen));
                 val script = File(folder, "script.js").apply { writeText(PageTypedText.script) }
                 val drive = File(folder, "drive.js").apply { writeText(driver) }
                 val process = ProcessBuilder("node", drive.absolutePath, script.absolutePath).redirectErrorStream(true).start()
-                val output = process.inputStream.bufferedReader().readText()
-                assertTrue("node finished", process.waitFor(30, TimeUnit.SECONDS))
-                assertEquals(output, 0, process.exitValue())
-                seen = JSONObject(output.trim().lines().last())
+                val output = AtomicReference("")
+                val reader = Thread {
+                    runCatching {
+                        process.inputStream.bufferedReader().use { output.set(it.readText()) }
+                    }
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+                val finished = process.waitFor(30, TimeUnit.SECONDS)
+                if (!finished) process.destroyForcibly()
+                reader.join(2_000)
+                val text = output.get()
+                assertTrue("node finished: $text", finished)
+                assertEquals(text, 0, process.exitValue())
+                seen = JSONObject(text.trim().lines().last())
             } finally {
                 folder.deleteRecursively()
             }
@@ -429,5 +543,32 @@ console.log(JSON.stringify(seen));
         assertEquals("typedText:1", seen.getString("pageshowPersistedRestores"))
         assertEquals("typedText:0", seen.getString("pagehideNonPersistedClears"))
         assertTrue(seen.getBoolean("onlyBooleansPosted"))
+    }
+
+    @Test
+    fun formControlBaselinesStayStableAcrossDefaultMutationsAndRefocus() {
+        assertEquals("typedText:1", seen.getString("stableTextStaysDirtyAfterDefaultSync"))
+        assertEquals("typedText:0", seen.getString("stableTextClearsOnRevert"))
+        assertEquals("typedText:0", seen.getString("stableResetClears"))
+        assertEquals("typedText:1", seen.getString("precheckedUncheckDirty"))
+        assertEquals("typedText:1", seen.getString("stableCheckStaysDirtyAfterDefaultSync"))
+        assertEquals("typedText:0", seen.getString("stableCheckClearsOnRevert"))
+        assertEquals("typedText:1", seen.getString("syntheticTextStaysDirty"))
+        assertEquals("typedText:0", seen.getString("syntheticTextClears"))
+        assertEquals("typedText:1", seen.getString("syntheticCheckStaysDirty"))
+        assertEquals("typedText:0", seen.getString("syntheticCheckClears"))
+    }
+
+    @Test
+    fun contentEditablePreservesMeaningfulWhitespaceEditsWhileTreatingEmptyFillersAsClean() {
+        assertEquals("typedText:1", seen.getString("editableLeadingSpaceDirty"))
+        assertEquals("typedText:0", seen.getString("editableLeadingSpaceReverted"))
+        assertEquals("typedText:1", seen.getString("editableTrailingSpaceDirty"))
+        assertEquals("typedText:0", seen.getString("editableTrailingSpaceReverted"))
+        assertEquals("typedText:1", seen.getString("editableNbspEditDirty"))
+        assertEquals("typedText:0", seen.getString("editableNbspEditReverted"))
+        assertEquals("typedText:0", seen.getString("editableClearedToBreakClean"))
+        assertEquals("typedText:0", seen.getString("editableClearedToNbspClean"))
+        assertEquals("typedText:0", seen.getString("editableClearedToZwspClean"))
     }
 }

@@ -18,11 +18,17 @@ nonisolated public enum TypedTextScript {
     const MAX_TRACKED = 256;
     const tracked = new Set();
     const baselines = new WeakMap();
+    const controlBaselines = new WeakMap();
     const selectBaselines = new WeakMap();
     let overflowed = false;
     let said = false;
     const isElement = (node) => !!node && node.nodeType === 1;
     const tagOf = (el) => String(el.tagName || '').toUpperCase();
+    const isCheckable = (el) => {
+      if (tagOf(el) !== 'INPUT') { return false; }
+      const type = String(el.type || 'text').toLowerCase();
+      return type === 'checkbox' || type === 'radio';
+    };
     const isEligibleFormControl = (el) => {
       if (!isElement(el)) { return false; }
       const tag = tagOf(el);
@@ -35,10 +41,7 @@ nonisolated public enum TypedTextScript {
       if (!isEligibleFormControl(el) || el.disabled) { return false; }
       const tag = tagOf(el);
       if (tag === 'TEXTAREA') { return !el.readOnly; }
-      if (tag === 'INPUT') {
-        const type = String(el.type || 'text').toLowerCase();
-        if (type !== 'checkbox' && type !== 'radio' && el.readOnly) { return false; }
-      }
+      if (tag === 'INPUT' && !isCheckable(el) && el.readOnly) { return false; }
       return true;
     };
     const editableRoot = (node) => {
@@ -53,11 +56,46 @@ nonisolated public enum TypedTextScript {
       if (isEditableFormField(node)) { return node; }
       return editableRoot(node);
     };
+    const checkableOf = (node) => {
+      const direct = resolveTarget(node);
+      if (direct && isCheckable(direct)) { return direct; }
+      const el = node && node.nodeType === 3 ? node.parentElement : node;
+      if (isElement(el) && typeof el.closest === 'function') {
+        const label = el.closest('label');
+        const control = label && label.control ? resolveTarget(label.control) : null;
+        if (control && isCheckable(control)) { return control; }
+      }
+      return null;
+    };
     const targetOf = (event) => {
       const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
       return (path && path.length > 0 ? path[0] : event.target) || null;
     };
-    const normalizedText = (el) => String(el.textContent || '').replace(/[\u00a0\u200b]/g, ' ').trim();
+    const editableText = (el) => {
+      const raw = String(el.textContent || '').replace(/\u200b/g, '');
+      return raw.replace(/[\u00a0\s]/g, '').length === 0 ? '' : raw;
+    };
+    const rememberControlBaseline = (target) => {
+      if (isCheckable(target)) {
+        if (!controlBaselines.has(target)) {
+          controlBaselines.set(target, Boolean(target.checked));
+        }
+        if (String(target.type || '').toLowerCase() === 'radio' && target.name) {
+          const root = target.form || (typeof target.getRootNode === 'function' ? target.getRootNode() : document);
+          if (root && typeof root.querySelectorAll === 'function') {
+            for (const mate of root.querySelectorAll('input[type="radio"]')) {
+              if (mate.name === target.name && (mate.form || null) === (target.form || null) && !controlBaselines.has(mate)) {
+                controlBaselines.set(mate, Boolean(mate.checked));
+              }
+            }
+          }
+        }
+        return;
+      }
+      if (!controlBaselines.has(target)) {
+        controlBaselines.set(target, String(target.value || ''));
+      }
+    };
     const isOptionDisabled = (opt) => {
       if (!opt || opt.disabled) { return true; }
       const parent = opt.parentElement || opt.parentNode;
@@ -87,15 +125,16 @@ nonisolated public enum TypedTextScript {
       if (isEligibleFormControl(el)) {
         const tag = tagOf(el);
         if (tag === 'SELECT') { return isSelectDirty(el); }
-        if (tag === 'INPUT') {
-          const type = String(el.type || 'text').toLowerCase();
-          if (type === 'checkbox' || type === 'radio') { return Boolean(el.checked) !== Boolean(el.defaultChecked); }
+        if (isCheckable(el)) {
+          if (!controlBaselines.has(el)) { controlBaselines.set(el, Boolean(el.defaultChecked)); }
+          return Boolean(el.checked) !== controlBaselines.get(el);
         }
-        return String(el.value || '') !== String(el.defaultValue || '');
+        if (!controlBaselines.has(el)) { controlBaselines.set(el, String(el.defaultValue || '')); }
+        return String(el.value || '') !== controlBaselines.get(el);
       }
       if (el.isContentEditable || baselines.has(el)) {
         const initial = baselines.has(el) ? baselines.get(el) : '';
-        return normalizedText(el) !== initial;
+        return editableText(el) !== initial;
       }
       return false;
     };
@@ -111,16 +150,21 @@ nonisolated public enum TypedTextScript {
       said = dirty;
       post(dirty);
     };
-    const rememberBaseline = (event, requireTrusted) => {
+    const rememberBaseline = (event, requireTrusted, checkableOnly) => {
       if (requireTrusted && !event.isTrusted) { return; }
-      const target = resolveTarget(targetOf(event));
+      const node = targetOf(event);
+      const target = checkableOnly ? checkableOf(node) : resolveTarget(node);
       if (!target) { return; }
       if (tagOf(target) === 'SELECT') {
         ensureSelectBaseline(target);
         return;
       }
+      if (isEligibleFormControl(target)) {
+        rememberControlBaseline(target);
+        return;
+      }
       if (target.isContentEditable && !baselines.has(target)) {
-        baselines.set(target, normalizedText(target));
+        baselines.set(target, editableText(target));
       }
     };
     const edited = (event) => {
@@ -138,8 +182,9 @@ nonisolated public enum TypedTextScript {
       }
       report();
     };
-    document.addEventListener('focusin', (event) => rememberBaseline(event, false), true);
-    document.addEventListener('beforeinput', (event) => rememberBaseline(event, true), true);
+    document.addEventListener('focusin', (event) => rememberBaseline(event, false, false), true);
+    document.addEventListener('beforeinput', (event) => rememberBaseline(event, true, false), true);
+    document.addEventListener('pointerdown', (event) => rememberBaseline(event, true, true), true);
     document.addEventListener('input', edited, true);
     document.addEventListener('change', edited, true);
     document.addEventListener('focusout', () => { if (tracked.size > 0 || overflowed) { report(); } }, true);

@@ -331,7 +331,7 @@ impl SettingsWindowView {
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
             cx.subscribe_in(&container_name, window, Self::on_container_name),
             cx.subscribe_in(&site_input, window, Self::on_site_input),
-            cx.observe_window_appearance(window, |this, window, cx| {
+            crate::look::follow_system(window, cx, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),
             cx.observe_global_in::<gpui::HotReloadGeneration>(window, |this, window, cx| {
@@ -361,9 +361,6 @@ impl SettingsWindowView {
                     this.dns_action("read", cx);
                     this.recheck(this.sub.detail.as_ref());
                 }
-                this.sync(Topics::ALL, window, cx)
-            }),
-            cx.observe_global_in::<crate::look::DisplayOptions>(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),
             cx.observe_global_in::<SettingsDestination>(window, |this, window, cx| {

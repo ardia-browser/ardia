@@ -831,19 +831,35 @@ fn an_extension_dragged_in_the_revealed_sidebar_field_drops_where_it_was_aimed(
     let from = browser.drawn(cx, "toolbar-action:b").center();
     let to = browser.drawn(cx, "toolbar-action:a").center();
     let _ = sharing.taken();
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
-    for step in 1..=8 {
-        let x = from.x + (to.x - from.x) * (step as f32 / 8.0);
-        let at = gpui::point(x, from.y);
-        visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), Modifiers::none());
-    }
-    visual.run_until_parked();
-    browser.redraw(cx);
+    let drag = |cx: &mut TestAppContext, to: gpui::Point<gpui::Pixels>| {
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+        for step in 1..=8 {
+            let t = step as f32 / 8.0;
+            let at = gpui::point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), Modifiers::none());
+        }
+        visual.run_until_parked();
+        browser.redraw(cx);
+    };
+    drag(cx, to);
     assert_eq!(browser.drawn(cx, "sidebar-field-extensions"), row);
     assert!(browser.bounds(cx, "field-site-trailing").is_some());
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
+
+    point_at(&browser, cx, "arc-address-actions");
+    let page = gpui::point(from.x + gpui::px(300.0), from.y + gpui::px(200.0));
+    drag(cx, page);
+    assert!(browser.bounds(cx, "field-site-trailing").is_some());
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(page, gpui::MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "field-site-trailing").is_none(),
+        "a drag that ends with another button lets go of the buttons"
+    );
 }

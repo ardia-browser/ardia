@@ -7,6 +7,10 @@ use super::gates::Gates;
 use super::registry::{Began, COOLDOWN_NS, Registry, SESSION_CAP, SLOTS};
 use super::*;
 
+#[allow(dead_code, clippy::duplicate_mod)]
+#[path = "../stuck_note/tests/links.rs"]
+#[cfg_attr(windows, path = "../stuck_note/tests/windows.rs")]
+mod links;
 mod walk;
 
 const MS: u64 = 1_000_000;
@@ -751,21 +755,6 @@ fn a_stall_reports_its_flags_as_a_number_that_every_flag_fits_in() {
     );
 }
 
-#[cfg(unix)]
-fn make_symlink(target: &Path, link: &Path) -> bool {
-    std::os::unix::fs::symlink(target, link).expect("symlink created");
-    true
-}
-
-#[cfg(windows)]
-fn make_symlink(target: &Path, link: &Path) -> bool {
-    match std::os::windows::fs::symlink_file(target, link) {
-        Ok(()) => true,
-        Err(error) if error.raw_os_error() == Some(1314) => false,
-        Err(error) => panic!("symlink creation failed: {error}"),
-    }
-}
-
 #[test]
 fn exit_marker_parser_rejects_bad_flags_trailing_tokens_and_oversized_input() {
     for bad in [
@@ -800,8 +789,7 @@ fn exit_marker_file_refuses_symlinks_caps_reads_and_restricts_mode() {
     let marker = frustration::exit_marker(50_000, true, "epoch").unwrap();
 
     write_exit_marker_file(&path, &marker).expect("marker written");
-    #[cfg(unix)]
-    {
+    if ardia_fs::fs_modes::KEEPS_EXECUTE_BITS {
         let meta = std::fs::symlink_metadata(&path).unwrap();
         assert_eq!(ardia_fs::fs_modes::mode_of(&meta) & 0o777, 0o600);
     }
@@ -832,18 +820,23 @@ fn exit_marker_file_refuses_symlinks_caps_reads_and_restricts_mode() {
 
     let outside = dir.path().join("outside");
     std::fs::write(&outside, &marker).unwrap();
-    if make_symlink(&outside, &path) {
+    let linked = links::link(&outside, &path);
+    if ardia_fs::fs_modes::KEEPS_EXECUTE_BITS {
+        assert!(linked, "symlink created on unix");
+    }
+    if linked {
         assert_eq!(read_exit_marker_file(&path, 55_000), None);
         assert!(std::fs::symlink_metadata(&path).is_err());
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), marker);
 
-        assert!(make_symlink(&outside, &path));
+        assert!(links::link(&outside, &path));
         let fresh = frustration::exit_marker(60_000, false, "next").unwrap();
         write_exit_marker_file(&path, &fresh).expect("symlink replaced with regular file");
         let meta = std::fs::symlink_metadata(&path).unwrap();
         assert!(meta.file_type().is_file());
-        #[cfg(unix)]
-        assert_eq!(ardia_fs::fs_modes::mode_of(&meta) & 0o777, 0o600);
+        if ardia_fs::fs_modes::KEEPS_EXECUTE_BITS {
+            assert_eq!(ardia_fs::fs_modes::mode_of(&meta) & 0o777, 0o600);
+        }
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), marker);
         assert_eq!(
             read_exit_marker_file(&path, 61_000),

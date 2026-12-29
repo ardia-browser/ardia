@@ -55,14 +55,11 @@ impl Frame {
     fn join(&mut self, items: &[Item], open: f32) {
         let depth = (self.level + 1) as f32;
         let joins = |item: &Item| {
-            if item.depth < depth {
-                return 0.0;
-            }
             let shown = if item.member.kept { open } else { 1.0 };
-            (1.0 - (item.depth - depth)).max(0.0) * item.member.joins * item.visibility * shown
+            let near = (1.0 - (item.depth - depth).abs()).max(0.0);
+            near * item.member.joins * item.visibility * shown
         };
-        let rows = items[self.range.clone()].iter();
-        self.joins = rows.map(|item| joins(item) * self.opacity).collect();
+        self.joins = items[self.range.clone()].iter().map(joins).collect();
     }
 
     fn background(self, window: &str, tops: &[f32], open: f32) -> Option<AnyElement> {
@@ -280,7 +277,7 @@ impl Item {
         if inset <= 0.0 {
             return member;
         }
-        member.joins *= (1.0 - inset).max(0.0);
+        member.joins *= 1.0 - open * self.depth.min(1.0);
         let gap = sidebar::row_gap();
         member.height = (member.height + gap) * self.visibility - gap;
         member.element = div()

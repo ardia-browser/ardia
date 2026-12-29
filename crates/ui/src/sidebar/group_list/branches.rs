@@ -4,7 +4,7 @@ use state::settings::FolderStyle;
 use theme::layout::sidebar;
 
 use super::*;
-use crate::sidebar::{drag, drag_motion, row_look};
+use crate::sidebar::{drag, drag_motion, live_folders, row_look};
 
 #[cfg(test)]
 thread_local! {
@@ -162,34 +162,32 @@ pub(super) fn header_end(
     over: Option<AnyElement>,
 ) -> AnyElement {
     let count = label.as_ref().and_then(|_| closed_count(c, group));
-    let (swapped, kept) = if over.is_some() {
-        (count, None)
-    } else {
-        (None, count)
-    };
-    let swap = crate::sidebar::live_folders::HoverSwap {
+    let stays = count.is_some() && over.is_none();
+    let rest = label.map(|label| {
+        div()
+            .flex()
+            .items_center()
+            .child(label)
+            .children(count)
+            .into_any_element()
+    });
+    if stays {
+        return div()
+            .flex_none()
+            .min_w(px(live_folders::SLOT))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_end()
+            .children(rest)
+            .into_any_element();
+    }
+    live_folders::HoverSwap {
         key: header_hover_key(group.id.as_str()),
-        rest: label.map(|label| {
-            div()
-                .flex()
-                .items_center()
-                .child(label)
-                .children(swapped)
-                .into_any_element()
-        }),
+        rest,
         over,
-    };
-    let Some(count) = kept else {
-        return swap.into_any_element();
-    };
-    div()
-        .flex_none()
-        .h_full()
-        .flex()
-        .items_center()
-        .child(swap)
-        .child(count)
-        .into_any_element()
+    }
+    .into_any_element()
 }
 
 fn closed_count(c: &Chrome, group: &TabGroup) -> Option<AnyElement> {
@@ -236,10 +234,14 @@ pub(super) fn joints(
             center,
         });
         let shown = if member.kept { 1.0 } else { share.min(open) };
-        holds.push((y, joins * shown));
+        holds.push((y, member.kept, joins * shown));
     }
     let mut trunk: Vec<(f32, f32)> = Vec::new();
-    for (y, strength) in holds.into_iter().rev() {
+    let (mut kept, mut fading) = (0.0_f32, 0.0_f32);
+    for (y, is_kept, strength) in holds.into_iter().rev() {
+        let strongest = if is_kept { &mut kept } else { &mut fading };
+        *strongest = strongest.max(strength);
+        let strength = (kept + fading).min(1.0);
         if strength > trunk.last().map_or(0.0, |(_, below)| *below) {
             trunk.push((y, strength));
         }
@@ -318,7 +320,10 @@ impl Branches {
     ) -> Option<AnyElement> {
         let (top, bottom) = (*tops.first()?, *tops.last()?);
         let steps: Vec<f32> = tops.windows(2).map(|pair| pair[1] - pair[0]).collect();
-        let joints = joints(members, joins, &steps, shares, open);
+        let mut joints = joints(members, joins, &steps, shares, open);
+        for (_, strength) in &mut joints.trunk {
+            *strength = strength.min(open);
+        }
         let head = (sidebar::GROUP_BORDER + self.stub_top).min(*steps.first()?);
         (!joints.ends.is_empty()).then(|| {
             self.canvas(joints, -head, None)
@@ -491,7 +496,7 @@ mod tests {
                 below.map_or(0.0, |(_, strength)| *strength)
             };
             assert_eq!(strength(row * open + row / 2.0), 1.0 - open);
-            assert_eq!(strength(0.0), f32::max(open, 1.0 - open));
+            assert_eq!(strength(0.0), 1.0, "above the nested header at {open}");
         }
     }
 

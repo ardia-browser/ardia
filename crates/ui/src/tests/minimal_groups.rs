@@ -152,9 +152,29 @@ fn a_custom_icon_stands_in_for_the_dot(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_nested_tab_never_loses_its_branch_while_the_outer_group_folds(cx: &mut TestAppContext) {
+    assert_a_folding_group_keeps_the_branch(cx, false);
+}
+
+#[gpui::test]
+fn a_tab_two_groups_down_never_loses_its_branch_either(cx: &mut TestAppContext) {
+    assert_a_folding_group_keeps_the_branch(cx, true);
+}
+
+fn assert_a_folding_group_keeps_the_branch(cx: &mut TestAppContext, deeper: bool) {
     let _clock = SteppedClock::start();
     let nested = minimal(cx, Active::Inner);
     let active = nested.browser.active();
+    if deeper {
+        let rows = nested.tabs[4..6].to_vec();
+        nested.browser.group_tabs(cx, rows, "Deep", false);
+        let state = nested.browser.state();
+        let deep = state.group_of(active.as_str()).expect("a group");
+        assert_eq!(
+            state.groups[&deep.id].parent_id.as_ref(),
+            Some(&nested.inner)
+        );
+        settle(&nested, cx);
+    }
     let mut partly = 0;
     for collapsed in [true, false] {
         set_folded(&nested.browser, cx, &nested.outer, collapsed);

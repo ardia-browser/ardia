@@ -2763,6 +2763,7 @@ NSDictionary *ProfileInfo(ArdiaCoreProfile *profile) {
     @"addressesAutofilled" : @(profile.addressesAutofilled),
     @"cardsAutofilled" : @(profile.cardsAutofilled),
     @"preloadPages" : @(profile.preloadPages),
+    @"passkeysInICloudKeychain" : @(profile.passkeysInICloudKeychain),
   };
 }
 
@@ -2789,6 +2790,7 @@ NSDictionary<NSString *, ProfileOp> *ProfileOps() {
         else if ([flag isEqualToString:@"addressesAutofilled"]) profile.addressesAutofilled = on;
         else if ([flag isEqualToString:@"cardsAutofilled"]) profile.cardsAutofilled = on;
         else if ([flag isEqualToString:@"preloadPages"]) profile.preloadPages = on;
+        else if ([flag isEqualToString:@"passkeysInICloudKeychain"]) profile.passkeysInICloudKeychain = on;
         else Bad(@"unknown profile flag");
         return nil;
       },

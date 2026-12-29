@@ -22,6 +22,7 @@
 #include "chrome/browser/preloading/preloading_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/common/pref_names.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
@@ -248,6 +249,14 @@ bool IsProfileDeleting(const Profile* profile) {
                                   ? prefetch::PreloadPagesState::kStandardPreloading
                                   : prefetch::PreloadPagesState::kNoPreloading);
   }
+}
+
+- (BOOL)passkeysInICloudKeychain {
+  return BoolPref(_profile.get(), prefs::kCreatePasskeysInICloudKeychain);
+}
+
+- (void)setPasskeysInICloudKeychain:(BOOL)enabled {
+  SetBoolPref(_profile.get(), prefs::kCreatePasskeysInICloudKeychain, enabled);
 }
 
 - (void)clearContainer:(NSString*)container

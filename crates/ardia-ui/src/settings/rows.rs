@@ -379,8 +379,8 @@ impl Row {
 }
 
 use super::platform_rows::{
-    ADDRESS_BAR_ACTION, APP_LINKS, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK, PIP_CAPTIONS,
-    VIDEO_UPSCALING,
+    ADDRESS_BAR_ACTION, APP_LINKS, AUTO_UPDATE_EXPLAINS, ICLOUD_KEYCHAIN_PASSKEYS, MIDDLE_CLICK,
+    PIP_CAPTIONS, VIDEO_UPSCALING,
 };
 pub use super::platform_rows::{
     APP_ICON_PLACES, AUTO_UPDATE_TITLE, DesktopCapabilities, keys_for, shown_keys,
@@ -785,6 +785,10 @@ pub const ROWS: &[Row] = &[
     row("profiles.passwords", Profiles, "Passwords and autofill", "Saved passwords", Link(Act::Command(crate::settings::subpages::OPEN_PASSWORDS)))
         .says("Saved passwords, import and export.")
         .keys("csv logins import passwords backup export passwords saved passwords never saved 1password bitwarden password manager"),
+    row("profiles.passkeysInICloudKeychain", Profiles, "Passwords and autofill", "Save new passkeys in Apple Passwords", Control::Custom(C::ProfileFlag(Flag::PasskeysInICloudKeychain)))
+        .explains("When off, new passkeys save in this Ardia profile unless you pick Apple Passwords.")
+        .keys("passkey passkeys icloud keychain apple passwords webauthn save passkey")
+        .when(ICLOUD_KEYCHAIN_PASSKEYS, ""),
     row("profiles.addresses", Profiles, "Passwords and autofill", "Save and fill addresses", Control::Custom(C::ProfileFlag(Flag::AddressesAutofilled)))
         .says("Names, addresses, email addresses and phone numbers.")
         .keys("forms contact phone email add address addresses"),
@@ -1761,6 +1765,43 @@ mod tests {
         search_in(row.title, settings, system)
             .iter()
             .any(|hit| hit.id == row.id)
+    }
+
+    #[test]
+    fn icloud_keychain_passkeys_sits_under_passwords_and_is_found_only_on_macos() {
+        let r = row("profiles.passkeysInICloudKeychain");
+        assert_eq!(
+            (r.pane, r.section, r.title),
+            (
+                Pane::Profiles,
+                "Passwords and autofill",
+                "Save new passkeys in Apple Passwords"
+            )
+        );
+        assert_eq!(
+            (r.control, r.explained),
+            (
+                Control::Custom(C::ProfileFlag(Flag::PasskeysInICloudKeychain)),
+                true
+            )
+        );
+        let place = |id: &str| ROWS.iter().position(|row| row.id == id);
+        assert_eq!(place(r.id), place("profiles.passwords").map(|at| at + 1));
+        let settings = Settings::default();
+        let offered = ardia_state::platform::Platform::current().is_mac();
+        for system in [mac_system(), linux_system(), windows_system()] {
+            assert_eq!(r.available_in(&system), offered);
+            assert_eq!(r.shown_in(&settings, &system), offered);
+            for query in ["passkey", "icloud keychain", "apple passwords", "webauthn"] {
+                assert_eq!(
+                    search_in(query, &settings, &system)
+                        .iter()
+                        .any(|found| found.id == r.id),
+                    offered,
+                    "{query}"
+                );
+            }
+        }
     }
 
     #[test]

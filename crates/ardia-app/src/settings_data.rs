@@ -157,6 +157,7 @@ impl AppCoordinator {
             addresses_autofilled: info.addresses_autofilled,
             cards_autofilled: info.cards_autofilled,
             preload_pages: info.preload_pages,
+            passkeys_in_icloud_keychain: info.passkeys_in_icloud_keychain,
         })
     }
 
@@ -180,6 +181,9 @@ impl AppCoordinator {
                 ardia_engine::ProfileFlag::CardsAutofilled
             }
             ardia_ui::ProfileFlagKind::PreloadPages => ardia_engine::ProfileFlag::PreloadPages,
+            ardia_ui::ProfileFlagKind::PasskeysInICloudKeychain => {
+                ardia_engine::ProfileFlag::PasskeysInICloudKeychain
+            }
         };
         let preload = flag == ardia_engine::ProfileFlag::PreloadPages;
         match engine.set_profile_flag(id, flag, on) {
@@ -282,7 +286,8 @@ pub fn autofill_toggle_kept(
         ardia_engine::ProfileFlag::PasswordsOffered => ("passwords", info.passwords_offered),
         ardia_engine::ProfileFlag::AddressesAutofilled => ("addresses", info.addresses_autofilled),
         ardia_engine::ProfileFlag::CardsAutofilled => ("cards", info.cards_autofilled),
-        ardia_engine::ProfileFlag::PreloadPages => return None,
+        ardia_engine::ProfileFlag::PreloadPages
+        | ardia_engine::ProfileFlag::PasskeysInICloudKeychain => return None,
     };
     (now != asked).then_some(toggle)
 }
@@ -328,6 +333,10 @@ mod tests {
             Some("cards")
         );
         assert_eq!(autofill_toggle_kept(PreloadPages, true, &info), None);
+        assert_eq!(
+            autofill_toggle_kept(PasskeysInICloudKeychain, false, &info),
+            None
+        );
     }
 
     #[test]

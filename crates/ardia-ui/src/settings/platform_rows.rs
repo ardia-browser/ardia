@@ -54,6 +54,12 @@ pub(super) const VIDEO_UPSCALING: When = if CAPABILITIES.video_upscaling() {
     When::Unavailable
 };
 
+pub(super) const ICLOUD_KEYCHAIN_PASSKEYS: When = if CAPABILITIES.passkeys_in_icloud_keychain() {
+    When::Always
+} else {
+    When::Unavailable
+};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DesktopCapabilities {
     pub global_shortcut: bool,

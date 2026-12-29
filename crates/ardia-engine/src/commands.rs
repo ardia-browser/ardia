@@ -600,6 +600,14 @@ mod tests {
             serde_json::to_value(&flag).unwrap(),
             json!({"op": "setFlag", "flag": "preloadPages", "on": true})
         );
+        let passkeys = ProfileCommand::SetFlag {
+            flag: ProfileFlag::PasskeysInICloudKeychain,
+            on: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&passkeys).unwrap(),
+            json!({"op": "setFlag", "flag": "passkeysInICloudKeychain", "on": false})
+        );
         let action = TabAction::ShareThisTabInsteadFor { capturer: tab(9) };
         assert_eq!(
             serde_json::to_value(&action).unwrap(),

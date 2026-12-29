@@ -1487,6 +1487,7 @@ pub struct ProfileFlags {
     pub addresses_autofilled: bool,
     pub cards_autofilled: bool,
     pub preload_pages: bool,
+    pub passkeys_in_icloud_keychain: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1495,6 +1496,7 @@ pub enum ProfileFlagKind {
     AddressesAutofilled,
     CardsAutofilled,
     PreloadPages,
+    PasskeysInICloudKeychain,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

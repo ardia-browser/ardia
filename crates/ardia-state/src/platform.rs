@@ -245,6 +245,10 @@ impl PlatformCapabilities {
         self.0.is_mac()
     }
 
+    pub const fn passkeys_in_icloud_keychain(self) -> bool {
+        self.0.is_mac()
+    }
+
     pub const fn app_menu_button(self) -> bool {
         !self.0.is_mac()
     }
@@ -385,6 +389,7 @@ mod tests {
         assert!(!mac.capabilities.alternate_submit_is_control_return());
         assert!(mac.capabilities.prepares_updates_early());
         assert!(mac.capabilities.video_upscaling());
+        assert!(mac.capabilities.passkeys_in_icloud_keychain());
         assert!(!mac.capabilities.app_menu_button());
         assert!(mac.capabilities.keeps_windows_on_top(false));
         assert!(mac.capabilities.keeps_windows_on_top(true));
@@ -444,6 +449,7 @@ mod tests {
         assert!(windows.capabilities.alternate_submit_is_control_return());
         assert!(!windows.capabilities.prepares_updates_early());
         assert!(!windows.capabilities.video_upscaling());
+        assert!(!windows.capabilities.passkeys_in_icloud_keychain());
         assert!(windows.capabilities.app_menu_button());
         assert!(windows.capabilities.keeps_windows_on_top(false));
         assert!(windows.capabilities.keeps_windows_on_top(true));
@@ -504,6 +510,7 @@ mod tests {
         assert!(linux.capabilities.alternate_submit_is_control_return());
         assert!(!linux.capabilities.prepares_updates_early());
         assert!(!linux.capabilities.video_upscaling());
+        assert!(!linux.capabilities.passkeys_in_icloud_keychain());
         assert!(linux.capabilities.app_menu_button());
         assert!(linux.capabilities.keeps_windows_on_top(false));
         assert!(!linux.capabilities.keeps_windows_on_top(true));

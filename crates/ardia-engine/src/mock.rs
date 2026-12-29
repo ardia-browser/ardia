@@ -1380,6 +1380,9 @@ impl BrowserEngine for MockBrowserEngine {
                 ProfileFlag::AddressesAutofilled => entry.info.addresses_autofilled = *on,
                 ProfileFlag::CardsAutofilled => entry.info.cards_autofilled = *on,
                 ProfileFlag::PreloadPages => entry.info.preload_pages = *on,
+                ProfileFlag::PasskeysInICloudKeychain => {
+                    entry.info.passkeys_in_icloud_keychain = Some(*on)
+                }
             },
             _ => {}
         }

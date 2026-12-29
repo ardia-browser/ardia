@@ -138,6 +138,7 @@ ARDIACORE_EXPORT
 @property BOOL addressesAutofilled;
 @property BOOL cardsAutofilled;
 @property BOOL preloadPages;
+@property BOOL passkeysInICloudKeychain;
 - (void)clearContainer:(NSString*)container
                  types:(NSArray<NSString*>*)types
                sinceMs:(double)sinceMs

@@ -183,6 +183,7 @@ pub fn flag_key(flag: crate::host::ProfileFlagKind) -> &'static str {
         crate::host::ProfileFlagKind::AddressesAutofilled => "addressesAutofilled",
         crate::host::ProfileFlagKind::CardsAutofilled => "cardsAutofilled",
         crate::host::ProfileFlagKind::PreloadPages => "preloadPages",
+        crate::host::ProfileFlagKind::PasskeysInICloudKeychain => "passkeysInICloudKeychain",
     }
 }
 
@@ -2657,6 +2658,9 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 crate::host::ProfileFlagKind::AddressesAutofilled => flags.addresses_autofilled,
                 crate::host::ProfileFlagKind::CardsAutofilled => flags.cards_autofilled,
                 crate::host::ProfileFlagKind::PreloadPages => flags.preload_pages,
+                crate::host::ProfileFlagKind::PasskeysInICloudKeychain => {
+                    flags.passkeys_in_icloud_keychain.unwrap_or(false)
+                }
             };
             if flag == crate::host::ProfileFlagKind::PasswordsOffered
                 && crate::settings::extras::handed_over(view, &profile).is_some()

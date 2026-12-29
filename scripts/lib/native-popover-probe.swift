@@ -74,6 +74,53 @@ struct NativePopoverProbe {
     precondition(min(insets.top, insets.bottom) > 0, "\(kind) must leave the arrow clear of its body")
   }
 
+  static func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+    if let match = view as? T { return [match] }
+    return view.subviews.flatMap { descendants(type, in: $0) }
+  }
+
+  static func checkSiteRefresh(_ payload: String) {
+    let popover = PopoverHost.shared.popover!
+    let controller = popover.contentViewController!
+    let root = controller.view
+    let header = descendants(RevealHeader.self, in: root).first!
+    let manage = header.revealed!
+    let tile = descendants(FlatButton.self, in: root).first { $0.toolTip == "Tool" }!
+    let row = descendants(HoverRow.self, in: root).first!
+    precondition(tile.image != nil)
+    let entered = NSEvent.enterExitEvent(
+      with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: root.window!.windowNumber, context: nil, eventNumber: 1, trackingNumber: 0, userData: nil)!
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      header.mouseEntered(with: entered)
+    }
+    precondition(manage.alphaValue == 1)
+    tile.mouseEntered(with: entered)
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    let icon = payload.replacingOccurrences(of: #""icon":null"#, with: #""icon":"\#(png)""#)
+    ardiaPopoverUpdate(icon)
+    precondition(popover.contentViewController === controller, "icon refresh replaced Site Controls")
+    precondition(tile.image?.size == NSSize(width: 18, height: 18) && tile.contentTintColor == nil)
+    let image = tile.image
+    let renamed = icon.replacingOccurrences(of: "Tool", with: "Updated")
+    ardiaPopoverUpdate(renamed)
+    precondition(tile.toolTip == "Updated" && tile.accessibilityLabel() == "Updated" && tile.image === image)
+    ardiaPopoverUpdate(renamed.replacingOccurrences(of: "1 blocked", with: "2 blocked"))
+    precondition(row.accessibilityLabel() == "Trackers: 2 blocked")
+    precondition(descendants(NSTextField.self, in: row).contains { $0.stringValue == "2 blocked" })
+    ardiaPopoverUpdate(payload)
+    precondition(tile.image != nil && tile.image !== image && tile.contentTintColor == .labelColor)
+    precondition(popover.contentViewController === controller && tile.hovering)
+    precondition(descendants(RevealHeader.self, in: root).first?.revealed === manage && manage.alphaValue == 1)
+    ardiaPopoverUpdate(payload.replacingOccurrences(of: "tool-id", with: "another-id"))
+    precondition(popover.contentViewController !== controller, "new extension must get new click handlers")
+    let replacement = descendants(FlatButton.self, in: popover.contentViewController!.view).first { $0.toolTip == "Tool" }!
+    replacement.onSecondary?()
+    let app = PopoverTestApp.shared as! PopoverTestApp
+    precondition(app.events.popLast() == "menu:another-id")
+  }
+
   static func checkSiteStyle() {
     let json = #"""
       {"width":288,"inset":16,"rowPadding":10,"rowRadius":5,"iconGap":10,"glyph":13,
@@ -278,10 +325,6 @@ struct NativePopoverProbe {
     window.alphaValue = 0
     window.orderBack(nil)
     defer { window.orderOut(nil) }
-    func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
-      if let match = view as? T { return [match] }
-      return view.subviews.flatMap { descendants(type, in: $0) }
-    }
     let footer = descendants(FlatButton.self, in: controller.view).first { $0.toolTip == "View all downloads" }!
     let bounds = footer.convert(footer.bounds, to: controller.view)
     let inset = panel.style.inset - panel.style.rowPadding
@@ -421,7 +464,11 @@ struct NativePopoverProbe {
     let context = Unmanaged.passUnretained(app).toOpaque()
     let panels = [
       ("downloads", #"{"items":[],"clearable":false,"clear":"Clear","all":"Show All"}"#),
-      ("site", #"{"actions":[],"extensions":[],"manage":"Manage","chip":{"id":"a","symbol":"lock","title":"Site","tone":"normal"},"more":"More"}"#),
+      ("site", #"""
+        {"actions":[],"extensions":[{"id":"tool-id","name":"Tool","symbol":"shield","icon":null}],
+         "rows":[{"id":"trackers","symbol":"shield","title":"Trackers","value":"1 blocked","on":true,"clickable":true}],
+         "manage":"Manage","chip":{"id":"a","symbol":"lock","title":"Site","tone":"normal"},"more":"More"}
+        """#),
     ]
     for (kind, body) in panels {
       func payload(y: Int) -> String {
@@ -449,6 +496,7 @@ struct NativePopoverProbe {
       show()
       precondition(app.events.isEmpty, "\(kind) must open before switching windows")
       checkShownChrome(kind, width: kind == "site" ? 288 : 300)
+      if kind == "site" { checkSiteRefresh(payload(y: 530)) }
       ardiaPopoverUpdate(payload(y: 520).replacingOccurrences(of: "\"dark\":false", with: "\"dark\":true"))
       checkShownChrome(kind, width: kind == "site" ? 288 : 300)
       if kind == "downloads" { checkFreeAreaReads(payload(y: 520)) }

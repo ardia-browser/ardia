@@ -9,7 +9,7 @@ const STARTS = /\b(?:CoInitializeEx|OleInitialize)\s*\(/g;
 const KEEPS = /keep_factories_loaded\(\);\s*unsafe\s*\{\s*$/;
 
 const TEST_MODULE = /#\[cfg\((?:test\b|all\(test\b)[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/;
-const TEST_FILE = /(?:^|\/)(?:\w+_)?tests?(?:\.rs|\/)/;
+const TEST_FILE = /(?:^|[\\/])(?:\w+_)?tests?(?:\.rs|[\\/])/;
 
 const unkept = (code, name = "") => {
   const start = TEST_FILE.test(name) ? 0 : code.search(TEST_MODULE);
@@ -33,5 +33,5 @@ test("the check tells a kept start from a bare one, whatever the test module is 
     assert.equal(unkept(`${module} { ${kept} }`), 0, module);
   }
   assert.equal(unkept(bare), 0);
-  assert.equal(unkept(bare, "fast/shell_tests.rs"), 1);
+  for (const name of ["fast/shell_tests.rs", "fast\\shell_tests.rs"]) assert.equal(unkept(bare, name), 1, name);
 });

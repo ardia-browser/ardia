@@ -1,8 +1,8 @@
+use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, point, px};
 use state::actions::GroupPatch;
 use state::model::{Orientation, TabPin};
 use state::splits::SplitSide;
 use state::{Action, TabId};
-use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, point, px};
 
 use super::support::{
     Browser, FRAME, SETTLE_FRAMES, SteppedClock, float_the_sidebar, id_selector as selector,

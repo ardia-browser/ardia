@@ -63,8 +63,9 @@ fn taken_before_the_bar(keystroke: &Keystroke, keys: &Shortcut) -> bool {
         shift: keys.modifiers.shift,
         ..Modifiers::COMMAND
     };
-    let switches_windows =
-        platform.is_mac() && keys.key == Key::Char('`') && keys.modifiers == command_only;
+    let switches_windows = platform.is_mac()
+        && matches!(keys.key, Key::Char('`' | '~'))
+        && keys.modifiers == command_only;
     let edits_the_field = keys.key != Key::Enter
         && crate::primitives::text_input::bindings()
             .iter()
@@ -150,6 +151,9 @@ mod tests {
         let mac_only = [
             ("showActions", "cmd-`", false),
             ("showActions", "cmd-shift-`", false),
+            ("showActions", "cmd-~", false),
+            ("openResultInBackground", "cmd-~", false),
+            ("newTab", "cmd-~", true),
             ("showActions", "cmd-k", true),
             ("openResultInBackground", "cmd-enter", true),
         ];

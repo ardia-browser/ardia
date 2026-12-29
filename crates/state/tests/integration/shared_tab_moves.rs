@@ -438,6 +438,67 @@ fn every_move_of_loose_tabs_keeps_them_where_they_were_dropped() {
 }
 
 #[test]
+fn move_tabs_behind_keeps_a_slept_owner_with_a_remembered_or_visible_mirror() {
+    let mut w = World::new();
+    let to = w.open();
+    let from = w.open();
+    let profile = w.default_profile();
+    let work = w.create_profile("Work");
+    w.set_setting("shareTabsAcrossWindows", true);
+    let owner = w.open_tab(&to, "a.com");
+    let mirror = copy_in(&w.state, &from, &owner);
+    w.act(Action::SwitchProfile {
+        window: to.clone(),
+        profile: work,
+    });
+    w.act(Action::ActivateTab {
+        tab: mirror.clone(),
+    });
+    assert_eq!(w.active(&from), owner);
+    assert!(w.state.tabs[&owner].page.has_page());
+    w.open_tab(&from, "c.com");
+    w.act(Action::SleepTabs {
+        tabs: vec![owner.clone()],
+    });
+    let slept = &w.state.tabs[&owner];
+    assert!(slept.live.discarded && !slept.page.has_page() && slept.page.wake.is_none());
+    assert_eq!(w.state.windows[&to].active_tab_ids[&profile], mirror);
+    assert!(!w.state.tabs[&mirror].page.has_page());
+    for visible in [false, true] {
+        let mut w = World::from_state(w.state.clone());
+        w.ids = IdGen::with_launch("move");
+        if visible {
+            w.act(Action::SwitchProfile {
+                window: to.clone(),
+                profile: profile.clone(),
+            });
+            assert_eq!(w.active(&to), mirror);
+        }
+        let shown = w.active(&to);
+        w.act(Action::MoveTabsBehind {
+            window: to.clone(),
+            tabs: vec![owner.clone()],
+            before: None,
+        });
+        assert_eq!(w.active(&to), shown);
+        let kept = w
+            .state
+            .tabs
+            .get(&owner)
+            .expect("the slept tab owns its native history");
+        assert_eq!(kept.window_id, to);
+        assert!(kept.live.discarded);
+        if visible {
+            assert_ne!(kept.pin_key(), w.state.tabs[&mirror].pin_key());
+        } else {
+            assert!(!w.state.tabs.contains_key(&mirror));
+            assert_eq!(w.state.windows[&to].active_tab_ids[&profile], owner);
+        }
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
 fn move_tabs_behind_leaves_the_blank_at_the_old_mirror_position() {
     let mut w = World::new();
     let to = w.open();

@@ -221,7 +221,7 @@ Dockerfiles, HTML, Astro and XML. Left out: `node_modules`, lockfiles, `gradlew`
 scopes above, any folder holding its own `LICENSE` or `COPYING` (a third-party copy), and files whose first lines say
 they are generated. Outside the first scope, JS held in strings isn't scanned: there, those strings are test fixtures.
 The suite also verifies that backticked repository paths under `crates/`, `scripts/`, `apps/`, `packages/`, `engine/`,
-`spec/`, `infra/`, `extras/`, `assets/`, `tools/`, `.agents/`, `.github/`, `.claude/skills/` and `third_party/gpui/` in
+`spec/`, `infra/`, `extras/`, `packaging/`, `tools/`, `.agents/`, `.github/` and `third_party/gpui/` in
 `AGENTS.md` (root and nested) and `.agents/guides/*.md` exist in the repository (skipping globs including `*`, `?` and
 `[…]`, placeholders, ellipses, fenced code blocks and `scripts/.notary.env`).
 It fails when no other tracked file names a script under `scripts/` (`apps/browser/scripts/conventions/unusedScripts.mjs`):

@@ -12,7 +12,7 @@ Ardia-<version>-linux-<cpu>.tar.xz with lib/ardia/VERSION and the CLI, with
 Ardia-<version>-linux-<cpu>-symbols.tar.xz (the app library'"'"'s symbols by build ID,
 scripts/linux/app_symbols.py, from the .debug file beside --app-lib), and the
 same build as Ardia-<version>-linux-<cpu>.deb and .AppImage and, from the
-tarball, Ardia-<version>-linux-<cpu>.rpm (unsigned: scripts/linux/rpm/sign-release.sh
+tarball, Ardia-<version>-linux-<cpu>.rpm (unsigned: packaging/linux/rpm/sign-release.sh
 signs it and writes its dnf and zypper repository) and the Flatpak bundle
 Ardia-<version>-linux-<cpu>.flatpak (dev.ardia.Ardia), writes
 ardia-bin-<version>.src.tar.gz (the Arch PKGBUILD and .SRCINFO pinned to that
@@ -167,8 +167,8 @@ project_version=$(app_version)
 notes="apps/site/src/content/release-notes/$version.md"
 [ -f "$notes" ] || die "no release notes: write $notes first"
 
-release_inputs=(version.env crates third_party/gpui Cargo.toml Cargo.lock packages/core-rs engine scripts/linux
-  scripts/lib/cargo-path.sh apps/cli/install.sh apps/browser/official-plugins.json scripts/release/official-plugins.py)
+release_inputs=(version.env crates third_party/gpui Cargo.toml Cargo.lock packages/core-rs engine scripts/linux packaging/linux
+  scripts/lib/cargo-path.sh packaging/cli/install.sh apps/browser/official-plugins.json scripts/release/official-plugins.py)
 dirty=$(git status --porcelain -- "${release_inputs[@]}") || die "git status failed, so the release inputs can't be shown to be committed"
 if [ -n "$dirty" ]; then
   echo "$dirty" >&2
@@ -381,7 +381,7 @@ if [ "$pkg_rc" != 0 ]; then
 fi
 if builds_lane tar; then
   srcpkg=$(mktemp -d)
-  scripts/linux/arch/update-pkgbuild.sh "$version" "$arch_flag" "$out/$package_name" --out "$srcpkg/ardia-bin" >/dev/null \
+  packaging/linux/arch/update-pkgbuild.sh "$version" "$arch_flag" "$out/$package_name" --out "$srcpkg/ardia-bin" >/dev/null \
     || die "writing the Arch PKGBUILD for $package_name failed (above)"
   tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -C "$srcpkg" -cf - ardia-bin \
     | gzip -n -9 > "$out/$srcpkg_name"
@@ -566,7 +566,7 @@ printf ' %q' "${upload[@]}"
 printf '\n'
 if [ -z "$rpm_dropped" ]; then
   echo "The .rpm is UNSIGNED, so that command leaves it out. Sign it and build its dnf and zypper repository with"
-  printf '  scripts/linux/rpm/sign-release.sh --cpu %s --dir %q --key <LINUX_RPM_GPG_PRIVATE_KEY file>\n' "$cpu" "$out"
+  printf '  packaging/linux/rpm/sign-release.sh --cpu %s --dir %q --key <LINUX_RPM_GPG_PRIVATE_KEY file>\n' "$cpu" "$out"
   if [ "$channel" = stable ]; then
     echo "then upload the signed .rpm, its .sha256 and the repository, replacing the one publish.sh carried from the stable before:"
     printf '  gh release upload v%s -R %s --clobber %q %q %q/ardia-rpm%s-repodata-*\n' "$version" "$REPO" "$out/$rpm_name" "$out/$rpm_name.sha256" "$out" "$suffix"
@@ -577,5 +577,5 @@ if [ -z "$rpm_dropped" ]; then
 fi
 if [ "$channel" = stable ] && [ "$cpu" = x64 ]; then
   echo "then, unless the Release workflow's aur job did it, move the AUR package to it:"
-  printf '  scripts/linux/arch/publish-aur.sh %s --package %q\n' "$version" "$out/$package_name"
+  printf '  packaging/linux/arch/publish-aur.sh %s --package %q\n' "$version" "$out/$package_name"
 fi

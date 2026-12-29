@@ -26,6 +26,7 @@ function lint(t, brokenRule, ...args) {
   writeFileSync(
     join(tree, "bin/ast-grep"),
     `#!/bin/bash
+[ "$2" = -c ] && [ "$3" = .config/sgconfig.yml ] || exit 2
 echo "$1" >> "${join(tree, "calls")}"
 if [ "$1" = test ]; then
   echo "PASS a-good-rule  ..."

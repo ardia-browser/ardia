@@ -226,6 +226,6 @@ test("a slow connection gets seconds, not Node's 250 ms, before a query fails", 
 });
 
 test("every field the queries read is one the app sends", () => {
-  const schema = parseSchema(readFileSync(new URL("../telemetry/schema.toml", import.meta.url), "utf8"));
+  const schema = parseSchema(readFileSync(new URL("../crates/ardia-telemetry/schema.toml", import.meta.url), "utf8"));
   for (const sql of [crashesSql, failuresSql, freezesSql]) checkQuery(schema, "scripts/telemetry-causes.mjs", sql(["0.2.53-nightly.3"], 24));
 });

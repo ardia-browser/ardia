@@ -35,7 +35,7 @@ scope=partial
 [ ${#paths[@]} -eq 0 ] && { paths=(crates packages/core-rs/crates/ardia-crypto/src packages/core-rs/crates/ardia-import-core/src); scope=full; }
 gpui_rules='^(active-window-from-main-window-alone|clipboard-outside-private-sink|compose-table-read-on-main|gesture-present-anchored-to-delivery|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|no-per-frame-channel-alloc|no-placeholder-macro|no-pointer-address-map-key|no-sync-gpu-wait-on-high-refresh|phase-match-drops-cancel|unbounded-retained-cache|unsafe-value-before-its-check|vec-remove-zero|x11-sync-on-another-connection)$'
 
-if ! rule_tests="$(ast-grep test --skip-snapshot-tests 2>&1)"; then
+if ! rule_tests="$(ast-grep test -c .config/sgconfig.yml --skip-snapshot-tests 2>&1)"; then
   grep -v '^PASS ' <<<"$rule_tests" || true
   echo "lint-patterns: a rule in tools/lint-rules/rules fails its own test in tools/lint-rules/tests, so nothing was scanned" >&2
   exit 1
@@ -49,7 +49,7 @@ if [ "$scope" = full ]; then
   paths+=(engine/chromium/src engine/ardiacore/src engine/ardiacore-desktop/src engine/ardiacore-linux/src scripts/windows/engine/src)
 fi
 scan_status=0
-ast-grep scan --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null || scan_status=$?
+ast-grep scan -c .config/sgconfig.yml --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null || scan_status=$?
 if [ "$scan_status" -gt 1 ] || { [ "$scan_status" -eq 1 ] && [ ! -s "$scan_out" ]; }; then
   echo "lint-patterns: ast-grep scan failed (exit $scan_status)" >&2
   exit 2
@@ -58,7 +58,7 @@ if [ "$scope" = full ]; then
   gpui_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-gpui.XXXXXX")"
   trap 'rm -f "$scan_out" "$gpui_out"' EXIT
   gpui_status=0
-  ast-grep scan --json=stream --filter "$gpui_rules" third_party/gpui >"$gpui_out" 2>/dev/null || gpui_status=$?
+  ast-grep scan -c .config/sgconfig.yml --json=stream --filter "$gpui_rules" third_party/gpui >"$gpui_out" 2>/dev/null || gpui_status=$?
   if [ "$gpui_status" -gt 1 ] || { [ "$gpui_status" -eq 1 ] && [ ! -s "$gpui_out" ]; }; then
     echo "lint-patterns: ast-grep scan of third_party/gpui failed (exit $gpui_status)" >&2
     exit 2

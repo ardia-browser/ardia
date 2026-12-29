@@ -6,7 +6,7 @@ Since the Release workflow (`.github/workflows/release.yml`, "CI releases" below
 GitHub Actions. Each has these assets:
 
 - `Ardia-<version>.dmg`: what people download (the app and an `/Applications` link, in a window with the
-  site's poster behind them: `scripts/dmg`, where `render.sh` redraws the picture and `layout.sh` the layout).
+  site's poster behind them: `packaging/macos/dmg`, where `render.sh` redraws the picture and `layout.sh` the layout).
 - `Ardia-<version>.zip`: the archive Sparkle installs updates from.
 - `Ardia<build>-<earlier build>.delta`, up to three: Sparkle deltas from the newest earlier builds ("Deltas" below), so
   an update downloads only what changed. The appcast lists each under the item's `sparkle:deltas`, EdDSA signed.
@@ -101,7 +101,7 @@ every copy on Stable sees only stable items. A copy on Nightly allows `nightly` 
   `publish` adds Intel assets after creating the release. A commit without a `mac-x64` engine ships for Apple Silicon only, and an Intel
   failure never blocks it. The launch check runs the Intel app under Rosetta 2 on the Apple Silicon runner, or, without
   Rosetta, checks the executable's `x86_64` slice instead (`SKIP` in the log).
-- **Proof.** `.claude/skills/release/scripts/channel-test.sh dist/<stable>/export/Ardia.app` runs that build's own
+- **Proof.** `.agents/skills/release/scripts/channel-test.sh dist/<stable>/export/Ardia.app` runs that build's own
   Sparkle against local feeds made by `generate_appcast`: on stable it isn't offered a nightly, and with a newer
   nightly in the feed it takes the stable; on nightly it takes the nightly, a newer stable, and the newest of both. It
   also checks the build-number order with Sparkle's comparator. `update-test.sh` does the stable-ignores-it half for
@@ -222,7 +222,7 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    stable in it (`publish.sh` would refuse it), or the build number isn't above every other build in it, stable or
    nightly. The feed is one request with a 4-second limit and an 8 MB cap (counted in bytes as it streams, and on a feed file), parsed
    with Python's ElementTree (no DTD, one plain `<channel>` with its items directly in it, as `appcast.py` reads it). Every later step takes the version, build number and
-   minimum macOS from the values it checked. Then it stops if the tree under `version.env`, `apps/browser`, `packages`, `engine` or `scripts/dmg` has uncommitted
+   minimum macOS from the values it checked. Then it stops if the tree under `version.env`, `apps/browser`, `packages`, `engine` or `packaging/macos/dmg` has uncommitted
    changes, if the fetched framework's Chromium version doesn't match `env.sh` or is older than the newest shipped
    release, or if `prebuilt-engines.tsv` (or `prebuilt-engines-mac-x64.tsv` for Intel) lists no published engine for
    HEAD's macOS engine key. Then it runs the stages in `scripts/release/` (`gpui-archive.sh`,
@@ -277,7 +277,7 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    lists the uncommitted files it included). Its preflight runs as `--mode candidate`: the version already being in
    the feed only warns, a feed it can't read gives an appcast that starts from nothing, and the rest still fails it.
 4. Tag and publish (the Release workflow does this itself): `git tag v<version> && git push origin main v<version>`,
-   then `.claude/skills/release/scripts/publish.sh <version>` (`--dry-run` prints what it would do). It merges the
+   then `.agents/skills/release/scripts/publish.sh <version>` (`--dry-run` prints what it would do). It merges the
    appcast onto the feed as published right now (`appcast.py merge`), creates the release (a stable one as latest, a
    nightly as a prerelease that's never latest) with the DMG, zip, deltas and appcast,
    and checks the feed lists the version on GitHub and on ardia.dev. A nightly also re-uploads the merged feed onto the
@@ -293,14 +293,14 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    :arm64`).
 5. Deploy the site so `/release-notes` shows the new version (for a nightly too: the updated app opens its entry on its first launch):
    `pnpm -C apps/site run deploy` builds `apps/site` with `SITE_URL=https://ardia.dev` and ships it
-   (`infra/site/hexclave.deploy.ts`). For a stable, run `.claude/skills/release/scripts/site-version.mjs <version>`
+   (`infra/site/hexclave.deploy.ts`). For a stable, run `.agents/skills/release/scripts/site-version.mjs <version>`
    first so the download buttons and the README point at the new DMG. A stable with an Intel build gets its
    `Ardia-<version>-x86_64.dmg` from the Release workflow's `publish` job. Run
    `site-version.mjs` once that job has finished, or again if it ran earlier, or the Intel download stays on the
    previous version. The owner has authorized releases to go all the way
    through, so an agent cutting a release deploys too; a site deploy outside a release needs the owner's OK.
 
-Before publishing, `.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>` must pass.
+Before publishing, `.agents/skills/release/scripts/gpui-smoke.sh dist/<version> <version>` must pass.
 CI splits the checks across `gpui-smoke` (data from the previous GPUI build), `gpui-smoke-rn` (data from a React Native
 build) and `gpui-update-smoke`. The `release` skill runs the whole flow.
 The script checks the update against the newest published build of the release's channel. It verifies the
@@ -363,10 +363,10 @@ one-time setup:
    same for `AUR_GIT_EMAIL`.
 
 The first stable release after that creates `ardia-bin` on the AUR. To create it sooner, run
-`scripts/linux/arch/publish-aur.sh <the latest stable> --package <its tarball>` with `AUR_SSH_KEY_FILE` set to the key.
+`packaging/linux/arch/publish-aur.sh <the latest stable> --package <its tarball>` with `AUR_SSH_KEY_FILE` set to the key.
 
 The script refuses what `release.sh` refuses: a missing notes file or one whose frontmatter doesn't read, a
-`version.env`'s `ARDIA_VERSION` other than `<version>`, and uncommitted changes in its release inputs (`version.env`, `crates`, `third_party/gpui`, `Cargo.toml`, `Cargo.lock`, `packages/core-rs`, `engine`, `scripts/linux`, `apps/cli/install.sh`, `apps/browser/official-plugins.json`, `scripts/release/official-plugins.py`). It uses the exact Linux engine for HEAD's Linux engine key
+`version.env`'s `ARDIA_VERSION` other than `<version>`, and uncommitted changes in its release inputs (`version.env`, `crates`, `third_party/gpui`, `Cargo.toml`, `Cargo.lock`, `packages/core-rs`, `engine`, `scripts/linux`, `packaging/linux`, `packaging/cli/install.sh`, `apps/browser/official-plugins.json`, `scripts/release/official-plugins.py`). It uses the exact Linux engine for HEAD's Linux engine key
 (`engine/engine-key.sh --platform linux`), published by Engine CI in `ardia-browser/ardia` and pinned in
 `packages/ardiacore/prebuilt-engines-linux.tsv` (`prebuilt-engines-linux-arm64.tsv` for arm64). Without one the `linux`
 job fails and the macOS release ships alone; wait for Engine CI on `main` to publish the engine and merge its
@@ -705,7 +705,7 @@ Developer ID one because the smoke runs the candidate while that keychain is unl
 those secrets the copies are signed ad hoc (`SMOKE_ADHOC_FALLBACK`): Sparkle's update and the carry-overs still run, with
 the EdDSA signature as Sparkle's only check, and only the real-keychain carry-over, which needs a team-signed copy, is
 skipped; the pinned Sparkle release is its SDK) runs
-`.claude/skills/release/scripts/gpui-smoke.sh` on the signed zip for **every** release, and publish waits for it.
+`.agents/skills/release/scripts/gpui-smoke.sh` on the signed zip for **every** release, and publish waits for it.
 A GPUI release is compared with the newest published build of its own channel (the build those users run): a nightly
 with the newest nightly, a stable with the newest stable. A React Native release is compared with the newest nightly.
 `GPUI_SMOKE_PLAN=1` prints which build each check would run on without running them.

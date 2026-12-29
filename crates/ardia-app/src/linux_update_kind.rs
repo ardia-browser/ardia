@@ -15,7 +15,7 @@ pub(crate) const ARCH_INSTRUCTIONS: &str = match CPU {
     UpdateCpu::Arm64 => "https://ardia.dev/docs/linux#manual-arch-installs",
 };
 pub(crate) const NIX_INSTRUCTIONS: &str =
-    "https://github.com/ardia-browser/ardia/blob/main/nix/README.md#updates-and-checks";
+    "https://github.com/ardia-browser/ardia/blob/main/packaging/nix/README.md#updates-and-checks";
 pub const LATER: &str = "Later";
 
 pub(crate) const CPU: UpdateCpu = if cfg!(target_arch = "aarch64") {
@@ -712,7 +712,7 @@ mod tests {
                 notice
                     .action()
                     .url
-                    .ends_with("/nix/README.md#updates-and-checks")
+                    .ends_with("/packaging/nix/README.md#updates-and-checks")
             );
             assert!(notice.message.contains(package));
             assert!(notice.message.contains("nix flake update ardia"));
@@ -816,8 +816,8 @@ mod tests {
 
     #[test]
     fn only_an_enabled_ardia_repository_gets_the_repository_steps() {
-        let shipped = include_str!("../../../scripts/linux/rpm/ardia.repo");
-        let zypper = include_str!("../../../scripts/linux/rpm/ardia-zypper.repo");
+        let shipped = include_str!("../../../packaging/linux/rpm/ardia.repo");
+        let zypper = include_str!("../../../packaging/linux/rpm/ardia-zypper.repo");
         assert!(repository_enabled(shipped));
         assert!(repository_enabled(zypper));
         for turned_off in ["enabled=0", "enabled = 0", "enabled=false", "enabled=No"] {

@@ -11,7 +11,7 @@ declare -A packaged=([/etc/yum.repos.d/ardia.repo]=ardia.repo [/etc/zypp/repos.d
 same_repo_files() {
   local path
   for path in "${repo_files[@]}"; do
-    cmp -s "$path" "/expected/${packaged[$path]}" || fail "$path is not scripts/linux/rpm/${packaged[$path]}"
+    cmp -s "$path" "/expected/${packaged[$path]}" || fail "$path is not packaging/linux/rpm/${packaged[$path]}"
   done
 }
 

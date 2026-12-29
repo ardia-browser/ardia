@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const publish = join(root, ".claude/skills/release/scripts/publish.sh");
+const publish = join(root, ".agents/skills/release/scripts/publish.sh");
 const deadline = join(root, "scripts/agent/deadline");
 const releases = "https://github.com/ardia-browser/ardia/releases/download";
 const realGit = execFileSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).trim();

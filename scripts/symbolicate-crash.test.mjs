@@ -450,7 +450,7 @@ test("release.sh packs the archive's dSYM from the exported app after verify.sh 
 });
 
 test("publish.sh refuses a dist without both of the app's symbol files, dry run included", () => {
-  const publishScript = join(scripts, "../.claude/skills/release/scripts/publish.sh");
+  const publishScript = join(scripts, "../.agents/skills/release/scripts/publish.sh");
   const version = "0.2.48-nightly.1";
   const symbols = `Ardia-${version}-symbols.tar.xz`;
   const uuids = `Ardia-${version}-uuids.txt`;

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The nightly's quick perf gate on the bench Mac: CI's dry-run candidate against the previous published nightly.
 #
-#   .claude/skills/release/scripts/nightly-gate.sh <version> <dry-run id> [--host mini] [--previous <version>] [--fresh]
-#   .claude/skills/release/scripts/nightly-gate.sh <version> --dmg <Ardia-<version>.dmg> [--host mini] [--fresh]
+#   .agents/skills/release/scripts/nightly-gate.sh <version> <dry-run id> [--host mini] [--previous <version>] [--fresh]
+#   .agents/skills/release/scripts/nightly-gate.sh <version> --dmg <Ardia-<version>.dmg> [--host mini] [--fresh]
 #
 # Fetches the dry run's DMG here (only its bytes out of the release artifact over parallel Range reads, falling back
 # to gh run download: scripts/release/candidate-dmg.sh) and the control nightly's DMG (gh), copies both and this

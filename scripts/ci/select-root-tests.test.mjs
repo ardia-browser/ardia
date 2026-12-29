@@ -263,7 +263,7 @@ const FIXTURE_NAMES = {
   "scripts/agent/run.test.mjs": [".gitignore"],
   "scripts/agent/warm-main.test.mjs": [".gitignore"],
   "scripts/ci/linux-fixture-scope.test.mjs": ["spec/control-socket.md"],
-  "scripts/ci/workflow-paths.test.mjs": ["AGENTS.md", "LICENSE", "NOTICE", "deny.toml", "pnpm-lock.yaml", "pnpm-workspace.yaml", "rustfmt.toml", "sgconfig.yml", "tsconfig.base.json", "turbo.json"],
+  "scripts/ci/workflow-paths.test.mjs": ["AGENTS.md", "LICENSE", "NOTICE", "pnpm-lock.yaml", "pnpm-workspace.yaml", "rustfmt.toml", "tsconfig.base.json", "turbo.json"],
   "scripts/ci/test-files-run.test.mjs": [".gitignore"],
   "scripts/lib/worktree-deps.test.mjs": [".gitignore", "pnpm-lock.yaml", "pnpm-workspace.yaml"],
   "scripts/release/site-version.test.mjs": ["README.md"],
@@ -576,12 +576,12 @@ test("the plan counts the tests picked by a changed file's text though its check
 
 test("the named-path contract reads literal, relative and folder paths and flags each gap", () => {
   const testFile = "scripts/gpui-invariants.test.mjs";
-  const tracked = ["assets/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg", "scripts/a-baseline.json", "spec/x/one.md", "spec/x/two.md", "spec/y.md", "notes/b.txt", "README.md"];
-  const source = 'read("assets/brand/ardia/source/app-icon.svg"); read(`apps/site/src/assets/app-icon.svg`); import x from "./a-baseline.json"; files(\'spec/x\'); read(`${dir}/y.md`); "spec/*.md"; "README.md"; "notes"';
+  const tracked = ["tools/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg", "scripts/a-baseline.json", "spec/x/one.md", "spec/x/two.md", "spec/y.md", "notes/b.txt", "README.md"];
+  const source = 'read("tools/brand/ardia/source/app-icon.svg"); read(`apps/site/src/assets/app-icon.svg`); import x from "./a-baseline.json"; files(\'spec/x\'); read(`${dir}/y.md`); "spec/*.md"; "README.md"; "notes"';
   assert.deepEqual(namedRepoFiles(testFile, source, tracked), [
-    "README.md", "apps/site/src/assets/app-icon.svg", "assets/brand/ardia/source/app-icon.svg", "scripts/a-baseline.json", "spec/x/one.md", "spec/x/two.md",
+    "README.md", "apps/site/src/assets/app-icon.svg", "scripts/a-baseline.json", "spec/x/one.md", "spec/x/two.md", "tools/brand/ardia/source/app-icon.svg",
   ]);
-  assert.deepEqual(namedPathGaps(testFile, ["assets/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg"]), []);
+  assert.deepEqual(namedPathGaps(testFile, ["tools/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg"]), []);
   assert.deepEqual(namedPathGaps(testFile, ["apps/iphone/Ardia/App.swift", "notes/b.txt", "README.md"], { fixtures: ["README.md"] }), [
     "notes/b.txt never starts Checks",
     "notes/b.txt never starts the repository job",

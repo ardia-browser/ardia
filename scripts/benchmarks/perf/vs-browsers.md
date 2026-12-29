@@ -418,7 +418,7 @@ a full rerun is due.
 
 ### Ardia alone, every stable release
 
-The release skill's step 4d (`.claude/skills/release/SKILL.md`), after the perf gate, on the build that passed it:
+The release skill's step 4d (`.agents/skills/release/SKILL.md`), after the perf gate, on the build that passed it:
 
 ```sh
 V=<version>; A=dist/$V-rc/export/Ardia.app   # dist/$V/export without an rc

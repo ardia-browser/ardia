@@ -674,7 +674,7 @@ a `.sha256` file beside it (`sha256sum -c <asset>.sha256` checks a download):
   sudo zypper install ardia
   ```
 
-  dnf and zypper ask once to trust Ardia's RSA key, `https://ardia.dev/rpm/ardia.asc` (`scripts/linux/rpm/ardia.asc`),
+  dnf and zypper ask once to trust Ardia's RSA key, `https://ardia.dev/rpm/ardia.asc` (`packaging/linux/rpm/ardia.asc`),
   which signs every `.rpm` and the repository's metadata, and refuse a package or metadata it didn't sign. Or install
   the release page's `.rpm` from the file:
 
@@ -876,7 +876,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
     (`scripts/linux/update-verify.sh` builds it for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`; a package without it reports
     `unsupported noVerifier` and never updates itself), and `lib/ardia/linux-update.pem` (0644), the Ed25519 public
     key the manifests are signed for;
-  - `lib/ardia/cli/` (with `--cli`): `ardia-cli-install.sh` (`apps/cli/install.sh`, the pinned installer from
+  - `lib/ardia/cli/` (with `--cli`): `ardia-cli-install.sh` (`packaging/cli/install.sh`, the pinned installer from
     ardia-browser/plugins; `scripts/release/official-plugins.py check` holds it to the pin, mode 0755),
     `ardia-cli-<version>-linux-x64.tar.gz` and `ardia-cli.sha256` (the digest is its first token), the `ardia`
     command's installer, tarball and pinned digest. When the CLI is turned on, the browser installs from these files
@@ -987,8 +987,8 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
     dialog gives the `.rpm`'s steps (Updates and kill switches); the build fails without `libardia_app.so`;
   - `%post` installs and loads the AppArmor profile where `/etc/apparmor.d/abi/4.0` exists and refreshes the desktop
     and icon caches; `%postun` takes the profile away only on removal (`$1` is 0), not on an upgrade;
-  - `/etc/yum.repos.d/ardia.repo` (`scripts/linux/rpm/ardia.repo`) and `/etc/zypp/repos.d/ardia.repo`
-    (`scripts/linux/rpm/ardia-zypper.repo`), both `%config(noreplace)`, subscribe the system to
+  - `/etc/yum.repos.d/ardia.repo` (`packaging/linux/rpm/ardia.repo`) and `/etc/zypp/repos.d/ardia.repo`
+    (`packaging/linux/rpm/ardia-zypper.repo`), both `%config(noreplace)`, subscribe the system to
     `https://ardia.dev/rpm/stable/` with `gpgcheck` and `repo_gpgcheck` on and `gpgkey=https://ardia.dev/rpm/ardia.asc`.
     Two files because dnf5's `config-manager addrepo` refuses zypper's `autorefresh`, and zypper refreshes a
     repository on its own only with it; the dnf one adds `skip_if_unavailable=1`, so ardia.dev being down never fails a
@@ -996,23 +996,23 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
     Fedora system leaves no `/etc/zypp`. The key is fetched over HTTPS, not a `file://` path in the package, so the
     file served at `https://ardia.dev/rpm/ardia.repo` is the packaged one byte for byte (an install over a repository
     added by hand writes no `.rpmnew`), and the key can change with a release. The site serves both files and the key
-    from `apps/site/public/rpm`, which `test_linux_distro_packages.py` keeps identical to `scripts/linux/rpm`.
+    from `apps/site/public/rpm`, which `test_linux_distro_packages.py` keeps identical to `packaging/linux/rpm`.
 
-  **Signing and the repository.** The `.rpm` `release.sh` builds is unsigned. `scripts/linux/rpm/sign-release.sh --dir
+  **Signing and the repository.** The `.rpm` `release.sh` builds is unsigned. `packaging/linux/rpm/sign-release.sh --dir
   <dir> --key <private key>` signs it (`rpmsign --addsign`, an rpm v4 RSA/SHA-256 header signature), refuses a key
-  that isn't RSA or isn't `scripts/linux/rpm/ardia.asc`, checks the result with `rpm -K` against that key in a scratch
+  that isn't RSA or isn't `packaging/linux/rpm/ardia.asc`, checks the result with `rpm -K` against that key in a scratch
   rpmdb, rewrites the `.sha256` and the `rpm` digest line of `provenance.txt` and adds `rpm signed <fingerprint>
   <sha256>` there, the digest of the `.rpm` as signed. It signs with any key `ardia.asc` holds: the file keeps every
   key that ever signed for Ardia, so a key rotation ([linux-ci.md](linux-ci.md) › The rpm signing key) never changes a URL. It then builds the repository with `createrepo_c` (gzip
   metadata, no sqlite, revision = the version, every package located at
   `https://github.com/ardia-browser/ardia/releases/download/v<version>/` through `xml:base`), signs `repomd.xml` with a
   detached armored `repomd.xml.asc`, verifies it, and writes each file flat as `ardia-rpm-repodata-<name>`, since a
-  release asset can't hold a `/`, once `scripts/linux/rpm/repodata.py check` passes: every file `repomd.xml` lists is
+  release asset can't hold a `/`, once `packaging/linux/rpm/repodata.py check` passes: every file `repomd.xml` lists is
   there at its listed sha256, size and unpacked sha256, and the primary metadata offers exactly `ardia` at this
   version, at the signed `.rpm`'s sha256, located on this version's release. Versions follow `package.py`'s
   `<major>.<minor>.<patch>[-<channel>.<n>]` everywhere: `sign-release.sh`, `repodata.py`, nginx's package route and
   the test server, which `test_linux_distro_packages.py` checks against `package.py`. The key is one RSA 4096 signing key (RHEL 9's
-  rpm and zypper don't take Ed25519), made with `scripts/linux/rpm/new-signing-key.sh`; its private half is the
+  rpm and zypper don't take Ed25519), made with `packaging/linux/rpm/new-signing-key.sh`; its private half is the
   `LINUX_RPM_GPG_PRIVATE_KEY` secret.
 
   `https://ardia.dev/rpm/stable/` is nothing but redirects (`infra/site/nginx.conf`), like `appcast.xml`:
@@ -1024,9 +1024,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   passed on), beside the Mac's `update_check`: watch its daily count by client for how many rpm installs check for
   updates. Only a stable release carries the metadata, because `releases/latest` skips prereleases; a stable that
   ships no `.rpm` (no Linux build, or the `.rpm` dropped) gets the previous stable's `ardia-rpm-repodata-*` copied onto
-  it by `publish.sh` (`scripts/linux/rpm/previous-repodata.sh`), whose package locations still point at that older
+  it by `publish.sh` (`packaging/linux/rpm/previous-repodata.sh`), whose package locations still point at that older
   release, so the repository never empties; `previous-repodata.sh` first checks every file against the `digest` GitHub
-  lists for it, runs `repodata.py`, verifies `repomd.xml.asc` with `scripts/linux/rpm/ardia.asc` where gpg is
+  lists for it, runs `repodata.py`, verifies `repomd.xml.asc` with `packaging/linux/rpm/ardia.asc` where gpg is
   installed, and checks the `.rpm` it offers is on its release at the sha256 it gives; a failure leaves it behind with
   a warning. `scripts/linux/release-assets.sh`, which the Release workflow runs before it tags and `publish.sh` runs
   to collect the uploads, checks a shipped `.rpm`'s sha256 against the `rpm signed` line, and on a stable runs
@@ -1041,9 +1041,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   (dnf4, rpm 4.16) with dnf (AlmaLinux keeps its `curl-minimal`, so a `curl` requirement would conflict there) and
   `opensuse/tumbleweed` with zypper (Tumbleweed with AppArmor's parser and ABI files, so its run covers the profile),
   side by side. Each image gets its own container network with a sidecar HTTPS server
-  (`scripts/linux/rpm/test-repo-server.py`) answering as `ardia.dev`, `github.com` and GitHub's asset host behind a
+  (`packaging/linux/rpm/test-repo-server.py`) answering as `ardia.dev`, `github.com` and GitHub's asset host behind a
   certificate authority made for the run, redirecting as nginx and GitHub do, so the packaged repository files are
-  what is tested (`scripts/linux/rpm/install-check.sh` runs inside): `rpm -K` passes with the key and fails with
+  what is tested (`packaging/linux/rpm/install-check.sh` runs inside): `rpm -K` passes with the key and fails with
   another; with `https://ardia.dev/rpm/ardia.repo` (`dnf config-manager`) or `ardia-zypper.repo` (`zypper addrepo`)
   added by hand, `dnf install ardia` and `zypper install ardia` refuse a tampered `repomd.xml` and a package signed by
   another key and then install this one, dnf on a fresh system so it imports the key from `gpgkey` (zypper runs this
@@ -1072,7 +1072,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
     Flathub's bot opens one pull request per stable release that bumps the tarball and adds the metainfo `<release>`;
     zypak has a `git` checker on its `v*` tags.
   - **Metainfo.** One generator (`flatpak_metainfo`) for the bundle and Flathub: Flathub's quality guidelines'
-    summary, a three-paragraph description, the screenshots in `scripts/linux/flathub/screenshots` (real captures of
+    summary, a three-paragraph description, the screenshots in `packaging/linux/flathub/screenshots` (real captures of
     the Flatpak, pinned to a tag or commit on `raw.githubusercontent.com`, `v<version>` by default), light and dark
     brand colours from the site's `--golden` and `--forest`, homepage, bug tracker, source, contribute and donation
     URLs, keywords, keyboard, pointer and touch support, a 768 px display, an OARS rating (a daily anonymous
@@ -1110,10 +1110,10 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   `ardia-update kind` is `managed`, the package marker says `flatpak`, Ardia starts on Xvfb with a scratch data folder, loads a page and quits over
   its control socket with renderers and no `--no-sandbox` through zypak, and `flatpak uninstall --delete-data` leaves no app, export or data folder.
   With `--drm` it also plays Widevine video in the first container ([linux-ci.md](linux-ci.md#widevine-check)).
-- **Arch.** `scripts/linux/arch/PKGBUILD` is the package `ardia-bin`: it downloads
+- **Arch.** `packaging/linux/arch/PKGBUILD` is the package `ardia-bin`: it downloads
   `Ardia-<version>-linux-x64.tar.xz` from the `v<version>` release, checks its pinned sha256 and installs it with the
   tarball's `install.sh`, then makes `chrome-sandbox` setuid root, as Arch's own `chromium` does, for kernels without
-  unprivileged user namespaces, and writes `pacman` to `/usr/lib/ardia/package-manager` for the update dialog. `scripts/linux/arch/update-pkgbuild.sh <version> --package <tarball>` (or `--sha256`) sets
+  unprivileged user namespaces, and writes `pacman` to `/usr/lib/ardia/package-manager` for the update dialog. `packaging/linux/arch/update-pkgbuild.sh <version> --package <tarball>` (or `--sha256`) sets
   `pkgver` (`0.2.47-nightly.3` becomes `0.2.47nightly.3`, which pacman sorts before `0.2.47`), resets `pkgrel` and writes the matching `.SRCINFO` without makepkg;
   `update-pkgbuild.sh --check` fails when the committed `.SRCINFO` drifts from the PKGBUILD. The committed pair
   pins the 0.2.47-nightly.2 test build this was verified with, on purpose: its sha256 is a real tarball's, and every
@@ -1121,7 +1121,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   (`scripts/release/preflight.mjs`) checks the `pkgver` and tarball URL `update-pkgbuild.sh` derives for the version and
   that the committed `.SRCINFO` matches. `ardia-bin` isn't on the AUR yet: there's no AUR account or
   `AUR_SSH_PRIVATE_KEY`, so the publishing below only dry-runs until there is.
-  `scripts/linux/arch/publish-aur.sh <version> --sha256 <digest>` clones `ssh://aur@aur.archlinux.org/ardia-bin.git`
+  `packaging/linux/arch/publish-aur.sh <version> --sha256 <digest>` clones `ssh://aur@aur.archlinux.org/ardia-bin.git`
   (host keys pinned in `aur_known_hosts`), refuses to go back a version (a nightly counts as older than its stable), checks that the release's tarball has the
   digest, commits and pushes; `--dry-run` clones over HTTPS and pushes nothing. The Release workflow runs it after
   each stable release, as a dry run while the key is missing ([linux-ci.md](linux-ci.md) › The AUR).
@@ -1328,7 +1328,7 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     quit: the password prompt needs the click.
   - **Package-manager installs.** A newer release lights the Update button; clicking it opens the alert with that
     install's steps and Later. Arch and Nix get View Update Instructions. Other packages get Open Release Page.
-    - The [Nix flake](../../nix/README.md#updates-and-checks) packages Stable by default and Nightly through
+    - The [Nix flake](../../packaging/nix/README.md#updates-and-checks) packages Stable by default and Nightly through
       `#nightly`. The alert names the output for the offered version. The helper reports
       `managed` for `kind` and refuses installation. Update the flake input and rebuild once the pin advances.
     - Arch opens the [pacman guide](https://ardia.dev/docs/linux#arch-linux). Both repository and manual

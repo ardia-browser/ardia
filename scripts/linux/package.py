@@ -22,7 +22,7 @@ import linux_formats
 import runtime_files
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-CLI_INSTALLER = REPO / 'apps/cli/install.sh'
+CLI_INSTALLER = REPO / 'packaging/cli/install.sh'
 UPDATE_HELPER = REPO / 'scripts/linux/ardia-update'
 UPDATE_KEY = REPO / 'scripts/linux/linux-update.pem'
 UBO_SEED = REPO / 'scripts/ubo/seed.mjs'

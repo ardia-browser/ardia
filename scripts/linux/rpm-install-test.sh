@@ -3,7 +3,7 @@ set -euo pipefail
 usage='usage: scripts/linux/rpm-install-test.sh [--cpu x64|arm64] <Ardia-<version>-linux-<cpu>.rpm> [--older <older .rpm>] [<image>...]
 
 Signs the .rpm and an older build with a throwaway key the way the release
-does (scripts/linux/rpm/sign-release.sh, on the host when it has gpg, rpmsign
+does (packaging/linux/rpm/sign-release.sh, on the host when it has gpg, rpmsign
 and createrepo_c, as the Release workflow'"'"'s linux-rpm-sign job does, else in
 ubuntu:24.04), then installs them
 in fresh containers (docker or podman) with the distribution'"'"'s own package
@@ -18,7 +18,7 @@ already imported); zypper refuses the
 .rpm until its key is imported (rpm --import https://ardia.dev/rpm/ardia.asc)
 and then installs it without --allow-unsigned-rpm; installing it subscribes the
 system to https://ardia.dev/rpm/stable/ (/etc/yum.repos.d/ardia.repo and
-/etc/zypp/repos.d/ardia.repo, %config(noreplace), scripts/linux/rpm/ardia.repo
+/etc/zypp/repos.d/ardia.repo, %config(noreplace), packaging/linux/rpm/ardia.repo
 and ardia-zypper.repo), from which the older build
 upgrades to this one with gpgcheck and repo_gpgcheck on (dnf upgrade, zypper
 refresh and update), while a repomd.xml changed after signing and a package
@@ -35,7 +35,7 @@ distribution regenerates aside) but for an edited ardia.repo, which rpm keeps
 as ardia.repo.rpmsave.
 
 The repository is served over HTTPS by a sidecar container
-(scripts/linux/rpm/test-repo-server.py, in python:3.13-alpine) that answers for
+(packaging/linux/rpm/test-repo-server.py, in python:3.13-alpine) that answers for
 ardia.dev, github.com and release-assets.githubusercontent.com on a private
 container network, with a throwaway certificate authority the test container
 trusts: it redirects as infra/site/nginx.conf and GitHub'"'"'s release downloads
@@ -90,6 +90,7 @@ engine=$(command -v docker || command -v podman || true)
 [ -n "$engine" ] || { echo "rpm-install-test.sh: docker or podman is required" >&2; exit 1; }
 command -v openssl >/dev/null || { echo "rpm-install-test.sh: openssl is required" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd -P)
+rpm_dir="$here/../../packaging/linux/rpm"
 signer=ubuntu:24.04
 server_image=python:3.13-alpine
 tag="ardia-rpm-test-$$"
@@ -209,7 +210,7 @@ OLDER
     builder=fedora:43
     pull "$builder" || { echo "FAIL could not pull $builder to make the older build"; exit 1; }
     echo "== making the older build in $builder"
-    "$engine" run --rm -e cpu="$cpu" -v "$rpm_file:/pkg/new.rpm:ro" -v "$here:/scripts:ro" -v "$work:/out" "$builder" bash -c '
+    "$engine" run --rm -e cpu="$cpu" -v "$rpm_file:/pkg/new.rpm:ro" -v "$here:/scripts/linux:ro" -v "$rpm_dir:/packaging/linux/rpm:ro" -v "$work:/out" "$builder" bash -c '
       set -euo pipefail
       printf "%s\n" retries=5 zchunk=False >> /etc/dnf/dnf.conf
       dnf install -y -q rpm-build python3 cpio binutils >/tmp/older-deps.log 2>&1 || { tail -30 /tmp/older-deps.log; exit 1; }
@@ -229,7 +230,7 @@ OLDER
       cp -p usr/lib/ardia/ardia usr/lib/ardia/chrome
       sed -i "s|^profile ardia /usr/lib/ardia/ardia |profile ardia /usr/lib/ardia/chrome |" usr/share/ardia/apparmor/ardia
       grep -q "^profile ardia /usr/lib/ardia/chrome " usr/share/ardia/apparmor/ardia || { echo "could not attach the older build'"'"'s AppArmor profile to chrome"; exit 1; }
-      python3 -I /scripts/linux_formats.py rpm --cpu "$cpu" --fast --tree /tmp/tree --version "$older" --destination /out/older.rpm >/dev/null
+      python3 -I /scripts/linux/linux_formats.py rpm --cpu "$cpu" --fast --tree /tmp/tree --version "$older" --destination /out/older.rpm >/dev/null
       chmod 0644 /out/older.rpm
       echo "older build $older"
     ' || { echo "FAIL could not make the older build"; exit 1; }
@@ -241,13 +242,13 @@ if [ "$host_can_sign" = 1 ]; then
   echo "== signing both builds and building the test repositories on host"
   sign_rc=0
   if [ -n "$older_pid" ]; then
-    ARDIA_RPM_OLDER_STATUS="$work/older.status" "$here/rpm/test-repo-build.sh" "$rpm_file" "$older" "$work/served" || sign_rc=$?
+    ARDIA_RPM_OLDER_STATUS="$work/older.status" "$rpm_dir/test-repo-build.sh" "$rpm_file" "$older" "$work/served" || sign_rc=$?
     older_rc=0
     wait "$older_pid" || older_rc=$?
     cat "$work/older.log"
     [ "$older_rc" = 0 ] || { echo "FAIL could not make the older build"; exit 1; }
   else
-    "$here/rpm/test-repo-build.sh" "$rpm_file" "$older" "$work/served" || sign_rc=$?
+    "$rpm_dir/test-repo-build.sh" "$rpm_file" "$older" "$work/served" || sign_rc=$?
   fi
   if [ "$sign_rc" != 0 ] || ! chmod -R a+rX "$work/served"; then
     echo "FAIL could not sign the builds or build the test repositories"
@@ -257,14 +258,14 @@ else
   pull "$signer" || { echo "FAIL could not pull $signer to sign the builds"; exit 1; }
   echo "== signing both builds and building the test repositories in $signer"
   signed_in_container=1
-  "$engine" run --rm -v "$rpm_file:/pkg/new.rpm:ro" -v "$older:/pkg/older.rpm:ro" -v "$here:/scripts:ro" -v "$work:/work" "$signer" bash -c '
+  "$engine" run --rm -v "$rpm_file:/pkg/new.rpm:ro" -v "$older:/pkg/older.rpm:ro" -v "$rpm_dir:/packaging/linux/rpm:ro" -v "$work:/work" "$signer" bash -c '
     set -euo pipefail
     for try in 1 2 3; do
       { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rpm createrepo-c gnupg python3; } >/tmp/apt.log 2>&1 && break
       [ "$try" = 3 ] && { tail -30 /tmp/apt.log; exit 1; }
       sleep 10
     done
-    /scripts/rpm/test-repo-build.sh /pkg/new.rpm /pkg/older.rpm /work/served
+    /packaging/linux/rpm/test-repo-build.sh /pkg/new.rpm /pkg/older.rpm /work/served
     chmod -R a+rX /work/served
   ' || { echo "FAIL could not sign the builds or build the test repositories"; exit 1; }
 fi
@@ -304,7 +305,7 @@ check() {
   "$engine" network create "$network" >/dev/null || { echo "FAIL $image: could not make a container network"; return 1; }
   "$engine" run -d --name "$tag-server-$index" --network "$network" --network-alias ardia.dev --network-alias github.com \
     --network-alias release-assets.githubusercontent.com --network-alias control.test \
-    -v "$served:/srv:ro" -v "$work/tls:/tls:ro" -v "$here/rpm/test-repo-server.py:/server.py:ro" \
+    -v "$served:/srv:ro" -v "$work/tls:/tls:ro" -v "$rpm_dir/test-repo-server.py:/server.py:ro" \
     "$server_image" python3 -I /server.py --root /srv --cert /tls/server.pem --key /tls/server.key >/dev/null \
     || { echo "FAIL $image: could not start the test repository"; return 1; }
   local status=0 mounts=(-v "$here/install-test-deps.sh:/install-test-deps.sh:ro")
@@ -312,9 +313,9 @@ check() {
   "$engine" run --rm --name "$tag-check-$index" --network "$network" -e GENERATED_OLDER="$generated_older" \
     "${mounts[@]}" \
     -v "$signed_new:/pkg/new.rpm:ro" -v "$signed_older:/pkg/older.rpm:ro" -v "$served/ardia.asc:/keys/ardia.asc:ro" \
-    -v "$served/keys/foreign.asc:/keys/foreign.asc:ro" -v "$here/rpm/ardia.repo:/expected/ardia.repo:ro" \
-    -v "$here/rpm/ardia-zypper.repo:/expected/ardia-zypper.repo:ro" \
-    -v "$work/tls/ca.pem:/tls/ca.pem:ro" -v "$here/rpm/install-check.sh:/install-check.sh:ro" \
+    -v "$served/keys/foreign.asc:/keys/foreign.asc:ro" -v "$rpm_dir/ardia.repo:/expected/ardia.repo:ro" \
+    -v "$rpm_dir/ardia-zypper.repo:/expected/ardia-zypper.repo:ro" \
+    -v "$work/tls/ca.pem:/tls/ca.pem:ro" -v "$rpm_dir/install-check.sh:/install-check.sh:ro" \
     "$image" bash /install-check.sh || status=$?
   if [ "$status" != 0 ]; then
     echo "-- test repository log"

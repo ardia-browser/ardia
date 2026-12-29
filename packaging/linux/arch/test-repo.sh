@@ -18,10 +18,10 @@ ARCH_SIGNING_SUBKEY=$(gpg --batch --pinentry-mode loopback --passphrase "$ARCH_S
 export ARCH_SIGNING_SUBKEY
 gpgconf --kill gpg-agent
 unset GNUPGHOME
-mkdir -p linux/arch ardia
-cp "$here"/{PKGBUILD,update-pkgbuild.sh,build-package.sh} linux/arch/
+mkdir -p packaging/linux/arch scripts/linux ardia
+cp "$here"/{PKGBUILD,update-pkgbuild.sh,build-package.sh} packaging/linux/arch/
 openssl genpkey -algorithm ed25519 -out private.pem
-openssl pkey -in private.pem -pubout -out linux/linux-update.pem
+openssl pkey -in private.pem -pubout -out scripts/linux/linux-update.pem
 printf '%s\n' '#!/bin/sh' 'mkdir -p "$4/usr/lib/ardia"' > ardia/install.sh
 chmod +x ardia/install.sh
 
@@ -31,7 +31,7 @@ publish() {
   printf 'ardia-linux-update 1\nversion %s\ntarball %s %s %s\n' "$version" "$tarball" \
     "$(sha256sum "$tarball" | cut -d' ' -f1)" "$(stat -c %s "$tarball")" > "$manifest"
   openssl pkeyutl -sign -inkey private.pem -rawin -in "$manifest" -out "$manifest.sig"
-  linux/arch/build-package.sh "$version" "$work"
+  packaging/linux/arch/build-package.sh "$version" "$work"
   "$here/sign-repo.sh" "$version" "$work" "$work/repo" "$work/key.asc"
 }
 
@@ -62,7 +62,7 @@ pacman --config resolve.conf --dbpath "$fresh_db" -Sp --noconfirm ardia-nightly/
 printf x >> "$dir/ardia-nightly.db"
 if check -Syy; then exit 1; fi
 printf x >> Ardia-1.0.1-linux-x64.tar.xz
-if linux/arch/build-package.sh 1.0.1 "$work"; then exit 1; fi
+if packaging/linux/arch/build-package.sh 1.0.1 "$work"; then exit 1; fi
 cp ardia-bin-1.0.0-1-x86_64.pkg.tar.zst.sig ardia-bin-1.0.1-1-x86_64.pkg.tar.zst.sig
 if "$here/sign-repo.sh" 1.0.1 "$work" "$work/repo" "$work/key.asc"; then exit 1; fi
 echo "Arch repository checks passed"

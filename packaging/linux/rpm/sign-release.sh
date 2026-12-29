@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/rpm/sign-release.sh [--cpu x64|arm64] --dir DIR --key FILE [--public-key FILE] [--repo-only]
+usage='usage: packaging/linux/rpm/sign-release.sh [--cpu x64|arm64] --dir DIR --key FILE [--public-key FILE] [--repo-only]
 
 Signs the one Ardia-<version>-linux-<cpu>.rpm in DIR and builds the dnf and
 zypper repository that offers it, the step of a release that holds the
@@ -8,7 +8,7 @@ LINUX_RPM_GPG_PRIVATE_KEY secret (the Release workflow'"'"'s linux-rpm-sign job)
 
 1. refuses a --key (the ASCII-armored private key, no passphrase) that isn'"'"'t
    an RSA key or whose fingerprint isn'"'"'t one of --public-key'"'"'s keys (default
-   scripts/linux/rpm/ardia.asc, the committed key installs trust; during a
+   packaging/linux/rpm/ardia.asc, the committed key installs trust; during a
    key rotation it holds the old and the new key);
 2. checks the .rpm against its .sha256, if it has one, and signs it with
    rpmsign --addsign (an rpm v4 RSA/SHA-256 signature);
@@ -23,7 +23,7 @@ LINUX_RPM_GPG_PRIVATE_KEY secret (the Release workflow'"'"'s linux-rpm-sign job)
    repomd.xml with a detached armored signature (repomd.xml.asc), verifies it
    against --public-key, and writes every file as DIR/ardia-rpm-repodata-<name>
    (a release asset can'"'"'t hold a /), replacing any from an earlier run, once
-   scripts/linux/rpm/repodata.py finds every file at the checksum repomd.xml
+   packaging/linux/rpm/repodata.py finds every file at the checksum repomd.xml
    gives and the package at the signed .rpm'"'"'s sha256; provenance.txt then gets
    "rpm repo <sha256 of repomd.xml> <sha256 of repomd.xml.asc>", the verified
    pair publish.sh checks the uploaded one against.

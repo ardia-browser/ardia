@@ -3535,7 +3535,7 @@ test("the floating card rule rejects the drift it targets", () => {
   assert.deepEqual(driftingFloatingCard("fn other() {}", "strip_peek"), ["strip_peek is missing"]);
 });
 
-const releaseSmoke = ".claude/skills/release/scripts";
+const releaseSmoke = ".agents/skills/release/scripts";
 const shell = (line) => line.replace(/(?:^|\s)#.*$/, "");
 const scriptFiles = () => [
   ...files(".github/workflows", (path) => /\.ya?ml$/.test(path)),
@@ -3584,7 +3584,7 @@ test("smoke scripts never launch in the foreground or touch live profiles or the
 });
 
 function localPaths(source, path) {
-  const repo = /(?:^|[\s"'=`(])((?:\.\/)?(?:scripts|\.github\/(?:workflows|release|actions)|\.claude\/skills)\/[\w./-]+\.(?:mjs|cjs|js|sh|ps1|py|swift|ya?ml|json|plist|html|png|svg|icns))(?=[\s"'\x60;),:|]|$)/gm;
+  const repo = /(?:^|[\s"'=`(])((?:\.\/)?(?:scripts|packaging|\.github\/(?:workflows|release|actions)|\.agents\/skills)\/[\w./-]+\.(?:mjs|cjs|js|sh|ps1|py|swift|ya?ml|json|plist|html|png|svg|icns))(?=[\s"'\x60;),:|]|$)/gm;
   const paths = matches(source, repo);
   for (const action of matches(source, /\buses:\s*\.\/(?:\.agent-check-tools\/)?([^\s#"']+)/g)) {
     if (!action.endsWith(".yml") && !action.endsWith(".yaml")) {
@@ -7441,11 +7441,11 @@ test("the app, its launcher and its installer agree on which Windows errors are 
   const launcher = readFileSync(new URL("../scripts/windows/engine/src/ardia/win/start_failure.h", import.meta.url), "utf8");
   const blocked = /BlockedByPolicy\(uint32_t error\)[\s\S]*?\n}/.exec(launcher)?.[0].match(/(?<=case )\w+/g) ?? [];
   assert.deepEqual(blocked.map((name) => new RegExp(`${name} = (\\d+);`).exec(launcher)?.[1]).sort(), app);
-  assert.deepEqual(codes("scripts/windows/installer/Ardia.iss", /function IsAppControlBlock\([\s\S]*?\nend;/), app);
+  assert.deepEqual(codes("packaging/windows/installer/Ardia.iss", /function IsAppControlBlock\([\s\S]*?\nend;/), app);
 });
 
 test("a Windows setup opened by hand asks for Ardia to be quit before anything else, and never closes a program by force", () => {
-  const setup = read("scripts/windows/installer/Ardia.iss");
+  const setup = read("packaging/windows/installer/Ardia.iss");
   assert.match(setup, /function PrepareToInstall\([\s\S]*?begin\s+Result := '';\s+if ArdiaLeftOpen then/);
   assert.match(setup, /^CloseApplications=yes\s*$/m);
 });

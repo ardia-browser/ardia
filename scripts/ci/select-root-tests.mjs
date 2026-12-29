@@ -196,9 +196,9 @@ const SCANNED_TEXT = new Map([
 const PRIVACY_SCAN_PATTERN = /^(?:crates|engine|packages|scripts\/windows\/engine)\/|^spec\/privacy\.md$|^apps\/browser\/official-plugins\.json$/;
 const OFFICIAL_PLUGINS_LINUX_IMPORTS = new Set(["scripts/linux/runtime_files.py", "scripts/linux/elf_fixture.py"]);
 const UBO_SOURCE_PATTERN = /^crates\/(?:ardia-app\/resources\/ubo\.sh|ardia-app\/src\/content_blocker\/|ardia-ui\/src\/settings\/data\.rs)/;
-const MOBILE_OR_CLI_PATTERN = /^apps\/(?:phone|android|iphone|cli)\//;
+const MOBILE_OR_CLI_PATTERN = /^(?:apps\/(?:phone|android|iphone)|packaging\/cli)\//;
 const SCANNED_ONLY_APP_PATTERN = /^apps\/(?:bot|dashboard|videos)\//;
-const DOT_CONFIG_PATTERN = /^\.(?:github|agents|claude|config)\//;
+const DOT_CONFIG_PATTERN = /^\.(?:github|agents|config)\//;
 
 export function readRootTestGlobs(pkgPath = "package.json") {
   const script = JSON.parse(readFileSync(pkgPath, "utf8")).scripts["test:root"];
@@ -336,7 +336,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
       selected.add("scripts/release-notes-paths.test.mjs");
       selected.add("apps/docs/scripts/cli-examples.test.mjs");
       if (file.startsWith("apps/site/src/assets/")) selected.add("scripts/gpui-invariants.test.mjs");
-    } else if (file.startsWith("assets/brand/")) {
+    } else if (file.startsWith("tools/brand/")) {
       selected.add("scripts/gpui-invariants.test.mjs");
     } else if (file.startsWith("apps/docs/") || file.startsWith("infra/docs/") || file.startsWith("infra/hexclave-cli/")) {
       selected.add("apps/docs/scripts/*.test.mjs");
@@ -373,16 +373,16 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
       if (CARGO_PATH_CONSUMERS.has(file)) selected.add("scripts/ci/workflow-paths.test.mjs");
     } else if (file.startsWith("scripts/benchmarks/")) {
       selected.add("scripts/benchmarks/**/*.test.mjs");
-    } else if (file.startsWith("scripts/linux/")) {
+    } else if (file.startsWith("scripts/linux/") || file.startsWith("packaging/linux/")) {
       selected.add("scripts/linux/*.test.mjs");
       selected.add("scripts/gpui-invariants.test.mjs");
       if (OFFICIAL_PLUGINS_LINUX_IMPORTS.has(file)) selected.add("scripts/release/official-plugins.test.mjs");
       if (CARGO_PATH_CONSUMERS.has(file)) selected.add("scripts/ci/workflow-paths.test.mjs");
-    } else if (file.startsWith("scripts/release/")) {
+    } else if (file.startsWith("scripts/release/") || file.startsWith("packaging/macos/") || file.startsWith("packaging/nix/")) {
       selected.add("scripts/release/*.test.mjs");
       selected.add("scripts/release-notes-paths.test.mjs");
       selected.add("scripts/ci/workflow-paths.test.mjs");
-    } else if (file.startsWith("scripts/windows/")) {
+    } else if (file.startsWith("scripts/windows/") || file.startsWith("packaging/windows/")) {
       selected.add("scripts/windows/**/*.test.mjs");
       selected.add("engine/engine-key.test.mjs");
       selected.add("scripts/gpui-invariants.test.mjs");
@@ -449,7 +449,7 @@ const macNames = new Map();
 function macNamedPaths(testFile, source) {
   const known = macNames.get(testFile);
   if (known?.source === source) return known.named;
-  const named = namedPaths(testFile, source.replaceAll(".claude/skills/", ".agents/skills/"));
+  const named = namedPaths(testFile, source);
   macNames.set(testFile, { source, named });
   return named;
 }

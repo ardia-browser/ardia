@@ -22,11 +22,11 @@ It never merges, labels, reruns or cancels. Exits 0 when a step is ready or done
 something is wrong, 64 for a wrong command.`;
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SELF = "scripts/release/nightly.mjs";
-const SKILL = ".claude/skills/release/scripts";
+const SKILL = ".agents/skills/release/scripts";
 const API = `repos/${REPO}`;
 const NOTES = "apps/site/src/content/release-notes";
 const HISTORY = "apps/browser/official-plugins-history.json";
-export const PINS = ["apps/site/src/data/release.json", "nix/nightly.json"];
+export const PINS = ["apps/site/src/data/release.json", "packaging/nix/nightly.json"];
 const ENGINES = {
   macos: ["packages/ardiacore/prebuilt-engines.tsv", "packages/ardiacore/prebuilt-engines-mac-x64.tsv"],
   linux: ["packages/ardiacore/prebuilt-engines-linux.tsv", "packages/ardiacore/prebuilt-engines-linux-arm64.tsv"],

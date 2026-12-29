@@ -392,7 +392,7 @@ test("the gate's verdict is kept with the run and DMG it judged, and only a pass
   assert.equal((await good.run("--go")).code, 0);
   assert.deepEqual(JSON.parse(good.w.files[GATE]), { run: 77, artifact: 900, exit: 0 });
   assert.match((await good.run()).text, /next +publish/);
-  const gate = ".claude/skills/release/scripts/nightly-gate.sh";
+  const gate = ".agents/skills/release/scripts/nightly-gate.sh";
   const bad = world({ runs, exits: { [gate]: 1 } });
   assert.match((await bad.run("--go")).text, /owner has to decide/);
   bad.writes.length = 0;
@@ -442,7 +442,7 @@ test("a GitHub read is tried three times, then the command stops", async () => {
 test("after publishing, --go updates the tap, then opens the downloads PR", async () => {
   const tap = world({ ...out, cask: V4 });
   await tap.run("--go");
-  assert.deepEqual(tap.writes, [`.claude/skills/release/scripts/update-tap.sh ${V5}`]);
+  assert.deepEqual(tap.writes, [`.agents/skills/release/scripts/update-tap.sh ${V5}`]);
   const site = world({ ...out, pins: V4, onWrite: (line, w) => line.includes("site-version") && PINS.forEach((file, i) => (w.files[file] = pins(V5)[i])) });
   const { code, text } = await site.run("--go", "--issue", "7");
   assert.equal(code, 0, text);

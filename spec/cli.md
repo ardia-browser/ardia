@@ -11,7 +11,7 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
   release it comes from and the SHA-256 of each artifact (`macos-arm64`, `linux-x64`, `linux-arm64`, `windows-x64` and
   `windows-arm64`, the plugin folders; `<platform>-standalone`, the command's tarballs; `installer`, `install.sh`). A `null` SHA-256 means not published yet, and every release step that needs it
   refuses. `scripts/release/official-plugins.py pin cli <version>` writes the hashes of a published release, and
-  `check` (in the tests) holds the file well formed and `apps/cli/install.sh` equal to the pinned installer. The app's
+  `check` (in the tests) holds the file well formed and `packaging/cli/install.sh` equal to the pinned installer. The app's
   official catalogue (`state/plugins/official.ts`) is held equal to it by a test.
 - **macOS.** The Release workflow's `build` job, which holds no secrets, fetches the pinned folder, checks its SHA-256 and
   unpacks it (`official-plugins.py bundle`: files and folders only, its `plugin.json` must be the pinned name and
@@ -23,7 +23,7 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
 - **Linux** has no plugins yet, so the package carries the command for its installer: `official-plugins.py linux-cli
   <app version>` fetches the pinned linux-x64 tarball, checks it, and renames it `ardia-cli-<app version>-linux-x64.tar.gz`
   with that top folder, the name the Linux engine's installer (`ac_linux_cli.cc`) expects; `scripts/linux/package.py`
-  puts it in `lib/ardia/cli/` with `apps/cli/install.sh` and its digest. The smoke's `cli-install` checks that the
+  puts it in `lib/ardia/cli/` with `packaging/cli/install.sh` and its digest. The smoke's `cli-install` checks that the
   installed `ardia --version` prints a version (the command's own, not the app's).
 - **Windows** installs the same way as macOS and Linux, from the `windows-x64` or `windows-arm64` plugin folder (its
   manifest runs `bin/ardia.exe`; `fetch` refuses a Windows folder whose programs don't end in `.exe`, `.com`, `.cmd` or
@@ -32,7 +32,7 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
   and `ardia-cli-<version>-windows-{x64,arm64}.tar.gz` (tag `cli-v<version>`), then `official-plugins.py pin cli
   <version>` here pins all four alongside the macOS and Linux ones. After a release pins them, every later
   `pin cli` requires them.
-- **`apps/cli/install.sh`** is the one file of the command kept here: `scripts/linux/package.py` puts it in the Linux
+- **`packaging/cli/install.sh`** is the one file of the command kept here: `scripts/linux/package.py` puts it in the Linux
   packages. It is a copy of the pinned release's `install.sh`, and `scripts/release/official-plugins.py check` fails
   when it isn't.
 

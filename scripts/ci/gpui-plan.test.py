@@ -226,6 +226,9 @@ class MacosLintTest(unittest.TestCase):
         ):
             self.assertTrue(planner.package_depth("windows", [path], push=False)["build"], path)
         self.assertTrue(planner.package_depth("linux", ["engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"], push=False)["build"])
+        for path in ("packaging/linux/arch/PKGBUILD", "packaging/linux/deb/postinst", "packaging/linux/rpm/post", "packaging/linux/flathub/zypak-bus-wait.patch"):
+            depth = planner.package_depth("linux", [path], push=False)
+            self.assertTrue(depth["full"] and depth["build"], path)
         linux_icon = planner.package_depth("linux", ["engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png"], push=False)
         self.assertTrue(linux_icon["full"] and linux_icon["build"])
         self.assertFalse(planner.package_depth("windows", ["engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png"], push=False)["build"])
@@ -233,6 +236,7 @@ class MacosLintTest(unittest.TestCase):
             "scripts/windows/engine/prebuilt.json",
             "scripts/windows/engine/inputs/Ardia.ico",
             "scripts/windows/assemble-gpui.ps1",
+            "packaging/windows/installer/Ardia.iss",
         ):
             depth = planner.package_depth("windows", [path], push=False)
             self.assertTrue(depth["full"] and depth["build"], path)
@@ -421,7 +425,7 @@ class MacosLintTest(unittest.TestCase):
 
     def test_lint_and_windows_action_files_do_not_trigger_full_three_os_builds(self):
         packages = workspace_packages()
-        for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", "sgconfig.yml",
+        for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", ".config/sgconfig.yml",
                      "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs"):
             scope = planner.plan(packages, [path])
             self.assertFalse(scope["full"], path)
@@ -441,7 +445,7 @@ class MacosLintTest(unittest.TestCase):
         for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_tests"):
             self.assertFalse(clippy[flag], flag)
 
-        for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", "sgconfig.yml",
+        for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", ".config/sgconfig.yml",
                      "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs"):
             pushed = planner.plan(packages, [path], land=True)
             self.assertFalse(pushed["full"], path)

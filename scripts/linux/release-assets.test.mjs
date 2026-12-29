@@ -49,9 +49,10 @@ let noGpg;
 
 before(() => {
   root = mkdtempSync(join(tmpdir(), "ardia-release-assets-root-"));
-  mkdirSync(join(root, "scripts/linux/rpm"), { recursive: true });
+  mkdirSync(join(root, "scripts/linux"), { recursive: true });
+  mkdirSync(join(root, "packaging/linux/rpm"), { recursive: true });
   copyFileSync(join(here, "release-assets.sh"), join(root, "scripts/linux/release-assets.sh"));
-  for (const name of ["repodata.py", "previous-repodata.sh"]) copyFileSync(join(here, "rpm", name), join(root, "scripts/linux/rpm", name));
+  for (const name of ["repodata.py", "previous-repodata.sh"]) copyFileSync(join(here, "../../packaging/linux/rpm", name), join(root, "packaging/linux/rpm", name));
   gnupg = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "agpg-"));
   chmodSync(gnupg, 0o700);
   if (hasGpg) {
@@ -60,9 +61,9 @@ before(() => {
     assert.equal(made.status, 0, made.stderr);
     const exported = spawnSync("gpg", ["--homedir", gnupg, "--batch", "--armor", "--export"], { encoding: "utf8" });
     assert.equal(exported.status, 0, exported.stderr);
-    writeFileSync(join(root, "scripts/linux/rpm/ardia.asc"), exported.stdout);
+    writeFileSync(join(root, "packaging/linux/rpm/ardia.asc"), exported.stdout);
   } else {
-    writeFileSync(join(root, "scripts/linux/rpm/ardia.asc"), "no gpg here\n");
+    writeFileSync(join(root, "packaging/linux/rpm/ardia.asc"), "no gpg here\n");
   }
   bin = join(root, "bin");
   mkdirSync(bin);
@@ -260,7 +261,7 @@ test("an unsigned .rpm never ships", (t) => {
   const run = check(dir);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /isn't signed/);
-  assert.match(run.stderr, /scripts\/linux\/rpm\/sign-release\.sh/);
+  assert.match(run.stderr, /packaging\/linux\/rpm\/sign-release\.sh/);
   assert.equal(run.stdout, "");
 });
 
@@ -354,7 +355,7 @@ function releases(t) {
 
 function carry(t, releasesFolder, { gpg = true, downloadFrom = "", downloadFails = false, beside = [] } = {}) {
   const scratch = scratchDir(t, "ardia-carry-");
-  const run = spawnSync("bash", [join(root, "scripts/linux/rpm/previous-repodata.sh"), "--repo", "ardia-browser/ardia", "--tag", `v${previous}`, "--scratch", scratch, ...beside], {
+  const run = spawnSync("bash", [join(root, "packaging/linux/rpm/previous-repodata.sh"), "--repo", "ardia-browser/ardia", "--tag", `v${previous}`, "--scratch", scratch, ...beside], {
     encoding: "utf8",
     env: {
       ...process.env,
@@ -379,7 +380,7 @@ test("a stable without a signed .rpm keeps the last repository once its signatur
   const run = carry(t, folder);
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(run.carried, kept);
-  assert.match(run.stderr, /repomd\.xml\.asc verified with scripts\/linux\/rpm\/ardia\.asc/);
+  assert.match(run.stderr, /repomd\.xml\.asc verified with packaging\/linux\/rpm\/ardia\.asc/);
 });
 
 test("without gpg a carried repository is checked against the release's asset digests", (t) => {
@@ -393,7 +394,7 @@ test("without gpg a carried repository is checked against the release's asset di
 test("a carried repository whose signature fails is left behind without stopping the release", { skip: !hasGpg && "gpg" }, (t) => {
   const { folder, tag } = releases(t);
   writeFileSync(join(tag, "ardia-rpm-repodata-repomd.xml.asc"), signature("another repomd.xml"));
-  assertNotCarried(carry(t, folder), "aren't a whole repository signed with scripts/linux/rpm/ardia.asc");
+  assertNotCarried(carry(t, folder), "aren't a whole repository signed with packaging/linux/rpm/ardia.asc");
 });
 
 test("a carried repository whose .rpm changed on its release is left behind", (t) => {

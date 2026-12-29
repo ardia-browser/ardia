@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/rpm/previous-repodata.sh [--cpu x64|arm64] --repo OWNER/NAME --tag TAG --scratch DIR [<new ardia-rpm-repodata-* file>...]
+usage='usage: packaging/linux/rpm/previous-repodata.sh [--cpu x64|arm64] --repo OWNER/NAME --tag TAG --scratch DIR [<new ardia-rpm-repodata-* file>...]
 
 Picks what a stable release carries of the latest stable'"'"'s (TAG'"'"'s) dnf and
 zypper repository, the ardia-rpm-repodata-* files https://ardia.dev/rpm/stable/
@@ -9,8 +9,8 @@ per line. publish.sh runs it for every stable.
 
 It downloads TAG'"'"'s ardia-rpm-repodata-* files into DIR and keeps them only when
 every file matches the digest GitHub lists for that asset, they make a whole
-repository (scripts/linux/rpm/repodata.py), repomd.xml.asc verifies with
-scripts/linux/rpm/ardia.asc where gpg is installed, and the .rpm they offer is
+repository (packaging/linux/rpm/repodata.py), repomd.xml.asc verifies with
+packaging/linux/rpm/ardia.asc where gpg is installed, and the .rpm they offer is
 still on its release at the sha256 they give.
 
 Without new files (the release ships no signed .rpm) it prints all of them, so
@@ -93,7 +93,7 @@ for file in "$work/files/$prefix"*; do
     || give_up "warning: $name doesn't match the digest $tag lists for it (${listed:-none}), so none of $tag's repository is kept"
 done
 listing=$(python3 -I "$here/repodata.py" check --cpu "$cpu" --dir "$work/files" --key "$here/ardia.asc") \
-  || give_up "warning: $tag's ${prefix}* files aren't a whole repository signed with scripts/linux/rpm/ardia.asc (above), so none of them is kept"
+  || give_up "warning: $tag's ${prefix}* files aren't a whole repository signed with packaging/linux/rpm/ardia.asc (above), so none of them is kept"
 files=()
 package_url=""
 package_digest=""
@@ -113,7 +113,7 @@ listed_assets "$package_tag" "$work/package-assets" \
 [ "$(digest_listed "$package_name" "$work/package-assets")" = "sha256:$package_digest" ] \
   || give_up "warning: $package_tag's $package_name isn't the sha256 $package_digest $tag's repository offers (or isn't there), so none of that repository is kept"
 case "$signature" in
-  verified) checked="its repomd.xml.asc verified with scripts/linux/rpm/ardia.asc" ;;
+  verified) checked="its repomd.xml.asc verified with packaging/linux/rpm/ardia.asc" ;;
   *) checked="no gpg here, so its repomd.xml and .asc are checked only against $tag's asset digests" ;;
 esac
 

@@ -10,8 +10,8 @@ zip="$dist/$(mac_asset_stem "$version").zip"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ac-sparkle.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-swiftc -O "$root/.claude/skills/release/scripts/ed25519.swift" -o "$work/ed25519"
-enclosure="$(python3 -I "$root/.claude/skills/release/scripts/appcast.py" enclosure "$feed" "$version")" \
+swiftc -O "$root/.agents/skills/release/scripts/ed25519.swift" -o "$work/ed25519"
+enclosure="$(python3 -I "$root/.agents/skills/release/scripts/appcast.py" enclosure "$feed" "$version")" \
   || { echo "::error::$feed has no single item for $version"; exit 1; }
 read -r signature length <<<"$enclosure"
 key="$(plutil -extract SUPublicEDKey raw "$dist/export/Ardia.app/Contents/Info.plist")"
@@ -19,7 +19,7 @@ key="$(plutil -extract SUPublicEDKey raw "$dist/export/Ardia.app/Contents/Info.p
 "$work/ed25519" verify "$zip" "$signature" "$key" \
   || { echo "::error::$(basename "$zip")'s EdDSA signature doesn't verify with the app's SUPublicEDKey: SPARKLE_ED_PRIVATE_KEY is the wrong key"; exit 1; }
 echo "PASS  $(basename "$zip") is signed with the key in SUPublicEDKey ($key)"
-deltas="$(python3 -I "$root/.claude/skills/release/scripts/appcast.py" deltas "$feed" "$version")" \
+deltas="$(python3 -I "$root/.agents/skills/release/scripts/appcast.py" deltas "$feed" "$version")" \
   || { echo "::error::couldn't read $version's deltas from $feed"; exit 1; }
 count=0
 while read -r from url length signature; do

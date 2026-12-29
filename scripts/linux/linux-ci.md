@@ -37,7 +37,7 @@ Either makes the resulting build ineligible for signing. Check the tarball on bo
 The Widevine test remains x64-only. The official CLI is bundled on arm64 when the plugins release
 provides a native installer and the browser pin includes the verified `linux-arm64-standalone` archive.
 Run `scripts/release/official-plugins.py pin cli <version>` and copy the matching installer to
-`apps/cli/install.sh`. Pinning discovers both arm64 archives. Settings uses the separate `linux-arm64` plugin folder. Never use an x64 command in an arm64 package.
+`packaging/cli/install.sh`. Pinning discovers both arm64 archives. Settings uses the separate `linux-arm64` plugin folder. Never use an x64 command in an arm64 package.
 
 The arm64 output lives in `dist/<version>/linux-arm64`. Its packages use `-linux-arm64`, its signed
 manifest uses `-linux-arm64-update.txt`, and the RPM repository uses `ardia-rpm-arm64-repodata-*`.
@@ -67,14 +67,14 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | [`scripts/linux/deb-install-test.sh`](deb-install-test.sh) | Upgrades a `.deb` from a pre-rename build of itself while its browser runs, then purges it, in Debian 13 and Ubuntu 24.04 containers |
 | [`scripts/linux/rpm-install-test.sh`](rpm-install-test.sh) | Signs an `.rpm` with a key made for the run, then installs it, upgrades to it from a pre-rename file and from its signed repository, refuses tampered metadata and a package signed by another key, and removes it, in Fedora 43 and AlmaLinux 9 (dnf) and openSUSE Tumbleweed (zypper) containers |
 | [`scripts/linux/prepare-install-tools.sh`](prepare-install-tools.sh) | Installs the `.rpm` and Flatpak install tests' tools in a container with a time limit. At the limit it sends SIGKILL to the `docker` client only, on purpose: the container keeps running, so the log can show its processes and the end of its tool log before the caller removes it (#15009) |
-| [`scripts/linux/rpm/`](rpm) | The `.rpm`'s scriptlets and repository files (`ardia.repo` for dnf, `ardia-zypper.repo`), the public signing key `ardia.asc`, `new-signing-key.sh` (makes the key), `sign-release.sh` (signs the `.rpm` and builds and signs its dnf and zypper repository), `repodata.py` (checks that repository), `previous-repodata.sh` (what a stable carries of the last one's) and the install test's helpers |
+| [`packaging/linux/rpm/`](../../packaging/linux/rpm) | The `.rpm`'s scriptlets and repository files (`ardia.repo` for dnf, `ardia-zypper.repo`), the public signing key `ardia.asc`, `new-signing-key.sh` (makes the key), `sign-release.sh` (signs the `.rpm` and builds and signs its dnf and zypper repository), `repodata.py` (checks that repository), `previous-repodata.sh` (what a stable carries of the last one's) and the install test's helpers |
 | [`scripts/linux/release-assets.sh`](release-assets.sh) | Checks a Linux release folder can ship and lists its uploads: the packages and their `.sha256` files, the signed `.rpm` and, for a stable, its repository |
 | [`scripts/linux/flatpak-install-test.sh`](flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle, or CI's exported OSTree repository, in Ubuntu 24.04 and Fedora 43 containers; `--drm` also plays Widevine video in the first |
 | [`scripts/linux/drm-check.mjs`](drm-check.mjs) | Proves a package plays Widevine video: the component updater installs the CDM, and after a restart [`widevine-check.html`](widevine-check.html) plays Shaka's "Angel One" stream |
 | [`scripts/linux/reauth-check.mjs`](reauth-check.mjs) | Proves a package without the polkit policy asks for the login password before it shows the sync recovery phrase ([Reauth check](#reauth-check)) |
 | [`scripts/linux/location-check.mjs`](location-check.mjs) | Proves a site the user allows gets the position GeoClue reports, and a blocked one never reaches GeoClue ([Location check](#location-check)) |
 | [`scripts/linux/keyring-session`](keyring-session) | Runs a command in its own D-Bus session with a login keyring already unlocked by a throwaway password, as a desktop login leaves it. Both the X11 and Wayland smokes and the reauth check launch Ardia through it: in a bare `dbus-run-session`, gnome-keyring asks `gcr-prompter` to create the keyring, which can't open a display and holds Chromium's Secret Service lookup for 9 to 17 s (#12876) |
-| [`scripts/linux/arch/`](arch) | The Arch package `ardia-bin`: PKGBUILD and `.SRCINFO`, `update-pkgbuild.sh` to point them at a release, `publish-aur.sh` to push them to the AUR |
+| [`packaging/linux/arch/`](../../packaging/linux/arch) | The Arch package `ardia-bin`: PKGBUILD and `.SRCINFO`, `update-pkgbuild.sh` to point them at a release, `publish-aur.sh` to push them to the AUR |
 
 ## Engine archives
 
@@ -435,7 +435,7 @@ it:
    `Ardia-<version>-linux-x64.flatpak` (`flatpak` and `flatpak-builder`). Both are optional: one that can't be built
    gets a warning and an `rpm dropped` or `flatpak dropped` line in `provenance.txt`, and the rest goes on;
 5. writes `ardia-bin-<version>.src.tar.gz`, the PKGBUILD and `.SRCINFO` pinned to that tarball by
-   `scripts/linux/arch/update-pkgbuild.sh`;
+   `packaging/linux/arch/update-pkgbuild.sh`;
 6. writes the `.sha256` files and `provenance.txt` (version, channel, commit, engine key, Chromium version and the
    digests);
 7. runs the smoke gate on the tarball, the `.deb`, the `.rpm` and the AppImage. A failure stops the build, except
@@ -461,9 +461,9 @@ signs `Ardia-<version>-linux-update.txt` with `scripts/linux/sign-update.mjs`, w
 `scripts/linux/linux-update.pem`; it uploads the manifest and its `.sig` as the `linux-update` artifact. When signing
 fails, `publish` warns and the release ships without them, so installed Linux apps fall back to the release page for it.
 The `linux-rpm-sign` job, the only one that sees the `LINUX_RPM_GPG_PRIVATE_KEY` secret (the ASCII-armored private
-half of `scripts/linux/rpm/ardia.asc`, no passphrase), installs `rpm`, `createrepo-c`, `gnupg` and `python3` from apt
-and runs `scripts/linux/rpm/sign-release.sh` on the `linux` artifact: it signs the `.rpm`, verifies it against
-`scripts/linux/rpm/ardia.asc` in a scratch rpmdb, rewrites its `.sha256` and the `rpm` line of `provenance.txt`, adds
+half of `packaging/linux/rpm/ardia.asc`, no passphrase), installs `rpm`, `createrepo-c`, `gnupg` and `python3` from apt
+and runs `packaging/linux/rpm/sign-release.sh` on the `linux` artifact: it signs the `.rpm`, verifies it against
+`packaging/linux/rpm/ardia.asc` in a scratch rpmdb, rewrites its `.sha256` and the `rpm` line of `provenance.txt`, adds
 `rpm signed <fingerprint> <sha256 of the signed .rpm>`, and builds and signs the repository metadata
 (`ardia-rpm-repodata-*`, [linux-port.md](linux-port.md) › Packaging and installing › RPM package), adding
 `rpm repo <sha256 of repomd.xml> <sha256 of repomd.xml.asc>`. It uploads those as the `linux-rpm` artifact, which
@@ -477,13 +477,13 @@ never ships an unsigned `.rpm`. An `.rpm` that `linux` already dropped leaves th
 tags; `publish.sh` runs it again to collect the uploads and attaches them to the GitHub release it creates.
 `release-assets.sh` refuses a Linux folder whose provenance names an inexact engine or uncommitted changes, and an
 `.rpm` whose sha256 isn't the one on the `rpm signed` line. A stable also ships the `ardia-rpm-repodata-*` files
-(`https://ardia.dev/rpm/stable/` redirects to the latest stable release's), checked by `scripts/linux/rpm/repodata.py`
+(`https://ardia.dev/rpm/stable/` redirects to the latest stable release's), checked by `packaging/linux/rpm/repodata.py`
 against the checksums `repomd.xml` lists and against the signed `.rpm`'s sha256 and version, with `repomd.xml` and
 `.asc` the pair on the `rpm repo` line and, where gpg is installed, verified again against
-`scripts/linux/rpm/ardia.asc`. A nightly's `.rpm` is signed but its metadata isn't attached, since `releases/latest`
+`packaging/linux/rpm/ardia.asc`. A nightly's `.rpm` is signed but its metadata isn't attached, since `releases/latest`
 never points at a prerelease.
 
-For every stable, `publish.sh` runs `scripts/linux/rpm/previous-repodata.sh` on the latest stable's
+For every stable, `publish.sh` runs `packaging/linux/rpm/previous-repodata.sh` on the latest stable's
 `ardia-rpm-repodata-*` files. It keeps them only once every downloaded file matches the `digest` GitHub lists for
 that asset, `repodata.py` finds them whole, the `.asc` verifies with `ardia.asc` (gpg: `publish` installs `gnupg` with
 apt if it isn't on the runner; without it the pair is checked against the asset
@@ -507,8 +507,8 @@ the `ardia-rpm-repodata-*` files with `--clobber`, replacing the repository `pub
 
 The `.rpm` and its repository are signed with one RSA 4096 OpenPGP key. To make the first one:
 
-1. run `scripts/linux/rpm/new-signing-key.sh`: it makes the key in a throwaway GNUPGHOME, writes the public key to
-   `scripts/linux/rpm/ardia.asc` and `apps/site/public/rpm/ardia.asc`, and the private key to a new 0600 file whose
+1. run `packaging/linux/rpm/new-signing-key.sh`: it makes the key in a throwaway GNUPGHOME, writes the public key to
+   `packaging/linux/rpm/ardia.asc` and `apps/site/public/rpm/ardia.asc`, and the private key to a new 0600 file whose
    path it prints. It never uploads anything;
 2. `gh secret set LINUX_RPM_GPG_PRIVATE_KEY -R ardia-browser/ardia < <that file>`, then delete the file;
 3. commit both public key files and deploy the site (`infra/site/deploy.sh`), so `https://ardia.dev/rpm/ardia.asc`
@@ -523,7 +523,7 @@ both and the release was signed by the new one. (A second `gpgkey` URL works too
 answering makes dnf fail the whole repository, so there is only ever the one.) To rotate:
 
 1. make the new key into scratch files, `new-signing-key.sh --public <scratch>/new.asc --private <file>`, and append
-   it: `cat <scratch>/new.asc >> scripts/linux/rpm/ardia.asc`, the same to `apps/site/public/rpm/ardia.asc`;
+   it: `cat <scratch>/new.asc >> packaging/linux/rpm/ardia.asc`, the same to `apps/site/public/rpm/ardia.asc`;
 2. commit both and deploy the site, so the one URL serves the old and the new key. Releases are still signed with the
    old key, which installs already trust;
 3. set `LINUX_RPM_GPG_PRIVATE_KEY` to the new key. `sign-release.sh` signs with any key `ardia.asc` holds, so the
@@ -569,7 +569,7 @@ have users refresh it after checking the fingerprint, and update the environment
 
 The Arch PR test builds tiny packages with disposable keys and checks upgrades, channel ordering and tampering.
 Run it locally in a disposable Arch container with `base-devel` installed and this checkout mounted read-only,
-using `scripts/linux/arch/test-repo.sh`. The test changes the container's pacman keyring and installed packages.
+using `packaging/linux/arch/test-repo.sh`. The test changes the container's pacman keyring and installed packages.
 
 ### The AUR
 
@@ -577,7 +577,7 @@ Every release carries `ardia-bin-<version>.src.tar.gz`, so Arch users can `makep
 the AUR ([linux-port.md](linux-port.md#installing-on-linux)). `ardia-bin` isn't on the AUR yet; once it is, it follows
 stable releases only.
 
-After a stable release publishes, the `aur` job moves `ardia-bin` on the AUR to it: `scripts/linux/arch/publish-aur.sh
+After a stable release publishes, the `aur` job moves `ardia-bin` on the AUR to it: `packaging/linux/arch/publish-aur.sh
 <version> --sha256 <the tarball's digest>`, which checks the published tarball against that digest before it pushes,
 and uploads the PKGBUILD and `.SRCINFO` it wrote as the `aur` artifact. It runs only when the `linux` and `publish`
 jobs succeeded, and never for a nightly. It needs:

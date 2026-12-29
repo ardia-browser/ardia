@@ -15,12 +15,12 @@
         let
           pin = builtins.fromJSON (builtins.readFile file);
         in
-        nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix {
+        nixpkgs.legacyPackages.${system}.callPackage ./package.nix {
           release = if system == "aarch64-linux" then pin.arm64 else pin;
         };
       packages = eachSystem (system: rec {
-        ardia = package system ./nix/stable.json;
-        nightly = package system ./nix/nightly.json;
+        ardia = package system ./stable.json;
+        nightly = package system ./nightly.json;
         default = ardia;
       });
       app = pkg: {

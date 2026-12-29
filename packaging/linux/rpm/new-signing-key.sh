@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/rpm/new-signing-key.sh [--public FILE]... [--private FILE]
+usage='usage: packaging/linux/rpm/new-signing-key.sh [--public FILE]... [--private FILE]
 
 Makes the OpenPGP key that signs the .rpm and the dnf and zypper repository
 metadata: one RSA 4096 primary key that only signs, with SHA-512 self-signatures
@@ -8,7 +8,7 @@ and no expiry, so rpm 4.16 (RHEL 9), rpm 6 (Fedora 43, Sequoia) and zypper all
 verify it. It is made in a throwaway GNUPGHOME that is deleted afterwards.
 
 It writes the ASCII-armored public key to every --public FILE, by default the
-two committed copies, scripts/linux/rpm/ardia.asc (the one the signing script
+two committed copies, packaging/linux/rpm/ardia.asc (the one the signing script
 and the install test check against) and apps/site/public/rpm/ardia.asc (served
 at https://ardia.dev/rpm/ardia.asc, the gpgkey of ardia.repo). It writes the
 ASCII-armored private key, with no passphrase, to --private FILE (mode 0600),
@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
     *) echo "$usage" >&2; exit 64 ;;
   esac
 done
-[ ${#publics[@]} -gt 0 ] || publics=("$root/scripts/linux/rpm/ardia.asc" "$root/apps/site/public/rpm/ardia.asc")
+[ ${#publics[@]} -gt 0 ] || publics=("$root/packaging/linux/rpm/ardia.asc" "$root/apps/site/public/rpm/ardia.asc")
 command -v gpg >/dev/null || die "gpg is required (apt install gnupg, dnf install gnupg2)"
 absolute() {
   [ -d "$(dirname "$1")" ] || die "no folder $(dirname "$1") for $1"

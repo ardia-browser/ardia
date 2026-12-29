@@ -245,7 +245,7 @@ to follow real wall-clock time doesn't count as proof.
   stay.
 - Read the surrounding code first and match its naming and idioms. New features go in new files where that makes
   sense.
-- Repo skills live only in `.agents/skills` (linked as `.claude/skills`) and hold only Ardia-specific maintainer
+- Repo skills live only in `.agents/skills` and hold only Ardia-specific maintainer
   workflows (`release`, `stats`). Personal workflow skills and generic design or language skills belong in your own
   agent's user directory, so the repo never overrides them. Deploy setups live only in `infra/<service>`.
 

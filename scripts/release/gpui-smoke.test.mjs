@@ -18,7 +18,7 @@ const portOf = (server) =>
   });
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const smoke = join(root, ".claude/skills/release/scripts/gpui-smoke.sh");
+const smoke = join(root, ".agents/skills/release/scripts/gpui-smoke.sh");
 const onMac = process.platform === "darwin";
 const dir = testFolder("gpui-smoke-test-");
 let ed25519 = "";
@@ -28,7 +28,7 @@ let keyFile = "";
 function prepare() {
   if (ed25519) return;
   ed25519 = join(dir, "ed25519");
-  const built = spawnSync("swiftc", ["-O", join(root, ".claude/skills/release/scripts/ed25519.swift"), "-o", ed25519]);
+  const built = spawnSync("swiftc", ["-O", join(root, ".agents/skills/release/scripts/ed25519.swift"), "-o", ed25519]);
   assert.equal(built.status, 0, String(built.stderr));
   keyFile = join(dir, "key");
   publicKey = spawnSync(ed25519, ["generate", keyFile], { encoding: "utf8" }).stdout.trim();
@@ -317,7 +317,7 @@ test("delta-test.sh serves the whole zip when the React Native to GPUI stable bu
   mkdirSync(old, { recursive: true });
   writeFileSync(join(old, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleVersion</key><string>141</string><key>CFBundleShortVersionString</key><string>0.2.50</string></dict></plist>`);
   const bin = closedPath(join(dir, "delta-bin"), ["awk", "dirname", "git", "mktemp", "python3", "rm"]);
-  const result = spawnSync("/bin/bash", [join(root, ".claude/skills/release/scripts/delta-test.sh"), dirname(old), dist, "0.2.51"], {
+  const result = spawnSync("/bin/bash", [join(root, ".agents/skills/release/scripts/delta-test.sh"), dirname(old), dist, "0.2.51"], {
     encoding: "utf8",
     env: { ...process.env, PATH: bin, GITHUB_ACTIONS: "true", SMOKE_REAL_IDENTITY: "1" },
     timeout: 60_000,
@@ -344,7 +344,7 @@ function stubTools(name) {
   copyFileSync(join(root, "scripts/lib/launchservices.sh"), join(repo, "scripts/lib/launchservices.sh"));
   mkdirSync(join(repo, "scripts/release"), { recursive: true });
   copyFileSync(join(root, "scripts/release/shipped-engine.py"), join(repo, "scripts/release/shipped-engine.py"));
-  for (const file of ["gpui-smoke.sh", "ed25519.swift", "appcast.py"]) copyFileSync(join(root, ".claude/skills/release/scripts", file), join(tools, file));
+  for (const file of ["gpui-smoke.sh", "ed25519.swift", "appcast.py"]) copyFileSync(join(root, ".agents/skills/release/scripts", file), join(tools, file));
   const log = join(dir, `${name}-calls.log`);
   for (const tool of ["update-test.sh", "delta-test.sh"]) {
     writeFileSync(join(tools, tool), `#!/bin/bash\nshown=()\nfor arg in "$@"; do if [ -f "$arg/Contents/Info.plist" ]; then shown+=("$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$arg/Contents/Info.plist")"); else shown+=("\${arg##*/}"); fi; done\ncase "$TMPDIR" in */ac-gpui-smoke.*) tmp=smoke ;; *) tmp="other:$TMPDIR" ;; esac\nprintf '%s %s tmp=%s name=%s\\n' "$(basename "$0")" "\${shown[*]}" "$tmp" "\${UPDATE_TEST_INSTALLED_NAME:-}" >> ${JSON.stringify(log)}\n`);

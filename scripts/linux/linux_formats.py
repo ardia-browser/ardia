@@ -27,6 +27,7 @@ import interruptible
 import runtime_files
 
 HERE = pathlib.Path(__file__).resolve().parent
+PACKAGING = HERE.parent.parent / 'packaging/linux'
 APPIMAGE_TOOLS = {
     'url': 'https://github.com/electron-userland/electron-builder-binaries/releases/download/appimage@1.0.3/appimage-tools-runtime-20251108.tar.gz',
     'sha256': '84021a78ee214ae6fd33a2d62a92ba25542dd10bc86bf117a9b2d0bba44e7665',
@@ -105,7 +106,7 @@ SONAME_PACKAGES = {
     'libgdk-3.so.0': 'libgtk-3-0t64 | libgtk-3-0',
     'libseccomp.so.2': 'libseccomp2',
 }
-ARCH_PKGBUILD = HERE / 'arch/PKGBUILD'
+ARCH_PKGBUILD = PACKAGING / 'arch/PKGBUILD'
 SONAME_ARCH_PACKAGES = {
     'libgcc_s.so.1': 'libgcc',
     'libstdc++.so.6': 'libstdc++',
@@ -194,7 +195,7 @@ FLATPAK_BRANCH = '26.08'
 FLATHUB = 'https://dl.flathub.org/repo/flathub.flatpakrepo'
 ZYPAK = {'type': 'git', 'url': 'https://github.com/refi64/zypak', 'tag': 'v2025.09', 'commit': '693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53',
          'x-checker-data': {'type': 'git', 'tag-pattern': r'^v([\d.]+)$'}}
-ZYPAK_PATCH = HERE / 'flathub/zypak-bus-wait.patch'
+ZYPAK_PATCH = PACKAGING / 'flathub/zypak-bus-wait.patch'
 FLATPAK_SUMMARY = 'Browse with tabs in a sidebar'
 FLATPAK_DESCRIPTION = (
     "Ardia is a web browser with Dia's polish and Arc's sidebar, built on Chromium with Helium's privacy patches and uBlock "
@@ -211,7 +212,7 @@ FLATPAK_SCREENSHOTS = (
     ('sidebar-dark.png', 'The same window with the dark theme'),
     ('settings.png', 'Appearance settings for the theme, the tab glow and the window buttons'),
 )
-FLATPAK_SCREENSHOT_FOLDER = 'scripts/linux/flathub/screenshots'
+FLATPAK_SCREENSHOT_FOLDER = 'packaging/linux/flathub/screenshots'
 FLATPAK_RELEASES = 5
 FLATPAK_RELEASE_ITEMS = 5
 FLATPAK_BUILDER_PROGRESS = re.compile(r'^(Cache hit for |Building module |Committing stage |Exporting )')
@@ -496,7 +497,7 @@ def build_deb(root, destination, version, fast=False, cpu='x64'):
         missing = arch_missing_depends(usr / 'lib/ardia')
         if missing:
             raise ValueError(f'{ARCH_PKGBUILD} does not depend on {", ".join(missing)}, which this build needs: '
-                             f'add them and run scripts/linux/arch/update-pkgbuild.sh --check')
+                             f'add them and run packaging/linux/arch/update-pkgbuild.sh --check')
         deb_docs(usr, version, date)
         normalize_usr(tree)
         control = tree / 'DEBIAN'
@@ -522,7 +523,7 @@ def build_deb(root, destination, version, fast=False, cpu='x64'):
         for name in ('control', 'md5sums'):
             (control / name).chmod(0o644)
         for script in ('postinst', 'prerm', 'postrm'):
-            shutil.copyfile(HERE / 'deb' / script, control / script)
+            shutil.copyfile(PACKAGING / 'deb' / script, control / script)
             (control / script).chmod(0o755)
         subprocess.run(dpkg_deb_command(tree, destination, fast), check=True, stdout=subprocess.DEVNULL)
     return destination
@@ -550,7 +551,7 @@ def rpm_requires_exclude(sonames):
 
 
 def rpm_scriptlet(name):
-    lines = (HERE / 'rpm' / name).read_text().splitlines()
+    lines = (PACKAGING / 'rpm' / name).read_text().splitlines()
     if lines and lines[0].startswith('#!'):
         lines = lines[1:]
     return '\n'.join(lines).strip() + '\n'
@@ -627,7 +628,7 @@ def stage_rpm_tree(root, tree, version):
     for path, source in RPM_REPO_FILES.items():
         target = tree / path.lstrip('/')
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(HERE / 'rpm' / source, target)
+        shutil.copyfile(PACKAGING / 'rpm' / source, target)
     normalize_usr(tree)
     return usr
 

@@ -22,7 +22,7 @@ End-to-end checks need a built app and are run by hand. Checks written in Node s
 
 | Check | Run | Guards |
 | --- | --- | --- |
-| Release smoke test | `.claude/skills/release/scripts/gpui-smoke.sh` (the `release` skill; CI's `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs) | Every release, whole |
+| Release smoke test | `.agents/skills/release/scripts/gpui-smoke.sh` (the `release` skill; CI's `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs) | Every release, whole |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`spec/engine/build.md`) |
 | Native perf | `node scripts/benchmarks/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/benchmarks/perf/README.md`) |
 | Password save offer | `node scripts/password-save-check.mjs <Ardia.app>` (Mac) | A sign-in on a real form makes the engine offer to save the login (`chromium-password-bubble-hook.patch`, #11119). Run it when that patch or its Chromium base changes |
@@ -39,7 +39,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 - `checks.yml` starts only on the paths one of its jobs reads. The `which checks run` job uses a local Git diff
   against the merge commit’s first parent on PRs and the previous tip on pushes. It selects `typecheck and tests`
   for workspace packages and `repository, vouch and stale tests` (`test:root`) for `scripts/`, `engine/`, `.github/`,
-  `.claude/`, `packages/ardiacore/tests/`, the site, the release notes, `spec/dia-parity.md` and any test file
+  `.agents/`, `packaging/`, `packages/ardiacore/tests/`, the site, the release notes, `spec/dia-parity.md` and any test file
   (for the promises lock and the parity citations). Changes to `apps/docs/` also run the docs upload check.
   Every job runs if the diff is unavailable, the second parent differs from the PR head, a push is forced, a PR
   has at least 3,000 files, or `which checks run` fails. `scripts/ci/workflow-paths.test.mjs` keeps the

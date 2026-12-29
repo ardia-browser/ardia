@@ -272,7 +272,7 @@ copy_packages "$NEW" "$NEW" "$cases/bigmanifest"
 copy_packages "$NEW" "$NEW" "$cases/tarballonly"
 
 mkdir -p "$work/arch"
-"$root/scripts/linux/arch/update-pkgbuild.sh" "$OLD" --package "$(old_pkg tar.xz)" --out "$work/arch" >/dev/null
+"$root/packaging/linux/arch/update-pkgbuild.sh" "$OLD" --package "$(old_pkg tar.xz)" --out "$work/arch" >/dev/null
 cp "$(old_pkg tar.xz)" "$work/arch/ardia-bin-${OLD/-nightly/nightly}.tar.xz"
 
 cat > "$work/check-debian.sh" <<'CHECK'

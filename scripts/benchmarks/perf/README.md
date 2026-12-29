@@ -185,7 +185,7 @@ row is the same or better. Only stable releases are gated, and only against stab
 the control stays `dist/<previous stable>/export/Ardia.app` however many nightlies shipped in between.
 
 The GPUI app's stable gate is one command, `scripts/benchmarks/desktop/stable-gate.sh <candidate .app, .dmg or .zip>`
-(`--help` lists its options and exit codes; `.claude/skills/release/SKILL.md` › 4b). Under one perflab lock it
+(`--help` lists its options and exit codes; `.agents/skills/release/SKILL.md` › 4b). Under one perflab lock it
 downloads the newest published stable below the candidate as the control (or takes `--previous`/`--control`), prepares
 ad-hoc signed copies of both, runs `--rounds` (default 2) interleaved rounds of `native-bench --prepared --only
 launch,session,windows,energy --launch-runs 6 --runs 2` and reads them with `gate-verdict.mjs`. It refuses a nightly on either
@@ -373,10 +373,10 @@ new window, idle CPU and wakeups at 1 and 20 tabs, memory. Not on 0.2.17 (kept i
 ## The quick nightly gate
 
 Every nightly is timed against the previous published nightly before it publishes, in about 15 minutes on mini
-(`.claude/skills/release/SKILL.md` › The nightly loop):
+(`.agents/skills/release/SKILL.md` › The nightly loop):
 
 ```sh
-.claude/skills/release/scripts/nightly-gate.sh <version> <dry-run id>          # from the release Mac: CI's candidate
+.agents/skills/release/scripts/nightly-gate.sh <version> <dry-run id>          # from the release Mac: CI's candidate
 scripts/benchmarks/desktop/quick-gate.sh <Ardia.app|.dmg|.zip> [--previous <v>]  # on the bench Mac itself
 ```
 

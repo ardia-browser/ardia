@@ -217,9 +217,9 @@ else
   die "no release notes: write apps/site/src/content/release-notes/$version.md first"
 fi
 
-dirty="$(git -C "$root" status --porcelain -- version.env apps/browser packages engine scripts/dmg | grep -v ' apps/browser/build' || true)"
+dirty="$(git -C "$root" status --porcelain -- version.env apps/browser packages engine packaging/macos/dmg | grep -v ' apps/browser/build' || true)"
 if [ -n "$dirty" ]; then
-  [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in version.env or under apps/browser, packages, engine or scripts/dmg (above)"; }
+  [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in version.env or under apps/browser, packages, engine or packaging/macos/dmg (above)"; }
   echo "warning: the candidate includes uncommitted changes:" >&2
   echo "$dirty" >&2
 fi
@@ -349,7 +349,7 @@ if [ "${APPCAST_DELTAS:-3}" != 0 ] && [ -s "$base_feed" ] \
       pids+=("$!")
     done <<<"$lines"
     for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || true; done
-  ' _ "$base_feed" "$version" "${APPCAST_DELTAS:-3}" "$prefetch_dir" "$root/.claude/skills/release/scripts/appcast.py" "$((10#$prefetch_budget))"
+  ' _ "$base_feed" "$version" "${APPCAST_DELTAS:-3}" "$prefetch_dir" "$root/.agents/skills/release/scripts/appcast.py" "$((10#$prefetch_budget))"
   prefetch_pid="$bg_pid"
 fi
 [ "$phase" = sign ] || "$stages/launch-check.sh" "$app"
@@ -410,10 +410,10 @@ fi
 echo
 [ "$notarize" = 1 ] && echo "Notarized and stapled." || echo "NOT notarized."
 [ "$rc" = 1 ] && echo "Release candidate: never publish dist/$version-rc$arch_suffix."
-[ "$channel" = nightly ] && [ "$rc" = 0 ] && [ "$arch" = arm64 ] && echo "Nightly: publish it with .claude/skills/release/scripts/publish.sh $version (a prerelease; the feed and ardia.dev/nightly follow)."
-[ "$channel" = nightly ] && [ "$rc" = 0 ] && [ "$arch" != arm64 ] && echo "Intel nightly: after the Apple Silicon one is published, add it with ARDIA_ARCH=$arch .claude/skills/release/scripts/publish.sh $version ($feed_name and ardia.dev/nightly-intel follow)."
-[ "$channel" = stable ] && [ "$rc" = 0 ] && [ "$arch" = arm64 ] && echo "Stable: gate it with scripts/benchmarks/desktop/stable-gate.sh against the previous stable, then publish it with .claude/skills/release/scripts/publish.sh $version (latest; the feed, the ardia cask and ardia.dev follow)."
-[ "$channel" = stable ] && [ "$rc" = 0 ] && [ "$arch" != arm64 ] && echo "Intel stable: after the Apple Silicon one is published and latest, add it with ARDIA_ARCH=$arch .claude/skills/release/scripts/publish.sh $version ($feed_name and the Intel download follow)."
+[ "$channel" = nightly ] && [ "$rc" = 0 ] && [ "$arch" = arm64 ] && echo "Nightly: publish it with .agents/skills/release/scripts/publish.sh $version (a prerelease; the feed and ardia.dev/nightly follow)."
+[ "$channel" = nightly ] && [ "$rc" = 0 ] && [ "$arch" != arm64 ] && echo "Intel nightly: after the Apple Silicon one is published, add it with ARDIA_ARCH=$arch .agents/skills/release/scripts/publish.sh $version ($feed_name and ardia.dev/nightly-intel follow)."
+[ "$channel" = stable ] && [ "$rc" = 0 ] && [ "$arch" = arm64 ] && echo "Stable: gate it with scripts/benchmarks/desktop/stable-gate.sh against the previous stable, then publish it with .agents/skills/release/scripts/publish.sh $version (latest; the feed, the ardia cask and ardia.dev follow)."
+[ "$channel" = stable ] && [ "$rc" = 0 ] && [ "$arch" != arm64 ] && echo "Intel stable: after the Apple Silicon one is published and latest, add it with ARDIA_ARCH=$arch .agents/skills/release/scripts/publish.sh $version ($feed_name and the Intel download follow)."
 [ "$phase" = sign ] && echo "Not launched yet: remove the signing keys, then run the launch check (--phase check)."
 [ -n "$phased" ] && echo "Phased rollout: $phased s between steps (the appcast item has phasedRolloutInterval; the whole release takes $((phased * 7)) s)."
 du_targets=("$app" "$dist/$stem.zip" "$dist/$feed_name" "$dist/release-notes.md")

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { checkEmitters, checkQuery, checkRepository, parseSchema } from "./telemetry-schema-check.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const manifest = read("telemetry/schema.toml");
+const manifest = read("crates/ardia-telemetry/schema.toml");
 const schema = parseSchema(manifest);
 const queries = "infra/queries.sql";
 

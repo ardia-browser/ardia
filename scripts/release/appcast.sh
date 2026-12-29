@@ -105,7 +105,7 @@ verifier() {
   if [ -n "${APPCAST_ED25519:-}" ]; then
     echo "$APPCAST_ED25519"
   else
-    swiftc -O "$root/.claude/skills/release/scripts/ed25519.swift" -o "$tools/ed25519" 2>/dev/null && echo "$tools/ed25519"
+    swiftc -O "$root/.agents/skills/release/scripts/ed25519.swift" -o "$tools/ed25519" 2>/dev/null && echo "$tools/ed25519"
   fi
 }
 

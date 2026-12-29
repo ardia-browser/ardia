@@ -42,7 +42,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 
 ## Knowledge
 
-- What helps another contributor or agent belongs in this repo, never in scratch files or local memory: rules and gotchas in `.agents/guides/` or the nearest `AGENTS.md` or `README.md`, Ardia-specific maintainer workflows in `.agents/skills/<name>/SKILL.md` (`.claude/skills` links there). Personal or generic skills stay in each contributor's own skills folder. Local memory holds only personal hostnames, credentials and preferences.
+- What helps another contributor or agent belongs in this repo, never in scratch files or local memory: rules and gotchas in `.agents/guides/` or the nearest `AGENTS.md` or `README.md`, Ardia-specific maintainer workflows in `.agents/skills/<name>/SKILL.md`. Personal or generic skills stay in each contributor's own skills folder. Local memory holds only personal hostnames, credentials and preferences.
 - Fix root causes, in the same PR: the code, script, guard or guide that let a problem happen. Never skip or retry a flaky test; drive time from an injected clock and prove the fix under parallel load.
 - Fix outdated or wasteful scripts and docs you come across, here or in a new PR. Stop for the user only on product, safety or anti-abuse decisions, and raise an unanswered one again until it is settled.
 

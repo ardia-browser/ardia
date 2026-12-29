@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$windows = Split-Path -Parent $PSScriptRoot
+$windows = Join-Path $PSScriptRoot "..\..\..\scripts\windows"
 . (Join-Path $windows "inno-compiler.ps1")
 
 $folder = Join-Path $env:LOCALAPPDATA "Programs\Ardia"

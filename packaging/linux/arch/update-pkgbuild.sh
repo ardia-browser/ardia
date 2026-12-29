@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/arch/update-pkgbuild.sh <version> [--sha256 HEX | --package TARBALL] [--arm64-sha256 HEX | --arm64-package TARBALL] [--out DIR]
-       scripts/linux/arch/update-pkgbuild.sh --check
+usage='usage: packaging/linux/arch/update-pkgbuild.sh <version> [--sha256 HEX | --package TARBALL] [--arm64-sha256 HEX | --arm64-package TARBALL] [--out DIR]
+       packaging/linux/arch/update-pkgbuild.sh --check
 
 Points the ardia-bin PKGBUILD at the release tarball(s) of Ardia <version>
 (Ardia-<version>-linux-x64.tar.xz, and optionally Ardia-<version>-linux-arm64.tar.xz
@@ -13,8 +13,8 @@ pins sha256sums to HEX or to the digest of TARBALL, and writes the matching
   --arm64-sha256 HEX    also enable aarch64 with this Ardia-<version>-linux-arm64.tar.xz digest
   --arm64-package FILE  also enable aarch64 from this Ardia-<version>-linux-arm64.tar.xz tarball
   --out DIR             write PKGBUILD and .SRCINFO to DIR (the AUR checkout) instead of
-                        updating scripts/linux/arch in place
-  --check               exit 1 if scripts/linux/arch/.SRCINFO doesn'"'"'t match its PKGBUILD
+                        updating packaging/linux/arch in place
+  --check               exit 1 if packaging/linux/arch/.SRCINFO doesn'"'"'t match its PKGBUILD
   -h, --help            show this help'
 
 die() { echo "update-pkgbuild.sh: $*" >&2; exit 1; }
@@ -67,7 +67,7 @@ done
 if [ "$check" = 1 ]; then
   [ -z "$version$sha256$tarball$arm64_sha256$arm64_tarball$out" ] || { echo "$usage" >&2; exit 64; }
   if ! diff -u "$here/.SRCINFO" <(srcinfo "$here/PKGBUILD"); then
-    die "scripts/linux/arch/.SRCINFO doesn't match its PKGBUILD (above): run update-pkgbuild.sh <version> --sha256 <digest>"
+    die "packaging/linux/arch/.SRCINFO doesn't match its PKGBUILD (above): run update-pkgbuild.sh <version> --sha256 <digest>"
   fi
   exit 0
 fi

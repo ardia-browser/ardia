@@ -6,19 +6,19 @@ runtime details and maintainer notes.
 On x86_64 or ARM64 (`aarch64`) Linux with flakes enabled, try the latest packaged stable release:
 
 ```sh
-nix run github:ardia-browser/ardia
-nix build github:ardia-browser/ardia#ardia
+nix run "github:ardia-browser/ardia?dir=packaging/nix"
+nix build "github:ardia-browser/ardia?dir=packaging/nix#ardia"
 ./result/bin/ardia-cli --version
 ```
 
 To try Nightly, quit Ardia first. Both channels use the same profile by default.
 
 ```sh
-nix run github:ardia-browser/ardia#nightly
-nix build github:ardia-browser/ardia#nightly
+nix run "github:ardia-browser/ardia?dir=packaging/nix#nightly"
+nix build "github:ardia-browser/ardia?dir=packaging/nix#nightly"
 ```
 
-From a checkout, use `nix run .` or `nix run .#nightly`. Each package uses its official
+From the repository root, use `nix run ./packaging/nix` or `nix run ./packaging/nix#nightly`. Each package uses its official
 Linux tarball, including the GPUI host, Chromium, uBlock Origin and CLI.
 Building it does not compile Chromium or require a checkout of the engine.
 
@@ -28,7 +28,7 @@ Add this input alongside your existing nixpkgs input:
 
 ```nix
 inputs.ardia = {
-  url = "github:ardia-browser/ardia";
+  url = "github:ardia-browser/ardia?dir=packaging/nix";
   inputs.nixpkgs.follows = "nixpkgs";
 };
 ```
@@ -85,8 +85,8 @@ channel, change the Nix output and restart Ardia after rebuilding.
 - For NixOS or Home Manager, run `nix flake update ardia` in your configuration
   directory, using your input name if it differs. Rebuild your configuration.
   To roll back, revert the lock change and rebuild.
-- If you use `nix run`, quit Ardia and run `nix run --refresh github:ardia-browser/ardia`
-  for Stable or `nix run --refresh github:ardia-browser/ardia#nightly` for Nightly.
+- If you use `nix run`, quit Ardia and run `nix run --refresh "github:ardia-browser/ardia?dir=packaging/nix"`
+  for Stable or `nix run --refresh "github:ardia-browser/ardia?dir=packaging/nix#nightly"` for Nightly.
 
 For maintainers, the post-publish command
 `.agents/skills/release/scripts/site-version.mjs <version>` updates
@@ -94,10 +94,10 @@ the matching channel's pin from the SHA-256 of the published Linux x64 and ARM64
 tarballs. A stable release also moves the nightly pin, unless that is on a newer nightly.
 A release without the x64 tarball leaves the pins unchanged, and one without
 the ARM64 tarball leaves ARM64 on the version it had. Commit the pins with
-the site update. Run `nix flake check` to build both channels for the machine it runs on, then launch with
+the site update. Run `nix flake check ./packaging/nix` to build both channels for the machine it runs on, then launch with
 a fresh profile to check the native UI:
 
 ```sh
 profile=$(mktemp -d)
-ARDIA_DATA_DIR="$profile" nix run . -- --user-data-dir="$profile/Chromium"
+ARDIA_DATA_DIR="$profile" nix run ./packaging/nix -- --user-data-dir="$profile/Chromium"
 ```

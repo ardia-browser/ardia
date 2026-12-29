@@ -18,9 +18,9 @@ function checkout(t) {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   execFileSync("git", ["init", "-q"], { cwd });
   mkdirSync(join(cwd, "apps/site/src/data"), { recursive: true });
-  mkdirSync(join(cwd, "nix"));
+  mkdirSync(join(cwd, "packaging/nix"), { recursive: true });
   const site = join(cwd, "apps/site/src/data/release.json");
-  const pin = (channel) => join(cwd, "nix", `${channel}.json`);
+  const pin = (channel) => join(cwd, "packaging/nix", `${channel}.json`);
   writeFileSync(site, '{"version":"0.2.9","linux":"0.2.9","windows":"0.2.9"}\n');
   writeFileSync(pin("stable"), '{"version":"0.2.9","hash":"previous","arm64":{"version":"0.2.8","hash":"previous"}}\n');
   writeFileSync(pin("nightly"), '{"version":"0.2.10-nightly.9","hash":"previous","arm64":{"version":"0.2.10-nightly.8","hash":"previous"}}\n');

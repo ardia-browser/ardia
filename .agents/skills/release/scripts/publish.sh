@@ -181,12 +181,12 @@ fi
 stable_tag="$(latest_stable_tag)"
 if [ "$channel" = stable ]; then collect_linux_assets; fi
 if [ "$channel" = stable ] && [ "$arch" = arm64 ]; then
-  previous_repodata="$("$root/scripts/linux/rpm/previous-repodata.sh" --repo "$REPO" --tag "$stable_tag" --scratch "$work" ${new_repodata[@]+"${new_repodata[@]}"})" \
-    || die "scripts/linux/rpm/previous-repodata.sh couldn't run (above)"
+  previous_repodata="$("$root/packaging/linux/rpm/previous-repodata.sh" --repo "$REPO" --tag "$stable_tag" --scratch "$work" ${new_repodata[@]+"${new_repodata[@]}"})" \
+    || die "packaging/linux/rpm/previous-repodata.sh couldn't run (above)"
   while IFS= read -r asset; do
     [ -n "$asset" ] && assets+=("$asset")
   done <<<"$previous_repodata"
-  previous_arm_repodata="$("$root/scripts/linux/rpm/previous-repodata.sh" --cpu arm64 --repo "$REPO" --tag "$stable_tag" --scratch "$work/arm64" ${arm_repodata[@]+"${arm_repodata[@]}"})" \
+  previous_arm_repodata="$("$root/packaging/linux/rpm/previous-repodata.sh" --cpu arm64 --repo "$REPO" --tag "$stable_tag" --scratch "$work/arm64" ${arm_repodata[@]+"${arm_repodata[@]}"})" \
     || die "couldn't check the previous Linux arm64 repository"
   while IFS= read -r asset; do
     [ -n "$asset" ] && assets+=("$asset")

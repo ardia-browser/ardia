@@ -18,7 +18,7 @@ WORKSPACE = (
     "scripts/ci/gpui-tests.py", "scripts/ci/gpui-cache-times.py",
 )
 LINT_ONLY = (
-    "rustfmt.toml", "tools/lint-rules/*", "sgconfig.yml",
+    "rustfmt.toml", "tools/lint-rules/*", ".config/sgconfig.yml",
     "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs",
 )
 CLIPPY_ONLY = ("clippy.toml",)
@@ -36,7 +36,7 @@ GPUI_INPUTS = (
     "scripts/build-gpui-macos.sh", "scripts/release/gpui-premain-dylibs.mjs",
     "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-linux-*", "scripts/ci/linux-node24.sh",
     "scripts/linux/apt-install.sh", "scripts/linux/install.sh", "scripts/linux/package.py",
-    "scripts/linux/ardia-launch", "scripts/linux/linux_formats.py", "scripts/linux/rpm/*.repo",
+    "scripts/linux/ardia-launch", "scripts/linux/linux_formats.py", "packaging/linux/rpm/*.repo",
     "scripts/windows/sign-update.mjs", "scripts/release/windows-feeds.sh",
     "scripts/ci/gpui-plan.py", "scripts/ci/gpui-plan.test.py",
     "engine/chromium/*.icns", "engine/chromium/resources/*", "engine/chromium/*/resources/*",
@@ -45,7 +45,7 @@ GPUI_INPUTS = (
     ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", "scripts/gpui-checks.sh",
     "scripts/lib/runtime-shaders.sh", "scripts/lib/cargo-path.sh", "scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh",
     "scripts/lib/releases.sh", "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs",
-    "sgconfig.yml", "tools/lint-rules/*", "scripts/agent/deadline",
+    ".config/sgconfig.yml", "tools/lint-rules/*", "scripts/agent/deadline",
     "scripts/ci/metal-inputs.py", "scripts/ci/metal-inputs.test.py", "scripts/ci/metal-fallback/xcrun",
     "scripts/ci/metal-toolchain.sh", "scripts/ci/rustup.sh",
     "scripts/ci/gpui-rustdoc.rs",
@@ -1191,13 +1191,13 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
 def package_rules(platform, *, push=True):
     if platform == "linux":
         release = (
-            "scripts/linux/*",
+            "scripts/linux/*", "packaging/linux/*",
             ".github/workflows/linux.yml",
             "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png",
         )
     else:
         release = (
-            ".github/workflows/windows.yml",
+            ".github/workflows/windows.yml", "packaging/windows/*",
             "scripts/verify-packaged-features.mjs",
             "scripts/release/windows-*",
         )
@@ -1214,7 +1214,7 @@ def package_rules(platform, *, push=True):
     if platform == "linux":
         build += (
             "packages/ardiacore/prebuilt-engines-linux*.tsv", "packages/ardiacore/scripts/fetch-engine.sh",
-            "apps/cli/install.sh", "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh", "scripts/lib/git-fetch",
+            "packaging/cli/install.sh", "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh", "scripts/lib/git-fetch",
             "scripts/verify-packaged-features*", "scripts/ci/free-disk.sh",
         )
         if push:

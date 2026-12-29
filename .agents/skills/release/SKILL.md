@@ -79,7 +79,7 @@ For each fix:
      `publish` adds `Ardia-<version>-x86_64.*`, `appcast-x86_64.xml` and
      `Ardia-Nightly-x86_64.dmg` (https://ardia.dev/nightly-intel) to the release and the Intel DMG to the tap's cask
      (the run summary says when it's skipped). Locally: `ARDIA_ARCH=x86_64 scripts/release.sh <version>`, then
-     `ARDIA_ARCH=x86_64 .claude/skills/release/scripts/publish.sh <version>` after the Apple Silicon publish
+     `ARDIA_ARCH=x86_64 .agents/skills/release/scripts/publish.sh <version>` after the Apple Silicon publish
      (`.agents/guides/releasing-reference.md` › Intel Macs).
    - Report in two lines: the version, the fix, the smoke result and the quick gate's verdict.
 
@@ -137,7 +137,7 @@ git status --short
 git log --oneline v<previous>..HEAD
 ```
 
-Anything modified or untracked under `apps/browser`, `packages/`, `engine/` or `scripts/dmg` that isn't committed
+Anything modified or untracked under `apps/browser`, `packages/`, `engine/` or `packaging/macos/dmg` that isn't committed
 would end up in the build (release.sh refuses to run with it). If it belongs to a running agent, wait for it or ask; don't commit
 someone else's work in progress. Untracked files under `apps/videos`, `apps/site` or `output/` don't
 affect the app.
@@ -254,7 +254,7 @@ and updates while `dmg` builds and notarizes the Apple Silicon disk image from t
 before `publish`. To check a local build from `release.sh`, run
 
 ```bash
-.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
+.agents/skills/release/scripts/gpui-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
 ```
 
 It compares the release with the newest published build of its own channel (the newest nightly for a
@@ -279,7 +279,7 @@ Everything must pass before publishing. A failure is either a real regression (f
 publish) or the check itself going stale after an intended change (fix the check and say so). When a release fixes a
 new class of bug that can be observed over CDP or the control socket, add a check for it to
 `scripts/gpui-ux-invariants.mjs` so the next release guards it. The feed in the build's Info.plist
-must answer too (`.claude/skills/release/scripts/feed.sh <version> --before-publish <app>`): a 404 means ardia.dev is
+must answer too (`.agents/skills/release/scripts/feed.sh <version> --before-publish <app>`): a 404 means ardia.dev is
 running a deploy without the feed endpoint (`infra/site/nginx.conf`), so deploy the site first, or copies of this
 build never update.
 
@@ -382,13 +382,13 @@ Around a build started by hand, run `scripts/agent/ci-lane release --minutes 60 
 ```bash
 gh workflow run release.yml -R ardia-browser/ardia --ref main -f version=<version> -f dry_run=false -f windows=true -f linux=true -f from_run=<dry-run id>
 gh run list -R ardia-browser/ardia -w release.yml -L 1        # its id; then gh run watch <id> --exit-status, in pieces
-.claude/skills/release/scripts/feed.sh <version>           # with a local dist/<version>/export, or curl ardia.dev/appcast.xml
+.agents/skills/release/scripts/feed.sh <version>           # with a local dist/<version>/export, or curl ardia.dev/appcast.xml
 ```
 
 The `publish` job pushes `v<version>` (on the dry run's commit when promoting) and runs `publish.sh`, which merges the appcast
 onto the published feed, creates the release as latest with the DMG, zip and appcast (the `ardia` command is released from ardia-browser/plugins, `spec/cli.md`), checks
 `releases/latest/download/appcast.xml` and `https://ardia.dev/appcast.xml` list the version, and updates the tap when it has `HOMEBREW_TAP_TOKEN` (else run `update-tap.sh <version>`). Locally:
-`git tag v<version> && git push origin main v<version>`, then `.claude/skills/release/scripts/publish.sh <version>`.
+`git tag v<version> && git push origin main v<version>`, then `.agents/skills/release/scripts/publish.sh <version>`.
 The release also ships up to three Sparkle deltas (`Ardia<build>-<earlier build>.delta`) that `appcast.sh` builds
 from the newest earlier zips; when none come out the appcast job warns and the release goes on, so mention it in the
 report (`.agents/guides/releasing-reference.md` › Deltas). `publish.sh` stops when the live feed is listed but won't download, and when the
@@ -415,7 +415,7 @@ already ran the smoke test on it (step 4). To run it again locally or gate a sta
 gh run download <id> -R ardia-browser/ardia -n release -D dist/<version>-rc
 gh run download <id> -R ardia-browser/ardia -n release-zip -D dist/<version>-rc
 gh run download <id> -R ardia-browser/ardia -n release-dmg -D dist/<version>-rc
-.claude/skills/release/scripts/gpui-smoke.sh dist/<version>-rc <version>
+.agents/skills/release/scripts/gpui-smoke.sh dist/<version>-rc <version>
 scripts/benchmarks/desktop/stable-gate.sh dist/<version>-rc/Ardia-<version>.dmg      # a stable only (step 4b)
 ```
 
@@ -469,13 +469,13 @@ the final RC and said ship).
    group on that Mac (no ID, nothing sent) and offers the update to the first seventh of copies at once, a seventh more
    every interval, so everyone has it after a week. Someone who clicks Check for Updates… gets it at once. Publish as in
    step 5 and watch a day or two: `crash.log`, new `$exception`s in `telemetry.events` and errors in
-   `telemetry.logs` (`.claude/skills/stats/queries.md`, Errors), `update_check` counts by version
+   `telemetry.logs` (`.agents/skills/stats/queries.md`, Errors), `update_check` counts by version
    (`apps/site/growth.md`). A problem found: flip the release's kill switch (`.agents/guides/kill-switches.md`) if it has one, and
    publish a fixed build with a higher build number: copies that haven't updated yet go straight to it.
 3. **Everyone.** Remove the interval from the published appcast, so every copy sees the update:
    ```bash
-   .claude/skills/release/scripts/rollout-everyone.sh <version> --dry-run   # the diff it would upload
-   .claude/skills/release/scripts/rollout-everyone.sh <version>
+   .agents/skills/release/scripts/rollout-everyone.sh <version> --dry-run   # the diff it would upload
+   .agents/skills/release/scripts/rollout-everyone.sh <version>
    ```
    It holds the publish lock (`release-lock`, the same one `publish.sh` takes), so a nightly published meanwhile can't
    be overwritten. It edits the feed on the latest stable release as it is at that moment (`appcast.xml`), drops the
@@ -513,13 +513,13 @@ removed on Fedora 43, AlmaLinux 9 and openSUSE Tumbleweed, and the Flatpak insta
 command, renamed for this version) and their `.sha256` files to the release, nightly or stable. A `.deb`, `.rpm` or
 Flatpak that fails its install test (or, for the `.rpm`, its build or smoke gate, and for the Flatpak, its build) is dropped (`deb dropped`, `rpm dropped`,
 `flatpak dropped` in `provenance.txt`) and the rest still ships. The `linux-rpm-sign` job signs the `.rpm` with the
-`LINUX_RPM_GPG_PRIVATE_KEY` secret and builds its dnf and zypper repository (`scripts/linux/rpm/sign-release.sh`); when
+`LINUX_RPM_GPG_PRIVATE_KEY` secret and builds its dnf and zypper repository (`packaging/linux/rpm/sign-release.sh`); when
 it fails, `publish` drops the `.rpm` rather than ship it unsigned, and `scripts/linux/release-assets.sh` refuses an `.rpm` whose
 sha256 isn't the one on its `rpm signed` provenance line, or a `repomd.xml` and `.asc` that aren't the pair on its `rpm repo` line. A stable also carries the repository metadata (`ardia-rpm-repodata-*`, what
-`https://ardia.dev/rpm/stable/` redirects to), or the previous stable's when it has no signed `.rpm` (`scripts/linux/rpm/previous-repodata.sh`; if carrying the previous metadata fails, `publish.sh` warns and still publishes without it, so check the log and upload it with `--clobber` if needed). That needs the Linux engine for the release commit's engine
+`https://ardia.dev/rpm/stable/` redirects to), or the previous stable's when it has no signed `.rpm` (`packaging/linux/rpm/previous-repodata.sh`; if carrying the previous metadata fails, `publish.sh` warns and still publishes without it, so check the log and upload it with `--clobber` if needed). That needs the Linux engine for the release commit's engine
 key (`engine/engine-key.sh --platform linux`) published in ardia-browser/ardia. Without it the `linux` job fails, the Mac release
 still ships, and `publish` warns that Linux was skipped. After a stable release the `aur` job moves the AUR package
-`ardia-bin` to it (`scripts/linux/arch/publish-aur.sh`) when the `AUR_SSH_PRIVATE_KEY` secret is set; a dry run, or a
+`ardia-bin` to it (`packaging/linux/arch/publish-aur.sh`) when the `AUR_SSH_PRIVATE_KEY` secret is set; a dry run, or a
 missing secret, only shows the commit it would push.
 
 Linux engines (`linux-x64` and `linux-arm64`) are built and published on Blacksmith Engine CI
@@ -530,7 +530,7 @@ the tables on `main`, so older commits find them.
 
 To add Linux to a release that shipped without it: wait for Engine CI to publish the engine and merge its table PR,
 then on a Linux machine at the release commit run `scripts/linux/release.sh <version>` and the `gh release upload` line
-it prints, then for a stable `scripts/linux/arch/publish-aur.sh <version> --package <tarball>`. `--engine nearest` or
+it prints, then for a stable `packaging/linux/arch/publish-aur.sh <version> --package <tarball>`. `--engine nearest` or
 `--allow-dirty` make test builds, never releases (`scripts/linux/linux-ci.md` › Linux releases).
 
 ### 5e. Windows installers and update feed
@@ -578,15 +578,15 @@ The download buttons and the root `README.md` (the landing page on GitHub) link 
 older version until this step. After a stable publish, point both at it:
 
 ```bash
-.claude/skills/release/scripts/site-version.mjs <version>
+.agents/skills/release/scripts/site-version.mjs <version>
 ```
 
 It reads the published DMG's size from GitHub, writes `apps/site/src/data/release.json` (`VERSION` and `DMG_SIZE`
 in `release.ts` come from it, `linux`, the Linux download, when the release has its tarball, `windows` when both
 GPUI installers are uploaded, and `intel`, the Intel Mac
 download, when it has `Ardia-<version>-x86_64.dmg`) and rewrites the README's links, labels and sizes.
-For a stable release with a Linux x64 tarball, it also writes `nix/stable.json` using GitHub's SHA-256 for that asset and for the ARM64 tarball.
-It moves `nix/nightly.json` to that stable as well, unless a newer nightly is pinned there.
+For a stable release with a Linux x64 tarball, it also writes `packaging/nix/stable.json` using GitHub's SHA-256 for that asset and for the ARM64 tarball.
+It moves `packaging/nix/nightly.json` to that stable as well, unless a newer nightly is pinned there.
 Commit the updated Nix pins with the site metadata and README. If GitHub hasn't published the digest yet, rerun
 the command once it has.
 
@@ -632,7 +632,7 @@ app (listed in `apps/site/README.md` › Screenshots):
   An in-process snapshot is not a substitute: it drops glass and Metal views.
 - **Replace in place:** save the new capture over the file with the same name, since Astro makes the sizes.
   Update the shot's `alt` text if what it shows changed, and check its phone crop (`focus` where the shot is used).
-- **Don't touch the rest:** leave the painted logo (`ardia-mark.png`, from `assets/brand/ardia`) alone unless
+- **Don't touch the rest:** leave the painted logo (`ardia-mark.png`, from `tools/brand/ardia`) alone unless
   the brand changed.
 
 Keep to the site's bar: few words, witty over wordy (see the existing lines). Build with `pnpm -C apps/site build`

@@ -79,7 +79,7 @@ function scratch({ pluginVersion = "0.3.0", link = false } = {}) {
   tarball(artifacts, "cli-plugin-0.3.0-macos-arm64.tar.gz", "cli", { "plugin.json": JSON.stringify({ manifest: 3, id: "cli", version: pluginVersion, contributes: { programs: [{ name: "ardia", path: "bin/ardia", claim: true }] } }), "bin/ardia": "#!/bin/sh\necho ardia 0.3.0\n" }, link ? (top) => symlinkSync("/etc/passwd", join(top, "bin/evil")) : undefined);
   tarball(artifacts, "cli-plugin-0.3.0-linux-x64.tar.gz", "cli", { "plugin.json": JSON.stringify({ manifest: 3, id: "cli", version: "0.3.0", contributes: { programs: [{ name: "ardia", path: "bin/ardia", claim: true }] } }), "bin/ardia": "#!/bin/sh\necho ardia 0.3.0\n" });
   tarball(artifacts, "ardia-cli-0.3.0-linux-x64.tar.gz", "ardia-cli-0.3.0", { "bin/ardia": "#!/bin/sh\necho ardia 0.3.0\n", "python/README": "python" });
-  writeFileSync(join(artifacts, "install.sh"), readFileSync(join(root, "apps/cli/install.sh")));
+  writeFileSync(join(artifacts, "install.sh"), readFileSync(join(root, "packaging/cli/install.sh")));
   const pin = join(dir, "pin.json");
   const unpublished = structuredClone(realPin);
   unpublished.plugins = unpublished.plugins.filter((plugin) => plugin.name === "cli");
@@ -97,7 +97,7 @@ function scratch({ pluginVersion = "0.3.0", link = false } = {}) {
   return { dir, artifacts, pin };
 }
 
-test("the checked-in pin is well formed and apps/cli/install.sh is its installer", () => {
+test("the checked-in pin is well formed and packaging/cli/install.sh is its installer", () => {
   assert.match(run(["check"]), new RegExp(`${realPin.plugins.length} pinned, ${realPin.comingSoon.length} coming soon`));
 });
 
@@ -369,7 +369,7 @@ test("a macOS release checkout without scripts/linux still signs, verifies and f
   const { dir, artifacts, pin } = scratch();
   run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
   const sparse = join(dir, "sparse");
-  for (const path of ["scripts/release/official-plugins.py", "apps/browser/official-plugins.json", "apps/browser/official-plugins-history.json", "apps/cli/install.sh"]) {
+  for (const path of ["scripts/release/official-plugins.py", "apps/browser/official-plugins.json", "apps/browser/official-plugins-history.json", "packaging/cli/install.sh"]) {
     mkdirSync(dirname(join(sparse, path)), { recursive: true });
     writeFileSync(join(sparse, path), readFileSync(join(root, path)));
   }

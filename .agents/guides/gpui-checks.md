@@ -20,9 +20,9 @@ ast-grep is the only extra tool: `brew install ast-grep` (or `cargo install ast-
 
 ## 1. Pattern rules (ast-grep)
 
-`sgconfig.yml` at the repo root points at `tools/lint-rules/`: `rules/` (one rule per file), `utils/` (shared matchers
+`.config/sgconfig.yml` points at `tools/lint-rules/`: `rules/` (one rule per file), `utils/` (shared matchers
 such as "inside a render body" or "inside a listener closure") and `tests/` (valid and invalid snippets for every rule;
-`ast-grep test --skip-snapshot-tests` runs them). Rules scan `crates/` and ignore `third_party/`, tests and build
+`ast-grep test -c .config/sgconfig.yml --skip-snapshot-tests` runs them). Rules scan `crates/` and ignore `third_party/`, tests and build
 scripts unless noted. Errors fail the check; warnings are printed.
 
 | Rule | Level | Catches |

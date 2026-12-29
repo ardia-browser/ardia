@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { SCRATCH_GIT_CONFIG } from "../lib/scratch-git.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const updateTap = join(root, ".claude/skills/release/scripts/update-tap.sh");
+const updateTap = join(root, ".agents/skills/release/scripts/update-tap.sh");
 const nightly = "0.2.51-nightly.4";
 const nextNightly = "0.2.51-nightly.5";
 const armSum = "da606bb6ede0dc03280dfd9d90248a98aebe06ca2332e1f4263082b97da5b6c8";

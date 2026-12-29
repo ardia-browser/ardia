@@ -21,11 +21,11 @@ function walk(dir) {
 }
 
 test("release scripts and workflows only invoke local scripts that exist", () => {
-  const rootRefPattern = /(?:\$root|\$harness_root|\$REPO)\/((?:scripts|\.github|\.claude|packages|apps|crates|engine|infra)\/[\w./-]+)/g;
+  const rootRefPattern = /(?:\$root|\$harness_root|\$REPO)\/((?:scripts|packaging|\.github|\.agents|packages|apps|crates|engine|infra)\/[\w./-]+)/g;
   const relRefPattern = /(\$(?:here|stages))\/([\w./-]+)/g;
   const optional = new Set(["scripts/.notary.env"]);
   const missing = [];
-  for (const folder of ["scripts/release", ".github/release", ".github/workflows", ".claude/skills/release/scripts"]) {
+  for (const folder of ["scripts/release", ".github/release", ".github/workflows", ".agents/skills/release/scripts"]) {
     for (const file of walk(join(root, folder))) {
       const lines = readFileSync(file, "utf8").split("\n");
       lines.forEach((line, index) => {

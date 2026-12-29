@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/arch/publish-aur.sh <version> (--sha256 HEX | --package TARBALL) [--arm64-sha256 HEX | --arm64-package TARBALL] [--dry-run]
+usage='usage: packaging/linux/arch/publish-aur.sh <version> (--sha256 HEX | --package TARBALL) [--arm64-sha256 HEX | --arm64-package TARBALL] [--dry-run]
 
 Updates the AUR package ardia-bin to Ardia <version>: clones
 ssh://aur@aur.archlinux.org/ardia-bin.git, writes PKGBUILD and .SRCINFO with

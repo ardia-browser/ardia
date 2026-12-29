@@ -10,7 +10,7 @@ test("every desktop system can offer Ardia as the app for PDF files (#18296)", (
   const mimeTypes = /MimeType=([^\\\n]*)/.exec(read("scripts/linux/linux_formats.py"))?.[1].split(";");
   assert.ok(mimeTypes?.includes("application/pdf"), "Linux: the desktop entry");
 
-  const installer = read("scripts/windows/installer/Ardia.iss");
+  const installer = read("packaging/windows/installer/Ardia.iss");
   const listed = (rows) => [...installer.matchAll(rows)].map(([, type, progId]) => `${type} ${progId}`).sort();
   const offered = listed(/Capabilities\\FileAssociations"; ValueType: string; ValueName: "(\.\w+)"; ValueData: "(\w+)"/g);
   const openWith = listed(/Software\\Classes\\(\.\w+)\\OpenWithProgids"; ValueType: string; ValueName: "(\w+)"/g);

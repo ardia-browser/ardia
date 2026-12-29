@@ -12,6 +12,7 @@ import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
+PACKAGING = HERE.parent.parent / 'packaging/linux'
 HOST_TOOLS = ('awk', 'bash', 'cat', 'chmod', 'dirname', 'find', 'mkdir', 'mktemp', 'openssl', 'realpath', 'rm', 'sleep')
 CONTAINER_ENGINE = '''#!{bash}
 set -u
@@ -60,8 +61,8 @@ while [ $# -gt 0 ]; do
           : > "$work_dir/served/older/Ardia-0.9.9-linux-x64.rpm"
           : > "$work_dir/served/ardia.asc"
           : > "$work_dir/served/keys/foreign.asc"
-          if [ -n "${{mounts[/scripts]:-}}" ]; then
-            bash -n "${{mounts[/scripts]}}/rpm/test-repo-build.sh" || exit 2
+          if [ -n "${{mounts[/packaging/linux/rpm]:-}}" ]; then
+            bash -n "${{mounts[/packaging/linux/rpm]}}/test-repo-build.sh" || exit 2
             echo test-repo-build.sh >> "$SCRIPTS_SEEN"
           fi
         fi
@@ -263,7 +264,7 @@ dnf() {
             self.assertIn(' zchunk=False ', settings[0], name)
 
     def test_the_rpm_check_says_why_dependencies_were_not_installed(self):
-        script = (HERE / 'rpm/install-check.sh').read_text()
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
         block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for failing, kind, installs, message in (
             ('libneeded', 'network', 1, "FAIL dnf could not download from the distribution's repositories, so the dependencies were not checked"),
@@ -289,7 +290,7 @@ family=dnf requires=(libneeded) recommends=(libother libwanted) install_failure=
                 self.assertEqual(len((pathlib.Path(scratch) / 'calls').read_text().splitlines()), installs)
 
     def test_the_rpm_check_tries_each_recommended_package_when_zypper_cannot_download_them_together(self):
-        script = (HERE / 'rpm/install-check.sh').read_text()
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
         block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for family, kind, status, installs in (('zypper', 'network', 0, 4), ('zypper', 'disk', 1, 2), ('dnf', 'network', 1, 2)):
             with self.subTest(family=family, kind=kind), tempfile.TemporaryDirectory() as scratch:
@@ -308,7 +309,7 @@ requires=(libneeded) recommends=(libother libwanted) install_failure=""
                 self.assertEqual(len((pathlib.Path(scratch) / 'calls').read_text().splitlines()), installs)
 
     def test_the_rpm_check_skips_the_optional_vulkan_driver_on_arm_only_when_it_is_missing(self):
-        script = (HERE / 'rpm/install-check.sh').read_text()
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
         block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for kind, status, last_line in (
             ('dependencies', 0, 'note (libvulkan_lvp or mesa-vulkan-drivers) is unavailable on this aarch64 distro; continuing without optional Vulkan ICD'),
@@ -386,7 +387,7 @@ grep() { return 1; }
         self.assertIn('status=1 failure=dependencies', output)
 
     def test_dnf_retries_a_failed_metadata_download_while_installing_the_rpm_file(self):
-        script = (HERE / 'rpm/install-check.sh').read_text()
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
         line = next(line.strip() for line in script.splitlines() if line.strip().startswith('install_file() {') and 'dnf' in line)
         dnf = """
 dnf() { echo dnf >> calls; [ -f failed ] && return 0; : > failed; echo 'Curl error (6): Could not resolve hostname'; return 1; }
@@ -489,7 +490,7 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                 p.chmod(0o755)
             rpm_dir = root / 'rpm'
             rpm_dir.mkdir()
-            shutil.copy2(HERE / 'rpm/test-repo-build.sh', rpm_dir / 'test-repo-build.sh')
+            shutil.copy2(PACKAGING / 'rpm/test-repo-build.sh', rpm_dir / 'test-repo-build.sh')
             for name in ('ardia.repo', 'ardia-zypper.repo'):
                 (rpm_dir / name).write_text('[ardia]\n', encoding='utf-8')
             for name, body in {
@@ -837,7 +838,8 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
     def test_the_stub_engine_rejects_a_stray_brace_in_a_container_script(self):
         for name, (package, _) in SCRIPTS.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as scratch:
-                root = pathlib.Path(scratch)
+                root = pathlib.Path(scratch) / 'scripts/linux'
+                root.mkdir(parents=True)
                 broken = root / name
                 shutil.copy2(HERE / 'widevine-check.html', root / 'widevine-check.html')
                 shutil.copy2(HERE / 'install-test-deps.sh', root / 'install-test-deps.sh')
@@ -845,9 +847,10 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
                 if "\ncheck='\n" in text:
                     broken.write_text(text.replace("\ncheck='\n", "\ncheck='\n}\n", 1))
                 else:
-                    shutil.copytree(HERE / 'rpm', root / 'rpm')
+                    rpm_dir = pathlib.Path(scratch) / 'packaging/linux/rpm'
+                    shutil.copytree(PACKAGING / 'rpm', rpm_dir)
                     broken.write_text(text)
-                    check_file = root / 'rpm/install-check.sh'
+                    check_file = rpm_dir / 'install-check.sh'
                     check_file.write_text(check_file.read_text().replace('set -euo pipefail\n', 'set -euo pipefail\n}\n', 1))
                 result, _, _ = run_with_stub_engine(broken, package, root)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

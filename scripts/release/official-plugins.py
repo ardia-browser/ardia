@@ -20,7 +20,7 @@ LINUX_SCRIPTS = ROOT / "scripts/linux"
 PIN = ROOT / "apps/browser/official-plugins.json"
 HISTORY = ROOT / "apps/browser/official-plugins-history.json"
 FETCHED_ERA_MARKER = "packages/shell/ios/PluginCore/OfficialInstaller.swift"
-INSTALLER = ROOT / "apps/cli/install.sh"
+INSTALLER = ROOT / "packaging/cli/install.sh"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 VERSION = re.compile(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[a-z]{1,16}\.[0-9]{1,4})?$")
 SHA = re.compile(r"^[0-9a-f]{64}$")
@@ -63,7 +63,7 @@ Install fetches the pinned plugin folder for the current platform and checks it 
 Every byte a script takes from a release goes through fetch(), which refuses an artifact whose SHA-256 isn't the pinned
 one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone command that isn't ardia-cli-<version>/.
 
-  check                         the pin file is well formed, and apps/cli/install.sh is the pinned installer
+  check                         the pin file is well formed, and packaging/cli/install.sh is the pinned installer
   published <name> <artifact>   exits 0 when that artifact has a pinned SHA-256, 1 while it isn't published yet
   describe                      one provenance line per pinned plugin: name, version and the macOS folder's SHA-256
   fetch <name> <artifact> <out> one pinned plugin folder, standalone command or installer, verified (a

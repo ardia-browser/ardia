@@ -61,7 +61,7 @@ or narrower.
   `?nndevice=phone|mac|other` forces the visitor class.
 
 - **Launched** 2026-09-29 17:23 UTC, as PostHog experiment 98483 (flag 293364) until the 2026-09-30 switch.
-  Read it with the `download-band` query in `.claude/skills/stats/queries.md` (exposed Mac visitors per variant
+  Read it with the `download-band` query in `.agents/skills/stats/queries.md` (exposed Mac visitors per variant
   who clicked Download after exposure). Secondary: `download_clicked` with `location = office-band`.
 
 Result: _pending._
@@ -183,7 +183,7 @@ owner's Mac ──▶ ardia.dev/_ch/ (read-only ClickHouse user)   ardia.dev/_re
 - **Reading it:** `~/.config/ardia/telemetry.env` (not in git, mode 600) has the read-only ClickHouse user
   and the replay token. Use `node scripts/telemetry-sql.mjs "<SQL>"`, `node scripts/update-checks.mjs`, and
   `node scripts/replay.mjs --list` / `<session-id>`. The stats skill's queries are in
-  `.claude/skills/stats/queries.md`. Secrets are Hexclave project secrets (`TELEMETRY_*`); a backup is in
+  `.agents/skills/stats/queries.md`. Secrets are Hexclave project secrets (`TELEMETRY_*`); a backup is in
   `~/.config/ardia/telemetry-secrets.env`.
   hekuto reads the same tables as `reader` through a Composio ClickHouse connection (Basic auth, base URL
   `https://ardia.dev/_ch`); `/_ch/` takes `reader` only, as Basic auth or `X-ClickHouse-User`.
@@ -393,7 +393,7 @@ The 2026-09-30 switch's checklist; the Before column is history.
 | App opt-in telemetry | PostHog `/batch/`, `/i/v1/logs` | OTLP to ardia.dev (netnyahoo.com before the rename) | Node harness against the live endpoint |
 | Update checks | nginx → PostHog | nginx → collector | live |
 | History (2026-09-29 → switch) | PostHog Cloud | `telemetry.posthog_events`: 76,700 events received by Cloud until 2026-09-30 14:31 UTC, equal to Cloud's count | totals, per-event counts and stats numbers vs Cloud |
-| Stats | PostHog MCP / HogQL | ClickHouse SQL (`.claude/skills/stats/queries.md`) | same numbers as Cloud for the migrated window |
+| Stats | PostHog MCP / HogQL | ClickHouse SQL (`.agents/skills/stats/queries.md`) | same numbers as Cloud for the migrated window |
 
 ## Log
 

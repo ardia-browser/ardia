@@ -108,7 +108,7 @@ function publish() {
     const arm = assets.find((asset) => asset.name === armName);
     const [next, nextArm] = [pinned(linux), arm && pinned(arm)];
     for (const output of channel === "stable" ? ["stable", "nightly"] : ["nightly"]) {
-      const pin = `${root}/nix/${output}.json`;
+      const pin = `${root}/packaging/nix/${output}.json`;
       const current = JSON.parse(readFileSync(pin, "utf8"));
       if (compareVersions(version, current.version) < 0) {
         if (output !== channel) continue;

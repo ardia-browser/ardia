@@ -75,7 +75,7 @@ test("every Windows installer check runs once per CPU, and a release runs them o
   const cases = script.split("\n").filter((line) => /@\{.*Who = "/.test(line));
   assert.deepEqual(cases.map((line) => line.match(/@\{ Shard = "([2-7])"; Who = "/)?.[1]), ["2", "7", "3", "4"]);
   assert.match(script, /if \(-not \$cases\[-1\]\.Installs\) \{ Invoke-Quietly \$installer "the install after the update checks" \}/);
-  assert.match(script, /if \(Test-InShard "6"\) \{ & \(Join-Path \$PSScriptRoot "installer\\blocked\.test\.ps1"\) \}/);
+  assert.match(script, /if \(Test-InShard "6"\) \{ & \(Join-Path \$PSScriptRoot "\.\.\\\.\.\\packaging\\windows\\installer\\blocked\.test\.ps1"\) \}/);
   assert.match(script, /\$cases = @\(\$cases \| Where-Object \{ Test-InShard \$_\.Shard \}\)/);
   const gates = [...script.matchAll(/Test-InShard ("?[^)\s]+)/g)].map((match) => match[1]);
   assert.deepEqual(gates, ["$_.Shard", '"6"', '"1"', '"5"']);
@@ -94,7 +94,7 @@ test("every Windows installer check runs once per CPU, and a release runs them o
     assert.match(second.run, /installer-check\.ps1 .* -WaitLimitMs \$env:WAIT_LIMIT_MS -Shard \$env:CHECK_SHARD$/);
     assert.equal(update.strategy["fail-fast"], false);
     const packaging = jobs[`gpui-${cpu}`].steps;
-    const blocked = packaging.findIndex((step) => step.run === "scripts/windows/installer/blocked.test.ps1");
+    const blocked = packaging.findIndex((step) => step.run === "packaging/windows/installer/blocked.test.ps1");
     assert.equal(packaging[blocked].if, "env.FULL == 'true' && inputs.version == ''");
     assert.ok(packaging.findIndex((step) => step.id === "prep") < blocked && blocked < packaging.findIndex((step) => step.env?.BINS));
     assert.deepEqual(["1", ...update.strategy.matrix.shard, "6"].sort(), parts);
@@ -217,7 +217,7 @@ test("only the Arm64 checks shorten the installer's wait, so pull requests on x6
   assert.match(check, /\[ValidateRange\(1000, 30000\)\]\[int\]\$WaitLimitMs = 30000/);
   assert.match(check, /if \(\$WaitLimitMs -ne 30000\) \{ \$arguments \+= "\/waitlimit=\$WaitLimitMs" \}/);
   assert.match(check, /if \(-not \$case\.Installs -and \$update\.Waited -lt \$WaitLimitMs\) \{ throw /);
-  const setup = readFileSync(join(REPO, "scripts/windows/installer/Ardia.iss"), "utf8");
+  const setup = readFileSync(join(REPO, "packaging/windows/installer/Ardia.iss"), "utf8");
   assert.match(setup, /StrToIntDef\(ExpandConstant\('\{param:waitlimit\|30000\}'\), 30000\);\s+if \(Result < 0\) or \(Result > 30000\) then Result := 30000;/);
   assert.match(setup, /while RelaunchAsked and AppBlocksUpdate and \(Waited < WaitLimit\) do/);
   assert.match(setup, /for ' \+ IntToStr\(Waited\) \+ ' ms, so the update stops/, "the log says how long setup really waited");

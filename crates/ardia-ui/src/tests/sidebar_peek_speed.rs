@@ -138,6 +138,60 @@ fn check_arc_peek(cx: &mut TestAppContext, side: &str) {
 }
 
 #[gpui::test]
+fn a_toast_makes_room_for_the_peeking_sidebar_on_every_frame(cx: &mut TestAppContext) {
+    use crate::popovers::toast::{BUSY_TAB_ACTION, toast};
+    use ardia_state::windows::ToastKind;
+
+    let _clock = SteppedClock::start();
+    let _platform = super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Mac);
+    for side in ["left", "right"] {
+        let browser = hidden_arc_sidebar(cx);
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("sidebarSide", side)
+                .set("sidebarWidth", 240)
+                .set("interfaceScale", 1.0),
+        );
+        browser
+            .visual(cx)
+            .simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
+        let mut warning = toast(
+            "A background tab has kept the processor busy for two minutes",
+            ToastKind::Info,
+            Some(&format!("{BUSY_TAB_ACTION}42")),
+            motion_clock::now_ms(),
+        );
+        warning.expires_at = None;
+        browser.act(
+            cx,
+            ardia_state::Action::PushToast {
+                window: browser.window.clone(),
+                toast: warning,
+            },
+        );
+        browser.redraw(cx);
+        let alone = browser.drawn(cx, "toast");
+        hover_edge(&browser, cx, true);
+        for step in 0..STEPS {
+            tick(cx);
+            browser.redraw(cx);
+            let panel = browser.drawn(cx, "peek-sidebar");
+            let card = browser.drawn(cx, "toast");
+            assert!(
+                !card.intersects(&panel),
+                "{side}, step {step}: {card:?} covers {panel:?}"
+            );
+        }
+        let panel = browser.drawn(cx, "peek-sidebar");
+        assert!(
+            alone.intersects(&panel),
+            "{side}: {alone:?} was already clear of {panel:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn the_floating_sidebar_hides_at_the_speed_and_curve_it_reveals(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = hidden_arc_sidebar(cx);

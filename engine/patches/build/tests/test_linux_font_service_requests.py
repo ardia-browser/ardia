@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ REPO = Path(__file__).resolve().parents[4]
 SERIES = REPO / 'engine/patches/series'
 SERVICE = 'components/services/font_data/font_data_service_impl.cc'
 NEXT_HANDLER = 'void FontDataServiceImpl::LegacyMakeTypeface('
-COMPILER = shutil.which('clang++') or shutil.which('g++')
+COMPILER = shutil.which(os.environ.get('CXX', 'c++'))
 
 PINNED_HANDLERS = r"""void FontDataServiceImpl::MatchFamilyNameCharacter(
     const std::string& family_name,
@@ -194,6 +195,7 @@ def build(folder):
     return folder / 'driver'
 
 
+@unittest.skipUnless(COMPILER, 'no C++ compiler')
 class LinuxFontServiceRequests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -1588,6 +1588,79 @@ int main() {
 }
 """)
 
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_wait_restarts_each_monitor_once_and_reports_only_the_last_recovery(self):
+        observer = (DESKTOP / 'ac_desktop_tab_observer.cc').read_text()
+        start = observer.index('void DesktopTabObserver::RendererUnresponsive(')
+        end = observer.index('\n}\n', observer.index('void DesktopTabObserver::ResolveUnresponsive(')) + 3
+        self.compile_and_run(r"""
+#include <cassert>
+#include <functional>
+#include <map>
+#include <string_view>
+#include <utility>
+#include <vector>
+namespace base {
+struct DictValue {};
+struct RepeatingClosure {
+  std::function<void()> run;
+  explicit operator bool() const { return bool(run); }
+  void Run() const { run(); }
+};
+}
+namespace content {
+constexpr int RESULT_CODE_HUNG = 1;
+struct RenderWidgetHost {
+  int id;
+  int GetRoutingID() const { return id; }
+  RenderWidgetHost* GetProcess() { return this; }
+  int GetDeprecatedID() const { return 1; }
+  static RenderWidgetHost* FromID(int, int) { return nullptr; }
+  bool IsCurrentlyUnresponsive() const { return false; }
+  bool IsInitializedAndNotDead() const { return true; }
+  void Shutdown(int) { assert(false); }
+};
+}
+struct DesktopTabObserver {
+  std::string_view key_ = "tab";
+  std::map<std::pair<int, int>, base::RepeatingClosure> unresponsive_;
+  int recoveries = 0;
+  void WatchWidget(content::RenderWidgetHost*) {}
+  void Send(std::string_view name, base::DictValue) { recoveries += name == "responsive"; }
+  void RendererUnresponsive(content::RenderWidgetHost*, base::RepeatingClosure);
+  bool RendererResponsive(content::RenderWidgetHost*);
+  void ResolveUnresponsive(bool);
+};
+""" + observer[start:end] + r"""
+int main() {
+  for (bool reverse : {false, true}) {
+    for (bool synchronous : {false, true}) {
+      DesktopTabObserver tab;
+      content::RenderWidgetHost first{1}, second{2};
+      auto* early = reverse ? &second : &first;
+      auto* late = reverse ? &first : &second;
+      int early_restarts = 0, late_restarts = 0;
+      tab.RendererUnresponsive(early, {[&] {
+        ++early_restarts;
+        if (synchronous) assert(tab.RendererResponsive(early));
+      }});
+      tab.RendererUnresponsive(late, {[&] { ++late_restarts; }});
+      tab.ResolveUnresponsive(false);
+      tab.ResolveUnresponsive(false);
+      assert(early_restarts == 1 && late_restarts == 1);
+      if (!synchronous) assert(tab.RendererResponsive(early));
+      assert(tab.recoveries == 0);
+      assert(tab.RendererResponsive(late));
+      assert(!tab.RendererResponsive(late) && tab.recoveries == 1);
+      tab.RendererUnresponsive(early, {[&] { ++early_restarts; }});
+      tab.key_ = {};
+      tab.ResolveUnresponsive(false);
+      assert(early_restarts == 2 && !tab.RendererResponsive(early));
+    }
+  }
+}
+""")
+
     def compile_and_run(self, program, *flags):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-desktop-webui-process-') as scratch:

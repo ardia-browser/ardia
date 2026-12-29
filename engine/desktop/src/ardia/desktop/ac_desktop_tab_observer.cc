@@ -1189,14 +1189,22 @@ bool DesktopTabObserver::RendererResponsive(content::RenderWidgetHost* host) {
 }
 
 void DesktopTabObserver::ResolveUnresponsive(bool terminate) {
-  auto pending = std::exchange(unresponsive_, {});
-  for (auto& [id, restart] : pending) {
-    if (!terminate) {
+  if (!terminate) {
+    std::vector<base::RepeatingClosure> restarts;
+    for (auto& [id, restart] : unresponsive_) {
       if (restart) {
-        restart.Run();
+        restarts.push_back(std::exchange(restart, {}));
       }
-      continue;
     }
+    if (key_.empty()) {
+      unresponsive_.clear();
+    }
+    for (const auto& restart : restarts) {
+      restart.Run();
+    }
+    return;
+  }
+  for (const auto& [id, restart] : std::exchange(unresponsive_, {})) {
     auto* host = content::RenderWidgetHost::FromID(id.first, id.second);
     if (host && host->IsCurrentlyUnresponsive() &&
         host->GetProcess()->IsInitializedAndNotDead()) {

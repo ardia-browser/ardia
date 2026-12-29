@@ -49,7 +49,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -468,7 +467,6 @@ fun ArdiaToastCard(
     val dragOffset = remember(toast.key) { Animatable(0f) }
     val outerShape = Corners.of(corner)
     val plateColor = scheme.surfaceContainerHigh
-    val shadowColor = ToastTokens.shadow.resolve(dark)
     val textColor = scheme.onSurface
     val detailColor = scheme.onSurfaceVariant
     val distancePx = with(density) { ToastTokens.dismissDistance.toPx() }
@@ -532,12 +530,7 @@ fun ArdiaToastCard(
     Box(
         modifier = modifier
             .graphicsLayer { translationY = dragOffset.value }
-            .shadow(
-                elevation = ToastTokens.shadowElevation,
-                shape = outerShape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor,
-            )
+            .lifted(ToastTokens.shadowElevation, outerShape)
             .clip(outerShape)
             .background(plateColor, outerShape)
             .then(dragModifier)

@@ -11,9 +11,11 @@ class NoticeOverScreensGuardTest {
         val lastScreen = root.lastIndexOf("BrowserOverlay(visible = ")
         val onboarding = root.lastIndexOf("NativeOnboarding(")
         val host = root.indexOf("ArdiaToastHost(")
+        val between = if (onboarding > 0 && host > onboarding) root.substring(onboarding, host) else ""
+        val gated = Regex("""\b(if|when)\s*\(""").containsMatchIn(between)
         assertTrue(
-            "Draw the message after every BrowserOverlay, or the open screen hides it.",
-            lastScreen > 0 && onboarding > lastScreen && host > onboarding && host == root.lastIndexOf("ArdiaToastHost("),
+            "Draw the message unconditionally after every BrowserOverlay, or the open screen hides it.",
+            lastScreen > 0 && onboarding > lastScreen && host > onboarding && host == root.lastIndexOf("ArdiaToastHost(") && !gated,
         )
     }
 }

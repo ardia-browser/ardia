@@ -1,17 +1,14 @@
 use ardia_state::BrowserState;
 use ardia_state::commands::{COMMANDS, Command};
-use ardia_state::shortcuts::{Key, Modifiers, Platform, Shortcut};
-use gpui::{Keystroke, SharedString};
+use ardia_state::shortcuts::Platform;
+use gpui::SharedString;
 
 use crate::settings::panes::{menu_position, profile_shortcut_rows};
 
 const EXPANDED: [Command; 2] = [Command::TabSwitcher, Command::SelectTab];
 
-const LISTED_BESIDE: [(Command, Command); 3] = [
-    (Command::SearchWithLittleArdia, Command::NewLittleArdia),
-    (Command::ShowActions, Command::FocusCommandBar),
-    (Command::OpenResultInBackground, Command::FocusCommandBar),
-];
+const LISTED_BESIDE: [(Command, Command); 1] =
+    [(Command::SearchWithLittleArdia, Command::NewLittleArdia)];
 
 pub(crate) fn menu_anchor(id: &str) -> &str {
     LISTED_BESIDE
@@ -36,43 +33,6 @@ pub(crate) fn has_default(state: &BrowserState, id: &str) -> Option<bool> {
         return Some(index < ardia_state::shortcuts::PROFILE_SHORTCUTS);
     }
     Some(!spec.keys.is_empty())
-}
-
-pub(crate) fn takes_mouse(state: &BrowserState, id: &str) -> bool {
-    let bar_result = Command::parse_id(id).is_some_and(|(it, _)| it.acts_on_bar_result());
-    !bar_result && has_default(state, id).is_some()
-}
-
-pub(super) fn recorded(id: &str, keystroke: &Keystroke) -> Option<Shortcut> {
-    let shift_return = keystroke.key == "enter" && keystroke.modifiers == gpui::Modifiers::shift();
-    let bar_result = Command::parse_id(id).is_some_and(|(it, _)| it.acts_on_bar_result());
-    if !(shift_return && bar_result) {
-        return super::shortcut_of(keystroke)
-            .filter(|keys| !(bar_result && taken_before_the_bar(keystroke, keys)));
-    }
-    let shift = Modifiers {
-        shift: true,
-        ..Modifiers::NONE
-    };
-    Some(Shortcut::new(Key::Enter, shift))
-}
-
-fn taken_before_the_bar(keystroke: &Keystroke, keys: &Shortcut) -> bool {
-    let platform = Platform::current();
-    let command_only = Modifiers {
-        shift: keys.modifiers.shift,
-        ..Modifiers::COMMAND
-    };
-    let switches_windows = platform.is_mac()
-        && matches!(keys.key, Key::Char('`' | '~'))
-        && keys.modifiers == command_only;
-    let edits_the_field = keys.key != Key::Enter
-        && crate::primitives::text_input::bindings()
-            .iter()
-            .any(|binding| {
-                binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false)
-            });
-    switches_windows || edits_the_field || keys.text_field_takes_first(platform)
 }
 
 pub(super) fn command_rows(
@@ -131,36 +91,6 @@ mod tests {
                     "{platform:?} {command:?}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn bar_result_commands_refuse_keys_that_never_reach_the_bar() {
-        let mac = Platform::current() == Platform::Mac;
-        let everywhere = [
-            ("showActions", "alt-j", !mac),
-            ("openResultInBackground", "alt-shift-j", !mac),
-            ("showActions", "alt-enter", true),
-            ("showActions", "ctrl-alt-j", true),
-            ("newTab", "alt-j", true),
-            ("showActions", "ctrl-k", !mac),
-            ("newTab", "ctrl-k", true),
-            ("openResultInBackground", "ctrl-a", false),
-            ("showActions", "ctrl-backspace", false),
-        ];
-        let mac_only = [
-            ("showActions", "cmd-`", false),
-            ("showActions", "cmd-shift-`", false),
-            ("showActions", "cmd-~", false),
-            ("openResultInBackground", "cmd-~", false),
-            ("newTab", "cmd-~", true),
-            ("showActions", "cmd-k", true),
-            ("openResultInBackground", "cmd-enter", true),
-        ];
-        let mac_only = mac_only.into_iter().filter(|_| mac);
-        for (id, keys, taken) in everywhere.into_iter().chain(mac_only) {
-            let pressed = Keystroke::parse(keys).expect("keys");
-            assert_eq!(recorded(id, &pressed).is_some(), taken, "{id} {keys}");
         }
     }
 }

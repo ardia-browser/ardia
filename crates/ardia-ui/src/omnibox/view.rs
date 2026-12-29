@@ -645,10 +645,8 @@ fn body(
             panel.and_then(|p| suggestion_list(c, p, variant)),
             |this, list| this.child(list),
         )
-        .map(|this| match panel.filter(|_| !show_footer) {
-            Some(panel) => this.relative().children(actions::menu(c, panel)),
-            None if show_footer => this.child(layout::footer(c, hero, width, panel)),
-            None => this,
+        .when(show_footer, |this| {
+            this.child(layout::footer(c, hero, width, panel))
         });
     div().flex().flex_col().child(field_row).child(rows)
 }
@@ -774,7 +772,6 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     };
     shell
         .debug_selector(|| "command-panel".into())
-        .key_context(super::row_actions::KEY_CONTEXT)
         .opacity_group()
         .absolute()
         .left(px(left))

@@ -58,8 +58,6 @@ pub fn home_on(platform: ardia_state::platform::Platform, command: Command) -> C
         | ReopenClosedTab
         | ClearRecentlyClosed
         | FocusCommandBar
-        | ShowActions
-        | OpenResultInBackground
         | CloseTab
         | CloseAllTabs
         | CloseDuplicateTabs

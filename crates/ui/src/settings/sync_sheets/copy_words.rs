@@ -32,7 +32,7 @@ pub(super) fn not_copied(p: &Palette) -> Notice {
     Notice::new(
         "sync-connect-not-copied",
         NoticeTone::Info,
-        "The words weren’t copied. Check that device authentication is available, then try Copy Words again.",
+        "The words weren’t copied. Try Copy Words again.",
         p,
     )
 }

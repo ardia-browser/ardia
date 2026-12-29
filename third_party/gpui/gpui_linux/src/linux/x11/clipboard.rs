@@ -1419,7 +1419,7 @@ mod tests {
 
     const HINT: Atom = 30;
 
-    fn with_display(check: impl FnOnce(&Arc<Inner>, &XContext)) {
+    fn with_display(check: impl FnOnce(&Clipboard, &XContext)) {
         let mut xvfb = Command::new("Xvfb")
             .args(["-displayfd", "1", "-nolisten", "tcp"])
             .stdout(Stdio::piped())
@@ -1436,7 +1436,10 @@ mod tests {
         let reader = XContext::new(&display).unwrap();
         let server = owner.clone();
         let worker = std::thread::spawn(move || serve_requests(server).unwrap());
-        check(&owner, &reader);
+        let clipboard = std::mem::ManuallyDrop::new(Clipboard {
+            inner: owner.clone(),
+        });
+        check(&clipboard, &reader);
         owner
             .server
             .conn
@@ -1444,12 +1447,14 @@ mod tests {
             .unwrap();
         owner.server.conn.flush().unwrap();
         worker.join().unwrap();
+        drop(std::mem::ManuallyDrop::into_inner(clipboard));
         assert_eq!(Arc::strong_count(&owner), 1, "the connection closes");
     }
 
     #[test]
     fn an_oversized_image_keeps_both_selections_alive() {
-        with_display(|owner, reader| {
+        with_display(|clipboard, reader| {
+            let owner = &clipboard.inner;
             let transfer = |selection, format, bytes| {
                 owner
                     .write(
@@ -1470,9 +1475,6 @@ mod tests {
                 let text = transfer(selection, owner.atoms.UTF8_STRING, b"next".to_vec()).unwrap();
                 assert_eq!(text.bytes, b"next");
             }
-            let clipboard = Clipboard {
-                inner: owner.clone(),
-            };
             let offers = |item: &ClipboardItem, format| {
                 let cached =
                     clipboard.set(item.clone(), ClipboardKind::Clipboard, WaitConfig::None)?;
@@ -1500,10 +1502,8 @@ mod tests {
 
     #[test]
     fn another_app_reads_the_hint_beside_a_concealed_copy_and_not_after_a_plain_one() {
-        with_display(|owner, reader| {
-            let clipboard = Clipboard {
-                inner: owner.clone(),
-            };
+        with_display(|clipboard, reader| {
+            let owner = &clipboard.inner;
             let read = |format| owner.read_single(reader, ClipboardKind::Clipboard, format);
             let hint = owner.atoms.PASSWORD_HINT_TARGET;
             let targets = || Inner::parse_formats(&read(owner.atoms.TARGETS).unwrap().bytes);
@@ -1529,7 +1529,8 @@ mod tests {
 
     #[test]
     fn a_handover_waits_until_the_clipboard_manager_itself_read_the_hint() {
-        with_display(|owner, bystander| {
+        with_display(|clipboard, bystander| {
+            let owner = &clipboard.inner;
             let manager = XContext::new(&owner.display).unwrap();
             manager
                 .conn
@@ -1540,11 +1541,7 @@ mod tests {
                 )
                 .unwrap();
             manager.conn.sync().unwrap();
-            Clipboard {
-                inner: owner.clone(),
-            }
-            .set_concealed("abandon art".into())
-            .unwrap();
+            clipboard.set_concealed("abandon art".into()).unwrap();
             owner.ask_clipboard_manager_to_request_our_data().unwrap();
             let read = |reader, format| {
                 owner

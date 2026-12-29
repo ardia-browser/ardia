@@ -26,7 +26,7 @@ pub enum PlatformEffect {
 #[derive(Clone)]
 pub struct ConcealedCopy {
     text: Arc<Zeroizing<String>>,
-    copied: SyncSender<bool>,
+    copied: crate::counted::Counted<SyncSender<bool>>,
 }
 
 impl PartialEq for ConcealedCopy {
@@ -44,6 +44,7 @@ impl std::fmt::Debug for ConcealedCopy {
 impl PlatformEffect {
     pub fn copy_concealed(text: &str) -> (Self, Receiver<bool>) {
         let (copied, answer) = sync_channel(1);
+        let copied = crate::counted::Counted::new(copied);
         let text = Arc::new(Zeroizing::new(text.to_owned()));
         (Self::CopyConcealed(ConcealedCopy { text, copied }), answer)
     }
@@ -56,7 +57,7 @@ impl PlatformEffect {
             Self::CopyConcealed(ConcealedCopy { text, copied }) => {
                 if !shell.coordinator.hidden_instance() {
                     let answer = move |succeeded| {
-                        let _ = copied.try_send(succeeded);
+                        let _ = copied.get().try_send(succeeded);
                     };
                     cx.write_concealed_to_clipboard(text.to_string(), Box::new(answer));
                 }

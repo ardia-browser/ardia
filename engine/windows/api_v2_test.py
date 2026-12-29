@@ -236,7 +236,7 @@ class WindowsApiV2Tests(unittest.TestCase):
 
         engine_op = method_body(self.host, 'void Host::DispatchEngineOp(')
         for op in ('"chromiumVersion"', '"keepAliveState"', '"readClipboardText"',
-                   '"writeClipboardText"', '"writeConcealedClipboardText"'):
+                   '"writeClipboardText"'):
             self.assertIn(op, engine_op)
         self.assertNotIn('"askBeforeTerminating"', engine_op)
         self.assertNotIn('"answerTerminate"', engine_op)

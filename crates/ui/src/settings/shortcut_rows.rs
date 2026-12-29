@@ -1,9 +1,9 @@
 use gpui::SharedString;
 use state::BrowserState;
 use state::commands::{COMMANDS, Command};
-use state::shortcuts::Platform;
+use state::shortcuts::{Platform, Shortcut, ShortcutMap};
 
-use crate::settings::panes::{menu_position, profile_shortcut_rows};
+use crate::settings::panes::{menu_paths, menu_position, profile_shortcut_rows};
 
 const EXPANDED: [Command; 2] = [Command::TabSwitcher, Command::SelectTab];
 
@@ -15,6 +15,18 @@ pub(crate) fn menu_anchor(id: &str) -> &str {
         .iter()
         .find(|(command, _)| command.id() == id)
         .map_or(id, |(_, beside)| beside.id())
+}
+
+pub(super) fn left_to_the_platform(id: &str) -> bool {
+    crate::keybindings::handled_by_platform(id) && !menu_paths().contains_key(menu_anchor(id))
+}
+
+pub(super) fn keys_in_settings<'a>(map: &'a ShortcutMap, id: &str) -> &'a [Shortcut] {
+    if left_to_the_platform(id) {
+        map.defaults(id)
+    } else {
+        map.bindings(id)
+    }
 }
 
 pub(super) fn listed_per_variant(id: &str) -> bool {

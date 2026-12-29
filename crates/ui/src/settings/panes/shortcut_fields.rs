@@ -90,8 +90,28 @@ pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> 
                 ),
             )
         })
-        .child(shortcut_key_fields(view, entry, "shortcut"))
+        .child(if entry.fixed {
+            fixed_key_field(view, entry)
+        } else {
+            shortcut_key_fields(view, entry, "shortcut")
+        })
         .into_any_element()
+}
+
+fn fixed_key_field(view: &SettingsWindowView, entry: &ShortcutEntry) -> gpui::Div {
+    let id = entry.id.clone();
+    div()
+        .debug_selector(move || format!("shortcut-fixed:{id}"))
+        .min_w(px(110.))
+        .max_w_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_stretch()
+        .child(crate::primitives::controls::KeyCap::new(
+            SharedString::from(entry.shown.clone()),
+            &view.look.p,
+        ))
 }
 
 pub(super) fn shortcut_key_fields(

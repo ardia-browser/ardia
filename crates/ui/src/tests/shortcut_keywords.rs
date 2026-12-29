@@ -456,3 +456,60 @@ fn a_key_hit_from_the_settings_search_is_listed_in_shortcuts(cx: &mut TestAppCon
         );
     }
 }
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppContext) {
+    use state::Action;
+    use state::settings::SettingsPatch;
+    use state::shortcuts::Shortcut;
+    cx.update(bind_global_keybindings);
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    host.store()
+        .dispatch(Action::SetShortcut {
+            id: "std:copy:".into(),
+            shortcut: Shortcut::parse_glyphs("⌃⌥Y"),
+        })
+        .expect("a key synced from a Mac");
+    let back = gpui::MouseButton::Navigate(gpui::NavigationDirection::Back);
+    let recorded = crate::settings::mouse_stored(back, Modifiers::none()).expect("a side button");
+    host.store()
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(
+                "mouseShortcuts",
+                serde_json::json!({ "std:copy:": recorded }),
+            ),
+            from_sync: true,
+        })
+        .expect("a mouse button synced from a Mac");
+    let shared: Arc<dyn UiHost> = host;
+    let handle = settings_window(cx, shared);
+    cx.run_until_parked();
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+
+    search(cx, handle, "ctrl+c");
+    assert_eq!(listed(cx, handle), ["std:copy:"]);
+    assert_eq!(key_hit_ids(cx, handle, "ctrl+c"), ["std:copy:"]);
+    assert!(key_hit_ids(cx, handle, "ctrl+alt+y").is_empty());
+    let copy = handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view).remove(0)
+    });
+    assert_eq!(copy.shown, "Ctrl+C");
+    assert_eq!(copy.mouse, None);
+    assert!(!copy.changed);
+    assert!(on_screen(cx, handle, "shortcut-fixed:std:copy:").is_some());
+    for control in [
+        "shortcut:std:copy:",
+        "shortcut-reset:std:copy:",
+        "shortcut-mouse:std:copy:",
+    ] {
+        assert!(on_screen(cx, handle, control).is_none(), "{control}");
+    }
+
+    search(cx, handle, "f11");
+    assert_eq!(listed(cx, handle), ["std:toggleFullScreen:"]);
+    assert!(on_screen(cx, handle, "shortcut:std:toggleFullScreen:").is_some());
+}

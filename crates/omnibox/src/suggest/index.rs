@@ -98,11 +98,24 @@ impl SuggestionIndex {
                 );
             }
         }
-        let add = |index: &mut Self, h: PageRow<'_>| {
+        let mut seen_history_urls: HashSet<&'a str> = HashSet::new();
+        let mut add = |index: &mut Self, h: PageRow<'a>, merge_visits: bool| {
             let row = SavedRow::of(&h);
             let key = row.key();
             let slash = row.slash();
-            if !index.by_key.contains_key(&key) {
+            if let Some(&at) = index.by_key.get(&key) {
+                if merge_visits
+                    && seen_history_urls.insert(h.url)
+                    && let Some(c) = index.pages.get_mut(at)
+                {
+                    c.add_visits(h.visits);
+                    c.last_visit = c.last_visit.max(h.last_visit);
+                    index.filters.set(at, c, false);
+                }
+            } else {
+                if merge_visits {
+                    seen_history_urls.insert(h.url);
+                }
                 let mut c = Candidate::from_saved(&row, h.last_visit, key);
                 if let Some(mark) = marked.get(&c.key) {
                     c.merge_mark(mark, &slash);
@@ -112,13 +125,13 @@ impl SuggestionIndex {
             index.visits_at.entry(slash).or_insert(row);
         };
         for h in history {
-            add(&mut index, h);
+            add(&mut index, h, true);
         }
         let history_end = index.len();
         index.history.push(0..history_end);
         for h in redirects {
             index.redirect_keys.insert(page_key(h.url).into());
-            add(&mut index, h);
+            add(&mut index, h, false);
         }
         for c in marks {
             if !index.by_key.contains_key(&c.key) {

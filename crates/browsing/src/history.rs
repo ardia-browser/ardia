@@ -108,19 +108,27 @@ pub struct VisitCursor {
 pub struct PageTally {
     visits: u32,
     last_visit_ms: i64,
+    url: String,
+    url_at: Option<(i64, i64)>,
     title: String,
     titled_at: Option<(i64, i64)>,
 }
 
 impl PageTally {
-    pub fn count(&mut self, visited_ms: i64, id: i64, title: &str) {
+    pub fn count(&mut self, url: &str, visited_ms: i64, id: i64, title: &str) {
         if self.visits == 0 || visited_ms > self.last_visit_ms {
             self.last_visit_ms = visited_ms;
         }
         self.visits = self.visits.saturating_add(1);
+        let at = (visited_ms, id);
+        if self.url_at.is_none_or(|prev| at > prev) {
+            self.url_at = Some(at);
+            self.url.clear();
+            self.url.push_str(url);
+        }
         let title = stored_title(title);
-        if !title.is_empty() && self.titled_at.is_none_or(|at| (visited_ms, id) > at) {
-            self.titled_at = Some((visited_ms, id));
+        if !title.is_empty() && self.titled_at.is_none_or(|prev| at > prev) {
+            self.titled_at = Some(at);
             self.title = title;
         }
     }
@@ -131,9 +139,9 @@ impl PageTally {
     }
 
     #[must_use]
-    pub fn into_row(self, url: String) -> HistoryRow {
+    pub fn into_row(self) -> HistoryRow {
         HistoryRow {
-            url,
+            url: self.url,
             title: self.title,
             visits: self.visits,
             last_visit_ms: self.last_visit_ms,
@@ -367,20 +375,21 @@ mod tests {
     }
 
     #[test]
-    fn page_tally_tracks_count_latest_visit_and_newest_non_empty_title() {
+    fn page_tally_tracks_count_latest_url_visit_and_newest_non_empty_title() {
         let mut tally = PageTally::default();
         assert_eq!(tally.visits(), 0);
-        tally.count(100, 1, "Older");
-        tally.count(300, 2, "");
-        tally.count(200, 3, "Mid");
-        tally.count(200, 4, "Mid Newer Id");
-        assert_eq!(tally.visits(), 4);
+        tally.count("https://example.com/#old", 100, 1, "Older");
+        tally.count("https://example.com/#newest-low-id", 300, 2, "");
+        tally.count("https://example.com/#mid", 200, 3, "Mid");
+        tally.count("https://example.com/#mid-high-id", 200, 4, "Mid Newer Id");
+        tally.count("https://example.com/#newest-high-id", 300, 5, "");
+        assert_eq!(tally.visits(), 5);
         assert_eq!(
-            tally.into_row("https://example.com/".to_owned()),
+            tally.into_row(),
             HistoryRow {
-                url: "https://example.com/".to_owned(),
+                url: "https://example.com/#newest-high-id".to_owned(),
                 title: "Mid Newer Id".to_owned(),
-                visits: 4,
+                visits: 5,
                 last_visit_ms: 300,
             }
         );
@@ -416,11 +425,8 @@ mod tests {
         assert_eq!(built.title, "Invoice 1234 end");
 
         let mut tally = PageTally::default();
-        tally.count(100, 1, "Invoice \u{202e}1234");
-        tally.count(200, 2, "\u{202e}\u{2066}");
-        assert_eq!(
-            tally.into_row("https://invoice.example/".to_owned()).title,
-            "Invoice 1234"
-        );
+        tally.count("https://invoice.example/", 100, 1, "Invoice \u{202e}1234");
+        tally.count("https://invoice.example/", 200, 2, "\u{202e}\u{2066}");
+        assert_eq!(tally.into_row().title, "Invoice 1234");
     }
 }

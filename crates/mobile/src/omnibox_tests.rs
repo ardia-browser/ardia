@@ -294,3 +294,186 @@ async fn a_reload_holds_the_engines_before_it_reads_which_one_is_chosen() {
     assert_eq!(core.omnibox().current_engine().id, "duckduckgo");
     core.close().await.unwrap();
 }
+
+fn visit_input(url: &str, title: &str, visited_ms: i64) -> mobile_store::history::VisitInput {
+    mobile_store::history::VisitInput {
+        url: url.to_owned(),
+        title: title.to_owned(),
+        transition: mobile_store::history::Transition::Link,
+        space_id: None,
+        visited_ms,
+        is_private: false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn anchor_and_trailing_slash_visits_complete_after_patch_and_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let history = core.history();
+    let omnibox = core.omnibox();
+    omnibox.configure(google()).unwrap();
+
+    for i in 0..100i64 {
+        history
+            .record_visit(visit_input(
+                "https://example.com/alpha#overview",
+                "Alpha Overview",
+                1_000 + i,
+            ))
+            .await
+            .unwrap();
+    }
+    for i in 0..3i64 {
+        history
+            .record_visit(visit_input(
+                "https://example.com/alpine/team",
+                "Alpine Team",
+                2_000 + i,
+            ))
+            .await
+            .unwrap();
+    }
+    refresh_index(&core.inner).unwrap();
+
+    history
+        .record_visit(visit_input("https://example.com/alpha", "Alpha", 3_000))
+        .await
+        .unwrap();
+    refresh_index(&core.inner).unwrap();
+
+    let after_patch = omnibox
+        .suggest("example.com/al".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    assert_eq!(after_patch.completion, "pha", "{:?}", after_patch.items);
+
+    let fresh = build_index(&core.inner).unwrap();
+    assert!(core.inner.omnibox.index_is(&fresh));
+
+    core.inner.omnibox.rebuild();
+    refresh_index(&core.inner).unwrap();
+    let after_rebuild = omnibox
+        .suggest("example.com/al".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    assert_eq!(after_rebuild.completion, "pha", "{:?}", after_rebuild.items);
+
+    history
+        .delete_urls(
+            vec!["https://example.com/alpha".to_owned()],
+            crate::core::HistoryScope::Everywhere,
+        )
+        .await
+        .unwrap();
+    refresh_index(&core.inner).unwrap();
+
+    let after_delete = omnibox
+        .suggest("example.com/al".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    let delete_urls: Vec<&str> = after_delete
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Suggestion::Page { url, .. } => Some(url.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        delete_urls.contains(&"https://example.com/alpha#overview"),
+        "{delete_urls:?}"
+    );
+    assert!(!delete_urls.contains(&"https://example.com/alpha"));
+    let fresh_after_delete = build_index(&core.inner).unwrap();
+    assert!(core.inner.omnibox.index_is(&fresh_after_delete));
+
+    let summary = history.summary(10, None).await.unwrap();
+    let alpha = summary
+        .iter()
+        .find(|row| row.url == "https://example.com/alpha#overview")
+        .unwrap();
+    assert_eq!(alpha.visits, 100);
+
+    core.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn incremental_index_matches_fresh_build_across_anchor_and_slash_mutations() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let history = core.history();
+    refresh_index(&core.inner).unwrap();
+
+    let v1 = history
+        .record_visit(visit_input("https://docs.example/guide", "Guide", 10))
+        .await
+        .unwrap()
+        .unwrap();
+    history
+        .record_visit(visit_input("https://docs.example/guide/", "", 20))
+        .await
+        .unwrap();
+    history
+        .record_visit(visit_input(
+            "https://docs.example/guide#install",
+            "Install",
+            30,
+        ))
+        .await
+        .unwrap();
+    refresh_index(&core.inner).unwrap();
+    assert!(
+        core.inner
+            .omnibox
+            .index_is(&build_index(&core.inner).unwrap())
+    );
+
+    history
+        .amend_visit(
+            v1.id,
+            Some("https://docs.example/guide/#top".to_owned()),
+            Some("Guide Top".to_owned()),
+        )
+        .await
+        .unwrap();
+    refresh_index(&core.inner).unwrap();
+    assert!(
+        core.inner
+            .omnibox
+            .index_is(&build_index(&core.inner).unwrap())
+    );
+
+    history
+        .delete_urls(
+            vec!["https://docs.example/guide#install".to_owned()],
+            crate::core::HistoryScope::Everywhere,
+        )
+        .await
+        .unwrap();
+    refresh_index(&core.inner).unwrap();
+    assert!(
+        core.inner
+            .omnibox
+            .index_is(&build_index(&core.inner).unwrap())
+    );
+
+    history
+        .delete_urls(
+            vec![
+                "https://docs.example/guide/".to_owned(),
+                "https://docs.example/guide/#top".to_owned(),
+            ],
+            crate::core::HistoryScope::Everywhere,
+        )
+        .await
+        .unwrap();
+    refresh_index(&core.inner).unwrap();
+    assert!(
+        core.inner
+            .omnibox
+            .index_is(&build_index(&core.inner).unwrap())
+    );
+
+    core.close().await.unwrap();
+}

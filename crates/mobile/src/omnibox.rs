@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Instant;
@@ -9,7 +10,7 @@ use omnibox::engines::{CustomSearchEngine, SearchEngine, all_engines, engine_by_
 use omnibox::safety::{LONGEST_QUERY, clamp_text};
 use omnibox::suggest::{
     IncrementalIndex, PageRow, SuggestOptions as InnerOptions, Suggestion as InnerSuggestion,
-    build_suggestions,
+    build_suggestions, page_key,
 };
 use omnibox::suggest_pace::SuggestPacer;
 use omnibox::url::{InputKind as InnerKind, classify, resolve_input};
@@ -398,8 +399,10 @@ fn installed(inner: &Inner, index: IncrementalIndex) -> IndexSlot<'_> {
 }
 
 fn patched<'a>(inner: &'a Inner, urls: &[String]) -> CoreResult<IndexSlot<'a>> {
+    let mut seen_keys = HashSet::with_capacity(urls.len());
     let rows = urls
         .iter()
+        .filter(|url| seen_keys.insert(page_key(url)))
         .map(|url| Ok((url.as_str(), inner.store.history_summary_of(url)?)))
         .collect::<CoreResult<Vec<_>>>()?;
     let limit = usize::try_from(INDEXED_HISTORY).unwrap_or(usize::MAX);
@@ -407,7 +410,7 @@ fn patched<'a>(inner: &'a Inner, urls: &[String]) -> CoreResult<IndexSlot<'a>> {
     if let Some(index) = slot.as_mut()
         && rows
             .iter()
-            .all(|(url, row)| index.update_history(url, row.as_ref().map(page_row), limit))
+            .all(|(url, row)| index.update_page(url, row.as_ref().map(page_row), limit))
     {
         return Ok(slot);
     }

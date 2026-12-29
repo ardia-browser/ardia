@@ -80,7 +80,7 @@ class IncognitoDownloadListTest {
         val finished = async(start = CoroutineStart.UNDISPATCHED) { downloads.finished.first() }
         assertTrue(downloads.start(PageDownload("blob:https://shop.example/$name", name, "text/plain", 5, null, null, null, isPrivate, source = source)))
         started.countDown()
-        withTimeout(30_000) { assertEquals(name, finished.await()) }
+        withTimeout(30_000) { assertEquals(FinishedDownload(name, isPrivate), finished.await()) }
     }
 
     @After

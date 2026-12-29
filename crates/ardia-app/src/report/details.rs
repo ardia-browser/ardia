@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use ardia_state::BrowserState;
 use ardia_state::windows::WindowKind;
+use ardia_ui::report::state::{RestartReason, restart_reason};
+use ardia_ui::report::{PayloadContext, ReportFile};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -43,11 +45,26 @@ impl ReportHub {
             .lock()
             .clone()
             .unwrap_or_else(|| "<anonymous id, made when you send>".into());
-        serde_json::to_string_pretty(&build_payload(
-            &view.draft,
-            &self.context(&view, &view.upload, &id, self.files()),
-        ))
-        .unwrap_or_default()
+        let (context, _) = self.context_to_send(&view, &view.upload, &id, self.files());
+        serde_json::to_string_pretty(&build_payload(&view.draft, &context)).unwrap_or_default()
+    }
+
+    pub(super) fn context_to_send(
+        &self,
+        view: &ReportView,
+        upload: &UploadState,
+        install_id: &str,
+        files: Vec<ReportFile>,
+    ) -> (PayloadContext, Option<RestartReason>) {
+        let context = self.context(view, upload, install_id, files.clone());
+        let payload = build_payload(&view.draft, &context);
+        match restart_reason(upload, &files, &view.draft, &payload) {
+            None => (context, None),
+            restart => (
+                self.context(view, &UploadState::Idle, install_id, files),
+                restart,
+            ),
+        }
     }
 
     pub(super) fn read_details(&self) {
@@ -71,19 +88,23 @@ impl ReportHub {
         upload: &UploadState,
         diagnostics: &mut Map<String, Value>,
     ) {
-        let read = self.details.read.lock().clone();
-        let read = read.unwrap_or_else(|| self.details_now());
-        let posted = match upload {
+        let asked = match upload {
             UploadState::Uploading { created, .. }
             | UploadState::Completing { created }
             | UploadState::Failed {
                 created: Some(created),
                 ..
-            } if created.asked["app_version"] == json!(crate::cli::current_app_version()) => {
-                Some(&created.asked["diagnostics"])
-            }
+            } => Some(&created.asked),
             _ => None,
         };
+        if asked.is_some_and(|asked| asked.get("app_version").is_none()) {
+            return;
+        }
+        let posted = asked
+            .filter(|asked| asked["app_version"] == json!(crate::cli::current_app_version()))
+            .map(|asked| &asked["diagnostics"]);
+        let read = self.details.read.lock().clone();
+        let read = read.unwrap_or_else(|| self.details_now());
         let mut add = |key: &str, now: Map<String, Value>| {
             let kept = posted.and_then(|posted| posted.get(key)).cloned();
             diagnostics.insert(key.into(), kept.unwrap_or(Value::Object(now)));
@@ -180,7 +201,14 @@ mod tests {
             window,
             source: ReportSource::Menu,
         });
+        *hub.local.lock() = Some(crate::report_local::Exported {
+            path: "local-events.jsonl.gz".into(),
+            bytes: 1,
+            lines: 3,
+        });
+        hub.set(|v| v.local_events = Some(3));
         let rows = attached_rows(&hub.view());
+        assert_eq!(rows.len(), 4, "a switch is missing from the sheet");
         assert!(rows.iter().all(|row| !row.disabled));
         for row in rows {
             let before = hub.preview_payload();
@@ -203,11 +231,15 @@ mod tests {
         store: Arc<ardia_state::BrowserStore>,
         window: WindowId,
         stub: Arc<StubTransport>,
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
     }
 
     impl Failing {
         fn new(launch: &str) -> Failing {
+            Failing::at(launch, "/complete")
+        }
+
+        fn at(launch: &str, step: &'static str) -> Failing {
             let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
                 launch,
             )));
@@ -222,21 +254,26 @@ mod tests {
                 .window
                 .expect("id");
             open_tab(&store, &window);
-            let stub = StubTransport::new(Box::new(|_, url, _| Reply {
-                status: if url.ends_with("/complete") { 429 } else { 201 },
+            let stub = StubTransport::new(Box::new(move |_, url, _| Reply {
+                status: if url.ends_with(step) { 429 } else { 201 },
                 body: json!({"id": "FB-1", "upload_token": "tok"})
                     .to_string()
                     .into_bytes(),
                 ..Reply::default()
             }));
-            let hub = ReportHub::new(Some(stub.clone()), Some(Arc::clone(&store)), None, None);
+            let dir = tempfile::tempdir().expect("dir");
+            let hub = ReportHub::new(
+                Some(stub.clone()),
+                Some(Arc::clone(&store)),
+                Some(dir.path().to_path_buf()),
+                None,
+            );
             hub.command(ReportCommand::Open {
                 window: window.clone(),
                 source: ReportSource::Menu,
             });
             hub.command(ReportCommand::SetTitle("Black picture".into()));
             hub.command(ReportCommand::SetDescription("Sound only.".into()));
-            let dir = tempfile::tempdir().expect("dir");
             let path = dir.path().join("recording.mp4");
             std::fs::write(&path, b"abc").expect("recording");
             hub.set(|v| {
@@ -255,8 +292,33 @@ mod tests {
                 store,
                 window,
                 stub,
-                _dir: dir,
+                dir,
             }
+        }
+
+        fn relaunch(&mut self) {
+            self.hub.settle();
+            self.hub = ReportHub::new(
+                Some(self.stub.clone()),
+                Some(Arc::clone(&self.store)),
+                Some(self.dir.path().to_path_buf()),
+                None,
+            );
+            self.hub.command(ReportCommand::Open {
+                window: self.window.clone(),
+                source: ReportSource::Menu,
+            });
+        }
+
+        fn update_from_a_version_that_kept_no_record(&mut self) {
+            self.hub.settle();
+            let saved = self.dir.path().join(crate::report_draft::SAVED_DRAFT_DOC);
+            let bytes = std::fs::read(&saved).expect("saved draft");
+            let mut doc: Value = serde_json::from_slice(&bytes).expect("json");
+            let created = doc["pending"]["created"].as_object_mut().expect("created");
+            assert!(created.remove("asked").is_some());
+            std::fs::write(&saved, doc.to_string()).expect("saved draft");
+            self.relaunch();
         }
 
         fn send(&self) -> Vec<Value> {
@@ -301,6 +363,7 @@ mod tests {
         );
         let changes = attached_rows(&hub.view())
             .into_iter()
+            .filter(|row| !row.disabled)
             .map(|row| ReportCommand::SetAttach {
                 key: row.key,
                 on: !row.on,
@@ -317,19 +380,81 @@ mod tests {
     }
 
     #[test]
-    fn try_again_resumes_a_report_saved_without_what_it_asked_for() {
-        let failing = Failing::new("report-saved-earlier");
+    fn a_report_that_may_be_filed_is_resumed_after_an_update_until_the_sheet_changes() {
+        let mut failing = Failing::new("report-saved-earlier");
         assert_eq!(failing.send().len(), 1);
-        failing.hub.set(|v| {
-            if let UploadState::Failed {
-                created: Some(created),
-                ..
-            } = &mut v.upload
-            {
-                created.asked = Value::Null;
-            }
-        });
+        failing.update_from_a_version_that_kept_no_record();
         assert_eq!(failing.send().len(), 1, "it was posted a second time");
+        failing.relaunch();
+        assert_eq!(failing.send().len(), 1, "it was posted a second time");
+        let preview = failing.previewed();
+        assert_eq!(
+            preview.get("system"),
+            None,
+            "Preview shows what was not sent"
+        );
+        assert_eq!(preview.get("settings"), None);
+        for (sent, change) in [
+            ReportCommand::SetTitle("Black video".into()),
+            ReportCommand::SetDescription("No picture.".into()),
+            ReportCommand::SetContact("me@example.com".into()),
+            ReportCommand::SetWatch(true),
+            ReportCommand::SetAttach {
+                key: ardia_ui::report::state::AttachmentKey::System,
+                on: false,
+            },
+            ReportCommand::SetAttach {
+                key: ardia_ui::report::state::AttachmentKey::Settings,
+                on: false,
+            },
+            ReportCommand::SetAttach {
+                key: ardia_ui::report::state::AttachmentKey::Page,
+                on: true,
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            failing.update_from_a_version_that_kept_no_record();
+            let what = format!("{change:?}");
+            failing.hub.command(change);
+            failing.relaunch();
+            assert_eq!(failing.send().len(), sent + 2, "{what} was never sent");
+        }
+        assert_eq!(failing.send().last().expect("sent")["title"], "Black video");
+    }
+
+    #[test]
+    fn a_report_that_cannot_be_filed_yet_is_sent_as_the_sheet_says_after_an_update() {
+        let mut failing = Failing::at("report-saved-mid-upload", "/files/recording.mp4");
+        assert_eq!(failing.send().len(), 1);
+        failing.update_from_a_version_that_kept_no_record();
+        let bodies = failing.send();
+        assert_eq!(bodies.len(), 2, "the report it posted was resumed");
+        assert!(bodies[1]["diagnostics"]["system"].is_object());
+    }
+
+    #[test]
+    fn a_report_posted_again_carries_the_details_read_for_it() {
+        let failing = Failing::new("report-posted-again");
+        let posted = failing.send()[0]["diagnostics"].clone();
+        open_tab(&failing.store, &failing.window);
+        failing.hub.command(ReportCommand::Close);
+        failing.hub.command(ReportCommand::Open {
+            window: failing.window.clone(),
+            source: ReportSource::Menu,
+        });
+        failing
+            .hub
+            .command(ReportCommand::SetTitle("Black video".into()));
+        let previewed = failing.previewed();
+        let bodies = failing.send();
+        assert_eq!(bodies[1]["diagnostics"], previewed);
+        assert_eq!(
+            bodies[1]["diagnostics"]["system"]["tabs"].as_u64(),
+            posted["system"]["tabs"].as_u64().map(|tabs| tabs + 1),
+            "the first report's details went with the second"
+        );
     }
 
     #[test]

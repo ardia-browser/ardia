@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use ardia_ui::report::identity::anonymous_identity;
 use ardia_ui::report::state::{
     Created, FailedStage, FailureClass, Recorded, RecordingState, ReportView, TraceState,
-    UploadState, failure_message,
+    UploadState, failure_message, said_by,
 };
 use ardia_ui::report::{Attach, DEFAULT_ATTACH, ReportDraft, ReportKind};
 use serde_json::{Map, Value, json};
@@ -341,7 +341,16 @@ pub fn restored_draft(bytes: Option<&[u8]>, exists: &dyn Fn(&str) -> bool) -> Op
     let draft = draft_from(saved.get("draft")?)?;
     let recording = recording_from(saved.get("recording"), exists);
     let trace = trace_from(saved.get("trace"), exists);
-    let upload = pending_from(saved.get("pending"));
+    let mut upload = pending_from(saved.get("pending"));
+    if let UploadState::Failed {
+        stage: FailedStage::Complete,
+        created: Some(created),
+        ..
+    } = &mut upload
+        && created.asked.is_null()
+    {
+        created.asked = said_by(&draft);
+    }
     let identity = match &upload {
         UploadState::Failed {
             created: Some(_), ..

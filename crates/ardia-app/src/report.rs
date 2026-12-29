@@ -10,7 +10,7 @@ use ardia_ui::report::state::{
     APP_INGEST_KEY, AttachmentKey, Created, FEEDBACK_URL, FailedStage, INGEST_KEY_HEADER,
     RECORD_FAILED, RECORDING_SAVE_FAILED, RETRY_DELAYS_MS, Recorded, RecordingState, ReportCommand,
     ReportView, Sent, SentReport, TraceState, UploadState, asked_by, failure_class,
-    failure_message, issue_number_of, report_path, restart_reason, upload_urls_from,
+    failure_message, issue_number_of, report_path, upload_urls_from,
 };
 use ardia_ui::report::{
     PayloadContext, ReportFile, ReportKind, TRACE_MAX_SECONDS, build_payload, clamp_contact,
@@ -1198,9 +1198,7 @@ impl ReportHub {
                 let _counting = carried.enter();
                 let is_cancelled = || cancelled.load(Ordering::Acquire);
                 let files = hub.files_of(&view);
-                let mut context = hub.context(&view, &failed, "", files.clone());
-                let restart =
-                    restart_reason(&failed, &files, &build_payload(&view.draft, &context));
+                let (mut context, restart) = hub.context_to_send(&view, &failed, "", files.clone());
                 let resume = match (&failed, restart) {
                     (UploadState::Failed { created, .. }, None) => created.clone(),
                     _ => None,

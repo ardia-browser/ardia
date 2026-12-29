@@ -263,9 +263,24 @@ pub fn asked_by(payload: &Value) -> Value {
     asked
 }
 
+pub fn said_by(draft: &ReportDraft) -> Value {
+    serde_json::json!({
+        "kind": draft.kind.value(),
+        "title": draft.title,
+        "description": draft.description,
+        "contact": draft.contact,
+        "watch": draft.watch,
+        "system": draft.attach.system,
+        "errors": draft.attach.errors,
+        "settings": draft.attach.settings,
+        "page": draft.attach.page,
+    })
+}
+
 pub fn restart_reason(
     failed: &UploadState,
     files: &[ReportFile],
+    draft: &ReportDraft,
     payload: &Value,
 ) -> Option<RestartReason> {
     let UploadState::Failed {
@@ -289,7 +304,7 @@ pub fn restart_reason(
     if !unchanged {
         return Some(RestartReason::FilesChanged);
     }
-    (!created.asked.is_null() && created.asked != asked_by(payload))
+    (created.asked != asked_by(payload) && created.asked != said_by(draft))
         .then_some(RestartReason::ReportChanged)
 }
 
@@ -625,21 +640,35 @@ mod tests {
             ..ReportFile::default()
         }];
         let payload = serde_json::json!({"title": "t"});
+        let draft = ReportDraft::default();
         let failed = failed_after(asked_by(&payload));
-        assert_eq!(restart_reason(&failed, &same, &payload), None);
+        assert_eq!(restart_reason(&failed, &same, &draft, &payload), None);
         assert_eq!(
-            restart_reason(&failed, &[], &payload),
+            restart_reason(&failed, &[], &draft, &payload),
             Some(RestartReason::FilesChanged)
         );
         let changed = serde_json::json!({"title": "u"});
         assert_eq!(
-            restart_reason(&failed, &same, &changed),
+            restart_reason(&failed, &same, &draft, &changed),
+            Some(RestartReason::ReportChanged)
+        );
+        let read_back = failed_after(said_by(&draft));
+        assert_eq!(restart_reason(&read_back, &same, &draft, &changed), None);
+        let retitled = ReportDraft {
+            title: "u".into(),
+            ..ReportDraft::default()
+        };
+        assert_eq!(
+            restart_reason(&read_back, &same, &retitled, &changed),
             Some(RestartReason::ReportChanged)
         );
         let unrecorded = failed_after(Value::Null);
-        assert_eq!(restart_reason(&unrecorded, &same, &changed), None);
         assert_eq!(
-            restart_reason(&unrecorded, &[], &changed),
+            restart_reason(&unrecorded, &same, &draft, &changed),
+            Some(RestartReason::ReportChanged)
+        );
+        assert_eq!(
+            restart_reason(&unrecorded, &[], &draft, &changed),
             Some(RestartReason::FilesChanged)
         );
         let on = |page: &str| asked_by(&serde_json::json!({ "page_address": page }));

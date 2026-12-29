@@ -213,6 +213,15 @@ fn clone_with_clock_keeps_pull_first_armed() {
 }
 
 #[test]
+fn a_scope_reloaded_from_saved_state_pulls_first_even_after_its_live_copy_pulled() {
+    let mut live = app(ScopeState::default());
+    assert!(!live["app"].needs_pull_first());
+    let saved = app(live["app"].clone());
+    restore_saved(&mut live, saved);
+    assert!(live["app"].needs_pull_first());
+}
+
+#[test]
 fn pull_first_ignores_damaged_files_and_releases_pending_after_short_wait() {
     let mut damaged_only = ScopeState::default();
     damaged_only.damaged.insert("bad".to_owned(), NOW);

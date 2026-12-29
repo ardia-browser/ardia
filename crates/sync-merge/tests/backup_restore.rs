@@ -7,7 +7,7 @@ use sync_merge::scope::{
     Adapter, ApplyRecords, ExtractContext, Extraction, Listing, ScopeOptions, ScopeState,
     SyncScopeArgs, Transport, TransportError, compact, restore_saved, sync_scope,
 };
-use sync_merge::{Clock, IndexMap, IndexSet, Millis};
+use sync_merge::{Clock, IndexMap, IndexSet, Millis, canonical, format_hlc};
 
 const SCOPE: &str = "p:personal";
 
@@ -132,6 +132,18 @@ struct Backup {
     clock: String,
 }
 
+impl Backup {
+    fn with_unsent(mut self, device: &str, key: &str, title: &str, h: String) -> Backup {
+        let value = json!({ "t": title });
+        let seq = self.saved_state["seq"].as_u64().unwrap_or(0);
+        self.saved_state["outbox"] = json!([{ "k": key, "h": h, "v": value }]);
+        self.saved_state["records"][key] = json!({ "h": h, "v": value, "o": [device, seq + 1] });
+        self.saved_state["base"][key] = json!(canonical(&value));
+        self.bookmarks.insert(key.to_owned(), value);
+        self
+    }
+}
+
 impl Device {
     fn with_time(id: &'static str, time: std::sync::Arc<std::sync::atomic::AtomicI64>) -> Device {
         let start = time.load(std::sync::atomic::Ordering::Relaxed);
@@ -157,6 +169,24 @@ impl Device {
 
     fn has(&self, key: &str) -> bool {
         self.bookmarks.borrow().contains_key(key)
+    }
+
+    fn title(&self, key: &str) -> Value {
+        self.bookmarks.borrow()[key]["t"].clone()
+    }
+
+    fn write_hidden_from(
+        &mut self,
+        other: &str,
+        key: &str,
+        folder: &Folder,
+        now: Millis,
+    ) -> String {
+        self.add(key, key);
+        self.sync(folder, now);
+        let id = folder.ids().last().cloned().unwrap();
+        folder.hide(&id, other, true);
+        id
     }
 
     fn keys(&self) -> Vec<String> {
@@ -206,6 +236,14 @@ impl Device {
     }
 
     fn sync(&mut self, folder: &Folder, now: Millis) {
+        self.cycle(folder, now, false);
+    }
+
+    fn sync_with_compaction_due(&mut self, folder: &Folder, now: Millis) {
+        self.cycle(folder, now, true);
+    }
+
+    fn cycle(&mut self, folder: &Folder, now: Millis, compaction_due: bool) {
         self.now.set(now);
         let view = View {
             folder,
@@ -214,11 +252,17 @@ impl Device {
         let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(BookmarkAdapter {
             data: self.bookmarks.clone(),
         })];
-        let options = ScopeOptions {
+        let mut options = ScopeOptions {
             prune_grace: 0,
             through_sleep: &|| now,
             ..ScopeOptions::default()
         };
+        if compaction_due {
+            options.compact_interval = 0;
+            options.compact_after_files = 0;
+            options.compact_after_logs = 1;
+            options.snapshot_turn = 0;
+        }
         sync_scope(SyncScopeArgs {
             scope: SCOPE,
             state: &mut self.state,
@@ -261,7 +305,11 @@ fn clock_source(start: Millis) -> std::sync::Arc<std::sync::atomic::AtomicI64> {
 }
 
 fn step(time: &std::sync::atomic::AtomicI64) -> Millis {
-    time.fetch_add(1_000, std::sync::atomic::Ordering::Relaxed) + 1_000
+    advance(time, 1_000)
+}
+
+fn advance(time: &std::sync::atomic::AtomicI64, by: Millis) -> Millis {
+    time.fetch_add(by, std::sync::atomic::Ordering::Relaxed) + by
 }
 
 #[test]
@@ -577,4 +625,133 @@ fn exhaustive_backup_restore_matrix_converges_without_losing_edits() {
             }
         }
     }
+}
+
+#[test]
+fn edit_made_while_restored_device_waits_loses_to_a_newer_edit_from_another_device() {
+    let time = clock_source(1_790_000_000_000);
+    let folder = Folder::default();
+    let mut a = Device::with_time("dev-a", time.clone());
+    let mut b = Device::with_time("dev-b", time.clone());
+
+    a.add("bm:k", "First");
+    a.sync(&folder, step(&time));
+    b.sync(&folder, step(&time));
+
+    let backup = a.backup();
+
+    a.add("bm:pre-1", "Pre 1");
+    a.sync(&folder, step(&time));
+    let pre = folder.ids().last().cloned().unwrap();
+    b.sync(&folder, step(&time));
+
+    a.restore_from_value(&backup, time.clone());
+    folder.hide(&pre, "dev-a", true);
+    a.add("bm:k", "A's earlier edit");
+    a.sync(&folder, step(&time));
+
+    b.add("bm:k", "B's later edit");
+    b.sync(&folder, step(&time));
+
+    folder.hide(&pre, "dev-a", false);
+    a.sync(&folder, step(&time));
+    b.sync(&folder, step(&time));
+
+    assert_eq!(a.title("bm:k"), json!("B's later edit"));
+    assert_eq!(b.title("bm:k"), json!("B's later edit"));
+    assert_eq!(b.keys(), a.keys());
+}
+
+#[test]
+fn restored_device_stops_waiting_a_minute_after_it_began_while_new_files_keep_arriving() {
+    let time = clock_source(1_790_000_000_000);
+    let folder = Folder::default();
+    let mut a = Device::with_time("dev-a", time.clone());
+    let mut b = Device::with_time("dev-b", time.clone());
+
+    a.add("bm:init", "Init");
+    a.sync(&folder, step(&time));
+    b.sync(&folder, step(&time));
+
+    let backup = a.backup();
+    a.restore_from_value(&backup, time.clone());
+    a.add("bm:startup", "Startup");
+
+    let mut hidden = b.write_hidden_from("dev-a", "bm:b-0", &folder, step(&time));
+    a.sync(&folder, step(&time));
+    for i in 1..=2 {
+        let now = advance(&time, 30_001);
+        let arrived = hidden;
+        hidden = b.write_hidden_from("dev-a", &format!("bm:b-{i}"), &folder, now);
+        folder.hide(&arrived, "dev-a", false);
+        a.sync(&folder, now);
+    }
+    b.sync(&folder, step(&time));
+
+    assert!(b.has("bm:startup"));
+}
+
+#[test]
+fn restored_device_does_not_compact_while_it_waits_so_a_queued_edit_never_takes_a_pending_seq() {
+    let time = clock_source(1_790_000_000_000);
+    let folder = Folder::default();
+    let mut a = Device::with_time("dev-a", time.clone());
+    let mut b = Device::with_time("dev-b", time.clone());
+
+    a.add("bm:init", "Init");
+    a.sync(&folder, step(&time));
+    b.sync(&folder, step(&time));
+
+    let queued_at = format_hlc(step(&time), 0, "dev-a");
+    let backup = a
+        .backup()
+        .with_unsent("dev-a", "bm:queued", "Queued", queued_at);
+
+    a.add("bm:pre-1", "Pre 1");
+    a.sync(&folder, step(&time));
+    a.add("bm:pre-2", "Pre 2");
+    a.sync(&folder, step(&time));
+    let second_pre = folder.ids().last().cloned().unwrap();
+    b.sync(&folder, step(&time));
+
+    a.restore_from_value(&backup, time.clone());
+    folder.hide(&second_pre, "dev-a", true);
+    a.sync_with_compaction_due(&folder, step(&time));
+
+    folder.hide(&second_pre, "dev-a", false);
+    a.sync(&folder, step(&time));
+    b.sync(&folder, step(&time));
+
+    assert!(a.has("bm:pre-2"));
+    assert!(b.has("bm:queued"));
+    assert_eq!(a.keys().len(), 4);
+    assert_eq!(b.keys(), a.keys());
+}
+
+#[test]
+fn scope_reloaded_after_a_stale_commit_pulls_before_reusing_a_published_seq() {
+    let time = clock_source(1_790_000_000_000);
+    let folder = Folder::default();
+    let mut a = Device::with_time("dev-a", time.clone());
+    let mut b = Device::with_time("dev-b", time.clone());
+
+    a.add("bm:init", "Init");
+    a.sync(&folder, step(&time));
+    b.sync(&folder, step(&time));
+
+    let head = a.state.clone();
+    a.add("bm:x", "X");
+    a.sync(&folder, step(&time));
+    b.sync(&folder, step(&time));
+
+    let mut live = IndexMap::from([(SCOPE.to_owned(), std::mem::take(&mut a.state))]);
+    restore_saved(&mut live, IndexMap::from([(SCOPE.to_owned(), head)]));
+    a.state = live.shift_remove(SCOPE).unwrap();
+
+    a.add("bm:y", "Y");
+    a.sync(&folder, step(&time));
+    b.sync(&folder, step(&time));
+
+    assert!(b.has("bm:y"));
+    assert_eq!(b.keys(), a.keys());
 }

@@ -5,6 +5,25 @@ const LEAST_MOVE: Millis = 60_000;
 pub(crate) const PULL_FIRST_WAIT: Millis = 60_000;
 
 #[derive(Clone, Copy, Default)]
+pub(super) enum PullFirst {
+    #[default]
+    Done,
+    Armed,
+    Since(Millis),
+}
+
+impl PullFirst {
+    pub(super) fn or(self, other: PullFirst) -> PullFirst {
+        match (self, other) {
+            (PullFirst::Since(a), PullFirst::Since(b)) => PullFirst::Since(a.min(b)),
+            (PullFirst::Since(at), _) | (_, PullFirst::Since(at)) => PullFirst::Since(at),
+            (PullFirst::Done, PullFirst::Done) => PullFirst::Done,
+            _ => PullFirst::Armed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
 pub(super) struct ClockWatch {
     began: Option<(Millis, Millis)>,
     moved: Millis,
@@ -73,6 +92,21 @@ impl ScopeState {
     pub fn waits_now(&self, clocks: Clocks) -> Millis {
         self.runtime.clock.now(clocks.wall, clocks.passed)
     }
+
+    pub(super) fn pull_first_waits(&mut self, now: Millis, passed: Millis, window: Millis) -> bool {
+        let since = match self.runtime.pull_first {
+            PullFirst::Done => return false,
+            PullFirst::Armed => passed,
+            PullFirst::Since(since) => since,
+        };
+        let waits = pending_hold(self, now, window) && passed.saturating_sub(since) <= window;
+        self.runtime.pull_first = if waits {
+            PullFirst::Since(since)
+        } else {
+            PullFirst::Done
+        };
+        waits
+    }
 }
 
 pub fn restore_saved(
@@ -82,6 +116,7 @@ pub fn restore_saved(
     for (name, state) in &mut saved {
         let live = scopes.get(name);
         state.move_waits(live.map_or(0, |live| live.runtime.clock.unsaved));
+        state.require_pull_first();
     }
     put_back(scopes, saved);
 }

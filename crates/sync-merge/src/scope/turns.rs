@@ -14,9 +14,9 @@ pub fn put_back(scopes: &mut IndexMap<String, ScopeState>, saved: IndexMap<Strin
         if let Some(replaced) = live.get_mut(name) {
             state.runtime.snapshot_wait = replaced.runtime.snapshot_wait.take();
             state.runtime.clock = state.runtime.clock.or(replaced.runtime.clock);
-            state.runtime.pull_first = replaced.runtime.pull_first;
+            state.runtime.pull_first = state.runtime.pull_first.or(replaced.runtime.pull_first);
         } else {
-            state.runtime.pull_first = true;
+            state.require_pull_first();
         }
     }
 }

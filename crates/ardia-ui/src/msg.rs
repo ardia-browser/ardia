@@ -204,6 +204,7 @@ pub enum Msg {
     PeekPressAwayEnded([f32; 2]),
     SidebarWidth(f32),
     SidebarResized,
+    SidebarEdgeHeld(f32),
     SplitDrag {
         split: SplitId,
         handle: usize,

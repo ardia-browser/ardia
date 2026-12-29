@@ -292,6 +292,7 @@ impl Spring {
     pub const SNAPPY: Self = Self::new(0.18, 1.0);
     pub const SMOOTH: Self = Self::new(0.4, 0.85);
     pub const PILL: Self = Self::new(0.27, 0.9);
+    pub const SIDEBAR_EDGE: Self = Self::new(0.3, 0.6);
 
     pub const fn new(response: f64, damping_ratio: f64) -> Self {
         Self {

@@ -181,6 +181,58 @@ impl BrowserWindowView {
         }
     }
 
+    pub(super) fn spring_edge_back(&mut self, from: f32, window: &gpui::Window, cx: &gpui::App) {
+        let limit = ardia_theme::layout::sidebar_width_limit(Some(crate::scale::points(
+            window.viewport_size().width,
+        )));
+        let stretched = !(ardia_theme::layout::SIDEBAR_MIN_WIDTH..=limit).contains(&from);
+        self.edge_spring = if stretched && !self.reduce_motion(cx) {
+            crate::sidebar::resize::EdgeSpring::back(
+                from,
+                self.saved_sidebar_width(window),
+                crate::sidebar::motion_clock::now(),
+            )
+        } else {
+            None
+        };
+    }
+
+    pub(super) fn hold_edge(&mut self, width: f32, cx: &mut gpui::Context<Self>) {
+        if let Some(spring) = &mut self.edge_spring {
+            spring.hold(width);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn let_go_of_edge(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(spring) = self.edge_spring.take() {
+            self.edge_spring = spring.let_go(crate::sidebar::motion_clock::now());
+            cx.notify();
+        }
+    }
+
+    pub(super) fn settle_edge_spring(
+        &mut self,
+        window: &gpui::Window,
+        now: Instant,
+        cx: &gpui::App,
+    ) {
+        let edge_shown = self.layout.is_some_and(|layout| layout.resize.is_some());
+        if self.reduce_motion(cx) || !edge_shown || self.springing_width(window, now).is_none() {
+            self.edge_spring = None;
+        }
+    }
+
+    fn saved_sidebar_width(&self, window: &gpui::Window) -> f32 {
+        let (width, _) = crate::scale::logical_size(window.viewport_size());
+        self.state.sidebar_width(Some(width))
+    }
+
+    pub(super) fn springing_width(&self, window: &gpui::Window, now: Instant) -> Option<f32> {
+        self.edge_spring?
+            .width(self.saved_sidebar_width(window), now)
+    }
+
     pub(crate) fn dock_moving(&self, now: Instant) -> bool {
         self.dock.running(now) || self.float_morph.running(now) || self.float_peek.running(now)
     }

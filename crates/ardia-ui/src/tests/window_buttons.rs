@@ -891,6 +891,78 @@ fn linux_native_buttons_take_the_desktop_side_and_order_in_every_layout(cx: &mut
 }
 
 #[gpui::test]
+fn linux_buttons_reach_the_window_corner_above_a_right_hand_address_sidebar(
+    cx: &mut TestAppContext,
+) {
+    use gpui::WindowButton as B;
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    for (key, value) in [("addressBar", "sidebar"), ("windowButtons", "native")] {
+        set(&browser, cx, key, value);
+    }
+    let layouts: [(&[B], &[&'static str]); 3] = [
+        (
+            &[B::Minimize, B::Maximize, B::Close],
+            &[
+                "app-menu",
+                "caption-minimize",
+                "caption-maximize",
+                "caption-close",
+            ],
+        ),
+        (
+            &[B::Close, B::Maximize, B::Minimize],
+            &[
+                "app-menu",
+                "caption-close",
+                "caption-maximize",
+                "caption-minimize",
+            ],
+        ),
+        (&[B::Close], &["app-menu", "caption-close"]),
+    ];
+    for (right, drawn) in layouts {
+        let _desktop = DesktopLayout::of(&[], right);
+        for width in [160.0, 190.0, 320.0] {
+            browser.patch(cx, SettingsPatch::new().set("sidebarWidth", width));
+            for side in ["left", "right"] {
+                set(&browser, cx, "sidebarSide", side);
+                let row = Row {
+                    browser: &browser,
+                    case: format!("sidebar on the {side}, {width} pt, :{right:?}"),
+                };
+                let buttons_y = row.left_to_right(cx, drawn);
+                let first = row.at(cx, drawn[0]);
+                let last = row.at(cx, drawn[drawn.len() - 1]);
+                let sidebar = row.at(cx, "sidebar-header");
+                assert!(
+                    first.left() >= sidebar.left() && last.right() <= sidebar.right(),
+                    "{}: {first:?}..{last:?} inside {sidebar:?}",
+                    row.case
+                );
+                assert!(
+                    buttons_y < row.at(cx, "arc-reload").center().y,
+                    "{}: the buttons keep their own row above the navigation",
+                    row.case
+                );
+                let window = browser.update(cx, |_, window, _| window.viewport_size().width);
+                let to_corner = if side == "right" {
+                    window - last.right()
+                } else {
+                    first.left()
+                };
+                assert!(
+                    to_corner < gpui::px(20.0),
+                    "{}: {to_corner:?} between the buttons and the window's edge",
+                    row.case
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn linux_left_buttons_press_the_window_they_sit_in(cx: &mut TestAppContext) {
     use gpui::WindowButton as B;
     let _linux = DrawnAsLinux::on();

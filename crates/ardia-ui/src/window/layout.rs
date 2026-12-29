@@ -524,11 +524,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             *spot,
             width,
             sidebar_width,
-            if arc {
-                crate::window::caption_buttons::Spot::ArcSidebar
-            } else {
-                crate::window::caption_buttons::Spot::DiaSidebar
-            },
+            crate::window::caption_buttons::Spot::in_sidebar(arc, input.trailing),
             window_frame,
         )
     });
@@ -561,8 +557,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             match on_screen_spot {
                 None if arc => crate::window::caption_buttons::Spot::Bare,
                 None => crate::window::caption_buttons::Spot::BareToolbar,
-                Some(_) if arc => crate::window::caption_buttons::Spot::ArcSidebar,
-                Some(_) => crate::window::caption_buttons::Spot::DiaSidebar,
+                Some(_) => crate::window::caption_buttons::Spot::in_sidebar(arc, input.trailing),
             },
             window_frame,
         )

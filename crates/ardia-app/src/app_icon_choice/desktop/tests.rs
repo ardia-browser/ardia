@@ -6,7 +6,10 @@ use crate::app_icon_choice::{current, set, shown};
 
 fn launch_in(dir: &std::path::Path) {
     let (loaded, wait) = std::sync::mpsc::channel();
-    load(Some(dir.to_owned()), move |_| loaded.send(()).unwrap());
+    load(
+        Some(ardia_state::persistence::DataDir::new(dir)),
+        move |_| loaded.send(()).unwrap(),
+    );
     wait.recv_timeout(std::time::Duration::from_secs(10))
         .unwrap();
 }

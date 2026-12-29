@@ -6,6 +6,31 @@ remote, so `flatpak update` and software centres never see a newer release (#364
 it onto Flathub: what goes into the submission, the text reviewers need, how releases reach Flathub afterwards, and
 what changes in the app once it is there.
 
+## Optional launcher icon
+
+To show your selected icon in the host launcher, choose an icon in Ardia’s Appearance settings first.
+Then run these commands once in a host terminal. They link the Flatpak launcher to Ardia’s private PNG.
+An existing custom icon takes precedence and the link command will fail if the name is already taken.
+
+```bash
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+art="$HOME/.var/app/dev.ardia.Ardia/data/ardia-gpui/launcher-icon.png"
+test -f "$art" && mkdir -p "$apps" && ln -sT -- "$art" "$apps/dev.ardia.Ardia.png"
+```
+
+Choosing Default restores the packaged artwork in the linked file. Desktop environments may cache the
+previous image until the launcher refreshes. Ardia has no access to other applications’ host icons.
+
+To undo the opt-in or downgrade to a build that does not update the artwork, reuse the variables
+above and remove the link only if it still points to Ardia’s private PNG.
+
+```bash
+icon="$apps/dev.ardia.Ardia.png"
+if [ "$(readlink -- "$icon")" = "$art" ]; then
+  unlink -- "$icon"
+fi
+```
+
 ## The files
 
 `scripts/linux/linux_formats.py` is the one generator for both the release bundle and Flathub, so the two can't drift.

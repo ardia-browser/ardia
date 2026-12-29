@@ -188,8 +188,9 @@ App identity
   subfolder and `chainSeen` carry over, and the existing sync key is reused until the next sync start seals it behind
   Face ID and deletes Expo's readable copy, so a reinstalled Expo build has to pair again. The SHA-256 of the handled bytes goes to
   `sync.expo-handled`, so the same file is never carried over twice. If the key or folder is gone, the old device id
-  goes on a retire list and Settings asks the user to connect again. `LegacySyncPairingTests` proves `sync.json`
-  keeps its bytes, inode and mtime through every outcome.
+  goes on a retire list and Settings asks the user to connect again. A working pairing marks the loss recovered in
+  `retire.json` so a later stop stays off. The ids stay there until the next connect, even if the pairing is replaced
+  (#15838). A new loss resets the flag. `LegacySyncPairingTests` proves `sync.json` keeps its bytes, inode and mtime through every outcome.
 - Saved passwords use their own Keychain accounts (`native-state`, `native-key`). The Expo `state` item is read only
   until the native app first writes its own, and nothing writes or deletes the Expo accounts.
 - Reinstalling the Expo build has to bring the user's data back, except the sync pairing (see above). Keep that true.
@@ -367,6 +368,7 @@ Security (every external input is untrusted)
   `core.cleanLink` (`clean_url` in `crates/ardia-mobile`, the desktop's rule). `LinkPasteboard` takes only a
   `CleanLink`. Files, links that aren't http or https, and links dragged from inside a web page (WebKit's own drag)
   stay as they are.
+  A shared summary's title goes through `core.cleanLinkTitle`, which cleans it only when the whole title is an address.
 
 ## Release
 

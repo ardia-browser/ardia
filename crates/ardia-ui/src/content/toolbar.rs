@@ -1846,7 +1846,11 @@ fn stock_pane_bar(
                     "Incognito".into(),
                     c.p,
                 ))
-                .child(icon(Icon::Incognito, 12., bar.ink.secondary))
+                .child(icon(
+                    Icon::Incognito,
+                    Icon::Incognito.beside(crate::primitives::tokens::type_size::small()),
+                    bar.ink.secondary,
+                ))
                 .child(crate::i18n::t("Incognito")),
         );
     }

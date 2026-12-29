@@ -361,17 +361,27 @@ class Browser(
         engine.show(page.id)
     }
 
+    private var deckEntryToken = 0L
+
     fun showDeck() {
         endPeek(lingers = false)
         val page = shownPageState.value
-        if (page != null) capture(page)
         closeTransient()
         searchState.value = null
         frozenSwipeState.value = null
         expandGroupOf(store.snapshot.value.selectedId)
         surfaceState.value = Surface.Deck
-        engine.show(null)
-        if (page != null) scope.launch { saveState(page) }
+        val token = ++deckEntryToken
+        if (page == null) {
+            engine.show(null)
+            return
+        }
+        val snap = capture(page)
+        scope.launch {
+            withTimeoutOrNull(LONGEST_PICTURE_WAIT_MS) { snap.join() }
+            if (deckEntryToken == token && surfaceState.value == Surface.Deck) engine.show(null)
+            saveState(page)
+        }
     }
 
     private val spacesRequested = MutableStateFlow(false)

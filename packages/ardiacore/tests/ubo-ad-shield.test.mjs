@@ -15,7 +15,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "55", gpui: "55" };
+const UBO_PATCHES = { ardiacore: "57", gpui: "57" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -77,8 +77,8 @@ test("both ubo.sh copies ship the same list fixes and run them on every compile"
   assert.equal(listFixesOf(scripts.gpui), listFixesOf(scripts.ardiacore));
   for (const [name, script] of Object.entries(scripts)) {
     assert.match(script, /"µb\.compileFilters = function\(rawText, details = \{\}\) \{\\n"\n\s+"    rawText = µb\.ardiaWithListFixes\(rawText, details\.assetKey\);\\n"\)/, name);
-    assert.match(script, /compiledMagic: 175,/, `${name}: cached lists recompile with the fixes`);
-    assert.match(script, /selfieMagic: 176,/, `${name}: the engine selfie is rebuilt with the fixes`);
+    assert.match(script, /compiledMagic: 176,/, `${name}: cached lists recompile with the fixes`);
+    assert.match(script, /selfieMagic: 177,/, `${name}: the engine selfie is rebuilt with the fixes`);
     assert.match(script, new RegExp(`^UBO_PATCH="${UBO_PATCHES[name]}"$`, "m"), `${name}: vendored copies get re-patched`);
   }
 });
@@ -307,7 +307,7 @@ function snapshotRunner(js, name) {
     for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
   };
 
-  function launch(disk, { quitAfter = Infinity, faults = {}, version = "2", selfieMagic = 176, onWrite = quiet, seed } = {}) {
+  function launch(disk, { quitAfter = Infinity, faults = {}, version = "2", selfieMagic = 177, onWrite = quiet, seed } = {}) {
     let writes = 0;
     const write = (apply) => {
       if (writes >= quitAfter) return false;
@@ -384,7 +384,7 @@ function snapshotRunner(js, name) {
     };
     const µb = {
       hiddenSettings: { selfieDelayInSeconds: 3, cacheStorageCompressionThreshold: 65536 },
-      systemSettings: { compiledMagic: 175, selfieMagic },
+      systemSettings: { compiledMagic: 176, selfieMagic },
       userSettings: {},
       listMatchesEnvironment: () => false,
       inMemoryFilters: [],
@@ -544,7 +544,7 @@ async function assertSnapshotStore(js, name) {
       assert.deepEqual([snapshotRecords(recovered).length, fallbackRecords(recovered)], [3, []], `${label}: one copy is left after recovery`);
     }
 
-    const otherBuild = await run(copyDisk(disk), { faults, selfieMagic: 177 }, (s) => s.start());
+    const otherBuild = await run(copyDisk(disk), { faults, selfieMagic: 178 }, (s) => s.start());
     assert.equal(otherBuild.fromSnapshot, false, `${label}: a fallback in another build's format is ignored`);
     const mixed = copyDisk(disk);
     mixed.local.set(SNAPSHOT_POINTER, "another generation");
@@ -588,8 +588,8 @@ async function assertSnapshotStore(js, name) {
       legacy.idb.set(key, { key, value: { rev: "old" } });
     }
   }
-  legacy.idb.set("selfieMagic", { key: "selfieMagic", value: 175 });
-  legacy.local.set("selfieMagic", "packed:175");
+  legacy.idb.set("selfieMagic", { key: "selfieMagic", value: 176 });
+  legacy.local.set("selfieMagic", "packed:176");
   const lists = ["cache/user-filters", "cache/compiled/user-filters", "cache/compiled/easylist"];
   for (const key of lists) legacy.local.set(key, "kept");
   const seeded = copyDisk(legacy);
@@ -598,8 +598,8 @@ async function assertSnapshotStore(js, name) {
   for (const key of lists) rolledBack.local.set(key, "kept");
   rolledBack.local.set("version", "1");
   rolledBack.local.set("lists", "r2");
-  rolledBack.local.set("selfieMagic", "packed:175");
-  for (const disk of [legacy, seeded, rolledBack]) disk.local.set("compiledMagic", "packed:175");
+  rolledBack.local.set("selfieMagic", "packed:176");
+  for (const disk of [legacy, seeded, rolledBack]) disk.local.set("compiledMagic", "packed:176");
   for (const engine of ["Main", "ExtFilteringEngine", "NetFilteringEngine"]) {
     const key = `cache/selfie/staticArdia2${engine}`;
     rolledBack.local.set(key, 'packed:{"rev":"old"}');
@@ -643,10 +643,10 @@ const PACKAGE = {
   env: ["chromium"],
   storage: {
     selectedFilterLists: ["easylist"],
-    compiledMagic: "packed:175",
-    selfieMagic: "packed:176",
+    compiledMagic: "packed:176",
+    selfieMagic: "packed:177",
     setting: "packaged",
-    "cache/selfie/staticArdia3Main": `packed:${JSON.stringify({ magic: 176, availableFilterLists: { easylist: {} }, builtFrom: { chosen: ["easylist"], missing: [] } })}`,
+    "cache/selfie/staticArdia3Main": `packed:${JSON.stringify({ magic: 177, availableFilterLists: { easylist: {} }, builtFrom: { chosen: ["easylist"], missing: [] } })}`,
     "cache/selfie/staticArdia3ExtFilteringEngine": `packed:${JSON.stringify({ rev: "packaged" })}`,
     "cache/selfie/staticArdia3NetFilteringEngine": `packed:${JSON.stringify({ rev: "packaged" })}`,
     version: "2",

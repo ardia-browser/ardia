@@ -5977,6 +5977,7 @@ test("only a worker asks a folder watcher whether it is live, because the answer
     assert.doesNotMatch(body, /watcher|\.follow\(|\.watch\(|\.stop\(/, `SyncFolderWatch::${name} runs on the main thread, so it only leaves a request`);
   }
   assert.match(functionBody(sync, "start_with"), /\bserve\([^;]*\bengine\.note_folder_changed_paths\(&\[\]\)/, "start_with hands serve the engine's own look at the folder, so a change made before the watch was live isn't missed");
+  assert.match(functionBody(sync, "watcher_telling"), /\bengine\.note_folder_changed_paths\(&paths\)/, "every report reaches the engine: its own opening cycles hide a lost one from the end-to-end test (#15805)");
 });
 
 test("quit hands the theme's folder watcher over instead of waiting for it", () => {

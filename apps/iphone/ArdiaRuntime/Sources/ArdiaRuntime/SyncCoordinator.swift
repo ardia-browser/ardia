@@ -144,6 +144,7 @@ public final class SyncCoordinator {
   private func loadPairing() -> SyncPairing? {
     do {
       let pairing = try readPairing()
+      if pairing != nil { try? LegacySyncPairing.markRecovered(directory: paths.sync) }
       pairingUnread = false
       return pairing
     } catch {
@@ -189,7 +190,7 @@ public final class SyncCoordinator {
     case .stopping:
       health = .off
     case .nothing:
-      health = try LegacySyncPairing.retiring(directory: paths.sync).isEmpty ? .off : .pairingLost
+      health = try LegacySyncPairing.retireList(directory: paths.sync).needsReconnect ? .pairingLost : .off
     }
     return nil
   }
@@ -937,6 +938,7 @@ public final class SyncCoordinator {
     guard !isStopping else { return false }
     if let pairing {
       do { try SyncStopping.record(pairing, directory: paths.sync) } catch { return false }
+      try? LegacySyncPairing.markRecovered(directory: paths.sync)
     }
     stopGeneration += 1
     connecting?.cancel()

@@ -130,7 +130,7 @@ test("every Linux script that opens a tab waits for the first frame", () => {
     .filter((entry) => entry.isFile() && /\.(mjs|py|sh)$/.test(entry.name) && !/\.test\.mjs$|^test_|-fixtures\.mjs$/.test(entry.name))
     .flatMap(({ name, parentPath }) => readFileSync(join(parentPath, name), "utf8").split(/<<["']PY["']\n/).map((text, part) => ({ name: `${name}#${part}`, text })))
     .filter(({ text }) => /["']new_tab["']/.test(text));
-  assert.deepEqual(programs.map(({ name }) => name).sort(), ["crash-report-test.sh#1", "drm-check.mjs#0", "flatpak-install-test.sh#1", "flatpak-install-test.sh#2", "smoke-gpui.mjs#0"]);
+  assert.deepEqual(programs.map(({ name }) => name).sort(), ["crash-report-test.sh#1", "drm-check.mjs#0", "flatpak-install-test.sh#1", "flatpak-install-test.sh#2", "location-check.mjs#0", "smoke-gpui.mjs#0"]);
   for (const { name, text } of programs) assert.match(text, /waitForFirstFrame\(|first_frame_drawn/, `${name} sends new_tab without waiting for the first frame`);
 });
 

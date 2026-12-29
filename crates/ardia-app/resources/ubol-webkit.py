@@ -879,6 +879,12 @@ def main():
             path = os.path.join(rdir, sub, rid + ".json")
             if os.path.exists(path):
                 network.extend(json.load(open(path)))
+        if rid == "easyprivacy":
+            network.append({
+                "action": {"type": "allow"},
+                "condition": {"domainType": "firstParty", "urlFilter": "||bifrost-api.hotstar.com/"},
+                "priority": 30,
+            })
         prefix, block, allow = convert_network(network, stats, strict)
         if rid == "easyprivacy":
             for url in ("||x.com/i/api/1.1/graphql/app_context.json", "||x.com/1.1/graphql/app_context.json"):

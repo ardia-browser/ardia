@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { endSoon } from "../lib/end-soon.mjs";
 import { launchArdia, quitArdia } from "./drm-check.mjs";
 import { checkLayout, resolveAppLayout, seedSession, unpackPackage } from "./smoke-gpui.mjs";
+import { waitForFirstFrame } from "./smoke-start.mjs";
 
 const USAGE = `usage: node scripts/linux/location-check.mjs (--app DIR | --package FILE) --out DIR [--no-xvfb] [--no-sandbox] [--allow-old-engine]
 
@@ -124,7 +125,10 @@ export async function runCheck(options, { geoclue: startService = startGeoClue }
     geoclue = await startService(scratch);
     await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
     const args = ["--no-onboarding", "--ozone-platform=x11", ...(options.noSandbox ? ["--no-sandbox"] : [])];
+    const launchedAt = Date.now();
     run = await launchArdia({ layout, dataDir, args, xvfb: !options.noXvfb, out: options.out, name: "location", env: { DBUS_SYSTEM_BUS_ADDRESS: geoclue.address } });
+    const firstFrame = await waitForFirstFrame({ request: run.request, launchedAt, alive: () => run.alive("its first frame") });
+    results.push(...firstFrame.lines);
     const answer = async (host, value) => {
       const origin = `http://${host}:${server.address().port}`;
       await run.request("sites.set", { origin, type: "location", value });

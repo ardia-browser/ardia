@@ -1,6 +1,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
 use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
+use objc2_core_foundation::{CFPreferencesCopyAppValue, CFString};
 use objc2_foundation::{NSError, NSSet, NSString};
 
 #[path = "driver.rs"]
@@ -38,16 +39,6 @@ pub const CHOICE_DISMISS: isize = 2;
 pub(super) use crate::update_prewarm::{reject as reject_prewarm, stop as stop_prewarm};
 pub(super) fn can_offer_restart(backend: Option<&Sparkle>) -> bool {
     super::staged().is_some() || backend.is_some_and(Sparkle::has_ready_reply)
-}
-
-pub(super) fn clear_staged_for_skip(build: String) {
-    super::set_install_when_ready(false);
-    super::staging::STAGED.with(|staged| *staged.borrow_mut() = None);
-    super::staging::STAGED_ACTION.with(|action| *action.borrow_mut() = None);
-    if !build.is_empty() {
-        super::skip::mark_skip_sent(build);
-    }
-    set_pending(None);
 }
 
 pub fn attach(_coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>) {}
@@ -178,6 +169,15 @@ pub fn set_default_integer(key: &str, value: i64) {
     };
     let key = NSString::from_str(key);
     let _: () = unsafe { msg_send![&*defaults, setInteger: value as isize, forKey: &*key] };
+}
+
+pub const ASK_SETTINGS: Option<fn()> = Some(ask_settings);
+
+fn ask_settings() {
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nth = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nobodys = CFString::from_str(&format!("dev.ardia.asks.{}.{nth}", std::process::id()));
+    let _ = CFPreferencesCopyAppValue(&CFString::from_str("answered"), &nobodys);
 }
 
 pub(super) fn defaults() -> Option<Retained<AnyObject>> {

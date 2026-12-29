@@ -29,7 +29,7 @@ pub const SECRET_SERVICES: &[&str] = &[
     "ac_passwords_reveal",
     "ac_passwords_update",
 ];
-pub const DESKTOP_SECRET_SERVICES: &[&str] = &["ac_tab_resolve_password"];
+pub const DESKTOP_SECRET_SERVICES: &[&str] = &["ac_secure_dns", "ac_tab_resolve_password"];
 pub const SECRET_REPLY_ERRORS: &[&str] = &[
     "Chrome didn't save the change",
     "Could not change the password",
@@ -530,10 +530,6 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     pub fn reset(&self, origin: &str) -> Reply<Value> {
         self.0
             .call("ac_site_settings_reset", json!({ "origin": origin }))
-    }
-
-    pub fn clear_data(&self, origin: &str) -> Reply<Value> {
-        self.clear_data_in(origin, false, false)
     }
 
     pub fn clear_data_in(

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use ardia_ui::host_data::{ImportBrowser, ImportBrowserProfile, ImportSidebar};
 use serde_json::Value;
 
+use super::platform::default_places;
 use super::{BROWSERS, BrowserDefinition, Family, Places, Platform, SAFARI_KINDS, arc_folder_of};
 
 pub(crate) fn inside_root(root: &Path, relative: &str) -> Option<PathBuf> {
@@ -250,7 +251,7 @@ fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut Vec<ImportBro
         crate::import_readers::arc_extras::ROUTING_BYTES,
     )
     .and_then(|data| crate::import_readers::arc_extras::routing(&data, &names).ok())
-        && (!routing.rules.is_empty() || routing.skipped > 0 || routing.changes_fallback())
+        && (!routing.rules.is_empty() || !routing.skipped.is_empty() || routing.changes_fallback())
     {
         extras.push("linkRules");
     }
@@ -397,7 +398,7 @@ pub fn detect_browsers_with(
     home: &Path,
     installed: &dyn Fn(&[&str]) -> bool,
 ) -> Vec<ImportBrowser> {
-    detect_browsers_at(&Places::on(Platform::current(), home), installed)
+    detect_browsers_at(&default_places(home), installed)
 }
 
 pub(super) fn detect_browsers_at(
@@ -445,7 +446,7 @@ pub(super) fn detect_browsers_at(
                     profile.tabs_need_key = false;
                 }
             }
-            if definition.id == "dia" {
+            if definition.id == "dia" && places.platform == Platform::Mac {
                 for profile in &mut profiles {
                     if Path::new(&profile.path).join("tabs.db").exists() {
                         profile.dia_sidebar = true;

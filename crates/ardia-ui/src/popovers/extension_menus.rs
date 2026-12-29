@@ -257,17 +257,10 @@ pub fn removal_question(item: &ExtensionItem) -> crate::host::Confirmation {
 }
 
 pub fn removal_message(item: &ExtensionItem) -> &'static str {
-    removal_message_on(crate::platform_copy::PLATFORM, item)
-}
-
-pub fn removal_message_on(
-    platform: crate::platform_copy::Platform,
-    item: &ExtensionItem,
-) -> &'static str {
     if item.from_web_store {
         "Its data and settings will be removed too."
     } else {
-        crate::platform_copy::PlatformCopy::for_os(platform).extension_folder_stays
+        crate::platform_copy::EXTENSION_FOLDER_STAYS
     }
 }
 

@@ -1,5 +1,6 @@
 use ardia_state::BrowserState;
 use ardia_state::model::TabLayout;
+use ardia_state::omnibox::engines::SearchEngine;
 use ardia_state::settings::Settings;
 use serde_json::{Map, Value, json};
 
@@ -424,7 +425,7 @@ pub struct Context {
     pub settings: Map<String, Value>,
     pub chosen: Vec<String>,
     pub inferred: Vec<String>,
-    pub window_layout: Option<TabLayout>,
+    pub engines: Vec<SearchEngine>,
     pub glass: bool,
     pub plugins_offered: bool,
 }
@@ -435,8 +436,7 @@ impl Context {
             Value::Object(map) => map,
             _ => Map::new(),
         };
-        let window_layout = window.map(|id| state.tab_layout(id));
-        if let Some(layout) = window_layout {
+        if let Some(layout) = window.map(|id| state.tab_layout(id)) {
             settings.insert(
                 "tabLayout".into(),
                 serde_json::to_value(layout).unwrap_or(Value::Null),
@@ -444,9 +444,9 @@ impl Context {
         }
         Context {
             settings,
+            engines: super::chosen_engine::engines_in(state, window),
             chosen: state.settings_meta.chosen.clone(),
             inferred: state.settings_meta.inferred.clone(),
-            window_layout,
             glass: true,
             plugins_offered: false,
         }
@@ -556,7 +556,7 @@ impl Flow {
 
     pub fn resolve(&self, key: &str, cx: &Context) -> Value {
         if let Some(value) = self.draft.get(key) {
-            return value.clone();
+            return cx.offered(key, value);
         }
         if let Some(preset) = self.draft_preset()
             && !cx.chosen.iter().any(|k| k == key)

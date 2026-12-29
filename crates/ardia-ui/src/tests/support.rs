@@ -154,6 +154,15 @@ impl<C: AppContext> InWindow for C {
 }
 
 pub const FRAME: Duration = Duration::from_micros(16_667);
+pub const SETTLE_FRAMES: u32 = 30;
+
+fn pass_frame(frame: Duration) {
+    if crate::sidebar::motion_clock::stepped() {
+        crate::sidebar::motion_clock::advance(frame);
+    } else {
+        std::thread::sleep(frame);
+    }
+}
 
 pub struct SteppedClock;
 
@@ -254,7 +263,7 @@ impl Browser {
         Self::show(cx, host, self.window)
     }
 
-    pub(super) fn show(
+    pub(crate) fn show(
         cx: &mut TestAppContext,
         host: Arc<MockUiHost>,
         window: WindowId,
@@ -593,11 +602,7 @@ impl Browser {
                 crate::sidebar::motion_clock::now() < deadline,
                 "the sidebar rows never came to rest"
             );
-            if crate::sidebar::motion_clock::stepped() {
-                crate::sidebar::motion_clock::advance(frame);
-            } else {
-                std::thread::sleep(frame);
-            }
+            pass_frame(frame);
             self.handle
                 .update(cx, |_, window, _| window.refresh())
                 .expect("open");
@@ -618,11 +623,7 @@ impl Browser {
             if !crate::sidebar::tile_transition::in_motion(self.window.as_str()) {
                 return;
             }
-            if crate::sidebar::motion_clock::stepped() {
-                crate::sidebar::motion_clock::advance(frame);
-            } else {
-                std::thread::sleep(frame);
-            }
+            pass_frame(frame);
             self.redraw(cx);
         }
         panic!("the top app sweep never came to rest");
@@ -775,6 +776,12 @@ impl Browser {
         self.redraw(cx);
     }
 
+    pub fn next_frame(&self, cx: &mut TestAppContext) -> usize {
+        cx.in_window(self.handle.into(), |_, window, cx| {
+            window.simulate_next_frame(cx)
+        })
+    }
+
     pub fn redraw(&self, cx: &mut TestAppContext) {
         self.handle
             .update(cx, |_, window, cx| {
@@ -784,6 +791,20 @@ impl Browser {
             .expect("the window is open");
         cx.run_until_parked();
     }
+}
+
+pub fn a11y_focus(browser: &Browser, cx: &mut TestAppContext) -> (gpui::accesskit::Role, String) {
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+    browser.redraw(cx);
+    browser.update(cx, |_, window, _| {
+        let tree = window.a11y_tree_for_tests().expect("an accessibility tree");
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .expect("the focused node is in the tree");
+        (node.role(), node.label().unwrap_or_default().to_owned())
+    })
 }
 
 pub fn outlast_page_focus_wait(cx: &mut TestAppContext) {
@@ -1150,8 +1171,8 @@ pub fn setting(
 }
 
 pub fn settle(browser: &Browser, cx: &mut TestAppContext) {
-    for _ in 0..30 {
-        std::thread::sleep(FRAME);
+    for _ in 0..SETTLE_FRAMES {
+        pass_frame(FRAME);
         cx.executor().advance_clock(FRAME);
         cx.run_until_parked();
         browser.redraw(cx);
@@ -1176,7 +1197,7 @@ pub fn shown(
 
 pub fn sleep_frames(browser: &Browser, cx: &mut TestAppContext, count: usize) {
     for _ in 0..count {
-        std::thread::sleep(FRAME);
+        pass_frame(FRAME);
         cx.executor().advance_clock(FRAME);
         cx.update_window(browser.handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx);
@@ -1226,11 +1247,7 @@ pub fn rebuilds_per_frame(browser: &Browser, cx: &mut TestAppContext, frames: us
     (0..frames)
         .map(|_| {
             let before = crate::sidebar::tab_row::rows_built();
-            if crate::sidebar::motion_clock::stepped() {
-                crate::sidebar::motion_clock::advance(FRAME);
-            } else {
-                std::thread::sleep(FRAME);
-            }
+            pass_frame(FRAME);
             cx.executor().advance_clock(FRAME);
             cx.update_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx);

@@ -5,6 +5,7 @@ use ardia_engine::{
     FilePanelAsk, HostPolicy, KeyChord, NewBrowserKind, NewBrowserWindow,
 };
 use ardia_state::WindowId;
+use ardia_state::platform::PlatformProfile;
 use ardia_state::windows::WindowKind;
 use ardia_ui::keybindings::PageKeyReach;
 
@@ -117,7 +118,7 @@ impl HostPolicy for AppPolicy {
         if is_unmodified_escape(coordinator.backend(), event) {
             return coordinator.handle_unclaimed_escape(window);
         }
-        coordinator.run_page_key(window, event, PageKeyReach::Unhandled)
+        coordinator.run_or_keep_page_key(window, event, PageKeyReach::Unhandled)
     }
 
     fn window_should_close(&self, window: EngineWindowId) -> bool {
@@ -171,6 +172,12 @@ impl HostPolicy for AppPolicy {
             .unwrap_or_default()
     }
 
+    fn swipe_back(&self, tab: EngineTabId, go: bool) -> bool {
+        self.coordinator
+            .upgrade()
+            .is_some_and(|coordinator| coordinator.swipe_back(tab, go))
+    }
+
     fn link_to_copy(&self, tab: EngineTabId, link: &str) -> Option<String> {
         let _ = tab;
         crate::webkit::link_menu::page_menu_link_copy(link)
@@ -216,12 +223,10 @@ impl HostPolicy for AppPolicy {
 const MAC_ESCAPE_KEY_CODE: u16 = 53;
 const VIRTUAL_ESCAPE_KEY_CODE: u16 = 0x1b;
 
-fn escape_key_code(backend: ardia_engine::EngineBackend) -> u16 {
+fn escape_key_code(backend: ardia_engine::EngineBackend, mac_key_codes: bool) -> u16 {
     match backend {
         ardia_engine::EngineBackend::Mac => MAC_ESCAPE_KEY_CODE,
-        ardia_engine::EngineBackend::Mock if ardia_platform::OsKind::current().is_mac() => {
-            MAC_ESCAPE_KEY_CODE
-        }
+        ardia_engine::EngineBackend::Mock if mac_key_codes => MAC_ESCAPE_KEY_CODE,
         _ => VIRTUAL_ESCAPE_KEY_CODE,
     }
 }
@@ -245,8 +250,9 @@ fn is_unmodified_escape(
         | ardia_engine::Modifiers::OPTION
         | ardia_engine::Modifiers::CONTROL
         | ardia_engine::Modifiers::SHIFT;
+    let mac_key_codes = PlatformProfile::current().capabilities.mac_key_codes();
     crate::popup_host::plain_escape(
-        event.key_code == escape_key_code(backend)
+        event.key_code == escape_key_code(backend, mac_key_codes)
             || event.characters_ignoring_modifiers == "\u{1b}",
         event.is_repeat,
         || (event.modifiers.0 & blocked.0) != 0,
@@ -383,10 +389,10 @@ impl AppCoordinator {
             }
             return false;
         }
-        self.run_page_key(engine_window, event, PageKeyReach::Reserved)
+        self.run_or_keep_page_key(engine_window, event, PageKeyReach::Reserved)
     }
 
-    fn run_page_key(
+    pub(crate) fn run_page_key(
         &self,
         engine_window: EngineWindowId,
         event: &ardia_engine::KeyEvent,
@@ -450,6 +456,7 @@ impl AppCoordinator {
             return false;
         }
         let hold = self.linux_page_holds.lock().take(event.modifiers);
+        let pressed = crate::linux_page_keys::key_names(event);
         ardia_telemetry::counts::count(match reach {
             PageKeyReach::Reserved => "linux_page_shortcuts_taken",
             PageKeyReach::Unhandled => "linux_page_unhandled_shortcuts_taken",
@@ -458,17 +465,18 @@ impl AppCoordinator {
             window,
             command,
             hold,
+            key_hold: gpui::key_hold(&pressed),
+            pressed,
+            is_repeat: event.is_repeat,
         });
         true
     }
 
     pub fn step_linux_page_hold(&self, hold: u64, step: crate::linux_page_keys::HoldStep) {
-        let mut holds = self.linux_page_holds.lock();
-        match step {
-            crate::linux_page_keys::HoldStep::Activate { window_active } => {
-                holds.activate(hold, window_active)
-            }
-            crate::linux_page_keys::HoldStep::Finish => holds.finish(hold),
+        let press_ran_out = self.linux_page_holds.lock().step(hold, step);
+        if press_ran_out {
+            self.signal
+                .emit(ardia_ui::host_data::HostTopics::SWITCHER_KEYS);
         }
     }
 
@@ -844,6 +852,26 @@ mod tests {
     }
 
     #[test]
+    fn only_the_mock_engine_takes_its_escape_code_from_the_os() {
+        use ardia_engine::EngineBackend;
+        use ardia_state::platform::Platform;
+        for platform in Platform::ALL {
+            let mac_key_codes = PlatformProfile::for_os(platform)
+                .capabilities
+                .mac_key_codes();
+            let code = |backend| escape_key_code(backend, mac_key_codes);
+            let mock = match platform {
+                Platform::Mac => 53,
+                Platform::Windows | Platform::Linux => 0x1b,
+            };
+            assert_eq!(code(EngineBackend::Mock), mock, "{platform:?}");
+            assert_eq!(code(EngineBackend::Mac), 53, "{platform:?}");
+            assert_eq!(code(EngineBackend::Windows), 0x1b, "{platform:?}");
+            assert_eq!(code(EngineBackend::Linux), 0x1b, "{platform:?}");
+        }
+    }
+
+    #[test]
     fn a_windows_page_escape_is_counted_once_by_the_key_hook_not_again_here() {
         use ardia_engine::EngineBackend;
         assert!(page_escape_feeds_recovery(EngineBackend::Mac, true, true));
@@ -1162,6 +1190,63 @@ mod tests {
         );
         assert!(!state.tab(peek.as_str()).expect("expanded").live.can_go_back);
         assert!(go_back_enabled(&app, &window));
+    }
+
+    #[test]
+    fn the_command_bar_refuses_whatever_the_menu_refuses_because_of_the_page() {
+        use ardia_state::commands::Command;
+        use ardia_ui::omnibox::page_commands::runs_on;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let web = "https://example.com/article";
+        let (app, window) = started_app("page-commands");
+        let tab = app
+            .dispatch_action(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some(web.into()),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("a tab");
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        assert!(app.engine_tab(&tab).is_some());
+        let enabled_on = |url: &str| -> Vec<Command> {
+            let mut state = (*app.store().snapshot()).clone();
+            let tabs = std::sync::Arc::make_mut(&mut state.tabs);
+            std::sync::Arc::make_mut(tabs.get_mut(&tab).unwrap()).url = url.into();
+            app.store().replace(state);
+            let state = app.store().snapshot();
+            let marks = crate::menu_marks::MenuMarks::default();
+            let enabled = |command: &Command| {
+                app.command_enabled_in(&state, Some(&window), &marks, command.id(), None)
+            };
+            Command::ALL.iter().copied().filter(enabled).collect()
+        };
+        let on_a_page = enabled_on(web);
+        for command in Command::ALL.iter().copied() {
+            assert!(runs_on(command, web), "{command:?}");
+        }
+        for url in ["", "ardia://newtab", "ardia://history", "ardia://bookmarks"] {
+            let here = enabled_on(url);
+            let refused: Vec<Command> = on_a_page
+                .iter()
+                .copied()
+                .filter(|command| !here.contains(command))
+                .collect();
+            assert!(refused.contains(&Command::CaptureFullPage), "{url:?}");
+            for command in refused {
+                assert!(!runs_on(command, url), "{command:?} on {url:?}");
+            }
+            let emailed = crate::app_commands::email_page_link(None, url).is_some();
+            assert_eq!(runs_on(Command::EmailPageLocation, url), emailed, "{url:?}");
+        }
     }
 
     #[test]

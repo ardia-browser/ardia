@@ -1,12 +1,16 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-use ardia_app::translate::native::{Answer, Blocks, LanguageStatus, Translator};
-use ardia_app::translate::page::{PageOp, args_of, op_of};
+use ardia_app::translate::native::{Answer, Answered, LanguageStatus, Problem, Translator};
+use ardia_app::translate::page::{OTHER_FRAME, PageOp, args_of, op_of};
+use ardia_app::translate::{LANGUAGE_CHECK_GAP, LANGUAGE_WAIT};
 use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, ContextMenuTarget, EngineEvent, MockBrowserEngine};
 use ardia_state::TabId;
 use ardia_state::actions::{Action, NewTab};
+use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_ui::site::SiteAnswer;
 use ardia_ui::{HostCommand, UiHost};
@@ -15,12 +19,21 @@ use serde_json::{Value, json};
 
 use crate::common::fresh_store;
 
+#[path = "translate_waits.rs"]
+mod waits;
+
 #[derive(Default)]
 struct Model {
     opened: Mutex<Vec<String>>,
     cancelled: Mutex<Vec<String>>,
     broken: bool,
     slow: bool,
+    downloading: AtomicBool,
+    prepared: AtomicU64,
+    problem: Mutex<Option<Problem>>,
+    asking: Mutex<Option<futures::channel::oneshot::Receiver<()>>>,
+    holds_answers: AtomicBool,
+    held: Mutex<Vec<waits::Held>>,
 }
 
 struct FakeTranslator(Arc<Model>);
@@ -53,7 +66,14 @@ impl Translator for FakeTranslator {
     }
 
     fn status(&self, _source: &str, _target: &str) -> Answer<LanguageStatus> {
-        Box::pin(async { Ok(LanguageStatus::Installed) })
+        let model = Arc::clone(&self.0);
+        Box::pin(async move {
+            Ok(if model.downloading.load(Ordering::SeqCst) {
+                LanguageStatus::Supported
+            } else {
+                LanguageStatus::Installed
+            })
+        })
     }
 
     fn supported_languages(&self) -> Answer<Vec<String>> {
@@ -61,7 +81,25 @@ impl Translator for FakeTranslator {
     }
 
     fn prepare(&self, _source: &str, _target: &str) -> Answer<()> {
-        Box::pin(async { Ok(()) })
+        self.0.prepared.fetch_add(1, Ordering::SeqCst);
+        let asking = self.0.asking.lock().take();
+        Box::pin(async move {
+            if let Some(asking) = asking {
+                let _ = asking.await;
+            }
+            Ok(())
+        })
+    }
+
+    fn ready(&self, _source: &str, target: &str) -> Answer<bool> {
+        let model = Arc::clone(&self.0);
+        let released = waits::held_if_asked(&model, Some(target));
+        Box::pin(async move {
+            if let Some(released) = released {
+                let _ = released.await;
+            }
+            Ok(!model.downloading.load(Ordering::SeqCst))
+        })
     }
 
     fn translate_blocks(
@@ -70,7 +108,8 @@ impl Translator for FakeTranslator {
         target: &str,
         blocks: Vec<Vec<String>>,
         _owner: &str,
-    ) -> Answer<Blocks> {
+    ) -> Answer<Answered> {
+        let problem = self.0.problem.lock().clone();
         let broken = self.0.broken;
         let slow = self.0.slow;
         let target = target.to_owned();
@@ -83,7 +122,13 @@ impl Translator for FakeTranslator {
             if broken {
                 return Err("model down".to_owned());
             }
-            Ok(blocks
+            if problem.is_some() {
+                return Ok(Answered {
+                    blocks: vec![None; blocks.len()],
+                    problem,
+                });
+            }
+            let blocks = blocks
                 .into_iter()
                 .map(|pieces| {
                     Some(
@@ -93,13 +138,23 @@ impl Translator for FakeTranslator {
                             .collect(),
                     )
                 })
-                .collect())
+                .collect();
+            Ok(Answered {
+                blocks,
+                problem: None,
+            })
         })
     }
 
     fn open(&self, owner: &str) -> Answer<()> {
         self.0.opened.lock().push(owner.to_owned());
-        Box::pin(async { Ok(()) })
+        let released = waits::held_if_asked(&self.0, None);
+        Box::pin(async move {
+            if let Some(released) = released {
+                let _ = released.await;
+            }
+            Ok(())
+        })
     }
 
     fn cancel(&self, owner: &str) {
@@ -107,8 +162,15 @@ impl Translator for FakeTranslator {
     }
 }
 
+const ENGLISH: &str = "Hello everyone, here is a page that was translated into English.";
+const FRENCH: &str = "Bonjour tout le monde, voici une page en français.";
+
 #[derive(Default)]
 struct Page {
+    lang: &'static str,
+    parts: Vec<String>,
+    born: Option<f64>,
+    strays: usize,
     active: bool,
     next_fails: bool,
     served: bool,
@@ -146,7 +208,11 @@ impl Harness {
             ..Model::default()
         });
         app.set_translator(Arc::new(FakeTranslator(Arc::clone(&model))));
-        let page = Arc::new(Mutex::new(Page::default()));
+        let page = Arc::new(Mutex::new(Page {
+            lang: "fr",
+            parts: vec![FRENCH.repeat(30)],
+            ..Page::default()
+        }));
         let fake = Arc::clone(&page);
         engine.set_evaluator(move |_, expression| {
             let Some(op) = op_of(expression) else {
@@ -154,15 +220,20 @@ impl Harness {
             };
             let args = args_of(expression);
             let mut page = fake.lock();
+            if page.strays > 0 {
+                page.strays -= 1;
+                return Ok(Some(json!(OTHER_FRAME)));
+            }
             let answer = match op {
                 PageOp::Sample => json!({
-                    "lang": "fr",
-                    "text": if page.active {
-                        "Hello everyone, here is a page that was translated into English."
+                    "lang": page.lang,
+                    "parts": if page.active {
+                        vec![ENGLISH.to_owned()]
                     } else {
-                        "Bonjour tout le monde, voici une page en français."
+                        page.parts.clone()
                     },
-                    "active": page.active
+                    "active": page.active,
+                    "born": page.born
                 }),
                 PageOp::Holds => json!(page.active),
                 PageOp::Start => {
@@ -245,13 +316,62 @@ impl Harness {
         tab
     }
 
-    fn loaded(&self, tab: &TabId) {
-        let engine_tab = self.app.engine_tab(tab).expect("an engine tab");
-        self.engine.emit(EngineEvent::LoadingChanged {
-            tab: engine_tab,
-            loading: false,
-        });
+    fn loading(&self, tab: &TabId, loading: bool) {
+        let tab = self.app.engine_tab(tab).expect("an engine tab");
+        self.engine
+            .emit(EngineEvent::LoadingChanged { tab, loading });
         self.pump();
+    }
+
+    fn loaded(&self, tab: &TabId) {
+        self.loading(tab, false);
+    }
+
+    fn moved_to(&self, tab: &TabId, url: &str) {
+        let tab = self.app.engine_tab(tab).expect("an engine tab");
+        let url = url.to_owned();
+        self.engine.emit(EngineEvent::UrlChanged { tab, url });
+        self.pump();
+    }
+
+    fn shows(&self, lang: &'static str, parts: &[&str]) {
+        let mut page = self.page.lock();
+        page.lang = lang;
+        let times = 30 / parts.len().max(1);
+        page.parts = parts.iter().map(|part| part.repeat(times)).collect();
+    }
+
+    fn hold_clock(&self) -> impl Fn(u64) + '_ {
+        let start = Instant::now();
+        let passed = Arc::new(AtomicU64::new(0));
+        let pass = move |ms| {
+            passed.fetch_add(ms, Ordering::SeqCst);
+            let reading = passed.clone();
+            self.app
+                .set_clock(move || start + Duration::from_millis(reading.load(Ordering::SeqCst)));
+            self.pump();
+        };
+        pass(0);
+        pass
+    }
+
+    fn samples(&self) -> usize {
+        let sampled = |call: &MockCall| matches!(call, MockCall::DevTools(_, method, Some(args)) if method == "Runtime.evaluate" && args["expression"].as_str().and_then(op_of) == Some(PageOp::Sample));
+        self.engine
+            .calls()
+            .iter()
+            .filter(|call| sampled(call))
+            .count()
+    }
+
+    fn offer(&self, tab: &TabId) -> Option<String> {
+        let source = self.app.translate_view(tab).source;
+        let page = ContextMenuTarget::Page("https://lemonde.fr/".into());
+        let tab = self.app.engine_tab(tab).expect("an engine tab");
+        let menu = self.engine.simulate_context_menu(tab, page);
+        let listed = menu.iter().any(|item| item.id == "translatePage");
+        assert_eq!(listed, source.is_some(), "both menus agree");
+        source
     }
 
     fn toasts(&self) -> Vec<String> {
@@ -402,6 +522,267 @@ fn a_dead_model_reverts_and_says_why() {
             .iter()
             .any(|t| t == "Translation error (model down)")
     );
+}
+
+const STARTS_LATER: &str = "Translating to English…\nStarts once the languages have downloaded";
+
+struct Waiting<'a> {
+    h: &'a Harness,
+    tab: TabId,
+}
+
+impl Waiting<'_> {
+    fn ask(&self) {
+        let answer = HostCommand::SiteAnswer(self.tab.clone(), SiteAnswer::Translate);
+        self.h.app.send(answer);
+        self.h.pump();
+    }
+
+    fn untouched(&self, why: &str) {
+        assert!(!self.h.app.translate_view(&self.tab).translated, "{why}");
+        assert!(self.h.page.lock().applied.is_empty(), "{why}");
+        assert!(self.h.model.opened.lock().is_empty(), "{why}");
+    }
+}
+
+fn waiting_for_languages(h: &Harness) -> Waiting<'_> {
+    h.model.downloading.store(true, Ordering::SeqCst);
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    let waiting = Waiting { h, tab };
+    waiting.ask();
+    assert_eq!(h.toasts(), vec![STARTS_LATER.to_owned()]);
+    waiting.untouched("nothing starts before the languages are there");
+    waiting
+}
+
+const GAP: u64 = LANGUAGE_CHECK_GAP.as_millis() as u64;
+const CHECKS: u64 = LANGUAGE_WAIT.as_millis() as u64 / GAP;
+
+#[test]
+fn a_page_translates_by_itself_once_its_languages_have_downloaded() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    for _ in 2..CHECKS {
+        pass(GAP);
+    }
+    waiting.untouched("still downloading");
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    assert!(h.app.translate_view(&waiting.tab).translated);
+    assert_eq!(h.toasts().last().unwrap(), "Translated to English");
+    assert_eq!(
+        h.page.lock().applied[0],
+        (2, Some("[en]Bonjour".to_owned()))
+    );
+    assert_eq!(h.model.prepared.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_reload_keeps_the_wait_because_it_is_still_the_page_that_was_asked_for() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    h.loading(&waiting.tab, true);
+    h.moved_to(&waiting.tab, "https://lemonde.fr/");
+    h.loaded(&waiting.tab);
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    assert!(h.app.translate_view(&waiting.tab).translated);
+}
+
+#[test]
+fn a_site_that_is_never_translated_still_waits_when_asked_and_a_switch_back_revives_nothing() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    let never = |on| {
+        let answer = SiteAnswer::NeverTranslate(on);
+        h.app
+            .send(HostCommand::SiteAnswer(waiting.tab.clone(), answer));
+        h.pump();
+    };
+    never(true);
+    never(false);
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    waiting.untouched("the switch ended the wait");
+    never(true);
+    h.model.downloading.store(true, Ordering::SeqCst);
+    waiting.ask();
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    assert!(
+        h.app.translate_view(&waiting.tab).translated,
+        "asked for on purpose"
+    );
+}
+
+#[test]
+fn a_site_excluded_in_the_settings_file_ends_the_wait() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    let state = h.app.store().snapshot();
+    let profile = state.tab(waiting.tab.as_str()).unwrap();
+    let sites = json!({ profile.profile_id.as_str(): ["lemonde.fr"] });
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("neverTranslateSites", sites),
+            from_sync: false,
+        })
+        .unwrap();
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    waiting.untouched("the site is excluded now");
+}
+
+#[test]
+fn an_older_request_that_reads_the_page_late_never_replaces_the_newer_one() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    h.model.downloading.store(true, Ordering::SeqCst);
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    let ask = |target: &str| {
+        let answer = SiteAnswer::TranslateTo(target.to_owned());
+        h.app.send(HostCommand::SiteAnswer(tab.clone(), answer));
+        h.pump();
+    };
+    h.engine.gate().hold(|kind| {
+        matches!(kind, ardia_engine::mock_gate::HeldKind::DevTools { method, .. }
+            if method == "Runtime.evaluate")
+    });
+    ask("de");
+    assert!(!h.engine.gate().held().is_empty());
+    h.engine.gate().stop_holding();
+    ask("es");
+    while h.engine.gate().release_all() > 0 {
+        h.pump();
+    }
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    pass(GAP);
+    assert_eq!(
+        h.page.lock().applied[0],
+        (2, Some("[es]Bonjour".to_owned()))
+    );
+}
+
+#[test]
+fn a_page_left_while_the_mac_asks_is_forgotten() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let (answer, asking) = futures::channel::oneshot::channel();
+    *h.model.asking.lock() = Some(asking);
+    h.model.downloading.store(true, Ordering::SeqCst);
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    let waiting = Waiting { h: &h, tab };
+    waiting.ask();
+    h.moved_to(&waiting.tab, "https://lemonde.fr/autre");
+    answer.send(()).unwrap();
+    h.pump();
+    assert_eq!(h.toasts(), Vec::<String>::new());
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    waiting.untouched("the prompt was for another page");
+}
+
+#[test]
+fn asking_again_during_the_wait_asks_the_mac_again_and_translates_once() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    pass(GAP / 2);
+    waiting.ask();
+    assert_eq!(
+        h.model.prepared.load(Ordering::SeqCst),
+        2,
+        "nobody may have pressed Download the first time, so the Mac gets to ask"
+    );
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP / 2);
+    waiting.untouched("the first wait is over");
+    pass(GAP);
+    pass(GAP);
+    assert_eq!(h.model.opened.lock().len(), 1);
+    assert!(h.app.translate_view(&waiting.tab).translated);
+}
+
+#[test]
+fn a_wait_for_languages_ends_with_its_page_its_tab_its_site_or_its_time() {
+    for ending in [
+        "another page",
+        "there and back",
+        "closed",
+        "never translate",
+        "too long",
+    ] {
+        let h = Harness::new(false);
+        let pass = h.hold_clock();
+        let waiting = waiting_for_languages(&h);
+        let tab = &waiting.tab;
+        match ending {
+            "another page" => h.moved_to(tab, "https://lemonde.fr/autre"),
+            "there and back" => {
+                h.moved_to(tab, "https://lemonde.fr/autre");
+                h.moved_to(tab, "https://lemonde.fr/");
+            }
+            "closed" => {
+                h.app
+                    .dispatch_action(Action::CloseTabs {
+                        tabs: vec![tab.clone()],
+                        last_closes_window: false,
+                    })
+                    .unwrap();
+            }
+            "never translate" => {
+                let never = SiteAnswer::NeverTranslate(true);
+                h.app.send(HostCommand::SiteAnswer(tab.clone(), never));
+            }
+            _ => (0..CHECKS).for_each(|_| pass(GAP)),
+        }
+        h.pump();
+        h.model.downloading.store(false, Ordering::SeqCst);
+        pass(GAP);
+        pass(GAP);
+        waiting.untouched(ending);
+        assert!(
+            !h.toasts().iter().any(|toast| toast.contains("error")),
+            "{ending}"
+        );
+    }
+}
+
+#[test]
+fn waiting_for_languages_never_keeps_the_app_alive() {
+    let h = Harness::new(false);
+    drop(h.hold_clock());
+    waiting_for_languages(&h);
+    lets_go_of_the_app(h);
+}
+
+#[test]
+fn a_translation_the_mac_refuses_says_what_the_mac_said() {
+    for (problem, said) in [
+        (
+            Problem::Other("Unable to Translate".to_owned()),
+            "Unable to Translate",
+        ),
+        (Problem::NotInstalled, "the languages aren't downloaded yet"),
+    ] {
+        let h = Harness::new(false);
+        *h.model.problem.lock() = Some(problem);
+        let tab = h.open("https://lemonde.fr/");
+        h.loaded(&tab);
+        h.app
+            .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
+        h.pump();
+        assert!(!h.app.translate_view(&tab).translated);
+        assert_eq!(h.toasts(), vec![format!("Translation error ({said})")]);
+    }
 }
 
 #[test]
@@ -612,4 +993,191 @@ fn show_original_drops_detection_of_the_translated_document() {
         ContextMenuTarget::Page("https://lemonde.fr/".into()),
     );
     assert_eq!(menu[0].id, "translatePage");
+}
+
+#[test]
+fn a_page_whose_text_comes_after_it_loaded_is_still_offered() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[]);
+    h.loaded(&tab);
+    assert_eq!(h.offer(&tab), None);
+    h.shows("en", &[FRENCH]);
+    pass(999);
+    assert_eq!(h.offer(&tab), None);
+    pass(1);
+    assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+    let asked = h.samples();
+    pass(60_000);
+    assert_eq!(h.samples(), asked, "a page with enough text is left alone");
+}
+
+#[test]
+fn a_web_app_that_moves_on_without_loading_is_asked_again() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH]);
+    h.loaded(&tab);
+    assert_eq!(h.offer(&tab), None);
+    let asked = h.samples();
+    h.moved_to(&tab, "https://lemonde.fr/#top");
+    pass(60_000);
+    assert_eq!(h.samples(), asked, "a jump within the page asks nothing");
+    h.moved_to(&tab, "https://lemonde.fr/monde/");
+    h.shows("en", &[FRENCH]);
+    pass(1000);
+    assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+    h.shows("en", &[ENGLISH]);
+    pass(2000);
+    assert_eq!(h.offer(&tab), None, "the page it settles on decides");
+    pass(60_000);
+    assert_eq!(h.samples(), asked + 2);
+}
+
+#[test]
+fn a_page_that_never_finishes_loading_is_offered_once_it_is_the_new_page() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+    h.page.lock().born = Some(1.0);
+    h.loading(&tab, true);
+    pass(3000);
+    assert_eq!(h.offer(&tab), None, "the page being left doesn't count");
+    h.page.lock().born = Some(ardia_state::store::now_ms() as f64);
+    pass(5000);
+    assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+}
+
+#[test]
+fn an_english_menu_above_a_french_page_doesnt_hide_the_offer() {
+    let h = Harness::new(false);
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("fr", &[ENGLISH, FRENCH, FRENCH, FRENCH, FRENCH]);
+    h.loaded(&tab);
+    assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+    h.shows("en", &[FRENCH, ENGLISH, ENGLISH, ENGLISH, FRENCH]);
+    h.loading(&tab, true);
+    h.loaded(&tab);
+    assert_eq!(h.offer(&tab), None, "a mostly English page stays as it was");
+}
+
+#[test]
+fn a_kept_world_that_now_belongs_to_another_frame_is_opened_again() {
+    let h = Harness::new(false);
+    let tab = h.open("https://lemonde.fr/");
+    let opened = || {
+        let world = |call: &MockCall| matches!(call, MockCall::DevTools(_, method, _) if method == "Page.createIsolatedWorld");
+        h.engine.calls().iter().filter(|call| world(call)).count()
+    };
+    h.loaded(&tab);
+    let before = opened();
+    h.page.lock().strays = 1;
+    h.loaded(&tab);
+    assert_eq!(
+        opened(),
+        before + 2,
+        "a load opens a new one, and so does a frame inside the page"
+    );
+    assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+}
+
+#[test]
+fn waiting_to_ask_a_page_again_never_keeps_the_app_alive() {
+    let h = Harness::new(false);
+    drop(h.hold_clock());
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("fr", &[]);
+    h.loaded(&tab);
+    lets_go_of_the_app(h);
+}
+
+fn lets_go_of_the_app(h: Harness) {
+    let app = Arc::downgrade(&h.app);
+    drop(h);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.upgrade().is_some() {
+        assert!(Instant::now() < deadline, "the wait still holds the app");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn keeping_a_page_translated_never_keeps_the_app_alive() {
+    for reloading in [false, true] {
+        let h = Harness::new(false);
+        let tab = h.open("https://lemonde.fr/");
+        h.loaded(&tab);
+        h.app
+            .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
+        h.pump();
+        assert!(h.app.translate_view(&tab).translated);
+        if reloading {
+            h.loading(&tab, true);
+            assert!(h.app.translate_view(&tab).translated);
+        }
+        lets_go_of_the_app(h);
+    }
+}
+
+#[test]
+fn an_answer_from_before_a_web_app_moved_on_is_never_offered() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH]);
+    h.loaded(&tab);
+    h.moved_to(&tab, "https://lemonde.fr/monde/");
+    h.shows("fr", &[FRENCH]);
+    h.engine.gate().hold(|kind| {
+        matches!(kind, ardia_engine::mock_gate::HeldKind::DevTools { method, .. }
+            if method == "Runtime.evaluate")
+    });
+    pass(1000);
+    assert_eq!(h.engine.gate().held().len(), 1);
+    h.engine.gate().stop_holding();
+    h.moved_to(&tab, "https://lemonde.fr/en/");
+    h.shows("en", &[ENGLISH]);
+    assert_eq!(h.engine.gate().release_all(), 1);
+    h.pump();
+    assert_eq!(h.offer(&tab), None, "the French page is already gone");
+    pass(60_000);
+    assert_eq!(h.offer(&tab), None);
+}
+
+#[test]
+fn an_outdated_check_never_hides_that_the_page_moved_on() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH]);
+    h.loaded(&tab);
+    h.moved_to(&tab, "https://lemonde.fr/one/");
+    pass(1000);
+    h.engine.gate().hold(|kind| {
+        matches!(kind, ardia_engine::mock_gate::HeldKind::DevTools { method, .. }
+            if method == "Runtime.evaluate")
+    });
+    pass(2000);
+    let outdated = h.engine.gate().held()[0].id;
+    h.loaded(&tab);
+    let current = h.engine.gate().held()[1].id;
+    h.moved_to(&tab, "https://lemonde.fr/monde/");
+    h.shows("fr", &[FRENCH]);
+    assert!(h.engine.gate().cancel(outdated));
+    h.pump();
+    let again = h.engine.gate().held()[1].id;
+    assert!(
+        h.engine.gate().cancel(again),
+        "the outdated check tries twice"
+    );
+    h.pump();
+    assert!(h.engine.gate().release(current));
+    h.engine.gate().stop_holding();
+    h.pump();
+    pass(1000);
+    assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
 }

@@ -30,12 +30,14 @@ function runBlock(text, id, indent) {
 }
 
 function stepEnv(text, id) {
-  const found = text.match(new RegExp(`- id: ${id}\\n(?: {8}if: .*\\n)? {8}env:\\n((?: {10}.*\\n)+)`));
+  const found = text.match(new RegExp(`- id: ${id}\\n(?: {8}if: .*\\n)?(?: {8}timeout-minutes: \\d+\\n)? {8}env:\\n((?: {10}.*\\n)+)`));
   assert.ok(found, `step ${id} has an env block`);
   return Object.fromEntries([...found[1].matchAll(/^ {10}([A-Z_]+): (.+)$/gm)].map(([, key, value]) => [key, value]));
 }
 
 function forRunner(value, runner) {
+  const either = value.match(/^\$\{\{ \(inputs\.runner == '(\w+)' \|\| inputs\.runner == '(\w+)'\) && '([^']*)' \|\| '([^']*)' \}\}$/);
+  if (either) return either.slice(1, 3).includes(runner) ? either[3] : either[4];
   const chosen = value.match(/^\$\{\{ inputs\.runner == '(\w+)' && '([^']*)' \|\| '([^']*)' \}\}$/);
   if (chosen) return runner === chosen[1] ? chosen[2] : chosen[3];
   return value.replace(/^"(.*)"$/, "$1");
@@ -63,7 +65,7 @@ function outputs(script, env) {
   }
 }
 
-const restore = agentCheck.match(/- id: cargo-cache\n[\s\S]*?- uses: actions\/cache\/restore@\S+\n(?: {8}if: .*\n)? {8}with:\n((?: {10}.*\n)+)/)?.[1];
+const restore = agentCheck.match(/- id: cargo-cache\n[\s\S]*?- uses: actions\/cache\/restore@\S+\n(?: {8}if: .*\n)?(?: {8}timeout-minutes: \d+\n)? {8}with:\n((?: {10}.*\n)+)/)?.[1];
 
 test("the Agent check run restores the cache key the GPUI job saves on main for macOS and mounts the read-only sticky disk for Ubuntu", () => {
   assert.ok(restore, "agent-check.yml restores the Cargo cache right after the cargo-cache step");
@@ -87,14 +89,19 @@ test("the Agent check run restores the cache key the GPUI job saves on main for 
   const gpuiLinux = job(gpui, "linux");
   const gpuiStickyKey = gpuiLinux.match(/useblacksmith\/stickydisk@\S+\n\s+with:\n\s+key: (\S+)\n\s+path: (\S+)/);
   assert.ok(gpuiStickyKey, "gpui.yml's linux job mounts a sticky disk");
-  const agentSticky = agentCheck.match(/useblacksmith\/stickydisk@\S+\n\s+with:\n\s+key: (\S+)\n\s+path: (\S+)\n\s+commit: "false"/);
+  const agentSticky = agentCheck.match(/useblacksmith\/stickydisk@\S+\n(?:\s+timeout-minutes: \d+\n)?\s+with:\n\s+key: (\S+)\n\s+path: (\S+)\n\s+commit: "false"/);
   assert.ok(agentSticky, "agent-check.yml mounts the Linux sticky disk strictly read-only (commit: false)");
   assert.equal(agentSticky[1], gpuiStickyKey[1], "agent-check.yml reads the same sticky disk key gpui.yml writes on main");
   assert.equal(agentSticky[2], gpuiStickyKey[2], "agent-check.yml mounts the sticky disk at the same path so Cargo paths stay identical");
   assert.match(gpuiLinux, /use_mold: "true"/, "gpui.yml's linux job links with mold");
   assert.match(agentCheck, /if command -v mold >\/dev\/null;\s*then\s*\n\s*linker=mold/, "agent-check.yml links with mold on Linux so sticky-disk Cargo fingerprints match");
-  assert.match(gpuiLinux, /CARGO_INCREMENTAL: "1"/, "gpui.yml's linux job builds incrementally on the sticky disk");
-  assert.match(agentCheck, /CARGO_INCREMENTAL: \$\{\{ inputs\.runner == 'ubuntu' && '1' \|\| '0' \}\}/, "agent-check.yml matches gpui.yml's CARGO_INCREMENTAL on ubuntu");
+  const incremental = agentCheck.match(/^ {6}CARGO_INCREMENTAL: (.+)$/m)[1];
+  for (const [runner, jobName] of Object.entries(GPUI_JOB)) {
+    assert.match(job(gpui, jobName), /^ {6}CARGO_INCREMENTAL: "1"$/m, `gpui.yml's ${jobName} job builds incrementally`);
+    assert.equal(forRunner(incremental, runner), "1", `agent-check.yml matches gpui.yml's CARGO_INCREMENTAL on ${runner}`);
+  }
+  assert.equal(forRunner(incremental, "windows"), "0");
+  assert.match(agentCheck, /mv target\/macos-incremental target\/debug\/incremental/, "agent-check.yml reuses the incremental state the macOS job saved");
   assert.match(agentCheck, /echo "CARGO_PROFILE_DEV_DEBUG=0"/, "agent-check.yml matches gpui.yml's dev debug setting on ubuntu");
   assert.match(agentCheck, /echo "CARGO_PROFILE_DEV_OPT_LEVEL=0"/, "agent-check.yml matches gpui.yml's dev opt-level on ubuntu");
 });

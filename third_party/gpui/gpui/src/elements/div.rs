@@ -36,6 +36,7 @@ use crate::{
         STYLE_BIT_CORNERS, STYLE_BIT_CURSOR, STYLE_BIT_DISPLAY, STYLE_BIT_FLEX, STYLE_BIT_GAP,
         STYLE_BIT_OVERFLOW, STYLE_BIT_PADDING, STYLE_BIT_SIZE, STYLE_BIT_TEXT, STYLE_MASK_ALL,
     },
+    window::drop_answer::DropMoment,
 };
 use collections::HashMap;
 use gpui_util::ResultExt;
@@ -3801,7 +3802,7 @@ pub struct DivInspectorState {
     pub base_style: Box<StyleRefinement>,
     /// Inspects the bounds of the element.
     pub bounds: Bounds<Pixels>,
-    /// Size of the children of the element, or `bounds.size` if it has no children.
+    #[allow(missing_docs)]
     pub content_size: Size<Pixels>,
 }
 
@@ -4767,7 +4768,12 @@ impl Element for Div {
             *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
         }
         let content_size = if child_layout_ids.is_empty() {
-            bounds.size
+            if let Some(scroll_handle) = interactivity.tracked_scroll_handle.as_ref() {
+                let mut state = scroll_handle.0.borrow_mut();
+                state.bounds_are_uniform = false;
+                state.child_bounds.clear();
+            }
+            Size::default()
         } else if let Some(lazy) = extra
             .scroll_cull
             .as_mut()
@@ -6219,33 +6225,33 @@ impl Interactivity {
 
         if !drop_listeners.is_empty() {
             let hitbox = hitbox.clone();
-            window.on_mouse_event({
-                move |_: &MouseUpEvent, phase, window, cx| {
-                    if let Some(drag) = &cx.active_drag
-                        && phase == DispatchPhase::Bubble
-                        && hitbox.is_hovered(window)
-                    {
-                        let drag_state_type = drag.value.as_ref().type_id();
-                        for (drop_state_type, listener) in &drop_listeners {
-                            if *drop_state_type == drag_state_type {
-                                let drag = cx
-                                    .active_drag
-                                    .take()
-                                    .expect("checked for type drag state type above");
-
-                                let mut can_drop = true;
-                                if let Some(predicate) = &can_drop_predicate {
-                                    can_drop = predicate(drag.value.as_ref(), window, cx);
-                                }
-
-                                if can_drop {
-                                    listener(drag.value.as_ref(), window, cx);
-                                    window.refresh();
-                                    cx.stop_propagation();
-                                }
-                            }
-                        }
-                    }
+            window.on_drop_moment(move |moment, window, cx| {
+                let Some(drag) = &cx.active_drag else {
+                    return;
+                };
+                if !hitbox.is_hovered(window) {
+                    return;
+                }
+                let dragged_type = drag.value.as_ref().type_id();
+                let Some((_, listener)) = drop_listeners
+                    .iter()
+                    .find(|(drop_type, _)| *drop_type == dragged_type)
+                else {
+                    return;
+                };
+                let drag = cx.active_drag.take().expect("checked above");
+                let takes = can_drop_predicate
+                    .as_ref()
+                    .is_none_or(|predicate| predicate(drag.value.as_ref(), window, cx));
+                window.drop_answer = Some(takes);
+                if moment == DropMoment::Over {
+                    cx.active_drag = Some(drag);
+                    return;
+                }
+                window.refresh();
+                if takes {
+                    listener(drag.value.as_ref(), window, cx);
+                    cx.stop_propagation();
                 }
             });
         }
@@ -6843,12 +6849,14 @@ impl Interactivity {
         if (hitbox.is_some() || recorded_drag_over.is_some())
             && let Some(drag) = cx.active_drag.take()
         {
-            let mut can_drop = true;
-            if let Some(can_drop_predicate) = &self.can_drop_predicate {
-                can_drop = can_drop_predicate(drag.value.as_ref(), window, cx);
-            }
-
-            if can_drop {
+            let styles_drags =
+                !(self.drag_over_styles.is_empty() && self.group_drag_over_styles.is_empty());
+            if styles_drags
+                && self
+                    .can_drop_predicate
+                    .as_ref()
+                    .is_none_or(|predicate| predicate(drag.value.as_ref(), window, cx))
+            {
                 for (index, (state_type, group_drag_style)) in
                     self.group_drag_over_styles.iter().enumerate()
                 {
@@ -6975,16 +6983,16 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !(self.aria.busy && self.aria.disabled)
-            && (!self.click_listeners.is_empty() || self.aria.pressable)
-        {
+        if !self.aria.disabled && (!self.click_listeners.is_empty() || self.aria.pressable) {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
             node.add_action(accesskit::Action::Focus);
         }
-        for (action, _) in &self.a11y_action_listeners {
-            node.add_action(*action);
+        if !self.aria.disabled {
+            for (action, _) in &self.a11y_action_listeners {
+                node.add_action(*action);
+            }
         }
     }
 }
@@ -8498,8 +8506,8 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, Context, GestureTuning, InputEvent, IntoElement,
-        Keystroke, MouseMoveEvent, TestAppContext, TouchEvent, TouchId, canvas,
-        util::FluentBuilder as _,
+        Keystroke, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId,
+        VisualTestContext, canvas, util::FluentBuilder as _,
     };
     use std::{cell::Cell, rc::Weak};
 
@@ -9883,6 +9891,28 @@ mod tests {
     }
 
     #[test]
+    fn a_disabled_element_offers_no_action_but_focus() {
+        for disabled in [false, true] {
+            let mut element = div()
+                .id("reset-all")
+                .focusable()
+                .aria_pressable()
+                .aria_disabled(disabled)
+                .on_click(|_, _, _| {})
+                .on_a11y_action(accesskit::Action::Increment, |_, _, _| {});
+            let mut node = accesskit::Node::new(accesskit::Role::Button);
+
+            element.interactivity().write_a11y_info(&mut node);
+
+            assert_eq!(node.is_disabled(), disabled);
+            for action in [accesskit::Action::Click, accesskit::Action::Increment] {
+                assert_eq!(node.supports_action(action), !disabled, "{action:?}");
+            }
+            assert!(node.supports_action(accesskit::Action::Focus));
+        }
+    }
+
+    #[test]
     fn test_write_a11y_info_string_and_numeric_properties() {
         let mut interactivity = Interactivity::default();
         interactivity.aria.author_id = Some("settings.buffer-font-size".into());
@@ -10244,6 +10274,91 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.0.take().unwrap()
         }
+    }
+
+    #[gpui::test]
+    fn empty_scroll_container_does_not_scroll_by_its_padding(cx: &mut TestAppContext) {
+        struct Viewport {
+            handle: ScrollHandle,
+            has_child: bool,
+        }
+
+        impl Render for Viewport {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .id("viewport")
+                    .size(px(100.))
+                    .p(px(12.))
+                    .overflow_scroll()
+                    .track_scroll(&self.handle)
+                    .when(self.has_child, |viewport| {
+                        viewport.child(div().flex_none().size(px(200.)))
+                    })
+            }
+        }
+
+        let handle = ScrollHandle::new();
+        let (view, cx) = cx.add_window_view(|_, _| Viewport {
+            handle: handle.clone(),
+            has_child: true,
+        });
+        let scroll = ScrollEvent {
+            position: point(px(50.), px(50.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-20.))),
+            ..Default::default()
+        };
+        cx.simulate_event(scroll.clone());
+        assert_eq!(handle.offset().y, px(-20.));
+        assert_eq!(handle.children_count(), 1);
+
+        view.update(cx, |view, cx| {
+            view.has_child = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(handle.children_count(), 0);
+        assert_eq!(handle.bounds_for_item(0), None);
+        assert_eq!(handle.max_offset(), Point::default());
+        assert_eq!(handle.offset(), Point::default());
+
+        cx.simulate_event(scroll);
+        assert_eq!(handle.offset(), Point::default());
+    }
+
+    #[gpui::test]
+    fn images_do_not_scroll_by_their_padding(cx: &mut TestAppContext) {
+        fn check(cx: &mut VisualTestContext, build: impl FnOnce(&ScrollHandle) -> AnyElement) {
+            let handle = ScrollHandle::new();
+            handle.set_offset(point(px(-20.), px(-20.)));
+            cx.draw(Point::default(), size(px(100.), px(100.)), |_, cx| {
+                ScrollView::wrap(build(&handle), cx)
+            });
+            assert_eq!(handle.bounds().size, size(px(100.), px(100.)));
+            assert_eq!(handle.max_offset(), Point::default());
+            assert_eq!(handle.offset(), Point::default());
+        }
+
+        let cx = cx.add_empty_window();
+        check(cx, |handle| {
+            crate::img(Arc::new(crate::RenderImage::new(vec![image::Frame::new(
+                image::RgbaImage::new(1, 1),
+            )])))
+            .id("image")
+            .size_full()
+            .p(px(12.))
+            .overflow_scroll()
+            .track_scroll(handle)
+            .into_any_element()
+        });
+        check(cx, |handle| {
+            crate::svg()
+                .id("svg")
+                .size_full()
+                .p(px(12.))
+                .overflow_scroll()
+                .track_scroll(handle)
+                .into_any_element()
+        });
     }
 
     #[gpui::test]

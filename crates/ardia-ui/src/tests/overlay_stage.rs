@@ -249,7 +249,7 @@ fn a_measured_handoff_restacks_the_alert_with_motion_disabled(cx: &mut TestAppCo
         crate::scale::points(card.size.height)
             > crate::window::page_overlays::HANDOFF_CARD_ESTIMATE
     );
-    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.next_frame(cx);
     let alert = browser.drawn(cx, "meeting-alert");
     assert!(alert.top() >= card.bottom(), "{alert:?} under {card:?}");
 }
@@ -321,6 +321,7 @@ fn the_agent_pill_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestAppC
                     title: None,
                 }),
                 hidden: false,
+                off: false,
             });
         });
     });

@@ -3,8 +3,12 @@ use crate::closed::Removed;
 use crate::ids::DownloadId;
 
 impl Tx<'_> {
-    pub(super) fn upsert_download(&mut self, download: Box<Download>) -> Result<(), ActionError> {
+    pub(super) fn upsert_download(
+        &mut self,
+        mut download: Box<Download>,
+    ) -> Result<(), ActionError> {
         let shown = self.s.downloads.get(download.id.as_str());
+        download.keep_address_cleared(shown);
         if shown == Some(&*download) {
             return Ok(());
         }
@@ -24,7 +28,9 @@ impl Tx<'_> {
             }
             return Ok(());
         }
-        Arc::make_mut(&mut self.s.downloads).upsert(*download);
+        let list = Arc::make_mut(&mut self.s.downloads);
+        list.clear_late_address(&mut download);
+        list.upsert(*download);
         if progress {
             self.out.changes.note_download_progress();
         } else {
@@ -109,18 +115,72 @@ impl Tx<'_> {
             })
             .map(|d| d.id.clone())
             .collect();
+        self.remove_inactive_downloads(|d| shown.contains(&d.id));
+        Ok(())
+    }
+
+    pub(super) fn remove_downloads(&mut self, ids: Vec<DownloadId>) -> Result<(), ActionError> {
+        let ids: HashSet<DownloadId> = ids.into_iter().collect();
+        self.remove_inactive_downloads(|d| !d.is_private() && ids.contains(&d.id));
+        Ok(())
+    }
+
+    fn remove_inactive_downloads(&mut self, chosen: impl Fn(&Download) -> bool) {
         let cleared: Vec<Download> = self
             .s
             .downloads
             .items()
             .iter()
-            .filter(|d| !d.is_active() && shown.contains(&d.id))
+            .filter(|d| !d.is_active() && chosen(d))
             .cloned()
             .collect();
         if !cleared.is_empty() {
-            Arc::make_mut(&mut self.s.downloads).clear_inactive_where(|d| shown.contains(&d.id));
+            Arc::make_mut(&mut self.s.downloads).clear_inactive_where(chosen);
         }
         self.note_removed_downloads(cleared);
+    }
+
+    pub(super) fn clear_download_addresses(
+        &mut self,
+        engine_profile: &str,
+        since: Option<Millis>,
+        until: Option<Millis>,
+    ) -> Result<(), ActionError> {
+        let Some(folder) = crate::downloads::saved_profile_folder(engine_profile) else {
+            return Ok(());
+        };
+        let since = since.map(|ms| ms as f64);
+        let list = Arc::make_mut(&mut self.s.downloads);
+        self.out.changes.in_memory = true;
+        if let Some(until) = until {
+            list.end_clearing_addresses(&folder, since, until as f64);
+        } else if list.begin_clearing_addresses(folder, since) > 0 {
+            self.out.changes.note(Topics::DOWNLOADS, false);
+        }
+        Ok(())
+    }
+
+    pub(super) fn keep_download_addresses(
+        &mut self,
+        engine_profile: &str,
+        since: Option<Millis>,
+    ) -> Result<(), ActionError> {
+        let Some(folder) = crate::downloads::saved_profile_folder(engine_profile) else {
+            return Ok(());
+        };
+        let list = Arc::make_mut(&mut self.s.downloads);
+        self.out.changes.in_memory = true;
+        if list.give_addresses_back(&folder, since.map(|ms| ms as f64)) > 0 {
+            self.out.changes.note(Topics::DOWNLOADS, false);
+        }
+        Ok(())
+    }
+
+    pub(super) fn settle_download_addresses(&mut self, ids: &[String]) -> Result<(), ActionError> {
+        if self.s.downloads.holds_addresses_of(ids) {
+            Arc::make_mut(&mut self.s.downloads).settle_addresses(ids);
+            self.out.changes.in_memory = true;
+        }
         Ok(())
     }
 
@@ -163,8 +223,10 @@ impl Tx<'_> {
             return Ok(());
         }
         let now = self.now;
-        self.history_mut(&profile)
-            .record_visit(&url, &title, favicon.as_deref(), now);
+        let (histories, engine) = self.history_mut(&profile);
+        histories.edit(engine, |history| {
+            history.record_visit(&url, &title, favicon.as_deref(), now)
+        });
         Ok(())
     }
 
@@ -191,8 +253,10 @@ impl Tx<'_> {
         if !differs {
             return Ok(());
         }
-        self.history_mut(&profile)
-            .update_visit_metadata(&url, &title, favicon.as_deref());
+        let (histories, engine) = self.history_mut(&profile);
+        histories.edit(engine, |history| {
+            history.update_visit_metadata(&url, &title, favicon.as_deref())
+        });
         Ok(())
     }
 
@@ -202,7 +266,8 @@ impl Tx<'_> {
         url: String,
     ) -> Result<(), ActionError> {
         self.forget_closed(&profile, Removed::Pages(std::slice::from_ref(&url)));
-        self.history_mut(&profile).remove(&url);
+        let (histories, engine) = self.history_mut(&profile);
+        histories.forget(engine, |history| history.remove(&url));
         super::changes::push_unique(&mut self.out.changes.history_deleted_profiles, &profile);
         self.edit_typed_redirects(&profile, |list, engine| {
             list.remove_urls(engine, std::slice::from_ref(&url))
@@ -230,10 +295,12 @@ impl Tx<'_> {
         profile: ProfileId,
         urls: Vec<String>,
     ) -> Result<(), ActionError> {
-        let history = self.history_mut(&profile);
-        for url in &urls {
-            history.remove(url);
-        }
+        let (histories, engine) = self.history_mut(&profile);
+        histories.forget(engine, |history| {
+            for url in &urls {
+                history.remove(url);
+            }
+        });
         if !urls.is_empty() {
             super::changes::push_unique(&mut self.out.changes.history_deleted_profiles, &profile);
         }
@@ -246,10 +313,7 @@ impl Tx<'_> {
         profile: &ProfileId,
         edit: impl FnOnce(&mut crate::omnibox::typed_redirects::TypedRedirects, &str) -> bool,
     ) {
-        let engine = self.s.engine_profile(profile);
-        let mut next = (*self.s.typed_redirects).clone();
-        if edit(&mut next, &engine) {
-            self.s.typed_redirects = Arc::new(next);
+        if self.s.edit_typed_redirects(profile, edit) {
             self.out.changes.note(Topics::TYPED_REDIRECTS, false);
         }
     }
@@ -274,7 +338,9 @@ impl Tx<'_> {
         if profile.is_incognito() {
             return Ok(());
         }
-        *self.history_mut(&profile) = crate::history::History::from_entries(entries);
+        let (histories, engine) = self.history_mut(&profile);
+        let history = crate::history::History::from_entries(entries);
+        histories.load(engine, Arc::new(history));
         Ok(())
     }
 
@@ -290,8 +356,10 @@ impl Tx<'_> {
             before: None,
         };
         self.forget_closed(&profile, removed);
-        self.history_mut(&profile)
-            .remove_between(since.unwrap_or(Millis::MIN), until.saturating_add(1));
+        let (histories, engine) = self.history_mut(&profile);
+        histories.forget(engine, |history| {
+            history.remove_between(since.unwrap_or(Millis::MIN), until.saturating_add(1))
+        });
         super::changes::push_unique(&mut self.out.changes.history_deleted_profiles, &profile);
         self.edit_typed_redirects(&profile, |list, engine| {
             list.clear_between(engine, since, until)

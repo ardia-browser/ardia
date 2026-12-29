@@ -62,6 +62,8 @@ struct AdapterTests {
     let renamed = try #require(source.snapshot.tabs.first { $0.id == second.id })
     #expect(renamed.title == "Bücher")
     #expect(renamed.host == "bücher.example")
+    #expect(runtime.readableUrl("https://xn--bcher-kva.example/a?b") == "https://bücher.example/a?b")
+    #expect(runtime.readableUrl("https://xn--80ak6aa92e.com/") == "https://xn--80ak6aa92e.com/")
     #expect(source.perform(.close(ids: [first.id])))
     #expect(!source.snapshot.tabs.contains { $0.id == first.id })
     #expect(source.snapshot.canReopen)
@@ -619,6 +621,7 @@ struct AdapterTests {
     let source = scratch.root.appending(path: "secret.pdf")
     try Data(count: 2048).write(to: source)
     let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let web = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: center, sessions: SessionStateStore(directory: nil))
     let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
     center.observer = recorder
     let model = AppModel(core: runtime)
@@ -630,15 +633,17 @@ struct AdapterTests {
       downloadsDirectory: downloads,
       actions: LibraryActions(
         cancelDownload: { center.cancel(activityID: $0) },
-        retryDownload: { _ in false },
-        retryPrivateDownload: { LiveLibrarySource.retryPrivateDownload($0, model: model, downloads: center) },
+        retryDownload: { _, _ in false },
+        retryPrivateDownload: { LiveLibrarySource.retryPrivateDownload($0, model: model, web: web) },
         spaces: { SpacesState(sync: .off) },
         privateDownloads: { LiveLibrarySource.privateItems(from: center, showingPrivate: model.isShowingPrivate) },
         removePrivateDownloads: { LiveLibrarySource.removePrivateDownloads($0, showingPrivate: model.isShowingPrivate, from: center) }
       )
     )
     let persistedOnly = LiveLibrarySource(runtime: runtime, downloadsDirectory: downloads, actions: .none)
-    let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let window = try PageWindow()
+    defer { window.close() }
+    let webView = try window.show(WKWebView(frame: .zero, configuration: WKWebViewConfiguration()))
     let first = await webView.startDownload(using: URLRequest(url: source))
     center.track(first, isPrivate: true)
     let firstID = try #require(center.items.first?.id)
@@ -722,16 +727,41 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("Regular downloads keep their failure reason through the store and show its localized detail")
+  func downloadFailureReasons() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(await runtime.openedClient())
+    let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
+    for reason in DownloadFailureReason.allCases {
+      let item = DownloadCenter.Item(id: UUID(), name: "report.pdf", isPrivate: false, startedAt: 1, phase: .failed(reason))
+      let record = try #require(recorder.record(for: item))
+      let saved = try await client.downloads.put(record: record)
+      let row = try #require(LiveLibrarySource.items([saved], savedIn: nil).first)
+      if reason == .cancelled {
+        #expect(saved.state == .cancelled)
+        #expect(saved.failure == nil)
+        #expect(DownloadText.detail(row) == String(localized: "Cancelled"))
+      } else {
+        #expect(saved.failure == reason.rawValue)
+        #expect(DownloadText.detail(row) == reason.detail)
+      }
+    }
+    await runtime.close()
+  }
+
   @Test("Retry opens a failed download's address in a normal tab, and refuses one saved without an address")
   func retryNormalDownload() async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let model = AppModel(core: runtime)
+    let web = ClearOnLeavingTests.session(in: nil)
     let library = LiveLibrarySource(
       runtime: runtime, downloadsDirectory: nil,
       actions: LibraryActions(
-        cancelDownload: { _ in }, retryDownload: { LiveLibrarySource.retryDownload($0, model: model) }, spaces: { SpacesState(sync: .off) }))
+        cancelDownload: { _ in }, retryDownload: { LiveLibrarySource.retryDownload($0, from: $1, model: model, web: web) }, spaces: { SpacesState(sync: .off) }))
     let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
     let remote = try #require(URL(string: "https://files.example/report.pdf?id=7"))
     func fail(_ source: URL?) -> String {
@@ -767,7 +797,9 @@ struct AdapterTests {
     try Data(count: 16).write(to: file)
     let answer = try #require(URL(string: "https://files.example/export"))
     let response = URLResponse(url: answer, mimeType: "text/csv", expectedContentLength: 16, textEncodingName: nil)
-    let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let window = try PageWindow()
+    defer { window.close() }
+    let webView = try window.show(WKWebView(frame: .zero, configuration: WKWebViewConfiguration()))
     let cases: [(method: String, kept: URL?)] = [("GET", answer), ("POST", nil)]
     for (method, kept) in cases {
       let center = DownloadCenter(directory: scratch.root, privateRoot: nil)
@@ -965,6 +997,7 @@ struct AdapterRuleTests {
       write: { record in
         if record.state == .running { try? await Task.sleep(for: .milliseconds(50)) }
         await written.append(record.state)
+        return true
       })
     let id = UUID()
     let destination = URL(filePath: "/tmp/report.pdf")
@@ -986,6 +1019,32 @@ struct AdapterRuleTests {
     }
     try await Task.sleep(for: .milliseconds(100))
     #expect(await written.states == [.running, .running, .finished])
+  }
+
+  @Test("A retried download's old row goes only after the new one is saved")
+  func replacedRowOutlivesAFailedSave() async throws {
+    let steps = SavedSteps(failures: 2, failedRemovals: 1)
+    var uptime: TimeInterval = 100
+    let recorder = DownloadRecorder(
+      runtime: CoreRuntime(), forwardingTo: nil, uptime: { uptime }, wallClock: { .now },
+      write: { record in await steps.save(record.state) }, remove: { await steps.remove($0) })
+    let (retried, other) = (UUID(), UUID())
+    func item(_ id: UUID, _ phase: DownloadCenter.Item.Phase) -> DownloadCenter.Item {
+      var item = DownloadCenter.Item(id: id, name: "report.pdf", isPrivate: false, startedAt: 90, site: "files.example")
+      item.phase = phase
+      return item
+    }
+    recorder.replace("failed", with: retried)
+    recorder.downloadChanged(item(retried, .running))
+    recorder.downloadChanged(item(other, .running))
+    uptime += 3
+    recorder.downloadChanged(item(other, .running))
+    recorder.downloadChanged(item(retried, .running))
+    uptime += 3
+    recorder.downloadChanged(item(retried, .running))
+    recorder.downloadChanged(item(retried, .failed(.network)))
+    for _ in 0..<500 where await steps.all.count < 8 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await steps.all == ["not saved", "not saved", "saved", "saved", "kept failed", "saved", "removed failed", "saved"])
   }
 
   @Test("Expanding the bar resets travel and programmatic jumps preserve the folded or expanded state")
@@ -1121,6 +1180,29 @@ struct AdapterRuleTests {
     let bookmark = try scratch.root.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
     let resolved = try #require(SyncPairing.resolveBookmark(bookmark))
     #expect(resolved.resolvingSymlinksInPath().standardizedFileURL == scratch.root.resolvingSymlinksInPath().standardizedFileURL)
+  }
+}
+
+actor SavedSteps {
+  var all: [String] = []
+  private var failures: Int
+  private var failedRemovals: Int
+
+  init(failures: Int, failedRemovals: Int) {
+    self.failures = failures
+    self.failedRemovals = failedRemovals
+  }
+
+  func save(_ state: ArdiaMobile.DownloadState) -> Bool {
+    failures -= 1
+    all.append(failures < 0 ? "saved" : "not saved")
+    return failures < 0
+  }
+
+  func remove(_ id: String) -> Bool {
+    failedRemovals -= 1
+    all.append(failedRemovals < 0 ? "removed \(id)" : "kept \(id)")
+    return failedRemovals < 0
   }
 }
 

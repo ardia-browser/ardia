@@ -119,6 +119,7 @@ pub(super) fn start_loading(web: &WKWebView, url: &str) -> Option<Retained<WKNav
 }
 
 fn bind(delegate: &PageDelegate, spec: &PageSpec) {
+    private_lists::bind(spec);
     *delegate.ivars().tab.borrow_mut() = Some(spec.tab.clone());
     *delegate.ivars().sink.borrow_mut() = Some(spec.sink.clone());
     delegate.ivars().generation.set(spec.generation);
@@ -163,8 +164,7 @@ pub fn open(spec: PageSpec) -> Option<NativeViewHandle> {
         delegate.emit(WebKitEvent::Zoom(zoom));
     }
     let plan = FirstLoad {
-        history: history_to_restore(&web, &spec)
-            .filter(|_| spec.history == crate::page::OpeningHistory::Saved),
+        history: history_to_restore(&spec),
         url: spec.url.clone(),
     };
     let ticket = (!plan.url.is_empty()).then(|| {
@@ -236,11 +236,17 @@ impl FirstLoadTarget for OpeningPage {
 
     fn restore(&self, state: &[u8]) -> bool {
         let restored = apply_history(&self.web, state);
-        if restored && let Some(delegate) = delegate_of(&self.tab) {
+        let Some(delegate) = delegate_of(&self.tab).filter(|_| self.owned()) else {
+            return restored;
+        };
+        if restored {
+            private_lists::restored(&self.tab, state);
             delegate.ivars().asked_address.take();
             note_asked(&delegate, Some(committed_url(&self.web)));
             note_restoring(&delegate);
             delegate.emit(WebKitEvent::HistoryRestored(pages_before(&self.tab)));
+        } else {
+            private_lists::fallback(&self.tab, state, delegate.ivars().generation.get());
         }
         restored
     }
@@ -286,7 +292,7 @@ fn note_navigation(outcome: FirstLoadOutcome) {
     }
 }
 
-fn owns_view(tab: &TabId, web: &WKWebView) -> bool {
+pub(super) fn owns_view(tab: &TabId, web: &WKWebView) -> bool {
     PAGES.with(|pages| {
         pages
             .borrow()
@@ -375,85 +381,40 @@ pub fn drop_held(held: &str) {
     }
 }
 
-fn retire(page: Page) {
+pub(super) fn retire(page: Page) {
+    let tab = page.delegate.ivars().tab.borrow().clone();
     for decision in page.delegate.ivars().held_decisions.take() {
         decision.cancel();
     }
     page.delegate.ivars().first_load.close_page();
     answer_popup_decisions_of(&page.delegate);
-    cancel_history_save(&page.delegate);
-    save_history_now(&page.delegate);
+    let_go_of_tab(&page.delegate);
     forget_safety(&page.delegate);
     forget_external_asks_for_delegate(&page.delegate);
     if let Some(host) = crate::host::current() {
         host.retired(handle_of(&page.web));
     }
-    if let Some(tab) = page.delegate.ivars().tab.borrow().as_ref() {
-        crate::page_events::forget_security(tab);
-        drop_capture_requests(tab);
-    }
-    page.delegate.unwatch(&page.web);
     unsafe {
         if WKWebView::class_responds_to_find() {
             let _: () = msg_send![&*page.web, _setFindDelegate: None::<&AnyObject>];
         }
         page.web.setNavigationDelegate(None);
-        page.web.setUIDelegate(None);
         page.web.stopLoading();
-        page.web.pauseAllMediaPlaybackWithCompletionHandler(None);
     }
-    exit_fullscreen_view(&page.web);
-    end_page(&page.web);
-    page.web.removeFromSuperview();
+    quiet(&page.web);
     *page.delegate.ivars().sink.borrow_mut() = None;
-    for waiter in page.delegate.ivars().fullscreen_exit_waiters.take() {
-        waiter();
-    }
+    complete_retire(tab, page);
 }
 
-fn capturing(web: &WKWebView) -> bool {
-    unsafe {
-        let camera: isize = if responds(web, sel!(cameraCaptureState)) {
-            msg_send![web, cameraCaptureState]
-        } else {
-            0
-        };
-        let microphone: isize = if responds(web, sel!(microphoneCaptureState)) {
-            msg_send![web, microphoneCaptureState]
-        } else {
-            0
-        };
-        let display: isize = if responds(web, sel!(_displayCaptureState)) {
-            msg_send![web, _displayCaptureState]
-        } else {
-            0
-        };
-        camera != 0 || microphone != 0 || display != 0
-    }
+pub fn is_capturing(tab: &TabId) -> bool {
+    with_page(tab, |page| capturing(&page.web)).unwrap_or(false)
 }
 
-fn end_page(web: &WKWebView) {
-    let key = web as *const WKWebView as usize;
-    PLAIN_ESCAPE_PENDING.with(|pending| {
-        pending.borrow_mut().remove(&key);
-    });
-    if capturing(web) {
-        ardia_telemetry::counts::count("webkit_captures_stopped_on_close");
-    }
-    unsafe {
-        let none = std::ptr::null::<AnyObject>();
-        if responds(web, sel!(_stopMediaCapture)) {
-            let _: () = msg_send![web, _stopMediaCapture];
-        } else {
-            if responds(web, sel!(setCameraCaptureState:completionHandler:)) {
-                let _: () = msg_send![web, setCameraCaptureState: 0isize, completionHandler: none];
-            }
-            if responds(web, sel!(setMicrophoneCaptureState:completionHandler:)) {
-                let _: () =
-                    msg_send![web, setMicrophoneCaptureState: 0isize, completionHandler: none];
-            }
-        }
-        if responds(web, sel!(_close)) {
+pub(super) fn end_page(web: &WKWebView) {
+    forget_plain_escape(web);
+    if responds(web, sel!(_close)) {
+        outlive_fullscreen_controllers(web);
+        unsafe {
             let _: () = msg_send![web, _close];
         }
     }
@@ -552,9 +513,17 @@ pub fn drain_on_exit() {
                 .collect()
         })
         .unwrap_or_default();
-    for page in pages.into_iter().chain(held).chain(retiring) {
+    let left: Vec<Page> = LEFT
+        .try_with(|left| {
+            std::mem::take(&mut *left.borrow_mut())
+                .into_values()
+                .collect()
+        })
+        .unwrap_or_default();
+    for page in pages.into_iter().chain(held).chain(retiring).chain(left) {
         retire(page);
     }
+    drain_retiring_fullscreen_on_exit();
     let leftover_safety: Vec<Safety> = SAFETY
         .try_with(|safety| {
             std::mem::take(&mut *safety.borrow_mut())
@@ -580,7 +549,6 @@ pub fn drain_on_exit() {
     }
     let _ = PENDING_EXTERNAL.try_with(|pending| pending.borrow_mut().clear());
     let _ = SCHEDULED_HISTORY_SAVES.try_with(|saves| saves.borrow_mut().clear());
-    let _ = PLAIN_ESCAPE_PENDING.try_with(|pending| pending.borrow_mut().clear());
     let _ = COUNTED_OVERLAYS.try_with(|counted| counted.borrow_mut().clear());
     crate::site_gate::drain_on_exit();
     crate::site_settings::drain_on_exit();

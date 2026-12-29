@@ -81,6 +81,7 @@ pub(crate) mod external_drag_source;
 use external_drag_source::ExternalDragSource;
 mod drawable_budget;
 mod external_drop;
+mod external_surface;
 mod fetch_landing;
 mod fetch_service;
 mod first_frame;
@@ -91,6 +92,7 @@ pub(crate) mod gesture_forwarding;
 mod gesture_present;
 pub(crate) mod hosted;
 pub(crate) mod key_appearance;
+pub(crate) mod keyboard_holder;
 pub(crate) mod layout_writes;
 use layout_writes::Writer;
 mod debug_stall;
@@ -210,6 +212,10 @@ unsafe fn build_classes() {
             decl.add_method(
                 sel!(resetCursorRects),
                 reset_cursor_rects as extern "C" fn(_, Sel),
+            );
+            decl.add_method(
+                sel!(cursorUpdate:),
+                cursor_update as extern "C" fn(_, Sel, *mut AnyObject),
             );
             decl.add_method(
                 sel!(pressureChangeWithEvent:),
@@ -727,7 +733,7 @@ unsafe fn apply_simple_fullscreen_plan(
         // Changing the style mask makes AppKit resign the window's key status and
         // first responder, so keyboard input stops reaching the editor. Re-make the
         // window key and restore the GPUI view as first responder.
-        let _: () = msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+        keyboard_holder::show_in_front_with_keyboard(&*native_window.cast::<NSWindow>());
         let _: Bool = msg_send![native_window, makeFirstResponder: native_view];
     }
 }
@@ -792,6 +798,7 @@ pub(crate) struct MacWindowState {
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<SeenKeyEquivalent>,
+    frame_wakes: u64,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
     pub(crate) handed_window_move: Option<crate::fast::composition::HandedWindowMove>,
     pub(crate) window_move_serial: u64,
@@ -870,7 +877,6 @@ pub(crate) struct MacWindowState {
     link_frames_deferred_for_groups: u64,
     stall_recoveries: u64,
     silent_links: silent_links::SilentLinks,
-    renewed_layer_unseen: bool,
     stalled_with: gpui::StallFlags,
     debug_stall: debug_stall::DebugStall,
     deferred_presents:
@@ -1406,7 +1412,7 @@ impl MacWindowState {
     }
 
     fn escalate_to_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
-        if self.renewed_layer_unseen {
+        if self.renderer.renewed_layer_unseen() {
             self.request_direct_frame(window_state);
             return;
         }
@@ -1422,7 +1428,7 @@ impl MacWindowState {
 
     fn attach_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
         if self.closed.load(Ordering::Acquire)
-            || self.renewed_layer_unseen
+            || self.renderer.renewed_layer_unseen()
             || !self.is_occlusion_visible()
         {
             return;
@@ -1645,7 +1651,6 @@ impl MacWindowState {
             && self.renderer.renew_layer()
         {
             self.drawable_acquisition.forget_layer();
-            self.renewed_layer_unseen = true;
         }
     }
 
@@ -1755,13 +1760,10 @@ pub(crate) struct MacWindow(pub(crate) Rc<Mutex<MacWindowState>>, MainThreadMark
 fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) -> bool {
     let (view, renewed) = {
         let mut lock = window_state.lock();
-        if !std::mem::take(&mut lock.renewed_layer_unseen) {
-            return false;
-        }
-        let Some(layer) = lock.renderer.layer() else {
+        let Some(layer) = lock.renderer.take_presented_layer() else {
             return false;
         };
-        (lock.native_view, layer.retain())
+        (lock.native_view, layer)
     };
     liquid_glass::with_disabled_actions(|| unsafe {
         let shown: Option<Retained<objc2_quartz_core::CALayer>> = msg_send![view.as_ref(), layer];
@@ -1783,6 +1785,7 @@ fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     }
     lock.note_frame_activity();
+    lock.frame_wakes = lock.frame_wakes.wrapping_add(1);
     let state = &mut *lock;
     match &mut state.frame_source {
         FrameSource::Metal(frames) => {
@@ -2040,6 +2043,7 @@ impl MacWindow {
                 appearance_changed_callback: None,
                 input_handler: None,
                 last_key_equivalent: None,
+                frame_wakes: 0,
                 last_left_mouse_down_event: None,
                 handed_window_move: None,
                 window_move_serial: 0,
@@ -2117,7 +2121,6 @@ impl MacWindow {
                 link_frames_deferred_for_groups: 0,
                 stall_recoveries: 0,
                 silent_links: silent_links::SilentLinks::default(),
-                renewed_layer_unseen: false,
                 stalled_with: gpui::StallFlags::default(),
                 debug_stall: debug_stall::DebugStall::from_env(),
                 deferred_presents: Default::default(),
@@ -2321,8 +2324,7 @@ impl MacWindow {
             }
 
             if focus && show && host_window.is_none() {
-                let _: () =
-                    msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+                keyboard_holder::show_in_front_with_keyboard(&*native_window.cast::<NSWindow>());
             } else if show && host_window.is_none() {
                 let _: () = msg_send![native_window, orderFront: ptr::null_mut::<AnyObject>()];
             }
@@ -2384,7 +2386,7 @@ impl MacWindow {
             this.sync_sharing_indicator();
         }
         let material_changes = needs_full_layout
-            || this.renewed_layer_unseen
+            || this.renderer.renewed_layer_unseen()
             || native_view_layout.changes_shown_materials(&this)
             || this.native_window().inLiveResize();
         let metal_frames = match &this.frame_source {
@@ -2992,8 +2994,7 @@ impl PlatformWindow for MacWindow {
                 if_window_not_closed(closed, || unsafe {
                     let _: () = msg_send![window, moveTabToNewWindow: ptr::null_mut::<AnyObject>()];
                     if !check.load(Ordering::Acquire) {
-                        let _: () =
-                            msg_send![window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+                        keyboard_holder::show_in_front_with_keyboard(&*window.cast::<NSWindow>());
                     }
                 });
             })
@@ -3300,20 +3301,23 @@ impl PlatformWindow for MacWindow {
                         unsafe { msg_send![class!(NSApplication), sharedApplication] };
                     let app_active: Bool = unsafe { msg_send![app, isActive] };
                     let ordered_index: NSInteger = unsafe { msg_send![window, orderedIndex] };
-                    if activation_is_redundant(
-                        app_active.as_bool(),
-                        window.isKeyWindow(),
-                        window.isVisible(),
-                        window.isMiniaturized(),
-                        ordered_index,
-                    ) {
+                    let blocked = keyboard_holder::a_question_blocks_the_app(window);
+                    if !blocked
+                        && activation_is_redundant(
+                            app_active.as_bool(),
+                            window.isKeyWindow(),
+                            window.isVisible(),
+                            window.isMiniaturized(),
+                            ordered_index,
+                        )
+                    {
                         return;
                     }
                     if !window.isVisible() {
                         let view = unsafe { &*view.cast::<NSView>() };
                         view.setNeedsDisplay(true);
                     }
-                    window.makeKeyAndOrderFront(None);
+                    keyboard_holder::show_in_front_with_keyboard(window);
                 }
             })
             .detach();
@@ -3723,6 +3727,10 @@ impl PlatformWindow for MacWindow {
         unsafe { native_views::attach(&self.0, id, view) }
     }
 
+    fn new_external_surface(&self) -> anyhow::Result<Rc<dyn gpui::PlatformExternalSurface>> {
+        Ok(Rc::new(external_surface::CaContextHost::new()?))
+    }
+
     fn set_focused_native_view(&self, id: Option<gpui::NativeViewId>) {
         native_views::set_focused(&self.0, id);
     }
@@ -3751,7 +3759,6 @@ impl PlatformWindow for MacWindow {
     }
 
     fn recover_frame_source(&self) -> bool {
-        show_renewed_layer(&self.0);
         let mut lock = self.0.lock();
         if !renderer_health::may_recover(&lock) {
             return false;
@@ -3770,10 +3777,7 @@ impl PlatformWindow for MacWindow {
             lock.present_mode.detached();
         }
         lock.stop_display_link();
-        if lock
-            .silent_links
-            .needs_new_layer(std::time::Instant::now())
-        {
+        if lock.silent_links.needs_new_layer(std::time::Instant::now()) {
             lock.renew_layer();
         }
         lock.start_display_link(&self.0);
@@ -3939,6 +3943,10 @@ impl PlatformWindow for MacWindow {
         }
         drop(lock);
         schedule_commit_display(&self.0);
+    }
+
+    fn native_view_placements_shown(&self) -> bool {
+        !self.0.lock().deferred_presents.holds_layouts()
     }
 
     fn awaits_presentation(&self) -> bool {
@@ -4903,7 +4911,11 @@ pub(crate) fn keep_link_drawables(window: &dyn PlatformWindow, count: usize) -> 
 
 #[cfg(feature = "test-support")]
 pub(crate) fn kept_link_drawables(window: &dyn PlatformWindow) -> Result<usize> {
-    Ok(test_window_state(window)?.lock().kept_link_drawables.1.len())
+    Ok(test_window_state(window)?
+        .lock()
+        .kept_link_drawables
+        .1
+        .len())
 }
 
 #[cfg(feature = "test-support")]
@@ -5141,6 +5153,25 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
     }
 }
 
+extern "C" fn cursor_update(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+    unsafe {
+        let window_state = get_window_state(this);
+        let own_style = {
+            let lock = window_state.lock();
+            let native_view_decides = native_views::native_view_sets_cursor(&lock)
+                || crate::fast::composition::native_view_sets_cursor(&lock);
+            (!native_view_decides).then_some(lock.cursor_style)
+        };
+        if let Some(style) = own_style {
+            let current: *mut AnyObject = msg_send![class!(NSCursor), currentCursor];
+            if current == native_cursor(style) {
+                return;
+            }
+        }
+        let _: () = msg_send![super(this, class!(NSView)), cursorUpdate: event];
+    }
+}
+
 extern "C" fn handle_key_equivalent(
     this: &AnyObject,
     _: Sel,
@@ -5251,6 +5282,25 @@ extern "C" fn handle_key_event(
     key_equivalent: bool,
 ) -> Bool {
     let window_state = unsafe { get_window_state(this) };
+    gesture_present::answer_key(&window_state, || {
+        dispatch_key_event(this, native_event, key_equivalent)
+    })
+}
+
+fn dispatch_key_event(
+    this: &AnyObject,
+    native_event: *mut AnyObject,
+    key_equivalent: bool,
+) -> Bool {
+    let window_state = unsafe { get_window_state(this) };
+    let interrupt = || {
+        native_views::pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+    };
+    if let Some(answer) =
+        unsafe { crate::fast::input_mode_key::answer(native_event, key_equivalent, interrupt) }
+    {
+        return answer.to_objc();
+    }
     let mut lock = window_state.as_ref().lock();
 
     let view_frame = lock.view_frame();
@@ -7241,7 +7291,7 @@ extern "C" fn dragging_updated(
 
 extern "C" fn dragging_exited(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    send_file_drop_event(window_state, FileDropEvent::Exited);
+    let _ = send_file_drop_event(window_state, FileDropEvent::Exited);
 }
 
 extern "C" fn perform_drag_operation(
@@ -7256,7 +7306,7 @@ extern "C" fn perform_drag_operation(
 
 extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    send_file_drop_event(window_state, FileDropEvent::Exited);
+    let _ = send_file_drop_event(window_state, FileDropEvent::Exited);
 }
 
 fn text_drag_writer(text: &str) -> Retained<ProtocolObject<dyn NSPasteboardWriting>> {
@@ -7332,6 +7382,7 @@ async fn synthetic_drag(
 
 /// Sends the specified FileDropEvent using `PlatformInput::FileDrop` to the window
 /// state and updates the window state according to the event passed.
+#[must_use]
 fn send_file_drop_event(
     window_state: Rc<Mutex<MacWindowState>>,
     file_drop_event: FileDropEvent,
@@ -7345,13 +7396,13 @@ fn send_file_drop_event(
     let mut lock = window_state.lock();
     if let Some(mut callback) = lock.event_callback.take() {
         drop(lock);
-        callback(PlatformInput::FileDrop(file_drop_event));
+        let result = callback(PlatformInput::FileDrop(file_drop_event));
         let mut lock = window_state.lock();
         lock.event_callback = Some(callback);
         if let Some(external_files_dragged) = external_files_dragged {
             lock.external_files_dragged = external_files_dragged;
         }
-        true
+        !result.propagate
     } else {
         false
     }

@@ -662,7 +662,7 @@ impl AppCoordinator {
         reach: SiteReach,
     ) -> oneshot::Receiver<ardia_engine::EngineResult<Value>> {
         let (answer, reply) = oneshot::channel();
-        let change = self.begin_site_change();
+        let change = self.begin_clear_in(&carry_profile);
         let settled = begin_site_data_clear(&carry_profile);
         let guard = SiteClearGuard(Some(carry_profile.clone()));
         let data_dir = self.config().data_dir.clone();
@@ -819,7 +819,7 @@ impl AppCoordinator {
                 && state.engine_profile(&tab.profile_id) == profile
                 && web_origin(&tab.url).is_some_and(|o| site_of_host(&host_of_origin(&o)) == site)
                 && tab_engine(&state, tab.id.as_str()) == engine
-                && (super::page::has(&tab.id) || self.engine_tab(&tab.id).is_some())
+                && self.has_loaded_page(&tab.id)
         })
     }
 
@@ -2058,7 +2058,6 @@ mod tests {
     impl TelemetryGuard {
         fn new(sharing: bool) -> Self {
             let guard = Self(crate::telemetry::test_client::start(sharing));
-            telemetry::set_allowed(true);
             let _ = guard.take();
             guard
         }
@@ -2078,12 +2077,6 @@ mod tests {
             if let Some(n) = no_rec {
                 assert_eq!(c["site_data_chromium_writes_no_webkit_record"], n);
             }
-        }
-    }
-
-    impl Drop for TelemetryGuard {
-        fn drop(&mut self) {
-            telemetry::set_allowed(false);
         }
     }
 

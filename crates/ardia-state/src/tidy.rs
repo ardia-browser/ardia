@@ -6,7 +6,7 @@ use indexmap::IndexMap;
 use crate::group_names::{Member, site_key, site_name};
 use crate::groups::{depth, innermost_group_of};
 use crate::state::BrowserState;
-use crate::tabs::Tab;
+use crate::tabs::{PageForm, Tab, page_form, same_page_key};
 use crate::windows::WindowKind;
 use crate::{GroupId, ProfileId, TabId, WindowId};
 
@@ -32,8 +32,8 @@ pub struct Tidied {
     pub window: WindowId,
     pub order: Vec<TabId>,
     pub moved: Vec<TabId>,
-    pub homes: Vec<(TabId, Option<String>)>,
     pub closed: Vec<TabId>,
+    pub keepers: Vec<(TabId, String)>,
     pub groups: usize,
 }
 
@@ -194,11 +194,11 @@ pub fn tidy_plan(
     tidy_plan_in(state, window, profile, TidyScope::Tabs)
 }
 
-fn twin_of<'a>(home: &str, among: impl IntoIterator<Item = &'a Tab>) -> Option<TabId> {
-    among
-        .into_iter()
-        .find(|t| !t.pin_home().is_empty() && crate::tabs::same_page_key(t.pin_home(), home))
-        .map(|t| t.id.clone())
+fn note_home<'a>(homes: &mut HashMap<PageForm<'a>, &'a TabId>, tab: &'a Tab) {
+    let home = tab.pin_home();
+    if !home.is_empty() {
+        homes.entry(page_form(home)).or_insert(&tab.id);
+    }
 }
 
 pub fn tidy_plan_in(
@@ -217,7 +217,7 @@ pub fn tidy_plan_in(
         return None;
     }
     let folders = folders_of(state, &order, &window, &profile, scope);
-    let mut filed: Vec<&Tab> = Vec::new();
+    let mut homes: HashMap<PageForm<'_>, &TabId> = HashMap::new();
     if scope == TidyScope::Pins {
         let mut seen: HashSet<&TabId> = HashSet::new();
         for g in folders
@@ -228,7 +228,7 @@ pub fn tidy_plan_in(
                 if let Some(tab) = state.tab(id.as_str())
                     && seen.insert(&tab.id)
                 {
-                    filed.push(tab);
+                    note_home(&mut homes, tab);
                 }
             }
         }
@@ -242,20 +242,16 @@ pub fn tidy_plan_in(
         let home = tab.pin_home();
         let in_split_row = split_row_panes(state, id).contains(id);
         let twin = (scope == TidyScope::Pins && !home.is_empty() && !in_split_row)
-            .then(|| {
-                twin_of(home, filed.iter().copied()).or_else(|| {
-                    twin_of(
-                        home,
-                        kept_rows
-                            .iter()
-                            .filter_map(|k| state.tab(k.as_str()).map(|t| &**t)),
-                    )
-                })
-            })
+            .then(|| homes.get(&page_form(home)))
             .flatten();
         match twin {
-            Some(keeper) => closes.push((id.clone(), keeper)),
-            None => kept_rows.push(id.clone()),
+            Some(&keeper) => closes.push((id.clone(), keeper.clone())),
+            None => {
+                kept_rows.push(id.clone());
+                if scope == TidyScope::Pins {
+                    note_home(&mut homes, tab);
+                }
+            }
         }
     }
     let mut folder_for: HashMap<String, GroupId> = HashMap::new();
@@ -347,10 +343,6 @@ pub fn offers_tidy_tabs(state: &BrowserState, window: &str, profile: Option<&Pro
     can_tidy(state, window, Some(profile))
 }
 
-pub fn tidied_by(state: &BrowserState, window: &str, plan: &TidyPlan) -> Option<Tidied> {
-    tidied_in(state, window, plan, TidyScope::Tabs)
-}
-
 pub fn tidied_in(
     state: &BrowserState,
     window: &str,
@@ -370,31 +362,37 @@ pub fn tidied_in(
         .collect();
     let groups: HashSet<&GroupId> = plan.files.iter().map(|(_, g)| g).collect();
     let moved = with_split_rows(state, &planned);
-    let homes = moved
+    let keepers = plan
+        .closes
         .iter()
-        .map(|id| {
-            (
-                id.clone(),
-                state.tab(id.as_str()).and_then(|t| t.pinned_url.clone()),
-            )
-        })
+        .filter_map(|(_, keeper)| state.tab(keeper.as_str()))
+        .map(|tab| (tab.id.clone(), tab.pin_home().to_owned()))
         .collect();
     Some(Tidied {
         scope,
         window: w.id.clone(),
         order: w.tab_ids.clone(),
         moved,
-        homes,
         closed: plan.closes.iter().map(|(id, _)| id.clone()).collect(),
+        keepers,
         groups: groups.len() + plan.new_groups.len(),
     })
 }
 
 pub fn can_undo_tidy(state: &BrowserState, tidied: &Tidied) -> bool {
-    tidied
-        .moved
-        .iter()
-        .all(|id| state.tab(id.as_str()).is_none_or(|t| t.pin.is_none()))
+    let as_tidied = |id: &TabId| {
+        state.tab(id.as_str()).is_none_or(|t| {
+            let pinned = state.in_pinned_container(id.as_str());
+            t.pin.is_none() && pinned == (tidied.scope == TidyScope::Pins)
+        })
+    };
+    let still_kept = |(id, home): &(TabId, String)| {
+        state.in_pinned_container(id.as_str())
+            && state
+                .tab(id.as_str())
+                .is_some_and(|t| same_page_key(t.pin_home(), home))
+    };
+    tidied.moved.iter().all(as_tidied) && tidied.keepers.iter().all(still_kept)
 }
 
 fn plural(n: usize, word: &str) -> String {
@@ -658,7 +656,7 @@ mod tests {
         let before = order(&store, &window);
         let state = store.snapshot();
         let plan = tidy_plan(&state, window.as_str(), None).expect("a plan");
-        let tidied = tidied_by(&state, window.as_str(), &plan).expect("a record");
+        let tidied = tidied_in(&state, window.as_str(), &plan, TidyScope::Tabs).expect("a record");
         assert_eq!(tidied.moved.len(), 4);
         assert_eq!(tidied.groups, 2);
         assert_eq!(tidied_message(&tidied), "Tidied 4 Tabs into 2 Groups");
@@ -685,7 +683,7 @@ mod tests {
         let (store, window, ids) = store_with(&["https://github.com/a", "https://github.com/b"]);
         let state = store.snapshot();
         let plan = tidy_plan(&state, window.as_str(), None).expect("a plan");
-        let tidied = tidied_by(&state, window.as_str(), &plan).expect("a record");
+        let tidied = tidied_in(&state, window.as_str(), &plan, TidyScope::Tabs).expect("a record");
         store
             .dispatch(Action::TidyTabs {
                 window,

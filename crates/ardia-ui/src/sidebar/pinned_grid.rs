@@ -45,7 +45,7 @@ use crate::sidebar::pinned_split::{self, SplitSeat};
 use crate::sidebar::row_look;
 use crate::sidebar::tab_row::{drag_payload, row_id, row_key};
 use crate::sidebar::tile_transition::{self, Surface, cell_key};
-use crate::window::chrome::{Chrome, TabDrag};
+use crate::window::chrome::{Chrome, OutsideDrop as _, TabDrag};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileLook {
@@ -271,37 +271,16 @@ pub fn glass_ring(look: TileLook, theme: IconTheme) -> TileLook {
     }
 }
 
-pub const GLOW_BIG_OUTSET: f32 = 0.75;
-
-pub fn glow_hue(theme: IconTheme) -> Option<crate::primitives::glass_glow::GlowHue> {
+pub fn glow_hue(theme: IconTheme) -> Option<Hsla> {
     let mean = match theme {
         IconTheme::Blur { mean, .. } | IconTheme::Template { mean, .. } => mean,
         IconTheme::Default => return None,
     };
     crate::primitives::glass_glow::glow_color(hsla(mean))
-        .map(crate::primitives::glass_glow::GlowHue::Color)
 }
 
-fn glass_hue(theme: IconTheme, width: f32, radius: f32, dark: bool) -> AnyElement {
-    sized_glass_hue(theme, width, sidebar::pinned_tile_height(), radius, dark)
-}
-
-pub(crate) fn sized_glass_hue(
-    theme: IconTheme,
-    width: f32,
-    height: f32,
-    radius: f32,
-    dark: bool,
-) -> AnyElement {
-    let big = gpui::Bounds::new(
-        gpui::point(px(-width * GLOW_BIG_OUTSET), px(-height * GLOW_BIG_OUTSET)),
-        gpui::size(
-            px(width * (1.0 + 2.0 * GLOW_BIG_OUTSET)),
-            px(height * (1.0 + 2.0 * GLOW_BIG_OUTSET)),
-        ),
-    );
-    crate::primitives::glass_glow::glass_glow(radius, 0.0, dark, glow_hue(theme), big)
-        .into_any_element()
+pub(crate) fn glass_hue(theme: IconTheme, radius: f32, dark: bool) -> AnyElement {
+    crate::primitives::glass_glow::glass_glow(radius, 0.0, dark, glow_hue(theme)).into_any_element()
 }
 
 fn status(
@@ -615,7 +594,7 @@ impl TileState {
         } else if let Some(face) = self.selection {
             let radius = ardia_theme::tokens::radius::pinned();
             let hue = (look.glass && mode != SelectedTopApp::Outline)
-                .then(|| glass_hue(self.theme, width, radius, p.dark));
+                .then(|| glass_hue(self.theme, radius, p.dark));
             PinnedLayers::Selection(tile_transition::settled(
                 face,
                 p.mark,
@@ -774,8 +753,7 @@ fn tile(
             transition: fx,
         },
     )
-    .a11y_button(crate::sidebar::tab_row::shown_title(c, tab))
-    .aria_selected(active)
+    .a11y_tab(crate::sidebar::tab_row::shown_title(c, tab), active)
     .debug_selector({
         let id = tab.id.clone();
         move || format!("tile:{}", id.as_str())
@@ -1347,7 +1325,7 @@ pub fn pinned_grid(
             .on_drag_move::<TabDrag>(move |event, window, cx| target.moved(event, window, cx))
             .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx))
             .on_drag_move(drag::link_left_rows(c))
-            .on_drop(drag::tile_link_drop(c))
+            .on_dropped_links(drag::tile_link_drop(c))
             .child(drag::pin_slot_zone(c))
             .into_any_element();
     }
@@ -1483,7 +1461,7 @@ pub fn pinned_grid(
         .child(retired_backdrop_sweep(c))
         .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx))
         .on_drag_move(drag::link_left_rows(c))
-        .on_drop(drag::tile_link_drop(c))
+        .on_dropped_links(drag::tile_link_drop(c))
         .children(rows)
         .when_some(glide.height, |this, height| this.h(px(height)))
         .when(

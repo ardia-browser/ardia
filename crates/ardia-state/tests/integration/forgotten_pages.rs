@@ -1,7 +1,8 @@
 use crate::common::{T0, World, check_invariants, reloaded};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::closed::{
-    ClosedGroup, ClosedLists, ClosedTab, ClosedWindow, Removed, forget_removed_pages,
+    ClosedGroup, ClosedLists, ClosedTab, ClosedWindow, Removed, forget_deleted_pages,
+    forget_removed_pages,
 };
 use ardia_state::history::History;
 use ardia_state::ids::{ProfileId, TabId, WindowId};
@@ -60,15 +61,17 @@ fn world(sync_tabs: bool) -> World {
     let profiles = Arc::make_mut(&mut w.state.profiles);
     Arc::make_mut(profiles.get_mut("default").unwrap()).sync_tabs = sync_tabs;
     w.state.closed = Arc::new(ClosedLists {
-        tabs: vec![tab("gone", "default"), tab("kept", "default")],
+        tabs: vec![tab("gone", "default"), tab("kept", "default")].into(),
         windows: vec![
             window("w-mixed", &["gone", "kept"]),
             window("w-gone", &["gone"]),
-        ],
-        groups: vec![group("mixed", &["gone", "kept"]), group("all", &["gone"])],
-        deleted_groups: vec![group("deleted", &["kept", "gone"])],
-        cleaned_tabs: vec![tab("gone", "default"), tab("kept", "default")],
+        ]
+        .into(),
+        groups: vec![group("mixed", &["gone", "kept"]), group("all", &["gone"])].into(),
+        deleted_groups: vec![group("deleted", &["kept", "gone"])].into(),
+        cleaned_tabs: vec![tab("gone", "default"), tab("kept", "default")].into(),
         private_cleaned: Default::default(),
+        ..ClosedLists::default()
     });
     w
 }
@@ -184,7 +187,8 @@ fn a_range_goes_by_the_last_visit_and_else_by_when_the_tab_was_last_shown() {
                 shown("unknownold", now - 2 * HOUR),
                 shown("unknownnew", now),
                 closed_only,
-            ],
+            ]
+            .into(),
             ..ClosedLists::default()
         });
         if while_the_engine_runs {
@@ -234,8 +238,9 @@ fn pages_that_got_too_old_other_profiles_and_blank_tabs_lose_nothing() {
     closed.tabs = vec![
         tab("gone", work.as_str()),
         tab("gone", "incognito:1@default"),
-    ];
-    closed.windows = vec![blank];
+    ]
+    .into();
+    closed.windows = vec![blank].into();
     let before = (closed.tabs.clone(), closed.windows.clone());
     for action in single() {
         w.act(action);
@@ -312,7 +317,8 @@ fn a_page_the_engine_removed_first_is_judged_by_its_visits_from_before() {
         tabs: vec![
             entry("loaded", Some(T0 - 2 * HOUR)),
             entry("yesterday", None),
-        ],
+        ]
+        .into(),
         ..ClosedLists::default()
     });
     let removed = Removed::Visited {
@@ -568,4 +574,70 @@ fn removing_a_page_no_closed_entry_holds_copies_none_of_the_lists() {
         url: url("elsewhere"),
     });
     assert!(Arc::ptr_eq(&before, &w.state.closed));
+}
+
+#[test]
+fn every_way_to_delete_a_page_forgets_the_typed_redirects_from_and_to_it() {
+    let profile = ProfileId::default_profile();
+    let (page, landing, other) = (url("page"), url("landing"), url("other"));
+    let redirects = [
+        (url("typed"), page.clone()),
+        (page.clone(), landing),
+        (other.clone(), url("elsewhere")),
+    ];
+    let urls = vec![page.clone()];
+    let deletions = [
+        Action::RemoveHistory {
+            profile: profile.clone(),
+            url: page,
+        },
+        Action::RemoveHistoryPages {
+            profile: profile.clone(),
+            urls: urls.clone(),
+        },
+        Action::DropHistoryPages {
+            profile: profile.clone(),
+            urls: urls.clone(),
+        },
+        Action::ClearHistory {
+            profile: profile.clone(),
+            since: Some(T0 + HOUR),
+            until: T0 + 2 * HOUR,
+        },
+    ];
+    let recorded = || {
+        let ids = ardia_state::ids::IdGen::with_launch("redirects");
+        let store = ardia_state::BrowserStore::in_memory(BrowserState::default(), ids);
+        for (url, target_url) in &redirects {
+            let action = Action::RecordTypedRedirect {
+                profile: profile.clone(),
+                url: url.clone(),
+                target_url: target_url.clone(),
+                title: String::new(),
+                favicon: None,
+                counts_visit: true,
+            };
+            let at = if *url == other { T0 } else { T0 + HOUR };
+            store.dispatch_at(action, at).unwrap();
+        }
+        assert_eq!(store.snapshot().suggestion_redirects(&profile).len(), 3);
+        store
+    };
+    let left = |state: &BrowserState| -> Vec<String> {
+        let rows = state.suggestion_redirects(&profile);
+        rows.iter().map(|row| row.url.clone()).collect()
+    };
+    for deletion in deletions {
+        let store = recorded();
+        let what = format!("{deletion:?}");
+        store.dispatch_at(deletion, T0 + 3 * HOUR).unwrap();
+        assert_eq!(left(&store.snapshot()), [other.as_str()], "{what}");
+    }
+    let mut state = (*recorded().snapshot()).clone();
+    assert!(forget_deleted_pages(&mut state, &profile, &urls, &|_| true));
+    assert_eq!(left(&state), [other.as_str()], "a deletion through sync");
+    assert!(!forget_deleted_pages(&mut state, &profile, &urls, &|_| {
+        true
+    }));
+    assert!(!forget_deleted_pages(&mut state, &profile, &[], &|_| true));
 }

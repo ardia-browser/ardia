@@ -1426,6 +1426,15 @@
   "synced": true
  },
  {
+  "key": "roundedCorners",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "tabCornerRadius",
   "schema": {
    "type": [

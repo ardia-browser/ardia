@@ -8,6 +8,7 @@ use ardia_ui::plugins::model::{PluginPrograms, PluginRemoval, ProgramsStatus, Re
 use sha2::{Digest, Sha256};
 
 use super::super::host::{self, PluginCtx};
+use super::super::hot_reload::loaded::Loaded;
 use super::super::manifest::ManifestV3;
 use super::super::migrate;
 use super::super::official::{self, Receipt, TAMPERED_OFFICIAL};
@@ -111,7 +112,9 @@ impl Manager {
     ) -> Option<LinkState> {
         let dir = self.folder(id)?;
         let manifest = self.manifest(id)?;
-        let (_, launch_pin) = self.runtime_manifest(id, &dir, manifest).ok()?;
+        let (_, launch_pin) = self
+            .runtime_manifest(id, &dir, manifest, &Loaded::default())
+            .ok()?;
         between();
         self.link_programs(id, launch_pin)
     }
@@ -121,6 +124,7 @@ impl Manager {
         id: &str,
         dir: &Path,
         manifest: ManifestV3,
+        loaded: &Loaded,
     ) -> Result<(ManifestV3, Option<LaunchPin>), String> {
         if !self.pins(id, manifest.official) {
             return Ok((manifest, None));
@@ -137,6 +141,7 @@ impl Manager {
             self.unlink_programs(id, false);
             return Err(TAMPERED_OFFICIAL.to_owned());
         };
+        loaded.passed_its_check(&pinned);
         let Some(receipt) = receipts.get(id) else {
             self.invalidate_intact(id);
             return Ok((manifest, None));
@@ -270,6 +275,7 @@ impl Manager {
         shown
     }
 
+    #[cfg(test)]
     pub fn show_officials(&self, shown: &mut [OfficialPlugin]) {
         let catalog = self.official_catalog();
         self.show_officials_with_catalog(&catalog, shown);
@@ -511,21 +517,24 @@ impl Manager {
     }
 
     pub fn remove_confirmed_user(&self, id: &str, confirmed: &RemovalIdentity) -> PluginRemoval {
-        let _serial = self.lifecycle.lock();
+        let _serial = self.removal_turn();
         if self.user_removal_identity_on_disk(id).as_ref() != Some(confirmed) {
             return PluginRemoval {
                 removed: false,
                 reason: Some("It changed while you were deciding. Try again.".into()),
+                secrets: None,
             };
         }
         match self.uninstall_locked(id) {
             Ok(()) => PluginRemoval {
                 removed: true,
                 reason: None,
+                secrets: None,
             },
             Err(problem) => PluginRemoval {
                 removed: !self.ids().iter().any(|known| known == id),
                 reason: Some(problem),
+                secrets: None,
             },
         }
     }
@@ -601,12 +610,6 @@ impl Manager {
                 })
             })
             .collect()
-    }
-
-    pub fn relink_programs(&self, id: &str) -> Result<(), String> {
-        let result = self.programs.relink(id).map(|_| ());
-        self.env.changed();
-        result
     }
 
     pub(super) fn unlink_programs(&self, id: &str, uninstalled: bool) {

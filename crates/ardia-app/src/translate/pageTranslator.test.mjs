@@ -162,14 +162,21 @@ class Page {
     this.sessionId = sessionId;
   }
 
-  async eval(expression) {
-    const answer = await this.browser.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, this.sessionId);
+  async eval(expression, contextId) {
+    const answer = await this.browser.send("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true }, this.sessionId);
     if (answer.exceptionDetails) throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text);
     return answer.result.value;
   }
 
+  async ownWorld() {
+    const { frameTree } = await this.browser.send("Page.getFrameTree", {}, this.sessionId);
+    const { executionContextId } = await this.browser.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "ardia-translate" }, this.sessionId);
+    return executionContextId;
+  }
+
   async call(op, ...args) {
-    const text = await this.eval(`(() => {\n${INSTALL}\nreturn JSON.stringify(window[Symbol.for("ardia.translator")].${op}(...${JSON.stringify(args)}));\n})()`);
+    this.world ??= await this.ownWorld();
+    const text = await this.eval(`(() => {\n${INSTALL}\nreturn JSON.stringify(window[Symbol.for("ardia.translator")].${op}(...${JSON.stringify(args)}));\n})()`, this.world);
     return JSON.parse(text);
   }
 
@@ -238,6 +245,79 @@ const pageTest = (name, body, html = LONG_PAGE) =>
     if (!browser) return console.log(`no Chrome or Chromium here, so "${name}" didn't run`);
     await body(await browser.page(html));
   });
+
+const ENGLISH_MENU = `<nav>${"<a>Weather and travel news</a> ".repeat(60)}</nav>`;
+const GERMAN_TEXT = `<main>${"<p>Die Wetterlage bleibt in den kommenden Tagen wechselhaft.</p>".repeat(200)}</main>`;
+
+pageTest("the sample is spread over the whole page, so a menu in another language is only a part of it", async (page) => {
+  const { lang, parts, active, born } = await page.call("sample");
+  assert.deepEqual([lang, active, parts.length], ["de", false, 5]);
+  assert.ok(Math.abs(born - Date.now()) < 60000);
+  assert.ok(parts.every((part) => part.length === 500));
+  assert.match(parts[0], /Weather and travel news/);
+  for (const part of parts.slice(1)) assert.match(part, /Wetterlage/);
+}, `<!doctype html><html lang="de"><body>${ENGLISH_MENU}${GERMAN_TEXT.replaceAll("main", "div")}</body></html>`);
+
+const chars = (text, letter) => text.split(letter).length - 1;
+const CHINESE_PROJECT = (menu, files = 30) => `<!doctype html><html lang="en"><body>${menu}<main>
+<ul>${"<li>src Initial commit</li>".repeat(files)}</ul>
+<article>${"<p>轻量简洁的桌面端插件框架，内置插件。</p>".repeat(50)}</article></main>
+<footer>${"<a>Terms and privacy</a> ".repeat(40)}</footer></body></html>`;
+
+pageTest("a page's main part decides its language, however long the menus around it are (#18839)", async (page) => {
+  const { parts } = await page.call("sample");
+  assert.equal(parts.length, 4);
+  for (const part of parts) assert.doesNotMatch(part, /Weather|Terms/);
+}, CHINESE_PROJECT(`<header hidden>${ENGLISH_MENU.repeat(5)}</header>`));
+
+pageTest("a script that says more in fewer characters gets a fair share of the sample (#18839)", async (page) => {
+  const { parts } = await page.call("sample");
+  const chinese = parts.filter((part) => chars(part, "插") > 10);
+  assert.ok(chinese.length > parts.length / 2, `${chinese.length} of ${parts.length}`);
+}, CHINESE_PROJECT("", 80));
+
+pageTest("a rare Chinese character counts as much as a common one", async (page) => {
+  const { parts } = await page.call("sample");
+  const chinese = parts.filter((part) => chars(part, "𠀀") > 100);
+  assert.ok(chinese.length > parts.length / 2, `${chinese.length} of ${parts.length}`);
+}, `<!doctype html><html><body><p>${"Terms and privacy ".repeat(80)}</p><p>${"𠀀".repeat(600)}</p></body></html>`);
+
+pageTest("half an emoji in a short text never breaks the sample", async (page) => {
+  await page.eval(`document.body.textContent = "Nur ein \\ud83d Satz."; true`);
+  const { parts } = await page.call("sample");
+  assert.deepEqual([parts.length, parts[0].isWellFormed()], [1, true]);
+}, "<!doctype html><html><body></body></html>");
+
+pageTest("a main part that isn't shown, such as a web app's last page, doesn't count", async (page) => {
+  const shown = async () => (await page.call("sample")).parts.join("");
+  assert.doesNotMatch(await shown(), /Weather/);
+  await page.eval("document.querySelectorAll('main')[1].remove(); true");
+  assert.match(await shown(), /插件/, "with none shown, the whole page is read");
+}, `<!doctype html><html lang="en"><body><main hidden>${ENGLISH_MENU}</main><main>${"<p>轻量简洁的桌面端插件框架。</p>".repeat(100)}</main><p>${"插件".repeat(400)}</p></body></html>`);
+
+pageTest("a page without a main part, or with an almost empty one, is sampled whole", async (page) => {
+  assert.equal((await page.call("sample")).parts.length, 5);
+  await page.eval("document.querySelector('main').remove(); true");
+  assert.equal((await page.call("sample")).parts.length, 5);
+}, `<!doctype html><html><body><main><p>Kurz.</p></main>${GERMAN_TEXT.replaceAll("main", "div")}</body></html>`);
+
+pageTest("no text is counted twice, so a page that still has little of it is asked again", async (page) => {
+  const { parts } = await page.call("sample");
+  assert.equal(parts.length, 2);
+  assert.equal(parts.join("").length, 600);
+}, `<!doctype html><html><body><p>${"Kurz ".repeat(120)}</p></body></html>`);
+
+pageTest("a short page is sampled once and an empty one not at all", async (page) => {
+  assert.deepEqual((await page.call("sample")).parts, ["Nur ein Satz. "]);
+  await page.eval("document.body.replaceChildren(); true");
+  assert.deepEqual((await page.call("sample")).parts, []);
+}, "<!doctype html><html><body><p>Nur ein Satz.</p></body></html>");
+
+pageTest("an emoji on the edge of a part never breaks the sample", async (page) => {
+  const { parts } = await page.call("sample");
+  assert.equal(parts.length, 5);
+  assert.ok(parts.every((part) => part.length === 500 && part.isWellFormed()));
+}, `<!doctype html><html><body><p>${"a".repeat(499)}😀${"b".repeat(2000)}</p></body></html>`);
 
 pageTest("the first pass stops at the screen and the next pass takes the whole page", async (page) => {
   assert.equal(await page.call("start", TOKEN), true);
@@ -501,6 +581,30 @@ pageTest(
   },
   '<nav><a href="#">Noticias</a><a href="#">Última <b>hora</b></a> <a href="#">Mi cuenta</a></nav><nav>Vuelve a <a href="#">la página de inicio</a> para continuar.</nav>',
 );
+
+const USED_NAMES = [...new Set([...INSTALL.matchAll(/[."](\w+)/g)].map(([, name]) => name))];
+const controls = (names) => names.map((name) => `<input type="hidden" name="${name}">`).join("");
+const MENU = `<ul>${"<li>Weather and travel news</li>".repeat(60)}</ul>`;
+const formPage = (names) => `<!doctype html><html lang="es"><body>${MENU}<form role="main">${controls(names)}
+Texto suelto del formulario.<br>Segunda línea.<p id="inside">${"Una frase del formulario. ".repeat(40)}</p></form></body></html>`;
+
+for (const names of [["checkVisibility"], ["closest"], ["matches"], ["getBoundingClientRect"], ["nodeType"], USED_NAMES]) {
+  const which = names.length > 1 ? "every name the script uses" : names[0];
+  pageTest(`a form with a field named like ${which} is sampled and translated like any other (#18986)`, async (page) => {
+    const { parts } = await page.call("sample");
+    assert.ok(parts.length > 1);
+    for (const part of parts) assert.doesNotMatch(part, /Weather/, "the form is the page's main part");
+    assert.equal(await page.call("start", TOKEN), true);
+    const passages = await page.drain(true, 100000);
+    passages.push(...(await page.drain(false, 100000)));
+    assert.ok(at(passages, "Texto suelto del formulario.") >= 0);
+    assert.ok(at(passages, "Una frase del formulario.") >= 0);
+    await page.eval(`document.body.insertAdjacentHTML("afterbegin", ${JSON.stringify(`<form>${controls(names)}Texto añadido más tarde.</form>`)}); true`);
+    await page.frames();
+    assert.ok(at(await page.drain(), "Texto añadido más tarde.") >= 0);
+    assert.match(await page.eval(`document.getElementById("inside").textContent`), /^EN:/);
+  }, formPage(names));
+}
 
 const WRITING_HELPER = `
 const { mkdirSync, writeFileSync, writeSync } = require("node:fs");

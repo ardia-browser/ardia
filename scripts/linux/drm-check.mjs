@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { CONTROL_PROTOCOL, RUN_MARKER, SOCKET_NAME, checkLayout, launchCommand, resolveAppLayout, seedSession, tryConnectUnix, unpackPackage, watchProcessFamily } from "./smoke-gpui.mjs";
 import { waitForStart } from "../lib/control-start.mjs";
+import { endSoon } from "../lib/end-soon.mjs";
 
 const USAGE = `usage: node scripts/linux/drm-check.mjs (--app DIR | --package FILE) --out DIR [options]
 
@@ -123,8 +124,8 @@ function startPageServer(page) {
   });
 }
 
-async function launchArdia({ layout, dataDir, args, xvfb, out, name }) {
-  const env = { ...process.env, ARDIA_BACKGROUND: "1", ARDIA_DATA_DIR: dataDir, RUST_LOG: "info", XDG_SESSION_TYPE: "x11", [RUN_MARKER]: randomUUID() };
+export async function launchArdia({ layout, dataDir, args, xvfb, out, name, env: extra = {} }) {
+  const env = { ...process.env, ...extra, ARDIA_BACKGROUND: "1", ARDIA_DATA_DIR: dataDir, RUST_LOG: "info", XDG_SESSION_TYPE: "x11", [RUN_MARKER]: randomUUID() };
   delete env.WAYLAND_DISPLAY;
   const [command, commandArgs] = launchCommand({ launcher: layout.launcher, args, xvfb, compositor: false });
   const proc = spawn(command, commandArgs, { cwd: layout.runtime, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -196,7 +197,7 @@ async function connectReady(run, socketPath) {
   run.version = hello.version;
 }
 
-async function quitArdia(run) {
+export async function quitArdia(run) {
   const quit = await run.request("quit");
   if (quit?.quitting !== true) throw new Error(`quit returned ${JSON.stringify(quit)}`);
   run.client.close();
@@ -294,7 +295,8 @@ async function main() {
     options = parseArgs(process.argv.slice(2));
   } catch (error) {
     console.error(`drm-check.mjs: ${error.message}\n\n${USAGE}`);
-    process.exit(64);
+    process.exitCode = 64;
+    return;
   }
   if (options.help) {
     console.log(USAGE);
@@ -303,8 +305,7 @@ async function main() {
   try {
     await runCheck(options);
   } catch (error) {
-    console.error(`drm-check.mjs: ${error.message}`);
-    process.exit(1);
+    if (endSoon(1)) console.error(`drm-check.mjs: ${error.message}`);
   }
 }
 

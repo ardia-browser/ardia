@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import { FILMING, checkPublishedSum, filmsMainWindow, onHostedRunner, prepareDat
 
 const recorder = readFileSync(new URL("../windows/film-gpui.ps1", import.meta.url), "utf8");
 const adapter = readFileSync(new URL("./film-flow-windows.mjs", import.meta.url), "utf8");
-const realStepsOf = (name) => SCENARIOS[name].actions.filter(({ type }) => type === "rpc").flatMap((action) => realSteps(action) ?? []);
+const realStepsOf = (name, { asPressed } = windowsDeps()) => SCENARIOS[name].actions.filter(({ type }) => type === "rpc").flatMap(({ method, params }) => realSteps({ method, params: asPressed(params) }) ?? []);
 
 function scratch(t) {
   const dir = mkdtempSync(join(tmpdir(), "film-windows-"));
@@ -56,7 +56,7 @@ test("a step the recorder could only half do is refused", () => {
 test("cleaning up lets go of the keys first, and a recorder that already ended can't stop it", () => {
   const cleanup = recorder.slice(recorder.lastIndexOf("} finally {"));
   assert.match(cleanup, /^\} finally \{\n  try \{ \[FilmInput\]::LetGo\(\) \} catch/);
-  assert.match(cleanup, /StandardInput\.Close\(\);[^\n]*\n  \} catch \{/);
+  assert.match(cleanup, /if \(\$recorder\) \{ Rest 800; Stop-Recorder \}\n    Join-Parts\n  \} catch \{/);
   assert.match(cleanup, /Remove-Item -LiteralPath \$dataDir -Recurse/);
 });
 
@@ -70,10 +70,10 @@ test("only a swipe is refused, because Windows has none to film", () => {
       return true;
     }
   });
-  assert.deepEqual(refused, ["swipe-history"]);
+  assert.deepEqual(refused, ["profile-switch", "swipe-history"]);
 });
 
-test("the recorder refuses a data folder that could be a real profile, and sharing that could leave the machine", { skip: spawnSync("pwsh", ["-v"]).error && "needs pwsh" }, (t) => {
+test("the recorder refuses a data folder that could be a real profile, and sharing that could leave the machine", { skip: spawnSync("pwsh", ["-v"]).error && "needs pwsh" }, async (t) => {
   const [root, other] = [scratch(t), scratch(t)];
   const [temp, app] = [join(root, "temp"), join(root, "app")];
   const made = (path) => (mkdirSync(path, { recursive: true }), path);
@@ -83,21 +83,33 @@ test("the recorder refuses a data folder that could be a real profile, and shari
   writeFileSync(join(root, "steps.txt"), 'setting appearance "light"\n');
   const refusal = (data, endpoint = "", runnerTemp = temp) => {
     const args = ["-NoProfile", "-File", fileURLToPath(new URL("../windows/film-gpui.ps1", import.meta.url)), "-App", app, "-Plan", join(root, "plan.json"), "-Scenario", join(root, "steps.txt"), "-Side", "before", "-Out", join(root, "out"), "-Data", data];
-    const done = spawnSync("pwsh", args, { encoding: "utf8", env: { ...process.env, TMPDIR: own, TMP: own, TEMP: own, RUNNER_TEMP: runnerTemp, ARDIA_TEST_TELEMETRY_ENDPOINT: endpoint } });
-    assert.notEqual(done.status, 0);
-    return done.stderr.replace(/\x1b\[[\d;]*m/g, "").replace(/\s*\n[\s|]*/g, " ");
+    const child = spawn("pwsh", args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: own, TMP: own, TEMP: own, RUNNER_TEMP: runnerTemp, ARDIA_TEST_TELEMETRY_ENDPOINT: endpoint } });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
+    return new Promise((resolve, reject) => child.once("error", reject).once("close", (status) => {
+      try {
+        assert.notEqual(status, 0);
+        resolve(stderr.replace(/\x1b\[[\d;]*m/g, "").replace(/\s*\n[\s|]*/g, " "));
+      } catch (error) {
+        reject(error);
+      }
+    }));
   };
   const good = made(join(temp, "good"));
   writeFileSync(join(good, "session.json"), "{}");
   const linked = made(join(temp, "linked"));
   symlinkSync(other, join(linked, "Chromium"), "junction");
   symlinkSync(other, join(temp, "link"), "junction");
-  for (const data of [other, temp, join(temp, "..", "app"), made(join(temp, "a", "b")), linked, join(temp, "link")]) assert.match(refusal(data), /directly in RUNNER_TEMP/, data);
-  assert.match(refusal(good, "", ""), /directly in RUNNER_TEMP/);
-  assert.match(refusal(good), /put the settings in there/);
-  const sharing = made(join(temp, "sharing"));
+    const sharing = made(join(temp, "sharing"));
   writeFileSync(join(sharing, "telemetry.json"), '{"sharing":true}');
-  for (const endpoint of ["", "https://ardia.dev/t", "http://127.0.0.1.example.com/", "http://localhost:1@example.com/", "http://LOCALHOST:9000/otel"]) assert.match(refusal(sharing, endpoint), /must be a local http address/, endpoint);
+  const refused = [
+    ...[other, temp, join(temp, "..", "app"), made(join(temp, "a", "b")), linked, join(temp, "link")].map((data) => [/directly in RUNNER_TEMP/, data]),
+    [/directly in RUNNER_TEMP/, good, "", ""],
+    [/put the settings in there/, good],
+    ...["", "https://ardia.dev/t", "http://127.0.0.1.example.com/", "http://localhost:1@example.com/", "http://LOCALHOST:9000/otel"].map((endpoint) => [/must be a local http address/, sharing, endpoint]),
+  ];
+  const checks = await Promise.allSettled(refused.map(async ([why, ...given]) => assert.match(await refusal(...given), why, given.join(" "))));
+  assert.deepEqual(checks.flatMap(({ reason }) => reason?.message ?? []), []);
   assert.deepEqual(readdirSync(own).filter((name) => name.startsWith("ardia-film-")), [], "a refused folder leaves no copy");
 });
 
@@ -114,15 +126,15 @@ test("the recorder films until it is told to stop, however slow a step is", () =
   assert.equal(adapter.match(/stdin\.end\("stop\\n"\)/g).length, 1);
 });
 
-test("a scenario that films the Settings window is refused, since the recorder crops to the main one", () => {
-  const settings = Object.values(SCENARIOS).filter(({ window }) => window !== "main");
-  assert.ok(settings.some(({ name }) => name === "settings-general"));
-  for (const { window } of settings) assert.throws(() => filmsMainWindow(window), /films the settings window/);
+test("a scenario that films the Settings or Little Ardia window is refused, since the recorder crops to the main one", () => {
+  const others = Object.values(SCENARIOS).filter(({ window }) => window !== "main");
+  for (const wanted of ["settings-general", "little-ardia"]) assert.ok(others.some(({ name }) => name === wanted));
+  for (const { window } of others) assert.throws(() => filmsMainWindow(window), new RegExp(`films the ${window} window`));
   assert.match(adapter, /filmsMainWindow\(windowKind\);/);
 });
 
 test("the film's start is the time ffmpeg wrote down, not the time its file was finished", () => {
-  assert.match(recorder, /"FFREPORT"\] = "file=\$Side-ffmpeg\.log:level=32"/);
+  assert.match(recorder, /"FFREPORT"\] = "file=\$name-ffmpeg\.log:level=32"/);
   assert.match(adapter, /recordingStartMs\(readFileSync\(report, "utf8"\)\)/);
   assert.doesNotMatch(adapter, /mtimeMs/);
 });

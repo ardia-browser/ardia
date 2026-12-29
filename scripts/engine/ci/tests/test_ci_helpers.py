@@ -17,6 +17,7 @@ import zipfile
 
 CI = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CI))
+sys.path.insert(0, str(CI.parent))
 sys.path.insert(0, str(CI.parents[1] / "lib"))
 
 from scratch_git import SCRATCH_GIT_CONFIG  # noqa: E402
@@ -1747,7 +1748,7 @@ esac
         self.assertNotIn("filter: blob:none", checks)
         self.assertNotIn("sparse-checkout:", checks)
         for cmd in (
-            "python3 -m unittest discover -s scripts/engine/ci/tests -v",
+            "python3 -I scripts/engine/ci/parallel_tests.py scripts/engine/ci/tests",
             "python3 -m unittest discover -s scripts/engine/pgo -v",
             "node --test .github/vouch/engine.test.cjs",
             "python3 -I scripts/engine/ci/paths_check.py",
@@ -1920,6 +1921,17 @@ echo "overlay=fb-overlay"
         self.assertIn("components/neterror/resources/game/game.html", out)
         self.assertGreater(len(out), 100)
 
+    def test_the_windows_sync_watches_a_target_with_a_space(self):
+        import sync_tree_win
+
+        with tempfile.TemporaryDirectory() as folder:
+            repo = pathlib.Path(folder)
+            write(repo / "engine/patches/a.patch", "--- a/ui/a b.cc\t\n+++ b/ui/a b.cc\t\n--- a/gone.cc\n+++ /dev/null\n")
+            write(repo / "win/patches/b.patch", "--- /dev/null\n+++ b/new.cc\n")
+            with mock.patch.object(sync_tree_win, "REPO", repo), mock.patch.object(sync_tree_win, "WIN", repo / "win"):
+                watched = sync_tree_win.watched(repo / "src")
+        self.assertEqual(watched, ["components/neterror/resources/game/game.html", "new.cc", "ui/a b.cc"])
+
 
 class TimeoutTest(unittest.TestCase):
     def test_external_term_starts_kill_after_before_the_build_budget_expires(self):
@@ -1947,6 +1959,83 @@ class TimeoutTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as exit_status:
                 runpy.run_path(str(helper))
             self.assertEqual(exit_status.exception.code, 137)
+
+    def test_a_kill_that_arrives_during_the_timeout_signal_keeps_its_status(self):
+        import runpy
+        import signal
+        from unittest import mock
+
+        helper = CI / "bin/timeout"
+        handlers, sent = {}, []
+
+        def killpg(_, number):
+            sent.append(number)
+            if len(sent) == 1:
+                handlers[signal.SIGALRM](signal.SIGALRM, None)
+
+        def wait(timeout=None):
+            handlers[signal.SIGALRM](signal.SIGALRM, None)
+            return -signal.SIGKILL
+
+        with mock.patch.object(sys, "argv", [str(helper), "-s", "INT", "-k", "0.000001", "9000", "build"]), \
+                mock.patch.object(signal, "signal", handlers.__setitem__), \
+                mock.patch.object(signal, "setitimer"), \
+                mock.patch.object(os, "killpg", killpg), \
+                mock.patch.object(subprocess, "Popen") as popen:
+            popen.return_value.wait.side_effect = wait
+            with self.assertRaises(SystemExit) as exit_status:
+                runpy.run_path(str(helper))
+        self.assertEqual((exit_status.exception.code, sent), (137, [signal.SIGINT, signal.SIGKILL]))
+
+    def test_a_build_that_ended_before_the_timeout_signal_keeps_its_own_result(self):
+        import runpy
+        import signal
+        from unittest import mock
+
+        helper = CI / "bin/timeout"
+        refused = PermissionError(1, "Operation not permitted")
+        alarm, term = signal.SIGALRM, signal.SIGTERM
+        for name, signals, answers, ended, code in (
+            ("a failed build", [alarm], [refused], 3, 3),
+            ("a finished build", [alarm], [refused], 0, 0),
+            ("a build already collected", [alarm], [ProcessLookupError()], 3, 3),
+            ("it stopped in the grace period", [alarm, alarm], [None, refused], -signal.SIGINT, 124),
+            ("it stopped after an outside TERM", [term, alarm], [None, refused], -signal.SIGTERM, 143),
+        ):
+            handlers = {}
+
+            def wait(timeout=None):
+                for sent in signals:
+                    handlers[sent](sent, None)
+                return ended
+
+            with self.subTest(name), mock.patch.object(sys, "argv", [str(helper), "-s", "INT", "-k", "600", "9000", "build"]), \
+                    mock.patch.object(signal, "signal", handlers.__setitem__), \
+                    mock.patch.object(signal, "setitimer"), \
+                    mock.patch.object(os, "killpg", side_effect=answers) as killpg, \
+                    mock.patch.object(subprocess, "Popen") as popen:
+                popen.return_value.wait.side_effect = wait
+                with self.assertRaises(SystemExit) as exit_status:
+                    runpy.run_path(str(helper))
+                self.assertEqual((exit_status.exception.code, killpg.call_count), (code, len(answers)))
+
+
+    def test_timeout_still_acts_on_a_signal_that_does_not_wake_its_wait(self):
+        missed = (
+            "import runpy, signal, sys, threading, time\n"
+            "threading.Thread(target=time.sleep, args=(60,), daemon=True).start()\n"
+            "signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM, signal.SIGTERM})\n"
+            "sys.argv = sys.argv[1:]\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        )
+        unblocked = "import os, signal, sys; signal.pthread_sigmask(signal.SIG_SETMASK, []); os.execvp(sys.argv[1], sys.argv[1:])"
+        for seconds, stop, status in (("1", "", 124), ("60", "kill -TERM $PPID; ", 143)):
+            with self.subTest(status=status):
+                result = subprocess.run(
+                    [sys.executable, "-c", missed, str(CI / "bin/timeout"), seconds, sys.executable, "-c", unblocked, "sh", "-c", f"sleep 0.5; {stop}sleep 12; echo finished"],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual((result.returncode, result.stdout), (status, ""), result.stderr)
 
 
 class TreePlatformTest(Scratch):
@@ -2256,7 +2345,8 @@ case "$1 $2" in
   'api repos/o/r/releases/'*) cat "{self.tmp}/release" ;;
   'api repos/o/r/commits/'*) echo {tagged} ;;
   'release download') echo '{{"sha256":"{sha}"}}' >"$9" ;;
-  'issue create'|'pr create') echo https://example.org/1 ;;
+  'pr create') printf '%s\n' "$@" >"{self.tmp}/opened"; echo https://example.org/2 ;;
+  'issue create') echo https://example.org/1 ;;
   *) exit 9 ;;
 esac
 """, 0o755)
@@ -2269,6 +2359,7 @@ esac
         self.assertNotIn("prebuilt.json waits", result.stdout)
         pin = json.loads(self.git("show", "engine-tables/1:scripts/windows/engine/prebuilt.json"))
         self.assertEqual(pin["source"], tagged)
+        self.assertIn(f"| windows x64 | `{key}` | `{sha}` |\n| windows arm64 | `{key}` | `{sha}` |", (self.tmp / "opened").read_text())
 
     def test_the_tag_must_point_at_a_commit_of_the_engine_key(self):
         self.assertEqual(self.check(self.new).returncode, 0)

@@ -5,8 +5,8 @@ applies (no comments in code, no attribution, issues first).
 
 ## What this is
 
-This SwiftUI app runs alongside Expo. The native Android app in `apps/android` shares its Rust core.
-Both shipping apps still use Expo. Use UIKit for features such as WKWebView hosting that need it.
+This SwiftUI app is the one `ios-release.yml` ships, in place of the older Expo app. The native Android app in
+`apps/android` shares its Rust core. Use UIKit for features such as WKWebView hosting that need it.
 
 Logic shared with the Mac lives in Rust and reaches Swift through UniFFI. UniFFI is pinned to `=0.33.0` and uses proc
 macros. The app links a single Rust static library: `ardia-mobile`, which also re-exports the `packages/core-rs` C
@@ -37,6 +37,8 @@ errors, iOS 26 minimum, iPhone only.
     kinds and a shared `.loading(_:)` busy state. `DesignTokenGuardTests` rejects raw colors and token radii outside
     `ArdiaDesign`, and ratchets raw `.system(size:)` fonts and hand-built controls (`onTapGesture`, plain button
     styles) against a per-file baseline that may only shrink.
+    An alert or a confirmation dialog goes in `.asks { $0.alert(…) }`. It hangs the dialog on a clear view without the
+    Space's tint, which iOS would use for the buttons' text (1.0 to 1 in dark mode over a light page, #17731).
   - `ArdiaShell`: `AppModel`, routes, the root view, toasts, link intake and the `CoreServices` protocol.
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
@@ -102,7 +104,8 @@ node apps/browser/src/conventions.test.mjs
 - Tests keep their store in memory with `ScratchDefaults` (`ArdiaTestSupport`), because every `UserDefaults(suiteName:)` name leaves a plist in
   the Mac's `~/Library/Preferences`.
 - `ArdiaRuntime` and `ArdiaCoreKit` link the static library, so their tests run only on an iOS simulator.
-- Sync changes must keep `packages/sync` (the TypeScript side, still used by Android) in step. Regenerate vectors with
+- Both phone apps sync through `crates/ardia-mobile-sync`. No app runs `packages/sync/src` any more: it is the reference
+  for the file format. When the format changes, change it there too, regenerate the vectors with
   `node scripts/mobile/sync-vectors.mjs` and run the `packages/sync` tests.
 
 ## Decisions
@@ -207,6 +210,20 @@ Sync
 UI
 - WKWebView, one per tab, hosted through UIKit in `ArdiaWeb/Host`. Unloaded tabs keep their interaction state and a
   snapshot.
+- `WKWebView.stopLoading()` before `didStartProvisionalNavigation` is lost, and the load then never ends. `WebTab`
+  shows the load as stopped at once, and `LoadStart` holds that Stop and sends it when the load starts. It keeps every
+  load `WebTab` asked for until that load or a newer one starts, because a Back or Forward within the page never starts
+  and WebKit doesn't say so in advance. A newer load replaces a held Stop: a new address at once, Back, Forward and the
+  page's own loads once WebKit asks the policy about them. WebKit asks in order, and a page's load has no `WKNavigation`
+  before it starts, so an ask that fits no waiting request is the page's. `LoadStartTests` tries every order of events.
+  Don't end the wait on `isLoading` or the address: both can change while the load still waits. Pass every load `WebTab`
+  starts through `requested(_:)`, except the one `repairHistory` asks for and refuses. The site can still get the
+  request (#15686).
+- WebKit can lose the page it kept for Back or Forward, through low memory or cleared website data, and then never shows
+  it (#17340). `LostStepWatch` goes to the same entry once more when an allowed step hasn't started after 3 seconds, or
+  its data arrived and it isn't shown a second later. A step within the page never starts either: its new address ends
+  the watch. A swipe or the page's own Back doesn't name its entry, so a second try needs an address that is in the
+  history once. A lost page always has `isLoading` true.
 - After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.
@@ -377,15 +394,14 @@ always the replacement identity.
   `crates/ardia-app/resources/ubol-webkit.sh` (the Mac app's converter) and copies the `.rules` files of the lists it
   enables by default plus `annoyances-cookies`. A Release build fails without them, a Debug build warns, and without
   the folder Block Ads falls back to the few dozen hosts in `BuiltInBlockRules.swift`.
-- `ios-release.yml` takes `app: native | expo` (default `native`) for `dry-run`, `upload`, `device`, `listing` and
-  `app-store`. `release.yml` passes only `mode`, so the nightly and stable pipeline archives the native app by default
-  (pass `app: expo` explicitly as a fallback).
+- `ios-release.yml` archives only this app: its `app` input takes `native` and nothing else. `release.yml` passes only
+  `mode`.
 - Both apps ship under one App Store record, so their release inputs live here and both `release-ios` scripts read
   them: `scripts/asc.mjs` (App Store Connect: next build, wait, public link, testers, certificates, preflight, listing,
   App Review) and its test, `scripts/check-privacy-keys`, `Config/release-version`, `Config/first-iphone-only-build`,
   `Config/TestFlight-WhatToTest.txt` and `store/`.
-- `asc.mjs preflight`, `listing` and `app-store` take `--app native | expo` (default `native`, via `SHIPPING_APP`,
-  with `--app expo` kept as an explicit fallback).
+- `asc.mjs preflight`, `listing` and `app-store` take `--app native | expo` (default `native`, via `SHIPPING_APP`).
+  `expo` reads the old Expo project, which is gone, so it works only with `--ios-dir` pointing at an old checkout.
   `native` reads `Config/Ardia-Info.plist`, `App/PrivacyInfo.xcprivacy`, `Config/Ardia-DefaultBrowser.entitlements`
   and the app target's resolved `TARGETED_DEVICE_FAMILY`, and never an Expo file. The pins come from `Config/` for
   both apps.
@@ -448,6 +464,15 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
 - Expo's `com.ardia.browser.ios.share-outbox` processing task and `processing` background mode are not carried
   over. What iOS does with a request Expo had already scheduled is untested.
 - `mobile-core.yml` builds the app and runs `ArdiaUI` on macOS and `ArdiaRuntime` on an iOS simulator.
+  One simulator runs all of `ArdiaRuntime`: each new simulator keeps 12 cores busy for over a minute while it sets
+  itself up, so splitting the suites over three was slower and made tests time out. Six suites that load pages run at
+  once (`PageTurns`), so give a page suite over about 30 s a second suite. Suites that clear website data run alone,
+  after the waiting page suites. The job fails unless as many tests passed as there are `@Test` declarations (#18388).
+- A page test shows its tab in a `PageWindow`. WebKit treats a web view outside a window as background work and may
+  suspend its processes when the Mac is busy; the load then never ends, however long the test waits (#18388).
+  `scripts/gpui-invariants/iphone-pages-in-a-window.mjs` rejects a page suite or download test without one (#18473).
+- A test that needs WebKit to lose the page it kept answers WebKit only after the website data is gone, as
+  `LosesKeptPage` does. A clear that merely starts at that moment can come too late, and then nothing is lost (#18388).
 - Intel and `x86_64` simulators are unsupported (arm64 slices only).
 - The Search widget's `SearchWidgetConfiguration` moved from the widget extension's module into `ArdiaSystem`.
   Whether iOS keeps a placed Search widget's settings across the upgrade is untested.

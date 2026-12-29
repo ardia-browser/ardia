@@ -331,7 +331,7 @@ fn staged_reads_drops_channel_switches_and_cycle_recovery() {
                  <key>CFBundleVersion</key><string>142</string></dict></plist>";
     std::fs::write(copy.join("Contents/Info.plist"), plist).unwrap();
     staged_copies::under_for_test(caches.path().to_path_buf());
-    staged_skipped_by_user(Some("142".into()));
+    clear_staged_for_skip("142".into());
     wait_for_skip_probe_for_test();
     assert!(rejected_update_outstanding());
     std::fs::remove_dir_all(caches.path().join("abc")).unwrap();
@@ -455,6 +455,89 @@ fn the_deferred_start_prepares_on_a_worker_and_starts_where_it_was_asked() {
     schedule::deferred_start(generation, true, true);
     assert!(updater_running(), "an isolated instance starts as before");
     forget();
+    reset();
+}
+
+#[test]
+fn a_due_check_waits_until_the_settings_answer_in_every_order() {
+    use super::schedule::{unless_an_answer_waits, when_settings_answer};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+    type Held = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
+    thread_local! {
+        static RAN: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    }
+    const DUE: usize = 0;
+    const ANSWER: usize = 1;
+    const REFUSED: usize = 2;
+    const AT_ONCE: usize = 3;
+    reset();
+    for order in 0..4usize.pow(7) {
+        let questions = Rc::new(RefCell::new(Vec::new()));
+        let (mut generation, mut due, mut expected) = (0, None, Vec::new());
+        RAN.with(|ran| ran.borrow_mut().clear());
+        let finish = [ANSWER];
+        let steps = (0..7).map(|at| order / 4usize.pow(at) % 4).chain(finish);
+        for step in steps {
+            if step == ANSWER {
+                let question: Option<Box<dyn FnOnce() + Send>> = questions.borrow_mut().pop();
+                let Some(question) = question else { continue };
+                question();
+                expected.extend(due.take());
+                continue;
+            }
+            generation += 1;
+            let asking = !questions.borrow().is_empty();
+            let asked = Rc::clone(&questions);
+            let back: Held = Arc::default();
+            let handed = Arc::clone(&back);
+            when_settings_answer(
+                generation,
+                (step != AT_ONCE).then_some(|| {}),
+                move |job| {
+                    if step == REFUSED {
+                        return Err(std::io::Error::other("no threads left"));
+                    }
+                    asked.borrow_mut().push(Box::new(move || {
+                        job();
+                        let jobs = std::mem::take(&mut *back.lock().unwrap());
+                        jobs.into_iter().for_each(|job| job());
+                    }));
+                    Ok(())
+                },
+                move |job| handed.lock().unwrap().push(job),
+                |due| RAN.with(|ran| ran.borrow_mut().push(due)),
+            );
+            if step == AT_ONCE {
+                expected.push(generation);
+            } else if asking || step == DUE {
+                due = Some(generation);
+            }
+            assert!(questions.borrow().len() <= 1, "one question at a time");
+            RAN.with(|ran| assert_eq!(*ran.borrow(), expected, "nothing runs unanswered"));
+        }
+        assert!(questions.borrow().is_empty() && due.is_none());
+        RAN.with(|ran| assert_eq!(*ran.borrow(), expected, "order {order}"));
+    }
+
+    when_settings_answer(
+        7,
+        None,
+        |_| panic!("Linux and Windows keep these settings in a file"),
+        |_| panic!("nothing to hand back"),
+        |due| RAN.with(|ran| *ran.borrow_mut() = vec![due]),
+    );
+    RAN.with(|ran| assert_eq!(*ran.borrow(), [7]));
+    reset();
+
+    let ask: Option<fn()> = Some(|| {});
+    assert!(unless_an_answer_waits(ask).is_some());
+    reject_staged_for_test("142");
+    assert!(
+        unless_an_answer_waits(ask).is_none(),
+        "a rejected update is dropped at once, also while Ardia quits"
+    );
     reset();
 }
 
@@ -623,7 +706,8 @@ fn retire_ready_clears_only_ready_phase_and_stale_desktop_sessions_are_rejected(
         .begin(
             "updater-session-test-1",
             "failed",
-            move || {
+            false,
+            move |_| {
                 let id = probe1.active_session();
                 tx1.send(id).unwrap();
                 done1_rx.recv().unwrap();
@@ -649,7 +733,8 @@ fn retire_ready_clears_only_ready_phase_and_stale_desktop_sessions_are_rejected(
         .begin(
             "updater-session-test-2",
             "failed",
-            move || {
+            false,
+            move |_| {
                 let id = probe2.active_session();
                 tx2.send(id).unwrap();
                 done2_rx.recv().unwrap();

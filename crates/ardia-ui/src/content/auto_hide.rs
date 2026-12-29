@@ -6,7 +6,7 @@ use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, TabId, WindowId};
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
-use crate::content::toolbar::ink_for;
+use crate::content::toolbar::{ink_for, top_band};
 use crate::host::UiHost;
 use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
@@ -247,6 +247,8 @@ pub fn collapsed_bar(
         (m.progress(now), m.peek, m.trail)
     });
     let ink = ink_for(c, Some(tab));
+    let corners = c.layout.card_corners();
+    let band_height = height + if peek { 0.0 } else { trail };
     let host = Arc::clone(c.host);
     let reveal = tab.id.clone();
     let label = ardia_state::omnibox::url::breadcrumb_host(&tab.url);
@@ -267,9 +269,10 @@ pub fn collapsed_bar(
                 .left_0()
                 .top_0()
                 .w_full()
-                .h(px(height + if peek { 0.0 } else { trail }))
-                .rounded_t(px(c.layout.frame.radius))
-                .when_some(ink.fill, |this, fill| this.bg(fill))
+                .h(px(band_height))
+                .when_some(ink.fill, |this, fill| {
+                    top_band(this, band_height, corners, fill)
+                })
                 .child(
                     div()
                         .absolute()
@@ -372,8 +375,8 @@ pub fn collapsed_bar(
                     .when_else(
                         peek,
                         |this| {
-                            this.rounded_t(px(c.layout.frame.radius))
-                                .bg(ink.fill.unwrap_or_else(|| c.p.card.alpha(1.0)))
+                            let fill = ink.fill.unwrap_or_else(|| c.p.card.alpha(1.0));
+                            top_band(this, row_height, corners, fill)
                                 .occlude()
                                 .on_hover(move |hovered, window, _| {
                                     with_motion(&leave, |m| {

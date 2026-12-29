@@ -3,6 +3,7 @@ use crate::groups::TabGroup;
 use crate::model::TabPin;
 use crate::state::BrowserState;
 use crate::{ProfileId, TabId, WindowId};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedTab {
@@ -92,6 +93,7 @@ impl Arrangement {
         let (window, profile) = match action {
             Action::MoveTab { tab: id, .. } | Action::SetPin { tab: id, .. } => tab(id),
             Action::MoveTabs { tabs, .. }
+            | Action::MoveTabsBehind { tabs, .. }
             | Action::PinTabs { tabs, .. }
             | Action::DropPinnedRows { tabs, .. }
             | Action::CreateGroup { tabs, .. }
@@ -117,11 +119,11 @@ impl Arrangement {
     }
 
     pub fn same_tabs(&self, other: &Arrangement) -> bool {
-        self.tabs.len() == other.tabs.len()
-            && self
-                .tabs
-                .iter()
-                .all(|tab| other.tabs.iter().any(|t| t.id == tab.id))
+        if self.tabs.len() != other.tabs.len() {
+            return false;
+        }
+        let theirs: HashSet<&TabId> = other.tabs.iter().map(|t| &t.id).collect();
+        self.tabs.iter().all(|tab| theirs.contains(&tab.id))
     }
 
     pub fn rename_tab(&mut self, from: &TabId, to: &TabId) {

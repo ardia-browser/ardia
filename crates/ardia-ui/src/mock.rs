@@ -33,8 +33,10 @@ use crate::window::lost_screen::{Sighting, WindowSight};
 
 mod find;
 mod new_tab;
+mod page_slots;
 mod plugins;
 mod profiles;
+mod window_sight;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,
@@ -77,6 +79,7 @@ pub fn zoom_after(current: f64, direction: i32) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostCall {
     HapticAlignment,
+    ExtensionShortcut(TabId, gpui::NativeKey),
     RaiseWindow(WindowId),
     Report(crate::report::state::ReportCommand),
     Live(ardia_state::live::LiveCommand),
@@ -111,10 +114,6 @@ pub enum HostCall {
         hard: bool,
     },
     Stop(TabId),
-    Mute {
-        tab: TabId,
-        muted: bool,
-    },
     Zoom {
         tab: TabId,
         factor: f64,
@@ -355,8 +354,9 @@ struct Recorded {
     page_views_never_attach: bool,
     window_corner: Option<crate::host::WindowCorner>,
     window_sight: Sighting,
+    window_sights_asked: usize,
     editing_pages: HashMap<TabId, Option<bool>>,
-    page_slots: Vec<(TabId, ardia_engine::Rect)>,
+    page_slots: Vec<(TabId, ardia_engine::PageSlot)>,
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
     mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     page_presses: std::collections::HashSet<WindowId>,
@@ -370,7 +370,8 @@ struct Recorded {
     media_pips: HashSet<TabId>,
     remembered_pictures: Vec<TabId>,
     finished_tab_switches: Vec<(WindowId, TabId)>,
-    switcher_keys_up: bool,
+    pages_on_screen: Vec<Vec<ardia_engine::ViewToken>>,
+    switcher_keys: keyboard::SwitcherKeys,
     launch_cards: std::collections::HashSet<TabId>,
     user_zooms: Vec<(WindowId, TabId)>,
     sidebar_edges: HashMap<WindowId, crate::sidebar::edge_peek::SidebarEdgeSink>,
@@ -389,6 +390,7 @@ struct Recorded {
     access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
     plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
+    held_plugin_work: plugins::HeldWork,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
@@ -406,6 +408,7 @@ struct Recorded {
     devtools_sizes: Vec<[f32; 2]>,
     page_focus_refused: std::collections::HashSet<TabId>,
     page_focus_asks: Vec<TabId>,
+    toast_commands: Vec<String>,
     keyboard: keyboard::KeyboardHolder,
     pages_to_refocus: Vec<(WindowId, TabId)>,
     page_frames: HashMap<TabId, ardia_engine::PageFrame>,
@@ -441,6 +444,7 @@ struct Recorded {
     readers: HashMap<TabId, ReaderStatus>,
     installed_apps: HashMap<TabId, String>,
     confirm_answer: bool,
+    data_clears_to_fail: usize,
     sync_actions: Vec<crate::sync_api::SyncAction>,
     sync_answers: std::collections::VecDeque<crate::sync_api::SyncAnswer>,
     settings_values: HashMap<crate::settings::data::SettingsQuery, serde_json::Value>,
@@ -538,20 +542,6 @@ impl MockUiHost {
             .unwrap_or_default()
     }
 
-    pub fn measured_page_slots(&self) -> Vec<(TabId, ardia_engine::Rect)> {
-        self.recorded.lock().page_slots.clone()
-    }
-
-    pub fn measured_page_holes_for(&self, tab: &TabId) -> Vec<ardia_engine::PageHole> {
-        self.recorded
-            .lock()
-            .page_holes
-            .iter()
-            .filter(|(cut, _)| cut == tab)
-            .map(|(_, hole)| *hole)
-            .collect()
-    }
-
     pub fn set_tab_picture(&self, tab: &TabId, picture: Arc<gpui::RenderImage>) {
         {
             let mut recorded = self.recorded.lock();
@@ -605,16 +595,12 @@ impl MockUiHost {
         self.recorded.lock().remembered_pictures.clone()
     }
 
-    pub fn take_finished_tab_switches(&self) -> Vec<(WindowId, TabId)> {
-        std::mem::take(&mut self.recorded.lock().finished_tab_switches)
+    pub fn take_pages_on_screen(&self) -> Vec<Vec<ardia_engine::ViewToken>> {
+        std::mem::take(&mut self.recorded.lock().pages_on_screen)
     }
 
-    pub fn close_menu(&self, keys_up: bool) {
-        let mut recorded = self.recorded.lock();
-        recorded.switcher_keys_up = keys_up;
-        recorded.menus.native_menu_open = false;
-        drop(recorded);
-        self.signal.emit(HostTopics::MENU_CLOSED);
+    pub fn take_finished_tab_switches(&self) -> Vec<(WindowId, TabId)> {
+        std::mem::take(&mut self.recorded.lock().finished_tab_switches)
     }
 
     pub fn set_native_menu_open(&self, open: bool) {
@@ -945,16 +931,6 @@ impl MockUiHost {
             .insert(tab.clone(), editing);
     }
 
-    pub fn set_window_sight(&self, sight: WindowSight) {
-        self.recorded.lock().window_sight.sight = sight;
-    }
-
-    pub fn switch_space(&self, sight: WindowSight) {
-        self.recorded.lock().window_sight.space_switches += 1;
-        self.set_window_sight(sight);
-        self.signal.emit(HostTopics::MENU_BAR);
-    }
-
     pub fn set_window_corner(&self, corner: Option<crate::host::WindowCorner>) {
         self.recorded.lock().window_corner = corner;
     }
@@ -1018,10 +994,6 @@ impl MockUiHost {
 
     pub fn refuse_page_focus(&self, tab: TabId) {
         self.recorded.lock().page_focus_refused.insert(tab);
-    }
-
-    pub fn page_focus_asks(&self) -> Vec<TabId> {
-        self.recorded.lock().page_focus_asks.clone()
     }
 
     pub fn commit_document(&self, window: WindowId, tab: TabId) {
@@ -1130,6 +1102,10 @@ impl MockUiHost {
 
     pub fn set_prompt_answer(&self, answer: Option<Option<String>>) {
         self.recorded.lock().prompt_answer = answer;
+    }
+
+    pub fn fail_data_clears(&self, count: usize) {
+        self.recorded.lock().data_clears_to_fail = count;
     }
 
     pub fn set_confirm_answer(&self, answer: bool) {
@@ -1441,6 +1417,10 @@ impl UiHost for MockUiHost {
             .push(tab_id.clone());
     }
 
+    fn pages_on_screen(&self, _window_id: &WindowId, pages: Vec<ardia_engine::ViewToken>) {
+        self.recorded.lock().pages_on_screen.push(pages);
+    }
+
     fn finish_tab_switch(&self, window_id: &WindowId, tab_id: &TabId, _ticket: u64) {
         self.recorded
             .lock()
@@ -1523,8 +1503,12 @@ impl UiHost for MockUiHost {
         accepted
     }
 
-    fn switcher_keys_held(&self, _binding: ardia_state::shortcuts::Modifiers) -> bool {
-        !self.recorded.lock().switcher_keys_up
+    fn switcher_keys_held(&self, _: ardia_state::shortcuts::Modifiers, _: gpui::Modifiers) -> bool {
+        !self.recorded.lock().switcher_keys.up
+    }
+
+    fn switcher_keys_queued(&self) -> bool {
+        self.recorded.lock().switcher_keys.queued > 0
     }
 
     fn video_tour(&self) -> bool {
@@ -1549,16 +1533,7 @@ impl UiHost for MockUiHost {
     }
 
     fn plugin_rows(&self) -> Vec<crate::host::PluginRow> {
-        self.recorded
-            .lock()
-            .plugin_details
-            .iter()
-            .map(|detail| crate::host::PluginRow {
-                name: detail.name.clone(),
-                active: detail.active,
-                problems: detail.problems.clone(),
-            })
-            .collect()
+        self.rows_of_plugin_details()
     }
 
     fn plugin_detail(&self, name: &str) -> Option<crate::host::PluginDetail> {
@@ -1568,6 +1543,14 @@ impl UiHost for MockUiHost {
             .iter()
             .find(|detail| detail.name == name)
             .cloned()
+    }
+
+    fn plugin_removal_identity(&self, name: &str) -> Option<plugins::Identity> {
+        self.held_removal_identity(name)
+    }
+
+    fn remove_confirmed_plugin(&self, _: &str, _: &plugins::Identity) -> plugins::HeldRemoval {
+        self.take_held_removal()
     }
 
     fn plugin_command(&self, name: &str, command: crate::host::PluginCommand) {
@@ -1594,6 +1577,10 @@ impl UiHost for MockUiHost {
 
     fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
         self.recorded.lock().plugin_programs.clone()
+    }
+
+    fn relink_programs(&self, plugin: &str) -> Option<plugins::HeldRelink> {
+        self.take_held_relink(plugin)
     }
 
     fn access_disclosures(&self) -> Vec<crate::plugins::disclosure::AccessDisclosure> {
@@ -1744,7 +1731,11 @@ impl UiHost for MockUiHost {
     }
 
     fn window_sight(&self, _window: &gpui::Window) -> Sighting {
-        self.recorded.lock().window_sight
+        self.look_at_window()
+    }
+
+    fn space_switches(&self) -> u64 {
+        self.recorded.lock().window_sight.space_switches
     }
 
     fn window_corner(&self, _window: &gpui::Window) -> Option<crate::host::WindowCorner> {
@@ -1820,13 +1811,6 @@ impl UiHost for MockUiHost {
             HostCommand::StopLoading(tab) => self.record(HostCall::Stop(tab)),
             HostCommand::RecoverCrashedPage(tab) => {
                 self.record(HostCall::Reload { tab, hard: false })
-            }
-            HostCommand::SetMuted(tab, muted) => {
-                self.record(HostCall::Mute {
-                    tab: tab.clone(),
-                    muted,
-                });
-                self.act(Action::SetMuted { tab, muted });
             }
             HostCommand::SetZoom(tab, factor) => {
                 self.record(HostCall::Zoom {
@@ -1978,6 +1962,11 @@ impl UiHost for MockUiHost {
         self.recorded.lock().tracks_page_slots
     }
 
+    fn toast_command(&self, command: &str) -> bool {
+        self.recorded.lock().toast_commands.push(command.to_owned());
+        false
+    }
+
     fn page_views_never_attach(&self) -> bool {
         self.recorded.lock().page_views_never_attach
     }
@@ -2023,7 +2012,7 @@ impl UiHost for MockUiHost {
     fn page_slots(
         &self,
         _: WindowId,
-        frames: Vec<(TabId, ardia_engine::Rect)>,
+        frames: Vec<(TabId, ardia_engine::PageSlot)>,
         holes: Vec<(TabId, ardia_engine::PageHole)>,
     ) {
         let mut recorded = self.recorded.lock();
@@ -2039,6 +2028,10 @@ impl UiHost for MockUiHost {
         #[cfg(test)]
         self.recorded.lock().devtools_sizes.push(_size);
         self.recorded.lock().devtools_layouts.get(&tab_id).copied()
+    }
+
+    fn run_extension_shortcut(&self, tab: &TabId, key: gpui::NativeKey) -> bool {
+        self.record_extension_shortcut(tab, key)
     }
 
     fn take_keyboard_from_page(&self, window: AnyWindowHandle) {
@@ -2284,11 +2277,7 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_new_tab_page(&self, _window_id: &WindowId, tab_id: &TabId) -> Option<String> {
-        let recorded = self.recorded.lock();
-        recorded
-            .extension_new_tab_page
-            .as_ref()
-            .and_then(|_| recorded.extension_new_tab_tabs.get(tab_id).cloned())
+        self.extension_new_tab_page_of(tab_id)
     }
 
     fn opened_new_tab_home(
@@ -2456,6 +2445,7 @@ impl UiHost for MockUiHost {
                     recorded.imports
                 };
                 let mut progress = ImportProgress::new(run, &plan.source_name, stages);
+                progress.source_id.clone_from(&plan.source_id);
                 progress.preparing = plan.profiles.len().max(1);
                 if let Some(first) = progress.stages.first_mut() {
                     first.state = StageState::Running;
@@ -2582,11 +2572,8 @@ impl UiHost for MockUiHost {
         call: crate::settings::data::SettingsCall,
     ) -> crate::settings::data::CallReply {
         let variant = format!("{call:?}");
-        let variant = variant
-            .split(['(', ' ', '{'])
-            .next()
-            .unwrap_or_default()
-            .to_owned();
+        let variant = variant.split(['(', ' ', '{']).next().unwrap_or_default();
+        let can_wait = variant != "Recheck";
         self.record(HostCall::Settings(call));
         let reply = {
             let mut recorded = self.recorded.lock();
@@ -2597,7 +2584,7 @@ impl UiHost for MockUiHost {
             at.map(|at| recorded.settings_replies.remove(at).1)
         };
         let (answer, receiver) = futures::channel::oneshot::channel();
-        if let Some(held) = &mut self.recorded.lock().settings_held {
+        if can_wait && let Some(held) = &mut self.recorded.lock().settings_held {
             held.push(answer);
             return receiver;
         }
@@ -2642,7 +2629,13 @@ impl UiHost for MockUiHost {
             profile: profile_id.clone(),
             request,
         });
-        if request.history {
+        let cleared = {
+            let left = &mut self.recorded.lock().data_clears_to_fail;
+            let fails = *left > 0;
+            *left = left.saturating_sub(1);
+            !fails
+        };
+        if request.history && cleared {
             self.act(Action::ClearHistory {
                 profile: profile_id,
                 since: request.since,
@@ -2650,7 +2643,7 @@ impl UiHost for MockUiHost {
             });
         }
         let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(true);
+        let _ = answer.send(cleared);
         reply
     }
 
@@ -3005,7 +2998,10 @@ mod tests {
             .read(|s| s.active_tab(window.as_str()).map(|t| t.id.clone()))
             .expect("a tab");
         host.send(HostCommand::ZoomStep(tab.clone(), 1));
-        host.send(HostCommand::SetMuted(tab.clone(), true));
+        host.act(Action::SetMuted {
+            tab: tab.clone(),
+            muted: true,
+        });
         host.send(HostCommand::FindInPage {
             tab: tab.clone(),
             query: "ardia".into(),
@@ -3017,7 +3013,7 @@ mod tests {
             (shown.zoom, shown.muted, shown.live.find.count),
             (1.1, true, Some(3))
         );
-        assert_eq!(host.calls().len(), 3);
+        assert_eq!(host.calls().len(), 2);
         host.request_window_close(window.clone());
         assert!(host.store().snapshot().window(window.as_str()).is_none());
     }

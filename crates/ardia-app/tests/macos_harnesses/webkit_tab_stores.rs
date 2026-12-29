@@ -20,6 +20,8 @@ mod macos {
     use ardia_state::windows::WindowKind;
     use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId, WindowId};
     use ardia_ui::UiHost;
+    use ardia_ui::host::HostCommand;
+    use objc2::rc::autoreleasepool;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
 
@@ -30,6 +32,8 @@ mod macos {
     const CHROMIUM: &str = "http://localhost:9/";
     const LIVE_PAGE: &str = "<title>Live</title><script>const load = Number(sessionStorage.load || 0) + 1; sessionStorage.load = load; document.documentElement.dataset.load = load;</script>";
     const LIVE_RETITLES: u32 = 8;
+    const CLICKED_PAGE: &str = "<title>none</title><script>document.title = `opened by ${opener ? opener.document.title : \"nobody\"} as ${name}`;</script>";
+    const GREETING_PAGE: &str = "<title>Waiting</title><script>const greet = (name) => { document.title = `Hello ${name}`; };</script>";
     const SHOP_PAGE: &str = "<title>Shop</title><link rel=\"icon\" href=\"/shop.png\"><script>addEventListener(\"pageshow\", (event) => { if (event.persisted) { document.title = \"Shop again\"; history.pushState({}, \"\", \"/shop/item\"); } });</script>";
 
     struct Harness {
@@ -294,15 +298,27 @@ mod macos {
         page::close(&other);
     }
 
+    fn media_source(run: &mut Run, h: &Harness, engine: PageEngine) -> (TabId, String) {
+        h.app
+            .set_website_engine(CHROMIUM, Some(PageEngine::Chromium));
+        if engine == PageEngine::Chromium {
+            return (h.new_tab(CHROMIUM), CHROMIUM.into());
+        }
+        let base = serve();
+        h.app.set_website_engine(&base, Some(PageEngine::Webkit));
+        let before = format!("{base}/before");
+        let source = format!("{base}/media");
+        let (tab, _) = opened_after_visiting(run, h, &[&before, &source]);
+        (tab, source)
+    }
+
     fn scripted_navigation_recovers_background_webkit_media(
         run: &mut Run,
-        source: &str,
+        engine: PageEngine,
         reload: bool,
     ) {
         let h = Harness::new();
-        h.app
-            .set_website_engine(CHROMIUM, Some(PageEngine::Chromium));
-        let tab = h.new_tab(source);
+        let (tab, source) = media_source(run, &h, engine);
         let old_sink = sink_of(&tab);
         let before = page::generation(&tab);
         let front = h.new_tab(&format!("{SITE}front"));
@@ -316,7 +332,7 @@ mod macos {
         );
 
         let target = if reload {
-            source.to_owned()
+            source.clone()
         } else {
             format!("{SITE}resumed")
         };
@@ -347,7 +363,7 @@ mod macos {
             old_sink(
                 tab.clone(),
                 WebKitEvent::Committed {
-                    url: source.to_owned(),
+                    url: source,
                     finished_pending: false,
                 },
             );
@@ -402,13 +418,11 @@ mod macos {
 
     fn scripted_navigation_recovers_background_chromium_media(
         run: &mut Run,
-        source: &str,
+        engine: PageEngine,
         reload: bool,
     ) {
         let h = Harness::new();
-        h.app
-            .set_website_engine(CHROMIUM, Some(PageEngine::Chromium));
-        let tab = h.new_tab(source);
+        let (tab, source) = media_source(run, &h, engine);
         let front = h.new_tab(&format!("{SITE}front"));
         let original_engine_tab = h.app.engine_tab(&tab);
         h.sleep_background_tab(&tab);
@@ -421,7 +435,7 @@ mod macos {
         );
 
         let chromium = if reload {
-            source.to_owned()
+            source
         } else {
             format!("{CHROMIUM}resumed")
         };
@@ -564,7 +578,9 @@ mod macos {
                         "/opener" => {
                             "<title>opener</title><script>window.open(\"/popup\");</script>"
                         }
+                        "/clicked" => CLICKED_PAGE,
                         "/live" => LIVE_PAGE,
+                        "/greets" => GREETING_PAGE,
                         "/shop" => SHOP_PAGE,
                         _ => "<title>page</title>",
                     };
@@ -634,6 +650,117 @@ mod macos {
             "closing the page answers its waiting pop-up decision instead of leaving it parked",
             page::popup_decisions_waiting() == 0,
         );
+    }
+
+    fn a_clicked_link_moves_its_page_and_leaves_the_next_click_alone(run: &mut Run) {
+        use ardia_app::peek_links::{last_mouse_up, note_mouse_down, note_mouse_up};
+        let now = std::time::Instant::now;
+        for opens_in in ["littleArdia", "peek", "tab"] {
+            let h = Harness::new();
+            let base = serve();
+            let link = format!("{base}/clicked");
+            h.app
+                .set_website_engine(&format!("{base}/"), Some(PageEngine::Webkit));
+            h.act(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("newTabLinksOpenIn", opens_in)
+                    .set("switchToExistingTab", "sameWindow"),
+                from_sync: false,
+            });
+            let shown = (opens_in == "tab").then(|| h.new_tab(&link));
+            let tab = h.new_tab(&format!("{base}/greets"));
+            let ready = until(&h, 15, || title_of(&tab).as_deref() == Some("Waiting"));
+            let before = h.state();
+            note_mouse_down();
+            note_mouse_up(0, now());
+            page::run_bookmarklet(&tab, "javascript:window.open('/clicked', 'kept')");
+            let give_up = now() + Duration::from_secs(5);
+            while page::held_count() == 0 && now() < give_up {
+                run_loop(Duration::from_millis(5));
+            }
+            let held = page::held_count() == 1;
+            note_mouse_down();
+            note_mouse_up(0, now());
+            let second = last_mouse_up();
+            let opened = held && until(&h, 5, || page::held_count() == 0);
+            run.check(
+                &format!("{opens_in}: a click made while a link opens isn't used up by it"),
+                ready && opened && last_mouse_up() == second,
+            );
+            let state = h.state();
+            let mut made = state.tabs.values();
+            let made = made.find(|t| !before.tabs.contains_key(t.id.as_str()));
+            if let Some(shown) = &shown {
+                let front = state.active_tab(h.window().as_str());
+                run.check(
+                    "tab: the link switches to the tab that already shows it",
+                    opened && made.is_none() && front.is_some_and(|t| t.id == *shown),
+                );
+            } else {
+                let titled = |t: &ardia_state::tabs::Tab| {
+                    let title = "opened by Waiting as kept";
+                    until(&h, 10, || title_of(&t.id).as_deref() == Some(title))
+                };
+                let kind = |t: &ardia_state::tabs::Tab| {
+                    state.window(t.window_id.as_str()).map(|window| window.kind)
+                };
+                let little = opens_in == "littleArdia";
+                run.check(
+                    &format!("{opens_in}: the page the link opened arrives, not a fresh one"),
+                    made.is_some_and(|t| {
+                        t.url == link
+                            && t.profile_id == before.tabs[&tab].profile_id
+                            && t.live.peek != little
+                            && (kind(t) == Some(WindowKind::LittleArdia)) == little
+                            && titled(t)
+                    }),
+                );
+            }
+            for id in made.map(|t| &t.id).into_iter().chain(&shown).chain([&tab]) {
+                page::close(id);
+            }
+        }
+    }
+
+    fn a_bookmarklet_runs_in_a_webkit_pages_own_world(run: &mut Run) {
+        let h = Harness::new();
+        let base = serve();
+        h.app
+            .set_website_engine(&format!("{base}/"), Some(PageEngine::Webkit));
+        let tab = h.new_tab(&format!("{base}/greets"));
+        let titled = |title: &str| until(&h, 5, || title_of(&tab).as_deref() == Some(title));
+        let open = |bookmarklet: &str| {
+            h.app.send(ardia_ui::host::HostCommand::RunBookmarklet(
+                tab.clone(),
+                bookmarklet.to_owned(),
+            ));
+            h.pump();
+        };
+        run.check(
+            "the greeting page opens in WebKit",
+            titled("Waiting") && page::has(&tab),
+        );
+        open("javascript:greet(%22there%22)");
+        run.check(
+            "a bookmarklet calls the WebKit page's own function",
+            titled("Hello there"),
+        );
+        let counting =
+            "javascript:const n = (window.runs || 0) + 1; window.runs = n; greet(n) // counts";
+        open(counting);
+        let first = titled("Hello 1");
+        open(counting);
+        run.check(
+            "a bookmarklet with its own const and a comment at its end runs again on the same page",
+            first && titled("Hello 2"),
+        );
+        open("javascript:missing.call()");
+        open("javascript:greet(%22again%22)");
+        run.check(
+            "a bookmarklet that fails doesn't keep the next one from running",
+            titled("Hello again"),
+        );
+        page::close(&tab);
     }
 
     fn a_private_tab_closed_right_after_loading_writes_no_tab_history(run: &mut Run) {
@@ -732,6 +859,93 @@ mod macos {
             reloaded && visits() == Some(2),
         );
         page::close(&tab);
+    }
+
+    fn the_control_socket_steers_a_webkit_page_as_the_toolbar_does(run: &mut Run) {
+        let h = Harness::new();
+        let base = serve();
+        h.app
+            .set_website_engine(&format!("{base}/"), Some(PageEngine::Webkit));
+        let tab = h.new_tab(&format!("{base}/live"));
+        let titled = |title: &str| until(&h, 15, || title_of(&tab).as_deref() == Some(title));
+        let ask = |method: &str, mut params: serde_json::Value| {
+            params["tab"] = serde_json::json!(tab.as_str());
+            let answer = h.app.answer_control(method, &params);
+            if let Err(problem) = &answer {
+                eprintln!("     {method}: {problem:?}");
+            }
+            h.pump();
+            answer.is_ok()
+        };
+        let loads_again = |start: &dyn Fn() -> bool| {
+            let before = page::document_count(&tab);
+            start() && until(&h, 15, || page::document_count(&tab) > before)
+        };
+        run.check("a page opens in WebKit", titled("Live") && page::has(&tab));
+        run.check(
+            "the toolbar's reload loads the WebKit page again",
+            loads_again(&|| {
+                h.app.send(HostCommand::Reload(tab.clone(), false));
+                true
+            }),
+        );
+        run.check(
+            "tabs.reload loads the WebKit page again",
+            loads_again(&|| ask("tabs.reload", serde_json::json!({}))),
+        );
+        run.check(
+            "tabs.reload with bypassCache loads the WebKit page again",
+            loads_again(&|| ask("tabs.reload", serde_json::json!({ "bypassCache": true }))),
+        );
+        let second = format!("{base}/second");
+        let went = ask("tabs.navigate", serde_json::json!({ "url": second }));
+        let can = |back: bool| {
+            until(&h, 15, || {
+                h.state().tab(tab.as_str()).is_some_and(|tab| {
+                    if back {
+                        tab.live.can_go_back
+                    } else {
+                        tab.live.can_go_forward
+                    }
+                })
+            })
+        };
+        run.check(
+            "tabs.navigate loads another page in the WebKit tab",
+            went && titled("page") && page::has(&tab),
+        );
+        run.check(
+            "tabs.back returns to the WebKit page before",
+            can(true) && ask("tabs.back", serde_json::json!({})) && titled("Live"),
+        );
+        run.check(
+            "tabs.forward goes to the WebKit page after",
+            can(false) && ask("tabs.forward", serde_json::json!({})) && titled("page"),
+        );
+        let listed_live = || {
+            let rows = h
+                .app
+                .answer_control("list_tabs", &serde_json::json!({}))
+                .ok()?;
+            let row = rows
+                .as_array()?
+                .iter()
+                .find(|row| row["id"] == tab.as_str())?;
+            row["live"].as_bool()
+        };
+        run.check(
+            "the tab list calls an open WebKit page live",
+            listed_live() == Some(true),
+        );
+        let front = h.new_tab(&format!("{base}/front"));
+        h.sleep_background_tab(&tab);
+        run.check(
+            "an unloaded WebKit tab isn't live, and tabs.reload says it has no page",
+            !page::has(&tab)
+                && listed_live() == Some(false)
+                && !ask("tabs.reload", serde_json::json!({})),
+        );
+        page::close(&front);
     }
 
     fn an_in_page_visit_after_back_from_the_cache_keeps_the_sites_icon(run: &mut Run) {
@@ -965,6 +1179,7 @@ mod macos {
                 held: held.clone(),
                 url: popup_url,
                 background: false,
+                click: None,
             },
         );
         h.pump();
@@ -1039,6 +1254,104 @@ mod macos {
         }
     }
 
+    fn removed(profile: &str) -> bool {
+        let mut answer = page::remove_stores(vec![profile.to_owned()]);
+        let give_up = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < give_up {
+            if let Ok(Some(left)) = answer.try_recv() {
+                return left.is_empty();
+            }
+            run_loop(Duration::from_millis(20));
+        }
+        false
+    }
+
+    fn saved_stores() -> Vec<String> {
+        let found = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let answer = found.clone();
+        let listed = block2::RcBlock::new(
+            move |ids: std::ptr::NonNull<objc2_foundation::NSArray<objc2_foundation::NSUUID>>| {
+                let ids = unsafe { ids.as_ref() };
+                answer.replace(Some(
+                    ids.iter().map(|id| id.UUIDString().to_string()).collect(),
+                ));
+            },
+        );
+        let _: () = unsafe {
+            msg_send![class!(WKWebsiteDataStore), fetchAllDataStoreIdentifiers: &*listed]
+        };
+        let give_up = std::time::Instant::now() + Duration::from_secs(10);
+        while found.borrow().is_none() && std::time::Instant::now() < give_up {
+            run_loop(Duration::from_millis(20));
+        }
+        found.take().expect("WebKit's stores")
+    }
+
+    fn settles(h: &Harness, seconds: u64, done: impl Fn() -> bool) -> bool {
+        let give_up = std::time::Instant::now() + Duration::from_secs(seconds);
+        loop {
+            let ended = autoreleasepool(|_| {
+                run_loop(Duration::from_millis(50));
+                h.pump();
+                done()
+            });
+            if ended || std::time::Instant::now() >= give_up {
+                return ended;
+            }
+        }
+    }
+
+    fn deleting_a_profile_removes_its_webkit_store(run: &mut Run, held: bool) {
+        let h = Harness::new();
+        h.engine
+            .set_service_handler("ac_profile_data_delete", |_, _| {
+                Ok(serde_json::json!({ "deleted": true }))
+            });
+        let work = h.profile("Work");
+        let key = h.state().engine_profile(&work);
+        let (id, web) = autoreleasepool(|_| {
+            let base = serve();
+            h.app.set_website_engine(&base, Some(PageEngine::Webkit));
+            let tab = NewTab {
+                url: Some(format!("{base}/live")),
+                profile: Some(work.clone()),
+                ..NewTab::default()
+            };
+            let window = h.window();
+            let tab = h.act(Action::NewTab { window, tab }).tab.expect("tab");
+            settles(&h, 15, || title_of(&tab).as_deref() == Some("Live"));
+            let web = page::web_of(&tab).expect("a page");
+            let id = unsafe { web.configuration().websiteDataStore().identifier() };
+            let id = id.expect("a saved store").UUIDString().to_string();
+            (id, held.then_some(web))
+        });
+        let saved = || saved_stores().contains(&id);
+        run.check("a WebKit page saves its data on disk", saved());
+        let says_later = || {
+            h.state().windows.values().any(|window| {
+                let mut toasts = window.chrome.toasts.iter();
+                toasts.any(|toast| toast.message.contains("when you restart Ardia"))
+            })
+        };
+        autoreleasepool(|_| h.act(Action::DeleteProfile { profile: work }));
+        if held {
+            settles(&h, 15, says_later);
+            run.check(
+                "a store that is still open stays, and Ardia says its data goes at the next launch",
+                says_later() && saved(),
+            );
+            drop(web);
+            settles(&h, 10, || removed(&key));
+            run.check("it can be removed once it is let go", !saved());
+        } else {
+            settles(&h, 15, || !saved() || says_later());
+            run.check(
+                "deleting a profile removes the data its WebKit pages left",
+                !saved() && !says_later(),
+            );
+        }
+    }
+
     pub fn run() -> i32 {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -1048,22 +1361,39 @@ mod macos {
             failures: Vec::new(),
             passed: 0,
         };
+        run.check(
+            "asking to remove a store before anything used WebKit is safe",
+            removed("never-made"),
+        );
+        deleting_a_profile_removes_its_webkit_store(&mut run, false);
+        deleting_a_profile_removes_its_webkit_store(&mut run, true);
         a_moved_tab_reopens_in_the_new_profiles_store(&mut run);
         an_unloaded_pinned_tab_closes_its_page_and_reopens_at_its_pinned_url(&mut run);
         an_audible_pinned_webkit_tab_retires_when_closed(&mut run);
-        scripted_navigation_recovers_background_webkit_media(&mut run, SITE, false);
-        scripted_navigation_recovers_background_webkit_media(&mut run, CHROMIUM, false);
-        scripted_navigation_recovers_background_webkit_media(&mut run, SITE, true);
-        scripted_navigation_recovers_background_chromium_media(&mut run, SITE, false);
-        scripted_navigation_recovers_background_chromium_media(&mut run, CHROMIUM, false);
-        scripted_navigation_recovers_background_chromium_media(&mut run, CHROMIUM, true);
+        scripted_navigation_recovers_background_webkit_media(&mut run, PageEngine::Webkit, false);
+        scripted_navigation_recovers_background_webkit_media(&mut run, PageEngine::Chromium, false);
+        scripted_navigation_recovers_background_webkit_media(&mut run, PageEngine::Webkit, true);
+        scripted_navigation_recovers_background_chromium_media(&mut run, PageEngine::Webkit, false);
+        scripted_navigation_recovers_background_chromium_media(
+            &mut run,
+            PageEngine::Chromium,
+            false,
+        );
+        scripted_navigation_recovers_background_chromium_media(
+            &mut run,
+            PageEngine::Chromium,
+            true,
+        );
         an_event_from_the_page_before_a_move_is_not_applied_after_it(&mut run);
         a_popup_held_in_another_profiles_store_opens_fresh_in_the_tabs_store(&mut run);
         a_close_the_webkit_page_queued_before_a_switch_to_chromium_leaves_the_tab_open(&mut run);
         a_closing_page_answers_its_waiting_popup_decision(&mut run);
+        a_clicked_link_moves_its_page_and_leaves_the_next_click_alone(&mut run);
+        a_bookmarklet_runs_in_a_webkit_pages_own_world(&mut run);
         a_private_tab_closed_right_after_loading_writes_no_tab_history(&mut run);
         a_webkit_page_that_retitles_itself_keeps_one_history_visit_per_load(&mut run);
         an_in_page_visit_after_back_from_the_cache_keeps_the_sites_icon(&mut run);
+        the_control_socket_steers_a_webkit_page_as_the_toolbar_does(&mut run);
         a_reopened_webkit_tab_walks_back_through_the_pages_it_had(&mut run);
         back_walks_the_pages_visited_in_webkit_once_across_an_engine_switch(&mut run);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());

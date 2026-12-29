@@ -7,6 +7,7 @@
 #import "ArdiaCore.h"
 #import "answers.h"
 #import "code_range.h"
+#import "keyboard_holder.h"
 #import "link_event.h"
 #import "bridge.h"
 #import "pip/ACPiPHost.h"
@@ -717,8 +718,25 @@ void SetAppDelegateAskingHost(id app, SEL cmd, id delegate) {
     NSLog(@"[ardia-engine] the new app delegate couldn't be made to ask Ardia before a system quit");
 }
 
+IMP gTerminate = nullptr;
+
+void TerminateReportingRepeats(id app, SEL cmd, id sender) {
+  const uint64_t asks = gTerminateAsks;
+  reinterpret_cast<void (*)(id, SEL, id)>(gTerminate)(app, cmd, sender);
+  if (gTerminateAsks == asks) Emit(@{@"event" : @"menuCommand", @"command" : @"terminateRepeated"});
+}
+
+void InstallTerminateHook() {
+  if (!NSApp || gTerminate) return;
+  Class app = [NSApp class];
+  const SEL cmd = @selector(terminate:);
+  gTerminate = class_getMethodImplementation(app, cmd);
+  class_replaceMethod(app, cmd, reinterpret_cast<IMP>(TerminateReportingRepeats), "v@:@");
+}
+
 bool AskBeforeTerminating() {
   InstallReplyToTerminateHook();
+  InstallTerminateHook();
   if (!gSetAppDelegate) {
     Class app = [NSApp class];
     gSetAppDelegate = class_getMethodImplementation(app, @selector(setDelegate:));
@@ -1316,6 +1334,11 @@ void StyleBrowserWindow(NSWindow *window) {
   window.tabbingMode = NSWindowTabbingModeDisallowed;
 }
 
+NSRect AtLeastSmallest(NSRect asked) {
+  const CGFloat height = MAX(NSHeight(asked), 400);
+  return NSMakeRect(NSMinX(asked), NSMaxY(asked) - height, MAX(NSWidth(asked), 500), height);
+}
+
 ArdiaCoreWindow *MakeWindow(NSRect rect) {
   Class windowClass = WindowClass();
   if (!windowClass) return nil;
@@ -1440,9 +1463,9 @@ bool Listening() {
   Emit(@{@"event" : @"quitCancelled"});
 }
 
-- (ArdiaCoreWindow *)engineWindowForNewBrowserOfProfile:(ArdiaCoreProfile *)profile type:(NSString *)type {
+- (ArdiaCoreWindow *)engineWindowForNewBrowserOfProfile:(ArdiaCoreProfile *)profile type:(NSString *)type frame:(NSRect)frame {
   const uint64_t profileId = ProfileIdent(profile);
-  const uint64_t answer = Hosted() && gHost.new_window ? gHost.new_window(gHost.context, profileId, type.UTF8String ?: "") : 0;
+  const uint64_t answer = Hosted() && gHost.new_window ? gHost.new_window(gHost.context, profileId, type.UTF8String ?: "", !NSIsEmptyRect(frame)) : 0;
   if (!answer && [type isEqualToString:@"app"] && Hosted()) {
     NSWindow *opener = nil;
     for (ArdiaCoreWindow *core in [Windows() liveObjects]) {
@@ -1460,7 +1483,14 @@ bool Listening() {
   }
   ArdiaCoreWindow *window = MakeWindow(NSMakeRect(0, 0, 1360, 860));
   if (!window) return nil;
-  Emit(@{@"event" : @"windowCreatedByEngine", @"window" : @(WindowIdent(window)), @"profile" : @(profileId), @"kind" : type ?: @""});
+  NSMutableDictionary *made =
+      [@{@"event" : @"windowCreatedByEngine", @"window" : @(WindowIdent(window)), @"profile" : @(profileId), @"kind" : type ?: @""} mutableCopy];
+  if (!NSIsEmptyRect(frame)) {
+    const NSRect asked = AtLeastSmallest(frame);
+    [window.window setFrame:asked display:NO];
+    made[@"frame"] = @{@"x" : @(asked.origin.x), @"y" : @(asked.origin.y), @"width" : @(asked.size.width), @"height" : @(asked.size.height)};
+  }
+  Emit(made);
   return window;
 }
 
@@ -1580,6 +1610,10 @@ static constexpr int64_t kEarlyRevealUnclaimedAfterMs = 500;
 + (BOOL)gpui_v1_cancelIfPending:(NSView *)container token:(NSObject *)token;
 @end
 
+@protocol ABPageFit
++ (void)gpui_v1_fitPage:(NSView *)page;
+@end
+
 @interface ABPendingReveal : NSObject
 @property(nonatomic, weak) NSView *container;
 @property(nonatomic, strong) NSObject *token;
@@ -1608,6 +1642,12 @@ static Class<ABPendingNativeViewContainers> PendingContainers() {
       ![container respondsToSelector:@selector(gpui_v1_cancelIfPending:token:)])
     return nil;
   return (Class<ABPendingNativeViewContainers>)container;
+}
+
+static void FitNewPageView(ArdiaCoreTab *tab) {
+  Class container = GpuiContainerClass();
+  NSView *page = tab.view;
+  if (page && [container respondsToSelector:@selector(gpui_v1_fitPage:)]) [(Class<ABPageFit>)container gpui_v1_fitPage:page];
 }
 
 static NSMapTable<ArdiaCoreTab *, ABPendingReveal *> *PendingReveals() {
@@ -1896,6 +1936,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tabDidCommitDocument:(ArdiaCoreTab *)tab {
+  FitNewPageView(tab);
   ACPageDocumentCommitted(tab);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
@@ -2041,6 +2082,10 @@ static uint64_t OwnerWindowIdent(ArdiaCoreTab *tab) {
 
 - (void)tabBecameResponsive:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"responsive", @"tab" : @(TabIdent(tab))});
+}
+
+- (void)tabDidShowQuestion:(ArdiaCoreTab *)tab {
+  Emit(@{@"event" : @"questionShown", @"tab" : @(TabIdent(tab))});
 }
 
 - (void)tab:(ArdiaCoreTab *)tab didChangeMediaAccess:(NSDictionary<NSString *, NSNumber *> *)access {
@@ -2420,7 +2465,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
     if (opener.visible && opener.level >= NSFloatingWindowLevel)
       [window orderWindow:NSWindowAbove relativeTo:opener.windowNumber];
   } else {
-    [window makeKeyAndOrderFront:nil];
+    ardia_keyboard::ShowInFront(window);
   }
   [_tab focus];
   for (NSDictionary *request in early) [self askExternalApp:request];
@@ -2809,7 +2854,10 @@ NSDictionary<NSString *, WindowOp> *WindowOps() {
         return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground") container:container]));
       },
       @"openExtensionView" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
-        ArdiaCoreTab *tab = [window openExtensionView:Str(a, @"url") profile:NeedProfile(a, @"profile") kind:Str(a, @"kind")];
+        ArdiaCoreTab *tab = [window openExtensionView:Str(a, @"url")
+                                              profile:NeedProfile(a, @"profile")
+                                                 kind:Str(a, @"kind")
+                                              request:(int)OptNum(a, @"request", 0)];
         return tab ? @(TabIdent(tab)) : nil;
       },
       @"restoreTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
@@ -2927,6 +2975,15 @@ NSDictionary<NSString *, TabOp> *TabOps() {
       @"focus" : TAB_VOID([tab focus]),
       @"close" : TAB_VOID([tab close]),
       @"closeNow" : TAB_VOID([tab closeNow]),
+      @"endSilentPage" : TAB_VOID([tab endSilentPageForDocument:Int(a, @"document")]),
+      @"closeAgreed" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
+        if ([tab respondsToSelector:@selector(closeNowLeavingDocument:)]) {
+          [tab closeNowLeavingDocument:Int(a, @"document")];
+        } else {
+          [tab closeNow];
+        }
+        return nil;
+      },
       @"find" : TAB_VOID([tab find:Str(a, @"text") forward:Flag(a, @"forward")]),
       @"stopFinding" : TAB_VOID([tab stopFinding]),
       @"setMuted" : TAB_VOID(tab.muted = Flag(a, @"muted")),
@@ -3259,12 +3316,6 @@ extern "C" ArdiaBridgeStatus ardia_bridge_profile_async(uint64_t profileId, cons
                             if (offTheRecord) [done finish:@{@"profile" : @(HeldProfileIdent(offTheRecord))}];
                             else [done fail:error ?: @"the private profile didn't open"];
                           }];
-    } else if ([op isEqualToString:@"clearBrowsingData"]) {
-      id since = args[@"sinceMs"];
-      NSDate *date = [since isKindOfClass:NSNumber.class] ? [NSDate dateWithTimeIntervalSince1970:[since doubleValue] / 1000] : nil;
-      [profile clearBrowsingData:Strings(args, @"types")
-                           since:date
-                      completion:^{ [done finish:@{}]; }];
     } else if ([op isEqualToString:@"container_clear"]) {
       [profile clearContainer:Str(args, @"container")
                         types:Strings(args, @"types")
@@ -4168,6 +4219,36 @@ extern "C" ArdiaBridgeStatus ardia_bridge_menu_install(const char *json) {
   });
 }
 
+namespace {
+
+NSMenu *SubmenuTitled(NSMenu *menu, NSString *title) {
+  for (NSMenuItem *item in menu.itemArray)
+    if (item.submenu && [item.title isEqual:title]) return item.submenu;
+  return nil;
+}
+
+void SetEnabled(NSMenu *menu, NSDictionary *change, bool every, bool enabled) {
+  for (NSMenuItem *item in menu.itemArray) {
+    if (every && item.submenu) SetEnabled(item.submenu, change, every, enabled);
+    NSDictionary *command = item.target == MenuTarget() && [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil;
+    if ([command[@"command"] isEqual:change[@"command"]] && (every || [command[@"arg"] isEqual:change[@"arg"]])) item.enabled = enabled;
+  }
+}
+
+}
+
+extern "C" ArdiaBridgeStatus ardia_bridge_menu_set_enabled(const char *json) {
+  return Guarded([&]() -> ArdiaBridgeStatus {
+    if (!NSApp) return ARDIA_BRIDGE_NOT_STARTED;
+    for (NSDictionary *change in List(Parse(json), @"items")) {
+      NSMenu *menu = NSApp.mainMenu;
+      for (NSString *title in List(change, @"menu")) menu = SubmenuTitled(menu, title);
+      SetEnabled(menu, change, Flag(change, @"every"), Flag(change, @"enabled"));
+    }
+    return ARDIA_BRIDGE_OK;
+  });
+}
+
 namespace app_delegate {
 
 NSMenu *gDockMenu = nil;
@@ -4208,7 +4289,7 @@ void Install() {
          ^BOOL(id, NSApplication *, NSUserActivity *activity, id) {
            NSURL *page = activity.webpageURL;
            if (![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] || !OnTheWeb(page)) return NO;
-           Emit(@{@"event" : @"continueActivity", @"url" : page.absoluteString});
+           Emit(@{@"event" : @"continueActivity", @"url" : page.absoluteString, @"pointer" : ardia_links::Pointer(NSEvent.mouseLocation)});
            return YES;
          });
 }
@@ -4734,6 +4815,7 @@ NSArray<NSString *> *DocumentURLs(NSAppleEventDescriptor *event) {
 - (void)open:(NSArray<NSString *> *)urls from:(NSAppleEventDescriptor *)event {
   NSMutableDictionary *opened = [@{@"event" : @"openUrls", @"urls" : urls} mutableCopy];
   if (ardia_links::OpenedInBackground(event, NSApp.active)) opened[@"focus"] = @NO;
+  opened[@"pointer"] = ardia_links::Pointer(NSEvent.mouseLocation);
   pid_t pid = 0;
   NSData *token = [event attributeDescriptorForKeyword:keySenderAuditTokenAttr].data;
   if (token.length == sizeof(audit_token_t)) {
@@ -4789,16 +4871,14 @@ extern "C" ArdiaBridgeStatus ardia_bridge_set_handoff(void *window, const char *
     NSURL *page = link ? [NSURL URLWithString:link] : nil;
     NSString *scheme = page.scheme.lowercaseString;
     const bool web = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
-    if (!web || Background()) {
-      [target.userActivity invalidate];
-      target.userActivity = nil;
-      return ARDIA_BRIDGE_OK;
-    }
-    if ([target.userActivity.webpageURL isEqual:page]) {
+    const bool offer = web && !Background();
+    if (offer && [target.userActivity.webpageURL isEqual:page]) {
       target.userActivity.title = Text(title);
       return ARDIA_BRIDGE_OK;
     }
     [target.userActivity invalidate];
+    target.userActivity = nil;
+    if (!offer) return ARDIA_BRIDGE_OK;
     NSUserActivity *activity = [[NSUserActivity alloc] initWithActivityType:NSUserActivityTypeBrowsingWeb];
     activity.webpageURL = page;
     activity.title = Text(title);
@@ -4887,6 +4967,7 @@ extern "C" uint64_t ardia_bridge_hosted_window_count(void) {
 
 @interface ABTestPopupTab : NSObject
 @property(nonatomic, weak) id delegate;
+@property(nonatomic, readonly) NSView *view;
 @property(nonatomic) BOOL loading;
 @end
 
@@ -5059,4 +5140,12 @@ extern "C" bool ardia_bridge_test_lost_panel_sessions(char **out_error) {
     if (problem && out_error) *out_error = strdup(problem);
     return !problem;
   }
+}
+
+extern "C" void ardia_bridge_show_in_front_with_keyboard(void *window) {
+  if (window) ardia_keyboard::ShowInFront((__bridge NSWindow *)window);
+}
+
+extern "C" void ardia_bridge_give_keyboard(void *window) {
+  if (window) ardia_keyboard::Give((__bridge NSWindow *)window);
 }

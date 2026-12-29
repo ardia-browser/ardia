@@ -48,10 +48,12 @@ pub enum SystemQuit {
     Asking {
         attempt: EngineAttempt,
         app: Option<u64>,
+        series: u64,
     },
     Saving {
         attempt: EngineAttempt,
         app: u64,
+        series: u64,
     },
     Answered {
         attempt: EngineAttempt,
@@ -67,6 +69,13 @@ pub enum OnRequest {
     Replay,
     AnswerYes,
     Ask { superseded: Option<u64> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OnSaved {
+    Answer(EngineAttempt),
+    Cancelled(Ended),
+    AlreadyOver,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,7 +103,20 @@ impl SystemQuit {
         matches!(self, Self::Saving { app, .. } if *app == id)
     }
 
-    pub fn requested(&mut self, attempt: EngineAttempt) -> OnRequest {
+    pub fn held_series(&self) -> Option<u64> {
+        match self {
+            Self::Asking { series, .. } | Self::Saving { series, .. } => Some(*series),
+            _ => None,
+        }
+    }
+
+    pub fn repeated_as(&mut self, newest: EngineAttempt) {
+        if let Self::Asking { attempt, .. } | Self::Saving { attempt, .. } = self {
+            *attempt = newest;
+        }
+    }
+
+    pub fn requested(&mut self, attempt: EngineAttempt, series: u64) -> OnRequest {
         if self.attempt() == Some(&attempt) {
             return OnRequest::Replay;
         }
@@ -111,11 +133,19 @@ impl SystemQuit {
             }
             Self::Asking { app, .. } => {
                 let superseded = *app;
-                *self = Self::Asking { attempt, app: None };
+                *self = Self::Asking {
+                    attempt,
+                    app: None,
+                    series,
+                };
                 OnRequest::Ask { superseded }
             }
             Self::Idle | Self::Answered { .. } => {
-                *self = Self::Asking { attempt, app: None };
+                *self = Self::Asking {
+                    attempt,
+                    app: None,
+                    series,
+                };
                 OnRequest::Ask { superseded: None }
             }
         }
@@ -134,12 +164,14 @@ impl SystemQuit {
             Self::Asking {
                 attempt,
                 app: Some(open),
+                series,
             } if *open == id => {
                 let attempt = attempt.clone();
                 *self = if quit {
                     Self::Saving {
                         attempt: attempt.clone(),
                         app: id,
+                        series: *series,
                     }
                 } else {
                     Self::Answered {
@@ -153,19 +185,18 @@ impl SystemQuit {
         }
     }
 
-    pub fn saved(&mut self, id: u64) -> Option<EngineAttempt> {
-        let Self::Saving { attempt, app } = self else {
-            return None;
-        };
-        if *app != id {
-            return None;
+    pub fn saved(&mut self, id: u64, repeated_as: Option<&EngineAttempt>) -> OnSaved {
+        if !self.is_saving_for(id) {
+            return OnSaved::AlreadyOver;
         }
-        let attempt = attempt.clone();
+        let Some(newest) = repeated_as else {
+            return OnSaved::Cancelled(self.cancelled());
+        };
         *self = Self::Answered {
-            attempt: attempt.clone(),
+            attempt: newest.clone(),
             quit: true,
         };
-        Some(attempt)
+        OnSaved::Answer(newest.clone())
     }
 
     pub fn answer_refused(&mut self) -> Ended {
@@ -271,11 +302,16 @@ impl SystemQuit {
     pub fn engine_holds(&mut self, open: Option<&EngineAttempt>) -> Ended {
         let stale = match self {
             Self::Asking { attempt, .. }
-            | Self::Saving { attempt, .. }
             | Self::Answered {
                 attempt,
                 quit: false,
             } => open != Some(&*attempt),
+            Self::Saving { attempt, .. } => {
+                if let Some(newest) = open {
+                    *attempt = newest.clone();
+                }
+                open.is_none()
+            }
             _ => false,
         };
         if stale {
@@ -324,9 +360,9 @@ mod tests {
     #[test]
     fn a_question_answers_only_the_attempt_it_was_asked_for() {
         let mut quit = SystemQuit::default();
-        assert_eq!(quit.requested(ONE), OnRequest::Ask { superseded: None });
+        assert_eq!(quit.requested(ONE, 1), OnRequest::Ask { superseded: None });
         quit.bind_app(10);
-        assert_eq!(quit.requested(ONE), OnRequest::Replay);
+        assert_eq!(quit.requested(ONE, 1), OnRequest::Replay);
         assert_eq!(
             quit.unanswered(&ONE),
             Ended {
@@ -334,7 +370,7 @@ mod tests {
                 leave_shutdown: false
             }
         );
-        assert_eq!(quit.requested(TWO), OnRequest::Ask { superseded: None });
+        assert_eq!(quit.requested(TWO, 1), OnRequest::Ask { superseded: None });
         quit.bind_app(11);
         assert_eq!(
             quit.app_decided(10, true),
@@ -347,7 +383,7 @@ mod tests {
     #[test]
     fn a_notice_naming_one_unnumbered_quit_never_ends_another() {
         let mut quit = SystemQuit::default();
-        quit.requested(EngineAttempt::Unnumbered { request: 2 });
+        quit.requested(EngineAttempt::Unnumbered { request: 2 }, 1);
         quit.bind_app(1);
         quit.unanswered(&EngineAttempt::Unnumbered { request: 1 });
         assert!(
@@ -361,7 +397,7 @@ mod tests {
     #[test]
     fn a_numbered_answer_never_resolves_an_unnumbered_attempt() {
         let mut quit = SystemQuit::default();
-        quit.requested(ONE);
+        quit.requested(ONE, 1);
         quit.bind_app(1);
         quit.unanswered(&TWO);
         assert!(quit.is_held(), "another attempt's notice changes nothing");
@@ -371,14 +407,48 @@ mod tests {
             SystemQuit::Idle,
             "a legacy notice ends whatever is open"
         );
-        quit.requested(EngineAttempt::Unnumbered { request: 5 });
-        assert_eq!(quit.requested(ONE), OnRequest::Ask { superseded: None });
+        quit.requested(EngineAttempt::Unnumbered { request: 5 }, 1);
+        assert_eq!(quit.requested(ONE, 1), OnRequest::Ask { superseded: None });
+    }
+
+    #[test]
+    fn a_finished_save_answers_the_newest_repeat_and_ends_without_one() {
+        let saving = || {
+            let mut quit = SystemQuit::default();
+            quit.requested(ONE, 1);
+            quit.bind_app(7);
+            assert_eq!(quit.app_decided(7, true), Some(ONE));
+            quit
+        };
+        let over = Ended {
+            app: None,
+            leave_shutdown: true,
+        };
+        for newest in [ONE, TWO] {
+            let mut quit = saving();
+            assert_eq!(quit.saved(8, Some(&newest)), OnSaved::AlreadyOver);
+            let answer = OnSaved::Answer(newest.clone());
+            assert_eq!(quit.saved(7, Some(&newest)), answer);
+            assert_eq!(quit.requested(newest.clone(), 1), OnRequest::Replay);
+            assert_eq!(quit.saved(7, Some(&newest)), OnSaved::AlreadyOver);
+
+            let mut quit = saving();
+            assert_eq!(quit.engine_holds(Some(&newest)), Ended::default());
+            assert_eq!(quit.attempt(), Some(&newest));
+            assert!(quit.is_saving_for(7));
+        }
+        let mut quit = saving();
+        assert_eq!(quit.saved(7, None), OnSaved::Cancelled(over));
+        assert_eq!(quit, SystemQuit::Idle);
+        let mut quit = saving();
+        assert_eq!(quit.engine_holds(None), over);
+        assert_eq!(quit.requested(TWO, 1), OnRequest::Ask { superseded: None });
     }
 
     #[test]
     fn a_resync_drops_a_question_the_engine_no_longer_holds() {
         let mut quit = SystemQuit::default();
-        quit.requested(ONE);
+        quit.requested(ONE, 1);
         quit.bind_app(4);
         assert_eq!(quit.engine_holds(Some(&ONE)), Ended::default());
         assert_eq!(
@@ -389,10 +459,10 @@ mod tests {
             }
         );
         assert_eq!(quit, SystemQuit::Idle);
-        quit.requested(TWO);
+        quit.requested(TWO, 1);
         quit.bind_app(5);
         quit.app_decided(5, true);
-        quit.saved(5);
+        assert_eq!(quit.saved(5, Some(&TWO)), OnSaved::Answer(TWO));
         assert_eq!(
             quit.engine_holds(None),
             Ended::default(),
@@ -439,7 +509,7 @@ mod tests {
                 Step::Asked(number) => {
                     let attempt = EngineAttempt::Numbered(number);
                     let replay = quit.attempt() == Some(&attempt);
-                    let outcome = quit.requested(attempt);
+                    let outcome = quit.requested(attempt, 1);
                     if replay {
                         assert_eq!(outcome, OnRequest::Replay, "{order:?}");
                         continue;
@@ -515,11 +585,16 @@ mod tests {
                 }
                 Step::Saved => {
                     let open = quit.attempt().cloned();
-                    assert_eq!(quit.saved(next_app + 1), None, "{order:?}");
-                    let answered = quit.saved(saving.unwrap_or(next_app));
+                    assert_eq!(
+                        quit.saved(next_app + 1, open.as_ref()),
+                        OnSaved::AlreadyOver,
+                        "{order:?}"
+                    );
+                    let answered = quit.saved(saving.unwrap_or(next_app), open.as_ref());
                     assert_eq!(
                         answered,
-                        open.filter(|_| saving.is_some()),
+                        open.filter(|_| saving.is_some())
+                            .map_or(OnSaved::AlreadyOver, OnSaved::Answer),
                         "{order:?}: a save answers the newest request, and only while the quit it ran for is open"
                     );
                     committed |= saving.take().is_some();

@@ -143,6 +143,10 @@ pub(crate) fn app_active() -> bool {
     true
 }
 
+pub(crate) fn ardia_or_its_web_app_in_front() -> bool {
+    true
+}
+
 pub(crate) use crate::system_setup::background::{
     apply as apply_onboarding_system, probed as onboarding_system,
 };
@@ -162,6 +166,10 @@ pub(crate) fn window_sight(
     _: &gpui::Window,
 ) -> ardia_ui::window::lost_screen::Sighting {
     Default::default()
+}
+
+pub(crate) fn space_switches() -> u64 {
+    0
 }
 
 pub(crate) fn settings_pane_shown(_: Option<&'static str>) {}

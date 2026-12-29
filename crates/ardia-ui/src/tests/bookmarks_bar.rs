@@ -234,30 +234,38 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
             SettingsPatch::new()
                 .set("tabLayout", tabs)
                 .set("addressBar", address)
-                .set("pageFrame", 6),
+                .set("pageFrame", 1),
         );
         browser.redraw(cx);
         let bar = browser.drawn(cx, "bookmarks-bar");
         let card = browser.drawn(cx, "content-card");
         assert_eq!(bar.top() == card.top(), exposed);
-        let radius = browser.view(cx, |view| view.layout.unwrap().frame.radius);
+        let radius = browser.view(cx, |view| view.layout.unwrap().page_corner_radius());
         assert!(radius > 0.0);
         cx.in_window(browser.handle.into(), |_, window, _| {
             let scale = window.scale_factor();
             let bounds = bar.scale(scale);
             let scene = window.rendered_scene().flatten_groups();
-            let fill = scene
-                .quads
-                .iter()
-                .find(|quad| {
-                    quad.bounds == bounds
-                        && quad.content_mask.bounds.contains(&bounds.origin)
-                        && quad.background.as_solid()
-                            == Some(crate::primitives::theme_bridge::hsla(tint))
-                })
+            let pieces = scene.quads.iter().filter(|quad| {
+                quad.bounds.origin == bounds.origin
+                    && quad.bounds.size.width == bounds.size.width
+                    && quad.background.as_solid()
+                        == Some(crate::primitives::theme_bridge::hsla(tint))
+            });
+            let fill = pieces
+                .clone()
+                .find(|quad| quad.content_mask.bounds.contains(&bounds.origin))
                 .expect("site tint covering the bookmarks bar");
+            let visible = pieces
+                .map(|quad| quad.bounds.intersect(&quad.content_mask.bounds))
+                .reduce(|a, b| a.union(&b));
+            assert_eq!(visible, Some(bounds));
             let corners = fill.corner_radii;
-            let top = if exposed { radius * scale } else { 0.0 };
+            let top = if exposed {
+                radius * gpui::BorderStyle::CONTINUOUS_EXTENT * scale
+            } else {
+                0.0
+            };
             assert_eq!(corners.top_left.0, top);
             assert_eq!(corners.top_right.0, top);
             assert_eq!(corners.bottom_left.0, 0.0);
@@ -416,7 +424,7 @@ fn check_folder_menu_cover(cx: &mut TestAppContext, into_folder: bool) {
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     visual.run_until_parked();
-    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.next_frame(cx);
     browser.redraw(cx);
     assert!(cx.update(|cx| cx.has_active_drag()));
     let expected = if into_folder {
@@ -449,7 +457,7 @@ fn check_folder_menu_cover(cx: &mut TestAppContext, into_folder: bool) {
         })
     });
     browser.redraw(cx);
-    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.next_frame(cx);
     browser.redraw(cx);
     assert!(
         browser
@@ -496,7 +504,7 @@ fn check_bar_cover(cx: &mut TestAppContext, into_folder: bool, moves: bool) {
     );
     drag_to(cx, at);
     browser.redraw(cx);
-    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.next_frame(cx);
     browser.redraw(cx);
     assert!(cx.update(|cx| cx.has_active_drag()));
     let aimed = cx.update(|cx| ui.read(cx).spot.clone());
@@ -526,7 +534,7 @@ fn check_bar_cover(cx: &mut TestAppContext, into_folder: bool, moves: bool) {
     if moves {
         drag_to(cx, at + gpui::point(gpui::px(1.), gpui::px(0.)));
     } else {
-        browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+        browser.next_frame(cx);
     }
     browser.redraw(cx);
     assert_eq!(
@@ -609,7 +617,7 @@ fn a_drop_aimed_in_the_overflow_menu_outlives_the_bars_own_check(cx: &mut TestAp
         "the drag aims inside the overflow menu"
     );
     browser.redraw(cx);
-    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.next_frame(cx);
     browser.redraw(cx);
     assert_eq!(cx.update(|cx| ui.read(cx).spot.clone()), aimed);
     let mut visual = browser.visual(cx);
@@ -1546,8 +1554,11 @@ fn closing_the_new_folder_prompt_gives_the_keyboard_back_to_the_open_editor(
     }
 }
 
-#[gpui::test]
-fn links_dropped_on_the_bar_become_bookmarks_at_the_spot(cx: &mut TestAppContext) {
+fn dropped_between_alpha_and_beta(
+    cx: &mut TestAppContext,
+    urls: &[&str],
+    links_left_out: bool,
+) -> Vec<String> {
     let browser = Browser::open(cx);
     show_bar(&browser, cx);
     seed(&browser);
@@ -1579,17 +1590,47 @@ fn links_dropped_on_the_bar_become_bookmarks_at_the_spot(cx: &mut TestAppContext
         );
         let items = gpui::ExternalItems {
             paths: Vec::new(),
-            urls: vec![
-                "https://dropped.example/a".to_owned(),
-                "javascript:alert(1)".to_owned(),
-            ],
+            urls: urls.iter().map(|url| (*url).to_owned()).collect(),
             text: Some("Dropped Page".to_owned()),
+            links_left_out,
         };
         crate::bookmarks_bar::drop_links(&ctx, &items, cx);
     });
+    let titles = bar_titles(&browser);
+    assert_eq!(titles.first().map(String::as_str), Some("Alpha"));
+    assert_eq!(titles[titles.len() - 2..], ["Beta", "Work"]);
+    titles[1..titles.len() - 2].to_vec()
+}
+
+#[gpui::test]
+fn links_dropped_on_the_bar_become_bookmarks_at_the_spot(cx: &mut TestAppContext) {
+    let page = "https://dropped.example/a";
     assert_eq!(
-        bar_titles(&browser),
-        ["Alpha", "Dropped Page", "Beta", "Work"]
+        dropped_between_alpha_and_beta(cx, &[page], false),
+        ["Dropped Page"]
+    );
+    assert_eq!(
+        dropped_between_alpha_and_beta(cx, &[page, "https://other.example/"], false),
+        ["dropped.example", "other.example"]
+    );
+}
+
+#[gpui::test]
+fn a_bookmark_never_takes_the_name_of_a_link_that_was_left_out(cx: &mut TestAppContext) {
+    let page = "https://dropped.example/a";
+    for other in ["mailto:someone@dropped.example", "javascript:alert(1)"] {
+        for urls in [[page, other], [other, page]] {
+            assert_eq!(
+                dropped_between_alpha_and_beta(cx, &urls, false),
+                ["dropped.example"],
+                "{urls:?}"
+            );
+        }
+    }
+    assert_eq!(
+        dropped_between_alpha_and_beta(cx, &[page], true),
+        ["dropped.example"],
+        "one was too big, or couldn't be read"
     );
 }
 

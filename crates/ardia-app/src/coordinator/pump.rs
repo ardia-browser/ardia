@@ -8,6 +8,9 @@ use ardia_state::{Topics, Update, WindowId};
 use super::{AppCoordinator, Job, LocalTask, ShellEffect};
 use crate::links::Batch;
 
+#[cfg(any(windows, test))]
+mod first_visible;
+
 const MAX_PUMP_ROUNDS: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,6 +65,26 @@ fn noop_poll(task: &mut LocalTask) -> Poll<()> {
     let waker = futures::task::noop_waker();
     let mut context = Context::from_waker(&waker);
     task.as_mut().poll(&mut context)
+}
+
+#[cfg(test)]
+pub(crate) struct ParkedFromHere<'a> {
+    app: &'a AppCoordinator,
+    earlier: Vec<LocalTask>,
+}
+
+#[cfg(test)]
+impl ParkedFromHere<'_> {
+    pub(crate) fn poll_earlier(&mut self) -> usize {
+        self.earlier.retain_mut(|task| noop_poll(task).is_pending());
+        self.earlier.len()
+    }
+
+    pub(crate) fn waiting(&self) -> usize {
+        self.app.poll_parked();
+        let side = self.app.side.get().expect("on the main thread");
+        side.borrow().parked.len()
+    }
 }
 
 impl AppCoordinator {
@@ -139,6 +162,15 @@ impl AppCoordinator {
         left
     }
 
+    #[cfg(test)]
+    pub(crate) fn parked_from_here(&self) -> ParkedFromHere<'_> {
+        let side = self.side.get().expect("on the main thread");
+        ParkedFromHere {
+            app: self,
+            earlier: std::mem::take(&mut side.borrow_mut().parked),
+        }
+    }
+
     pub fn post(&self, job: impl FnOnce(&AppCoordinator) + Send + 'static) {
         self.post_under(crate::counted::token(), job);
     }
@@ -194,15 +226,15 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_store_update(&self, update: &Update) {
-        if update
-            .changes
-            .topics
-            .intersects(Topics::WINDOWS | Topics::CHROME)
-        {
-            self.bridge
-                .lock()
-                .pin_handoffs
-                .note_selections(update.revision, &update.state);
+        let changed = update.changes.topics;
+        if changed.intersects(Topics::WINDOWS | Topics::CHROME | Topics::TABS | Topics::LIVE) {
+            let mut bridge = self.bridge.lock();
+            if changed.intersects(Topics::WINDOWS | Topics::CHROME) {
+                bridge
+                    .pin_handoffs
+                    .note_selections(update.revision, &update.state);
+            }
+            bridge.pin_handoffs.note_update(&update.state);
         }
         for &id in &update.changes.closed_cast_dialogs {
             if self.side.is_owner() {
@@ -295,20 +327,6 @@ impl AppCoordinator {
             .push(crate::counted::Counted::new(Box::new(job)));
     }
 
-    #[cfg(any(windows, test))]
-    pub(crate) fn once_a_window_is_visible(
-        &self,
-        job: impl FnOnce(&AppCoordinator) + Send + 'static,
-    ) {
-        let mut waiting = self.until_window_visible.lock();
-        if let Some(waiting) = waiting.as_mut() {
-            waiting.push(crate::counted::Counted::new(Box::new(job)));
-            return;
-        }
-        drop(waiting);
-        job(self);
-    }
-
     pub(crate) fn window_became_visible(&self) {
         let waiting = self.until_window_visible.lock().take();
         for job in waiting.into_iter().flatten() {
@@ -373,7 +391,11 @@ impl AppCoordinator {
             for url in urls {
                 self.require_reconcile();
                 url.run(|(url, batch)| {
-                    self.open_url_seen(&url, batch, front_incognito.clone(), Default::default())
+                    let arrival = crate::links::LinkArrival {
+                        front_incognito: front_incognito.clone(),
+                        ..Default::default()
+                    };
+                    self.open_url_seen(&url, batch, arrival)
                 });
             }
             if self.take_dirty() && self.is_started() {
@@ -394,6 +416,7 @@ impl AppCoordinator {
             self.watch_engine_downloads();
             self.load_engine_bookmarks();
             crate::sync_engine::ui_bridge::engine(self);
+            self.take_missing_pictures();
         }
         if self.is_started() {
             self.report_cli_active_tab_owed(showing_windows);
@@ -402,6 +425,9 @@ impl AppCoordinator {
             self.wake();
         }
         let touched = std::mem::take(&mut *self.touched.lock());
+        if self.is_started() && !showing_windows && (report.rounds > 0 || !touched.is_empty()) {
+            self.offer_pages_to_other_devices();
+        }
         report.repaint = touched
             .iter()
             .filter(|(_, repaint)| **repaint)

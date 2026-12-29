@@ -27,12 +27,16 @@ fn every_deletion_says_which_pages_are_gone_and_says_it_once() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path(), false, Arc::new(|_| ())).unwrap();
     let urls = || vec![PAGE.to_owned()];
-    let deletions: [(&str, &dyn Fn(i64)); 6] = [
+    let deletions: [(&str, &dyn Fn(i64)); 7] = [
         ("one visit", &|id| {
             store.delete_visits(vec![id]).unwrap();
         }),
         ("an address", &|_| {
             store.delete_history_urls(urls(), None).unwrap();
+        }),
+        ("a site, from another of its pages", &|_| {
+            let page = format!("{PAGE}other");
+            store.delete_history_site(page).unwrap();
         }),
         ("another computer", &|_| {
             let space = Some(Some("work".to_owned()));

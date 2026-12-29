@@ -29,6 +29,7 @@ mod macos {
     use raw_window_handle::RawWindowHandle;
 
     use crate::common::native::{drain_main_queue, pump_until};
+    use crate::common::window_server::{layer_once_listed, not_listed_yet, once_stacked};
 
     type Check = fn() -> Result<(), String>;
 
@@ -77,35 +78,6 @@ mod macos {
     unsafe impl objc2::Encode for Extent {
         const ENCODING: objc2::Encoding =
             objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
-    }
-
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
-    }
-
-    fn window_server_layer(window: &AnyObject) -> Option<i64> {
-        unsafe {
-            let number: isize = msg_send![window, windowNumber];
-            let list = CGWindowListCopyWindowInfo(1 << 3, u32::try_from(number).ok()?);
-            if list.is_null() {
-                return None;
-            }
-            let count: usize = msg_send![list, count];
-            let layer = if count == 0 {
-                None
-            } else {
-                let info: *mut AnyObject = msg_send![list, objectAtIndex: 0usize];
-                let key = ns_string(c"kCGWindowLayer");
-                let value: *mut AnyObject = msg_send![info, objectForKey: &*key];
-                (!value.is_null()).then(|| {
-                    let layer: i64 = msg_send![value, longLongValue];
-                    layer
-                })
-            };
-            let _: () = msg_send![list, release];
-            layer
-        }
     }
 
     fn text_of(string: *mut AnyObject) -> String {
@@ -245,7 +217,40 @@ mod macos {
         Ok((hooks, counts))
     }
 
-    fn host_window(class: &AnyClass) -> Retained<AnyObject> {
+    struct HostWindow(Retained<AnyObject>);
+
+    impl std::ops::Deref for HostWindow {
+        type Target = AnyObject;
+
+        fn deref(&self) -> &AnyObject {
+            &self.0
+        }
+    }
+
+    impl Drop for HostWindow {
+        fn drop(&mut self) {
+            unsafe {
+                let _: () = msg_send![&*self.0, orderOut: ptr::null_mut::<AnyObject>()];
+            }
+        }
+    }
+
+    fn shown_windows() -> usize {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let windows: Retained<AnyObject> = msg_send![app, windows];
+            let count: usize = msg_send![&*windows, count];
+            (0..count)
+                .filter(|at| {
+                    let window: *mut AnyObject = msg_send![&*windows, objectAtIndex: *at];
+                    let shown: Bool = msg_send![window, isVisible];
+                    shown.as_bool()
+                })
+                .count()
+        }
+    }
+
+    fn host_window(class: &AnyClass) -> HostWindow {
         let frame = Rect {
             x: 0.,
             y: 0.,
@@ -263,7 +268,7 @@ mod macos {
             ];
             let window = Retained::from_raw(window).expect("an NSWindow");
             let _: () = msg_send![&*window, setReleasedWhenClosed: Bool::NO];
-            window
+            HostWindow(window)
         }
     }
 
@@ -718,7 +723,7 @@ mod macos {
                 let _: () = msg_send![app, postEvent: event, atStart: Bool::YES];
                 let next: Option<Retained<AnyObject>> = msg_send![
                     app,
-                    nextEventMatchingMask: (1u64 << 10) | (1u64 << 11),
+                    nextEventMatchingMask: (1u64 << 1) | (1u64 << 10) | (1u64 << 11) | (1u64 << 25),
                     untilDate: ptr::null_mut::<AnyObject>(),
                     inMode: &*ns_string(c"kCFRunLoopDefaultMode"),
                     dequeue: Bool::YES
@@ -745,7 +750,15 @@ mod macos {
         let little = shown_window();
         let behind = shown_window();
         closes("a press", close_tab(&little, false))?;
+        ensure(!gpui::key_repeats(), "a press is no repeat")?;
         closes("holding it in the same window", close_tab(&little, true))?;
+        ensure(gpui::key_repeats(), "holding it is a repeat")?;
+        for (kind, button) in [(1, "left"), (25, "middle")] {
+            close_tab(&little, true);
+            ensure(gpui::key_repeats(), "holding it repeats again")?;
+            deliver(&mouse_down_of(kind, &little, 20., 20.));
+            ensure(!gpui::key_repeats(), format!("a {button} click ends it"))?;
+        }
         closes(
             "holding it into another window while the first is open",
             close_tab(&behind, true),
@@ -789,11 +802,15 @@ mod macos {
     }
 
     fn mouse_down(window: &AnyObject, x: f64, y: f64) -> Retained<AnyObject> {
+        mouse_down_of(1, window, x, y)
+    }
+
+    fn mouse_down_of(kind: usize, window: &AnyObject, x: f64, y: f64) -> Retained<AnyObject> {
         unsafe {
             let window_number: isize = msg_send![window, windowNumber];
             let event: *mut AnyObject = msg_send![
                 class!(NSEvent),
-                mouseEventWithType: 1usize,
+                mouseEventWithType: kind,
                 location: Point { x, y },
                 modifierFlags: 0usize,
                 timestamp: 0f64,
@@ -1410,6 +1427,16 @@ mod macos {
     }
 
     fn in_the_background_an_activated_hosted_window_stays_lowered() -> Result<(), String> {
+        let unguarded = host_window(class!(NSWindow));
+        unsafe {
+            let _: () = msg_send![&*unguarded, orderBack: ptr::null_mut::<AnyObject>()];
+        }
+        let normal = layer_once_listed(&unguarded)?;
+        ensure(
+            normal == 0,
+            format!("without the guard a window sits at layer {normal}, not the normal one"),
+        )?;
+        drop(unguarded);
         ardia_engine::macos::platform::install_background_guard().map_err(|e| e.to_string())?;
         let platform = MacPlatform::new_attached();
         let host = host_window(class!(NSWindow));
@@ -1421,10 +1448,13 @@ mod macos {
             shown.as_bool()
         });
         ensure(visible, "activating the hosted window ordered it in")?;
-        let layer = window_server_layer(&host);
+        let layer = layer_once_listed(&host);
         ensure(
-            layer.is_some_and(|layer| layer < 0),
-            format!("the window sits at layer {layer:?}, below every normal window"),
+            layer.as_ref().is_ok_and(|layer| *layer < 0),
+            match &layer {
+                Ok(layer) => format!("the window sits at layer {layer}, not below normal windows"),
+                Err(problem) => format!("the shown window has no layer: {problem}"),
+            },
         )?;
         let app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
         let policy: isize = unsafe { msg_send![app, activationPolicy] };
@@ -1434,12 +1464,52 @@ mod macos {
         )?;
         let active: Bool = unsafe { msg_send![app, isActive] };
         ensure(!active.as_bool(), "the app never took focus")?;
-        unsafe {
-            let _: () = msg_send![&*host, orderOut: ptr::null_mut::<AnyObject>()];
-        }
         drop(window);
         drain_main_queue();
         Ok(())
+    }
+
+    fn a_window_handed_over_late_is_judged_once_the_window_server_lists_it() -> Result<(), String> {
+        let host = host_window(class!(NSWindow));
+        let unknown = not_listed_yet(&host);
+        unsafe {
+            let _: () = msg_send![class!(CATransaction), begin];
+            let _: () = msg_send![&*host, orderBack: ptr::null_mut::<AnyObject>()];
+        }
+        let shown: Bool = unsafe { msg_send![&*host, isVisible] };
+        let early = not_listed_yet(&host);
+        dispatch2::DispatchQueue::main().exec_async(|| unsafe {
+            let _: () = msg_send![class!(CATransaction), commit];
+        });
+        let layer = layer_once_listed(&host);
+        ensure(
+            unknown.is_err(),
+            "a window without a number can't be looked up, so it isn't called missing",
+        )?;
+        ensure(shown.as_bool(), "AppKit calls the window shown")?;
+        early?;
+        layer.map(drop)
+    }
+
+    fn a_check_that_fails_leaves_no_window_behind() -> Result<(), String> {
+        ensure(shown_windows() == 0, "the earlier checks hid their windows")?;
+        let fails = || -> Result<(), String> {
+            let host = host_window(class!(NSWindow));
+            unsafe {
+                let _: () = msg_send![&*host, orderBack: ptr::null_mut::<AnyObject>()];
+            }
+            ensure(shown_windows() == 1, "the window is shown")?;
+            Err("on purpose".into())
+        };
+        let failed = fails();
+        ensure(
+            failed == Err("on purpose".into()),
+            format!("the check fails where it should: {failed:?}"),
+        )?;
+        ensure(
+            shown_windows() == 0,
+            "a window left shown would be the next one a later check cycles to",
+        )
     }
 
     fn focused_page_leaves_window_cycling_to_the_host() -> Result<(), String> {
@@ -1480,25 +1550,20 @@ mod macos {
             let handled: Bool = unsafe { msg_send![from, performKeyEquivalent: &*event] };
             handled.as_bool()
         };
-        let index = |w: &AnyObject| -> isize { unsafe { msg_send![w, orderedIndex] } };
         let cmd = Modifiers::COMMAND;
-        let forward =
-            cycle(&host, c"`", cmd) && index(&next) < index(&last) && index(&last) < index(&host);
-        let reverse = cycle(&next, c"~", cmd | Modifiers::SHIFT)
-            && index(&host) < index(&next)
-            && index(&next) < index(&last);
-        let alternate = cycle(&host, c"º", cmd) && index(&next) < index(&host) && offers.get() == 0;
+        once_stacked(&[&host, &next, &last])?;
+        let forward = cycle(&host, c"`", cmd);
+        once_stacked(&[&next, &last, &host])?;
+        let reverse = cycle(&next, c"~", cmd | Modifiers::SHIFT);
+        once_stacked(&[&host, &next, &last])?;
+        let alternate = cycle(&host, c"º", cmd) && offers.get() == 0;
+        once_stacked(&[&next, &host])?;
         unsafe {
             let _: () = msg_send![&*next, orderOut: ptr::null_mut::<AnyObject>()];
             let _: () =
                 msg_send![&*last, setCollectionBehavior: NSWindowCollectionBehavior::IgnoresCycle];
         }
         let fallback = cycle(&host, c"`", cmd) && offers.get() == 1;
-        for w in [&host, &next, &last] {
-            unsafe {
-                let _: () = msg_send![&**w, orderOut: ptr::null_mut::<AnyObject>()];
-            }
-        }
         ensure(
             forward && reverse && alternate && fallback,
             format!(
@@ -1509,7 +1574,7 @@ mod macos {
 
     pub fn run() -> i32 {
         let _app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
-        let checks: [(&str, Check); 13] = [
+        let checks: [(&str, Check); 15] = [
             (
                 "hooks install once and track windows",
                 hooks_install_once_and_track_windows,
@@ -1549,6 +1614,14 @@ mod macos {
             (
                 "in the background an activated hosted window stays lowered",
                 in_the_background_an_activated_hosted_window_stays_lowered,
+            ),
+            (
+                "a window handed over late is judged once the window server lists it",
+                a_window_handed_over_late_is_judged_once_the_window_server_lists_it,
+            ),
+            (
+                "a check that fails leaves no window behind",
+                a_check_that_fails_leaves_no_window_behind,
             ),
             (
                 "a focused page leaves window cycling to the host",

@@ -26,6 +26,18 @@ struct SearchQueryTests {
     )
   }
 
+  @Test func `a long address keeps its end when its host is shown in letters`() {
+    let start = "https://" + String(repeating: "å", count: 50) + ".dk/?q="
+    let address = start + String(repeating: "x", count: SearchInput.longestQuery - start.utf16.count)
+    #expect(address.utf8.count > SearchInput.longestQuery)
+    let query = makeQuery()
+    query.update(address)
+    #expect(query.text == address)
+    #expect(SearchInput.typed(address) == address)
+    query.update(address + "y")
+    #expect(query.text == address)
+  }
+
   @Test func `typing quickly asks the core once, for the last text`() async {
     let omnibox = FakeOmnibox(remote: false)
     let query = makeQuery(omnibox: omnibox)
@@ -381,7 +393,8 @@ struct SearchQueryTests {
     #expect(SearchInput.suggestable("example.com", isAddress: true) == "example.com")
     #expect(SearchInput.suggestable("github.com/apple/swift", isAddress: true) == "github.com/apple/swift")
     #expect(SearchInput.suggestable("  swift tutorials ", isAddress: false) == "swift tutorials")
-    #expect(SearchInput.suggestable("? example.com", isAddress: false) == "example.com")
+    #expect(SearchInput.suggestable("? example.com", isAddress: false) == "?example.com")
+    #expect(SearchInput.suggestable("?https://example.com", isAddress: false) == "?https://example.com")
     #expect(SearchInput.suggestable("!w swift", isAddress: false) == nil)
     #expect(SearchInput.suggestable("swift !w", isAddress: false) == nil)
     #expect(SearchInput.suggestable("javascript:alert(1)", isAddress: false) == nil)
@@ -828,6 +841,36 @@ struct SearchGeometryTests {
     #expect(!SearchMorph.reselectsOnLanding(landed: true, editsPage: false, opened: url, typed: url))
     #expect(!SearchMorph.reselectsOnLanding(landed: true, editsPage: true, opened: url, typed: "https://ardia.de"))
     #expect(!SearchMorph.reselectsOnLanding(landed: true, editsPage: true, opened: "", typed: ""))
+  }
+
+  @Test func `only a selection the person changed after focus and the first select all counts as a move`() {
+    var watch = CursorWatch()
+    watch.selectionChanged(coversText: false, ours: false)
+    #expect(!watch.moved)
+    watch.arm(focused: false)
+    watch.selectionChanged(coversText: false, ours: false)
+    #expect(!watch.moved)
+    watch.focusBegan()
+    watch.selectionChanged(coversText: false, ours: false)
+    #expect(!watch.moved)
+    watch.arm(focused: true)
+    watch.selectionChanged(coversText: true, ours: false)
+    watch.selectionChanged(coversText: false, ours: true)
+    #expect(!watch.moved)
+    watch.selectionChanged(coversText: false, ours: false)
+    #expect(watch.moved)
+  }
+
+  @Test func `a cursor moved before the search closed does not stop the reselect after it reopens`() {
+    var watch = CursorWatch()
+    watch.focusBegan()
+    watch.arm(focused: true)
+    watch.selectionChanged(coversText: false, ours: false)
+    #expect(watch.moved)
+    watch.focusBegan()
+    #expect(!watch.moved && !watch.armed)
+    watch.arm(focused: true)
+    #expect(!watch.moved)
   }
 
   @Test func `clear and voice accessories share one slot width and center distance to incognito`() throws {

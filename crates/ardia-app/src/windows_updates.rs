@@ -1,4 +1,4 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +10,8 @@ use ardia_ui::host::UpdateChannel;
 use ardia_update_core::{
     Channel, MAX_WINDOWS_BUILD, MAX_WINDOWS_MANIFEST_BYTES, PUBLIC_KEY_BYTES, SHA256_BYTES,
     SIGNATURE_BYTES, UpdateError, Version, WINDOWS_PUBLISHED_UNDER, WINDOWS_UPDATE_PUBLIC_KEY,
-    WindowsCpu, is_valid_windows_published_under, is_valid_windows_version, verify_windows_update,
+    WindowsCpu, is_valid_windows_published_under, is_valid_windows_version,
+    verify_windows_manifest, verify_windows_update,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -21,6 +22,9 @@ use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
 
 mod at_quit;
 mod blocks;
+#[cfg_attr(unix, path = "windows_updates/unix.rs")]
+#[cfg_attr(windows, path = "windows_updates/windows.rs")]
+mod platform;
 mod settings;
 
 use at_quit::spawn_installer;
@@ -32,6 +36,9 @@ pub use blocks::{
     blocked_notice, install_failure_notice, reopen_after_refused_install, take_blocked_note,
 };
 use blocks::{launch_failure, note_block};
+#[cfg(windows)]
+pub(crate) use platform::read_current_install;
+use platform::{child_of, open_folder_held, open_held, plain_folder, single_plain_file};
 #[cfg(test)]
 pub(crate) use settings::unreadable;
 pub use settings::{Flushed, PREFS_FLUSH_AT_QUIT, Prefs};
@@ -233,6 +240,10 @@ pub fn open_envelope(envelope: &[u8]) -> Result<(&[u8], &[u8]), Failure> {
     Ok((manifest, signature))
 }
 
+fn is_newer(offered: (&str, u64), than: (&str, u64)) -> Result<bool, UpdateError> {
+    Ok(Version::parse(offered.0)? > Version::parse(than.0)? && offered.1 > than.1)
+}
+
 pub fn verify_offer(
     feed: &Feed,
     manifest: &[u8],
@@ -240,7 +251,7 @@ pub fn verify_offer(
     install: &Install,
     channel: UpdateChannel,
 ) -> Result<Checked, Failure> {
-    let update = match verify_windows_update::<RustCrypto>(
+    let update = verify_windows_update::<RustCrypto>(
         &feed.key,
         manifest,
         signature,
@@ -248,16 +259,31 @@ pub fn verify_offer(
         install.cpu,
         install.build,
         core_channel(channel),
-    ) {
-        Ok(update) => update,
-        Err(UpdateError::NotNewer) => return Ok(UP_TO_DATE),
-        Err(error) => return Err(Failure::Refused(error)),
+    );
+    let listed = verify_windows_manifest::<RustCrypto>(
+        &feed.key,
+        manifest,
+        signature,
+        &feed.published_under,
+    );
+    let nothing_newer = match &listed {
+        Ok(listed) if listed.installer(install.cpu).is_none() => Checked::OtherFeed,
+        _ => UP_TO_DATE,
     };
-    let offered = Version::parse(update.version).map_err(Failure::Refused)?;
-    let installed = Version::parse(&install.version).map_err(Failure::Refused)?;
-    if offered <= installed {
-        return Err(Failure::Refused(UpdateError::NotNewer));
+    let offered = match &update {
+        Ok(update) => Ok((update.version, update.build)),
+        Err(UpdateError::NotNewer) => return Ok(nothing_newer),
+        Err(UpdateError::Kind) => listed.map(|listed| (listed.version, listed.build)),
+        Err(error) => Err(*error),
+    };
+    let running = (install.version.as_str(), install.build);
+    if !offered
+        .and_then(|offered| is_newer(offered, running))
+        .map_err(Failure::Refused)?
+    {
+        return Ok(nothing_newer);
     }
+    let update = update.map_err(Failure::Refused)?;
     Ok(Checked::Offer(Offer {
         version: update.version.to_owned(),
         build: update.build,
@@ -349,7 +375,7 @@ pub fn check(
         MAX_ENVELOPE_BYTES,
     )?;
     if status == 404 {
-        return Ok(UP_TO_DATE);
+        return Ok(Checked::Missing);
     }
     if !(200..300).contains(&status) {
         return Err(Failure::Status(status));
@@ -384,145 +410,8 @@ fn hash_matches(file: &mut File, offer: &Offer) -> bool {
     hasher.finalize()[..] == offer.sha256
 }
 
-#[cfg(windows)]
-fn open_held(path: &Path) -> std::io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ,
-        SYNCHRONIZE,
-    };
-    OpenOptions::new()
-        .access_mode(FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
-        .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-}
-
-#[cfg(unix)]
-fn open_held(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-}
-
-#[cfg(windows)]
-fn single_plain_file(file: &File) -> bool {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        GetFileInformationByHandle,
-    };
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    let read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0;
-    read && info.nNumberOfLinks == 1
-        && info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) == 0
-}
-
-#[cfg(unix)]
-fn single_plain_file(file: &File) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    file.metadata()
-        .is_ok_and(|info| info.is_file() && info.nlink() == 1)
-}
-
 pub fn matches_offer(path: &Path, offer: &Offer) -> bool {
     open_held(path).is_ok_and(|mut file| single_plain_file(&file) && hash_matches(&mut file, offer))
-}
-
-#[cfg(windows)]
-fn open_folder_held(folder: &Path) -> std::io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, SYNCHRONIZE,
-    };
-    OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(folder)
-}
-
-#[cfg(unix)]
-fn open_folder_held(folder: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-        .open(folder)
-}
-
-#[cfg(windows)]
-fn plain_folder(folder: &File) -> bool {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        GetFileInformationByHandle,
-    };
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    let read = unsafe { GetFileInformationByHandle(folder.as_raw_handle(), &mut info) } != 0;
-    read && info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0
-        && info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
-}
-
-#[cfg(unix)]
-fn plain_folder(folder: &File) -> bool {
-    folder.metadata().is_ok_and(|info| info.is_dir())
-}
-
-#[cfg(windows)]
-fn final_path(handle: &File) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
-    };
-    let mut buffer = vec![0u16; 2048];
-    let written = unsafe {
-        GetFinalPathNameByHandleW(
-            handle.as_raw_handle(),
-            buffer.as_mut_ptr(),
-            buffer.len() as u32,
-            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
-        )
-    } as usize;
-    (written > 0 && written < buffer.len())
-        .then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..written])))
-}
-
-#[cfg(windows)]
-fn runnable_path(verbatim: &Path) -> PathBuf {
-    let text = verbatim.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest)
-            if rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes().get(2) == Some(&b'\\') =>
-        {
-            PathBuf::from(rest)
-        }
-        _ => verbatim.to_path_buf(),
-    }
-}
-
-#[cfg(windows)]
-fn child_of(folder: &File, file: &File, _path: &Path) -> Option<PathBuf> {
-    let folder_path = final_path(folder)?;
-    let file_path = final_path(file)?;
-    (file_path.parent() == Some(folder_path.as_path())).then(|| runnable_path(&file_path))
-}
-
-#[cfg(unix)]
-fn child_of(folder: &File, file: &File, path: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    let same = |held: &File, at: &Path| {
-        let (Ok(held), Ok(at)) = (held.metadata(), std::fs::symlink_metadata(at)) else {
-            return false;
-        };
-        held.dev() == at.dev() && held.ino() == at.ino()
-    };
-    let parent = std::fs::canonicalize(path.parent()?).ok()?;
-    (same(folder, &parent) && same(file, path)).then(|| path.to_path_buf())
 }
 
 pub struct Held {
@@ -727,8 +616,10 @@ impl UpdateInstaller for WindowsInstaller {
         &ready.offer
     }
 
-    fn same_release(staged: &Offer, offered: &Offer) -> bool {
-        staged.build == offered.build
+    fn replaces(offered: &Offer, staged: &Offer) -> bool {
+        let offered = (offered.version.as_str(), offered.build);
+        let staged = (staged.version.as_str(), staged.build);
+        offered == staged || is_newer(offered, staged).unwrap_or(false)
     }
 }
 
@@ -744,18 +635,6 @@ impl DesktopBackend<WindowsInstaller> {
 
     pub fn forget_ready_of(&self, channel: UpdateChannel, build: u64) {
         self.forget_ready_where(channel, |staged| staged.build == build);
-    }
-}
-
-#[cfg(windows)]
-pub(crate) fn read_current_install() -> Option<Install> {
-    let exe = std::env::current_exe().ok()?;
-    match read_install(exe.parent()?, this_cpu()) {
-        Ok(install) => Some(install),
-        Err(reason) => {
-            log::info!("[updater] this Windows build doesn't update itself ({reason:?})");
-            None
-        }
     }
 }
 
@@ -1008,19 +887,55 @@ pub(crate) mod tests {
         ));
         assert_eq!(
             offered("0.2.51-nightly.2", 7500, &nightly_4),
-            Err(Failure::Refused(UpdateError::NotNewer)),
-            "a lower version is refused whatever its build"
+            Ok(UP_TO_DATE),
+            "a lower version is never offered whatever its build"
         );
         assert_eq!(
             offered("0.2.51-nightly.4", 7500, &nightly_4),
-            Err(Failure::Refused(UpdateError::NotNewer)),
-            "the same version under a higher build is refused"
+            Ok(UP_TO_DATE),
+            "the same version under a higher build is never offered"
         );
         assert_eq!(
             offered("0.2.52", 7300, &nightly_4),
             Ok(UP_TO_DATE),
             "a newer version under a build that isn't newer is never offered"
         );
+    }
+
+    #[test]
+    fn a_feed_for_another_cpu_only_fails_the_check_when_its_release_is_newer() {
+        for (cpu, listed) in [(WindowsCpu::Arm64, "x64"), (WindowsCpu::X64, "arm64")] {
+            let running = Install {
+                cpu,
+                ..installed_at("0.2.51-nightly.3", 7300)
+            };
+            for (version, build, expected) in [
+                ("0.2.51-nightly.3", 7400, Ok(Checked::OtherFeed)),
+                ("0.2.51-nightly.3", 7300, Ok(Checked::OtherFeed)),
+                ("0.2.51-nightly.4", 7300, Ok(Checked::OtherFeed)),
+                (
+                    "0.2.51-nightly.4",
+                    7400,
+                    Err(Failure::Refused(UpdateError::Kind)),
+                ),
+            ] {
+                let manifest = String::from_utf8(manifest(version, build, b"installer"))
+                    .unwrap()
+                    .replace("x64", listed)
+                    .into_bytes();
+                assert_eq!(
+                    verify_offer(
+                        &test_feed(),
+                        &manifest,
+                        &signed(&manifest),
+                        &running,
+                        UpdateChannel::Nightly,
+                    ),
+                    expected,
+                    "{version} ({build}) for {listed} only"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1047,8 +962,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             check(&*transport, &feed, &installed(7300), UpdateChannel::Stable),
-            Ok(UP_TO_DATE),
-            "a channel with no Windows feed yet is up to date"
+            Ok(Checked::Missing)
         );
         let failing = StubTransport::new(Box::new(|_, _, _| reply(503, b"")));
         assert_eq!(
@@ -1271,6 +1185,26 @@ pub(crate) mod tests {
         channel: UpdateChannel,
         fetch_installer: bool,
     ) -> Session {
+        run_session_over(
+            None,
+            transport,
+            feed,
+            install,
+            downloads,
+            channel,
+            fetch_installer,
+        )
+    }
+
+    fn run_session_over(
+        staged: Option<&Ready>,
+        transport: &dyn Transport,
+        feed: &Feed,
+        install: &Install,
+        downloads: &Path,
+        channel: UpdateChannel,
+        fetch_installer: bool,
+    ) -> Session {
         let installer = WindowsInstaller {
             install: install.clone(),
             feed: feed.clone(),
@@ -1278,9 +1212,9 @@ pub(crate) mod tests {
         lifecycle::run_session(
             &installer,
             transport,
-            install,
+            installer.check(transport, install, channel),
+            staged,
             downloads,
-            channel,
             fetch_installer,
             &mut |_, _, _| {},
         )
@@ -1299,6 +1233,37 @@ pub(crate) mod tests {
             panic!("the session downloads the offer");
         };
         ready
+    }
+
+    #[test]
+    fn an_offer_replaces_a_staged_installer_only_with_a_newer_build_and_version() {
+        let folder = tempfile::tempdir().unwrap();
+        let staged = ready_in(folder.path());
+        let running = installed_at("0.2.51-nightly.1", 7100);
+        for (version, build, replaces) in [
+            ("0.2.51-nightly.3", 7500, false),
+            ("0.2.51-nightly.4", 7500, false),
+            ("0.2.51-nightly.5", 7300, false),
+            ("0.2.51-nightly.3", 7300, false),
+            ("0.2.51-nightly.4", 7400, true),
+            ("0.2.51-nightly.5", 7500, true),
+        ] {
+            let session = run_session_over(
+                Some(&staged),
+                &*serving(release(version, build, b"installer")),
+                &test_feed(),
+                &running,
+                tempfile::tempdir().unwrap().path(),
+                UpdateChannel::Nightly,
+                true,
+            );
+            let replaced = match session {
+                Session::Ready(ready) => ready.offer.build == build,
+                Session::Found(_) => false,
+                other => panic!("{version} ({build}): {other:?}"),
+            };
+            assert_eq!(replaced, replaces, "{version} ({build})");
+        }
     }
 
     #[test]
@@ -1343,6 +1308,7 @@ pub(crate) mod tests {
     #[cfg(windows)]
     #[test]
     fn a_held_installer_cant_be_changed_or_removed_until_it_runs() {
+        use std::fs::OpenOptions;
         let folder = tempfile::tempdir().unwrap();
         let ready = ready_in(folder.path());
         let held = hold(&ready, UpdateChannel::Nightly).unwrap();
@@ -1435,5 +1401,90 @@ pub(crate) mod tests {
         );
         backend.forget_ready_of(UpdateChannel::Nightly, 7400);
         assert_eq!(backend.ready(UpdateChannel::Nightly), None);
+    }
+
+    #[test]
+    fn only_a_feed_that_can_be_read_withdraws_the_downloaded_installer() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Arc::new(Mutex::new(release("0.2.51-nightly.4", 7400, b"installer")));
+        let served = files.clone();
+        let transport = StubTransport::new(Box::new(move |_, url, _| {
+            served
+                .lock()
+                .iter()
+                .find(|(path, _)| path == url)
+                .map_or_else(|| reply(404, b""), |(_, reply)| reply.clone())
+        }));
+        let backend = Backend::new(
+            installed(7300),
+            test_feed(),
+            folder.path().to_path_buf(),
+            transport,
+        );
+        let run = |channel| {
+            let (done, wait) = std::sync::mpsc::channel();
+            assert!(backend.begin(channel, true, move |_, session| {
+                done.send(session).ok();
+            }));
+            wait.recv_timeout(Duration::from_secs(10)).unwrap()
+        };
+        assert!(matches!(run(UpdateChannel::Nightly), Session::Ready(_)));
+        *files.lock() = release(&installed(7300).version, 7600, b"rebuilt");
+        assert_eq!(
+            run(UpdateChannel::Nightly),
+            Session::UpToDate {
+                newer_than_latest: false
+            },
+            "the running version published again means the newer one was withdrawn"
+        );
+        assert_eq!(backend.ready(UpdateChannel::Nightly), None);
+        *files.lock() = release("0.2.51-nightly.4", 7400, b"installer");
+        assert!(matches!(run(UpdateChannel::Nightly), Session::Ready(_)));
+        for build in [7300, 7600] {
+            let other_cpu = String::from_utf8(manifest(&installed(7300).version, build, b"arm"))
+                .unwrap()
+                .replace("x64", "arm64");
+            let mut wrong = release(&installed(7300).version, build, b"arm");
+            wrong[0].1 = reply(200, &envelope(other_cpu.as_bytes()));
+            *files.lock() = wrong;
+            assert!(
+                matches!(
+                    run(UpdateChannel::Nightly),
+                    Session::Found(Offer { build: 7400, .. })
+                ),
+                "a feed for the other processor never takes back a downloaded update"
+            );
+            assert!(backend.ready(UpdateChannel::Nightly).is_some());
+        }
+        let newer = String::from_utf8(manifest("0.2.51-nightly.5", 7700, b"arm"))
+            .unwrap()
+            .replace("x64", "arm64");
+        let mut wrong = release("0.2.51-nightly.5", 7700, b"arm");
+        wrong[0].1 = reply(200, &envelope(newer.as_bytes()));
+        *files.lock() = wrong;
+        assert_eq!(
+            run(UpdateChannel::Nightly),
+            Session::Failed(Failure::Refused(UpdateError::Kind)),
+            "a newer release without an installer for this processor is never up to date"
+        );
+        assert!(backend.ready(UpdateChannel::Nightly).is_some());
+        files.lock().clear();
+        assert_eq!(
+            run(UpdateChannel::Nightly),
+            Session::Failed(Failure::Status(404))
+        );
+        assert_eq!(
+            backend
+                .ready(UpdateChannel::Nightly)
+                .map(|ready| ready.offer.build),
+            Some(7400)
+        );
+        assert_eq!(
+            run(UpdateChannel::Stable),
+            Session::UpToDate {
+                newer_than_latest: false
+            },
+            "a channel with no Windows feed yet is up to date"
+        );
     }
 }

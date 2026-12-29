@@ -1215,9 +1215,16 @@ pub fn diff(
             send("window.opened", window_data(next, id.as_str()));
         }
     }
-    for id in next.tabs.keys() {
-        if eligible_tab(next, id.as_str()) && !eligible_tab(prev, id.as_str()) {
-            send("tab.opened", tab_data(next, id.as_str()));
+    let same_tabs = Arc::ptr_eq(&prev.tabs, &next.tabs);
+    let same_windows = Arc::ptr_eq(&prev.windows, &next.windows);
+    if !same_tabs || !same_windows {
+        for (id, t) in next.tabs.iter() {
+            if same_windows && prev.tabs.get(id).is_some_and(|b| Arc::ptr_eq(b, t)) {
+                continue;
+            }
+            if eligible_tab(next, id.as_str()) && !eligible_tab(prev, id.as_str()) {
+                send("tab.opened", tab_data(next, id.as_str()));
+            }
         }
     }
     for id in next.windows.keys() {
@@ -1238,50 +1245,60 @@ pub fn diff(
     {
         send("window.focused", window_data(next, focused.as_str()));
     }
-    for (id, t) in next.tabs.iter() {
-        let Some(before) = prev.tabs.get(id) else {
-            continue;
-        };
-        if !eligible_tab(next, id.as_str()) || !eligible_tab(prev, id.as_str()) {
-            continue;
-        }
-        if before.window_id != t.window_id {
-            send(
-                "tab.moved",
-                merged(
+    if !same_tabs {
+        for (id, t) in next.tabs.iter() {
+            let Some(before) = prev.tabs.get(id) else {
+                continue;
+            };
+            if Arc::ptr_eq(before, t) {
+                continue;
+            }
+            if !eligible_tab(next, id.as_str()) || !eligible_tab(prev, id.as_str()) {
+                continue;
+            }
+            if before.window_id != t.window_id {
+                send(
+                    "tab.moved",
+                    merged(
+                        tab_data(next, id.as_str()),
+                        json!({ "fromWindowId": before.window_id.as_str() }),
+                    ),
+                );
+            }
+            if before.pin.is_none()
+                && let Some(pin) = &t.pin
+            {
+                send(
+                    "pin.added",
+                    merged(
+                        tab_data(next, id.as_str()),
+                        json!({ "as": if pin.is_row() { "row" } else { "tile" } }),
+                    ),
+                );
+            }
+            if before.pin.is_some() && t.pin.is_none() {
+                send("pin.removed", tab_data(next, id.as_str()));
+            }
+            if before.live.audible != t.live.audible {
+                send(
+                    if t.live.audible {
+                        "media.started"
+                    } else {
+                        "media.stopped"
+                    },
                     tab_data(next, id.as_str()),
-                    json!({ "fromWindowId": before.window_id.as_str() }),
-                ),
-            );
-        }
-        if before.pin.is_none()
-            && let Some(pin) = &t.pin
-        {
-            send(
-                "pin.added",
-                merged(
-                    tab_data(next, id.as_str()),
-                    json!({ "as": if pin.is_row() { "row" } else { "tile" } }),
-                ),
-            );
-        }
-        if before.pin.is_some() && t.pin.is_none() {
-            send("pin.removed", tab_data(next, id.as_str()));
-        }
-        if before.live.audible != t.live.audible {
-            send(
-                if t.live.audible {
-                    "media.started"
-                } else {
-                    "media.stopped"
-                },
-                tab_data(next, id.as_str()),
-            );
+                );
+            }
         }
     }
-    for id in prev.tabs.keys() {
-        if eligible_tab(prev, id.as_str()) && !eligible_tab(next, id.as_str()) {
-            send("tab.closed", tab_data(prev, id.as_str()));
+    if !same_tabs || !same_windows {
+        for (id, before) in prev.tabs.iter() {
+            if same_windows && next.tabs.get(id).is_some_and(|t| Arc::ptr_eq(before, t)) {
+                continue;
+            }
+            if eligible_tab(prev, id.as_str()) && !eligible_tab(next, id.as_str()) {
+                send("tab.closed", tab_data(prev, id.as_str()));
+            }
         }
     }
     for id in prev.windows.keys() {
@@ -2196,6 +2213,19 @@ pub(crate) mod tests {
         }
     }
 
+    fn wait_until_settled(
+        buffer: &Arc<Mutex<Vec<u8>>>,
+        app: &AppCoordinator,
+        done: impl Fn() -> bool,
+    ) {
+        let settled = std::cell::Cell::new(false);
+        let _ = wait_for(buffer, app, |_| {
+            settled.set(done() && !app.has_pending_work());
+            settled.get()
+        });
+        assert!(settled.get(), "the app never finished what it was doing");
+    }
+
     fn named<'a>(lines: &'a [Value], event: &str) -> Vec<&'a Value> {
         lines.iter().filter(|l| l["event"] == event).collect()
     }
@@ -2281,7 +2311,7 @@ pub(crate) mod tests {
         ]});
         let (app, buffer, data) = hooked_app("hook-route", &hooks, 4_122_002);
         app.queue_urls(["https://route.test/one", "https://route.test/two"].map(str::to_owned));
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         assert_eq!(
             little_ardia_windows(&app),
             0,
@@ -2292,7 +2322,7 @@ pub(crate) mod tests {
             ["https://route.test/one", "https://route.test/two"]
         );
         app.open_url("https://route.test/single");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         assert_eq!(little_ardia_windows(&app), 1);
         let _ = std::fs::remove_dir_all(&data);
     }
@@ -2365,7 +2395,7 @@ pub(crate) mod tests {
             &json!({"decide": decide["decide"], "answer": {}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         assert_eq!(
             opened_urls(&app),
             ["https://ask.test/first", "https://free.test/second"]
@@ -2416,7 +2446,7 @@ pub(crate) mod tests {
             &json!({"decide": decide["decide"], "answer": no_opinion}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         let state = app.store().snapshot();
         let opened: Vec<_> = state
             .tabs
@@ -2649,7 +2679,7 @@ pub(crate) mod tests {
             &json!({"decide": decide["decide"], "answer": {}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         let state = app.store().snapshot();
         let private_windows: Vec<_> = state
             .windows
@@ -2781,7 +2811,7 @@ pub(crate) mod tests {
             &json!({"decide": decide["decide"], "answer": {}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         assert_eq!(
             opened(&app),
             ["https://ask.test/first", "https://free.test/second"]
@@ -2922,7 +2952,7 @@ pub(crate) mod tests {
             &json!({"decide": decide["decide"], "answer": {"url": "https://example.com/rewritten"}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         let state = app.store().snapshot();
         assert_eq!(state.tabs.len(), before + 1);
         assert!(
@@ -2987,7 +3017,9 @@ pub(crate) mod tests {
             &json!({"decide": second["decide"], "answer": {"cancel": true}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || {
+            app.store().snapshot().tab(asked_tab.as_str()).is_none()
+        });
         assert!(
             app.store().snapshot().tab(asked_tab.as_str()).is_none(),
             "cancel closes the waiting tab"
@@ -3024,14 +3056,25 @@ pub(crate) mod tests {
             Some(9),
         );
         note("https://example.com/next", 200);
-        let lines = wait_for(&buffer, &app, |_| false);
+        let last = "https://example.com/held-after-it";
+        note_url_change(&app.store().snapshot(), &tab, last, Some(9));
+        let lines = wait_for(&buffer, &app, |l| {
+            named(l, "tab.navigated")
+                .iter()
+                .any(|n| n["data"]["url"] == json!(last))
+        });
         let after: Vec<&Value> = named(&lines, "tab.navigated");
         assert_eq!(
             after.len(),
-            held + 1,
-            "a document commit replaces the held same-document one"
+            held + 2,
+            "a document commit replaces the held same-document one: {after:?}"
         );
         assert_eq!(after[held]["data"]["sameDocument"], json!(false));
+        assert_eq!(
+            after[held]["data"]["url"],
+            json!("https://example.com/next")
+        );
+        assert_eq!(after[held + 1]["data"]["url"], json!(last));
         closed(connection);
         assert!(crate::control_decide::serving_connection(&app.loaded_hooks()[0]).is_none());
         let _ = std::fs::remove_dir_all(&data);

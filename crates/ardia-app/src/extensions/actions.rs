@@ -1,4 +1,4 @@
-use ardia_engine::EngineTabId;
+use ardia_engine::{EngineTabId, Modifiers, PressedKey};
 use ardia_state::{TabId, WindowId};
 use ardia_ui::window::layout::Rect;
 
@@ -9,6 +9,18 @@ use crate::new_tab_pages::shows_bare_new_tab;
 pub(crate) enum PendingExtension {
     Action(String, Option<Rect>),
     SidePanel(String),
+}
+
+fn engine_modifiers(held: gpui::Modifiers) -> Modifiers {
+    [
+        (held.shift, Modifiers::SHIFT),
+        (held.control, Modifiers::CONTROL),
+        (held.alt, Modifiers::OPTION),
+        (held.platform, Modifiers::COMMAND),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .fold(Modifiers::NONE, |all, (_, one)| all | one)
 }
 
 impl AppCoordinator {
@@ -46,7 +58,7 @@ impl AppCoordinator {
         };
         match engine.execute_extension_action(engine_tab, extension_id) {
             Ok(result) if result == "popup" => {
-                self.open_extension_popup(&window, tab, extension_id, anchor)
+                self.open_extension_popup(&window, tab, extension_id, anchor, None)
             }
             Ok(result) if result == "sidePanel" => {
                 self.flip_side_panel_on(&window, Some(tab.clone()), extension_id)
@@ -123,6 +135,24 @@ impl AppCoordinator {
             return;
         }
         self.run_extension_action(source, extension_id, None);
+    }
+
+    pub(crate) fn offer_key_to_extensions(&self, tab: &TabId, key: gpui::NativeKey) -> bool {
+        let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(tab)) else {
+            return false;
+        };
+        let pressed = PressedKey {
+            code: key.code,
+            modifiers: engine_modifiers(key.modifiers),
+            layout: key.layout,
+            is_repeat: key.repeat,
+        };
+        engine
+            .run_extension_shortcut(engine_tab, pressed)
+            .unwrap_or_else(|problem| {
+                log::warn!("{tab} couldn't offer a key to its extensions: {problem}");
+                false
+            })
     }
 
     pub(crate) fn flip_side_panel(&self, window: &WindowId, extension_id: &str) {

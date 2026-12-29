@@ -86,7 +86,7 @@ impl ReaderBook {
             })
     }
 
-    fn document(&self, tab: &TabId) -> u64 {
+    pub(crate) fn document(&self, tab: &TabId) -> u64 {
         self.documents.get(tab).copied().unwrap_or(0)
     }
 
@@ -101,8 +101,7 @@ impl ReaderBook {
 }
 
 pub fn readable(url: &str) -> bool {
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    lower.starts_with("https:") || lower.starts_with("http:") || lower.starts_with("file:")
+    ardia_ui::omnibox::page_commands::runs_on(ardia_state::commands::Command::ToggleReader, url)
 }
 
 fn without_hash(url: &str) -> &str {
@@ -263,7 +262,7 @@ impl AppCoordinator {
         self.wake();
     }
 
-    fn settle_reader(
+    pub(crate) fn settle_reader(
         &self,
         tab: &TabId,
         url: &str,

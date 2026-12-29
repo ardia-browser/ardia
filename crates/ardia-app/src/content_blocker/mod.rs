@@ -112,8 +112,10 @@ impl BlockerBook {
         Arc::clone(self.locks.entry(profile).or_default())
     }
 
-    fn keys(&mut self) -> Arc<PickerKeys> {
-        Arc::clone(self.keys.get_or_insert_with(|| Arc::new(PickerKeys::new())))
+    fn keys(&mut self) -> Option<Arc<PickerKeys>> {
+        let made = || PickerKeys::new().map(Arc::new);
+        self.keys = self.keys.take().or_else(made);
+        self.keys.clone()
     }
 
     pub fn session_filters(&self, profile: &ProfileId) -> &[String] {
@@ -1451,7 +1453,7 @@ impl AppCoordinator {
         op: PickerOp,
         args: &[Value],
     ) -> Option<futures::future::LocalBoxFuture<'static, Option<Value>>> {
-        let keys = self.bridge.lock().blocker.keys();
+        let keys = self.bridge.lock().blocker.keys()?;
         let engine_tab = self.engine_tab(tab)?;
         self.engine()?;
         Some(self.evaluate_engine_tab(engine_tab, &scripts::picker_call(&keys, op, args), None))
@@ -2569,10 +2571,12 @@ mod tests {
         }
 
         fn on(backend: ardia_engine::EngineBackend) -> Self {
-            let world = crate::tab_lifecycle::tests::World::on(backend, 0);
+            let world = crate::tab_lifecycle::tests::World::on(backend, 0, |app| {
+                let mut bridge = app.bridge.lock();
+                bridge.blocker.launch.settle();
+                bridge.blocker.idle_after = Some(Duration::from_millis(50));
+            });
             let app = &world.app;
-            app.bridge.lock().blocker.launch.settle();
-            app.bridge.lock().blocker.idle_after = Some(Duration::from_millis(50));
             world.engine.set_evaluator(|_, _| {
                 Ok(Some(
                     json!({"value": {"lists": ["easylist"], "whitelist": []}}),
@@ -2667,6 +2671,18 @@ mod tests {
                 })
                 .count()
         }
+    }
+
+    #[test]
+    fn a_blocker_world_starts_with_no_launch_read_or_idle_wait_left_running() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = BlockerWorld::new();
+        let bridge = world.world.app.bridge.lock();
+        assert!(!bridge.blocker.launch_reading, "the launch read still runs");
+        assert!(
+            bridge.blocker.idle_watching.is_empty(),
+            "a wait for the blocker's page to go idle started before the test"
+        );
     }
 
     #[test]

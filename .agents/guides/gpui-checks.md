@@ -6,8 +6,8 @@ the first two in about a minute on a warm target dir; the third runs inside debu
 ```sh
 scripts/check-fast.sh              # pattern rules, render reach, clippy, rustfmt on files changed since the last run
 scripts/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
-scripts/check-fast.sh --all-files  # rustfmt every .rs file under crates/, not only changed ones
-scripts/lint-patterns.sh --test    # the ast-grep rules alone, after their own snippet tests
+scripts/check-fast.sh --all-files  # rustfmt every .rs file under crates/ and third_party/, not only changed ones
+scripts/lint-patterns.sh           # the ast-grep rules alone, after their own snippet tests
 node scripts/lint-render-reach.mjs # main-thread code that can reach a blocking call
 ```
 
@@ -32,6 +32,7 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `blocking-in-render` | error | file, socket, keychain, channel waits, `block_on`, sleeps in `render`, `render_root` or window-open paths |
 | `full-cover-listener` | error | `absolute().inset_0()` layers with pointer listeners and no active-drag guard (the page-click regression) |
 | `full-cover-any-drag-listener` | error | `absolute().inset_0()` layers that take drops under `.when(cx.has_active_drag(), ...)`: they cover the page during a file drag, so the file never reaches it; gate on `cx.active_drag_value::<T>().is_some()` |
+| `outside-drop-without-an-answer` | error | `on_drop` for `ExternalItems` or `ExternalPaths`: a plain listener never refuses, so the other app hears "copied" for a drop nothing used; use `on_dropped_links`, `on_dropped_files` or `on_dropped_items` (#18757) |
 | `sleep-on-main-thread` | error | `thread::sleep` in render code or in functions that take `&mut App`, `&mut Window` or `&mut Context` |
 | `os-secret-on-main-thread` | error | keychain (`security_framework` passwords, imported or module-qualified, `SecItem*`, `SecKeychain*`), Secret Service, `SecCode*`/`SecTrustEvaluate*` and `xpc_*_sync` calls in render code, `&mut App`/`&mut Window`/`&mut Context` functions, listener and gesture closures or foreground spawns (`cx`, `window`, `app`, a `foreground_executor()` or a local bound to one). Only the body of a closure or async block handed straight to a background spawn (including a local bound to `background_executor()`), a thread or `unblock` is exempt, not arguments evaluated before it starts. The same calls feed `blocking-call`, so render reach follows them too (#11935) |
 | `debug-print` | error | `println!`, `eprintln!`, `dbg!` in app code (command-line mains are listed in the rule) |
@@ -42,11 +43,15 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `clone-in-render` | warning | cloning a whole entity state or a collection field inside a render body |
 | `collect-then-iterate` | warning | `.collect::<Vec<_>>()` followed by `.iter()`, `.into_iter()`, `.len()` or `.is_empty()` |
 | `rescan-per-item` | error | `xs.iter().find_map(\|x\| helper(x, xs))` and other adapters that hand the collection being iterated to a per-item call, which can rescan it for every item (the O(N²) drag aim, #11895); resolve the lookup once before the loop |
+| `chromium-group-on-open-folder` | error | `chromium_group_id` set outside the tab strip sync and the browser import, which set it only on a folder they have just made: copies of one folder could belong to two Chromium groups, and joining them drops one (#18500) |
+| `selected-button` | error | `.a11y_button(..)` or `TabControl::action(..)` followed by `.aria_selected(..)`: a screen reader calls a tab a button, and Windows offers no way to press it (#18681); use `.a11y_tab(title, selected)` |
+| `removal-dispatched-per-item` | error | `Action::RemoveDownload`, `RemoveHistory` or `RemoveBookmark` sent inside a loop: each one copies the whole list, so a long list freezes the window (#16807); send one batch action |
 | `flex-text-without-min-width` | error | `.flex_1()` text columns without `.min_w_0()` (the consent card and settings overlaps) |
 | `unwrap-on-io` | warning | `unwrap`/`expect` on file, IPC or parse results in app code |
 | `no-raw-libc-dup` | error | `libc::dup`: the copy isn't close-on-exec and shares the directory's read offset; use `crate::posix::listing_copy` or `close_on_exec_copy` |
+| `readdir-without-errno-check` | error | `libc::readdir` without `clear_errno()` right before it and `last_os_error()` first thing in the `if entry.is_null()` branch right after it: it returns NULL for a failed read and for the end of the folder, so a failure passes for a short listing; use `ardia_fs::atomic::read_dir_names` |
 | `no-proc-read-to-string` | error | `read_to_string("/proc/..")`: a process name that isn't UTF-8 fails the whole read; use `crate::posix::read_lossy` |
-| `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block: a freed object's address comes back for a new one |
+| `no-pointer-address-map-key` | error | a pointer cast to `usize` or read with `.addr()` used as a map key in `crates/` or `third_party/gpui`, directly or through a `let` in the same block: a freed object's address comes back for a new one |
 | `unsafe-clamp-bound` | error | `.clamp(min, a + w - b)` with a computed `min` and no `.max(min)` floor: the bound can round an ulp below `min` and panic |
 | `lock-held-across-self-call` | error | `if let` / `while let` / `match` / `for` on `x.lock()` whose body locks it again, calls `x.method()` or runs a callback taken from it: the guard lives through the body |
 | `ambient-loop-frame-request` | error | a loop that never ends on its own asking for frames itself (a `::Frame` wake arm or a repeating phase calling `request_animation_frame()`, or `Animation::new(..)…repeat()` / `repeat_synced()` without `with_max_fps` anywhere in the chain); route it through `primitives::ambient::looping` in an `ambient::isolated` view |
@@ -81,6 +86,18 @@ Exceptions: a finding a rule can't tell from a real one goes into that rule's `i
 as `pending` and don't fail. `tools/lint-rules/allow.txt` lists statics and consts checked to be safe (`<rule> <path>::<NAME>
 <reason>`). Both lists only shrink: a full scan fails on an entry in either one that no finding matches, so fixed code
 takes its entry with it, and a new finding in a listed file still needs its own entry in `allow.txt` or a fix.
+
+Two counted baselines keep one small file per source file, so two pull requests conflict only when they change the same
+source file's count (#18067). Both only shrink:
+
+- `tools/lint-rules/ratchet/`: `<rule>/<source path>.txt` holds `<count> <reason>`. More findings fail, and so do fewer
+  until `scripts/lint-patterns.sh --update-ratchet` lowers the count or deletes the file.
+- `scripts/gpui-invariants/structure-baselines/`: `<source path>.json` holds `productionLines` for a file over 600
+  production lines and `structBools` for its structs with more than three `bool` fields. More fails; when the source file
+  or struct goes, delete its entry.
+  Two pull requests can each pass and still go over a limit together. `main` then fails until someone trims the file. A
+  pull request fails only when it adds to that file or struct or lowers its limit, and otherwise prints
+  "main is already over" (#18423).
 
 `process-wide-view-state` flags a mutable `static` in `ardia-ui` (atomics, `Mutex`, `RwLock`, cells, `static mut`, and a `OnceLock` whose `set()` the file calls).
 Every window and every parallel test shares it, so one's write changes another's (#5490). Keep the state on the view,
@@ -202,7 +219,7 @@ copy of the profile that lags (never the live one) to see which interaction and 
 
 ## Native quit questions on macOS
 
-`scripts/gpui-checks.sh dialogs` runs `cargo test --locked -p ardia-app --test macos_harnesses -- quit_question_attached` on macOS.
+`scripts/gpui-checks.sh dialogs` runs `cargo test --locked -p ardia-app -p ardia-test-features --test macos_harnesses -- quit_question_attached` on macOS.
 It uses an attached GPUI application, the real AppKit quit warning and the coordinator's engine-event pump.
 It waits for the native window and its Quit and suppression controls, then ends that quit with
 `terminateUnanswered` from a native timer that also runs the shell pump. The alert must become invisible without an answer.

@@ -12,6 +12,8 @@ mod native_windows;
 mod password_popover;
 #[path = "../quit_question_attached.rs"]
 mod quit_question_attached;
+#[path = "../translation_errors.rs"]
+mod translation_errors;
 #[path = "../webkit_exit_teardown.rs"]
 mod webkit_exit_teardown;
 #[path = "../webkit_native.rs"]
@@ -22,6 +24,8 @@ mod webkit_tab_stores;
 mod window_layers;
 
 pub(super) fn run() {
+    webkit_native::let_a_rules_helper_die();
+    ardia_app::enter_content_rules_if_requested();
     match std::env::args().nth(1).as_deref() {
         Some("applescript_main_thread") => applescript_main_thread::run(),
         Some("hosted_input") => hosted_input::run(),
@@ -29,6 +33,7 @@ pub(super) fn run() {
         Some("native_windows") => native_windows::run(),
         Some("password_popover") => password_popover::run(),
         Some("quit_question_attached") => quit_question_attached::run(),
+        Some("translation_errors") => translation_errors::run(),
         Some("webkit_exit_teardown") => webkit_exit_teardown::run(),
         Some("webkit_native") => webkit_native::run(),
         Some("webkit_tab_stores") => webkit_tab_stores::run(),

@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use crate::persistence::session::missing::opened_copy_is_from;
 use crate::persistence::session::{LoadOptions, LoadReport, SESSION, SessionFiles};
 use crate::persistence::{DataDir, Limits, PersistError};
 use crate::store::{BrowserStore, load_state, now_ms};
@@ -169,8 +170,9 @@ fn reopen(
     };
     let Try { stamp, known } = Try::of(stamp, found);
     let memory = json!({ "setAside": stamp, "known": known }).to_string();
-    dir.write_atomic(TRIED, memory.as_bytes())?;
-    let written = write_session(&String::from_utf8(session).unwrap_or_default());
+    let written = dir
+        .write_atomic(TRIED, memory.as_bytes())
+        .and_then(|()| write_session(&String::from_utf8(session).unwrap_or_default()));
     if written.is_err() && first_try && !dir.exists(SESSION) {
         let _ = forget_the_try(dir);
     }
@@ -223,6 +225,29 @@ fn prepare_with(
     }
 }
 
+fn a_copy_is_newer_than_what_was_set_aside(
+    dir: &DataDir,
+    options: LoadOptions,
+    note: GuardNote,
+) -> bool {
+    if note.settled_before || dir.exists(SESSION) || dir.exists(TRIED) {
+        return false;
+    }
+    let set_aside = set_aside_sessions(dir).into_iter().map(|one| one.made);
+    let Some(made) = set_aside.max() else {
+        return false;
+    };
+    let copied = opened_copy_is_from(dir, options, now_ms()).and_then(|at| u64::try_from(at).ok());
+    copied
+        .map(|at| UNIX_EPOCH + Duration::from_millis(at))
+        .and_then(|copied| copied.duration_since(made).ok())
+        .is_some_and(|later| later > GUARD_HAS_SETTLED_AFTER)
+}
+
+fn guard_took_the_session(dir: &DataDir, note: GuardNote) -> bool {
+    !note.settled_before && !set_aside_sessions(dir).is_empty()
+}
+
 pub struct Opened {
     pub store: BrowserStore,
     pub report: LoadReport,
@@ -231,8 +256,17 @@ pub struct Opened {
 }
 
 pub fn open(dir: DataDir, options: LoadOptions, note: Option<GuardNote>) -> io::Result<Opened> {
+    let after_a_crash = note.is_some_and(|note| !note.settled_before);
+    let note = note.filter(|note| !a_copy_is_newer_than_what_was_set_aside(&dir, options, *note));
+    let options = LoadOptions {
+        guard_took_session: note.is_some_and(|note| guard_took_the_session(&dir, note)),
+        ..options
+    };
     let prepared = note.map_or(Ok(false), |note| prepare(&dir, note));
-    let tabs_unloaded = matches!(prepared, Ok(true));
+    let tabs_unloaded = match prepared {
+        Ok(tabs_unloaded) => tabs_unloaded,
+        Err(_) => after_a_crash && dir.exists(SESSION),
+    };
     let problem = prepared.err();
     if note.is_some() && dir.exists(TRIED) {
         let _ = forget_later(dir.clone(), GUARD_HAS_SETTLED_AFTER);

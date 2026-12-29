@@ -62,8 +62,8 @@ help() {
 contract() {
   node -e '
     const value = process.argv[2].split(".").reduce((node, key) => node?.[key], JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")));
-    if (value === undefined) { console.error(`no ${process.argv[2]} in ${process.argv[1]}`); process.exit(1); }
-    console.log(Array.isArray(value) ? value.map((entry) => typeof entry === "object" ? [entry.product, entry.bundleId, entry.point, entry.displayName ?? ""].join("\t") : entry).join("\n") : value);
+    if (value === undefined) { console.error(`no ${process.argv[2]} in ${process.argv[1]}`); process.exitCode = 1; }
+    else console.log(Array.isArray(value) ? value.map((entry) => typeof entry === "object" ? [entry.product, entry.bundleId, entry.point, entry.displayName ?? ""].join("\t") : entry).join("\n") : value);
   ' "$contractFile" "$1"
 }
 
@@ -168,7 +168,7 @@ signing=(-allowProvisioningUpdates ${auth[@]+"${auth[@]}"})
 [ "$unsigned" = 0 ] || signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
 extra_build_settings=()
 if [ -n "${RELEASE_COMPILATION_CACHE_CAS_PATH:-}" ]; then
-  extra_build_settings=("COMPILATION_CACHE_ENABLE_CACHING=YES" "COMPILATION_CACHE_CAS_PATH=$RELEASE_COMPILATION_CACHE_CAS_PATH" "COMPILATION_CACHE_LIMIT_SIZE=2048")
+  extra_build_settings=("COMPILATION_CACHE_ENABLE_CACHING=YES" "COMPILATION_CACHE_CAS_PATH=$RELEASE_COMPILATION_CACHE_CAS_PATH" "COMPILATION_CACHE_LIMIT_SIZE=2048M")
 fi
 extra_xcodebuild_args=()
 if [ -n "${RELEASE_SPM_CACHE_DIR:-}" ]; then

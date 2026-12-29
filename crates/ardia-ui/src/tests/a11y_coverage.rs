@@ -457,7 +457,7 @@ const OLD: &[Old] = &[
         "sidebar/TileFace.tsx",
         "{title}",
         S::Sidebar,
-        Role::Button,
+        Role::Tab,
         Exactly("Tile Page"),
     ),
     old(
@@ -854,7 +854,7 @@ const EXTRA: &[(Scene, Role, &str)] = &[
     (
         S::SiteControls,
         Role::Button,
-        "Customize address bar: Copy Link",
+        "Customize address bar: Quick action: Copy Link",
     ),
 ];
 
@@ -932,8 +932,23 @@ fn names_mac_keys(said: &Said) -> bool {
     format!("{said:?}").contains(['⌘', '⌥', '⌃'])
 }
 
+const DISABLED: &[(Scene, &str)] = &[
+    (S::General, "Turn On"),
+    (S::General, "Ask where to save each file"),
+    (S::Ntp, "Go"),
+];
+
 fn check(scene: Scene, cx: &mut TestAppContext) {
     let nodes = render(scene, cx);
+    let stuck: Vec<_> = nodes
+        .iter()
+        .filter(|node| node.role == Role::Slider && !node.disabled && !node.adjusts)
+        .map(|node| &node.label)
+        .collect();
+    assert!(
+        stuck.is_empty(),
+        "sliders in {scene:?} without a number that can be set and stepped: {stuck:?}"
+    );
     let gone: Vec<String> = OLD
         .iter()
         .filter(|row| row.scene == scene)
@@ -942,7 +957,10 @@ fn check(scene: Scene, cx: &mut TestAppContext) {
             !nodes.iter().any(|node| {
                 node.role == row.role
                     && row.said.matches(&node.label)
-                    && (node.presses || !crate::primitives::a11y::pressable(row.role))
+                    && (!crate::primitives::a11y::pressable(row.role) || {
+                        let off = DISABLED.contains(&(scene, node.label.as_str()));
+                        (node.disabled, node.presses) == (off, !off)
+                    })
             })
         })
         .map(|row| format!("{} {} -> {:?} {:?}", row.file, row.expr, row.role, row.said))

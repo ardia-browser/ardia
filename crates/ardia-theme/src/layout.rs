@@ -19,10 +19,6 @@ pub const LITTLE_ARDIA_MIN_SIZE: [f32; 2] = [420.0, 300.0];
 pub const LITTLE_ARDIA_MAX_SHARE: f32 = 0.8;
 pub const LITTLE_ARDIA_BAR_HEIGHT: f32 = 38.0;
 
-pub fn card_inset() -> f32 {
-    crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::CardInset, CARD_INSET)
-}
-
 pub fn window_corner_radius() -> f32 {
     crate::dev_tokens::f32_or(
         crate::dev_tokens::TokenSlot::WindowCornerRadius,
@@ -88,6 +84,7 @@ pub struct PeekFrame {
 pub struct PageFrame {
     pub inset: f32,
     pub radius: f32,
+    pub card_radius: f32,
     pub split_gap: f32,
     pub dock_gap: f32,
     pub peek: PeekFrame,
@@ -109,6 +106,7 @@ impl PageFrame {
         PageFrame {
             inset,
             radius,
+            card_radius: radius,
             split_gap: inset.max(SPLIT_MIN_GAP),
             dock_gap: (inset - sidebar::INSET).max(0.0),
             peek: PeekFrame {
@@ -120,6 +118,25 @@ impl PageFrame {
         }
     }
 
+    pub fn rounding_frameless_cards(self, window_radius: f32) -> Self {
+        if self.inset > 0.0 {
+            return self;
+        }
+        let card_radius = if window_radius > 0.0 {
+            window_radius
+        } else {
+            window_corner_radius()
+        };
+        PageFrame {
+            card_radius,
+            ..self
+        }
+    }
+
+    pub fn rounds_frameless_cards(&self) -> bool {
+        self.card_radius > self.radius
+    }
+
     pub fn docked_card_left(&self, sidebar_width: f32) -> f32 {
         sidebar_width + self.dock_gap
     }
@@ -127,10 +144,6 @@ impl PageFrame {
     pub fn card_left_at(&self, dock_progress: f32, sidebar_width: f32) -> f32 {
         self.inset
             + (self.docked_card_left(sidebar_width) - self.inset) * dock_progress.clamp(0.0, 1.0)
-    }
-
-    pub fn edge_watch_band(&self) -> f32 {
-        PEEK_EDGE_STRIP
     }
 
     pub fn peek_hold_width(&self, sidebar_width: f32) -> f32 {
@@ -562,28 +575,6 @@ pub mod toolbar {
         }
     }
 
-    pub fn live_row(compact: bool) -> ToolbarRow {
-        use crate::dev_tokens::{TokenSlot, f32_or};
-        let stock = themed_row(compact);
-        let slot = if compact {
-            TokenSlot::ToolbarCompactHeight
-        } else {
-            TokenSlot::ToolbarRegularHeight
-        };
-        ToolbarRow {
-            height: f32_or(slot, stock.height),
-            ..stock
-        }
-    }
-
-    pub fn regular_height() -> f32 {
-        live_row(false).height
-    }
-
-    pub fn compact_height() -> f32 {
-        live_row(true).height
-    }
-
     pub fn compact_lift(row: &ToolbarRow) -> f32 {
         ((REGULAR.center - row.center) * 2.0).round() / 2.0
     }
@@ -614,18 +605,6 @@ pub mod panel {
     pub const SEPARATOR_GAP: f32 = 5.0;
     pub const POPOVER_MARGIN: f32 = 8.0;
     pub const NATIVE_POINTER_CLEARANCE: f32 = 48.0;
-
-    pub fn inset() -> f32 {
-        crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::PanelInset, INSET)
-    }
-
-    pub fn radius() -> f32 {
-        crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::PanelRadius, RADIUS)
-    }
-
-    pub fn row_height() -> f32 {
-        crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::PanelRowHeight, ROW_HEIGHT)
-    }
 }
 
 pub mod command_bar {
@@ -641,17 +620,6 @@ pub mod tab_strip {
     pub const ITEM_HEIGHT: f32 = 32.0;
     pub const EDGE_FADE: f32 = 88.0;
     pub const GROUP_GAP: f32 = 8.0;
-
-    pub fn card_top() -> f32 {
-        crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::TabStripCardTop, CARD_TOP)
-    }
-
-    pub fn item_height() -> f32 {
-        crate::dev_tokens::f32_or(
-            crate::dev_tokens::TokenSlot::TabStripItemHeight,
-            ITEM_HEIGHT,
-        )
-    }
 }
 
 pub mod split_target {
@@ -783,6 +751,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_frameless_window_rounds_its_cards_apart_from_the_page() {
+        for frame in PAGE_FRAME_MIN..=PAGE_FRAME_MAX {
+            let square = PageFrame::concentric(f32::from(frame), 26.0);
+            assert_eq!(square.card_radius, square.radius, "frame {frame}");
+            assert!(!square.rounds_frameless_cards(), "frame {frame}");
+            let asked = square.rounding_frameless_cards(26.0);
+            if frame > 0 {
+                assert_eq!(asked, square, "frame {frame}");
+            } else {
+                assert!(asked.rounds_frameless_cards());
+                assert_eq!((asked.radius, asked.card_radius), (0.0, 26.0));
+            }
+        }
+        let square_window = PageFrame::concentric(0.0, 0.0).rounding_frameless_cards(0.0);
+        assert_eq!(square_window.card_radius, DEFAULT_WINDOW_CORNER_RADIUS);
+    }
+
+    #[test]
     fn peek_and_split_gaps_never_collapse() {
         let zero = PageFrame::default_window(0.0);
         assert_eq!(
@@ -798,8 +784,6 @@ mod tests {
             PageFrame::default_window(9.0).docked_card_left(190.0),
             190.0
         );
-        assert_eq!(PageFrame::default_window(4.0).edge_watch_band(), 3.0);
-        assert_eq!(PageFrame::default_window(12.0).edge_watch_band(), 3.0);
         assert_eq!(PageFrame::default_window(9.0).peek_hold_width(190.0), 239.0);
     }
 

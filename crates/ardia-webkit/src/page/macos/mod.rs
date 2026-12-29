@@ -7,9 +7,9 @@ use ardia_engine::{ArmedPanel, NativeViewHandle};
 use ardia_state::TabId;
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{
-    AllocAnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class,
+    AllocAnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class,
     msg_send, sel,
 };
 use objc2_app_kit::{
@@ -17,15 +17,16 @@ use objc2_app_kit::{
     NSResponder, NSView,
 };
 use objc2_foundation::{
-    NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
+    NSArray, NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
-    WKAudiovisualMediaTypes, WKContentMode, WKContentWorld, WKFindConfiguration, WKFindResult,
-    WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationResponsePolicy, WKNavigationType, WKPreferences, WKScriptMessage,
-    WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate, WKUserContentController,
-    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-    WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
+    WKAudiovisualMediaTypes, WKBackForwardListItem, WKContentMode, WKContentWorld,
+    WKFindConfiguration, WKFindResult, WKFrameInfo, WKNavigation, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponsePolicy, WKNavigationType,
+    WKPreferences, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
+    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
 };
 
 use super::first_load::{
@@ -34,14 +35,17 @@ use super::first_load::{
     begin_navigation, begin_page_navigation, begin_step, begin_worker_load, parks_until_adopted,
     proceed_still_warning, same_request, waits_for_rules,
 };
-use super::stopped_load::StoppedLoad;
+use super::fullscreen_retire::{FullscreenRetire, FullscreenState, RetireAction};
+use super::history_step::HistoryStep;
+use super::lost_step::LostStep;
+use super::stopped_load::{StoppedLoad, moves_within_page};
 use super::{
     Disposition, Evaluated, FIND_MAX_COUNT, FRAUD_WARNINGS, HIDE_PASSKEYS, PAGE_SCRIPT, PageNote,
-    PageSpec, PageTheme, Pictured, Rgba, application_name, clear_types, count_script, default_zoom,
-    disposition, evaluate_body, hex_color, host_of, is_fullscreen_window_class,
-    is_plain_escape_key, is_web_scheme, normalized_scope, opening_zoom, page_message,
-    popup_blocked, private_base, safari_version, store_identifier, swallows_paused_video_click,
-    uuid_string,
+    PageSpec, PageTheme, Pictured, Rgba, application_name, asks_whether_a_text_panel_shows,
+    bookmarklet_body, clear_types, count_script, default_zoom, disposition, evaluate_body,
+    hex_color, host_of, is_fullscreen_window_class, is_plain_escape_key, is_web_scheme,
+    normalized_scope, opening_zoom, page_message, popup_blocked, private_base, safari_version,
+    store_identifier, swallows_paused_video_click, takes_bookmarklets, uuid_string,
 };
 use crate::{WebKitEvent, WebKitNavigation, WebKitSink, next_zoom};
 
@@ -50,6 +54,9 @@ mod paint;
 use paint::PaintMark;
 
 pub(super) mod presentation {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub use super::lost_steps::test_waits::*;
+    pub use super::lost_steps::{can_go_back, can_go_forward};
     pub use super::paint::PaintMark;
     pub use super::{
         DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, any_web, current_url, drain_on_exit,
@@ -68,7 +75,9 @@ mod configuration;
 mod delegate;
 mod fullscreen;
 mod gate;
+mod leaving;
 mod lifecycle;
+mod lost_steps;
 mod navigation;
 #[cfg(test)]
 mod tests;
@@ -80,7 +89,9 @@ pub use configuration::*;
 use delegate::PageDelegate;
 pub use fullscreen::*;
 use gate::*;
+pub use leaving::*;
 pub use lifecycle::*;
+use lost_steps::*;
 pub use navigation::*;
 pub use webview::*;
 pub use worker::*;
@@ -116,6 +127,8 @@ pub struct Ivars {
     watching: RefCell<Vec<&'static str>>,
     fullscreen: Cell<bool>,
     fullscreen_exit_waiters: RefCell<Vec<Box<dyn FnOnce() + Send>>>,
+    retiring_fullscreen: Cell<FullscreenRetire>,
+    retiring_fullscreen_id: Cell<u64>,
     find: RefCell<FindState>,
     muted: Cell<bool>,
     committed_document: Cell<i32>,
@@ -130,6 +143,8 @@ pub struct Ivars {
     own_navigations: RefCell<OwnNavigations<Retained<WKNavigation>>>,
     own_requests: RefCell<OwnNavigations<String>>,
     early_stop: RefCell<EarlyStop<Retained<WKNavigation>>>,
+    history_step: RefCell<HistoryStep<Retained<WKNavigation>, Retained<WKBackForwardListItem>>>,
+    lost_step: RefCell<LostStep<Retained<WKNavigation>, Retained<WKBackForwardListItem>>>,
 }
 
 type DecisionHandler = RcBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>;
@@ -176,6 +191,8 @@ impl Ivars {
             watching: RefCell::new(Vec::new()),
             fullscreen: Cell::new(false),
             fullscreen_exit_waiters: RefCell::new(Vec::new()),
+            retiring_fullscreen: Cell::default(),
+            retiring_fullscreen_id: Cell::new(0),
             find: RefCell::new(FindState::default()),
             muted: Cell::new(false),
             committed_document: Cell::new(0),
@@ -190,6 +207,8 @@ impl Ivars {
             own_navigations: RefCell::new(OwnNavigations::default()),
             own_requests: RefCell::new(OwnNavigations::default()),
             early_stop: RefCell::new(EarlyStop::default()),
+            history_step: RefCell::new(HistoryStep::default()),
+            lost_step: RefCell::new(LostStep::default()),
         }
     }
 }
@@ -254,6 +273,7 @@ impl PageDelegate {
                     if progress >= 1.0 && self.track_stop(StoppedLoad::progress_filled) {
                         self.queue_navigation();
                     }
+                    note_progress(self, progress);
                     self.emit(WebKitEvent::Progress(progress));
                 }
             }
@@ -266,6 +286,11 @@ impl PageDelegate {
             FULLSCREEN_STATE => {
                 if let Some(web) = self.web() {
                     let state: isize = unsafe { msg_send![&*web, fullscreenState] };
+                    note_fullscreen_controller(&web);
+                    if self.ivars().retiring_fullscreen.get().is_deferred() {
+                        fullscreen_retire_state_changed(self, &web, state);
+                        return;
+                    }
                     let on = matches!(state, 1 | 2);
                     if let Some(host) = crate::host::current() {
                         host.held(handle_of(&web), state != 0);
@@ -347,18 +372,6 @@ impl PageDelegate {
             }
         });
         let _: () = unsafe { msg_send![web, _doAfterNextPresentationUpdate: &*completion] };
-    }
-
-    fn finish_site_data_navigation(&self, navigation: Option<&WKNavigation>) -> bool {
-        let mut current = self.ivars().site_data_navigation.borrow_mut();
-        let matches = current
-            .as_deref()
-            .zip(navigation)
-            .is_some_and(|(current, finished)| std::ptr::eq(current, finished));
-        if matches {
-            current.take();
-        }
-        matches
     }
 
     fn on_commit(&self, web: &WKWebView, finished_pending: bool) {
@@ -448,6 +461,9 @@ impl PageDelegate {
                 });
                 return WKNavigationActionPolicy::Cancel;
             }
+            if navigation::opens_beside(self, action, &text) {
+                return WKNavigationActionPolicy::Cancel;
+            }
         }
         if main {
             if let Some(policy) = restricted_port_policy(self, _web, action, &text) {
@@ -514,6 +530,8 @@ thread_local! {
     static PAGES: RefCell<HashMap<TabId, Page>> = RefCell::new(HashMap::new());
     static HELD: RefCell<HashMap<String, Page>> = RefCell::new(HashMap::new());
     static RETIRING: RefCell<HashMap<TabId, Page>> = RefCell::new(HashMap::new());
+    static LEFT: RefCell<HashMap<u64, Page>> = RefCell::new(HashMap::new());
+    static NEXT_LEFT: Cell<u64> = const { Cell::new(0) };
     static NEXT_HELD: Cell<u64> = const { Cell::new(0) };
     static CLOSED_HELD: RefCell<std::collections::VecDeque<String>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static STORES: RefCell<HashMap<String, Retained<WKWebsiteDataStore>>> = RefCell::new(HashMap::new());

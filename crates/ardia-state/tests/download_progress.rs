@@ -126,6 +126,7 @@ fn history(n: usize) -> History {
             visits: (i % 40) as u32 + 1,
             last_visit: last,
             visit_times: (0..10).map(|k| last - k * 3_600_000).collect(),
+            earlier_visit: None,
         }
     }))
 }
@@ -981,7 +982,7 @@ mod differential {
                     }
                     (Op::Clear, _) => {
                         prop_assert_eq!(
-                            list.clear_inactive(),
+                            list.clear_inactive_where(|_| true),
                             reference.drop_where(|d| !d.is_active())
                         );
                     }

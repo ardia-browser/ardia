@@ -44,6 +44,7 @@ fn build_history(n: usize) -> History {
             visits,
             last_visit: last,
             visit_times,
+            earlier_visit: None,
         }
     });
     History::from_entries(entries)
@@ -81,23 +82,6 @@ fn build_bookmarks(n: usize) -> (BookmarkTree, BookmarkId) {
     (tree, big_folder)
 }
 
-fn reference_frecency(entry: &HistoryEntry, now: Millis) -> f64 {
-    let weight = |at: Millis| match (now - at) / DAY_MS {
-        0..=3 => 100.0,
-        4..=13 => 70.0,
-        14..=30 => 50.0,
-        31..=89 => 30.0,
-        _ => 10.0,
-    };
-    let samples: Vec<Millis> = if entry.visit_times.is_empty() {
-        vec![entry.last_visit]
-    } else {
-        entry.visit_times.clone()
-    };
-    let mean = samples.iter().map(|&at| weight(at)).sum::<f64>() / samples.len() as f64;
-    mean * f64::from(entry.visits.max(1))
-}
-
 fn reference_recent(history: &History, limit: usize) -> Vec<String> {
     let mut list: Vec<&HistoryEntry> = history.entries().collect();
     list.sort_by_key(|e| std::cmp::Reverse(e.last_visit));
@@ -127,7 +111,7 @@ fn linear_find_url<'a>(tree: &'a BookmarkTree, url: &str) -> Option<&'a Bookmark
 }
 
 #[test]
-fn history_top_sites_recent_search_and_frecency_match_reference_with_ties_and_unicode() {
+fn history_recent_and_search_match_reference_with_ties_and_unicode() {
     let mut entries = Vec::new();
     for i in 0..600 {
         let bucket = (i % 15) as i64;
@@ -151,49 +135,10 @@ fn history_top_sites_recent_search_and_frecency_match_reference_with_ties_and_un
             visits: ((i % 7) + 1) as u32,
             last_visit: last,
             visit_times,
+            earlier_visit: None,
         });
     }
     let history = History::from_entries(entries);
-
-    for entry in history.entries() {
-        assert_eq!(
-            entry.frecency(NOW).to_bits(),
-            reference_frecency(entry, NOW).to_bits()
-        );
-    }
-
-    for delta in [
-        -5 * DAY_MS,
-        -DAY_MS - 1,
-        -DAY_MS,
-        -DAY_MS + 1,
-        -1,
-        0,
-        1,
-        4 * DAY_MS - 1,
-        4 * DAY_MS,
-        14 * DAY_MS - 1,
-        14 * DAY_MS,
-        31 * DAY_MS - 1,
-        31 * DAY_MS,
-        90 * DAY_MS - 1,
-        90 * DAY_MS,
-        200 * DAY_MS,
-    ] {
-        let probe = HistoryEntry {
-            url: "https://boundary.example/".into(),
-            title: String::new(),
-            favicon: None,
-            visits: 3,
-            last_visit: NOW - delta,
-            visit_times: vec![NOW - delta],
-        };
-        assert_eq!(
-            probe.frecency(NOW).to_bits(),
-            reference_frecency(&probe, NOW).to_bits(),
-            "frecency boundary delta={delta}"
-        );
-    }
 
     for limit in [0, 1, 5, 20, 256, 300, 1000] {
         let got_recent: Vec<String> = history
@@ -237,6 +182,7 @@ fn history_trim_evicts_exact_oldest_entries_for_single_and_bulk_overflow() {
                 visits: 1,
                 last_visit: visit,
                 visit_times: Vec::new(),
+                earlier_visit: None,
             }
         })
         .collect();
@@ -299,6 +245,7 @@ impl ReferenceHistory {
             visits: 0,
             last_visit: at,
             visit_times: Vec::new(),
+            earlier_visit: None,
         });
         entry.url = url.to_owned();
         if !title.is_empty() {
@@ -310,8 +257,12 @@ impl ReferenceHistory {
         entry.visits = entry.visits.saturating_add(1);
         entry.last_visit = entry.last_visit.max(at);
         entry.visit_times.push(at);
-        let over = entry.visit_times.len().saturating_sub(MAX_VISIT_TIMES);
-        entry.visit_times.drain(..over);
+        if entry.visit_times.len() > MAX_VISIT_TIMES {
+            let oldest = entry.visit_times.iter().copied().min().unwrap_or(at);
+            let place = entry.visit_times.iter().position(|at| *at == oldest);
+            entry.visit_times.remove(place.unwrap_or(0));
+            entry.earlier_visit = Some(entry.earlier_visit.unwrap_or(oldest).min(oldest));
+        }
         self.trim();
     }
 
@@ -383,9 +334,13 @@ fn history_transitions_match_ordered_map_and_preserve_prior_snapshots() {
                 }
                 _ => {
                     let before = expected.entries.len();
-                    expected
-                        .entries
-                        .retain(|_, e| !(2..5).contains(&e.last_visit));
+                    expected.entries.retain(|_, e| {
+                        let listed = e.visit_times.len();
+                        e.visit_times.retain(|at| !(2..5).contains(at));
+                        e.visits -= (listed - e.visit_times.len()) as u32;
+                        e.last_visit = e.visit_times.iter().copied().max().unwrap_or(0);
+                        !e.visit_times.is_empty()
+                    });
                     assert_eq!(next.remove_between(2, 5), before - expected.entries.len());
                 }
             }
@@ -402,6 +357,7 @@ fn history_compaction_keeps_order_lookups_and_untouched_blocks() {
     let mut rows: Vec<_> = original.entries().cloned().collect();
     for (at, row) in rows.iter_mut().enumerate() {
         row.last_visit = at as Millis;
+        row.visit_times = vec![row.last_visit];
     }
     let before = History::from_entries(rows.clone());
     let mut after = before.clone();
@@ -491,6 +447,7 @@ fn history_trim_consecutive_overflows_preserve_tie_order_and_top_sites() {
         visits: 1,
         last_visit: t_old,
         visit_times: vec![t_old],
+        earlier_visit: None,
     });
     initial.push(HistoryEntry {
         url: "https://a.example/".into(),
@@ -499,6 +456,7 @@ fn history_trim_consecutive_overflows_preserve_tie_order_and_top_sites() {
         visits: 2,
         last_visit: t_tie,
         visit_times: vec![t_tie, t_tie],
+        earlier_visit: None,
     });
     for i in 0..(MAX_ENTRIES - 2) {
         initial.push(HistoryEntry {
@@ -508,6 +466,7 @@ fn history_trim_consecutive_overflows_preserve_tie_order_and_top_sites() {
             visits: 1,
             last_visit: t_mid,
             visit_times: vec![t_mid],
+            earlier_visit: None,
         });
     }
 

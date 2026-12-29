@@ -32,10 +32,9 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
   and `ardia-cli-<version>-windows-{x64,arm64}.tar.gz` (tag `cli-v<version>`), then `official-plugins.py pin cli
   <version>` here pins all four alongside the macOS and Linux ones. After a release pins them, every later
   `pin cli` requires them.
-- **`apps/cli/install.sh`** is the one file of the command kept here: the engine's Linux packaging test
-  (`engine/patches/build/tests/test_linux_release.py`) reads it, and moving it would change the engine key. It is a copy
-  of the pinned release's `install.sh`; when the engine is next rebuilt, that test can read the fetched installer and
-  the copy can go.
+- **`apps/cli/install.sh`** is the one file of the command kept here: `scripts/linux/package.py` puts it in the Linux
+  packages. It is a copy of the pinned release's `install.sh`, and `scripts/release/official-plugins.py check` fails
+  when it isn't.
 
 ## Installing it
 
@@ -210,8 +209,12 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   page's slot as the window, sidebar or split changes (`hidden_pages/macos.rs`, #12388). Linux and Windows size a
   hosted page only when it's shown (#10841, #12393).
 
-  Background tabs the command attaches to keep drawing while its session is attached (`ac_cli_visible_tabs.cc`), and
-  every engine-side state of a connection (sessions, visible holds, running hit tests, pending `Ardia.*` replies)
+  Background tabs the command attaches to keep drawing while its session is attached (`ac_cli_visible_tabs.cc`). For that
+  time their renderer also leaves the lowest process priority, which macOS starves on a busy Mac: Chromium decides the
+  priority from whether the tab is shown, so the hold casts its own vote for Chromium's middle level
+  (`ac_cli_hold_priority.cc`, #19102) and withdraws it when it ends. Other background tabs keep the lowest, unless they
+  share a renderer process with a held tab.
+  Every engine-side state of a connection (sessions, visible holds, running hit tests, pending `Ardia.*` replies)
   goes the moment the connection closes, so a command that crashes or is killed leaves nothing behind. The control socket's
   `tabs.hold {untilDisconnect: true, live: true}` gives a tab the same lifetime from a control connection, owned by that
   connection, so another connection using the same session name can't replace or release it

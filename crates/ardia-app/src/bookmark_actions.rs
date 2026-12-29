@@ -69,7 +69,7 @@ pub fn bookmarks_html(tree: &BookmarkTree) -> String {
             if toolbar {
                 " PERSONAL_TOOLBAR_FOLDER=\"true\""
             } else {
-                ""
+                " UNFILED_BOOKMARKS_FOLDER=\"true\""
             },
             escape(node.title())
         ));
@@ -265,6 +265,37 @@ mod tests {
         assert!(
             html.contains("HREF=\"https://a.example/?x=1&amp;y=2\" ADD_DATE=\"3\">A &lt;b&gt;</A>")
         );
+    }
+
+    #[test]
+    fn repeated_html_restores_preserve_both_roots_and_same_named_user_folders() {
+        let ids = IdGen::with_launch("restore");
+        let mut tree = BookmarkTree::new("p", 0);
+        let url = "https://shared.example/";
+        tree.add_url(&ids, &tree.bar(), None, "Bar", url, 1_000)
+            .unwrap();
+        let other = tree.other();
+        tree.add_url(&ids, &other, None, "東京", url, 2_000)
+            .unwrap();
+        let folder = tree
+            .add_folder(&ids, &other, None, "Other Bookmarks", 3_000)
+            .unwrap();
+        tree.add_url(&ids, &folder, None, "Nested", url, 4_000)
+            .unwrap();
+        tree.add_folder(&ids, &other, None, "Empty", 5_000).unwrap();
+
+        let original = bookmarks_html(&tree);
+        for _ in 0..3 {
+            let html = bookmarks_html(&tree);
+            let parsed = ardia_import_core::netscape_bookmarks(
+                ardia_import_core::ProfileFile::Bytes(html.as_bytes()),
+            )
+            .unwrap();
+            tree = BookmarkTree::new("fresh", 0);
+            let mut made = crate::bookmark_merge::ImportedFolders::new();
+            crate::bookmark_merge::import_into_tree(&mut tree, &ids, &mut made, &parsed, "HTML", 0);
+            assert_eq!(bookmarks_html(&tree), original);
+        }
     }
 
     #[test]

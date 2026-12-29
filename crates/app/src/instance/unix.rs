@@ -472,12 +472,13 @@ pub(super) fn leave_for_later(
                 log::warn!("the running Ardia didn't answer in time, so it may not have the links");
                 None
             }
-            Ok(Reply::Full) if gone => delivered(),
-            Ok(Reply::Full) => finish_queued(&file).then(|| {
+            Ok(Reply::Full) if finish_queued(&file) => {
                 let missed = links_not_opened(asked);
                 eprintln!("{}", every_connection_in_use(who, &config.data_dir, missed));
-                1
-            }),
+                Some(1)
+            }
+            Ok(Reply::Full) if matches!(file.try_exists(), Ok(false)) => delivered(),
+            Ok(Reply::Full) => None,
             Ok(Reply::Refused { message, .. }) => {
                 log::warn!("the running Ardia didn't take the queued links: {message}");
                 None

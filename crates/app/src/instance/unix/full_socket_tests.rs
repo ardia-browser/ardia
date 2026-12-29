@@ -159,6 +159,23 @@ fn a_queued_link_a_full_ardia_turns_away_is_not_kept() {
 }
 
 #[test]
+fn a_queued_link_the_running_ardia_already_took_counts_as_delivered() {
+    let mut ardia = FullArdia::new(&[]);
+    let socket = ardia.config.socket_path();
+    std::fs::rename(&socket, socket.with_extension("server")).expect("the server moved aside");
+    let full = UnixListener::bind(&socket).expect("a full socket");
+    let queue = ardia.queue.clone();
+    std::thread::spawn(move || {
+        let _probe = full.accept().expect("the probe");
+        let (mut launch, _) = full.accept().expect("the launch");
+        assert_eq!(take_queued(&queue), [LINK]);
+        writeln!(launch, "{}", refusal_line(Outcome::Full)).expect("turned away");
+    });
+    let code = ardia.launch(|config, queue| super::leave_for_later(config, Some(queue), "Ardia"));
+    assert_eq!(code, Some(0));
+}
+
+#[test]
 fn a_window_launch_to_an_ardia_that_stays_full_says_so() {
     let mut ardia = FullArdia::new(&["--new-window"]);
     let message = ardia

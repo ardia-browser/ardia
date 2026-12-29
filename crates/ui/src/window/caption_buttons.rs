@@ -1132,6 +1132,16 @@ pub fn corner_captions(
                 inked_caption_button(control, center, ink, m, closes_the_browser_window(c))
             }
         }))
+        .when(
+            corner_in_strip(c.layout) && c.layout.strip_cover(0.0) < top + m.height,
+            |group| {
+                div()
+                    .debug_selector(|| "caption-corner-clip".into())
+                    .place_at(c.layout.chrome_beside_card())
+                    .overflow_hidden()
+                    .child(group)
+            },
+        )
         .into_any_element();
     plate.into_iter().chain([group]).collect()
 }

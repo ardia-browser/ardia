@@ -425,6 +425,37 @@ fn docking_a_peeked_strip_keeps_the_toolbar_over_the_page_until_it_catches_up(
 }
 
 #[gpui::test]
+fn linux_corner_captions_clip_to_a_partially_docked_strip(cx: &mut TestAppContext) {
+    use super::support::{DrawnPlatform, SteppedClock};
+    use crate::sidebar::tab_strip::with_peek;
+    use state::shortcuts::Platform;
+
+    let _linux = DrawnPlatform::on(cx, Platform::Linux);
+    let _clock = SteppedClock::start();
+    let browser = auto_hidden_top_strip_with_open_peek(cx);
+    browser.patch(
+        cx,
+        state::settings::SettingsPatch::new().set("windowButtons", "native"),
+    );
+    with_peek(&browser.window, |peek| {
+        peek.from = 0.45;
+        peek.moved_at = Some(motion_clock::now());
+    });
+    browser.redraw(cx);
+    browser.toggle_sidebar(cx);
+    browser.redraw(cx);
+    let cover = browser.drawn(cx, "toolbar").top();
+    let menu = browser.drawn(cx, "app-menu");
+    let close = browser.drawn(cx, "caption-close");
+    assert!(close.center().y < cover && cover < close.bottom());
+    browser.click_at(cx, gpui::point(menu.center().x, cover + gpui::px(2.0)));
+    assert!(browser.view(cx, |view| view.ui.menu.is_none()));
+    assert_eq!(browser.drawn(cx, "caption-corner-clip").bottom(), cover);
+    browser.click_at(cx, menu.center());
+    assert!(browser.view(cx, |view| view.ui.menu.is_some()));
+}
+
+#[gpui::test]
 fn reversing_a_peeked_strip_landing_keeps_both_edges_in_place(cx: &mut TestAppContext) {
     let _clock = super::support::SteppedClock::start();
     for turn in [0, 1, 4, 8] {

@@ -37,15 +37,15 @@ export const isStableRelease = (version: string) => STABLE_VERSION.test(version)
 
 export function isPublishedVersion(version: string, published?: ReadonlySet<string> | readonly string[] | null): boolean {
   if (!published) return true;
-  if (published instanceof Set) return published.size === 0 || published.has(version);
-  return published.length === 0 || published.includes(version);
+  if (Array.isArray(published)) return published.length === 0 || published.includes(version);
+  return published.size === 0 || published.has(version);
 }
 
 export function selectStableVersions<T extends { version: string; nightly: boolean; launches: number; users: number }>(
   versions: readonly T[],
   published?: ReadonlySet<string> | readonly string[] | null,
 ): T[] {
-  const publishedSet = published ? (published instanceof Set ? published : new Set(published)) : null;
+  const publishedSet = published ? (Array.isArray(published) ? new Set(published) : published) : null;
   const hasPublished = Boolean(publishedSet && publishedSet.size > 0);
   return versions
     .filter(

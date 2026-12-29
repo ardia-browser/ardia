@@ -3,16 +3,19 @@ mod appkit {
     use std::path::PathBuf;
 
     use ardia_engine::macos::dialogs::{Alert, FilePanel};
-    use ardia_engine::macos::menu::{MenuContext, ProfileEntry, dia_menu_bar};
+    use ardia_engine::macos::menu::{
+        MenuBookmark, MenuBookmarks, MenuContext, ProfileEntry, dia_menu_bar,
+    };
     use ardia_engine::macos::{missing_classes, platform, retain_window};
     use ardia_engine::{Modifiers, NativeWindow, NativeWindowHandle};
     use objc2::rc::Retained;
-    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2::runtime::AnyObject;
+    use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSWindow,
-        NSWindowStyleMask,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSMenu, NSMenuItem,
+        NSWindow, NSWindowStyleMask,
     };
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
     use serde_json::{Value, json};
 
     type Check = fn(MainThreadMarker) -> Result<(), String>;
@@ -187,6 +190,47 @@ mod appkit {
                 && field["width"].as_f64() == Some(340.0),
             format!("expected a 340 pt horizontally scrolling single-line field, got {field}"),
         )
+    }
+
+    fn a_window_offers_its_page_to_other_devices(mtm: MainThreadMarker) -> Result<(), String> {
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 200.0));
+        let window: Retained<NSWindow> = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                frame,
+                NSWindowStyleMask::Borderless,
+                NSBackingStoreType::Buffered,
+                true,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        let handle = unsafe { retain_window(Retained::as_ptr(&window) as *mut c_void) }
+            .ok_or("no window")?;
+        let offered = || -> Option<(String, String, bool)> {
+            unsafe {
+                let activity: Option<Retained<AnyObject>> = msg_send![&*window, userActivity];
+                let activity = activity?;
+                let url: Retained<AnyObject> = msg_send![&*activity, webpageURL];
+                let url: Retained<NSString> = msg_send![&*url, absoluteString];
+                let title: Retained<NSString> = msg_send![&*activity, title];
+                let eligible: bool = msg_send![&*activity, isEligibleForHandoff];
+                Some((url.to_string(), title.to_string(), eligible))
+            }
+        };
+        for (url, title) in [
+            ("https://one.example/read", "One"),
+            ("https://one.example/read", "One, renamed"),
+            ("https://two.example/", "Two\0parts"),
+        ] {
+            platform::set_handoff(&handle, Some((url, title))).map_err(|e| e.to_string())?;
+            let now = offered();
+            ensure(
+                now == Some((url.into(), title.replace('\0', " "), true)),
+                format!("the window offers {url} as {title}, got {now:?}"),
+            )?;
+        }
+        platform::set_handoff(&handle, None).map_err(|e| e.to_string())?;
+        ensure(offered().is_none(), "a window with no page offers nothing")
     }
 
     fn background_guard_keeps_test_instances_from_activating(
@@ -462,6 +506,154 @@ mod appkit {
         ensure(!app.isActive(), "the app never activates")
     }
 
+    mod asking {
+        use std::sync::Mutex;
+
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+        use objc2_app_kit::{
+            NSApplication, NSBackingStoreType, NSEventMask, NSWindow, NSWindowStyleMask,
+        };
+        use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize};
+
+        static ASKED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+
+        macro_rules! recording_window {
+            ($class:ident, $name:literal) => {
+                define_class!(
+                    #[unsafe(super(NSWindow))]
+                    #[thread_kind = MainThreadOnly]
+                    pub struct $class;
+
+                    impl $class {
+                        #[unsafe(method(makeKeyAndOrderFront:))]
+                        fn show(&self, sender: Option<&AnyObject>) {
+                            ASKED.lock().unwrap().push($name);
+                            let _: () = unsafe { msg_send![super(self), makeKeyAndOrderFront: sender] };
+                        }
+
+                        #[unsafe(method(makeKeyWindow))]
+                        fn take(&self) {
+                            ASKED.lock().unwrap().push($name);
+                            let _: () = unsafe { msg_send![super(self), makeKeyWindow] };
+                        }
+                    }
+                );
+            };
+        }
+        recording_window!(Page, "window");
+        recording_window!(Question, "question");
+
+        pub fn window<W: ClassType + MainThreadOnly>(mtm: MainThreadMarker) -> Retained<W> {
+            unsafe {
+                msg_send![
+                    W::alloc(mtm),
+                    initWithContentRect: NSRect::new(NSPoint::new(0., 0.), NSSize::new(260., 218.)),
+                    styleMask: NSWindowStyleMask::Titled,
+                    backing: NSBackingStoreType::Buffered,
+                    defer: false
+                ]
+            }
+        }
+
+        pub fn pump(app: &NSApplication, seconds: f64) {
+            let end = NSDate::dateWithTimeIntervalSinceNow(seconds);
+            while let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&end),
+                unsafe { NSDefaultRunLoopMode },
+                true,
+            ) {
+                app.sendEvent(&event);
+            }
+        }
+
+        pub fn by(act: impl FnOnce()) -> Vec<&'static str> {
+            ASKED.lock().unwrap().clear();
+            act();
+            let mut asked = std::mem::take(&mut *ASKED.lock().unwrap());
+            asked.dedup();
+            asked
+        }
+    }
+
+    const QUESTION_KEYBOARD_CHILD: &str = "--question-keyboard-child";
+
+    fn a_question_that_blocks_the_app_keeps_the_keyboard(
+        _: MainThreadMarker,
+    ) -> Result<(), String> {
+        if std::env::var_os("CI").is_none() && std::env::var_os("ARDIA_TEST_DESKTOP").is_none() {
+            println!(
+                "skipped: takes the keyboard; set ARDIA_TEST_DESKTOP=1 on a Mac nobody is using"
+            );
+            return Ok(());
+        }
+        the_child_check_passes(QUESTION_KEYBOARD_CHILD, "question keyboard")
+    }
+
+    fn a_question_that_blocks_the_app_keeps_the_keyboard_child(
+        mtm: MainThreadMarker,
+    ) -> Result<(), String> {
+        let app = NSApplication::sharedApplication(mtm);
+        let page: Retained<asking::Page> = asking::window(mtm);
+        let question: Retained<asking::Question> = asking::window(mtm);
+        unsafe {
+            page.setReleasedWhenClosed(false);
+            question.setReleasedWhenClosed(false);
+        }
+        let handle = NativeWindowHandle(Retained::as_ptr(&page).cast_mut().cast());
+        let show = || asking::by(|| platform::show_in_front_with_keyboard(handle));
+        let give = || asking::by(|| platform::give_keyboard(handle));
+        ensure(show() == ["window"], "nothing asks, so the window is shown")?;
+        ensure(
+            give() == ["window"],
+            "nothing asks, so the window gets the keyboard",
+        )?;
+        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+        asking::pump(&app, 1.);
+        let session = app.beginModalSessionForWindow(&question);
+        let holder = || {
+            asking::pump(&app, 0.2);
+            app.isActive().then(|| {
+                app.keyWindow()
+                    .is_some_and(|holder| std::ptr::eq(&*holder, &**question))
+            })
+        };
+        let (shown, after_showing) = (show(), holder());
+        let (given, after_giving) = (give(), holder());
+        unsafe { app.endModalSession(session) };
+        let held = [after_showing, after_giving];
+        ensure(
+            !held.contains(&Some(false)),
+            format!("macOS says another window has the keyboard ({held:?})"),
+        )?;
+        let checked = held == [Some(true); 2];
+        ensure(
+            checked || std::env::var_os("ARDIA_REQUIRE_KEYBOARD").is_none(),
+            format!("macOS has to say who has the keyboard every time ({held:?})"),
+        )?;
+        println!(
+            "{}",
+            if checked {
+                "macOS says the question has the keyboard"
+            } else {
+                "who has the keyboard wasn't checked, because macOS didn't put this app in front"
+            }
+        );
+        ensure(
+            shown == ["window", "question"],
+            format!("{shown:?} asked for the keyboard; the question must be last"),
+        )?;
+        ensure(given == ["question"], format!("{given:?} got the keyboard"))?;
+        question.orderOut(None);
+        ensure(give() == ["window"], "the question is answered")?;
+        page.orderOut(None);
+        Ok(())
+    }
+
     fn dialogs_answer_without_showing_in_background(_: MainThreadMarker) -> Result<(), String> {
         let samples = || {
             ardia_profile::report::totals().spans[ardia_profile::Span::EngineReply as usize].count
@@ -678,11 +870,19 @@ mod appkit {
     }
 
     fn the_child_check_passes(flag: &str, what: &str) -> Result<(), String> {
+        let this_binary = std::env::current_exe().map_err(|e| e.to_string())?;
+        the_child_check_passes_in(&this_binary, flag, what)
+    }
+
+    fn the_child_check_passes_in(
+        binary: &std::path::Path,
+        flag: &str,
+        what: &str,
+    ) -> Result<(), String> {
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
         const MOST_WAIT: Duration = Duration::from_secs(60);
-        let this_binary = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut child = Command::new(this_binary)
+        let mut child = Command::new(binary)
             .arg(flag)
             .env_remove("ARDIA_BACKGROUND")
             .stdin(Stdio::null())
@@ -706,6 +906,55 @@ mod appkit {
             status.success(),
             format!("the {what} check process passed ({status}); its problem is printed above"),
         )
+    }
+
+    const NORMAL_START_CHILD: &str = "--normal-start-child";
+    const HIDDEN_START_CHILD: &str = "--hidden-start-child";
+    const APP_INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.ardia.scratch.hidden-start</string>
+<key>CFBundleName</key><string>Hidden Start Check</string>
+<key>CFBundleExecutable</key><string>check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+"#;
+
+    fn normal_start_child(mtm: MainThreadMarker) -> Result<(), String> {
+        let policy = NSApplication::sharedApplication(mtm).activationPolicy();
+        ensure(
+            policy == NSApplicationActivationPolicy::Regular,
+            format!(
+                "a bundled app starts as a normal one, or this check proves nothing: {policy:?}"
+            ),
+        )
+    }
+
+    fn hidden_start_child(mtm: MainThreadMarker) -> Result<(), String> {
+        platform::install_background_guard().map_err(|e| e.to_string())?;
+        let app = NSApplication::sharedApplication(mtm);
+        let policy = app.activationPolicy();
+        ensure(
+            policy == NSApplicationActivationPolicy::Prohibited,
+            format!("macOS could bring a hidden start to the front: {policy:?}"),
+        )
+    }
+
+    fn a_hidden_start_is_a_background_app_before_appkit_starts(
+        _: MainThreadMarker,
+    ) -> Result<(), String> {
+        let folder =
+            std::env::temp_dir().join(format!("ardia-hidden-start-{}", std::process::id()));
+        let contents = folder.join("Hidden Start Check.app/Contents");
+        let binary = contents.join("MacOS/check");
+        let made = std::fs::create_dir_all(contents.join("MacOS"))
+            .and_then(|()| std::fs::write(contents.join("Info.plist"), APP_INFO))
+            .and_then(|()| std::fs::copy(std::env::current_exe()?, &binary))
+            .map_err(|e| format!("the check's app couldn't be made: {e}"));
+        let checked = made
+            .and_then(|_| the_child_check_passes_in(&binary, NORMAL_START_CHILD, "normal start"))
+            .and_then(|()| the_child_check_passes_in(&binary, HIDDEN_START_CHILD, "hidden start"));
+        let _ = std::fs::remove_dir_all(&folder);
+        checked
     }
 
     fn a_reveal_reaches_finder_only_after_the_callers_stack_unwinds(
@@ -1082,6 +1331,88 @@ mod appkit {
         }
     }
 
+    fn enabled_commands(menu: &NSMenu) -> Vec<String> {
+        (0..menu.numberOfItems())
+            .filter_map(|i| menu.itemAtIndex(i))
+            .flat_map(|item| match item.submenu() {
+                Some(inside) => enabled_commands(&inside),
+                None if item.action() == Some(objc2::sel!(perform:)) && item.isEnabled() => {
+                    vec![item.title().to_string()]
+                }
+                None => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn menu_items_are_greyed_in_place(mtm: MainThreadMarker) -> Result<(), String> {
+        use ardia_engine::macos::menu::{ItemEnabled, set_items_enabled};
+        let link = |id: &str| MenuBookmark {
+            id: id.into(),
+            title: id.into(),
+            url: Some("https://bookmark.example/".into()),
+            children: None,
+        };
+        let folder = MenuBookmark {
+            id: "folder".into(),
+            title: "Folder".into(),
+            url: None,
+            children: Some(vec![link("inside")]),
+        };
+        let bar = dia_menu_bar(&MenuContext {
+            bookmarks: MenuBookmarks {
+                bar: vec![link("first"), folder],
+                other: vec![link("other")],
+                ..MenuBookmarks::default()
+            }
+            .into(),
+            ..context()
+        });
+        bar.install().map_err(|e| e.to_string())?;
+        let menu = NSApplication::sharedApplication(mtm)
+            .mainMenu()
+            .ok_or("no main menu")?;
+        let window = submenu_at(&menu, 8)?;
+        let added = NSMenuItem::new(mtm);
+        added.setSubmenu(Some(&NSMenu::new(mtm)));
+        window.insertItem_atIndex(&added, 3);
+        let places = bar.command_places();
+        let set = |enabled: bool, chosen: &dyn Fn(&ItemEnabled) -> bool| {
+            let items: Vec<ItemEnabled> = places
+                .iter()
+                .filter(|place| chosen(place))
+                .map(|place| ItemEnabled {
+                    enabled,
+                    ..place.clone()
+                })
+                .collect();
+            set_items_enabled(&items).map_err(|e| e.to_string())
+        };
+        let shown = || {
+            let mut titles = enabled_commands(&menu);
+            titles.retain(|title| !["Recently Closed", "Empty"].contains(&title.as_str()));
+            titles
+        };
+        let all = shown();
+        for (command, arg, titles) in [
+            ("stop", None, vec!["Stop"]),
+            ("setBookmarksBar", Some("always"), vec!["Always"]),
+            ("switchProfile", Some("p2"), vec!["Work"]),
+            ("openBookmark", None, vec!["first", "inside", "other"]),
+        ] {
+            set(false, &|_| true)?;
+            let left = shown();
+            ensure(left.is_empty(), format!("still enabled: {left:?}"))?;
+            set(true, &|place| {
+                place.command == command && place.arg.as_deref() == arg
+            })?;
+            let on = shown();
+            ensure(on == titles, format!("{command} enabled {on:?}"))?;
+        }
+        set(true, &|_| true)?;
+        window.removeItem(&added);
+        ensure(shown() == all, "every item is back on")
+    }
+
     fn menu_installs_as_the_main_menu(mtm: MainThreadMarker) -> Result<(), String> {
         use ardia_engine::macos::menu::{MenuItem, Shortcut};
         let mut bar = dia_menu_bar(&context());
@@ -1163,6 +1494,145 @@ mod appkit {
             .install()
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    const PRINT_PREVIEW_KEYS_CHILD: &str = "--print-preview-keys-child";
+
+    mod print_preview {
+        use std::sync::atomic::{AtomicPtr, Ordering};
+
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, Sel};
+        use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
+        use objc2_app_kit::{NSApplication, NSWindow};
+        use objc2_foundation::{NSPoint, NSString};
+
+        static KEY: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+
+        define_class!(
+            #[unsafe(super(NSWindow))]
+            #[thread_kind = MainThreadOnly]
+            #[name = "NativeWidgetMacKeyCheckWindow"]
+            pub struct Preview;
+        );
+
+        define_class!(
+            #[unsafe(super(NSObject))]
+            #[ivars = Retained<NSWindow>]
+            #[name = "ArdiaKeyCheckCoreWindow"]
+            pub struct CoreWindow;
+
+            impl CoreWindow {
+                #[unsafe(method(window))]
+                fn window(&self) -> *mut NSWindow {
+                    Retained::as_ptr(self.ivars()).cast_mut()
+                }
+            }
+        );
+
+        pub fn core_window(window: Retained<NSWindow>) -> Retained<CoreWindow> {
+            let made = CoreWindow::alloc().set_ivars(window);
+            unsafe { msg_send![super(made), init] }
+        }
+
+        extern "C-unwind" fn key_window(_: *mut AnyObject, _: Sel) -> *mut AnyObject {
+            KEY.load(Ordering::SeqCst)
+        }
+
+        pub fn stand_in_for_the_key_window() {
+            let answer: Imp = unsafe {
+                std::mem::transmute::<
+                    extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject,
+                    Imp,
+                >(key_window)
+            };
+            let class: *const AnyClass = objc2::class!(NSApplication);
+            unsafe {
+                objc2::ffi::class_replaceMethod(
+                    class.cast_mut(),
+                    objc2::sel!(keyWindow),
+                    answer,
+                    c"@@:".as_ptr(),
+                )
+            };
+        }
+
+        pub fn press_back(
+            app: &NSApplication,
+            delegate: &AnyObject,
+            core: &CoreWindow,
+            from: &NSWindow,
+        ) -> bool {
+            KEY.store(std::ptr::from_ref(from).cast_mut().cast(), Ordering::SeqCst);
+            let bracket = NSString::from_str("[");
+            let event: Retained<AnyObject> = unsafe {
+                msg_send![
+                    objc2::class!(NSEvent),
+                    keyEventWithType: 10usize,
+                    location: NSPoint::new(0., 0.),
+                    modifierFlags: 1usize << 20,
+                    timestamp: 0f64,
+                    windowNumber: from.windowNumber(),
+                    context: std::ptr::null_mut::<AnyObject>(),
+                    characters: &*bracket,
+                    charactersIgnoringModifiers: &*bracket,
+                    isARepeat: false,
+                    keyCode: 33u16
+                ]
+            };
+            let handled: bool =
+                unsafe { msg_send![delegate, window: core, handleKeyEvent: &*event] };
+            let menu = app.mainMenu().expect("a main menu");
+            handled || unsafe { msg_send![&*menu, performKeyEquivalent: &*event] }
+        }
+    }
+
+    fn a_key_the_print_preview_hands_on_does_not_act_on_the_page_child(
+        mtm: MainThreadMarker,
+    ) -> Result<(), String> {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use repeated_quits::{commands, note};
+
+        let app = NSApplication::sharedApplication(mtm);
+        platform::install_bridge_host_for_test(note)
+            .map_err(|e| format!("the bridge takes this host: {e}"))?;
+        dia_menu_bar(&context())
+            .install()
+            .map_err(|e| e.to_string())?;
+        print_preview::stand_in_for_the_key_window();
+        let page: Retained<NSWindow> = asking::window(mtm);
+        let preview: Retained<print_preview::Preview> = asking::window(mtm);
+        unsafe {
+            page.setReleasedWhenClosed(false);
+            preview.setReleasedWhenClosed(false);
+        }
+        let core = print_preview::core_window(page.clone());
+        let class = AnyClass::get(c"ABWindowDelegate").ok_or("no window delegate")?;
+        let delegate: Retained<AnyObject> = unsafe { msg_send![class, new] };
+        let press = |from: &NSWindow| {
+            let taken = print_preview::press_back(&app, &delegate, &core, from);
+            (taken, commands())
+        };
+        for round in ["first", "second"] {
+            let on_the_page = press(&page);
+            ensure(
+                on_the_page == (true, vec!["back".to_owned()]),
+                format!("the {round} press on the page goes back: {on_the_page:?}"),
+            )?;
+            let in_the_preview = press(&preview);
+            ensure(
+                in_the_preview == (false, Vec::new()),
+                format!("the {round} press in the print preview does nothing: {in_the_preview:?}"),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn a_key_the_print_preview_hands_on_does_not_act_on_the_page(
+        _: MainThreadMarker,
+    ) -> Result<(), String> {
+        the_child_check_passes(PRINT_PREVIEW_KEYS_CHILD, "print preview keys")
     }
 
     const EDIT_MENU_CHECK_CHILD: &str = "--edit-menu-child";
@@ -1303,6 +1773,104 @@ mod appkit {
             "clearing the delegate keeps asking the host",
         )?;
         Ok(())
+    }
+
+    mod repeated_quits {
+        use std::ffi::{CStr, c_char, c_void};
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use objc2::msg_send;
+        use objc2::runtime::{AnyObject, Sel};
+
+        static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        pub static ASKING: AtomicBool = AtomicBool::new(false);
+
+        pub unsafe extern "C" fn note(_: *mut c_void, json: *const c_char) {
+            let json = unsafe { CStr::from_ptr(json) }.to_string_lossy();
+            let event: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+            if let Some(command) = event["command"].as_str() {
+                COMMANDS.lock().unwrap().push(command.to_owned());
+            }
+        }
+
+        pub fn commands() -> Vec<String> {
+            std::mem::take(&mut *COMMANDS.lock().unwrap())
+        }
+
+        pub extern "C-unwind" fn terminate_like_the_engine(
+            app: *mut AnyObject,
+            _: Sel,
+            _: *mut AnyObject,
+        ) {
+            if ASKING.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            unsafe {
+                let delegate: *mut AnyObject = msg_send![app, delegate];
+                let _: usize = msg_send![delegate, applicationShouldTerminate: app];
+            }
+        }
+    }
+
+    const REPEATED_QUIT_CHILD: &str = "--repeated-quit-child";
+
+    fn a_quit_repeated_while_one_is_asked_about_is_reported_child(
+        mtm: MainThreadMarker,
+    ) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject, Imp};
+        use repeated_quits::{ASKING, commands, note};
+
+        let app = NSApplication::sharedApplication(mtm);
+        platform::install_bridge_host_for_test(note)
+            .map_err(|e| format!("the bridge takes this host: {e}"))?;
+        let engine: Imp = unsafe {
+            std::mem::transmute::<extern "C-unwind" fn(_, _, _), Imp>(
+                repeated_quits::terminate_like_the_engine as extern "C-unwind" fn(_, _, _),
+            )
+        };
+        let class: *const AnyClass = objc2::class!(NSApplication);
+        unsafe {
+            objc2::ffi::class_replaceMethod(
+                class.cast_mut(),
+                objc2::sel!(terminate:),
+                engine,
+                c"v@:@".as_ptr(),
+            )
+        };
+        for _ in 0..2 {
+            platform::ask_before_terminating().map_err(|e| format!("installing: {e}"))?;
+        }
+        let quit = || {
+            let _: () = unsafe { msg_send![&*app, terminate: std::ptr::null_mut::<AnyObject>()] };
+            commands()
+        };
+        for round in ["the first", "a later"] {
+            let first = quit();
+            ensure(
+                first == ["terminateRequested"],
+                format!("{round} quit asks once: {first:?}"),
+            )?;
+            for _ in 0..2 {
+                let again = quit();
+                ensure(
+                    again == ["terminateRepeated"],
+                    format!("a quit while {round} one waits is reported: {again:?}"),
+                )?;
+            }
+            platform::answer_terminate(false, 0).map_err(|e| format!("answering no: {e}"))?;
+            ASKING.store(false, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    fn a_quit_repeated_while_one_is_asked_about_is_reported(
+        _: MainThreadMarker,
+    ) -> Result<(), String> {
+        the_child_check_passes(REPEATED_QUIT_CHILD, "repeated quit")
     }
 
     mod terminate_replies {
@@ -1983,6 +2551,20 @@ mod appkit {
         let child: Option<(&str, Check)> = match std::env::args().nth(1).as_deref() {
             Some(REVEAL_CHECK_CHILD) => Some(("reveal", reveal_in_finder_child)),
             Some(OPEN_CHECK_CHILD) => Some(("open", open_path_child)),
+            Some(NORMAL_START_CHILD) => Some(("normal start", normal_start_child)),
+            Some(HIDDEN_START_CHILD) => Some(("hidden start", hidden_start_child)),
+            Some(REPEATED_QUIT_CHILD) => Some((
+                "repeated quit",
+                a_quit_repeated_while_one_is_asked_about_is_reported_child,
+            )),
+            Some(QUESTION_KEYBOARD_CHILD) => Some((
+                "question keyboard",
+                a_question_that_blocks_the_app_keeps_the_keyboard_child,
+            )),
+            Some(PRINT_PREVIEW_KEYS_CHILD) => Some((
+                "print preview keys",
+                a_key_the_print_preview_hands_on_does_not_act_on_the_page_child,
+            )),
             Some(EDIT_MENU_CHECK_CHILD) => {
                 Some(("Edit menu", edit_menu_rebuilds_keep_emoji_and_symbols_child))
             }
@@ -1997,7 +2579,19 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 24] = [
+        let checks: [(&str, Check); 30] = [
+            (
+                "a key the print preview hands on doesn't act on the page",
+                a_key_the_print_preview_hands_on_does_not_act_on_the_page,
+            ),
+            (
+                "a question that blocks the app keeps the keyboard",
+                a_question_that_blocks_the_app_keeps_the_keyboard,
+            ),
+            (
+                "a hidden start is a background app before AppKit starts",
+                a_hidden_start_is_a_background_app_before_appkit_starts,
+            ),
             (
                 "a reveal reaches Finder only after the caller's stack unwinds",
                 a_reveal_reaches_finder_only_after_the_callers_stack_unwinds,
@@ -2009,6 +2603,10 @@ mod appkit {
             (
                 "a hosted quit asks the host with no app delegate and after one is set",
                 a_hosted_quit_asks_the_host_with_no_app_delegate_and_after_one_is_set,
+            ),
+            (
+                "a quit repeated while one is asked about is reported",
+                a_quit_repeated_while_one_is_asked_about_is_reported,
             ),
             (
                 "a system quit nobody holds is cancelled instead of waiting forever",
@@ -2059,6 +2657,10 @@ mod appkit {
                 engine_classes_are_absent_without_the_framework,
             ),
             (
+                "a window offers its page to other devices",
+                a_window_offers_its_page_to_other_devices,
+            ),
+            (
                 "background guard keeps test instances from activating",
                 background_guard_keeps_test_instances_from_activating,
             ),
@@ -2077,6 +2679,10 @@ mod appkit {
             (
                 "menu installs as the main menu",
                 menu_installs_as_the_main_menu,
+            ),
+            (
+                "menu items are greyed in place",
+                menu_items_are_greyed_in_place,
             ),
             (
                 "an Edit menu rebuild keeps Emoji & Symbols",

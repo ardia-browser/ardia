@@ -16,7 +16,9 @@
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/find_in_page/find_notification_details.h"
 #include "components/find_in_page/find_tab_helper.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/web_contents.h"
@@ -39,11 +41,25 @@ base::flat_map<int32_t, int32_t>& TemporaryTabIds() {
   return *ids;
 }
 
+class PageQuestionObserver : public javascript_dialogs::AppModalDialogObserver {
+ public:
+  void Notify(javascript_dialogs::AppModalDialogController* dialog) override {
+    content::WebContents* contents = dialog->web_contents();
+    TabBridge* bridge =
+        contents ? TabBridge::FromWebContents(contents) : nullptr;
+    if (bridge) {
+      bridge->LeaveQuestionShown();
+      [bridge->tab() notify:@selector(tabDidShowQuestion:)];
+    }
+  }
+};
+
 }
 
 TabBridge::TabBridge(content::WebContents* contents)
     : content::WebContentsObserver(contents),
       content::WebContentsUserData<TabBridge>(*contents) {
+  static base::NoDestructor<PageQuestionObserver> page_questions;
   content::g_ardia_opacity_from_default_color = true;
   tab_ = [[ArdiaCoreTab alloc] initWithContents:contents];
   PageChannel::GetOrCreate(contents);
@@ -107,11 +123,7 @@ void TabBridge::OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) {
   find_helper_ = nullptr;
 }
 
-
-constexpr base::TimeDelta kCloseStepDeadline = base::Seconds(2);
-constexpr base::TimeDelta kLeaveApprovalLifetime = base::Seconds(5);
-
-void TabBridge::CloseAfterUnloadHandlers(bool window_closing) {
+void TabBridge::CloseAfterUnloadHandlers(bool already_asked) {
   if (!closing_after_unload()) {
     close_step_ = CloseStep::kAwaitingBeforeUnload;
   }
@@ -120,9 +132,7 @@ void TabBridge::CloseAfterUnloadHandlers(bool window_closing) {
       base::BindOnce(&TabBridge::EnforceCloseDeadline,
                      weak_factory_.GetWeakPtr(), false),
       kCloseStepDeadline);
-  const bool leave_approved =
-      base::TimeTicks::Now() < std::exchange(leave_approved_until_, base::TimeTicks());
-  if (window_closing || leave_approved) {
+  if (already_asked) {
     StartUnload();
     return;
   }
@@ -167,15 +177,15 @@ void TabBridge::AskBeforeLeaving(base::OnceCallback<void(bool)> answer) {
     std::move(answer).Run(true);
     return;
   }
+  leave_document_ = web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  leave_deadline_ = base::TimeTicks::Now() + kCloseStepDeadline;
   leave_answer_ = std::move(answer);
   leave_ask_answered_ = false;
-  leave_approved_until_ = base::TimeTicks();
   web_contents()->DispatchBeforeUnload(false);
 }
 
 void TabBridge::ForgetLeaveAsk() {
   leave_ask_answered_ = false;
-  leave_approved_until_ = base::TimeTicks();
   AnswerLeaveAsk(false);
   ++leave_ask_generation_;
 }
@@ -188,6 +198,8 @@ void TabBridge::AnswerLeaveAsk(bool leave) {
   if (!leave_answer_) {
     return;
   }
+  silent_close_timer_.Stop();
+  silent_close_document_.reset();
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(
@@ -199,7 +211,7 @@ void TabBridge::AnswerLeaveAsk(bool leave) {
             const bool deferred_close =
                 bridge && std::exchange(bridge->close_after_leave_ask_, false);
             if (deferred_close && leave && !stale) {
-              [bridge->tab_ closeNow];
+              [bridge->tab_ closeNowLeavingDocument:bridge->document_commits_];
             }
             base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
                 FROM_HERE,
@@ -212,8 +224,6 @@ void TabBridge::AnswerLeaveAsk(bool leave) {
 void TabBridge::BeforeUnloadFired(bool proceed) {
   if (leave_answer_) {
     leave_ask_answered_ = true;
-    leave_approved_until_ = proceed ? base::TimeTicks::Now() + kLeaveApprovalLifetime
-                                    : base::TimeTicks();
     AnswerLeaveAsk(proceed);
     return;
   }

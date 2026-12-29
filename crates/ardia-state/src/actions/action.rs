@@ -1,72 +1,25 @@
 use super::*;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PageUpdate {
-    pub new_tab_home: Option<Option<crate::new_tab_home::NewTabHome>>,
-    pub url: Option<String>,
-    pub title: Option<String>,
-    pub favicon: Option<Option<String>>,
-    pub favicon_navigation: Option<u64>,
-    pub loading: Option<bool>,
-    pub progress: Option<f32>,
-    pub can_go_back: Option<bool>,
-    pub can_go_forward: Option<bool>,
-    pub audible: Option<bool>,
-    pub discarded: Option<bool>,
-    pub theme_color: Option<Option<RgbaColor>>,
-    pub icon_theme: Option<Option<IconTheme>>,
-    pub security: Option<SecurityState>,
-    pub unread_count: Option<u32>,
-    pub blocked_requests: Option<u32>,
-    pub engine_tab_id: Option<Option<String>>,
-    pub fullscreen: Option<bool>,
-    pub requested: Option<String>,
-}
-
 mod group_patch;
 pub use group_patch::GroupPatch;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ProfilePatch {
-    pub name: Option<String>,
-    pub color: Option<ProfileColor>,
-    pub icon: Option<Option<String>>,
-    pub theme: Option<Option<Arc<ProfileTheme>>>,
-    pub pinned_collapsed: Option<bool>,
-    pub share_top_apps: Option<bool>,
-    pub sync_tabs: Option<bool>,
-    pub password_manager: Option<Option<String>>,
-}
+mod group_place;
+pub use group_place::GroupPlace;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct NewTab {
-    pub url: Option<String>,
-    pub profile: Option<ProfileId>,
-    pub opener: Option<TabId>,
-    pub background: bool,
-    pub index: Option<usize>,
-    pub after: Option<TabId>,
-    pub pin: Option<TabPin>,
-    pub pinned_url: Option<String>,
-    pub snapshot: Option<Box<TabSnapshot>>,
-    pub require_profile: Option<ProfileId>,
-    pub opens_split: bool,
-    pub container: Option<ContainerId>,
-    pub by_page: bool,
-}
+mod page_update;
+pub use page_update::PageUpdate;
+
+mod profile_patch;
+pub use profile_patch::ProfilePatch;
+
+mod new_tab;
+pub use new_tab::NewTab;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProfileLane {
     List(Option<GroupId>),
     Row,
     Tile,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupPlace {
-    pub before: Option<TabId>,
-    pub pinned: bool,
-    pub parent: Option<GroupId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +59,9 @@ pub enum Action {
     },
     ToggleSidebar {
         window: WindowId,
+    },
+    SetAutoHideTabs {
+        hides: bool,
     },
     SetSidebarPeeking {
         window: WindowId,
@@ -182,6 +138,11 @@ pub enum Action {
         index: usize,
     },
     MoveTabs {
+        tabs: Vec<TabId>,
+        window: WindowId,
+        before: Option<TabId>,
+    },
+    MoveTabsBehind {
         tabs: Vec<TabId>,
         window: WindowId,
         before: Option<TabId>,
@@ -289,6 +250,10 @@ pub enum Action {
     ReturnToPinnedUrl {
         tab: TabId,
     },
+    KeepPinnedUrl {
+        tab: TabId,
+        url: String,
+    },
     SetPinnedUrl {
         tab: TabId,
         url: Option<String>,
@@ -351,6 +316,11 @@ pub enum Action {
         group: GroupId,
         tabs: Vec<TabId>,
     },
+    MoveIntoFolder {
+        tab: TabId,
+        group: GroupId,
+        before: Option<TabId>,
+    },
     RemoveFromGroups {
         tabs: Vec<TabId>,
     },
@@ -387,6 +357,10 @@ pub enum Action {
         window: WindowId,
         side: SplitSide,
         url: Option<String>,
+    },
+    SplitBeside {
+        tab: TabId,
+        side: SplitSide,
     },
     RemoveFromSplit {
         tab: TabId,
@@ -589,9 +563,23 @@ pub enum Action {
     RemoveDownload {
         id: String,
     },
+    RemoveDownloads {
+        ids: Vec<crate::ids::DownloadId>,
+    },
+    NoteEngineDownloadsListed(crate::downloads::EngineListing),
+    ForgetEngineRemovals {
+        ids: Vec<String>,
+    },
     ClearDownloads {
         window: Option<WindowId>,
     },
+    ClearDownloadAddresses {
+        engine_profile: String,
+        since: Option<Millis>,
+        until: Option<Millis>,
+    },
+    KeepDownloadAddresses(String, Option<Millis>),
+    SettleDownloadAddresses(Vec<String>),
     RecordVisit {
         profile: ProfileId,
         url: String,
@@ -609,6 +597,10 @@ pub enum Action {
         url: String,
     },
     RemoveHistoryPages {
+        profile: ProfileId,
+        urls: Vec<String>,
+    },
+    DropHistoryPages {
         profile: ProfileId,
         urls: Vec<String>,
     },

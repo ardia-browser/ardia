@@ -158,10 +158,11 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
     let mut plan = crate::content::toolbar::plan(
         row,
         (card.w - corner_room).max(0.0),
-        c.layout.frame.radius,
+        c.layout.card_corners().top_right,
         sidebar_toggle,
         casting,
         feed.actions_of(&c.window.profile_id).len(),
+        crate::content::toolbar::NewTabTrail::default(),
     );
     if chrome_slots::any() && active.is_none_or(|id| c.state.split_of(id.as_str()).is_none()) {
         plan.reserve_plugins(c, c.active.map(|tab| tab.as_ref()));
@@ -304,10 +305,10 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
                 .into_any_element()
         }
         _ => {
-            let glyph = if incognito(c) {
-                Icon::Incognito
+            let (glyph, side) = if incognito(c) {
+                (Icon::Incognito, Icon::Incognito.beside(field_font(variant)))
             } else {
-                Icon::Search
+                (Icon::Search, LEADING_ICON)
             };
             let tint = if variant.hero() {
                 c.p.text_secondary
@@ -315,7 +316,7 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
                 c.p.text
             };
             slot.h(px(ROW_ICON_BOX))
-                .child(icon(glyph, LEADING_ICON, tint))
+                .child(icon(glyph, side, tint))
                 .into_any_element()
         }
     }
@@ -833,7 +834,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
                     }
                 })
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    if let Some(key) = panel_key(event) {
+                    if let Some(key) = panel_key(event, crate::platform::current(cx)) {
                         cx.stop_propagation();
                         keys.send(Msg::Panel(PanelMsg::Key(key)), window, cx);
                     }
@@ -860,7 +861,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         .into_any_element()
 }
 
-pub fn panel_key(event: &KeyDownEvent) -> Option<PanelKey> {
+pub fn panel_key(event: &KeyDownEvent, platform: crate::platform::Platform) -> Option<PanelKey> {
     let stroke = &event.keystroke;
     let m = stroke.modifiers;
     match stroke.key.as_str() {
@@ -872,12 +873,9 @@ pub fn panel_key(event: &KeyDownEvent) -> Option<PanelKey> {
         "delete" if m.shift && !m.platform && !m.control && !m.alt => {
             Some(PanelKey::RemoveSelected)
         }
-        "enter" if m.alt || m.control || (m.platform && m.shift) => Some(PanelKey::Enter {
-            meta: m.platform,
-            alt: m.alt,
-            shift: m.shift,
-            ctrl: m.control,
-        }),
+        "enter" if m.alt || m.control || (m.platform && m.shift) => {
+            Some(PanelKey::enter_on(platform, m))
+        }
         _ => None,
     }
 }
@@ -919,7 +917,7 @@ fn add_menu(c: &Chrome, at: gpui::Point<gpui::Pixels>) -> AnyElement {
                         emit.send(Msg::Panel(PanelMsg::AddMenu(None)), window, cx);
                     }),
             )
-            .with_priority(2),
+            .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
         )
         .child(entries_menu(
             c,

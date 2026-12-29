@@ -2,7 +2,6 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 use ardia_state::actions::Topics;
@@ -78,7 +77,6 @@ const MAX_THRESHOLDS: usize = 8;
 const MAX_SERVED_HOOKS: usize = 100;
 const LAUNCH_REPLAY: Duration = Duration::from_secs(120);
 const IDLE_SCAN: Duration = Duration::from_secs(30);
-const QUEUE: usize = 1024;
 const LINE_BYTE_LIMIT: usize = 1024 * 1024;
 const DROPPED_MARKER_ROOM: usize = 64;
 
@@ -189,14 +187,11 @@ pub type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
 
 pub type Permit = Arc<dyn Fn() -> bool + Send + Sync>;
 
-struct Queue {
-    sender: SyncSender<crate::counted::Counted<String>>,
-    alive: Arc<AtomicBool>,
-}
+struct Queue(Arc<Outbox>);
 
 impl Drop for Queue {
     fn drop(&mut self) {
-        self.alive.store(false, Ordering::Release);
+        self.0.close();
     }
 }
 
@@ -519,39 +514,39 @@ pub fn redacted(data: &Value) -> Value {
     out
 }
 
-fn queue_for(
-    book: &mut Book,
-    connection: u64,
-) -> Option<SyncSender<crate::counted::Counted<String>>> {
+fn queue_for(book: &mut Book, connection: u64) -> Option<Arc<Outbox>> {
     if let Some(queue) = book.queues.get(&connection) {
-        return Some(queue.sender.clone());
+        return Some(queue.0.clone());
     }
     let (writer, permit) = book.writers.get(&connection)?.clone();
-    let (sender, receiver) = sync_channel::<crate::counted::Counted<String>>(QUEUE);
-    let alive = Arc::new(AtomicBool::new(true));
-    let open = alive.clone();
+    let outbox = Arc::new(Outbox::within(outbox::CLIENT));
+    let waiting = outbox.clone();
     let spawned = std::thread::Builder::new()
         .name("ardia-control-events".into())
         .spawn(move || {
-            while let Ok(line) = receiver.recv() {
+            while let Some(line) = waiting.next() {
                 let _counting = line.enter();
-                if !open.load(Ordering::Acquire) || !write_permitted(&writer, &*permit, line.get())
-                {
-                    return;
+                if !write_permitted(&writer, &*permit, line.get()) {
+                    return waiting.close();
                 }
             }
         });
     if spawned.is_err() {
         return None;
     }
-    book.queues.insert(
-        connection,
-        Queue {
-            sender: sender.clone(),
-            alive,
-        },
-    );
-    Some(sender)
+    book.queues.insert(connection, Queue(outbox.clone()));
+    Some(outbox)
+}
+
+fn enqueue(book: &mut Book, connection: u64, line: String) -> bool {
+    let Some(outbox) = queue_for(book, connection) else {
+        return false;
+    };
+    let sent = outbox.send(crate::counted::Counted::new(line));
+    if sent == Sent::Closed {
+        book.queues.remove(&connection);
+    }
+    sent == Sent::Queued
 }
 
 fn deliver_to(book: &mut Book, connection: u64, name: &'static str, data: &Value, time: i64) {
@@ -577,15 +572,8 @@ fn deliver_to(book: &mut Book, connection: u64, name: &'static str, data: &Value
     } else {
         event_line(name, time, &redacted(data))
     };
-    let Some(queue) = queue_for(book, connection) else {
-        return;
-    };
-    match queue.try_send(crate::counted::Counted::new(line)) {
-        Ok(()) => ardia_telemetry::counts::count("cli_events_sent"),
-        Err(TrySendError::Full(_)) => ardia_telemetry::counts::count("cli_events_dropped"),
-        Err(TrySendError::Disconnected(_)) => {
-            book.queues.remove(&connection);
-        }
+    if enqueue(book, connection, line) {
+        ardia_telemetry::counts::count("cli_events_sent");
     }
 }
 
@@ -635,22 +623,7 @@ pub fn wanted(name: &str) -> bool {
 }
 
 pub fn send_line(connection: u64, line: String) -> bool {
-    with_book(|book| {
-        let Some(queue) = queue_for(book, connection) else {
-            return false;
-        };
-        match queue.try_send(crate::counted::Counted::new(line)) {
-            Ok(()) => true,
-            Err(TrySendError::Full(_)) => {
-                ardia_telemetry::counts::count("cli_events_dropped");
-                false
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                book.queues.remove(&connection);
-                false
-            }
-        }
-    })
+    with_book(|book| enqueue(book, connection, line))
 }
 
 fn shown_url(url: &str) -> String {
@@ -1242,9 +1215,16 @@ pub fn diff(
             send("window.opened", window_data(next, id.as_str()));
         }
     }
-    for id in next.tabs.keys() {
-        if eligible_tab(next, id.as_str()) && !eligible_tab(prev, id.as_str()) {
-            send("tab.opened", tab_data(next, id.as_str()));
+    let same_tabs = Arc::ptr_eq(&prev.tabs, &next.tabs);
+    let same_windows = Arc::ptr_eq(&prev.windows, &next.windows);
+    if !same_tabs || !same_windows {
+        for (id, t) in next.tabs.iter() {
+            if same_windows && prev.tabs.get(id).is_some_and(|b| Arc::ptr_eq(b, t)) {
+                continue;
+            }
+            if eligible_tab(next, id.as_str()) && !eligible_tab(prev, id.as_str()) {
+                send("tab.opened", tab_data(next, id.as_str()));
+            }
         }
     }
     for id in next.windows.keys() {
@@ -1265,50 +1245,60 @@ pub fn diff(
     {
         send("window.focused", window_data(next, focused.as_str()));
     }
-    for (id, t) in next.tabs.iter() {
-        let Some(before) = prev.tabs.get(id) else {
-            continue;
-        };
-        if !eligible_tab(next, id.as_str()) || !eligible_tab(prev, id.as_str()) {
-            continue;
-        }
-        if before.window_id != t.window_id {
-            send(
-                "tab.moved",
-                merged(
+    if !same_tabs {
+        for (id, t) in next.tabs.iter() {
+            let Some(before) = prev.tabs.get(id) else {
+                continue;
+            };
+            if Arc::ptr_eq(before, t) {
+                continue;
+            }
+            if !eligible_tab(next, id.as_str()) || !eligible_tab(prev, id.as_str()) {
+                continue;
+            }
+            if before.window_id != t.window_id {
+                send(
+                    "tab.moved",
+                    merged(
+                        tab_data(next, id.as_str()),
+                        json!({ "fromWindowId": before.window_id.as_str() }),
+                    ),
+                );
+            }
+            if before.pin.is_none()
+                && let Some(pin) = &t.pin
+            {
+                send(
+                    "pin.added",
+                    merged(
+                        tab_data(next, id.as_str()),
+                        json!({ "as": if pin.is_row() { "row" } else { "tile" } }),
+                    ),
+                );
+            }
+            if before.pin.is_some() && t.pin.is_none() {
+                send("pin.removed", tab_data(next, id.as_str()));
+            }
+            if before.live.audible != t.live.audible {
+                send(
+                    if t.live.audible {
+                        "media.started"
+                    } else {
+                        "media.stopped"
+                    },
                     tab_data(next, id.as_str()),
-                    json!({ "fromWindowId": before.window_id.as_str() }),
-                ),
-            );
-        }
-        if before.pin.is_none()
-            && let Some(pin) = &t.pin
-        {
-            send(
-                "pin.added",
-                merged(
-                    tab_data(next, id.as_str()),
-                    json!({ "as": if pin.is_row() { "row" } else { "tile" } }),
-                ),
-            );
-        }
-        if before.pin.is_some() && t.pin.is_none() {
-            send("pin.removed", tab_data(next, id.as_str()));
-        }
-        if before.live.audible != t.live.audible {
-            send(
-                if t.live.audible {
-                    "media.started"
-                } else {
-                    "media.stopped"
-                },
-                tab_data(next, id.as_str()),
-            );
+                );
+            }
         }
     }
-    for id in prev.tabs.keys() {
-        if eligible_tab(prev, id.as_str()) && !eligible_tab(next, id.as_str()) {
-            send("tab.closed", tab_data(prev, id.as_str()));
+    if !same_tabs || !same_windows {
+        for (id, before) in prev.tabs.iter() {
+            if same_windows && next.tabs.get(id).is_some_and(|t| Arc::ptr_eq(before, t)) {
+                continue;
+            }
+            if eligible_tab(prev, id.as_str()) && !eligible_tab(next, id.as_str()) {
+                send("tab.closed", tab_data(prev, id.as_str()));
+            }
         }
     }
     for id in prev.windows.keys() {
@@ -1474,7 +1464,10 @@ pub fn diff(
 }
 
 mod bookmarks;
+mod outbox;
+
 pub use bookmarks::bookmark_changes;
+use outbox::{Outbox, Sent};
 
 fn shown_tabs(state: &BrowserState) -> HashSet<TabId> {
     crate::menu_bridge::focused_window(state)
@@ -1612,22 +1605,21 @@ fn on_update(state: &Arc<BrowserState>) {
 
 fn start_idle_thread(coordinator: &AppCoordinator) {
     let weak = coordinator.weak();
-    let started = with_book(|book| std::mem::replace(&mut book.idle_thread, true));
-    if started {
+    if with_book(|book| std::mem::replace(&mut book.idle_thread, true)) {
         return;
     }
+    let ends = || with_book(|book| book.idle_thread = false);
     let scope = ControlScope::current();
     let spawned = std::thread::Builder::new()
         .name("ardia-control-idle".into())
         .spawn(move || {
             let _scope = scope.enter();
+            let _claim = crate::if_it_crashes::IfItCrashes(ends);
             loop {
                 std::thread::sleep(IDLE_SCAN);
-                let Some(coordinator) = weak.upgrade() else {
+                let Some(state) = weak.upgrade().map(|app| app.store().snapshot()) else {
                     break;
                 };
-                let state = coordinator.store().snapshot();
-                drop(coordinator);
                 let keep = with_book(|book| {
                     if book.idle.is_empty() {
                         book.idle_thread = false;
@@ -1643,7 +1635,7 @@ fn start_idle_thread(coordinator: &AppCoordinator) {
             }
         });
     if spawned.is_err() {
-        with_book(|book| book.idle_thread = false);
+        ends();
     }
 }
 
@@ -1905,11 +1897,7 @@ impl AppCoordinator {
         use ardia_engine::EngineEvent;
         match event {
             EngineEvent::RendererGone { tab, status, code } => {
-                if self
-                    .shutting_down
-                    .load(std::sync::atomic::Ordering::Acquire)
-                    || !wanted("tab.crashed")
-                {
+                if self.pages_end_with_the_app() || !wanted("tab.crashed") {
                     return;
                 }
                 if let Some(state_tab) = self.state_tab(*tab) {
@@ -2038,7 +2026,7 @@ pub fn subscribed(connection: u64) -> bool {
 pub(crate) mod regressions;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2181,6 +2169,10 @@ mod tests {
         );
     }
 
+    pub(crate) fn last_reported_url(tab: &TabId) -> Option<String> {
+        with_book(|book| book.commits.get(tab).map(|commit| commit.url.clone()))
+    }
+
     struct Lines(Arc<Mutex<Vec<u8>>>);
 
     impl Write for Lines {
@@ -2219,6 +2211,19 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn wait_until_settled(
+        buffer: &Arc<Mutex<Vec<u8>>>,
+        app: &AppCoordinator,
+        done: impl Fn() -> bool,
+    ) {
+        let settled = std::cell::Cell::new(false);
+        let _ = wait_for(buffer, app, |_| {
+            settled.set(done() && !app.has_pending_work());
+            settled.get()
+        });
+        assert!(settled.get(), "the app never finished what it was doing");
     }
 
     fn named<'a>(lines: &'a [Value], event: &str) -> Vec<&'a Value> {
@@ -2306,7 +2311,7 @@ mod tests {
         ]});
         let (app, buffer, data) = hooked_app("hook-route", &hooks, 4_122_002);
         app.queue_urls(["https://route.test/one", "https://route.test/two"].map(str::to_owned));
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         assert_eq!(
             little_ardia_windows(&app),
             0,
@@ -2317,8 +2322,41 @@ mod tests {
             ["https://route.test/one", "https://route.test/two"]
         );
         app.open_url("https://route.test/single");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         assert_eq!(little_ardia_windows(&app), 1);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_queued_link_still_undecided_when_the_app_stops_opens_at_the_next_launch() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let links = ["https://free.test/first", "https://ask.test/second"].map(str::to_owned);
+        let folder = tempfile::tempdir().unwrap();
+        let queue = folder.path().canonicalize().unwrap().join("queue");
+        crate::instance::enqueue(&queue, &links).unwrap();
+        let waiting = || std::fs::read_dir(&queue).unwrap().count();
+        let hooks = json!({"hooks": [
+            {"name": "Ask", "on": "tab.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]}
+        ]});
+        let (app, buffer, data) = hooked_app("undecided-link", &hooks, 4_122_091);
+        crate::instance::deliver_queued_in(&queue, None, &app);
+        let _ = wait_for(&buffer, &app, |l| {
+            l.iter().any(|v| v.get("decide").is_some())
+        });
+        assert!(app.links_wait_on_hooks());
+        assert_eq!(waiting(), 1, "an undecided link keeps its record");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&data);
+
+        let (app, buffer, data) = hooked_app("decided-link", &json!({"hooks": []}), 4_122_092);
+        crate::instance::deliver_queued_in(&queue, None, &app);
+        let _ = wait_for(&buffer, &app, |_| waiting() == 0);
+        let opened = opened_urls(&app);
+        for link in &links {
+            assert!(opened.contains(link), "{link} never opened: {opened:?}");
+        }
+        assert_eq!(waiting(), 0);
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -2357,7 +2395,7 @@ mod tests {
             &json!({"decide": decide["decide"], "answer": {}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         assert_eq!(
             opened_urls(&app),
             ["https://ask.test/first", "https://free.test/second"]
@@ -2408,7 +2446,7 @@ mod tests {
             &json!({"decide": decide["decide"], "answer": no_opinion}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         let state = app.store().snapshot();
         let opened: Vec<_> = state
             .tabs
@@ -2641,7 +2679,7 @@ mod tests {
             &json!({"decide": decide["decide"], "answer": {}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         let state = app.store().snapshot();
         let private_windows: Vec<_> = state
             .windows
@@ -2773,7 +2811,7 @@ mod tests {
             &json!({"decide": decide["decide"], "answer": {}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         assert_eq!(
             opened(&app),
             ["https://ask.test/first", "https://free.test/second"]
@@ -2914,7 +2952,7 @@ mod tests {
             &json!({"decide": decide["decide"], "answer": {"url": "https://example.com/rewritten"}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || !app.links_wait_on_hooks());
         let state = app.store().snapshot();
         assert_eq!(state.tabs.len(), before + 1);
         assert!(
@@ -2979,7 +3017,9 @@ mod tests {
             &json!({"decide": second["decide"], "answer": {"cancel": true}}),
         )
         .expect("answered");
-        let _ = wait_for(&buffer, &app, |_| false);
+        wait_until_settled(&buffer, &app, || {
+            app.store().snapshot().tab(asked_tab.as_str()).is_none()
+        });
         assert!(
             app.store().snapshot().tab(asked_tab.as_str()).is_none(),
             "cancel closes the waiting tab"
@@ -3016,14 +3056,25 @@ mod tests {
             Some(9),
         );
         note("https://example.com/next", 200);
-        let lines = wait_for(&buffer, &app, |_| false);
+        let last = "https://example.com/held-after-it";
+        note_url_change(&app.store().snapshot(), &tab, last, Some(9));
+        let lines = wait_for(&buffer, &app, |l| {
+            named(l, "tab.navigated")
+                .iter()
+                .any(|n| n["data"]["url"] == json!(last))
+        });
         let after: Vec<&Value> = named(&lines, "tab.navigated");
         assert_eq!(
             after.len(),
-            held + 1,
-            "a document commit replaces the held same-document one"
+            held + 2,
+            "a document commit replaces the held same-document one: {after:?}"
         );
         assert_eq!(after[held]["data"]["sameDocument"], json!(false));
+        assert_eq!(
+            after[held]["data"]["url"],
+            json!("https://example.com/next")
+        );
+        assert_eq!(after[held + 1]["data"]["url"], json!(last));
         closed(connection);
         assert!(crate::control_decide::serving_connection(&app.loaded_hooks()[0]).is_none());
         let _ = std::fs::remove_dir_all(&data);

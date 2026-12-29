@@ -1,13 +1,63 @@
 use super::staging::{FEED, hurrying_drop, read_feed_for, staged_action_waiting};
 use super::{
     BUSY_RETRY_AFTER, FAILURES_DEFAULTS_KEY, INSTALLED_DEFAULTS_KEY, LAST_ATTEMPT_DEFAULTS_KEY,
-    SWITCH_RETRY_EVERY, UPDATER, Updater, channel_name, platform, retries_stopped, staged,
+    SWITCH_RETRY_EVERY, UPDATER, Updater, channel_name, deferred_start_due, deferred_start_if,
+    platform, retries_stopped, staged,
 };
 use crate::update_cadence::{self, InstallStamp, LaunchCheck, Plan, Schedule};
 use std::time::Duration;
 
+type Job = Box<dyn FnOnce() + Send>;
+
 thread_local! {
     pub(super) static TICK_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static PREPARE_START: std::cell::Cell<Option<fn() -> bool>> = const { std::cell::Cell::new(None) };
+    static ASKING_SETTINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DUE_TICK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn prepare_start_with(prepare: fn() -> bool) {
+    PREPARE_START.set(Some(prepare));
+}
+
+pub(super) fn deferred_start(generation: u64, isolated: bool, background: bool) {
+    if !deferred_start_due(generation, retries_stopped()) {
+        return;
+    }
+    let prepare = PREPARE_START
+        .get()
+        .filter(|_| Updater::configured_for(isolated));
+    prepare_then(
+        prepare,
+        on_worker,
+        |start| platform::later(Duration::ZERO, start),
+        move || {
+            deferred_start_if(generation, isolated, background, retries_stopped());
+        },
+    );
+}
+
+pub(super) fn on_worker(job: Job) -> std::io::Result<()> {
+    crate::counted::thread_under("updater-prepare", crate::counted::token(), job)
+}
+
+pub(super) fn prepare_then(
+    prepare: Option<impl FnOnce() -> bool + Send + 'static>,
+    spawn: impl FnOnce(Job) -> std::io::Result<()>,
+    back: impl FnOnce(Job) + Send + 'static,
+    start: impl FnOnce() + Copy + Send + 'static,
+) {
+    let Some(prepare) = prepare else {
+        return start();
+    };
+    let spawned = spawn(Box::new(move || {
+        prepare();
+        back(Box::new(start));
+    }));
+    if let Err(problem) = spawned {
+        log::warn!("[updater] couldn't prepare the updater in the background: {problem}");
+        start();
+    }
 }
 
 pub(super) fn arm_tick(after: Duration) {
@@ -22,8 +72,59 @@ pub(super) fn arm_tick(after: Duration) {
     platform::later(after, move || scheduled_tick(generation));
 }
 
+pub(super) fn when_settings_answer(
+    generation: u64,
+    ask: Option<fn()>,
+    spawn: impl FnOnce(Job) -> std::io::Result<()>,
+    back: impl FnOnce(Job) + Send + 'static,
+    run: fn(u64),
+) {
+    let Some(ask) = ask else {
+        return run(generation);
+    };
+    DUE_TICK.set(Some(generation));
+    if ASKING_SETTINGS.replace(true) {
+        return;
+    }
+    let asked = spawn(Box::new(move || {
+        ask();
+        back(Box::new(move || {
+            ASKING_SETTINGS.set(false);
+            if let Some(due) = DUE_TICK.take() {
+                run(due);
+            }
+        }));
+    }));
+    if let Err(problem) = asked {
+        ASKING_SETTINGS.set(false);
+        DUE_TICK.set(None);
+        log::warn!("[updater] couldn't ask for the settings in the background: {problem}");
+        arm_tick(BUSY_RETRY_AFTER);
+    }
+}
+
+fn is_due(generation: u64) -> bool {
+    !retries_stopped() && TICK_GENERATION.with(|current| current.get()) == generation
+}
+
+pub(super) fn unless_an_answer_waits(ask: Option<fn()>) -> Option<fn()> {
+    ask.filter(|_| !staged_action_waiting())
+}
+
 pub fn scheduled_tick(generation: u64) {
-    if retries_stopped() || TICK_GENERATION.with(|current| current.get()) != generation {
+    if is_due(generation) {
+        when_settings_answer(
+            generation,
+            unless_an_answer_waits(platform::ASK_SETTINGS),
+            on_worker,
+            |tick| platform::later(Duration::ZERO, tick),
+            tick_now,
+        );
+    }
+}
+
+fn tick_now(generation: u64) {
+    if !is_due(generation) {
         return;
     }
     let ran = UPDATER.with(|cell| match cell.try_borrow_mut() {

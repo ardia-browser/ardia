@@ -35,6 +35,7 @@ struct DuoTabRail: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Tabs")
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: shown)
+    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: frame.minY)
     .animation(Motion.fade, value: isCovered)
   }
 
@@ -60,9 +61,9 @@ struct DuoTabRail: View {
     } label: {
       Group {
         if tab.isPrivate {
-          IncognitoEyes(size: IncognitoEyes.Size.pill)
+          IncognitoEyes(size: IncognitoEyes.Size.control)
         } else {
-          Favicon(image: nil, pageURL: tab.url, size: TabRail.glyph)
+          Favicon(image: nil, pageURL: tab.url, isPrivate: tab.isPrivate, size: TabRail.glyph)
         }
       }
       .frame(width: TabRail.item, height: TabRail.item)
@@ -93,7 +94,7 @@ struct DuoTabRail: View {
     }
     .buttonStyle(.ardiaGlyphOnGlass)
     .clarityGlass(glass(incognito: incognito), clarity: clarity, in: .circle)
-    .accessibilityLabel(DuoTabTitle.newTab)
+    .accessibilityLabel(DuoTabTitle.newTabLabel(incognito: incognito))
   }
 }
 #endif

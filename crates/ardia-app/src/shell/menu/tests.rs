@@ -1,5 +1,6 @@
 #[gpui::test]
 fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let app = &world.app;
@@ -21,6 +22,7 @@ fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::Tes
 
 #[gpui::test]
 fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
     use ardia_platform::{LogicalRect, WindowStateFlag};
     use ardia_ui::sidebar::pager::with_pager;
@@ -33,7 +35,6 @@ fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpu
     let bridge = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
     let _bridge = crate::host_window::install_test_bridge(bridge.clone());
     let mut entry = FakeWindowEntry::visible(1, LogicalRect::new(0.0, 0.0, 800.0, 600.0));
-    bridge.set_window(window.clone(), entry.clone());
     let key = shell.menu_sync_key(0, &state);
     with_pager(window.as_str(), |pager| {
         pager.page_to(
@@ -43,37 +44,143 @@ fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpu
             true,
         );
     });
-    assert!(cx.update(|cx| shell.menu_waits_for_pager(&key, &state, cx)));
-    entry.geometry.flags = entry
-        .geometry
-        .flags
-        .with(WindowStateFlag::ShownOnScreen, false);
-    bridge.set_window(window.clone(), entry);
-    assert!(!cx.update(|cx| shell.menu_waits_for_pager(&key, &state, cx)));
+    for visible in [false, true] {
+        for minimized in [false, true] {
+            for shown in [false, true] {
+                entry.geometry.flags = entry
+                    .geometry
+                    .flags
+                    .with(WindowStateFlag::Visible, visible)
+                    .with(WindowStateFlag::Miniaturized, minimized)
+                    .with(WindowStateFlag::ShownOnScreen, shown);
+                bridge.set_window(window.clone(), entry.clone());
+                shell.menus.pending = None;
+                let before = bridge.shown_checks();
+                assert_eq!(
+                    cx.update(|cx| shell.menu_waits_for_pager(&key, &state, cx)),
+                    visible && !minimized && shown
+                );
+                assert_eq!(bridge.shown_checks(), before + 1);
+            }
+        }
+    }
+    shell.menus.pending = None;
+    bridge.set_window(
+        window.clone(),
+        FakeWindowEntry::visible(1, entry.geometry.frame),
+    );
+    let before = bridge.shown_checks();
+    shell.presented_browser = true;
+    for _ in 0..8 {
+        cx.update(|cx| {
+            shell.sync_menu_with(cx, Some(true), |_, _, _, _| {
+                panic!("menu installed mid-slide")
+            });
+        });
+        assert!(shell.menu_sync_deferred());
+    }
+    assert_eq!(bridge.shown_checks(), before + 1);
     with_pager(window.as_str(), |pager| *pager = Default::default());
 }
 
 #[gpui::test]
+fn hosted_menu_restores_option_shortcuts_when_no_page_can_receive_keys(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use ardia_state::actions::Action;
+    use ardia_state::shortcuts::Shortcut;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    app.dispatch_action(Action::SetShortcut {
+        id: "newWindow".into(),
+        shortcut: Shortcut::parse_glyphs("⌥N"),
+    })
+    .unwrap();
+    let reject_next = std::cell::Cell::new(false);
+    let mut check = |cx: &mut gpui::TestAppContext, active_has_key_window, windowless| {
+        let mut offered = None;
+        cx.update(|cx| {
+            shell.sync_menu_with(cx, active_has_key_window, |bar, _, changed, _| {
+                assert!(changed);
+                let keys = crate::menu_bridge::native::commands_with_keys(bar);
+                offered = Some(
+                    keys.iter()
+                        .any(|(id, _, key)| id == "newWindow" && key == "alt-n"),
+                );
+                !reject_next.replace(false)
+            })
+        });
+        assert_eq!(offered, Some(windowless));
+    };
+    check(cx, None, false);
+    for (has_key, windowless) in [(false, true), (true, false)] {
+        reject_next.set(true);
+        check(cx, Some(has_key), windowless);
+        check(cx, Some(has_key), windowless);
+    }
+    for kind in [
+        ardia_ui::UtilityWindowKind::Settings,
+        ardia_ui::UtilityWindowKind::PluginInspector,
+    ] {
+        app.follow_key_utility(Some(kind));
+        check(cx, Some(true), true);
+        app.follow_key_utility(None);
+        check(cx, Some(true), false);
+    }
+    let window = app.store().snapshot().window_order[0].clone();
+    app.dispatch_action(Action::CloseWindow { window }).unwrap();
+    world.pump();
+    assert!(app.store().snapshot().window_order.is_empty());
+    check(cx, None, true);
+    app.dispatch_action(Action::OpenWindow {
+        kind: ardia_state::windows::WindowKind::Main,
+        profile: None,
+        url: None,
+        frame: None,
+    })
+    .unwrap();
+    check(cx, None, false);
+}
+
+#[gpui::test]
 fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpui::TestAppContext) {
-    use ardia_state::actions::{Action, PageUpdate};
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use ardia_state::actions::Action;
     use ardia_state::settings::SettingsPatch;
     use std::time::Duration;
 
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(10);
     let app = &world.app;
+    let profile = app.store().snapshot().profile_order[0].clone();
+    for i in (1..10).step_by(2) {
+        app.dispatch_action(Action::AddBookmark {
+            profile: profile.clone(),
+            parent: None,
+            title: format!("Hidden {i}"),
+            url: format!("https://hidden-{i}.example/"),
+        })
+        .unwrap();
+    }
     let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
     let installs = std::cell::Cell::new(0);
     let sync = |shell: &mut super::Shell, cx: &mut gpui::TestAppContext| {
         cx.update(|cx| {
-            shell.sync_menu_with(cx, |bar, _, changed, _| {
+            shell.sync_menu_with(cx, None, |bar, _, changed, _| {
                 assert_eq!(changed, installs.get() != 1);
-                let stop = bar
+                let bookmark = bar
                     .commands()
                     .into_iter()
-                    .find(|item| item.command == "stop")
+                    .find(|item| item.command == "bookmarkPage")
                     .unwrap();
-                assert_eq!(stop.enabled, installs.get() > 0);
+                assert_eq!(
+                    bookmark.title == "Edit Bookmark\u{2026}",
+                    installs.get() > 0
+                );
                 installs.set(installs.get() + 1);
                 true
             })
@@ -95,14 +202,7 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
     };
     sync(&mut shell, cx);
     assert_eq!(installs.get(), 1);
-    for (i, tab) in world.hidden.into_iter().enumerate() {
-        app.dispatch_quietly(Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                loading: Some(i % 2 == 1),
-                ..PageUpdate::default()
-            },
-        });
+    for tab in world.hidden {
         app.dispatch_action(Action::ActivateTab { tab }).unwrap();
         sync(&mut shell, cx);
         advance(cx, 40);
@@ -145,8 +245,341 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
     assert_eq!(installs.get(), 4);
 }
 
+#[derive(Default)]
+struct NativeMenu {
+    bar: ardia_engine::macos::menu::MenuBar,
+    enabled: std::collections::BTreeMap<(String, Option<String>), bool>,
+    installs: usize,
+    last_set: Vec<(String, bool)>,
+    refuses: bool,
+}
+
+impl NativeMenu {
+    fn sync(&mut self, shell: &mut super::Shell, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            shell.sync_menu_with(cx, None, |bar, _, _, _| {
+                self.installs += 1;
+                self.bar = bar.clone();
+                self.enabled = bar
+                    .commands()
+                    .into_iter()
+                    .map(|item| ((item.command.clone(), item.arg.clone()), true))
+                    .collect();
+                true
+            })
+        });
+        shell.send_greying(|items| {
+            if self.refuses {
+                return Err(ardia_engine::EngineError::NotStarted);
+            }
+            for item in items {
+                self.last_set.push((item.command.clone(), item.enabled));
+                for ((command, arg), enabled) in &mut self.enabled {
+                    if *command == item.command && (item.every || *arg == item.arg) {
+                        *enabled = item.enabled;
+                    }
+                }
+            }
+            Ok(())
+        });
+        cx.run_until_parked();
+    }
+
+    fn settle(&mut self, shell: &mut super::Shell, cx: &mut gpui::TestAppContext) {
+        use futures::FutureExt as _;
+        self.last_set.clear();
+        self.sync(shell, cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        let (_sender, mut wakes) = crate::shell::wake_channel();
+        let _ = shell
+            .wait_for_pump(&mut wakes, |shell| self.sync(shell, cx))
+            .now_or_never();
+    }
+
+    fn shows(&self, command: &str, arg: Option<&str>) -> bool {
+        self.enabled[&(command.to_owned(), arg.map(str::to_owned))]
+    }
+}
+
+fn open_window(
+    app: &crate::AppCoordinator,
+    kind: ardia_state::windows::WindowKind,
+) -> ardia_state::WindowId {
+    app.dispatch_action(ardia_state::Action::OpenWindow {
+        kind,
+        profile: None,
+        url: None,
+        frame: None,
+    })
+    .unwrap()
+    .window
+    .unwrap()
+}
+
+fn set_loading(app: &crate::AppCoordinator, tab: &ardia_state::TabId, loading: bool) {
+    app.dispatch_action(ardia_state::Action::UpdatePage {
+        tab: tab.clone(),
+        update: ardia_state::actions::PageUpdate {
+            loading: Some(loading),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+fn a_page_load_installs_no_hosted_menu_and_greys_stop_when_asked(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    native.settle(&mut shell, cx);
+    assert_eq!(native.installs, 1);
+    for loading in [true, false, true, false] {
+        let syncs = shell.menu_rebuilds();
+        set_loading(app, &world.front, loading);
+        native.settle(&mut shell, cx);
+        assert!(shell.menu_rebuilds() > syncs, "the menu was compared again");
+        assert_eq!(native.installs, 1, "loading {loading} installed the bar");
+        assert_eq!(native.last_set, [("stop".to_owned(), loading)]);
+        assert_eq!(native.shows("stop", None), loading);
+        assert_eq!(app.command_enabled("stop", None), loading);
+    }
+}
+
+#[gpui::test]
+fn bookmarks_bar_items_are_grey_while_a_private_window_is_in_front(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use ardia_state::windows::WindowKind;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    let profile = app.store().snapshot().profile_order[0].to_string();
+    let check = |native: &NativeMenu, shown: bool| {
+        for arg in ["always", "newTab", "never"] {
+            assert_eq!(native.shows("setBookmarksBar", Some(arg)), shown, "{arg}");
+        }
+        assert!(native.shows("setAppearance", Some("dark")));
+    };
+    native.settle(&mut shell, cx);
+    check(&native, true);
+    for _ in 0..2 {
+        let private = open_window(app, WindowKind::Incognito);
+        native.settle(&mut shell, cx);
+        check(&native, false);
+        app.dispatch_action(ardia_state::Action::CloseWindow { window: private })
+            .unwrap();
+        world.pump();
+        native.settle(&mut shell, cx);
+        check(&native, true);
+    }
+    assert!(!native.shows("moveTabToProfile", Some(&profile)));
+}
+
+#[gpui::test]
+fn reader_turns_on_in_the_menu_when_only_the_page_check_changed(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    native.settle(&mut shell, cx);
+    assert!(!native.shows("toggleReader", None));
+    let marks = app.menu_marks(&app.shown_state());
+    let page = app
+        .store()
+        .snapshot()
+        .tab(world.front.as_str())
+        .unwrap()
+        .url
+        .clone();
+    for available in [true, false] {
+        let report = crate::reader::ReaderReport::default();
+        let document = app.bridge.lock().readers.document(&world.front);
+        app.settle_reader(&world.front, &page, report, Some(available), document);
+        native.settle(&mut shell, cx);
+        assert_eq!(app.menu_marks(&app.shown_state()), marks);
+        assert_eq!(native.installs, 1);
+        assert_eq!(native.shows("toggleReader", None), available);
+    }
+}
+
+#[gpui::test]
+fn greying_that_failed_is_sent_again_on_the_next_sync(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    native.settle(&mut shell, cx);
+    native.refuses = true;
+    set_loading(app, &world.front, true);
+    native.settle(&mut shell, cx);
+    assert!(!native.shows("stop", None));
+    native.refuses = false;
+    native.settle(&mut shell, cx);
+    assert!(native.shows("stop", None), "nothing else changed");
+    assert_eq!(native.last_set, [("stop".to_owned(), true)]);
+    assert_eq!(native.installs, 1);
+    let syncs = shell.menu_rebuilds();
+    native.settle(&mut shell, cx);
+    assert_eq!(
+        shell.menu_rebuilds(),
+        syncs,
+        "a sent value is not sent again"
+    );
+}
+
+#[gpui::test]
+fn one_place_stands_for_every_bookmark_folder(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use ardia_state::actions::Action;
+    use ardia_state::windows::WindowKind;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let profile = app.store().snapshot().profile_order[0].clone();
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    let mut places = Vec::new();
+    for count in [1, 20] {
+        for i in 0..count {
+            let parent = app
+                .dispatch_action(Action::AddBookmarkFolder {
+                    profile: profile.clone(),
+                    parent: None,
+                    title: format!("Folder {count} {i}"),
+                    index: None,
+                })
+                .unwrap()
+                .bookmark;
+            app.dispatch_action(Action::AddBookmark {
+                profile: profile.clone(),
+                parent,
+                title: format!("Kept {count} {i}"),
+                url: format!("https://kept-{count}-{i}.example/"),
+            })
+            .unwrap();
+        }
+        native.settle(&mut shell, cx);
+        places.push(shell.menus.greying.places());
+    }
+    assert_eq!(places[0], places[1]);
+    let folders = |native: &NativeMenu| -> Vec<bool> {
+        native
+            .enabled
+            .iter()
+            .filter(|((command, _), _)| command == "addFolderToSidebar")
+            .map(|(_, enabled)| *enabled)
+            .collect()
+    };
+    assert_eq!(folders(&native), [true; 21]);
+    open_window(app, WindowKind::LittleArdia);
+    native.settle(&mut shell, cx);
+    assert_eq!(folders(&native), [false; 21]);
+}
+
+#[gpui::test]
+fn hosted_greying_answers_as_it_did_when_every_mark_was_stored(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use crate::menu_bridge::native;
+    use ardia_state::actions::Action;
+    use ardia_state::windows::WindowKind;
+
+    fn check(
+        shell: &mut super::Shell,
+        cx: &mut gpui::TestAppContext,
+        shown: &mut NativeMenu,
+        what: &str,
+    ) {
+        shown.settle(shell, cx);
+        let app = &shell.coordinator;
+        let state = app.shown_state();
+        let mut context = native::menu_context(&state, &app.recently_closed());
+        context.extensions = app.menu_extensions(&state);
+        let mut before = native::menu_bar(&context);
+        native::add_tile_pin_item(&mut before, app.command_enabled("togglePin", Some("tile")));
+        native::apply_marks(&mut before, &app.menu_marks(&state));
+        let layer = crate::global_hotkey::live_shift_layer();
+        let keys = state.shortcut_map_on(ardia_state::shortcuts::Platform::Mac, &layer);
+        let windowless = app.has_key_utility() || state.window_order.is_empty();
+        native::apply_shortcuts_on(&mut before, &keys, &layer, windowless);
+        let (now, before) = (shown.bar.commands(), before.commands());
+        assert_eq!(now.len(), before.len(), "{what}");
+        for (now, before) in now.into_iter().zip(before) {
+            assert_eq!((&now.command, &now.arg), (&before.command, &before.arg));
+            if now.command == "noop" {
+                continue;
+            }
+            let arg = now.arg.as_deref();
+            let live = app.command_enabled(&now.command, arg);
+            let name = format!("{what}: {} {arg:?}", now.command);
+            assert_eq!(now.enabled && live, before.enabled && live, "{name}");
+            assert_eq!(
+                shown.shows(&now.command, arg),
+                before.enabled && live,
+                "{name}, set in place"
+            );
+            assert_eq!(now.hidden, before.hidden, "{name}");
+        }
+    }
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut shown = NativeMenu::default();
+    let window = app.store().snapshot().window_order[0].clone();
+    let settings = Some(ardia_ui::UtilityWindowKind::Settings);
+    check(&mut shell, cx, &mut shown, "a finished page");
+    for loading in [true, false] {
+        set_loading(app, &world.front, loading);
+        check(&mut shell, cx, &mut shown, "a page load");
+        app.follow_key_utility(settings);
+        check(&mut shell, cx, &mut shown, "Settings over a page load");
+        app.follow_key_utility(None);
+    }
+    app.dispatch_action(Action::NewTab {
+        window: window.clone(),
+        tab: ardia_state::actions::NewTab::default(),
+    })
+    .unwrap();
+    check(&mut shell, cx, &mut shown, "an empty tab");
+    app.follow_key_utility(settings);
+    check(&mut shell, cx, &mut shown, "Settings over an empty tab");
+    app.follow_key_utility(None);
+    for kind in [WindowKind::Incognito, WindowKind::LittleArdia] {
+        let opened = open_window(app, kind);
+        check(&mut shell, cx, &mut shown, "another kind of window");
+        app.follow_key_utility(settings);
+        check(&mut shell, cx, &mut shown, "Settings over another window");
+        app.follow_key_utility(None);
+        app.dispatch_action(Action::CloseWindow { window: opened })
+            .unwrap();
+        world.pump();
+    }
+    app.dispatch_action(Action::CloseWindow { window }).unwrap();
+    world.pump();
+    app.follow_key_utility(settings);
+    check(&mut shell, cx, &mut shown, "Settings with no window");
+    for command in ["closeTab", "reload", "stop"] {
+        assert!(!shown.shows(command, None), "{command}");
+    }
+}
+
 #[gpui::test]
 fn a_pump_coalesces_tab_switches_into_the_final_tabs_menu(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use ardia_state::actions::{Action, PageUpdate};
 
     let _scope = crate::control_scope::ControlScope::isolated();
@@ -192,6 +625,7 @@ fn a_pump_coalesces_tab_switches_into_the_final_tabs_menu(cx: &mut gpui::TestApp
 fn sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine, PageScrollAck, ViewToken};
@@ -459,7 +893,8 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
                     }]),
                 }],
                 other: Vec::new(),
-            },
+            }
+            .into(),
             ..MenuContext::default()
         };
         let mut bar = crate::menu_bridge::native::menu_bar(&context);
@@ -526,6 +961,7 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
 
 #[gpui::test]
 fn sync_menu_defers_while_native_menu_tracks_and_flushes_after_end(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine, PageScrollAck, ViewToken};

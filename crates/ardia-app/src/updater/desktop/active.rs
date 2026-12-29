@@ -17,6 +17,7 @@ use driver::ActiveDriver;
 pub(crate) type Sparkle = DesktopSparkle<ActiveDriver>;
 
 pub const STARTS_ON_LAUNCH: bool = true;
+pub const ASK_SETTINGS: Option<fn()> = None;
 pub(crate) fn prepare_install() {}
 pub fn reject_prewarm() {}
 pub fn stop_prewarm() {}
@@ -32,8 +33,8 @@ pub fn held_update_dropped() {
     held_update_dropped_with::<ActiveDriver>();
 }
 
-pub fn remember_install_failure(build: u64) {
-    remember_install_failure_with::<ActiveDriver>(build);
+pub fn note_update_at_quit(build: u64) {
+    note_update_at_quit_with::<ActiveDriver>(build);
 }
 
 pub fn after_launch(coordinator: &AppCoordinator) {

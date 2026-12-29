@@ -9,11 +9,14 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 
 #include "ardia/desktop/ac_desktop_extension_view.h"
+#include "ardia/desktop/ac_desktop_extension_windows.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_window_ops.h"
 #include "ardia/win/api.h"
+#include "ardia/win/extension_action_shortcuts.h"
 #include "ardia/win/tab_state.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -42,11 +45,16 @@ namespace content {
 class WebContents;
 }
 
+namespace views {
+class FocusManager;
+}
+
 namespace ardia_win {
 
 class Host : public TabStripModelObserver,
              public BrowserCollectionObserver,
-             public ui::EventHandler {
+             public ui::EventHandler,
+             public ardia::desktop::DesktopExtensionWindowsDelegate {
  public:
   Host(const Host&) = delete;
   Host& operator=(const Host&) = delete;
@@ -63,6 +71,7 @@ class Host : public TabStripModelObserver,
             ValueReply reply);
   bool Keeps(const BrowserWindowInterface* browser) const;
   bool IsAutomationBrowser(const BrowserWindowInterface* browser) const;
+  bool HidesFromExtensions(const BrowserWindowInterface* browser) const;
   bool InAutomationWindow(content::WebContents* contents) const;
   void CloseBrowsersOf(Profile* profile);
   void ForgetProfile(Profile* profile);
@@ -80,11 +89,15 @@ class Host : public TabStripModelObserver,
   bool HandOverWindowCommand(HWND window, WPARAM command, LPARAM point);
   void HoldPagePlace(HWND window, WINDOWPOS& change);
   void PageMoved(HWND window, const WINDOWPOS& change);
+  void PageActivationChanged();
   void PageDestroyed(HWND window);
   bool OpenAsOffer(BrowserWindowInterface* browser,
                    WindowOpenDisposition disposition,
                    const blink::mojom::WindowFeatures& features);
   void OfferInserted();
+  bool RunExtensionShortcut(const views::FocusManager* focus,
+                            const ui::Accelerator& accelerator);
+  bool RunExtensionShortcutFor(const base::DictValue& args, HWND parent);
 
   void OnTabStripModelChanged(
       TabStripModel* tab_strip_model,
@@ -94,8 +107,23 @@ class Host : public TabStripModelObserver,
   void OnBrowserCreated(BrowserWindowInterface* browser) override;
   void OnBrowserClosed(BrowserWindowInterface* browser) override;
 
+  void OnKeyEvent(ui::KeyEvent* event) override;
   void OnMouseEvent(ui::MouseEvent* event) override;
   void OnTouchEvent(ui::TouchEvent* event) override;
+
+  bool HostsBrowser(const BrowserWindowInterface* browser) const override;
+  uint64_t ParentOfBrowser(const BrowserWindowInterface* browser) const override;
+  std::string KeyShownIn(const BrowserWindowInterface* browser) const override;
+  content::WebContents* TabWithKey(const std::string& key) const override;
+  std::string KeyOfTab(int tab_id) const override;
+  std::optional<std::string> DesktopNameOf(Profile* profile) const override;
+  gfx::Rect WindowBounds(uint64_t app_window,
+                         const gfx::Size& described) const override;
+  ardia::desktop::AppPlace PlaceInApp(const gfx::Rect& bounds) const override;
+  uint64_t WindowWithFocus() const override;
+  void EmitToApp(std::string_view topic, base::DictValue payload) override;
+  BrowserWindowInterface* OpenEmptyPage(uint64_t app_window,
+                                        Profile* profile) override;
 
  private:
   friend class base::NoDestructor<Host>;
@@ -106,6 +134,7 @@ class Host : public TabStripModelObserver,
     std::string profile_name;
     std::string shown;
     gfx::Rect place;
+    std::unique_ptr<ExtensionActionShortcuts> extension_shortcuts;
   };
 
   struct HostedExtensionView {
@@ -152,6 +181,7 @@ class Host : public TabStripModelObserver,
       std::string source,
       GURL url,
       ardia::desktop::DesktopExtensionViewKind kind,
+      int popup_request,
       HWND parent,
       ValueReply reply,
       Profile* profile);
@@ -170,6 +200,7 @@ class Host : public TabStripModelObserver,
   content::WebContents* FindOffered(const std::string& adopt) const;
   Browser* BrowserFor(HWND parent, Profile* profile);
   Browser* FreePageFor(HWND parent, Profile* profile, const Browser* except);
+  bool IsOwnPageParent(HWND parent) const;
   Browser* NewPage(HWND parent, Profile* profile);
   bool Fits(const Hosted& hosted, HWND parent, const std::string& key) const;
   bool MoveTab(content::WebContents* contents, Browser* from, Browser* target);
@@ -180,11 +211,15 @@ class Host : public TabStripModelObserver,
   void Park(Browser* browser);
   void ParkForeign(base::WeakPtr<BrowserWindowInterface> browser);
   void Hide(Browser* browser, Hosted& hosted);
+  void ReleaseTabsInApp(TabStripModel* model);
+  void LetGoOfMovedTab(content::WebContents* contents, const std::string& key);
   void GiveKeyboard(Browser* browser,
                     content::WebContents* contents,
                     bool follow,
                     bool background);
   void ApplyWantedKeyboard(HWND parent);
+  bool IsUsersParent(HWND parent);
+  void ActivateFrontPage(HWND parent);
   std::string KeyboardPage() const;
   void CloseSparePages();
   void CloseBrowser(Browser* browser);
@@ -192,6 +227,7 @@ class Host : public TabStripModelObserver,
   void WatchParent(HWND parent);
   void UnwatchParent(HWND parent);
   void FocusFor(ui::Event* event);
+  void NoteKeyIn(ui::KeyEvent* event);
   std::string PageKeyFor(ui::Event* event) const;
   void EmitOpened(base::DictValue payload,
                   base::WeakPtr<content::WebContents> contents,
@@ -213,18 +249,24 @@ class Host : public TabStripModelObserver,
   std::map<std::string, HostedExtensionView> extension_views_;
   std::map<HWND, Browser*> extension_view_browsers_;
   ardia::desktop::DesktopHostCore core_;
+  ardia::desktop::DesktopExtensionWindows extension_windows_{*this};
   std::map<Profile*, std::string> profile_names_;
   std::set<HWND> parents_;
   std::set<HWND> attached_windows_;
   std::map<HWND, uint64_t> attach_generation_;
   uint64_t next_attach_generation_ = 0;
   std::set<HWND> automation_parents_;
+  std::set<HWND> internal_parents_;
+  bool creating_own_page_ = false;
   std::map<HWND, std::string> keyboard_wanted_;
+  std::map<HWND, std::string> front_pages_;
+  HWND users_parent_ = nullptr;
   std::set<HWND> fullscreen_pages_;
   std::set<HWND> leaving_fullscreen_;
   std::set<HWND> put_back_pending_;
   bool placing_ = false;
   bool started_ = false;
+  HWINEVENTHOOK move_loop_hook_ = nullptr;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       browsers_observation_{this};
   base::WeakPtrFactory<Host> weak_factory_{this};

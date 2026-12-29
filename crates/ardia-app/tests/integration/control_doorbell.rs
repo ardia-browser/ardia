@@ -22,11 +22,11 @@ use serde_json::Value;
 
 use crate::common::{fresh_store, poll_until};
 
-struct FakePeers(ControlPeer);
+struct FakePeers(ControlPeer, u32);
 
 impl PeerSource for FakePeers {
     fn identify(&self, _: std::os::fd::RawFd) -> Option<(ControlPeer, PeerToken)> {
-        Some((self.0.clone(), PeerToken([0, 0, 0, 0, 0, 4242, 0, 1])))
+        Some((self.0.clone(), PeerToken([0, 0, 0, 0, 0, self.1, 0, 1])))
     }
 
     fn alive(&self, _: &PeerToken) -> bool {
@@ -75,7 +75,7 @@ impl Rig {
         app.start();
         app.pump();
         app.set_control_policy(policy);
-        app.set_control_peers(Arc::new(FakePeers(peer)));
+        app.set_control_peers(Arc::new(FakePeers(peer, 4242)));
         assert!(app.store().snapshot().settings.cli_control);
         let server =
             ControlServer::start(dir.path().join("ArdiaControl.sock"), &app).expect("server");
@@ -176,13 +176,14 @@ impl Client {
         writeln!(self.writer, "{line}").expect("write");
     }
 
-    fn queue_request(&mut self, rig: &Rig, line: &str) {
-        let before = rig.app.queued_jobs();
-        self.send(line);
-        assert!(
-            poll_until(|| rig.app.queued_jobs() > before),
-            "request never queued"
+    fn queue_new_tab(&mut self, id: u64, url: &str) {
+        let queued = ardia_app::control_scope::watch_queued_request(id);
+        self.send(
+            &serde_json::json!({"id": id, "method": "new_tab", "params": {"url": url}}).to_string(),
         );
+        queued
+            .recv_timeout(Duration::from_secs(5))
+            .expect("request never queued");
     }
 
     fn next(&self, rig: &Rig) -> Option<Value> {
@@ -281,6 +282,52 @@ fn dont_allow_refuses_and_stays_quiet_for_the_next_try() {
     refused_with(rig.reply(&got), Outcome::Deny);
     let again = rig.ask_status();
     refused_with(rig.reply(&again), Outcome::Quiet);
+    assert!(load(rig.file(), now_seconds()).entries.is_empty());
+}
+
+fn refusal_text(rig: &Rig, got: &Receiver<Option<Value>>) -> String {
+    let reply = rig.reply(got).expect("a refusal line");
+    assert_eq!(reply["error"]["code"], "refused");
+    reply["error"]["message"].as_str().expect("text").to_owned()
+}
+
+#[test]
+fn after_dont_allow_a_script_waits_and_after_a_second_one_its_tool_does() {
+    let python = ControlPeer {
+        signer: Signer::Other,
+        identifier: None,
+        path: Some("/usr/bin/python3".into()),
+        ..agent()
+    };
+    let rig = Rig::with_peer(Policy::default(), python.clone());
+    let run = |process| {
+        rig.app
+            .set_control_peers(Arc::new(FakePeers(python.clone(), process)));
+        rig.ask_status()
+    };
+    let refuse = |got: &Receiver<Option<Value>>| {
+        let question = rig.question();
+        assert_eq!(question.name, "python3");
+        let no = question.cancel_choice();
+        rig.app
+            .answer_control_peer(question.ask, PromptResult::Chose(Some(no)));
+        assert_eq!(refusal_text(&rig, got), refusal(Outcome::Deny));
+    };
+    refuse(&run(1));
+    assert_eq!(
+        refusal_text(&rig, &run(1)),
+        refusal(Outcome::Quiet),
+        "the same script isn't asked about again"
+    );
+    refuse(&run(2));
+    let told = refusal_text(&rig, &run(3));
+    let wait = told
+        .strip_prefix(
+            "You chose Don't Allow for another program run by python3. Ardia can ask again in ",
+        )
+        .and_then(|rest| rest.split_once(" second"))
+        .and_then(|(seconds, _)| seconds.parse::<u32>().ok());
+    assert!(matches!(wait, Some(1..=30)), "{told}");
     assert!(load(rig.file(), now_seconds()).entries.is_empty());
 }
 
@@ -426,10 +473,7 @@ fn a_request_queued_before_a_revoke_does_not_run() {
     let rig = Rig::new(Policy::default());
     let mut client = approve_always(&rig);
     let tabs = rig.app.store().snapshot().tabs.len();
-    client.queue_request(
-        &rig,
-        r#"{"id":2,"method":"new_tab","params":{"url":"https://queued.example/"}}"#,
-    );
+    client.queue_new_tab(2, "https://queued.example/");
     let key = load(rig.file(), now_seconds()).entries[0].key.clone();
     let mut revoking = rig.app.settings_call(SettingsCall::RevokeApproval(key));
     assert!(
@@ -475,10 +519,7 @@ fn a_timed_approval_that_ends_while_a_request_waits_for_the_main_thread_does_not
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("mode");
     let tabs = rig.app.store().snapshot().tabs.len();
     let mut client = Client::open(&rig);
-    client.queue_request(
-        &rig,
-        r#"{"id":1,"method":"new_tab","params":{"url":"https://late.example/"}}"#,
-    );
+    client.queue_new_tab(1, "https://late.example/");
     assert!(
         poll_until(|| now_seconds() >= expires),
         "approval never expired"

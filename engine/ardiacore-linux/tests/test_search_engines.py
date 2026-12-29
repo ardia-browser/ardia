@@ -1,7 +1,7 @@
 import re
 import unittest
 
-from support import compile_and_run, ROOT, LINUX, DESKTOP
+from support import compile_and_run, inline_body, ROOT, LINUX, DESKTOP
 
 
 class SearchEnginePolicyTests(unittest.TestCase):
@@ -25,16 +25,17 @@ class SearchEnginePolicyTests(unittest.TestCase):
         self.assertNotIn('setDefaultSearchEngine', app)
         host = (LINUX / 'ac_linux_host.cc').read_text()
         self.assertIn('for (const char* key : {"name", "keyword", "url"})', host)
-        self.assertIn('ardia::desktop::SetDesktopDefaultSearchEngine(', host)
+        legacy = inline_body(host, 'if (method == "search.setEngineName")')
+        self.assertLess(legacy.index('ValidateLegacyLengths('), legacy.index('ardia::desktop::SetDesktopDefaultSearchEngine('))
         self.assertNotIn('No installed search engine named', host)
         service = (DESKTOP / 'ac_desktop_search_engines.cc').read_text()
+        self.assertNotIn('ValidateLegacyLengths', ops + service)
         for needle in ('is_default_search_managed()', 'IsExtensionControlledDefaultSearch()', 'RegisterOnLoadedCallback(',
                        'ShutdownStarted()', 'OnProfileAdded(', 'GetProfileByPath(path)'):
             self.assertIn(needle, service)
         build = (DESKTOP / 'BUILD.gn').read_text()
         for source in ('ac_desktop_search_engine_policy.h', 'ac_desktop_search_engines.cc', 'ac_desktop_search_engines.h'):
             self.assertIn(f'"{source}"', build)
-        self.assertNotIn('ac_linux_search_engines', (LINUX / 'BUILD.gn').read_text())
 
 if __name__ == '__main__':
     unittest.main()

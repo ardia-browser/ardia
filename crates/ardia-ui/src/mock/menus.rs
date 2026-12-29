@@ -1,5 +1,11 @@
 use super::MockUiHost;
 
+#[cfg(feature = "preview")]
+#[cfg_attr(target_os = "macos", path = "menus/macos.rs")]
+mod platform;
+#[cfg(feature = "preview")]
+pub(super) use platform::show_popup;
+
 #[derive(Default)]
 pub(super) struct Menus {
     pub(super) preview_popups: bool,
@@ -9,9 +15,9 @@ pub(super) struct Menus {
 }
 
 impl MockUiHost {
-    #[cfg(all(feature = "preview", target_os = "macos"))]
+    #[cfg(feature = "preview")]
     pub fn enable_preview_popups(&self) {
-        self.recorded.lock().menus.preview_popups = true;
+        self.recorded.lock().menus.preview_popups = platform::SHOWS_POPUPS;
     }
 
     pub fn set_menu_pick(&self, pick: Option<Option<String>>) {
@@ -21,6 +27,14 @@ impl MockUiHost {
     #[cfg(test)]
     pub(crate) fn set_arc_themes(&self, themes: Vec<crate::host::ArcThemeChoice>) {
         self.recorded.lock().arc_themes = themes;
+    }
+
+    pub fn set_native_popovers(&self, on: bool) {
+        *self.native_popovers.lock() = on.then_some(true);
+    }
+
+    pub fn set_native_popovers_loading(&self, loading: bool) {
+        *self.native_popovers.lock() = Some(!loading);
     }
 
     pub fn hold_menus(&self) {
@@ -52,30 +66,4 @@ impl MockUiHost {
             false
         }
     }
-}
-#[cfg(all(feature = "preview", target_os = "macos"))]
-pub(super) fn show_popup(
-    items: Vec<super::NativeMenuItem>,
-    bounds: gpui::Bounds<gpui::Pixels>,
-) -> futures::channel::oneshot::Receiver<Option<String>> {
-    let (answer, reply) = futures::channel::oneshot::channel();
-    let (ids, options): (Vec<_>, Vec<_>) = items
-        .into_iter()
-        .map(|item| {
-            (
-                item.id,
-                gpui_macos::PopupOption {
-                    title: item.title,
-                    symbol: item.symbol,
-                    checked: item.checked,
-                    enabled: item.enabled,
-                    separator: item.separator,
-                },
-            )
-        })
-        .unzip();
-    gpui_macos::show_popup(options, bounds, move |index| {
-        let _ = answer.send(index.and_then(|i| ids.get(i).cloned()));
-    });
-    reply
 }

@@ -41,6 +41,14 @@ impl LinkPlan {
 pub(crate) struct LinkOrigin {
     pub return_to: Option<crate::little_handoff::LinkReturn>,
     pub activation: ardia_engine::LinkActivation,
+    pub pointer: Option<[f64; 2]>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct LinkArrival {
+    pub front_incognito: Option<FrontIncognito>,
+    pub activation: ardia_engine::LinkActivation,
+    pub pointer: Option<[f64; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1291,6 +1299,7 @@ mod tests {
 
     mod incoming {
         use crate::coordinator::{AppCoordinator, CoordinatorConfig, ShellEffect};
+        use crate::links::admit_incoming_url;
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
 
         use ardia_state::actions::Action;
@@ -1415,6 +1424,40 @@ mod tests {
                 effect,
                 ShellEffect::FocusWindow { .. } | ShellEffect::FocusWindowWithToken { .. }
             )));
+        }
+
+        #[test]
+        fn a_link_that_stays_behind_is_shown_without_bringing_ardia_forward() {
+            use ardia_engine::LinkActivation;
+            let _scope = crate::control_scope::ControlScope::isolated();
+            for (activation, comes_forward) in [
+                (LinkActivation::Behind, false),
+                (LinkActivation::Normal, true),
+            ] {
+                let app = app(tabs_in_main_windows().set("switchToExistingTab", "sameWindow"));
+                let open = |links: &[&str]| {
+                    let links = serde_json::json!({ "urls": links });
+                    app.open_launch_urls(&links, activation.clone()).unwrap();
+                    settle(&app);
+                    let state = app.store().snapshot();
+                    let window = state.focus_order.first().expect("a window");
+                    let shown = state.active_tab(window.as_str()).expect("a tab");
+                    let forward = app.take_effects().iter().any(|effect| {
+                        matches!(
+                            effect,
+                            ShellEffect::FocusWindow { .. }
+                                | ShellEffect::FocusWindowWithToken { .. }
+                                | ShellEffect::OpenSettings { activate: true, .. }
+                        )
+                    });
+                    (shown.url.clone(), forward)
+                };
+                let (one, two) = ("https://one.test/", "https://two.test/");
+                assert_eq!(open(&[one]), (one.to_owned(), comes_forward));
+                assert_eq!(open(&[one, two]), (two.to_owned(), comes_forward));
+                assert_eq!(open(&[one]), (one.to_owned(), comes_forward));
+                assert_eq!(open(&["ardia://settings"]), (one.to_owned(), comes_forward));
+            }
         }
 
         #[test]
@@ -1651,6 +1694,27 @@ mod tests {
             }
         }
 
+        fn has_engine_choices() -> bool {
+            ardia_state::platform::PlatformProfile::current()
+                .capabilities
+                .webkit_engine_option()
+        }
+
+        #[test]
+        fn a_control_program_is_told_that_settings_this_platform_lacks_cant_open() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(tabs_in_main_windows());
+            for section in ["engines", "webEngine", "captions"] {
+                let url = format!("ardia://settings/{section}");
+                assert_eq!(
+                    admit_incoming_url(&url).is_some(),
+                    has_engine_choices(),
+                    "{url}"
+                );
+                assert_eq!(app.open_url(&url), has_engine_choices(), "{url}");
+            }
+        }
+
         #[test]
         fn settings_links_from_other_apps_open_their_pane() {
             let _scope = crate::control_scope::ControlScope::isolated();
@@ -1664,27 +1728,34 @@ mod tests {
             settle(&app);
             app.open_url("ardia://settings/engines");
             settle(&app);
+            app.open_url("ardia://settings/webEngine");
+            settle(&app);
             assert_eq!(urls(&app), before, "settings links never open a tab");
             let opened: Vec<ShellEffect> = app
                 .take_effects()
                 .into_iter()
                 .filter(|e| matches!(e, ShellEffect::OpenSettings { .. }))
                 .collect();
-            assert_eq!(
-                opened,
-                [
-                    ShellEffect::open_settings(
-                        ardia_ui::settings::SettingsDestination::from_section("passwords", None)
-                    ),
-                    ShellEffect::open_settings(None),
-                    ShellEffect::open_settings(Some(
-                        ardia_ui::settings::SettingsDestination::pane(Pane::Appearance)
-                    )),
-                    ShellEffect::open_settings(
-                        ardia_ui::settings::SettingsDestination::from_section("webEngine", None)
-                    ),
-                ]
-            );
+            let mut expected = vec![
+                ShellEffect::open_settings(ardia_ui::settings::SettingsDestination::from_section(
+                    "passwords",
+                    None,
+                )),
+                ShellEffect::open_settings(None),
+                ShellEffect::open_settings(Some(ardia_ui::settings::SettingsDestination::pane(
+                    Pane::Appearance,
+                ))),
+            ];
+            if has_engine_choices() {
+                let web_engine =
+                    ardia_ui::settings::SettingsDestination::from_section("webEngine", None);
+                assert!(web_engine.is_some());
+                expected.extend([
+                    ShellEffect::open_settings(web_engine.clone()),
+                    ShellEffect::open_settings(web_engine),
+                ]);
+            }
+            assert_eq!(opened, expected);
         }
 
         #[test]

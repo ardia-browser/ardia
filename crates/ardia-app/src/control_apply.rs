@@ -4,11 +4,13 @@ use std::sync::Arc;
 use ardia_state::actions::{Action, GroupPatch, Outcome};
 use ardia_state::groups::{self, GroupColor, TabGroup};
 use ardia_state::model::TabPin;
+use ardia_state::pin_share::page_tab_of;
 use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
 use crate::control_apply_closes as closes;
 
+mod batch;
 mod open_tabs;
 mod top_level;
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
@@ -76,6 +78,7 @@ pub struct OpResult {
     pub label: Option<String>,
     pub icon: Option<Value>,
     pub outcomes: Option<Map<String, Value>>,
+    left: Option<TabId>,
 }
 
 impl OpResult {
@@ -305,9 +308,13 @@ struct Expect {
     patch: GroupPatch,
 }
 
+type Places = [Option<(WindowId, ProfileId)>; 2];
+
 pub struct Runner<'a> {
     c: &'a AppCoordinator,
+    stand_ins: Vec<(TabId, TabId, Places)>,
     pub results: Vec<OpResult>,
+    more_to_come: bool,
     folders: Option<Arc<crate::shared_folders::SharedFolders>>,
 }
 
@@ -315,7 +322,9 @@ impl<'a> Runner<'a> {
     pub fn new(c: &'a AppCoordinator) -> Self {
         Runner {
             c,
+            stand_ins: Vec::new(),
             results: Vec::new(),
+            more_to_come: false,
             folders: crate::sync_engine::ui_bridge::shared_folders(c),
         }
     }
@@ -389,11 +398,39 @@ impl<'a> Runner<'a> {
         Ok(())
     }
 
+    fn places(&self, copy: &TabId, page: &TabId) -> Places {
+        let state = self.s();
+        [copy, page].map(|id| {
+            let tab = state.tab(id.as_str())?;
+            Some((tab.window_id.clone(), tab.profile_id.clone()))
+        })
+    }
+
+    fn ran(&mut self, result: OpResult) {
+        let mut notes = std::mem::take(&mut self.stand_ins);
+        notes.retain(|(copy, page, places)| self.places(copy, page) == *places);
+        let page = result.tabs.as_ref().and_then(|ids| ids.first());
+        let page = page.map(TabId::new);
+        if let Some((copy, page)) = result.left.clone().zip(page) {
+            let places = self.places(&copy, &page);
+            notes.push((copy, page, places));
+        }
+        self.stand_ins = notes;
+        self.results.push(result);
+    }
+
+    fn brought_over(&self, named: &str) -> TabId {
+        let mut notes = self.stand_ins.iter().rev();
+        notes
+            .find(|(copy, ..)| copy.as_str() == named)
+            .map_or_else(|| TabId::new(named), |(_, page, _)| page.clone())
+    }
+
     fn tab_refs(&self, refs: &[String]) -> Done<Vec<TabId>> {
         let mut ids: Vec<TabId> = Vec::new();
         for r in refs {
             match result_ref(r) {
-                None => ids.push(TabId::new(r.as_str())),
+                None => ids.push(self.brought_over(r)),
                 Some(at) => {
                     let tabs = self
                         .results
@@ -401,7 +438,7 @@ impl<'a> Runner<'a> {
                         .and_then(|res| res.tabs.as_ref())
                         .filter(|t| !t.is_empty())
                         .ok_or_else(|| err("bad_request", format!("{r} made no tabs.")))?;
-                    ids.extend(tabs.iter().map(|t| TabId::new(t.as_str())));
+                    ids.extend(tabs.iter().map(|t| self.brought_over(t)));
                 }
             }
         }
@@ -1023,13 +1060,8 @@ impl<'a> Runner<'a> {
                     return Err(fail(format!("tab {id} isn't pinned as asked.")));
                 }
             } else if let Some(group) = &p.group {
-                let in_group = match group {
-                    Some(g) => state
-                        .group(g.as_str())
-                        .is_some_and(|g| g.tab_ids.contains(id)),
-                    None => groups::innermost_group_of(&state.groups, id.as_str()).is_none(),
-                };
-                if !in_group || t.pin.is_some() {
+                let actual = state.group_of(id.as_str()).map(|g| &g.id);
+                if actual != group.as_ref() || t.pin.is_some() {
                     return Err(fail(match group {
                         Some(g) => format!("tab {id} isn't in group {g}."),
                         None => format!("tab {id} is still in a group."),
@@ -1146,6 +1178,27 @@ impl<'a> Runner<'a> {
         })
     }
 
+    fn pinned_homes(&self, ids: &[TabId]) -> Vec<(TabId, String)> {
+        let state = self.s();
+        ids.iter()
+            .filter(|id| state.in_pinned_container(id.as_str()))
+            .filter_map(|id| Some((id.clone(), state.tab(id.as_str())?.pinned_url.clone()?)))
+            .collect()
+    }
+
+    fn keep_homes(&self, homes: Vec<(TabId, String)>) {
+        for (tab, url) in homes {
+            let state = self.s();
+            if state.in_pinned_container(tab.as_str())
+                && state
+                    .tab(tab.as_str())
+                    .is_some_and(|t| t.pinned_url.as_ref() != Some(&url))
+            {
+                self.act(Action::KeepPinnedUrl { tab, url });
+            }
+        }
+    }
+
     fn moved_into(&self, ids: &[TabId], to: &Space) -> Vec<TabId> {
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -1217,23 +1270,20 @@ impl<'a> Runner<'a> {
             }
             match &p.group {
                 Some(Some(group)) => {
-                    if groups::innermost_group_of(&self.s().groups, id.as_str()).as_ref()
-                        != Some(group)
+                    if !state
+                        .groups
+                        .get(group)
+                        .is_some_and(|g| g.tab_ids.contains(id))
                     {
                         self.act(Action::AddToGroup {
                             group: group.clone(),
                             tabs: vec![id.clone()],
                         });
+                    } else {
+                        self.lift_tabs(std::slice::from_ref(id), Some(group));
                     }
                 }
-                Some(None)
-                    if groups::innermost_group_of(&self.s().groups, id.as_str()).is_some() =>
-                {
-                    self.act(Action::RemoveFromGroups {
-                        tabs: vec![id.clone()],
-                    });
-                }
-                Some(None) => {}
+                Some(None) => self.lift_tabs(std::slice::from_ref(id), None),
                 None => {}
             }
         }
@@ -1278,11 +1328,7 @@ impl<'a> Runner<'a> {
             .filter(|id| self.s().in_pinned_container(id.as_str()))
             .cloned()
             .collect();
-        if !pinned_members.is_empty() {
-            self.act(Action::RemoveFromGroups {
-                tabs: pinned_members,
-            });
-        }
+        self.lift_tabs(&pinned_members, None);
         let open: Vec<TabId> = ids
             .iter()
             .filter(|id| self.s().tab(id.as_str()).is_some())
@@ -1526,14 +1572,12 @@ impl<'a> Runner<'a> {
             _ => Vec::new(),
         };
         self.guard_emptied(&leaving, &staying)?;
+        let homes = self.pinned_homes(&panes);
         let ids = self.moved_into(&ids, &to);
         if let Some(placement) = &placement {
-            if placement.pinned || placement.group == Some(None) {
-                self.move_top_level(&ids, &to, placement);
-            } else {
-                self.place_each(&ids, placement);
-            }
+            self.place_moved(&ids, &to, placement);
         }
+        self.keep_homes(homes);
         let changed = Changed {
             tabs: panes.iter().map(|t| t.to_string()).collect(),
             groups: Vec::new(),
@@ -1646,9 +1690,7 @@ impl<'a> Runner<'a> {
                 pin: None,
             });
         }
-        if !members.is_empty() {
-            self.act(Action::RemoveFromGroups { tabs: members });
-        }
+        self.lift_tabs(&members, None);
         let changed = Changed {
             tabs: panes.iter().map(|t| t.to_string()).collect(),
             groups: Vec::new(),
@@ -1743,6 +1785,7 @@ impl<'a> Runner<'a> {
             if given.is_empty() && created.is_empty() {
                 self.open_tabs(&[String::new()], &to, None, &mut created)?;
             }
+            let homes = self.pinned_homes(&given);
             let moved = self.moved_into(&given, &to);
             let ids: Vec<TabId> = moved.iter().chain(created.iter()).cloned().collect();
             let before = before.clone().or_else(|| {
@@ -1750,7 +1793,7 @@ impl<'a> Runner<'a> {
                     .then(|| self.besides_own_group(&ids, &to))
                     .flatten()
             });
-            let placement = if dest.is_some() && pinned && parent_id.is_none() {
+            let placement = if pinned && parent_id.is_none() {
                 Placement {
                     pinned: true,
                     row: Some(true),
@@ -1765,7 +1808,7 @@ impl<'a> Runner<'a> {
                     before,
                 }
             };
-            self.place_each(&ids, &placement);
+            self.place_moved(&ids, &to, &placement);
             let name = op.text("name").unwrap_or_default().to_owned();
             let id = self
                 .act(Action::GroupTabs {
@@ -1797,6 +1840,7 @@ impl<'a> Runner<'a> {
                     parent: Some(parent.clone()),
                 });
             }
+            self.keep_homes(homes);
             self.expect_group(
                 &id,
                 &Expect {
@@ -2139,6 +2183,7 @@ impl<'a> Runner<'a> {
             let outcome = match state.tab(id.as_str()) {
                 None => "gone",
                 Some(t) if t.page.has_page() || t.url.is_empty() => "already",
+                Some(_) if ardia_state::pin_share::holder_of(&state, id).is_some() => "already",
                 Some(t) => {
                     let url = t.url.clone();
                     match self.act(Action::Navigate {
@@ -2206,11 +2251,17 @@ impl<'a> Runner<'a> {
         } else {
             given.map(str::to_owned)
         };
-        self.act(Action::SetTabIcon {
-            tab: id.clone(),
-            icon: icon.clone(),
-        });
-        if self.s().tab(id.as_str()).map(|t| t.custom_icon.clone()) != Some(icon) {
+        let shows = |icon: &Option<String>| {
+            let state = self.s();
+            state.tab(id.as_str()).map(|t| &t.custom_icon) == Some(icon)
+        };
+        if !shows(&icon) {
+            self.act(Action::SetTabIcon {
+                tab: id.clone(),
+                icon: icon.clone(),
+            });
+        }
+        if !shows(&icon) {
             return Err(fail(format!("tab {id}'s icon didn't change.")));
         }
         Ok(OpResult::tabs(std::slice::from_ref(&id)))
@@ -2359,8 +2410,17 @@ impl<'a> Runner<'a> {
             "tab.unpin" => self.unpin(op),
             "tab.activate" => {
                 let id = self.tab_ref(op.text("tab").unwrap_or_default())?;
-                self.act(Action::ActivateTab { tab: id.clone() });
-                Ok(OpResult::tabs(std::slice::from_ref(&id)))
+                let activate = || self.act(Action::ActivateTab { tab: id.clone() });
+                if self.more_to_come {
+                    self.c.moving_pin_at_once(&id, activate);
+                } else {
+                    activate();
+                }
+                let shown = page_tab_of(&self.s(), &id);
+                Ok(OpResult {
+                    left: (shown != id).then_some(id),
+                    ..OpResult::tabs(std::slice::from_ref(&shown))
+                })
             }
             "tab.mute" => self.mute(op, true),
             "tab.unmute" => self.mute(op, false),
@@ -2385,6 +2445,12 @@ impl<'a> Runner<'a> {
                 if !tab_ids.contains(tab) && eligible_tab(&state, tab) {
                     tab_ids.push(tab.clone());
                 }
+            }
+            if let Some(left) = result.left.as_ref().map(ToString::to_string)
+                && !tab_ids.contains(&left)
+                && eligible_tab(&state, &left)
+            {
+                tab_ids.push(left);
             }
             if let Some(group) = &result.group
                 && !group_ids.contains(group)
@@ -2440,84 +2506,5 @@ impl<'a> Runner<'a> {
             Value::Array(groups),
             Value::Array(windows),
         )
-    }
-}
-
-impl AppCoordinator {
-    pub(crate) fn control_apply(&self, params: &Value) -> Result<Value, crate::ipc::ControlError> {
-        if let Some(fields) = params.as_object() {
-            let unknown: Vec<&str> = fields
-                .keys()
-                .map(String::as_str)
-                .filter(|key| *key != "ops")
-                .collect();
-            if !unknown.is_empty() {
-                return Err(crate::ipc::ControlError::new(
-                    "bad_request",
-                    format!("apply takes ops, not {}.", unknown.join(", ")),
-                ));
-            }
-        }
-        let mut ops = match crate::control_ops::parse_ops(params.get("ops")) {
-            Ok(ops) => ops,
-            Err(problem) => {
-                ardia_telemetry::counts::count("cli_edit_failures");
-                return Err(crate::ipc::ControlError::new(problem.code, problem.message));
-            }
-        };
-        let mut runner = Runner::new(self);
-        let mut error: Option<Value> = None;
-        for (index, op) in ops.iter_mut().enumerate() {
-            if !self.program_control_on() {
-                error = Some(
-                    json!({ "index": index, "code": "failed", "message": crate::ipc::CONTROL_OFF }),
-                );
-                break;
-            }
-            match runner.run_op(op) {
-                Ok(result) => runner.results.push(result),
-                Err(problem) => {
-                    let mut detail = json!({
-                        "index": index,
-                        "code": problem.code,
-                        "message": format!("Operation {index} ({}): {}", op.name, problem.message),
-                    });
-                    if let Some(changed) = problem.changed.filter(|c| !c.is_empty()) {
-                        detail["changed"] = changed.to_value();
-                    }
-                    error = Some(detail);
-                    break;
-                }
-            }
-        }
-        let applied = &ops[..runner.results.len()];
-        let group_edits = applied
-            .iter()
-            .filter(|op| op.name.starts_with("group."))
-            .count();
-        ardia_telemetry::counts::add("cli_tab_edits", (applied.len() - group_edits) as u64);
-        ardia_telemetry::counts::add("cli_group_edits", group_edits as u64);
-        if error.is_some() {
-            ardia_telemetry::counts::count("cli_edit_failures");
-        }
-        let (tabs, groups, windows) = runner.settled(&ops);
-        let results: Vec<Value> = runner
-            .results
-            .iter()
-            .zip(&ops)
-            .map(|(result, op)| result.to_value(op.name))
-            .collect();
-        let mut out = json!({
-            "ok": error.is_none(),
-            "applied": runner.results.len(),
-            "results": results,
-        });
-        if let Some(error) = error {
-            out["error"] = error;
-        }
-        out["tabs"] = tabs;
-        out["groups"] = groups;
-        out["windows"] = windows;
-        Ok(out)
     }
 }

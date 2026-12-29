@@ -43,7 +43,7 @@ string_enum!(MemorySaverMode { Moderate = "moderate", Balanced = "balanced", Max
 string_enum!(SleepUnusedTabsAfter { Never = "never", OneHour = "1h", FourHours = "4h", TwelveHours = "12h", OneDay = "24h" } default FourHours);
 string_enum!(BookmarksBar { Always = "always", NewTab = "newTab", Never = "never" } default Never);
 string_enum!(Appearance { Auto = "auto", Light = "light", Dark = "dark" } default Auto);
-string_enum!(PageScrollBars { System = "system", Thin = "thin" } default System);
+string_enum!(PageScrollBars { System = "system", Thin = "thin" } default Thin);
 string_enum!(AddressBar { Toolbar = "toolbar", Sidebar = "sidebar" } default Toolbar);
 string_enum!(AddressBarButtons { Hover = "hover", Always = "always" } default Hover);
 string_enum!(AddressBarAction { CopyLink = "copyLink", Bookmark = "bookmark", Share = "share", FindOnPage = "findOnPage" } default CopyLink);
@@ -299,17 +299,6 @@ fn parse_value<T: DeserializeOwned>(value: &Value, valid: fn(&T) -> bool) -> Opt
     T::deserialize(value).ok().filter(valid)
 }
 
-pub const RETIRED_SETTING_KEYS: [&str; 8] = [
-    "hideBookmarksBarImport",
-    "keepTopAppsRunning",
-    "profileSwitcherIcons",
-    "batterySaver",
-    "cleanUpInactiveTabsAfterHours",
-    "chosen",
-    "inferred",
-    "compactCliPill",
-];
-
 macro_rules! settings {
     ($($field:ident : $key:literal => $ty:ty = $default:expr, $valid:expr, $synced:expr;)+) => {
         #[derive(Clone, Debug, PartialEq)]
@@ -384,6 +373,7 @@ settings! {
     extension_search_engines: "extensionSearchEngines" => Vec<ExtensionSearchEngine> = Vec::new(), any, false;
     search_suggestions: "searchSuggestions" => bool = true, any, true;
     command_bar_history: "commandBarHistory" => bool = true, any, true;
+    command_bar_switch_to_tab: "commandBarSwitchToTab" => bool = true, any, true;
     show_selection_search: "showSelectionSearch" => bool = true, any, true;
     tab_layout: "tabLayout" => TabLayout = TabLayout::Sidebar, any, true;
     sidebar_side: "sidebarSide" => SidebarSide = SidebarSide::Left, any, true;
@@ -486,7 +476,7 @@ settings! {
     appearance: "appearance" => Appearance = Appearance::Auto, any, true;
     adaptive_dark_mode: "adaptiveDarkMode" => bool = false, any, true;
     adaptive_dark_mode_sites: "adaptiveDarkModeSites" => IndexMap<String, bool> = IndexMap::new(), any, true;
-    page_scroll_bars: "pageScrollBars" => PageScrollBars = PageScrollBars::System, any, true;
+    page_scroll_bars: "pageScrollBars" => PageScrollBars = PageScrollBars::Thin, any, true;
     address_bar: "addressBar" => AddressBar = AddressBar::Toolbar, any, true;
     compact_toolbar: "compactToolbar" => bool = false, any, true;
     address_bar_buttons: "addressBarButtons" => AddressBarButtons = AddressBarButtons::Hover, any, true;
@@ -494,6 +484,7 @@ settings! {
     container_indicator: "containerIndicator" => ContainerIndicator = ContainerIndicator::Tint, any, true;
     page_frame: "pageFrame" => f64 = f64::from(PAGE_FRAME_DEFAULT), page_frame, true;
     borderless_mode: "borderlessMode" => bool = false, any, true;
+    rounded_corners: "roundedCorners" => bool = false, any, true;
     tab_corner_radius: "tabCornerRadius" => Option<f64> = None, tab_corners, true;
     minimalism_mode: "minimalismMode" => bool = false, any, true;
     minimalism_pinned_icons: "minimalismPinnedIcons" => MinimalismPinnedIcons = MinimalismPinnedIcons::Letters, any, true;
@@ -521,6 +512,7 @@ settings! {
     open_links_in_apps: "openLinksInApps" => bool = true, any, true;
     little_ardia_opens_new_tab_links: "littleArdiaOpensNewTabLinks" => bool = true, any, true;
     little_ardia_shortcut_from_any_app: "littleArdiaShortcutFromAnyApp" => bool = false, any, false;
+    little_ardia_stays_on_top: "littleArdiaStaysOnTop" => bool = true, any, false;
     little_ardia_size: "littleArdiaSize" => [f64; 2] = [900.0, 640.0], little_size, false;
     engine_mode: "engineMode" => EngineMode = EngineMode::Automatic, any, false;
     page_engine: "pageEngine" => PageEngine = PageEngine::Chromium, any, false;
@@ -694,6 +686,14 @@ impl Settings {
             .clamp(f64::from(PAGE_FRAME_MIN), f64::from(PAGE_FRAME_MAX)) as u8
     }
 
+    pub fn frameless(&self) -> bool {
+        self.borderless_mode || self.page_frame <= 0.0
+    }
+
+    pub fn rounds_frameless_cards(&self, minimalism: bool) -> bool {
+        self.rounded_corners && (minimalism || self.frameless())
+    }
+
     pub fn frame_rules(&self, full_screen: bool, tabs_hidden: bool) -> FrameRules {
         FrameRules {
             menu_bar_shown: false,
@@ -832,7 +832,9 @@ impl Settings {
 }
 
 mod retired;
-pub use retired::{RETIRED_DEFAULTS, RetiredDefault, RetiredValue, with_retired_defaults};
+pub use retired::{
+    RETIRED_DEFAULTS, RETIRED_SETTING_KEYS, RetiredDefault, RetiredValue, with_retired_defaults,
+};
 
 #[cfg(test)]
 mod tests {
@@ -849,7 +851,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 163);
+        assert_eq!(SETTINGS.len(), 166);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

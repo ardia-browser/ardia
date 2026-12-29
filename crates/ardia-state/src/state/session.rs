@@ -73,6 +73,12 @@ impl Serialize for Session<'_> {
             "cleanedTabs" => Sequence(closed.cleaned_tabs.iter().filter(|c| !c.tab.profile_id.is_incognito())),
             "version" => WRITTEN_SESSION_VERSION,
         }
+        if !persisted.data_to_delete.is_empty() {
+            out.serialize_entry("profileDataToDelete", &persisted.data_to_delete)?;
+        }
+        if !closed.left_histories.is_empty() {
+            out.serialize_entry("leftHistories", &closed.left_histories.as_slice())?;
+        }
         out.end()
     }
 }

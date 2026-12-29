@@ -111,6 +111,7 @@ fn message_sends(a: &mut Audit) {
     inst!(a, c"WKNavigationResponse", "response", () -> MaybeGot);
     inst!(a, c"NSObject", "performSelectorOnMainThread:withObject:waitUntilDone:", (Sel, Maybe, Bool) -> ());
     inst!(a, ?c"WKWebView", "_isPlayingAudio", () -> Bool);
+    inst!(a, ?c"WKWebView", "_committedURL", () -> MaybeGot);
     inst!(a, ?c"WKWebView", "_doAfterNextPresentationUpdate:", (Block) -> ());
     inst!(a, c"WKWebView", "viewDidHide", () -> ());
     inst!(a, c"WKWebView", "viewDidUnhide", () -> ());
@@ -123,12 +124,17 @@ fn message_sends(a: &mut Audit) {
     class!(a, c"NSObject", "respondsToSelector:", (Sel) -> Bool);
     inst!(a, c"NSObject", "respondsToSelector:", (Sel) -> Bool);
     inst!(a, ?c"WKNavigationAction", "_isUserInitiated", () -> Bool);
+    inst!(a, ?c"WKNavigationAction", "mainFrameNavigation", () -> MaybeGot);
+    inst!(a, ?c"WKNavigationAction", "_mainFrameNavigation", () -> MaybeGot);
     inst!(a, c"NSString", "stringByStandardizingPath", () -> *mut NSString);
     class!(a, c"NSBundle", "bundleWithPath:", (&NSString) -> MaybeGot);
     inst!(a, c"NSBundle", "infoDictionary", () -> MaybeGot);
     inst!(a, c"NSDictionary", "objectForKey:", (&NSString) -> *mut NSString);
     inst!(a, c"NSDictionary", "objectForKey:", (Object) -> *mut AnyObject);
     inst!(a, ?c"WKPreferences", "_setAllowsPictureInPictureMediaPlayback:", (Bool) -> ());
+    class!(a, ?c"WKPreferences", "_features", () -> Got);
+    inst!(a, ?c"WKPreferences", "_setEnabled:forFeature:", (Bool, Object) -> ());
+    inst!(a, ?c"_WKFeature", "key", () -> *mut NSString);
     inst!(a, ?c"WKWebView", "_setWindowOcclusionDetectionEnabled:", (Bool) -> ());
     inst!(a, ?c"WKWebView", "_mediaMutedState", () -> usize);
     inst!(a, ?c"WKWebView", "_setPageMuted:", (usize) -> ());

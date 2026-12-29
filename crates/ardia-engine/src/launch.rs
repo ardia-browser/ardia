@@ -1,5 +1,5 @@
+mod allow_origins;
 mod js_flags;
-mod renderer;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -20,7 +20,8 @@ LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupSto
 PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,PartitionAllocAdjustSizeWhenInForeground";
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
-LazyKeyedServiceInstantiation,DeferSpellcheckInitialization";
+LazyKeyedServiceInstantiation,DeferSpellcheckInitialization,\
+UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
@@ -153,12 +154,7 @@ impl LaunchOptions {
                 .map(|arg| as_chromium_reads(arg))
                 .filter(|switch| !self.refuses(switch)),
         );
-        if self.mock_keychain
-            && let Some(port) = self.remote_debugging_port
-        {
-            args.push(format!("--remote-debugging-port={port}"));
-            args.push("--remote-allow-origins=*".into());
-        }
+        args.extend(allow_origins::debugging_switches(self));
         if self.mock_keychain {
             if let Some(tail) = forwarded_tail {
                 terminated = true;
@@ -180,7 +176,6 @@ impl LaunchOptions {
             args = keep_feature_enabled(args, UNFOCUSED_FULL_SCREEN_REFUSAL);
         }
         args = drop_malformed_enables(args);
-        renderer::apply_default(&mut args);
         js_flags::merge(&mut args);
         let mut full = vec![self.program.clone()];
         full.extend(merge_feature_lists(&args));
@@ -299,7 +294,7 @@ pub const TEST_ONLY_SWITCHES: &[&str] = &[
     "--remote-allow-origins",
 ];
 
-fn is_cocoa_default(arg: &str) -> bool {
+pub fn is_cocoa_default(arg: &str) -> bool {
     let mut chars = arg.chars();
     chars.next() == Some('-')
         && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
@@ -1093,4 +1088,5 @@ mod tests {
     mod freezing;
     mod middle_click_autoscroll;
     mod renderer;
+    mod rust_parsers;
 }

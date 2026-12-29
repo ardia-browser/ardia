@@ -4,6 +4,7 @@ use std::time::Duration;
 use ardia_engine::engine_api::*;
 
 pub(super) const SURFACE_KIND: u32 = ARDIA_ENGINE_SURFACE_WIN32;
+pub(super) const ASKS_BEFORE_ITS_QUITS: bool = false;
 pub(super) const WATCH_FD: Option<WatchFdFn> = None;
 pub(super) const UNWATCH_FD: Option<UnwatchFdFn> = None;
 pub(super) const DISPLAY: Option<DisplayFn> = None;
@@ -75,6 +76,46 @@ pub(super) fn client_size(window: u64) -> [f64; 2] {
         f64::from(rect.right - rect.left),
         f64::from(rect.bottom - rect.top),
     ]
+}
+
+pub(super) fn shown_window(title: &str) -> Option<u64> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut window = std::ptr::null_mut();
+    loop {
+        window = unsafe {
+            FindWindowExW(
+                std::ptr::null_mut(),
+                window,
+                std::ptr::null(),
+                title.as_ptr(),
+            )
+        };
+        if window.is_null() {
+            return None;
+        }
+        let mut owner = 0;
+        unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        if owner == std::process::id() && unsafe { IsWindowVisible(window) } != 0 {
+            return Some(window as usize as u64);
+        }
+    }
+}
+
+pub(super) fn press_down_then_enter(window: u64) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RETURN};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN, WM_KEYUP};
+    const EXTENDED: isize = 1 << 24;
+    const RELEASED: isize = 0b11 << 30;
+    for (key, scan) in [(VK_DOWN, (0x50 << 16) | EXTENDED), (VK_RETURN, 0x1c << 16)] {
+        for (message, state) in [(WM_KEYDOWN, 1 | scan), (WM_KEYUP, 1 | scan | RELEASED)] {
+            let posted =
+                unsafe { PostMessageW(window as usize as _, message, usize::from(key), state) };
+            assert_ne!(posted, 0, "the key reached the dialog");
+        }
+    }
 }
 
 pub(super) fn close_natively(window: u64) {

@@ -18,13 +18,16 @@ enum class ExtensionViewKind { kPopup, kSidePanel };
 
 content::WebContents* OpenExtensionView(Browser* browser,
                                         const GURL& url,
-                                        ExtensionViewKind kind);
+                                        ExtensionViewKind kind,
+                                        int request);
 
 bool CloseExtensionView(content::WebContents* contents);
 
 void CloseAllExtensionViews();
 
 gfx::Size ExtensionPopupPreferredSize(content::WebContents* contents);
+
+void SetExtensionPopupMaxHeight(content::WebContents* contents, int height);
 
 void InstallActionPopupHook();
 

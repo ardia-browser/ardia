@@ -29,12 +29,23 @@ pub(super) struct PendingMenu {
 }
 
 impl Shell {
-    fn menu_idle(&mut self, key: &MenuSyncKey, cx: &App) -> bool {
+    fn menu_idle(
+        &mut self,
+        key: &MenuSyncKey,
+        state: &ardia_state::BrowserState,
+        cx: &App,
+    ) -> bool {
+        if self
+            .menus
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.tab == key.active_tab && !pending.timer.is_terminated())
+            || self.menu_waits_for_pager(key, state, cx)
+        {
+            return false;
+        }
         let switching = match &mut self.menus.pending {
             Some(pending) if pending.tab == key.active_tab => {
-                if !pending.timer.is_terminated() {
-                    return false;
-                }
                 let Some(left) = ardia_ui::window::hover_hold::dock_slides_left() else {
                     return true;
                 };
@@ -65,8 +76,7 @@ impl Shell {
     ) -> bool {
         if !state.window_order.iter().any(|window| {
             ardia_ui::sidebar::pager::paging(window.as_str())
-                && crate::host_window::geometry(&self.coordinator, window)
-                    .is_some_and(|frame| frame.is_visible_on_screen() && frame.is_shown_on_screen())
+                && crate::host_window::is_shown_on_screen(&self.coordinator, window)
         }) {
             return false;
         }
@@ -136,6 +146,7 @@ pub(super) fn install_hosted(
 pub(super) struct ShortcutKey {
     signature: u64,
     shift_layer_epoch: u64,
+    windowless: bool,
 }
 
 #[derive(Default)]
@@ -143,6 +154,7 @@ pub(in crate::platform::app_shell) struct MenuState {
     pub(super) signature: Option<(u64, Option<ShortcutKey>)>,
     pub(super) shortcuts: Option<(ShortcutKey, ardia_state::shortcuts::ShortcutMap)>,
     pub(super) pending: Option<PendingMenu>,
+    greying: crate::menu_bridge::native::Greying,
     #[cfg(test)]
     pub(super) shortcut_resolutions: usize,
     sync_key: Option<MenuSyncKey>,
@@ -209,12 +221,28 @@ impl Shell {
     }
 
     pub(in crate::platform::app_shell) fn sync_menu(&mut self, cx: &mut App) {
-        self.sync_menu_with(cx, install_hosted);
+        let active_has_key_window = objc2::MainThreadMarker::new().and_then(|mtm| {
+            let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+            app.isActive().then(|| app.keyWindow().is_some())
+        });
+        self.sync_menu_with(cx, active_has_key_window, install_hosted);
+        self.send_greying(ardia_engine::macos::menu::set_items_enabled);
+    }
+
+    pub(super) fn send_greying(
+        &mut self,
+        set: impl FnOnce(&[ardia_engine::macos::menu::ItemEnabled]) -> ardia_engine::EngineResult<()>,
+    ) {
+        if let Err(problem) = self.menus.greying.send(set) {
+            log::warn!("the menu bar kept its old greyed items: {problem}");
+            self.menus.sync_key = None;
+        }
     }
 
     pub(super) fn sync_menu_with(
         &mut self,
         cx: &mut App,
+        active_has_key_window: Option<bool>,
         install: impl FnOnce(
             &ardia_engine::macos::menu::MenuBar,
             &ardia_engine::macos::menu::Menu,
@@ -227,9 +255,22 @@ impl Shell {
         }
         use crate::menu_bridge::native;
         let menu_revision = self.coordinator.menu_revision();
-        let state = self.coordinator.store().snapshot();
+        let state = self.coordinator.shown_state();
         let key = self.menu_sync_key(menu_revision, &state);
-        if self.menus.signature.is_some() && self.menus.sync_key.as_ref() == Some(&key) {
+        let windowless = self.coordinator.has_key_utility()
+            || match active_has_key_window {
+                Some(has_key_window) => !has_key_window,
+                None => state.window_order.is_empty() && cx.windows().is_empty(),
+            };
+        let window_changed = self
+            .menus
+            .signature
+            .and_then(|(_, shortcuts)| shortcuts)
+            .is_some_and(|installed| installed.windowless != windowless);
+        if !window_changed
+            && self.menus.signature.is_some()
+            && self.menus.sync_key.as_ref() == Some(&key)
+        {
             self.menus.pending = None;
             if !crate::popup_host::menu_open() {
                 self.menus.deferred = false;
@@ -248,7 +289,8 @@ impl Shell {
         let on_top = key.on_top;
         if self.mode == ShellMode::Hosted
             && (self.menus.signature.is_some() || self.presented_browser)
-            && (self.menu_waits_for_pager(&key, &state, cx) || !self.menu_idle(&key, cx))
+            && !window_changed
+            && !self.menu_idle(&key, &state, cx)
         {
             self.menus.deferred = true;
             return;
@@ -258,13 +300,20 @@ impl Shell {
         self.menus.rebuilds = self.menus.rebuilds.wrapping_add(1);
         let mut context = native::menu_context(&state, &self.coordinator.recently_closed());
         context.extensions = self.coordinator.menu_extensions(&state);
-        let marks = self.coordinator.menu_marks(&state);
+        let live_marks = self.coordinator.menu_marks(&state);
         let coordinator = &self.coordinator;
         let available = |command: &str, arg: Option<&str>| {
-            coordinator.command_enabled_in(&state, window, &marks, command, arg)
+            coordinator.command_enabled_in(&state, window, &live_marks, command, arg)
         };
         let mut titles = self.coordinator.menu_titles(&state);
         let tile_pin = available("togglePin", Some("tile"));
+        let draws_its_own_menus = self.mode == ShellMode::Standalone;
+        let mut marks = live_marks.clone();
+        if !draws_its_own_menus {
+            marks
+                .disabled
+                .retain(|command| native::stores_greying(command));
+        }
         if tile_pin {
             titles.push(("togglePin:tile", native::TILE_PIN_TITLE));
         }
@@ -273,7 +322,6 @@ impl Shell {
             titles.push(("undo", "Undo"));
             titles.push(("redo", "Redo"));
         }
-        let draws_its_own_menus = self.mode == ShellMode::Standalone;
         let initial_bar = draws_its_own_menus.then(|| native::menu_bar(&context));
         let availability = initial_bar
             .as_ref()
@@ -286,9 +334,11 @@ impl Shell {
         let shortcuts = (!draws_its_own_menus).then(|| ShortcutKey {
             signature: ardia_ui::keybindings::signature(&state),
             shift_layer_epoch: key.shift_layer_epoch,
+            windowless,
         });
         let signature = (signature, shortcuts);
         if self.menus.signature == Some(signature) {
+            self.menus.greying.compare(&available);
             self.menus.sync_key = Some(key);
             return;
         }
@@ -310,7 +360,7 @@ impl Shell {
                     state.shortcut_map_on(ardia_state::shortcuts::Platform::Mac, &layer),
                 )
             });
-            native::apply_shortcuts_on(&mut bar, map, &layer);
+            native::apply_shortcuts_on(&mut bar, map, &layer, windowless);
         } else {
             native::apply_availability(&mut bar, &available);
         }
@@ -325,6 +375,8 @@ impl Shell {
                 if !install(&bar, &dock, shortcuts_changed, coordinator) {
                     return;
                 }
+                self.menus.greying.installed(&bar);
+                self.menus.greying.compare(&available);
             }
             ShellMode::Standalone => {
                 cx.set_menus(gpui_menus(&bar));

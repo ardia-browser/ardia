@@ -43,6 +43,23 @@ retag() {
   codesign --force --deep --timestamp=none --sign "$identity" "$app" 2>/dev/null
 }
 
+started_from() {
+  printf '^%s' "$(printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+}
+
+end_leftovers() {
+  local dir="${1:?end_leftovers needs the work folder of the calling script}" code
+  for _ in $(seq 1 50); do
+    code=0
+    pkill -KILL -f "$(started_from "$dir/")" 2>/dev/null || code=$?
+    [ "$code" != 1 ] || return 0
+    sleep 0.2
+  done
+  if [ "$code" = 0 ]; then code="is still running"; else code="may still be running (pkill exit $code)"; fi
+  echo "FAIL  a build from $dir $code, so the next one must not start on its data"
+  return 1
+}
+
 free_port() {
   python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
@@ -86,7 +103,11 @@ open_until_seen() {
   open -n -g -a "$app" --stdout "$output" --stderr "$output" "${extra[@]}" "$url" || echo "open -a $app failed with exit $?" >> "$output"
   deadline=$((SECONDS + ${OPEN_UNTIL_SEEN_SECONDS:-120}))
   until grep -q "^/seen$seen " "$requests" 2>/dev/null || (( SECONDS >= deadline )); do sleep 1; done
-  pid="$(pgrep -f "^$app/Contents/MacOS/" 2>/dev/null | head -1 || true)"
+  if [ -n "${OPEN_UNTIL_ALSO_ASKED:-}" ] && grep -q "^/seen$seen " "$requests" 2>/dev/null; then
+    deadline=$((SECONDS + ${OPEN_UNTIL_ALSO_ASKED_SECONDS:-60}))
+    until grep -q "^$OPEN_UNTIL_ALSO_ASKED " "$requests" 2>/dev/null || (( SECONDS >= deadline )); do sleep 1; done
+  fi
+  pid="$(pgrep -f "$(started_from "$app/Contents/MacOS/")" 2>/dev/null | head -1 || true)"
   if [ -n "$pid" ]; then
     if ! grep -q "^/seen$seen " "$requests" 2>/dev/null; then
       echo "the page didn't load; where process $pid's main thread was:" >> "$output"

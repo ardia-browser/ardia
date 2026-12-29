@@ -62,6 +62,7 @@ pub struct ChangeSet {
     pub history_deleted_profiles: Vec<ProfileId>,
     pub groups: Vec<GroupId>,
     pub closed_cast_dialogs: Vec<i32>,
+    pub forgotten_tabs: Vec<TabId>,
     pub splits: Vec<SplitId>,
     pub cosmetic_only: bool,
     pub in_memory: bool,
@@ -80,6 +81,7 @@ impl Default for ChangeSet {
             history_deleted_profiles: Vec::new(),
             groups: Vec::new(),
             closed_cast_dialogs: Vec::new(),
+            forgotten_tabs: Vec::new(),
             splits: Vec::new(),
             cosmetic_only: true,
             in_memory: false,
@@ -133,6 +135,30 @@ const SMALL_UNIQUE: usize = 16;
 pub(super) fn push_unique<T: PartialEq + Clone>(list: &mut Vec<T>, id: &T) {
     if !list.contains(id) {
         list.push(id.clone());
+    }
+}
+
+pub(super) fn push_unique_tracked<T: Eq + std::hash::Hash + Clone>(
+    list: &mut Vec<T>,
+    seen: &mut HashSet<T>,
+    seen_len: &mut usize,
+    id: &T,
+) {
+    if list.len() < 16 && seen.is_empty() {
+        push_unique(list, id);
+        return;
+    }
+    if *seen_len != list.len() {
+        if *seen_len < list.len() && !seen.is_empty() {
+            seen.extend(list[*seen_len..].iter().cloned());
+        } else {
+            *seen = list.iter().cloned().collect();
+        }
+        *seen_len = list.len();
+    }
+    if seen.insert(id.clone()) {
+        list.push(id.clone());
+        *seen_len = list.len();
     }
 }
 
@@ -229,6 +255,9 @@ impl ChangeSet {
         }
         if !std::sync::Arc::ptr_eq(&before.groups, &after.groups) {
             self.note(Topics::GROUPS, false);
+        }
+        if !std::sync::Arc::ptr_eq(&before.splits, &after.splits) {
+            self.note(Topics::SPLITS, false);
         }
         if !std::sync::Arc::ptr_eq(&before.persisted, &after.persisted)
             && before.persisted.parked_pins != after.persisted.parked_pins

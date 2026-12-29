@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 nonisolated public enum SettingsPage: Hashable, Sendable {
@@ -28,6 +29,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
   case whatsSent
   case notifications
   case airTraffic
+  case incognito
 
   private static let named: [String: SettingsPage] = [
     "general": .general,
@@ -56,6 +58,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     "whatsSent": .whatsSent,
     "notifications": .notifications,
     "airTraffic": .airTraffic,
+    "incognito": .incognito,
   ]
 
   public init?(name: String) {
@@ -107,7 +110,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case .myFilters: String(localized: "My Filters")
     case .clearData: String(localized: "Clear Browsing Data")
     case .sync: String(localized: "Sync")
-    case .syncConnect: String(localized: "Connect to Your Mac")
+    case .syncConnect: String(localized: "Connect to Your Computer")
     case .syncWords: String(localized: "Recovery Phrase")
     case .defaultBrowser: String(localized: "Default Browser")
     case .passwords: String(localized: "Passwords")
@@ -116,6 +119,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case .whatsSent: String(localized: "What’s Sent")
     case .notifications: String(localized: "Notifications")
     case .airTraffic: String(localized: "Air Traffic Control")
+    case .incognito: String(localized: "Incognito")
     }
   }
 
@@ -131,6 +135,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case .pictureInPicture: ("pip.fill", "green")
     case .siteSettings: ("globe", "teal")
     case .airTraffic: ("airplane", "deepBlue")
+    case .incognito: (ArdiaSymbol.eyes, "purple")
     case .experimental: ("sparkles", "purple")
     case .defaultBrowser: ("safari.fill", "blue")
     case .notifications: ("bell.fill", "red")
@@ -178,7 +183,7 @@ nonisolated public struct SettingsRootRow: Hashable, Sendable, Identifiable {
 
   public var id: String { route }
   var route: String { item.map { SettingsItem.routePrefix + $0.rawValue } ?? page.routeName ?? "" }
-  var title: String { label ?? item?.title ?? (page == .sync ? String(localized: "Sync With Mac") : page.title) }
+  var title: String { label ?? item?.title ?? (page == .sync ? String(localized: "Sync With Computer") : page.title) }
 
   init(page: SettingsPage, keywords: String = "", label: String? = nil) {
     self.page = page
@@ -205,12 +210,13 @@ nonisolated public struct SettingsRootRow: Hashable, Sendable, Identifiable {
 
   public static func rows(_ offers: SettingsOffers) -> [SettingsRootRow] {
     [
-      SettingsRootRow(page: .sync, keywords: "devices folder name iCloud Drive stop syncing"),
+      SettingsRootRow(page: .sync, keywords: "Mac Linux Windows devices folder name iCloud Drive stop syncing"),
       SettingsRootRow(page: .general, keywords: "links browsing"),
-      SettingsRootRow(page: .appearance, keywords: "color interface style glass classic"),
+      SettingsRootRow(page: .appearance, keywords: "color glass"),
       SettingsRootRow(page: .tabs),
       SettingsRootRow(page: .search, keywords: "engine"),
       SettingsRootRow(page: .privacy, keywords: "content blocking blockers"),
+      SettingsRootRow(page: .incognito, keywords: "private browsing"),
       SettingsRootRow(page: .passwords, keywords: "logins"),
       SettingsRootRow(page: .siteSettings, keywords: "websites domains per site permissions camera microphone location zoom desktop mode night shade"),
       SettingsRootRow(page: .pictureInPicture, keywords: "PiP video"),

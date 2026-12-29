@@ -9,6 +9,7 @@ import {
   ACCEPTED_RISK_LISTS,
   annotationSkipMarkers,
   helpExempt,
+  jsOutputReadAtExit,
   jsRcShells,
   jsSkipMarkers,
   jsSleeps,
@@ -20,18 +21,16 @@ import {
   shellInlineScripts,
   shellMkdirLocks,
   shellSleeps,
+  shellUncheckedFolders,
   swiftSkipMarkers,
 } from "../scripts/conventions/houseRules.mjs";
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "../scripts/conventions/scanners.mjs";
+import { unusedScripts } from "../scripts/conventions/unusedScripts.mjs";
 
-const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "expiring-skip", "docker-digest"];
+const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "exit-output", "process-exit", "mkdir-lock", "mktemp-cd", "test-folder", "expiring-skip", "docker-digest"];
 const SIZE_CAP = { js: 400, native: 600 };
-const GENERATED = new Set([
-  "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-core.js",
-  "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-sync.js",
-]);
+const GENERATED = new Set([".github/pdd-kit/trust-gate.mjs"]);
 const ONE_INJECTED_SCRIPT = new Set(["packages/ardiacore/ios/page_script.js"]);
-const FROZEN_SPECS = new Set(["packages/core/src/suggest.reference.ts"]);
 const LAUNCH_CONFIG = [/^packages\/ardiacore\/ios\/ArdiaLaunchConfig\.\w+$/];
 const MIGRATION_FILE = /(?:^|\/)(?:LegacyMigration\.swift|legacy\.ts|\w*[Mm]igrations?\.(?:ts|swift|mm|m))$/;
 const ENGINE_ENV_READS = {
@@ -39,11 +38,15 @@ const ENGINE_ENV_READS = {
     "std::string EnvironmentThatOpensTheProfile(base::Environment& env) {",
     "std::unique_ptr<base::Environment> env = base::Environment::Create();",
   ],
+  "engine/chromium/src/chrome/browser/ardia/ac_ipc_host.cc": ["std::unique_ptr<base::Environment> env = base::Environment::Create();"],
   "engine/chromium/src/chrome/browser/ardia/ac_scripts_policy.cc": ['if (const char* home = getenv("HOME")) {'],
 };
 
 const APP_SRC = "apps/browser/src/";
 const BASELINE_PATH = `${APP_SRC}conventions-baseline.json`;
+const tiedToOneRepository = spawnSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).stdout.trim().split("\n");
+for (const name of tiedToOneRepository) if (!name.startsWith("GIT_CONFIG_")) delete process.env[name];
+
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const ONLY_AT = process.argv.indexOf("--only");
 const ARGS = ONLY_AT >= 0 ? process.argv.slice(0, ONLY_AT) : process.argv;
@@ -69,7 +72,7 @@ const ANDROID_SOURCE = /^packages\/[^/]+\/android\/.*\.(?:kt|java)$/;
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$|(?:^|\/)(?:test-native|fixtures|tests|Tests)\/|(?:^|\/)test-(?:loader|hooks)\.mjs$/;
 
 const TOOL_DIRECTIVE =
-  /^(?:\/\/+|\/\*+)\s*(?:@ts-(?:expect-error|ignore|nocheck|check)|eslint-(?:disable|enable|env)|swiftlint:|swift-format-ignore|swift-tools-version:|prettier-ignore|clang-format (?:on|off)|NOLINT|nogncheck|IWYU pragma|[#@]__PURE__|# sourceURL=|# sourceMappingURL=|<reference\s|@jsxImportSource\s|@vite-ignore|webpack\w+:|stylelint-(?:disable|enable)|ktlint-(?:disable|enable)|@formatter:(?:on|off)|noinspection\s|biome-ignore|(?:c8|v8|istanbul) ignore\b)|^\/\*\*\s*@(?:type|satisfies)\s*\{.*\}\s*\*\/$|^\/\*\s*globals?\s+[\w$,\s]+\*\/$/;
+  /^(?:\/\/+|\/\*+)\s*(?:@ts-(?:expect-error|ignore|nocheck|check)|eslint-(?:disable|enable|env)|swiftlint:|swift-format-ignore|swift-tools-version:|prettier-ignore|clang-format (?:on|off)|NOLINT|nogncheck|IWYU pragma|[#@]__PURE__|# sourceURL=|# sourceMappingURL=|<reference\s|@jsxImportSource\s|@vite-ignore|webpack\w+:|stylelint-(?:disable|enable)|ktlint-(?:disable|enable)|@formatter:(?:on|off)|noinspection\s|biome-ignore|TRUSTED(?:\([^)\n]*\))?:\s|pdd_spot:\s|(?:c8|v8|istanbul) ignore\b)|^\/\*\*\s*@(?:type|satisfies)\s*\{.*\}\s*\*\/$|^\/\*\s*globals?\s+[\w$,\s]+\*\/$/;
 const HASH_DIRECTIVE =
   /^#\s*(?:shellcheck\s|noqa\b|type:\s|pyright:|mypy:|pylint:|ruff:|fmt:\s*(?:on|off|skip)|isort:|nosec\b|pragma:?\s|yaml-language-server:|zizmor:|actionlint\b|syntax=|escape=|check=|requires\s+-|frozen_string_literal:|-\*-|vim?:|coding[:=]|rubocop:|cspell:|codespell:)/i;
 const MARKUP_DIRECTIVE = /^<!--\s*(?:prettier-ignore|htmlhint\s|eslint-|markdownlint-)/;
@@ -83,6 +86,7 @@ function scanSource(src, lang, embedded = false, codeInStrings = true) {
   const n = src.length;
   const comments = [];
   const strings = [];
+  const regexes = [];
   let i = 0;
   let regexOk = true;
 
@@ -184,7 +188,7 @@ function scanSource(src, lang, embedded = false, codeInStrings = true) {
     i += src.startsWith(close, i) ? close.length : 1;
   };
   const regex = () => {
-    i++;
+    const start = i++;
     let inClass = false;
     while (i < n && src[i] !== "\n") {
       const c = src[i];
@@ -198,17 +202,34 @@ function scanSource(src, lang, embedded = false, codeInStrings = true) {
       else if (c === "/" && !inClass) break;
     }
     while (i < n && /[a-z]/.test(src[i])) i++;
+    regexes.push([start, i]);
   };
   const code = (closer) => {
     let depth = 0;
+    let lineBreak = false;
     while (i < n) {
       const c = src[i];
       const next = src[i + 1];
+      if (/\s/.test(c)) {
+        if (/[\r\n\u2028\u2029]/.test(c)) lineBreak = true;
+        i++;
+        continue;
+      }
       if (lang !== "css" && c === "/" && next === "/" && (embedded ? /^$|[\s;{}(),]/.test(src[i - 1] ?? "") : src[i - 1] !== ":")) {
         lineComment();
         continue;
       }
-      if (c === "/" && next === "*" && blockComment()) continue;
+      if (c === "/" && next === "*" && blockComment()) {
+        lineBreak ||= /[\r\n\u2028\u2029]/.test(src.slice(comments.at(-1)[0], i));
+        continue;
+      }
+      if (lang === "js" && (c === "+" || c === "-") && next === c) {
+        regexOk ||= lineBreak;
+        lineBreak = false;
+        i += 2;
+        continue;
+      }
+      lineBreak = false;
       if (lang === "kotlin" && src.startsWith('"""', i)) {
         delimited(3, '"""');
         continue;
@@ -263,7 +284,7 @@ function scanSource(src, lang, embedded = false, codeInStrings = true) {
       if (closer && depth === 0 && c === closer) return;
       if (c === "(" || c === "[" || c === "{") depth++;
       else if (c === ")" || c === "]" || c === "}") depth--;
-      if (!/\s/.test(c)) regexOk = !(c === ")" || c === "]" || c === "}" || (c === ">" && src[i - 1] !== "="));
+      regexOk = !(c === ")" || c === "]" || c === "}" || (c === ">" && src[i - 1] !== "="));
       i++;
     }
   };
@@ -281,7 +302,7 @@ function scanSource(src, lang, embedded = false, codeInStrings = true) {
     const text = withoutHoles(src, s).replace(/\\([\s\S])/g, (_, ch) => (ch === "\\" ? "  " : ` ${ch}`));
     for (const [start, end] of scanSource(text, "js", true).stray) stray.push([s.start + start, s.start + end]);
   }
-  return { comments, strings, stray, codeAndStrings };
+  return { comments, strings, regexes, stray, codeAndStrings };
 }
 
 function closesJsxTag(src, slash) {
@@ -410,7 +431,7 @@ function scanFile(src, lang, { embedded = false, codeInStrings = true, helpPrint
     const scanned = scanSource(src, lang, false, codeInStrings);
     const code = blank(scanned.codeAndStrings, scanned.strings.flatMap(stringContentRanges));
     const exempt = embedded ? () => false : helpExempt(lang, src, scanned, helpPrinters);
-    return { ...scanned, stray: scanned.stray.filter((range) => !exempt(range)), code, parts: [{ lang, src, code, codeAndStrings: scanned.codeAndStrings, strings: scanned.strings }] };
+    return { ...scanned, stray: scanned.stray.filter((range) => !exempt(range)), code, parts: [{ lang, src, code, codeAndStrings: scanned.codeAndStrings, strings: scanned.strings, regexes: scanned.regexes }] };
   }
   const isMarkup = lang === "html" || lang === "astro" || lang === "xml";
   const scanned = isMarkup ? scanMarkup(src, lang) : lang === "yaml" ? scanYaml(src, { executable: EXECUTABLE_YAML.test(path) }) : HASH_SCANNERS[lang](src);
@@ -459,10 +480,33 @@ function skipMarkers(path, src, lang, parts) {
   return markers.map((marker) => resolveMarker(src, marker));
 }
 
-function mkdirLocksIn(part, depth = 0) {
-  let found = shellMkdirLocks(part.code);
-  if (depth < 4) for (const script of shellInlineScripts(part)) found += mkdirLocksIn(scanFile(script, "shell", { embedded: true }).parts[0], depth + 1);
+function countInShell(part, count, depth = 0) {
+  let found = count(part.code);
+  if (depth < 4) for (const script of shellInlineScripts(part)) found += countInShell(scanFile(script, "shell", { embedded: true }).parts[0], count, depth + 1);
   return found;
+}
+
+const ENDS_WHAT_KEEPS_RUNNING = "scripts/lib/end-soon.mjs";
+const processExits = ({ code, regexes }) => [...blank(code, regexes).matchAll(/(?<![\w$.])process\s*\.\s*exit\s*\(/g)].length;
+
+const NODE_EVAL = /(?:\bnode|\$\{?\w+\}?)"?(?:[ \t]+(?:--input-type[ \t]+(?!-)[^\s;&|]+|-[^\s'"]+))*?[ \t]+(?:-e|--eval|-p|-pe|--print)(?:[ \t]+|=)(?:'([^']*)'|"((?:\\[\s\S]|[^"\\])*)")/g;
+
+function* nodeCodeInShell({ code, codeAndStrings, strings }, depth = 0) {
+  const nested = [];
+  for (const { kind, redirect, start, end } of strings) {
+    if (kind !== "heredoc") continue;
+    const line = code.slice(code.lastIndexOf("\n", redirect) + 1, redirect);
+    const prefix = line.slice(1 + Math.max(line.lastIndexOf(";"), line.lastIndexOf("&"), line.lastIndexOf("|")));
+    const command = codeAndStrings.slice(redirect - prefix.length, redirect);
+    const body = codeAndStrings.slice(start, end);
+    if (/\bnode\b/.test(command)) yield body;
+    else if (depth < 4 && /\b(?:ba|da|k|z)?sh\b/.test(command)) {
+      nested.push([start, end]);
+      yield* nodeCodeInShell(scanFile(body, "shell", { embedded: true }).parts[0], depth + 1);
+    }
+  }
+  const joined = blank(codeAndStrings, nested).replace(/\\\r?\n/g, (pair, at) => code[at] === "\\" ? "" : pair);
+  for (const [, plain, quoted] of joined.matchAll(NODE_EVAL)) yield plain ?? quoted.replace(/\\\r?\n/g, "").replace(/\\(["$`\\])/g, "$1");
 }
 
 function houseRules(path, src, lang, parts, add, markers) {
@@ -476,10 +520,27 @@ function houseRules(path, src, lang, parts, add, markers) {
     }
     add("bare-sleep", path, sleeps);
   }
-  if (TEST_FILE.test(path)) {
-    for (const part of parts) if (part.lang === "js") add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
+  if (/^scripts\/release\/[^/]+\.test\.mjs$/.test(path)) {
+    for (const part of parts) if (part.lang === "js" && part.src === src) add("test-folder", path, [...part.code.matchAll(/\bmkdtemp(?:Sync)?\s*\(/g)].length);
   }
-  for (const part of parts) if (part.lang === "shell") add("mkdir-lock", path, mkdirLocksIn(part));
+  if (TEST_FILE.test(path)) {
+    for (const part of parts) {
+      if (part.lang !== "js") continue;
+      add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
+      add("exit-output", path, jsOutputReadAtExit(part.code, part.codeAndStrings));
+    }
+  }
+  if (!TEST_FILE.test(path) && path !== ENDS_WHAT_KEEPS_RUNNING) {
+    for (const part of parts) {
+      if (part.lang === "js") add("process-exit", path, processExits(part));
+      if (part.lang === "shell") for (const text of nodeCodeInShell(part)) add("process-exit", path, processExits(scanFile(text, "js", { embedded: true })));
+    }
+  }
+  for (const part of parts) {
+    if (part.lang !== "shell") continue;
+    add("mkdir-lock", path, countInShell(part, shellMkdirLocks));
+    add("mktemp-cd", path, countInShell(part, shellUncheckedFolders));
+  }
   const found = skipMarkers(path, src, lang, parts);
   add("expiring-skip", path, found.filter((marker) => !marker.date).length);
   markers?.push(...found.filter((marker) => marker.date || marker.never || marker.invalid).map((marker) => ({ ...marker, path })));
@@ -530,7 +591,7 @@ function checkFile(path, src, add, markers, helpPrinters = new Set()) {
   }
 
   const lines = lineCount(src);
-  const isJs = /\.tsx?$/.test(path) && (inApp || /^packages\/[^/]+\/src\//.test(path)) && !FROZEN_SPECS.has(path);
+  const isJs = /\.tsx?$/.test(path) && (inApp || /^packages\/[^/]+\/src\//.test(path));
   const isNative = /\.(?:swift|h|m|mm|cc|mojom|js)$/.test(path) && !ONE_INJECTED_SCRIPT.has(path);
   if ((isJs && lines > SIZE_CAP.js) || (isNative && lines > SIZE_CAP.native)) add("size", path, 1);
   if (isJs) add("native-loops", path, count(code, JS_RESTARTED_LOOP));
@@ -548,10 +609,10 @@ function checkFile(path, src, add, markers, helpPrinters = new Set()) {
 }
 
 const AGENT_DOC_FILES = ["AGENTS.md", "**/AGENTS.md", ".agents/guides/*.md"];
-const DOC_REPO_PATH = /(?:^|[\s(=])((?:crates|scripts|apps|packages|engine|spec|infra|extras|assets|tools|\.agents|\.github|\.claude\/skills|third_party\/gpui)\/[^\s`'"(),:;]+)/g;
+const DOC_REPO_PATH = /(?:^|[\s(=])((?:crates|scripts|apps|packages|engine|spec|infra|extras|assets|tools|\.agents|\.github|\.claude\/skills|third_party(?!\/llvm-build))\/[^\s`'"(),:;]+)/g;
 const DOC_FENCE_OPEN = /^\s*(`{3,}|~{3,})(.*)$/;
 const DOC_GLOB_OR_PLACEHOLDER = /[*?<>{}$]|\.\.\.|\[[^\]/]+\]/;
-const UNTRACKED_DOC_PATHS = new Set(["scripts/.notary.env"]);
+const UNTRACKED_DOC_PATHS = new Set(["scripts/.notary.env", "assets/phonon/THIRD_PARTY_NOTICES.txt"]);
 
 function docRepoPaths(src) {
   const found = [];
@@ -580,14 +641,35 @@ function docRepoPaths(src) {
   return found;
 }
 
+function gitTrackedIndex(repoRoot) {
+  const listed = spawnSync("git", ["-C", repoRoot, "ls-files", "-z"], { maxBuffer: 1 << 30 });
+  if (listed.status !== 0) return { files: new Set(), dirs: new Set() };
+  const deletedResult = spawnSync("git", ["-C", repoRoot, "ls-files", "-d", "-z"], { maxBuffer: 1 << 30 });
+  const deleted = new Set(deletedResult.status === 0 ? deletedResult.stdout.toString().split("\0").filter(Boolean) : []);
+  const files = new Set();
+  const dirs = new Set();
+  for (const file of listed.stdout.toString().split("\0")) {
+    if (!file || deleted.has(file)) continue;
+    files.add(file);
+    let parent = posix.dirname(file);
+    while (parent !== "." && !dirs.has(parent)) {
+      dirs.add(parent);
+      parent = posix.dirname(parent);
+    }
+  }
+  return { files, dirs };
+}
+
 function deadAgentDocPaths(repoRoot, docs) {
+  const { files, dirs } = gitTrackedIndex(repoRoot);
+  const existsInRepo = (candidate) => files.has(candidate) || dirs.has(candidate) || existsSync(repoRoot + candidate);
   const dead = [];
   for (const [docPath, src] of docs) {
     const dir = posix.dirname(docPath);
     for (const { line, path } of docRepoPaths(src)) {
       if (UNTRACKED_DOC_PATHS.has(path)) continue;
-      const existsAtRoot = existsSync(repoRoot + path);
-      const existsRelative = dir !== "." && !docPath.startsWith(".agents/") && existsSync(repoRoot + posix.join(dir, path));
+      const existsAtRoot = existsInRepo(path);
+      const existsRelative = dir !== "." && !docPath.startsWith(".agents/") && existsInRepo(posix.join(dir, path));
       if (!existsAtRoot && !existsRelative) dead.push(`${docPath}:${line} -> ${path}`);
     }
   }
@@ -800,10 +882,27 @@ if (ARGS.includes("--expired")) {
     });
     return found;
   };
+  test("PDD Kit's Verus trust reasons and proof test markers are tool-read directives", () => {
+    assert.deepEqual(violationsOf("crates/hello/src/lib.rs", "// TRUSTED: the build applies it\nimpl Clone for A {}\n// TRUSTED(From<u8>): widening\nimpl From<u8> for A {}\n/// pdd_spot: one plus one is two.\nfn spot() {}\n"), {});
+    assert.deepEqual(violationsOf("crates/hello/src/lib.rs", "// TRUSTED\n// trusted: lower case\n/// pdd_spotted\nfn f() {}\n"), { comments: 3 });
+  });
   test("a Swift package manifest's tools version line is a compiler directive", () => {
     assert.deepEqual(violationsOf("packages/phone/ios/PhoneSync/Package.swift", "// swift-tools-version:6.2\nimport PackageDescription\n"), {});
     assert.deepEqual(violationsOf("packages/phone/ios/PhoneSync/Package.swift", "// swift-tools-version:6.2\n// a note\nimport PackageDescription\n"), { comments: 1 });
   });
+
+  for (const path of [
+    "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchProxy.swift",
+  ]) {
+    test(`ResearchProxy listener binds IPv4 loopback without acceptLocalOnly in ${path}`, () => {
+      const { code } = scanFile(repoFile(path), "swift");
+      assert.doesNotMatch(code, /\.\s*acceptLocalOnly\b/);
+      assert.match(
+        code,
+        /\b(\w+)\.requiredLocalEndpoint = \.hostPort\(host: \.ipv4\(\.loopback\), port: \.any\)\s+let \w+ = try NWListener\(using: \1\)/,
+      );
+    });
+  }
 
   test("a closing JSX tag doesn't hide a comment after it", () => {
     assert.deepEqual(violationsOf("packages/phone/src/Hello.tsx", "<Text>Hello</Text>; // comment\n"), { comments: 1 });
@@ -844,6 +943,110 @@ if (ARGS.includes("--expired")) {
     assert.equal(rc('spawnSync("sh", ["-c", s], { env: { A: "1" } });\n'), 0);
     assert.equal(rc('spawnSync("bash", ["-c", s], { env: { A: "1" } });\n', "scripts/ci/hello.mjs"), 0);
   });
+  test("a test that collects a child's output and waits only for its exit counts (#16938)", () => {
+    const early = (wait, path = "scripts/ci/hello.test.mjs", listener = "(chunk) => (stderr += chunk)") =>
+      violationsOf(path, `test("a", async () => {\n  const child = spawn("a");\n  let stderr = "";\n  child.stderr.on("data", ${listener});\n  ${wait}\n  assert.match(stderr, /b/);\n});\n`)["exit-output"] ?? 0;
+    assert.equal(early('await once(child, "exit");'), 1);
+    assert.equal(early('const ended = once(child, "exit").then(([code]) => ({ code, stderr }));'), 1);
+    assert.equal(early('await new Promise((done) => child.on("exit", done));'), 1);
+    assert.equal(early('await once(child, "close");'), 0);
+    assert.equal(early('child.once("exit", note);\n  await once(child, "close");'), 0);
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", 'async function run() {\n  const child = spawn("a");\n  let said = "";\n  const closed = once(child, "close");\n  await new Promise((done) => {\n    child.stdout.on("data", (chunk) => {\n      said += chunk;\n    });\n    child.once("exit", () => closed.then(done));\n  });\n}\n')["exit-output"] ?? 0, 0);
+    const beside = (body) => `describe("all", () => {\nasync function other() {\n  const child = spawn("b");\n  await once(child, "close");\n}\n${body}\n});\n`;
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", beside('function start() {\n  const child = spawn("a");\n  let said = "";\n  child.stderr.on("data", (chunk) => {\n    said += chunk;\n  });\n  return once(child, "exit").then(() => said);\n}'))["exit-output"], 1, "another helper's close doesn't count");
+    const nested = (wait) => `async function run() {\n  const child = spawn("a");\n  let stderr = "";\n  child.stderr.on("data", (chunk) => (stderr += chunk));\n  async function other() {\n    const child = spawn("b");\n    await once(child, "close");\n  }\n  await once(child, "${wait}");\n  return stderr;\n}\n`;
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", nested("exit"))["exit-output"], 1, "nor does a nested helper's own child");
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", nested("close"))["exit-output"] ?? 0, 0);
+    assert.equal(early('const reap = async () => {\n    const child = spawn("b");\n    await once(child, "exit");\n  };\n  await once(child, "close");'), 0, "a nested helper's exit isn't this child's");
+    assert.equal(early('await once(other, "exit");\n  await finished(child);'), 0);
+    assert.equal(early('await once(child, "exit");', "scripts/ci/hello.test.mjs", "() => armed()"), 0);
+    assert.equal(early('await once(child, "exit");', "scripts/ci/hello.mjs"), 0);
+  });
+  test("division after a postfix update leaves later process exits visible", () => {
+    const exits = (body) => violationsOf("scripts/hello.mjs", body)["process-exit"] ?? 0;
+    for (const value of ["n++", "n--", "a[i] ++", "obj.n--"]) {
+      assert.equal(exits(value + " / 2; process.exit(1);"), 1, value);
+    }
+    assert.equal(exits("n++ + /process.exit(1)/.test(s);"), 0);
+    assert.equal(exits("++n; --n; const r = /process.exit(1)/;"), 0);
+  });
+  test("an update after a line break can start with a regex operand", () => {
+    for (const gap of ["\n", "\r\n", "\u2028", "\u2029", " /*\n*/ "]) {
+      for (const op of ["++", "--"]) {
+        const code = "let n = 1; n" + gap + op + "/process.exit(1)/.lastIndex;";
+        assert.equal(violationsOf("scripts/hello.mjs", code)["process-exit"] ?? 0, 0, code);
+      }
+    }
+  });
+  test("single-quoted Node programs keep escaped newlines", () => {
+    assert.equal(violationsOf("scripts/hello.sh", "node -e '// note \\\nprocess.exit(1)'")["process-exit"], 1);
+  });
+  test("shell heredocs can contain Node commands with their own heredocs", () => {
+    const program = "node -e 'process.exit(1)'\nnode <<JS\nprocess.exit(1)\nJS\n";
+    assert.equal(violationsOf("scripts/hello.sh", "bash <<'BASH'\n" + program + "BASH\n")["process-exit"], 2);
+  });
+  test("continued Node eval commands in shell heredocs count exactly once", () => {
+    const exits = (body) => violationsOf("scripts/hello.sh", "bash <<'BASH'\n" + body + "\nBASH\n")["process-exit"] ?? 0;
+    const continued = "node \\\n  -e 'process.exit(1)'";
+    assert.equal(exits(continued), 1);
+    assert.equal(exits("node -e 'process.exit(1)'\n" + continued), 2);
+    assert.equal(exits("sh <<'SH'\n" + continued + "\nSH"), 1);
+    assert.equal(exits("node -e '// note \\\nprocess.exit(1)'"), 1);
+    assert.equal(exits("# node -e 'process.exit(1)'"), 0);
+  });
+  test("Node heredocs accept shell word punctuation and quoted option separators", () => {
+    for (const word of ["END+JS", "END:JS", "END/JS", "JS"]) {
+      const body = "node --title='a;b&c|d' <<" + word + "\nprocess.exit(1);\n" + word + "\n";
+      assert.equal(violationsOf("scripts/hello.sh", body)["process-exit"], 1, body);
+    }
+  });
+  test("Node eval options and continued commands expose their script to the exit check", () => {
+    const exits = (body) => violationsOf("scripts/hello.sh", body)["process-exit"] ?? 0;
+    for (const command of ["node --eval=", "node --input-type module -e ", "node \\\n  -e ", "node --input-type commonjs \\\n --eval="]) {
+      assert.equal(exits(command + "'process.exit(1)'"), 1, command);
+      assert.equal(exits(command + "'console.log(\"process.exit(1)\")'"), 0, command);
+    }
+    assert.equal(exits("node file.js -e 'process.exit(1)'"), 0);
+    assert.equal(exits("node\n-e 'process.exit(1)'"), 0);
+  });
+  test("Node heredocs end only on their full delimiter line", () => {
+    const exits = (body) => violationsOf("scripts/hello.sh", body)["process-exit"] ?? 0;
+    for (const header of ["<<'END-JS'", "<<END-JS", '<<"END-JS"']) {
+      assert.equal(exits("node " + header + "\nprocess.exit(1);\nEND-JS\n"), 1, header);
+    }
+    assert.equal(exits("node <<'JS'\nJS.toString();\nprocess.exit(1);\nJS\n"), 1);
+    assert.equal(exits("node <<-JS\n\tJS.extra();\n\tprocess.exit(1);\n\tJS\n"), 1);
+    assert.equal(exits("node <<JS\nJS\nprintf 'process.exit(1)'\nJS\n"), 0);
+    assert.equal(exits("cat <<'END-JS'\nprocess.exit(1);\nEND-JS\n"), 0);
+    assert.equal(exits("node -v; cat <<JS\nprocess.exit(1);\nJS\n"), 0);
+  });
+  test("process.exit counts outside tests, since it can freeze Node 24 for good (#19083)", () => {
+    const exits = (path, body) => violationsOf(path, body)["process-exit"] ?? 0;
+    assert.equal(exits("scripts/hello.mjs", "if (bad) process.exit(1);\nprocess . exit();\n"), 2);
+    assert.equal(exits("apps/bot/src/hello.ts", "process.exit(0);\n"), 1);
+    assert.equal(exits("scripts/hello.mjs", 'process.exitCode = 1;\nprocess.on("exit", done);\nconst text = "process.exit(1)";\nconst matcher = /process.exit(1)/;\nmy.process.exit(1);\n'), 0);
+    assert.equal(exits("scripts/hello.mjs", "if (/^a$/.test(b)) process.exit(1);\n"), 1);
+    assert.equal(exits("scripts/hello.test.mjs", "process.exit(0);\n"), 0);
+    assert.equal(exits(ENDS_WHAT_KEEPS_RUNNING, "process.exit(0);\n"), 0);
+    const shell = (body) => exits("scripts/hello.sh", `${body}\n`);
+    for (const body of [
+      "node -e 'if (bad) process.exit(1);' <in",
+      'node --no-warnings --eval "process.exit(\\"$a\\" ? 0 : 1)"',
+      '"$node" -p "process.exit(1)"',
+      "node --input-type=module - <<'JS'\nprocess.exit(1);\nJS",
+      "cat <<'BASH'\nnode -e 'process.exit(1)'\nBASH",
+    ]) assert.equal(shell(body), 1, body);
+    for (const body of [
+      "# node -e 'process.exit(1)'",
+      "printf '%s\\n' 'process.exit(1)'",
+      "node -e 'console.log(\"process.exit(1)\")'",
+      'node -e "console.log(\\"process.exit(1)\\")"',
+      "node -e 'const a = /process.exit(1)/;'",
+      "grep -e 'process.exit(1)' a",
+      "node -e 'process.exitCode = 1'",
+    ]) assert.equal(shell(body), 0, body);
+    assert.equal(exits(".github/workflows/hello.yml", 'jobs:\n  a:\n    steps:\n      - run: node -e "process.exit(1)"\n'), 1);
+  });
   test("a shell lock taken with a bare mkdir counts, since a SIGKILLed holder leaves it behind (#12194)", () => {
     const locks = (src) => violationsOf("scripts/hello.sh", `#!/bin/bash\n${src}`)["mkdir-lock"] ?? 0;
     assert.equal(locks('until mkdir "$lock" 2>/dev/null; do\n  sleep 0.1\ndone\n'), 1);
@@ -853,6 +1056,26 @@ if (ARGS.includes("--expired")) {
     assert.equal(locks('if ! mkdir -p "$out"; then exit 1; fi\n'), 0);
     assert.equal(locks('mkdir "$dir"\nmkdir -p "$out" || exit 1\n'), 0);
     assert.equal(locks('lockf -s -k -t 60 "$out/.swap.lockf" mv "$a" "$b"\n'), 0);
+  });
+  test("a release test that makes its own temporary folder counts, since testFolder deletes it at the end (#14622)", () => {
+    const own = (src, path = "scripts/release/hello.test.mjs") => violationsOf(path, src)["test-folder"] ?? 0;
+    assert.equal(own('const dir = mkdtempSync(join(tmpdir(), "hello-"));\n'), 1);
+    assert.equal(own('const dir = await mkdtemp(join(tmpdir(), "hello-"));\nconst more = fs.mkdtempSync(dir);\n'), 2);
+    assert.equal(own('import { mkdtempSync } from "node:fs";\nconst dir = testFolder("hello-");\nconst text = "mkdtempSync(";\n'), 0);
+    assert.equal(own('const dir = mkdtempSync("a");\n', "scripts/lib/hello.test.mjs"), 0);
+    assert.equal(own('const dir = mkdtempSync("a");\n', "scripts/release/hello.mjs"), 0);
+  });
+  test("a cd straight into mktemp's output counts, since a failed mktemp leaves the script in the checkout (#14590)", () => {
+    const folders = (src, path = "scripts/hello.sh") => violationsOf(path, `#!/bin/bash\n${src}`)["mktemp-cd"] ?? 0;
+    assert.equal(folders('work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/ac-x.XXXXXX")" && pwd -P)"\n'), 1);
+    assert.equal(folders("work=$(cd $(mktemp -d) && pwd)\n"), 1);
+    assert.equal(folders('cd -P -- "$(umask 077 && mktemp -d)"\n'), 1);
+    assert.equal(folders("cd `mktemp -d`\n"), 1);
+    assert.equal(folders(`bash -c 'pushd "$(mktemp -d)"'\n`), 1);
+    assert.equal(folders("jobs:\n  a:\n    steps:\n      - run: |\n          cd \"$(mktemp -d)\"\n", ".github/workflows/hello.yml"), 1);
+    assert.equal(folders('made="$(mktemp -d "$TMPDIR/ac-x.XXXXXX")" || exit 1\nwork="$(cd "${made:?}" && pwd -P)" || exit 1\n'), 0);
+    assert.equal(folders('cd "$(dirname "$0")"\nwork="$(mktemp -d)"\n'), 0);
+    assert.equal(folders('cd "$root" && work=$(mktemp -d)\n'), 0);
   });
   test("a bare mkdir lock counts inside a bash -c or sh -c script and as a silenced mkdir that branches (#12208)", () => {
     const locks = (src, path = "scripts/hello.sh") => violationsOf(path, `#!/bin/bash\n${src}`)["mkdir-lock"] ?? 0;
@@ -1205,7 +1428,7 @@ if (ARGS.includes("--expired")) {
     put(repo, BASELINE_PATH, `${JSON.stringify({ comments: { "apps/browser/src/state/hello/hello.ts": 1 } })}\n`);
     put(repo, "apps/browser/src/state/hello/hello.ts", "export const a = 1;\n// a known note\n");
     const gitIn = (dir, ...args) => {
-      const result = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false", ...args], { encoding: "utf8" });
+      const result = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "-c", "maintenance.auto=false", "-c", "tag.gpgSign=false", ...args], { encoding: "utf8" });
       assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
     };
     gitIn(repo, "init", "-q");
@@ -1259,7 +1482,7 @@ if (ARGS.includes("--expired")) {
     try {
       const tabbed = "apps/browser/src/state/hello/a\tb.ts";
       writeFileSync(posix.join(repo, tabbed), "export const a = 1;\n// a stray note\n");
-      const gitIn = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8" });
+      const gitIn = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "-c", "maintenance.auto=false", ...args], { encoding: "utf8" });
       assert.equal(gitIn("add", "-A").status, 0);
       assert.equal(gitIn("commit", "-q", "-m", "tabbed").status, 0);
       const result = run("--report", "--commit", "HEAD", "--repo", repo, "--only", tabbed);
@@ -1329,10 +1552,389 @@ if (ARGS.includes("--expired")) {
     assert.deepEqual(deadAgentDocPaths(REPO, [["apps/iphone/AGENTS.md", "Run `scripts/asc.mjs` or `scripts/missing.mjs`."]]), [
       "apps/iphone/AGENTS.md:1 -> scripts/missing.mjs",
     ]);
+    const sparse = mkdtempSync(posix.join(tmpdir(), "conventions-sparse-"));
+    try {
+      const gitIn = (...args) => spawnSync("git", ["-C", sparse, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "-c", "maintenance.auto=false", ...args], { encoding: "utf8" });
+      assert.equal(gitIn("init", "-q").status, 0);
+      mkdirSync(posix.join(sparse, "apps/site/public/release-videos"), { recursive: true });
+      writeFileSync(posix.join(sparse, "apps/site/public/release-videos/kept.mp4"), "x");
+      writeFileSync(posix.join(sparse, "apps/site/public/release-videos/deleted.mp4"), "y");
+      assert.equal(gitIn("add", "-A").status, 0);
+      assert.equal(gitIn("commit", "-q", "-m", "init").status, 0);
+      assert.equal(gitIn("update-index", "--skip-worktree", "apps/site/public/release-videos/kept.mp4").status, 0);
+      rmSync(posix.join(sparse, "apps/site/public/release-videos/kept.mp4"));
+      rmSync(posix.join(sparse, "apps/site/public/release-videos/deleted.mp4"));
+      assert.deepEqual(
+        deadAgentDocPaths(`${sparse}/`, [[".agents/guides/media.md", "Kept: `apps/site/public/release-videos/kept.mp4`, dir `apps/site/public/release-videos`. Deleted: `apps/site/public/release-videos/deleted.mp4`."]]),
+        [".agents/guides/media.md:1 -> apps/site/public/release-videos/deleted.mp4"],
+      );
+    } finally {
+      rmSync(sparse, { recursive: true, force: true });
+    }
+  });
+  test("iPhone settings are written through LiveSettings, because UserDefaults hides them from the Rust settings (#14812)", () => {
+    const allowed = new Set([
+      "ArdiaRuntime/Sources/ArdiaRuntime/CustomFilterLists.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/DefaultBrowserStatus.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/LiveSettings.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/SettingsBridge.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/TranslationPreferences.swift",
+      "ArdiaUI/Sources/ArdiaBrowsing/Reader/ReaderView.swift",
+      "ArdiaUI/Sources/ArdiaIntegration/Focus/SpaceFocus.swift",
+      "ArdiaUI/Sources/ArdiaPageMenu/Model/PageMenuTile.swift",
+      "ArdiaUI/Sources/ArdiaShell/Core/SiteStore.swift",
+      "ArdiaUI/Sources/ArdiaShell/Links/AirTrafficStore.swift",
+      "ArdiaUI/Sources/ArdiaSystem/Notifications/NotificationPreferences.swift",
+      "ArdiaUI/Sources/ArdiaSystem/Share/ShareRecentsStore.swift",
+      "ArdiaUI/Sources/ArdiaSystem/Spotlight/SpotlightFingerprints.swift",
+    ].map((path) => `apps/iphone/${path}`));
+    const ownArguments = (code, start) => {
+      let own = "";
+      for (let at = start, depth = 1; at < code.length && depth; at++) {
+        if (code[at] === ")") depth--;
+        if (depth === 1) own += code[at];
+        if (code[at] === "(") depth++;
+      }
+      return own;
+    };
+    const writes = (text) => {
+      const { code } = scanFile(text, "swift");
+      let calls = code;
+      for (let before = ""; before !== calls; ) [before, calls] = [calls, calls.replace(/\((?:[^()]|\(\))+\)/g, "()")];
+      return /@AppStorage\b|[dD]efaults\b(?:\(\))?(?:\s*[?!]?\.\w+(?:\(\))?)*?\s*[?!]?\.setValue\(/.test(calls) || [...code.matchAll(/\.set\(/g)].some((call) => /\bforKey:/.test(ownArguments(code, call.index + call[0].length)));
+    };
+    for (const text of [
+      "UserDefaults.standard.set(isOn, forKey: Self.onKey)",
+      "defaults.set(\n  Double(max(a, 1)),\n  forKey: key)",
+      "UserDefaults.standard.setValue(true, forKey: key)",
+      "UserDefaults.standard\n  .setValue(true, forKey: key)",
+      "UserDefaults(suiteName: suite)?.setValue(true, forKey: key)",
+      "UserDefaults(suiteName: name(of: makeSuite()))?.setValue(true, forKey: key)",
+      "store.set(transform(clamp(value())), forKey: key)",
+      '@AppStorage("reader.step") private var step = 1',
+    ]) assert.ok(writes(text), text);
+    for (const text of [
+      "offset.set(0)\nlet on = defaults.bool(forKey: key)",
+      "settings.set(key: .talkToMe, value: .bool(true))",
+      "defaults.removeObject(forKey: key)",
+      'setValue(1, forKey: "viewScale")',
+      "offset.set(defaults.double(forKey: key))",
+      "let on = defaults.bool(forKey: key)\nview.setValue(on, forKey: name)",
+      "// Use LiveSettings instead of @AppStorage.\nstruct Empty {}",
+      'let tip = "UserDefaults.standard.set(true, forKey: key)"',
+    ]) assert.ok(!writes(text), text);
+    const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/iphone/*.swift"], { encoding: "utf8" }).stdout.split("\0").filter((path) => path && !path.includes("/Tests/") && existsSync(REPO + path));
+    assert.ok(files.length > 100);
+    assert.deepEqual(files.filter((path) => !allowed.has(path) && writes(readFileSync(REPO + path, "utf8"))), [], "add the setting to SettingsKey and keep it in LiveSettings");
+  });
+  test("the iPhone changes its sync pairing through updatePairing, because a copy read before an await undoes a rename (#15627)", () => {
+    const writers = (text) => {
+      const { code } = scanFile(text, "swift");
+      const functions = [...code.matchAll(/\bfunc (\w+)/g)];
+      return [...code.matchAll(/\bpairingStore\s*\.\s*save\s*\(|(?<!\b(?:let|var)\s+)\bpairing\s*=(?!=)/g)].map(({ index }) => functions.findLast((match) => match.index < index)?.[1]);
+    };
+    assert.deepEqual(writers("func rename() {\n  try? pairingStore.save(updated)\n  self.pairing = updated\n}\nfunc move() { pairing=updated }\nfunc keep() {\n  pairingStore\n    .save(updated)\n}"), ["rename", "rename", "move", "keep"]);
+    assert.deepEqual(writers("func read() {\n  let pairing = load()\n  guard var pairing = self.pairing, self.pairing == pairing else { return }\n  updatePairing(of: id) { $0.deviceName = name }\n}"), []);
+    const allowed = ["performStart", "stamped", "adoptExpo", "adoptExpo", "updatePairing", "updatePairing", "connect", "connect", "stop"];
+    assert.deepEqual(writers(readFileSync(REPO + "apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/SyncCoordinator.swift", "utf8")), allowed, "change the current pairing with updatePairing");
+  });
+  test("the flags spec/cli.md says the Linux ardia launcher hands to the CLI are the ones it hands over", () => {
+    const spec = readFileSync(REPO + "spec/cli.md", "utf8").replace(/\s+/g, " ");
+    const sentence = spec.match(/The command answers its own flags (.*?), alone or after shared options/);
+    assert.ok(sentence, "spec/cli.md names the flags the CLI answers on Linux");
+    const documented = [...sentence[1].matchAll(/`ardia (-[^`]+)`/g)].map((match) => match[1]).sort();
+    const launcher = readFileSync(REPO + "scripts/linux/ardia-launch", "utf8");
+    const arm = launcher.match(/^\s*((?:-[-a-z]+ \| )*-[-a-z]+)\) return 0 ;;$/m);
+    assert.ok(arm, "scripts/linux/ardia-launch has one case arm that hands flags to the CLI");
+    const handed = arm[1].split(" | ").filter((flag) => flag !== "--skill").sort();
+    assert.deepEqual(handed, documented);
+  });
+  test("every service image starts from the same pinned Node, so a security update can't miss one", () => {
+    const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--", "*Dockerfile"], { encoding: "utf8" }).stdout.split("\0").filter(Boolean);
+    const nodes = files.flatMap((path) => [...readFileSync(REPO + path, "utf8").matchAll(/^FROM\s+(?:--\S+\s+)?(\S*\bnode:\S+)/gim)].map((match) => ({ path, image: match[1] })));
+    assert.ok(nodes.length > 5);
+    const [first] = nodes;
+    assert.deepEqual(nodes.filter(({ image }) => image !== first.image).map(({ path, image }) => `${path}: ${image}, not ${first.image}`), []);
+  });
+  test("an iPhone tab's features read the address of the page on screen, not of a load WebKit dropped (#15725)", () => {
+    const reads = (text) => /\b(?:webView|view|web)[?!]?\.url\b/.test(text);
+    for (const text of ["LoginOrigin(url: webView?.url)", "let view = webView\nlet page = view.url", "web!.url?.host()"]) assert.ok(reads(text), text);
+    assert.ok(!reads("LoginOrigin(url: self.pageURL)"));
+    const files = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources/ArdiaWeb", "apps/iphone/ArdiaRuntime/Sources"]).toString().split("\0")
+      .filter((path) => /\/WebTab\+\w+\.swift$|\/ArdiaRuntime\/Sources\/.*\.swift$/.test(path));
+    assert.ok(files.length > 40);
+    assert.deepEqual(files.filter((path) => reads(readFileSync(REPO + path, "utf8"))), [], "read WebTab.pageURL");
+  });
+  test("the iPhone app moves a page through history only once a stopped Back or Forward is undone (#15800)", () => {
+    const direct = /\b(?:webView|view)[?!]?\.(?:goBack|goForward|go|reload|load)\([^)\n]*/g;
+    const firstLoads = ["view.load(URLRequest(url: pendingURL", "view.load(URLRequest(url: pendingURL", "webView.load(URLRequest(url: url"];
+    const repair = ["webView.go(to: unreached"];
+    const crashRecovery = ["view.reload(", "view.load(URLRequest(url: url"];
+    const paths = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources/*.swift"]).toString().split("\0").filter(Boolean);
+    assert.ok(paths.some((path) => path.endsWith("/WebTab.swift")));
+    const found = paths.flatMap((path) => (readFileSync(REPO + path, "utf8").match(direct) ?? []).map((call) => `${posix.basename(path)} ${call}`));
+    assert.deepEqual(found, [...firstLoads, ...repair, ...crashRecovery].map((call) => `WebTab.swift ${call}`), "move the page inside WebTab.afterHistoryRepair");
+  });
+  test("the phone apps copy, share and drag a page's address only through the link cleaner (#13385, #15221)", () => {
+    const sinks = /asteboard(?:\.general)?\.(?:urls?|strings?|items) = |\.(?:setItems|addItems|setObjects|setItemProviders)\(|forPasteboardType:|\bUIActivityViewController\(|\bShareLink\(|\bShareActivityView\(|\bTextShare\.present\(|\.sharedText\(title: |\bshare\(text: S|\.setPrimaryClip\(|\bClipData\.new\w+\(|\bputExtra\(Intent\.EXTRA_(?:TEXT|STREAM),|\b(?:copy|share)Text\(context,|\bLocalClipboard|\bactions\.cleanLink = |\bcleanLink: \{|\.draggableLink\(|\bdraggable\(|\bNSItemProvider\(object:|\bregisterObject\((?!.*\.ownProcess\b)|\bUIAction\(title: String\(localized: "Share"\)/;
+    const roots = ["apps/iphone/App", "apps/iphone/Extensions", "apps/iphone/ArdiaUI/Sources", "apps/iphone/ArdiaRuntime/Sources", "apps/android/app/src/main"];
+    const paths = git(["ls-files", "-z", "--", ...roots]).toString().split("\0").filter((path) => /\.(?:swift|kt)$/.test(path));
+    assert.ok(paths.length > 300);
+    const sinkOf = (path, line) => {
+      const [sink] = line.match(sinks) ?? [];
+      const composeGesture = sink === "draggable(" && path.endsWith(".kt");
+      return sink && !composeGesture && `${posix.basename(path)} ${sink.trim()}${/clean(?:Link|ShareItems)\(|\.sharedText\(title: [\w.]*\bcleanLinkTitle\(/.test(line) ? " cleaned" : ""}`;
+    };
+    const sinksIn = (path, text) => text.split("\n").map((line) => sinkOf(path, line)).filter(Boolean);
+    const found = paths.flatMap((path) => sinksIn(path, readFileSync(REPO + path, "utf8")));
+    const allowed = [
+      "AppUpdates.kt .setPrimaryClip(",
+      "BrowseForMeScreen.kt copyText(context,",
+      "BrowseForMeScreen.kt shareText(context,",
+      "DeckCardInteractions.swift NSItemProvider(object: cleaned",
+      "DeckCardInteractions.swift UIActivityViewController(",
+      'DeckCardMenu.swift UIAction(title: String(localized: "Share") cleaned',
+      "DeckGridTile.swift registerObject( cleaned",
+      "DeckRoot.swift actions.cleanLink = cleaned",
+      "DownloadsList.swift .draggableLink(",
+      "DownloadsList.swift ShareLink(",
+      "DraggableLink.swift draggable( cleaned",
+      "DuoBrowsing.swift TextShare.present( cleaned",
+      "LinkPasteboard.swift .setItems(",
+      "LinkPasteboard.swift asteboard.url =",
+      "LinkRow.swift .draggableLink( cleaned",
+      "LinkRow.swift ShareLink( cleaned",
+      "LinkRow.swift draggable( cleaned",
+      "LiveServices.swift UIActivityViewController(",
+      "LiveServices.swift share(text: S",
+      "LiveServices.swift share(text: S",
+      "PageMenu.kt .setPrimaryClip(",
+      "PageMenu.kt ClipData.newPlainText( cleaned",
+      "PageMenu.kt putExtra(Intent.EXTRA_TEXT, cleaned",
+      "PageMenuRoot.swift ShareActivityView( cleaned",
+      "PageOverlayLayers.swift TextShare.present( cleaned",
+      "ResearchView.swift asteboard.general.string =",
+      "SearchPinsRow.swift .draggableLink( cleaned",
+      "SearchStage.swift asteboard.general.string =",
+      "SearchStage.swift cleanLink: { cleaned",
+      "SettingsPanes.kt putExtra(Intent.EXTRA_TEXT,",
+      "ShareActivityView.swift UIActivityViewController(",
+      "SummaryCard.kt .setPrimaryClip(",
+      "SummaryCard.kt copyText(context,",
+      "SummaryCard.kt putExtra(Intent.EXTRA_TEXT,",
+      "SummaryCard.kt shareText(context,",
+      "TextShare.swift UIActivityViewController(",
+      'WebTab.swift UIAction(title: String(localized: "Share")',
+    ];
+    const unlisted = (writes) => {
+      const left = [...allowed];
+      return writes.filter((sink) => {
+        const at = left.indexOf(sink);
+        if (at >= 0) left.splice(at, 1);
+        return at < 0;
+      }).sort();
+    };
+    const again = sinksIn("LinkPasteboard.swift", "      pasteboard.url = rawURL");
+    assert.deepEqual(unlisted([...allowed, ...again]), again, "a second write of a listed kind needs its own line");
+    assert.deepEqual(unlisted(allowed.slice(1)), []);
+    assert.ok(found.includes("DeckRoot.swift actions.cleanLink = cleaned"), "DeckCardActions.cleanLink returns the address unchanged until DeckRoot sets it");
+    assert.deepEqual(unlisted(found), [], "Copy, share and drag page links with LinkPasteboard and core.cleanLink on iPhone, copyLink and shareLink on Android. List a write here only if it can't carry a page's address, or cleans it");
+  });
+  test("Android code saves a core with shutdown(), because close() returns before the last changes are written", () => {
+    const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--", "apps/android/*.kt"], { encoding: "utf8" }).stdout.split("\0").filter(Boolean);
+    const users = files.map((path) => ({ path, text: readFileSync(REPO + path, "utf8") })).filter(({ text }) => /^import com\.ardia\.mobile\.Core$/m.test(text));
+    assert.ok(users.length > 5);
+    const unsaved = (text) => {
+      const opened = [...text.matchAll(/\bval (\w+)(?:: Core)? = (?:try \{\s*)?(?:Core\.\w+|core)\(/g)];
+      return [...text.matchAll(/\b(\w+)\??\.close\(\)/g)].flatMap(({ 1: name, index }) => {
+        const core = opened.findLast((match) => match[1] === name && match.index < index);
+        return core && !new RegExp(`\\b${name}\\??\\.shutdown\\(\\)`).test(text.slice(core.index, index)) ? [name] : [];
+      });
+    };
+    const saved = "val core = core()\ncore.shutdown()\ncore.close()\n";
+    assert.deepEqual(unsaved(saved), []);
+    assert.deepEqual(unsaved(`${saved}val core = core()\ncore.close()\n`), ["core"], "another core's shutdown() doesn't count");
+    assert.deepEqual(users.flatMap(({ path, text }) => unsaved(text).map((name) => `${path}: call ${name}.shutdown() before ${name}.close()`)), []);
+  });
+  test("Android buttons that forget the recovery phrase are off while sync connects, because pairing still reads it (#15333)", () => {
+    const files = git(["ls-files", "-z", "--", "apps/android/app/src/main/*.kt"]).toString().split("\0").filter(Boolean);
+    const calls = files.flatMap((path) => [...readFileSync(REPO + path, "utf8").matchAll(/(enabled = !state\.connecting,\s*onClick = \{\s*)?\b\w+(?:\??\.|::)forgetPhrase\b/g)].map(([, gate]) => ({ path, gate })));
+    assert.ok(calls.length > 0);
+    assert.deepEqual(calls.filter(({ gate }) => !gate).map(({ path }) => `${path}: put enabled = !state.connecting, right before the onClick that calls forgetPhrase`), []);
+  });
+  test("Android settings are written through CoreStore, because SharedPreferences hides them from the Rust settings (#14446)", () => {
+    const main = "apps/android/app/src/main/kotlin/com/ardia/android/";
+    const allowed = [
+      "AppIcons.kt",
+      "browse/AirTrafficStore.kt",
+      "core/ExpoUpgrade.kt",
+      "filtering/CoreBlockingStore.kt",
+      "reading/ReadingChoices.kt",
+      "sync/PendingSends.kt",
+      "telemetry/TelemetryStore.kt",
+      "ui/PageMenuActions.kt",
+      "ui/StartCustomization.kt",
+      "update/AppUpdates.kt",
+    ].map((path) => main + path);
+    const writes = (text) => /\bedit\s*(?:\{|\((?:\s*commit\s*=\s*\w+\s*)?\)(?!(?:\s*\.(?:remove\([^()]*\)|clear\(\)))+\s*\.(?:apply|commit)\(\)))/.test(text);
+    for (const text of [
+      "prefs.edit().apply { if (value is Boolean) putBoolean(key, value) else putString(key, value.toString()) }.apply()",
+      "prefs.edit()\n    .putInt(KEY, 1)\n    .apply()",
+      "prefs()?.edit()?.putString(key, value)?.commit()",
+      "val editor = prefs.edit()\neditor.putLong(KEY, 1L)",
+      "prefs.edit().remove(OLD).putFloat(KEY, 1f).apply()",
+      "prefs.edit { putStringSet(KEY, names) }",
+      "prefs.edit(commit = true) { putString(KEY, name) }",
+    ]) assert.ok(writes(text), text);
+    for (const text of [
+      "Bundle().apply { putString(KEY, name) }",
+      "bundle.putBoolean(KEY, true)",
+      "intent.putExtra(KEY, name)",
+      "preferences.edit().remove(name).apply()",
+      "address.edit(next)",
+    ]) assert.ok(!writes(text), text);
+    const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/android/app/src/main/*.kt"], { encoding: "utf8" }).stdout.split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.deepEqual(files.filter((path) => writes(readFileSync(REPO + path, "utf8"))).sort(), allowed, "keep a setting in CoreStore; a listed file that stops writing leaves the list");
+  });
+  test("every load WebTab starts goes through requested(_:), so a Stop pressed before it starts can be held", () => {
+    const unheld = (text) => count(scanFile(text, "swift").code, /(?<!requested\(\s*)(?:\b(?:view|webView)|\$0)[?!]?\s*\.\s*(?:load\w*|reload\w*|goBack|goForward|go)\s*\(/g);
+    assert.equal(unheld("view.load(request)\nwebView?.reload()\nwebView!.goBack()\nview\n  .go(to: item)\nwebView.loadHTMLString(html, baseURL: nil)\nafterHistoryRepair { $0.reload() }"), 6);
+    assert.equal(unheld("requested(view.load(request))\nrequested(webView?.goBack())\nself?.requested($0.reload())\ntab.reload()\nwebView.stopLoading()"), 0);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebTab*.swift"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.length > 3);
+    assert.deepEqual(files.filter((path) => unheld(readFileSync(REPO + path, "utf8").replace("webView.go(to: unreached)", ""))), [], "wrap the load in requested(_:); only the history repair, which is refused, skips it");
+  });
+  test("every Android text field a person can reach in Incognito tells the keyboard not to learn (#14184)", () => {
+    const fields = /(?<![\w.])(?:Basic|Outlined|Decorated)?TextField\s*\(/g;
+    const bare = (text) => {
+      const { code } = scanFile(text, "kotlin");
+      const covered = [];
+      for (const { index } of code.matchAll(/(?<!fun )\bNoPersonalizedLearning\s*\([^)]*\)\s*\{/g)) {
+        let at = code.indexOf("{", index);
+        const start = at;
+        for (let depth = 0; at < code.length; at++) {
+          if (code[at] === "{") depth++;
+          if (code[at] === "}" && !--depth) break;
+        }
+        covered.push([start, at]);
+      }
+      return [...code.matchAll(fields)].filter(({ index }) => !covered.some(([start, end]) => index > start && index < end)).length;
+    };
+    assert.equal(bare("BasicTextField(a)\nOutlinedTextField (b)\nNoPersonalizedLearning(on) { Box { BasicTextField(c) } }\nTextField(d)"), 3);
+    assert.equal(bare("NoPersonalizedLearning(on) { OutlinedTextField(a) }\nval x: TextFieldValue = y"), 0);
+    const settings = ["AirTrafficPane", "CustomSiteSearchesPane", "FilterListSettings", "SettingsHome"];
+    const wrappedByCaller = ["AddressField"];
+    const allowed = ["sync/SyncSettings", ...[...settings, ...wrappedByCaller].map((name) => `ui/${name}`)].map((name) => `apps/android/app/src/main/kotlin/com/ardia/android/${name}.kt`);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/android/app/src/main/*.kt"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.length > 50);
+    assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))).sort(), allowed.sort(), "wrap the field in NoPersonalizedLearning(incognito); a listed file that no longer needs it leaves the list");
+  });
+  test("Swift tests open their UserDefaults with ScratchDefaults, because a named suite leaves a plist in ~/Library/Preferences", () => {
+    const named = (text) => count(scanFile(text, "swift").code, /(?:\bUserDefaults|\.\s*init)\s*\(\s*suiteName\s*:/g);
+    assert.equal(named('let a = UserDefaults(suiteName: name)\nlet b = UserDefaults\n  .init(\n    suiteName : "b")\nlet c = names.map(UserDefaults.init(suiteName:))\nlet d: UserDefaults? = .init(suiteName: name)\n'), 4);
+    assert.equal(named('let a = ScratchDefaults()\nlet b = UserDefaults.standard\nlet c = ShareRecentsStore(suiteName: name)\nlet d = "UserDefaults(suiteName: name)"\n'), 0);
+    const helper = "apps/iphone/ArdiaUI/Tests/ArdiaTestSupport/ScratchDefaults.swift";
+    const inTests = (path) => /^(?:apps|packages)\/(?:.+\/)?[Tt]ests\/.+\.swift$/.test(path) && path !== helper;
+    assert.ok(inTests("packages/hello/Tests/HelloTests/HelloTests.swift"));
+    assert.ok(inTests("packages/hello/tests/HelloTests.swift"));
+    assert.ok(!inTests("apps/hello/Sources/Hello/HelloStore.swift"));
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/*.swift", "packages/*.swift"]).toString().split("\0").filter((path) => inTests(path) && existsSync(REPO + path));
+    assert.ok(files.length > 5);
+    assert.deepEqual(files.filter((path) => named(readFileSync(REPO + path, "utf8"))).map((path) => `${path}: use ScratchDefaults from ArdiaTestSupport`), []);
+  });
+  test("the phone apps take sync health from the sync call's own result, because its events arrive late (#15490)", () => {
+    const listens = (text) => /(?:\.sync|\bCoreEvent\.Sync)(?:StatusChanged|NeedsAttention)\b/.test(text);
+    for (const text of ["case .syncStatusChanged(let status, _, let pending):", "case .syncNeedsAttention(.chainMissing): break", "is CoreEvent.SyncStatusChanged -> Unit"]) assert.ok(listens(text), text);
+    for (const text of ["case .syncViewChanged: nil", "let attention: SyncAttention", "is CoreEvent.TabsChanged -> Unit"]) assert.ok(!listens(text), text);
+    const files = git(["ls-files", "-z", "--", "apps/iphone/*/Sources/*.swift", "apps/iphone/App/*.swift", "apps/android/app/src/main/*.kt"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.some((path) => path.endsWith("/SyncCoordinator.swift")) && files.some((path) => path.endsWith("/AndroidSync.kt")));
+    assert.deepEqual(files.filter((path) => listens(readFileSync(REPO + path, "utf8"))), ["apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/CoreMapping.swift"], "set sync health in runCycle, from what cycle() returned");
+  });
+  test("AGENTS.md stays small, because every agent session loads all of it", () => {
+    const bytes = readFileSync(REPO + "AGENTS.md").length;
+    assert.ok(bytes <= 12_500, `AGENTS.md is ${bytes} bytes and may have 12500. Keep only rules that apply to every change, and move detail to the guide for its area (.agents/guides/)`);
   });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);
+  });
+  test("something names every script, so a script nothing runs or documents is deleted or written down", () => {
+    const sample = {
+      "scripts/called.sh": "",
+      "scripts/imported_helper.py": "",
+      "scripts/runner.py": "from imported_helper import go\n",
+      "scripts/documented.mjs": "",
+      "scripts/orphan.mjs": "usage: node scripts/orphan.mjs\n",
+      "scripts/orphan.test.sh": "",
+      "scripts/linux/test_runner.py": "import runner\n",
+      "scripts/gpui-invariants/one.mjs": "",
+      ".github/workflows/a.yml": "run: scripts/called.sh\n",
+      "spec/a.md": "`scripts/documented.mjs`, and not-orphan.mjs or orphan.mjs-old\n",
+    };
+    const unusedIn = (files) => unusedScripts(Object.keys(files), (path) => files[path]);
+    assert.deepEqual(unusedIn(sample), ["scripts/orphan.mjs"]);
+    assert.deepEqual(unusedIn({ ...sample, "README.md": "Run `scripts/orphan.mjs`." }), []);
+    assert.deepEqual(unusedIn({ ...sample, "spec/a.md": "" }), ["scripts/documented.mjs", "scripts/orphan.mjs"]);
+    const twins = { "scripts/a/tool.sh": "usage: tool.sh, or scripts/a/tool.sh\n", "scripts/b/tool.sh": "" };
+    const twinsWith = (path, text) => unusedIn({ ...twins, [path]: text });
+    assert.deepEqual(twinsWith("README.md", "Run `scripts/a/tool.sh`."), ["scripts/b/tool.sh"], "a path names one of two scripts that share a file name");
+    assert.deepEqual(twinsWith("README.md", "Run a/tool.sh, not other/tool.sh."), ["scripts/b/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/b/run.test.sh", "./tool.sh; tool.sh"), ["scripts/a/tool.sh"], "a script's neighbour comes first");
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$here/../b/tool.sh"'), ["scripts/a/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$root/scripts/a/tool.sh"'), ["scripts/b/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$here/tool.sh"'), [], "a folder known only at run time could be either");
+    const files = [...new Set(git(["ls-files", "-z"]).toString().split("\0"))].filter((path) => path && existsSync(REPO + path) && lstatSync(REPO + path).isFile());
+    assert.deepEqual(unusedScripts(files, (path) => readFileSync(REPO + path, "utf8")), [], "nothing in the repository names these: delete them, or say in a guide or README when to run them");
+  });
+  test("job logs are fetched with --allow-escape-sequences, because gh api prints nothing for a log with colours (#18988)", () => {
+    const silent = (line) => /actions\/jobs\/[^\s"'`]*\/logs\b/.test(line) && !line.includes("--allow-escape-sequences");
+    assert.ok(silent("gh api repos/o/r/actions/jobs/$id/logs 2>/dev/null"));
+    assert.ok(!silent("gh api --allow-escape-sequences repos/o/r/actions/jobs/$id/logs"));
+    const kept = /(?:\.test|-fixtures)\.mjs$/;
+    const paths = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts", ".github", ".agents", "tools", "spec", "AGENTS.md"]).toString().split("\0");
+    const files = [...new Set(paths)].filter((path) => path && !kept.test(path) && existsSync(REPO + path) && lstatSync(REPO + path).isFile());
+    const found = files.flatMap((path) => readFileSync(REPO + path, "utf8").split("\n").flatMap((line, at) => (silent(line) ? [`${path}:${at + 1}`] : [])));
+    assert.deepEqual(found, [], "read a job log with scripts/agent/ci-status --job-log <job>");
+  });
+  test("NOTICE names existing repository paths, a wrapped one included", () => {
+    const asDoc = (text) => ["NOTICE", text.replaceAll("`", "").replace(/\/\n\s+(\S+)/g, "/$1\n").replace(/^.+$/gm, "`$&`")];
+    assert.deepEqual(deadAgentDocPaths(REPO, [asDoc("- Kept (MIT, see third_party/bangs/LICENSE), and gone: apps/gone/\n  notices.json, https://example.com/apps/x")]), ["NOTICE:1 -> apps/gone/notices.json"]);
+    assert.deepEqual(deadAgentDocPaths(REPO, [asDoc(readFileSync(REPO + "NOTICE", "utf8"))]), [], "Point NOTICE at where each file moved, and restore any licence text that went with it");
+  });
+  test("an iPhone tab stops a page that hasn't shown before it steps Back or Forward (#15876)", () => {
+    const bare = (text) => count(scanFile(text, "swift").code, /(?<!stopUnshownPage\(ifCanStep: \$0\.canGoBack\)\s*(?:self\?\.requested\(\s*)?)\$0\s*\.\s*goBack\s*\(|(?<!stopUnshownPage\(ifCanStep: \$0\.canGoForward\)\s*(?:self\?\.requested\(\s*)?)\$0\s*\.\s*goForward\s*\(/g);
+    assert.equal(bare("afterHistoryRepair { $0.goBack() }\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\n$0.goBack()\n$0\n  .goForward()"), 3);
+    assert.equal(bare("self?.stopUnshownPage(ifCanStep: $0.canGoBack)\n$0.goBack()\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\nself?.requested($0.goForward())\ntab.goBack()"), 0);
+    assert.equal(bare("afterHistoryRepair { [weak self] in self?.requested($0.goBack()) }"), 1);
+    const files = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources", "apps/iphone/ArdiaRuntime/Sources"]).toString().split("\0").filter((path) => path.endsWith(".swift"));
+    assert.ok(files.length > 100);
+    assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))), [], "call stopUnshownPage(ifCanStep:) first, as WebTab.goBack() does");
+  });
+  test("iPhone test suites that serve pages share a few turns, and clearing website data runs alone (#17283)", () => {
+    const clears = /\b(?:forgetStoredBrowsing|removeData)\b/, serves = /\b(?:\w*Server\(\)|NWListener|loadHTMLString|loadSimulatedRequest)/;
+    const unmarked = (text) => scanFile(text, "swift").code.split(/^(?=@Suite\b)/m).filter((suite) => {
+      const marks = suite.split(/\b(?:struct|class|actor|enum)\b/, 1)[0];
+      return marks.startsWith("@Suite") && (clears.test(suite) ? !marks.includes(".clearsWebsiteData") : serves.test(suite) && !marks.includes(".loadsPages"));
+    }).length;
+    assert.equal(unmarked('@Suite("a", .loadsPages)\nstruct A { let s = SiteServer() }\n@Suite("b")\nstruct B { let c = 1 }\n@Suite("c", .clearsWebsiteData)\nstruct C { func d() { forgetStoredBrowsing() } }'), 0);
+    assert.equal(unmarked('final class FileServer { let l: NWListener }\n@Suite("a")\nstruct A { let s = FileServer() }\n@Suite("b", .loadsPages)\nstruct B { func d() { forgetStoredBrowsing() } }'), 2);
+    assert.equal(unmarked('@Suite(\n  "a struct of pages",\n  .loadsPages\n)\nstruct A { let s = SiteServer() }\n@Suite(\n  .clearsWebsiteData\n)\n@MainActor\nstruct B { func d() { forgetStoredBrowsing() } }'), 0);
+    assert.equal(unmarked('@Suite(\n  "a"\n)\nstruct A { let s = SiteServer(), t = x.loadsPages }\n@Suite(\n  .loadsPages\n)\nstruct B { func d() { forgetStoredBrowsing() } }'), 2);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/iphone/ArdiaRuntime/Tests"]).toString().split("\0").filter((path) => path.endsWith("Tests.swift") && existsSync(REPO + path));
+    assert.ok(files.length > 20);
+    assert.deepEqual(files.filter((path) => unmarked(readFileSync(REPO + path, "utf8"))), [], "add .loadsPages or .clearsWebsiteData to the suite: clearing website data hangs a Back in another suite, and many page suites at once run into their time limits");
+  });
+  test("the iPhone's Talk to Me notices are for the PhononCore release every iPhone package pins", () => {
+    const { revision, version } = JSON.parse(readFileSync(REPO + "apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json", "utf8"));
+    const resolved = git(["ls-files", "-z", "--", "apps/iphone/**/Package.resolved"]).toString().split("\0").filter(Boolean);
+    const pins = resolved.map((path) => {
+      const state = JSON.parse(readFileSync(REPO + path, "utf8")).pins.find(({ identity }) => identity === "xn-ptts")?.state;
+      return `${path}: ${state?.version} ${state?.revision}`;
+    });
+    const exact = /xn-ptts\.git", exact: "([^"]+)"/.exec(readFileSync(REPO + "apps/iphone/ArdiaUI/Package.swift", "utf8"))?.[1];
+    assert.ok(resolved.includes("apps/iphone/ArdiaUI/Package.resolved"));
+    assert.deepEqual([`apps/iphone/ArdiaUI/Package.swift: ${exact} ${revision}`, ...pins].filter((pin) => !pin.endsWith(`: ${version} ${revision}`)), [], `The notices are for ${version} ${revision}: run scripts/phonon/phonon-notices-ios`);
   });
   test("conventions hold, except what the baseline lists", (t) => {
     const baseline = JSON.parse(readFileSync(REPO + BASELINE_PATH, "utf8"));

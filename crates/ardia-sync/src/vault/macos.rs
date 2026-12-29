@@ -1,14 +1,16 @@
 use super::Ubiquity;
+use super::requests::Requests;
 use objc2::msg_send;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub(super) fn replacement_folder(text: &str) -> Option<PathBuf> {
     const ITEM_REPLACEMENT_DIRECTORY: usize = 99;
     const USER_DOMAIN_MASK: usize = 1;
-    objc2::rc::autoreleasepool(|_| {
+    autoreleasepool(|_| {
         let url = NSURL::fileURLWithPath(&NSString::from_str(text));
         let manager = NSFileManager::defaultManager();
         let mut problem: *mut objc2_foundation::NSError = std::ptr::null_mut();
@@ -21,10 +23,28 @@ pub(super) fn replacement_folder(text: &str) -> Option<PathBuf> {
     })
 }
 
-pub struct ICloudFolders;
+#[derive(Default)]
+pub struct ICloudFolders {
+    requests: Requests,
+}
 
 impl Ubiquity for ICloudFolders {
     fn downloading(&self, path: &Path) -> bool {
+        let waits = waits_for_download(path);
+        if !waits {
+            self.requests.arrived(path);
+        }
+        waits
+    }
+
+    fn start_download(&self, path: &Path) {
+        self.requests
+            .ask(path, Instant::now(), || request_download(path));
+    }
+}
+
+fn waits_for_download(path: &Path) -> bool {
+    autoreleasepool(|_| {
         let Some(text) = path.to_str() else {
             return false;
         };
@@ -39,17 +59,21 @@ impl Ubiquity for ICloudFolders {
             .and_then(|v| v.downcast::<NSString>().ok())
             .map(|s| s.to_string());
         status.is_some_and(|s| s != "NSURLUbiquitousItemDownloadingStatusCurrent")
-    }
+    })
+}
 
-    fn start_download(&self, path: &Path) {
-        let Some(text) = path.to_str() else { return };
+fn request_download(path: &Path) -> bool {
+    autoreleasepool(|_| {
+        let Some(text) = path.to_str() else {
+            return false;
+        };
         let url = NSURL::fileURLWithPath(&NSString::from_str(text));
         let manager = NSFileManager::defaultManager();
         let mut problem: *mut objc2_foundation::NSError = std::ptr::null_mut();
-        let _: bool = unsafe {
+        unsafe {
             msg_send![&*manager, startDownloadingUbiquitousItemAtURL: &*url, error: &mut problem]
-        };
-    }
+        }
+    })
 }
 
 fn resource(url: &NSURL, key: &str) -> Option<Retained<AnyObject>> {

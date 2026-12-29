@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::scale::px;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
+use ardia_state::windows::Popover;
 use ardia_state::{BrowserState, TabId};
 use gpui::{
     Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, Render,
@@ -17,6 +18,7 @@ use crate::primitives::favicon::{Favicon, FaviconInker, render_favicon, resolve_
 use crate::primitives::text_input::TextInput;
 use crate::sidebar::model::Sections;
 use crate::window::layout::ChromeLayout;
+pub use crate::window::outside_drop::OutsideDrop;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChromeUi {
@@ -24,8 +26,15 @@ pub struct ChromeUi {
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
     pub url_hover: bool,
+    pub toolbar_url_hover: Option<TabId>,
+    pub toolbar_popover: Option<(
+        TabId,
+        Popover,
+        crate::window::hover_hold::ToolbarPopoverAnchor,
+    )>,
     pub url_buttons_hover: bool,
     pub zoom_bubble: bool,
+    pub zoom_pane: Option<TabId>,
     pub overlay_closed_epoch: u64,
     pub edge: bool,
     pub peek_hover: bool,
@@ -53,8 +62,11 @@ impl ChromeUi {
             menu,
             rename,
             url_hover,
+            toolbar_url_hover,
+            toolbar_popover,
             url_buttons_hover,
             zoom_bubble,
+            zoom_pane,
             overlay_closed_epoch,
             edge,
             peek_hover,
@@ -73,8 +85,11 @@ impl ChromeUi {
             && *menu == other.menu
             && *rename == other.rename
             && *url_hover == other.url_hover
+            && *toolbar_url_hover == other.toolbar_url_hover
+            && *toolbar_popover == other.toolbar_popover
             && *url_buttons_hover == other.url_buttons_hover
             && *zoom_bubble == other.zoom_bubble
+            && *zoom_pane == other.zoom_pane
             && *overlay_closed_epoch == other.overlay_closed_epoch
             && *edge == other.edge
             && *peek_hover == other.peek_hover
@@ -122,7 +137,7 @@ pub struct Chrome<'a> {
     pub active: Option<&'a Arc<Tab>>,
     pub rename_input: &'a Entity<TextInput>,
     pub sections: &'a std::rc::Rc<Sections>,
-    pub toast_focus: Option<&'a [gpui::FocusHandle; 2]>,
+    pub toast_focus: Option<&'a crate::popovers::toast::ToastFocus>,
 }
 
 impl<'a> Chrome<'a> {
@@ -350,7 +365,14 @@ fn pinned_line(url: &str) -> String {
 }
 
 impl TabHoverCard {
-    pub fn new(tab: &Tab, favicon: Favicon, icon_side: f32, full_url: bool, p: &Palette) -> Self {
+    pub fn new(
+        tab: &Tab,
+        favicon: Favicon,
+        icon_side: f32,
+        full_url: bool,
+        p: &Palette,
+        state: &BrowserState,
+    ) -> Self {
         TabHoverCard {
             title: tab_title(tab),
             away: crate::sidebar::away_title::away_title(tab),
@@ -360,7 +382,8 @@ impl TabHoverCard {
                 .flatten()
                 .map(pinned_line),
             full_url,
-            sleeping: tab.page.is_asleep(),
+            sleeping: tab.page.is_asleep()
+                && ardia_state::pin_share::is_page_unloaded(state, &tab.id),
             favicon,
             icon_side,
             p: *p,
@@ -480,6 +503,7 @@ impl TabHoverCard {
                             crate::primitives::a11y::Role::Group,
                             "Web content has been discarded",
                         )
+                        .debug_selector(|| "hover-card-reload-row".into())
                         .mt(px(SPACE_XS))
                         .flex()
                         .items_center()
@@ -498,8 +522,12 @@ impl TabHoverCard {
                         )
                         .child(
                             div()
+                                .debug_selector(|| "hover-card-reload".into())
+                                .flex_1()
+                                .min_w_0()
                                 .text_size(px(crate::primitives::tokens::type_size::caption()))
                                 .text_color(detail)
+                                .truncate()
                                 .child(crate::i18n::t("This tab needs to reload")),
                         ),
                 )
@@ -512,14 +540,17 @@ mod tests {
     use super::*;
     use ardia_state::{ProfileId, WindowId};
 
-    fn palette() -> Palette {
-        let state = BrowserState::from_session(
+    fn fresh_state() -> BrowserState {
+        BrowserState::from_session(
             ardia_state::persistence::session::SessionData::fresh(
                 ardia_state::persistence::session::LoadOptions::default(),
             ),
             0,
-        );
-        Look::new(&state, "missing", gpui::WindowAppearance::Light).p
+        )
+    }
+
+    fn palette() -> Palette {
+        Look::new(&fresh_state(), "missing", gpui::WindowAppearance::Light).p
     }
 
     fn read(
@@ -560,8 +591,11 @@ mod tests {
             if asleep {
                 tab.page.kind = ardia_state::model::PageKind::Asleep;
             }
+            let mut state = fresh_state();
+            std::sync::Arc::make_mut(&mut state.tabs)
+                .insert(tab.id.clone(), std::sync::Arc::new(tab.clone()));
             for full_url in [false, true] {
-                let stock = TabHoverCard::new(&tab, Favicon::NewTab, 16.0, full_url, &p);
+                let stock = TabHoverCard::new(&tab, Favicon::NewTab, 16.0, full_url, &p, &state);
                 let plain = TabHoverCard::of_page(
                     CardPage {
                         url,
@@ -577,6 +611,51 @@ mod tests {
                 assert_eq!(read(&plain), read(&stock), "{url} from {home:?}");
             }
         }
+    }
+
+    struct SleepingCard(Palette);
+
+    impl gpui::Render for SleepingCard {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            TabHoverCard::of_page(
+                CardPage {
+                    url: "https://chatgpt.com/",
+                    title: "ChatGPT".into(),
+                    home_url: None,
+                    sleeping: true,
+                },
+                Favicon::NewTab,
+                16.0,
+                false,
+                &self.0,
+            )
+            .body()
+        }
+    }
+
+    #[gpui::test]
+    fn the_reload_line_fills_its_row_on_one_line(cx: &mut gpui::TestAppContext) {
+        crate::scale::for_each_test_scale(|scale| {
+            let p = palette();
+            let (_, v) = cx.add_window_view(|_, _| SleepingCard(p));
+            v.run_until_parked();
+            let row = v.debug_bounds("hover-card-reload-row").expect("reload row");
+            let line = v.debug_bounds("hover-card-reload").expect("reload line");
+            assert_eq!(
+                line.right(),
+                row.right(),
+                "the line ends with its row at {scale}"
+            );
+            assert!(
+                line.size.height < px(2.0 * crate::primitives::tokens::type_size::caption()),
+                "the line stays one line high at {scale}: {:?}",
+                line.size
+            );
+        });
     }
 }
 

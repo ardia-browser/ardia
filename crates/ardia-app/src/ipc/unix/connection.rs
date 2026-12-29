@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{IDLE_TIMEOUT, Open};
-use crate::control_doorbell::{Grant, refusal_line};
+use crate::control_doorbell::Grant;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::ipc::wire::{self, REQUESTS, answer_wire_parsed_with, read_line, reply};
@@ -51,10 +51,10 @@ fn admit_peer(
     let coordinator = coordinator.upgrade()?;
     match coordinator.admit_control_peer(connection, stream, stop) {
         Ok(grant) => Some(grant),
-        Err(outcome) => {
-            if let Some(outcome) = outcome {
+        Err(refused) => {
+            if let Some(refused) = refused {
                 let mut writer = stream;
-                let _ = writeln!(writer, "{}", refusal_line(outcome));
+                let _ = writeln!(writer, "{}", refused.line());
             }
             None
         }
@@ -245,12 +245,11 @@ impl Replier {
     ) -> bool {
         let _counting = crate::counted::carried().enter();
         let peer_state = || match peer {
-            Some(stream) if crate::control_doorbell::peer_left(stream) => {
-                if crate::control_doorbell::peer_hung_up(stream) {
-                    wire::Peer::Gone
-                } else {
-                    wire::Peer::DoneWriting
-                }
+            Some(stream)
+                if crate::control_doorbell::peer_left(stream)
+                    && crate::control_doorbell::peer_hung_up(stream) =>
+            {
+                wire::Peer::Gone
             }
             _ => wire::Peer::Here,
         };

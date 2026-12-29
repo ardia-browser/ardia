@@ -832,6 +832,7 @@
   "bookmarksImportDismissed": false,
   "copyUrlHintsShown": 0,
   "borderlessMode": false,
+  "roundedCorners": false,
   "busyTabWarnings": true,
   "cleanUpInactiveTabsAfterMinutes": null,
   "cliControl": true,
@@ -839,6 +840,7 @@
   "closedTopAppTiles": true,
   "cmdClickCreatesTabGroup": false,
   "commandBarHistory": true,
+  "commandBarSwitchToTab": true,
   "commandBarPlacement": "field",
   "commandBarShowPinned": null,
   "commandBarStart": {},
@@ -871,6 +873,7 @@
   "launchActions": [],
   "littleArdiaOpensNewTabLinks": true,
   "littleArdiaShortcutFromAnyApp": false,
+  "littleArdiaStaysOnTop": true,
   "littleArdiaSize": [
    900,
    640

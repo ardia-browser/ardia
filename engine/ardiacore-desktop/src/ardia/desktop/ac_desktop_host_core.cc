@@ -3,7 +3,11 @@
 #include <memory>
 #include <utility>
 
+#include "ardia/core/ac_content_hooks.h"
+#include "ardia/core/ac_host_visibility.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_extension_requests.h"
+#include "ardia/desktop/ac_desktop_page_in_use.h"
 #include "ardia/desktop/ac_desktop_paths.h"
 #include "base/auto_reset.h"
 #include "base/functional/bind.h"
@@ -12,6 +16,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -27,8 +32,11 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/common/pref_names.h"
+#include "components/javascript_dialogs/app_modal_dialog_queue.h"
+#include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
 #include "components/prefs/pref_service.h"
+#include "components/sessions/content/content_live_tab.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/browser_context.h"
@@ -37,6 +45,8 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
@@ -44,9 +54,103 @@
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 
+extern void (*g_ardia_new_tab_navigation)(content::WebContents* contents,
+                                          bool user_gesture);
+
 namespace ardia::desktop {
 
-DesktopHostCore::DesktopHostCore() = default;
+namespace {
+
+class OpenedByUser : public content::WebContentsUserData<OpenedByUser> {
+ public:
+  static void Note(content::WebContents* contents, bool user_gesture) {
+    if (user_gesture) {
+      CreateForWebContents(contents);
+    } else {
+      contents->RemoveUserData(UserDataKey());
+    }
+  }
+
+ private:
+  friend class content::WebContentsUserData<OpenedByUser>;
+  explicit OpenedByUser(content::WebContents* contents)
+      : content::WebContentsUserData<OpenedByUser>(*contents) {}
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(OpenedByUser);
+
+}
+
+class CommittedQuitWatch::AnswerCounter : public content::WebContentsObserver {
+ public:
+  AnswerCounter(content::WebContents* contents, uint64_t* answered)
+      : content::WebContentsObserver(contents), answered_(answered) {}
+
+  void BeforeUnloadFired(bool proceed) override { ++*answered_; }
+
+ private:
+  raw_ptr<uint64_t> answered_;
+};
+
+CommittedQuitWatch::CommittedQuitWatch() {
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [this](BrowserWindowInterface* browser) {
+        TabStripModel* tabs = browser ? browser->GetTabStripModel() : nullptr;
+        for (int index = 0; tabs && index < tabs->count(); ++index) {
+          counters_.push_back(std::make_unique<AnswerCounter>(
+              tabs->GetWebContentsAt(index), &answered_));
+        }
+        return true;
+      });
+}
+
+CommittedQuitWatch::~CommittedQuitWatch() = default;
+
+CommittedQuitState CommittedQuitWatch::Read(
+    bool host_asks_about_downloads) const {
+  CommittedQuitState state;
+  state.answered = answered_;
+  state.dialog_waiting =
+      javascript_dialogs::AppModalDialogQueue::GetInstance()
+          ->HasActiveDialog() ||
+      NativeDownloadsPromptMayWait(
+          host_asks_about_downloads,
+          DownloadCoreService::BlockingShutdownCountAllProfiles());
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [&state](BrowserWindowInterface* browser) {
+        ++state.open;
+        TabStripModel* tabs = browser ? browser->GetTabStripModel() : nullptr;
+        for (int index = 0; tabs && index < tabs->count(); ++index) {
+          ++state.open;
+          javascript_dialogs::TabModalDialogManager* dialogs =
+              javascript_dialogs::TabModalDialogManager::FromWebContents(
+                  tabs->GetWebContentsAt(index));
+          state.dialog_waiting = state.dialog_waiting ||
+                                 (dialogs && dialogs->HasDialogOrPendingDialog());
+        }
+        return true;
+      });
+  return state;
+}
+
+namespace {
+
+bool LiveTabInAutomationWindow(sessions::LiveTab* live_tab, SessionID*) {
+  return live_tab &&
+         ardiacore::InAutomationWindow(
+             &static_cast<sessions::ContentLiveTab*>(live_tab)->GetWebContents());
+}
+
+}
+
+void SkipAutomationTabsInTabRestore() {
+  g_ardia_live_tab_skips_restore = &LiveTabInAutomationWindow;
+}
+
+DesktopHostCore::DesktopHostCore() {
+  g_ardia_new_tab_navigation = &OpenedByUser::Note;
+}
 DesktopHostCore::~DesktopHostCore() = default;
 
 base::AutoReset<bool> DesktopHostCore::ScopedCreatingTab() {
@@ -95,6 +199,10 @@ void DesktopHostCore::TabDestroyed(DesktopTabObserver* observer) {
 
 Browser* DesktopHostCore::CreateHostedBrowser(Profile* profile,
                                               TabStripModelObserver* observer) {
+  if (GetBrowserWindowCreationStatusForProfile(*profile) !=
+      BrowserWindowInterface::CreationStatus::kOk) {
+    return nullptr;
+  }
   profile->GetPrefs()->SetBoolean(prefs::kDownloadBubblePartialViewEnabled,
                                   false);
   Browser* browser = nullptr;
@@ -418,6 +526,7 @@ base::DictValue DesktopHostCore::CloseTab(
       std::move(hide_if_shown).Run(browser);
     }
     tabs_.erase(key);
+    EndExtensionPopupOfClosedTab(key);
     if (observer) {
       observer->ReleaseKey();
     }
@@ -439,6 +548,7 @@ base::DictValue DesktopHostCore::CloseTab(
       std::move(hide_if_shown).Run(browser);
     }
     tabs_.erase(key);
+    EndExtensionPopupOfClosedTab(key);
     if (observer) {
       observer->set_closed_by_host();
       observer->ReleaseKey();
@@ -516,6 +626,7 @@ void DesktopHostCore::ForceCloseBrowser(Browser* browser) {
       if (tab != tabs_.end() && tab->second == contents) {
         tabs_.erase(tab);
       }
+      EndExtensionPopupOfClosedTab(observer->key());
       observer->ReleaseKey();
     }
   }
@@ -531,6 +642,7 @@ DesktopOpenedTab DesktopHostCore::BuildOpenedTab(
     bool foreground,
     uint64_t parent,
     const std::string& profile_name) {
+  WatchPostedDocuments(contents);
   DesktopOpenedTab opened;
   opened.foreign = foreign_.contains(browser);
   const bool offered = opening_.browser == browser;
@@ -567,6 +679,8 @@ DesktopOpenedTab DesktopHostCore::BuildOpenedTab(
   opened.payload.Set("opener", opened.opener_key);
   opened.payload.Set("parent", base::NumberToString(parent));
   opened.payload.Set("fromClick", false);
+  opened.payload.Set("userGesture",
+                     OpenedByUser::FromWebContents(contents) != nullptr);
   return opened;
 }
 
@@ -690,8 +804,13 @@ bool DesktopHostCore::HandleBrowserCreated(BrowserWindowInterface* browser,
     popup_browsers_.insert(static_cast<Browser*>(browser));
     return false;
   }
-  if (creating_browser_ ||
-      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+  if (creating_browser_) {
+    return false;
+  }
+  if (browser->GetType() == BrowserWindowInterface::TYPE_APP && observer) {
+    browser->GetTabStripModel()->AddObserver(observer);
+  }
+  if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
     return false;
   }
   Browser* foreign = static_cast<Browser*>(browser);
@@ -706,6 +825,31 @@ void DesktopHostCore::HandleBrowserClosed(BrowserWindowInterface* browser) {
   Browser* closed = static_cast<Browser*>(browser);
   foreign_.erase(closed);
   popup_browsers_.erase(closed);
+}
+
+void DesktopHostCore::ReleaseTabsInApp(
+    TabStripModel* model,
+    base::RepeatingCallback<void(content::WebContents*, const std::string&)>
+        let_go) {
+  for (int index = 0; model && index < model->count(); ++index) {
+    content::WebContents* contents = model->GetWebContentsAt(index);
+    DesktopTabObserver* observer =
+        DesktopTabObserver::FromWebContents(contents);
+    Browser* app = BrowserOf(contents);
+    if (!observer || observer->key().empty() || !app ||
+        app->GetType() != BrowserWindowInterface::TYPE_APP) {
+      continue;
+    }
+    const std::string key = observer->key();
+    if (FindTab(key) != contents) {
+      continue;
+    }
+    tabs_.erase(key);
+    offers_.erase(DesktopTabObserver::TabIdOf(contents));
+    ardiacore::ForgetTabShownByHost(contents);
+    observer->ReleaseKey(true);
+    let_go.Run(contents, key);
+  }
 }
 
 void DesktopHostCore::HandleTabRemoved(

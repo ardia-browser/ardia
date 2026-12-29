@@ -24,6 +24,7 @@ pub mod permissions;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
 pub mod plugin_bridge;
+pub mod restricted_port;
 pub mod retiring;
 pub mod services;
 pub mod site_answers;
@@ -64,10 +65,17 @@ pub struct WebKitNavigation {
     pub theme_color: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewTabClick {
+    pub keys: u8,
+    pub seq: u64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum WebKitEvent {
     Navigation(WebKitNavigation),
     Progress(f64),
+    HistoryRestored(Vec<String>),
     Committed {
         url: String,
         finished_pending: bool,
@@ -88,6 +96,7 @@ pub enum WebKitEvent {
         held: String,
         url: String,
         background: bool,
+        click: Option<NewTabClick>,
     },
     OpenUrl {
         url: String,

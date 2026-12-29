@@ -1,4 +1,8 @@
 {
-  "version": "0.2.53-nightly.1",
-  "hash": "sha256-wV4mIxEBK/2CA2cYDM2ylMmRqLBYdXJMgJqYGFgRkWA="
+  "version": "0.2.53",
+  "hash": "sha256-1944bdIwe3tQ7J9yBwx21yuGcF1dnwBlFDqJ8e+y69k=",
+  "arm64": {
+    "version": "0.2.53",
+    "hash": "sha256-sDvj4FhHfuibNDxANqrdJPm7JT4p8NY6ojEToAZpxzE="
+  }
 }

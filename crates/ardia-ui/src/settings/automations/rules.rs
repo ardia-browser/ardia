@@ -9,11 +9,12 @@ use ardia_state::link_routing::{
 };
 use ardia_state::{Action, ProfileId, RuleId};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
+    AnyElement, Context, IntoElement, MouseButton, ParentElement, SharedString, Styled, Window,
+    div, prelude::*,
 };
 
 use crate::msg::Msg;
-use crate::primitives::controls::{ButtonKind, IconButton, PushButton, Toggle};
+use crate::primitives::controls::{ButtonKind, IconButton, PushButton, SWITCH_HIT_SLOP, Toggle};
 use crate::primitives::icons::Icon;
 use crate::primitives::pop_up_menu::PopUpChoice;
 use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
@@ -23,6 +24,7 @@ use crate::scale::px;
 use crate::settings::SettingsWindowView;
 
 use super::parts::{Choice, RowSpec, anchored_menu, command, field, sheet_popup};
+use super::rule_order;
 use super::{Field, text};
 use crate::primitives::tokens::space;
 
@@ -76,11 +78,11 @@ fn base36(mut value: u128) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-fn config(view: &SettingsWindowView) -> AirTrafficConfig {
+pub(super) fn config(view: &SettingsWindowView) -> AirTrafficConfig {
     (*view.state.air_traffic).clone()
 }
 
-fn store(view: &SettingsWindowView, config: AirTrafficConfig) {
+pub(super) fn store(view: &SettingsWindowView, config: AirTrafficConfig) {
     view.host.dispatch(Action::SetAirTraffic { config });
 }
 
@@ -353,26 +355,6 @@ pub fn set_enabled(view: &SettingsWindowView, argument: &str) {
     }
 }
 
-pub fn moved(config: &AirTrafficConfig, id: &str, up: bool) -> Option<AirTrafficConfig> {
-    let from = config.rules.iter().position(|r| r.id == id)?;
-    let to = if up { from.checked_sub(1)? } else { from + 1 };
-    if to >= config.rules.len() {
-        return None;
-    }
-    let mut next = config.clone();
-    next.rules.swap(from, to);
-    Some(next)
-}
-
-pub fn move_rule(view: &SettingsWindowView, argument: &str) {
-    let Some((id, direction)) = argument.rsplit_once('=') else {
-        return;
-    };
-    if let Some(config) = moved(&config(view), id, direction == "up") {
-        store(view, config);
-    }
-}
-
 pub fn delete(view: &SettingsWindowView, id: &str) {
     let mut config = config(view);
     if config.remove(id) {
@@ -424,6 +406,8 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
             let id = id.clone();
             move || format!("rule-more:{id}")
         })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .cursor_default()
         .child(
             IconButton::new(
                 SharedString::from(format!("rule-more:{id}")),
@@ -457,8 +441,10 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
             .icon(Icon::Trash)
             .after_separator(true),
     ];
-    RowSpec::new(SharedString::from(format!("rule:{id}")))
-        .title_verbatim(rule_title(view, rule))
+    let title = SharedString::from(rule_title(view, rule));
+    let row = RowSpec::new(SharedString::from(format!("rule:{id}")))
+        .icon(rule_order::handle(&p))
+        .title_verbatim(title.clone())
         .description(rule_problem(&view.state, &rule.target))
         .control(
             div()
@@ -466,6 +452,10 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
                     let id = id.clone();
                     move || format!("rule-enabled:{id}")
                 })
+                .p(px(SWITCH_HIT_SLOP))
+                .m(px(-SWITCH_HIT_SLOP))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .cursor_default()
                 .child(
                     Toggle::new(
                         SharedString::from(format!("rule-enabled:{id}")),
@@ -483,7 +473,8 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
                 ),
         )
         .control(anchored_menu(view, &menu, trigger, 160., items))
-        .render(view)
+        .render(view);
+    rule_order::draggable(view, &id, index, title, row)
 }
 
 pub fn app_choices(
@@ -641,7 +632,7 @@ pub fn sheet(view: &SettingsWindowView, sheet: &RuleSheet) -> AnyElement {
         .child(line(
             view,
             "From",
-            sheet_popup(view, "auto:ruleFrom", 180., from_items),
+            sheet_popup(view, ("auto:ruleFrom", "From"), 180., from_items),
         ));
     if sheet.typing {
         dialog = dialog.child(below(field(
@@ -653,7 +644,7 @@ pub fn sheet(view: &SettingsWindowView, sheet: &RuleSheet) -> AnyElement {
     dialog = dialog.child(line(
         view,
         "Links",
-        sheet_popup(view, "auto:ruleKind", 180., kind_items),
+        sheet_popup(view, ("auto:ruleKind", "Links"), 180., kind_items),
     ));
     if sheet.kind != ConditionKind::Any {
         dialog = dialog.child(below(field(
@@ -668,7 +659,7 @@ pub fn sheet(view: &SettingsWindowView, sheet: &RuleSheet) -> AnyElement {
             "Open in",
             sheet_popup(
                 view,
-                "auto:ruleProfile",
+                ("auto:ruleProfile", "Open in"),
                 180.,
                 profile_choices(
                     view,
@@ -682,7 +673,7 @@ pub fn sheet(view: &SettingsWindowView, sheet: &RuleSheet) -> AnyElement {
         .child(line(
             view,
             "As",
-            sheet_popup(view, "auto:ruleOpen", 180., open_items),
+            sheet_popup(view, ("auto:ruleOpen", "As"), 180., open_items),
         ));
     if let (true, Some(profile)) = (sheet.grouped(), sheet.profile.as_ref()) {
         dialog = dialog.child(line(
@@ -690,18 +681,18 @@ pub fn sheet(view: &SettingsWindowView, sheet: &RuleSheet) -> AnyElement {
             "Group",
             sheet_popup(
                 view,
-                "auto:ruleGroup",
+                ("auto:ruleGroup", "Tab group"),
                 180.,
                 group_choices(&view.state, profile, sheet.group.as_deref(), "ruleGroup"),
             ),
         ));
     }
     if let Some(error) = sheet.error.clone() {
-        dialog = dialog.child(
-            crate::primitives::sheets::sheet_note(p.destructive)
-                .debug_selector(|| "rule-error".into())
-                .child(crate::i18n::shared(error.into())),
-        );
+        dialog = dialog.child(crate::primitives::sheets::sheet_message(
+            p.destructive,
+            "rule-error",
+            crate::i18n::shared(error.into()),
+        ));
     }
     let leading = editing.then(|| {
         div()

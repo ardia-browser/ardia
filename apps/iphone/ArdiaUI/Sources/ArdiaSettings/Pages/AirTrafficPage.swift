@@ -55,7 +55,7 @@ struct AirTrafficPage: View {
         .disabled(!store.canAdd)
       } footer: {
         if spaces.isEmpty {
-          Text("Sync with your Mac to send links to its Spaces.")
+          Text("Sync with your computer to send links to its Spaces.")
             .textRole(.tiny)
         }
       }
@@ -160,7 +160,7 @@ struct AirTrafficRuleEditor: View {
             if case .space(let id) = draft.target, !spaces.contains(where: { $0.id == id }) {
               TileLabel(title: String(localized: "Missing Space"), systemImage: "questionmark.square.dashed", tint: SettingsTint.neutral).tag(draft.target)
             }
-            TileLabel(title: String(localized: "Incognito"), systemImage: "eyes", tint: SettingsTint.purple).tag(AirTrafficTarget.incognito)
+            TileLabel(title: String(localized: "Incognito"), systemImage: ArdiaSymbol.eyes, tint: SettingsTint.purple).tag(AirTrafficTarget.incognito)
           }
           .pickerStyle(.inline)
           .labelsHidden()

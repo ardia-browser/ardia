@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 use ardia_engine::{EngineEvent, TabCommand};
 use ardia_state::{TabId, WindowId};
@@ -13,6 +12,12 @@ use crate::coordinator::AppCoordinator;
 #[derive(Debug, Default)]
 pub struct PageOverlayBook {
     pages: HashMap<TabId, PageOverlay>,
+}
+
+fn show_gone(page: &mut PageOverlay, gone: PageGone) {
+    page.gone = Some(gone);
+    page.unresponsive = false;
+    page.status = None;
 }
 
 fn clear_crash(page: &mut PageOverlay) {
@@ -39,6 +44,13 @@ impl PageOverlayBook {
         true
     }
 
+    fn show_link_address(&mut self, tab: &TabId, text: &str, from_bottom: Option<f64>) -> bool {
+        self.edit(tab, |page| {
+            page.status = (!text.is_empty()).then(|| hover_status(text));
+            page.status_at_top = page.status.is_some() && status_at_top(from_bottom);
+        })
+    }
+
     pub fn apply(
         &mut self,
         tab: &TabId,
@@ -47,28 +59,31 @@ impl PageOverlayBook {
         from_bottom: Option<f64>,
     ) -> bool {
         match event {
-            EngineEvent::StatusText { text, .. } => self.edit(tab, |page| {
-                page.status = (!text.is_empty()).then(|| hover_status(text));
-                page.status_at_top = page.status.is_some() && status_at_top(from_bottom);
-            }),
+            EngineEvent::StatusText { text, .. } => self.show_link_address(tab, text, from_bottom),
             EngineEvent::RendererGone { status, .. } if !quitting => self.edit(tab, |page| {
-                page.gone = Some(if status == "launchFailed" {
+                let gone = if status == "launchFailed" {
                     PageGone::LaunchFailed { can_restart: false }
                 } else {
                     PageGone::Crashed
-                });
-                page.unresponsive = false;
-                page.status = None;
+                };
+                show_gone(page, gone);
             }),
             EngineEvent::Unresponsive { .. } => self.edit(tab, |page| page.unresponsive = true),
             EngineEvent::Responsive { .. } => self.edit(tab, |page| page.unresponsive = false),
             EngineEvent::UrlChanged { .. } => self.edit(tab, |page| {
                 page.status = None;
             }),
-            EngineEvent::DocumentCommitted { .. } => self.edit(tab, clear_crash),
-            EngineEvent::TabWillClose { .. } => self.pages.remove(tab).is_some(),
+            EngineEvent::DocumentCommitted { .. } => self.edit(tab, |page| {
+                clear_crash(page);
+                page.unresponsive = false;
+            }),
+            EngineEvent::TabWillClose { .. } => self.forget(tab),
             _ => false,
         }
+    }
+
+    fn forget(&mut self, tab: &TabId) -> bool {
+        self.pages.remove(tab).is_some()
     }
 
     pub fn clear(&mut self, tab: &TabId, change: impl FnOnce(&mut PageOverlay)) -> bool {
@@ -94,25 +109,48 @@ pub fn opened_behind(disposition: &str) -> bool {
 }
 
 impl AppCoordinator {
+    fn change_page_overlays(&self, change: impl FnOnce(&mut PageOverlayBook) -> bool) {
+        let changed = change(&mut self.bridge.lock().page_overlays);
+        if changed {
+            self.signal.emit(HostTopics::PAGE);
+        }
+    }
+
+    pub(crate) fn show_webkit_crash(&self, tab: &TabId) {
+        if !self.pages_end_with_the_app() {
+            self.change_page_overlays(|book| {
+                book.edit(tab, |page| show_gone(page, PageGone::Crashed))
+            });
+        }
+    }
+
+    pub(crate) fn clear_webkit_crash(&self, tab: &TabId) {
+        self.change_page_overlays(|book| book.edit(tab, clear_crash));
+    }
+
+    pub(crate) fn forget_page_overlay(&self, tab: &TabId) {
+        self.change_page_overlays(|book| book.forget(tab));
+    }
+
+    pub(crate) fn note_webkit_link_address(&self, tab: &TabId, text: &str) {
+        let from_bottom = (!text.is_empty())
+            .then(|| crate::popup_host::with_bridge(|host| host.pointer_from_bottom(self, tab)))
+            .flatten();
+        self.change_page_overlays(|book| book.show_link_address(tab, text, from_bottom));
+    }
+
     pub(crate) fn note_page_overlay(&self, event: &EngineEvent) {
         let Some(tab) = event.tab().and_then(|tab| self.state_tab(tab)) else {
             return;
         };
-        let quitting = self.shutting_down.load(Ordering::Relaxed);
+        let quitting = self.pages_end_with_the_app();
         let from_bottom = match event {
             EngineEvent::StatusText { text, .. } if !text.is_empty() => {
                 crate::popup_host::with_bridge(|host| host.pointer_from_bottom(self, &tab))
             }
             _ => None,
         };
-        let changed = self
-            .bridge
-            .lock()
-            .page_overlays
-            .apply(&tab, event, quitting, from_bottom);
-        if changed {
-            self.signal.emit(HostTopics::PAGE);
-        }
+        self.change_page_overlays(|book| book.apply(&tab, event, quitting, from_bottom));
     }
 
     pub(crate) fn note_background_tab(&self, window: &WindowId, tab: &TabId, source: TabId) {
@@ -140,6 +178,9 @@ impl AppCoordinator {
         let (mut overlay, handoff) = {
             let bridge = self.bridge.lock();
             let mut overlay = bridge.page_overlays.overlay(tab);
+            if bridge.runtime(tab).new_tab_shown.is_some() {
+                overlay.gone = None;
+            }
             if let Some(PageGone::LaunchFailed { can_restart }) = overlay.gone.as_mut() {
                 *can_restart = bridge.relaunch.is_some();
             }
@@ -221,7 +262,7 @@ mod tests {
         let entry = |url: &str, current: bool, committed: bool| ardia_engine::NavigationEntry {
             url: url.into(),
             title: String::new(),
-            committed,
+            last_committed: committed,
             current,
         };
         let steps = super::navigation_steps(vec![
@@ -280,6 +321,128 @@ mod tests {
         assert!(book.apply(&tab, &left, false, None));
         assert_eq!(book.overlay(&tab), PageOverlay::default());
         assert!(!book.apply(&tab, &left, false, None));
+    }
+
+    #[test]
+    fn sigterm_recovers_only_the_visible_page_once_per_minute() {
+        use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
+        use ardia_engine::mock::MockCall;
+        use ardia_platform::LogicalRect;
+        use ardia_ui::{HostCommand, UiHost};
+        use std::time::{Duration, Instant};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock, window) = notice_app();
+        let hidden = open_behind(&app, &window, "https://background.example/");
+        let tab = open_behind(&app, &window, "https://visible.example/");
+        app.dispatch_action(ardia_state::Action::ActivateTab { tab: tab.clone() })
+            .unwrap();
+        app.pump();
+        let live = app.engine_tab(&tab).unwrap();
+        let other = app.engine_tab(&hidden).unwrap();
+        let host = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
+        let _host = crate::host_window::install_test_bridge(host.clone());
+        let start = Instant::now();
+        let gone = |tab| EngineEvent::RendererGone {
+            tab,
+            status: "killed".into(),
+            code: 15,
+        };
+        let reloads = || {
+            mock.take_calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::Tab(id, TabCommand::Reload) => Some(id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        mock.take_calls();
+        mock.emit(gone(live));
+        app.pump();
+        assert!(reloads().is_empty());
+        host.set_window(
+            window,
+            FakeWindowEntry::visible(1, LogicalRect::new(0., 0., 800., 600.)),
+        );
+        app.set_clock(move || start);
+        mock.emit(gone(other));
+        mock.emit(gone(live));
+        mock.emit(gone(live));
+        app.pump();
+        assert_eq!(reloads(), [live]);
+        assert_eq!(app.page_overlay_of(&tab).gone, None);
+        assert_eq!(app.page_overlay_of(&hidden).gone, Some(PageGone::Crashed));
+        app.set_clock(move || start + Duration::from_millis(59_999));
+        mock.emit(gone(live));
+        app.pump();
+        assert!(reloads().is_empty());
+        assert_eq!(app.page_overlay_of(&tab).gone, Some(PageGone::Crashed));
+        app.send(HostCommand::RecoverCrashedPage(tab.clone()));
+        app.pump();
+        assert_eq!(reloads(), [live]);
+        assert_eq!(app.page_overlay_of(&tab).gone, None);
+        app.set_clock(move || start + Duration::from_secs(60));
+        mock.emit(gone(live));
+        app.pump();
+        assert_eq!(reloads(), [live]);
+    }
+
+    #[test]
+    fn sigterm_recovery_is_independent_across_seven_windows_and_waits_for_commit() {
+        use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
+        use ardia_engine::mock::MockCall;
+        use ardia_platform::LogicalRect;
+        use ardia_state::windows::WindowKind;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock, _) = notice_app();
+        let host = FakeHostWindowBridge::for_profile(DesktopProfile::LinuxWayland);
+        let _host = crate::host_window::install_test_bridge(host.clone());
+        let mut pages = Vec::new();
+        for n in 1..=7 {
+            let window = app
+                .dispatch_action(ardia_state::Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: Some(format!("https://visible-{n}.example/")),
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .unwrap();
+            app.pump();
+            let tab = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .unwrap()
+                .id
+                .clone();
+            host.set_window(
+                window,
+                FakeWindowEntry::visible(n, LogicalRect::new(0., 0., 800., 600.)),
+            );
+            pages.push((app.engine_tab(&tab).unwrap(), tab));
+        }
+        mock.take_calls();
+        for (page, _) in &pages {
+            mock.emit(EngineEvent::RendererGone {
+                tab: *page,
+                status: "killed".into(),
+                code: 15,
+            });
+        }
+        app.apply_counted_events(app.feed.take_counted());
+        let calls = mock.take_calls();
+        for (page, tab) in &pages {
+            assert!(calls.contains(&MockCall::Tab(*page, TabCommand::Reload)));
+            assert_eq!(app.page_overlay_of(tab).gone, Some(PageGone::Crashed));
+        }
+        app.pump();
+        for (_, tab) in &pages {
+            assert_eq!(app.page_overlay_of(tab).gone, None);
+        }
     }
 
     #[test]
@@ -450,6 +613,36 @@ mod tests {
             None
         ));
         assert!(!book.overlay(&tab).unresponsive);
+    }
+
+    #[test]
+    fn a_new_page_ends_the_question_about_the_stuck_one() {
+        let mut book = PageOverlayBook::default();
+        let tab = TabId::new("t");
+        let stuck = EngineEvent::Unresponsive { tab: engine_tab() };
+        let step = |book: &mut PageOverlayBook, event: &EngineEvent| {
+            book.apply(&tab, event, false, None);
+            book.overlay(&tab).unresponsive
+        };
+        assert!(step(&mut book, &stuck));
+        assert!(
+            step(
+                &mut book,
+                &EngineEvent::LoadingChanged {
+                    tab: engine_tab(),
+                    loading: true,
+                }
+            ),
+            "the stuck page is still there while the next one loads"
+        );
+        assert!(
+            !step(
+                &mut book,
+                &EngineEvent::DocumentCommitted { tab: engine_tab() }
+            ),
+            "the new page isn't stuck, so nothing covers it"
+        );
+        assert!(step(&mut book, &stuck), "the new page can get stuck too");
     }
 
     #[test]

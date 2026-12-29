@@ -23,6 +23,10 @@ pub(crate) fn os_label() -> Option<String> {
 }
 
 pub(crate) fn computer_name() -> Option<String> {
+    objc2::rc::autoreleasepool(|_| localized_host_name())
+}
+
+fn localized_host_name() -> Option<String> {
     use objc2::msg_send;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
@@ -37,4 +41,8 @@ pub(crate) fn computer_name() -> Option<String> {
         }
     }
     None
+}
+
+pub(crate) fn removing_fills_the_trash(_: &std::path::Path) -> bool {
+    false
 }

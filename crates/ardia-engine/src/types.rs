@@ -7,6 +7,13 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+mod container_id;
+mod page_slot;
+mod tab_offer;
+pub use container_id::{MAX_CONTAINER_ID_BYTES, valid_container_id};
+pub use page_slot::{PageHole, PageSlot};
+pub use tab_offer::{OfferClick, TabOffer};
+
 macro_rules! engine_id {
     ($name:ident, $prefix:literal) => {
         #[derive(
@@ -250,26 +257,6 @@ impl Rect {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PageHole {
-    pub frame: Rect,
-    pub radius: f64,
-}
-
-impl PageHole {
-    pub const fn new(frame: Rect, radius: f64) -> Self {
-        Self { frame, radius }
-    }
-
-    pub fn is_valid(&self) -> bool {
-        self.frame.is_valid()
-            && self.frame.width > 0.0
-            && self.frame.height > 0.0
-            && self.radius.is_finite()
-            && self.radius >= 0.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Size {
     pub width: f64,
     pub height: f64,
@@ -338,9 +325,9 @@ pub enum BrowsingDataKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ExtensionViewKind {
-    Popup,
+    Popup { request: Option<i64> },
     SidePanel,
 }
 
@@ -601,6 +588,7 @@ pub struct TabInfo {
     pub preferred_size: Size,
     pub media_capture_source_id: Option<String>,
     pub has_dev_tools: bool,
+    pub fullscreen: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -613,21 +601,13 @@ pub struct OpenTab {
     pub container: Option<String>,
 }
 
-pub const MAX_CONTAINER_ID_BYTES: usize = 128;
-
-pub fn valid_container_id(container: &str) -> bool {
-    !container.is_empty()
-        && container.len() <= MAX_CONTAINER_ID_BYTES
-        && !container.chars().any(char::is_control)
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NavigationEntry {
     pub url: String,
     pub title: String,
-    #[serde(deserialize_with = "lenient_bool")]
-    pub committed: bool,
+    #[serde(rename = "committed", deserialize_with = "lenient_bool")]
+    pub last_committed: bool,
     #[serde(deserialize_with = "lenient_bool")]
     pub current: bool,
 }
@@ -874,21 +854,6 @@ pub struct PipState {
     pub extra: Map<String, Value>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TabOffer {
-    pub id: String,
-    pub url: String,
-    pub foreground: bool,
-    pub profile: String,
-    pub profile_id: Option<EngineProfileId>,
-    pub opener: Option<EngineTabId>,
-    pub window: Option<EngineWindowId>,
-    pub wants_window: bool,
-    pub popup: Option<Rect>,
-    pub from_click: bool,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DevToolsLayout {
@@ -965,6 +930,7 @@ pub struct DownloadItem {
     pub off_the_record: bool,
     pub start_time: f64,
     pub sha256: Option<String>,
+    pub tab: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

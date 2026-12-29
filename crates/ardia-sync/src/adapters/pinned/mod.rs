@@ -1,8 +1,22 @@
 pub mod apply;
 pub mod area;
+pub mod claims;
 pub mod extract;
+mod homes;
+mod ids;
+#[cfg(test)]
+mod old_key_tests;
+mod open_copies;
 pub mod open_tabs;
+mod removed_pins;
+mod shared_key;
+#[cfg(test)]
+mod shared_key_tests;
 pub mod small;
+mod told_pages;
+mod tree;
+#[cfg(test)]
+mod unsent_move_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,7 +31,7 @@ use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{BrowserState, ProfileId, WindowId};
 use serde_json::{Map, Value};
 
-use super::{CycleContext, InTodaysNames};
+use super::{CycleContext, InTodaysNames, UntilJoined};
 
 pub(super) fn local_group_depths(
     s: &BrowserState,
@@ -241,9 +255,13 @@ pub fn anchor_in(value: Option<&Value>) -> Option<Option<String>> {
 }
 
 pub fn synced_home(value: Option<&Value>) -> Option<String> {
+    offered_home(value).filter(|home| homes::is_syncable(home))
+}
+
+fn offered_home(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !ardia_state::tabs::is_blank_address(s))
         .map(|s| ardia_state::tabs::app_new_tab_address(s.to_owned()))
 }
 
@@ -321,6 +339,15 @@ pub fn windows_home_first(s: &BrowserState, home: Option<&WindowId>) -> Vec<Arc<
     }
 }
 
+fn keys_in_use(s: &BrowserState) -> HashSet<String> {
+    let mut keys: HashSet<String> = s.tabs.keys().map(|k| k.to_string()).collect();
+    keys.extend(s.tabs.values().map(|t| t.pin_key().to_owned()));
+    for park in s.persisted.parked_pins.values() {
+        keys.extend(park.tabs.iter().map(|p| p.id.clone()));
+    }
+    keys
+}
+
 pub fn choices(s: &BrowserState, profile: &ProfileId) -> Map<String, Value> {
     s.persisted
         .pin_choices
@@ -393,6 +420,28 @@ pub fn pinned_members(s: &BrowserState) -> HashSet<ardia_state::TabId> {
     ardia_state::groups::pinned_group_members(&s.groups)
 }
 
+pub(super) fn tab_mut<'a>(
+    s: &'a mut BrowserState,
+    id: &str,
+) -> Option<&'a mut ardia_state::tabs::Tab> {
+    Arc::make_mut(&mut s.tabs).get_mut(id).map(Arc::make_mut)
+}
+
+fn unpin(s: &mut BrowserState, gone: &IndexSet<String>) {
+    if gone.is_empty() {
+        return;
+    }
+    for id in gone {
+        if let Some(tab) = tab_mut(s, id) {
+            tab.pin = None;
+            tab.pinned_url = None;
+            tab.pin_key = None;
+        }
+    }
+    let gone = gone.iter().map(ardia_state::TabId::new).collect();
+    s.groups = Arc::new(ardia_state::groups::leave_groups(&s.groups, &gone));
+}
+
 pub fn new_tab_id() -> ardia_state::TabId {
     ardia_state::TabId::new(format!("tab-{}", uuid::Uuid::new_v4().simple()))
 }
@@ -424,6 +473,7 @@ impl Adapter for PinnedAdapter {
         let before = self.cx.host.state();
         let ok = apply::apply_pinned(&self.cx, &self.profile, visible, changed, records);
         let after = self.cx.host.state();
+        removed_pins::note_removals_that_arrived(&self.cx, &self.profile, &before, &after);
         open_tabs::note_pin_pages(&self.cx, &self.profile, &before, &after);
         ok
     }
@@ -450,11 +500,27 @@ pub fn adapters(
         ];
         list.extend(
             area.into_iter()
-                .map(|adapter| Box::new(super::FromSession(adapter)) as Box<dyn Adapter>),
+                .map(|adapter| until_joined(cx, profile, Box::new(super::FromSession(adapter)))),
         );
     }
-    list.extend(open_tabs::adapters(cx, profile));
+    list.extend(
+        open_tabs::adapters(cx, profile)
+            .into_iter()
+            .map(|adapter| until_joined(cx, profile, adapter)),
+    );
     list
+}
+
+fn until_joined(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    adapter: Box<dyn Adapter>,
+) -> Box<dyn Adapter> {
+    Box::new(UntilJoined {
+        adapter,
+        cx: cx.clone(),
+        profile: profile.clone(),
+    })
 }
 
 pub fn prepare_scope(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {

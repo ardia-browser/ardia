@@ -186,6 +186,52 @@ struct CoreRuntimeTests {
     #expect(omnibox.suggestWarm("swif", options: options) == nil)
   }
 
+  @Test("Switch to open tabs defaults on and reconfigures the omnibox when turned off")
+  func switchToOpenTabSetting() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let omnibox = try #require(runtime.omnibox)
+    #expect(client.settings.get(key: .switchToOpenTab) == .bool(true))
+    let opened = try runtime.apply(.open(url: "https://docs.example/q4", isPrivate: false, fromAnotherApp: false), nowMs: 10)
+    let tabId = try #require(opened.selectedId)
+    _ = try await runtime.commitNavigation(
+      CoreNavigationCommit(
+        tabId: tabId, navigationId: 1, url: "https://docs.example/q4", title: "Quarterly plan", faviconUrl: nil, transition: .typed,
+        canGoBack: false, canGoForward: false, committedMs: 20))
+    let options = OmniboxSuggestOptions(limit: 8, nowMs: 30)
+    let promoted = try await omnibox.suggest("quarterly", options: options)
+    if case .page(_, _, _, _, let matchedTabId) = promoted.items.first {
+      #expect(matchedTabId == tabId)
+    } else {
+      Issue.record("Expected matching open tab to lead when switchToOpenTab is on, got \(promoted.items)")
+    }
+    try client.settings.set(key: .switchToOpenTab, value: .bool(false))
+    #expect(client.settings.get(key: .switchToOpenTab) == .bool(false))
+    runtime.configureOmnibox(client)
+    let searchFirst = try await omnibox.suggest("quarterly", options: options)
+    if case .page(_, _, _, _, let matchedTabId) = searchFirst.items.first {
+      #expect(matchedTabId == nil)
+    }
+    try client.settings.set(key: .switchToOpenTab, value: .bool(true))
+    runtime.configureOmnibox(client)
+    _ = try runtime.apply(.close(id: tabId), nowMs: 40)
+    let closedHistory = try await omnibox.suggest("quarterly", options: options)
+    if case .search = closedHistory.items.first {
+    } else {
+      Issue.record("Expected closed history to keep web search first when websiteFirst is false, got \(closedHistory.items)")
+    }
+    try client.settings.set(key: .switchToOpenTab, value: .bool(false))
+    runtime.configureOmnibox(client)
+    await runtime.close()
+    let (reopened, report) = await scratch.openRuntime()
+    try #require(report.phase == .open)
+    let reopenedClient = try #require(reopened.client)
+    #expect(reopenedClient.settings.get(key: .switchToOpenTab) == .bool(false))
+    await reopened.close()
+  }
+
   @Test("Typed tab deltas keep the cached snapshot identical to the store across mutations")
   func typedDeltasMatchSnapshot() async throws {
     let scratch = try Scratch()
@@ -247,6 +293,45 @@ struct CoreRuntimeTests {
     await runtime.close()
   }
 
+  @Test("Searches use the Mac's engine while sync provides one the phone knows, and the phone's own otherwise")
+  func searchesUseTheSyncedEngine() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    func sync(_ engineId: String, custom: [CustomEngine] = [], customUrl: String? = nil) {
+      runtime.setSyncView(
+        SyncView(
+          devices: [], profiles: [], logins: [], loginsTruncated: false,
+          search: SyncSearch(engineId: engineId, customUrl: customUrl, customEngines: custom), look: nil))
+    }
+    try client.settings.set(key: .searchEngine, value: .text("duckduckgo"))
+    runtime.setSyncView(nil)
+    #expect(client.omnibox.currentEngine().id == "duckduckgo")
+
+    sync("kagi")
+    #expect(client.omnibox.currentEngine().id == "kagi")
+    #expect(runtime.syncedEngineName == "Kagi")
+    sync("mine", custom: [CustomEngine(id: "mine", name: "Mine", keyword: "m", url: "https://mine.example/?q=%s")])
+    #expect(client.omnibox.currentEngine().id == "mine")
+    #expect(runtime.syncedEngineName == "Mine")
+    sync("custom", customUrl: "https://one.example/?q=%s")
+    #expect(client.omnibox.currentEngine().host == "one.example")
+    #expect(runtime.syncedEngineName == "Custom")
+    sync("custom")
+    #expect(client.omnibox.currentEngine().id == "duckduckgo")
+    sync("unknown")
+    #expect(client.omnibox.currentEngine().id == "duckduckgo")
+    #expect(runtime.syncedEngineName == nil)
+
+    sync("kagi")
+    #expect(client.settings.get(key: .searchEngine) == .text("duckduckgo"))
+    runtime.setSyncView(nil)
+    #expect(client.omnibox.currentEngine().id == "duckduckgo")
+    #expect(runtime.syncedEngineName == nil)
+    await runtime.close()
+  }
+
   @Test("Incognito tabs keep the snapshot cache and every private change refreshes it")
   func incognitoSnapshotCache() async throws {
     let scratch = try Scratch()
@@ -287,6 +372,29 @@ struct CoreRuntimeTests {
     runtime.trimMemory()
     #expect(runtime.cachedTabsSnapshot == nil)
     #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+
+    await runtime.close()
+  }
+
+  @Test("Reopening a tab from another Space patches the cached snapshot with that Space")
+  func reopenAcrossSpacesPatchesCachedSpace() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let spaces = { (current: String) in TabSpaces(current: current, defaultId: "home", known: ["home", "work"]) }
+    _ = try client.tabs.setSpaces(spaces: spaces("home"))
+    let opened = try runtime.apply(.open(url: "https://home.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let home = try #require(opened.selectedId)
+    _ = try runtime.apply(.close(id: home), nowMs: 2)
+    _ = try client.tabs.setSpaces(spaces: spaces("work"))
+    _ = runtime.tabsSnapshot()
+    #expect(runtime.cachedTabsSnapshot?.spaces == spaces("work"))
+
+    _ = try runtime.applyMobile(.reopenLastClosed, nowMs: 3)
+    #expect(runtime.cachedTabsSnapshot?.spaces == spaces("home"))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.tabsSnapshot().selectedId == home)
 
     await runtime.close()
   }
@@ -367,7 +475,7 @@ struct CoreRuntimeTests {
     func change(_ revision: UInt64) -> TabsChange {
       TabsChange(
         revision: revision, opened: nil, reopenedIds: [], endedPageIds: [], selectedId: nil, upserted: [], removedIds: [],
-        clearArchived: false, archivedCount: 0, canReopen: false)
+        clearArchived: false, archivedCount: 0, canReopen: false, spaces: nil)
     }
     runtime.receive(.tabsChanged(revision: base + 2, change: change(base + 2)))
     #expect(runtime.tabsChanges(after: base, through: base + 2) == nil)
@@ -397,7 +505,7 @@ struct CoreRuntimeTests {
     #expect(runtime.cachedTabsSnapshot == patched)
     let gapped = TabsChange(
       revision: change.revision + 2, opened: nil, reopenedIds: [], endedPageIds: [], selectedId: change.selectedId, upserted: change.upserted,
-      removedIds: [], clearArchived: false, archivedCount: change.archivedCount, canReopen: change.canReopen)
+      removedIds: [], clearArchived: false, archivedCount: change.archivedCount, canReopen: change.canReopen, spaces: change.spaces)
     runtime.receive(.tabsChanged(revision: gapped.revision, change: gapped))
     #expect(runtime.cachedTabsSnapshot == nil)
     #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
@@ -464,6 +572,52 @@ struct CoreRuntimeTests {
     runtime.receive(.tabsChanged(revision: older.revision, change: older))
     #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
     #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+
+    await runtime.close()
+  }
+
+  @Test("A change's event that arrives before the change is cached keeps the cached tabs", arguments: [false, true])
+  func eventAheadOfItsOwnChange(trimmed: Bool) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let a = try #require(try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+
+    let mark = runtime.tabsCacheMark
+    let action = TabAction.close(id: a)
+    let change = try client.tabs.apply(action: action, nowMs: 2)
+    runtime.receive(.tabsChanged(revision: change.revision, change: nil))
+    #expect(runtime.cachedTabsSnapshot == nil)
+    if trimmed { runtime.trimMemory() }
+    let patched = runtime.patchTabs(change, for: action, since: mark, client: client)
+    #expect(patched == (trimmed ? nil : client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == patched)
+
+    await runtime.close()
+  }
+
+  @Test("An event that arrives during a full read keeps what was read, unless the cache was dropped or is newer")
+  func eventDuringFullRead() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let a = try #require(try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+
+    let mark = runtime.tabsCacheMark
+    let older = client.tabs.snapshot()
+    let change = try client.tabs.apply(action: .close(id: a), nowMs: 2)
+    let fresh = client.tabs.snapshot()
+    runtime.receive(.tabsChanged(revision: change.revision, change: nil))
+    runtime.keepTabs(fresh, readSince: mark, client: client)
+    #expect(runtime.cachedTabsSnapshot == fresh)
+    runtime.keepTabs(older, readSince: mark, client: client)
+    #expect(runtime.cachedTabsSnapshot == fresh)
+
+    runtime.trimMemory()
+    runtime.keepTabs(fresh, readSince: mark, client: client)
+    #expect(runtime.cachedTabsSnapshot == nil)
 
     await runtime.close()
   }

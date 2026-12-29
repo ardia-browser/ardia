@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES};
+use ardia_state::closed::forget_deleted_pages;
+use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES, page_key};
 use ardia_state::sync_engine::scope::{Adapter, ApplyRecords, ExtractContext, Extraction};
-use ardia_state::sync_engine::{IndexMap, IndexSet, canonical};
+use ardia_state::sync_engine::{IndexMap, IndexSet};
 use ardia_state::{BrowserState, ProfileId};
 use serde_json::{Value, json};
 
@@ -16,6 +17,16 @@ use ardia_sync_protocol::history::{
     same_visits_ms as same_visits,
 };
 pub use ardia_sync_protocol::tabs::is_web_page_url;
+use ardia_sync_protocol::tabs::is_web_url;
+
+#[cfg(test)]
+mod before_18490;
+#[cfg(test)]
+mod delete_calls_tests;
+mod extract;
+mod merge;
+#[cfg(test)]
+mod same_page_tests;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryValue {
@@ -86,13 +97,51 @@ fn merged_visit(local: HistoryValue, known: Option<HistoryValue>) -> HistoryValu
 pub struct HistoryAdapter {
     cx: CycleContext,
     profile: ProfileId,
+    #[cfg(test)]
+    clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+}
+
+impl HistoryAdapter {
+    pub(crate) fn new(cx: CycleContext, profile: ProfileId) -> Self {
+        Self {
+            cx,
+            profile,
+            #[cfg(test)]
+            clock: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: Arc<dyn Fn() -> i64 + Send + Sync>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    fn now(&self) -> i64 {
+        #[cfg(test)]
+        if let Some(clock) = &self.clock {
+            return clock();
+        }
+        ardia_state::store::now_ms()
+    }
+
+    fn install(&self, plan: &ApplyPlan) -> bool {
+        let syncs = |profile: &ProfileId| {
+            let doc = self.cx.doc.lock();
+            let linked = doc.profiles.get(profile.as_str());
+            linked.is_some_and(|link| link.enabled) && doc.types.get("tabs") == Some(&true)
+        };
+        let host = &self.cx.host;
+        host.update_state(|state| (applied_state(state, &self.profile, plan, &syncs), ()))
+            .is_some()
+    }
 }
 
 pub fn adapter(cx: &CycleContext, profile: &ProfileId) -> Box<dyn Adapter> {
-    Box::new(InTodaysNames(HistoryAdapter {
-        cx: cx.clone(),
-        profile: profile.clone(),
-    }))
+    Box::new(InTodaysNames(HistoryAdapter::new(
+        cx.clone(),
+        profile.clone(),
+    )))
 }
 
 fn floor_of(history: &History) -> Option<i64> {
@@ -120,7 +169,7 @@ fn extract_entries(
     let mut values = IndexMap::with_capacity(history.len());
     let mut older = HashSet::new();
     for entry in history.entries() {
-        if !is_web_page_url(&entry.url) {
+        if !is_web_url(&entry.url) {
             continue;
         }
         let key = format!("{HISTORY}{}", entry.url);
@@ -147,10 +196,10 @@ impl Adapter for HistoryAdapter {
 
     fn extracts_only_from(&self) -> Option<u64> {
         let state = self.cx.view.profile_view(&self.profile)?;
-        let day = ardia_state::store::now_ms() / 86_400_000;
+        let day = self.now() / 86_400_000;
         state
             .history_of(&self.profile)
-            .map(|h| (Arc::as_ptr(h) as u64) ^ (day as u64).rotate_left(48))
+            .map(|h| extract::source_of(h, day))
     }
 
     fn edited_at(&self, value: &Value) -> Option<i64> {
@@ -163,55 +212,26 @@ impl Adapter for HistoryAdapter {
         }
         let state = self.cx.view.profile_view(&self.profile)?;
         let history = state.history_of(&self.profile)?.clone();
-        let now = ardia_state::store::now_ms();
-        let since = history_since_ms(now);
-        let floor = floor_of(&history);
-        let outside = |last| last < since || floor.is_some_and(|f| last <= f);
-        let mut ignored = HashSet::new();
-        let (values, older) = extract_entries(&history, now, |key, entry| {
-            let local = local_value(entry);
-            let Some(base) = cx.base_json(key) else {
-                return local.to_value();
-            };
-            let value = local.to_value();
-            if canonical(&value) == base {
-                if outside(local.last_visit()) && cx.state().base.contains_key(key) {
-                    ignored.insert(key.to_owned());
-                }
-                return value;
-            }
-            let known = history_value(serde_json::from_str(base).ok().as_ref());
-            if known.as_ref().is_some_and(|v| outside(v.last_visit()))
-                && cx.state().base.contains_key(key)
-            {
-                ignored.insert(key.to_owned());
-            }
-            merged_visit(local, known).to_value()
-        });
-        for key in cx.base_keys(HISTORY) {
-            if !values.contains_key(&key)
-                && !older.contains(&key)
-                && history_value(cx.base(&key).as_ref()).is_some_and(|v| outside(v.last_visit()))
-            {
-                ignored.insert(key);
-            }
-        }
-        Some(Extraction::of(values).ignoring(move |key| {
-            older.contains(key)
-                || ignored.contains(key)
-                || !is_web_page_url(record_id(HISTORY, key))
-        }))
+        let now = self.now();
+        Some(extract::extract_for_adapter(
+            &self.cx.memory,
+            &self.profile,
+            history,
+            now,
+            cx,
+        ))
     }
 
     fn apply_waits(&self) -> bool {
-        !data_engine::profile_open(&self.cx, &self.profile)
+        data_engine::writes_wait(&self.cx, &self.profile, "history")
+            || !data_engine::history_ready(&self.cx, &self.profile)
     }
 
     fn apply(
         &mut self,
         visible: &IndexMap<String, Value>,
         changed: &IndexSet<String>,
-        _records: &ApplyRecords,
+        records: &ApplyRecords,
     ) -> bool {
         if !data_engine::history_ready(&self.cx, &self.profile) {
             return false;
@@ -220,11 +240,12 @@ impl Adapter for HistoryAdapter {
         let Some(history) = state.history_of(&self.profile).cloned() else {
             return false;
         };
-        let Some(plan) = plan_apply(&history, visible, changed, ardia_state::store::now_ms())
-        else {
+        let Some(mut plan) = plan_apply(&history, visible, changed, self.now()) else {
             return false;
         };
-        if plan.updates.is_empty() {
+        name_every_address(&mut plan.remove, records);
+        leave_out_moved(&mut plan.forget, visible, records);
+        if plan.updates.is_empty() && plan.forget.is_empty() {
             return true;
         }
         for batch in plan.add.chunks(ENGINE_BATCH) {
@@ -243,29 +264,131 @@ impl Adapter for HistoryAdapter {
                 return false;
             }
         }
-        for batch in plan.remove.chunks(ENGINE_BATCH) {
-            let removed = data_engine::call(
-                &self.cx,
-                &self.profile,
-                "ac_history_delete_urls",
-                json!({ "urls": batch }),
-            );
-            if removed.is_none() {
-                log::warn!("[sync] the engine didn't remove synced history pages");
-                return false;
-            }
+        let removed = whole_pages(&plan.remove).into_iter().all(|urls| {
+            let args = json!({ "urls": urls });
+            data_engine::call(&self.cx, &self.profile, "ac_history_delete_urls", args).is_some()
+        });
+        if !removed {
+            log::warn!("[sync] the engine didn't remove synced history pages");
+            plan.updates.clear();
         }
-        self.cx
-            .host
-            .update_state(|state| (merged_state(state, &self.profile, &plan.updates), ()))
-            .is_some()
+        self.install(&plan) && removed
     }
 }
 
+#[derive(Default)]
 pub struct ApplyPlan {
     pub add: Vec<(String, String, Vec<i64>)>,
     pub remove: Vec<String>,
+    pub forget: Vec<String>,
     pub updates: IndexMap<String, Option<HistoryEntry>>,
+}
+
+type Page<'a> = (&'a str, &'a str);
+
+fn name_every_address(removed: &mut Vec<String>, records: &ApplyRecords) {
+    if removed.is_empty() {
+        return;
+    }
+    let pages: HashSet<Page> = removed.iter().map(|url| page_key(url)).collect();
+    let known = records.state().records.keys();
+    let mut addresses: IndexSet<String> = known
+        .filter_map(|key| key.strip_prefix(HISTORY))
+        .filter(|url| is_web_url(url) && pages.contains(&page_key(url)))
+        .map(str::to_owned)
+        .collect();
+    addresses.extend(removed.iter().cloned());
+    let others: Vec<String> = addresses
+        .iter()
+        .filter_map(|url| with_other_slash(url))
+        .collect();
+    addresses.extend(others);
+    *removed = addresses.into_iter().collect();
+}
+
+fn whole_pages(urls: &[String]) -> Vec<Vec<String>> {
+    let mut pages: IndexMap<Page, Vec<String>> = IndexMap::default();
+    for url in urls {
+        pages.entry(page_key(url)).or_default().push(url.clone());
+    }
+    let mut calls: Vec<Vec<String>> = Vec::new();
+    for page in pages.into_values() {
+        match calls.last_mut() {
+            Some(call) if call.len() + page.len() <= ENGINE_BATCH => call.extend(page),
+            _ => calls.push(page),
+        }
+    }
+    calls
+}
+
+fn leave_out_moved(
+    forget: &mut Vec<String>,
+    visible: &IndexMap<String, Value>,
+    records: &ApplyRecords,
+) {
+    if forget.is_empty() {
+        return;
+    }
+    let sender = |key: &str| records.record(key).map(|record| record.o.0.as_str());
+    let mut live: HashMap<Page, Vec<_>> = forget
+        .iter()
+        .map(|url| (page_key(url), Vec::new()))
+        .collect();
+    for (key, value) in visible {
+        if let Some(addresses) = live.get_mut(&page_key(record_id(HISTORY, key)))
+            && let Some(value) = history_value(Some(value))
+        {
+            addresses.push((sender(key), value.vt));
+        }
+    }
+    let kept: Vec<String> = forget
+        .iter()
+        .filter(|url| {
+            let key = format!("{HISTORY}{url}");
+            let Some(before) = history_value(records.base(&key).as_ref()) else {
+                return true;
+            };
+            !live[&page_key(url)].iter().any(|(from, visits)| {
+                *from == sender(&key) && before.vt.iter().any(|at| near(visits, *at))
+            })
+        })
+        .cloned()
+        .collect();
+    *forget = kept;
+}
+
+fn with_other_slash(url: &str) -> Option<String> {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    let (path, rest) = url.split_at(end);
+    let other = match path.strip_suffix('/') {
+        Some(path) => format!("{path}{rest}"),
+        None => format!("{path}/{rest}"),
+    };
+    (is_web_url(&other) && page_key(&other) == page_key(url)).then_some(other)
+}
+
+fn still_live<'a>(
+    visible: &'a IndexMap<String, Value>,
+    deleted: &[&'a str],
+) -> HashMap<Page<'a>, (i64, &'a str)> {
+    let pages: HashSet<Page> = deleted.iter().map(|url| page_key(url)).collect();
+    let mut live = HashMap::new();
+    if pages.is_empty() {
+        return live;
+    }
+    for (key, value) in visible {
+        let url = record_id(HISTORY, key);
+        let page = page_key(url);
+        if !pages.contains(&page) {
+            continue;
+        }
+        if let Some(value) = history_value(Some(value)) {
+            let found = (value.last_visit(), url);
+            let best = live.entry(page).or_insert(found);
+            *best = found.min(*best);
+        }
+    }
+    live
 }
 
 pub fn plan_apply(
@@ -275,65 +398,115 @@ pub fn plan_apply(
     now: i64,
 ) -> Option<ApplyPlan> {
     let since = history_since_ms(now);
-    let mut plan = ApplyPlan {
-        add: Vec::new(),
-        remove: Vec::new(),
-        updates: IndexMap::new(),
+    let mut plan = ApplyPlan::default();
+    let visited_at = |url: &str| {
+        let value = history_value(visible.get(&format!("{HISTORY}{url}")))?;
+        Some(value.last_visit())
     };
+    let mut listed: HashMap<Page, HistoryEntry> = HashMap::new();
+    let mut deleted = Vec::new();
     for key in changed {
         let url = record_id(HISTORY, key);
-        if !is_web_page_url(url) {
+        if !is_web_url(url) {
             continue;
         }
         let value = history_value(visible.get(key));
         if visible.contains_key(key) && value.is_none() {
             return None;
         }
-        let old = history.get(url);
-        match value {
-            Some(v) => {
-                let have = old.map(|o| o.visit_times.clone()).unwrap_or_default();
-                let fresh: Vec<i64> = kept_visits(&v.vt)
-                    .into_iter()
-                    .filter(|t| *t >= since && !near(&have, *t))
-                    .collect();
-                if !fresh.is_empty() {
-                    plan.add.push((url.to_owned(), v.t.clone(), fresh.clone()));
-                }
-                let mut times: Vec<i64> = have.iter().chain(fresh.iter()).copied().collect();
-                times.sort_unstable();
-                let times = times.split_off(times.len().saturating_sub(MAX_VISIT_TIMES));
-                let Some(last) = times.last().copied() else {
-                    continue;
-                };
-                let title = if v.t.is_empty() {
-                    old.map(|o| o.title.clone()).unwrap_or_default()
-                } else {
-                    v.t.clone()
-                };
-                let visits =
-                    (v.n.max(0.0).min(f64::from(u32::MAX)) as u32).max(old.map_or(0, |o| o.visits));
-                plan.updates.insert(
-                    url.to_owned(),
-                    Some(HistoryEntry {
-                        url: url.to_owned(),
-                        title,
-                        favicon: None,
-                        visits,
-                        last_visit: last,
-                        visit_times: times,
-                    }),
-                );
+        let kept = history.get(url);
+        let Some(v) = value else {
+            deleted.push(url);
+            continue;
+        };
+        let old = listed.get(&page_key(url)).or(kept);
+        let have = old.map(|o| o.visit_times.clone()).unwrap_or_default();
+        let remembered = old.and_then(|o| o.earlier_visit);
+        let known: Vec<i64> = have.iter().copied().chain(remembered).collect();
+        let fresh: Vec<i64> = kept_visits(&v.vt)
+            .into_iter()
+            .filter(|t| *t >= since && !near(&known, *t))
+            .collect();
+        if !fresh.is_empty() {
+            plan.add.push((url.to_owned(), v.t.clone(), fresh.clone()));
+        }
+        let mut times: Vec<i64> = have.iter().chain(fresh.iter()).copied().collect();
+        times.sort_unstable();
+        let Some(last) = times.last().copied() else {
+            continue;
+        };
+        let title = if v.t.is_empty() {
+            old.map(|o| o.title.clone()).unwrap_or_default()
+        } else {
+            v.t.clone()
+        };
+        let visits =
+            (v.n.max(0.0).min(f64::from(u32::MAX)) as u32).max(old.map_or(0, |o| o.visits));
+        let address = old
+            .filter(|o| {
+                let at = visited_at(&o.url).unwrap_or(o.last_visit);
+                (at, o.url.as_str()) < (v.last_visit(), url)
+            })
+            .map_or(url, |o| &o.url)
+            .to_owned();
+        for replaced in [old, kept].into_iter().flatten() {
+            if replaced.url != address {
+                plan.updates.shift_remove(&replaced.url);
             }
-            None => {
-                if old.is_some_and(|o| o.last_visit >= since) {
-                    plan.remove.push(url.to_owned());
-                    plan.updates.insert(url.to_owned(), None);
-                }
+        }
+        if let Some(kept) = kept.filter(|kept| kept.url != address) {
+            plan.updates.insert(kept.url.clone(), None);
+        }
+        let mut entry = HistoryEntry {
+            url: address.clone(),
+            title,
+            favicon: old.and_then(|o| o.favicon.clone()),
+            visits,
+            last_visit: last,
+            visit_times: times,
+            earlier_visit: old.and_then(|o| o.earlier_visit),
+        };
+        entry.keep_newest_visits();
+        listed.insert(page_key(url), entry.clone());
+        plan.updates.insert(address, Some(entry));
+    }
+    let live = still_live(visible, &deleted);
+    for url in deleted {
+        let Some(kept) = listed.get(&page_key(url)).or_else(|| history.get(url)) else {
+            continue;
+        };
+        if kept.last_visit >= since {
+            plan.forget.push(url.to_owned());
+        }
+        if let Some((_, address)) = live.get(&page_key(url)) {
+            if kept.url == url {
+                let mut entry = kept.clone();
+                entry.url = (*address).to_owned();
+                plan.updates.insert(kept.url.clone(), None);
+                plan.updates.insert(entry.url.clone(), Some(entry));
             }
+        } else if kept.last_visit >= since {
+            plan.remove.push(url.to_owned());
+            if kept.url != url {
+                plan.remove.push(kept.url.clone());
+            }
+            plan.updates.insert(kept.url.clone(), None);
         }
     }
     Some(plan)
+}
+
+pub fn applied_state(
+    state: &BrowserState,
+    profile: &ProfileId,
+    plan: &ApplyPlan,
+    open_tabs_sync: &dyn Fn(&ProfileId) -> bool,
+) -> Option<BrowserState> {
+    let merged = merged_state(state, profile, &plan.updates);
+    let changed = merged.is_some();
+    let mut next = merged.unwrap_or_else(|| state.clone());
+    let forgot = forget_deleted_pages(&mut next, profile, &plan.forget, open_tabs_sync);
+    (changed || forgot).then_some(next)
 }
 
 pub fn merged_state(
@@ -343,53 +516,9 @@ pub fn merged_state(
 ) -> Option<BrowserState> {
     let engine = state.engine_profile(profile);
     let current = state.history.get(&engine).cloned().unwrap_or_default();
-    let mut by_url: IndexMap<String, HistoryEntry> = current
-        .entries()
-        .filter(|entry| !matches!(updates.get(&entry.url), Some(None)))
-        .map(|e| (e.url.clone(), e.clone()))
-        .collect();
-    for (url, update) in updates {
-        match update {
-            None => continue,
-            Some(update) => match by_url.get(url) {
-                None => {
-                    by_url.insert(url.clone(), update.clone());
-                }
-                Some(now) => {
-                    let mut times: Vec<i64> = now
-                        .visit_times
-                        .iter()
-                        .chain(update.visit_times.iter())
-                        .copied()
-                        .collect::<std::collections::BTreeSet<_>>()
-                        .into_iter()
-                        .collect();
-                    times = times.split_off(times.len().saturating_sub(MAX_VISIT_TIMES));
-                    let merged = HistoryEntry {
-                        url: url.clone(),
-                        title: if now.title.is_empty() {
-                            update.title.clone()
-                        } else {
-                            now.title.clone()
-                        },
-                        favicon: now.favicon.clone(),
-                        visits: now.visits.max(update.visits),
-                        last_visit: times.last().copied().unwrap_or(update.last_visit),
-                        visit_times: times,
-                    };
-                    by_url.insert(url.clone(), merged);
-                }
-            },
-        }
-    }
-    let mut list: Vec<HistoryEntry> = by_url.into_values().collect();
-    list.sort_by_key(|e| std::cmp::Reverse(e.last_visit));
-    let next_history = History::from_entries(list);
-    if next_history == *current {
-        return None;
-    }
+    let merged = merge::merged_history(&current, updates)?;
     let mut next = state.clone();
-    Arc::make_mut(&mut next.history).insert(engine, Arc::new(next_history));
+    Arc::make_mut(&mut next.history).insert(engine, Arc::new(merged));
     Some(next)
 }
 
@@ -408,6 +537,7 @@ mod tests {
             visits: times.len() as u32,
             last_visit: *times.last().unwrap(),
             visit_times: times.to_vec(),
+            earlier_visit: None,
         }
     }
 
@@ -436,13 +566,88 @@ mod tests {
     }
 
     #[test]
+    fn a_page_deleted_elsewhere_leaves_the_closed_tabs_and_one_that_aged_out_stays() {
+        let now = ardia_state::store::now_ms();
+        let (gone, aged) = ("https://gone.example/", "https://aged.example/");
+        let history = [
+            entry(gone, "", &[now]),
+            entry(aged, "", &[now - HISTORY_KEPT_MS - 1]),
+        ];
+        let with = |entries: Vec<HistoryEntry>| {
+            let mut state = state_with(entries);
+            Arc::make_mut(&mut state.closed).tabs = [gone, aged]
+                .map(|url| {
+                    serde_json::from_value(json!({
+                        "id": url, "closedAt": now, "tab": { "url": url, "profileId": "default" }
+                    }))
+                    .unwrap()
+                })
+                .to_vec()
+                .into();
+            state
+        };
+        let profile = ProfileId::default_profile();
+        let changed: IndexSet<String> = [gone, aged]
+            .map(|url| format!("{HISTORY}{url}"))
+            .into_iter()
+            .collect();
+        let known = History::from_entries(history.clone());
+        let plan = plan_apply(&known, &IndexMap::new(), &changed, now).unwrap();
+        for entries in [history.to_vec(), Vec::new()] {
+            let next = applied_state(&with(entries), &profile, &plan, &|_| true).unwrap();
+            assert_eq!(next.closed.tabs.len(), 1);
+            assert_eq!(next.closed.tabs[0].tab.url, aged);
+            assert!(applied_state(&next, &profile, &plan, &|_| true).is_none());
+        }
+    }
+
+    #[test]
+    fn a_shared_deletion_keeps_recently_cleaned_only_for_the_profile_that_syncs() {
+        let now = ardia_state::store::now_ms();
+        let gone = "https://gone.example/";
+        let mut state = BrowserState::default();
+        for (id, data) in [("default", None), ("work", Some("default"))] {
+            let profile = json!({ "id": id, "name": id, "syncTabs": true, "dataId": data });
+            let cleaned = json!({
+                "id": id, "closedAt": now, "tab": { "url": gone, "profileId": id }
+            });
+            Arc::make_mut(&mut state.profiles).insert(
+                ProfileId::new(id),
+                Arc::new(serde_json::from_value(profile).unwrap()),
+            );
+            let closed = Arc::make_mut(&mut state.closed);
+            closed
+                .cleaned_tabs
+                .push(serde_json::from_value(cleaned).unwrap());
+        }
+        let engine = state.engine_profile(&ProfileId::new("work"));
+        assert_eq!(engine, state.engine_profile(&ProfileId::default_profile()));
+        let visited = History::from_entries([entry(gone, "", &[now])]);
+        Arc::make_mut(&mut state.history).insert(engine, Arc::new(visited));
+        let (cx, _engine) = fake::context(state, "AAAA");
+        for (id, enabled) in [("default", true), ("work", false)] {
+            let link = ardia_state::sync::ProfileLink {
+                sync_id: id.into(),
+                enabled,
+                extra: Default::default(),
+            };
+            cx.doc.lock().profiles.insert(id.into(), link);
+        }
+        let mut history = HistoryAdapter::new(cx, ProfileId::default_profile());
+        let changed = [format!("{HISTORY}{gone}")].into_iter().collect();
+        let scope = ScopeState::default();
+        let records = ApplyRecords::new(&scope, now, 0, false, &|| false);
+        assert!(history.apply(&IndexMap::new(), &changed, &records));
+        let left = history.cx.host.state().closed.cleaned_tabs.clone();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].tab.profile_id, ProfileId::default_profile());
+    }
+
+    #[test]
     fn history_writes_bound_both_engine_calls_without_dropping_the_tail() {
         let now = ardia_state::store::now_ms();
         let (cx, engine) = fake::context(state_with(vec![]), "AAAA");
-        let mut history = HistoryAdapter {
-            cx,
-            profile: ProfileId::default_profile(),
-        };
+        let mut history = HistoryAdapter::new(cx, ProfileId::default_profile());
         let visible: IndexMap<_, _> = (0..257)
             .map(|i| {
                 (
@@ -456,9 +661,13 @@ mod tests {
         let records = ApplyRecords::new(&scope, now, 0, false, &|| false);
         assert!(history.apply(&visible, &changed, &records));
         assert!(history.apply(&IndexMap::new(), &changed, &records));
-        for (service, key) in [
-            ("ac_history_add", "pages"),
-            ("ac_history_delete_urls", "urls"),
+        for (service, key, expected) in [
+            ("ac_history_add", "pages", vec![128, 128, 1]),
+            (
+                "ac_history_delete_urls",
+                "urls",
+                vec![128, 128, 128, 128, 2],
+            ),
         ] {
             let sizes: Vec<_> = engine
                 .calls
@@ -467,7 +676,7 @@ mod tests {
                 .filter(|(name, _)| name == service)
                 .map(|(_, args)| args[key].as_array().unwrap().len())
                 .collect();
-            assert_eq!(sizes, [128, 128, 1]);
+            assert_eq!(sizes, expected);
         }
     }
 
@@ -477,6 +686,7 @@ mod tests {
         let h = History::from_entries(vec![
             entry("https://a.com/", "A", &[now - 10, now - 5]),
             entry("ardia://settings", "S", &[now]),
+            entry("file:///Users/ann/Taxes.pdf", "T", &[now]),
             entry("https://old.com/", "O", &[now - HISTORY_KEPT_MS - 5]),
         ]);
         let (values, older, _) = extract_values(&h, now, &|_| None);
@@ -541,6 +751,39 @@ mod tests {
                 .visit_times,
             vec![now - 100, now - 50]
         );
+    }
+
+    #[test]
+    fn a_local_file_visit_never_leaves_arrives_or_deletes() {
+        let now = ardia_state::store::now_ms();
+        let transport = MemoryTransport::default();
+        let (ours, theirs) = ("file:///Users/ann/Taxes.pdf", "file:///Users/bo/Notes.txt");
+        let visit = json!({ "t": "", "n": 1, "vt": [now - 50] });
+        let key = |url: &str| format!("{HISTORY}{url}");
+        transport.inject("p:x", "CCCC", vec![(&key(theirs), visit)]);
+        transport.inject("p:x", "CCCC", vec![(&key(ours), Value::Null)]);
+        let history = vec![
+            entry(ours, "", &[now - 50]),
+            entry("https://a.com/", "A", &[now - 40]),
+        ];
+        let (a, _) = fake::context(state_with(history), "AAAA");
+        let mut sa = joined();
+        cycle(&transport, &a, &mut sa, "AAAA");
+        cycle(&transport, &a, &mut sa, "AAAA");
+        let state = a.host.state();
+        let kept = state.history_of(&ProfileId::default_profile()).unwrap();
+        assert!(kept.get(ours).is_some(), "a deletion elsewhere leaves it");
+        assert!(
+            kept.get(theirs).is_none(),
+            "another device's path isn't added"
+        );
+        let sent: Vec<String> = transport
+            .all_ops()
+            .into_iter()
+            .filter(|(k, v)| !v.is_null() && !k.contains("/bo/"))
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(sent, [key("https://a.com/")]);
     }
 
     #[test]

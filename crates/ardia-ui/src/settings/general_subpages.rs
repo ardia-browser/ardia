@@ -26,7 +26,7 @@ use crate::settings::memo::{
     DESCRIBED_ROW_ESTIMATE, Listed, ROW_ESTIMATE, group_piece, grouped_list, wrapped,
 };
 use crate::settings::panes;
-use crate::settings::subpages::{COMMAND, TitleLine, header};
+use crate::settings::subpages::{COMMAND, Sheet, TitleLine, header};
 use crate::site::model::{
     BlockerList, ContentBlockerCommand, ContentBlockerView, HiddenElement, hidden_element_title,
     parse_hiding_filter,
@@ -303,7 +303,7 @@ pub fn approval_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
 
 pub fn search_controlled_row(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
-    let Some(engine) = crate::settings::subpages::controlling_extension(view) else {
+    let Some(engine) = crate::settings::subpages::search_engine::controlling_extension(view) else {
         return div().into_any_element();
     };
     let name = if engine.extension_name.is_empty() {
@@ -598,8 +598,7 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
 }
 
 pub const SHOWN_TITLES: usize = 3;
-pub const HIDDEN_ELEMENTS_NOTE: &str =
-    "Hidden with View › Hide Element… (⇧⌘H). They stay hidden on every visit, subdomains included.";
+pub use crate::platform_copy::HIDDEN_ELEMENTS_NOTE;
 pub const NOTHING_HIDDEN: &str = "Nothing hidden in this profile.";
 
 pub fn hidden_by_host(filters: &[String]) -> Vec<(String, Vec<HiddenElement>)> {
@@ -786,7 +785,7 @@ pub fn prepare_filters_input(
         .filters_input
         .get_or_insert_with(|| {
             cx.new(|cx| {
-                TextInput::new("example.com##.banner", cx)
+                TextInput::exact("example.com##.banner", cx)
                     .labelled("My filters")
                     .multiline()
                     .max_len(data::USER_FILTERS_LIMIT)
@@ -1352,7 +1351,7 @@ pub fn prepare_list_input(
         .sub
         .list_input
         .get_or_insert_with(|| {
-            cx.new(|cx| TextInput::new("https://example.com/filters.txt", cx).tab_to_next())
+            cx.new(|cx| TextInput::exact("https://example.com/filters.txt", cx).tab_to_next())
         })
         .clone();
     input.update(cx, |input, cx| {
@@ -1507,9 +1506,10 @@ pub fn run(
             }
         }
         "crash:resetSheet" => {
-            view.sub.sheet = Some(crate::settings::subpages::Sheet::ResetId { done: None });
+            view.sub.open_editor(Sheet::ResetId { done: None });
         }
         "crash:reset" => {
+            let editor = view.sub.renew_editor();
             let reply = view.host.settings_call(SettingsCall::ResetAnonymousId);
             cx.spawn(async move |this, cx| {
                 let id = reply.await.ok().and_then(Result::ok).and_then(|v| {
@@ -1520,8 +1520,7 @@ pub fn run(
                 let _ = this.update(cx, |view, cx| {
                     if let Some(id) = id {
                         let name = crate::report::identity::anonymous_identity(&id).name;
-                        view.sub.sheet =
-                            Some(crate::settings::subpages::Sheet::ResetId { done: Some(name) });
+                        view.sub.finish_reset(editor, name);
                     }
                     cx.notify();
                 });

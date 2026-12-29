@@ -1,6 +1,8 @@
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 use super::AppCoordinator;
+use crate::quit_stops::{OneStopAtATime, Stops};
 
 const CONTROL_SOCKET_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
 const CONTROL_SOCKET_RETRIES: u32 = 20;
@@ -47,6 +49,7 @@ impl Default for ControlSocketSlot {
 pub(super) struct ControlSocket {
     slot: parking_lot::Mutex<ControlSocketSlot>,
     start: parking_lot::Mutex<()>,
+    stop: OneStopAtATime,
 }
 
 impl AppCoordinator {
@@ -83,10 +86,11 @@ impl AppCoordinator {
         self.control_socket.slot.lock().problem.clone()
     }
 
-    fn schedule_control_socket_retry(self: &Arc<Self>, epoch: u64) {
-        let (delay, scope, token) = {
+    pub(crate) fn schedule_control_socket_retry(self: &Arc<Self>, epoch: u64, token: u64) {
+        let (delay, scope) = {
             let mut slot = self.control_socket.slot.lock();
             if slot.epoch != epoch
+                || slot.retry_token != token
                 || slot.retry_scheduled
                 || slot.retries >= CONTROL_SOCKET_RETRIES
                 || slot.path.is_none()
@@ -96,7 +100,7 @@ impl AppCoordinator {
             }
             slot.retry_scheduled = true;
             slot.retries += 1;
-            (slot.retry_delay, slot.scope, slot.retry_token)
+            (slot.retry_delay, slot.scope)
         };
         let weak = self.weak();
         let started = crate::counted::schedule_under("control socket retry", delay, move || {
@@ -194,7 +198,7 @@ impl AppCoordinator {
                         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
                     }
                     if let Some(dir) = data_dir {
-                        crate::instance::deliver_queued(&dir, None, self);
+                        crate::instance::deliver_queued_from_a_worker(dir, self);
                     }
                     true
                 } else {
@@ -205,12 +209,13 @@ impl AppCoordinator {
                 let note = format!(
                     "Control socket unavailable. {problem} Turn Command Line off and on to retry."
                 );
-                let changed = {
+                let (changed, token) = {
                     let mut slot = self.control_socket.slot.lock();
                     if slot.epoch != epoch || self.is_shutting_down() {
                         return false;
                     }
-                    slot.problem.replace(note.clone()).as_ref() != Some(&note)
+                    let changed = slot.problem.replace(note.clone()).as_ref() != Some(&note);
+                    (changed, slot.retry_token)
                 };
                 drop(one_start_at_a_time);
                 if changed {
@@ -218,7 +223,7 @@ impl AppCoordinator {
                     self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
                 }
                 if problem.kind() == std::io::ErrorKind::AddrInUse {
-                    self.schedule_control_socket_retry(epoch);
+                    self.schedule_control_socket_retry(epoch, token);
                 }
                 false
             }
@@ -234,16 +239,38 @@ impl AppCoordinator {
             .is_some_and(crate::ipc::socket::ControlServer::healthy)
     }
 
+    #[cfg(test)]
     pub fn stop_control_socket(&self) {
-        let server = {
-            let mut slot = self.control_socket.slot.lock();
-            slot.path = None;
-            slot.problem = None;
-            slot.epoch += 1;
-            slot.cancel_retry();
-            slot.server.take()
-        };
-        drop(server);
+        let _ = self.take_control_server();
+    }
+
+    pub fn stop_control_socket_by(&self, deadline: std::time::Instant) -> bool {
+        let ended = self.control_socket.stop.stop_by(deadline, || {
+            let Some(server) = self.take_control_server() else {
+                return true;
+            };
+            server.stop_accepting();
+            let server = ManuallyDrop::new(server);
+            let mut stops = Stops::new();
+            stops.stop_on_a_thread("ardia-control-stop", move || {
+                drop(ManuallyDrop::into_inner(server));
+                true
+            });
+            stops.ended_by(deadline)
+        });
+        if !ended {
+            log::warn!("the control socket was still stopping at the end of the quit");
+        }
+        ended
+    }
+
+    fn take_control_server(&self) -> Option<crate::ipc::socket::ControlServer> {
+        let mut slot = self.control_socket.slot.lock();
+        slot.path = None;
+        slot.problem = None;
+        slot.epoch += 1;
+        slot.cancel_retry();
+        slot.server.take()
     }
 
     pub(crate) fn control_socket_scope(&self) -> crate::control_scope::ControlScope {

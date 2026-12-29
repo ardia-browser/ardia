@@ -3,14 +3,17 @@ use std::path::Path;
 
 use ardia_state::ProfileId;
 use ardia_state::persistence::session::LoadOptions;
-use ardia_state::settings::{PeekModifier, RETIRED_SETTING_KEYS, Settings, SplitLinkModifier};
-use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
+use ardia_state::platform::current_default_sources;
+use ardia_state::settings::{RETIRED_SETTING_KEYS, Settings};
+use ardia_state::shortcuts::Shortcut;
 use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
 use excluded::EXCLUDED;
+use link_keys::keep_link_keys_apart;
 
 mod excluded;
+mod link_keys;
 
 const MAX_PROVIDERS: usize = 32;
 const MAX_PROVIDER_ROWS: usize = 200;
@@ -27,6 +30,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("searchEngine", "must be a string"),
     ("searchSuggestions", "must be true or false"),
     ("commandBarHistory", "must be true or false"),
+    ("commandBarSwitchToTab", "must be true or false"),
     ("showSelectionSearch", "must be true or false"),
     ("blockNotificationRequests", "must be true or false"),
     ("tabLayout", "must be sidebar or top"),
@@ -150,6 +154,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "must be copyLink, bookmark, share or findOnPage",
     ),
     ("borderlessMode", "must be true or false"),
+    ("roundedCorners", "must be true or false"),
     ("tabCornerRadius", "must be a number from 0 to 20 or null"),
     ("minimalismMode", "must be true or false"),
     ("minimalismPinnedIcons", "must be letters or logos"),
@@ -176,6 +181,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("openLinksInApps", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),
     ("littleArdiaShortcutFromAnyApp", "must be true or false"),
+    ("littleArdiaStaysOnTop", "must be true or false"),
     ("littleArdiaSize", "must be a list of 2 numbers above 0"),
     ("omniboxProviders", "must be a list of strings"),
     ("launchActions", "must be a list of strings"),
@@ -311,29 +317,6 @@ pub fn checked(
     out
 }
 
-fn keep_link_keys_apart(out: &mut ConfigSettings, settings: &Settings) {
-    let given = |key: &str| {
-        out.values
-            .iter()
-            .find_map(|(k, v)| (k == key).then_some(v == "alt"))
-    };
-    let (peek, split) = (given("peekModifier"), given("splitLinkModifier"));
-    if (peek.is_none() && split.is_none())
-        || !peek.unwrap_or(settings.peek_modifier == PeekModifier::Alt)
-        || !split.unwrap_or(settings.split_link_modifier == SplitLinkModifier::Alt)
-    {
-        return;
-    }
-    out.problems.push(format!(
-        "{CONFIG_FILE}: peekModifier and splitLinkModifier can't both be alt; Peek keeps alt and split view uses altShift"
-    ));
-    out.values
-        .retain(|(k, _)| k != "peekModifier" && k != "splitLinkModifier");
-    out.values.push(("peekModifier".into(), "alt".into()));
-    out.values
-        .push(("splitLinkModifier".into(), "altShift".into()));
-}
-
 pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, Value)> {
     values
         .iter()
@@ -343,6 +326,9 @@ pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, 
 }
 
 pub(crate) fn launch_action_problem(entry: &str) -> Option<String> {
+    if let Some(problem) = ardia_state::commands::refusal_of(entry) {
+        return Some(problem);
+    }
     let (command, arg) = match entry.split_once(':') {
         Some((command, arg)) => (command, Some(arg)),
         None => (entry, None),
@@ -469,9 +455,8 @@ pub fn config_shortcuts(
             )],
         );
     };
-    let platform = Platform::current();
-    let statics = default_sources(platform, &[]);
-    let known = default_sources(platform, profiles);
+    let statics = current_default_sources(&[]);
+    let known = current_default_sources(profiles);
     let mut overrides = current.clone();
     let mut problems = Vec::new();
     for (id, value) in given {
@@ -489,11 +474,15 @@ pub fn config_shortcuts(
                 })
             });
         let Some(defaults) = defaults else {
-            problems.push(if id.starts_with("system:") {
-                format!("{file}: shortcuts.{id} can't be rebound")
-            } else {
-                format!("{file}: shortcuts.{id} isn't a command")
-            });
+            problems.push(
+                if let Some(problem) = ardia_state::commands::refusal_of(id) {
+                    format!("{file}: shortcuts.{problem}")
+                } else if id.starts_with("system:") {
+                    format!("{file}: shortcuts.{id} can't be rebound")
+                } else {
+                    format!("{file}: shortcuts.{id} isn't a command")
+                },
+            );
             continue;
         };
         let Some(text) = value.as_str() else {

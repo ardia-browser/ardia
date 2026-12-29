@@ -1,32 +1,30 @@
-use ardia_state::TabId;
+use ardia_platform::HostWindowHandle;
+use ardia_state::{TabId, WindowId};
 use ardia_ui::NativeMenuItem;
-use ardia_ui::native_popover::PopoverEvent;
-use futures::channel::mpsc::UnboundedReceiver;
 
 use crate::AppCoordinator;
 use crate::menu_tracking::{note_begin, note_end};
 use crate::page_overlays::distance_from_bottom;
-use crate::popup_host::{MenuAnswer, MenuBounds, NativePopupHostBridge, PopupHostBridge};
+use crate::popup_host::{MenuAnswer, MenuBounds, NativePopupHostBridge, PageHold, PopupHostBridge};
 
 impl PopupHostBridge for NativePopupHostBridge {
     fn popup_menu(&self, items: &[NativeMenuItem], bounds: MenuBounds, answer: MenuAnswer) {
         crate::native_ui::platform::popup(items, bounds, answer);
     }
 
-    fn prepare_popovers(&self) -> bool {
-        crate::native_popover::prepare()
+    fn page_surface(
+        &self,
+        _: &gpui::Window,
+        _: gpui::AnyWindowHandle,
+        _: &gpui::App,
+    ) -> Option<HostWindowHandle> {
+        None
     }
 
-    fn show_popover(&self, json: &str) -> Option<UnboundedReceiver<PopoverEvent>> {
-        crate::native_popover::show(json)
-    }
+    fn hold_page(&self, _: &AppCoordinator, _: &WindowId, _: PageHold) {}
 
-    fn update_popover(&self, json: &str) {
-        crate::native_popover::update(json);
-    }
-
-    fn close_popover(&self) {
-        crate::native_popover::close();
+    fn page_may_focus(&self, _: &AppCoordinator, _: &TabId) -> bool {
+        true
     }
 
     fn pointer_from_bottom(&self, app: &AppCoordinator, tab: &TabId) -> Option<f64> {
@@ -38,7 +36,11 @@ impl PopupHostBridge for NativePopupHostBridge {
         observe();
     }
 
-    fn switcher_keys_held(&self, binding: ardia_state::shortcuts::Modifiers) -> bool {
+    fn switcher_keys_held(
+        &self,
+        binding: ardia_state::shortcuts::Modifiers,
+        _: gpui::Modifiers,
+    ) -> bool {
         use objc2_app_kit::{NSEvent, NSEventModifierFlags};
         let flags = NSEvent::modifierFlags_class();
         ardia_ui::sidebar::tab_switcher::keys_held(

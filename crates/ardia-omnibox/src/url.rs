@@ -1,14 +1,14 @@
+use std::borrow::Cow;
 mod app_route;
 
 pub use app_route::{AppRoute, app_url_route};
+
+use crate::go_link::is_go_link;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-const TLD_SOURCE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../packages/core/src/tlds.ts"
-));
+const TLD_SOURCE: &str = include_str!("../../../packages/core/src/tlds.ts");
 
 const KNOWN_SCHEMES: [&str; 28] = [
     "http",
@@ -360,8 +360,12 @@ fn spaced_address(input: &str) -> Option<Spaced> {
     })
 }
 
+pub(crate) fn trim_typed(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+}
+
 fn fixup(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
+    let trimmed = trim_typed(raw);
     let spaced = spaced_address(trimmed);
     let input = match &spaced {
         Some(s) if s.certain => s.escaped.as_str(),
@@ -450,7 +454,7 @@ fn fixup(raw: &str) -> Option<String> {
         + usize::from(!path.is_empty())
         + usize::from(query.len() > 1)
         + usize::from(fragment.len() > 1);
-    (!host.port.is_empty() || path.ends_with('/') || parts > 1)
+    (!host.port.is_empty() || path.ends_with('/') || parts > 1 || is_go_link(&name, path))
         .then(|| format!("{proto}://{input}"))
 }
 
@@ -483,10 +487,6 @@ fn strip_javascript_scheme(text: &str) -> (&str, bool) {
     }
 }
 
-pub fn without_javascript_scheme(text: &str) -> &str {
-    strip_javascript_scheme(text).0
-}
-
 pub fn fixup_url(raw: &str) -> Option<String> {
     fixup(raw)
         .filter(|url| !is_javascript_url(url))
@@ -494,7 +494,7 @@ pub fn fixup_url(raw: &str) -> Option<String> {
 }
 
 pub fn preserve_chrome_scheme(input: &str, url: String) -> String {
-    let trimmed = input.trim();
+    let trimmed = trim_typed(input);
     let chrome_page = starts_with_ci(trimmed, "chrome:") || about_page(trimmed).is_some();
     if chrome_page && !crate::new_tab::is_new_tab_address(&url) {
         to_engine_url(&url)
@@ -504,7 +504,7 @@ pub fn preserve_chrome_scheme(input: &str, url: String) -> String {
 }
 
 pub fn spaced_address_guess(raw: &str) -> Option<String> {
-    spaced_address(raw.trim())
+    spaced_address(trim_typed(raw))
         .filter(|s| !s.certain)
         .and_then(|s| fixup_url(&s.escaped))
 }
@@ -580,7 +580,7 @@ fn canonical_email_host(domain: &str) -> Option<String> {
 }
 
 pub fn email_domain_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
+    let trimmed = trim_typed(raw);
     let address = trimmed
         .strip_prefix('<')
         .and_then(|inner| inner.strip_suffix('>'))
@@ -597,7 +597,7 @@ fn address_url(input: &str) -> Option<String> {
 }
 
 pub fn resolve_input(raw: &str, search_template: &str) -> String {
-    let input = raw.trim();
+    let input = trim_typed(raw);
     if input.is_empty() {
         return String::new();
     }
@@ -618,7 +618,7 @@ pub enum InputKind {
 }
 
 pub fn classify(raw: &str) -> InputKind {
-    let input = raw.trim();
+    let input = trim_typed(raw);
     match input.strip_prefix('?') {
         Some(query) => InputKind::Search(query.trim().to_owned()),
         None => {
@@ -678,6 +678,11 @@ pub fn to_engine_url(url: &str) -> String {
 pub fn app_url_origin(url: &str) -> Option<String> {
     let (view_source, host, _) = split_webui(url)?;
     Some(format!("{view_source}{APP_SCHEME}://{host}"))
+}
+
+pub fn site_origin(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| parsed.origin().ascii_serialization())
 }
 
 pub fn host_of(url: &str) -> String {
@@ -969,7 +974,7 @@ pub enum PasteAction {
 }
 
 pub fn classify_paste(text: &str) -> Option<PasteAction> {
-    let (after_javascript, javascript) = strip_javascript_scheme(text.trim());
+    let (after_javascript, javascript) = strip_javascript_scheme(trim_typed(text));
     let trimmed = after_javascript.trim();
     if trimmed.is_empty() {
         return None;
@@ -1007,6 +1012,14 @@ pub(crate) fn address_key(u: &str) -> String {
 
 pub fn same_address(a: &str, b: &str) -> bool {
     address_key(a) == address_key(b)
+}
+
+pub fn page_form(url: &str) -> (bool, Cow<'_, str>) {
+    let page = url.split_once('#').map_or(url, |(page, _)| page);
+    match app_url_for_display(page) {
+        Some(app) => (true, Cow::Owned(app)),
+        None => (false, Cow::Borrowed(page)),
+    }
 }
 
 pub fn same_page(a: &str, b: &str) -> bool {
@@ -1199,6 +1212,39 @@ mod tests {
             classify("c++ & rust"),
             InputKind::Search("c++ & rust".into())
         );
+    }
+
+    #[test]
+    fn go_links_open_over_http_while_other_one_word_paths_search() {
+        for (typed, url) in [
+            ("go/server", "http://go/server"),
+            ("GO/Server", "http://GO/Server"),
+            ("go/a/b", "http://go/a/b"),
+            ("go/team-2026_roadmap", "http://go/team-2026_roadmap"),
+            ("  go/server  ", "http://go/server"),
+            ("go/", "http://go/"),
+            ("go/server?x=1", "http://go/server?x=1"),
+        ] {
+            assert_eq!(fixup_url(typed).as_deref(), Some(url), "{typed}");
+            assert_eq!(classify(typed), InputKind::Url(url.into()), "{typed}");
+            assert_eq!(resolve_input(typed, GOOGLE), url, "{typed}");
+        }
+        for typed in [
+            "foo/bar",
+            "wiki/Setup",
+            "tcp/ip",
+            "24/7",
+            "gopher/x",
+            "go",
+            "go//x",
+            "go/my link",
+        ] {
+            assert_eq!(fixup_url(typed), None, "{typed}");
+            assert!(
+                matches!(classify(typed), InputKind::Search(_)),
+                "{typed} stays a search"
+            );
+        }
     }
 
     #[test]
@@ -1424,7 +1470,7 @@ mod tests {
             assert_eq!(
                 classify_paste(pasted),
                 Some(PasteAction::Search(
-                    without_javascript_scheme(pasted.trim()).trim().into()
+                    strip_javascript_scheme(pasted.trim()).0.trim().into()
                 )),
                 "{pasted}"
             );

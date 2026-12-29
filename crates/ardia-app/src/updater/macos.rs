@@ -1,6 +1,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
 use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
+use objc2_core_foundation::{CFPreferencesCopyAppValue, CFString};
 use objc2_foundation::{NSError, NSSet, NSString};
 
 #[path = "driver.rs"]
@@ -40,21 +41,15 @@ pub(super) fn can_offer_restart(backend: Option<&Sparkle>) -> bool {
     super::staged().is_some() || backend.is_some_and(Sparkle::has_ready_reply)
 }
 
-pub(super) fn clear_staged_for_skip(build: String) {
-    super::set_install_when_ready(false);
-    super::staging::STAGED.with(|staged| *staged.borrow_mut() = None);
-    super::staging::STAGED_ACTION.with(|action| *action.borrow_mut() = None);
-    if !build.is_empty() {
-        super::skip::mark_skip_sent(build);
-    }
-    set_pending(None);
-}
-
 pub fn attach(_coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>) {}
 pub fn held_update_dropped() {}
-pub fn remember_install_failure(_build: u64) {}
-pub fn after_launch(_coordinator: &crate::coordinator::AppCoordinator) {}
-pub fn flush_settings(_wait_at_most: std::time::Duration) {}
+pub fn note_update_at_quit(_build: u64) {}
+pub fn after_launch(_coordinator: &crate::coordinator::AppCoordinator) {
+    super::prepare_start_with(Sparkle::available);
+}
+pub fn flush_settings(_wait_at_most: std::time::Duration) -> bool {
+    true
+}
 pub fn channel_switched(_channel: super::UpdateChannel) {}
 
 pub fn retry_after(after: std::time::Duration) {
@@ -176,7 +171,19 @@ pub fn set_default_integer(key: &str, value: i64) {
     let _: () = unsafe { msg_send![&*defaults, setInteger: value as isize, forKey: &*key] };
 }
 
-fn defaults() -> Option<Retained<AnyObject>> {
+pub const ASK_SETTINGS: Option<fn()> = Some(ask_settings);
+
+fn ask_settings() {
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nth = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nobodys = CFString::from_str(&format!("dev.ardia.asks.{}.{nth}", std::process::id()));
+    let _ = CFPreferencesCopyAppValue(&CFString::from_str("answered"), &nobodys);
+}
+
+pub(super) fn defaults() -> Option<Retained<AnyObject>> {
+    if cfg!(test) {
+        return None;
+    }
     unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
 }
 

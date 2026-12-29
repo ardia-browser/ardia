@@ -56,6 +56,18 @@ impl Layout {
         }
     }
 
+    pub fn back_to_app(local_app_data: &Path, test_instance: bool) -> Layout {
+        let source = local_app_data.join(WEBUI_FOLDER);
+        Layout {
+            rnw_config: source.clone(),
+            rnw_chromium: source.join(names::CHROMIUM_FOLDER),
+            rnw_data: source,
+            webui_data: local_app_data.join(RNW_FOLDER),
+            credential_prefix: names::credential_prefix(None),
+            test_instance,
+        }
+    }
+
     pub fn custom(rnw_data: &str, webui_data: &Path, test_instance: bool) -> Layout {
         let rnw = PathBuf::from(rnw_data);
         Layout {
@@ -99,6 +111,15 @@ impl Outcome {
             Outcome::Busy => "busy",
             Outcome::Refused => "refused",
             Outcome::Failed => "failed",
+        }
+    }
+
+    pub(crate) fn exit_code(self) -> u8 {
+        match self {
+            Outcome::Migrated | Outcome::MigratedWithSkips | Outcome::AlreadyMigrated | Outcome::NothingToMigrate => 0,
+            Outcome::Failed => 1,
+            Outcome::Refused => 2,
+            Outcome::Busy => 3,
         }
     }
 }
@@ -230,12 +251,7 @@ impl Report {
     }
 
     pub fn exit_code(&self) -> u8 {
-        match self.outcome {
-            Outcome::Migrated | Outcome::MigratedWithSkips | Outcome::AlreadyMigrated | Outcome::NothingToMigrate => 0,
-            Outcome::Failed => 1,
-            Outcome::Refused => 2,
-            Outcome::Busy => 3,
-        }
+        self.outcome.exit_code()
     }
 }
 

@@ -11,7 +11,9 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "components/download/public/common/download_item.h"
+#include "components/performance_manager/public/graph/frame_node.h"
 #include "components/performance_manager/public/graph/page_node.h"
+#include "content/public/browser/ardia_live_connection.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/download_item_utils.h"
@@ -42,6 +44,26 @@ class PostedDocument : public content::DocumentUserData<PostedDocument> {
 };
 
 DOCUMENT_USER_DATA_KEY_IMPL(PostedDocument);
+
+class AgentUsedDocument : public content::DocumentUserData<AgentUsedDocument> {
+ private:
+  explicit AgentUsedDocument(content::RenderFrameHost* frame)
+      : content::DocumentUserData<AgentUsedDocument>(frame) {}
+  friend class content::DocumentUserData<AgentUsedDocument>;
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(AgentUsedDocument);
+
+void NoteAgentUsed(content::WebContents* contents) {
+  AgentUsedDocument::GetOrCreateForCurrentDocument(
+      contents->GetPrimaryMainFrame());
+}
+
+bool AgentUsed(content::WebContents* contents) {
+  return AgentUsedDocument::GetForCurrentDocument(
+      contents->GetPrimaryMainFrame());
+}
 
 class CliHeldTab : public content::WebContentsUserData<CliHeldTab> {
  public:
@@ -111,17 +133,27 @@ bool RunsDownload(content::WebContents* contents) {
   return false;
 }
 
-bool HasBeforeUnloadHandler(content::WebContents* contents) {
-  bool found = false;
-  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
-      [&found](content::RenderFrameHost* frame) {
-        found = found ||
-                (frame->IsRenderFrameLive() &&
-                 frame->GetSuddenTerminationDisablerState(
-                     blink::mojom::SuddenTerminationDisablerType::
-                         kBeforeUnloadHandler));
-      });
-  return found;
+bool FrameTreeHadUserActivation(const performance_manager::FrameNode* frame) {
+  if (frame->HadUserActivation()) {
+    return true;
+  }
+  for (const performance_manager::FrameNode* child :
+       frame->GetChildFrameNodes()) {
+    if (FrameTreeHadUserActivation(child)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool PageHadUserActivation(const performance_manager::PageNode* page) {
+  for (const performance_manager::FrameNode* main :
+       page->GetMainFrameNodes()) {
+    if (FrameTreeHadUserActivation(main)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool PageVetoed(const performance_manager::PageNode* page) {
@@ -136,7 +168,7 @@ bool PageVetoed(const performance_manager::PageNode* page) {
     held->vetoed = true;
     ++g_cli_hold_vetoes;
   }
-  return !DiscardVetoesFor(contents.get()).empty();
+  return !DiscardVetoesFor(contents.get(), page).empty();
 }
 
 bool MemorySaverKeepsPage(const performance_manager::PageNode* page) {
@@ -149,7 +181,9 @@ bool MemorySaverKeepsPage(const performance_manager::PageNode* page) {
 
 }
 
-std::vector<DiscardVeto> DiscardVetoesFor(content::WebContents* contents) {
+std::vector<DiscardVeto> DiscardVetoesFor(
+    content::WebContents* contents,
+    const performance_manager::PageNode* page) {
   std::vector<DiscardVeto> vetoes;
   if (!contents) {
     return vetoes;
@@ -157,7 +191,20 @@ std::vector<DiscardVeto> DiscardVetoesFor(content::WebContents* contents) {
   if (PostedDocument::GetForCurrentDocument(contents->GetPrimaryMainFrame())) {
     vetoes.push_back(DiscardVeto::kPostedDocument);
   }
-  if (HasBeforeUnloadHandler(contents)) {
+  bool before_unload = false;
+  bool connection = false;
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+      [&](content::RenderFrameHost* frame) {
+        if (!frame->IsRenderFrameLive()) {
+          return;
+        }
+        before_unload |= frame->GetSuddenTerminationDisablerState(
+            blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler);
+        connection = connection || content::ArdiaFrameHasLiveConnection(
+                                       frame, content::ArdiaWebRTC::kExclude);
+      });
+  if (before_unload &&
+      (!page || AgentUsed(contents) || PageHadUserActivation(page))) {
     vetoes.push_back(DiscardVeto::kBeforeUnload);
   }
   if (RunsDownload(contents)) {
@@ -165,6 +212,18 @@ std::vector<DiscardVeto> DiscardVetoesFor(content::WebContents* contents) {
   }
   if (HeldNow(contents)) {
     vetoes.push_back(DiscardVeto::kCliHold);
+  }
+  if (page && page->UsesWebRTC()) {
+    vetoes.push_back(DiscardVeto::kLiveWebRTC);
+  }
+  if (connection) {
+    vetoes.push_back(DiscardVeto::kLiveConnection);
+  }
+  if (page && page->IsHoldingWebLock()) {
+    vetoes.push_back(DiscardVeto::kWebLock);
+  }
+  if (page && page->IsHoldingBlockingIndexedDBLock()) {
+    vetoes.push_back(DiscardVeto::kIndexedDBLock);
   }
   return vetoes;
 }
@@ -192,6 +251,9 @@ std::vector<bool> SetCliHeldTabs(const std::vector<CliHold>& held) {
   for (const base::WeakPtr<content::WebContents>& contents : marked) {
     if (contents && std::ranges::find(kept, contents.get(), &Kept::contents) ==
                         kept.end()) {
+      if (!contents->IsBeingDestroyed()) {
+        NoteAgentUsed(contents.get());
+      }
       contents->RemoveUserData(CliHeldTab::UserDataKey());
     }
   }
@@ -205,6 +267,7 @@ std::vector<bool> SetCliHeldTabs(const std::vector<CliHold>& held) {
     }
     mark->until = now + hold.lasts;
     mark->KeepLive(hold.live, hold.lasts);
+    NoteAgentUsed(hold.contents);
     marked.push_back(hold.contents->GetWeakPtr());
   }
   return placed;

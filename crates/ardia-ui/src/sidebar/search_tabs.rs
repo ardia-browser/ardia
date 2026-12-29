@@ -18,7 +18,7 @@ use crate::primitives::fade_label::fade_label;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
 use crate::primitives::tokens::space;
-use crate::primitives::virtual_list::{self, Align, VirtualItem, virtual_list};
+use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::chrome::Chrome;
 
@@ -535,6 +535,7 @@ impl SearchCache {
 
 struct Search {
     input: Entity<TextInput>,
+    _blur: gpui::Subscription,
     query: String,
     selected: usize,
     needs_scroll: bool,
@@ -550,9 +551,7 @@ fn reveal_row_unclamped(vkey: &str, scroll: &gpui::ScrollHandle, selected: usize
         return;
     };
     let view_top = -crate::scale::points(scroll.offset().y);
-    if let Some(target) =
-        virtual_list::scroll_target(row_top, ROW, view_top, view_height, Align::Nearest)
-    {
+    if let Some(target) = virtual_list::scroll_target(row_top, ROW, view_top, view_height) {
         scroll.set_offset(point(gpui::px(0.0), px(-target.max(0.0))));
     }
 }
@@ -605,6 +604,11 @@ thread_local! {
 
 pub fn is_open(window: &str) -> bool {
     OPEN.with(|o| o.borrow().contains_key(window))
+}
+
+#[cfg(test)]
+pub(crate) fn query(window: &str) -> Option<String> {
+    OPEN.with(|o| o.borrow().get(window).map(|search| search.query.clone()))
 }
 
 pub fn close(window: &str) {
@@ -702,7 +706,6 @@ pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<Brow
                                     && virtual_list::scroll_to(
                                         &vkey,
                                         &row_item_key(search.selected),
-                                        Align::Nearest,
                                     )
                                 {
                                     search.needs_scroll = false;
@@ -748,17 +751,24 @@ pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<Brow
     )
     .detach();
     let blur_key = key.clone();
+    let blur_input = input.clone();
     let focus = gpui::Focusable::focus_handle(input.read(cx), cx);
-    cx.on_blur(&focus, window, move |_, _, cx| {
-        close(&blur_key);
-        cx.notify();
-    })
-    .detach();
+    let blur = cx.on_blur(&focus, window, move |_, _, cx| {
+        if OPEN.with(|o| {
+            o.borrow()
+                .get(&blur_key)
+                .is_some_and(|search| search.input == blur_input)
+        }) {
+            close(&blur_key);
+            cx.notify();
+        }
+    });
     OPEN.with(|o| {
         o.borrow_mut().insert(
             key,
             Search {
                 input: input.clone(),
+                _blur: blur,
                 query: String::new(),
                 selected: first,
                 needs_scroll: initial_scroll > 0.0,

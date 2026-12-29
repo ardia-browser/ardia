@@ -2,8 +2,7 @@ use crate::primitives::controls::flow_buttons;
 use std::collections::HashSet;
 
 use ardia_state::omnibox::url::host_of;
-use ardia_state::{BrowserState, WindowId};
-use ardia_theme::ProfileColor;
+use ardia_state::{BrowserState, WindowId, platform_copy::FOUND_ON_THIS_COMPUTER};
 use ardia_theme::tokens::space;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
@@ -46,7 +45,7 @@ pub fn pinned_hosts(state: &BrowserState, window: &WindowId) -> HashSet<String> 
             t.profile_id == w.profile_id
                 && (t.pin.is_some() || in_pinned_group.contains(t.id.as_str()))
         })
-        .map(|t| host_of(t.pinned_url.as_deref().unwrap_or(&t.url)))
+        .map(|t| host_of(t.pin_home()))
         .filter(|h| !h.is_empty())
         .collect()
 }
@@ -195,7 +194,6 @@ impl OnboardingWindowView {
                 flow::patch(&[("openLinksInLittleArdia", json!(value == "true"))]),
                 false,
             ),
-            QuestionId::Engine => (flow::patch(&[("searchEngine", json!(value))]), false),
             _ => return,
         };
         self.change(patch, live, cx);
@@ -746,7 +744,7 @@ impl OnboardingWindowView {
                     .flex()
                     .flex_col()
                     .gap(px(space::M))
-                    .child(parts::section_label(super::source::found_label(), &ink))
+                    .child(parts::section_label(FOUND_ON_THIS_COMPUTER, &ink))
                     .child(self.source_grid(&found, selected, false, cx))
                     .into_any_element(),
             );
@@ -822,70 +820,55 @@ impl OnboardingWindowView {
             .into_any_element()
     }
 
+    pub(super) fn theme_presets(
+        chosen: ardia_theme::ProfileColor,
+        cx: &Context<Self>,
+    ) -> crate::theme_editor::Presets {
+        let weak = cx.weak_entity();
+        crate::theme_editor::Presets {
+            prefix: "onboarding-color-",
+            chosen: Some(chosen),
+            choose: std::rc::Rc::new(move |color, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.preview_color(color, cx));
+            }),
+        }
+    }
+
     fn color_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
-        let profile = self.profile();
-        let chosen = self
-            .state
-            .profile(profile.as_str())
-            .map(|p| p.color.preset());
-        let swatches = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(space::XS))
-            .children(ProfileColor::ALL.into_iter().map(|color| {
-                let selected = chosen == Some(color);
-                let click = self.listen(cx, move |this, _, cx| this.preview_color(color, cx));
-                crate::primitives::controls::large_profile_swatch(
-                    format!("onboarding-color-{}", color.key()),
-                    color,
-                    selected,
-                )
-                .on_click(click)
-            }));
-        let editor = self.theme_editor_card(cx);
-        let body = vec![
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::XXXL))
-                .child(swatches)
-                .children(editor)
-                .into_any_element(),
-        ];
+        let body = self.theme_editor_card(cx).into_iter().collect();
         section_layout("Pick a theme color", None, body, &ink)
     }
 
     fn engine_section(&mut self, fcx: &flow::Context, cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
-        let current = self.flow.resolve_str("searchEngine", fcx);
+        let current = self.chosen_engine(fcx).id;
+        let profile = self.profile();
+        let controlled = self.extension_controls_search();
         #[expect(
             clippy::needless_collect,
             reason = "the collect ends the borrow of self before the &mut self and cx calls below"
         )]
         let engines: Vec<_> = self
             .state
-            .search_engines()
+            .search_engines(&profile)
             .into_iter()
-            .filter(|e| copy::ENGINES.contains(&e.id.as_str()) || e.id == current)
+            .filter(|e| {
+                let offered = copy::ENGINES.contains(&e.id.as_str());
+                e.id == current || (!controlled && (offered || self.seen_engines.contains(&e.id)))
+            })
             .collect();
         let dark = self.look.dark;
         let grid = parts::tile_grid()
             .id("onboarding-engines")
             .a11y(crate::primitives::a11y::Role::RadioGroup, "Search engine")
             .children(engines.into_iter().map(|engine| {
-                let id: &'static str = copy::ENGINES
-                    .iter()
-                    .find(|e| **e == engine.id)
-                    .copied()
-                    .unwrap_or("google");
+                let id = engine.id.clone();
                 let url = format!("https://{}", engine.host());
                 let logo = site_logo(&url, 18., dark, &ink);
-                let known = copy::ENGINES.contains(&engine.id.as_str());
                 let click = self.listen(cx, move |this, _, cx| {
-                    if known {
-                        this.pick(QuestionId::Engine, id, cx)
+                    if !controlled {
+                        this.change(flow::patch(&[("searchEngine", json!(id))]), false, cx)
                     }
                 });
                 parts::select_tile(
@@ -1075,16 +1058,17 @@ impl OnboardingWindowView {
     }
 
     pub(crate) fn outro_shortcuts(&self) -> Vec<(String, &'static str)> {
+        let top = self.context().setting("tabLayout") == "top";
         let mut shown: Vec<String> = Vec::new();
-        copy::OUTRO_COMMANDS
-            .iter()
+        copy::outro_commands(top)
+            .into_iter()
             .filter_map(|(command, label)| {
                 let keys = crate::keybindings::hint(&self.state, command)?;
                 if shown.contains(&keys) {
                     return None;
                 }
                 shown.push(keys.clone());
-                Some((keys, *label))
+                Some((keys, crate::i18n::t(label)))
             })
             .collect()
     }
@@ -1142,6 +1126,7 @@ impl OnboardingWindowView {
     }
 
     pub(crate) fn forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_state();
         let fcx = self.context();
         let Some(id) = self.flow.current(&fcx) else {
             return;
@@ -1355,15 +1340,14 @@ impl OnboardingWindowView {
                 Vec::new(),
             ),
             QuestionId::Engine => {
-                let current = s("searchEngine");
-                let name = self
-                    .state
-                    .search_engines()
-                    .into_iter()
-                    .find(|e| e.id == current)
-                    .map_or_else(|| "your engine".to_owned(), |e| e.name);
+                let name = self.chosen_engine(&fcx).name;
+                let shown: &[&str] = if self.extension_controls_search() {
+                    &[]
+                } else {
+                    &["searchEngine"]
+                };
                 (
-                    flow::pick(flow, &["searchEngine"], &fcx),
+                    flow::pick(flow, shown, &fcx),
                     vec![format!("Search with {name}")],
                 )
             }

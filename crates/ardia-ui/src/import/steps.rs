@@ -7,6 +7,7 @@ use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::msg::Msg;
 use crate::primitives::controls::{Badge, BadgeSize, BadgeTone, ButtonKind, PushButton};
 use crate::scale::px;
+use crate::window::outside_drop::OutsideDrop as _;
 
 use super::{ImportWindowView, title_block};
 
@@ -159,7 +160,7 @@ fn file_drop(view: &ImportWindowView) -> gpui::AnyElement {
         .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
             style.bg(selected).border_color(accent)
         })
-        .on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
+        .on_dropped_files(move |paths, window, cx| {
             if let Some(path) = paths.paths().first() {
                 emit.send(
                     Msg::Command(SharedString::from(format!(
@@ -322,19 +323,6 @@ pub fn safari_body(view: &ImportWindowView, access: bool, error: Option<&str>) -
         .into_any_element()
 }
 
-pub fn unlock_copy(service: &str, browser_name: &str, many: bool) -> (String, String) {
-    unlock_copy_on(crate::platform_copy::PLATFORM, service, browser_name, many)
-}
-
-pub fn unlock_copy_on(
-    platform: crate::platform_copy::Platform,
-    service: &str,
-    browser_name: &str,
-    many: bool,
-) -> (String, String) {
-    crate::platform_copy::import_unlock_copy(platform, APP, service, browser_name, many)
-}
-
 pub fn unlock_body(
     view: &ImportWindowView,
     browser_id: &str,
@@ -344,12 +332,13 @@ pub fn unlock_body(
     error: Option<&str>,
 ) -> gpui::AnyElement {
     let p = view.look.p;
-    let (lead, detail) = unlock_copy(service, browser_name, many);
+    let (lead, detail) =
+        crate::platform_copy::current_import_unlock_copy(APP, service, browser_name, many);
     div()
         .debug_selector(|| "import-unlock".into())
         .child(title_block(
             "Unlock your data for import".into(),
-            Some("Ardia can securely import logins, cookies and cards from your previous browser, so you stay signed in and don't have to enter your passwords again."),
+            Some(&crate::platform_copy::IMPORT_UNLOCK_SUBTITLE.replace("{browser}", browser_name)),
             false,
             &p,
         ))
@@ -366,8 +355,22 @@ pub fn unlock_body(
                         .items_center()
                         .gap(px(space::XL))
                         .child(app_icon(view, browser_id, APP_ICON))
-                        .child(symbol(view.host.as_ref(), "arrow.right", 16.0, 20.0, SymbolWeight::Regular, p.text_tertiary))
-                        .child(symbol(view.host.as_ref(), "lock.fill", 30.0, APP_ICON, SymbolWeight::Regular, p.icon)),
+                        .child(symbol(
+                            view.host.as_ref(),
+                            "arrow.right",
+                            16.0,
+                            20.0,
+                            SymbolWeight::Regular,
+                            p.text_tertiary,
+                        ))
+                        .child(symbol(
+                            view.host.as_ref(),
+                            "lock.fill",
+                            30.0,
+                            APP_ICON,
+                            SymbolWeight::Regular,
+                            p.icon,
+                        )),
                 )
                 .child(
                     div()

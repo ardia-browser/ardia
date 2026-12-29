@@ -72,6 +72,7 @@ private struct SettingsStack: View {
         SettingsPageView(page: destination, services: services, path: $path, focus: $focus)
       }
     }
+    .onChange(of: path) { old, new in if new.count > old.count { model.personActed() } }
   }
 
   private var doneButton: some ToolbarContent {
@@ -171,6 +172,7 @@ struct SettingsPageView: View {
     case .whatsSent: WhatsSentPage(syncs: services.offers.sync)
     case .notifications: NotificationsPage(services: services)
     case .airTraffic: AirTrafficPage()
+    case .incognito: IncognitoPage(services: services)
     }
   }
 }

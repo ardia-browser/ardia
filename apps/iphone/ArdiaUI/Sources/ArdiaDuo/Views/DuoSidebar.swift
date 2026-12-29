@@ -72,14 +72,17 @@ struct DuoSidebar: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(variant == .overlay ? "Sidebar" : "Tabs")
-    .alert(groupEditor?.title ?? "", isPresented: groupEditorShown, presenting: groupEditor) { editor in
-      TextField(TabGroupCopy.name, text: $groupName)
-      Button(editor.confirm) { commit(editor) }
-      Button(TabGroupCopy.cancel, role: .cancel) { groupEditor = nil }
+    .asks {
+      $0.alert(groupEditor?.title ?? "", isPresented: groupEditorShown, presenting: groupEditor) { editor in
+        TextField(TabGroupCopy.name, text: $groupName)
+        Button(editor.confirm) { commit(editor) }
+        Button(TabGroupCopy.cancel, role: .cancel) { groupEditor = nil }
+      }
     }
     .task(id: PinsLoad(spaceID: spaces?.currentSpaceID, opening: sidebar.openings)) { await loadPins() }
     .onChange(of: sidebar.openings) { resetIncognito() }
     .onChange(of: model.selectedTab?.id) { resetIncognito() }
+    .hidesInAppSwitcher(whileShowingIncognito: incognito && (variant == .panel || sidebar.isOnScreen))
   }
 
   private var visiblePins: [OmniboxPin] {
@@ -88,7 +91,7 @@ struct DuoSidebar: View {
 
   private func resetIncognito() {
     chosenIncognito = nil
-    model.isIncognito = incognito
+    if let selected = model.selectedTab { model.followMode(of: selected) }
   }
 
   private struct PinsLoad: Hashable {
@@ -193,7 +196,7 @@ struct DuoSidebar: View {
       chosenIncognito = !on
       model.isIncognito = !on
     } label: {
-      IncognitoEyes(isOpen: on, size: DuoMetrics.sidebarRowIcon)
+      SidebarIncognitoEyes(isOpen: on, size: DuoMetrics.sidebarRowIcon)
         .foregroundStyle(SemanticColor.text.scheme.style)
         .frame(width: DuoMetrics.hitTarget, height: DuoMetrics.hitTarget)
         .contentShape(.rect)
@@ -277,7 +280,7 @@ struct DuoSidebar: View {
       if folder {
         Image(systemName: "folder.fill").font(.system(size: DuoMetrics.sidebarTileIcon)).foregroundStyle(SemanticColor.supporting.scheme.style)
       } else {
-        Favicon(image: nil, pageURL: pageURL, size: DuoMetrics.sidebarTileIcon)
+        Favicon(image: nil, pageURL: pageURL, isPrivate: incognito, size: DuoMetrics.sidebarTileIcon)
       }
     }
     .frame(maxWidth: .infinity)
@@ -380,9 +383,9 @@ struct DuoSidebar: View {
         HStack(spacing: DuoMetrics.sidebarRowGap) {
           Group {
             if tab.isPrivate {
-              IncognitoEyes(size: DuoMetrics.sidebarRowIcon)
+              SidebarIncognitoEyes(size: DuoMetrics.sidebarRowIcon)
             } else {
-              Favicon(image: nil, pageURL: tab.url, size: DuoMetrics.sidebarRowIcon)
+              Favicon(image: nil, pageURL: tab.url, isPrivate: tab.isPrivate, size: DuoMetrics.sidebarRowIcon)
             }
           }
           .frame(width: DuoMetrics.sidebarRowIcon)
@@ -440,7 +443,8 @@ struct DuoSidebar: View {
       .contentShape(.rect)
     }
     .buttonStyle(.ardiaRow)
-    .accessibilityLabel(DuoTabTitle.newTab)
+    .accessibilityLabel(DuoTabTitle.newTabLabel(incognito: incognito))
+    .accessibilityInputLabels(DuoTabTitle.newTabNames(incognito: incognito))
   }
 
   private func editAddress() {
@@ -450,7 +454,7 @@ struct DuoSidebar: View {
       return
     }
     let url = session.existingTab(selected.id)?.state.url?.absoluteString ?? selected.url
-    model.send(.openSearch(SearchSession(anchor: .address, query: url, incognito: selected.isPrivate)))
+    model.editAddress(url, incognito: selected.isPrivate)
   }
 
   private func openPinned(_ link: PinnedLink) {
@@ -463,6 +467,7 @@ struct DuoSidebar: View {
   }
 
   private func present(_ route: SheetRoute) {
+    model.isIncognito = incognito
     close()
     model.send(.present(route))
   }

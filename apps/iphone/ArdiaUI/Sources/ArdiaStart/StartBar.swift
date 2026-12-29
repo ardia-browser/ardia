@@ -14,6 +14,7 @@ struct StartBar: View {
   let leading: StartLeading
   let plusWidth: CGFloat
   let gap: CGFloat
+  let strip: BarStrip?
   let incognito: Bool
   let canReopen: Bool
   let searching: Bool
@@ -31,8 +32,9 @@ struct StartBar: View {
   }
 
   var body: some View {
+    let layout = AnyLayout.bar(strip: strip, gap: gap)
     GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
-      HStack(spacing: gap) {
+      layout {
         Button(leading.title, systemImage: leading.symbol, action: actions.leading)
           .fixedFont(.init(size: 16, weight: .medium))
           .dynamicTypeSize(.large)
@@ -54,7 +56,9 @@ struct StartBar: View {
             }
           }
           .roundMenuPreview()
+          .raisedInBarStrip(strip)
         plus
+          .besideBarStrip(strip)
         Button("Settings", systemImage: "gearshape", action: actions.settings)
           .fixedFont(.init(size: 16, weight: .medium))
           .dynamicTypeSize(.large)
@@ -92,7 +96,7 @@ struct StartBar: View {
     .searchAnchor(.startPlus, shape: .capsule, glyph: .symbol("plus"))
     .contextMenu {
       ForEach(StartPlusMenuItem.items(incognito: incognito, canReopen: canReopen), id: \.self) { item in
-        Button(item.title, systemImage: item.symbol) { actions.menu(item) }
+        Button { actions.menu(item) } label: { Label(item.title, symbol: item.symbol) }
       }
     }
     .capsuleMenuPreview()

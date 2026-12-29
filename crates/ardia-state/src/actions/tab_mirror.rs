@@ -1,3 +1,4 @@
+use super::pin_keys::ByPinKey;
 use super::pin_mirror::{
     GroupSpec, Item, Section, chain_of, has_duplicates, innermost_pinned, is_regular, key_field,
     pinned_chain, signature, tree_order, union,
@@ -6,7 +7,11 @@ use super::*;
 use crate::tab_share::{family_key, has_own_or_shared_page, shares_tabs};
 use list_folders::ListTabs;
 
+mod dedupe;
+mod ended_splits;
 mod list_folders;
+mod open_twins;
+mod own_pages;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leaving {
@@ -32,10 +37,11 @@ impl ListMember {
     }
 
     fn holds(&self, t: &Tab) -> bool {
-        listable(t)
-            && !t.live.peek
-            && !self.pinned_members.contains(&t.id)
-            && !self.in_split.contains(&t.id)
+        self.is_regular_tab(t) && !self.in_split.contains(&t.id)
+    }
+
+    fn is_regular_tab(&self, t: &Tab) -> bool {
+        listable(t) && !t.live.peek && !self.pinned_members.contains(&t.id)
     }
 }
 
@@ -300,22 +306,7 @@ impl Tx<'_> {
             e.pinned_favicon = ta.pinned_favicon.clone();
             e.pin_key = key_field(b.as_str(), &key);
         });
-        let touched: Vec<SplitId> = self
-            .s
-            .splits
-            .values()
-            .filter(|v| v.tab_ids().iter().any(|t| t == a || t == b))
-            .map(|v| v.id.clone())
-            .collect();
-        if !touched.is_empty() {
-            let splits = Arc::make_mut(&mut self.s.splits);
-            for id in &touched {
-                if let Some(v) = splits.get_mut(id)
-                    && let Some(ids) = swap(&v.tab_ids())
-                {
-                    *v = Arc::new(v.with_pane_ids(&ids));
-                }
-            }
+        if crate::split_origins::swap_places_in_splits(&mut self.s.splits, a, b) {
             self.out.changes.note(Topics::SPLITS, false);
         }
     }
@@ -350,7 +341,7 @@ impl Tx<'_> {
                         && !in_list.contains(&u.id)
                         && u.profile_id == t.profile_id
                         && u.pin_key() == key
-                        && !u.page.has_page())
+                        && own_pages::can_take_page_of(u, t))
                     .then(|| u.id.clone())
                 })
             };
@@ -360,7 +351,7 @@ impl Tx<'_> {
                     .and_then(|src| pageless(self.s, src))
             });
             if let Some(place) = place {
-                self.swap_places(&t.id, &place);
+                self.swap_with_openers(&t.id, &place);
             }
         }
     }
@@ -398,7 +389,7 @@ impl Tx<'_> {
                 continue;
             }
             let window = holder.window_id.clone();
-            self.swap_places(&holder.id, &t.id);
+            self.swap_with_openers(&holder.id, &t.id);
             if t.live.discarded {
                 let _ = self.edit_tab(&t.id, Topics::TABS, false, |e| {
                     e.page = TabPage {
@@ -465,7 +456,7 @@ impl Tx<'_> {
             let Some(window) = self.s.tabs.get(copy).map(|t| t.window_id.clone()) else {
                 continue;
             };
-            self.swap_places(copy, pane);
+            self.swap_with_openers(copy, pane);
             self.keep_shown_profile(&window, std::slice::from_ref(pane));
             self.remove_tabs(std::slice::from_ref(pane), false);
         }
@@ -503,19 +494,18 @@ impl Tx<'_> {
         };
         let cur = list_section(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
+        let by_key = ByPinKey::of(&mine);
         let mut used: HashSet<TabId> = HashSet::new();
         let order = tree_order(spec);
         let mut placed: Vec<TabId> = Vec::new();
         for item in &order {
             let src = &item.tab;
             let key = src.pin_key().to_owned();
-            let same: Vec<&Arc<Tab>> = mine
-                .iter()
-                .filter(|m| m.pin_key() == key && !used.contains(&m.id))
-                .collect();
+            let same = by_key.unused(&key, &used);
             let found = same
                 .iter()
                 .find(|m| m.page.has_page())
+                .or_else(|| same.iter().find(|m| m.id == src.id))
                 .or_else(|| same.iter().find(|m| m.url == src.url))
                 .or_else(|| same.first())
                 .map(|m| Arc::clone(m));
@@ -732,18 +722,8 @@ impl Tx<'_> {
             return;
         }
         let groups_by_profile = by_profile(self.s);
-        for (profile, ids) in &groups_by_profile {
-            for id in ids {
-                let Some(w) = self.s.windows.get(id).cloned() else {
-                    continue;
-                };
-                let x = list_section(self.s, &w, profile);
-                if has_duplicates(&x) {
-                    let spec = union(std::slice::from_ref(&x), false);
-                    self.conform_list(id, profile, &spec, Leaving::KeepPages, None);
-                }
-            }
-        }
+        self.give_each_page_its_own_key(prev, &groups_by_profile);
+        let deduplicated = self.dedupe_lists(prev, &groups_by_profile);
         for (profile, ids) in &groups_by_profile {
             if ids.len() < 2 {
                 continue;
@@ -780,12 +760,16 @@ impl Tx<'_> {
                 .copied()
                 .filter(|i| {
                     let id = &sections[*i].0;
-                    let was = signature(&list_section(prev, &prev.windows[id], profile));
-                    was != sigs[*i]
+                    deduplicated.changed(profile, id)
+                        || signature(&list_section(prev, &prev.windows[id], profile)) != sigs[*i]
                 })
                 .collect();
+            let joined = !turned_on
+                && (0..sections.len())
+                    .filter(|i| !before.contains(i))
+                    .any(|i| dedupe::takes_in(prev, profile, &sections[i].0, &sections[i].1));
             let source = match changed[..] {
-                [only] => Some(only),
+                [only] if !joined => Some(only),
                 _ => None,
             };
             let spec = match source {
@@ -803,7 +787,7 @@ impl Tx<'_> {
                         all.sort_by_key(rank);
                         all
                     } else {
-                        before.clone()
+                        deduplicated.receivers_first(prev, profile, &sections, before.clone())
                     };
                     if !turned_on {
                         ordered.extend((0..sections.len()).filter(|i| !before.contains(i)));
@@ -832,6 +816,7 @@ impl Tx<'_> {
         }
         let latest = by_profile(self.s);
         self.link_list_copies(&latest);
+        self.join_folders_to_their_pins();
     }
 
     pub(crate) fn unshare_tabs(&mut self, prev: &BrowserState) {
@@ -867,18 +852,14 @@ impl Tx<'_> {
         let at = |t: &Tab| rank.get(&t.window_id).copied().unwrap_or(usize::MAX);
         let mut gone: Vec<TabId> = Vec::new();
         let mut cleared: Vec<TabId> = Vec::new();
-        for family in families.values() {
-            let keeper = family
-                .iter()
-                .find(|t| t.page.has_page())
-                .or_else(|| family.iter().min_by_key(|t| at(t)))
-                .map(|t| t.id.clone());
-            for t in family {
-                if Some(&t.id) != keeper.as_ref() {
-                    gone.push(t.id.clone());
-                } else if t.pin_key.is_some() || matches!(t.page.kind, PageKind::Frozen { .. }) {
-                    cleared.push(t.id.clone());
-                }
+        for page in families
+            .into_values()
+            .flat_map(|family| own_pages::pages_of(family, at, |_| false))
+        {
+            gone.extend(page.copies.iter().map(|t| t.id.clone()));
+            let kept = page.shown;
+            if kept.pin_key.is_some() || matches!(kept.page.kind, PageKind::Frozen { .. }) {
+                cleared.push(kept.id.clone());
             }
         }
         for id in &cleared {

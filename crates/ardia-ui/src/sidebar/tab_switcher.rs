@@ -781,14 +781,13 @@ pub fn note_closed_after_asking(state: &BrowserState, window: &str) {
     });
 }
 
-pub fn late_pictures(
+fn late_pictures<'a>(
     at_show: &HashSet<TabId>,
     asked_at_show: &HashSet<TabId>,
     already_late: &HashSet<TabId>,
-    pictured: &HashSet<TabId>,
+    pictured: impl Iterator<Item = &'a TabId>,
 ) -> Vec<TabId> {
     pictured
-        .iter()
         .filter(|id| {
             asked_at_show.contains(*id) && !at_show.contains(*id) && !already_late.contains(*id)
         })
@@ -811,10 +810,9 @@ pub fn note_late_pictures<'a>(
             open.asked_at_show = asked.iter().cloned().collect();
             return;
         };
-        for id in pictured {
-            if open.asked_at_show.contains(id) && !at_show.contains(id) && !open.late.contains(id) {
+        for id in late_pictures(at_show, &open.asked_at_show, &open.late, pictured) {
+            if open.late.insert(id) {
                 ardia_telemetry::counts::count("tab_switcher_pictures_late");
-                open.late.insert(id.clone());
             }
         }
     });
@@ -876,6 +874,7 @@ crate::window::forget::window_state! {
 
 thread_local! {
     static KEY_TARGETS: RefCell<HashMap<gpui::WindowId, (Arc<str>, Emit)>> = RefCell::new(HashMap::new());
+    static KEY_HOLDERS: RefCell<HashMap<gpui::WindowId, Arc<str>>> = RefCell::new(HashMap::new());
     static THEME_PANEL_CACHE: RefCell<Option<CachedThemePanel>> = const { RefCell::new(None) };
     static SESSION_START: Millis = ardia_state::store::now_ms();
 }
@@ -887,6 +886,21 @@ pub(crate) fn peek(window: &str) -> Option<Switcher> {
 
 pub fn is_open(window: &str) -> bool {
     SWITCHERS.with(|s| s.borrow().contains_key(window))
+}
+
+pub fn hold_keys_in(gpui_window: gpui::WindowId, window: &str) {
+    KEY_HOLDERS.with(|holders| {
+        holders.borrow_mut().insert(gpui_window, Arc::from(window));
+    });
+}
+
+pub fn holds_keys_in(gpui_window: gpui::WindowId) -> bool {
+    KEY_HOLDERS.with(|holders| {
+        holders
+            .borrow()
+            .get(&gpui_window)
+            .is_some_and(|window| is_open(window))
+    })
 }
 
 fn panel_drawn(window: &str) -> bool {
@@ -1076,19 +1090,31 @@ pub fn forget_window(window: &str) {
             .borrow_mut()
             .retain(|_, (key, _)| key.as_ref() != window)
     });
+    KEY_HOLDERS.with(|holders| holders.borrow_mut().retain(|_, key| key.as_ref() != window));
 }
 
 #[cfg(test)]
 pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "tab_switcher::KEY_TARGETS",
-        KEY_TARGETS.with(|m| {
-            m.borrow()
-                .values()
-                .filter(|(key, _)| key.as_ref() == window)
-                .count()
-        }),
-    )]
+    vec![
+        (
+            "tab_switcher::KEY_TARGETS",
+            KEY_TARGETS.with(|m| {
+                m.borrow()
+                    .values()
+                    .filter(|(key, _)| key.as_ref() == window)
+                    .count()
+            }),
+        ),
+        (
+            "tab_switcher::KEY_HOLDERS",
+            KEY_HOLDERS.with(|m| {
+                m.borrow()
+                    .values()
+                    .filter(|key| key.as_ref() == window)
+                    .count()
+            }),
+        ),
+    ]
 }
 
 fn sync_tabs(state: &BrowserState, window: &str) {
@@ -2344,11 +2370,11 @@ mod tests {
         let asked_at_show = set(&["a", "b"]);
         let pictured = set(&["a", "b", "far"]);
         assert_eq!(
-            late_pictures(&at_show, &asked_at_show, &HashSet::new(), &pictured),
+            late_pictures(&at_show, &asked_at_show, &HashSet::new(), pictured.iter()),
             vec![id("b")],
             "a card revealed later by scrolling isn't late"
         );
-        assert!(late_pictures(&at_show, &asked_at_show, &set(&["b"]), &pictured).is_empty());
+        assert!(late_pictures(&at_show, &asked_at_show, &set(&["b"]), pictured.iter()).is_empty());
     }
 
     #[test]

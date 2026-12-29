@@ -778,7 +778,6 @@ fn card_container(
         .id(id)
         .debug_selector(move || selector.into())
         .occlude()
-        .child(crate::content::web_slot::page_hole(radius::card()))
         .on_hover(card_hover(key.to_owned(), generation))
         .when(independent, |this| {
             this.hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
@@ -819,7 +818,7 @@ fn present_card(key: &str, x: f32, y: f32, panel: gpui::Stateful<gpui::Div>) -> 
             .snap_to_window_with_margin(px(WINDOW_MARGIN))
             .child(animated),
     )
-    .with_priority(2)
+    .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY)
     .into_any_element()
 }
 
@@ -998,6 +997,19 @@ struct FadingCard {
     panel: gpui::Stateful<gpui::Div>,
 }
 
+#[cfg(test)]
+pub(crate) mod text_probe {
+    use gpui::{App, Div, Stateful, Styled, prelude::*};
+
+    pub struct UnderlineCardText;
+
+    impl gpui::Global for UnderlineCardText {}
+
+    pub fn trace(panel: Stateful<Div>, cx: &App) -> Stateful<Div> {
+        panel.when(cx.has_global::<UnderlineCardText>(), |el| el.underline())
+    }
+}
+
 impl RenderOnce for FadingCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let now = crate::sidebar::motion_clock::now_in(cx);
@@ -1010,8 +1022,10 @@ impl RenderOnce for FadingCard {
         if running {
             window.request_animation_frame();
         }
-        self.panel
-            .when(alpha < 1.0, |el| el.opacity_group().opacity(alpha))
+        let panel = self.panel;
+        #[cfg(test)]
+        let panel = text_probe::trace(panel, cx);
+        panel.when(alpha < 1.0, |el| el.opacity_group().opacity(alpha))
     }
 }
 
@@ -1043,7 +1057,9 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         false,
     );
     let panel = match own_surface {
-        Some(body) => panel.child(body),
+        Some(body) => panel
+            .child(crate::content::web_slot::page_hole(radius::card()))
+            .child(body),
         None => {
             let measured = with_state(key, |s| s.card);
             let origin = [x / scale, y / scale];
@@ -1136,6 +1152,7 @@ fn card_shell(
         state.generation,
         true,
     )
+    .child(crate::content::web_slot::page_hole(radius::card()))
     .child(body());
     Some(present_card(window_key, x, y, panel))
 }
@@ -1168,12 +1185,8 @@ pub(crate) fn action_face(
 }
 
 fn chrome_action_face(c: &Chrome, key: &'static str, label: &'static str) -> ActionTile {
-    let face = action_face(key, c.p, label);
-    if row_look::quiet(c) {
-        face
-    } else {
-        face.glass(c.look)
-    }
+    let look = super::peek_backdrop::hover_card_look(c.look);
+    action_face(key, &look.p, label).when(!row_look::quiet(c), |face| face.glass(look))
 }
 
 pub(crate) fn action_row(actions: Vec<AnyElement>) -> gpui::Div {
@@ -1190,7 +1203,7 @@ fn action_tile(
     key: &'static str,
     glyph: Icon,
     label: &'static str,
-    active: bool,
+    on: Option<bool>,
     msgs: Vec<Msg>,
 ) -> AnyElement {
     let emit: Emit = c.emit.clone();
@@ -1201,7 +1214,7 @@ fn action_tile(
         .child(
             chrome_action_face(c, key, label)
                 .icon(glyph)
-                .selected(active)
+                .when_some(on, |tile, on| tile.selected(on))
                 .selector(format!("hover-card-{key}"))
                 .on_click(move |_, window, cx| {
                     crate::press_telemetry::note_hover_card_press(key == "reset");
@@ -1248,7 +1261,7 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
         "pin",
         if pinned { Icon::PinSlash } else { Icon::Pin },
         if pinned { "Unpin" } else { "Pin" },
-        false,
+        None,
         vec![Msg::Store(ardia_state::Action::SetPin {
             tab: tab.id.clone(),
             pin: if pinned {
@@ -1281,7 +1294,7 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
                 Icon::Bookmark
             },
             "Bookmark",
-            existing.is_some(),
+            Some(existing.is_some()),
             vec![msg],
         ));
     }
@@ -1291,13 +1304,11 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
             "split",
             Icon::Split,
             "Split",
-            false,
-            vec![
-                Msg::Store(ardia_state::Action::ActivateTab {
-                    tab: tab.id.clone(),
-                }),
-                Msg::command("openSplitPane"),
-            ],
+            None,
+            vec![Msg::Store(ardia_state::Action::SplitBeside {
+                tab: tab.id.clone(),
+                side: ardia_state::splits::SplitSide::Right,
+            })],
         ));
     }
     let pip = c.media_pip_open(&tab.id);
@@ -1314,7 +1325,7 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
             "reset",
             Icon::Undo,
             "Reset",
-            false,
+            None,
             vec![Msg::Store(ardia_state::Action::ReturnToPinnedUrl {
                 tab: tab.id.clone(),
             })],
@@ -1329,7 +1340,8 @@ pub fn tab_card(c: &Chrome, tab: &Tab) -> AnyElement {
         c.favicon(tab),
         c.look.icon_points(16.),
         c.state.settings.show_full_url_in_tab_hover_menu,
-        c.p,
+        &super::peek_backdrop::hover_card_look(c.look).p,
+        c.state,
     )
     .body()
     .child(action_row(actions(c, tab)))

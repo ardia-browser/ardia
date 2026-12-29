@@ -344,6 +344,27 @@ fn a_refused_save_is_tried_again_and_flush_waits_for_it() {
 }
 
 #[test]
+fn a_path_flush_never_waits_on_another_paths_refused_save() {
+    let dir = tempfile::tempdir().expect("dir");
+    let stuck = dir.path().join("stuck.json");
+    let mine = dir.path().join("mine.json");
+    let held = refuse_writes_to(&stuck);
+    let writer = Writer::new(replace_durably);
+    writer.submit(stuck.clone(), b"{stuck}".to_vec().into(), Options::PLAIN);
+    writer.submit(mine.clone(), b"{mine}".to_vec().into(), Options::PLAIN);
+    assert!(
+        writer.flush_path(&mine, Duration::from_secs(10)),
+        "another file's refused save held this file's flush"
+    );
+    assert_eq!(read(&mine), b"{mine}");
+    assert!(writer.is_pending(&stuck), "the refused save is still owed");
+    assert!(!writer.flush(Duration::from_millis(50)));
+    drop(held);
+    assert!(writer.flush_path(&stuck, Duration::from_secs(10)));
+    assert_eq!(read(&stuck), b"{stuck}");
+}
+
+#[test]
 fn saves_to_different_files_never_wait_on_each_other_and_all_land() {
     let dir = tempfile::tempdir().expect("dir");
     for n in 0..20u32 {
@@ -353,12 +374,10 @@ fn saves_to_different_files_never_wait_on_each_other_and_all_land() {
             Options::PLAIN,
         );
     }
-    assert!(flush(Duration::from_secs(10)));
     for n in 0..20u32 {
-        assert_eq!(
-            read(&dir.path().join(format!("{n}.json"))),
-            format!("{{{n}}}").as_bytes()
-        );
+        let path = dir.path().join(format!("{n}.json"));
+        assert!(flush_path(&path, Duration::from_secs(10)));
+        assert_eq!(read(&path), format!("{{{n}}}").as_bytes());
     }
 }
 
@@ -509,6 +528,30 @@ fn a_save_that_failed_inline_with_no_worker_thread_lands_on_flush() {
     assert_eq!(read(&target), b"{1}");
 }
 
+static SAVED_ON: std::sync::Mutex<Vec<std::thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
+
+fn notes_its_thread(path: &Path, bytes: &[u8], options: Options) -> io::Result<()> {
+    SAVED_ON.lock().unwrap().push(std::thread::current().id());
+    replace(path, bytes, options)
+}
+
+#[test]
+fn a_thread_started_early_takes_every_save_once_no_other_can_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    let writer = Writer::new(notes_its_thread);
+    assert!(writer.start());
+    writer.refuse_threads();
+    for name in ["one.json", "two.json"] {
+        let target = dir.path().join(name);
+        writer.submit(target.clone(), b"{1}".to_vec().into(), Options::PLAIN);
+        assert!(writer.flush(Duration::from_secs(60)));
+        assert_eq!(read(&target), b"{1}");
+    }
+    let saved_on = SAVED_ON.lock().unwrap().clone();
+    assert_eq!(saved_on.len(), 2);
+    assert!(!saved_on.contains(&std::thread::current().id()));
+}
+
 #[test]
 fn a_queued_restore_is_skipped_once_the_file_is_valid_again() {
     let dir = tempfile::tempdir().expect("dir");
@@ -571,6 +614,30 @@ fn a_restore_never_replaces_a_save_still_waiting_to_land() {
     assert_eq!(read(&target), b"{2}");
 }
 
+#[cfg(windows)]
+#[test]
+fn a_restored_file_is_never_written_again_when_only_its_flush_failed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let target = dir.path().join("state.json");
+    let backup = super::backup_path(&target).expect("backup");
+    std::fs::write(&backup, b"{0}").expect("backup");
+    std::fs::write(&target, b"{trunc").expect("tear");
+    let writer = Writer::with_threads(replace_durably, false);
+    let _refusal = refuse_settling_after_publishing(&target);
+    writer.submit_unless(
+        target.clone(),
+        b"{0}".to_vec().into(),
+        Options::PLAIN,
+        Some(object),
+    );
+    assert_eq!(read(&target), b"{0}");
+    assert_eq!(read(&backup), b"{0}", "the next start can restore it again");
+    std::fs::write(&target, b"{newer").expect("another program writes it");
+    assert!(writer.flush(Duration::from_secs(10)));
+    assert_eq!(read(&target), b"{newer");
+}
+
+#[cfg(not(windows))]
 #[test]
 fn a_restore_retried_after_its_folder_sync_failed_finishes_that_sync() {
     let dir = tempfile::tempdir().expect("dir");
@@ -641,4 +708,159 @@ fn an_inline_flush_stops_at_its_deadline_between_saves() {
         started.elapsed()
     );
     assert!(writer.flush(Duration::from_secs(10)));
+}
+
+#[cfg(windows)]
+fn renamed_by(rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<File> {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("staged"), dir.path().join("state.json"));
+    std::fs::write(&to, b"old").unwrap();
+    let mut staged = super::new_private_file(&from).unwrap();
+    staged.write_all(b"new").unwrap();
+    let renamed = platform::replace_with(staged, &from, &to, |_, _| rename(&from, &to)).unwrap();
+    if let Ok(file) = &renamed {
+        file.sync_all().unwrap();
+    }
+    assert_eq!(std::fs::read(&to).unwrap(), b"new");
+    assert!(!from.exists());
+    renamed
+}
+
+#[cfg(windows)]
+#[test]
+fn a_renamed_file_comes_back_to_be_flushed() {
+    assert_eq!(super::NAME_FLUSH, super::NameFlush::File);
+    assert!(renamed_by(|from, to| std::fs::rename(from, to)).is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_moved_on_a_drive_without_the_newer_rename_comes_back_to_be_flushed() {
+    use windows_sys::Win32::Foundation::ERROR_NOT_SUPPORTED;
+    let unsupported = || std::io::Error::from_raw_os_error(ERROR_NOT_SUPPORTED as i32);
+    assert!(renamed_by(|_, _| Err(unsupported())).is_ok());
+    let unopened = renamed_by(|from, _| {
+        let mut read_only = std::fs::metadata(from)?.permissions();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(from, read_only)?;
+        Err(unsupported())
+    });
+    assert!(unopened.is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_new_name_that_cant_be_flushed_is_reported() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_READ};
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("staged"), dir.path().join("state.json"));
+    std::fs::write(&from, b"new").unwrap();
+    let cant_flush = std::fs::OpenOptions::new()
+        .access_mode(DELETE | FILE_GENERIC_READ)
+        .open(&from)
+        .unwrap();
+    let renamed =
+        platform::replace_with(cant_flush, &from, &to, |_, _| std::fs::rename(&from, &to)).unwrap();
+    assert!(renamed.is_ok());
+    assert!(super::flush_name(renamed).is_err());
+    assert_eq!(std::fs::read(&to).unwrap(), b"new");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_reader_holding_the_file_never_fails_its_replacement() {
+    use std::io::Read;
+    for options in [
+        Options::PLAIN,
+        Options::keeping_backup(|bytes: &[u8]| !bytes.is_empty()),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("kv.json");
+        replace(&target, b"old", options).unwrap();
+        replace(&target, b"older", options).unwrap();
+        let mut reader = File::open(&target).unwrap();
+        let backup = backup_path(&target).unwrap();
+        let backup_reader = File::open(&backup).ok();
+        replace_durably(&target, b"new", options)
+            .expect("a reader holding the file never fails the write");
+        let mut held = String::new();
+        reader.read_to_string(&mut held).unwrap();
+        assert_eq!(held, "older", "the reader keeps the bytes it opened");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        drop(backup_reader);
+        drop(reader);
+        replace_durably(&target, b"newest", options).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"newest");
+    }
+}
+
+#[cfg(windows)]
+thread_local! {
+    static SCANNER: std::cell::RefCell<(PathBuf, u32, Vec<File>)> = const {
+        std::cell::RefCell::new((PathBuf::new(), 0, Vec::new()))
+    };
+}
+
+#[cfg(windows)]
+fn scan_staged_files(_: &[u8]) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    SCANNER.with_borrow_mut(|(dir, share, held)| {
+        let staged = leftovers(dir);
+        assert_eq!(
+            staged.len(),
+            1,
+            "the new bytes are staged before publishing"
+        );
+        let mut options = std::fs::OpenOptions::new();
+        held.extend(
+            options
+                .read(true)
+                .share_mode(*share)
+                .open(dir.join(&staged[0])),
+        );
+    });
+    true
+}
+
+#[cfg(windows)]
+#[test]
+fn a_scanner_opening_the_staged_file_never_fails_its_replacement() {
+    for share in 0..8 {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("event-journal.jsonl");
+        replace(&target, b"old", Options::PLAIN).unwrap();
+        SCANNER.set((dir.path().to_path_buf(), share, Vec::new()));
+        let replaced = replace(&target, b"new", Options::keeping_backup(scan_staged_files));
+        SCANNER.take();
+        replaced.unwrap_or_else(|error| panic!("share mode {share}: {error}"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(leftovers(dir.path()).is_empty(), "share mode {share}");
+    }
+}
+
+#[test]
+fn a_flush_that_fails_after_the_rename_still_counts_as_published() {
+    for options in [
+        Options::PLAIN,
+        Options::keeping_backup(|bytes: &[u8]| !bytes.is_empty()),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("kv.json");
+        replace(&target, b"old", options).unwrap();
+        let _refusal = refuse_settling_after_publishing(&target);
+        replace(&target, b"new", options)
+            .expect("once the new bytes are published an ordinary replace keeps its contract");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        replace_durably(&target, b"newest", options)
+            .expect_err("a durable replace reports the flush that failed after publishing");
+        assert_eq!(std::fs::read(&target).unwrap(), b"newest");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(TEMP_PREFIX))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
 }

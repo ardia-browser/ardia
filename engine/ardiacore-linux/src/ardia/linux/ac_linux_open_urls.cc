@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "ardia/desktop/ac_desktop_launch_links.h"
+
 namespace ardia::linux_open_urls {
 
 namespace {
@@ -11,6 +13,7 @@ constexpr std::string_view kChromiumSwitches[] = {
     "app",          "app-id",       "incognito",         "guest",        "kiosk",
     "new-window",   "headless",     "no-startup-window", "silent-launch", "profile-directory",
     "profile-email", "load-and-launch-app", "install-chrome-app",
+    "ardia-out-of-process-engine",
 };
 
 constexpr std::string_view kShellSchemes[] = {"http", "https", "file"};
@@ -26,30 +29,41 @@ bool Printable(std::string_view text) {
   });
 }
 
+bool SchemeGoesToShell(std::string_view url, LinkScope scope) {
+  const size_t colon = url.find(':');
+  if (colon == std::string_view::npos || colon == 0) return false;
+  std::string scheme(url.substr(0, colon));
+  std::ranges::transform(scheme, scheme.begin(), Lower);
+  if (std::ranges::find(kShellSchemes, std::string_view(scheme)) == std::end(kShellSchemes)) return false;
+  if (scope == LinkScope::kWebOnly && (scheme == "file" || url.size() <= colon + 3)) return false;
+  return url.substr(colon + 1).starts_with("//");
+}
+
 }
 
 bool SwitchKeepsChromiumOpening(std::string_view name) {
   return std::ranges::find(kChromiumSwitches, name) != std::end(kChromiumSwitches);
 }
 
-bool SchemeGoesToShell(std::string_view url) {
-  const size_t colon = url.find(':');
-  if (colon == std::string_view::npos || colon == 0) return false;
-  std::string scheme(url.substr(0, colon));
-  std::ranges::transform(scheme, scheme.begin(), Lower);
-  if (std::ranges::find(kShellSchemes, std::string_view(scheme)) == std::end(kShellSchemes)) return false;
-  return url.substr(colon + 1).starts_with("//");
+bool ShellTakesUrl(std::string_view url, LinkScope scope) {
+  if (scope == LinkScope::kApp && desktop_launch_links::OpensInTheApp(url)) return true;
+  return !url.empty() && url.size() <= kUrlBytes && Printable(url) && SchemeGoesToShell(url, scope);
 }
 
-bool ShellTakesUrl(std::string_view url) {
-  return !url.empty() && url.size() <= kUrlBytes && Printable(url) && SchemeGoesToShell(url);
+namespace {
+
+bool ShellTakesEach(const Launch& launch) {
+  const LinkScope scope = launch.app ? LinkScope::kApp : LinkScope::kWebAndFile;
+  return std::ranges::all_of(launch.urls, [scope](const std::string& url) { return ShellTakesUrl(url, scope); });
+}
+
 }
 
 bool ShellTakesLaunch(const Launch& launch) {
   if (launch.background || launch.urls.empty() || launch.urls.size() > kLaunchUrls) return false;
   if (!launch.process_startup && !launch.has_window) return false;
   if (std::ranges::any_of(launch.switches, SwitchKeepsChromiumOpening)) return false;
-  return std::ranges::all_of(launch.urls, [](const std::string& url) { return ShellTakesUrl(url); });
+  return ShellTakesEach(launch);
 }
 
 std::optional<WindowAsk> ShellWindowFor(const Launch& launch) {
@@ -64,7 +78,7 @@ std::optional<WindowAsk> ShellWindowFor(const Launch& launch) {
   }
   if (!switched && !launch.urls.empty()) return std::nullopt;
   if (launch.urls.size() > kLaunchUrls) return std::nullopt;
-  if (!std::ranges::all_of(launch.urls, [](const std::string& url) { return ShellTakesUrl(url); })) return std::nullopt;
+  if (!ShellTakesEach(launch)) return std::nullopt;
   ask.urls = launch.urls;
   return ask;
 }

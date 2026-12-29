@@ -88,20 +88,28 @@ impl FoldedHead {
     }
 }
 
+#[cfg(test)]
+mod build_counts;
+#[cfg(test)]
+pub(crate) use build_counts::{drop_context_builds, selection_copies};
 mod cross_window;
 mod drop_hooks;
 mod edge_glow;
 mod ghost_face;
+mod incoming;
+#[cfg(test)]
+mod incoming_tests;
 mod pane_order;
 mod row_spots;
 #[cfg(test)]
 mod table_reuse_tests;
 mod window_tables;
-pub use cross_window::{land_cross, note_cross_move};
+pub use cross_window::track_cross_window;
 mod tile_landing;
 use drop_hooks::{drop_event, in_a_group};
 pub use edge_glow::{EDGE_GLOW_FADE, EDGE_GLOW_FILL, edge_fade, edge_glow};
 pub use ghost_face::{GhostArt, GhostFace, GhostRest, ghost_face, ghost_faces, ghost_fill};
+pub use incoming::{Incoming, incoming, incoming_before};
 use row_spots::visible_group;
 
 pub type FoldedHeads = Rc<HashMap<TabId, FoldedHead>>;
@@ -730,7 +738,7 @@ pub fn external_moved(
     }
 }
 
-pub fn external_left_rows(window: &str, win: &mut Window) {
+fn external_left_rows(window: &str, win: &mut Window) {
     let cleared = with_window(window, |s| {
         if matches!(s.phase, DragState::External { .. }) {
             s.phase = DragState::Idle;
@@ -742,6 +750,12 @@ pub fn external_left_rows(window: &str, win: &mut Window) {
         win.refresh();
     }
 }
+
+mod link_drop;
+pub use link_drop::{
+    folder_link_drop, items_drop, link_left_rows, outside_drag_ended, row_items_drop,
+    sidebar_link_drop, strip_link_drop, tile_link_drop,
+};
 
 pub fn external_live(c: &Chrome) -> bool {
     with_window(c.window.id.as_str(), |s| {
@@ -756,6 +770,10 @@ pub fn live_spot(window: &str) -> Option<DropSpot> {
 }
 
 pub fn external_index(window: &str, tab_ids: &[TabId]) -> Option<usize> {
+    external_spot(window, tab_ids).map(|(index, _)| index)
+}
+
+pub fn external_spot(window: &str, tab_ids: &[TabId]) -> Option<(usize, TabId)> {
     let spot = with_window(window, |s| {
         let spot = s.phase.spot().filter(|_| s.phase.live()).cloned();
         if matches!(s.phase, DragState::External { .. }) {
@@ -764,8 +782,8 @@ pub fn external_index(window: &str, tab_ids: &[TabId]) -> Option<usize> {
         spot
     });
     match spot? {
-        DropSpot::BeforeRow(t) => tab_ids.iter().position(|id| *id == t),
-        DropSpot::AfterRow(t) => tab_ids.iter().position(|id| *id == t).map(|i| i + 1),
+        DropSpot::BeforeRow(t) => tab_ids.iter().position(|id| *id == t).map(|i| (i, t)),
+        DropSpot::AfterRow(t) => tab_ids.iter().position(|id| *id == t).map(|i| (i + 1, t)),
         _ => None,
     }
 }
@@ -2023,41 +2041,6 @@ pub fn note_sidebar(window: &str, sidebar: Option<(f32, f32)>) {
     with_window(window, |s| s.sidebar_px = Some((x * scale, w * scale)));
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Incoming {
-    Before(TabId),
-    End,
-}
-
-pub fn incoming_before(rows: &[(TabId, f32)], y: f32, row_height: f32) -> Incoming {
-    rows.iter()
-        .find(|(_, top)| top + row_height / 2.0 > y)
-        .map_or(Incoming::End, |(id, _)| Incoming::Before(id.clone()))
-}
-
-pub fn incoming(c: &Chrome) -> Option<Incoming> {
-    let state = c.host.store().snapshot();
-    let (_, y) = crate::sidebar::strip_drag::incoming(&c.window.id, &state.focus_order)?;
-    let drops = DropContext::new(c);
-    let window = c.window.id.as_str();
-    let rows: Vec<(TabId, f32)> = drops
-        .order
-        .iter()
-        .filter(|id| !matches!(drops.pins.get(*id), Some(Some(pin)) if pin.is_tile()))
-        .filter_map(|id| {
-            crate::sidebar::list_motion::row_top(window, id)
-                .map(|top| (id.clone(), crate::scale::points(Pixels::from(top))))
-        })
-        .collect();
-    let spot = incoming_before(&rows, y, sidebar::row_height());
-    let index = match &spot {
-        Incoming::Before(id) => c.window.tab_ids.iter().position(|t| t == id),
-        Incoming::End => None,
-    };
-    crate::sidebar::strip_drag::set_insert(&c.window.id, index);
-    Some(spot)
-}
-
 pub fn note_window_bounds(c: &Chrome) -> AnyElement {
     let window = c.window.id.clone();
     let order = c.state.focus_order.clone();
@@ -2132,87 +2115,19 @@ pub fn distinct_urls(urls: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-pub fn items_drop(
-    window: &ardia_state::WindowId,
-    index: Option<usize>,
-    items: &gpui::ExternalItems,
-) -> Option<Msg> {
-    urls_drop(window, index, dropped_item_urls(items), None, true)
-}
-
-pub fn pinned_items_drop(
-    window: &ardia_state::WindowId,
-    index: Option<usize>,
-    items: &gpui::ExternalItems,
-    pin: TabPin,
-) -> Option<Msg> {
-    urls_drop(window, index, dropped_item_urls(items), Some(pin), true)
-}
-
-fn urls_drop(
-    window: &ardia_state::WindowId,
-    index: Option<usize>,
-    urls: Vec<String>,
-    pin: Option<TabPin>,
-    background: bool,
-) -> Option<Msg> {
-    let urls = distinct_urls(urls);
-    if urls.is_empty() {
-        return None;
-    }
-    Some(Msg::Stores(
-        urls.into_iter()
-            .enumerate()
-            .map(|(i, url)| Action::NewTab {
-                window: window.clone(),
-                tab: ardia_state::NewTab {
-                    url: Some(url),
-                    background: background || i > 0,
-                    index: index.map(|at| at + i),
-                    pin: pin.clone(),
-                    ..ardia_state::NewTab::default()
-                },
-            })
-            .collect(),
-    ))
-}
-
-pub fn sidebar_link_drop(
-    c: &Chrome,
-) -> impl Fn(&gpui::ExternalItems, &mut Window, &mut App) + use<> {
-    let emit = c.emit.clone();
-    let window_id = c.window.id.clone();
-    let store = c.host.store().clone();
-    move |items, window, cx| {
-        let index = store
-            .snapshot()
-            .window(window_id.as_str())
-            .map(|w| external_index(window_id.as_str(), &w.tab_ids).unwrap_or(w.tab_ids.len()));
-        if let Some(msg) = items_drop(&window_id, index, items) {
-            emit.send(msg, window, cx);
-        }
-        window.refresh();
-    }
-}
-
-pub fn tile_link_drop(c: &Chrome) -> impl Fn(&gpui::ExternalItems, &mut Window, &mut App) + use<> {
-    let emit = c.emit.clone();
-    let window_id = c.window.id.clone();
-    move |items, window, cx| {
-        external_index(window_id.as_str(), &[]);
-        if let Some(msg) = pinned_items_drop(&window_id, None, items, TabPin::TILE) {
-            emit.send(msg, window, cx);
-        }
-        window.refresh();
-    }
-}
-
 pub fn opened_files_drop(
     window: &ardia_state::WindowId,
     index: Option<usize>,
     urls: Vec<String>,
 ) -> Option<Msg> {
-    urls_drop(window, index, urls, None, false)
+    link_drop::urls_drop(
+        window,
+        urls,
+        ardia_state::NewTab {
+            index,
+            ..ardia_state::NewTab::default()
+        },
+    )
 }
 
 pub fn installs_dropped_extensions(c: &Chrome) -> bool {
@@ -2412,8 +2327,6 @@ const OTHER_PAGES_KEPT: usize = 4;
 
 thread_local! {
     static TABLE_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static CONTEXT_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static SELECTION_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SHARED_SELECTION: RefCell<Option<SharedSelection>> = const { RefCell::new(None) };
 }
 
@@ -2423,21 +2336,14 @@ pub fn drop_table_builds() -> u64 {
     TABLE_BUILDS.with(std::cell::Cell::get)
 }
 
-pub fn drop_context_builds() -> u64 {
-    CONTEXT_BUILDS.with(std::cell::Cell::get)
-}
-
-pub fn selection_copies() -> u64 {
-    SELECTION_COPIES.with(std::cell::Cell::get)
-}
-
 fn shared_selection(window: &Arc<ardia_state::windows::BrowserWindow>) -> Rc<Vec<TabId>> {
     SHARED_SELECTION.with(|cell| {
         let mut cell = cell.borrow_mut();
         if let Some((_, selection)) = cell.as_ref().filter(|(held, _)| Arc::ptr_eq(held, window)) {
             return Rc::clone(selection);
         }
-        SELECTION_COPIES.with(|copies| copies.set(copies.get() + 1));
+        #[cfg(test)]
+        build_counts::selection_copied();
         let selection = Rc::new(window.chrome.selection.clone());
         *cell = Some((Arc::clone(window), Rc::clone(&selection)));
         selection
@@ -2483,7 +2389,8 @@ impl DropContext {
     }
 
     fn build(c: &Chrome) -> Self {
-        CONTEXT_BUILDS.with(|builds| builds.set(builds.get() + 1));
+        #[cfg(test)]
+        build_counts::context_built();
         let window = c.window.id.as_str();
         let structure = StructuralKey::of(c);
         let (profile, current) = page_of(c.sections.profile.as_ref(), &c.window.profile_id);
@@ -3638,7 +3545,7 @@ fn pinned_tail_slot(state: &ActiveDrag) -> Option<Point<f32>> {
 }
 
 pub fn pinned_tail(c: &Chrome) -> AnyElement {
-    let window = c.window.id.as_str();
+    let (window, space) = crate::sidebar::slots::page_keys(c);
     let height = drag_motion::pinned_end_room(window).unwrap_or(0.0);
     div()
         .relative()
@@ -3647,7 +3554,7 @@ pub fn pinned_tail(c: &Chrome) -> AnyElement {
         .h(Pixels::from(height))
         .child(crate::sidebar::list_motion::section_edge_probe(
             window,
-            c.window.profile_id.as_str(),
+            space.as_str(),
             crate::sidebar::list_motion::SectionEdge::PinnedTail,
         ))
         .into_any_element()
@@ -3698,7 +3605,7 @@ pub enum GridPlace {
 impl GridPlace {
     pub fn floor(self) -> f32 {
         match self {
-            GridPlace::Fixed => crate::sidebar::TILES_TO_LIST,
+            GridPlace::Fixed => sidebar::pinned_to_list(),
             GridPlace::Scrolling => 0.0,
         }
     }
@@ -4800,7 +4707,7 @@ fn pin_zone_moved(
 }
 
 pub fn pin_slot_pitch() -> f32 {
-    sidebar::pinned_tile_height() + sidebar::PINNED_TILE_GAP
+    sidebar::pinned_tile_height() + sidebar::pinned_tile_gap()
 }
 
 fn pin_slot_shown(c: &Chrome) -> bool {
@@ -5619,6 +5526,7 @@ pub(super) mod tests {
                 "https:///nohost".into(),
             ],
             text: Some("ardia.dev".into()),
+            links_left_out: false,
         });
         assert_eq!(urls, vec!["https://example.com/a".to_owned()]);
         assert_eq!(
@@ -5626,6 +5534,7 @@ pub(super) mod tests {
                 paths: Vec::new(),
                 urls: vec!["https://example.com/a".into()],
                 text: Some("https://example.com/a".into()),
+                links_left_out: false
             }),
             vec!["https://example.com/a".to_owned()],
             "a page link carries its URL as text too and opens once"
@@ -5639,6 +5548,7 @@ pub(super) mod tests {
                     "https://example.com/b".into(),
                 ],
                 text: None,
+                links_left_out: false
             }),
             vec![
                 "https://example.com/a".to_owned(),
@@ -5649,6 +5559,7 @@ pub(super) mod tests {
             paths: Vec::new(),
             urls: Vec::new(),
             text: Some("ardia.dev".into()),
+            links_left_out: false,
         });
         assert_eq!(text_only.len(), 1);
         assert!(text_only[0].contains("ardia.dev"));
@@ -5672,12 +5583,14 @@ pub(super) mod tests {
             "the cap keeps the first MAX_DROPPED_TABS distinct URLs, counted after repeats go"
         );
         let window = ardia_state::WindowId::from("w");
-        let Some(Msg::Stores(actions)) = urls_drop(
+        let Some(Msg::Stores(actions)) = link_drop::urls_drop(
             &window,
-            Some(0),
             vec!["https://x.test/".into(), "https://x.test/".into()],
-            None,
-            true,
+            ardia_state::NewTab {
+                background: true,
+                index: Some(0),
+                ..ardia_state::NewTab::default()
+            },
         ) else {
             panic!("a drop with a URL opens a tab");
         };
@@ -5686,7 +5599,8 @@ pub(super) mod tests {
             dropped_item_urls(&gpui::ExternalItems {
                 paths: Vec::new(),
                 urls: Vec::new(),
-                text: Some("two words".into())
+                text: Some("two words".into()),
+                links_left_out: false
             })
             .is_empty()
         );
@@ -6024,8 +5938,7 @@ pub(super) mod tests {
         assert!(short < tall, "the wider grid needs fewer rows");
         let pointer = at(fit.width * 0.25, 40.0 + tall - fit.height / 2.0);
         assert!(
-            f32::from(pointer.y)
-                > 40.0 + short + crate::sidebar::TILES_TO_LIST + PIN_ZONE_HYSTERESIS
+            f32::from(pointer.y) > 40.0 + short + sidebar::PINNED_TO_LIST + PIN_ZONE_HYSTERESIS
         );
 
         let scroll = gpui::ScrollHandle::new();

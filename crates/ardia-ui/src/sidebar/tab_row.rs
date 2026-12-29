@@ -4,9 +4,8 @@ use std::sync::Arc;
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
-use crate::window::place_at::PlaceAt;
+use crate::window::{outside_drop::OutsideDrop as _, place_at::PlaceAt};
 use ardia_state::TabId;
-use ardia_state::model::TabPin;
 use ardia_state::splits::SplitView;
 use ardia_state::tabs::Tab;
 use ardia_state::unread::{tab_unread, title_without_unread};
@@ -192,19 +191,9 @@ pub fn holds_selection(c: &Chrome, tab: &TabId) -> bool {
     selection.len() > 1 && selection.contains(tab)
 }
 
-pub(crate) fn shows_another_split(c: &Chrome, tab: &TabId) -> bool {
-    c.active
-        .and_then(|active| c.state.split_of(active.id.as_str()))
-        .is_some_and(|split| !split.contains(tab.as_str()))
-}
-
 pub(crate) fn plain_press(event: &MouseDownEvent, clicks: usize) -> bool {
     let m = event.modifiers;
     clicks < 2 && !m.platform && !m.control && !m.shift && !m.alt
-}
-
-pub(crate) fn tab_press_target(tab: &TabId) -> String {
-    format!("tab-clicks:{}", tab.as_str())
 }
 
 pub(crate) fn pick_on_click(
@@ -213,11 +202,12 @@ pub(crate) fn pick_on_click(
 ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
     let emit = c.emit.clone();
     let id = tab.id.clone();
+    let target = crate::click_chain::tab_target(tab);
     move |event, window, cx| {
         if let gpui::ClickEvent::Mouse(click) = event
             && !plain_press(
                 &click.down,
-                crate::click_chain::click(&tab_press_target(&id), event, window),
+                crate::click_chain::click(&target, event, window),
             )
         {
             return;
@@ -243,9 +233,10 @@ fn pick(
     let id = tab.id.clone();
     let key = c.window.id.as_str().to_owned();
     let was_active = c.is_active(&tab.id);
+    let target = crate::click_chain::tab_target(tab);
     move |event, window, cx| {
         hover_card::dismiss(&key, window, cx);
-        let clicks = crate::click_chain::down(&tab_press_target(&id), event, window);
+        let clicks = crate::click_chain::down(&target, event, window);
         let deferred = defer_pick && plain_press(event, clicks);
         let toggle = event.modifiers.platform || event.modifiers.control;
         crate::press_telemetry::note_press_started(
@@ -926,7 +917,7 @@ fn keyed_row_wrapper(
         .when(room.moving, |this| this.child(frame_pump()))
         .on_drag_move::<TabDrag>(move |event, window, cx| target.moved(event, window, cx))
         .on_drop(move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx))
-        .on_drop({
+        .on_dropped_files({
             let shown = c.state.windows.get(&c.window.id).cloned();
             let row = tab.id.clone();
             drag::files_drop(c, move || {
@@ -948,23 +939,22 @@ fn keyed_row_wrapper(
                 )
             }
         })
-        .on_drop({
+        .on_dropped_links({
             let emit = c.emit.clone();
             let window_id = c.window.id.clone();
-            let shown = c.state.windows.get(&c.window.id).cloned();
+            let store = c.host.store().clone();
             let row = tab.id.clone();
-            let pinned_row = tab.pin.as_ref().is_some_and(TabPin::is_row);
             move |items: &gpui::ExternalItems, window, cx| {
-                let index = shown.as_ref().and_then(|w| {
-                    drag::external_index(window_id.as_str(), &w.tab_ids)
-                        .or_else(|| w.tab_ids.iter().position(|t| t == &row))
+                let state = store.snapshot();
+                let spot = state.window(window_id.as_str()).and_then(|w| {
+                    drag::external_spot(window_id.as_str(), &w.tab_ids).or_else(|| {
+                        w.tab_ids
+                            .iter()
+                            .position(|t| t == &row)
+                            .map(|i| (i, row.clone()))
+                    })
                 });
-                let msg = if pinned_row {
-                    drag::pinned_items_drop(&window_id, index, items, TabPin::Row)
-                } else {
-                    drag::items_drop(&window_id, index, items)
-                };
-                if let Some(msg) = msg {
+                if let Some(msg) = drag::row_items_drop(&window_id, &state, spot, items) {
                     emit.send(msg, window, cx);
                 }
                 window.refresh();
@@ -1045,8 +1035,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     let split_half = drag::split_half(c, &tab.id);
     let row = div()
         .id(row_id("tab", tab.id.as_str()))
-        .a11y_button(title.clone())
-        .aria_selected(active)
+        .a11y_tab(title.clone(), active)
         .debug_selector({
             let id = tab.id.clone();
             move || format!("tab-row:{}", id.as_str())
@@ -1054,7 +1043,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         .group(ROW_GROUP)
         .relative()
         .flex_none()
-        .h(px(sidebar::row_height()))
+        .map(crate::sidebar::row_hit::row_height)
         .when(active, |row| {
             row.child(crate::onboarding::tour::probe(
                 c.window.id.clone(),
@@ -1078,8 +1067,9 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(TITLE_GAP));
-    let defer_pick =
-        c.layout.peek.is_some() || holds_selection(c, &tab.id) || shows_another_split(c, &tab.id);
+    let defer_pick = c.layout.peek.is_some()
+        || holds_selection(c, &tab.id)
+        || crate::window::active_switch::picks_on_release(c, &tab.id);
     let mut fill = row_look::row_fill(c, active, selected);
     if active
         && crate::sidebar::active_indicator::vertical_gliding_to(
@@ -1674,35 +1664,14 @@ fn split_pane(
             .flex()
             .items_center()
             .self_stretch()
-            .child(
-                fade_label(name.clone(), ink, c.points(pane_title_size()))
-                    .weight(FontWeight::NORMAL),
-            )
+            .child(fade_label(name, ink, c.points(pane_title_size())).weight(FontWeight::NORMAL))
             .into_any_element()
     };
     let pressed = fill.pressed;
-    let defer_pick = c.layout.peek.is_some() || shows_another_split(c, &tab.id);
-    let emit = c.emit.clone();
-    let id = tab.id.clone();
-    let button = TabControl::action(
-        row_id("pane", tab.id.as_str()),
-        name,
-        shape.height,
-        shape.corner,
-    );
-    let chip = button
-        .aria_selected(current)
-        .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
-            emit.send(
-                Msg::PickTab {
-                    tab: id.clone(),
-                    toggle: false,
-                    range: false,
-                },
-                window,
-                cx,
-            );
-        })
+    let defer_pick =
+        c.layout.peek.is_some() || crate::window::active_switch::picks_on_release(c, &tab.id);
+    let button = TabControl::frame(row_id("pane", tab.id.as_str()), shape.height, shape.corner);
+    let chip = crate::sidebar::spoken_tab::spoken_tab(button, c, tab)
         .debug_selector({
             let id = tab.id.clone();
             move || format!("split-pane:{}", id.as_str())
@@ -2044,13 +2013,13 @@ impl gpui::Element for HeldAtFloor {
 }
 
 pub fn sliding_new_tab_row(c: &Chrome) -> AnyElement {
-    let window = c.window.id.as_str();
+    let (window, space) = crate::sidebar::slots::page_keys(c);
     HeldAtFloor {
-        page: format!("{window}:{}", c.window.profile_id),
+        page: format!("{window}:{space}"),
         child: list_motion::sliding(
             window,
-            &TabId::from(NEW_TAB_ROW_KEY),
-            c.window.profile_id.as_str(),
+            &TabId::from(format!("{NEW_TAB_ROW_KEY}:{space}").as_str()),
+            space.as_str(),
             !crate::sidebar::pager::paging(window),
             new_tab_row(c, true),
         )
@@ -2112,13 +2081,6 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
     let show_tab_menu_button = c.state.settings.show_tab_menu_button;
     let end_sidebar = c.layout.sidebar.or(c.layout.peek).map(|r| (r.x, r.w));
     let end_emit = c.emit.clone();
-    let cross_window = c.window.id.clone();
-    let land_window = c.window.id.clone();
-    let land_emit = c.emit.clone();
-    let land_store = c.host.store().clone();
-    let land_out_window = c.window.id.clone();
-    let land_out_emit = c.emit.clone();
-    let land_out_store = land_store.clone();
     let drops = DropContext::new(c);
     let end_key = c.window.id.as_str().to_owned();
     let new_tab_key = c.window.id.as_str().to_owned();
@@ -2144,7 +2106,6 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
         .flex()
         .flex_col()
         .on_drag_move::<TabDrag>(move |event, window, cx| {
-            drag::note_cross_move(&cross_window, event, window, cx);
             drag::note_sidebar(&end_key, end_sidebar);
             drag::point_moved(&end_key, event.event.position, window, cx);
             drag::aim_edge(
@@ -2157,14 +2118,14 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
             );
         })
         .on_drop(move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx))
-        .on_drop(drag::files_drop(c, || None))
+        .on_dropped_files(drag::files_drop(c, || None))
         .on_drag_move::<gpui::ExternalItems>({
             let key = c.window.id.as_str().to_owned();
             move |event, window, _| {
                 drag::external_moved(&key, event.bounds, event.event.position, None, window)
             }
         })
-        .on_drop({
+        .on_dropped_links({
             let emit = c.emit.clone();
             let window_id = c.window.id.clone();
             move |items: &gpui::ExternalItems, window, cx| {
@@ -2174,12 +2135,6 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                 }
                 window.refresh();
             }
-        })
-        .on_mouse_up(MouseButton::Left, move |_, w, cx| {
-            drag::land_cross(&land_window, &land_store, &land_emit, w, cx)
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
-            drag::land_cross(&land_out_window, &land_out_store, &land_out_emit, w, cx)
         })
         .child(drag::note_window_bounds(c))
         .children(at_list_end.then(|| list_end_gap(c)).flatten())

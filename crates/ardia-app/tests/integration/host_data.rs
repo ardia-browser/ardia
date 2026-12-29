@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use ardia_app::{AppCoordinator, CoordinatorConfig, ShellEffect};
 use ardia_engine::mock::MockCall;
 use ardia_engine::{
-    BrowserEngine, CastDialog, CastSink, EngineEvent, EngineTabId, GlobalCommand, HostPolicy,
-    KeyEvent, KeyEventKind, MockBrowserEngine, Modifiers, ServiceEvent, TabCommand,
+    BrowserEngine, CastDialog, CastSink, EngineBackend, EngineEvent, EngineTabId, GlobalCommand,
+    HostPolicy, KeyEvent, KeyEventKind, MockBrowserEngine, Modifiers, ServiceEvent, TabCommand,
 };
 use ardia_platform::OsKind;
 use ardia_state::actions::{Action, NewTab};
@@ -433,6 +433,136 @@ fn extensions_list_icons_pin_settings_and_snapshot_caching() {
 }
 
 #[test]
+fn an_extension_run_over_a_peek_gets_the_peek_and_not_the_page_underneath() {
+    #[derive(Clone, Copy, Debug)]
+    enum Way {
+        Click,
+        ClickOnThePeek,
+        Shortcut,
+        EnginePopup,
+    }
+    for way in [
+        Way::Click,
+        Way::ClickOnThePeek,
+        Way::Shortcut,
+        Way::EnginePopup,
+    ] {
+        let h = Harness::new(CoordinatorConfig::default(), |engine| {
+            extensions_engine(engine);
+            engine.set_extension_popup("alpha", Some("chrome-extension://alpha/popup.html"));
+        });
+        let window = h.window();
+        let underneath = h.active();
+        h.loaded_extensions(&window);
+        let peek = h
+            .app
+            .dispatch_action(ardia_state::Action::OpenPeek {
+                window: window.clone(),
+                url: "https://peek.example/".into(),
+                source: Some(underneath.clone()),
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        h.app.pump();
+        let under_engine = h.app.engine_tab(&underneath).expect("the page underneath");
+        let peek_engine = h.app.engine_tab(&peek).expect("the peek's page");
+        h.engine.take_calls();
+        let click = |tab: &ardia_state::TabId| {
+            h.app
+                .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+                    tab: tab.clone(),
+                    extension_id: "alpha".into(),
+                    anchor: None,
+                });
+        };
+        match way {
+            Way::Click => click(&underneath),
+            Way::ClickOnThePeek => click(&peek),
+            Way::Shortcut => h.engine.emit(EngineEvent::ExtensionActionShortcut {
+                tab: Some(under_engine),
+                shortcut: json!({ "extensionId": "alpha" }),
+            }),
+            Way::EnginePopup => h.engine.emit(EngineEvent::ExtensionActionPopup {
+                tab: Some(peek_engine),
+                popup: json!({ "extensionId": "alpha" }),
+            }),
+        }
+        h.app.pump();
+        assert!(
+            h.app.extension_popup(&window).is_some(),
+            "{way:?} opens the popup over the peek"
+        );
+        let asked: Vec<_> = h
+            .engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::ExtensionActionStates(tab) => Some(tab),
+                _ => None,
+            })
+            .collect();
+        assert!(asked.contains(&peek_engine), "{way:?} asks about the peek");
+        assert!(
+            !asked.contains(&under_engine),
+            "{way:?} never reaches the page underneath"
+        );
+    }
+}
+
+#[test]
+fn no_command_leaves_an_extension_popup_over_the_bar_or_panel_it_opens() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    for kind in [WindowKind::Main, WindowKind::LittleArdia] {
+        for &command in ardia_state::commands::Command::ALL {
+            let config = CoordinatorConfig {
+                background: true,
+                ..CoordinatorConfig::default()
+            };
+            let h = Harness::new(config, |engine| {
+                extensions_engine(engine);
+                engine.set_extension_popup("alpha", Some("chrome-extension://alpha/popup.html"));
+            });
+            let window = h.open_window(kind, Some("https://page.example/"));
+            h.loaded_extensions(&window);
+            let tab = h.active();
+            h.app
+                .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+                    tab: tab.clone(),
+                    extension_id: "alpha".into(),
+                    anchor: None,
+                });
+            h.app.pump();
+            assert!(h.app.extension_popup(&window).is_some());
+            let key = command.key();
+            let ran = h.app.run_command(key, None);
+            if command == ardia_state::commands::Command::Cast {
+                h.report_cast(&tab, 7);
+            }
+            let state = h.app.store().snapshot();
+            let Some(shown) = state.window(window.as_str()) else {
+                continue;
+            };
+            if command == ardia_state::commands::Command::Downloads {
+                assert!(ran.is_ok(), "{ran:?} in {kind:?}");
+                assert_eq!(shown.chrome.popover, Some(Popover::Downloads));
+            }
+            if command == ardia_state::commands::Command::Cast {
+                assert_eq!(shown.chrome.popover, Some(Popover::Cast(tab, 7)));
+            }
+            let opened = shown.chrome.command_bar.open
+                || matches!(&shown.chrome.popover, Some(popover)
+                    if !matches!(popover, Popover::Custom(name) if name.starts_with("command:")));
+            assert!(
+                !opened || h.app.extension_popup(&window).is_none(),
+                "{key} in {kind:?} opened {:?} under the extension's popup",
+                shown.chrome.popover
+            );
+        }
+    }
+}
+
+#[test]
 fn incognito_popup_reorder_and_side_panel_extensions() {
     let h = Harness::new(CoordinatorConfig::default(), |engine| {
         engine.set_service_handler("ac_extensions_list", |_, _| {
@@ -479,13 +609,16 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .snapshot()
         .view_tabs(window.as_str(), None)
         .len();
+    let anchor = ardia_ui::window::layout::Rect::new(280.0, 100.0, 20.0, 20.0);
     h.app
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: Some(anchor),
         });
     h.app.pump();
     let popup = h.app.extension_popup(&window).expect("popup opens");
+    assert_eq!(popup.anchor, Some(anchor));
     assert_eq!(
         (popup.extension_id.as_str(), popup.name.as_str()),
         ("alpha", "Alpha")
@@ -498,10 +631,36 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
             .len(),
         tabs_before
     );
+    h.engine.emit(EngineEvent::ExtensionActionPopup {
+        tab: h.app.engine_tab(&tab),
+        popup: json!({ "extensionId": "alpha" }),
+    });
+    h.app.pump();
+    let popup = h.app.extension_popup(&window).expect("engine popup opens");
+    assert_eq!(popup.anchor, None);
+    h.engine
+        .set_ended_popup(ardia_engine::ExtensionViewKind::Popup { request: Some(1) });
+    for (request, replaces) in [(1, false), (2, true)] {
+        h.engine.take_calls();
+        h.engine.emit(EngineEvent::ExtensionActionPopup {
+            tab: h.app.engine_tab(&tab),
+            popup: json!({ "extensionId": "alpha", "request": request }),
+        });
+        h.app.pump();
+        assert!(h.app.extension_popup(&window).is_some());
+        let closed = h
+            .engine
+            .calls()
+            .iter()
+            .any(|call| matches!(call, MockCall::Tab(_, TabCommand::CloseNow)));
+        assert_eq!(closed, replaces, "request {request}");
+    }
+    h.engine.take_calls();
     h.app
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_none());
@@ -515,6 +674,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "bravo".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_none());
@@ -534,6 +694,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_some());
@@ -550,6 +711,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_some());
@@ -580,6 +742,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab,
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_some());
@@ -641,6 +804,51 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
     assert!(h.app.side_panel(&window).is_none());
 }
 
+#[test]
+fn a_popup_that_ends_while_it_opens_leaves_the_open_one_alone() {
+    let h = Harness::new(CoordinatorConfig::default(), |engine| {
+        engine.report_backend(EngineBackend::Windows);
+        extensions_engine(engine);
+        engine.set_extension_popup("alpha", Some("chrome-extension://alpha/popup.html"));
+    });
+    let window = h.window();
+    let tab = h.active();
+    h.loaded_extensions(&window);
+    let ask = |request: i64| {
+        h.engine.emit(EngineEvent::ExtensionActionPopup {
+            tab: h.app.engine_tab(&tab),
+            popup: json!({ "extensionId": "alpha", "request": request }),
+        });
+        h.app.pump();
+    };
+    ask(1);
+    let open = h.app.extension_popup(&window).expect("popup opens");
+    assert!(open.view.is_some());
+    let closing = Arc::clone(&h.engine);
+    let during_open = h.engine.subscribe();
+    let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let first_is_open = Arc::clone(&first);
+    during_open.set_tap(move |event| {
+        if let EngineEvent::TabActivated { tab, .. } = event
+            && first.swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            closing.emit(EngineEvent::PreferredSizeChanged {
+                tab: *tab,
+                size: ardia_engine::Size {
+                    width: 500.0,
+                    height: 500.0,
+                },
+                content_scale: None,
+            });
+            closing.tab_command(*tab, TabCommand::CloseNow).unwrap();
+        }
+    });
+    ask(2);
+    drop(during_open);
+    assert!(!first_is_open.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(h.app.extension_popup(&window), Some(open));
+}
+
 fn delayed_extension_tab() -> (Harness, WindowId, TabId) {
     let h = Harness::new(
         CoordinatorConfig {
@@ -672,6 +880,7 @@ fn new_tab_extension_actions_use_the_blank_tabs_own_page_and_keep_it_selected() 
         h.app.extension_command(ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: id.into(),
+            anchor: None,
         });
         h.app.pump();
     };
@@ -749,6 +958,7 @@ fn new_tab_extension_action_does_not_follow_a_switch_while_chromium_is_opening()
     h.app.extension_command(ExtensionCommand::ExecuteAction {
         tab: tab.clone(),
         extension_id: "bravo".into(),
+        anchor: None,
     });
     let page = h.app.engine_tab(&tab).expect("the click requests a page");
     h.engine.defer_tab_opens(false);
@@ -782,6 +992,7 @@ fn a_toolbar_click_whose_popup_the_engine_cannot_host_leaves_the_clicked_page_ac
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_none());
@@ -815,6 +1026,7 @@ fn a_toolbar_click_toggles_the_side_panel_of_an_extension_that_opens_it_on_actio
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     let panel = h
@@ -831,6 +1043,7 @@ fn a_toolbar_click_toggles_the_side_panel_of_an_extension_that_opens_it_on_actio
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(
@@ -863,6 +1076,7 @@ fn the_side_panel_shortcut_reopens_a_panel_closed_on_this_tab_before_the_panel_r
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: first.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     let second = h.new_tab(NewTab {
@@ -875,6 +1089,7 @@ fn the_side_panel_shortcut_reopens_a_panel_closed_on_this_tab_before_the_panel_r
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: second.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(
@@ -905,6 +1120,83 @@ fn the_side_panel_shortcut_reopens_a_panel_closed_on_this_tab_before_the_panel_r
 }
 
 #[test]
+fn reopening_a_side_panel_closed_on_this_tab_loads_a_new_page_while_another_tab_still_has_it() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new(CoordinatorConfig::default(), |engine| {
+        extensions_engine(engine);
+        engine.set_side_panel_on_action_click("alpha", true);
+    });
+    let window = h.window();
+    let click = |tab: &TabId| {
+        h.app
+            .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+                tab: tab.clone(),
+                extension_id: "alpha".into(),
+                anchor: None,
+            });
+        h.app.pump();
+    };
+    let panel_pages = || -> Vec<EngineTabId> {
+        h.engine
+            .live_tabs()
+            .into_iter()
+            .filter(|tab| {
+                h.engine
+                    .tab_info(*tab)
+                    .is_ok_and(|info| info.url == "chrome-extension://alpha/panel.html")
+            })
+            .collect()
+    };
+    let first = h.active();
+    h.loaded_extensions(&window);
+    click(&first);
+    let second = h.new_tab(NewTab {
+        url: Some("https://second.example/".into()),
+        ..NewTab::default()
+    });
+    let _ = h.app.side_panel(&window);
+    h.app.pump();
+    let old = panel_pages();
+    assert_eq!(old.len(), 1, "both tabs share one panel page");
+
+    click(&second);
+    assert!(
+        h.app.side_panel(&window).is_none(),
+        "closed on the second tab"
+    );
+    assert_eq!(panel_pages(), old, "the first tab keeps its panel page");
+
+    let switch_to = |tab: &TabId| {
+        h.app.dispatch(Action::ActivateTab { tab: tab.clone() });
+        let _ = h.app.side_panel(&window);
+        h.app.pump();
+        h.app.side_panel(&window).is_some()
+    };
+    h.engine.set_extension_views_unsupported(true);
+    click(&second);
+    assert!(
+        h.app.side_panel(&window).is_none(),
+        "a refused reopen shows nothing"
+    );
+    assert_eq!(panel_pages(), old, "a refused reopen keeps the old page");
+    h.engine.set_extension_views_unsupported(false);
+    assert!(switch_to(&first), "still open on the first tab");
+    assert!(!switch_to(&second), "still closed on the second tab");
+    assert_eq!(panel_pages(), old, "switching tabs loads no page");
+
+    click(&second);
+    assert!(
+        h.app.side_panel(&window).is_some(),
+        "reopened on the second tab"
+    );
+    let new = panel_pages();
+    assert_eq!(new.len(), 1, "the old panel page is closed");
+    assert_ne!(new, old, "a new panel page loads");
+    assert!(switch_to(&first), "the first tab still has its panel");
+    assert_eq!(panel_pages(), new, "the first tab shows the new page");
+}
+
+#[test]
 fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_closed() {
     let h = Harness::new(CoordinatorConfig::default(), |engine| {
         extensions_engine(engine);
@@ -924,6 +1216,7 @@ fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert_eq!(
@@ -936,6 +1229,7 @@ fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab,
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert_eq!(render(), None, "the second click closes it");
@@ -943,40 +1237,46 @@ fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_
 }
 
 #[test]
-fn a_toolbar_click_under_a_peek_opens_the_side_panel_of_the_tab_it_ran_on() {
-    let h = Harness::new(CoordinatorConfig::default(), |engine| {
-        extensions_engine(engine);
-        engine.set_side_panel_on_action_click("alpha", true);
-    });
-    let window = h.window();
-    let tab = h.active();
-    h.loaded_extensions(&window);
-    let peek = h.open_peek("https://peek-panel.example/");
-    h.engine
-        .set_tab_has_side_panels(h.app.engine_tab(&peek).expect("live peek"), false);
-
-    h.app
-        .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
-            tab,
-            extension_id: "alpha".into(),
+fn a_toolbar_click_over_a_peek_opens_a_side_panel_only_when_the_peek_has_one() {
+    for peek_has_panel in [true, false] {
+        let h = Harness::new(CoordinatorConfig::default(), |engine| {
+            extensions_engine(engine);
+            engine.set_side_panel_on_action_click("alpha", true);
         });
-    h.app.pump();
-    assert!(
-        h.app.side_panel_wanted(&window),
-        "the click opens the panel of the tab the action ran on"
-    );
-    h.app
-        .dispatch_action(Action::ClosePeek {
-            window: window.clone(),
-        })
-        .unwrap();
-    let _ = h.app.side_panel(&window);
-    h.app.pump();
-    assert_eq!(
-        h.app.side_panel(&window).map(|panel| panel.extension_id),
-        Some("alpha".to_owned()),
-        "the panel shows once the peek closes"
-    );
+        let window = h.window();
+        let tab = h.active();
+        h.loaded_extensions(&window);
+        let peek = h.open_peek("https://peek-panel.example/");
+        h.engine
+            .set_tab_has_side_panels(h.app.engine_tab(&peek).expect("live peek"), peek_has_panel);
+
+        h.app
+            .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+                tab,
+                extension_id: "alpha".into(),
+                anchor: None,
+            });
+        h.app.pump();
+        let panel = || h.app.side_panel(&window).map(|panel| panel.extension_id);
+        let expected = peek_has_panel.then(|| "alpha".to_owned());
+        assert_eq!(
+            panel(),
+            expected,
+            "the click asks for the panel of the page on screen"
+        );
+        h.app
+            .dispatch_action(Action::ClosePeek {
+                window: window.clone(),
+            })
+            .unwrap();
+        let _ = panel();
+        h.app.pump();
+        assert_eq!(
+            panel(),
+            expected,
+            "an open panel stays for the window, and a refused one doesn't turn up later"
+        );
+    }
 }
 
 #[test]
@@ -1466,6 +1766,10 @@ fn imports_stream_dedup_cancel_and_detect_browsers() {
         source: "chrome:passwords,cookies".into(),
         profile: profile.clone(),
     });
+    h.pump_until(|app| {
+        app.import_progress()
+            .is_some_and(|p| p.finished && p.stage("cookies").is_some())
+    });
     let skipped = h.app.import_progress().unwrap();
     assert!(skipped.finished && skipped.error.is_none());
     for stage in ["passwords", "cookies"] {
@@ -1686,6 +1990,41 @@ fn sync_status_probing_and_checklist_persistence() {
 }
 
 #[test]
+fn an_extensions_suggestions_are_asked_for_without_cookies() {
+    let h = Harness::new(CoordinatorConfig::default(), |engine| {
+        engine.set_service_handler("ac_search_suggest", |_, _| {
+            Ok(json!({ "status": 200, "body": "[\"a\", []]" }))
+        });
+    });
+    let queued = h.attach_queue();
+    let profile = h.app.store().snapshot().last_active_profile();
+    let added = serde_json::from_value(json!({
+        "profile": profile.as_str(), "extensionId": "ext", "extensionName": "Ext", "name": "Ext",
+        "keyword": "ex", "url": "https://ext.example/?q=%s",
+        "suggestUrl": "https://ext.example/suggest?q=%s", "isDefault": true
+    }))
+    .expect("an extension's engine");
+    let engines = ardia_state::omnibox::all_engines(&[], &[added], "");
+    let built_in = engines.iter().find(|e| e.id == "google").expect("google");
+    let added = engines
+        .iter()
+        .find(|e| e.extension.is_some())
+        .expect("added");
+    for engine in [built_in, added] {
+        let request = engine.suggest_request("a").expect("a request");
+        let reply = h.app.search_suggestions(profile.clone(), request);
+        poll_queue(&queued, None, 2);
+        assert!(futures::executor::block_on(reply).is_ok());
+    }
+    let asked: Vec<_> = h
+        .service_calls("ac_search_suggest")
+        .iter()
+        .map(|call| call["cookies"].clone())
+        .collect();
+    assert_eq!(asked, [json!(true), json!(false)]);
+}
+
+#[test]
 fn dropped_suggestions_stop_and_devtools_notifies_page_layout() {
     let h = Harness::new(CoordinatorConfig::default(), |engine| {
         engine.set_service_handler("ac_search_suggest", |_, _| {
@@ -1695,12 +2034,10 @@ fn dropped_suggestions_stop_and_devtools_notifies_page_layout() {
     });
     let started = h.attach_queue();
     let profile = h.app.store().snapshot().last_active_profile();
-    let kept = h
-        .app
-        .search_suggestions(profile.clone(), "https://suggest.example/?q=a".into());
-    let dropped = h
-        .app
-        .search_suggestions(profile, "https://suggest.example/?q=ab".into());
+    let engines = ardia_state::omnibox::built_in_engines();
+    let request = |at: usize| engines[at].suggest_request("a").expect("a request");
+    let kept = h.app.search_suggestions(profile.clone(), request(0));
+    let dropped = h.app.search_suggestions(profile, request(1));
     drop(dropped);
     poll_queue(&started, None, 1);
     let stops = h.service_calls("ac_search_suggest_stop");
@@ -2106,4 +2443,200 @@ fn a_privacy_grant_at_runtime_reaches_the_settings_extension_list() {
         json!({"id": "icloud", "apis": ["storage", "privacy"]}),
     );
     h.pump_until(|app| apis(app) == Some(json!(["storage", "privacy"])));
+}
+
+fn finder_record(profile: &ProfileId) -> Value {
+    json!({
+        "profile": profile.as_str(), "extensionId": "aaa", "extensionName": "Finder",
+        "name": "Finder", "keyword": "find", "url": "https://find.example/?q=%s",
+        "isDefault": true,
+    })
+}
+
+fn finder_listing() -> Value {
+    json!({ "engines": [
+        { "name": "Google", "keyword": "google.com", "url": "https://google.com/?q=%s" },
+        { "name": "Finder", "keyword": "find", "url": "https://find.example/?q=%s", "default": true,
+          "extension": { "id": "aaa", "name": "Finder" } },
+    ] })
+}
+
+fn profiles_with_extension_engines(app: &AppCoordinator) -> Vec<String> {
+    app.store()
+        .snapshot()
+        .settings
+        .extension_search_engines
+        .iter()
+        .map(|e| e.profile.clone())
+        .collect()
+}
+
+#[test]
+fn a_search_engine_saved_for_a_removed_extension_is_forgotten_after_launch() {
+    let personal = ProfileId::default_profile();
+    let unknown = ProfileId::new("");
+    forgets_saved_engines_after_launch("staleengine", &[&personal, &unknown]);
+    forgets_saved_engines_after_launch("unknownprofileengine", &[&unknown]);
+}
+
+fn forgets_saved_engines_after_launch(name: &str, profiles: &[&ProfileId]) {
+    let store = fresh_store(name);
+    let records: Vec<Value> = profiles.iter().map(|id| finder_record(id)).collect();
+    store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("extensionSearchEngines", json!(records)),
+            from_sync: false,
+        })
+        .unwrap();
+    let engine = Arc::new(MockBrowserEngine::started());
+    let shared: Arc<dyn BrowserEngine> = engine.clone();
+    let app = AppCoordinator::new(Arc::new(store), shared, CoordinatorConfig::default());
+    app.start();
+    app.pump();
+    let h = Harness { engine, app };
+    let saved: Vec<&str> = profiles.iter().map(|id| id.as_str()).collect();
+    assert_eq!(profiles_with_extension_engines(&h.app), saved);
+
+    h.pump_until(|app| profiles_with_extension_engines(app).is_empty());
+}
+
+#[test]
+fn extension_search_engines_follow_each_profiles_own_extensions() {
+    type Listings = std::collections::HashMap<String, Option<Value>>;
+    let listings: Arc<Mutex<Listings>> = Arc::default();
+    let answers = listings.clone();
+    let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+        engine.set_service_handler("ac_search_engines_list", move |dir, _| {
+            match answers.lock().get(dir) {
+                Some(Some(listing)) => Ok(listing.clone()),
+                Some(None) => Err(ardia_engine::EngineError::MissingService("engines".into())),
+                None => Ok(json!({ "engines": [] })),
+            }
+        });
+    });
+    let personal = ProfileId::default_profile();
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .unwrap();
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: h.window(),
+            profile: work.clone(),
+        })
+        .unwrap();
+    h.app.pump();
+    let [personal_dir, work_dir] =
+        [&personal, &work].map(|p| h.app.service_profile_dir(p).unwrap());
+    let change = |dir: &str, listing: Option<Value>| {
+        listings.lock().insert(dir.to_owned(), listing);
+        h.engine.emit(EngineEvent::Service(ServiceEvent {
+            topic: "extensions.changed".into(),
+            profile: Some(dir.to_owned()),
+            off_the_record: false,
+            payload: json!({}),
+        }));
+        h.app.pump();
+    };
+
+    change(&work_dir, Some(finder_listing()));
+    h.pump_until(|app| profiles_with_extension_engines(app) == [work.as_str()]);
+    let state = h.app.store().snapshot();
+    assert_eq!(state.default_search_engine(&work).name, "Finder");
+    assert_eq!(state.default_search_engine(&personal).id, "google");
+
+    change(&personal_dir, Some(finder_listing()));
+    h.pump_until(|app| profiles_with_extension_engines(app) == [work.as_str(), personal.as_str()]);
+
+    let reads = h.service_calls("ac_search_engines_list").len();
+    change(&work_dir, None);
+    h.pump_until(|_| h.service_calls("ac_search_engines_list").len() > reads);
+    h.app.pump();
+    assert_eq!(profiles_with_extension_engines(&h.app).len(), 2);
+
+    change(&work_dir, Some(json!({ "engines": [] })));
+    h.pump_until(|app| profiles_with_extension_engines(app) == [personal.as_str()]);
+}
+
+#[test]
+fn a_late_search_engine_reply_never_replaces_a_newer_one() {
+    let listing = Arc::new(Mutex::new(finder_listing()));
+    let answer = listing.clone();
+    let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+        engine.set_service_handler("ac_search_engines_list", move |_, _| {
+            Ok(answer.lock().clone())
+        });
+    });
+    h.pump_until(|app| profiles_with_extension_engines(app).len() == 1);
+    h.engine.gate().hold_services(&["ac_search_engines_list"]);
+    let ask_again = |waiting: usize| {
+        h.emit_service("extensions.changed", json!({}));
+        h.pump_until(|_| h.engine.gate().held().len() == waiting);
+    };
+
+    ask_again(1);
+    *listing.lock() = json!({ "engines": [] });
+    ask_again(2);
+    let held = h.engine.gate().held();
+    assert!(h.engine.gate().release(held[1].id));
+    h.pump_until(|app| profiles_with_extension_engines(app).is_empty());
+    assert!(h.engine.gate().release(held[0].id));
+    for _ in 0..8 {
+        h.app.poll_parked();
+        h.app.pump();
+    }
+
+    assert!(profiles_with_extension_engines(&h.app).is_empty());
+}
+
+#[test]
+fn a_reply_from_before_an_extension_was_removed_is_never_saved_after_it() {
+    let listing = Arc::new(Mutex::new(json!({ "engines": [] })));
+    let answer = listing.clone();
+    let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+        engine.set_service_handler("ac_search_engines_list", move |_, _| {
+            Ok(answer.lock().clone())
+        });
+    });
+    let reads = || h.service_calls("ac_search_engines_list").len();
+    h.pump_until(|_| reads() == 1);
+    h.app.pump();
+    h.engine.gate().hold_services(&["ac_search_engines_list"]);
+    *listing.lock() = finder_listing();
+    h.emit_service("extensions.changed", json!({}));
+    h.pump_until(|_| h.engine.gate().held().len() == 1);
+
+    *listing.lock() = json!({ "engines": [] });
+    h.emit_service("extensions.changed", json!({}));
+    let before_the_removal = h.engine.gate().held()[0].id;
+    assert!(h.engine.gate().release(before_the_removal));
+    for _ in 0..8 {
+        h.app.poll_parked();
+        h.app.pump();
+        assert!(profiles_with_extension_engines(&h.app).is_empty());
+    }
+}
+
+#[test]
+fn a_failed_read_is_tried_again_without_another_extension_change() {
+    let failures = Arc::new(Mutex::new(0));
+    let failed = failures.clone();
+    let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+        engine.set_service_handler("ac_search_engines_list", move |_, _| {
+            let mut failed = failed.lock();
+            *failed += 1;
+            if *failed == 1 {
+                return Err(ardia_engine::EngineError::MissingService("engines".into()));
+            }
+            Ok(finder_listing())
+        });
+    });
+    h.pump_until(|app| profiles_with_extension_engines(app).len() == 1);
+    assert_eq!(*failures.lock(), 2);
 }

@@ -359,6 +359,14 @@ fn choice_of(key: &str) -> Option<String> {
     key.strip_prefix(PIN_TAB).map(place_choice_key)
 }
 
+fn has_news(cx: &ExtractContext, key: &str) -> bool {
+    let (Some(theirs), Some(was)) = (cx.remote(key), cx.base(key)) else {
+        return false;
+    };
+    let mut fields = ["g", "pos", "t", "i"].iter();
+    theirs.is_null() || fields.any(|field| theirs.get(field) != was.get(field))
+}
+
 pub fn extract_pinned(
     cycle: &CycleContext,
     profile: &ProfileId,
@@ -366,7 +374,17 @@ pub fn extract_pinned(
 ) -> Option<Extraction> {
     let s = cycle.view.profile_view(profile)?;
     let recorded = super::recorded_folds(cycle, profile, cx.state(), PIN_NEST_GROUP);
-    let values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let mut values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let outgoing = super::told_pages::hold_told_pages(
+        cycle,
+        (&s, profile),
+        (PIN_TAB, "ti"),
+        &mut values,
+        &|k| cx.base(k),
+        &|k| !cx.has_pulled() || has_news(cx, k),
+        cx.now,
+    );
+    super::removed_pins::note_left_over(cycle, profile, &s, cx.state(), &|k| cx.base(k));
     let chosen = choices(&s, profile);
     let republished: HashSet<String> = cx
         .state()
@@ -409,6 +427,7 @@ pub fn extract_pinned(
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
         .on_published(move |keys| {
+            outgoing.sent(&cycle, &profile, keys);
             let published: HashMap<String, String> = keys
                 .iter()
                 .filter(|k| k.starts_with("pin:"))

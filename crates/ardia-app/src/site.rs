@@ -1,4 +1,4 @@
-mod changes;
+pub(crate) mod changes;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -129,6 +129,80 @@ pub fn external_app_ask(request: &Value) -> Option<ExternalAppAsk> {
 }
 
 pub const EXTERNAL_APP_ICON_POINTS: f32 = 32.0;
+
+pub(crate) struct SitePageSources {
+    entries: Vec<PromptEntry>,
+    popups: Vec<ardia_engine::BlockedPopup>,
+    device: Option<DeviceAsk>,
+    engine_offer: Option<crate::webkit::tabs::EngineOffer>,
+}
+
+impl SitePageSources {
+    pub(crate) fn read(bridge: &crate::coordinator::Bridge, tab: &TabId) -> SitePageSources {
+        let device = bridge.tabs.by_left(tab).and_then(|page| {
+            bridge.prompts.held().rev().find_map(|event| match event {
+                EngineEvent::DeviceChooser {
+                    tab: Some(owner),
+                    chooser,
+                } if owner == page && chooser.open => Some(device_ask(chooser)),
+                _ => None,
+            })
+        });
+        SitePageSources {
+            entries: bridge.prompts.entries(tab).to_vec(),
+            popups: bridge.prompts.blocked_popups(tab),
+            device,
+            engine_offer: bridge.webkit.offers.get(tab).cloned(),
+        }
+    }
+
+    pub(crate) fn page(
+        self,
+        mut app_icon: impl FnMut(&str) -> Option<Arc<gpui::Image>>,
+    ) -> SitePage {
+        let mut page = SitePage::default();
+        for entry in self.entries {
+            match entry {
+                PromptEntry::Permission {
+                    request_id,
+                    origin,
+                    permissions,
+                    ..
+                } if page.permission.is_none() => {
+                    page.permission = Some(PermissionAsk {
+                        id: request_id,
+                        origin,
+                        permissions,
+                    })
+                }
+                PromptEntry::ExternalApp { request, .. } => {
+                    page.external_app = external_app_ask_with_icon(&request, |path| app_icon(path))
+                }
+                PromptEntry::Password { prompt, .. } => page.password = Some(password_ask(&prompt)),
+                PromptEntry::Autofill { prompt, .. } => page.autofill = Some(autofill_ask(&prompt)),
+                PromptEntry::Permission { .. } => {}
+            }
+        }
+        page.device = self.device;
+        page.engine_offer = self
+            .engine_offer
+            .map(|offer| ardia_ui::site::model::EngineOfferAsk {
+                site: offer.site,
+                host: offer.host,
+                can_remember: offer.can_remember,
+            });
+        page.popups = self
+            .popups
+            .into_iter()
+            .map(|popup| BlockedPopupItem {
+                id: popup.id,
+                url: popup.url,
+                origin: popup.origin,
+            })
+            .collect();
+        page
+    }
+}
 
 fn external_app_ask_with_icon(
     request: &Value,
@@ -294,65 +368,12 @@ impl AppCoordinator {
         tab: &TabId,
         draw_app_icon: crate::library_actions::DrawFileIcon,
     ) -> Option<SitePage> {
-        let (entries, popups, device) = {
-            let bridge = self.bridge.lock();
-            let device = bridge.tabs.by_left(tab).and_then(|page| {
-                bridge.prompts.held().rev().find_map(|event| match event {
-                    EngineEvent::DeviceChooser {
-                        tab: Some(owner),
-                        chooser,
-                    } if owner == page && chooser.open => Some(device_ask(chooser)),
-                    _ => None,
-                })
-            });
-            (
-                bridge.prompts.entries(tab).to_vec(),
-                bridge.prompts.blocked_popups(tab),
-                device,
-            )
-        };
-        let mut page = SitePage::default();
-        for entry in entries {
-            match entry {
-                PromptEntry::Permission {
-                    request_id,
-                    origin,
-                    permissions,
-                    ..
-                } if page.permission.is_none() => {
-                    page.permission = Some(PermissionAsk {
-                        id: request_id,
-                        origin,
-                        permissions,
-                    })
-                }
-                PromptEntry::ExternalApp { request, .. } => {
-                    page.external_app = external_app_ask_with_icon(&request, |path| {
-                        self.file_icon_drawn_by(path, EXTERNAL_APP_ICON_POINTS, draw_app_icon)
-                    })
-                }
-                PromptEntry::Password { prompt, .. } => page.password = Some(password_ask(&prompt)),
-                PromptEntry::Autofill { prompt, .. } => page.autofill = Some(autofill_ask(&prompt)),
-                PromptEntry::Permission { .. } => {}
-            }
-        }
-        page.device = device;
-        page.engine_offer =
-            self.engine_offer_of(tab)
-                .map(|offer| ardia_ui::site::model::EngineOfferAsk {
-                    site: offer.site,
-                    host: offer.host,
-                    can_remember: offer.can_remember,
-                });
-        page.popups = popups
-            .into_iter()
-            .map(|popup| BlockedPopupItem {
-                id: popup.id,
-                url: popup.url,
-                origin: popup.origin,
-            })
-            .collect();
-        Some(page)
+        let sources = SitePageSources::read(&self.bridge.lock(), tab);
+        Some(
+            sources.page(|path| {
+                self.file_icon_drawn_by(path, EXTERNAL_APP_ICON_POINTS, draw_app_icon)
+            }),
+        )
     }
 
     fn panel_origin(&self, tab: &TabId) -> Option<String> {
@@ -638,7 +659,7 @@ impl AppCoordinator {
         let (Some(engine), Some((origin, dir))) = (self.engine(), self.origin_and_dir(tab)) else {
             return;
         };
-        let host = ardia_state::omnibox::url::host_of(&origin);
+        let host = ardia_state::omnibox::readable::readable_host(&origin);
         let carry_profile = state.engine_profile(&current.profile_id);
         let asked = self.ask_in_window(
             &current.window_id,
@@ -1155,6 +1176,7 @@ mod tests {
             world.pump();
         }
         world.engine.gate().hold_services(&["ac_site_settings_set"]);
+        let parked = world.app.parked_from_here();
         world
             .app
             .site_answer_for(tab.clone(), SiteAnswer::AutoPipOffOnlyHere);
@@ -1194,19 +1216,16 @@ mod tests {
         }
         let held = world.engine.gate().held();
         assert_eq!(held.len(), 1, "one site write waits on the engine");
-        let parked = world.app.poll_parked();
+        assert!(parked.waiting() > 0, "the save waits for its reply");
         let reloads_before = reloads.load(Ordering::SeqCst);
         assert!(world.engine.gate().release(held[0].id));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while world.app.poll_parked() >= parked && std::time::Instant::now() < deadline {
+        while parked.waiting() > 0 && std::time::Instant::now() < deadline {
             world.pump();
             std::thread::yield_now();
         }
         world.pump();
-        assert!(
-            world.app.poll_parked() < parked,
-            "the save reply was consumed"
-        );
+        assert_eq!(parked.waiting(), 0, "the save reply was consumed");
         assert!(world.engine.gate().held().is_empty());
         if meanwhile != WhilePending::CloseItsWindow {
             assert!(

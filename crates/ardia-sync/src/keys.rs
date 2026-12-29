@@ -1,6 +1,10 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use ardia_fs::fs_modes::{
+    KEEPS_EXECUTE_BITS, NO_FOLLOW, OpenFlags as _, UnixMode as _, set_file_mode,
+};
+use ardia_state::sync_api::PhraseProblem;
 use ardia_state::sync_engine::sync_core::SyncKeys;
 use parking_lot::Mutex;
 use zeroize::Zeroizing;
@@ -38,10 +42,34 @@ pub fn hex_decode(text: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     Some(out)
 }
 
+pub fn phrase_entropy(text: &str) -> Result<Zeroizing<[u8; 32]>, PhraseProblem> {
+    use ardia_state::sync_engine::sync_core::{PhraseError, phrase};
+    let tokens = phrase::tokens(text);
+    match phrase::entropy(text) {
+        Ok(entropy) => Ok(entropy),
+        Err(PhraseError::WordCount(n)) => Err(PhraseProblem::WordCount(n)),
+        Err(PhraseError::UnknownWord(index)) => Err(PhraseProblem::UnknownWord(
+            tokens.get(index).map(|t| t.to_string()).unwrap_or_default(),
+        )),
+        Err(PhraseError::Checksum) => Err(PhraseProblem::Checksum),
+    }
+}
+
 pub trait KeyStore: Send + Sync {
-    fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>>;
+    fn lookup(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
     fn save(&self, secret: &[u8], account: &str) -> bool;
     fn delete(&self, account: &str);
+
+    fn reachable(&self, _account: &str) -> bool {
+        true
+    }
+
+    fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>> {
+        self.lookup(account)
+            .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
+            .ok()
+            .flatten()
+    }
 }
 
 pub struct FileKeyStore {
@@ -61,11 +89,13 @@ impl FileKeyStore {
 }
 
 impl KeyStore for FileKeyStore {
-    fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>> {
-        crate::store::durable::read_capped(&self.path(account)?, MAX_KEY_FILE)
-            .ok()
-            .flatten()
-            .map(Zeroizing::new)
+    fn lookup(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let Some(path) = self.path(account) else {
+            return Ok(None);
+        };
+        crate::store::durable::read_capped(&path, MAX_KEY_FILE)
+            .map(|stored| stored.map(Zeroizing::new))
+            .map_err(|problem| problem.to_string())
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
@@ -79,20 +109,14 @@ impl KeyStore for FileKeyStore {
             .directory
             .join(format!(".sync-key-{}", uuid::Uuid::new_v4()));
         let written = (|| -> std::io::Result<()> {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options
-                    .mode(0o600)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
-            }
-            let mut file = options.open(&staging)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .unix_mode(0o600)
+                .open_flags(NO_FOLLOW)
+                .open(&staging)?;
+            if KEEPS_EXECUTE_BITS {
+                set_file_mode(&file, 0o600)?;
             }
             file.write_all(secret)?;
             file.sync_all()?;

@@ -26,11 +26,12 @@ struct Launch {
   bool background = false;
   bool process_startup = false;
   bool has_window = false;
+  bool app = false;
 };
 
 bool SwitchKeepsChromiumOpening(std::string_view name);
-bool SchemeGoesToShell(std::string_view url);
-bool ShellTakesUrl(std::string_view url);
+enum class LinkScope { kApp, kWebAndFile, kWebOnly };
+bool ShellTakesUrl(std::string_view url, LinkScope scope = LinkScope::kWebAndFile);
 bool ShellTakesLaunch(const Launch& launch);
 struct Activation {
   std::string token;

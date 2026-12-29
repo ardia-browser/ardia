@@ -176,7 +176,7 @@ fn display_host(origin: &str) -> String {
     if host.is_empty() {
         origin.to_owned()
     } else {
-        host
+        ardia_state::omnibox::url::display_host(&host)
     }
 }
 
@@ -995,6 +995,18 @@ mod tests {
         );
         assert!(audio_offered(Some(SourceKind::Window), Some(&offer)));
         assert!(!audio_offered(None, Some(&offer)));
+    }
+
+    #[test]
+    fn window_and_screen_audio_start_unchecked_and_only_tab_audio_starts_checked() {
+        let state = PickerState::fresh("request", &TabId::new("tab"));
+        for (kind, checked) in [
+            (SourceKind::Tab, true),
+            (SourceKind::Screen, false),
+            (SourceKind::Window, false),
+        ] {
+            assert_eq!(state.audio.get(&kind), Some(&checked), "{kind:?}");
+        }
     }
 
     #[test]

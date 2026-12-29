@@ -1,4 +1,7 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ardia_platform::{
     CallerApp, FrameOpError, HostCapabilities, HostWindowHandle, LogicalRect, OsKind,
@@ -12,6 +15,8 @@ use crate::coordinator::AppCoordinator;
 use crate::host_window::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE};
 use crate::platform::gpui_window_handle;
 use crate::platform::window_corners::linux_corner_sample;
+
+const SIZE_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(crate) type GeometryCache = std::collections::HashMap<WindowId, WindowGeometry>;
 
@@ -62,7 +67,8 @@ fn watch<V: gpui::Render + 'static>(
     handle: gpui::WindowHandle<V>,
     cx: &mut gpui::App,
 ) {
-    let weak = Arc::downgrade(coordinator);
+    let app = Arc::downgrade(coordinator);
+    let weak = app.clone();
     let id = id.clone();
     let record = move |window: &gpui::Window| {
         let Some(app) = weak.upgrade() else { return };
@@ -82,22 +88,47 @@ fn watch<V: gpui::Render + 'static>(
                 window.is_maximized() && !window.is_fullscreen(),
             );
         let mut bridge = app.bridge.lock();
-        if bridge.gpui.get(&id) == Some(&window.window_handle()) {
-            bridge.gpui_geometry.insert(
-                id.clone(),
-                WindowGeometry {
-                    frame,
-                    flags,
-                    display: None,
-                },
-            );
+        if bridge.gpui.get(&id) != Some(&window.window_handle()) {
+            return;
+        }
+        let look_changed = bridge.gpui_geometry.get(&id).is_some_and(|old| {
+            old.flags.is_zoomed() != flags.is_zoomed()
+                || old.flags.is_full_screen() != flags.is_full_screen()
+        });
+        bridge.gpui_geometry.insert(
+            id.clone(),
+            WindowGeometry {
+                frame,
+                flags,
+                display: None,
+            },
+        );
+        drop(bridge);
+        if look_changed {
+            app.wake();
         }
     };
     let _ = handle.update(cx, |_, window, cx| {
         record(window);
         let resized = record.clone();
-        cx.observe_window_bounds(window, move |_, window, _| resized(window))
+        let tells_size = cx.compositor_name() != ardia_ui::window::X11_COMPOSITOR;
+        let waiting = Rc::new(Cell::new(false));
+        cx.observe_window_bounds(window, move |_, window, cx| {
+            resized(window);
+            if !tells_size || waiting.replace(true) {
+                return;
+            }
+            let (app, waiting) = (app.clone(), Rc::clone(&waiting));
+            crate::counted::spawn_in_app(cx, async move |cx| {
+                cx.background_executor().timer(SIZE_INTERVAL).await;
+                waiting.set(false);
+                if let Some(app) = app.upgrade() {
+                    app.sync_extension_windows_now();
+                }
+            })
             .detach();
+        })
+        .detach();
         cx.observe_window_visibility(window, move |_, _, window, _| record(window))
             .detach();
     });
@@ -122,6 +153,8 @@ pub fn geometry(coordinator: &AppCoordinator, window: &WindowId) -> Option<Windo
         );
     Some(geometry)
 }
+
+pub use self::is_visible as is_shown_on_screen;
 
 pub fn is_visible(coordinator: &AppCoordinator, window: &WindowId) -> bool {
     geometry(coordinator, window).is_some_and(|geometry| geometry.is_visible_on_screen())
@@ -158,17 +191,33 @@ pub fn is_key_window(coordinator: &AppCoordinator, window: &WindowId) -> Option<
     geometry(coordinator, window).map(|geometry| geometry.is_key())
 }
 
+pub fn behind_an_engine_window(coordinator: &AppCoordinator, _: &WindowId) -> bool {
+    covered_by_our_own(
+        coordinator.platform_focus_window(),
+        crate::platform::screen_capture::process_in_front,
+    )
+}
+
+pub(crate) fn covered_by_our_own(
+    keyboard: Option<WindowId>,
+    process_in_front: impl FnOnce() -> Option<u32>,
+) -> bool {
+    keyboard.is_none() && process_in_front() == Some(std::process::id())
+}
+
 pub fn key_window_occlusion() -> Option<KeyWindowOcclusion> {
     None
 }
 
 pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
-    Some(linux_corner_sample(
+    let mut sample = linux_corner_sample(
         window_handle_key(window),
         window.is_fullscreen(),
         window.is_maximized(),
         window.window_decorations(),
-    ))
+    );
+    sample.square_now |= ardia_ui::window::client_frame::desktop_shapes_windows();
+    Some(sample)
 }
 
 pub fn request_hidden_frame(_window: &mut gpui::Window) {}

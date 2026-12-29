@@ -14,9 +14,18 @@ use crate::links::{
 
 impl AppCoordinator {
     pub fn queue_urls(&self, urls: impl IntoIterator<Item = String>) {
-        let urls: Vec<String> = urls.into_iter().collect();
-        let len = urls.len();
         let id = self.new_link_batch();
+        self.queue_batch(id, urls.into_iter().collect());
+    }
+
+    pub(crate) fn queue_record(&self, record: crate::instance::QueuedRecord) {
+        let id = self.new_link_batch();
+        self.queued_records.add(id, record.file, record.urls.len());
+        self.queue_batch(id, record.urls);
+    }
+
+    fn queue_batch(&self, id: u64, urls: Vec<String>) {
+        let len = urls.len();
         self.pending_urls.lock().extend(
             urls.into_iter()
                 .enumerate()
@@ -35,6 +44,7 @@ impl AppCoordinator {
             link(self, &opened);
         }
         self.open_due_links(batch, &opened);
+        self.queued_records.link_settled(batch.id);
         self.release_quit_for_a_decision();
     }
 
@@ -48,6 +58,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn hold_link_batch(&self, batch: Batch) {
+        self.queued_records.hold(batch.id);
         self.link_batches.lock().hold(batch);
     }
 
@@ -56,6 +67,7 @@ impl AppCoordinator {
         if let Some(opened) = opened.filter(|_| open_due) {
             self.open_due_links(batch, &opened);
         }
+        self.queued_records.release(batch.id);
         self.release_quit_for_a_decision();
     }
 
@@ -98,7 +110,7 @@ impl AppCoordinator {
         let home = listed
             .pinned_url
             .clone()
-            .filter(|home| !home.is_empty())
+            .filter(|home| !ardia_state::tabs::is_blank_address(home))
             .ok_or(ActionError::Invalid("this tab has no pinned address"))?;
         if !listed.url.is_empty() && !ardia_state::actions::left_pinned_page(&listed.url, &home) {
             return Err(ActionError::Invalid(
@@ -148,17 +160,25 @@ impl AppCoordinator {
         batch: Batch,
         activation: LinkActivation,
     ) -> bool {
-        let front_incognito = crate::links::front_incognito(&self.store.snapshot());
-        self.open_url_seen(url, batch, front_incognito, activation)
+        let arrival = crate::links::LinkArrival {
+            front_incognito: crate::links::front_incognito(&self.store.snapshot()),
+            activation,
+            pointer: None,
+        };
+        self.open_url_seen(url, batch, arrival)
     }
 
     pub(crate) fn open_url_seen(
         &self,
         url: &str,
         batch: Batch,
-        front_incognito: Option<crate::links::FrontIncognito>,
-        activation: LinkActivation,
+        arrival: crate::links::LinkArrival,
     ) -> bool {
+        let crate::links::LinkArrival {
+            front_incognito,
+            activation,
+            pointer,
+        } = arrival;
         self.link_batches.lock().arrived();
         let state = self.store.snapshot();
         let scripted =
@@ -179,6 +199,7 @@ impl AppCoordinator {
         let origin = LinkOrigin {
             return_to: crate::little_handoff::app_for_link(source.bundle_id.as_deref()),
             activation,
+            pointer,
         };
         drop(state);
         let ask = crate::control_decide::OpeningAsk {
@@ -188,7 +209,7 @@ impl AppCoordinator {
             tab: None,
             profile: None,
         };
-        self.decide_opening_then(ask, move |me, verdict| {
+        self.decide_outside_opening_then(ask, move |me, verdict| {
             let rewritten = matches!(&verdict, Some(crate::control_decide::Opening::Url(target)) if target != &url);
             let url = match verdict {
                 Some(crate::control_decide::Opening::Cancel) => return me.settle_link(batch, None),
@@ -211,7 +232,7 @@ impl AppCoordinator {
                         ardia_telemetry::counts::count("incoming_links_settings");
                         me.effect(ShellEffect::OpenSettings {
                             destination,
-                            activate: origin.activation != LinkActivation::Background,
+                            activate: origin.activation.takes_focus(),
                         });
                     })),
                 );
@@ -506,7 +527,11 @@ impl AppCoordinator {
                     }
                     if let Some(window) = outcome.window {
                         if kind == WindowKind::LittleArdia {
-                            crate::little_handoff::link_opened(&window, origin.return_to);
+                            crate::little_handoff::link_opened(
+                                &window,
+                                origin.return_to,
+                                origin.pointer,
+                            );
                         }
                         self.focus_link_window(window, origin.activation, true);
                     }
@@ -576,6 +601,7 @@ impl AppCoordinator {
                 url: Some(String::new()),
                 title: Some(String::new()),
                 favicon: Some(None),
+                opened_by_page: Some(false),
                 ..PageUpdate::default()
             },
         });

@@ -29,10 +29,6 @@ pub enum Overlay {
 }
 
 impl Overlay {
-    pub fn of(question: Option<QuestionId>) -> Option<Overlay> {
-        Self::of_on(ardia_state::platform::Platform::current(), question)
-    }
-
     pub fn of_on(
         platform: ardia_state::platform::Platform,
         question: Option<QuestionId>,
@@ -241,16 +237,23 @@ impl OnboardingWindowView {
                 now,
             );
             running |= waiting;
-            let profile = self.state.profile(self.profile().as_str()).cloned();
-            let accent = profile
-                .as_ref()
-                .map_or(ardia_theme::ProfileColor::Plum.spec().swatch, |p| {
-                    ardia_theme::profile_accent(p.look())
-                });
+            let id = self.profile();
+            let profile = self.state.profile(id.as_str());
+            let draft = crate::theme_editor::LiveTheme::draft(id.as_str(), cx);
+            let accent = draft.map_or_else(
+                || {
+                    profile.map_or(ardia_theme::ProfileColor::Plum.spec().swatch, |p| {
+                        ardia_theme::profile_accent(p.look())
+                    })
+                },
+                |theme| theme.accent(),
+            );
             let inputs = super::mock::MockInputs {
                 settings: &shown,
                 accent,
-                custom: profile.as_ref().and_then(|p| p.theme.clone()),
+                custom: draft
+                    .cloned()
+                    .or_else(|| profile.and_then(|p| p.theme.clone())),
                 system_dark: crate::look::system_dark(window.appearance()),
             };
             let host = self.host.clone();
@@ -365,7 +368,6 @@ impl OnboardingWindowView {
         let set_default = extras.set_default.unwrap_or(true);
         let trial = !self.flow.redo && extras.trial.unwrap_or(false);
         let default_on = system.is_default || set_default;
-        let dock = system.in_dock || (extras.dock.unwrap_or(true) && system.dock_available);
         let login = extras.login.unwrap_or(system.login_enabled);
         let chip = |on: bool, glyph: Icon, label: &'static str| {
             parts::panel(&ink)
@@ -405,7 +407,6 @@ impl OnboardingWindowView {
                         Icon::Globe,
                         "Default browser",
                     ))
-                    .child(chip(dock, Icon::Window, "In your Dock"))
                     .child(chip(login, Icon::Plug, "Opens at login")),
             )
             .into_any_element()
@@ -493,6 +494,15 @@ impl OnboardingWindowView {
 #[cfg(test)]
 mod frame_tests {
     use super::*;
+
+    impl Overlay {
+        fn of(question: Option<QuestionId>) -> Option<Self> {
+            Self::of_on(
+                ardia_state::platform::PlatformProfile::current().platform,
+                question,
+            )
+        }
+    }
 
     #[test]
     fn the_import_page_changes_inside_the_same_opaque_frame() {

@@ -8,6 +8,7 @@ use ardia_ui::plugins::model::{PluginPrograms, PluginRemoval, ProgramsStatus, Re
 use sha2::{Digest, Sha256};
 
 use super::super::host::{self, PluginCtx};
+use super::super::hot_reload::loaded::Loaded;
 use super::super::manifest::ManifestV3;
 use super::super::migrate;
 use super::super::official::{self, Receipt, TAMPERED_OFFICIAL};
@@ -111,7 +112,9 @@ impl Manager {
     ) -> Option<LinkState> {
         let dir = self.folder(id)?;
         let manifest = self.manifest(id)?;
-        let (_, launch_pin) = self.runtime_manifest(id, &dir, manifest).ok()?;
+        let (_, launch_pin) = self
+            .runtime_manifest(id, &dir, manifest, &Loaded::default())
+            .ok()?;
         between();
         self.link_programs(id, launch_pin)
     }
@@ -121,13 +124,14 @@ impl Manager {
         id: &str,
         dir: &Path,
         manifest: ManifestV3,
+        loaded: &Loaded,
     ) -> Result<(ManifestV3, Option<LaunchPin>), String> {
         if !self.pins(id, manifest.official) {
             return Ok((manifest, None));
         }
         let receipts = official::read_receipts(&self.config.data_dir);
         let before = (dir == self.official_root().join(id))
-            .then(|| official::tree_stamp(dir))
+            .then(|| self.begin_intact_check(id, dir))
             .flatten();
         let verified = (dir == self.official_root().join(id))
             .then(|| official::verified_copy(&self.official_catalog(), &receipts, id, dir))
@@ -137,22 +141,18 @@ impl Manager {
             self.unlink_programs(id, false);
             return Err(TAMPERED_OFFICIAL.to_owned());
         };
-        let settled = before.filter(|stamp| official::tree_stamp(dir).as_ref() == Some(stamp));
-        match (settled, receipts.get(id)) {
-            (Some(stamp), Some(receipt)) => {
-                self.record_intact(id, receipt.digest.clone(), stamp.clone(), true);
-                let launch_pin = LaunchPin {
-                    dir: dir.to_path_buf(),
-                    stamp,
-                    pinned,
-                };
-                Ok((manifest, Some(launch_pin)))
-            }
-            _ => {
-                self.invalidate_intact(id);
-                Ok((manifest, None))
-            }
-        }
+        loaded.passed_its_check(&pinned);
+        let Some(receipt) = receipts.get(id) else {
+            self.invalidate_intact(id);
+            return Ok((manifest, None));
+        };
+        let stamp = self.finish_intact_check(id, dir, before, (receipt, true));
+        let launch_pin = stamp.map(|stamp| LaunchPin {
+            dir: dir.to_path_buf(),
+            stamp,
+            pinned,
+        });
+        Ok((manifest, launch_pin))
     }
 
     pub(super) fn reconcile_programs_at_start(&self) {
@@ -228,79 +228,8 @@ impl Manager {
     }
 
     pub fn notify_changed(&self) {
+        self.recheck_officials();
         self.env.changed();
-    }
-
-    pub(super) fn invalidate_intact(&self, name: &str) {
-        self.intact_cache.lock().remove(name);
-    }
-
-    pub(super) fn record_intact(
-        &self,
-        name: &str,
-        digest: String,
-        stamp: official::TreeStamp,
-        intact: bool,
-    ) {
-        self.intact_cache.lock().insert(
-            name.to_owned(),
-            super::IntactCacheEntry {
-                digest,
-                stamp,
-                intact,
-                verified_at: std::time::Instant::now(),
-            },
-        );
-    }
-
-    pub(super) fn warm_intact_cache(&self) {
-        self.warm_intact_cache_except(&BTreeSet::new());
-    }
-
-    pub(super) fn warm_intact_cache_except(&self, verified_by_launch: &BTreeSet<String>) {
-        let receipts = official::read_receipts(&self.config.data_dir);
-        for (name, receipt) in &receipts {
-            if !verified_by_launch.contains(name) {
-                let _ = self.intact_cached(name, receipt);
-            }
-        }
-    }
-
-    pub(super) fn intact_verified(&self, name: &str, receipt: &Receipt) -> bool {
-        let dir = self.official_root().join(name);
-        let before = official::tree_stamp(&dir);
-        let intact = official::intact_receipt(receipt, name, &dir);
-        match before.filter(|stamp| official::tree_stamp(&dir).as_ref() == Some(stamp)) {
-            Some(stamp) => self.record_intact(name, receipt.digest.clone(), stamp, intact),
-            None => self.invalidate_intact(name),
-        }
-        intact
-    }
-
-    pub(super) fn intact_cached(&self, name: &str, receipt: &Receipt) -> bool {
-        let dir = self.official_root().join(name);
-        if dir.file_name().is_none_or(|leaf| leaf != name) {
-            self.invalidate_intact(name);
-            return false;
-        }
-        let Some(stamp) = official::tree_stamp(&dir) else {
-            self.invalidate_intact(name);
-            return false;
-        };
-        if let Some(cached) = self.intact_cache.lock().get(name)
-            && cached.digest == receipt.digest
-            && cached.stamp == stamp
-            && cached.is_fresh()
-        {
-            return cached.intact;
-        }
-        let intact = official::intact_receipt(receipt, name, &dir);
-        if official::tree_stamp(&dir).as_ref() == Some(&stamp) {
-            self.record_intact(name, receipt.digest.clone(), stamp, intact);
-        } else {
-            self.invalidate_intact(name);
-        }
-        intact
     }
 
     pub fn official_plugins(&self) -> Vec<OfficialPlugin> {
@@ -346,33 +275,29 @@ impl Manager {
         shown
     }
 
+    #[cfg(test)]
     pub fn show_officials(&self, shown: &mut [OfficialPlugin]) {
         let catalog = self.official_catalog();
         self.show_officials_with_catalog(&catalog, shown);
     }
 
     fn show_officials_with_catalog(&self, catalog: &[PinEntry], shown: &mut [OfficialPlugin]) {
-        let receipts = official::read_receipts(&self.config.data_dir);
+        let seen = self.shown.seen();
         for plugin in shown {
-            let entry = official::entry(catalog, &plugin.name);
-            let newest = entry.map(|entry| entry.version.clone());
-            match receipts.get(&plugin.name) {
-                Some(receipt) if self.intact_cached(&plugin.name, receipt) => {
+            let newest = official::entry(catalog, &plugin.name).map(|entry| entry.version.clone());
+            match seen.receipts.get(&plugin.name) {
+                Some(receipt) if !seen.damaged.contains(&plugin.name) => {
                     plugin.state = OfficialPluginState::Installed;
                     plugin.version = Some(receipt.version.clone()).filter(|v| !v.is_empty());
-                    plugin.update =
-                        newest.filter(|_| !official::up_to_date(catalog, &receipts, &plugin.name));
+                    plugin.update = newest
+                        .filter(|_| !official::up_to_date(catalog, &seen.receipts, &plugin.name));
                 }
                 Some(_) => {
                     plugin.state = OfficialPluginState::Available;
                     plugin.version = None;
                     plugin.update = None;
                 }
-                None if entry.is_some_and(|entry| entry.v3)
-                    && migrate::legacy_installed(&self.config.data_dir, &plugin.name) =>
-                {
-                    plugin.update = newest;
-                }
+                None if seen.legacy.contains(&plugin.name) => plugin.update = newest,
                 None => {}
             }
         }
@@ -400,6 +325,23 @@ impl Manager {
 
     pub fn official_detail(&self, name: &str) -> Option<PluginDetail> {
         let receipt = self.official_receipt(name)?;
+        Some(self.official_page(name, self.intact_cached(name, &receipt)))
+    }
+
+    pub fn shows_official(&self, name: &str) -> bool {
+        self.shown.seen().receipts.contains_key(name)
+    }
+
+    pub fn shown_detail(&self, name: &str) -> Option<PluginDetail> {
+        let seen = self.shown.seen();
+        if seen.receipts.contains_key(name) {
+            Some(self.official_page(name, !seen.damaged.contains(name)))
+        } else {
+            self.user_page(name)
+        }
+    }
+
+    fn official_page(&self, name: &str, intact: bool) -> PluginDetail {
         let manifest = self.manifest(name);
         let running = self.is_running(name);
         let enabled = self
@@ -411,7 +353,7 @@ impl Manager {
             .get(name)
             .map(super::Entry::problems)
             .unwrap_or_default();
-        if !self.intact_cached(name, &receipt) && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
+        if !intact && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
             problems.push(TAMPERED_OFFICIAL.to_owned());
         }
         if !running
@@ -420,7 +362,7 @@ impl Manager {
         {
             problems.insert(0, reason.to_owned());
         }
-        Some(PluginDetail {
+        PluginDetail {
             name: name.to_owned(),
             title: manifest
                 .as_ref()
@@ -469,13 +411,14 @@ impl Manager {
                 .as_ref()
                 .map(|m| m.capability_hash())
                 .unwrap_or_default(),
-        })
+        }
     }
 
     pub fn user_plugin_ids(&self) -> Vec<String> {
+        let seen = self.shown.seen();
         self.ids()
             .into_iter()
-            .filter(|id| !self.owns_official(id))
+            .filter(|id| !seen.receipts.contains_key(id))
             .collect()
     }
 
@@ -483,6 +426,10 @@ impl Manager {
         if self.owns_official(id) {
             return None;
         }
+        self.user_page(id)
+    }
+
+    fn user_page(&self, id: &str) -> Option<PluginDetail> {
         let (found, running, problems) = {
             let plugins = self.plugins.lock();
             let entry = plugins.get(id)?;
@@ -570,21 +517,24 @@ impl Manager {
     }
 
     pub fn remove_confirmed_user(&self, id: &str, confirmed: &RemovalIdentity) -> PluginRemoval {
-        let _serial = self.lifecycle.lock();
+        let _serial = self.removal_turn();
         if self.user_removal_identity_on_disk(id).as_ref() != Some(confirmed) {
             return PluginRemoval {
                 removed: false,
                 reason: Some("It changed while you were deciding. Try again.".into()),
+                secrets: None,
             };
         }
         match self.uninstall_locked(id) {
             Ok(()) => PluginRemoval {
                 removed: true,
                 reason: None,
+                secrets: None,
             },
             Err(problem) => PluginRemoval {
                 removed: !self.ids().iter().any(|known| known == id),
                 reason: Some(problem),
+                secrets: None,
             },
         }
     }
@@ -602,6 +552,7 @@ impl Manager {
         };
         if let Some(reason) = reason {
             log::warn!(target: "ardia_app::plugins::v3", "{name} didn't turn on: {reason}");
+            self.recheck_officials();
             return false;
         }
         self.turn_on_with_access(name, reviewed)
@@ -659,12 +610,6 @@ impl Manager {
                 })
             })
             .collect()
-    }
-
-    pub fn relink_programs(&self, id: &str) -> Result<(), String> {
-        let result = self.programs.relink(id).map(|_| ());
-        self.env.changed();
-        result
     }
 
     pub(super) fn unlink_programs(&self, id: &str, uninstalled: bool) {

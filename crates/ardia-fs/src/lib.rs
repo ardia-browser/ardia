@@ -11,14 +11,19 @@ pub use beneath_windows as beneath;
 pub mod beneath;
 pub mod durable;
 pub mod file_coordination;
+pub mod file_id;
 pub mod fs_modes;
+pub mod listing;
 pub mod opened_file;
 #[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
 mod platform;
 #[cfg(unix)]
 pub mod posix;
+pub mod settled_times;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod sparse_files;
+#[cfg(any(windows, test))]
+mod swaps;
 #[cfg(windows)]
 pub mod windows_cloud;
 #[cfg(windows)]
@@ -42,6 +47,23 @@ pub fn is_cloud_placeholder_attributes(attrs: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::is_cloud_placeholder_attributes;
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn read_bounded_accepts_exact_and_maximum_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("data"), b"hello").unwrap();
+        let folder = super::beneath::Folder::open(dir.path()).unwrap();
+        for limit in [5, usize::MAX] {
+            assert_eq!(
+                folder.read_bounded("data", limit).unwrap().as_deref(),
+                Some(b"hello".as_slice())
+            );
+        }
+        let err = folder.read_bounded("data", 4).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
+        assert_eq!(folder.read_bounded("missing", 5).unwrap(), None);
+    }
 
     #[test]
     fn only_offline_or_recalled_files_are_placeholders() {

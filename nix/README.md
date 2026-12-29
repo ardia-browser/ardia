@@ -3,7 +3,7 @@
 The user guide lives at [ardia.dev/docs/linux#nixos](https://ardia.dev/docs/linux#nixos). This page adds
 runtime details and maintainer notes.
 
-On x86_64 Linux with flakes enabled, try the latest packaged stable release:
+On x86_64 or ARM64 (`aarch64`) Linux with flakes enabled, try the latest packaged stable release:
 
 ```sh
 nix run github:ardia-browser/ardia
@@ -77,7 +77,8 @@ It leaves your default browser unchanged.
 
 Nix installs the browser and CLI together. The default and `#ardia` outputs
 use the [stable pin](stable.json). The `#nightly` output uses the
-[nightly pin](nightly.json). Ardia may announce a release before its pin advances.
+[nightly pin](nightly.json), which moves to a stable release when that is newer.
+Ardia may announce a release before its pin advances.
 The channel in Settings controls update notifications. To change the installed
 channel, change the Nix output and restart Ardia after rebuilding.
 
@@ -89,9 +90,11 @@ channel, change the Nix output and restart Ardia after rebuilding.
 
 For maintainers, the post-publish command
 `.agents/skills/release/scripts/site-version.mjs <version>` updates
-the matching channel's pin from the published Linux x64 tarball's SHA-256.
-Releases without that tarball leave both pins unchanged. Commit the pin with
-the site update. Run `nix flake check` to build both channels, then launch with
+the matching channel's pin from the SHA-256 of the published Linux x64 and ARM64
+tarballs. A stable release also moves the nightly pin, unless that is on a newer nightly.
+A release without the x64 tarball leaves the pins unchanged, and one without
+the ARM64 tarball leaves ARM64 on the version it had. Commit the pins with
+the site update. Run `nix flake check` to build both channels for the machine it runs on, then launch with
 a fresh profile to check the native UI:
 
 ```sh

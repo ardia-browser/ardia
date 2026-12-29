@@ -50,7 +50,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("boringssl"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("boringssl"))', 'cfg(verus_only)', 'cfg(verus_keep_ghost)', 'cfg(pdd_refute, values(any()))'] }
 clashing_extern_declarations = "deny"
 
 [workspace.lints.clippy]
@@ -84,6 +84,7 @@ match_wildcard_for_single_variants = "deny"
 ardia-theme = { path = "crates/ardia-theme" }
 ardia-state = { path = "crates/ardia-state" }
 ardia-engine = { path = "crates/ardia-engine" }
+ardia-engine-ipc = { path = "crates/ardia-engine-ipc" }
 ardia-ui = { path = "crates/ardia-ui" }
 ardia-telemetry = { path = "crates/ardia-telemetry" }
 ardia-flight-recorder = { path = "crates/ardia-flight-recorder" }
@@ -163,6 +164,13 @@ opt-level = 1
 opt-level = 2
 debug = 0
 
+[profile.test]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.test.package.gpui]
+opt-level = 1
+
 [profile.test.package.ardia-state]
 opt-level = 2
 
@@ -232,7 +240,12 @@ debug = 0
 opt-level = 2
 
 [profile.mobile-ci]
-inherits = "mobile"
-opt-level = 1
+inherits = "release"
+opt-level = 0
 lto = false
-codegen-units = 16
+codegen-units = 64
+debug = 0
+panic = "unwind"
+
+[profile.mobile-ci.package."*"]
+opt-level = 1

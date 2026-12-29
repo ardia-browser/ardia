@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -83,6 +83,7 @@ pub struct CalendarHub {
     refreshes: Mutex<RefreshOrder>,
     wake: Arc<CalendarWake>,
     store_watch: Mutex<Option<Subscription>>,
+    groups_asked_at: Mutex<HashMap<ardia_state::GroupId, i64>>,
 }
 
 #[derive(Default)]
@@ -123,6 +124,7 @@ impl CalendarHub {
             refreshes: Mutex::new(RefreshOrder::default()),
             wake: Arc::default(),
             store_watch: Mutex::new(None),
+            groups_asked_at: Mutex::default(),
         })
     }
 
@@ -491,6 +493,31 @@ impl crate::coordinator::AppCoordinator {
 }
 
 #[cfg(test)]
+pub(crate) fn keep_off_unless_running() {
+    HUB.get_or_init(|| {
+        CalendarHub::new(
+            Arc::new(FixtureSource::new(std::path::PathBuf::new(), now_ms())),
+            LiveHub::new(
+                None,
+                crate::secrets::SecretStore::isolated(std::path::PathBuf::new()),
+                None,
+                crate::live::sources::Endpoints { mock: None },
+                None,
+            ),
+            None,
+            Arc::new(crate::notifications::Silent),
+        )
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn watches(store: &Arc<BrowserStore>) -> bool {
+    hub()
+        .and_then(|hub| hub.store.as_ref())
+        .is_some_and(|watched| Arc::ptr_eq(watched, store))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::live::sources::Endpoints;
@@ -788,7 +815,7 @@ mod tests {
         notifier: Arc<dyn crate::notifications::Notifier>,
     ) -> Arc<CalendarHub> {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures_calendar.json");
-        let _ = std::fs::copy(fixture, dir.join(FIXTURE_DOC));
+        std::fs::copy(fixture, dir.join(FIXTURE_DOC)).expect("the calendar fixture");
         let live = LiveHub::new(
             Some(dir.to_path_buf()),
             SecretStore::isolated(dir.to_path_buf()),
@@ -809,9 +836,6 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let notifier = Arc::new(crate::notifications::mock::MockNotifier::default());
         let hub = fixture_hub_with(dir.path(), notifier.clone());
-        if !dir.path().join(FIXTURE_DOC).exists() {
-            return;
-        }
         hub.live
             .update(false, |s| s.calendar.alert_lead = "5".into());
         hub.note_app_active(true);
@@ -959,9 +983,6 @@ mod tests {
     fn fixture_events_load_hidden_calendars_drop_and_alerts_fire() {
         let dir = tempfile::tempdir().expect("dir");
         let hub = fixture_hub(dir.path());
-        if !dir.path().join(FIXTURE_DOC).exists() {
-            return;
-        }
         hub.live
             .update(false, |s| s.calendar.alert_lead = "5".into());
         hub.refresh();
@@ -983,7 +1004,7 @@ mod tests {
         assert!(hub.view().events.iter().all(|e| e.calendar_id != "work"));
     }
 
-    fn setup_meeting_tabs(
+    pub(super) fn setup_meeting_tabs(
         dir: &std::path::Path,
     ) -> (Arc<CalendarHub>, Arc<BrowserStore>, WindowId) {
         setup_meeting_tabs_with(dir, Arc::new(crate::notifications::Silent))
@@ -1014,7 +1035,7 @@ mod tests {
         (hub, store, window)
     }
 
-    fn open_meeting_tab(
+    pub(super) fn open_meeting_tab(
         store: &BrowserStore,
         window: &WindowId,
         url: &str,
@@ -1406,6 +1427,50 @@ mod tests {
         hub.tick_meetings(now);
         assert!(store.snapshot().groups.is_empty());
         assert!(hub.live.snapshot().meeting_groups.is_empty());
+    }
+
+    #[test]
+    fn an_ended_meetings_group_stays_until_its_call_tab_is_no_longer_in_use() {
+        use ardia_state::tab_use::TabUse;
+        for in_use in [
+            TabUse::PICTURE_IN_PICTURE,
+            TabUse::PLAYING,
+            TabUse::CAPTURING,
+            TabUse::SHARING,
+        ] {
+            let dir = tempfile::tempdir().expect("dir");
+            let (hub, store, window) = setup_meeting_tabs(dir.path());
+            let now = now_ms();
+            let call_url = "https://meet.google.com/abc-defg-hij";
+            let call = open_meeting_tab(&store, &window, call_url, None);
+            open_meeting_tab(&store, &window, call_url, None);
+            hub.tick_meetings(now);
+            open_meeting_tab(&store, &window, "https://front.example/", None);
+            hub.live.update(false, |s| {
+                for meeting in s.meeting_groups.values_mut() {
+                    meeting.ended_at = Some(now);
+                }
+            });
+            let publish = |in_use| {
+                store
+                    .dispatch(Action::UpdatePage {
+                        tab: call.clone(),
+                        update: ardia_state::actions::PageUpdate {
+                            in_use: Some(in_use),
+                            ..Default::default()
+                        },
+                    })
+                    .expect("the call tab updates")
+            };
+            publish(in_use);
+            hub.tick_meetings(now + 10 * CLEANUP_IDLE_MS);
+            assert!(store.snapshot().group_of(call.as_str()).is_some());
+            assert_eq!(hub.live.snapshot().meeting_groups.len(), 1);
+            publish(TabUse::NONE);
+            hub.tick_meetings(now + 10 * CLEANUP_IDLE_MS);
+            assert!(store.snapshot().tab(call.as_str()).is_none());
+            assert!(hub.live.snapshot().meeting_groups.is_empty());
+        }
     }
 
     #[test]

@@ -13,6 +13,8 @@ pub(crate) mod app_icons;
 #[cfg(test)]
 #[path = "../little_handoff/app_links.rs"]
 mod app_links;
+#[cfg(unix)]
+pub(crate) mod ardia_launcher;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod backend;
@@ -45,6 +47,9 @@ pub mod dia_tabs;
 pub(crate) mod dialogs;
 #[path = "../control_doorbell/prompt.rs"]
 pub(crate) mod doorbell_prompt;
+#[cfg_attr(unix, path = "../ending/unix.rs")]
+#[cfg_attr(not(unix), path = "../ending/windows.rs")]
+pub(crate) mod ending;
 #[path = "../shared_folders/sharing.rs"]
 pub(crate) mod folder_sharing;
 #[path = "../folder_watch/mod.rs"]
@@ -90,8 +95,6 @@ pub mod menu_swatch;
 pub(crate) mod mouse_gestures;
 #[path = "../mouse_shortcuts/platform.rs"]
 pub(crate) mod mouse_shortcuts;
-#[path = "../menu_bridge/native.rs"]
-pub mod native_menu;
 #[path = "../native_ui/shell/platform.rs"]
 pub(crate) mod native_shell;
 #[path = "../native_ui/platform.rs"]
@@ -205,7 +208,7 @@ pub(crate) mod webkit {
 }
 
 pub(crate) use backend::*;
-pub use backend::{os_secrets, updater};
+pub use backend::{native_menu, os_secrets, updater};
 
 pub(crate) fn gpui_window_handle(window: &gpui::Window) -> ardia_platform::HostWindowHandle {
     ardia_platform::HostWindowHandle::from_raw(window.window_handle().window_id().as_u64() as usize)

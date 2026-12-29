@@ -155,7 +155,6 @@ const BUILT_IN: [EngineSpec; 13] = [
 ];
 
 pub const MAX_SUGGEST_QUERY: usize = 200;
-const MAX_SUGGEST_URL: usize = 2048;
 
 pub fn built_in_engines() -> Vec<SearchEngine> {
     BUILT_IN.into_iter().map(built_in_engine).collect()
@@ -297,8 +296,14 @@ pub fn custom_engines_from(engines: &[CustomSearchEngine]) -> Vec<CustomSearchEn
         .collect()
 }
 
+const EXTENSION_ENGINE: &str = "extension:";
+
 pub fn extension_engine_id(extension_id: &str) -> String {
-    format!("extension:{extension_id}")
+    format!("{EXTENSION_ENGINE}{extension_id}")
+}
+
+pub fn is_extension_engine_id(id: &str) -> bool {
+    id.starts_with(EXTENSION_ENGINE)
 }
 
 pub fn all_engines(
@@ -371,14 +376,6 @@ impl SearchEngine {
 
     pub fn host(&self) -> String {
         template_host(&self.url)
-    }
-
-    pub fn suggest_request(&self, query: &str) -> Option<String> {
-        let trimmed = query.trim();
-        let template = self.suggest_url.as_deref().filter(|_| {
-            !self.custom && !trimmed.is_empty() && trimmed.chars().count() <= MAX_SUGGEST_QUERY
-        })?;
-        Some(search_url_for(template, trimmed)).filter(|u| u.len() <= MAX_SUGGEST_URL)
     }
 }
 
@@ -518,16 +515,6 @@ mod tests {
         );
         let legacy = all_engines(&[], &[], "https://s.example/?q=%s");
         assert_eq!(legacy.last().unwrap().id, "custom");
-    }
-
-    #[test]
-    fn suggest_requests_skip_custom_and_huge_queries() {
-        let engines = built_in_engines();
-        let google = &engines[0];
-        assert!(google.suggest_request("rust").unwrap().contains("q=rust"));
-        assert_eq!(google.suggest_request("   "), None);
-        assert_eq!(google.suggest_request(&"x".repeat(201)), None);
-        assert_eq!(engines[3].suggest_request("x"), None);
     }
 
     #[test]

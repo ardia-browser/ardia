@@ -13,9 +13,9 @@ struct DeckCardHeader: View {
         if tab.isPrivate {
           RoundedRectangle(cornerRadius: 4, style: .continuous)
             .fill(IncognitoColors.cardFill.color)
-            .overlay(IncognitoEyes(size: 9).fontWeight(.semibold).foregroundStyle(.white.opacity(0.85)))
+            .overlay(IncognitoEyes(size: 9).foregroundStyle(.white.opacity(0.85)))
         } else {
-          Favicon(image: nil, pageURL: tab.url, size: DeckHeaderLayout.icon)
+          Favicon(image: nil, pageURL: tab.url, isPrivate: tab.isPrivate, size: DeckHeaderLayout.icon)
         }
       }
       .frame(width: DeckHeaderLayout.icon, height: DeckHeaderLayout.icon)

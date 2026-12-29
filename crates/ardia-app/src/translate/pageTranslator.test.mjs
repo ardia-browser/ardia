@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -8,6 +8,8 @@ import { after, before, test } from "node:test";
 const INSTALL = readFileSync(new URL("./page_translator.js", import.meta.url), "utf8");
 const TOKEN = "t-1";
 const REQUEST_MS = 20000;
+const CLOSE_MS = 10000;
+const STDERR_DRAIN_MS = 1000;
 
 function playwrightChromes() {
   const out = [];
@@ -35,35 +37,71 @@ function findChrome() {
   ].find((path) => path && existsSync(path));
 }
 
+function closedWithin(closed, ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    closed.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+}
+
+async function closeChrome(child, closed, profile, waitMs) {
+  child.kill("SIGKILL");
+  if (!(await closedWithin(closed, waitMs))) {
+    throw new Error(`Chrome (pid ${child.pid}) or one of its helpers was still running ${waitMs} ms after Chrome was stopped, so its profile ${profile} was left in place`);
+  }
+  rmSync(profile, { recursive: true, force: true });
+}
+
 class Browser {
   static async launch(path) {
     const profile = mkdtempSync(join(tmpdir(), "ardia-translate-"));
     const child = spawn(path, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-    const url = await new Promise((resolve, reject) => {
-      let seen = "";
-      const timer = setTimeout(() => reject(new Error(`Chrome didn't open DevTools:\n${seen}`)), 30000);
-      child.stderr.on("data", (chunk) => {
-        seen += chunk;
-        const found = seen.match(/DevTools listening on (ws:\/\/\S+)/);
-        if (found) {
-          clearTimeout(timer);
-          resolve(found[1]);
-        }
+    const closed = new Promise((resolve) => {
+      child.once("close", resolve);
+      child.once("error", () => child.pid === undefined && resolve());
+    });
+    let timer;
+    try {
+      const url = await new Promise((resolve, reject) => {
+        let seen = "";
+        timer = setTimeout(() => reject(new Error(`Chrome didn't open DevTools:\n${seen}`)), 30000);
+        child.stderr.on("data", (chunk) => {
+          seen += chunk;
+          const found = seen.match(/DevTools listening on (ws:\/\/\S+)/);
+          if (found) resolve(found[1]);
+        });
+        child.once("error", reject);
+        child.once("exit", (code) => {
+          closedWithin(closed, STDERR_DRAIN_MS).then(() => reject(new Error(`Chrome exited (${code}):\n${seen}`)));
+        });
       });
-      child.on("exit", (code) => reject(new Error(`Chrome exited (${code}):\n${seen}`)));
-    });
-    const socket = new WebSocket(url);
-    await new Promise((resolve, reject) => {
-      socket.onopen = resolve;
-      socket.onerror = reject;
-    });
-    return new Browser(child, socket, profile);
+      const socket = new WebSocket(url);
+      await new Promise((resolve, reject) => {
+        socket.onopen = resolve;
+        socket.onerror = () => reject(new Error(`the DevTools connection to ${url} failed to open`));
+      });
+      return new Browser(child, socket, profile, closed);
+    } catch (error) {
+      const exited = child.exitCode !== null || child.signalCode !== null;
+      try {
+        await closeChrome(child, closed, profile, exited ? STDERR_DRAIN_MS : CLOSE_MS);
+      } catch (removing) {
+        throw new AggregateError([error, removing], `${error.message}\n${removing.message}`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  constructor(child, socket, profile) {
+  constructor(child, socket, profile, closed) {
     this.child = child;
     this.socket = socket;
     this.profile = profile;
+    this.closed = closed;
     this.seq = 0;
     this.waiting = new Map();
     this.gone = null;
@@ -112,10 +150,9 @@ class Browser {
     return page;
   }
 
-  close() {
+  async close() {
     this.socket.close();
-    this.child.kill("SIGKILL");
-    rmSync(this.profile, { recursive: true, force: true });
+    await closeChrome(this.child, this.closed, this.profile, CLOSE_MS);
   }
 }
 
@@ -125,14 +162,21 @@ class Page {
     this.sessionId = sessionId;
   }
 
-  async eval(expression) {
-    const answer = await this.browser.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, this.sessionId);
+  async eval(expression, contextId) {
+    const answer = await this.browser.send("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true }, this.sessionId);
     if (answer.exceptionDetails) throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text);
     return answer.result.value;
   }
 
+  async ownWorld() {
+    const { frameTree } = await this.browser.send("Page.getFrameTree", {}, this.sessionId);
+    const { executionContextId } = await this.browser.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "ardia-translate" }, this.sessionId);
+    return executionContextId;
+  }
+
   async call(op, ...args) {
-    const text = await this.eval(`(() => {\n${INSTALL}\nreturn JSON.stringify(window[Symbol.for("ardia.translator")].${op}(...${JSON.stringify(args)}));\n})()`);
+    this.world ??= await this.ownWorld();
+    const text = await this.eval(`(() => {\n${INSTALL}\nreturn JSON.stringify(window[Symbol.for("ardia.translator")].${op}(...${JSON.stringify(args)}));\n})()`, this.world);
     return JSON.parse(text);
   }
 
@@ -192,13 +236,88 @@ before(async () => {
   browser = await Browser.launch(chrome);
 });
 
-after(() => browser?.close());
+after(async () => {
+  await browser?.close();
+});
 
 const pageTest = (name, body, html = LONG_PAGE) =>
   test(name, async () => {
     if (!browser) return console.log(`no Chrome or Chromium here, so "${name}" didn't run`);
     await body(await browser.page(html));
   });
+
+const ENGLISH_MENU = `<nav>${"<a>Weather and travel news</a> ".repeat(60)}</nav>`;
+const GERMAN_TEXT = `<main>${"<p>Die Wetterlage bleibt in den kommenden Tagen wechselhaft.</p>".repeat(200)}</main>`;
+
+pageTest("the sample is spread over the whole page, so a menu in another language is only a part of it", async (page) => {
+  const { lang, parts, active, born } = await page.call("sample");
+  assert.deepEqual([lang, active, parts.length], ["de", false, 5]);
+  assert.ok(Math.abs(born - Date.now()) < 60000);
+  assert.ok(parts.every((part) => part.length === 500));
+  assert.match(parts[0], /Weather and travel news/);
+  for (const part of parts.slice(1)) assert.match(part, /Wetterlage/);
+}, `<!doctype html><html lang="de"><body>${ENGLISH_MENU}${GERMAN_TEXT.replaceAll("main", "div")}</body></html>`);
+
+const chars = (text, letter) => text.split(letter).length - 1;
+const CHINESE_PROJECT = (menu, files = 30) => `<!doctype html><html lang="en"><body>${menu}<main>
+<ul>${"<li>src Initial commit</li>".repeat(files)}</ul>
+<article>${"<p>轻量简洁的桌面端插件框架，内置插件。</p>".repeat(50)}</article></main>
+<footer>${"<a>Terms and privacy</a> ".repeat(40)}</footer></body></html>`;
+
+pageTest("a page's main part decides its language, however long the menus around it are (#18839)", async (page) => {
+  const { parts } = await page.call("sample");
+  assert.equal(parts.length, 4);
+  for (const part of parts) assert.doesNotMatch(part, /Weather|Terms/);
+}, CHINESE_PROJECT(`<header hidden>${ENGLISH_MENU.repeat(5)}</header>`));
+
+pageTest("a script that says more in fewer characters gets a fair share of the sample (#18839)", async (page) => {
+  const { parts } = await page.call("sample");
+  const chinese = parts.filter((part) => chars(part, "插") > 10);
+  assert.ok(chinese.length > parts.length / 2, `${chinese.length} of ${parts.length}`);
+}, CHINESE_PROJECT("", 80));
+
+pageTest("a rare Chinese character counts as much as a common one", async (page) => {
+  const { parts } = await page.call("sample");
+  const chinese = parts.filter((part) => chars(part, "𠀀") > 100);
+  assert.ok(chinese.length > parts.length / 2, `${chinese.length} of ${parts.length}`);
+}, `<!doctype html><html><body><p>${"Terms and privacy ".repeat(80)}</p><p>${"𠀀".repeat(600)}</p></body></html>`);
+
+pageTest("half an emoji in a short text never breaks the sample", async (page) => {
+  await page.eval(`document.body.textContent = "Nur ein \\ud83d Satz."; true`);
+  const { parts } = await page.call("sample");
+  assert.deepEqual([parts.length, parts[0].isWellFormed()], [1, true]);
+}, "<!doctype html><html><body></body></html>");
+
+pageTest("a main part that isn't shown, such as a web app's last page, doesn't count", async (page) => {
+  const shown = async () => (await page.call("sample")).parts.join("");
+  assert.doesNotMatch(await shown(), /Weather/);
+  await page.eval("document.querySelectorAll('main')[1].remove(); true");
+  assert.match(await shown(), /插件/, "with none shown, the whole page is read");
+}, `<!doctype html><html lang="en"><body><main hidden>${ENGLISH_MENU}</main><main>${"<p>轻量简洁的桌面端插件框架。</p>".repeat(100)}</main><p>${"插件".repeat(400)}</p></body></html>`);
+
+pageTest("a page without a main part, or with an almost empty one, is sampled whole", async (page) => {
+  assert.equal((await page.call("sample")).parts.length, 5);
+  await page.eval("document.querySelector('main').remove(); true");
+  assert.equal((await page.call("sample")).parts.length, 5);
+}, `<!doctype html><html><body><main><p>Kurz.</p></main>${GERMAN_TEXT.replaceAll("main", "div")}</body></html>`);
+
+pageTest("no text is counted twice, so a page that still has little of it is asked again", async (page) => {
+  const { parts } = await page.call("sample");
+  assert.equal(parts.length, 2);
+  assert.equal(parts.join("").length, 600);
+}, `<!doctype html><html><body><p>${"Kurz ".repeat(120)}</p></body></html>`);
+
+pageTest("a short page is sampled once and an empty one not at all", async (page) => {
+  assert.deepEqual((await page.call("sample")).parts, ["Nur ein Satz. "]);
+  await page.eval("document.body.replaceChildren(); true");
+  assert.deepEqual((await page.call("sample")).parts, []);
+}, "<!doctype html><html><body><p>Nur ein Satz.</p></body></html>");
+
+pageTest("an emoji on the edge of a part never breaks the sample", async (page) => {
+  const { parts } = await page.call("sample");
+  assert.equal(parts.length, 5);
+  assert.ok(parts.every((part) => part.length === 500 && part.isWellFormed()));
+}, `<!doctype html><html><body><p>${"a".repeat(499)}😀${"b".repeat(2000)}</p></body></html>`);
 
 pageTest("the first pass stops at the screen and the next pass takes the whole page", async (page) => {
   assert.equal(await page.call("start", TOKEN), true);
@@ -275,6 +394,19 @@ pageTest("show original puts every block back, and text added while translating 
   assert.equal(await page.call("revert"), true);
   assert.equal(await page.eval("document.body.innerHTML"), original);
   assert.equal((await page.call("next", TOKEN, 24, 600)).gone, true);
+});
+
+pageTest("a late show original for an earlier run leaves a newer run translated", async (page) => {
+  const original = await page.eval("document.body.innerHTML");
+  assert.equal(await page.call("start", "t-0"), true);
+  assert.equal(await page.call("revert", ""), true);
+  assert.equal(await page.call("start", TOKEN), true);
+  await page.drain();
+  assert.equal(await page.call("revert", "t-0"), false);
+  assert.equal(await page.call("holds", TOKEN), true);
+  assert.deepEqual(await page.untranslated(), []);
+  assert.equal(await page.call("revert", TOKEN), true);
+  assert.equal(await page.eval("document.body.innerHTML"), original);
 });
 
 pageTest("text that keeps changing off screen or hidden waits until it comes into view", async (page) => {
@@ -449,3 +581,141 @@ pageTest(
   },
   '<nav><a href="#">Noticias</a><a href="#">Última <b>hora</b></a> <a href="#">Mi cuenta</a></nav><nav>Vuelve a <a href="#">la página de inicio</a> para continuar.</nav>',
 );
+
+const USED_NAMES = [...new Set([...INSTALL.matchAll(/[."](\w+)/g)].map(([, name]) => name))];
+const controls = (names) => names.map((name) => `<input type="hidden" name="${name}">`).join("");
+const MENU = `<ul>${"<li>Weather and travel news</li>".repeat(60)}</ul>`;
+const formPage = (names) => `<!doctype html><html lang="es"><body>${MENU}<form role="main">${controls(names)}
+Texto suelto del formulario.<br>Segunda línea.<p id="inside">${"Una frase del formulario. ".repeat(40)}</p></form></body></html>`;
+
+for (const names of [["checkVisibility"], ["closest"], ["matches"], ["getBoundingClientRect"], ["nodeType"], USED_NAMES]) {
+  const which = names.length > 1 ? "every name the script uses" : names[0];
+  pageTest(`a form with a field named like ${which} is sampled and translated like any other (#18986)`, async (page) => {
+    const { parts } = await page.call("sample");
+    assert.ok(parts.length > 1);
+    for (const part of parts) assert.doesNotMatch(part, /Weather/, "the form is the page's main part");
+    assert.equal(await page.call("start", TOKEN), true);
+    const passages = await page.drain(true, 100000);
+    passages.push(...(await page.drain(false, 100000)));
+    assert.ok(at(passages, "Texto suelto del formulario.") >= 0);
+    assert.ok(at(passages, "Una frase del formulario.") >= 0);
+    await page.eval(`document.body.insertAdjacentHTML("afterbegin", ${JSON.stringify(`<form>${controls(names)}Texto añadido más tarde.</form>`)}); true`);
+    await page.frames();
+    assert.ok(at(await page.drain(), "Texto añadido más tarde.") >= 0);
+    assert.match(await page.eval(`document.getElementById("inside").textContent`), /^EN:/);
+  }, formPage(names));
+}
+
+const WRITING_HELPER = `
+const { mkdirSync, writeFileSync, writeSync } = require("node:fs");
+const { join } = require("node:path");
+const [profile, done, parent] = process.argv.slice(1);
+const defaults = join(profile, "Default");
+const startedAt = Date.now();
+let orphanedAt = 0;
+for (let i = 0; Date.now() - startedAt < 20000 && (!orphanedAt || Date.now() - orphanedAt < 200); i++) {
+  if (!orphanedAt && process.ppid !== Number(parent)) orphanedAt = Date.now();
+  mkdirSync(defaults, { recursive: true });
+  writeFileSync(join(defaults, "f" + (i % 4000)), "x");
+  if (i === 0) writeSync(1, "writing\\n");
+}
+writeFileSync(done, "done");
+`;
+
+const CHROME_WITH_WRITING_HELPER = `
+const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { createServer } = require("node:http");
+const { join } = require("node:path");
+const flag = "--user-data-dir=";
+const profile = process.argv.find((arg) => arg.startsWith(flag)).slice(flag.length);
+const server = createServer();
+server.on("upgrade", (request, socket) => {
+  socket.on("error", () => {});
+  const accept = createHash("sha1").update(request.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  socket.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " + accept + "\\r\\n\\r\\n");
+});
+const helper = spawn(process.execPath, ["-e", ${JSON.stringify(WRITING_HELPER)}, profile, join(__dirname, "helper-done"), String(process.pid)], { stdio: ["ignore", "pipe", "inherit"] });
+helper.stdout.once("data", () => server.listen(0, "127.0.0.1", () => process.stderr.write("DevTools listening on ws://127.0.0.1:" + server.address().port + "/devtools/browser/fake\\n")));
+`;
+
+const CHROME_THAT_EXITS_EARLY = `
+process.stderr.write("no display\\n");
+process.exit(3);
+`;
+
+const CHROME_THAT_EXITS_LEAVING_A_HELPER = `
+const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "ignore", "inherit"] });
+writeFileSync(join(__dirname, "helper-pid"), String(helper.pid));
+process.stderr.write("crashed\\n");
+process.exit(3);
+`;
+
+const shellQuoted = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+const profilesIn = (dir) => readdirSync(dir).filter((name) => name.startsWith("ardia-translate-"));
+
+function privateTmp(t) {
+  const dir = mkdtempSync(join(tmpdir(), "chrome-harness-$NAME-it's-"));
+  const outer = process.env.TMPDIR;
+  process.env.TMPDIR = dir;
+  t.after(() => {
+    if (outer === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = outer;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+function fakeChrome(t, source) {
+  const dir = mkdtempSync(join(tmpdir(), "fake-chrome-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = join(dir, "chrome.cjs");
+  writeFileSync(script, source);
+  const executable = join(dir, "chrome");
+  writeFileSync(executable, `#!/bin/sh\nexec ${shellQuoted(process.execPath)} ${shellQuoted(script)} "$@"\n`, { mode: 0o755 });
+  return { dir, executable };
+}
+
+test("close returns only after Chrome and its helpers have exited, and then the profile is gone", async (t) => {
+  const tmp = privateTmp(t);
+  const fake = fakeChrome(t, CHROME_WITH_WRITING_HELPER);
+  const launched = await Browser.launch(fake.executable);
+  assert.equal(profilesIn(tmp).length, 1);
+  await launched.close();
+  assert.ok(existsSync(join(fake.dir, "helper-done")), "a Chrome helper was still writing when close returned");
+  assert.deepEqual(profilesIn(tmp), []);
+});
+
+test("a Chrome that exits before DevTools opens makes launch fail at once and leaves no profile", { timeout: 15000 }, async (t) => {
+  const tmp = privateTmp(t);
+  const fake = fakeChrome(t, CHROME_THAT_EXITS_EARLY);
+  await assert.rejects(Browser.launch(fake.executable), /Chrome exited \(3\):\nno display/);
+  assert.deepEqual(profilesIn(tmp), []);
+});
+
+test("a Chrome that exits while a helper still holds its stderr makes launch fail with its exit code as soon as stderr has drained", { timeout: 15000 }, async (t) => {
+  const tmp = privateTmp(t);
+  const fake = fakeChrome(t, CHROME_THAT_EXITS_LEAVING_A_HELPER);
+  try {
+    await assert.rejects(Browser.launch(fake.executable), (error) => {
+      assert.match(error.message, /^Chrome exited \(3\):\ncrashed\n/);
+      assert.ok(error.message.includes(`still running ${STDERR_DRAIN_MS} ms after`), `launch waits only for stderr to drain: ${error.message}`);
+      assert.match(error.message, /was left in place/);
+      return true;
+    });
+    assert.equal(profilesIn(tmp).length, 1, "the profile stays while a helper might still write into it");
+  } finally {
+    const pidFile = join(fake.dir, "helper-pid");
+    if (existsSync(pidFile)) process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL");
+  }
+});
+
+test("a Chrome that can't be started makes launch fail with the spawn error and leaves no profile", async (t) => {
+  const tmp = privateTmp(t);
+  await assert.rejects(Browser.launch(join(tmp, "no-such-chrome")), { code: "ENOENT" });
+  assert.deepEqual(profilesIn(tmp), []);
+});

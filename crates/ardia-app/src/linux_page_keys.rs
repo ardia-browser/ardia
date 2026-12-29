@@ -1,33 +1,52 @@
 use std::collections::BTreeMap;
 
 use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+use ardia_ui::keybindings::PageKeyReach;
 use gpui::{Action, AnyWindowHandle, App};
 
 #[derive(Debug, Default)]
 pub struct PageHolds {
     next: u64,
-    held: BTreeMap<u64, Modifiers>,
+    held: BTreeMap<u64, PageHold>,
     active: Option<u64>,
+    press: u64,
+    ran_in: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PageHold {
+    modifiers: Modifiers,
+    press: u64,
 }
 
 impl PageHolds {
     pub fn take(&mut self, modifiers: Modifiers) -> u64 {
         self.next += 1;
-        self.held.insert(self.next, modifiers.chord());
+        self.held.insert(
+            self.next,
+            PageHold {
+                modifiers: modifiers.chord(),
+                press: self.press,
+            },
+        );
         self.next
     }
 
     pub fn release(&mut self, released: Modifiers) {
         for held in self.held.values_mut() {
-            *held = Modifiers(held.0 & !released.0);
+            held.modifiers = Modifiers(held.modifiers.0 & !released.0);
+        }
+        if released != Modifiers::SHIFT {
+            self.press += 1;
         }
     }
 
     pub fn activate(&mut self, hold: u64, window_active: bool) {
         if let Some(held) = self.held.get_mut(&hold) {
             if !window_active {
-                *held = Modifiers::NONE;
+                held.modifiers = Modifiers::NONE;
             }
+            self.ran_in = held.press;
             self.active = Some(hold);
         }
     }
@@ -40,7 +59,26 @@ impl PageHolds {
     }
 
     pub fn active(&self) -> Option<Modifiers> {
-        self.held.get(&self.active?).copied()
+        Some(self.held.get(&self.active?)?.modifiers)
+    }
+
+    pub fn step(&mut self, hold: u64, step: HoldStep) -> bool {
+        match step {
+            HoldStep::Activate { window_active } => {
+                self.activate(hold, window_active);
+                false
+            }
+            HoldStep::Finish => {
+                self.finish(hold);
+                !self.more_from_this_press()
+            }
+        }
+    }
+
+    pub fn more_from_this_press(&self) -> bool {
+        self.held
+            .iter()
+            .any(|(hold, held)| Some(*hold) != self.active && held.press == self.ran_in)
     }
 }
 
@@ -122,6 +160,13 @@ fn typed_key(event: &KeyEvent) -> Option<String> {
     }
 }
 
+pub fn key_names(event: &KeyEvent) -> Vec<String> {
+    typed_key(event)
+        .into_iter()
+        .chain(named_key(event.key_code))
+        .collect()
+}
+
 fn prefix(modifiers: Modifiers, shift: bool) -> String {
     let mut out = String::with_capacity(20);
     for (on, name) in [
@@ -191,6 +236,79 @@ pub fn keystrokes(event: &KeyEvent) -> Vec<String> {
     out
 }
 
+pub fn chromium_opens_a_tab_or_window(event: &KeyEvent) -> bool {
+    const KEY_N: u16 = 0x4E;
+    const KEY_T: u16 = 0x54;
+    let held = event
+        .modifiers
+        .intersection(Modifiers::CONTROL | Modifiers::OPTION | Modifiers::COMMAND);
+    event.kind == KeyEventKind::Down
+        && held == Modifiers::CONTROL
+        && matches!(event.key_code, KEY_N | KEY_T)
+}
+
+pub fn chromium_reserves(event: &KeyEvent) -> bool {
+    const TAB: u16 = 0x09;
+    const PAGE_UP: u16 = 0x21;
+    const PAGE_DOWN: u16 = 0x22;
+    const KEY_N: u16 = 0x4E;
+    const KEY_T: u16 = 0x54;
+    const KEY_W: u16 = 0x57;
+    const F4: u16 = 0x73;
+    let held = |modifier| event.modifiers.contains(modifier);
+    let shift = held(Modifiers::SHIFT);
+    match (
+        held(Modifiers::CONTROL),
+        held(Modifiers::OPTION),
+        held(Modifiers::COMMAND),
+    ) {
+        (true, false, false) => match event.key_code {
+            TAB | KEY_N | KEY_T | KEY_W => true,
+            PAGE_UP | PAGE_DOWN | F4 => !shift,
+            _ => false,
+        },
+        (false, true, false) => event.key_code == F4 && !shift,
+        _ => false,
+    }
+}
+
+impl crate::coordinator::AppCoordinator {
+    pub(crate) fn page_owns_key(&self, event: &KeyEvent, reach: PageKeyReach) -> bool {
+        let page_left_it = reach == PageKeyReach::Unhandled
+            && self.backend() == ardia_engine::EngineBackend::Linux
+            && chromium_reserves(event);
+        self.focused_page_full_screen() && !page_left_it
+    }
+
+    pub(crate) fn run_or_keep_page_key(
+        &self,
+        engine_window: ardia_engine::EngineWindowId,
+        event: &KeyEvent,
+        reach: PageKeyReach,
+    ) -> bool {
+        self.run_page_key(engine_window, event, reach)
+            || self.keep_key_in_little_ardia(engine_window, event, reach)
+    }
+
+    pub(crate) fn keep_key_in_little_ardia(
+        &self,
+        engine_window: ardia_engine::EngineWindowId,
+        event: &KeyEvent,
+        reach: PageKeyReach,
+    ) -> bool {
+        self.backend() == ardia_engine::EngineBackend::Linux
+            && chromium_opens_a_tab_or_window(event)
+            && self.engine_windows.get(&engine_window).is_some_and(|id| {
+                let state = self.store().snapshot();
+                let page_first =
+                    reach == PageKeyReach::Reserved && state.fullscreen_tab(id.as_str()).is_some();
+                state.window(id.as_str()).is_some_and(|window| {
+                    window.kind == ardia_state::windows::WindowKind::LittleArdia && !page_first
+                })
+            })
+    }
+}
+
 pub const CHROMIUM_FINDS_IN_LINUX_PAGES: &[&str] = &[
     "findInPage",
     "findNext",
@@ -207,9 +325,15 @@ pub const CHROMIUM_RUNS_ON_LINUX_PAGES: &[&str] = &[
     "caretBrowsing",
 ];
 
-pub fn chromium_keeps_unhandled(command: &str) -> bool {
-    CHROMIUM_FINDS_IN_LINUX_PAGES.contains(&command)
-        || CHROMIUM_RUNS_ON_LINUX_PAGES.contains(&command)
+pub fn chromium_keeps_unhandled(command: &str, keys: &[String]) -> bool {
+    let its_own = CHROMIUM_FINDS_IN_LINUX_PAGES.contains(&command)
+        || CHROMIUM_RUNS_ON_LINUX_PAGES.contains(&command);
+    its_own
+        && ardia_ui::keybindings::page_keys::is_default_key_on(
+            ardia_state::shortcuts::Platform::Linux,
+            command,
+            keys,
+        )
 }
 
 #[cfg(test)]
@@ -265,6 +389,22 @@ mod tests {
         let mut released = press(0x75, "", Modifiers::NONE);
         released.kind = KeyEventKind::Up;
         assert!(keystrokes(&released).is_empty());
+    }
+
+    #[test]
+    fn chromium_runs_its_own_commands_only_on_the_keys_it_knows() {
+        let keeps = |command, keys: &str| chromium_keeps_unhandled(command, &[keys.to_owned()]);
+        for (command, keys) in [
+            ("print", "ctrl-p"),
+            ("findInPage", "ctrl-f"),
+            ("findNext", "f3"),
+            ("caretBrowsing", "f7"),
+        ] {
+            assert!(keeps(command, keys), "{command}");
+            assert!(!keeps(command, "ctrl-t"), "{command} moved to Ctrl+T");
+        }
+        assert!(!keeps("reload", "ctrl-r"));
+        assert!(!keeps("savePage", "ctrl-t"));
     }
 
     #[test]
@@ -425,6 +565,36 @@ mod tests {
         cx.update(|cx| dispatch_page_shortcut(window, Box::new(Probe), cx, stepper(&holds, hold)));
         cx.run_until_parked();
         assert_eq!(*seen.borrow(), [Some(Modifiers::NONE)]);
+    }
+
+    #[test]
+    fn only_shortcuts_from_the_same_press_are_waited_for() {
+        for before in 1..=4_u64 {
+            for after in 0..=3_u64 {
+                for ran in 1..=before {
+                    let mut holds = PageHolds::default();
+                    for _ in 0..before {
+                        holds.take(Modifiers::CONTROL);
+                    }
+                    holds.release(Modifiers::SHIFT);
+                    holds.release(Modifiers::CONTROL);
+                    for _ in 0..after {
+                        holds.take(Modifiers::CONTROL);
+                    }
+                    for hold in 1..=ran {
+                        holds.activate(hold, true);
+                        assert_eq!(holds.active(), Some(Modifiers::NONE));
+                        assert_eq!(holds.more_from_this_press(), hold < before);
+                        holds.finish(hold);
+                        assert_eq!(
+                            holds.more_from_this_press(),
+                            hold < before,
+                            "{ran} of {before} ran, {after} pressed again"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

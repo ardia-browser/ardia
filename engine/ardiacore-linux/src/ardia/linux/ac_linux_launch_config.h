@@ -15,6 +15,8 @@ class CommandLine;
 
 namespace ardiacore {
 
+inline constexpr char kPrivateClipboardSwitch[] = "ardia-private-clipboard";
+
 struct LinuxPackageInfo {
   LinuxPackageInfo();
   LinuxPackageInfo(const LinuxPackageInfo&);
@@ -39,13 +41,12 @@ struct LinuxDesktopEnvironment {
   LinuxDesktopEnvironment(const LinuxDesktopEnvironment&);
   ~LinuxDesktopEnvironment();
   std::optional<std::string> autostart_directory;
-  std::vector<std::string> application_directories;
   std::vector<std::string> search_path;
-  std::string current_desktop;
 };
 
 void CaptureLinuxLaunchArgs();
 void InitializeLinuxLaunchConfig();
+void StartLinuxAppInItsOwnProfile();
 
 void MergeLinuxFeatures(base::CommandLine* command_line,
                         std::string_view list,
@@ -60,6 +61,8 @@ const LinuxCliEnvironment& LinuxCli();
 const LinuxDesktopEnvironment& LinuxDesktop();
 
 bool LinuxAppLibraryMode();
+
+bool LinuxPrivateClipboard();
 
 const std::vector<std::string>& LinuxLaunchArgs();
 

@@ -47,8 +47,10 @@ struct PageBar: View {
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.glassClarity) private var clarity
+  @Environment(\.deckTransition) private var deckTransition
   @State private var labelWidth: CGFloat = 100
   @State private var labelSlot: CGFloat = 200
+  @State private var hostLeading: CGFloat?
 
   private var fold: CGFloat { presentation == .folded ? 1 : 0 }
   private var hidden: Bool { presentation == .hidden }
@@ -85,7 +87,12 @@ struct PageBar: View {
   private var anchorTint: RGBA? { incognito ? nil : tint }
 
   private var glass: Glass {
-    GlassTokens.glass(clarity: clarity, interactive: true, tint: tint, incognito: incognito)
+    GlassTokens.glass(clarity: clarity, interactive: !isDeckMoving, tint: tint, incognito: incognito)
+  }
+
+  private var isDeckMoving: Bool {
+    guard let phase = deckTransition?.phase else { return false }
+    return phase != .idle
   }
 
   private var row: some View {
@@ -93,11 +100,12 @@ struct PageBar: View {
     let tabs = geometry.tabsButton
     return ZStack {
       navButton
-        .frame(width: nav.width, height: geometry.control)
-        .overlay(alignment: .leading) {
+        .frame(width: nav.width, height: nav.height, alignment: geometry.strip == nil ? .center : .bottom)
+        .overlay(alignment: geometry.strip == nil ? .leading : .bottom) {
           PullGhost(fold: fold) { bar in
             PullLeadingGhost(spaces: bar.spaces)
               .frame(width: geometry.control, height: geometry.control)
+              .offset(y: geometry.pullGhostDrop)
           }
         }
         .clipShape(.capsule)
@@ -147,11 +155,11 @@ struct PageBar: View {
   @ViewBuilder
   private var tabsMenu: some View {
     Button(String(localized: "New Tab"), systemImage: "plus", action: actions.newTab)
-    Button(String(localized: "New Incognito Tab"), systemImage: "eyes", action: actions.newIncognitoTab)
+    Button(action: actions.newIncognitoTab) { Label(String(localized: "New Incognito Tab"), symbol: ArdiaSymbol.eyes) }
     if !recentTabs.isEmpty {
       Divider()
       ForEach(recentTabs) { tab in
-        Button(tab.title, systemImage: tab.isPrivate ? "eyes" : "globe") { actions.selectTab(tab.id) }
+        Button { actions.selectTab(tab.id) } label: { Label(tab.title, symbol: tab.isPrivate ? ArdiaSymbol.eyes : "globe") }
       }
     }
     Divider()
@@ -219,11 +227,12 @@ struct PageBar: View {
     .background { loadingLine.modifier(PullGlyphs()) }
     .overlay(alignment: .leading) { sharedLabel.modifier(PullGlyphs()) }
     .background { measuredLabel }
+    .coordinateSpace(.named(AddressSpace.name))
     .clipShape(.capsule)
     .presentationSource(.reader)
     .handedOff(hiddenAnchor == .address)
     .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address, clarity: clarity)
-    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint)
+    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint, glyphLeading: hostLeading, ends: BarGlyph.addressEnds)
     .modifier(MorphID(id: .address, namespace: morph))
     .contentShape(.contextMenuPreview, Capsule())
     .contextMenu { addressMenu }
@@ -265,10 +274,14 @@ struct PageBar: View {
   }
 
   private var navButton: some View {
-    HStack(spacing: 0) {
+    let layout = AnyLayout.bar(strip: geometry.strip, gap: 0)
+    return layout {
       navGlyph("chevron.left", label: String(localized: "Back"), enabled: page.canGoBack, action: actions.goBack)
+        .frame(height: geometry.strip?.control)
       if showsForward {
         navGlyph("chevron.right", label: String(localized: "Forward"), enabled: true, action: actions.goForward)
+          .frame(height: geometry.strip == nil ? nil : geometry.navSlot)
+          .padding(.bottom, geometry.strip?.control ?? 0)
           .transition(.opacity)
       }
     }
@@ -308,7 +321,7 @@ struct PageBar: View {
         .padding(.trailing, BarLabel.spacing)
         .accessibilityHidden(true)
     } else if !incognito {
-      Favicon(image: nil, pageURL: page.url?.absoluteString, size: size)
+      Favicon(image: nil, pageURL: page.url?.absoluteString, isPrivate: incognito, size: size)
         .frame(width: size * siteIcon, alignment: .leading)
         .opacity(siteIcon)
         .padding(.trailing, BarLabel.spacing * siteIcon)
@@ -318,12 +331,12 @@ struct PageBar: View {
   private func addressLabel<Host: View>(siteIcon: CGFloat, @ViewBuilder host: () -> Host) -> some View {
     HStack(spacing: 0) {
       if incognito {
-        let eyeSize: CGFloat = fold == 1 ? 15 : 18
-        let eyeBox: CGFloat = fold == 1 ? 18 : 22
-        IncognitoEyes(size: eyeSize)
+        Image(symbol: ArdiaSymbol.eyes)
+          .font(.system(size: BarGlyph.incognito, weight: .medium))
           .foregroundStyle(.primary)
-          .frame(width: eyeBox, height: eyeBox)
+          .frame(width: 20, height: 20)
           .padding(.trailing, BarLabel.spacing)
+          .accessibilityHidden(true)
       }
       leadingMark(size: FaviconSize.bar, lockSize: 14.72, siteIcon: siteIcon)
       host()
@@ -333,7 +346,11 @@ struct PageBar: View {
   }
 
   private var sharedLabel: some View {
-    addressLabel(siteIcon: fold) { HostText(host: page.barHost).fixedFont(.barHost) }
+    addressLabel(siteIcon: fold) {
+      HostText(host: page.barHost)
+        .fixedFont(.barHost)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(AddressSpace.name)).minX } action: { hostLeading = $0 }
+    }
       .frame(width: fold == 1 ? labelWidth : labelSlot, alignment: fold == 1 ? .leading : .center)
       .scaleEffect(fold == 1 ? BarLabel.pillScale : 1, anchor: .leading)
       .padding(.leading, fold == 1 ? BarLabel.pillLeading : geometry.control)
@@ -392,7 +409,28 @@ private struct PullLeadingGhost: View {
     if spaces {
       Image(systemName: "laptopcomputer").font(.system(size: BarGlyph.deckGhost, weight: .medium))
     } else {
-      IncognitoEyes(isOpen: true, size: 20)
+      IncognitoEyes(size: IncognitoEyes.Size.control)
+    }
+  }
+}
+
+struct DeckRaisedStandIn: View {
+  let geometry: BarGeometry
+  let incognito: Bool
+  @Environment(\.deckTransition) private var deckTransition
+  @Environment(\.glassClarity) private var clarity
+
+  var body: some View {
+    if let frame = geometry.deckRaisedButton, let bar = deckTransition?.bar, bar.handed {
+      PullLeadingGhost(spaces: bar.spaces)
+        .fontWeight(.medium)
+        .foregroundStyle(.primary)
+        .frame(width: frame.width, height: frame.height)
+        .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: false, tint: nil, incognito: incognito), clarity: clarity, in: .circle)
+        .position(x: frame.midX, y: frame.midY)
+        .incognitoGlassScheme(incognito)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
   }
 }
@@ -402,7 +440,7 @@ private struct PullSearchGhost: View {
     HStack(spacing: Spacing.tight) {
       Image(systemName: "magnifyingglass")
         .font(.system(size: BarGlyph.deckSearch, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.primary)
       Text(String(localized: "Search Tabs"))
         .font(.callout)
         .foregroundStyle(Color(uiColor: .placeholderText))
@@ -423,6 +461,8 @@ private enum BarGlyph {
   static let nav: CGFloat = 19 * pointPerSide
   static let search: CGFloat = 17 * pointPerSide
   static let menu: CGFloat = 23.3 * pointPerSide
+  static let addressEnds = SearchAnchorEnds(leading: "magnifyingglass", leadingSize: search, trailing: "ellipsis", trailingSize: menu)
+  static let incognito: CGFloat = 15
   static let deckGhost: CGFloat = 18
   static let deckSearch: CGFloat = 14
 }
@@ -444,6 +484,10 @@ extension Color {
   init(rgb: RGB) {
     self = RGBA(rgb).color
   }
+}
+
+private nonisolated enum AddressSpace {
+  static let name = "pageBarAddress"
 }
 
 struct HostText: View {

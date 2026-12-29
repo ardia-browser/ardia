@@ -9,6 +9,7 @@ use ardia_ui::UiHost;
 use ardia_ui::native_popover::PopoverEvent;
 
 use super::fake::FakePopupHostBridge;
+use super::page_slot::slot_distance;
 use super::{NativePopupHostBridge, install_test_bridge};
 use crate::control_scope::ControlScope;
 use crate::coordinator::{AppCoordinator, CoordinatorConfig, ShellEffect};
@@ -174,10 +175,12 @@ fn stale_escapes_leave_replacement_popovers_and_extension_tabs_open() {
     assert_eq!(shown(), None);
     let replace = |id| {
         let tab = EngineTabId::from_raw(id).unwrap();
-        app.bridge.lock().popups.insert(
+        let mut bridge = app.bridge.lock();
+        bridge.popups.insert(
             window.clone(),
             crate::extensions::PopupEntry {
                 extension_id: "sample".into(),
+                anchor: None,
                 name: "Sample".into(),
                 engine_tab: tab,
                 opened_on: TabId::from("source"),
@@ -186,6 +189,7 @@ fn stale_escapes_leave_replacement_popovers_and_extension_tabs_open() {
                 sized: true,
             },
         );
+        bridge.mirror_escape_facts(&window);
         tab
     };
     replace(101);
@@ -301,7 +305,7 @@ fn only_the_matching_release_is_swallowed_even_if_the_overlay_closed() {
 #[test]
 fn pointer_distance_uses_the_page_slot_and_device_scale() {
     let slot = Rect::new(240.0, 80.0, 600.0, 400.0);
-    assert_eq!(super::slot_distance(slot, (250, 450), 1.5), Some(20.0));
-    assert_eq!(super::slot_distance(slot, (239, 450), 1.5), None);
-    assert_eq!(super::slot_distance(slot, (300, 481), 1.5), None);
+    assert_eq!(slot_distance(slot, (250, 450), 1.5), Some(20.0));
+    assert_eq!(slot_distance(slot, (239, 450), 1.5), None);
+    assert_eq!(slot_distance(slot, (300, 481), 1.5), None);
 }

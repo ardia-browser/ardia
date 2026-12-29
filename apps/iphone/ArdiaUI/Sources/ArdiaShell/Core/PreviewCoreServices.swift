@@ -12,8 +12,10 @@ public nonisolated final class PreviewCoreServices: CoreServices {
 
   private let state: Mutex<State>
   private let makeID: @Sendable () -> String
+  private let readableUrls: [String: String]
 
-  public init(tabs: [CoreTab] = [], selectedId: String? = nil, makeID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }) {
+  public init(tabs: [CoreTab] = [], selectedId: String? = nil, readableUrls: [String: String] = [:], makeID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }) {
+    self.readableUrls = readableUrls
     state = Mutex(State(snapshot: CoreTabsSnapshot(revision: 0, tabs: tabs, selectedId: selectedId)))
     self.makeID = makeID
   }
@@ -35,6 +37,10 @@ public nonisolated final class PreviewCoreServices: CoreServices {
     try PreviewUrlGate.validate(text, source: source)
   }
 
+  public func readableUrl(_ url: String) -> String {
+    readableUrls[url] ?? url
+  }
+
   public func displayUrl(_ url: String) -> DisplayUrl {
     PreviewUrlGate.display(url)
   }
@@ -54,7 +60,7 @@ public nonisolated final class PreviewCoreServices: CoreServices {
       guard !state.isClosed else { return .failure(.closed) }
       var snapshot = state.snapshot
       switch action {
-      case .open(let url, let isPrivate, _):
+      case .open(let url, let isPrivate, _, _):
         snapshot.tabs.append(CoreTab(id: newID, url: url, title: "", isPrivate: isPrivate, lastActiveMs: nowMs))
         snapshot.selectedId = newID
       case .select(let id):

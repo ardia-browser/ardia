@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use ardia_browsing_core::tab_groups::{self, FALLBACK_GROUP_NAME, shown_label, site_label_key};
+
 use crate::omnibox::url::host_of;
 
 const SEPARATORS: [&str; 8] = [" / ", " | ", " - ", " — ", " – ", " · ", " • ", " :: "];
@@ -12,52 +14,27 @@ pub struct Member<'a> {
 fn squash(text: &str) -> String {
     text.to_lowercase()
         .chars()
-        .filter(char::is_ascii_alphanumeric)
+        .filter(|c| c.is_alphanumeric())
         .collect()
 }
 
-fn is_ipv4(host: &str) -> bool {
-    let parts: Vec<&str> = host.split('.').collect();
-    parts.len() == 4
-        && parts
-            .iter()
-            .all(|p| (1..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit()))
-}
-
-fn is_ip_address(host: &str) -> bool {
-    host.starts_with('[') || (host.starts_with(|c: char| c.is_ascii_digit()) && is_ipv4(host))
-}
-
-fn host_label(host: &str) -> String {
-    if is_ip_address(host) {
-        return host.to_owned();
+fn squash_for(label: &str, text: &str) -> String {
+    let mut squashed = squash(text);
+    if label.is_ascii() {
+        squashed.retain(|c| c.is_ascii());
     }
-    let parts: Vec<&str> = host.split('.').filter(|p| !p.is_empty()).collect();
-    match parts.len() {
-        0 => String::new(),
-        1 => parts[0].to_owned(),
-        n => {
-            let second = parts[n - 2];
-            if n > 2 && second.chars().count() <= 3 && parts[n - 1].chars().count() <= 2 {
-                parts[n - 3].to_owned()
-            } else {
-                second.to_owned()
-            }
-        }
-    }
+    squashed
 }
 
 pub fn site_key(url: &str) -> String {
-    host_label(&host_of(url)).to_lowercase()
+    site_label_key(url)
 }
 
 fn tidy_host(host: &str) -> String {
-    let label = host_label(host);
-    let mut chars = label.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
+    if shown_label(host).is_empty() {
+        return String::new();
     }
+    tab_groups::site_name(host)
 }
 
 fn ends(title: &str) -> Vec<(String, String)> {
@@ -87,12 +64,13 @@ fn in_every_title(titles: &[&str], site: &str) -> bool {
 }
 
 fn site_from_titles(host: &str, titles: &[&str]) -> Option<String> {
-    let label = squash(&host_label(host));
+    let label = squash(&shown_label(host));
     let looks_like_host = |site: &str| {
-        let s = squash(site);
+        let s = squash_for(&label, site);
         !s.is_empty()
             && !label.is_empty()
-            && (s == label || (s.len() >= 3 && (label.contains(&s) || s.contains(&label))))
+            && (s == label
+                || (s.chars().count() >= 3 && (label.contains(&s) || s.contains(&label))))
     };
     let first = ends(titles.first()?);
     for (site, _) in &first {
@@ -134,9 +112,9 @@ pub fn site_name(members: &[Member]) -> String {
         .filter(|m| !m.title.is_empty() && m.title != m.url)
         .map(|m| m.title)
         .collect();
-    let label = squash(&host_label(&host));
+    let label = squash(&shown_label(&host));
     let titled_like_host = (!label.is_empty())
-        .then(|| titles.iter().find(|t| squash(t) == label))
+        .then(|| titles.iter().find(|t| squash_for(&label, t) == label))
         .flatten()
         .map(|t| t.trim().to_owned());
     (!titles.is_empty())
@@ -229,7 +207,7 @@ pub fn group_label_or_fallback(name: &str, members: &[Member]) -> Option<String>
 }
 
 pub fn group_label(name: &str, members: &[Member]) -> String {
-    group_label_or_fallback(name, members).unwrap_or_else(|| "New Group".to_owned())
+    group_label_or_fallback(name, members).unwrap_or_else(|| format!("New {FALLBACK_GROUP_NAME}"))
 }
 
 #[cfg(test)]
@@ -249,6 +227,26 @@ mod tests {
         assert_eq!(name(&[("http://127.0.0.1:9471/d", "")]), "127.0.0.1");
         assert_eq!(name(&[("http://[::1]:8080/", "")]), "[::1]");
         assert_eq!(name(&[("https://news.bbc.co.uk/x", "")]), "Bbc");
+    }
+
+    #[test]
+    fn letters_of_a_host_are_matched_whole_in_titles() {
+        let bo = "https://xn--b-5ga.dk/a";
+        assert_eq!(name(&[(bo, "About - Blog")]), "Bø");
+        assert_eq!(name(&[(bo, "About - Bø")]), "Bø About");
+        assert_eq!(name(&[(bo, "About - BØ Kro")]), "BØ Kro About");
+        let fabel = "https://xn--fbel-qoa.dk/a";
+        assert_eq!(name(&[(fabel, "About - Få")]), "Fåbel");
+        assert_eq!(name(&[("https://fabel.dk/a", "About - Fa")]), "Fabel");
+        assert_eq!(name(&[(fabel, "About - Fåb")]), "Fåb About");
+        let member = |url, title| [Member { url, title }];
+        assert_eq!(site_name(&member(bo, "B")), "Bø");
+        assert_eq!(site_name(&member(bo, "BØ")), "BØ");
+        assert_eq!(
+            name(&[("https://cafe.com/a", "Menu - Café")]),
+            "Café Menu",
+            "a title may add an accent the host leaves out"
+        );
     }
 
     #[test]

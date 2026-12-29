@@ -73,11 +73,9 @@ impl Stroke {
                 "cmd" | "command" | "super" | "meta" | "win" | "platform" => mods.command = true,
                 "fn" | "function" => mods.function = true,
                 "mod" | "secondary" => {
-                    if ardia_state::platform::Platform::current().is_mac() {
-                        mods.command = true
-                    } else {
-                        mods.control = true
-                    }
+                    let main = super::primary_modifiers();
+                    mods.command |= main.platform;
+                    mods.control |= main.control;
                 }
                 _ => return Err(KeymapError::Invalid(clip_invalid(text))),
             }
@@ -161,13 +159,13 @@ pub enum ReservedKey {
 }
 
 pub fn safe_mode_stroke() -> Stroke {
-    let mac = ardia_state::shortcuts::Platform::current().is_mac();
+    let main = super::primary_modifiers();
     Stroke {
         mods: Modifiers {
-            control: !mac,
+            control: main.control,
             option: true,
             shift: true,
-            command: mac,
+            command: main.platform,
             function: false,
         },
         key: "r".to_owned(),
@@ -271,11 +269,12 @@ pub fn note_window_activation(window: gpui::WindowId, active: bool, cx: &mut App
     }
 }
 
-pub fn cancel_pending(cx: &mut App) -> bool {
+pub fn cancel_pending(window: Option<gpui::WindowId>, cx: &mut App) -> bool {
     let Some(registry) = cx.try_global::<PluginKeymapRegistry>() else {
         return false;
     };
-    if registry.pending_since.is_none() {
+    if registry.pending_since.is_none() || (window.is_some() && registry.pending_window() != window)
+    {
         return false;
     }
     cx.global_mut::<PluginKeymapRegistry>().cancel();
@@ -331,6 +330,7 @@ pub fn dispatch_live_in(
     if crate::chrome_slots::latched() || !has_live_bindings(cx) {
         return false;
     }
+    super::page_keyboard::end_chord_of_left_page(cx);
     let allowed = private.then(private_window_owners);
     let (outcomes, timeout) = {
         let registry = cx.global_mut::<PluginKeymapRegistry>();
@@ -372,7 +372,7 @@ pub fn dispatch_live_in(
         cx.spawn(async move |cx| {
             cx.background_executor().timer(timeout).await;
             cx.update(|cx| {
-                let active = cx.active_window().map(|handle| handle.window_id());
+                let active = super::page_keyboard::keyboard_window(cx);
                 fire_pending(origin, now + timeout, active, cx);
             });
         })
@@ -663,13 +663,10 @@ impl PluginKeymapRegistry {
     }
 
     pub fn left_pending_window(&self, window: gpui::WindowId, active: bool) -> bool {
-        let Some(origin) = self.pending_window() else {
-            return false;
-        };
-        if active {
-            origin != window
-        } else {
-            origin == window
+        match self.pending_window() {
+            Some(origin) if active => origin != window,
+            Some(origin) => origin == window,
+            None => false,
         }
     }
 
@@ -1099,6 +1096,23 @@ mod tests {
             press(&mut higher_chord, "g", &[], now),
             vec![KeyOutcome::Pending]
         );
+    }
+
+    #[test]
+    fn mod_and_safe_mode_hold_command_on_macos_and_control_elsewhere() {
+        let (main, safe_mode) = if ardia_state::platform::Platform::current().is_mac() {
+            ("cmd+k", "alt+shift+cmd+r")
+        } else {
+            ("ctrl+k", "ctrl+alt+shift+r")
+        };
+        for keys in ["mod+k", "secondary+k"] {
+            assert_eq!(Stroke::parse(keys).unwrap().to_string(), main, "{keys}");
+        }
+        assert_eq!(
+            Stroke::parse("mod+ctrl+cmd+k").unwrap().to_string(),
+            "ctrl+cmd+k"
+        );
+        assert_eq!(safe_mode_stroke().to_string(), safe_mode);
     }
 
     #[test]
@@ -1534,6 +1548,11 @@ mod tests {
                 false,
                 cx,
             ));
+            assert_eq!(
+                cx.global::<PluginKeymapRegistry>().pending_window(),
+                Some(normal)
+            );
+            assert!(!cancel_pending(Some(private), cx));
             assert_eq!(
                 cx.global::<PluginKeymapRegistry>().pending_window(),
                 Some(normal)

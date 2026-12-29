@@ -49,6 +49,7 @@ env:
 
 jobs:
   release:
+    if: ${{ contains(fromJSON('["mantrakp04","shivamhwp"]'), github.actor) && contains(fromJSON('["mantrakp04","shivamhwp"]'), github.triggering_actor) }}
     runs-on: blacksmith-16vcpu-ubuntu-2404
     timeout-minutes: 120
     permissions:
@@ -167,18 +168,18 @@ jobs:
             mv "$rc_file.tmp" "$rc_file"
           ' _ "$sdk" "$ndk" "$RUNNER_TEMP/sdk-install.log" "$RUNNER_TEMP/sdk-install.rc" </dev/null >/dev/null 2>&1 &
           echo "$!" > "$RUNNER_TEMP/sdk-install.pid"
-      - id: prebuilt
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: packages/mobile-core/android/core
-          key: mobile-core-android-prebuilt-arm64-mobile-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: mobile-lock
-        if: inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true'
+        name: Compute mobile Cargo lock hash
         run: |
           set -euo pipefail
           if [ -f scripts/ci/mobile-lock-hash.py ]; then
             echo "hash=$(python3 -I scripts/ci/mobile-lock-hash.py --lock Cargo.lock --manifest Cargo.toml --toolchain rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
           fi
+      - id: prebuilt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/mobile-core/android/core
+          key: mobile-core-android-prebuilt-arm64-mobile-v1-${{ steps.mobile-lock.outputs.hash || hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ hashFiles('rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-flight-recorder/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: rust-env
         if: inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
@@ -189,11 +190,11 @@ jobs:
           use_lld: "true"
       - id: gradle-key
         env:
-          HASH: ${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
+          HASH: ${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'apps/android/gradle/phone-tests.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
         run: |
           {
-            echo "prefix=mobile-core-gradle-v3-$HASH-"
-            echo "save_key=mobile-core-gradle-v3-$HASH-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            echo "prefix=mobile-core-gradle-v3-$HASH-main-"
+            echo "save_key=mobile-core-gradle-v3-$HASH-main-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           } >> "$GITHUB_OUTPUT"
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -255,7 +256,41 @@ jobs:
         run: |
           set -euo pipefail
           gradle_ver="$(sed -nE 's@^distributionUrl=.*gradle-([0-9][^/]*)-(bin|all)\.zip$@\1@p' apps/android/gradle/wrapper/gradle-wrapper.properties)"
-          rm -rf ~/.gradle/caches/build-cache-* ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/*/transforms ~/.gradle/caches/transforms-* ~/.gradle/caches/*/generated-gradle-jars ~/.gradle/caches/jars-* ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
+          rm -rf ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/*/transforms ~/.gradle/caches/transforms-* ~/.gradle/caches/*/generated-gradle-jars ~/.gradle/caches/jars-* ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
+          python3 -I - <<'PY'
+          import os, time
+          from pathlib import Path
+
+          caches = Path.home() / ".gradle" / "caches"
+          cutoff = time.time() - 3 * 86400
+          max_bytes = int(os.environ.get("GRADLE_BUILD_CACHE_MAX_BYTES", str(200 * 1024 * 1024)))
+          entries = []
+          for root in sorted(caches.glob("build-cache-*")):
+              if not root.is_dir():
+                  continue
+              for dirpath, _, filenames in os.walk(root):
+                  for name in filenames:
+                      p = Path(dirpath) / name
+                      if name.endswith((".lock", ".tmp")) or name == "gc.properties":
+                          p.unlink(missing_ok=True)
+                          continue
+                      try:
+                          st = p.stat()
+                      except OSError:
+                          continue
+                      if st.st_mtime < cutoff:
+                          p.unlink(missing_ok=True)
+                          continue
+                      entries.append((st.st_mtime, st.st_size, p))
+          total = sum(size for _, size, _ in entries)
+          if total > max_bytes:
+              entries.sort(key=lambda item: (item[0], -item[1]))
+              for _, size, p in entries:
+                  if total <= max_bytes:
+                      break
+                  p.unlink(missing_ok=True)
+                  total -= size
+          PY
           if [ -d ~/.gradle/wrapper/dists ]; then
             find ~/.gradle/wrapper/dists -type f -name '*.zip' -delete
           fi

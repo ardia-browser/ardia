@@ -27,8 +27,9 @@ pub struct LittleFind {
 impl LittleFind {
     pub fn new(cx: &mut Context<LittleArdiaWindowView>) -> Self {
         LittleFind {
-            input: cx.new(|cx| TextInput::new(crate::content::find_bar::FIND_PLACEHOLDER, cx)),
-            replace: cx.new(|cx| TextInput::new(crate::content::find_bar::REPLACE_PLACEHOLDER, cx)),
+            input: cx.new(|cx| TextInput::exact(crate::content::find_bar::FIND_PLACEHOLDER, cx)),
+            replace: cx
+                .new(|cx| TextInput::exact(crate::content::find_bar::REPLACE_PLACEHOLDER, cx)),
             memory: FindMemory::default(),
         }
     }
@@ -71,7 +72,10 @@ pub fn little_find_bar(
         .flex_col()
         .gap(px(ardia_theme::layout::panel::POPOVER_MARGIN))
         .child(bar)
-        .child(deferred(toasts.relative().left_0().top_0().flex_none()).with_priority(2))
+        .child(
+            deferred(toasts.relative().left_0().top_0().flex_none())
+                .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
+        )
         .into_any_element()
 }
 
@@ -165,6 +169,7 @@ impl LittleArdiaWindowView {
         match find {
             FindMsg::Open | FindMsg::OpenReplace | FindMsg::OpenWith(_) => {
                 if !state.open {
+                    self.close_extension_popup();
                     ardia_telemetry::counts::count("find_opens");
                 }
                 let query = match &find {
@@ -207,7 +212,12 @@ impl LittleArdiaWindowView {
                     input.set_style(style, cx);
                     input.set_text(query, true, cx);
                 });
-                crate::primitives::text_input::focus_input(&self.find.input, window, cx);
+                crate::window::keyboard_claim::focus_field(
+                    &self.find.input,
+                    &self.host,
+                    window,
+                    cx,
+                );
                 return;
             }
             FindMsg::Close => {

@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import YAML from "yaml";
+import { requirePackage } from "../lib/packages.cjs";
+import { STUCK } from "../lib/stuck.mjs";
+
+const YAML = requirePackage("yaml");
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SCRIPT = join(REPO, "scripts/ci/tune-runner.sh");
@@ -219,7 +222,7 @@ test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", (
   }
 
   const linux = load("linux.yml");
-  for (const id of ["gpui-verify", "gpui-verify-arm64", "gpui-install"]) {
+  for (const id of ["gpui-verify", "gpui-reauth", "gpui-verify-arm64", "gpui-install"]) {
     assert.ok(linux.jobs[id], `linux.yml defines ${id}`);
     const { steps } = linux.jobs[id];
     assert.deepEqual(eatmydataValues(linux.jobs[id]), ["true"]);
@@ -232,7 +235,7 @@ test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", (
     const wait = steps.findIndex((step) => isInstall ? step.id === "install" : step.name === "Wait for runtime and display tools");
     assert.ok(wait > start);
     const overlap = steps.slice(start + 1, wait);
-    assert.ok(overlap.some((step) => step.uses?.startsWith("actions/download-artifact@")));
+    assert.equal(overlap.some((step) => step.uses?.startsWith("actions/download-artifact@")), isInstall);
     assert.ok(overlap.some((step) => step.id === "ubo"));
     if (isInstall) {
       for (const cache of ["distro-cache", "tools-cache", "engine-cache"]) {
@@ -290,7 +293,7 @@ test("Linux setup joins apt after Node setup and propagates package failures bef
       const output = join(dir, "output");
       writeFileSync(output, "");
       const env = { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, PACKAGES: "clang curl", INSTALL_NODE: installNode, APT_RC: String(rc) };
-      const run = (script) => spawnSync("bash", ["-c", script], { cwd: dir, env, encoding: "utf8", timeout: 10000 });
+      const run = (script) => spawnSync("bash", ["-c", script], { cwd: dir, env, encoding: "utf8", timeout: STUCK });
       let result = run(steps[start].run);
       if (installNode === "true") {
         assert.equal(result.status, 0, result.stderr);

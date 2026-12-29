@@ -12,10 +12,9 @@ fn opacity_scale_is_ordered_and_names_the_measured_washes() {
 }
 
 #[test]
-fn agent_ring_and_cursor_scale_the_accent_alpha() {
+fn agent_ring_scales_the_accent_alpha() {
     let accent = RgbaColor::hex(0x4A77D4);
     assert_eq!(agent::ring(accent), accent.with_alpha(0.45));
-    assert_eq!(agent::cursor_fill(accent), accent.with_alpha(0.25));
     let faded = accent.with_alpha(0.5);
     assert!((agent::ring(faded).a - 0.225).abs() < 1e-6);
     assert_eq!(agent::ring(accent).r, accent.r);
@@ -54,7 +53,6 @@ fn card_brand_fills_match_each_network() {
     assert_eq!(card_brand::fill("jcb"), RgbaColor::hex(0x0B7A3E));
     assert_eq!(card_brand::fill("unionpay"), RgbaColor::hex(0xD7282F));
     assert_eq!(card_brand::fill("other"), card_brand::GENERIC);
-    assert_eq!(card_brand::MASTERCARD_RED, system::MASTERCARD_RED);
     assert!(card_brand::INK.contrast_ratio(card_brand::VISA) >= 4.5);
 }
 

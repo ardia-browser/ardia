@@ -162,9 +162,8 @@ pub(crate) fn parked_tab_snapshot_with(
         snapshot,
         id: tab.pin_key().to_owned(),
         group_id,
-        restore_from: (include_restore_from && home.is_none())
-            .then(|| tab.page.pending_restore().map(str::to_owned))
-            .flatten()
+        restore_from: (include_restore_from && home.is_none() && !tab.url.is_empty())
+            .then(|| tab.history_key().to_string())
             .filter(|_| !tab.profile_id.is_incognito()),
     }
 }
@@ -300,13 +299,6 @@ impl Tx<'_> {
         let active_pin = shown
             .filter(|t| keeps && self.s.in_pinned_container(t.id.as_str()))
             .map(|t| t.pin_key().to_owned());
-        let engine_id = |t: &Tab| {
-            if t.page.has_page() {
-                Some(t.id.clone())
-            } else {
-                t.page.pending_restore().map(TabId::new)
-            }
-        };
         Some(ClosedWindow {
             kind: crate::closed::ClosedKind::Window,
             id: self.ids.entry("cw"),
@@ -326,7 +318,7 @@ impl Tx<'_> {
                 .map(|t| ClosedWindowTab {
                     snapshot: t.snapshot(),
                     active: active.contains(&t.id),
-                    tab_id: engine_id(t),
+                    tab_id: Some(t.history_key()),
                 })
                 .collect(),
             extra: TabGroup::closed_chromium_ids(&self.s.groups, groups.iter().map(|g| &g.id)),
@@ -341,10 +333,12 @@ impl Tx<'_> {
     pub(crate) fn close_window(&mut self, window: &WindowId, keeps_last: bool) -> usize {
         let mut handed_over = 0;
         let mut pins_heir: Option<PinsHeir> = None;
+        let mut left = Vec::new();
         if self.s.windows.contains_key(window) {
-            let back = crate::pin_share::return_shared_pages(self.s, window);
-            self.out.changes.note_settled(self.s, &back);
-            *self.s = back;
+            let leaving = crate::pin_share::leave_shared_pages(self.s, window);
+            self.out.changes.note_settled(self.s, &leaving.state);
+            *self.s = leaving.state;
+            left = leaving.left;
             pins_heir = self.pins_heir(window);
             handed_over = self.hand_over_tabs(window);
         }
@@ -352,6 +346,7 @@ impl Tx<'_> {
             return handed_over;
         };
         let focused = self.s.focus_order.first() == Some(window);
+        let pins = self.pins_with_a_history(&w, &left);
         match w.kind {
             WindowKind::Main => {
                 let last = self.is_last_main_window(window);
@@ -438,6 +433,8 @@ impl Tx<'_> {
         if let Some(heir) = pins_heir {
             self.hand_over_pins(heir);
         }
+        self.record_left_pages(left);
+        self.keep_left_histories(&pins);
         handed_over
     }
 
@@ -593,7 +590,7 @@ impl Tx<'_> {
                         history_lookup.as_mut(),
                         t,
                         group_id,
-                        true,
+                        !left_histories::has_only_left_histories(t),
                     )
                 })
                 .collect();
@@ -1107,6 +1104,7 @@ impl Tx<'_> {
         let carried = self.groups_held_by(tabs);
         let mut shown: Vec<TabId> = Vec::new();
         for tab in tabs {
+            self.part_split_half(tab);
             let t = self.require_listed_tab(tab)?;
             let mirrored = (crate::tab_share::shares_tabs(self.s)
                 || self.s.in_pinned_container(tab.as_str()))
@@ -1136,7 +1134,7 @@ impl Tx<'_> {
         Ok(())
     }
 
-    fn mirrored_copy(&self, window: &WindowId, tab: &Tab) -> Option<TabId> {
+    pub(super) fn mirrored_copy(&self, window: &WindowId, tab: &Tab) -> Option<TabId> {
         self.s
             .windows
             .get(window)?
@@ -1159,21 +1157,12 @@ impl Tx<'_> {
         focus: bool,
     ) -> (WindowId, ProfileId) {
         let id = self.ids.window();
-        let focused = (kind != WindowKind::LittleArdia)
-            .then(|| self.s.focus_order.first())
-            .flatten()
-            .and_then(|f| self.s.windows.get(f))
-            .map(|w| {
-                if w.profile_id.is_incognito() {
-                    w.profile_id.incognito_original()
-                } else {
-                    w.profile_id.clone()
-                }
-            });
-        let base = profile
-            .or(focused)
-            .filter(|p| self.s.profiles.contains_key(p))
-            .unwrap_or_else(|| self.s.last_active_profile());
+        let base = match profile {
+            None if kind != WindowKind::LittleArdia => self.s.new_window_profile(),
+            named => named
+                .filter(|p| self.s.profiles.contains_key(p))
+                .unwrap_or_else(|| self.s.last_active_profile()),
+        };
         if focus && kind != WindowKind::LittleArdia {
             self.s.last_profile_id = Some(base.clone());
         }
@@ -1274,8 +1263,12 @@ impl Tx<'_> {
             .and_then(|_| crate::pin_share::swap_pin_page(self.s, &active));
         let active = match swapped {
             Some(swapped) => {
+                let replaced = self.s.tabs.get(&active).cloned();
                 self.out.changes.note_settled(self.s, &swapped.state);
                 *self.s = swapped.state;
+                if let Some(replaced) = replaced {
+                    self.record_replaced_page(replaced);
+                }
                 swapped.holder
             }
             None => active,
@@ -1390,12 +1383,7 @@ impl Tx<'_> {
                 created
             }
         };
-        let index = {
-            let tw = self.require_window(&target)?;
-            let t = self.require_tab(&tab)?;
-            self.insertion_index(&tw, &t, false)
-        };
-        self.move_tab(&tab, &target, index)?;
+        self.move_in_as_new_tab(&tab, &target)?;
         if self.s.windows.contains_key(window) {
             self.close_window(window, false);
         }

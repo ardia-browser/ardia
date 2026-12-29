@@ -10,12 +10,11 @@ use serde_json::Value as JsonValue;
 
 use crate::diagnostics::Diagnostics;
 use crate::engine::{
-    CallId, EngineEnv, EngineFactory, EngineLimits, Epoch, ErrorKind, HandlerId, ScriptEngine,
-    ScriptError, ViewId,
+    CallId, EngineEnv, EngineLimits, Epoch, ErrorKind, HandlerId, ScriptError, ViewId,
 };
 use crate::host_module::{HostEmitter, HostExportKind, HostModule, HostRegistry};
 use crate::loader::{MemorySource, ModuleSource, with_revision};
-use crate::quickjs::QuickJsFactory;
+use crate::quickjs::QuickJsEngine;
 use crate::snapshot::Snapshot;
 use crate::style::{StyleCache, ThemePalette};
 use crate::widgets::NativeWidgetRegistry;
@@ -81,6 +80,7 @@ impl EmitBudget {
         self: &Arc<Self>,
         bytes: usize,
         give_up: Instant,
+        wanted: &dyn Fn() -> bool,
         keep_waiting: &dyn Fn() -> bool,
     ) -> Result<Held, Emitted> {
         if bytes > MAX_QUEUED_EMIT_BYTES {
@@ -88,7 +88,7 @@ impl EmitBudget {
         }
         let mut queued = self.queued.lock();
         loop {
-            if self.closed.load(Ordering::Acquire) {
+            if self.closed.load(Ordering::Acquire) || !wanted() {
                 return Err(Emitted::Gone);
             }
             if Self::fits(*queued, bytes) {
@@ -408,12 +408,13 @@ impl HostLink {
         event: &Arc<str>,
         payload: String,
         give_up: Instant,
+        wanted: &dyn Fn() -> bool,
         keep_waiting: &dyn Fn() -> bool,
     ) -> Emitted {
         match self
             .queue
             .budget
-            .take_waiting(payload.len(), give_up, keep_waiting)
+            .take_waiting(payload.len(), give_up, wanted, keep_waiting)
         {
             Ok(held) => self.send_emit(module, event, payload, held),
             Err(outcome) => outcome,
@@ -619,13 +620,6 @@ pub struct ShellRuntime {
 
 impl ShellRuntime {
     pub fn spawn(config: RuntimeConfig) -> Result<Self, ScriptError> {
-        Self::spawn_with(config, Arc::new(QuickJsFactory))
-    }
-
-    pub fn spawn_with(
-        config: RuntimeConfig,
-        factory: Arc<dyn EngineFactory>,
-    ) -> Result<Self, ScriptError> {
         let host = Arc::new(HostRegistry::new(config.host_modules)?);
         let (tx, rx) = channel();
         let queue = Queue::new(
@@ -669,7 +663,6 @@ impl ShellRuntime {
                     env,
                     carry,
                     budget: worker_budget,
-                    factory,
                     engine: None,
                     loaded: HashSet::new(),
                     views: HashMap::new(),
@@ -876,8 +869,7 @@ struct Worker {
     env: EngineEnv,
     carry: Option<Carry>,
     budget: Arc<EmitBudget>,
-    factory: Arc<dyn EngineFactory>,
-    engine: Option<Box<dyn ScriptEngine>>,
+    engine: Option<QuickJsEngine>,
     loaded: HashSet<String>,
     views: HashMap<ViewId, ViewRecord>,
     cache: StyleCache,
@@ -1149,12 +1141,12 @@ impl Worker {
         }
     }
 
-    fn engine(&mut self) -> Result<&mut Box<dyn ScriptEngine>, ScriptError> {
+    fn engine(&mut self) -> Result<&mut QuickJsEngine, ScriptError> {
         if self.engine.is_none() {
             self.epoch += 1;
             let mut env = self.env.clone();
             env.epoch = self.epoch;
-            let engine = self.factory.create(env)?;
+            let engine = QuickJsEngine::new(env)?;
             self.stats.engine_starts.fetch_add(1, Ordering::Relaxed);
             self.loaded.clear();
             self.timers.clear();
@@ -1590,6 +1582,39 @@ mod tests {
         }
         assert_eq!(discrete, DISCRETE_EVENT_HEADROOM);
         assert_eq!(rx.try_iter().count(), MAX_PENDING_EVENTS);
+    }
+
+    #[test]
+    fn room_that_comes_as_the_producer_stops_lets_in_only_what_is_still_wanted() {
+        let let_in = |wanted_after_the_stop: bool| {
+            let budget = Arc::new(EmitBudget::default());
+            *budget.queued.lock() = MAX_QUEUED_EMIT_BYTES;
+            let stopped = Arc::new(AtomicBool::new(false));
+            let (waiting, waits) = channel();
+            let stopper = {
+                let (budget, stopped) = (Arc::clone(&budget), Arc::clone(&stopped));
+                std::thread::spawn(move || {
+                    waits.recv().unwrap();
+                    let mut queued = budget.queued.lock();
+                    stopped.store(true, Ordering::Release);
+                    *queued = 0;
+                    budget.freed.notify_all();
+                })
+            };
+            let outcome = budget.take_waiting(
+                1,
+                Instant::now() + Duration::from_secs(30),
+                &|| wanted_after_the_stop || !stopped.load(Ordering::Acquire),
+                &|| {
+                    let _ = waiting.send(());
+                    !stopped.load(Ordering::Acquire)
+                },
+            );
+            stopper.join().unwrap();
+            outcome.map(drop)
+        };
+        assert_eq!(let_in(true), Ok(()));
+        assert_eq!(let_in(false), Err(Emitted::Gone));
     }
 
     #[test]

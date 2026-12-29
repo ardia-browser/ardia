@@ -53,13 +53,22 @@ import Testing
 }
 
 @Suite struct PageSecurityTests {
-  @Test func `http, mixed content and certificate exceptions are all Not Secure`() {
-    #expect(PageSecurity.of(url: URL(string: "http://a.test"), hasOnlySecureContent: false, hasCertificateException: false) == .notSecure)
-    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: false, hasCertificateException: false) == .notSecure)
-    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: true, hasCertificateException: true) == .notSecure)
-    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: true, hasCertificateException: false) == .secure)
-    #expect(PageSecurity.of(url: URL(string: "about:blank"), hasOnlySecureContent: false, hasCertificateException: false) == .none)
-    #expect(PageSecurity.of(url: nil, hasOnlySecureContent: false, hasCertificateException: false) == .none)
+  @Test func `before the first commit HTTPS is neutral but HTTP and certificate exceptions warn`() {
+    let https = URL(string: "https://a.test")
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: true) == .none)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: true, hasCertificateException: false, beforeFirstCommit: true) == .none)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: false, hasCertificateException: true, beforeFirstCommit: true) == .notSecure)
+    #expect(PageSecurity.of(url: URL(string: "http://a.test"), hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: true) == .notSecure)
+  }
+
+  @Test func `after commit HTTP, mixed content and certificate exceptions are Not Secure`() {
+    let https = URL(string: "https://a.test")
+    #expect(PageSecurity.of(url: URL(string: "http://a.test"), hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: false) == .notSecure)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: false) == .notSecure)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: true, hasCertificateException: true, beforeFirstCommit: false) == .notSecure)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: true, hasCertificateException: false, beforeFirstCommit: false) == .secure)
+    #expect(PageSecurity.of(url: URL(string: "about:blank"), hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: false) == .none)
+    #expect(PageSecurity.of(url: nil, hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: false) == .none)
   }
 
   @Test func `page tone splits at the luminance where black and white text read equally`() {
@@ -116,6 +125,16 @@ import Testing
     #expect(secure.title == "Sign In to “a.com”")
     #expect(secure.field == .credentials)
     #expect(PageRequestCopy.make(.httpAuthentication(realm: nil, isProxy: true, failedBefore: false, isSecure: true), host: "p").title == "Proxy Sign In")
+  }
+
+  @Test func `page titles keep joiners and direction marks while dialogs still strip them`() {
+    let title = "👨‍👩‍👧 می\u{200C}خو \u{061C}ا \u{200E}x \u{200F}א"
+    #expect(PageRequestCopy.pageTitle(title) == title)
+    #expect(PageRequestCopy.clean(title) == "👨👩👧 میخو ا x א")
+    #expect(PageRequestCopy.pageTitle("\u{200F}\u{200D}") == "")
+    #expect(PageRequestCopy.pageTitle("a\u{202E}b\u{2066}c\u{0007}") == "abc")
+    let prefix = String(repeating: "x", count: 298) + "👨‍👩‍👧"
+    #expect(PageRequestCopy.pageTitle(prefix + "yz") == prefix + "…")
   }
 
   @Test func `page text is cleaned of control and bidi characters and capped`() {

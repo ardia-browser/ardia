@@ -14,6 +14,13 @@ RULE = REPO / 'tools/lint-rules/rules/desktop-host-reimplements-shared-op.yml'
 LAYER = REPO / 'engine/chromium/src/chrome/browser/ardia'
 SERIES = REPO / 'engine/patches/series'
 
+EXTENSION_WINDOWS_PATCHES = {'chromium-extension-app-windows.patch': 40, 'chromium-extension-tab-activation.patch': 1}
+WINDOWS_ONLY_WINDOW_OPS = {
+    'pageInFront': 'only the Windows host keeps every visible page in its own Browser, so only it must hear which is in front',
+}
+WINDOWS_ONLY_REGISTRY_CALLS = {
+    'FocusMoved': 'only on Windows is a page a top-level window that takes activation from the app window that owns it',
+}
 LINUX_ONLY_ENGINE_OPS = {
     'askBeforeTerminating': 'Windows has no quit confirmation gate yet (#6646); it is a prompt op',
     'answerTerminate': 'answers the askBeforeTerminating prompt, so it lands with that gate (#6646)',
@@ -25,6 +32,16 @@ LINUX_ONLY_TAB_HOOKS = {
     'focus': 'Windows answers tab.call focus in Host::CallTab, where GiveKeyboard owns the HWND focus dance',
     'native_view': 'the Windows host places page HWNDs itself; a handed-out handle made the app embed it too (#6646)',
     'notify_zoom_without_change': 'Linux re-sends zoomChanged when a zoom step lands on the same level',
+}
+WINDOWS_ONLY_TAB_HOOKS = {
+    'evaluate_requires_live_frame': 'Linux keeps the default and refuses a script when the page has no live frame',
+    'execute_javascript': 'Linux runs the shared fallback, a script in an isolated world with an ok answer',
+    'navigation_entries_display_urls': 'Linux keeps the default and lists the addresses a person would see',
+    'set_frozen': 'Linux runs the shared fallback, which freezes the page through its WebContents',
+    'stop_finding_clear_selection': 'Linux keeps the default and clears the selection when finding ends',
+}
+DESKTOP_EXTENSION_HOOK_GAPS = {
+    'g_ardia_extension_installed': "the desktop hosts keep Chromium's own install confirmation, which anchors to their Views",
 }
 BANNED_IN_HOSTS = ('ui::ScopedClipboardWriter', 'ui::Clipboard::GetForCurrentThread',
                    'TemplateURLServiceFactory::GetForProfile')
@@ -109,7 +126,10 @@ class DesktopHostParityTests(unittest.TestCase):
                     self.assertNotIn(banned, source)
 
     def test_hosts_keep_the_same_local_ops_apart_from_documented_gaps(self):
-        self.assertEqual(compared(self.linux_dispatch('Window'), 'op'), compared(self.win_dispatch('Window'), 'op'))
+        linux_window = compared(self.linux_dispatch('Window'), 'op')
+        win_window = compared(self.win_dispatch('Window'), 'op')
+        self.assertEqual(sorted(linux_window - win_window), [])
+        self.assertEqual(sorted(win_window - linux_window), sorted(WINDOWS_ONLY_WINDOW_OPS))
         linux_engine = compared(self.linux_dispatch('Engine'), 'op')
         win_engine = compared(self.win_dispatch('Engine'), 'op')
         self.assertEqual(sorted(win_engine - linux_engine), [])
@@ -117,6 +137,71 @@ class DesktopHostParityTests(unittest.TestCase):
         for op, reason in LINUX_ONLY_ENGINE_OPS.items():
             self.assertNotIn(op, self.shared['engine'], f'{op} moved into the shared handler; drop its gap entry')
             self.assertGreaterEqual(len(reason), 20)
+
+    def test_both_hosts_tell_the_extension_windows_registry_everything(self):
+        header = strip_comments((DESKTOP / 'ac_desktop_extension_windows.h').read_text())
+        public = body(header, r'class DesktopExtensionWindows : ').split('private:')[0]
+        told = {name for name, tail in re.findall(r'^  (?:void|std::optional<base::DictValue>) (\w+)\(([^;]*);', public, re.M)
+                if 'override' not in tail}
+        self.assertGreaterEqual(len(told), 9)
+        for name, source in (('linux', self.linux), ('windows', self.win_host)):
+            called = set(re.findall(r'\bextension_windows_\.(\w+)\(', source))
+            with self.subTest(host=name):
+                self.assertEqual(sorted(told - called), sorted(WINDOWS_ONLY_REGISTRY_CALLS) if name == 'linux' else [])
+                self.assertIn('ardia::desktop::kExtensionWindowsCapability', source)
+
+    def test_a_minimized_windows_saved_place_becomes_a_place_on_the_screen(self):
+        bounds = body(self.win_host, r'gfx::Rect Host::WindowBounds\(')
+        shift = r'OffsetRect\(&place, monitor\.rcWork\.left - monitor\.rcMonitor\.left,\s*monitor\.rcWork\.top - monitor\.rcMonitor\.top\)'
+        self.assertRegex(bounds, r'place = placement\.rcNormalPosition;[^}]*' + shift)
+        self.assertEqual(self.win_host.count('rcNormalPosition'), 1)
+
+    def test_a_place_an_extension_asks_for_leaves_out_the_invisible_border(self):
+        frame = body(self.win_host, r'AppPlace Host::PlaceInApp\(')
+        self.assertLess(frame.index('DIPToScreenRect(nullptr, bounds)'), frame.index('InsideBorder('))
+        self.assertIn('MonitorFromRect(&asked, MONITOR_DEFAULTTONEAREST)', frame)
+        self.assertEqual(re.findall(r'GetSystemMetricsForMonitor\(monitor, (\w+)\)', frame),
+                         ['SM_CXPADDEDBORDER', 'SM_CXSIZEFRAME', 'SM_CYSIZEFRAME'])
+        self.assertRegex(frame, r'place\.height\(\)\}, 2 \* side, bottom\)')
+        for open_window in ('attached_windows_', 'GetWindowRect', 'GetClientRect'):
+            self.assertNotIn(open_window, frame)
+        self.assertRegex(frame, r'MonitorFromRect\(&opens, MONITOR_DEFAULTTONEAREST\);\s+'
+                                r'const float scale = screen->GetScaleFactorForMonitor\(monitor\);')
+        self.assertRegex(frame, r'ScaleToRoundedRect\(frame, 1\.0f / scale\),\s+\.display =\s[^;]*\(monitor\)')
+        self.assertNotIn('device_scale_factor', frame)
+
+    def test_the_extension_windows_patch_is_live_on_every_system_that_applies_it(self):
+        accepted = (HERE / 'accepted-patches.txt').read_text().split()
+        for name, least in EXTENSION_WINDOWS_PATCHES.items():
+            with self.subTest(patch=name):
+                gates = re.findall(r'^\+\s*(?:#if|if) .*\b(?:IS_LINUX|is_linux)\b.*$', (REPO / 'engine/patches' / name).read_text(), re.M)
+                self.assertGreaterEqual(len(gates), least)
+                self.assertEqual([gate for gate in gates if 'IS_WIN' not in gate and 'is_win' not in gate], [])
+                self.assertIn(name, accepted)
+
+    def test_windows_sets_the_split_view_preference_before_it_makes_a_window(self):
+        page = body(self.win_host, r'Browser\* Host::NewPage\(')
+        self.assertLess(page.index('SetBoolean(prefs::kSplitViewDragAndDropEnabled, false)'),
+                        page.index('core_.CreateHostedBrowser('))
+        self.assertEqual(self.win_host.count('CreateHostedBrowser('), 1)
+
+    def test_every_windows_method_that_opens_a_page_or_loads_a_profile_refuses_first_while_ardia_is_quitting(self):
+        methods = re.findall(r'^[^\s#}].*?\bHost::(\w+)\([^;{}]*\)[^;{}]*\{\n(.*?)^\}\n', self.win_host, re.S | re.M)
+        opening = {name: code for name, code in methods
+                   if re.search(r'\bOpenNewTab\(|DesktopExtensionView::Open\(|WebContents::Create\(', code)}
+        self.assertEqual(sorted(opening), ['CreateTabInProfile', 'FinishOpenExtensionView'])
+        for name, code in opening.items():
+            with self.subTest(method=name):
+                self.assertRegex(code, r'^  if \(IsQuitting\(\)\) \{\n[^{}]*Error\("Ardia is quitting"\)[^{}]*return;\n  \}\n')
+        loading = {name: code for name, code in methods if re.search(r'(?<!::)\bWithProfile\(', code)}
+        self.assertEqual(sorted(loading), ['CreateTab'])
+        for name, code in loading.items():
+            with self.subTest(method=name):
+                self.assertRegex(code.split('WithProfile(')[0],
+                                 r'\n  if \(IsQuitting\(\)\) \{\n[^{}]*Error\("Ardia is quitting"\)[^{}]*return;\n  \}\n')
+        self.assertIn('hooks.is_shutting_down = base::BindRepeating(&IsQuitting);',
+                      body(self.win_host, r'DesktopWindowOpHooks Host::WindowOpHooks\(\)'))
+        self.assertNotIn('CreateBrowserWindow(', self.win_host)
 
     def test_windows_wires_every_hook_linux_wires(self):
         self.assertIn('DispatchDesktopEngineOp(op, args, EngineOpHooks())', self.linux_dispatch('Engine'))
@@ -129,6 +214,8 @@ class DesktopHostParityTests(unittest.TestCase):
         linux_tabs = assigned_hooks(body(self.linux, r'DesktopTabCallHooks TabCallHooks\(\)'))
         win_tabs = assigned_hooks(body(self.win_tabs, r'DesktopTabCallHooks BuildTabCallHooks\('))
         self.assertEqual(sorted(linux_tabs - win_tabs), sorted(LINUX_ONLY_TAB_HOOKS))
+        self.assertEqual(sorted(win_tabs - linux_tabs), sorted(WINDOWS_ONLY_TAB_HOOKS))
+        self.assertIn('kept_awake', linux_tabs & win_tabs)
         self.assertNotIn('discard', linux_tabs | win_tabs)
 
     def test_both_hosts_own_the_extension_install_prompt_for_their_lifetime(self):
@@ -140,6 +227,109 @@ class DesktopHostParityTests(unittest.TestCase):
                 self.assertIn('ardia::desktop::InstallDesktopExtensionInstallPrompt(', start)
                 self.assertIn('Emit("bridge", std::move(event));', start)
                 self.assertIn('ardia::desktop::UninstallDesktopExtensionInstallPrompt();', stop)
+
+    def test_every_extension_hook_of_the_mac_app_is_owned_by_both_desktop_hosts(self):
+        declared = set(re.findall(r'\(\*(g_ardia_\w+)\)', (REPO / 'engine/ardiacore/src/ardia/core/ac_hooks.h').read_text()))
+        installs = r'\b(g_ardia_\w+)\s*=(?!=)'
+        mac = set()
+        for path in (REPO / 'engine/ardiacore/src/ardia/core').glob('*.mm'):
+            mac |= set(re.findall(installs, strip_comments(path.read_text())))
+        wanted = {name for name in declared & mac if 'extension' in name or 'action_popup' in name or 'hidden_from' in name}
+        self.assertIn('g_ardia_hidden_from_sharing', wanted)
+        self.assertIn('g_ardia_extension_side_panel', wanted)
+        shared = strip_comments(''.join((DESKTOP / name).read_text() for name in (
+            'ac_desktop_engine_ops.cc', 'ac_desktop_extension_requests.cc')))
+        for host, start, stop in (
+            ('linux', body(self.linux, r'bool StartLibrary\('), body(self.linux, r'void StopLibrary\(')),
+            ('windows', body(self.win_host, r'void Host::Start\(\)'), body(self.win_host, r'void Host::Stop\(\)')),
+        ):
+            owned = set(re.findall(installs, start))
+            for name in re.findall(r'ardia::desktop::Install(DesktopExtension\w+)\(', start):
+                self.assertIn(f'ardia::desktop::Uninstall{name}();', stop, f'{host} never lets go of {name}')
+                owned |= set(re.findall(installs, body(shared, rf'void Install{name}\(')))
+            with self.subTest(host=host):
+                self.assertEqual(sorted(wanted - owned), sorted(DESKTOP_EXTENSION_HOOK_GAPS))
+        for name, reason in DESKTOP_EXTENSION_HOOK_GAPS.items():
+            self.assertGreaterEqual(len(reason), 20, name)
+
+    def test_both_hosts_answer_extension_popups_for_their_lifetime(self):
+        self.assertIn('ardia::desktop::InstallDesktopExtensionRequests(', body(self.linux, r'bool StartLibrary\('))
+        self.assertIn('ardia::desktop::InstallDesktopExtensionRequests(', body(self.win_host, r'void Host::Start\(\)'))
+        for host, source in (('linux', self.linux), ('windows', self.win_host)):
+            with self.subTest(host=host):
+                self.assertEqual(source.count('UninstallDesktopExtensionRequests();'),
+                                 source.count('UninstallDesktopExtensionInstallPrompt();'))
+                self.assertIn('args.FindInt("request").value_or(0)', source)
+                self.assertIn('options.popup_request = popup_request;', source)
+                moved = 'ardia::desktop::EndExtensionPopupOfMovedTab('
+                for start in (r'DetachWindow\((?:uint64_t|HWND) \w+\) \{', r'base::DictValue (?:Host::)?ShowTab\('):
+                    placed = body(source, start)
+                    self.assertGreater(placed.index(moved), placed.index('hosted.parent = '))
+        self.assertIn('return TheHost().ParentOfBrowser(browser);', body(self.linux, r'bool StartLibrary\('))
+        self.assertIn('return ParentId(entry.second.parent);', body(self.win_host, r'void Host::Start\(\)'))
+        self.assertIn('InstallDesktopExtensionRequests(\n        emit_bridge, ask, [](',
+                      body(self.linux, r'bool StartLibrary\('))
+        self.assertRegex(body(self.win_host, r'void Host::Start\(\)'),
+                         r'InstallDesktopExtensionRequests\([^}]*\}\),\s*base::BindRepeating\(&AskQuestion\),')
+        placed = body(self.linux, r'bool PlaceTabInParent\(')
+        self.assertRegex(placed, r'second\.parent = parent;[^}]*EndExtensionPopupOfMovedTab\(from\);\s*return true;')
+        requests = (DESKTOP / 'ac_desktop_extension_requests.cc').read_text()
+        self.assertRegex(body(requests, r'void EndExtensionPopupOfMovedTab\('),
+                         r'Requests\(\)\.Move\(page->key\(\), browser, g_window_of\(browser\)\)[^}]*'
+                         r'EndExtensionPopup\(moved\);')
+        self.assertRegex(body(requests, r'void EndExtensionPopup\(int request\) \{'),
+                         r'close = std::move\(Wait\(\)->close_popup\);\s*AnswerExtensionPopup\(request, nullptr\);\s*'
+                         r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
+        self.assertRegex(body(requests, r'void EndExtensionPopupOfClosedTab\('),
+                         r'closed = Requests\(\)\.RequestOf\(key\)\) \{\s*EndExtensionPopup\(closed\);')
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        for closing, key in ((r'DesktopHostCore::CloseTab\(', 'key'),
+                             (r'void DesktopHostCore::ForceCloseBrowser\(', r'observer->key\(\)')):
+            closed = body(core, closing)
+            released = re.findall(r'observer->ReleaseKey\(', closed)
+            self.assertTrue(released)
+            self.assertEqual(len(re.findall(
+                rf'EndExtensionPopupOfClosedTab\({key}\);\s*(?:if \(observer\) \{{\s*)?'
+                r'(?:observer->set_closed_by_host\(\);\s*)?observer->ReleaseKey\(', closed)), len(released))
+        wait = body(requests, r'class PopupWait ')
+        self.assertRegex(wait, r'tab_inserted_\(tab->RegisterDidInsert\([^}]*EndExtensionPopupOfMovedTab\(\s*'
+                               r'inserted->GetBrowserWindowInterface\(\)\);')
+        self.assertRegex(wait, r'tab_deleted_\(tab->RegisterWillDetach\([^}]*DetachReason::kDelete\) \{\s*'
+                               r'EndExtensionPopup\(ended\);')
+        self.assertRegex(wait, r'void OnBrowserClosed\([^}]*EndExtensionPopup\(request_\);')
+        self.assertRegex(body(requests, r'OpenActionPopup\('),
+                         r'close =\s*Wait\(\) \? std::move\(Wait\(\)->close_popup\) : base::OnceClosure\(\);\s*'
+                         r'Wait\(\) = std::make_unique<PopupWait>\(\*request, tab\);[\s\S]*'
+                         r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
+        self.assertIn('g_window_of(&browser)', body(requests, r'OpenActionPopup\('))
+        self.assertRegex(body(requests, r'OpenActionPopup\('),
+                         r'taken = Ask\(\)\.Run\([^;]*"extensionActionPopup"[^;]*\.Set\("tab", key\)[^;]*'
+                         r'\.Set\("extensionId", extension\.id\(\)\)\)\);\s*if \(taken != "true"\) \{\s*'
+                         r'return std::nullopt;\s*\}[^}]*Requests\(\)\.Begin\(')
+        self.assertIn('g_window_of(browser)', body(requests, r'bool IsExtensionPopupWaiting\('))
+        view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
+        opened = body(view, r'DesktopExtensionView::Open\(')
+        self.assertLess(opened.index('!IsExtensionPopupWaiting('), opened.index('CreatePopupHost('))
+        self.assertLess(opened.index('view->popup_request_ = options.popup_request;'), opened.index('CreateRendererSoon()'))
+        failed = 'AnswerExtensionPopup(popup_request_, nullptr);'
+        for ending in (r'DesktopExtensionView::~DesktopExtensionView\(\)', r'void DesktopExtensionView::CloseSoon\(\)'):
+            self.assertIn(failed, body(view, ending))
+        self.assertRegex(opened, r'CloseExtensionPopupIfTabMoves\(\s*options\.popup_request,\s*'
+                                 r'base::BindOnce\(&DesktopExtensionView::CloseSoon,\s*view->weak_factory_')
+        self.assertNotIn('RegisterWillDetach', view)
+        self.assertIn('AnswerPopupRequest();', body(view, r'void DesktopExtensionView::OnLoaded\(\)'))
+        self.assertRegex(body(view, r'void DesktopExtensionView::TakenByApp\(\)'),
+                         r'taken_by_app_ = true;\s*AnswerPopupRequest\(\);')
+        self.assertRegex(body(view, r'void DesktopExtensionView::AnswerPopupRequest\(\)'),
+                         r'const bool drawn =\s*'
+                         r'host_->IsRendererLive\(\) && host_->document_element_available\(\);\s*'
+                         r'if \(PopupRequestIsOver\(host_->has_loaded_once\(\), drawn, taken_by_app_\)\) \{\s*'
+                         r'AnswerExtensionPopup\(popup_request_, drawn \? host_\.get\(\) : nullptr\);')
+        for host, signature in ((self.win_host, r'void Host::DispatchExtensionViewOp\('),
+                                (self.linux, r'void DispatchExtensionViewOp\(')):
+            self.assertRegex(body(host, signature),
+                             r'DesktopNativeViewReply\(handle\)\);\s*if \(handle != 0\) \{\s*'
+                             r'hosted\.view->TakenByApp\(\);\s*\}\s*return;')
 
     def test_windows_install_prompts_name_profiles_the_way_the_host_does(self):
         profiles = strip_comments((WIN / 'profiles.cc').read_text())
@@ -165,9 +355,16 @@ class DesktopHostParityTests(unittest.TestCase):
         self.assertIn('BuildHostInfo(', body(self.win_host, r'base::DictValue Host::Info\(\)'))
         create = body(self.win_host, r'void Host::CreateTab\(')
         self.assertIn('Text(args, "container")', create)
-        self.assertIn('InPartition(existing, container)', create)
+        self.assertIn('ClaimPage(existing, container)', create)
         in_profile = body(self.win_host, r'void Host::CreateTabInProfile\(')
         self.assertIn('core_.OpenNewTab(\n      browser, key, url, container,', in_profile)
+
+    def test_the_host_says_crashes_stay_in_their_profile_only_with_the_patch_that_keeps_them_there(self):
+        info = body(self.win_host, r'base::DictValue Host::Info\(\)')
+        self.assertEqual(info.count('return'), 1)
+        self.assertRegex(info, r'result\.Set\("crashesStayInProfile", true\);\s*return result;')
+        self.assertIn('chromium-win-data-dir-picks-profile.patch', (HERE / 'accepted-patches.txt').read_text().split())
+        self.assertNotIn('crashesStayInProfile', self.host_core)
 
     def test_every_global_the_shared_layer_touches_is_built_on_windows(self):
         windows_patches = set((HERE / 'accepted-patches.txt').read_text().split())

@@ -142,12 +142,8 @@ fn read_staged_app(bundle: &Path, bundle_id: &str, version: &str) -> Option<Stag
 }
 
 fn is_executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::symlink_metadata(path).is_ok_and(|meta| {
-        meta.file_type().is_file()
-            && !meta.file_type().is_symlink()
-            && meta.permissions().mode() & 0o111 != 0
-    })
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+        && ardia_fs::fs_modes::is_runnable_file(path)
 }
 
 pub fn sanitized_env<I>(vars: I) -> Vec<(std::ffi::OsString, std::ffi::OsString)>
@@ -1517,7 +1513,7 @@ mod platform {
     }
 
     fn owned(status: i32, object: *const c_void) -> Option<CfRef> {
-        (status == ERR_SEC_SUCCESS && !object.is_null()).then_some(CfRef(object))
+        (status == ERR_SEC_SUCCESS && !object.is_null()).then(|| CfRef(object))
     }
 
     fn cdhash_of(code: &CfRef, flags: u32) -> Option<Vec<u8>> {
@@ -1803,6 +1799,11 @@ mod tests {
         assert_eq!(found.bundle, std::fs::canonicalize(&app_dir).unwrap());
         assert_eq!(found.executable, std::fs::canonicalize(&exe).unwrap());
         assert_eq!(staged_app_in("147", "dev.ardia.browser", caches), None);
+        ardia_fs::fs_modes::set_mode(&exe, 0o641).unwrap();
+        assert_eq!(
+            staged_app_in("146", "dev.ardia.browser", caches).is_some(),
+            ardia_fs::fs_modes::is_runnable_file(&exe)
+        );
     }
 
     #[test]

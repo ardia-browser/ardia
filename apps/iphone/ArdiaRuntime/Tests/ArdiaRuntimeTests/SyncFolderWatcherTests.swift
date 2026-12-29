@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import ArdiaRuntime
 
-@Suite(.serialized) struct SyncFolderWatcherTests {
+@Suite(.serialized, .timeLimit(.minutes(5))) struct SyncFolderWatcherTests {
   nonisolated private final class Counter: Sendable {
     private let count = Mutex(0)
     func bump() { count.withLock { $0 += 1 } }
@@ -20,23 +20,17 @@ import Testing
     if let thrown { throw thrown }
   }
 
-  private func settle(until done: () -> Bool) async {
-    for _ in 0..<40 where !done() {
-      try? await Task.sleep(for: .milliseconds(50))
-    }
-  }
-
   @Test("A file another process writes into the folder wakes the watcher")
   func externalWriteWakes() async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let folder = CoordinatedSyncFolder(root: scratch.root, securityScoped: false)
-    let changes = Counter()
-    folder.watcher.start { changes.bump() }
+    let (changes, change) = AsyncStream.makeStream(of: Void.self)
+    folder.watcher.start { change.yield() }
     defer { folder.watcher.stop() }
     try externalWrite(Data("from the Mac".utf8), to: scratch.root.appending(path: "manifest.json"))
-    await settle { changes.value > 0 }
-    #expect(changes.value > 0)
+    var wakes = changes.makeAsyncIterator()
+    #expect(await wakes.next() != nil)
   }
 
   @Test("The phone's own sync writes never wake its watcher")
@@ -94,6 +88,49 @@ import Testing
     let folder = URL(filePath: "/sync/chain", directoryHint: .isDirectory)
     #expect(SyncFolderWatcher.key(folder.appending(path: "manifest.json.sb-390cb452-zdrOF2")) == SyncFolderWatcher.key(folder.appending(path: "manifest.json")))
     #expect(SyncFolderWatcher.key(folder.appending(path: "other.json")) != SyncFolderWatcher.key(folder.appending(path: "manifest.json")))
+  }
+
+  @Test("Metadata-only presenter callbacks never wake the watcher and content changes still do")
+  func metadataOnlyChangesAreQuiet() throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let chain = scratch.root.appending(path: "chain", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: chain, withIntermediateDirectories: true)
+    let file = chain.appending(path: "entry.nns")
+    try Data("entry".utf8).write(to: file)
+    let watcher = SyncFolderWatcher(root: scratch.root)
+    let changes = Counter()
+    watcher.start { changes.bump() }
+    defer { watcher.stop() }
+    watcher.presentedSubitemDidChange(at: file)
+    watcher.presentedSubitemDidChange(at: chain)
+    watcher.presentedItemDidChange()
+    #expect(changes.value == 3)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path(percentEncoded: false))
+    var excluded = URLResourceValues()
+    excluded.isExcludedFromBackup = true
+    var marked = file
+    try marked.setResourceValues(excluded)
+    for _ in 0..<3 {
+      watcher.presentedSubitemDidChange(at: file)
+      watcher.presentedSubitemDidChange(at: chain)
+      watcher.presentedItemDidChange()
+    }
+    #expect(changes.value == 3)
+    try Data("entry, rewritten".utf8).write(to: file)
+    watcher.presentedSubitemDidChange(at: file)
+    #expect(changes.value == 4)
+    try FileManager.default.removeItem(at: file)
+    watcher.presentedSubitemDidChange(at: file)
+    #expect(changes.value == 5)
+  }
+
+  @Test("An iCloud item counts as changed when it becomes readable, as the folder listing sees it")
+  func downloadReadinessMatchesTheListing() {
+    #expect(SyncFolderWatcher.ContentIdentity.readable(nil))
+    #expect(SyncFolderWatcher.ContentIdentity.readable(.current))
+    #expect(SyncFolderWatcher.ContentIdentity.readable(.downloaded))
+    #expect(!SyncFolderWatcher.ContentIdentity.readable(.notDownloaded))
   }
 
   @Test("A stopped watcher stays quiet")

@@ -32,6 +32,7 @@ use crate::primitives::tokens::{Curve, SpringPair, Tween, duration};
 use crate::primitives::tokens::{capsule, space};
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
 use crate::profiles::{PROFILE_SYMBOLS, profile_badge, tokens as profile_tokens};
+use crate::reorder_row::trade_index;
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::selected_profile;
@@ -514,8 +515,9 @@ pub struct RevealKey {
 }
 
 impl RevealKey {
-    fn same_layout(&self, other: &RevealKey) -> bool {
-        (self.slot.0 - other.slot.0).abs() < LAYOUT_SLACK
+    fn unchanged(&self, other: &RevealKey) -> bool {
+        self.id == other.id
+            && (self.slot.0 - other.slot.0).abs() < LAYOUT_SLACK
             && (self.slot.1 - other.slot.1).abs() < LAYOUT_SLACK
             && (self.width - other.width).abs() < LAYOUT_SLACK
     }
@@ -632,6 +634,9 @@ impl TrayMotion {
             next = track_reveal(&mut self.selected_seen, key, before, next).unwrap_or(next);
         }
         if let Some(key) = focused_key {
+            if key.in_view(current) && !key.in_view(next) {
+                next = current;
+            }
             next = track_reveal(&mut self.focused_seen, key, before, next).unwrap_or(next);
         }
         self.scroll_seen = next;
@@ -669,16 +674,12 @@ impl TrayMotion {
         };
         let shift = drag_shift(slot, first, last, dx);
         self.offsets.insert(press.id.clone(), Tween::at(shift));
-        let center = slot.0 + slot.1 / 2.0 + shift;
-        let to = ids
+        let known: Vec<&ProfileId> = ids.iter().filter(|id| self.slot(id).is_some()).collect();
+        let cells: Vec<(f32, f32)> = known.iter().filter_map(|id| self.slot(id)).collect();
+        let to = known
             .iter()
-            .filter(|other| {
-                **other != press.id
-                    && self
-                        .slot(other)
-                        .is_some_and(|(sx, sw)| sx + sw / 2.0 < center)
-            })
-            .count();
+            .position(|id| **id == press.id)
+            .map_or(press.to, |from| trade_index(&cells, from, shift));
         let moved = to != press.to;
         if moved {
             press.to = to;
@@ -738,7 +739,7 @@ pub fn follow_reveal(
     scroll_x: f32,
 ) -> Option<f32> {
     if let Some(seen) = seen.filter(|seen| seen.id == next.id)
-        && (seen.same_layout(next) || !seen.in_view(seen_scroll_x))
+        && (seen.unchanged(next) || !seen.in_view(seen_scroll_x))
     {
         return None;
     }
@@ -752,10 +753,7 @@ pub fn track_reveal(
     seen_scroll_x: f32,
     scroll_x: f32,
 ) -> Option<f32> {
-    let unchanged = seen
-        .as_ref()
-        .is_some_and(|seen| seen.id == next.id && seen.same_layout(&next));
-    if unchanged {
+    if seen.as_ref().is_some_and(|seen| seen.unchanged(&next)) {
         return None;
     }
     let to = follow_reveal(seen.as_ref(), &next, seen_scroll_x, scroll_x);
@@ -1143,7 +1141,9 @@ impl RenderOnce for ProfileTray {
                 )
             });
             if is_lifted {
-                deferred(pill).with_priority(1).into_any_element()
+                deferred(pill)
+                    .with_priority(crate::window::overlay_layers::OVERLAY_CATCHER_PRIORITY)
+                    .into_any_element()
             } else {
                 pill.into_any_element()
             }

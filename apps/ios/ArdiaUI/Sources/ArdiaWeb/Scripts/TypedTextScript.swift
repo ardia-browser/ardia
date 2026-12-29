@@ -17,10 +17,16 @@ nonisolated public enum TypedTextScript {
     const EXCLUDED = new Set(['hidden', 'password', 'submit', 'button', 'reset', 'image', 'file']);
     const MAX_TRACKED = 256;
     const tracked = new Set();
+    const detached = new Set();
     const baselines = new WeakMap();
     const touched = new WeakSet();
+    const lastEdited = new WeakMap();
+    let editVersion = 0;
     let overflowed = false;
     let said = false;
+    let reconnectObserver = null;
+    let reconnectObserving = false;
+    let reconnectTimer = null;
     const isElement = (node) => !!node && node.nodeType === 1;
     const tagOf = (el) => String(el.tagName || '').toUpperCase();
     const isCheckable = (el) => {
@@ -143,8 +149,18 @@ nonisolated public enum TypedTextScript {
       const snapshot = baselines.get(el);
       return options.some((opt) => Boolean(opt.selected) !== snapshot.has(opt));
     };
-    const isDirty = (el) => {
-      if (!el || el.isConnected === false) { return false; }
+    const snapshotsEqual = (a, b) => {
+      if (a instanceof Set && b instanceof Set) {
+        if (a.size !== b.size) { return false; }
+        for (const item of a) {
+          if (!b.has(item)) { return false; }
+        }
+        return true;
+      }
+      return a === b;
+    };
+    const isDirtyValue = (el) => {
+      if (!el) { return false; }
       if (isEligibleFormControl(el)) {
         const tag = tagOf(el);
         if (tag === 'SELECT') { return isSelectDirty(el); }
@@ -161,28 +177,96 @@ nonisolated public enum TypedTextScript {
       }
       return false;
     };
+    const isDirty = (el) => !!el && el.isConnected !== false && isDirtyValue(el);
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        if (typeof clearTimeout === 'function') { clearTimeout(reconnectTimer); }
+        reconnectTimer = null;
+      }
+    };
+    const scheduleReconnectReport = () => {
+      if (reconnectTimer !== null) { return; }
+      if (typeof setTimeout === 'function') {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          report();
+        }, 0);
+      } else {
+        report();
+      }
+    };
+    const syncReconnectObserver = () => {
+      if (typeof MutationObserver !== 'function') { return; }
+      if (detached.size > 0) {
+        if (!reconnectObserver) {
+          reconnectObserver = new MutationObserver((records) => {
+            if (detached.size === 0) { return; }
+            for (const record of records) {
+              if (record.addedNodes && record.addedNodes.length > 0) {
+                scheduleReconnectReport();
+                return;
+              }
+            }
+          });
+        }
+        if (!reconnectObserving) {
+          reconnectObserver.observe(document, { subtree: true, childList: true });
+          reconnectObserving = true;
+        }
+      } else if (reconnectObserving && reconnectObserver) {
+        reconnectObserver.disconnect();
+        reconnectObserving = false;
+      }
+    };
+    const rememberDetached = (el) => {
+      if (detached.has(el)) { return; }
+      if (detached.size >= MAX_TRACKED) {
+        for (const candidate of Array.from(detached)) {
+          if (!isDirtyValue(candidate)) { detached.delete(candidate); }
+        }
+        if (detached.size >= MAX_TRACKED) {
+          const oldest = detached.values().next().value;
+          if (oldest !== undefined) { detached.delete(oldest); }
+        }
+      }
+      detached.add(el);
+      syncReconnectObserver();
+    };
+    const clearCleanElement = (el) => {
+      if (isRadio(el) && el.name) {
+        const group = radioGroup(el);
+        if (group.every((mate) => mate.isConnected !== false && !detached.has(mate) && !isDirty(mate))) {
+          for (const mate of group) {
+            tracked.delete(mate);
+            detached.delete(mate);
+            touched.delete(mate);
+          }
+        }
+      } else {
+        touched.delete(el);
+      }
+    };
     const evaluate = () => {
+      for (const el of Array.from(detached)) {
+        if (!detached.has(el) || el.isConnected === false) { continue; }
+        detached.delete(el);
+        if (isDirty(el)) { trackElement(el); }
+        else { clearCleanElement(el); }
+      }
+      syncReconnectObserver();
       for (const el of Array.from(tracked)) {
         if (!tracked.has(el)) { continue; }
         if (el.isConnected === false) {
           tracked.delete(el);
+          if (isDirtyValue(el)) { rememberDetached(el); }
           continue;
         }
         if (!isDirty(el)) {
           tracked.delete(el);
-          if (isRadio(el) && el.name) {
-            const group = radioGroup(el);
-            if (group.every((mate) => mate.isConnected !== false && !isDirty(mate))) {
-              for (const mate of group) {
-                tracked.delete(mate);
-                touched.delete(mate);
-              }
-            }
-          } else {
-            touched.delete(el);
-          }
+          clearCleanElement(el);
         }
       }
+      syncReconnectObserver();
       return tracked.size > 0 || overflowed;
     };
     const trackElement = (el) => {
@@ -208,12 +292,14 @@ nonisolated public enum TypedTextScript {
         if (group.some((mate) => touched.has(mate))) {
           let retracked = false;
           for (const mate of group) {
+            detached.delete(mate);
             if (!baselines.has(mate)) { baselines.set(mate, Boolean(mate.checked)); }
             if (mate.isConnected !== false && isDirty(mate) && !tracked.has(mate)) {
               trackElement(mate);
               retracked = true;
             }
           }
+          syncReconnectObserver();
           if (retracked) { report(); }
           return;
         }
@@ -223,6 +309,8 @@ nonisolated public enum TypedTextScript {
         return;
       }
       if (touched.has(target)) {
+        detached.delete(target);
+        syncReconnectObserver();
         if (target.isConnected !== false && isDirty(target) && !tracked.has(target)) {
           trackElement(target);
           report();
@@ -237,11 +325,15 @@ nonisolated public enum TypedTextScript {
       if (!target) { return; }
       if (isRadio(target) && target.name) {
         const group = radioGroup(target);
+        editVersion += 1;
         let anyDirty = false;
         for (const mate of group) {
+          lastEdited.set(mate, editVersion);
+          detached.delete(mate);
           if (!baselines.has(mate)) { baselines.set(mate, Boolean(mate.defaultChecked)); }
           if (isDirty(mate)) { anyDirty = true; }
         }
+        syncReconnectObserver();
         if (anyDirty) {
           for (const mate of group) {
             touched.add(mate);
@@ -257,6 +349,10 @@ nonisolated public enum TypedTextScript {
         report();
         return;
       }
+      editVersion += 1;
+      lastEdited.set(target, editVersion);
+      detached.delete(target);
+      syncReconnectObserver();
       if (!baselines.has(target)) { baselines.set(target, defaultSnapshot(target)); }
       if (isDirty(target)) {
         trackElement(target);
@@ -267,34 +363,49 @@ nonisolated public enum TypedTextScript {
       }
       report();
     };
-    const clearFormResetControls = (form) => {
-      const candidates = new Set(tracked);
-      if (form.elements) {
-        for (const el of Array.from(form.elements)) { candidates.add(el); }
-      }
-      for (const el of candidates) {
-        if (!isEligibleFormControl(el)) { continue; }
-        if (el.form === form || (typeof form.contains === 'function' && form.contains(el))) {
-          tracked.delete(el);
-          touched.delete(el);
-          baselines.delete(el);
-          if (isRadio(el) && el.name) {
-            for (const mate of radioGroup(el)) {
-              if (mate.form === form || (typeof form.contains === 'function' && form.contains(mate))) {
-                tracked.delete(mate);
-                touched.delete(mate);
-                baselines.delete(mate);
-              }
-            }
-          }
-        }
-      }
-    };
     const onReset = (event) => {
       const form = targetOf(event);
+      const snapshot = [];
+      if (isElement(form) && tagOf(form) === 'FORM') {
+        const seen = new Set();
+        const consider = (el) => {
+          if (!isEligibleFormControl(el) || el.form !== form || seen.has(el)) { return; }
+          seen.add(el);
+          snapshot.push({ el, before: currentSnapshot(el), version: lastEdited.get(el) || 0 });
+        };
+        const collect = (el) => {
+          if (!isEligibleFormControl(el)) { return; }
+          if (isRadio(el) && el.name) {
+            for (const mate of radioGroup(el)) { consider(mate); }
+          } else {
+            consider(el);
+          }
+        };
+        for (const el of tracked) { collect(el); }
+        for (const el of detached) { collect(el); }
+        if (form.elements) {
+          for (const el of Array.from(form.elements)) { collect(el); }
+        }
+      }
       const finish = () => {
-        if (!event.defaultPrevented && isElement(form)) {
-          clearFormResetControls(form);
+        const canApply = !event.defaultPrevented && snapshot.length > 0 && (
+          event.isTrusted === true ||
+          (event.cancelable !== false && snapshot.some((entry) =>
+            (lastEdited.get(entry.el) || 0) === entry.version &&
+            !snapshotsEqual(entry.before, currentSnapshot(entry.el)) &&
+            snapshotsEqual(currentSnapshot(entry.el), defaultSnapshot(entry.el))
+          ))
+        );
+        if (canApply) {
+          for (const entry of snapshot) {
+            if ((lastEdited.get(entry.el) || 0) !== entry.version) { continue; }
+            if (!snapshotsEqual(currentSnapshot(entry.el), defaultSnapshot(entry.el))) { continue; }
+            tracked.delete(entry.el);
+            detached.delete(entry.el);
+            touched.delete(entry.el);
+            baselines.delete(entry.el);
+          }
+          syncReconnectObserver();
         }
         report();
       };
@@ -305,10 +416,10 @@ nonisolated public enum TypedTextScript {
     document.addEventListener('pointerdown', (event) => rememberBaseline(event, true, true), true);
     document.addEventListener('input', edited, true);
     document.addEventListener('change', edited, true);
-    document.addEventListener('focusout', () => { if (tracked.size > 0 || overflowed) { report(); } }, true);
-    document.addEventListener('visibilitychange', () => { if (tracked.size > 0 || overflowed) { report(); } }, true);
+    document.addEventListener('focusout', () => { if (tracked.size > 0 || detached.size > 0 || overflowed) { report(); } }, true);
+    document.addEventListener('visibilitychange', () => { if (tracked.size > 0 || detached.size > 0 || overflowed) { report(); } }, true);
     document.addEventListener('keydown', (event) => {
-      if (event.isTrusted && !event.repeat && event.key === 'Enter' && (tracked.size > 0 || overflowed) && typeof setTimeout === 'function') {
+      if (event.isTrusted && !event.repeat && event.key === 'Enter' && (tracked.size > 0 || detached.size > 0 || overflowed) && typeof setTimeout === 'function') {
         setTimeout(() => report(), 50);
       }
     }, true);
@@ -345,7 +456,10 @@ nonisolated public enum TypedTextScript {
     window.addEventListener('pagehide', (event) => {
       if (!event || !event.persisted) {
         tracked.clear();
+        detached.clear();
         overflowed = false;
+        clearReconnectTimer();
+        syncReconnectObserver();
       }
       if (said) {
         said = false;

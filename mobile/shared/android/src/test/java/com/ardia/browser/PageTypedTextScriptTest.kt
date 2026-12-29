@@ -21,11 +21,29 @@ const posted = [];
 const bridgeListeners = [];
 const documentListeners = {};
 const windowListeners = {};
+let nextTimerId = 1;
 const timers = [];
+const observers = [];
 const docRadios = [];
 class EventTarget {
   addEventListener(type, listener) { this.listeners = this.listeners || {}; (this.listeners[type] = this.listeners[type] || []).push(listener); }
 }
+class MutationObserver {
+  constructor(cb) {
+    this.cb = cb;
+    this.active = false;
+    this.observeCount = 0;
+    this.disconnectCount = 0;
+    observers.push(this);
+  }
+  observe() { this.active = true; this.observeCount += 1; }
+  disconnect() { this.active = false; this.disconnectCount += 1; }
+}
+const emitMutation = (records) => {
+  for (const obs of observers.slice()) {
+    if (obs.active) obs.cb(records);
+  }
+};
 const document = Object.assign(new EventTarget(), {
   set listeners(value) {},
   get listeners() { return documentListeners; },
@@ -37,8 +55,18 @@ const document = Object.assign(new EventTarget(), {
 const context = {
   ardiaPage: { postMessage: (text) => posted.push(text), addEventListener: (type, listener) => bridgeListeners.push(listener) },
   EventTarget,
+  MutationObserver,
   document,
-  setTimeout: (run) => { timers.push(run); return timers.length; },
+  setTimeout: (run) => {
+    const id = nextTimerId++;
+    timers.push({ id, run, cleared: false });
+    return id;
+  },
+  clearTimeout: (id) => {
+    for (const entry of timers) {
+      if (entry.id === id) entry.cleared = true;
+    }
+  },
 };
 context.window = Object.assign(new EventTarget(), context, {
   set listeners(value) {},
@@ -51,7 +79,12 @@ vm.runInContext(source, context);
 const fireDoc = (type, event) => { for (const fn of documentListeners[type] || []) fn(event); };
 const fireWin = (type, event) => { for (const fn of windowListeners[type] || []) fn(event); };
 const tell = (data) => bridgeListeners.forEach((fn) => fn({ data }));
-const flushTimers = () => { while (timers.length) timers.shift()(); };
+const flushTimers = () => {
+  while (timers.length) {
+    const entry = timers.shift();
+    if (!entry.cleared) entry.run();
+  }
+};
 const makeForm = () => {
   const fields = [];
   const elements = [];
@@ -695,6 +728,103 @@ fireDoc("reset", { target: snapMultiForm, isTrusted: true, defaultPrevented: fal
 flushTimers();
 seen.selectMultiClearsOnReset = posted[posted.length - 1];
 
+const crossFormA = makeForm();
+const crossFormB = makeForm();
+const crossNested = makeInput("text", "Original", "Original");
+crossFormA.fields.push(crossNested);
+crossFormB.attachExternal(crossNested);
+fireDoc("focusin", { target: crossNested, isTrusted: true });
+crossNested.value = "Draft in B";
+fireDoc("input", { target: crossNested, isTrusted: true });
+crossNested.defaultValue = "Draft in B";
+fireDoc("reset", { target: crossFormA, isTrusted: true, defaultPrevented: false });
+flushTimers();
+seen.crossFormResetKeepsNestedDirty = posted[posted.length - 1];
+crossNested.value = "Original";
+fireDoc("input", { target: crossNested, isTrusted: true });
+seen.crossFormNestedClearsOnRevert = posted[posted.length - 1];
+
+const reconnectArea = makeTextarea("", "");
+fireDoc("focusin", { target: reconnectArea, isTrusted: true });
+reconnectArea.value = "Unfocused draft";
+fireDoc("input", { target: reconnectArea, isTrusted: true });
+reconnectArea.isConnected = false;
+fireDoc("focusout", { target: reconnectArea, isTrusted: true });
+seen.reconnectWhileDetached = posted[posted.length - 1];
+seen.reconnectObserverActiveWhileDetached = observers.some((obs) => obs.active);
+reconnectArea.isConnected = true;
+emitMutation([{ addedNodes: [reconnectArea] }]);
+flushTimers();
+seen.reconnectViaObserver = posted[posted.length - 1];
+seen.reconnectObserverActiveAfterReconnect = observers.some((obs) => obs.active);
+reconnectArea.isConnected = false;
+fireDoc("visibilitychange", { target: document, isTrusted: true });
+seen.reconnectWhileDetachedSecond = posted[posted.length - 1];
+reconnectArea.isConnected = true;
+fireDoc("visibilitychange", { target: document, isTrusted: true });
+seen.reconnectViaVisibility = posted[posted.length - 1];
+reconnectArea.isConnected = false;
+tell("${PageMediaDocument.REFRESH}");
+seen.reconnectWhileDetachedThird = posted[posted.length - 1];
+reconnectArea.isConnected = true;
+tell("${PageMediaDocument.REFRESH}");
+seen.reconnectViaRefresh = posted[posted.length - 1];
+reconnectArea.value = "";
+fireDoc("input", { target: reconnectArea, isTrusted: true });
+seen.reconnectClearsOnRevert = posted[posted.length - 1];
+
+const synthForm = makeForm();
+const synthField = synthForm.add(makeInput("text", "Prefill", ""));
+fireDoc("focusin", { target: synthField, isTrusted: true });
+synthField.value = "Draft";
+fireDoc("input", { target: synthField, isTrusted: true });
+fireDoc("reset", { target: synthForm, isTrusted: false, cancelable: false, defaultPrevented: false });
+flushTimers();
+seen.syntheticNonCancelableKeepsDirty = posted[posted.length - 1];
+fireDoc("reset", { target: synthForm, isTrusted: false, cancelable: true, defaultPrevented: false });
+flushTimers();
+seen.syntheticUnchangedKeepsDirty = posted[posted.length - 1];
+fireDoc("reset", { target: synthForm, isTrusted: false, cancelable: true, defaultPrevented: false });
+synthField.value = "";
+flushTimers();
+seen.realUntrustedResetClears = posted[posted.length - 1];
+fireDoc("focusin", { target: synthField, isTrusted: true });
+synthField.value = "Prefill";
+fireDoc("input", { target: synthField, isTrusted: true });
+seen.realUntrustedResetRebases = posted[posted.length - 1];
+synthField.value = "";
+fireDoc("input", { target: synthField, isTrusted: true });
+
+const movedFormA = makeForm();
+const movedFormB = makeForm();
+const movedArea = movedFormB.add(makeTextarea("Initial", "Initial"));
+fireDoc("focusin", { target: movedArea, isTrusted: true });
+movedArea.value = "Moved draft";
+fireDoc("input", { target: movedArea, isTrusted: true });
+movedArea.defaultValue = "Moved draft";
+fireDoc("reset", { target: movedFormA, isTrusted: true, defaultPrevented: false });
+movedFormA.add(movedArea);
+flushTimers();
+seen.deferredResetIgnoresMovedControl = posted[posted.length - 1];
+movedArea.value = "Initial";
+fireDoc("input", { target: movedArea, isTrusted: true });
+
+const postResetForm = makeForm();
+const postResetField = postResetForm.add(makeInput("text", "Seed", "Seed"));
+fireDoc("focusin", { target: postResetField, isTrusted: true });
+postResetField.value = "Before reset";
+fireDoc("input", { target: postResetField, isTrusted: true });
+fireDoc("reset", { target: postResetForm, isTrusted: true, defaultPrevented: false });
+postResetField.value = "Seed";
+postResetField.value = "Post reset draft";
+fireDoc("input", { target: postResetField, isTrusted: true });
+postResetField.defaultValue = "Post reset draft";
+flushTimers();
+seen.deferredResetPreservesPostResetEdit = posted[posted.length - 1];
+postResetField.value = "Seed";
+fireDoc("input", { target: postResetField, isTrusted: true });
+seen.deferredResetPostEditClearsOnRevert = posted[posted.length - 1];
+
 seen.onlyBooleansPosted = posted.every((entry) => entry === "typedText:1" || entry === "typedText:0");
 console.log(JSON.stringify(seen));
 """.trimIndent()
@@ -863,5 +993,31 @@ console.log(JSON.stringify(seen));
         assertEquals("typedText:0", seen.getString("selectSingleClearsOnReset"))
         assertEquals("typedText:1", seen.getString("selectMultiStaysDirtyAfterDefaultSync"))
         assertEquals("typedText:0", seen.getString("selectMultiClearsOnReset"))
+    }
+
+    @Test
+    fun crossFormResetAndReconnectWithoutFocusPreserveProtection() {
+        assertEquals("typedText:1", seen.getString("crossFormResetKeepsNestedDirty"))
+        assertEquals("typedText:0", seen.getString("crossFormNestedClearsOnRevert"))
+        assertEquals("typedText:0", seen.getString("reconnectWhileDetached"))
+        assertTrue(seen.getBoolean("reconnectObserverActiveWhileDetached"))
+        assertEquals("typedText:1", seen.getString("reconnectViaObserver"))
+        assertFalse(seen.getBoolean("reconnectObserverActiveAfterReconnect"))
+        assertEquals("typedText:0", seen.getString("reconnectWhileDetachedSecond"))
+        assertEquals("typedText:1", seen.getString("reconnectViaVisibility"))
+        assertEquals("typedText:0", seen.getString("reconnectWhileDetachedThird"))
+        assertEquals("typedText:1", seen.getString("reconnectViaRefresh"))
+        assertEquals("typedText:0", seen.getString("reconnectClearsOnRevert"))
+    }
+
+    @Test
+    fun syntheticAndDeferredResetsHonorOwnershipAndPostResetEdits() {
+        assertEquals("typedText:1", seen.getString("syntheticNonCancelableKeepsDirty"))
+        assertEquals("typedText:1", seen.getString("syntheticUnchangedKeepsDirty"))
+        assertEquals("typedText:0", seen.getString("realUntrustedResetClears"))
+        assertEquals("typedText:1", seen.getString("realUntrustedResetRebases"))
+        assertEquals("typedText:1", seen.getString("deferredResetIgnoresMovedControl"))
+        assertEquals("typedText:1", seen.getString("deferredResetPreservesPostResetEdit"))
+        assertEquals("typedText:0", seen.getString("deferredResetPostEditClearsOnRevert"))
     }
 }

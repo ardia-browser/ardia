@@ -504,8 +504,33 @@ class PageMediaDocumentTest {
         val staleFrame = restoredFrames[0]
         val staleDoc = docId(1)
         var inspectedScripts = browser.scripts.size
-        var promotedNonce1: String? = null
         repeat(40) {
+            if (!browser.document.admits(staleFrame)) return@repeat
+            browser.advance()
+            val newScripts = browser.scripts.subList(inspectedScripts, browser.scripts.size)
+            inspectedScripts = browser.scripts.size
+            for (script in newScripts) {
+                for (match in relayPattern.findAll(script)) {
+                    val doc = match.groupValues[1]
+                    val nonce = match.groupValues[2]
+                    if (doc != staleDoc && nonce.isNotEmpty()) {
+                        docToFrame[doc]?.let { browser.proveFrame(it, nonce) }
+                    }
+                }
+            }
+        }
+
+        assertFalse(browser.document.admits(staleFrame))
+        assertFalse(browser.posted.contains(pendingFirst to "ardiaMediaDocument:rejoin"))
+        assertFalse(latestNonces().containsKey(pendingDoc1))
+        assertFalse(browser.document.admits(pendingFirst))
+
+        val scriptsBeforeGone1 = browser.scripts.size
+        browser.document.heard(top, true, "ardiaMediaDocument:gone:$staleDoc")
+        assertTrue(browser.posted.contains(pendingFirst to "ardiaMediaDocument:rejoin"))
+        assertFalse(browser.scripts.drop(scriptsBeforeGone1).any { it.contains("__ardiaRelayMediaDocument?.('$pendingDoc1',") })
+        var promotedNonce1: String? = null
+        repeat(20) {
             if (promotedNonce1 != null) return@repeat
             browser.advance()
             val newScripts = browser.scripts.subList(inspectedScripts, browser.scripts.size)
@@ -523,8 +548,6 @@ class PageMediaDocumentTest {
             }
         }
 
-        assertFalse(browser.document.admits(staleFrame))
-        assertTrue(browser.posted.contains(pendingFirst to "ardiaMediaDocument:rejoin"))
         assertTrue(promotedNonce1 != null)
         browser.proveFrame(pendingFirst, checkNotNull(promotedNonce1))
         assertTrue(browser.document.admits(pendingFirst))
@@ -950,5 +973,212 @@ class PageMediaDocumentTest {
         assertFalse(result.getBoolean("answeredWhileBlocked"))
         assertTrue(result.getBoolean("answeredAfterRejoin"))
         assertEquals(0, result.getInt("extraRequestsAfterRefresh"))
+    }
+
+    @Test
+    fun fullRegistryLiveExpiredFrameAndQueuedCandidateBothAdmitWhenRoomOpens() {
+        val driver = """
+            const vm = require("node:vm");
+            const readline = require("node:readline");
+            const { webcrypto } = require("node:crypto");
+            const script = process.argv[1];
+            const messages = [];
+            const root = {};
+            root.top = root;
+            const bridges = new Map();
+            const children = new Map();
+            class Target {
+              addEventListener(name, listener) {
+                (this.events ??= {})[name] = listener;
+              }
+            }
+            class Observer {
+              observe() {}
+            }
+            function run(win, label) {
+              const bridge = new Target();
+              bridge.postMessage = (data) => messages.push({ label, isMain: label === "top", data });
+              bridges.set(label, bridge);
+              const ctx = vm.createContext({
+                window: win, ardiaPage: bridge, EventTarget: Target, MutationObserver: Observer,
+                document: {}, crypto: webcrypto, setTimeout: () => 1, clearTimeout: () => {}
+              });
+              vm.runInContext(script, ctx);
+              return ctx;
+            }
+            const topCtx = run(root, "top");
+            function attach(label) {
+              const frame = { top: root, closed: false };
+              const parent = {
+                postMessage(data) {
+                  root.events.message({ data, source: frame, isTrusted: true });
+                }
+              };
+              const child = { top: parent };
+              frame.postMessage = (data) => child.events.message({ data, source: parent, isTrusted: true });
+              run(child, label);
+              children.set(label, child);
+            }
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            rl.on("line", (line) => {
+              const cmd = JSON.parse(line);
+              if (cmd.op === "quit") {
+                rl.close();
+                process.exit(0);
+              }
+              if (cmd.op === "attach") {
+                attach(cmd.label);
+              } else if (cmd.op === "eval") {
+                vm.runInContext(cmd.code, topCtx);
+              } else if (cmd.op === "bridge") {
+                bridges.get(cmd.label)?.events?.message?.({ data: cmd.data });
+              } else if (cmd.op === "pagehide") {
+                children.get(cmd.label)?.events?.pagehide?.();
+              }
+              const batch = messages.splice(0, messages.length);
+              process.stdout.write(JSON.stringify(batch) + "\n");
+            });
+        """.trimIndent()
+        val process = ProcessBuilder("node", "-e", driver, PageMediaDocument.script)
+            .redirectErrorStream(true).start()
+        try {
+            val writer = process.outputStream.bufferedWriter()
+            val reader = process.inputStream.bufferedReader()
+            val browser = Browser()
+            val replies = HashMap<String, Any>()
+            val replyLabels = java.util.IdentityHashMap<Any, String>()
+            fun replyOf(label: String): Any = replies.getOrPut(label) {
+                Any().also { replyLabels[it] = label }
+            }
+            var evalCursor = 0
+            var postCursor = 0
+            var dropF0Answers = false
+            var sawReplaced = false
+            val seenGone = mutableListOf<String>()
+
+            fun rpc(payload: JSONObject): List<Triple<String, Boolean, String>> {
+                writer.write(payload.toString())
+                writer.newLine()
+                writer.flush()
+                val line = reader.readLine() ?: error("node driver terminated unexpectedly")
+                val arr = org.json.JSONArray(line)
+                return List(arr.length()) { index ->
+                    val row = arr.getJSONObject(index)
+                    Triple(row.getString("label"), row.getBoolean("isMain"), row.getString("data"))
+                }
+            }
+
+            fun deliver(events: List<Triple<String, Boolean, String>>) {
+                for ((label, isMain, data) in events) {
+                    if (isMain && data.startsWith("ardiaMediaDocument:replaced:")) sawReplaced = true
+                    if (isMain && data.startsWith("ardiaMediaDocument:gone:")) seenGone += data
+                    if (dropF0Answers && label == "f0" && data.startsWith("ardiaMediaDocument:frame:")) continue
+                    browser.document.heard(replyOf(label), isMain, data)
+                }
+            }
+
+            fun drainSideEffects() {
+                var guard = 0
+                while (evalCursor < browser.scripts.size || postCursor < browser.posted.size) {
+                    check(guard++ < 200) { "excessive side-effect rounds" }
+                    while (postCursor < browser.posted.size) {
+                        val (target, msg) = browser.posted[postCursor++]
+                        val label = checkNotNull(replyLabels[target])
+                        deliver(rpc(JSONObject().put("op", "bridge").put("label", label).put("data", msg)))
+                    }
+                    while (evalCursor < browser.scripts.size) {
+                        val code = browser.scripts[evalCursor++]
+                        deliver(rpc(JSONObject().put("op", "eval").put("code", code)))
+                    }
+                }
+            }
+
+            browser.start()
+            browser.document.committed()
+            drainSideEffects()
+            assertTrue(browser.document.admits(replyOf("top")))
+
+            val initialLabels = List(PageMediaDocument.MAX_FRAMES) { "f$it" }
+            for (label in initialLabels) {
+                deliver(rpc(JSONObject().put("op", "attach").put("label", label)))
+                drainSideEffects()
+            }
+            repeat(PageMediaDocument.MAX_FRAMES / PageMediaDocument.BATCH_SIZE + 10) {
+                if (initialLabels.all { browser.document.admits(replyOf(it)) }) return@repeat
+                browser.advance()
+                drainSideEffects()
+            }
+            assertTrue(initialLabels.all { browser.document.admits(replyOf(it)) })
+
+            browser.start()
+            deliver(rpc(JSONObject().put("op", "attach").put("label", "overflow")))
+            drainSideEffects()
+            dropF0Answers = true
+            browser.stop()
+            drainSideEffects()
+            assertFalse(browser.document.admits(replyOf("overflow")))
+
+            repeat(60) {
+                if (!browser.document.admits(replyOf("f0"))) return@repeat
+                browser.advance()
+                drainSideEffects()
+            }
+            assertFalse(browser.document.admits(replyOf("f0")))
+            assertTrue(sawReplaced)
+            assertTrue(seenGone.isEmpty())
+            assertFalse(browser.document.admits(replyOf("overflow")))
+
+            dropF0Answers = false
+            repeat(30) {
+                if (browser.document.admits(replyOf("f0"))) return@repeat
+                browser.advance()
+                drainSideEffects()
+            }
+            assertTrue(browser.document.admits(replyOf("f0")))
+            assertFalse(browser.document.admits(replyOf("overflow")))
+
+            browser.document.heard(replyOf("f0"), false, "typedText:1")
+            repeat(10) {
+                if (browser.typedText.hasTypedText) return@repeat
+                browser.advance()
+                drainSideEffects()
+            }
+            assertTrue(browser.typedText.hasTypedText)
+            browser.document.heard(replyOf("f0"), false, "typedText:0")
+            repeat(10) {
+                if (!browser.typedText.hasTypedText) return@repeat
+                browser.advance()
+                drainSideEffects()
+            }
+            assertFalse(browser.typedText.hasTypedText)
+
+            deliver(rpc(JSONObject().put("op", "pagehide").put("label", "f1")))
+            drainSideEffects()
+            assertFalse(browser.document.admits(replyOf("f1")))
+            assertEquals(1, seenGone.size)
+            repeat(30) {
+                if (browser.document.admits(replyOf("overflow"))) return@repeat
+                browser.advance()
+                drainSideEffects()
+            }
+            assertTrue(browser.document.admits(replyOf("f0")))
+            assertTrue(browser.document.admits(replyOf("overflow")))
+
+            browser.document.heard(replyOf("overflow"), false, "typedText:1")
+            repeat(10) {
+                if (browser.typedText.hasTypedText) return@repeat
+                browser.advance()
+                drainSideEffects()
+            }
+            assertTrue(browser.typedText.hasTypedText)
+
+            writer.write(JSONObject().put("op", "quit").toString())
+            writer.newLine()
+            writer.flush()
+            assertTrue("node driver exited cleanly", process.waitFor(10, TimeUnit.SECONDS))
+            assertEquals(0, process.exitValue())
+        } finally {
+            process.destroyForcibly()
+        }
     }
 }

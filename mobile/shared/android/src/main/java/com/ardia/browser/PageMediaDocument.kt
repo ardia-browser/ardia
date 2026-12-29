@@ -144,6 +144,13 @@ internal class PageMediaDocument<R : Any>(
                 val doc = data.removePrefix(GONE)
                 pendingJoins.entries.removeAll { it.value == doc }
                 documents[doc]?.let(::forget)
+                promotePendingJoins()
+                return
+            }
+            if (main === reply && data.startsWith(REPLACED)) {
+                val doc = data.removePrefix(REPLACED)
+                pendingJoins.entries.removeAll { it.value == doc }
+                documents[doc]?.let(::forget)
                 return
             }
             val nonce = mainProbe?.nonce ?: return
@@ -188,9 +195,9 @@ internal class PageMediaDocument<R : Any>(
             }
             return
         }
-        if (!DOCUMENT_ID.matches(document) || document in documents || frames.size >= MAX_FRAMES) return
+        if (!DOCUMENT_ID.matches(document) || document in documents || (reply !in frames && frames.size >= MAX_FRAMES)) return
         if (!joins.allows(reply, clock())) return
-        forget(reply, promote = false)
+        forget(reply)
         val frame = Frame(document)
         frames[reply] = frame
         documents[document] = reply
@@ -198,11 +205,10 @@ internal class PageMediaDocument<R : Any>(
         if (main != null) probeFrame(frame, if (rejoin) BATCH_MILLIS else 0L)
     }
 
-    private fun forget(reply: R, promote: Boolean = true) {
+    private fun forget(reply: R) {
         val frame = frames.remove(reply) ?: return
         documents.remove(frame.document)
         if (frame.admitted) retire(reply)
-        if (promote && committed && main != null) promotePendingJoins()
     }
 
     private fun promotePendingJoins() {
@@ -267,6 +273,7 @@ internal class PageMediaDocument<R : Any>(
         private const val JOIN = PREFIX + "join:"
         private const val LEAVE = PREFIX + "leave:"
         private const val GONE = PREFIX + "gone:"
+        private const val REPLACED = PREFIX + "replaced:"
         private const val FRAME_ANSWER = PREFIX + "frame:"
         private const val FRAME_REQUEST = PREFIX + "request:"
         private const val FRAME_PROBE = PREFIX + "probe:"
@@ -312,7 +319,13 @@ internal class PageMediaDocument<R : Any>(
         if (!/^[a-f0-9]{32}$/.test(id)) return;
         const previous = frames.get(frame);
         if (previous === id || documents.has(id)) return;
-        if (previous) retire(frame, previous);
+        if (previous) {
+          documents.delete(previous);
+          frames.set(frame, id);
+          documents.set(id, frame);
+          post("$REPLACED" + previous);
+          return;
+        }
         if (frames.size >= $MAX_FRAMES) return;
         frames.set(frame, id);
         documents.set(id, frame);

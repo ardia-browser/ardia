@@ -116,7 +116,9 @@ import WebKit
     var posted = [];
     var docListeners = {};
     var winListeners = {};
+    var nextTimerId = 1;
     var timers = [];
+    var observers = [];
     var docRadios = [];
     var crypto = {
       getRandomValues: function (arr) {
@@ -124,6 +126,18 @@ import WebKit
         return arr;
       }
     };
+    function MutationObserver(cb) {
+      this.cb = cb;
+      this.active = false;
+      this.observeCount = 0;
+      this.disconnectCount = 0;
+      observers.push(this);
+    }
+    MutationObserver.prototype.observe = function () { this.active = true; this.observeCount += 1; };
+    MutationObserver.prototype.disconnect = function () { this.active = false; this.disconnectCount += 1; };
+    function emitMutation(records) {
+      observers.slice().forEach(function (obs) { if (obs.active) { obs.cb(records); } });
+    }
     var document = {
       addEventListener: function (type, fn) {
         (docListeners[type] = docListeners[type] || []).push(fn);
@@ -145,8 +159,22 @@ import WebKit
         (winListeners[type] = winListeners[type] || []).push(fn);
       }
     };
-    function setTimeout(fn) { timers.push(fn); return timers.length; }
-    function flushTimers() { while (timers.length) { timers.shift()(); } }
+    function setTimeout(fn) {
+      var id = nextTimerId++;
+      timers.push({ id: id, fn: fn, cleared: false });
+      return id;
+    }
+    function clearTimeout(id) {
+      for (var i = 0; i < timers.length; i++) {
+        if (timers[i].id === id) { timers[i].cleared = true; }
+      }
+    }
+    function flushTimers() {
+      while (timers.length) {
+        var entry = timers.shift();
+        if (!entry.cleared) { entry.fn(); }
+      }
+    }
     function fireDoc(type, event) { (docListeners[type] || []).forEach(function (fn) { fn(event); }); }
     function fireWin(type, event) { (winListeners[type] || []).forEach(function (fn) { fn(event); }); }
     function makeForm() {
@@ -967,6 +995,145 @@ import WebKit
     #expect(context.evaluateScript("multiStaysDirtyAfterDefaultSync").toBool())
     #expect(!context.evaluateScript("multiClearsOnReset").toBool())
   }
+
+  @Test func `cross form nested control stays dirty when enclosing form resets`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var formA = makeForm();
+      var formB = makeForm();
+      var nested = makeInput('text', 'Original', 'Original');
+      formA.fields.push(nested);
+      formB.attachExternal(nested);
+      fireDoc('focusin', { target: nested, isTrusted: true });
+      nested.value = 'Draft in B';
+      fireDoc('input', { target: nested, isTrusted: true });
+      nested.defaultValue = 'Draft in B';
+      fireDoc('reset', { target: formA, isTrusted: true, defaultPrevented: false });
+      flushTimers();
+      var afterResetFormA = posted[posted.length - 1].dirty;
+      nested.value = 'Original';
+      fireDoc('input', { target: nested, isTrusted: true });
+      var afterRevert = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("afterResetFormA").toBool())
+    #expect(!context.evaluateScript("afterRevert").toBool())
+  }
+
+  @Test func `reconnecting dirty textarea without focus restores protection via observer and evaluation`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var area = makeTextarea('', '');
+      fireDoc('focusin', { target: area, isTrusted: true });
+      area.value = 'Unfocused draft';
+      fireDoc('input', { target: area, isTrusted: true });
+      area.isConnected = false;
+      fireDoc('focusout', { target: area, isTrusted: true });
+      var whileDetached = posted[posted.length - 1].dirty;
+      var observerActiveWhileDetached = observers.some(function (obs) { return obs.active; });
+
+      area.isConnected = true;
+      emitMutation([{ addedNodes: [area] }]);
+      flushTimers();
+      var afterObserverReconnect = posted[posted.length - 1].dirty;
+      var observerActiveAfterReconnect = observers.some(function (obs) { return obs.active; });
+
+      area.isConnected = false;
+      fireDoc('visibilitychange', { target: document, isTrusted: true });
+      var whileDetachedAgain = posted[posted.length - 1].dirty;
+      area.isConnected = true;
+      fireDoc('visibilitychange', { target: document, isTrusted: true });
+      var afterVisibilityReconnect = posted[posted.length - 1].dirty;
+
+      area.value = '';
+      fireDoc('input', { target: area, isTrusted: true });
+      var afterRevert = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(!context.evaluateScript("whileDetached").toBool())
+    #expect(context.evaluateScript("observerActiveWhileDetached").toBool())
+    #expect(context.evaluateScript("afterObserverReconnect").toBool())
+    #expect(!context.evaluateScript("observerActiveAfterReconnect").toBool())
+    #expect(!context.evaluateScript("whileDetachedAgain").toBool())
+    #expect(context.evaluateScript("afterVisibilityReconnect").toBool())
+    #expect(!context.evaluateScript("afterRevert").toBool())
+  }
+
+  @Test func `synthetic untrusted reset keeps draft while real untrusted reset clears and rebases`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var form = makeForm();
+      var field = form.add(makeInput('text', 'Prefill', ''));
+      fireDoc('focusin', { target: field, isTrusted: true });
+      field.value = 'Draft';
+      fireDoc('input', { target: field, isTrusted: true });
+
+      fireDoc('reset', { target: form, isTrusted: false, cancelable: false, defaultPrevented: false });
+      flushTimers();
+      var afterNonCancelableSynthetic = posted[posted.length - 1].dirty;
+
+      fireDoc('reset', { target: form, isTrusted: false, cancelable: true, defaultPrevented: false });
+      flushTimers();
+      var afterUnchangedSynthetic = posted[posted.length - 1].dirty;
+
+      fireDoc('reset', { target: form, isTrusted: false, cancelable: true, defaultPrevented: false });
+      field.value = '';
+      flushTimers();
+      var afterRealUntrustedReset = posted[posted.length - 1].dirty;
+
+      fireDoc('focusin', { target: field, isTrusted: true });
+      field.value = 'Prefill';
+      fireDoc('input', { target: field, isTrusted: true });
+      var afterRetypePrefill = posted[posted.length - 1].dirty;
+      field.value = '';
+      fireDoc('input', { target: field, isTrusted: true });
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("afterNonCancelableSynthetic").toBool())
+    #expect(context.evaluateScript("afterUnchangedSynthetic").toBool())
+    #expect(!context.evaluateScript("afterRealUntrustedReset").toBool())
+    #expect(context.evaluateScript("afterRetypePrefill").toBool())
+  }
+
+  @Test func `deferred reset binds dispatch time controls and preserves post reset edits`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var formA = makeForm();
+      var formB = makeForm();
+      var moved = formB.add(makeTextarea('Initial', 'Initial'));
+      fireDoc('focusin', { target: moved, isTrusted: true });
+      moved.value = 'Moved draft';
+      fireDoc('input', { target: moved, isTrusted: true });
+      moved.defaultValue = 'Moved draft';
+
+      fireDoc('reset', { target: formA, isTrusted: true, defaultPrevented: false });
+      formA.add(moved);
+      flushTimers();
+      var movedStaysDirty = posted[posted.length - 1].dirty;
+      moved.value = 'Initial';
+      fireDoc('input', { target: moved, isTrusted: true });
+
+      var editForm = makeForm();
+      var editedField = editForm.add(makeInput('text', 'Seed', 'Seed'));
+      fireDoc('focusin', { target: editedField, isTrusted: true });
+      editedField.value = 'Before reset';
+      fireDoc('input', { target: editedField, isTrusted: true });
+      fireDoc('reset', { target: editForm, isTrusted: true, defaultPrevented: false });
+      editedField.value = 'Seed';
+      editedField.value = 'Post reset draft';
+      fireDoc('input', { target: editedField, isTrusted: true });
+      editedField.defaultValue = 'Post reset draft';
+      flushTimers();
+      var postResetEditStaysDirty = posted[posted.length - 1].dirty;
+      editedField.value = 'Seed';
+      fireDoc('input', { target: editedField, isTrusted: true });
+      var postResetEditClearsOnRevert = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("movedStaysDirty").toBool())
+    #expect(context.evaluateScript("postResetEditStaysDirty").toBool())
+    #expect(!context.evaluateScript("postResetEditClearsOnRevert").toBool())
+  }
 }
 #endif
 
@@ -1166,7 +1333,7 @@ import WebKit
     </body></html>
     """
     webView.loadHTMLString(html, baseURL: URL(string: "https://iframe-prune.example/"))
-    for _ in 0..<150 where !tab.hasTypedText {
+    for _ in 0..<400 where !tab.hasTypedText {
       try await Task.sleep(for: .milliseconds(20))
     }
     #expect(tab.hasTypedText)

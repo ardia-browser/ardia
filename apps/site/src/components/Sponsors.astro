@@ -261,6 +261,9 @@ const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
     font-size: var(--t-small);
   }
   .support .donors:has(.names[hidden]) {
+    visibility: hidden;
+  }
+  .support .empty {
     display: none;
   }
   .community {
@@ -275,7 +278,7 @@ const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
   .community > .support {
     display: grid;
     padding-bottom: var(--ardia-space-small);
-    grid-template-rows: minmax(9rem, 1fr) auto auto auto 4.75rem;
+    grid-template-rows: minmax(9rem, 1fr) repeat(4, auto);
     grid-template-columns: minmax(0, 1fr);
   }
   .companies + .support {
@@ -350,16 +353,15 @@ const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
     margin-top: var(--ardia-space-page);
   }
   .support .donors {
-    grid-row: 5;
     margin-top: var(--ardia-space-medium);
-    contain: size;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: auto minmax(calc(1lh + var(--ardia-space-section)), auto);
   }
   .support .names {
     margin-top: var(--ardia-space-hairline);
     padding-bottom: var(--ardia-space-tight);
     flex-wrap: nowrap;
+    align-items: start;
     overflow-x: auto;
     scrollbar-width: thin;
   }
@@ -375,6 +377,8 @@ const heartDots = [2, 1, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 2].flatMap((top, x) =>
   }
   .donors > .label {
     display: flex;
+    gap: var(--ardia-space-tight);
+    flex-wrap: wrap;
     justify-content: space-between;
     color: var(--ink-2);
   }

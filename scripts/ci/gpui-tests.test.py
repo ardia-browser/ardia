@@ -2367,12 +2367,15 @@ class RunnerTest(unittest.TestCase):
         source = (gpui.REPO / "crates/ardia-app/tests/integration/translate_waits.rs").read_text()
         names = [f"translate::waits::{name}" for name in re.findall(r"#\[test\]\s+fn (\w+)", source)]
         parts = [name for name in names if gpui.is_singleton_libtest(name)]
-        self.assertEqual(len(parts), 4)
+        self.assertEqual(
+            {name.rpartition("_part_")[2]: gpui.libtest_test_weight(name) for name in parts},
+            {"one": 400, "two": 540, "three": 480, "four": 380},
+        )
         self.assertEqual(
             [name for name in names if name not in parts],
             ["translate::waits::the_four_parts_take_every_second_step_exactly_once"],
         )
-        ordinary = [f"sidebar::fast_{i}" for i in range(400)]
+        ordinary = [f"sidebar::fast_{i}" for i in range(800)]
         standard = [("ardia-app", "integration", ("test",), Path("integration"), self.scratch)]
         with patch.object(gpui, "list_libtests", side_effect=[[], [*ordinary, *names]]), \
                 patch.object(gpui, "manifest_custom_harnesses", return_value=[]):

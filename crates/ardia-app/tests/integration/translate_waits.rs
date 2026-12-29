@@ -331,6 +331,7 @@ fn explore<P: Fn(u64)>(h: &Harness, pass: &P, steps: &mut Vec<Step>, tried: &mut
 fn explore_second_steps(seconds: &[Step]) -> usize {
     let mut tried = 0;
     for second in seconds {
+        let _scope = ardia_app::control_scope::ControlScope::isolated();
         let h = Harness::new(false);
         let pass = h.hold_clock();
         h.model.holds_answers.store(true, Ordering::SeqCst);

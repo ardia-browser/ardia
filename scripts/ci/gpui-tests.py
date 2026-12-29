@@ -248,8 +248,12 @@ LIBTEST_WAITING_TESTS = (
 )
 LIBTEST_SINGLETON_WEIGHTS = (
     ("stateright_adapters::model::pinned_peers", 630),
+    ("translate::waits::no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_two", 540),
+    ("translate::waits::no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_three", 480),
     ("tests::closed_tab_page_focus::no_control_on_an_internal_page_", 410),
+    ("translate::waits::no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_one", 400),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 380),
+    ("translate::waits::no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_four", 380),
     ("tests::top_apps_boundary::a_row_swept_across_", 370),
     ("shutdown_exit::a_", 350),
     ("shutdown_exit::stalled_sync_", 350),
@@ -269,7 +273,6 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_", 210),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_outer_folds_with_the_active_tab_", 210),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_inner_folds_in_the_sidebar", 210),
-    ("translate::waits::no_order_of_events_starts_a_translation_nobody_waits_for_or_loses_one_somebody_does_part_", 200),
     ("tests::config_matrix::a_motion_case_never_runs_", 200),
     ("fast::tests::layers_oracle::accessibility_trees_built_through_scroll_layers_", 200),
     (CONTROL_WRITE_ORDERINGS, 190),

@@ -305,10 +305,10 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
                 .into_any_element()
         }
         _ => {
-            let glyph = if incognito(c) {
-                Icon::Incognito
+            let (glyph, side) = if incognito(c) {
+                (Icon::Incognito, Icon::Incognito.beside(field_font(variant)))
             } else {
-                Icon::Search
+                (Icon::Search, LEADING_ICON)
             };
             let tint = if variant.hero() {
                 c.p.text_secondary
@@ -316,7 +316,7 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
                 c.p.text
             };
             slot.h(px(ROW_ICON_BOX))
-                .child(icon(glyph, LEADING_ICON, tint))
+                .child(icon(glyph, side, tint))
                 .into_any_element()
         }
     }

@@ -246,6 +246,22 @@ class FilterListsTest {
     }
 
     @Test
+    fun easyPrivacyLetsHotstarSaveWatchHistory() {
+        val rules = "||bifrost-api.hotstar.com^\n||logs.hotstar.com^\n||hotstar.com/v1/track"
+        val page = "https://www.hotstar.com/in/shows/1"
+        val heartbeat = "https://bifrost-api.hotstar.com/v2/heartbeat"
+        val engine = FilterEngine.build(listOf(EngineSource(FilterParser.parse(rules, "easyprivacy"), BlockingCategory.TRACKERS)))
+        assertTrue(engineOf(rules).blocks(heartbeat, page, type = RequestType.XHR))
+        assertFalse(engine.blocks(heartbeat, page, type = RequestType.XHR))
+        assertTrue(engine.blocks(heartbeat, "https://example.org/", type = RequestType.XHR))
+        val narrower = FilterParser.parse("||bifrost-api.hotstar.com/v2/heartbeat^", "easyprivacy")
+        assertFalse(FilterEngine.build(listOf(EngineSource(narrower, BlockingCategory.TRACKERS))).blocks(heartbeat, page, type = RequestType.XHR))
+        assertTrue(engine.blocks(heartbeat, null, type = RequestType.XHR))
+        assertTrue(engine.blocks("https://logs.hotstar.com/event", page, type = RequestType.XHR))
+        assertTrue(engine.blocks("https://www.hotstar.com/v1/track", page, type = RequestType.XHR))
+    }
+
+    @Test
     fun launchReadsTheCompiledCacheInsteadOfParsing() = runBlocking {
         Fixture(FilterListCatalog("test", listOf(Fixture.entry("easylist"), Fixture.entry("easyprivacy", group = "privacy")))).use { fixture ->
             fixture.downloader.serve("https://lists.test/easylist.txt", resource("easylist-sample.txt"))

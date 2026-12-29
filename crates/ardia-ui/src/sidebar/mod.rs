@@ -468,7 +468,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                             c.p,
                         ))
                         .child(crate::primitives::icons::icon(
-                            Icon::Incognito,
+                            Icon::Eyeglasses,
                             12.,
                             p.text_secondary,
                         )),

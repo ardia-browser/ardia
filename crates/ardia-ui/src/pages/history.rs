@@ -999,7 +999,7 @@ fn native_row_menu(count: usize) -> Vec<NativeMenuItem> {
             NativeMenuItem::new(
                 "openAllIncognito",
                 format!("Open {count} in Incognito Window"),
-                "eyeglasses",
+                "ardia.eyes",
             ),
             NativeMenuItem::separator(),
             NativeMenuItem::new("copy", format!("Copy {count} Links"), "link"),
@@ -1022,7 +1022,7 @@ fn native_row_menu(count: usize) -> Vec<NativeMenuItem> {
         NativeMenuItem::new("split", "Open in Split View", "rectangle.split.2x1"),
         NativeMenuItem::new("openIn", "Open in", "macwindow").children(vec![
             NativeMenuItem::new("window", "New Window", "macwindow.badge.plus"),
-            NativeMenuItem::new("incognito", "Incognito Window", "eyeglasses"),
+            NativeMenuItem::new("incognito", "Incognito Window", "ardia.eyes"),
         ]),
         NativeMenuItem::separator(),
         NativeMenuItem::new("copy", "Copy Link", "link"),

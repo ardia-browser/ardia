@@ -349,7 +349,8 @@ pub fn collapsed_bar(
                             ))
                             .child(crate::primitives::icons::icon(
                                 crate::primitives::icons::Icon::Incognito,
-                                11.,
+                                crate::primitives::icons::Icon::Incognito
+                                    .beside(crate::primitives::tokens::type_size::caption()),
                                 ink.secondary,
                             )),
                     )

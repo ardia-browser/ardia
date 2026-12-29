@@ -968,7 +968,7 @@ pub const ROWS: &[Row] = &[
         .keys("upsell tidy suggestion don't show again card inactive tabs suggest cleaning up when tabs pile up")
         .when(When::NeverCleansUp, "Set Close unused tabs after to Never"),
     row("tabs.tidyTabs", Tabs, "Clean up", "Tidy Tabs", Toggle("tidyTabs"))
-        .explains("Groups tabs by site once you have more than six.")
+        .explains("Hover over the sidebar divider and click Tidy. It appears when you have 7 or more unpinned tabs and some can be grouped by site.")
         .keys("tidy broom organize tabs group by site clean up arc max")
         .when(When::Sidebar, ""),
     row("appearance.theme", Appearance, "Look", "Theme", CardChoice("appearance", MODES))
@@ -1679,6 +1679,7 @@ mod tests {
             ("reopen pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("unused tabs", "advanced.sleepUnusedTabsAfter"),
+            ("tidy sidebar divider", "tabs.tidyTabs"),
             ("mouse gestures", "shortcuts.mouseGestures"),
             ("mouse gesture", "shortcuts.mouseGestures"),
             ("right drag", "shortcuts.mouseGestures"),

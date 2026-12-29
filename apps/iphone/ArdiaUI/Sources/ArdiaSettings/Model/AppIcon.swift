@@ -31,8 +31,13 @@ nonisolated public struct AppIcon: Hashable, Sendable, Identifiable {
     }
   }
 
-  public var artwork: Artwork
-  public var style: Style
+  public var artwork: Artwork {
+    didSet { if artwork != oldValue { tintedID = nil } }
+  }
+  public var style: Style {
+    didSet { if style != oldValue { tintedID = nil } }
+  }
+  private var tintedID: String?
 
   public init(_ artwork: Artwork, style: Style = .paint) {
     self.artwork = artwork
@@ -44,25 +49,37 @@ nonisolated public struct AppIcon: Hashable, Sendable, Identifiable {
       self = .standard
       return
     }
-    let id = alternateName.dropFirst(Self.prefix.count)
+    let id = String(alternateName.dropFirst(Self.prefix.count))
+    if Self.tintedIDs.contains(id) {
+      self = .standard
+      tintedID = id
+      return
+    }
     let minimal = id.hasSuffix(Self.minimalSuffix)
-    let artwork = Artwork(rawValue: String(minimal ? id.dropLast(Self.minimalSuffix.count) : id))
+    let artwork = Artwork(rawValue: minimal ? String(id.dropLast(Self.minimalSuffix.count)) : id)
     self = artwork.map { AppIcon($0, style: minimal ? .minimal : .paint) } ?? .standard
   }
 
   public static let standard = AppIcon(.standard)
   private static let prefix = "AppIcon-"
   private static let minimalSuffix = "-flat"
+  private static let tintedIDs = Set(
+    ["plum", "blue", "purple", "pink", "red", "orange", "yellow", "green"].flatMap {
+      ["tinted-\($0)", "tinted-\($0)-dark"]
+    }
+  )
 
   public static func choices(in style: Style) -> [AppIcon] {
     Artwork.allCases.map { AppIcon($0, style: style) }
   }
 
-  public var id: String { artwork.rawValue + (style == .minimal ? Self.minimalSuffix : "") }
+  private var previewID: String { artwork.rawValue + (style == .minimal ? Self.minimalSuffix : "") }
+
+  public var id: String { tintedID ?? previewID }
 
   public var alternateName: String? { self == .standard ? nil : Self.prefix + id }
 
-  public var previewName: String { "AppIconPreview-" + id }
+  public var previewName: String { "AppIconPreview-" + previewID }
 
   public var summary: String {
     style == .minimal ? String(localized: "\(artwork.title), \(Style.minimal.title)") : artwork.title

@@ -146,6 +146,7 @@ pub(crate) struct TabRuntime {
     pub site_visits: Option<Box<crate::webkit::site_sync::SiteVisits>>,
     pub consumed_auto_home: bool,
     pub reload_on_bind: Option<super::ReloadOnBind>,
+    pub last_renderer_recovery: Option<std::time::Instant>,
     pub launch_card: bool,
     pub closing: bool,
     pub scrolled_down: bool,

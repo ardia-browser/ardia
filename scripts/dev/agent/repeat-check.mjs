@@ -122,14 +122,15 @@ export function reader(command = []) {
     const text = stripVTControlCharacters(raw).replace(/\r$/, "");
     tail.push(text.slice(0, 1000));
     if (tail.length > LINES_SHOWN) tail.shift();
+    const inName = pending !== null;
     spec(raw, text);
-    if (!node) {
+    if (!node || (!inName && !NODE_ROW.test(raw))) {
       const [, rust, ignored] = text.match(/^test (.+?)(?: - should panic)? \.\.\. ?(ignored)?/) ?? [];
       const [, skipped] = text.match(/ \.\.\. ?(skipped)?/) ?? [];
       const unittest = text.includes(" ... ") && (text.match(/^\w+ \([\w.]+\)/)?.[0] ?? last.match(/^\w+ \([\w.]+\)$/)?.[0]);
       const [, pytest, outcome] = text.match(/^(.+?::.+?) (PASSED|FAILED|ERROR|XPASS|XFAIL|SKIPPED)(?: \(.*\))?(?: +\[ *\d+%\])?$/) ?? [];
       const name = rust ?? (unittest || pytest);
-      if (name) record([name], ignored || (unittest && skipped) || outcome === "SKIPPED");
+      if (name) record([name], ignored || (unittest && skipped) || outcome === "SKIPPED", node ? " (outside Node)" : "");
     }
     framework ||= /^running \d+ tests?$|^Ran \d+ tests? in |^TAP version \d+$|^ℹ tests \d+$|^=+ .*\b(passed|failed|errors?|no tests ran)\b.* in [\d.]+s/.test(text);
     none ||= /^running 0 tests$|^(ℹ|#) tests 0$|^Ran 0 tests in |^=+ (no tests ran|\d+ deselected) in /.test(text);

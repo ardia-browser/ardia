@@ -312,6 +312,23 @@ test("wrapped Node runs require complete names, matching suites and totals", () 
   assert.deepEqual(tests("running 1 test\n✔ race (1ms)\nℹ tests 1\nℹ suites 0\nℹ start of coverage report\nℹ end of coverage report"), identities(["race"]));
 });
 
+test("tests another framework names after Node's stay in the comparison", () => {
+  const run = (output) => ({ ended: true, program: "bash", ...read(`✔ control (1ms)\nℹ tests 1\nℹ suites 0\n${output}`, { command: ["npm", "test"] }) });
+  for (const [name, ran, skipped] of [
+    ["test_race (m.C.test_race)", "test_race (m.C.test_race) ... FAIL", "test_race (m.C.test_race) ... skipped 'no'"],
+    ["a.py::test_race", "a.py::test_race FAILED [100%]", "a.py::test_race SKIPPED [100%]"],
+    ["race", "test race ... FAILED", "test race ... ignored"],
+  ]) {
+    assert.deepEqual(run(ran).tests, [id(["control"]), id([name], 1, " (outside Node)")].sort());
+    assert.equal(notTheSame([run(ran)], [run(ran)]), "");
+    assert.equal(notTheSame([run(ran)], [run(skipped)]), `with the change this didn't run: ${name} (outside Node)`);
+  }
+  const other = (output) => ({ ended: true, program: "bash", ...read(output) });
+  assert.match(notTheSame([run("test race ... FAILED")], [other("✔ control (1ms)\n✔ race (1ms)\nℹ tests 2\nℹ suites 0")]), /this didn't run: race/, "a Node test can't stand in for a Rust one");
+  const named = "✖ a::b PASSED (1ms)";
+  assert.deepEqual(read(`${named}\nℹ tests 1\nℹ suites 0\n✖ failing tests:\n${named}`).tests, [id(["a::b PASSED"])]);
+});
+
 test("an empty suite cannot stand in for a passing test", () => {
   const run = (a, b) => ({ ended: true, program: "node", ...read(`✔ ${a} (1ms)\n✔ ${b} (1ms)\nℹ tests 1\nℹ suites 1`) });
   assert.match(notTheSame([run("suite", "race")], [run("race", "suite")]), /empty suites/);
@@ -380,6 +397,21 @@ test("Python counts as proof only when its output names the tests", () => {
   assert.match(said, /repeat before: {3}6x AssertionError: True is not false/);
   const setup = { "case_test.py": 'import unittest\nold = "old" in open("state.mjs").read()\nclass T(unittest.TestCase):\n    def setUp(self):\n        __import__("no_such_module" if old else "json")\n    def test_race(self):\n        pass\n' };
   assert.match(check(checkout("old", "new", setup), [6, 3, 0], [python, "-m", "unittest", "-v", "case_test"]).said, /NOT PROVEN: without the change the code doesn't load: ModuleNotFoundError: No module named 'no_such_module'/);
+});
+
+test("skipping a Python test cannot prove a fix behind a passing Node test", () => {
+  const python = process.platform === "win32" ? "python" : "python3";
+  const files = {
+    "control.test.mjs": 'import test from "node:test"; test("control", () => {});',
+    "case_test.py": 'import unittest\nstate = open("state.mjs").read()\nclass T(unittest.TestCase):\n    @unittest.skipIf("skipped" in state, "no")\n    def test_race(self):\n        self.assertNotIn("old", state)\n',
+    "both.mjs": `import { spawnSync } from "node:child_process";\nfor (const [program, ...words] of [[process.execPath, "--test", "--test-reporter=spec", "control.test.mjs"], [${JSON.stringify(python)}, "-m", "unittest", "-v", "case_test"]]) process.exitCode ||= spawnSync(program, words, { stdio: "inherit" }).status;\n`,
+  };
+  const skipped = check(checkout("old", "skipped", files), [6, 1, 0], ["node", "both.mjs"]);
+  assert.equal(skipped.status, 1, skipped.said);
+  assert.match(skipped.said, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: test_race \(case_test\.T[.\w]*\) \(outside Node\)/);
+  const fixed = check(checkout("old", "new", files), [6, 1, 0], ["node", "both.mjs"]);
+  assert.equal(fixed.status, 0, fixed.said);
+  assert.match(fixed.said, /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
 });
 
 test("output of many megabytes is read to its end", () => {

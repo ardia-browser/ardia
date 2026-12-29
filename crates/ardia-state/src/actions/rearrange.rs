@@ -10,7 +10,12 @@ impl Tx<'_> {
         if from.current(self.s).as_ref() != Some(from) || !from.same_tabs(to) {
             return Err(ActionError::Invalid("the sidebar changed since then"));
         }
-        let mut groups = (*self.s.groups).clone();
+        let before = self.s.clone();
+        let mut unlisted = self.unlisted_copies(from, to);
+        self.drop_unshown(&unlisted, &before);
+        let released = self.copies_leaving(from, to, |g| g.pinned || from.pins_group(&g.id));
+        let leaving: HashSet<TabId> = released.iter().cloned().collect();
+        let mut groups = groups::leave_groups(&self.s.groups, &leaving);
         groups.retain(|_, g| g.window_id != from.window || g.profile_id != from.profile);
         for saved in &to.groups {
             let mut group = saved.clone();
@@ -44,6 +49,26 @@ impl Tx<'_> {
             }
         }
         self.reorder_window(&from.window);
+        let mirrors: HashSet<WindowId> = released
+            .iter()
+            .filter_map(|id| self.s.tabs.get(id))
+            .map(|t| t.window_id.clone())
+            .filter(|window| *window != from.window)
+            .collect();
+        for window in &mirrors {
+            self.reorder_window(window);
+        }
+        let unpinned = to.groups.iter().filter(|g| {
+            !g.pinned
+                && from.pins_group(&g.id)
+                && !g.parent_id.as_ref().is_some_and(|p| from.pins_group(p))
+        });
+        for group in unpinned {
+            self.unpin_mirrors(&before, &group.id);
+        }
+        self.keep_ungrouped_tabs(&from.window, &released);
+        unlisted.retain(|id| self.s.tabs.get(id).is_some_and(|t| t.url.is_empty()));
+        self.with_own_keys(&unlisted);
         Ok(())
     }
 }

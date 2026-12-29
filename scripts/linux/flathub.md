@@ -121,7 +121,7 @@ Developers › Verification page) gives a token for `dev.ardia.Ardia`. It goes, 
   `https://ardia.dev/.well-known/org.flathub.VerifiedApps.txt`.
 
 Astro copies `public/` as is and `infra/site/deploy.sh` ships `dist/` whole, so nothing else is needed; check
-`infra/site/dist/.well-known/` after `infra/site/deploy.sh build`. Publishing it is a site deploy
+`infra/site/dist/html/.well-known/` after `infra/site/deploy.sh build`. Publishing it is a site deploy
 (`pnpm -C apps/site run deploy`), which needs the owner's OK. Then press Verify in the portal; the file must stay for
 as long as the app is on Flathub.
 

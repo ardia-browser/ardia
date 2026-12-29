@@ -152,7 +152,7 @@ owner's Mac ──▶ ardia.dev/_ch/ (read-only ClickHouse user)   ardia.dev/_re
 
 - **Where it runs:** `infra/telemetry/hexclave.deploy.ts` (ClickHouse, OpenTelemetry Collector, SeaweedFS; all
   private, images pinned by digest) and the routes in `infra/site/nginx.conf`. The SeaweedFS there (`ph-objects`)
-  holds replays only; Report a Problem's files are on `ardia-feedback-objects` (`infra/feedback/hexclave.deploy.ts`),
+  holds replays only; Report a Problem's files are on `ardia-feedback-objects` (`infra/site/hexclave.deploy.ts`),
   so a full replay disk can't refuse a report. Only nginx is public. It limits
   bodies (512 KB events, 2 MB replay chunks), rates per visitor (20/s events, 5/s replays), and only accepts
   OTLP logs (no traces or metrics).
@@ -191,7 +191,7 @@ owner's Mac ──▶ ardia.dev/_ch/ (read-only ClickHouse user)   ardia.dev/_re
   can't set headers, use `?ardia_key=`); keys live in `packages/core/src/ingestKeys.ts` and the map in
   `infra/site/nginx.conf`. nginx refuses an unknown key with 403 and passes the surface to the collector, which
   stores it as `ingest_key` (`app`, `cli`, `site` or `missing`). Reports from Report a Problem go through
-  `/api/feedback` to `infra/feedback` (see `spec/feedback.md`), land in `telemetry.feedback`, and keep their
+  `/api/feedback` to `apps/site/server` (see `spec/feedback.md`), land in `telemetry.feedback`, and keep their
   files in SeaweedFS under `feedback/<id>/` with no expiry, on their own service (`ardia-feedback-objects`, 10 GB;
   reports from 11-09 to 11-11 are still on `ph-objects`).
 - **Crash and diagnostics fields (opt-in, since 0.2.45-nightly.3):** every field is a count, a size, a

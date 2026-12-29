@@ -11,6 +11,15 @@ pnpm dev
 Open [localhost:4321](http://localhost:4321/). Check changes with `pnpm test`, `pnpm check` and `pnpm typecheck`.
 `pnpm build` writes static files to `dist/`. Inspect them with `pnpm preview`. `SITE_URL` sets the canonical origin.
 
+## Feedback, donations and sponsors
+
+Run `pnpm test:server` from this directory. For local feedback testing, run
+`node server/server.mjs --local .local` and point the app or CLI at `http://127.0.0.1:4319`.
+See [the feedback contract](../../spec/feedback.md) for the endpoints and storage layout.
+
+The deployment artifact in `infra/site/dist` contains separate `html/` and `server/` directories.
+Only `html/` goes into the nginx document root. The container stops if either nginx or Node exits.
+
 ## Local previews
 
 | View | URL |

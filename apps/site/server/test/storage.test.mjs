@@ -9,18 +9,11 @@ registerHooks({
   },
 });
 
-const GROUPS = {
-  telemetry: "../../telemetry/hexclave.deploy.ts",
-  feedback: "../hexclave.deploy.ts",
-  site: "../../site/hexclave.deploy.ts",
-  docs: "../../docs/hexclave.deploy.ts",
-  dashboard: "../../dashboard/hexclave.deploy.ts",
-};
-
+const infra = new URL("../../../../infra/", import.meta.url);
 const groups = {};
-for (const [name, path] of Object.entries(GROUPS)) {
+for (const name of ["telemetry", "site", "docs", "dashboard"]) {
   const referenced = [];
-  const { deploy } = await import(path);
+  const { deploy } = await import(new URL(`${name}/hexclave.deploy.ts`, infra));
   const config = deploy({
     secret: (secret) => `secret:${secret}`,
     service: (service) => ({
@@ -35,12 +28,17 @@ for (const [name, path] of Object.entries(GROUPS)) {
 }
 
 const envOf = (group, service) => groups[group].services[service].env;
-const { SERVICES } = await import("../../shared.ts");
-const feedbackEnv = envOf("feedback", SERVICES.feedback);
-const storeName = feedbackEnv.OBJECTS_HOST.replace(/^host:/, "");
-const store = Object.values(groups)
-  .map((group) => group.services[storeName])
-  .find(Boolean);
+const { SERVICES, SECRETS } = await import(new URL("shared.ts", infra));
+const feedbackEnv = envOf("site", "site");
+const store = groups.site.services[SERVICES.feedbackObjects];
+
+test("the site owns the report store and the feedback and donation endpoints", () => {
+  assert.equal(feedbackEnv.OBJECTS_HOST, `host:${SERVICES.feedbackObjects}`);
+  assert.equal(feedbackEnv.COLLECTOR_HOST, feedbackEnv.TELEMETRY_COLLECTOR_HOST);
+  assert.equal(feedbackEnv.FEEDBACK_UPLOAD_SECRET, `secret:${SECRETS.feedbackUploadSecret}`);
+  assert.equal(feedbackEnv.DONATE_STRIPE_KEY, `secret:${SECRETS.donateStripeKey}`);
+  assert.deepEqual(Object.keys(groups.site.services.site.ports), ["8080"]);
+});
 
 test("reports are stored on a service that replays are not written to", () => {
   const replayWriters = [envOf("site", "site").TELEMETRY_OBJECTS_HOST, envOf("dashboard", "dashboard").REPLAYS_HOST];
@@ -50,7 +48,7 @@ test("reports are stored on a service that replays are not written to", () => {
 });
 
 test("the report store keeps reports without expiry and cannot outgrow its disk", () => {
-  assert.ok(store, `no deployment group defines the report store ${storeName}`);
+  assert.ok(store, "the site deployment defines the report store");
   const volumes = Object.values(store.persistentVolumes);
   assert.equal(volumes.length, 1, "the report store has one volume");
   assert.ok(!/-ttl\b/.test(store.startCommand), "reports are kept with no expiry");

@@ -59,7 +59,7 @@ class ReportCoreTests(unittest.TestCase):
     def test_the_caps_names_ids_and_json_limit_are_the_feedback_services(self):
         core = (DESKTOP / 'ac_desktop_report_core.cc').read_text()
         header = (DESKTOP / 'ac_desktop_report_core.h').read_text()
-        validate = (REPO / 'infra/feedback/lib/validate.mjs').read_text()
+        validate = (REPO / 'apps/site/server/lib/validate.mjs').read_text()
         self.assertIn('export const MAX_JSON_BYTES = 128 * 1024;', validate)
         self.assertIn('kJsonMaxBytes = 128 * 1024;', header)
         for name, cap in (('recording.mp4', 100), ('trace.json.gz', 50), ('local-events.jsonl.gz', 10)):
@@ -68,7 +68,7 @@ class ReportCoreTests(unittest.TestCase):
             self.assertIn(f'if (name == "{name}") return {cap} * kMiB;', core)
         self.assertIn(r'/^crash-[1-9][0-9]?\.ips$/', validate)
         self.assertIn(r'/^attachment-[1-9][0-9]?\.[a-z0-9]{1,8}$/', validate)
-        self.assertIn('export const ID_PATTERN = /^FB-[2-9A-HJ-NP-Z]{4,5}$/;', (REPO / 'infra/feedback/lib/ids.mjs').read_text())
+        self.assertIn('export const ID_PATTERN = /^FB-[2-9A-HJ-NP-Z]{4,5}$/;', (REPO / 'apps/site/server/lib/ids.mjs').read_text())
         state = (REPO / 'crates/ardia-ui/src/report/state.rs').read_text()
         self.assertIn('pub const FEEDBACK_URL: &str = "https://ardia.dev/api/feedback";', state)
         self.assertIn('kEndpoint[] = "https://ardia.dev/api/feedback";', header)

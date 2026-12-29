@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, test } from "node:test";
-import { HOSTILE_VALUES, embedded } from "../../../scripts/security/hostile-inputs.mjs";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { HOSTILE_VALUES, embedded } from "../../../../scripts/security/hostile-inputs.mjs";
 import { localEvents, localIssues, localStore } from "../lib/backends.mjs";
 import { DONATE_PRODUCT, monthlySessionForm } from "../lib/donate.mjs";
 import { SPONSORS_TIMING, createService } from "../lib/service.mjs";
@@ -23,10 +24,10 @@ import {
 const servers = [];
 after(() => servers.forEach((s) => s.close()));
 
-async function service(sponsors, { rateLimits = false, now = Date.now, log = () => {} } = {}) {
+async function service(sponsors, { rateLimits = false, now = Date.now, log = () => {}, later = setImmediate } = {}) {
   const handle = createService({
     store: localStore("/tmp/ardia-sponsors-test"), events: localEvents("/tmp/ardia-sponsors-test"), issues: localIssues("/tmp/ardia-sponsors-test"),
-    secret: "x".repeat(40), publicUrl: () => "https://ardia.example", dashboardUrl: "https://dash.example", rateLimits, log, now,
+    secret: "x".repeat(40), publicUrl: () => "https://ardia.example", dashboardUrl: "https://dash.example", rateLimits, log, now, later,
     sponsors, donateReturnUrl: "https://ardia.example",
   });
   const server = createServer(handle);
@@ -203,13 +204,18 @@ test("sponsorsFrom caps the published list", () => {
   assert.equal(listed(many).length, SPONSORS_MAX);
 });
 
-async function holdingTheLoop(run) {
-  const hold = setInterval(() => {}, 1000);
-  try {
-    return await run();
-  } finally {
-    clearInterval(hold);
-  }
+function refreshClock(t) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(new DOMException("Timed out", "TimeoutError")), ms);
+    return stop.signal;
+  });
+  return async (ms) => {
+    await nextTurn();
+    t.mock.timers.tick(ms);
+    await nextTurn();
+  };
 }
 
 const ok = (data, has_more = false) => new Response(JSON.stringify({ object: "list", data, has_more }), { status: 200 });
@@ -300,13 +306,12 @@ test("B: a listing still reporting more at the page budget is incomplete, never 
   assert.equal(stripe.calls.subscriptions, STRIPE_PAGE_BUDGET);
 });
 
-test("F4: a refresh stops at its deadline even when Stripe never answers", async () => {
+test("F4: a refresh stops at its deadline even when Stripe never answers", async (t) => {
   const hang = (url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
-  await holdingTheLoop(async () => {
-    const started = Date.now();
-    await assert.rejects(stripeSponsors({ key: "rk_test_x", fetchImpl: hang, deadlineMs: 150 }).list());
-    assert.ok(Date.now() - started < 2000);
-  });
+  const advance = refreshClock(t);
+  const stopped = assert.rejects(stripeSponsors({ key: "rk_test_x", fetchImpl: hang, deadlineMs: 150 }).list(), { name: "TimeoutError" });
+  await advance(150);
+  await stopped;
 });
 
 test("custom monthly checkouts ask for the same optional public name", () => {
@@ -336,7 +341,6 @@ const getJson = async (url) => {
   const res = await fetch(`${url}/api/sponsors`);
   return { status: res.status, body: await res.json(), res };
 };
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 test("GET /api/sponsors serves one refresh's list for 10 minutes, then only a new refresh's", async () => {
   let clock = 1_000_000;
@@ -357,10 +361,7 @@ test("GET /api/sponsors serves one refresh's list for 10 minutes, then only a ne
   assert.equal(state.calls, 2);
 });
 
-test("R6: a list is fresh for 10 minutes from when its refresh started, so a hide during a slow refresh ends within 10 minutes", async (t) => {
-  const coldWait = SPONSORS_TIMING.coldWaitMs;
-  SPONSORS_TIMING.coldWaitMs = 50;
-  t.after(() => (SPONSORS_TIMING.coldWaitMs = coldWait));
+test("R6: a list is fresh for 10 minutes from when its refresh started, so a hide during a slow refresh ends within 10 minutes", async () => {
   let clock = 1_000_000;
   const { state, backend } = controlledList();
   state.mode = "hang";
@@ -369,7 +370,6 @@ test("R6: a list is fresh for 10 minutes from when its refresh started, so a hid
   const hiddenAt = clock + 5_000;
   clock = hiddenAt + 5_000;
   state.release();
-  await settle();
   assert.equal((await getJson(url)).status, 200);
   clock = hiddenAt + SPONSORS_TIMING.freshMs - 5_000;
   state.mode = "fail";
@@ -397,10 +397,7 @@ test("R5: a successful refresh followed by a failed one serves 503, not the old 
   assert.deepEqual((await getJson(url)).body, { sponsors: [{ name: "Donor 3", tier: "friend" }] });
 });
 
-test("R5: while a refresh is still running past the fresh window, the old list isn't served", async (t) => {
-  const coldWait = SPONSORS_TIMING.coldWaitMs;
-  SPONSORS_TIMING.coldWaitMs = 50;
-  t.after(() => (SPONSORS_TIMING.coldWaitMs = coldWait));
+test("R5: while a refresh is still running past the fresh window, the old list isn't served", async () => {
   let clock = 1_000_000;
   const { state, backend } = controlledList();
   const url = await service(backend, { now: () => clock });
@@ -411,22 +408,22 @@ test("R5: while a refresh is still running past the fresh window, the old list i
   assert.equal((await getJson(url)).status, 503);
   assert.equal(state.calls, 2, "the waiting requests share the one refresh");
   state.release();
-  await settle();
   assert.deepEqual((await getJson(url)).body, { sponsors: [{ name: "Donor 2", tier: "friend" }] });
 });
 
-test("F4: a cold request waits briefly, then answers 503 while the refresh carries on", async (t) => {
-  const coldWait = SPONSORS_TIMING.coldWaitMs;
-  SPONSORS_TIMING.coldWaitMs = 100;
-  t.after(() => (SPONSORS_TIMING.coldWaitMs = coldWait));
+test("F4: a cold request waits briefly, then answers 503 while the refresh carries on", async () => {
   const { state, backend } = controlledList();
   state.mode = "hang";
-  const url = await service(backend);
-  const started = Date.now();
+  const waits = [];
+  const url = await service(backend, {
+    later(resolve, ms) {
+      waits.push(ms);
+      setImmediate(resolve);
+    },
+  });
   assert.equal((await getJson(url)).status, 503);
-  assert.ok(Date.now() - started < 1000);
+  assert.deepEqual(waits, [3000]);
   state.release();
-  await settle();
   assert.deepEqual((await getJson(url)).body, { sponsors: [{ name: "Donor 1", tier: "friend" }] });
   assert.equal(state.calls, 1);
 });
@@ -468,7 +465,7 @@ test("R3-4: a cold refresh keeps at most 3 lookups in flight", async () => {
     subscriptions: pairs.map(([sub]) => sub),
     sessions: new Map(),
     sessionAnswer: async (id) => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await nextTurn();
       return ok([pairs.find(([sub]) => sub.id === id)[1]]);
     },
   });
@@ -478,36 +475,41 @@ test("R3-4: a cold refresh keeps at most 3 lookups in flight", async () => {
   assert.ok(stripe.calls.maxInFlight > 1, "the lookups do run side by side");
 });
 
-test("R3-4: a 429 fails the refresh and no request starts after it", async () => {
+test("R3-4: a 429 fails the refresh and no request starts after it", async (t) => {
   const pairs = Array.from({ length: 40 }, (_, i) => donor(`Donor ${i}`));
   const stripe = fakeStripe({
     subscriptions: pairs.map(([sub]) => sub),
     sessions: new Map(),
     sessionAnswer: async (id, n) => (n === 2 ? new Response(JSON.stringify({ error: { code: "rate_limit" } }), { status: 429 }) : ok([pairs.find(([sub]) => sub.id === id)[1]])),
   });
-  const failure = await stripeSponsors({ key: "rk_test_x", fetchImpl: stripe.fetchImpl, requestGapMs: 5 }).list().catch((error) => error);
+  const advance = refreshClock(t);
+  const pending = stripeSponsors({ key: "rk_test_x", fetchImpl: stripe.fetchImpl, requestGapMs: 5 }).list().catch((error) => error);
+  await advance(5);
+  await advance(5);
+  const failure = await pending;
   assert.ok(failure instanceof StripeReadError);
   assert.equal(failure.status, 429);
   const issued = stripe.calls.startedAt.length;
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await advance(200);
   assert.equal(stripe.calls.startedAt.length, issued, "no request after the refresh failed");
   assert.ok(stripe.calls.sessions.length <= 4, `lookups started ${stripe.calls.sessions.length}`);
 });
 
-test("R3-4: no request starts after the refresh deadline aborts it", async () => {
+test("R3-4: no request starts after the refresh deadline aborts it", async (t) => {
   const pairs = Array.from({ length: 40 }, (_, i) => donor(`Donor ${i}`));
   const stripe = fakeStripe({
     subscriptions: pairs.map(([sub]) => sub),
     sessions: new Map(),
     sessionAnswer: (id, n, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
   });
-  await holdingTheLoop(async () => {
-    await assert.rejects(stripeSponsors({ key: "rk_test_x", fetchImpl: stripe.fetchImpl, deadlineMs: 150, requestGapMs: 0 }).list());
-    const issued = stripe.calls.startedAt.length;
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.equal(stripe.calls.startedAt.length, issued);
-    assert.ok(stripe.calls.sessions.length <= 3, `lookups started ${stripe.calls.sessions.length}`);
-  });
+  const advance = refreshClock(t);
+  const stopped = assert.rejects(stripeSponsors({ key: "rk_test_x", fetchImpl: stripe.fetchImpl, deadlineMs: 150, requestGapMs: 0 }).list(), { name: "TimeoutError" });
+  await advance(150);
+  await stopped;
+  const issued = stripe.calls.startedAt.length;
+  await advance(300);
+  assert.equal(stripe.calls.startedAt.length, issued);
+  assert.equal(stripe.calls.sessions.length, 3);
 });
 
 test("R4-3: a USD subscription on a price in another default currency is tiered from the expanded price, fetched once", async () => {
@@ -569,7 +571,7 @@ test("R4-4: a paced wait stops when the refresh is aborted", async () => {
   await assert.rejects(waiting, /refresh failed/);
 });
 
-test("R4-5: no request starts once a 429's status is known, even while its body is still arriving", async () => {
+test("R4-5: no request starts once a 429's status is known, even while its body is still arriving", async (t) => {
   const pairs = Array.from({ length: 30 }, (_, i) => donor(`Donor ${i}`));
   let headersAt = Infinity;
   const stripe = fakeStripe({
@@ -591,13 +593,15 @@ test("R4-5: no request starts once a 429's status is known, even while its body 
       return new Response(body, { status: 429 });
     },
   });
-  await holdingTheLoop(async () => {
-    const failure = await stripeSponsors({ key: "rk_test_x", fetchImpl: stripe.fetchImpl, requestGapMs: 20 }).list().catch((error) => error);
-    assert.equal(failure?.status, 429);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const late = stripe.calls.startedAt.filter((at) => at > headersAt);
-    assert.equal(late.length, 0, `${late.length} requests started after the 429`);
-  });
+  const advance = refreshClock(t);
+  const pending = stripeSponsors({ key: "rk_test_x", fetchImpl: stripe.fetchImpl, requestGapMs: 20 }).list().catch((error) => error);
+  await advance(20);
+  await advance(20);
+  const failure = await pending;
+  assert.equal(failure?.status, 429);
+  await advance(700);
+  const late = stripe.calls.startedAt.filter((at) => at > headersAt);
+  assert.equal(late.length, 0, `${late.length} requests started after the 429`);
 });
 
 function codexStripe({ subscriptions, names, pageSize = 100 }) {
@@ -623,10 +627,7 @@ function codexStripe({ subscriptions, names, pageSize = 100 }) {
   return { fetchImpl, behaviour };
 }
 
-async function codexService(stripe, t) {
-  const coldWait = SPONSORS_TIMING.coldWaitMs;
-  SPONSORS_TIMING.coldWaitMs = 50;
-  t.after(() => (SPONSORS_TIMING.coldWaitMs = coldWait));
+async function codexService(stripe) {
   const time = { clock: 1_000_000 };
   const url = await service(stripeSponsors({ key: "rk_test_x", fetchImpl: stripe.fetchImpl, requestGapMs: 0 }), { now: () => time.clock });
   const rows = async () => {
@@ -640,7 +641,7 @@ async function codexService(stripe, t) {
   return { time, served, rows };
 }
 
-test("R5 Codex A: a hide with an unrelated checkout lookup held open, or answering 429, never serves the hidden name", async (t) => {
+test("R5 Codex A: a hide with an unrelated checkout lookup held open, or answering 429, never serves the hidden name", async () => {
   for (const variant of ["held open", "429"]) {
     const alice = subscription();
     const bob = subscription();
@@ -648,45 +649,43 @@ test("R5 Codex A: a hide with an unrelated checkout lookup held open, or answeri
     const names = { [alice.id]: "Alice Hidden", [bob.id]: "Bob Visible", [carol.id]: "Carol New" };
     const subscriptions = [alice, bob];
     const stripe = codexStripe({ subscriptions, names });
-    const { time, served } = await codexService(stripe, t);
+    const { time, served } = await codexService(stripe);
     assert.deepEqual(await served(), ["Alice Hidden", "Bob Visible"], variant);
     alice.metadata = { ardia_sponsor: "hide" };
     subscriptions.push(carol);
     (variant === "held open" ? stripe.behaviour.holdOpen : stripe.behaviour.rateLimited).add(carol.id);
     time.clock += SPONSORS_TIMING.freshMs;
     assert.equal(await served(), 503, variant);
-    await settle();
     assert.equal(await served(), 503, variant);
     for (const release of stripe.behaviour.release) release();
   }
 });
 
-test("R5 Codex B: a hide on page 1 with a 429 on page 2 never serves the hidden name", async (t) => {
+test("R5 Codex B: a hide on page 1 with a 429 on page 2 never serves the hidden name", async () => {
   const alice = subscription();
   const bob = subscription();
   const names = { [alice.id]: "Alice Hidden", [bob.id]: "Bob Visible" };
   const stripe = codexStripe({ subscriptions: [alice, bob], names, pageSize: 1 });
-  const { time, served } = await codexService(stripe, t);
+  const { time, served } = await codexService(stripe);
   assert.deepEqual(await served(), ["Alice Hidden", "Bob Visible"]);
   alice.metadata = { ardia_sponsor: "hide" };
   stripe.behaviour.pageTwo = 429;
   time.clock += SPONSORS_TIMING.freshMs;
   assert.equal(await served(), 503);
-  await settle();
   assert.equal(await served(), 503);
   stripe.behaviour.pageTwo = 200;
   time.clock += SPONSORS_TIMING.cooldownMs;
   assert.deepEqual(await served(), ["Bob Visible"]);
 });
 
-test("R5 Codex C: a hidden patron sharing a name never lends the row its spelling or tier, even when a lookup fails", async (t) => {
+test("R5 Codex C: a hidden patron sharing a name never lends the row its spelling or tier, even when a lookup fails", async () => {
   const patron = subscription({ cents: 100_000, created: 1 });
   const friend = subscription({ cents: 500, created: 2 });
   const newcomer = subscription({ created: 3 });
   const names = { [patron.id]: "ADA RIVERA", [friend.id]: "Ada Rivera", [newcomer.id]: "New Donor" };
   const subscriptions = [patron, friend];
   const stripe = codexStripe({ subscriptions, names });
-  const { time, served, rows } = await codexService(stripe, t);
+  const { time, served, rows } = await codexService(stripe);
   assert.deepEqual(await rows(), [{ name: "ADA RIVERA", tier: "patron" }]);
   patron.metadata = { ardia_sponsor: "hide" };
   subscriptions.push(newcomer);

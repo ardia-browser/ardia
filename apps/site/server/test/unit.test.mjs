@@ -267,6 +267,6 @@ test("rateLimiter allows a burst per key, then refills over the window", () => {
 });
 
 test("nginx knows every ingest key", () => {
-  const nginx = readFileSync(new URL("../../site/nginx.conf", import.meta.url), "utf8");
+  const nginx = readFileSync(new URL("../../../../infra/site/nginx.conf", import.meta.url), "utf8");
   for (const key of [APP_INGEST_KEY, CLI_INGEST_KEY, SITE_INGEST_KEY]) assert.ok(nginx.includes(`"${key}"`), key);
 });

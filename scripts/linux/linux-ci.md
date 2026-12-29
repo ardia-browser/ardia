@@ -609,7 +609,7 @@ hand. The one-time setup is in [releasing.md](../../.agents/guides/releasing-ref
 
 - **When it runs.** On pull requests and pushes to `main` that touch what the Linux fixture suites read:
   `apps/browser`, `plugins`, `packages`, `engine`, `scripts/linux`, `scripts/lib`, `scripts/agent/locked`,
-  `infra/feedback/lib`, `patches`, the workspace manifests and lockfile, the Linux setup action and the workflow itself.
+  `apps/site/server/lib`, `patches`, the workspace manifests and lockfile, the Linux setup action and the workflow itself.
   Mac-only changes elsewhere skip it. It can still be started by hand, with `exact` to require this commit's engine.
 - **Gate.** Like `ios.yml`, `android.yml` and `gpui.yml`, a `gate` job runs `vouch.gate` first for a
   pull request from a fork, and both jobs need it. An unvouched author's pull request waits until a maintainer comments

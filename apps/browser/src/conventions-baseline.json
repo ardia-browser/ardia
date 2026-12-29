@@ -43,7 +43,6 @@
     "apps/vault/src/server.ts": 2,
     "apps/videos/scripts/fixes/gpui-run.mjs": 2,
     "extras/plugins/cloud-vault/scripts/psl.mjs": 2,
-    "infra/feedback/server.mjs": 3,
     "infra/telemetry/collector/fetch-geoip.mjs": 2,
     "packages/core/scripts/bangs.ts": 2,
     "packages/shaders/scripts/meadow.mjs": 2,

@@ -1709,3 +1709,41 @@ fn idle_cycles_and_reobserved_files_never_rewrite_the_sync_folder() {
         );
     }
 }
+
+#[test]
+fn a_computer_names_its_default_profile_and_the_original_keeps_its_flag() {
+    let (folder, a) = (tmp(), mac("Mac A"));
+    a.turn_on_dir(folder.path());
+    a.store
+        .dispatch(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap();
+    a.cycles(2);
+    let work = a.store.snapshot().profile_order.last().cloned().unwrap();
+    let synced = |id: &str| a.engine.doc.lock().profiles[id].sync_id.clone();
+    let record = |key: String| a.engine.inner.lock().scopes["app"].records[&key].v.clone();
+    let named = || {
+        let device = record(format!("dev:{}", a.dev_id()));
+        device.get("p").and_then(Value::as_str).map(str::to_owned)
+    };
+    assert_eq!(named(), Some(synced("default")));
+
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("defaultProfileId", work.as_str()),
+            from_sync: false,
+        })
+        .unwrap();
+    a.cycles(1);
+    assert_eq!(named(), Some(synced(work.as_str())));
+    let original = |id: &str| record(format!("prof:{}", synced(id))).get("d").cloned();
+    assert_eq!(original("default"), Some(Value::Bool(true)));
+    assert_eq!(original(work.as_str()), None);
+
+    assert!(a.engine.set_profile_synced(&work, false));
+    a.cycles(1);
+    assert_eq!(named(), None);
+}

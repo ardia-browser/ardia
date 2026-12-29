@@ -866,7 +866,7 @@ fn spaces_learned_from_sync_keep_a_close_in_its_space_and_never_replace_the_view
     let second_work = open_in(Some("work"));
     let known = || vec!["home".to_owned(), "work".to_owned()];
     store
-        .learn_spaces(Some("home".to_owned()), known())
+        .learn_spaces(Some("home".to_owned()), known(), None)
         .unwrap();
     assert_eq!(close(&second_home), Some(home));
     assert_eq!(close(&work), Some(second_work));
@@ -877,16 +877,67 @@ fn spaces_learned_from_sync_keep_a_close_in_its_space_and_never_replace_the_view
         known,
     };
     store.set_spaces(viewed(known()), 4).unwrap();
-    store.learn_spaces(None, Vec::new()).unwrap();
+    store.learn_spaces(None, Vec::new(), None).unwrap();
     assert_eq!(store.spaces(), viewed(known()));
 
     let with_play = [known(), vec!["play".to_owned()]].concat();
     let selected = store.snapshot().selected_id;
     store
-        .learn_spaces(Some("home".to_owned()), with_play.clone())
+        .learn_spaces(Some("home".to_owned()), with_play.clone(), None)
         .unwrap();
     assert_eq!(store.spaces(), viewed(with_play));
     assert_eq!(store.snapshot().selected_id, selected);
     open_in(Some("play"));
     assert_eq!(store.spaces().current.as_deref(), Some("play"));
+}
+
+#[test]
+fn a_phone_with_no_viewed_space_opens_the_computers_default() {
+    let learned = |first: Option<&str>, before: &dyn Fn(&Store)| {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path());
+        before(&store);
+        let known = vec!["original".to_owned(), "chosen".to_owned()];
+        store
+            .learn_spaces(Some("original".to_owned()), known, first.map(str::to_owned))
+            .unwrap();
+        let spaces = store.spaces();
+        assert_eq!(spaces.default_id.as_deref(), Some("original"));
+        spaces.current
+    };
+    let nothing = |_: &Store| {};
+    let open_in = |space: Option<&'static str>| {
+        move |store: &Store| {
+            let request = OpenRequest {
+                space_id: space.map(str::to_owned),
+                ..OpenRequest::new("https://a.example/", TabOrigin::Typed)
+            };
+            store.apply(TabAction::Open { request }, 1).unwrap();
+        }
+    };
+    let view = |space: &'static str| {
+        move |store: &Store| {
+            let spaces = TabSpaces {
+                current: Some(space.to_owned()),
+                default_id: Some("original".to_owned()),
+                known: vec!["original".to_owned(), space.to_owned()],
+            };
+            store.set_spaces(spaces, 1).unwrap();
+        }
+    };
+    let opens = |space: &str| Some(space.to_owned());
+    assert_eq!(learned(Some("chosen"), &nothing), opens("chosen"));
+    assert_eq!(learned(Some("original"), &nothing), None);
+    assert_eq!(learned(Some("gone"), &nothing), None);
+    assert_eq!(learned(None, &nothing), None);
+    assert_eq!(
+        learned(Some("chosen"), &view("original")),
+        opens("original")
+    );
+    assert_eq!(learned(Some("chosen"), &view("deleted")), opens("chosen"));
+    assert_eq!(
+        learned(Some("chosen"), &open_in(Some("chosen"))),
+        opens("chosen")
+    );
+    assert_eq!(learned(Some("chosen"), &open_in(None)), opens("original"));
 }

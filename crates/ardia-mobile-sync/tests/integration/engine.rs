@@ -1404,3 +1404,43 @@ fn a_title_that_keeps_changing_still_rests_when_saving_it_failed_first() {
     assert!(phone.syncs(630, "a", "3"));
     assert_eq!(phone.sent_titles(), ["0", "1", "3"]);
 }
+
+#[test]
+fn the_view_opens_on_the_default_profile_of_the_computer_that_wrote_last() {
+    const OFFICE: &str = "officeaaaaaaaaaaaaaaaaaaaa";
+    const WORK: &str = "workaaaaaaaaaaaaaaaaaaaaaa";
+    const PERSONAL: &str = "personalaaaaaaaaaaaaaaaa";
+    let opens = |named: &[(&str, u32, Value)]| {
+        let (folder, entropy) = mac_world(9);
+        let keys = SyncKeys::from_entropy(&entropy).unwrap();
+        let mut ops = vec![
+            json!({ "k": format!("prof:{WORK}"), "h": format!("0muorpc01.0000.{MAC}"), "v": { "n": "Work" } }),
+        ];
+        for (device, at, profile) in named {
+            ops.push(json!({ "k": format!("dev:{device}"), "h": format!("0muorpc02.{at:04}.{MAC}"), "v": { "n": "Computer", "k": "mac", "p": profile } }));
+        }
+        mac_log(
+            &keys,
+            &folder,
+            "app",
+            2,
+            &json!(ops),
+            "maaaaaaaaaaaaaaaaaaaaaaaad",
+        );
+        let store = Arc::new(MemoryStore::new());
+        let mut engine = phone("defaultaaaaaaaaaaaaaaaaaaa", folder, store, &entropy, 'p');
+        let outcome = engine.cycle(&browsing("Phone"), false, None).unwrap();
+        let view = outcome.snapshot.unwrap().view;
+        let original = view.profiles.iter().find(|p| p.is_default).unwrap();
+        assert_eq!(original.sync_id, PERSONAL);
+        view.first_profile
+    };
+    assert_eq!(opens(&[]), None);
+    assert_eq!(opens(&[(MAC, 1, json!(WORK))]).as_deref(), Some(WORK));
+    let two = |mac, office| [(MAC, mac, json!(WORK)), (OFFICE, office, json!(PERSONAL))];
+    assert_eq!(opens(&two(1, 2)).as_deref(), Some(PERSONAL));
+    assert_eq!(opens(&two(2, 1)).as_deref(), Some(WORK));
+    let unusable = |newest| [(MAC, 1, json!(WORK)), (OFFICE, 2, newest)];
+    assert_eq!(opens(&unusable(json!("gone"))).as_deref(), Some(WORK));
+    assert_eq!(opens(&unusable(json!(7))).as_deref(), Some(WORK));
+}

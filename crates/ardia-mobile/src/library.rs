@@ -23,6 +23,7 @@ struct SpaceName {
     color: Option<String>,
     icon: Option<String>,
     is_default: bool,
+    opens_first: bool,
 }
 
 #[derive(Default)]
@@ -42,11 +43,13 @@ impl SpaceBook {
                 color: p.color.clone(),
                 icon: p.icon.clone(),
                 is_default: p.is_default,
+                opens_first: view.first_profile.as_ref() == Some(&p.sync_id),
             })
             .collect();
         let default_id = names.iter().find(|n| n.is_default).or(names.first());
         let default_id = default_id.map(|n| n.id.clone());
         let known = names.iter().map(|n| n.id.clone()).collect();
+        let first = names.iter().find(|n| n.opens_first).map(|n| n.id.clone());
         let changed = {
             let mut current = self.names.lock();
             let changed = *current != names;
@@ -54,7 +57,7 @@ impl SpaceBook {
             changed
         };
         if changed {
-            let _ = store.learn_spaces(default_id, known);
+            let _ = store.learn_spaces(default_id, known, first);
             self.revision.fetch_add(1, Ordering::AcqRel);
             hub.send(CoreEvent::SpacesChanged);
         }
@@ -435,6 +438,7 @@ mod tests {
                         color: (n % 2 == 0).then(|| "#123456".to_owned()),
                         icon: (n % 3 == 0).then(|| "star".to_owned()),
                         is_default: n == 0,
+                        opens_first: false,
                         id,
                     })
                 })

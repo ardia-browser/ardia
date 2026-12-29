@@ -135,6 +135,8 @@ pub struct View {
     pub logins_truncated: bool,
     pub search: Option<ViewSearch>,
     pub look: Option<ViewLook>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_profile: Option<String>,
 }
 
 pub fn visible<'a>(
@@ -454,37 +456,47 @@ fn search_of(app: &ScopeState) -> Option<ViewSearch> {
     })
 }
 
-fn space_order(app: &ScopeState, me: &str) -> Vec<String> {
-    let mut newest: Option<(&str, &str, Vec<String>)> = None;
+fn newest_computer<T>(app: &ScopeState, me: &str, read: impl Fn(&Value) -> Option<T>) -> Option<T> {
+    let mut newest: Option<(&str, &str, T)> = None;
     for (k, v) in visible(app, "dev:") {
         let id = rest(k, "dev:");
         let Some(stamp) = app.records.get(k).map(|r| r.h.as_str()) else {
             continue;
         };
-        let Some(listed) = js::field(v, "o").and_then(Value::as_array) else {
-            continue;
-        };
         if id == me {
             continue;
         }
+        let Some(found) = read(v) else { continue };
+        let better = match &newest {
+            None => true,
+            Some((s, i, _)) => js::less(s, stamp) || (stamp == *s && js::less(id, i)),
+        };
+        if better {
+            newest = Some((stamp, id, found));
+        }
+    }
+    newest.map(|(_, _, found)| found)
+}
+
+fn space_order(app: &ScopeState, me: &str) -> Vec<String> {
+    newest_computer(app, me, |v| {
+        let listed = js::field(v, "o").and_then(Value::as_array)?;
         let mut order: Vec<String> = Vec::new();
         for profile in listed.iter().filter_map(Value::as_str) {
             if !order.iter().any(|o| o == profile) {
                 order.push(profile.to_owned());
             }
         }
-        if order.is_empty() {
-            continue;
-        }
-        let better = match &newest {
-            None => true,
-            Some((s, i, _)) => js::less(s, stamp) || (stamp == *s && js::less(id, i)),
-        };
-        if better {
-            newest = Some((stamp, id, order));
-        }
-    }
-    newest.map_or_default(|(_, _, o)| o)
+        (!order.is_empty()).then_some(order)
+    })
+    .unwrap_or_default()
+}
+
+fn first_profile(app: &ScopeState, me: &str, profiles: &IndexMap<String, Value>) -> Option<String> {
+    newest_computer(app, me, |v| {
+        let chosen = js::field(v, "p").and_then(Value::as_str)?;
+        profiles.contains_key(chosen).then(|| chosen.to_owned())
+    })
 }
 
 pub fn build_view(scopes: &IndexMap<String, ScopeState>, me: &str) -> View {
@@ -570,5 +582,6 @@ pub fn build_view(scopes: &IndexMap<String, ScopeState>, me: &str) -> View {
         logins_truncated,
         search: search_of(app),
         look: look_of(app),
+        first_profile: first_profile(app, me, &profiles),
     }
 }

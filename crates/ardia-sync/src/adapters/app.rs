@@ -113,19 +113,19 @@ pub struct DeviceAdapter {
 
 impl DeviceAdapter {
     pub fn new(cx: &CycleContext, retired: bool) -> Self {
-        let order: Vec<Value> = {
+        let (order, opens_first) = {
             let state = cx.view.state();
             let doc = cx.doc.lock();
-            state
+            let synced = |id: &str| {
+                let link = doc.profiles.get(id).filter(|l| l.enabled)?;
+                Some(Value::String(link.sync_id.clone()))
+            };
+            let order: Vec<Value> = state
                 .profile_order
                 .iter()
-                .filter_map(|id| {
-                    doc.profiles
-                        .get(id.as_str())
-                        .filter(|l| l.enabled)
-                        .map(|l| Value::String(l.sync_id.clone()))
-                })
-                .collect()
+                .filter_map(|id| synced(id.as_str()))
+                .collect();
+            (order, synced(state.settings.default_profile_id.as_str()))
         };
         let mut record = Map::new();
         record.insert("n".into(), Value::String(cx.device_name.clone()));
@@ -139,6 +139,9 @@ impl DeviceAdapter {
         }
         if !order.is_empty() {
             record.insert("o".into(), Value::Array(order));
+        }
+        if let Some(profile) = opens_first {
+            record.insert("p".into(), profile);
         }
         DeviceAdapter {
             key: format!("{DEVICE}{}", cx.device_id),

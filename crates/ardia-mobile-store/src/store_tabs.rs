@@ -361,7 +361,12 @@ impl Store {
         self.change_spaces(|data, delta| data.set_spaces(spaces, now, delta))
     }
 
-    pub fn learn_spaces(&self, default_id: Option<String>, known: Vec<String>) -> StoreResult<u64> {
+    pub fn learn_spaces(
+        &self,
+        default_id: Option<String>,
+        known: Vec<String>,
+        first: Option<String>,
+    ) -> StoreResult<u64> {
         let mut learned = TabSpaces {
             current: None,
             default_id,
@@ -370,6 +375,14 @@ impl Store {
         check_spaces(&learned)?;
         self.change_spaces(|data, _| {
             learned.current.clone_from(&data.spaces.current);
+            if !learned.is_split() {
+                let first = first.filter(|id| {
+                    learned.default_id.as_ref() != Some(id) && learned.known.contains(id)
+                });
+                if first.is_some() {
+                    learned.current = data.selected_space(&learned).cloned().or(first);
+                }
+            }
             let loses_all = learned.known.is_empty() && learned.current.is_some();
             if loses_all || data.spaces == learned {
                 return false;

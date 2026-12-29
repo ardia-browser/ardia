@@ -33,16 +33,17 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
+use crate::linux::open_pickers::OpenPickers;
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{
     Globals, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart, get_window,
 };
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
-    FrameRequestSource, GpuSpecs, Modifiers, NativeViewInputStep, Pixels, PlatformAtlas,
-    PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling,
-    TouchEvent, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    FileDropEvent, FrameRequestSource, GpuSpecs, Modifiers, NativeViewInputStep, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformInputHandler,
+    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size,
+    Tiling, TouchEvent, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
     WindowControls, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
     layer_shell::{Anchor, LayerShellNotSupportedError},
     popup::PopupOptions,
@@ -177,6 +178,8 @@ pub struct WaylandWindowState {
     hosts_native_views: bool,
     native_view_input: Option<Vec<NativeViewInputStep>>,
     staged_native_view_input: Option<Option<Vec<NativeViewInputStep>>>,
+    page_input: PageInput,
+    window_frame: WindowFrame,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
 
@@ -601,15 +604,17 @@ pub struct WaylandWindowStatePtr {
     callbacks: Rc<RefCell<Callbacks>>,
     frame_loop: Rc<Cell<FrameLoop>>,
     frame_callbacks: Rc<RefCell<FrameCallbacks<wl_callback::WlCallback>>>,
+    frame_hold: Rc<FrameHold>,
     frame_ping: Ping,
     native_views: Rc<super::WaylandNativeViews>,
+    pub(crate) pickers: OpenPickers,
 }
 
 impl WaylandWindowState {
     pub(crate) fn new(
         handle: AnyWindowHandle,
         surface: wl_surface::WlSurface,
-        surface_state: WaylandSurfaceState,
+        mut surface_state: WaylandSurfaceState,
         appearance: WindowAppearance,
         viewport: Option<wp_viewport::WpViewport>,
         client: WaylandClientStatePtr,
@@ -638,7 +643,24 @@ impl WaylandWindowState {
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
                 preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
             };
-            WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
+            WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)
+        };
+        let renderer = match renderer {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                if let Some(parent) = &parent {
+                    parent.state.borrow_mut().children.remove(&surface.id());
+                }
+                if let Some(decoration) = surface_state.decoration() {
+                    decoration.destroy();
+                }
+                surface_state.destroy();
+                if let Some(viewport) = &viewport {
+                    viewport.destroy();
+                }
+                surface.destroy();
+                return Err(error);
+            }
         };
 
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
@@ -698,8 +720,22 @@ impl WaylandWindowState {
             hosts_native_views: false,
             native_view_input: None,
             staged_native_view_input: None,
+            page_input: PageInput::default(),
+            window_frame: WindowFrame::Committed,
             accesskit_adapter: None,
         })
+    }
+
+    fn apply_page_input(&mut self, pointer_locked: bool) {
+        self.page_input.taken = self.page_input.keeps_pointer || pointer_locked;
+        apply_input_region(
+            &self.surface,
+            &self.globals.compositor,
+            &self.globals.qh,
+            self.native_view_input
+                .as_deref()
+                .filter(|_| !self.page_input.taken),
+        );
     }
 
     pub fn is_transparent(&self) -> bool {
@@ -879,9 +915,93 @@ enum FrameLoop {
     RescheduleRequested,
     PresentationFailed,
     AwaitingCallback,
+    Holding,
     Scheduled,
     RetryScheduled,
     Parked,
+}
+
+#[derive(Default)]
+struct PageInput {
+    keeps_pointer: bool,
+    taken: bool,
+}
+
+enum WindowFrame {
+    Committed,
+    Pending(Option<HeldFrame>),
+}
+
+impl WindowFrame {
+    fn held(frame: HeldFrame) -> Self {
+        Self::Pending(Some(frame))
+    }
+
+    fn is_held(&self) -> bool {
+        matches!(self, Self::Pending(Some(_)))
+    }
+
+    fn take_held(&mut self) -> Option<HeldFrame> {
+        match self {
+            Self::Pending(frame) => frame.take(),
+            Self::Committed => None,
+        }
+    }
+
+    fn placements_shown(&self, pages_shown: bool) -> bool {
+        matches!(self, Self::Committed) && pages_shown
+    }
+}
+
+struct HeldFrame {
+    pages: super::native_views::PlacedPages,
+    drawn_at: Instant,
+    resizes_a_page: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeldFrameStep {
+    Present,
+    Wait(Option<Instant>),
+}
+
+pub(super) fn held_frame_step(
+    pages_until: Option<Instant>,
+    callback_pending: bool,
+    callback_until: Option<Instant>,
+    now: Instant,
+) -> HeldFrameStep {
+    let callback_due = callback_pending && callback_until.is_none_or(|until| now < until);
+    match (pages_until, callback_due) {
+        (None, false) => HeldFrameStep::Present,
+        (Some(until), _) => HeldFrameStep::Wait(Some(until)),
+        (None, true) => HeldFrameStep::Wait(callback_until),
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct FrameHold {
+    wanted: Cell<bool>,
+    drawing_ahead: Cell<bool>,
+    wakes_at: Cell<Option<Instant>>,
+}
+
+impl FrameHold {
+    pub(super) fn timer_for(&self, until: Instant, now: Instant) -> Option<Duration> {
+        if self
+            .wakes_at
+            .get()
+            .is_some_and(|wakes_at| wakes_at <= until)
+        {
+            return None;
+        }
+        self.wakes_at.set(Some(until));
+        Some(until.duration_since(now))
+    }
+
+    pub(super) fn timer_fired(&self) {
+        self.wakes_at.set(None);
+    }
 }
 
 const FRAME_CALLBACK_TIMEOUT: Duration = Duration::from_millis(250);
@@ -917,7 +1037,8 @@ fn frame_timeout(
     })
 }
 
-struct FrameCallbacks<T> {
+#[derive(Clone)]
+pub(super) struct FrameCallbacks<T> {
     pending: Option<T>,
     delayed: Option<T>,
     requested: Option<Instant>,
@@ -970,7 +1091,35 @@ impl<T: PartialEq> FrameCallbacks<T> {
         *self = Self::default();
     }
 
-    fn done(&mut self, callback: &T) -> bool {
+    pub(super) fn recovers_at(
+        &self,
+        waiting_since: Instant,
+        timeout: Option<Duration>,
+    ) -> Option<Instant> {
+        self.delayed
+            .is_none()
+            .then_some(timeout)
+            .flatten()
+            .map(|timeout| waiting_since + timeout)
+    }
+
+    pub(super) fn is_waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(super) fn present(&mut self, callback: T) {
+        self.stop_waiting();
+        self.pending = Some(callback);
+    }
+
+    fn stop_waiting(&mut self) {
+        self.requested = None;
+        if let Some(pending) = self.pending.take() {
+            self.delayed = Some(pending);
+        }
+    }
+
+    pub(super) fn done(&mut self, callback: &T) -> bool {
         if self.pending.as_ref() != Some(callback) && self.delayed.as_ref() != Some(callback) {
             return false;
         }
@@ -1218,7 +1367,8 @@ impl WaylandWindow {
             parent.clone(),
             popup_grab,
             target_output,
-        )?;
+        )
+        .inspect_err(|_| surface.destroy())?;
 
         if let Some(fractional_scale_manager) = globals.fractional_scale_manager.as_ref() {
             fractional_scale_manager.get_fractional_scale(&surface, &globals.qh, surface.id());
@@ -1289,19 +1439,38 @@ impl WaylandWindow {
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
             frame_loop: Rc::new(Cell::new(FrameLoop::Unconfigured)),
             frame_callbacks: Rc::default(),
+            frame_hold: Rc::default(),
             frame_ping,
             native_views,
+            pickers: OpenPickers::default(),
         });
         this.0.native_views.set_page_committed(Box::new({
             let frame_loop = Rc::downgrade(&this.0.frame_loop);
             let frame_ping = this.0.frame_ping.clone();
             move || {
-                if let Some(frame_loop) = frame_loop.upgrade()
-                    && frame_loop.get() == FrameLoop::RetryScheduled
-                {
-                    frame_loop.set(FrameLoop::Scheduled);
-                    frame_ping.ping();
+                let Some(frame_loop) = frame_loop.upgrade() else {
+                    return;
+                };
+                match frame_loop.get() {
+                    FrameLoop::Holding => frame_ping.ping(),
+                    FrameLoop::RetryScheduled => {
+                        frame_loop.set(FrameLoop::Scheduled);
+                        frame_ping.ping();
+                    }
+                    _ => {}
                 }
+            }
+        }));
+        this.0.native_views.set_pointer_lock_changed(Box::new({
+            let state = Rc::downgrade(&this.0.state);
+            move |locked| {
+                let Some(state) = state.upgrade() else {
+                    return;
+                };
+                let Ok(mut state) = state.try_borrow_mut() else {
+                    return;
+                };
+                state.apply_page_input(locked);
             }
         }));
         if let Some(shell) = shell {
@@ -1506,6 +1675,16 @@ impl WaylandWindowStatePtr {
         if frame_loop == FrameLoop::AwaitingCallback {
             return;
         }
+        if frame_loop == FrameLoop::Holding {
+            self.frame_ping.ping();
+            return;
+        }
+        if self.frame_hold.drawing_ahead.get() && self.frame_callbacks.borrow().pending.is_some() {
+            drop(state);
+            self.frame_loop.set(FrameLoop::AwaitingCallback);
+            self.arm_frame_timeout();
+            return;
+        }
 
         if state.presentation.requires_presentation() {
             // Before the first present, or when throttling skipped draw, a
@@ -1552,10 +1731,104 @@ impl WaylandWindowStatePtr {
     ) {
         // Another wl_surface commit may have carried this callback while a retry
         // timer owned the render-loop wakeup.
-        if self.frame_callbacks.borrow_mut().done(callback)
-            && self.frame_loop.get() == FrameLoop::AwaitingCallback
-        {
-            self.frame(signal_at, FrameRequestSource::NativeCallback);
+        if !self.frame_callbacks.borrow_mut().done(callback) {
+            return;
+        }
+        match self.frame_loop.get() {
+            FrameLoop::AwaitingCallback => {
+                self.frame(signal_at, FrameRequestSource::NativeCallback)
+            }
+            FrameLoop::Holding => self.present_held_frame(),
+            _ => {}
+        }
+    }
+
+    fn present_held_frame(&self) {
+        if self.frame_loop.get() != FrameLoop::Holding {
+            return;
+        }
+        let now = Instant::now();
+        let draws_next = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let callback_timeout = state.frame_timeout();
+            let current = state
+                .window_frame
+                .take_held()
+                .filter(|held| self.native_views.hosts_every(&held.pages));
+            let prepared = current.and_then(|held| {
+                let renderer = state.renderer.as_mut()?;
+                let frame = renderer.take_prepared()?;
+                (!renderer.device_lost()).then_some((held, renderer, frame))
+            });
+            let Some((held, renderer, frame)) = prepared else {
+                state.redraw_requested = true;
+                self.frame_loop.set(FrameLoop::Scheduled);
+                self.frame_ping.ping();
+                return;
+            };
+            let pages_until = if state.interactive_resize {
+                None
+            } else {
+                self.native_views.hold_pages(&held.pages, now)
+            };
+            let step = held_frame_step(
+                pages_until,
+                self.frame_callbacks.borrow().is_waiting(),
+                self.frame_callbacks
+                    .borrow()
+                    .recovers_at(held.drawn_at, callback_timeout),
+                now,
+            );
+            if let HeldFrameStep::Wait(until) = step {
+                renderer.keep_prepared(frame);
+                state.window_frame = WindowFrame::held(held);
+                if let Some(until) = until
+                    && let Some(delay) = self.frame_hold.timer_for(until, now)
+                {
+                    state
+                        .client
+                        .schedule_frame_retry(&state.surface.id(), delay);
+                }
+                return;
+            }
+            self.frame_callbacks
+                .borrow_mut()
+                .present(state.surface.frame(&state.globals.qh, state.surface.id()));
+            stage_native_views(
+                &self.native_views,
+                held.pages,
+                &mut state.staged_native_view_input,
+                &mut state.native_view_input,
+                &state.surface,
+                &state.globals,
+                &mut state.page_input,
+            );
+            renderer.present_rendered(frame);
+            self.native_views.after_commit();
+            if renderer.device_lost() {
+                state.redraw_requested = true;
+                self.frame_loop.set(FrameLoop::Scheduled);
+                self.frame_ping.ping();
+                return;
+            }
+            state.window_frame = WindowFrame::Committed;
+            state.presentation = PresentationState::Presented;
+            held.resizes_a_page
+        };
+        self.frame_loop.set(FrameLoop::AwaitingCallback);
+        if !self.frame_hold.wanted.replace(false) {
+            return;
+        }
+        if draws_next {
+            self.frame_hold.drawing_ahead.set(true);
+            self.frame(
+                PlatformFrameSignal::capture(Instant::now),
+                FrameRequestSource::LocalSchedule,
+            );
+            self.frame_hold.drawing_ahead.set(false);
+        } else {
+            self.arm_frame_timeout();
         }
     }
 
@@ -1595,6 +1868,10 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn scheduled_frame_fired(&self) {
+        if self.frame_loop.get() == FrameLoop::Holding {
+            self.present_held_frame();
+            return;
+        }
         if self.frame_loop.get() == FrameLoop::AwaitingCallback
             && self.frame_callbacks.borrow().requested.is_some()
         {
@@ -1624,6 +1901,11 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn retry_timer_fired(&self, signal_at: Instant) {
+        self.frame_hold.timer_fired();
+        if self.frame_loop.get() == FrameLoop::Holding {
+            self.present_held_frame();
+            return;
+        }
         if self.frame_loop.get() == FrameLoop::RetryScheduled {
             self.frame(
                 PlatformFrameSignal::capture(|| signal_at),
@@ -1646,6 +1928,10 @@ impl WaylandWindowStatePtr {
                 self.frame_loop.set(FrameLoop::RescheduleRequested);
             }
             FrameLoop::AwaitingCallback => self.arm_frame_timeout(),
+            FrameLoop::Holding => {
+                self.frame_hold.wanted.set(true);
+                self.frame_ping.ping();
+            }
             _ => {}
         }
     }
@@ -2137,6 +2423,11 @@ impl WaylandWindowStatePtr {
             if let Some(renderer) = &mut state.renderer {
                 renderer.update_drawable_size(device_bounds.size);
             }
+            if state.window_frame.take_held().is_some() {
+                state.redraw_requested = true;
+                self.frame_loop.set(FrameLoop::Scheduled);
+                self.frame_ping.ping();
+            }
             crate::fast::composition::wayland::Composition::resize(
                 &state.fast_composition,
                 device_bounds.size,
@@ -2203,8 +2494,33 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    pub(crate) fn keep_pointer(&self, keep: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.page_input.keeps_pointer == keep || (keep && !self.native_views.has_views()) {
+            return;
+        }
+        state.page_input.keeps_pointer = keep;
+        state.apply_page_input(self.native_views.is_pointer_locked());
+        if !state.window_frame.is_held() {
+            state.surface.commit();
+        }
+    }
+
     pub(crate) fn catches_page_click(&self, position: Point<Pixels>) -> bool {
         catches_page_click(self.state.borrow().native_view_input.as_deref(), position)
+    }
+
+    #[must_use]
+    pub(crate) fn takes_file_drop(&self, event: FileDropEvent) -> bool {
+        if self.is_blocked() {
+            return false;
+        }
+        let Some(mut callback) = self.callbacks.borrow_mut().input.take() else {
+            return false;
+        };
+        let result = callback(PlatformInput::FileDrop(event));
+        self.callbacks.borrow_mut().input = Some(callback);
+        !result.propagate
     }
 
     pub fn handle_input(&self, input: PlatformInput) {
@@ -2361,6 +2677,10 @@ impl rwh::HasDisplayHandle for WaylandWindow {
 }
 
 impl PlatformWindow for WaylandWindow {
+    fn has_native_dialog(&self) -> bool {
+        self.0.pickers.any()
+    }
+
     fn map_window(&mut self) -> anyhow::Result<()> {
         self.borrow().surface.commit();
         Ok(())
@@ -2683,6 +3003,12 @@ impl PlatformWindow for WaylandWindow {
         self.0.native_views.attach(id, view)
     }
 
+    fn new_external_surface(&self) -> anyhow::Result<Rc<dyn gpui::PlatformExternalSurface>> {
+        Ok(super::external_surface::DmabufHost::new(
+            &self.borrow().globals,
+        )?)
+    }
+
     fn set_focused_native_view(&self, id: Option<gpui::NativeViewId>) {
         self.0.set_focused_native_view(id);
     }
@@ -2692,7 +3018,9 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn native_view_placements_shown(&self) -> bool {
-        self.0.native_views.placements_shown()
+        self.borrow()
+            .window_frame
+            .placements_shown(self.0.native_views.placements_shown())
     }
 
     fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(gpui::KeyDownEvent) -> bool>) {
@@ -2729,7 +3057,18 @@ impl PlatformWindow for WaylandWindow {
             state.inset(),
             state.tiling,
         );
-        let window_area = native_window_area(window_area, state.client_corner_radii);
+        let round = state.client_corner_radii;
+        let square_area = native_window_area(window_area, round);
+        let shape =
+            self.0
+                .native_views
+                .rounds_page_corners()
+                .then(|| super::native_views::WindowShape {
+                    area: native_window_area(window_area, Corners::default()),
+                    square_area,
+                    radii: round.map(|radius| f32::from(*radius)),
+                });
+        let window_area = shape.map_or(square_area, |shape| shape.area);
         let Some(renderer) = &mut state.renderer else {
             return false;
         };
@@ -2762,15 +3101,39 @@ impl PlatformWindow for WaylandWindow {
         let native_views = &self.0.native_views;
         native_views.set_scale(state.scale);
         native_views.set_window_area(window_area);
+        native_views.set_window_shape(shape);
         native_views.set_synchronized(state.interactive_resize);
-        if !state.interactive_resize
-            && native_views
-                .hold_for_resize(scene, Instant::now())
-                .is_some()
-        {
-            state.presentation = state.presentation.failed();
-            self.0.frame_loop.set(FrameLoop::RescheduleRequested);
-            return false;
+        state.window_frame.take_held();
+        let pages = native_views.page_placements(scene);
+        let drawn_at = Instant::now();
+        let resizes_a_page =
+            !state.interactive_resize && native_views.hold_pages(&pages, drawn_at).is_some();
+        let ahead_of_callback = self.0.frame_hold.drawing_ahead.get()
+            && self.0.frame_callbacks.borrow().pending.is_some();
+        let scale = state.scale;
+        if resizes_a_page || ahead_of_callback {
+            let prepared = renderer.acquire_frame().filter(|frame| {
+                let shown = native_views.shown(scene);
+                renderer.set_native_view_holes(
+                    hosts_native_views.then_some(gpui_wgpu::NativeViewHoles { scale, shown }),
+                );
+                renderer.render_acquired(frame, scene)
+            });
+            let Some(frame) = prepared else {
+                state.presentation = state.presentation.failed();
+                self.0.frame_loop.set(FrameLoop::RescheduleRequested);
+                return false;
+            };
+            renderer.keep_prepared(frame);
+            state.redraw_requested = renderer.needs_redraw();
+            state.window_frame = WindowFrame::held(HeldFrame {
+                pages,
+                drawn_at,
+                resizes_a_page,
+            });
+            self.0.frame_hold.wanted.set(false);
+            self.0.frame_loop.set(FrameLoop::Holding);
+            return true;
         }
         // Surface state changed during this GPUI tick is included in this presentation.
         state.redraw_requested = false;
@@ -2779,11 +3142,11 @@ impl PlatformWindow for WaylandWindow {
             .borrow_mut()
             .pending
             .get_or_insert_with(|| state.surface.frame(&state.globals.qh, state.surface.id()));
-        let scale = state.scale;
         let surface = &state.surface;
         let globals = &state.globals;
         let staged_input = &mut state.staged_native_view_input;
         let applied_input = &mut state.native_view_input;
+        let page_input = &mut state.page_input;
         let drew = present_frame(
             &mut *renderer,
             |renderer| renderer.acquire_frame(),
@@ -2795,11 +3158,15 @@ impl PlatformWindow for WaylandWindow {
                 renderer.render_acquired(frame, scene)
             },
             |_| {
-                native_views.place(scene);
-                if let Some(steps) = staged_input.take() {
-                    apply_input_region(surface, &globals.compositor, &globals.qh, steps.as_deref());
-                    *applied_input = steps;
-                }
+                stage_native_views(
+                    native_views,
+                    pages,
+                    staged_input,
+                    applied_input,
+                    surface,
+                    globals,
+                    page_input,
+                );
             },
             |renderer, frame| renderer.present_rendered(frame),
             || native_views.after_commit(),
@@ -2810,6 +3177,7 @@ impl PlatformWindow for WaylandWindow {
             return false;
         }
         if drew {
+            state.window_frame = WindowFrame::Committed;
             state.presentation = PresentationState::Presented;
             self.0.frame_loop.set(FrameLoop::AwaitingCallback);
         } else {
@@ -3049,12 +3417,22 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
+    fn shapes_native_window(&self) -> bool {
+        self.0.native_views.rounds_page_corners()
+    }
+
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
         let state = self.borrow();
         if !state.active {
             return;
         }
         state.client.update_ime_position(bounds);
+    }
+
+    fn blurs_painted_frame(&self) -> bool {
+        let state = self.borrow();
+        let renderer = state.renderer.as_ref();
+        renderer.is_some_and(|renderer| renderer.blurs_painted_frame())
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
@@ -3208,6 +3586,132 @@ mod input_region_tests {
         };
         assert_eq!(rounded_rect(bounds), [10, 21, 100, 59]);
         assert_eq!(covering_rect(bounds), [10, 20, 101, 61]);
+    }
+}
+
+#[cfg(test)]
+mod held_frame_tests {
+    use super::{FrameCallbacks, HeldFrame, HeldFrameStep, Instant, WindowFrame, held_frame_step};
+    use std::time::Duration;
+
+    fn replacement(now: Instant, resizes_a_page: bool) -> WindowFrame {
+        WindowFrame::held(HeldFrame {
+            pages: Vec::new(),
+            drawn_at: now,
+            resizes_a_page,
+        })
+    }
+
+    #[test]
+    fn a_closed_pane_waits_for_the_resized_sibling_and_window_commit() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_millis(50);
+        let mut frame = replacement(now, true);
+        assert_eq!(
+            held_frame_step(Some(deadline), false, None, now),
+            HeldFrameStep::Wait(Some(deadline))
+        );
+        assert!(!frame.placements_shown(true));
+        assert_eq!(
+            held_frame_step(None, false, None, now),
+            HeldFrameStep::Present
+        );
+        assert!(frame.take_held().is_some());
+        assert!(!frame.placements_shown(true));
+        frame = WindowFrame::Committed;
+        assert!(!frame.placements_shown(false));
+        assert!(frame.placements_shown(true));
+    }
+
+    #[test]
+    fn a_closed_pane_waits_when_only_the_previous_compositor_callback_is_late() {
+        let now = Instant::now();
+        let mut callbacks = FrameCallbacks::default();
+        callbacks.present(1);
+        let mut frame = replacement(now, false);
+        assert_eq!(
+            held_frame_step(None, callbacks.is_waiting(), None, now),
+            HeldFrameStep::Wait(None)
+        );
+        assert!(!frame.placements_shown(true));
+        assert!(callbacks.done(&1));
+        assert_eq!(
+            held_frame_step(None, callbacks.is_waiting(), None, now),
+            HeldFrameStep::Present
+        );
+        assert!(frame.take_held().is_some());
+        assert!(!frame.placements_shown(true));
+        frame = WindowFrame::Committed;
+        assert!(frame.placements_shown(true));
+    }
+
+    #[test]
+    fn a_resize_discarding_the_replacement_cannot_release_the_closed_pane() {
+        let now = Instant::now();
+        let mut frame = replacement(now, true);
+        assert!(frame.take_held().is_some());
+        assert!(!frame.placements_shown(true));
+        assert!(frame.take_held().is_none());
+        assert!(!frame.placements_shown(true));
+        frame = replacement(now, false);
+        assert!(!frame.placements_shown(true));
+        frame = WindowFrame::Committed;
+        assert!(frame.placements_shown(true));
+    }
+
+    #[test]
+    fn only_a_commit_can_settle_a_pending_layout_across_all_frame_transitions() {
+        let now = Instant::now();
+        for (pending, held) in [(false, false), (true, true), (true, false)] {
+            for (prepare, commit) in [(false, false), (true, false), (false, true)] {
+                let mut frame = if held {
+                    replacement(now, true)
+                } else if pending {
+                    WindowFrame::Pending(None)
+                } else {
+                    WindowFrame::Committed
+                };
+                assert_eq!(frame.is_held(), held);
+                assert_eq!(frame.take_held().is_some(), held);
+                assert!(!frame.is_held());
+                assert_eq!(frame.placements_shown(true), !pending);
+                if prepare {
+                    frame = replacement(now, false);
+                } else if commit {
+                    frame = WindowFrame::Committed;
+                }
+                assert_eq!(frame.is_held(), prepare);
+                assert!(!frame.placements_shown(false));
+                assert_eq!(
+                    frame.placements_shown(true),
+                    commit || !(pending || prepare)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_frame_presents_only_after_its_pages_and_the_last_frame_callback() {
+        let now = Instant::now();
+        let later = now + Duration::from_millis(50);
+        for pages in [None, Some(later)] {
+            for pending in [false, true] {
+                for timeout in [None, Some(now), Some(later)] {
+                    let step = held_frame_step(pages, pending, timeout, now);
+                    let callback_due = pending && timeout != Some(now);
+                    assert_eq!(
+                        step == HeldFrameStep::Present,
+                        pages.is_none() && !callback_due,
+                        "{pages:?} {pending} {timeout:?}: {step:?}"
+                    );
+                    if pages.is_some() {
+                        assert_eq!(step, HeldFrameStep::Wait(pages));
+                    } else if callback_due {
+                        assert_eq!(step, HeldFrameStep::Wait(timeout));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -3368,6 +3872,32 @@ mod rounded_rect_tests {
             let area = Bounds::new(point(10, 20), dimensions);
             assert!(rectangles(area, Corners::all(px(4.0))).is_empty());
         }
+    }
+}
+
+fn stage_native_views(
+    native_views: &super::WaylandNativeViews,
+    pages: super::native_views::PlacedPages,
+    staged_input: &mut Option<Option<Vec<NativeViewInputStep>>>,
+    applied_input: &mut Option<Vec<NativeViewInputStep>>,
+    surface: &wl_surface::WlSurface,
+    globals: &Globals,
+    page_input: &mut PageInput,
+) {
+    native_views.place_pages(pages);
+    let taken = page_input.keeps_pointer || native_views.is_pointer_locked();
+    let staged = staged_input.take();
+    if staged.is_some() || page_input.taken != taken {
+        if let Some(steps) = staged {
+            *applied_input = steps;
+        }
+        page_input.taken = taken;
+        apply_input_region(
+            surface,
+            &globals.compositor,
+            &globals.qh,
+            applied_input.as_deref().filter(|_| !taken),
+        );
     }
 }
 

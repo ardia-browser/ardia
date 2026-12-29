@@ -1,5 +1,5 @@
 use ardia_engine::{EngineBackend, EngineTabId, EngineWindowId, NativeView, NativeWindow};
-use ardia_state::WindowId;
+use ardia_state::{TabId, WindowId};
 use ardia_ui::UtilityWindowKind;
 use parking_lot::Mutex;
 
@@ -261,6 +261,21 @@ pub(crate) fn can_exit_page_full_screen(app: &AppCoordinator, window: &gpui::Win
     }
     crate::full_screen_menu_bar::watch(app);
     window.is_visible() && crate::full_screen_menu_bar::on_active_space(window)
+}
+
+pub(crate) fn page_draw_answer(
+    app: &AppCoordinator,
+    tab: &TabId,
+) -> futures::future::LocalBoxFuture<'static, Option<serde_json::Value>> {
+    let engine_tab = app.engine_tab(tab).zip(app.engine());
+    if engine_tab.is_some_and(|(tab, engine)| {
+        engine
+            .tab_action(tab, ardia_engine::TabAction::PageZooming)
+            .unwrap_or(false)
+    }) {
+        return Box::pin(std::future::ready(None));
+    }
+    app.evaluate_page(tab, crate::coordinator::PAGE_DRAW_STATE_SCRIPT)
 }
 
 pub(crate) fn will_exit_page_full_screen(app: &AppCoordinator) {

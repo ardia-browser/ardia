@@ -1,0 +1,13 @@
+{
+  "name": "Ardia",
+  "short_name": "Ardia",
+  "description": "Help for Ardia, the free Arc alternative on Chromium with Dia's polish.",
+  "start_url": "/docs",
+  "display": "standalone",
+  "background_color": "#f1ece2",
+  "theme_color": "#1e5141",
+  "icons": [
+    { "src": "/docs/icon.png", "sizes": "any", "type": "image/png" },
+    { "src": "/docs/apple-icon.png", "sizes": "any", "type": "image/png" }
+  ]
+}

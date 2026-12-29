@@ -51,8 +51,9 @@ test("site links and docs config point to ardia.dev/docs", () => {
   const robots = readFileSync(new URL("src/pages/robots.txt.ts", site), "utf8");
   assert.match(robots, /docs\/sitemap\.xml/);
 
-  const docsConfig = JSON.parse(readFileSync(new URL("apps/docs/config.json", root), "utf8"));
-  assert.equal(docsConfig.url, "https://ardia.dev/docs");
+  const settings = JSON.parse(readFileSync(new URL("apps/docs/bloody.json", root), "utf8"));
+  assert.equal(settings.origin + settings.root, "https://ardia.dev/docs");
+  assert.equal(settings.baseUrl, "");
 });
 
 test("Linux package links on Downloads and Install lead to guide headings", () => {

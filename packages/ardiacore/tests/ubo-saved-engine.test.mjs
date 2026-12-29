@@ -75,7 +75,7 @@ function clock() {
   };
 }
 
-function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, version = "1.77.4b53", lastVersion = version, texts, savedMagic = 1 } = {}) {
+function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, version = "1.77.4b54", lastVersion = version, texts, stored = { ...(texts ?? { "user-filters": "" }) }, outage = false, savedMagic = 1 } = {}) {
   const time = clock();
   const later = (ms, value) => new Promise((done) => time.set(() => done(value), ms));
   const engine = () => ({
@@ -99,6 +99,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     fromSelfie(saved) {
       if (saved.damaged) throw new TypeError("Bad selfie");
       this.active = saved.active.slice();
+      this.collected = saved.active.slice();
       return true;
     },
   });
@@ -113,6 +114,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     badLists: new Map(),
     isTrustedList: () => false,
     extractFilterListMetadata() {},
+    removeCompiledFilterList: (key) => context.io.remove(new RegExp(`^compiled/${key}$`)),
     compileFilters(text, { assetKey }) {
       recompiled.push(assetKey);
       return `${µb.systemSettings.compiledMagic}\n${text}`;
@@ -125,11 +127,11 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     readyToFilter: false,
     loadRedirectResources: async () => true,
     getAvailableLists: () => later(catalogueMs, Object.fromEntries(µb.selectedFilterLists.map((key) => [key, { off: false }]))),
-    getCompiledFilterList(assetKey) {
+    listCompiled(assetKey) {
       const { ms = 0, error, fails } = arrives[assetKey] ?? {};
       return later(ms).then(() => {
         if (fails) throw new Error("can't be compiled");
-        return error ? { assetKey, content: "", error } : { assetKey, content: assetKey === "user-filters" ? "" : assetKey };
+        return error ? { assetKey, content: "", error } : { assetKey, content: assetKey };
       });
     },
     applyCompiledFilters(content) {
@@ -161,17 +163,23 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
       storage: { set() {} },
     },
     io: {
-      get: async (assetKey) => ({ assetKey, content: texts[assetKey] }),
+      get: async (assetKey) => ({ assetKey, content: stored[assetKey] }),
+      put: async (assetKey, content) => {
+        stored[assetKey] = content;
+        return { assetKey, content };
+      },
       toCache: async (key, value) => {
-        disk[key] = plain(value);
+        if (!outage) disk[key] = plain(value);
       },
       fromCache: async (key) => (disk[key] === undefined ? "" : vm.runInContext(`(${JSON.stringify(disk[key])})`, context)),
       remove: (pattern) => {
+        if (outage) return;
         for (const key of Object.keys(disk)) if (pattern.test(key)) delete disk[key];
       },
     },
     staticNetFilteringEngine: network,
     staticExtFilteringEngine: extended,
+    cosmeticFilteringEngine: { acceptedCount: 0, discardedCount: 0 },
     redirectEngine: { freeze() {}, invalidateResourcesSelfie() {} },
     staticFilteringReverseLookup: { resetLists() {} },
     cacheStorage: { set() {} },
@@ -183,7 +191,10 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
   const functions = `let lastVersionInt = 0, thisVersionInt = 0;
   ${shippedFunction(source.start, "const onVersionReady = async lastVersion => {\n")}
   ${shippedFunction(source.start, "const onCacheSettingsReady = async (fetched = {}) => {\n")}
-  ${texts ? shippedFunction(source.storage, "µb.getCompiledFilterList = async function(assetKey) {\n") : ""}
+  const ardiaCleanupGate = Promise.resolve();
+  ${["getCompiledFilterList", "saveUserFilters", "loadUserFilters", "appendUserFilters"].map((name) => shippedFunction(source.storage, `µb.${name} = async function(`)).join("\n")}
+  const compiledFromStorage = µb.getCompiledFilterList;
+  µb.getCompiledFilterList = (key) => key === µb.userFiltersPath || ${Boolean(texts)} ? compiledFromStorage.call(µb, key) : µb.listCompiled(key);
   µb.start = async () => {
     await onVersionReady(${JSON.stringify(lastVersion)});
     await onCacheSettingsReady({ compiledMagic: ${savedMagic}, selfieMagic: 1 });
@@ -192,11 +203,11 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     µb.readyToFilter = true;
   };`;
   vm.runInContext(`${block(source.storage, "const loadedListKeys = [];")}\n${block(source.storage, "µb.selfieManager = { load, create, destroy };")}\n${functions}`, context);
-  return { µb, disk, network, extended, time, recompiled };
+  return { µb, disk, stored, network, extended, time, recompiled };
 }
 
-async function nextStart(source, disk, options = {}) {
-  const next = start(source, { disk: structuredClone(disk), ...options });
+async function nextStart(source, disk, { stored, ...options } = {}) {
+  const next = start(source, { disk: structuredClone(disk), stored: structuredClone(stored), ...options });
   void next.µb.start();
   await next.time.runTo(60_000);
   return next;
@@ -241,7 +252,7 @@ test("a list that can't be loaded is noted, and later starts still use the saved
     await first.time.runTo(29_000);
     if (problem.ms) assert.deepEqual(Object.keys(first.disk), [], "nothing is saved while uBlock Origin waits for the list");
     await first.time.runTo(60_000);
-    assert.deepEqual(first.disk[KEYS[0]].builtFrom, { chosen: CHOSEN, missing: [CHOSEN[2]] });
+    assert.deepEqual(first.disk[KEYS[0]].builtFrom, { chosen: CHOSEN, missing: [CHOSEN[2]], userFilters: "" });
     const next = await nextStart(source, first.disk);
     assert.equal(next.µb.usedSaved, true);
     assert.deepEqual(plain(next.network.active), ["easylist"]);
@@ -260,18 +271,20 @@ test("one profile's unfinished start leaves the other profile's saved engine alo
   assert.deepEqual((await nextStart(source, cut.disk)).network.active.toSorted(), lists.toSorted());
 });
 
-test("a saved engine without a note of its lists is built again, and only once", async (t) => {
+test("a saved engine without a note of its lists and My filters is built again, and only once", async (t) => {
   const source = await sources(t);
   if (!source) return;
-  const earlier = {
-    [KEYS[0]]: { magic: 1, availableFilterLists: { easylist: { off: false } } },
-    [KEYS[1]]: { active: ["easylist"] },
-    [KEYS[2]]: { active: [] },
-  };
-  const next = await nextStart(source, earlier);
-  assert.equal(next.µb.usedSaved, undefined);
-  assert.deepEqual(next.network.active.toSorted(), lists.toSorted());
-  assert.equal((await nextStart(source, next.disk)).µb.usedSaved, true);
+  for (const note of [{}, { builtFrom: { chosen: CHOSEN, missing: [] } }]) {
+    const earlier = {
+      [KEYS[0]]: { magic: 1, availableFilterLists: { easylist: { off: false } }, ...note },
+      [KEYS[1]]: { active: ["easylist"] },
+      [KEYS[2]]: { active: [] },
+    };
+    const next = await nextStart(source, earlier);
+    assert.equal(next.µb.usedSaved, undefined);
+    assert.deepEqual(next.network.active.toSorted(), lists.toSorted());
+    assert.equal((await nextStart(source, next.disk)).µb.usedSaved, true);
+  }
 });
 
 test("an incomplete engine saved by an earlier version is replaced by a complete one at the first start after the update", async (t) => {
@@ -285,7 +298,7 @@ test("an incomplete engine saved by an earlier version is replaced by a complete
   const next = await nextStart(source, earlier, { lastVersion: "1.77.4b45" });
   assert.equal(next.µb.usedSaved, undefined);
   assert.deepEqual(next.network.active.toSorted(), lists.toSorted());
-  assert.deepEqual(next.disk[KEYS[0]].builtFrom, { chosen: CHOSEN, missing: [] });
+  assert.deepEqual(next.disk[KEYS[0]].builtFrom, { chosen: CHOSEN, missing: [], userFilters: "" });
   assert.deepEqual(next.disk[KEYS[2]].active.toSorted(), lists.toSorted());
   const later = await nextStart(source, next.disk);
   assert.equal(later.µb.usedSaved, true);
@@ -318,7 +331,7 @@ test("a saved part that can't be read never becomes part of a new saved engine",
 const texts = Object.fromEntries(CHOSEN.map((key) => [key, `${key} saved text`]));
 const compiledBefore = (magic) => Object.fromEntries(CHOSEN.map((key) => [`compiled/${key}`, `${magic}\n${key} compiled before`]));
 
-test("an update keeps the compiled lists and compiles only My filters again, once", async (t) => {
+test("an update keeps the compiled lists and compiles only My filters again", async (t) => {
   const source = await sources(t);
   if (!source) return;
   const { disk } = await nextStart(source, compiledBefore(1), { texts });
@@ -327,10 +340,9 @@ test("an update keeps the compiled lists and compiles only My filters again, onc
   assert.equal(next.µb.usedSaved, undefined, "the saved engine is built again");
   assert.deepEqual(next.recompiled, ["user-filters"]);
   assert.deepEqual(next.network.active.toSorted(), expected.toSorted());
-  assert.equal(next.disk["compiled/user-filters"], expected[0]);
   void next.µb.loadFilterLists();
   await next.time.runTo(120_000);
-  assert.deepEqual(next.recompiled, ["user-filters"], "later loads use the compiled copy of My filters");
+  assert.deepEqual(next.recompiled, ["user-filters", "user-filters"], "later loads compile only My filters, from the stored text");
   const later = await nextStart(source, next.disk, { texts });
   assert.equal(later.µb.usedSaved, true);
   assert.deepEqual(later.recompiled, []);
@@ -354,5 +366,59 @@ test("a changed compiledMagic compiles every list again, with or without an upda
     assert.equal(next.µb.usedSaved, undefined);
     assert.deepEqual(next.recompiled.toSorted(), CHOSEN.toSorted());
     assert.deepEqual(next.network.active.toSorted(), CHOSEN.map((key) => `1\n${key} saved text`).toSorted());
+  }
+});
+
+const OLD = "news.com##.old";
+const NEW = "news.com##.new";
+const compiled = (text) => `1\n${text}`;
+
+async function runningWith(source, text) {
+  const first = await nextStart(source, {}, { stored: { "user-filters": text } });
+  assert.ok(first.network.active.includes(compiled(text)));
+  return first;
+}
+
+test("My filters saved just before uBlock Origin ends apply at its next start", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const { disk } = await runningWith(source, OLD);
+  const stored = { "user-filters": NEW };
+  const next = await nextStart(source, disk, { stored });
+  assert.deepEqual(next.network.active.toSorted(), [...lists, compiled(NEW)].toSorted());
+  assert.equal((await nextStart(source, next.disk, { stored })).µb.usedSaved, true);
+  const off = await nextStart(source, disk, { chosen: lists });
+  assert.equal((await nextStart(source, off.disk, { chosen: lists, stored })).µb.usedSaved, true, "text that isn't in use doesn't matter");
+});
+
+test("My filters saved while IndexedDB is unavailable still apply once its older records are back", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const before = await runningWith(source, OLD);
+  before.disk["compiled/user-filters"] = `1\n${OLD}`;
+  const during = await nextStart(source, before.disk, { stored: before.stored, outage: true });
+  await during.µb.saveUserFilters(NEW);
+  void during.µb.loadFilterLists();
+  await during.time.runTo(120_000);
+  assert.deepEqual(during.disk, before.disk, "IndexedDB keeps the older records");
+  const next = await nextStart(source, during.disk, { stored: during.stored });
+  assert.deepEqual(next.network.active.toSorted(), [...lists, compiled(NEW)].toSorted());
+});
+
+test("a Hide Element rule keeps the next start fast, unless My filters had changed underneath it", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  for (const changed of [false, true]) {
+    const first = await runningWith(source, OLD);
+    if (changed) await first.µb.saveUserFilters("news.com##.edited");
+    const note = first.µb.ardiaBuiltFrom;
+    await first.µb.appendUserFilters(NEW, {});
+    assert.equal(note.userFilters, OLD, "a snapshot being written keeps the text it was built from");
+    await first.time.runTo(120_000);
+    const text = `${changed ? "news.com##.edited" : OLD}\n${NEW}`;
+    assert.equal(first.stored["user-filters"], text);
+    const next = await nextStart(source, first.disk, { stored: first.stored });
+    assert.equal(next.µb.usedSaved, changed ? undefined : true);
+    assert.deepEqual(plain(next.network.active).toSorted(), [...lists, ...(changed ? [compiled(text)] : [compiled(OLD), compiled(NEW)])].toSorted());
   }
 });

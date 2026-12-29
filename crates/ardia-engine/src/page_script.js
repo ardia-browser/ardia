@@ -14,28 +14,17 @@
   const nativeMatchMedia = window.matchMedia;
   const mediaQueryMatches = typeof window.MediaQueryList === "function" &&
     Object.getOwnPropertyDescriptor(window.MediaQueryList.prototype, "matches")?.get;
-  let initialOpener = null;
-  try {
-    initialOpener = window.opener;
-  } catch (e) {}
-  const displayMode = (view, mode) => {
-    if (!view || typeof nativeMatchMedia !== "function") return false;
+  const displayMode = (mode) => {
+    if (typeof nativeMatchMedia !== "function" || !mediaQueryMatches) return false;
     try {
-      const list = apply(nativeMatchMedia, view, [`(display-mode: ${mode})`]);
-      return mediaQueryMatches ? apply(mediaQueryMatches, list, []) === true : !!list && list.matches === true;
+      const list = apply(nativeMatchMedia, window, [`(display-mode: ${mode})`]);
+      return apply(mediaQueryMatches, list, []) === true;
     } catch (e) {
       return false;
     }
   };
-  const appWindow = () => {
-    try {
-      const owner = displayMode(window, "picture-in-picture") ? initialOpener : window;
-      if (!owner) return false;
-      return displayMode(owner, "standalone") || displayMode(owner, "minimal-ui") || displayMode(owner, "window-controls-overlay");
-    } catch (e) {
-      return false;
-    }
-  };
+  const appWindow = () =>
+    displayMode("standalone") || displayMode("minimal-ui") || displayMode("window-controls-overlay");
   const clock = window.performance;
   const eventTime = typeof Event === "function" &&
     Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp")?.get;

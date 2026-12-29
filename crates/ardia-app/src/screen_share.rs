@@ -1251,30 +1251,45 @@ mod tests {
         pump_share(app);
     }
 
-    fn popup_asks_to_share(
+    fn popup_asks_to_share_with(
         app: &AppCoordinator,
         engine: &ardia_engine::MockBrowserEngine,
         popup: ardia_engine::EngineTabId,
         id: u32,
+        extra: Value,
     ) {
+        let mut fields = json!({
+            "id": id,
+            "audio": false,
+            "systemAudio": false,
+            "windowAudio": "system",
+            "controller": false
+        });
+        if let (Some(target), Some(extra)) = (fields.as_object_mut(), extra.as_object()) {
+            for (key, value) in extra {
+                target.insert(key.clone(), value.clone());
+            }
+        }
         engine.emit(EngineEvent::PageMessage {
             tab: popup,
             message: PageMessage {
                 kind: "displayMedia".into(),
-                json: json!({
-                    "id": id,
-                    "audio": false,
-                    "systemAudio": false,
-                    "windowAudio": "system",
-                    "controller": false
-                })
-                .to_string(),
+                json: fields.to_string(),
                 frame_id: "popup-frame".into(),
                 origin: Some("https://huddle.example".into()),
                 main_frame: true,
             },
         });
         pump_share(app);
+    }
+
+    fn popup_asks_to_share(
+        app: &AppCoordinator,
+        engine: &ardia_engine::MockBrowserEngine,
+        popup: ardia_engine::EngineTabId,
+        id: u32,
+    ) {
+        popup_asks_to_share_with(app, engine, popup, id, json!({}));
     }
 
     fn answers_to(
@@ -2169,16 +2184,106 @@ mod tests {
     }
 
     #[test]
-    fn an_unlisted_page_that_is_no_known_popup_is_answered_with_the_native_picker() {
+    fn an_unlisted_page_that_reports_an_app_window_is_answered_with_the_native_picker() {
         let (_scope, app, engine, tab) = share_test_app();
         let popup = huddle_popup(&app, &engine, &tab);
         app.bridge.lock().share.popups.remove(&popup);
 
-        popup_asks_to_share(&app, &engine, popup, 18);
+        popup_asks_to_share_with(&app, &engine, popup, 18, json!({ "appWindow": true }));
         assert!(app.display_request_for(&tab).is_none());
         assert_eq!(
             answers_to(&engine, popup),
             vec![json!({ "id": 18, "native": true })]
+        );
+    }
+
+    #[test]
+    fn an_unlisted_page_without_an_app_window_refusal_is_refused() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let popup = huddle_popup(&app, &engine, &tab);
+        app.bridge.lock().share.popups.remove(&popup);
+
+        popup_asks_to_share_with(&app, &engine, popup, 60, json!({ "appWindow": false }));
+        popup_asks_to_share(&app, &engine, popup, 61);
+        assert!(app.display_request_for(&tab).is_none());
+        assert_eq!(
+            answers_to(&engine, popup),
+            vec![
+                json!({ "id": 60, "sourceId": null, "audio": false }),
+                json!({ "id": 61, "sourceId": null, "audio": false }),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_known_popup_that_reports_an_app_window_is_still_refused() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let popup = huddle_popup(&app, &engine, &tab);
+        let home = app
+            .engine_window(&app.window_of(&tab).expect("the opener's window"))
+            .expect("the opener's engine window");
+        app.note_share_popup(popup, home, None);
+        if let Some(origin) = app.bridge.lock().share.popups.get_mut(&popup) {
+            origin.profile = ardia_engine::EngineProfileId::from_raw(999_999);
+        }
+
+        popup_asks_to_share_with(&app, &engine, popup, 23, json!({ "appWindow": true }));
+        assert!(app.display_request_for(&tab).is_none());
+        assert_eq!(
+            answers_to(&engine, popup),
+            vec![json!({ "id": 23, "sourceId": null, "audio": false })]
+        );
+    }
+
+    #[test]
+    fn a_mini_player_in_an_unlisted_app_window_is_answered_with_the_native_picker() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let popup = huddle_popup(&app, &engine, &tab);
+        app.bridge.lock().share.popups.remove(&popup);
+
+        popup_asks_to_share_with(
+            &app,
+            &engine,
+            popup,
+            62,
+            json!({ "appWindow": true, "clicked": true }),
+        );
+        assert!(app.display_request_for(&tab).is_none());
+        assert_eq!(
+            answers_to(&engine, popup),
+            vec![json!({ "id": 62, "native": true })]
+        );
+    }
+
+    #[test]
+    fn a_listed_tab_that_reports_an_app_window_still_gets_ardias_picker() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let page = app.engine_tab(&tab).expect("the tab's page");
+        app.note_share_event(&EngineEvent::PageMessage {
+            tab: page,
+            message: PageMessage {
+                kind: "displayMedia".into(),
+                json: json!({
+                    "id": 63,
+                    "audio": false,
+                    "systemAudio": false,
+                    "windowAudio": "system",
+                    "controller": false,
+                    "appWindow": true
+                })
+                .to_string(),
+                frame_id: "frame-1".into(),
+                origin: Some("https://meet.example".into()),
+                main_frame: true,
+            },
+        });
+
+        assert!(app.display_request_for(&tab).is_some());
+        assert!(
+            !display_answers_to(&engine, page, "frame-1")
+                .iter()
+                .any(|answer| answer.get("native") == Some(&Value::Bool(true))),
+            "a listed tab's request never gets native: true"
         );
     }
 

@@ -183,6 +183,7 @@ impl BrowserWindowView {
         Some(PeekShown {
             geometry,
             frame,
+            settled: self.peek_motion.motion().phase() == PeekPhase::Open,
             on_pinch: Some(Rc::new(listener)),
             shot,
         })

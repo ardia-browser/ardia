@@ -10,6 +10,7 @@ mod page_cuts;
 pub mod pane_drag;
 pub mod pane_handle;
 pub mod peek_card;
+pub(crate) mod peek_cover;
 pub mod peek_genie;
 pub mod peek_motion;
 pub mod peek_overlay;

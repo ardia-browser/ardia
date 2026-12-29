@@ -15,9 +15,8 @@ CORE = HERE.parents[1]
 VECTORS = CORE / 'tests/import-bookmarks-vectors.json'
 HOSTILE = REPO / 'scripts/security/hostile-inputs.mjs'
 WEBKIT_EPOCH_OFFSET_MICROS = 11644473600000000
-SWIFT_CORE = REPO / 'packages/import/ios/Core'
 REQUIRED = set(filter(None, os.environ.get('ARDIA_REQUIRE_IMPORT_CROSSCHECK', '').split(',')))
-CROSSCHECKS = {'rust', 'swift'}
+CROSSCHECKS = {'rust'}
 
 sys.path.insert(0, str(HERE))
 from materialize import materialize, shape, same
@@ -194,47 +193,6 @@ class HostileInputsThroughTheCAbi(unittest.TestCase):
                 got = from_c_abi(json.loads(done.stdout))
                 want = {'error': 'unreadable'} if has_lone_surrogate(value) else hostile_tree(value)
                 self.assertTrue(same(got, want), f'got {json.dumps(got)[:600]}, want {json.dumps(want)[:600]}')
-
-
-def build_apple_library(scratch):
-    cargo = shutil.which('cargo')
-    if cargo is None:
-        unavailable('swift', 'cargo is unavailable to build libardia_apple')
-    built = subprocess.run([cargo, 'build', '--locked', '--release', '-p', 'ardia-apple-ffi'], cwd=CORE,
-                           capture_output=True, text=True, timeout=900)
-    if built.returncode != 0:
-        raise AssertionError(built.stderr[-4000:])
-    modules = pathlib.Path(scratch) / 'modules'
-    modules.mkdir()
-    headers = ''.join(f'  header {json.dumps(str(CORE / "include" / name))}\n' for name in ('ardia_core.h', 'ardia_import.h'))
-    (modules / 'module.modulemap').write_text('module ArdiaCoreRS {\n' + headers + '  export *\n}\n')
-    return modules, CORE / 'target/release/libardia_apple.a'
-
-
-class SwiftChromiumBookmarks(CrossCheck, unittest.TestCase):
-    platform = 'swift'
-
-    @classmethod
-    def setUpClass(cls):
-        compiler = shutil.which('swiftc')
-        if compiler is None or sys.platform != 'darwin':
-            unavailable('swift', 'swiftc on macOS is unavailable')
-        cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-import-swift-')
-        modules, library = build_apple_library(cls.scratch.name)
-        cls.binary = pathlib.Path(cls.scratch.name) / 'chromium-bookmarks'
-        sources = sorted(map(str, SWIFT_CORE.glob('*.swift')))
-        built = subprocess.run([compiler, '-Onone', '-module-name', 'ArdiaImportCore', '-o', str(cls.binary),
-                                '-I', str(modules), str(HERE / 'main.swift'), *sources, str(library), '-lsqlite3'],
-                               capture_output=True, text=True, timeout=600)
-        if built.returncode != 0:
-            raise AssertionError(built.stderr[-4000:])
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.scratch.cleanup()
-
-    def command(self, profile):
-        return [str(self.binary), str(profile)]
 
 
 class CrossCheckRequests(unittest.TestCase):

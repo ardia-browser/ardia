@@ -378,8 +378,9 @@ mod tests {
             ),
             ([255], [255], [0], [255])
         );
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../packages/sync/tests/fixtures/windows-interop");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../packages/core-rs/crates/ardia-sync-vectors/tests/fixtures/windows-interop",
+        );
         let manifest: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("mac.json")).unwrap()).unwrap();
         let fixture_words: Vec<String> = manifest["words"]

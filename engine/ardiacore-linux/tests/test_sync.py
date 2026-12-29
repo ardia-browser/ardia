@@ -9,8 +9,8 @@ import unittest
 
 from support import core_rs_flags, ROOT, REPO, LINUX
 
-SEALED = REPO / 'packages/sync/tests/fixtures/sealed-0.2.32.b64'
-WORDLIST = REPO / 'packages/sync/ios/Core/Wordlist.swift'
+SEALED = REPO / 'packages/core-rs/crates/ardia-sync-vectors/tests/fixtures/sealed-0.2.32.b64'
+WORDLIST = REPO / 'packages/core-rs/crates/ardia-sync-core/src/wordlist.rs'
 HELPERS = ['ac_linux_sync.cc', 'ac_linux_sync_keys.cc', 'ac_linux_sync_json.cc', 'ac_linux_sync_vault.cc',
            'ac_linux_sync_keystore.cc', 'ac_linux_credentials.cc']
 

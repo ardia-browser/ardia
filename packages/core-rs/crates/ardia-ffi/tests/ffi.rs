@@ -69,7 +69,7 @@ fn hex(text: &str) -> Vec<u8> {
 }
 
 fn vectors() -> (Value, Value) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sync/tests/fixtures/sync-vectors");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ardia-sync-vectors/tests/fixtures/sync-vectors");
     let read = |name: &str| serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
     (read("inputs.json"), read("expected.json"))
 }

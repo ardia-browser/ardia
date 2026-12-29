@@ -910,7 +910,7 @@ fn the_app_vault_reads_the_shared_vector_folder_exactly() {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/sync/tests/fixtures/sync-vectors");
+        .join("../../packages/core-rs/crates/ardia-sync-vectors/tests/fixtures/sync-vectors");
     let read_j = |f: &str| -> Value {
         serde_json::from_str(&fs::read_to_string(root.join(f)).unwrap()).unwrap()
     };

@@ -13,9 +13,7 @@ CORE_DIR = TESTS_DIR.parent
 SHARED_EXT = '.dylib' if platform.system() == 'Darwin' else '.so'
 LIBRARIES = {
     'ardia_core': ['ardia_core'],
-    'ardia_update': ['ardia_update'],
     'ardia_import': ['ardia_import'],
-    'ardia_apple': ['ardia_core', 'ardia_import'],
 }
 
 

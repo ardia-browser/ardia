@@ -151,7 +151,7 @@ base::FilePath Repo() {
 }
 
 base::FilePath Fixtures() {
-  return Repo().AppendASCII("packages/sync/tests/fixtures");
+  return Repo().AppendASCII("packages/core-rs/crates/ardia-sync-vectors/tests/fixtures");
 }
 
 base::FilePath Vectors() {

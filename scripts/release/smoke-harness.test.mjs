@@ -146,9 +146,4 @@ test("a build left running in the work folder is ended before the next one start
   for (const name of ["pkill", "sleep"]) writeFileSync(join(bin, name), `#!/bin/sh\nexit ${name === "pkill" ? 3 : 0}\n`, { mode: 0o755 });
   const unsure = spawnSync("bash", ["-c", `. ${JSON.stringify(harness)}; end_leftovers ${JSON.stringify(work)} && echo next`], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeout: 30_000 });
   assert.match(unsure.stdout, /^FAIL {2}a build from .* may still be running \(pkill exit 3\), so the next one must not start on its data\n$/);
-  const script = readFileSync(join(root, ".claude/skills/release/scripts/carryover.sh"), "utf8");
-  for (const name of ["gpui-update-carryover.mjs", "gpui-carryover.mjs"]) {
-    const line = script.split("\n").find((text) => text.includes(`node "$here/${name}"`));
-    assert.match(line, /\|\| \{.*end_leftovers "\$work" \|\| exit 1/, name);
-  }
 });

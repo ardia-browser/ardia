@@ -212,7 +212,6 @@ fn the_wordlist_matches_every_platform_copy() {
         .collect();
     assert_eq!(prefixes.len(), 2048);
     for copy in [
-        "packages/sync/ios/Core/Wordlist.swift",
         "packages/phone/android/src/main/java/com/ardia/sync/core/Wordlist.kt",
         "packages/core-rs/crates/ardia-sync-vectors/tests/fixtures/SyncWordlist.h",
     ] {

@@ -25,7 +25,7 @@ There are two channels (`.agents/guides/releasing-reference.md` › Channels):
   landing-page refresh. It's a GitHub prerelease, so the site's download,
   the README and fetch-engine (all on `releases/latest`) keep pointing at stable.
 - **Stable** (`0.2.37`): everything below. From the candidate to publish, the checks take about 45 min: CI's
-  `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs (`gpui-smoke.sh` against the newest published stable), then the stable
+  `gpui-update-smoke` job (`gpui-smoke.sh` against the newest published stable), then the stable
   perf gate's preparation and two timed rounds (about 40 min), all in `scripts/benchmarks/desktop/stable-gate.sh`
   under one perflab lock. The site's benchmarks run on the Mac mini beside them or after publishing, never in front of
   it. Its perf is compared with the previous **stable** release, never a nightly.
@@ -69,7 +69,7 @@ For each fix:
      The quick nightly gate). On a FAIL don't publish: report the failing rows with both medians and the per-round
      deltas, and find the cause like any regression. Publish over a FAIL only when the owner says so in the thread
      ("publish over the gate"), by hand ("Promoting a dry run" in step 5), and say in the report which rows failed.
-   - Smoke test: CI's `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs, all of which must pass (step 4). Its update test runs
+   - Smoke test: CI's `gpui-update-smoke` job must pass (step 4). Its update test runs
      the nightly's own appcast item twice: a copy of the previous nightly on Stable must not be offered it, one on
      Nightly must install it.
    - Publishing tags the commit the dry run built and runs `publish.sh` (a prerelease; the merged feed goes onto the
@@ -99,12 +99,9 @@ For each fix:
 **The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the Mac app): dispatch the
 loop above, or a stable, with `version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must
 be green. CI builds `crates/ardia-app` as `com.ardia.browser`, refuses an engine older than the newest release's
-Chromium, signs and notarizes it, and its `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs (`gpui-smoke.sh` against the newest published build
-of the release's own channel: the appcast item on that channel, Sparkle and, on CI, the delta from that build,
-entitlement parity and data carry-over) must pass before publish. The carry-over is `carryover.sh --gpui` from
-a React Native build (the build it replaces, else the newest React Native stable the feed still offers: 0.2.50 for
-0.2.51 and after it), plus `carryover.sh --gpui-update` once the build it replaces and the newest stable are both the
-GPUI app. Locally:
+Chromium, signs and notarizes it. Before publishing, the `gpui-update-smoke` job must pass. It runs `gpui-smoke.sh`
+against the newest published build on the same channel to check the appcast item, Sparkle update, delta and
+entitlement parity. For a local build, run
 `RELEASE_PROVISIONING_PROFILE=<Developer ID profile> scripts/release.sh <version>`, then `gpui-smoke.sh dist/<version>
 <version>` (`SPARKLE_SDK=<folder with the Sparkle release's Sparkle.framework>`, else `scripts/release/sparkle.sh`
 fetches it; `SMOKE_SIGNING_IDENTITY=<hash>` without an Apple Development identity; `GPUI_SMOKE_PLAN=1` prints which
@@ -252,11 +249,9 @@ Notarization adds a few minutes per submission.
 
 ## 4. Smoke test the build
 
-Every release, either channel, runs `gpui-smoke.sh` on its signed zip and appcast before publish: CI's
-`gpui-smoke` carries data over from the previous GPUI build and `gpui-smoke-rn` from a React Native build, both on
-the signed app and at the same time.
-`gpui-update-smoke` checks the final stapled ZIP, appcast and updates while `dmg` builds and notarizes the
-Apple Silicon disk image from that ZIP. All three jobs must pass before `publish`. Locally, on a build from `release.sh`:
+Every release runs `gpui-smoke.sh` before publishing. CI's `gpui-update-smoke` checks the final stapled ZIP, appcast
+and updates while `dmg` builds and notarizes the Apple Silicon disk image from that ZIP. The update check must pass
+before `publish`. To check a local build from `release.sh`, run
 
 ```bash
 .claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
@@ -276,21 +271,14 @@ It compares the release with the newest published build of its own channel (the 
 - `delta-test.sh` (CI only, under the real bundle id): an untouched copy installs it from the delta the release built
   from that build; a release with no delta from it (a React Native to GPUI delta skipped or dropped) serves the whole
   zip, and the check says so (`INFO`) without failing;
-- the data: `carryover.sh --gpui` from a React Native build, the build it replaces or else the newest React Native
-  stable the feed still offers, each stable's Info.plist read with range requests (`shipped-engine.py --app-kind`) so
-  only that one is downloaded (two profiles of tabs, a pin, cookies, localStorage, passwords;
-  the GPUI app, started without `ARDIA_DATA_DIR`, keeps a backup, restores and reads them, then the React Native build
-  reads every item back) and `signed-carryover.sh` on the real keychain (CI only; from the previous GPUI build it only reports for now); a stable also has that React Native
-  stable's Sparkle update a copy of it, since its users can skip a release. Once the build it replaces and the newest
-  stable are both the GPUI app, `carryover.sh --gpui-update` too (the previous GPUI build saves cookies and localStorage
-  in a two-tab session, this one restores it, reads them and adds its own, the previous one restores it and reads them
-  all back);
+- for a stable release, Sparkle also updates a copy of the newest React Native stable still in the feed if it differs
+  from the previous stable;
 - no crash report from any of them.
 
 Everything must pass before publishing. A failure is either a real regression (fix it, commit, rebuild; don't
 publish) or the check itself going stale after an intended change (fix the check and say so). When a release fixes a
 new class of bug that can be observed over CDP or the control socket, add a check for it to
-`scripts/gpui-ux-invariants.mjs` or the carry-over so the next release guards it. The feed in the build's Info.plist
+`scripts/gpui-ux-invariants.mjs` so the next release guards it. The feed in the build's Info.plist
 must answer too (`.claude/skills/release/scripts/feed.sh <version> --before-publish <app>`): a 404 means ardia.dev is
 running a deploy without the feed endpoint (`infra/site/nginx.conf`), so deploy the site first, or copies of this
 build never update.
@@ -420,8 +408,8 @@ Launch checks run on separate runners (`.agents/guides/releasing-reference.md` �
 the same build as a release candidate (`release.sh --rc`, signed and notarized), published nowhere. Its preflight
 fails on everything a real run would, except a nightly that's already released at the checkout's build and still the
 newest build (the feed must list it; a published tag alone fails), which
-only warns (`publish.sh --dry-run` refuses an already released stable anyway). Its `gpui-smoke`, `gpui-smoke-rn` and
-`gpui-update-smoke` jobs already ran the smoke test on it (step 4); to run it again locally, or to gate a stable on it:
+only warns (`publish.sh --dry-run` refuses an already released stable anyway). Its `gpui-update-smoke` job
+already ran the smoke test on it (step 4). To run it again locally or gate a stable on it, run
 
 ```bash
 gh run download <id> -R ardia-browser/ardia -n release -D dist/<version>-rc

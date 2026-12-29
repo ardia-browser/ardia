@@ -61,6 +61,9 @@ apps/browser/sim-out/
 proptest-regressions/
 
 *.db
+*.db-shm
+*.db-wal
+*.db-journal
 report.*.json
 apps/site/public/demo/*.wasm
 !/tools/lint-rules/ratchet/**/

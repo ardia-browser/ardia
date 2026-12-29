@@ -2,7 +2,7 @@ import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 val repository = rootDir.resolve("../..").canonicalFile
 val phonePackage = repository.resolve("packages/phone")
-val syncFixtures = repository.resolve("packages/sync/tests/fixtures")
+val syncFixtures = repository.resolve("packages/core-rs/crates/ardia-sync-vectors/tests/fixtures")
 val stageRobolectricImages = rootProject.tasks.named<Sync>("stageRobolectricImages")
 
 dependencies {
@@ -30,7 +30,6 @@ tasks.withType<Test>().configureEach {
         repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaWeb/Policy/NavigationPolicy.swift"),
         repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaWeb/Summary/ReadableContent.swift"),
         phonePackage.resolve("android/src/main"),
-        repository.resolve("packages/sync/src/companion"),
         repository.resolve("scripts/security/hostile-inputs.mjs"),
     ).withPropertyName("sharedTestSources").withPathSensitivity(PathSensitivity.RELATIVE)
     doFirst { systemProperty("robolectric.dependency.dir", stageRobolectricImages.get().destinationDir.path) }

@@ -15,14 +15,12 @@ REPO = HERE.parents[3]
 CORE = HERE.parents[1]
 VECTORS = CORE / 'tests/import-netscape-vectors.json'
 HOSTILE = REPO / 'scripts/security/hostile-inputs.mjs'
-SWIFT_CORE = REPO / 'packages/import/ios/Core'
-SWIFT_SOURCES = ['NetscapeBookmarks', 'Model']
 LINUX_SOURCE = REPO / 'engine/ardiacore-linux/src'
 LINUX_SHIM = REPO / 'engine/ardiacore-linux/tests/fixtures/import_base.h'
 REQUIRED = set(filter(None, os.environ.get('ARDIA_REQUIRE_IMPORT_CROSSCHECK', '').split(',')))
 WHITE_SPACE = set('\t\n\v\f\r \x85\xa0     　') | {chr(c) for c in range(0x2000, 0x200b)}
 PLATFORMS = {'swift', 'linux'}
-CROSSCHECKS = {'rust', 'swift', 'linux'}
+CROSSCHECKS = {'rust', 'linux'}
 
 sys.path.insert(0, str(HERE))
 from materialize import materialize, shape, same
@@ -110,31 +108,6 @@ class RustNetscapeBookmarksThroughTheCAbi(CrossCheck, unittest.TestCase):
 
     def answer(self, spec):
         return from_c_abi(super().answer(spec))
-
-
-class SwiftNetscapeBookmarks(CrossCheck, unittest.TestCase):
-    platform = 'swift'
-
-    @classmethod
-    def setUpClass(cls):
-        compiler = shutil.which('swiftc')
-        if compiler is None or sys.platform != 'darwin':
-            unavailable('swift', 'swiftc on macOS is unavailable')
-        cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-import-netscape-swift-')
-        cls.binary = pathlib.Path(cls.scratch.name) / 'netscape-bookmarks'
-        sources = [str(SWIFT_CORE / f'{name}.swift') for name in SWIFT_SOURCES]
-        built = subprocess.run([compiler, '-Onone', '-module-name', 'ArdiaImportCore', '-o', str(cls.binary),
-                                str(HERE / 'main.swift'), *sources, '-lsqlite3'],
-                               capture_output=True, text=True, timeout=900)
-        if built.returncode != 0:
-            raise AssertionError(built.stderr[-4000:])
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.scratch.cleanup()
-
-    def command(self, path):
-        return [str(self.binary), str(path)]
 
 
 class LinuxNetscapeBookmarks(CrossCheck, unittest.TestCase):

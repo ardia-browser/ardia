@@ -1,6 +1,5 @@
 packages:
   - packages/core
-  - packages/sync
 
 nodeLinker: hoisted
 

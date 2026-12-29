@@ -469,11 +469,11 @@ mod tests {
         ];
         let names: HashSet<&str> = outcomes.into_iter().map(outcome_count).collect();
         assert_eq!(names.len(), outcomes.len());
-        let fields = include_str!("../../../ardia-telemetry/port-fields.json");
+        let fields = include_str!("../../../ardia-telemetry/fields.json");
         for name in names {
             assert!(
                 fields.contains(&format!("\"usage_counts.{name}\"")),
-                "{name} needs a port-fields.json description"
+                "{name} needs a fields.json description"
             );
         }
     }

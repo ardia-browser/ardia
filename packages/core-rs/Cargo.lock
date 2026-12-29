@@ -40,14 +40,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ardia-apple-ffi"
-version = "0.1.0"
-dependencies = [
- "ardia-ffi",
- "ardia-import-ffi",
-]
-
-[[package]]
 name = "ardia-crypto"
 version = "0.1.0"
 dependencies = [
@@ -128,16 +120,6 @@ version = "0.1.0"
 dependencies = [
  "ardia-crypto",
  "ed25519-dalek",
- "serde_json",
-]
-
-[[package]]
-name = "ardia-update-ffi"
-version = "0.1.0"
-dependencies = [
- "ardia-crypto",
- "ardia-update-core",
- "cbindgen",
  "serde_json",
 ]
 

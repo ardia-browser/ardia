@@ -417,7 +417,7 @@ pub const FULL_DISK_ACCESS_SETTINGS: &str =
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn fixture(path: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/import/fixtures")
+        .join("tests/fixtures")
         .join(path)
 }
 

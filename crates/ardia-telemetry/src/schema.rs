@@ -4,8 +4,7 @@ use std::sync::LazyLock;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-pub const OLD_APP_FIELDS: &str = include_str!("../old-app-fields.json");
-pub const PORT_FIELDS: &str = include_str!("../port-fields.json");
+pub const FIELDS: &str = include_str!("../fields.json");
 pub const OS_GAPS: &str = include_str!("../os-gaps.json");
 pub const DESKTOP_OS_TYPES: [&str; 3] = ["darwin", "linux", "windows"];
 pub const ANY_KEY: &str = "*";
@@ -13,13 +12,13 @@ pub const ZERO_FILLED_EVENTS: [&str; 1] = ["usage_counts"];
 pub const SENT_ONLY_WHEN_SET: [&str; 1] = ["usage_counts.menu_sleep_kept_reason"];
 
 #[derive(Debug, Deserialize)]
-pub struct OldEvent {
-    pub from: Vec<String>,
+pub struct Event {
     pub fields: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct PortFields {
+#[derive(Debug, Default, Deserialize)]
+pub struct Fields {
+    pub events: BTreeMap<String, Event>,
     pub not_applicable: BTreeMap<String, String>,
     pub not_yet: BTreeSet<String>,
     #[serde(default)]
@@ -39,21 +38,16 @@ pub enum Status {
     NotYet,
 }
 
-static OLD: LazyLock<BTreeMap<String, OldEvent>> =
-    LazyLock::new(|| serde_json::from_str(OLD_APP_FIELDS).unwrap_or_default());
-static PORT: LazyLock<PortFields> = LazyLock::new(|| {
-    serde_json::from_str(PORT_FIELDS).unwrap_or(PortFields {
-        not_applicable: BTreeMap::new(),
-        not_yet: BTreeSet::new(),
-        port_only: BTreeMap::new(),
-    })
-});
+static SCHEMA: LazyLock<Fields> =
+    LazyLock::new(|| serde_json::from_str(FIELDS).unwrap_or_default());
 static GAPS: LazyLock<OsGaps> = LazyLock::new(|| serde_json::from_str(OS_GAPS).unwrap_or_default());
 static SENT: LazyLock<BTreeMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
-    OLD.iter()
+    SCHEMA
+        .events
+        .iter()
         .filter(|(event, _)| event_status(event) == Status::Sent)
-        .map(|(event, old)| {
-            let fields = old
+        .map(|(event, definition)| {
+            let fields = definition
                 .fields
                 .iter()
                 .filter(|field| *field != ANY_KEY && status(event, field) == Status::Sent)
@@ -64,18 +58,18 @@ static SENT: LazyLock<BTreeMap<&'static str, Vec<&'static str>>> = LazyLock::new
         .collect()
 });
 
-pub fn old_events() -> &'static BTreeMap<String, OldEvent> {
-    &OLD
+pub fn old_events() -> &'static BTreeMap<String, Event> {
+    &SCHEMA.events
 }
 
-pub fn port_fields() -> &'static PortFields {
-    &PORT
+pub fn port_fields() -> &'static Fields {
+    &SCHEMA
 }
 
 pub fn event_status(event: &str) -> Status {
-    if PORT.not_applicable.contains_key(event) {
+    if SCHEMA.not_applicable.contains_key(event) {
         Status::NotApplicable
-    } else if PORT.not_yet.contains(event) {
+    } else if SCHEMA.not_yet.contains(event) {
         Status::NotYet
     } else {
         Status::Sent
@@ -88,9 +82,9 @@ pub fn status(event: &str, field: &str) -> Status {
         other => return other,
     }
     let key = format!("{event}.{field}");
-    if PORT.not_applicable.contains_key(&key) {
+    if SCHEMA.not_applicable.contains_key(&key) {
         Status::NotApplicable
-    } else if PORT.not_yet.contains(&key) {
+    } else if SCHEMA.not_yet.contains(&key) {
         Status::NotYet
     } else {
         Status::Sent
@@ -143,9 +137,8 @@ mod tests {
     }
 
     #[test]
-    fn every_port_fields_file_is_in_the_built_lists() {
-        let parsed: PortFields =
-            serde_json::from_str(PORT_FIELDS).expect("the built port fields parse");
+    fn fields_have_descriptions_and_disjoint_statuses() {
+        let parsed: Fields = serde_json::from_str(FIELDS).expect("fields.json parses");
         assert!(!parsed.not_applicable.is_empty());
         assert!(!parsed.port_only.is_empty());
         assert!(
@@ -175,7 +168,7 @@ mod tests {
             assert!(!by_os.is_empty(), "{key}: an entry with no OS");
             assert!(
                 !by_os.contains_key("darwin"),
-                "{key}: macOS is the reference platform; a field it can't send needs a port-fields.json entry"
+                "{key}: macOS is the reference platform; a field it can't send needs a fields.json entry"
             );
             for (os, reason) in by_os {
                 assert!(DESKTOP_OS_TYPES.contains(&os.as_str()), "{key}: {os}");
@@ -208,27 +201,18 @@ mod tests {
     }
 
     #[test]
-    fn port_fields_json_is_the_only_place_a_port_field_lives() {
-        let stray = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("port-fields");
-        assert!(
-            !stray.exists(),
-            "{} is read by nothing; move its entries into port-fields.json",
-            stray.display()
-        );
-    }
-
-    #[test]
-    fn both_lists_parse_and_name_only_old_events() {
-        assert!(OLD.contains_key("usage_counts"));
+    fn every_status_override_names_a_declared_event_or_field() {
+        assert!(SCHEMA.events.contains_key("usage_counts"));
         assert!(sent_fields("usage_counts").len() > 500);
-        for key in PORT.not_applicable.keys().chain(PORT.not_yet.iter()) {
+        for key in SCHEMA.not_applicable.keys().chain(SCHEMA.not_yet.iter()) {
             let (event, field) = key.split_once('.').unwrap_or((key, ""));
-            let old = OLD
+            let definition = SCHEMA
+                .events
                 .get(event)
-                .unwrap_or_else(|| panic!("{key}: no old event"));
+                .unwrap_or_else(|| panic!("{key}: unknown event"));
             assert!(
-                field.is_empty() || old.fields.iter().any(|f| f == field),
-                "{key}: the old app never sent this field"
+                field.is_empty() || definition.fields.iter().any(|f| f == field),
+                "{key}: unknown field"
             );
         }
     }
@@ -240,7 +224,7 @@ mod tests {
         fill_zeros("usage_counts", &mut usage);
         assert_eq!(usage["tabs_opened"], json!(3));
         assert_eq!(usage["windows_opened"], json!(0));
-        for key in &PORT.not_yet {
+        for key in &SCHEMA.not_yet {
             if let Some(field) = key.strip_prefix("usage_counts.") {
                 assert!(!usage.contains_key(field), "{field} is not measured yet");
             }

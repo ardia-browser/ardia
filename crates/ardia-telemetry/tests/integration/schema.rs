@@ -139,7 +139,7 @@ fn every_note_emitter_in_crates_has_a_shipped_caller() {
     let uncalled = uncalled_emitters(&shipped);
     assert!(
         uncalled.is_empty(),
-        "these telemetry emitters are never called outside tests, so the fields they name are listed as sent but never sent; call each where its event happens, or delete it and move its fields to not_yet or not_applicable in crates/ardia-telemetry/port-fields.json: {uncalled:?}"
+        "these telemetry emitters are never called outside tests, so the fields they name are listed as sent but never sent; call each where its event happens, or delete it and move its fields to not_yet or not_applicable in crates/ardia-telemetry/fields.json: {uncalled:?}"
     );
 }
 
@@ -165,11 +165,11 @@ fn a_test_module_in_the_middle_of_a_file_hides_only_itself() {
 }
 
 #[test]
-fn every_old_event_and_field_is_sent_not_applicable_or_listed_as_not_yet() {
+fn every_declared_event_and_field_is_sent_not_applicable_or_listed_as_not_yet() {
     let named = names_in_port_sources();
     let mut unaccounted = Vec::new();
     let mut now_sent = Vec::new();
-    for (event, old) in schema::old_events() {
+    for (event, definition) in &schema::port_fields().events {
         let event_named = named.contains(event);
         match schema::event_status(event) {
             Status::NotApplicable => continue,
@@ -182,7 +182,7 @@ fn every_old_event_and_field_is_sent_not_applicable_or_listed_as_not_yet() {
             Status::Sent if !event_named => unaccounted.push(event.clone()),
             Status::Sent => {}
         }
-        for field in old.fields.iter().filter(|field| *field != ANY_KEY) {
+        for field in definition.fields.iter().filter(|field| *field != ANY_KEY) {
             let key = format!("{event}.{field}");
             match schema::status(event, field) {
                 Status::Sent if !named.contains(field) => unaccounted.push(key),
@@ -193,16 +193,16 @@ fn every_old_event_and_field_is_sent_not_applicable_or_listed_as_not_yet() {
     }
     assert!(
         unaccounted.is_empty(),
-        "the old app sends these but nothing in crates/ names them; send them under the old name, or add each to not_applicable (holding the reason) or not_yet in crates/ardia-telemetry/port-fields.json: {unaccounted:?}"
+        "these declarations have no corresponding name in crates/. Send them or list each in not_applicable or not_yet in crates/ardia-telemetry/fields.json: {unaccounted:?}"
     );
     assert!(
         now_sent.is_empty(),
-        "these are named in crates/ now; remove them from not_yet in crates/ardia-telemetry/port-fields.json: {now_sent:?}"
+        "these are named in crates/ now; remove them from not_yet in crates/ardia-telemetry/fields.json: {now_sent:?}"
     );
 }
 
 #[test]
-fn every_port_only_field_is_named_in_crates_and_never_shadows_an_old_one() {
+fn every_port_only_field_is_named_in_crates_and_never_shadows_a_declared_field() {
     let named = names_in_port_sources();
     for (key, meaning) in &schema::port_fields().port_only {
         let (event, field) = key.split_once('.').expect("event.field");
@@ -211,10 +211,11 @@ fn every_port_only_field_is_named_in_crates_and_never_shadows_an_old_one() {
             "{key} is listed but nothing counts it"
         );
         assert!(
-            schema::old_events()
+            schema::port_fields()
+                .events
                 .get(event)
-                .is_none_or(|old| !old.fields.iter().any(|f| f == field)),
-            "{key} is an old field; it belongs to the old schema, not port_only"
+                .is_none_or(|definition| !definition.fields.iter().any(|f| f == field)),
+            "{key} is already declared in events"
         );
         assert!(meaning.len() > 20, "{key}: say what it counts");
     }
@@ -276,7 +277,7 @@ impl Capture {
 }
 
 #[test]
-fn a_full_usage_snapshot_carries_every_old_key_the_port_measures() {
+fn a_full_usage_snapshot_carries_every_measured_key() {
     let _serial = crate::SERIAL.lock();
     let _scope = ardia_telemetry::scope::isolated();
     let dir = tempfile::tempdir().expect("dir");
@@ -310,7 +311,7 @@ fn a_full_usage_snapshot_carries_every_old_key_the_port_measures() {
         assert!(Instant::now() < until, "usage_counts was never posted");
         std::thread::sleep(Duration::from_millis(20));
     };
-    let old: BTreeSet<String> = schema::old_events()["usage_counts"]
+    let declared: BTreeSet<String> = schema::port_fields().events["usage_counts"]
         .fields
         .iter()
         .cloned()
@@ -326,7 +327,7 @@ fn a_full_usage_snapshot_carries_every_old_key_the_port_measures() {
         })
         .collect();
     assert!(missing.is_empty(), "missing from the payload: {missing:?}");
-    let unmeasured_sent: Vec<&String> = old
+    let unmeasured_sent: Vec<&String> = declared
         .difference(&measured)
         .filter(|field| keys.contains(*field))
         .collect();

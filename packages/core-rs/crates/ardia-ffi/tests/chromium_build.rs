@@ -2,8 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const NOT_BUILT_BY_GN: [&str; 27] = [
-    "crates/ardia-apple-ffi/src/lib.rs",
+const NOT_BUILT_BY_GN: [&str; 25] = [
     "crates/ardia-crypto/src/rustcrypto.rs",
     "crates/ardia-sync-vectors/src/lib.rs",
     "crates/ardia-update-core/src/error.rs",
@@ -11,7 +10,6 @@ const NOT_BUILT_BY_GN: [&str; 27] = [
     "crates/ardia-update-core/src/manifest.rs",
     "crates/ardia-update-core/src/version.rs",
     "crates/ardia-update-core/src/windows.rs",
-    "crates/ardia-update-ffi/src/lib.rs",
     "crates/ardia-update-verify/src/main.rs",
     "crates/ardia-import-core/src/bookmark.rs",
     "crates/ardia-import-core/src/chromium_bookmarks.rs",

@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const skill = ".agents/skills/release/scripts";
 const PREFIXES = {
-  [`${skill}/carryover.sh`]: "ac-carryover",
   [`${skill}/channel-test.sh`]: "ac-channel-test",
   [`${skill}/delta-test.sh`]: "ac-delta-test",
   [`${skill}/gpui-smoke.sh`]: "ac-gpui-smoke",

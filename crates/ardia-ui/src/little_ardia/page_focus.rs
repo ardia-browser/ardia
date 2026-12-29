@@ -27,7 +27,7 @@ impl LittleArdiaWindowView {
         }
     }
 
-    fn menu_holds_keys(&self) -> bool {
+    pub(super) fn menu_holds_keys(&self) -> bool {
         self.menu.is_some()
             || crate::window::hover_hold::native_menu_shown_in(self.gpui_window)
             || self.host.native_menu_open()

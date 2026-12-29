@@ -78,7 +78,11 @@ fn a_square_little_ardia_window_keeps_its_card_inset_trailing_edge(cx: &mut Test
         .expect("profile button");
     assert_eq!(
         width - profile.right(),
-        px(crate::little_ardia::small_chrome::SMALL_INSET)
+        px(crate::little_ardia::small_chrome::SMALL_INSET
+            + crate::window::caption_buttons::little_caption_room(
+                crate::window::caption_buttons::platform(),
+                crate::window::caption_buttons::WindowFrame::OWN
+            ))
     );
 }
 
@@ -114,4 +118,25 @@ fn every_hovered_corner_of_the_little_profile_button_opens_the_profile_menu(
         visual.run_until_parked();
         assert!(!handle.read_view(cx, |view, _| view.menu_open()));
     }
+}
+
+#[cfg(target_os = "windows")]
+#[gpui::test]
+fn compact_windows_keep_win32_caption_order_and_clear_the_profile_button(cx: &mut TestAppContext) {
+    use crate::window::caption_buttons as caption;
+    let _right = caption::right_captions_for_test();
+    let handle = little_with_profiles(cx, Some(WindowCorner::same(8.)), 2);
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let width = visual.update(|window, _| window.viewport_size().width);
+    let profile = visual
+        .debug_bounds("little-profile")
+        .expect("profile control");
+    let min = visual.debug_bounds("caption-minimize").expect("minimize");
+    let max = visual.debug_bounds("caption-maximize").expect("maximize");
+    let close = visual.debug_bounds("caption-close").expect("close");
+    assert!(
+        profile.right() <= min.left() && min.right() <= max.left() && max.right() <= close.left()
+    );
+    assert!(close.right() <= width && width - close.right() < px(24.));
 }

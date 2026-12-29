@@ -356,3 +356,80 @@ fn a_little_ardia_reload_menu_closes_when_its_tab_closes(cx: &mut TestAppContext
         "the reload menu closes with its tab"
     );
 }
+
+#[gpui::test]
+fn compact_window_measured_extension_takes_keyboard_but_hidden_one_does_not(
+    cx: &mut TestAppContext,
+) {
+    use crate::host_data::ExtensionPopupView;
+    use crate::mock::HostCall;
+    let host = MockUiHost::fresh();
+    let (handle, tab) = little_ardia(cx, &host, true);
+    super::support::activate(cx, handle.into());
+    page_takes_the_keys(handle, cx, &tab);
+    let owner = window_id(handle, cx);
+    let view = super::support::handle_of(0x5210);
+    let popup = |sized| ExtensionPopupView {
+        extension_id: "test-only".into(),
+        anchor: None,
+        name: "Test Input".into(),
+        view: Some(view),
+        size: (320., 180.),
+        content_scale: None,
+        sized,
+    };
+    let asks = || {
+        host.calls().iter().filter(|c| matches!(c, HostCall::FocusExtensionView(w, v) if *w == owner && *v == view.token())).count()
+    };
+    host.set_extension_popup(owner.clone(), Some(popup(false)));
+    handle.with_view(cx, |_, _, cx| cx.notify());
+    frames(handle, cx, 6);
+    assert_eq!(asks(), 0);
+    host.set_extension_popup(owner.clone(), Some(popup(true)));
+    handle.with_view(cx, |_, _, cx| cx.notify());
+    frames(handle, cx, 6);
+    assert!(!page_holds_focus(handle, cx, &tab));
+    assert_eq!(asks(), 1);
+}
+
+#[gpui::test]
+fn compact_popup_does_not_take_keys_from_extension_install_confirmation(cx: &mut TestAppContext) {
+    use crate::host_data::{ExtensionInstallView, ExtensionPopupView};
+    use crate::mock::HostCall;
+    let host = MockUiHost::fresh();
+    let (handle, tab) = little_ardia(cx, &host, true);
+    super::support::activate(cx, handle.into());
+    page_takes_the_keys(handle, cx, &tab);
+    let owner = window_id(handle, cx);
+    host.set_extension_install(
+        owner.clone(),
+        ExtensionInstallView {
+            request_id: "test-confirm".into(),
+            name: "Test Extension".into(),
+            kind: "permissions".into(),
+            icon: None,
+            permissions: Vec::new(),
+        },
+    );
+    host.set_extension_popup(
+        owner.clone(),
+        Some(ExtensionPopupView {
+            extension_id: "test-popup".into(),
+            anchor: None,
+            name: "Test Input".into(),
+            view: Some(super::support::handle_of(0x5211)),
+            size: (320., 180.),
+            content_scale: None,
+            sized: true,
+        }),
+    );
+    handle.with_view(cx, |_, _, cx| cx.notify());
+    frames(handle, cx, 6);
+    assert!(host.page_is_inert(&owner));
+    assert!(
+        !host
+            .calls()
+            .iter()
+            .any(|call| matches!(call, HostCall::FocusExtensionView(w, _) if w == &owner))
+    );
+}

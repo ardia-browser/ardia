@@ -35,9 +35,10 @@ else; quote a headline that holds `: `):
 - `date`: the day the release is published, `YYYY-MM-DD`.
 - `headline`: one line, the deadpan part (below).
 - `video` (optional): the release's before-and-after film, by the name of its files in
-  `apps/site/public/release-videos/` (`fixes-0243n1` for `fixes-0243n1.mp4` and `fixes-0243n1.jpg`). The site plays
+  `apps/site/public/release-videos/` (`fixes-0251n6` for `fixes-0251n6.mp4` and `fixes-0251n6.jpg`). The site plays
   it above the notes under Watch, and the GitHub release body links it. Every release gets one (the release skill's
-  step 6b); nightlies that share a film name the same one.
+  step 6b). Nightlies that share a film name the same one. Check captions, recorded menus and posters for
+  third-party comparisons before publishing. The site content test only reads file names and text.
 
 Body:
 

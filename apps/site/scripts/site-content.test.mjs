@@ -37,3 +37,13 @@ test("site paths and content stay free of retired browser references", () => {
   }
   assert.deepEqual(hits, []);
 });
+
+test("each release video has a clip and poster on the site", () => {
+  const notes = join(root, "src/content/release-notes");
+  const assets = new Set(readdirSync(join(root, "public/release-videos")));
+  for (const name of readdirSync(notes).filter((name) => name.endsWith(".md"))) {
+    const video = readFileSync(join(notes, name), "utf8").match(/^video: (.+)$/m)?.[1];
+    if (!video) continue;
+    for (const ext of ["mp4", "jpg"]) assert.ok(assets.has(`${video}.${ext}`), `${name} needs ${video}.${ext}`);
+  }
+});

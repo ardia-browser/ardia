@@ -92,10 +92,6 @@ pub fn owns_shared_data(state: &BrowserState, id: &ProfileId) -> bool {
         .any(|p| p.id != *id && p.data_id.as_deref() == Some(id.as_str()))
 }
 
-pub fn can_delete_profile(state: &BrowserState, id: &ProfileId) -> bool {
-    state.profiles.contains_key(id) && shared_with(state, id).len() < state.profiles.len()
-}
-
 pub fn can_delete_space(state: &BrowserState, id: &ProfileId) -> bool {
     state.profiles.len() > 1 && state.profiles.contains_key(id)
 }
@@ -103,6 +99,10 @@ pub fn can_delete_space(state: &BrowserState, id: &ProfileId) -> bool {
 pub fn independent_id(id: &str) -> bool {
     id.strip_prefix("dp-")
         .is_some_and(crate::sync_engine::sync_core::is_tag)
+}
+
+pub fn available_profile(state: &BrowserState, owner: &str) -> bool {
+    state.settings.spaces_enabled && has_profile(state, owner)
 }
 
 pub fn has_profile(state: &BrowserState, owner: &str) -> bool {
@@ -136,8 +136,12 @@ pub fn shared_with(state: &BrowserState, id: &ProfileId) -> Vec<ProfileId> {
     let Some(profile) = state.profiles.get(id) else {
         return vec![id.clone()];
     };
+    spaces_for(state, profile.data_key())
+}
+
+pub fn spaces_for(state: &BrowserState, owner: &str) -> Vec<ProfileId> {
     ordered(state)
-        .filter(|p| p.data_key() == profile.data_key())
+        .filter(|p| p.data_key() == owner)
         .map(|p| p.id.clone())
         .collect()
 }
@@ -382,6 +386,24 @@ mod tests {
         assert_eq!(state.tabs[&tab].profile_id, id);
         assert_eq!(data_groups(&state).len(), 2);
         assert_eq!(local_name(&state, state.profiles[&id].data_key()), "School");
+    }
+
+    #[test]
+    fn unused_profiles_recover_good_containers_and_count_losses() {
+        let mut data = crate::persistence::session::SessionData::fresh(Default::default());
+        data.settings.spaces_enabled = true;
+        data.extra.insert(
+            "unassignedProfiles".into(),
+            json!({
+                "school": [{"id":"good"}, {"name":"missing id"}],
+                "bad": 42, "../unsafe": []
+            }),
+        );
+        let (state, discarded) = BrowserState::hydrate(data, 1);
+        let kept = &state.persisted.unassigned_profiles["school"];
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id.as_str(), "good");
+        assert_eq!(discarded, 3);
     }
 
     #[test]

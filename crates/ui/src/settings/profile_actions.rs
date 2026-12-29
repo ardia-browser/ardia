@@ -1,13 +1,16 @@
 use super::*;
+use crate::i18n::{t, tf};
 use state::{
     ProfileId,
-    profile_circles::{Destination, can_delete_profile, data_of, local_name, shared_with},
+    profile_circles::{
+        Destination, available_profile, data_of, local_name, representative, spaces_for,
+    },
     settings::SettingsPatch,
 };
 
 pub(super) enum ProfileEdit {
     Name(ProfileId),
-    LocalName(ProfileId, String),
+    LocalName(String),
     Create,
     Move(ProfileId),
 }
@@ -24,12 +27,55 @@ pub(super) fn menu_titles(spaces: bool) -> (&'static str, &'static str, &'static
     }
 }
 
+fn identity_question(name: &str, names: &str, delete: bool) -> crate::host::Confirmation {
+    let (title, confirm) = if delete {
+        ("Delete “{name}”?", "Delete Profile")
+    } else {
+        ("Reset “{name}”?", "Reset Profile")
+    };
+    let message = match (delete, names.is_empty()) {
+        (true, true) => t("Permanently delete this profile and its browsing data?").to_owned(),
+        (true, false) => tf(
+            "Permanently delete this profile, its browsing data, and these Spaces and their tabs? {names}",
+            &[("names", names)],
+        ),
+        (false, _) => tf(
+            "Clear history, cookies and site data for {names}? You’ll be signed out. Tabs, bookmarks, saved passwords and extensions stay.",
+            &[("names", if names.is_empty() { name } else { names })],
+        ),
+    };
+    crate::host::Confirmation {
+        title: tf(title, &[("name", name)]),
+        message,
+        confirm: t(confirm).to_owned(),
+        destructive: true,
+    }
+}
+
 impl SettingsWindowView {
+    pub(super) fn pick_profile(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.pane == Pane::Profiles && available_profile(&self.state, id) {
+            self.identity = Some(id.into());
+            if let Some(space) = representative(&self.state, id) {
+                self.profile = Some(space);
+            }
+        } else if self.state.profile(id).is_some() {
+            self.identity = None;
+            self.profile = Some(ProfileId::new(id));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn selected_identity(&self) -> Option<String> {
+        self.identity
+            .clone()
+            .filter(|id| available_profile(&self.state, id))
+            .or_else(|| data_of(&self.state, &panes::selected_profile(self)?).map(str::to_owned))
+    }
+
     pub(super) fn set_profile_icon(&self, owner: String, icon: Option<String>) {
         let state = self.host.store().snapshot();
-        if !state.settings.spaces_enabled
-            || state::profile_circles::representative(&state, &owner).is_none()
-        {
+        if !available_profile(&state, &owner) {
             return;
         }
         let mut icons = state.settings.local_profile_icons.clone();
@@ -55,7 +101,7 @@ impl SettingsWindowView {
                 };
                 profile.name.clone()
             }
-            ProfileEdit::LocalName(_, owner) => local_name(&self.state, owner),
+            ProfileEdit::LocalName(owner) => local_name(&self.state, owner),
             ProfileEdit::Create | ProfileEdit::Move(_) => String::new(),
         };
         self.rename_sheet = Some(edit);
@@ -76,39 +122,37 @@ impl SettingsWindowView {
         if !self.state.settings.spaces_enabled {
             return false;
         }
-        let Some(profile) = panes::selected_profile(self) else {
-            return false;
-        };
         let edit = match id {
             "settings:resetIdentity" | "settings:deleteIdentity" => {
-                self.confirm_identity_change(profile, id == "settings:deleteIdentity", window, cx);
+                self.confirm_identity_change(id == "settings:deleteIdentity", window, cx);
                 return true;
             }
             "settings:renameIdentity" => {
-                let owner = self.state.profiles[&profile].data_key().to_owned();
-                ProfileEdit::LocalName(profile, owner)
+                let Some(owner) = self.selected_identity() else {
+                    return false;
+                };
+                ProfileEdit::LocalName(owner)
             }
             "settings:createIdentity" => ProfileEdit::Create,
-            "settings:createIdentityHere" => ProfileEdit::Move(profile),
+            "settings:createIdentityHere" => {
+                let Some(profile) = panes::selected_profile(self) else {
+                    return false;
+                };
+                ProfileEdit::Move(profile)
+            }
             _ => return false,
         };
         self.open_rename(edit, window, cx);
         true
     }
 
-    fn confirm_identity_change(
-        &self,
-        profile: ProfileId,
-        delete: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(owner) = data_of(&self.state, &profile).map(str::to_owned) else {
+    fn confirm_identity_change(&self, delete: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(owner) = self.selected_identity() else {
             return;
         };
         let name = local_name(&self.state, &owner);
-        let mut spaces = shared_with(&self.state, &profile);
-        if delete && !can_delete_profile(&self.state, &profile) {
+        let mut spaces = spaces_for(&self.state, &owner);
+        if delete && spaces.len() >= self.state.profiles.len() {
             return;
         }
         let names = spaces
@@ -116,21 +160,7 @@ impl SettingsWindowView {
             .map(|id| self.state.profiles[id].name.clone())
             .collect::<Vec<_>>()
             .join(", ");
-        let verb = if delete { "Delete" } else { "Reset" };
-        let question = crate::host::Confirmation {
-            title: format!("{verb} “{name}”?"),
-            message: if delete {
-                format!(
-                    "Permanently delete this profile, its browsing data, and these Spaces and their tabs? {names}"
-                )
-            } else {
-                format!(
-                    "Clear history, cookies and site data for {names}? You’ll be signed out. Tabs, bookmarks, saved passwords and extensions stay."
-                )
-            },
-            confirm: format!("{verb} Profile"),
-            destructive: true,
-        };
+        let question = identity_question(&name, &names, delete);
         let answer = self.host.confirm_attached(window, cx, question);
         let host = self.host.clone();
         cx.spawn_in(window, async move |_, cx| {
@@ -138,33 +168,44 @@ impl SettingsWindowView {
                 return;
             }
             let state = host.store().snapshot();
-            if !state.settings.spaces_enabled
-                || data_of(&state, &profile) != Some(&owner)
-                || shared_with(&state, &profile) != spaces
-                || delete && !can_delete_profile(&state, &profile)
+            if !available_profile(&state, &owner)
+                || spaces_for(&state, &owner) != spaces
+                || delete && spaces.len() >= state.profiles.len()
             {
                 return;
             }
             if delete {
+                if spaces.is_empty() {
+                    host.dispatch(Action::DeleteDataProfile(owner));
+                    return;
+                }
                 spaces.sort_by_key(|id| id.as_str() == owner);
                 for profile in spaces {
                     host.dispatch(Action::DeleteProfile { profile });
                 }
             } else {
-                let cleared = host
-                    .clear_browsing_data(
-                        profile,
-                        crate::host::ClearBrowsingData {
-                            history: true,
-                            site_data: true,
-                            since: None,
-                            started_at: state::store::now_ms(),
-                        },
-                    )
-                    .await;
-                if cleared != Ok(true) && let Ok(shown) = cx.update(|window, cx| {
-                    window.prompt(gpui::PromptLevel::Critical, &format!("Couldn’t finish resetting “{name}”"), Some("Some history or site data may remain. Open a Space in this profile and try again."), &["OK"], cx)
-                }) {
+                let request = crate::host::ClearBrowsingData {
+                    history: true,
+                    site_data: true,
+                    since: None,
+                    started_at: state::store::now_ms(),
+                };
+                let cleared = match spaces.first() {
+                    Some(profile) => host.clear_browsing_data(profile.clone(), request),
+                    None => host.clear_unused_profile(ProfileId::new(owner), request),
+                }
+                .await;
+                if cleared != Ok(true)
+                    && let Ok(shown) = cx.update(|window, cx| {
+                        window.prompt(
+                            gpui::PromptLevel::Critical,
+                            &tf("Couldn’t finish resetting “{name}”", &[("name", &name)]),
+                            Some(t("Some history or site data may remain. Try again.")),
+                            &[t("OK")],
+                            cx,
+                        )
+                    })
+                {
                     let _ = shown.await;
                 }
             }
@@ -194,12 +235,8 @@ impl SettingsWindowView {
                     .dispatch(Action::MoveSpace(profile, Destination::New(name)));
                 return;
             }
-            ProfileEdit::LocalName(profile, owner) => {
-                if data_of(&state, &profile) != Some(&owner) {
-                    return;
-                }
-                owner
-            }
+            ProfileEdit::LocalName(owner) if available_profile(&state, &owner) => owner,
+            ProfileEdit::LocalName(_) => return,
             ProfileEdit::Create => {
                 self.host.dispatch(Action::CreateDataProfile(name));
                 return;
@@ -210,5 +247,23 @@ impl SettingsWindowView {
         self.host.dispatch(panes::update_settings(
             SettingsPatch::new().set("localProfileNames", names),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn profile_prompts_translate_the_action_and_preserve_names() {
+        crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
+            let reset = identity_question("Work {names}", "Studio", false);
+            assert_eq!(reset.title, "要重置“Work {names}”吗？");
+            assert!(reset.message.contains("清除 Studio"));
+            assert_eq!(reset.confirm, "重置个人资料");
+            let delete = identity_question("Work", "", true);
+            assert_eq!(delete.title, "要删除“Work”吗？");
+            assert!(delete.message.contains("永久删除"));
+            assert_eq!(delete.confirm, "删除个人资料");
+        });
     }
 }

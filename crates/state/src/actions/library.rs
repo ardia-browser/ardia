@@ -394,6 +394,13 @@ impl Tx<'_> {
                 }
             }
         });
+        let profile = profile.or_else(|| {
+            self.s
+                .profile_order
+                .iter()
+                .find(|id| self.s.engine_profile(id) == engine)
+                .cloned()
+        });
         if let Some(profile) = profile {
             super::changes::push_unique(&mut self.out.changes.history_deleted_profiles, &profile);
         }

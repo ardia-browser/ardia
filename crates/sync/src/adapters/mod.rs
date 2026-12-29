@@ -167,7 +167,17 @@ impl CycleContext {
 
     pub fn data_profile(&self, id: &ProfileId) -> Option<ProfileId> {
         let state = self.view.state();
-        if state.profiles.get(id)?.data_id.is_none() {
+        let profile = state.profiles.get(id)?;
+        if !state.settings.spaces_enabled && !state.profiles.contains_key(profile.data_key()) {
+            let doc = self.doc.lock();
+            let link = doc.profiles.get(id.as_str())?;
+            let shared = self
+                .app_records
+                .get(&format!("{SHARE}{}", link.sync_id))
+                .is_some_and(|row| row.v["o"].is_string());
+            return (!shared && self.view.member(id)).then(|| id.clone());
+        }
+        if profile.data_id.is_none() {
             return self.view.member(id).then(|| id.clone());
         }
         let doc = self.doc.lock();

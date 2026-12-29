@@ -228,7 +228,7 @@ impl SettingsDestination {
                 ..Self::pane(Pane::Tabs)
             },
             "spaces" => Self {
-                profile,
+                profile: profile.map(settings_profile),
                 ..Self::pane(Pane::Spaces)
             },
             "passwords" => SettingsDestination {
@@ -388,6 +388,13 @@ mod tests {
     #[test]
     fn a_private_window_profile_opens_its_original_profile() {
         let private = ProfileId::incognito(&state::WindowId::new("w1"), &ProfileId::new("work"));
+        assert_eq!(
+            SettingsDestination::from_app_url("ardia://settings/spaces", Some(private.clone()))
+                .unwrap()
+                .unwrap()
+                .profile,
+            Some(ProfileId::new("work"))
+        );
         assert_eq!(
             SettingsDestination::passwords(private).profile,
             Some(ProfileId::new("work"))

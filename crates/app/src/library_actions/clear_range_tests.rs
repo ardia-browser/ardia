@@ -697,4 +697,28 @@ fn a_space_move_during_a_clear_cannot_erase_the_destination_history() {
     let source = state.history.get("").unwrap().get(NOT_IN_ENGINE).unwrap();
     let kept = source.earlier_visit.iter().chain(&source.visit_times);
     assert!(kept.copied().eq([10]));
+
+    world.engine.gate().stop_holding();
+    let reset = ui::ClearBrowsingData {
+        history: true,
+        site_data: true,
+        since: None,
+        started_at: STARTED_AT,
+    };
+    world.cleared = Some(app.clear_unused_data(world.home.clone(), reset));
+    assert!(world.finished_well());
+    assert_eq!(world.visits(NOT_IN_ENGINE), Some(vec![10, 30]));
+    assert!(
+        store
+            .snapshot()
+            .history
+            .get("")
+            .and_then(|h| h.get(NOT_IN_ENGINE))
+            .is_none()
+    );
+    store
+        .dispatch(Action::DeleteDataProfile(world.home.to_string()))
+        .unwrap();
+    assert_eq!(world.visits(NOT_IN_ENGINE), Some(vec![10, 30]));
+    assert_eq!(store.snapshot().persisted.data_to_delete[0].data, "");
 }

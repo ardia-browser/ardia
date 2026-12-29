@@ -159,11 +159,19 @@ pub fn shared_data_chain(
     let mut adds = vec![sync_id.to_owned()];
     let mut at = sync_id.to_owned();
     loop {
-        let Some(owner) = shared_data_owner(scopes, &at) else {
+        if space_config(scopes, &at)
+            .is_some_and(|row| !crate::adapters::profile_config::supported_id(&at, row))
+        {
             return Chain {
                 adds,
                 shares_with: None,
-                waiting_for: None,
+                waiting_for: Some(at),
+            };
+        }
+        let Some(owner) = shared_data_owner(scopes, &at) else {
+            return Chain {
+                adds,
+                ..Default::default()
             };
         };
         if let Some(here) = linked_profile_id(doc, state, &owner) {
@@ -191,8 +199,7 @@ pub fn shared_data_chain(
             adds.truncate(end + 1);
             return Chain {
                 adds,
-                shares_with: None,
-                waiting_for: None,
+                ..Default::default()
             };
         }
         adds.push(owner.clone());

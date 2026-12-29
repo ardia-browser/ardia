@@ -27,22 +27,29 @@ impl crate::SyncEngine {
         force_passwords: bool,
     ) -> Result<u64, crate::TransportError> {
         let state = cx.view.state();
+        if !state.settings.spaces_enabled {
+            return Ok(0);
+        }
         let mut pending = 0;
         let links = cx.doc.lock().profiles.clone();
         let mut synced = IndexSet::new();
-        for (id, link) in links {
+        for (id, link) in &links {
             let Some(space) = state.profiles.get(id.as_str()) else {
                 continue;
             };
             let owner = space.data_key();
-            if !active(&link)
-                || !independent_id(owner)
-                || !cx.view.member(&space.id)
-                || !synced.insert(owner)
-            {
+            if !active(link) || !cx.view.member(&space.id) || !synced.insert(owner) {
                 continue;
             }
-            let scope = crate::profile_scope(owner);
+            let scope = if independent_id(owner) {
+                crate::profile_scope(owner)
+            } else if !state.profiles.contains_key(owner)
+                && let Some(original) = links.get(owner).filter(|link| active(link))
+            {
+                crate::profile_scope(&original.sync_id)
+            } else {
+                continue;
+            };
             let mut list = refreshing(
                 cx,
                 Some(&space.id),
@@ -121,7 +128,10 @@ pub(crate) fn owner_of(row: &Value) -> Option<&str> {
 }
 
 fn supported(key: &str, row: &Value) -> bool {
-    let id = record_id(PREFIX, key);
+    supported_id(record_id(PREFIX, key), row)
+}
+
+pub(crate) fn supported_id(id: &str, row: &Value) -> bool {
     valid_id(id)
         && owner_of(row).is_some_and(|owner| {
             if independent_id(id) {
@@ -310,7 +320,11 @@ impl Adapter for ProfileConfig {
     }
 }
 
-pub(crate) fn owners(scope: &crate::ScopeState) -> Option<IndexMap<String, String>> {
+pub(crate) fn legacy_groups(
+    scope: &crate::ScopeState,
+    doc: &SyncDoc,
+    state: &state::BrowserState,
+) -> Option<IndexMap<String, String>> {
     let mut owners = IndexMap::new();
     for (key, row) in scope.visible(PREFIX) {
         if !supported(&key, &row) {
@@ -319,6 +333,22 @@ pub(crate) fn owners(scope: &crate::ScopeState) -> Option<IndexMap<String, Strin
         let id = record_id(PREFIX, &key);
         if !independent_id(id) {
             owners.insert(id.to_owned(), owner_of(&row)?.to_owned());
+        }
+    }
+    let all = &doc.profiles;
+    for (id, link) in all {
+        if active(link)
+            && let Some(space) = state.profiles.get(id.as_str())
+        {
+            let key = space.data_key();
+            if let Some(target) = all
+                .get(key)
+                .filter(|l| active(l))
+                .map(|l| l.sync_id.as_str())
+                .or_else(|| independent_id(key).then_some(key))
+            {
+                owners.insert(link.sync_id.clone(), target.to_owned());
+            }
         }
     }
     Some(owners)
@@ -360,29 +390,7 @@ impl Adapter for SharedDataAdapter {
         }
         let mut mine = HashSet::new();
         if let LegacyLinks::Publish(owners) = &self.links {
-            let mut groups = owners.clone();
-            for (id, link) in &all {
-                if active(link)
-                    && let Some(space) = state.profiles.get(id.as_str())
-                {
-                    let key = space.data_key();
-                    if let Some(target) = all
-                        .get(key)
-                        .filter(|l| active(l))
-                        .map(|l| l.sync_id.as_str())
-                        .or_else(|| independent_id(key).then_some(key))
-                    {
-                        groups.insert(link.sync_id.clone(), target.to_owned());
-                    }
-                }
-            }
-            let mut representatives = HashMap::new();
-            for (id, owner) in &groups {
-                let rep = if groups.get(owner) == Some(owner) {
-                    owner
-                } else {
-                    *representatives.entry(owner).or_insert(id)
-                };
+            for (id, rep) in owners {
                 let key = format!("{SHARE}{id}");
                 if rep != id {
                     values.insert(key, json!({"o":rep}));

@@ -1,7 +1,46 @@
 use super::*;
 use crate::profile_circles::{Destination, sharing_profiles};
 
+impl BrowserState {
+    pub fn unused_profile_data(&self, owner: &str) -> Option<crate::profiles::ProfileDataToDelete> {
+        let containers = self.persisted.unassigned_profiles.get(owner)?;
+        if !self.settings.spaces_enabled
+            || crate::profile_circles::representative(self, owner).is_some()
+        {
+            return None;
+        }
+        Some(crate::profiles::ProfileDataToDelete {
+            profile: ProfileId::new(owner),
+            name: crate::profile_circles::local_name(self, owner),
+            containers: containers.iter().map(|c| c.id.clone()).collect(),
+            data: if owner == crate::ids::DEFAULT_PROFILE_ID {
+                String::new()
+            } else {
+                owner.into()
+            },
+            whole_folder: true,
+            chromium_done: false,
+            extra: Default::default(),
+        })
+    }
+}
+
 impl Tx<'_> {
+    pub(super) fn delete_data_profile(&mut self, owner: String) -> Result<(), ActionError> {
+        let note = self
+            .s
+            .unused_profile_data(&owner)
+            .ok_or(ActionError::Invalid("Profile is in use or unavailable"))?;
+        Arc::make_mut(&mut self.s.persisted)
+            .unassigned_profiles
+            .shift_remove(&owner);
+        self.forget_profile_data(note.data.clone());
+        self.s.note_deletion(note);
+        self.prune_profile_config();
+        self.out.changes.note(Topics::PROFILES, false);
+        Ok(())
+    }
+
     pub(super) fn prune_profile_config(&mut self) {
         if !self.s.settings.spaces_enabled {
             return;

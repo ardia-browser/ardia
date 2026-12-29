@@ -1505,6 +1505,31 @@ fn spaces_conversion_requires_confirmation_in_both_directions(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn manage_an_unused_profile_without_attaching_a_space(cx: &mut TestAppContext) {
+    let (browser, _, handle, mut v) = studio_settings(cx);
+    let host = &browser.host;
+    let before = browser.state().profiles.clone();
+    host.dispatch(Action::CreateDataProfile("Empty".into()));
+    v.run_until_parked();
+    let state = browser.state();
+    let owner = state.persisted.unassigned_profiles.keys().next().unwrap();
+    click(&mut v, &format!("profile-pill:{owner}"));
+    send_settings_command(cx, handle, "settings:renameIdentity");
+    cx.simulate_input(handle.into(), "Music");
+    click(&mut v, "rename-save");
+    assert_eq!(browser.state().settings.local_profile_names[owner], "Music");
+    host.set_confirm_answer(true);
+    send_settings_command(cx, handle, "settings:resetIdentity");
+    assert_eq!(clears(host), [(ProfileId::new(owner), None)]);
+    send_settings_command(cx, handle, "settings:deleteIdentity");
+    let state = browser.state();
+    assert!(state.persisted.unassigned_profiles.is_empty());
+    assert!(!state.settings.local_profile_names.contains_key(owner));
+    assert_eq!(state.persisted.data_to_delete[0].data, *owner);
+    assert_eq!(state.profiles, before);
+}
+
+#[gpui::test]
 fn profile_reset_and_delete_stop_when_spaces_is_disabled_during_confirmation(
     cx: &mut TestAppContext,
 ) {

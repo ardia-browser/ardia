@@ -199,6 +199,7 @@ pub struct SettingsWindowView {
     pane_scroller: Entity<slots::PaneScroller>,
     pub(crate) menu: Option<SharedString>,
     pub(crate) profile: Option<state::ProfileId>,
+    identity: Option<String>,
     pub(crate) selected_result: usize,
     pub(crate) shortcut_search: Entity<TextInput>,
     pub(crate) hovered_shortcut: Option<SharedString>,
@@ -424,6 +425,7 @@ impl SettingsWindowView {
             popup: cx.new(|_| fitted_menu::Popup::in_settings()),
             pane_scroller: slots::PaneScroller::new(cx),
             menu: None,
+            identity: None,
             profile: requested.as_ref().and_then(|d| d.profile.clone()),
             selected_result: 0,
             shortcut_search,
@@ -529,6 +531,7 @@ impl SettingsWindowView {
             Some(profile) => current_profile.as_ref() != Some(profile),
             None => false,
         };
+        self.identity = None;
         let place_changed = destination.pane != self.pane || destination.detail != self.sub.detail;
         if place_changed || profile_changed {
             if destination.pane == Pane::General && self.pane != Pane::General {
@@ -2016,11 +2019,7 @@ impl SettingsWindowView {
                 extras::run(self, other, window, cx);
             }
             other if other.starts_with(PROFILE_COMMAND) => {
-                let id = &other[PROFILE_COMMAND.len()..];
-                if self.state.profile(id).is_some() {
-                    self.profile = Some(state::ProfileId::from(id.to_owned()));
-                    cx.notify();
-                }
+                self.pick_profile(&other[PROFILE_COMMAND.len()..], cx)
             }
             other if other.starts_with(panes::OPEN_URL_COMMAND) => {
                 let url = other[panes::OPEN_URL_COMMAND.len()..].to_owned();

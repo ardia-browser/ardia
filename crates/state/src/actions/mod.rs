@@ -421,27 +421,14 @@ impl<'a> Tx<'a> {
         if Arc::ptr_eq(&self.s.windows, &prev.windows) {
             return;
         }
-        let left: Vec<(WindowId, ProfileId, bool)> = self
-            .s
-            .windows
-            .iter()
-            .filter_map(|(id, w)| {
-                let was = prev.windows.get(id)?;
-                (was.profile_id != w.profile_id).then(|| {
-                    (
-                        id.clone(),
-                        was.profile_id.clone(),
-                        !w.emptied_profiles.is_empty()
-                            && w.emptied_profiles == was.emptied_profiles,
-                    )
-                })
-            })
-            .collect();
         let now = self.now;
-        for (window, profile, stale) in left {
-            if let Some(w) = self.window_mut(&window) {
-                w.profiles_left_at.insert(profile, now);
-                if stale {
+        for (id, was) in prev.windows.iter() {
+            if let Some(current) = self.s.windows.get(id)
+                && current.profile_id != was.profile_id
+                && let Some(w) = self.window_mut(id)
+            {
+                w.profiles_left_at.insert(was.profile_id.clone(), now);
+                if w.emptied_profiles == was.emptied_profiles {
                     w.emptied_profiles.clear();
                 }
             }
@@ -892,15 +879,14 @@ impl<'a> Tx<'a> {
                 color,
                 owner,
             } => {
-                if !self.s.settings.spaces_enabled
-                    || !crate::profile_circles::has_profile(self.s, &owner)
-                {
+                if !crate::profile_circles::available_profile(self.s, &owner) {
                     return Err(ActionError::Invalid("Profile is unavailable"));
                 }
                 let space = self.create_profile(&name, color, None, Some(&id))?;
                 self.bind_profile(&space, &owner)
             }
             Action::CreateDataProfile(name) => self.create_data_profile(name).map(|_| ()),
+            Action::DeleteDataProfile(owner) => self.delete_data_profile(owner),
             Action::DeleteSpace(profile) => self.delete_profile(&profile, true),
             Action::MoveSpace(profile, target) => self.move_space(&profile, target),
             Action::ShareProfileData { profile, with } => self.share_profile_data(&profile, &with),
@@ -1019,13 +1005,7 @@ impl<'a> Tx<'a> {
                 wipe_cache,
             ),
             Action::ClearEngineHistory(engine, since, until) => {
-                let owner = self
-                    .s
-                    .profile_order
-                    .iter()
-                    .find(|id| self.s.engine_profile(id) == engine)
-                    .cloned();
-                self.clear_history(engine, owner, since, until)
+                self.clear_history(engine, None, since, until)
             }
             Action::ClearHistory {
                 profile,

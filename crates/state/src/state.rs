@@ -17,6 +17,7 @@ use crate::splits::{MAX_SPLIT_PANES, SplitView};
 use crate::tabs::Tab;
 use crate::windows::{BrowserWindow, WindowKind};
 use indexmap::IndexMap;
+#[cfg(test)]
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
@@ -356,6 +357,11 @@ impl BrowserState {
             .cleaned_tabs
             .retain(|c| !c.tab.profile_id.is_incognito());
         discarded += closed.drop_left_histories(|row| !profiles.contains_key(&row.profile_id));
+        let unassigned_profiles = persisted::unassigned(
+            data.extra.shift_remove("unassignedProfiles"),
+            &profiles,
+            &mut discarded,
+        );
         let mut keep_profile = |id: &str| {
             let keep = profiles.contains_key(id);
             discarded += usize::from(!keep);
@@ -364,23 +370,7 @@ impl BrowserState {
         data.pin_choices.retain(|id, _| keep_profile(id));
         data.pin_sync.retain(|id, _| keep_profile(id));
         let persisted = Persisted {
-            unassigned_profiles: data
-                .extra
-                .shift_remove("unassignedProfiles")
-                .and_then(|v| serde_json::from_value::<IndexMap<String, Value>>(v).ok())
-                .into_iter()
-                .flatten()
-                .filter_map(|(key, value)| {
-                    if key.is_empty()
-                        || ProfileId::new(&key).is_incognito()
-                        || crate::downloads::saved_profile_folder(&key).is_none()
-                        || profiles.values().any(|p| p.data_key() == key)
-                    {
-                        return None;
-                    }
-                    Some((key, serde_json::from_value(value).ok()?))
-                })
-                .collect(),
+            unassigned_profiles,
             orphaned_profile_data: data.orphaned_profile_data,
             data_to_delete: data.data_to_delete,
             deletions_wait: data.deletions_wait,

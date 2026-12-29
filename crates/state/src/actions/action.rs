@@ -461,6 +461,7 @@ pub enum Action {
         owner: String,
     },
     CreateDataProfile(String),
+    DeleteDataProfile(String),
     DeleteSpace(ProfileId),
     MoveSpace(ProfileId, crate::profile_circles::Destination),
     ShareProfileData {

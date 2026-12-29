@@ -116,6 +116,22 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn forget_profile_data(&mut self, engine: String) {
+        let persisted = Arc::make_mut(&mut self.s.persisted);
+        push_unique(&mut persisted.orphaned_profile_data, &engine);
+        Arc::make_mut(&mut self.s.history).drop_engine(&engine);
+        Arc::make_mut(&mut self.s.bookmarks).shift_remove(&engine);
+        let looks = self.s.orphaned_folder_looks(&engine);
+        self.forget_folder_looks(&engine, &looks);
+        if self.s.typed_redirects.profiles().any(|(e, _)| e == engine) {
+            Arc::make_mut(&mut self.s.typed_redirects).forget(&engine);
+            self.out.changes.note(Topics::TYPED_REDIRECTS, false);
+        }
+        self.out
+            .changes
+            .note(Topics::HISTORY | Topics::BOOKMARKS, false);
+    }
+
     pub(super) fn delete_profile(
         &mut self,
         id: &ProfileId,
@@ -234,21 +250,8 @@ impl Tx<'_> {
         persisted.parked_pins.shift_remove(id);
         persisted.pin_choices.shift_remove(id.as_str());
         persisted.pin_sync.shift_remove(id.as_str());
-        if engine_left && !persisted.orphaned_profile_data.contains(&engine) {
-            persisted.orphaned_profile_data.push(engine.clone());
-        }
         if engine_left {
-            Arc::make_mut(&mut self.s.history).drop_engine(&engine);
-            Arc::make_mut(&mut self.s.bookmarks).shift_remove(&engine);
-            let looks = self.s.orphaned_folder_looks(&engine);
-            self.forget_folder_looks(&engine, &looks);
-            if self.s.typed_redirects.profiles().any(|(e, _)| e == engine) {
-                Arc::make_mut(&mut self.s.typed_redirects).forget(&engine);
-                self.out.changes.note(Topics::TYPED_REDIRECTS, false);
-            }
-            self.out
-                .changes
-                .note(Topics::HISTORY | Topics::BOOKMARKS, false);
+            self.forget_profile_data(engine);
         }
         let closed = self.closed_mut();
         closed.tabs.retain(|c| c.tab.profile_id != *id);

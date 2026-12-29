@@ -1,9 +1,12 @@
 use super::*;
-use adapters::profile_config::{PREFIX, SCOPE, owner_of, owners};
+use adapters::profile_config::{PREFIX, SCOPE, legacy_groups, owner_of};
 use state::{
     Action,
     settings::SettingsPatch,
-    sync_engine::scope::{SyncFile, Transport, parse_sync_file},
+    sync_engine::{
+        IndexMap,
+        scope::{SyncFile, Transport, parse_sync_file},
+    },
 };
 use std::collections::BTreeSet;
 
@@ -11,7 +14,7 @@ use std::collections::BTreeSet;
 pub(crate) enum LegacyLinks {
     #[default]
     Unchanged,
-    Publish(state::sync_engine::IndexMap<String, String>),
+    Publish(IndexMap<String, String>),
     Adopt,
 }
 
@@ -73,6 +76,89 @@ impl SyncFolder {
             "version": 1, "revision": revision, "enabled": revision % 2 == 1, "complete": true
         });
         self.write(MODE, &row.to_string()).map(|_| ())
+    }
+
+    fn restore_data(&self, from: &str, to: &str) -> Result<(), TransportError> {
+        use state::sync_engine::{Op, flush, pull};
+        let device = uuid::Uuid::new_v4().simple().to_string();
+        let mut clock = Clock::new(&device, None);
+        let read = |name: &str, clock: &mut Clock| {
+            let mut data = ScopeState::default();
+            pull(
+                &mut data,
+                self,
+                name,
+                clock,
+                now_ms(),
+                &ScopeOptions::default(),
+            )?;
+            if data.pending > 0 || !data.damaged.is_empty() {
+                return Err(incomplete());
+            }
+            Ok(data)
+        };
+        let source = read(from, &mut clock)?;
+        let mut dest = read(to, &mut clock)?;
+        let prefixes = [
+            adapters::BOOKMARK,
+            adapters::HISTORY,
+            adapters::passwords::PASSWORD,
+            adapters::extensions::EXTENSION,
+        ];
+        for prefix in prefixes {
+            let mut values = source.visible(prefix);
+            for (key, value) in dest.visible(prefix) {
+                if values.get(&key) == Some(&value) {
+                    values.shift_remove(&key);
+                } else {
+                    values.entry(key).or_insert(Value::Null);
+                }
+            }
+            dest.outbox.extend(values.into_iter().map(|(k, v)| Op {
+                k,
+                v,
+                h: clock.tick(),
+            }));
+        }
+        if !dest.outbox.is_empty() {
+            flush(
+                &mut dest,
+                self,
+                to,
+                &device,
+                &now_ms,
+                &mut ScopeOptions::default(),
+            )?;
+            let saved = read(to, &mut clock)?;
+            if prefixes
+                .iter()
+                .any(|prefix| saved.visible(prefix) != source.visible(prefix))
+            {
+                return Err(incomplete());
+            }
+        }
+        Ok(())
+    }
+
+    fn restore_profiles(
+        &self,
+        remote: u64,
+        groups: IndexMap<String, String>,
+    ) -> Result<LegacyLinks, TransportError> {
+        let mut representatives = std::collections::HashMap::new();
+        let mut targets = IndexMap::new();
+        for (id, owner) in &groups {
+            let rep = if groups.get(owner) == Some(owner) {
+                owner
+            } else {
+                *representatives.entry(owner).or_insert(id)
+            };
+            if id == rep && owner != rep {
+                self.restore_data(&scope(remote, &profile_scope(owner)), &profile_scope(rep))?;
+            }
+            targets.insert(id.clone(), rep.clone());
+        }
+        Ok(LegacyLinks::Publish(targets))
     }
 
     fn convert_scopes(&self, revision: u64, scopes: &Scopes) -> Result<(), TransportError> {
@@ -171,14 +257,22 @@ impl SyncEngine {
                 }
             }
         } else if !retiring && enabled != (remote % 2 == 1) {
-            if !enabled {
+            let groups = if enabled {
+                None
+            } else {
                 if self.sync_one(inner, SCOPE, &target, device, &mut [], None)? > 0 {
                     return Err(incomplete());
                 }
-                links = LegacyLinks::Publish(owners(&inner.scopes[SCOPE]).ok_or_else(incomplete)?);
-            }
+                Some(
+                    legacy_groups(&inner.scopes[SCOPE], &inner.doc.lock(), &state)
+                        .ok_or_else(incomplete)?,
+                )
+            };
             target.revision = remote.checked_add(1).ok_or_else(incomplete)?;
             vault.convert_scopes(target.revision, &inner.scopes)?;
+            if let Some(groups) = groups {
+                links = vault.restore_profiles(remote, groups)?;
+            }
         }
         let revision = target.revision;
         if revision != seen {

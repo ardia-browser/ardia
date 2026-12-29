@@ -96,17 +96,15 @@ pub fn space_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
 }
 
 pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
-    let Some(id) = selected_profile(view) else {
+    let Some(owner) = view.selected_identity() else {
         return Vec::new();
     };
     let state = &view.state;
-    let owner = state.profiles[&id].data_key();
-    let names = profile_circles::shared_with(state, &id)
+    let names = profile_circles::spaces_for(state, &owner)
         .iter()
-        .map(|key| state.profiles[key].name.clone())
+        .map(|id| state.profiles[id].name.clone())
         .collect::<Vec<_>>();
-    let icon = state.settings.local_profile_icons.get(owner).cloned();
-    let owner = owner.to_owned();
+    let icon = state.settings.local_profile_icons.get(&owner).cloned();
     let select = menu(
         view,
         "identity-icon",
@@ -140,30 +138,23 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         .child(action("reset-identity", "Reset…", "settings:resetIdentity"))
         .child(
             action("delete-identity", "Delete…", "settings:deleteIdentity")
-                .disabled(!profile_circles::can_delete_profile(state, &id)),
+                .disabled(names.len() >= state.profiles.len()),
         );
     let p = &view.look.p;
     let row = |id: &str, title, detail, control| {
         extra_row(p, id.into(), None, t(title).into(), detail, control)
     };
-    let spaces = Some(list_of(&names, "and"));
+    let spaces = Some(if names.is_empty() {
+        t("No Spaces").into()
+    } else {
+        list_of(&names, "and")
+    });
     let buttons = Some(actions.into_any_element());
-    let mut rows = vec![
+    vec![
         select,
         row("identity-spaces", "Spaces", spaces, None),
         row("identity-actions", "Profile data", None, buttons),
-    ];
-    for key in state.persisted.unassigned_profiles.keys() {
-        rows.push(extra_row(
-            p,
-            format!("unused-{key}").into(),
-            None,
-            profile_circles::local_name(state, key).into(),
-            Some(t("No Spaces").into()),
-            None,
-        ));
-    }
-    rows
+    ]
 }
 
 pub(super) fn identity_pills(
@@ -171,17 +162,12 @@ pub(super) fn identity_pills(
     selected: &mut Option<ProfileId>,
 ) -> Vec<Arc<Profile>> {
     let state = &view.state;
+    *selected = view.selected_identity().map(ProfileId::new);
     profile_circles::data_groups(state)
         .into_iter()
-        .filter_map(|group| {
-            let id = group.profile_ids.first()?;
-            if selected
-                .as_ref()
-                .is_some_and(|key| group.profile_ids.contains(key))
-            {
-                *selected = Some(id.clone());
-            }
-            let mut pill = state.profiles[id].as_ref().clone();
+        .map(|group| {
+            let mut pill = Profile::default_profile();
+            pill.id = ProfileId::new(&group.data_id);
             pill.name = profile_circles::local_name(state, &group.data_id);
             pill.icon = state
                 .settings
@@ -189,7 +175,7 @@ pub(super) fn identity_pills(
                 .get(&group.data_id)
                 .cloned();
             pill.switcher_dot = false;
-            Some(Arc::new(pill))
+            Arc::new(pill)
         })
         .collect()
 }

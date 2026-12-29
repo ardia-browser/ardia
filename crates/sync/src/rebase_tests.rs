@@ -1016,11 +1016,50 @@ fn disabling_spaces_publishes_the_last_move_to_offline_and_new_devices() {
     assert_eq!(c.store.snapshot().engine_profile(&fresh), "");
 }
 
+const SCHOOL: &str = "https://school.example/";
+
+fn bookmarks(m: &Mac, profile: &ProfileId, add: bool) {
+    let mut state = session(m);
+    let engine = state.engine_profile(profile);
+    let mut tree = state::bookmarks::BookmarkTree::new(&engine, 0);
+    if add {
+        tree.add_url(m.store.ids(), &tree.bar(), None, "School", SCHOOL, now_ms())
+            .unwrap();
+    }
+    Arc::make_mut(&mut state.bookmarks).insert(engine, Arc::new(tree));
+    m.store.replace(state);
+}
+
+#[test]
+fn deleting_the_owner_space_keeps_bookmark_sync_for_the_other_space() {
+    let (folder, a, b) = (tmp(), mac("work"), mac("home"));
+    let (owner, side, _, ss) = shared_import(&a, folder.path());
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    a.cycles(2);
+    join(&b, folder.path().to_str().unwrap(), &a.words());
+    let imported = b.engine.add_remote_profile(&ss).unwrap();
+    b.cycles(2);
+    bookmarks(&b, &imported, false);
+    act(&a, Action::DeleteSpace(owner));
+    a.cycles(2);
+    bookmarks(&a, &side, true);
+    a.cycles(2);
+    b.cycles(2);
+    assert!(
+        b.store
+            .snapshot()
+            .bookmarks_of(&imported)
+            .unwrap()
+            .find_url(SCHOOL)
+            .is_some()
+    );
+}
+
 #[test]
 fn disabling_without_importing_the_spaces_restores_links_and_independent_data() {
     use state::{profile_circles::Destination, sync_engine::scope::Transport};
     let (folder, a, b) = (tmp(), mac("work"), mac("home"));
-    let (owner, side, _, ss) = shared_import(&a, folder.path());
+    let (owner, side, ws, ss) = shared_import(&a, folder.path());
     let home = sync_id(&a, &default_profile()).unwrap();
     update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
     a.cycles(2);
@@ -1035,6 +1074,7 @@ fn disabling_without_importing_the_spaces_restores_links_and_independent_data() 
         &a,
         Action::MoveSpace(owner.clone(), Destination::New("School".into())),
     );
+    bookmarks(&a, &owner, true);
     a.cycles(2);
     assert_eq!(a.engine.status().state, SyncState::Updated);
     let data = a.store.snapshot().engine_profile(&owner);
@@ -1048,6 +1088,20 @@ fn disabling_without_importing_the_spaces_restores_links_and_independent_data() 
     b.cycles(2);
     let files = vault.read(&name, &[]).unwrap().files;
     assert!(files.contains(&(id, log.into())));
+    let fresh = mac("new");
+    join(&fresh, path, &a.words());
+    let imported = fresh.engine.add_remote_profile(&ws).unwrap();
+    bookmarks(&fresh, &imported, false);
+    fresh.cycles(2);
+    assert!(
+        fresh
+            .store
+            .snapshot()
+            .bookmarks_of(&imported)
+            .unwrap()
+            .find_url(SCHOOL)
+            .is_some()
+    );
     a.cycles(2);
     assert!(!a.store.snapshot().settings.spaces_enabled);
     assert_eq!(
@@ -1219,6 +1273,32 @@ fn imported_spaces_rebind_after_pairing_and_keep_the_original_data_scope() {
     assert_eq!(remote.engine_profile(&imported), school);
     assert_eq!(local_name(&remote, &school), "School");
     assert_eq!(remote.profiles.len(), saved.profiles.len());
+}
+
+#[test]
+fn unreadable_space_assignment_blocks_import() {
+    let (folder, a, b) = (tmp(), mac("work"), mac("home"));
+    let (_, _, _, ss) = shared_import(&a, folder.path());
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    a.cycles(2);
+    join(&b, folder.path().to_str().unwrap(), &a.words());
+    {
+        let mut inner = b.engine.inner.lock();
+        let config = inner.scopes.get_mut("profiles").unwrap();
+        config.records.get_mut(&format!("pcfg:{ss}")).unwrap().v["version"] = 2.into();
+        assert!(
+            super::links::shared_data_chain(
+                &inner.doc.lock(),
+                &inner.scopes,
+                &b.store.snapshot(),
+                &ss
+            )
+            .waiting_for
+            .is_some()
+        );
+    }
+    assert!(b.engine.add_remote_profile(&ss).is_none());
+    assert!(links_to(&b, &ss).is_empty());
 }
 
 #[test]

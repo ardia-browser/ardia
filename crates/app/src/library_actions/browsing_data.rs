@@ -152,6 +152,47 @@ impl AppCoordinator {
         let _ = applied.await;
     }
 
+    pub(crate) fn clear_unused_data(
+        &self,
+        owner: ProfileId,
+        request: ClearBrowsingData,
+    ) -> oneshot::Receiver<bool> {
+        let (answer, reply) = oneshot::channel();
+        let (Some(note), Some(engine)) = (
+            self.store().snapshot().unused_profile_data(owner.as_str()),
+            self.engine(),
+        ) else {
+            let _ = answer.send(false);
+            return reply;
+        };
+        let folder = crate::reconcile::chromium_profile_folder(&note.data);
+        let me = self.weak();
+        self.spawn(async move {
+            let Ok(id) = engine.load_profile(&folder).await else {
+                let _ = answer.send(false);
+                return;
+            };
+            let Some(app) = me.upgrade() else { return };
+            let valid = app
+                .store()
+                .snapshot()
+                .unused_profile_data(owner.as_str())
+                .as_ref()
+                == Some(&note);
+            let (done, cleared) = oneshot::channel();
+            if valid {
+                app.clear_loaded_data(owner, request, done, Some((note.data, id)));
+            }
+            drop(app);
+            let ok = valid && cleared.await.unwrap_or(false);
+            if let Some(app) = me.upgrade() {
+                app.release_if_unreferenced_folder(&folder, id);
+            }
+            let _ = answer.send(ok);
+        });
+        reply
+    }
+
     pub fn clear_browsing_data_for(
         &self,
         profile: ProfileId,
@@ -163,7 +204,7 @@ impl AppCoordinator {
             return reply;
         }
         if profile.is_incognito() || self.engine_profile(&profile).is_some() {
-            self.clear_loaded_data(profile, request, answer);
+            self.clear_loaded_data(profile, request, answer, None);
         } else {
             let owner = self.store().snapshot().engine_profile(&profile);
             self.when_profile_loaded(
@@ -176,7 +217,7 @@ impl AppCoordinator {
                         let _ = answer.send(false);
                         return;
                     }
-                    app.clear_loaded_data(profile, request, answer);
+                    app.clear_loaded_data(profile, request, answer, None);
                 }),
             );
         }
@@ -188,15 +229,20 @@ impl AppCoordinator {
         profile: ProfileId,
         request: ClearBrowsingData,
         answer: oneshot::Sender<bool>,
+        unused: Option<(String, engine::EngineProfileId)>,
     ) {
-        let engine_side = (!profile.is_incognito())
-            .then(|| self.engine().zip(self.engine_profile(&profile)))
-            .flatten();
+        let (carry_profile, id) = match unused {
+            Some((key, id)) => (key, Some(id)),
+            None => (
+                self.store().snapshot().engine_profile(&profile),
+                self.engine_profile(&profile),
+            ),
+        };
+        let engine_side = self.engine().zip(id).filter(|_| !profile.is_incognito());
         if engine_side.is_none() && !profile.is_incognito() {
             let _ = answer.send(false);
             return;
         }
-        let carry_profile = self.store().snapshot().engine_profile(&profile);
         let change = self.begin_clear_in(&carry_profile);
         let holds_carries = request.site_data || request.history;
         let carries_settled =
@@ -231,7 +277,7 @@ impl AppCoordinator {
             site_data: false,
             history: false,
         });
-        let visits = self.store().snapshot().history_of(&profile).cloned();
+        let visits = self.store().snapshot().history.get(&carry_profile).cloned();
         let since = request.since.map(|ms| ms as f64);
         let me = self.weak();
         let consent = crate::counted::token();

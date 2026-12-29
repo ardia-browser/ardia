@@ -33,6 +33,7 @@ impl AppCoordinator {
         let closing = self.pages_closed_by(&action);
         let intent = match &action {
             Action::DeleteProfile { .. }
+            | Action::DeleteDataProfile(_)
             | Action::SwitchProfile { .. }
             | Action::OpenWindow { .. }
             | Action::OpenBackgroundWindow { .. }
@@ -289,7 +290,7 @@ impl AppCoordinator {
                 self.forget_profile_binding(profile);
                 self.delete_profile_once_saved(deleted);
             }
-            Intent::DeleteContainer(mut deleted) => {
+            Intent::DeleteData(mut deleted) => {
                 for container in &mut deleted.containers {
                     self.retire_container_tabs(std::mem::take(&mut container.tabs));
                 }
@@ -464,7 +465,7 @@ enum Intent {
         webkit_store: String,
         deleted: DeletedProfile,
     },
-    DeleteContainer(DeletedProfile),
+    DeleteData(DeletedProfile),
     ShareProfileData {
         profile: ProfileId,
         previous_key: String,
@@ -495,6 +496,13 @@ impl Intent {
                     .store
                     .read(crate::password_app_pairing::shown_profiles),
             ),
+            Action::DeleteDataProfile(owner) => coordinator
+                .store
+                .snapshot()
+                .unused_profile_data(owner)
+                .map(DeletedProfile::unloaded)
+                .map(Intent::DeleteData)
+                .unwrap_or(Intent::None),
             Action::DeleteProfile { profile } => {
                 let state = coordinator.store.snapshot();
                 let Some(note) = coordinator.note_for_deleting(&state, profile) else {
@@ -519,7 +527,7 @@ impl Intent {
                 let Some(note) = state.container_to_delete(profile, container) else {
                     return Intent::None;
                 };
-                Intent::DeleteContainer(DeletedProfile {
+                Intent::DeleteData(DeletedProfile {
                     note,
                     engine: None,
                     containers: vec![coordinator.container_data(&state, profile, container)],

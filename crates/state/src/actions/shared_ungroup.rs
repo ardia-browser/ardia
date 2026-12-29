@@ -516,17 +516,10 @@ impl Tx<'_> {
                 apart.push(id.clone());
             }
         }
-        let home_panes: Vec<TabId> = home_released
+        let mut home_panes: Vec<TabId> = home_released
             .iter()
             .filter(|id| !apart.contains(id))
             .cloned()
-            .collect();
-        let profile_of: HashMap<String, ProfileId> = home_panes
-            .iter()
-            .map(|id| {
-                let t = &s.tabs[id];
-                (t.pin_key().to_owned(), t.profile_id.clone())
-            })
             .collect();
         if !away.is_empty() {
             let splits = self.splits_mut();
@@ -535,7 +528,7 @@ impl Tx<'_> {
             }
         }
         self.with_own_keys(&apart);
-        for id in &home_panes {
+        for id in &mut home_panes {
             let Some(pane) = self.s.tabs.get(id).cloned() else {
                 continue;
             };
@@ -564,35 +557,43 @@ impl Tx<'_> {
                 .map(|t| t.id.clone());
             if let Some(heir) = heir {
                 self.swap_places(&heir, id);
+                *id = heir;
             }
         }
         let paired = paired_ids(self.s);
         let pinned = Pinned::of(self.s);
-        let copies: Vec<Arc<Tab>> = self
-            .s
-            .tabs
-            .values()
-            .filter(|t| {
-                profile_of.get(t.pin_key()) == Some(&t.profile_id)
-                    && shared_row(self.s, t, &paired, &pinned)
-            })
-            .cloned()
-            .collect();
-        let owning: Vec<TabId> = copies
+        let kept: HashMap<_, _> = home_panes
             .iter()
-            .filter(|t| owns_page(t))
-            .map(|t| t.id.clone())
+            .filter_map(|id| self.s.tabs.get(id))
+            .map(|t| ((&t.profile_id, t.pin_key()), t.url.as_str()))
             .collect();
-        self.with_own_keys(&owning);
+        let mut separate = Vec::new();
+        let mut copies = Vec::new();
+        for t in self.s.tabs.values() {
+            let Some(&url) = kept.get(&(&t.profile_id, t.pin_key())) else {
+                continue;
+            };
+            if !shared_row(self.s, t, &paired, &pinned) {
+                continue;
+            }
+            if owns_page(t)
+                || (holder_of_page(Some(t)).is_none()
+                    && !crate::tabs::is_blank_address(&t.url)
+                    && t.url != url)
+            {
+                separate.push(t.id.clone());
+            } else {
+                copies.push(Arc::clone(t));
+            }
+        }
+        self.with_own_keys(&separate);
         let gone: Vec<TabId> = copies
             .iter()
             .filter(|t| {
-                !owns_page(t)
-                    && self
-                        .s
-                        .tabs
-                        .get(&t.id)
-                        .is_some_and(|now| now.pin_key() == t.pin_key())
+                self.s
+                    .tabs
+                    .get(&t.id)
+                    .is_some_and(|now| now.pin_key() == t.pin_key())
             })
             .map(|t| t.id.clone())
             .collect();

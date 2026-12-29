@@ -836,3 +836,36 @@ fn across_200_generated_layouts_shared_ungroup_and_unpin_keep_every_owner() {
         }
     }
 }
+
+#[test]
+fn releasing_a_split_folder_keeps_distinct_sleeping_pages() {
+    for unpin in [false, true] {
+        for live in [false, true] {
+            for diverged in [false, true] {
+                let (mut w, a, b, key) = split_only_folder(Some("keep"));
+                let away = split_pane_with(&w, &a, |t| t.url == site("one"));
+                let home = split_pane_with(&w, &b, |t| t.url == site("one"));
+                tab_mut(&mut w, &home).page = TabPage::ASLEEP;
+                let copy = tab_mut(&mut w, &away);
+                if diverged {
+                    copy.url = site("later");
+                }
+                copy.page = if live {
+                    TabPage::loaded_at(&copy.url)
+                } else {
+                    TabPage::ASLEEP
+                };
+                release_in(&mut w, &b, &key, unpin);
+                let (pane, other) = if live { (&away, &home) } else { (&home, &away) };
+                assert!(w.state.split_of(pane.as_str()).is_some());
+                assert_eq!(w.state.tabs.contains_key(other), diverged);
+                if diverged {
+                    assert_eq!(w.state.tabs[&home].url, site("one"));
+                    assert_eq!(w.state.tabs[&away].url, site("later"));
+                    assert_ne!(w.state.tabs[&away].pin_key(), w.state.tabs[&home].pin_key());
+                }
+                check_invariants(&w.state);
+            }
+        }
+    }
+}

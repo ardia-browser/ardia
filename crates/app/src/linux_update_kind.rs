@@ -304,6 +304,20 @@ pub fn install_failed(version: &str, shown_version: &str, reason: &str) -> Updat
     }
 }
 
+pub fn fetch_failed(failure: &crate::windows_updates::Failure, offered: bool) -> UpdateNotice {
+    let next = if offered {
+        "Choose Update to try again, or get it from the releases page."
+    } else {
+        "You can get it from the releases page."
+    };
+    UpdateNotice {
+        title: "Ardia couldn't get the update".to_owned(),
+        message: format!("{} {next}", failure.sentence()),
+        release_page: RELEASES_PAGE.to_owned(),
+        manager: None,
+    }
+}
+
 pub(crate) struct Found {
     pub(crate) channel: UpdateChannel,
     pub(crate) install: crate::linux_updates::Install,

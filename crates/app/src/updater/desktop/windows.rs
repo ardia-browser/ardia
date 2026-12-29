@@ -15,7 +15,7 @@ use super::{
 use crate::coordinator::AppCoordinator;
 use crate::net::Transport;
 use crate::updater::{self, Updater};
-use crate::windows_updates::{self as updates, Backend, Install, Offer};
+use crate::windows_updates::{self as updates, Backend, Failure, Install, Offer};
 
 pub(crate) const INSTALL_FAILED_KEY: &str = "ACUpdateInstallFailedBuild";
 const INSTALL_RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -167,6 +167,15 @@ impl DesktopUpdateDriver for WindowsDriver {
 
     fn on_held_update_dropped() {
         INSTALLING.with(|installing| installing.set(false));
+    }
+
+    fn tell_click_failed(failure: &Failure, offered: bool) {
+        let notice = updates::fetch_failure_notice(failure, offered);
+        if let Some(coordinator) = attached_coordinator().upgrade()
+            && !coordinator.show_update_notice(notice)
+        {
+            log::info!("[updater] no window to tell about the failed update");
+        }
     }
 
     fn note_update_at_quit(build: u64) {

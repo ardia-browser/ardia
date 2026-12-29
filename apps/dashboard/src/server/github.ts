@@ -10,6 +10,7 @@ const DAY_MS = 86_400_000;
 const PAGE_SIZE = 100;
 const PAGES_AT_ONCE = 4;
 const RELEASE_VERSIONS_TIMEOUT_MS = 3_000;
+const RELEASE_VERSIONS_RETRY_MS = 60_000;
 
 export type Release = {
   tag: string;
@@ -40,6 +41,7 @@ export type GitHubData = {
 
 let cached: { at: number; data: Promise<GitHubData> } | null = null;
 let releaseVersionsCache: { at: number; versions: ReadonlySet<string> } | null = null;
+let releaseVersionsRetryAt = 0;
 let releaseVersionsLoading: Promise<ReadonlySet<string>> | null = null;
 
 let devToken: Promise<string | undefined> | null = null;
@@ -165,9 +167,13 @@ function refreshPublishedReleaseVersions(): Promise<ReadonlySet<string>> {
           .filter(isReleaseVersion),
       );
       releaseVersionsCache = { at: Date.now(), versions };
+      releaseVersionsRetryAt = 0;
       return versions;
     })
-    .catch(() => releaseVersionsCache?.versions ?? new Set<string>())
+    .catch(() => {
+      releaseVersionsRetryAt = Date.now() + RELEASE_VERSIONS_RETRY_MS;
+      return releaseVersionsCache?.versions ?? new Set<string>();
+    })
     .finally(() => {
       releaseVersionsLoading = null;
     });
@@ -175,10 +181,12 @@ function refreshPublishedReleaseVersions(): Promise<ReadonlySet<string>> {
 }
 
 export async function publishedReleaseVersions(signal?: AbortSignal): Promise<ReadonlySet<string>> {
+  const now = Date.now();
   if (releaseVersionsCache) {
-    if (Date.now() - releaseVersionsCache.at >= TTL_MS) void refreshPublishedReleaseVersions();
+    if (now - releaseVersionsCache.at >= TTL_MS && now >= releaseVersionsRetryAt) void refreshPublishedReleaseVersions();
     return releaseVersionsCache.versions;
   }
+  if (now < releaseVersionsRetryAt) return new Set();
   const loading = refreshPublishedReleaseVersions();
   if (!signal) return loading;
   if (signal.aborted) return new Set();

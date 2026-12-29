@@ -378,6 +378,11 @@ impl Tx<'_> {
         if !target.kind.has_tabs() {
             return Err(ActionError::Invalid("this window doesn't hold tabs"));
         }
+        if target.kind == WindowKind::LittleArdia && target.id != tab.window_id {
+            return Err(ActionError::Invalid(
+                "a Little Ardia window holds only its own tab",
+            ));
+        }
         if target.kind == WindowKind::Incognito && !tab.profile_id.is_incognito()
             || (tab.profile_id.is_incognito() && target.id != tab.window_id)
         {
@@ -395,6 +400,7 @@ impl Tx<'_> {
             }
             let gone = HashSet::from([id.clone()]);
             self.settle_peeks(&gone);
+            self.part_split_half(id);
             self.leave_splits(id, &gone);
             let left = groups::leave_groups(&self.s.groups, &gone);
             self.set_groups(left);
@@ -787,13 +793,13 @@ impl Tx<'_> {
                 ..NewTab::restoring(snapshot)
             },
         )?;
-        let requested = tab.page.navigation().unwrap_or(&tab.url).to_owned();
+        let requested = page_holder.page.navigation().unwrap_or(&page_holder.url);
         if let Some(t) = self.tab_mut(&new) {
             t.page = if t.url.is_empty() {
                 TabPage::LOADED
             } else {
                 let mut copied = TabPage::ADOPTED;
-                copied.request(&requested);
+                copied.request(requested);
                 copied.made_by = page_holder.page.adopted_from();
                 copied
             };

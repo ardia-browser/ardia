@@ -77,13 +77,13 @@ test("both ubo.sh copies ship the same list fixes and run them on every compile"
   assert.equal(listFixesOf(scripts.gpui), listFixesOf(scripts.ardiacore));
   for (const [name, script] of Object.entries(scripts)) {
     assert.match(script, /"µb\.compileFilters = function\(rawText, details = \{\}\) \{\\n"\n\s+"    rawText = µb\.ardiaWithListFixes\(rawText, details\.assetKey\);\\n"\)/, name);
-    assert.match(script, /compiledMagic: 174,/, `${name}: cached lists recompile with the fixes`);
-    assert.match(script, /selfieMagic: 175,/, `${name}: the engine selfie is rebuilt with the fixes`);
+    assert.match(script, /compiledMagic: 175,/, `${name}: cached lists recompile with the fixes`);
+    assert.match(script, /selfieMagic: 176,/, `${name}: the engine selfie is rebuilt with the fixes`);
     assert.match(script, new RegExp(`^UBO_PATCH="${UBO_PATCHES[name]}"$`, "m"), `${name}: vendored copies get re-patched`);
   }
 });
 
-test("uBlock filters gains the Ad-Shield fixes for gumtree.com and no other list changes", () => {
+test("only uBlock filters gains the Ad-Shield fixes for gumtree.com", () => {
   const { withFixes, fixes } = loadListFixes(scripts.gpui);
   const added = [...fixes.get("ublock-filters")];
   assert.ok(added.some((line) => line.startsWith("gumtree.com##html > ins[style*=\"left:-9999px\"][style*=\"top:-9999px\"]:style(")));
@@ -92,8 +92,9 @@ test("uBlock filters gains the Ad-Shield fixes for gumtree.com and no other list
   const compiled = withFixes(upstream, "ublock-filters");
   assert.ok(compiled.startsWith(`${upstream}\n`), "the list's own rules come first and stay as they were");
   assert.deepEqual(compiled.split("\n").slice(2).filter(Boolean), added);
-  for (const other of ["easylist", "easyprivacy", "user-filters", undefined]) assert.equal(withFixes(upstream, other), upstream);
+  for (const other of ["easylist", "user-filters", undefined]) assert.equal(withFixes(upstream, other), upstream);
   assert.equal(withFixes(undefined, "ublock-filters"), undefined);
+  assert.ok(added.every((line) => !withFixes(upstream, "easyprivacy").includes(line)));
   for (const line of added) {
     assert.ok(!line.includes("#@#") && !line.startsWith("@@"), `${line} is not an exception that lets ads through`);
     assert.ok(/^gumtree\.com##/.test(line), `${line} applies to the reported site only`);
@@ -306,7 +307,7 @@ function snapshotRunner(js, name) {
     for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
   };
 
-  function launch(disk, { quitAfter = Infinity, faults = {}, version = "2", selfieMagic = 175, onWrite = quiet, seed } = {}) {
+  function launch(disk, { quitAfter = Infinity, faults = {}, version = "2", selfieMagic = 176, onWrite = quiet, seed } = {}) {
     let writes = 0;
     const write = (apply) => {
       if (writes >= quitAfter) return false;
@@ -383,7 +384,7 @@ function snapshotRunner(js, name) {
     };
     const µb = {
       hiddenSettings: { selfieDelayInSeconds: 3, cacheStorageCompressionThreshold: 65536 },
-      systemSettings: { compiledMagic: 174, selfieMagic },
+      systemSettings: { compiledMagic: 175, selfieMagic },
       userSettings: {},
       listMatchesEnvironment: () => false,
       inMemoryFilters: [],
@@ -543,7 +544,7 @@ async function assertSnapshotStore(js, name) {
       assert.deepEqual([snapshotRecords(recovered).length, fallbackRecords(recovered)], [3, []], `${label}: one copy is left after recovery`);
     }
 
-    const otherBuild = await run(copyDisk(disk), { faults, selfieMagic: 176 }, (s) => s.start());
+    const otherBuild = await run(copyDisk(disk), { faults, selfieMagic: 177 }, (s) => s.start());
     assert.equal(otherBuild.fromSnapshot, false, `${label}: a fallback in another build's format is ignored`);
     const mixed = copyDisk(disk);
     mixed.local.set(SNAPSHOT_POINTER, "another generation");
@@ -587,8 +588,8 @@ async function assertSnapshotStore(js, name) {
       legacy.idb.set(key, { key, value: { rev: "old" } });
     }
   }
-  legacy.idb.set("selfieMagic", { key: "selfieMagic", value: 174 });
-  legacy.local.set("selfieMagic", "packed:174");
+  legacy.idb.set("selfieMagic", { key: "selfieMagic", value: 175 });
+  legacy.local.set("selfieMagic", "packed:175");
   const lists = ["cache/user-filters", "cache/compiled/user-filters", "cache/compiled/easylist"];
   for (const key of lists) legacy.local.set(key, "kept");
   const seeded = copyDisk(legacy);
@@ -597,8 +598,8 @@ async function assertSnapshotStore(js, name) {
   for (const key of lists) rolledBack.local.set(key, "kept");
   rolledBack.local.set("version", "1");
   rolledBack.local.set("lists", "r2");
-  rolledBack.local.set("selfieMagic", "packed:174");
-  for (const disk of [legacy, seeded, rolledBack]) disk.local.set("compiledMagic", "packed:174");
+  rolledBack.local.set("selfieMagic", "packed:175");
+  for (const disk of [legacy, seeded, rolledBack]) disk.local.set("compiledMagic", "packed:175");
   for (const engine of ["Main", "ExtFilteringEngine", "NetFilteringEngine"]) {
     const key = `cache/selfie/staticArdia2${engine}`;
     rolledBack.local.set(key, 'packed:{"rev":"old"}');
@@ -642,10 +643,10 @@ const PACKAGE = {
   env: ["chromium"],
   storage: {
     selectedFilterLists: ["easylist"],
-    compiledMagic: "packed:174",
-    selfieMagic: "packed:175",
+    compiledMagic: "packed:175",
+    selfieMagic: "packed:176",
     setting: "packaged",
-    "cache/selfie/staticArdia3Main": `packed:${JSON.stringify({ magic: 175, availableFilterLists: { easylist: {} }, builtFrom: { chosen: ["easylist"], missing: [] } })}`,
+    "cache/selfie/staticArdia3Main": `packed:${JSON.stringify({ magic: 176, availableFilterLists: { easylist: {} }, builtFrom: { chosen: ["easylist"], missing: [] } })}`,
     "cache/selfie/staticArdia3ExtFilteringEngine": `packed:${JSON.stringify({ rev: "packaged" })}`,
     "cache/selfie/staticArdia3NetFilteringEngine": `packed:${JSON.stringify({ rev: "packaged" })}`,
     version: "2",

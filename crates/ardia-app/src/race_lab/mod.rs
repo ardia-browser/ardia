@@ -5,6 +5,7 @@ mod cold_init;
 #[cfg(unix)]
 mod consent;
 mod control_writes;
+mod explorer;
 mod off_main;
 mod pinned_close;
 mod quit_close;
@@ -31,6 +32,8 @@ use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
 use crate::coordinator::{AppCoordinator, CoordinatorConfig};
 
 static REPLAYS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) const GIVE_UP: Duration = Duration::from_secs(60);
 
 thread_local! {
     static OFFERS_WEBKIT: Cell<bool> = const { Cell::new(false) };
@@ -181,6 +184,7 @@ pub(crate) struct Lab {
     workers: RefCell<Vec<Worker>>,
     shut: Cell<bool>,
     telemetry: RefCell<Option<crate::telemetry::test_client::Started>>,
+    sharing_only: Option<crate::telemetry::test_client::SharingOnly>,
     _quiet_telemetry: Option<parking_lot::MutexGuard<'static, ()>>,
     _scope: crate::control_scope::Entered,
 }
@@ -209,9 +213,24 @@ pub(crate) struct LabOptions {
 
 impl Lab {
     pub fn new(options: LabOptions) -> Self {
+        Self::build(options, None)
+    }
+
+    pub fn sharing_without_a_client() -> Self {
+        Self::build(
+            LabOptions::default(),
+            Some(crate::telemetry::test_client::share_without_a_client()),
+        )
+    }
+
+    fn build(
+        options: LabOptions,
+        sharing_only: Option<crate::telemetry::test_client::SharingOnly>,
+    ) -> Self {
         let serial = REPLAYS.fetch_add(1, Ordering::Relaxed);
         let scope = crate::control_scope::ControlScope::isolated();
-        let quiet_telemetry = (!options.telemetry).then(crate::telemetry::test_client::serial);
+        let quiet_telemetry = (!options.telemetry && sharing_only.is_none())
+            .then(crate::telemetry::test_client::serial);
         let telemetry = options
             .telemetry
             .then(|| crate::telemetry::test_client::start(true));
@@ -253,6 +272,7 @@ impl Lab {
             workers: RefCell::new(Vec::new()),
             shut: Cell::new(false),
             telemetry: RefCell::new(telemetry),
+            sharing_only,
             _quiet_telemetry: quiet_telemetry,
             _scope: scope,
         };
@@ -283,13 +303,20 @@ impl Lab {
     }
 
     pub fn settle_until(&self, what: &str, done: impl Fn(&Lab) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        assert!(self.settles(done), "{what} never happened");
+    }
+
+    pub fn settles(&self, done: impl Fn(&Lab) -> bool) -> bool {
+        let deadline = Instant::now() + GIVE_UP;
         while !done(self) {
-            assert!(Instant::now() < deadline, "{what} never happened");
+            if Instant::now() >= deadline {
+                return false;
+            }
             self.settle();
             std::thread::sleep(Duration::from_millis(2));
         }
         self.settle();
+        true
     }
 
     pub fn hold_time(&self) -> HeldTime {
@@ -368,12 +395,20 @@ impl Lab {
     }
 
     pub fn quit(&self) {
+        self.quit_within(crate::sync_engine::QUIT_WAIT);
+    }
+
+    pub fn quit_within(&self, sync_wait: Duration) {
         if !self.shut.replace(true) {
-            self.app.begin_shutdown();
+            self.app.begin_shutdown_within(sync_wait);
         }
     }
 
     pub fn telemetry_client(&self) -> Option<Arc<ardia_telemetry::Client>> {
+        assert!(
+            self.sharing_only.is_none(),
+            "this lab shares without a client: start it with LabOptions::telemetry"
+        );
         self.telemetry
             .borrow()
             .as_ref()
@@ -381,7 +416,7 @@ impl Lab {
     }
 
     fn await_consent(&self, what: &str, done: impl Fn(Option<ardia_telemetry::Consent>) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + GIVE_UP;
         while !done(ardia_telemetry::consent_now()) {
             assert!(
                 Instant::now() < deadline,
@@ -574,38 +609,70 @@ impl fmt::Display for Report {
     }
 }
 
+fn take_step<C>(scenario: &Scenario<C>, lab: &Lab, ctx: &mut C, step: &Step) -> Vec<Broken> {
+    match step {
+        Step::Release(label) => {
+            assert!(
+                lab.release_label(label),
+                "{}: nothing pending is called {label}",
+                scenario.name
+            );
+        }
+        Step::Cancel(label) => {
+            assert!(
+                lab.cancel_label(label),
+                "{}: no held reply is called {label}",
+                scenario.name
+            );
+        }
+        Step::Inject(name) => {
+            let (_, run) = scenario
+                .injections
+                .iter()
+                .find(|(n, _)| n == name)
+                .unwrap_or_else(|| panic!("{}: no injection {name}", scenario.name));
+            run(lab, ctx);
+            lab.settle();
+        }
+    }
+    (scenario.check)(lab, ctx, false)
+}
+
 pub(crate) fn replay<C>(scenario: &Scenario<C>, trace: &[Step]) -> (Lab, C, Vec<Broken>) {
     let (lab, mut ctx) = (scenario.start)();
     let mut broken = (scenario.check)(&lab, &ctx, false);
     for step in trace {
-        match step {
-            Step::Release(label) => {
-                assert!(
-                    lab.release_label(label),
-                    "{}: nothing pending is called {label}",
-                    scenario.name
-                );
-            }
-            Step::Cancel(label) => {
-                assert!(
-                    lab.cancel_label(label),
-                    "{}: no held reply is called {label}",
-                    scenario.name
-                );
-            }
-            Step::Inject(name) => {
-                let (_, run) = scenario
-                    .injections
-                    .iter()
-                    .find(|(n, _)| n == name)
-                    .unwrap_or_else(|| panic!("{}: no injection {name}", scenario.name));
-                run(&lab, &mut ctx);
-                lab.settle();
-            }
-        }
-        broken.extend((scenario.check)(&lab, &ctx, false));
+        broken.extend(take_step(scenario, &lab, &mut ctx, step));
     }
     (lab, ctx, broken)
+}
+
+fn next_steps<C>(scenario: &Scenario<C>, trace: &[Step], lab: &Lab) -> Vec<Step> {
+    let pending = lab.pending_labels();
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    let used = trace
+        .iter()
+        .filter(|s| matches!(s, Step::Inject(_)))
+        .count();
+    let mut next: Vec<Step> = Vec::new();
+    for label in pending {
+        if scenario.cancels && label.starts_with('#') {
+            next.push(Step::Cancel(label.clone()));
+        }
+        next.push(Step::Release(label));
+    }
+    if used < scenario.max_injections {
+        next.extend(
+            scenario
+                .injections
+                .iter()
+                .filter(|(name, _)| !trace.contains(&Step::Inject(name)))
+                .map(|(name, _)| Step::Inject(name)),
+        );
+    }
+    next
 }
 
 pub(crate) fn explore<C>(scenario: &Scenario<C>) -> Report {
@@ -614,49 +681,32 @@ pub(crate) fn explore<C>(scenario: &Scenario<C>) -> Report {
         ..Report::default()
     };
     let mut frontier: Vec<Vec<Step>> = vec![Vec::new()];
-    while let Some(trace) = frontier.pop() {
+    while let Some(mut trace) = frontier.pop() {
         assert!(
             report.runs < 4000,
             "{}: too many interleavings",
             scenario.name
         );
-        let (lab, ctx, mut broken) = replay(scenario, &trace);
-        let pending = lab.pending_labels();
-        if pending.is_empty() {
-            report.runs += 1;
-            broken.extend((scenario.check)(&lab, &ctx, true));
+        let (lab, mut ctx, mut broken) = replay(scenario, &trace);
+        loop {
             for b in broken {
                 note(&mut report, b, &trace);
             }
-            continue;
-        }
-        for b in broken {
-            note(&mut report, b, &trace);
-        }
-        let used = trace
-            .iter()
-            .filter(|s| matches!(s, Step::Inject(_)))
-            .count();
-        let mut next: Vec<Step> = Vec::new();
-        for label in pending {
-            if scenario.cancels && label.starts_with('#') {
-                next.push(Step::Cancel(label.clone()));
+            let mut next = next_steps(scenario, &trace, &lab).into_iter();
+            let Some(step) = next.next() else {
+                break;
+            };
+            for other in next.rev() {
+                let mut longer = trace.clone();
+                longer.push(other);
+                frontier.push(longer);
             }
-            next.push(Step::Release(label));
+            broken = take_step(scenario, &lab, &mut ctx, &step);
+            trace.push(step);
         }
-        if used < scenario.max_injections {
-            next.extend(
-                scenario
-                    .injections
-                    .iter()
-                    .filter(|(name, _)| !trace.contains(&Step::Inject(name)))
-                    .map(|(name, _)| Step::Inject(name)),
-            );
-        }
-        for step in next.into_iter().rev() {
-            let mut longer = trace.clone();
-            longer.push(step);
-            frontier.push(longer);
+        report.runs += 1;
+        for b in (scenario.check)(&lab, &ctx, true) {
+            note(&mut report, b, &trace);
         }
     }
     report.found.sort_by_key(|f| f.invariant);

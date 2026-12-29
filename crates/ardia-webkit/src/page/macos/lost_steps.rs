@@ -7,15 +7,18 @@ fn is(asked: &Retained<WKNavigation>, navigation: Option<&WKNavigation>) -> bool
     navigation.is_some_and(|navigation| std::ptr::eq(&**asked, navigation))
 }
 
+pub(super) fn sends(action: &WKNavigationAction) -> bool {
+    let method = unsafe { action.request() }.HTTPMethod();
+    method.is_some_and(|method| method.to_string() != "GET")
+}
+
 pub(super) fn note_history_step(
     delegate: &PageDelegate,
     action: &WKNavigationAction,
 ) -> Option<Retained<WKNavigation>> {
     let navigation = main_frame_navigation(action)
         .and_then(|navigation| unsafe { Retained::retain(navigation.cast_mut()) })?;
-    let request = unsafe { action.request() };
-    let (asked, method) = (request.URL(), request.HTTPMethod());
-    let sends_nothing = method.is_none_or(|method| method.to_string() == "GET");
+    let asked = unsafe { action.request() }.URL();
     let same = |one: &Retained<WKNavigation>, other: &Retained<WKNavigation>| {
         Retained::as_ptr(one) == Retained::as_ptr(other)
     };
@@ -28,7 +31,7 @@ pub(super) fn note_history_step(
     ivars
         .lost_step
         .borrow_mut()
-        .asked(navigation.clone(), sends_nothing, same, leads_to);
+        .asked(navigation.clone(), !sends(action), same, leads_to);
     Some(navigation)
 }
 
@@ -44,6 +47,8 @@ pub(super) fn note_allowed(web: &WKWebView, asked: Option<&WKNavigation>) {
 }
 
 pub(super) fn note_started(delegate: &PageDelegate, navigation: Option<&WKNavigation>) {
+    #[cfg(any(test, feature = "test-hooks"))]
+    test_waits::note_event("started".to_owned());
     let mut lost_step = delegate.ivars().lost_step.borrow_mut();
     lost_step.started(|asked| is(asked, navigation));
 }
@@ -104,6 +109,7 @@ pub mod test_waits {
     #[derive(Default)]
     struct Waits {
         seen: Vec<f64>,
+        events: Vec<String>,
         held: Option<Vec<crate::counted::Counted<Look>>>,
     }
 
@@ -122,6 +128,18 @@ pub mod test_waits {
                 None => Some(look),
             }
         })
+    }
+
+    pub(in super::super) fn note_event(event: String) {
+        WAITS.with_borrow_mut(|waits| waits.events.push(event));
+    }
+
+    pub fn take_load_events_for_test() -> Vec<String> {
+        WAITS.with_borrow_mut(|waits| std::mem::take(&mut waits.events))
+    }
+
+    pub fn load_started_for_test() -> bool {
+        WAITS.with_borrow(|waits| waits.events.iter().any(|event| event == "started"))
     }
 
     pub fn forget_lost_step_waits_for_test() {
@@ -188,16 +206,38 @@ pub(super) fn shown_entry(web: &WKWebView) -> Option<Retained<WKBackForwardListI
     Some(shown.unwrap_or(listed))
 }
 
-pub(super) fn shown_at(web: &WKWebView) -> isize {
+fn place_of(web: &WKWebView, entry: &WKBackForwardListItem) -> Option<isize> {
     let list = unsafe { web.backForwardList() };
-    let shown = shown_entry(web);
-    if shown == unsafe { list.currentItem() } {
-        return 0;
-    }
     let (before, after) = unsafe { (list.backList().len(), list.forwardList().len()) };
     (-(before as isize)..=after as isize)
-        .find(|at| unsafe { list.itemAtIndex(*at) } == shown)
-        .unwrap_or(0)
+        .find(|at| unsafe { list.itemAtIndex(*at) }.is_some_and(|item| &*item == entry))
+}
+
+pub(super) fn shown_at(web: &WKWebView) -> isize {
+    let shown = shown_entry(web);
+    if shown == unsafe { web.backForwardList().currentItem() } {
+        return 0;
+    }
+    shown.and_then(|shown| place_of(web, &shown)).unwrap_or(0)
+}
+
+pub(super) fn strays_from_shown(delegate: &PageDelegate, web: &WKWebView) -> bool {
+    let lost_step = &delegate.ivars().lost_step;
+    let mut stepping = lost_step.borrow_mut();
+    let Some((heading, shown, lost)) = stepping.stray_heading() else {
+        return false;
+    };
+    let place = |entry: &WKBackForwardListItem| place_of(web, entry);
+    let (Some(to), Some(from), Some(shown)) = (place(heading), place(lost), place(shown)) else {
+        return false;
+    };
+    let right = shown + to - from;
+    if to == from || right == to {
+        return false;
+    }
+    ardia_telemetry::counts::count("webkit_history_steps_redirected");
+    stepping.go_instead(unsafe { web.backForwardList().itemAtIndex(right) });
+    true
 }
 
 pub(super) fn entry_beside_shown(

@@ -17,11 +17,6 @@ use crate::settings::SettingsDestination;
 use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
 
-fn is_web_page(url: &str) -> bool {
-    let lower = url.trim_start().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
-}
-
 fn tab_number_index(arg: Option<&str>) -> Option<usize> {
     arg.and_then(|a| a.parse::<usize>().ok())
         .map(|n| n.saturating_sub(1))
@@ -52,7 +47,7 @@ impl BrowserWindowView {
         );
     }
 
-    fn window_profile(&self) -> Option<ProfileId> {
+    pub(super) fn window_profile(&self) -> Option<ProfileId> {
         self.state
             .window(self.window_id.as_str())
             .map(|w| w.profile_id.clone())
@@ -147,29 +142,6 @@ impl BrowserWindowView {
             self.host.settle_new_tab_home(&self.window_id, &tab);
         }
         self.open_panel(false, Some(String::new()), window, cx);
-    }
-
-    fn open_window(&mut self, kind: WindowKind, window: &mut Window, cx: &mut Context<Self>) {
-        let profile = self
-            .state
-            .window(self.window_id.as_str())
-            .map(|w| w.profile_id.clone())
-            .filter(|p| !p.is_incognito());
-        if kind == WindowKind::Main {
-            self.host.open_home_window(profile);
-            self.on_store(ardia_state::Topics::ALL, window, cx);
-            return;
-        }
-        self.dispatch(
-            Action::OpenWindow {
-                kind,
-                profile,
-                url: None,
-                frame: None,
-            },
-            window,
-            cx,
-        );
     }
 
     fn selected_tabs(&self) -> Vec<TabId> {
@@ -810,21 +782,11 @@ impl BrowserWindowView {
         };
         match command {
             Command::NewTab => self.new_tab(window, cx),
-            Command::NewWindow => match arg.map(ProfileId::new) {
-                Some(profile) if self.state.profile(profile.as_str()).is_some() => self.dispatch(
-                    Action::OpenWindow {
-                        kind: WindowKind::Main,
-                        profile: Some(profile),
-                        url: None,
-                        frame: None,
-                    },
-                    window,
-                    cx,
-                ),
-                _ => self.open_window(WindowKind::Main, window, cx),
-            },
-            Command::NewIncognitoWindow => self.open_window(WindowKind::Incognito, window, cx),
-            Command::NewLittleArdia => self.open_window(WindowKind::LittleArdia, window, cx),
+            Command::NewWindow => self.open_window(WindowKind::Main, arg, window, cx),
+            Command::NewIncognitoWindow => {
+                self.open_window(WindowKind::Incognito, None, window, cx)
+            }
+            Command::NewLittleArdia => self.open_window(WindowKind::LittleArdia, arg, window, cx),
             Command::ReopenClosedTab => self.dispatch(
                 Action::ReopenClosed {
                     window: Some(window_id),
@@ -1015,7 +977,10 @@ impl BrowserWindowView {
                 }
             }
             Command::ViewSource => {
-                if let Some(page) = active.as_ref().filter(|t| is_web_page(&t.url)) {
+                if let Some(page) = active
+                    .as_ref()
+                    .filter(|t| crate::omnibox::page_commands::runs_on(command, &t.url))
+                {
                     self.host
                         .send(HostCommand::Page(page.id.clone(), PageCommand::ViewSource));
                 }
@@ -1714,11 +1679,7 @@ impl BrowserWindowView {
             window,
             cx,
         );
-        let shows_sidebar = self.state.tab_layout(self.window_id.as_str()) == TabLayout::Sidebar
-            && self.state.sidebar_shown(self.window_id.as_str());
-        if shows_sidebar {
-            self.handle(Msg::Rename(Some(RenameTarget::Group(made))), window, cx);
-        }
+        self.rename_new_group(made, window, cx);
     }
 }
 

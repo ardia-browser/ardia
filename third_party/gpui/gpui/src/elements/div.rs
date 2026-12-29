@@ -36,6 +36,7 @@ use crate::{
         STYLE_BIT_CORNERS, STYLE_BIT_CURSOR, STYLE_BIT_DISPLAY, STYLE_BIT_FLEX, STYLE_BIT_GAP,
         STYLE_BIT_OVERFLOW, STYLE_BIT_PADDING, STYLE_BIT_SIZE, STYLE_BIT_TEXT, STYLE_MASK_ALL,
     },
+    window::drop_answer::DropMoment,
 };
 use collections::HashMap;
 use gpui_util::ResultExt;
@@ -6224,33 +6225,33 @@ impl Interactivity {
 
         if !drop_listeners.is_empty() {
             let hitbox = hitbox.clone();
-            window.on_mouse_event({
-                move |_: &MouseUpEvent, phase, window, cx| {
-                    if let Some(drag) = &cx.active_drag
-                        && phase == DispatchPhase::Bubble
-                        && hitbox.is_hovered(window)
-                    {
-                        let drag_state_type = drag.value.as_ref().type_id();
-                        for (drop_state_type, listener) in &drop_listeners {
-                            if *drop_state_type == drag_state_type {
-                                let drag = cx
-                                    .active_drag
-                                    .take()
-                                    .expect("checked for type drag state type above");
-
-                                let mut can_drop = true;
-                                if let Some(predicate) = &can_drop_predicate {
-                                    can_drop = predicate(drag.value.as_ref(), window, cx);
-                                }
-
-                                if can_drop {
-                                    listener(drag.value.as_ref(), window, cx);
-                                    window.refresh();
-                                    cx.stop_propagation();
-                                }
-                            }
-                        }
-                    }
+            window.on_drop_moment(move |moment, window, cx| {
+                let Some(drag) = &cx.active_drag else {
+                    return;
+                };
+                if !hitbox.is_hovered(window) {
+                    return;
+                }
+                let dragged_type = drag.value.as_ref().type_id();
+                let Some((_, listener)) = drop_listeners
+                    .iter()
+                    .find(|(drop_type, _)| *drop_type == dragged_type)
+                else {
+                    return;
+                };
+                let drag = cx.active_drag.take().expect("checked above");
+                let takes = can_drop_predicate
+                    .as_ref()
+                    .is_none_or(|predicate| predicate(drag.value.as_ref(), window, cx));
+                window.drop_answer = Some(takes);
+                if moment == DropMoment::Over {
+                    cx.active_drag = Some(drag);
+                    return;
+                }
+                window.refresh();
+                if takes {
+                    listener(drag.value.as_ref(), window, cx);
+                    cx.stop_propagation();
                 }
             });
         }
@@ -6848,12 +6849,14 @@ impl Interactivity {
         if (hitbox.is_some() || recorded_drag_over.is_some())
             && let Some(drag) = cx.active_drag.take()
         {
-            let mut can_drop = true;
-            if let Some(can_drop_predicate) = &self.can_drop_predicate {
-                can_drop = can_drop_predicate(drag.value.as_ref(), window, cx);
-            }
-
-            if can_drop {
+            let styles_drags =
+                !(self.drag_over_styles.is_empty() && self.group_drag_over_styles.is_empty());
+            if styles_drags
+                && self
+                    .can_drop_predicate
+                    .as_ref()
+                    .is_none_or(|predicate| predicate(drag.value.as_ref(), window, cx))
+            {
                 for (index, (state_type, group_drag_style)) in
                     self.group_drag_over_styles.iter().enumerate()
                 {
@@ -6980,16 +6983,16 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !(self.aria.busy && self.aria.disabled)
-            && (!self.click_listeners.is_empty() || self.aria.pressable)
-        {
+        if !self.aria.disabled && (!self.click_listeners.is_empty() || self.aria.pressable) {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
             node.add_action(accesskit::Action::Focus);
         }
-        for (action, _) in &self.a11y_action_listeners {
-            node.add_action(*action);
+        if !self.aria.disabled {
+            for (action, _) in &self.a11y_action_listeners {
+                node.add_action(*action);
+            }
         }
     }
 }
@@ -9885,6 +9888,28 @@ mod tests {
         element.interactivity().write_a11y_info(&mut node);
 
         assert_eq!(node.author_id(), Some("settings.buffer-font-size"));
+    }
+
+    #[test]
+    fn a_disabled_element_offers_no_action_but_focus() {
+        for disabled in [false, true] {
+            let mut element = div()
+                .id("reset-all")
+                .focusable()
+                .aria_pressable()
+                .aria_disabled(disabled)
+                .on_click(|_, _, _| {})
+                .on_a11y_action(accesskit::Action::Increment, |_, _, _| {});
+            let mut node = accesskit::Node::new(accesskit::Role::Button);
+
+            element.interactivity().write_a11y_info(&mut node);
+
+            assert_eq!(node.is_disabled(), disabled);
+            for action in [accesskit::Action::Click, accesskit::Action::Increment] {
+                assert_eq!(node.supports_action(action), !disabled, "{action:?}");
+            }
+            assert!(node.supports_action(accesskit::Action::Focus));
+        }
     }
 
     #[test]

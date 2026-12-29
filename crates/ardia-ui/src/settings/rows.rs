@@ -1,6 +1,7 @@
 mod command_bar;
 mod link_options;
 mod little_ardia;
+mod page_frame;
 
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
@@ -22,7 +23,7 @@ pub enum Pane {
     Advanced,
 }
 
-const SECTION_ALIASES: [(&str, Pane); 19] = [
+pub(super) const SECTION_ALIASES: [(&str, Pane); 19] = [
     ("people", Pane::Profiles),
     ("manageprofile", Pane::Profiles),
     ("syncsetup", Pane::General),
@@ -162,6 +163,7 @@ pub enum When {
     CompactNewTabCommandBar,
     Minimalism,
     Framed,
+    Frameless,
     NewTabPage,
     RecentTabs,
     NeverCleansUp,
@@ -287,6 +289,7 @@ impl Row {
             | When::CompactNewTabCommandBar
             | When::Minimalism
             | When::Framed
+            | When::Frameless
             | When::NewTabPage
             | When::RecentTabs
             | When::NeverCleansUp
@@ -349,6 +352,7 @@ impl Row {
             }
             When::Minimalism => settings.minimalism_mode,
             When::Framed => !settings.minimalism_mode && !settings.borderless_mode,
+            When::Frameless => settings.minimalism_mode || settings.frameless(),
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
             }
@@ -381,6 +385,7 @@ use super::platform_rows::{
 pub use super::platform_rows::{
     APP_ICON_PLACES, AUTO_UPDATE_TITLE, DesktopCapabilities, keys_for, shown_keys,
 };
+use crate::platform_copy::{BATTERY_LOW_SAYS, SWITCH_TO_TAB_SAYS, SYNC_EXPLAINS, UNPLUGGED_SAYS};
 
 const fn row(
     id: &'static str,
@@ -629,16 +634,8 @@ pub const MEMORY_SAVER: &[(&str, &str, &str)] = &[
     ),
 ];
 pub const BATTERY_SAVER: &[(&str, &str, &str)] = &[
-    (
-        "lowBattery",
-        "When battery is low",
-        "Pauses busy background tabs at 20% battery or in Low Power Mode.",
-    ),
-    (
-        "unplugged",
-        "When unplugged",
-        "Pauses busy background tabs on battery or in Low Power Mode.",
-    ),
+    ("lowBattery", "When battery is low", BATTERY_LOW_SAYS),
+    ("unplugged", "When unplugged", UNPLUGGED_SAYS),
     (
         "never",
         "Never",
@@ -691,7 +688,7 @@ pub const ROWS: &[Row] = &[
         .says("Searches and pages from your history.")
         .keys("autocomplete show search suggestions history visited pages browsing history command bar omnibox search suggestions history suggestions"),
     row("general.commandBarSwitchToTab", General, "Search", "Switch to open tabs first", Toggle("commandBarSwitchToTab"))
-        .says("Return goes to a tab you already have open when it matches what you type. Off, Return opens the page and the open tab is listed below it.")
+        .says(SWITCH_TO_TAB_SAYS)
         .keys("switch to tab open tabs pinned tabs new tab cmd t command bar omnibox duplicate tab prioritize url address existing tab jump"),
     row("general.showSelectionSearch", General, "Search", "Search button on selected text", Toggle("showSelectionSearch"))
         .says("Shows a Search button over text you select.")
@@ -715,7 +712,7 @@ pub const ROWS: &[Row] = &[
         .says("Extra filter lists for the blocker.")
         .keys("filter lists annoyances malware regional ad block settings custom filter list allowlist exceptions hidden elements"),
     row("general.sync", General, "Sync", "Sync", Control::Custom(C::SyncSection))
-        .explains("Keep your profiles, tabs and settings the same on every Mac.")
+        .explains(SYNC_EXPLAINS)
         .keys("icloud drive recovery phrase devices turn on sync end to end encrypted sync folder dropbox what syncs unpinned tabs open tabs data types computers macs remove device"),
     row("general.syncFolder", General, "Sync", "Sync folder", Control::Custom(C::SyncSectionPart))
         .keys("icloud drive dropbox folder")
@@ -1060,14 +1057,9 @@ pub const ROWS: &[Row] = &[
     command_bar::APPEARANCE_NEW_TAB_OPENS,
     command_bar::NEW_TAB_LAYOUT,
     command_bar::SHOW_PINNED,
-    row("appearance.pageFrame", Appearance, "Page frame", "Frame around the page", Control::Custom(C::PageFrame))
-        .says("0 is borderless.")
-        .keys("border borderless edge to edge margin inset padding rounded corners corner radius frame gap full bleed arc compact no borders frameless borderless mode")
-        .when(When::StandardLayout, "Turn off Minimalism mode to use this"),
-    row("appearance.fullScreenFrame", Appearance, "Page frame", "In full screen", Control::Custom(C::FullScreenFrame))
-        .says("Keep the frame, or remove it.")
-        .keys("fullscreen full screen borderless edge to edge zero none frame inset margin zero in full screen auto hide autohide sidebar tabs hidden")
-        .when(When::Framed, "Turn off Minimalism mode and set the page frame above 0"),
+    page_frame::AROUND_THE_PAGE,
+    page_frame::ROUNDED_CORNERS,
+    page_frame::IN_FULL_SCREEN,
     row("appearance.dragWindowFromAnySite", Appearance, "Page frame", "Drag the window from the top of any site", Toggle("dragWindowFromAnySite"))
         .explains("Drag a blank part of a site's own toolbar to move the window. Links, buttons and text work as usual.")
         .keys("drag window move window website header site toolbar top of page title bar reposition")

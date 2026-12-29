@@ -524,8 +524,8 @@ patch("js/storage.js",
       "                .map(lang => (/^[a-z]+/.exec(lang) || [])[0]).filter(Boolean));\n"
       "            if ( langs.size !== 0 ) {\n"
       "                re = new RegExp('\\\\b(?:' + Array.from(langs).join('|') + ')\\\\b');")
-patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 174,")
-patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 175,")
+patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 175,")
+patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 176,")
 patch("js/storage.js",
       "import cosmeticFilteringEngine from './cosmetic-filtering.js';\n",
       "import cacheStorage from './cachestorage.js';\n"
@@ -849,6 +849,12 @@ patch("js/storage.js",
       "    }\n")
 list_fixes = r'''
 const ardiaListFixes = new Map([
+    [ 'easyprivacy', [
+        '@@||x.com/i/api/1.1/graphql/app_context.json|$xhr,1p',
+        '@@||x.com/i/api/1.1/graphql/app_context.json?$xhr,1p',
+        '@@||x.com/1.1/graphql/app_context.json|$xhr,1p',
+        '@@||x.com/1.1/graphql/app_context.json?$xhr,1p',
+    ] ],
     [ 'ublock-filters', [
         'gumtree.com##html > ins[style*="left:-9999px"][style*="top:-9999px"]:style(display: block !important; visibility: visible !important; height: 250px !important;)',
         'gumtree.com##+js(nostif, /isConnected.*offsetHeight/)',

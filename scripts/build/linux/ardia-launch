@@ -334,21 +334,21 @@ fi
 nix_package=""
 [[ -f "$here/package-manager" && "$(< "$here/package-manager")" == nix ]] && nix_package=${here%/lib/ardia}
 
-web_app_command() {
+export_web_app_command() {
   local folder folders
   if [[ "${APPIMAGE:-}" == /* ]]; then
-    printf '%s' "$APPIMAGE"
+    export CHROME_WRAPPER="$APPIMAGE"
   elif [[ -z "$nix_package" ]]; then
-    printf '%s' "$here/ardia-launch"
+    export CHROME_WRAPPER="$here/ardia-launch"
   else
     IFS=: read -r -a folders <<< "${PATH:-}"
     for folder in "${folders[@]}"; do
       if [[ "$folder" == /* && "$folder" != /nix/store/* && "$folder/ardia" -ef "$nix_package/bin/ardia" ]]; then
-        printf '%s' "$folder/ardia"
+        export CHROME_WRAPPER="$folder/ardia"
         return
       fi
     done
-    printf '%s' "$nix_package/bin/ardia"
+    export CHROME_WRAPPER="$nix_package/bin/ardia"
   fi
 }
 
@@ -361,7 +361,9 @@ desktop_argument() {
     quoted+=$character
   done
   [[ -n "$plain" ]] || value=$quoted'"'
-  printf '%s' "${value//\\/\\\\}"
+  value=${value//\\/\\\\}
+  value=${value//$'\n'/\\n}
+  printf '%s' "${value//$'\r'/\\r}"
 }
 
 repair_web_app_entries() {
@@ -374,7 +376,8 @@ repair_web_app_entries() {
       [[ "$line" == 'XDG_DESKTOP_DIR="'*'"' ]] || continue
       line=${line#*\"}
       line=${line%\"}
-      desktop=${line/#\$HOME/"${HOME:-}"}
+      IFS= read desktop <<< "${line#\$HOME}"
+      [[ "$line" != '$HOME'* ]] || desktop="${HOME:-}$desktop"
     done < "$config_home/user-dirs.dirs"
   fi
   engine=$(desktop_argument "$browser")
@@ -405,7 +408,7 @@ repair_web_app_entries() {
       changed=1
     done
     [[ -n "$changed" ]] || continue
-    draft="${entry%/*}/.${entry##*/}.$$"
+    draft=$(mktemp "${entry%/*}/.${entry##*/}.XXXXXXXXXX") || continue
     cp -p -- "$entry" "$draft" && printf '%s' "${lines[@]}" > "$draft" && mv -f -- "$draft" "$entry" || rm -f -- "$draft"
   done
 }
@@ -413,7 +416,7 @@ repair_web_app_entries() {
 ardia_flatpak=""
 [[ -f /.flatpak-info && "${FLATPAK_ID:-}" == dev.ardia.Ardia ]] && ardia_flatpak=1
 if [[ -z "$ardia_flatpak" ]]; then
-  export CHROME_WRAPPER="$(web_app_command)"
+  export_web_app_command
   [[ $EUID -eq 0 ]] || repair_web_app_entries
 fi
 

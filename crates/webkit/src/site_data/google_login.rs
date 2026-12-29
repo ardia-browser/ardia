@@ -54,8 +54,11 @@ fn google_site(domain: &str) -> Option<&str> {
 
 fn session_site(key: &str) -> Option<&str> {
     let domain = domain_of_key(key);
-    google_site(domain)
-        .filter(|site| name_of_key(key) == SESSION && domain.trim_start_matches('.') == *site)
+    google_site(domain).filter(|site| {
+        name_of_key(key) == SESSION
+            && domain.trim_start_matches('.') == *site
+            && key.ends_with("\u{1}/")
+    })
 }
 
 pub fn follows_google_session(session: &str, key: &str) -> bool {
@@ -377,6 +380,22 @@ mod tests {
                 values(&set(domain, expected), |_| true)
             );
         }
+    }
+
+    #[test]
+    fn a_session_cookie_on_another_path_decides_nothing() {
+        let scoped = |value: &str| PageCookie {
+            path: "/scope".to_owned(),
+            ..cookie("SID", ".google.com", value)
+        };
+        let sid = |value: &str| cookie("SID", ".google.com", value);
+        let hsid = cookie("HSID", ".google.com", "second");
+        let base = base_of(&[sid("first"), scoped("scoped-first")]);
+        let source = [sid("second"), scoped("scoped-first"), hsid.clone()];
+        let dest = [sid("first"), scoped("scoped-third")];
+        let after = carry(&source, &dest, &base, false, PageEngine::Chromium, true).0;
+        let expected = [sid("second"), scoped("scoped-third"), hsid];
+        assert_eq!(cookie_map(&after, 1.0), cookie_map(&expected, 1.0));
     }
 
     #[test]

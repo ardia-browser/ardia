@@ -300,6 +300,8 @@ fn resizing_the_floating_sidebar_past_its_edge_keeps_it_out(cx: &mut TestAppCont
     let browser = Browser::open(cx);
     hide_sidebar(&browser, cx);
     peek_then_leave(&browser, cx, |browser, cx| {
+        browser.update(cx, |view, _, _| view.peek.snap(1.0));
+        browser.redraw(cx);
         browser.update(cx, |view, window, cx| {
             view.handle(Msg::SidebarWidth(420.0), window, cx);
         });

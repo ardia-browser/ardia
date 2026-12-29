@@ -123,9 +123,10 @@ const reloadLists = () => pendingReload().then((asked) => send({what: 'reloadAll
   .then((now) => now === asked ? local.remove('ardiaReloadPending') : reloadLists()));
 const reloadWait = (ms = %RELOAD%) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, Math.max(0, left() - 1000))));
 const askReload = () => local.set({ardiaReloadPending: `${Date.now()}-${Math.random()}`});
-const applySelection = (details, waitMs) => askReload()
+const saveSelection = (details) => askReload()
   .then(() => send({what: 'applyFilterListSelection', ...details}))
-  .then(askReload)
+  .then(askReload);
+const applySelection = (details, waitMs) => saveSelection(details)
   .then(() => Promise.race([reloadLists(), reloadWait(waitMs)]));
 const applyLists = (toSelect) => applySelection({toSelect});
 const resumePendingReload = () => { pendingReload().then((asked) => asked ? reloadLists() : null).catch(() => {}); };
@@ -200,7 +201,7 @@ pub const SET_LIST: &str = r#"lists().then((l) => {
   const [id, on] = [%@, %@];
   if (!l.available[id]) throw new Error(`no list ${id}`);
   const keep = selected(l).filter((x) => x !== id);
-  return applyLists(on ? keep.concat([id]) : keep);
+  return saveSelection({toSelect: on ? keep.concat([id]) : keep});
 })"#;
 
 pub const ADD_LIST: &str = r#"lists().then((before) => {

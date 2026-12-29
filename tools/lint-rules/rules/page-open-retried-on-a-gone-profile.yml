@@ -2,7 +2,7 @@ id: page-open-retried-on-a-gone-profile
 language: rust
 severity: error
 message: "A loop that retries a refused page open ends when the engine no longer has the profile: a dropped profile refuses every time, so each retry only costs a hidden window while the caller waits (#18862)."
-note: "In the loop, write `if forgot_dropped_profile(profile) { break ... }`, or end it the same way after reconcile::engine_profile_gone."
+note: "In the retry loop itself, not in one nested in it, write `if forgot_dropped_profile(profile) { break ... }`, or end it the same way after reconcile::engine_profile_gone. The check may be joined to others with `||`, never negated or joined with `&&`."
 files:
   - crates/ardia-app/src/**/*.rs
 ignores:
@@ -15,6 +15,20 @@ utils:
     has:
       field: function
       regex: (forgot_dropped_profile|engine_profile_gone)$
+  true-whenever-the-profile-is-gone:
+    any:
+      - matches: asks-whether-the-profile-is-gone
+      - all:
+          - pattern: $LEFT || $RIGHT
+          - has:
+              matches: true-whenever-the-profile-is-gone
+  takes-break-or-return-for-itself:
+    any:
+      - kind: loop_expression
+      - kind: while_expression
+      - kind: for_expression
+      - kind: closure_expression
+      - kind: async_block
 rule:
   all:
     - any:
@@ -34,9 +48,13 @@ rule:
                 has:
                   field: condition
                   kind: let_condition
-                  has:
-                    field: pattern
-                    regex: ^Some\(
+                  all:
+                    - has:
+                        field: pattern
+                        regex: ^Some\(
+                    - has:
+                        field: value
+                        regex: \.(pop|pop_front|pop_back|pop_first|next|next_back|recv)\(\)(\.await)?$
         - all:
             - kind: for_expression
             - any:
@@ -54,20 +72,18 @@ rule:
               regex: (^|::|\.)(delay|sleep\w*|timer)$
     - not:
         has:
-          stopBy: end
+          stopBy:
+            matches: takes-break-or-return-for-itself
           kind: if_expression
           all:
             - has:
                 field: condition
-                any:
-                  - matches: asks-whether-the-profile-is-gone
-                  - has:
-                      stopBy: end
-                      matches: asks-whether-the-profile-is-gone
+                matches: true-whenever-the-profile-is-gone
             - has:
                 field: consequence
                 has:
-                  stopBy: end
+                  stopBy:
+                    matches: takes-break-or-return-for-itself
                   any:
                     - kind: break_expression
                     - kind: return_expression

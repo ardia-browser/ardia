@@ -56,7 +56,78 @@ valid:
             engine.open_tab(window, request(url));
         }
     }
+  - |
+    async fn call(engine: &dyn BrowserEngine, mut urls: Receiver<String>) {
+        while let Some(url) = urls.recv().await {
+            engine.open_tab(window, request(url));
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            let opened = app.blocker_page(profile, "id", window);
+            if opened.is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                return;
+            }
+        }
+    }
 invalid:
+  - |
+    fn call(app: &App, profile: &ProfileId) {
+        while let Some(id) = app.engine_profile(profile) {
+            if app.blocker_page(id, "id", window).is_ok() {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        for _ in 0..40 {
+            if engine.open_tab(window, request(profile)).is_ok() || !engine_profile_gone(engine, profile) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for attempt in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) && attempt > 3 {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                for window in app.windows() {
+                    break;
+                }
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            for window in app.windows() {
+                if app.forgot_dropped_profile(profile) {
+                    break;
+                }
+            }
+        }
+    }
   - |
     fn call(engine: &dyn BrowserEngine) -> Option<Id> {
         for attempt in 0..4 {

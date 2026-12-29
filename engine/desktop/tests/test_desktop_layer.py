@@ -37,6 +37,87 @@ def gn_sources(text):
     return re.findall(r'^\s*(?:sources = \[ )?"([^"/:]+\.(?:h|cc))"(?:,| \])$', text, re.M)
 
 
+class AppHostHookTests(unittest.TestCase):
+    def test_every_shell_hook_has_an_app_path_or_a_shell_specific_owner(self):
+        def hooks(source):
+            return set(re.findall(r'\b(g_ardia_\w+)\s*=(?!=|\s*nullptr\b)', without_comments(source)))
+
+        def function(source, name):
+            start = source.index(name)
+            return source[start:source.index('\n}', start)]
+
+        common = {
+            'g_ardia_linux_companion_owner': 'Only WebUI hosts a family of Chromium windows under one Browser.',
+            'g_ardia_linux_is_companion': 'App pages have a native parent and no companion Browser.',
+            'g_ardia_linux_window_tab_count': 'Only a companion family aggregates close warnings across tab strips.',
+            'g_ardia_linux_shell_passes_point': 'Only the transparent WebUI surface passes hits through to pages.',
+        }
+        if not (DESKTOP / 'ac_desktop_private_links.cc').exists():
+            common['g_ardia_linux_off_the_record_navigation'] = 'Private link routing awaits #19346 for #18841.'
+        linux_only = {
+            'g_ardia_linux_auto_pip_allowed': 'FindPresenter requires an in-shell player. App PiP uses Chromium settings.',
+            'g_ardia_linux_auto_pip_requested': 'Records intent for the in-shell player.',
+            'g_ardia_linux_keeps_picture_in_picture': 'Only the in-shell player can pin playback after returning.',
+            'g_ardia_linux_video_overlay': 'The app uses the native Chromium overlay.',
+            'g_ardia_linux_borderless_frame': 'The app supplies CreateLinuxHostedFrameView.',
+            'g_ardia_linux_compositor_decoration_changed': 'ShellHostView follows top-level compositor decorations.',
+            'g_ardia_linux_frameless_app': 'Only the shell creates utility windows by Chromium app name.',
+            'g_ardia_linux_minimum_size': 'GPUI owns the top-level minimum size.',
+            'g_ardia_linux_pins_window_size': 'RequestedWindows pins WebUI window sizes.',
+            'g_ardia_linux_tiled_edges_changed': 'Reports the WebUI top-level widget state.',
+            'g_ardia_linux_close_hooks': 'DeferChromeClose waits for a shell reply. The app uses its own quit lifecycle.',
+            'g_ardia_devtools_dock_changed': 'BrowserView lays out app DevTools. DesktopTabObserver tracks their lifetime.',
+            'g_ardia_linux_devtools_opened_tab': 'The app offers inserted tabs in OnTabStripModelChanged.',
+            'g_ardia_linux_devtools_open_url': 'Chromium fallback tabs are observed through HandleBrowserCreated.',
+        }
+        windows_only = {
+            'g_ardia_win_shell_frame': 'A hosted child needs the frameless mode selected when this flag is false.',
+        }
+        linux = (LINUX / 'ac_linux_host.cc').read_text()
+        shared, shell = linux.split('if (ardiacore::StartLinuxAppHost()) return;', 1)
+        before, shared = shared.split('void StartLinuxHost() {', 1)
+        shell = before + shell
+        self.assertIn('g_ardia_linux_autoplay_blocked =', (LINUX / 'ac_linux_autoplay.cc').read_text())
+        win = (WIN / 'main.cc').read_text()
+        webui = '\n'.join(path.read_text() for path in (WIN / 'webui').rglob('*.cc'))
+        webui += function(win, 'void BeforeWebUIChromeMain(') + function(win, 'class WebUIMainParts ')
+        native = function(win, 'void BeforeChromeMain()') + function(win, 'bool StartApp()')
+        for startup in (webui, native):
+            self.assertIn('InstallWinAgentHooks();', startup)
+        platforms = (
+            ('linux', shell, shared, LINUX / 'ac_linux_app_host.cc', '  bool StartLibrary(', linux_only),
+            ('windows', webui, native, WIN / 'host.cc', 'void Host::Start()', windows_only),
+        )
+        for platform, web, startup, path, entry, exceptions in platforms:
+            with self.subTest(platform=platform):
+                app = without_comments(path.read_text())
+                start = app.index(entry)
+                end = app.index('\n  }' if platform == 'linux' else '\n}', start)
+                app = app[start:end]
+                self.assertIn('InstallDesktopHostHooks(*this);', app)
+                if platform == 'windows':
+                    self.assertIn('UninstallDesktopHostHooks();', function(path.read_text(), 'void Host::Stop()'))
+                installed = hooks(startup) | hooks(app)
+                for helper in DESKTOP.glob('*.cc'):
+                    source = without_comments(helper.read_text())
+                    for match in re.finditer(r'^void (InstallDesktop\w+)\(', source, re.M):
+                        if re.search(rf'\b{match[1]}\(', app):
+                            installed.update(hooks(function(source, match[0])))
+                missing = hooks(web) - installed
+                self.assertEqual(missing, set(common) | set(exceptions))
+                self.assertTrue({'g_ardia_linux_target_url', 'g_ardia_linux_renderer_unresponsive',
+                                 'g_ardia_linux_renderer_responsive', 'g_ardia_linux_present_companion'} <= installed)
+
+    def test_linux_shared_startup_precedes_the_app_return(self):
+        linux = (LINUX / 'ac_linux_host.cc').read_text().split('void StartLinuxHost() {', 1)[1]
+        common = linux.split('if (ardiacore::StartLinuxAppHost()) return;', 1)[0]
+        for binding in ('g_ardia_linux_unhandled_key = []', 'HandleLinuxAppUnhandledKey(contents, event)',
+                        'g_ardia_linux_page_host_binder = &ardiacore::RegisterLinuxPageHostBinder',
+                        'g_ardia_will_create_subresource_url_loader_factory = &ardia::MaybeProxyLeanURLLoaderFactory',
+                        'g_ardia_native_messaging_manifest = &NativeMessagingManifest', 'InstallLinuxAutoplayPolicy();'):
+            self.assertIn(binding, ' '.join(common.split()))
+
+
 class DesktopLayerTests(unittest.TestCase):
     def test_both_hosts_resolve_extension_source_at_open(self):
         for path, arg, window in ((LINUX / 'ac_linux_app_host.cc', 'StringArg', 'window_handle'),

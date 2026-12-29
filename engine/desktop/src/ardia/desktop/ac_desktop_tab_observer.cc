@@ -305,6 +305,7 @@ void DesktopTabObserver::ReleaseKey(bool notify_close) {
     Send("windowClose", base::DictValue());
   }
   key_.clear();
+  ResolveUnresponsive(false);
 }
 
 void DesktopTabObserver::NoteNavigation() {
@@ -1144,46 +1145,45 @@ double DesktopTabObserver::ZoomFactor(content::WebContents* contents) {
 
 void DesktopTabObserver::TargetURLChanged(const GURL& url) {
   base::DictValue data;
-  data.Set("text", url.spec());
+  data.Set("text", url.is_valid() ? url.spec() : std::string());
   Send("status", std::move(data));
 }
 
 void DesktopTabObserver::RendererUnresponsive(
     content::RenderWidgetHost* host,
     base::RepeatingClosure restarter) {
-  if (host) {
-    unresponsive_ = std::make_pair(host->GetProcess()->GetDeprecatedID(),
-                                   host->GetRoutingID());
-  }
-  hang_monitor_restarter_ = std::move(restarter);
+  const auto id = std::make_pair(host->GetProcess()->GetDeprecatedID(),
+                                 host->GetRoutingID());
+  unresponsive_[id] = std::move(restarter);
   Send("unresponsive", base::DictValue());
 }
 
-void DesktopTabObserver::RendererResponsive(content::RenderWidgetHost* host) {
-  if (!unresponsive_ ||
-      (host && *unresponsive_ != std::make_pair(host->GetProcess()->GetDeprecatedID(),
-                                                host->GetRoutingID()))) {
-    return;
+bool DesktopTabObserver::RendererResponsive(content::RenderWidgetHost* host) {
+  const auto id = std::make_pair(host->GetProcess()->GetDeprecatedID(),
+                                 host->GetRoutingID());
+  if (!unresponsive_.erase(id)) {
+    return false;
   }
-  unresponsive_.reset();
-  hang_monitor_restarter_.Reset();
-  Send("responsive", base::DictValue());
+  if (unresponsive_.empty()) {
+    Send("responsive", base::DictValue());
+  }
+  return true;
 }
 
 void DesktopTabObserver::ResolveUnresponsive(bool terminate) {
-  content::RenderWidgetHost* host =
-      unresponsive_ ? content::RenderWidgetHost::FromID(unresponsive_->first,
-                                                         unresponsive_->second)
-                    : nullptr;
-  base::RepeatingClosure restarter = std::move(hang_monitor_restarter_);
-  hang_monitor_restarter_.Reset();
-  if (terminate) {
-    unresponsive_.reset();
-    if (host && host->GetProcess()->IsInitializedAndNotDead()) {
+  auto pending = std::exchange(unresponsive_, {});
+  for (auto& [id, restart] : pending) {
+    if (!terminate) {
+      if (restart) {
+        restart.Run();
+      }
+      continue;
+    }
+    auto* host = content::RenderWidgetHost::FromID(id.first, id.second);
+    if (host && host->IsCurrentlyUnresponsive() &&
+        host->GetProcess()->IsInitializedAndNotDead()) {
       host->GetProcess()->Shutdown(content::RESULT_CODE_HUNG);
     }
-  } else if (restarter) {
-    restarter.Run();
   }
 }
 

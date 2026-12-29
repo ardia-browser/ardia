@@ -38,6 +38,7 @@ std::set<HRGN> live;
 int made_from_rows = 0, combined = 0;
 int refused_from_rows = 0, refused_combine = 0;
 bool refuse_empty = false, refuse_set = false, refuse_clear = false;
+int stray_deletes = 0;
 
 HRGN Make() { return *live.insert(new FakeRegion).first; }
 HRGN CreateRectRgn(int, int, int, int) { return refuse_empty ? nullptr : Make(); }
@@ -61,6 +62,7 @@ int SetWindowRgn(HWND window, HRGN region, BOOL) {
 }
 int DeleteObject(HRGN region) {
   if (!live.erase(region)) {
+    ++stray_deletes;
     return 0;
   }
   delete region;
@@ -177,6 +179,7 @@ int main() {
   Refused("GDI refused a rounded hole", [] { refused_from_rows = 3; });
   ClearRefused();
   EmptyHoleRefused();
+  Check(!stray_deletes, "region ownership", "a region the window owns, or no region, was deleted");
   return failures ? 1 : 0;
 }
 `;

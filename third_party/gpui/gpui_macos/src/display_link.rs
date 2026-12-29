@@ -81,6 +81,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, btree_map},
     ffi::c_void,
+    rc::Rc,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -316,7 +317,7 @@ pub(crate) use demand::FrameDemand;
 #[derive(Default)]
 pub struct MetalFrames {
     source: RefCell<Option<MetalFrameSource>>,
-    pub(crate) demand: std::rc::Rc<FrameDemand>,
+    pub(crate) demand: Rc<FrameDemand>,
     /// Whether the last event dispatch invalidated the window.
     dispatch_invalidated: Cell<bool>,
     latency_log: RefCell<Option<InputLatencyLog>>,
@@ -339,12 +340,18 @@ fn tick_delay(until: f64, interval: f64) -> f64 {
     until.min(interval.max(GESTURE_RETRY_DELAY))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GestureWake {
+    Immediate,
+    At(f64),
+}
+
 /// Synchronous presentation during trackpad gestures. See [`GesturePresenter`].
 #[derive(Default)]
 struct GestureFrames {
     presenter: RefCell<GesturePresenter>,
     wanted: Cell<bool>,
-    tick_at: Cell<Option<f64>>,
+    wake: Cell<Option<GestureWake>>,
     timer: RefCell<Option<gpui::Task<()>>>,
     frame_timer: RefCell<Option<gesture_timer::GestureTimer>>,
     refresh_interval: Cell<f64>,
@@ -461,16 +468,34 @@ impl MetalFrames {
         renderer: &mut crate::renderer::Renderer,
         refresh_interval: f64,
     ) -> bool {
+        self.enter_mode(
+            renderer,
+            refresh_interval,
+            GesturePresenter::enter_for_material_motion,
+        )
+    }
+
+    pub fn enter_key_mode(
+        &self,
+        renderer: &mut crate::renderer::Renderer,
+        refresh_interval: f64,
+    ) -> bool {
+        self.enter_mode(renderer, refresh_interval, GesturePresenter::enter_for_key)
+    }
+
+    fn enter_mode(
+        &self,
+        renderer: &mut crate::renderer::Renderer,
+        refresh_interval: f64,
+        enter: impl FnOnce(&mut GesturePresenter, f64) -> GestureTransition,
+    ) -> bool {
         let Some(gesture) = &self.gesture else {
             return false;
         };
         if self.is_attached() && gesture.presenter.borrow().is_active() {
             gesture.presenter.borrow_mut().abandon();
         }
-        let transition = gesture
-            .presenter
-            .borrow_mut()
-            .enter_for_material_motion(host_time_seconds());
+        let transition = enter(&mut gesture.presenter.borrow_mut(), host_time_seconds());
         if transition == GestureTransition::Enter {
             self.enter_gesture_mode(renderer, refresh_interval);
             true
@@ -505,7 +530,7 @@ impl MetalFrames {
             gesture.wanted.set(false);
             gesture.timer.take();
             gesture.frame_timer.take();
-            gesture.tick_at.set(None);
+            gesture.wake.set(None);
         }
     }
 
@@ -530,7 +555,7 @@ impl MetalFrames {
             gesture
                 .presenter
                 .borrow_mut()
-                .presented(frame.started.max(committed), committed);
+                .presented_after_handoff(frame.started, committed);
         }
     }
 
@@ -656,6 +681,11 @@ impl MetalFrames {
                 .presenter
                 .borrow_mut()
                 .presented(gesture.frame_started.get(), committed);
+        } else if deferred {
+            gesture
+                .presenter
+                .borrow_mut()
+                .claimed(gesture.frame_started.get());
         }
         if let Some(log) = &*self.latency_log.borrow() {
             log.end_frame(used_drawable, !used_drawable && !gesture.wanted.get());
@@ -679,12 +709,41 @@ impl MetalFrames {
         transition
     }
 
+    pub(crate) fn schedule_immediate(
+        self: &Rc<Self>,
+        executor: impl FnOnce() -> gpui::ForegroundExecutor,
+        present: impl FnOnce(Rc<Self>) + 'static,
+    ) {
+        if !self.claim_immediate_gesture_wake() {
+            return;
+        }
+        let frames = Rc::downgrade(self);
+        let task = executor().spawn(async move {
+            if let Some(frames) = frames.upgrade() {
+                frames.gesture_tick_fired();
+                present(frames);
+            }
+        });
+        self.set_gesture_timer(task);
+    }
+
+    fn claim_immediate_gesture_wake(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|gesture| {
+            gesture.presenter.borrow().is_active()
+                && gesture.wake.replace(Some(GestureWake::Immediate))
+                    != Some(GestureWake::Immediate)
+        })
+    }
+
     pub fn schedule_gesture_tick(&self) -> Option<Duration> {
         self.schedule_gesture_tick_at(host_time_seconds())
     }
 
     fn schedule_gesture_tick_at(&self, now: f64) -> Option<Duration> {
         let gesture = self.gesture.as_ref()?;
+        if gesture.wake.get() == Some(GestureWake::Immediate) {
+            return None;
+        }
         gesture.observe_displayed_frames();
         let presenter = gesture.presenter.borrow();
         if !presenter.is_active() {
@@ -699,14 +758,12 @@ impl MetalFrames {
         } else {
             (deadline, (deadline - now).max(GESTURE_RETRY_DELAY))
         };
-        if gesture
-            .tick_at
-            .get()
-            .is_some_and(|scheduled| scheduled == at || (gesture.wanted.get() && scheduled < at))
+        if let Some(GestureWake::At(scheduled)) = gesture.wake.get()
+            && (scheduled == at || (gesture.wanted.get() && scheduled < at))
         {
             return None;
         }
-        gesture.tick_at.set(Some(at));
+        gesture.wake.set(Some(GestureWake::At(at)));
         Some(Duration::from_secs_f64(delay))
     }
 
@@ -734,7 +791,7 @@ impl MetalFrames {
 
     pub fn gesture_tick_fired(&self) {
         if let Some(gesture) = &self.gesture {
-            gesture.tick_at.set(None);
+            gesture.wake.set(None);
         }
     }
 
@@ -784,6 +841,12 @@ impl MetalFrames {
 
     pub fn is_attached(&self) -> bool {
         self.source.borrow().is_some()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.source
+            .try_borrow()
+            .is_ok_and(|source| source.as_ref().is_some_and(MetalFrameSource::is_paused))
     }
 
     pub fn wake(&self) {
@@ -1287,6 +1350,92 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn only_the_first_immediate_callback_runs_unless_the_gesture_is_abandoned(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for abandon in [false, true] {
+            let frames = Rc::new(gesture_frames());
+            frames.set_refresh_interval(1. / 120.);
+            let gesture = frames.gesture.as_ref().unwrap();
+            gesture.presenter.borrow_mut().enter_for_material_motion(1.);
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let delay = frames.schedule_gesture_tick_at(1.).unwrap();
+            let timer = cx.background_executor.timer(delay);
+            let ticks = calls.clone();
+            frames.set_gesture_timer(cx.foreground_executor.spawn(async move {
+                timer.await;
+                ticks.borrow_mut().push(0);
+            }));
+            cx.run_until_parked();
+            for request in 1..=3 {
+                let calls = calls.clone();
+                frames.schedule_immediate(
+                    || cx.foreground_executor.clone(),
+                    move |_| calls.borrow_mut().push(request),
+                );
+            }
+            assert!(calls.borrow().is_empty());
+            if abandon {
+                frames.abandon_gesture_mode();
+            }
+            cx.run_until_parked();
+            let expected: &[i32] = if abandon { &[] } else { &[1] };
+            assert_eq!(calls.borrow().as_slice(), expected);
+            cx.background_executor.advance_clock(delay);
+            cx.run_until_parked();
+            assert_eq!(calls.borrow().as_slice(), expected);
+        }
+    }
+
+    #[test]
+    fn an_immediate_gesture_wake_replaces_the_timer_until_it_fires_or_is_abandoned() {
+        for mut sequence in 0..5u32.pow(7) {
+            let frames = gesture_frames();
+            frames.set_refresh_interval(1. / 120.);
+            let mut pending = None;
+            for _ in 0..7 {
+                let gesture = frames.gesture.as_ref().unwrap();
+                gesture.presenter.borrow_mut().enter_for_material_motion(1.);
+                match sequence % 5 {
+                    0 => {
+                        assert_eq!(frames.claim_immediate_gesture_wake(), pending != Some(true));
+                        pending = Some(true);
+                    }
+                    1 => {
+                        frames.wake();
+                        assert_eq!(
+                            frames.schedule_gesture_tick_at(1.).is_some(),
+                            pending.is_none()
+                        );
+                        pending.get_or_insert(false);
+                    }
+                    2 => {
+                        frames.gesture_tick_fired();
+                        pending = None;
+                    }
+                    3 => {
+                        frames.abandon_gesture_mode();
+                        assert!(!frames.claim_immediate_gesture_wake());
+                        pending = None;
+                    }
+                    _ => {
+                        frames.begin_dispatch();
+                        frames.end_dispatch(true);
+                    }
+                }
+                assert_eq!(
+                    gesture
+                        .wake
+                        .get()
+                        .map(|wake| wake == GestureWake::Immediate),
+                    pending
+                );
+                sequence /= 5;
+            }
+        }
+    }
+
     #[test]
     fn idle_gesture_sleeps_to_its_deadline_and_a_wake_preempts_it() {
         let frames = gesture_frames();
@@ -1406,6 +1555,54 @@ mod tests {
         frames.record_deferred_gesture_present(first);
         assert_ne!(committed.load(Ordering::Relaxed), 0);
         assert_eq!(gesture.frame_committed.borrow().load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_frame_presented_after_its_gpu_handoff_keeps_its_refresh_slot() {
+        let interval = 1.0 / 120.0;
+        for handoff in [0.0015, 0.004, 0.007] {
+            let frames = gesture_frames();
+            frames.begin_dispatch();
+            frames.end_dispatch(true);
+            frames.gesture_after_event(GesturePhase::Moving);
+            let gesture = frames.gesture.as_ref().unwrap();
+            let started = host_time_seconds() - handoff;
+            gesture.frame_started.set(started);
+            frames.record_deferred_gesture_present(frames.deferred_gesture().unwrap());
+            let presenter = gesture.presenter.borrow();
+            assert!(
+                presenter.may_present(started + interval, interval),
+                "{handoff}"
+            );
+            assert!(!presenter.may_present(started + interval - 0.002, interval));
+            assert!(
+                (presenter.next_present_at(started + 0.0001, interval) - (started + interval))
+                    .abs()
+                    < 1e-9,
+                "a {handoff} s handoff pushed the next refresh slot"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_still_with_the_gpu_holds_its_refresh_slot() {
+        let interval = 1.0 / 120.0;
+        let frames = gesture_frames();
+        frames.begin_dispatch();
+        frames.end_dispatch(true);
+        frames.gesture_after_event(GesturePhase::Moving);
+        let gesture = frames.gesture.as_ref().unwrap();
+        frames.begin_gesture_frame();
+        let started = gesture.frame_started.get();
+        frames.end_gesture_frame(false, true);
+        let presenter = gesture.presenter.borrow();
+        for elapsed in [0.0, 0.002, 0.005, interval - 0.0015] {
+            assert!(
+                !presenter.may_present(started + elapsed, interval),
+                "a second frame {elapsed} s into the refresh would replace one the GPU hasn't shown"
+            );
+        }
+        assert!(presenter.may_present(started + interval, interval));
     }
 
     #[test]

@@ -2,12 +2,7 @@
 title: "Pages: ardia browse"
 description: "Read web pages, click, fill forms, take screenshots, wait for changes, and run batches and scripts in your own browser with ardia browse."
 date: "2026-12-01"
-category: "Command Line"
-categoryOrder: 4
-categoryIcon: "terminal"
-order: 1
 ---
-# Pages: ardia browse
 
 `ardia browse` reads and acts on web pages in the Ardia you're running, with your logins, from background tabs of its own.
 
@@ -15,7 +10,7 @@ order: 1
 ardia browse <command> [args] [options]
 ```
 
-Run `ardia browse --help-all` for the full list, and `ardia browse <command> --help` for one command. Every command, with its usage line, is also in the [reference](/cli/reference#ardia-browse).
+Run `ardia browse --help-all` for the full list, and `ardia browse <command> --help` for one command. Every command, with its usage line, is also in the [reference](./reference.md#ardia-browse).
 
 ## Multi-step tasks
 
@@ -63,9 +58,9 @@ ardia browse snapshot -i                           # what you can act on there
 ardia browse close                                 # close the session's tabs
 ```
 
-<Callout type="info">
-  Without `--session`, each working folder gets its own session automatically. Use `--session <name>` to name one and share it between shells, or `ardia browse session list` to see them. Idle sessions end after an hour (`--idle-timeout`).
-</Callout>
+:::info{notitle}
+Without `--session`, each working folder gets its own session automatically. Use `--session <name>` to name one and share it between shells, or `ardia browse session list` to see them. Idle sessions end after an hour (`--idle-timeout`).
+:::
 
 ### Tabs and windows
 
@@ -444,7 +439,7 @@ ardia browse diff snapshot                         # what changed since the last
 ardia browse diff url https://a.example https://b.example
 ```
 
-`trace start|stop`, `profiler start|stop`, `clipboard copy|paste`, `stream enable|disable|status` and `react tree|inspect|renders|suspense` (after `open --enable react-devtools <url>`) are in the [reference](/cli/reference#ardia-browse).
+`trace start|stop`, `profiler start|stop`, `clipboard copy|paste`, `stream enable|disable|status` and `react tree|inspect|renders|suspense` (after `open --enable react-devtools <url>`) are in the [reference](./reference.md#ardia-browse).
 
 ## Saved logins
 
@@ -486,11 +481,11 @@ These work with every `ardia browse` command:
 | `--idle-timeout <time>` | End an idle session after `10s`, `3m`, `1h` (default `1h`) |
 | `--data-dir <dir>` | Another Ardia data folder |
 
-`--json` and output redirected to a file are never cut short. The full list is in the [reference](/cli/reference#ardia-browse).
+`--json` and output redirected to a file are never cut short. The full list is in the [reference](./reference.md#ardia-browse).
 
-<Callout type="note">
-  Ardia blocks `set permission`, `clipboard read` and `clipboard write` because they require browser-wide access. Grant site permissions in Ardia when prompted. Use `clipboard copy` and `clipboard paste` for page actions.
-</Callout>
+:::note{notitle}
+Ardia blocks `set permission`, `clipboard read` and `clipboard write` because they require browser-wide access. Grant site permissions in Ardia when prompted. Use `clipboard copy` and `clipboard paste` for page actions.
+:::
 
 ## Exit codes
 

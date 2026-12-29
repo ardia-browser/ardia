@@ -2,12 +2,7 @@
 title: "Site controls"
 description: "Block ads and trackers, set permissions and zoom per site, and hide page elements."
 date: "2026-12-01"
-category: "Personalize"
-categoryOrder: 2
-categoryIcon: "palette"
-order: 2
 ---
-# Site controls
 
 Decide how each website behaves: what it can block, what it can ask for, and how big it looks.
 
@@ -48,17 +43,19 @@ Under **Your lists**, you can add a filter list by its web address, in Adblock P
 
 Something on a page you never want to see, like a banner or a sidebar?
 
-<Steps>
-  <Step title="Pick it">
-    Choose **View › Hide Element…** or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>H</kbd>, then click the part of the page to hide.
-  </Step>
-  <Step title="It stays hidden">
-    It stays hidden on every visit, subdomains included.
-  </Step>
-  <Step title="Bring it back">
-    Go to **Settings › General › Content blocking › Filter lists**, find it under **Hidden elements** and click **Show Again**.
-  </Step>
-</Steps>
+:::steps
+### Pick it [!toc]
+
+Choose **View › Hide Element…** or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>H</kbd>, then click the part of the page to hide.
+
+### It stays hidden [!toc]
+
+It stays hidden on every visit, subdomains included.
+
+### Bring it back [!toc]
+
+Go to **Settings › General › Content blocking › Filter lists**, find it under **Hidden elements** and click **Show Again**.
+:::
 
 ## Permissions
 

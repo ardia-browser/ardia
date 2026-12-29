@@ -2,12 +2,7 @@
 title: "Command bar"
 description: "Open sites, search the web, find open tabs and run browser commands from the command bar."
 date: "2026-12-01"
-category: "Browsing"
-categoryOrder: 1
-categoryIcon: "panel-left"
-order: 2
 ---
-# Command bar
 
 The command bar is Ardia's address bar and launcher in one: type to open a site, search, jump to an open tab or run a command.
 

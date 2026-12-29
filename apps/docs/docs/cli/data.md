@@ -2,16 +2,11 @@
 title: "History, bookmarks and notes"
 description: "Read your history, pinned tabs, bookmarks, downloads and recently closed tabs from the terminal, and keep notes per site."
 date: "2026-12-01"
-category: "Command Line"
-categoryOrder: 4
-categoryIcon: "terminal"
-order: 3
 ---
-# History, bookmarks and notes
 
 These commands read what's in your Ardia profiles: what you visited, what you pinned, what you saved and downloaded.
 
-All of them need Ardia running with control on: the **Command Line** plugin's switch, or **Settings › Advanced › Let programs control Ardia** where Command Line isn't installed (see [The control switch](/cli#the-control-switch)). Private, guest and system profiles are always skipped, and none of them ever print cookies or saved passwords.
+All of them need Ardia running with control on: the **Command Line** plugin's switch, or **Settings › Advanced › Let programs control Ardia** where Command Line isn't installed (see [The control switch](./index.md#the-control-switch)). Private, guest and system profiles are always skipped, and none of them ever print cookies or saved passwords.
 
 ## History
 
@@ -44,11 +39,11 @@ ardia pinned --json
 
 Lists your favorites (the Top Apps tiles) and pinned tabs, in profile order. Each row has `title`, `url`, `pinned_url` (the address it returns to), `kind` (`favorite` or `pinned`), `folder`, `profile` and `parked` (a profile no window shows right now).
 
-To change pins, use [`ardia tabs pin` and `unpin`](/cli/tabs#move-pin-and-arrange).
+To change pins, use [`ardia tabs pin` and `unpin`](./tabs.md#move-pin-and-arrange).
 
 ## Bookmarks, downloads and more
 
-Everything else in your profiles is reachable through [`ardia call`](/cli/call). Run `ardia methods` to see what your Ardia offers, and `ardia methods <name>` for one method's parameters. Some you'll use often:
+Everything else in your profiles is reachable through [`ardia call`](./call.md). Run `ardia methods` to see what your Ardia offers, and `ardia methods <name>` for one method's parameters. Some you'll use often:
 
 | Data | Read | Change |
 | --- | --- | --- |
@@ -91,12 +86,12 @@ ardia notes rm github.com
 - Notes are kept in Ardia's data folder, one file per site, readable only by you, at most 8 KB each.
 - `ardia notes` is the same as `ardia browse notes`.
 
-<Callout type="note">
-  New notes for a site become trusted after three clean visits. `ardia browse notes approve <site>` trusts them sooner. It's meant to be run by you, at a terminal.
-</Callout>
+:::note{notitle}
+New notes for a site become trusted after three clean visits. `ardia browse notes approve <site>` trusts them sooner. It's meant to be run by you, at a terminal.
+:::
 
 Don't put passwords or other secrets in notes: they're plain text.
 
 ## Saved flows
 
-A saved flow turns a lookup you did once on a site into one call that returns just the data. See [Flows](/cli/browse#flows-repeat-a-task-in-one-call).
+A saved flow turns a lookup you did once on a site into one call that returns just the data. See [Flows](./browse.md#flows-repeat-a-task-in-one-call).

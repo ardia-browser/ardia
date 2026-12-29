@@ -2,16 +2,11 @@
 title: "Command reference"
 description: "Every ardia command and subcommand with its usage line and every argument and option, from the command's own help."
 date: "2026-12-18"
-category: "Command Line"
-categoryOrder: 4
-categoryIcon: "terminal"
-order: 7
 ---
-# Command reference
 
 This reference covers Command Line 0.11.0. Run `ardia --version` to check your installed version.
 
-On Linux, the default config folder of this version is `~/.config/ardia/config`, not `~/.config/ardia`. See [Config and themes](/config#the-config-folder).
+On Linux, the default config folder of this version is `~/.config/ardia/config`, not `~/.config/ardia`. See [Config and themes](../config.md#the-config-folder).
 
 Run `ardia --help-all` or `ardia browse --help-all` for the full command lists. Use `ardia <command> --help` or `ardia browse <command> --help` for individual commands.
 
@@ -40,7 +35,7 @@ Shared options go before or after the command, for the commands that take them. 
 
 ## ardia browse
 
-Reads and acts on web pages in the Ardia you're running, in background tabs of its own session. Guide: [Pages](/cli/browse).
+Reads and acts on web pages in the Ardia you're running, in background tabs of its own session. Guide: [Pages](./browse.md).
 
 ```text
 ardia browse --help-all
@@ -643,7 +638,7 @@ ardia browse batch [--bail] [--parallel] [--out <file>] ["cmd args" | '["cmd","a
 
 ### ardia browse script
 
-Run JavaScript from an argument, a file or standard input. The script runs outside the page. Use `page.evaluate` for DOM access. See [multi-step examples](/cli/browse#multi-step-tasks) or run `ardia guide script`.
+Run JavaScript from an argument, a file or standard input. The script runs outside the page. Use `page.evaluate` for DOM access. See [multi-step examples](./browse.md#multi-step-tasks) or run `ardia guide script`.
 
 ```text
 ardia browse script [file.js | '<code>'] [-e '<code>'] [-f file.js] [--repl] [--close] [--reset] [--timeout 90s] [--out <file>]
@@ -687,7 +682,7 @@ ardia browse repl [file.js | '<code>'] [-e '<code>'] [-f file.js] [--close] [--r
 
 ### ardia browse flow
 
-Saves a lookup you did once as a flow, then reruns it in one call. Guide: [Flows](/cli/browse#flows-repeat-a-task-in-one-call).
+Saves a lookup you did once as a flow, then reruns it in one call. Guide: [Flows](./browse.md#flows-repeat-a-task-in-one-call).
 
 ```text
 ardia browse flow steps [--all]
@@ -1127,7 +1122,7 @@ ardia mcp status [--client CLIENT] [--json]
 
 ## ardia notes
 
-Reads and writes plain notes per site, which `ardia browse snapshot` prints first. The same as `ardia browse notes`. Guide: [Site notes](/cli/data#site-notes).
+Reads and writes plain notes per site, which `ardia browse snapshot` prints first. The same as `ardia browse notes`. Guide: [Site notes](./data.md#site-notes).
 
 ```text
 ardia notes [get|set|append|list|rm] [site] [text|-]
@@ -1148,7 +1143,7 @@ ardia notes approve <site>
 
 ## ardia tabs
 
-Lists and organizes tabs the way the sidebar does. Without a subcommand, lists every window's tabs per profile: Top Apps, the pinned section, then the rest, with groups nested. Guide: [Tabs, groups and windows](/cli/tabs).
+Lists and organizes tabs the way the sidebar does. Without a subcommand, lists every window's tabs per profile: Top Apps, the pinned section, then the rest, with groups nested. Guide: [Tabs, groups and windows](./tabs.md).
 
 ```text
 ardia tabs [--data-dir DIR] [--json] [--window ID] [--profile ID] [--flat] [--usage] [--pid N] <command> ...
@@ -1353,7 +1348,7 @@ ardia tabs icon [--data-dir DIR] [--json] ID [ICON]
 
 ## ardia groups
 
-Lists and organizes tab groups. Without a subcommand, lists every group. New groups are pinned, as with New Group with Tab in the sidebar, unless `--unpinned` or `--parent` says otherwise. A group argument takes an id or a name (case-insensitive, in the last focused window). Guide: [Organize groups](/cli/tabs#organize-groups).
+Lists and organizes tab groups. Without a subcommand, lists every group. New groups are pinned, as with New Group with Tab in the sidebar, unless `--unpinned` or `--parent` says otherwise. A group argument takes an id or a name (case-insensitive, in the last focused window). Guide: [Organize groups](./tabs.md#organize-groups).
 
 ```text
 ardia groups [--data-dir DIR] [--json] [--window ID] [--profile ID] <command> ...
@@ -1492,7 +1487,7 @@ ardia groups delete [--data-dir DIR] [--json] GROUP
 
 ## ardia apply
 
-Applies several tab and group operations in one call, in order, without touching the tab each window shows. Reads a JSON list of operations (or `{"ops": [...]}`) from FILE or stdin. Every operation is checked before the first runs; the first that fails stops the batch. `$N` refers to what operation N made. Operations: `open`, `tab.move`, `tab.pin`, `tab.unpin`, `tab.activate`, `tab.mute`, `tab.unmute`, `tab.sleep`, `tab.wake`, `tab.close`, `tab.rename`, `tab.icon`, `group.create`, `group.update`, `group.move`, `group.ungroup`, `group.close`, `group.delete`. Fields: [Apply a whole layout](/cli/tabs#apply-a-whole-layout).
+Applies several tab and group operations in one call, in order, without touching the tab each window shows. Reads a JSON list of operations (or `{"ops": [...]}`) from FILE or stdin. Every operation is checked before the first runs; the first that fails stops the batch. `$N` refers to what operation N made. Operations: `open`, `tab.move`, `tab.pin`, `tab.unpin`, `tab.activate`, `tab.mute`, `tab.unmute`, `tab.sleep`, `tab.wake`, `tab.close`, `tab.rename`, `tab.icon`, `group.create`, `group.update`, `group.move`, `group.ungroup`, `group.close`, `group.delete`. Fields: [Apply a whole layout](./tabs.md#apply-a-whole-layout).
 
 ```text
 ardia apply [--data-dir DIR] [--json] [FILE]
@@ -1549,7 +1544,7 @@ ardia run [--data-dir DIR] [--window ID] [--tab ID] [--json] COMMAND [ARG]
 
 ## ardia call
 
-Sends any method to the running Ardia over its control socket and prints the result. `-p key=value` sets a string, `-p key:=value` any JSON value; `-p` wins over `--params` for the same key. Guide: [ardia call and methods](/cli/call).
+Sends any method to the running Ardia over its control socket and prints the result. `-p key=value` sets a string, `-p key:=value` any JSON value; `-p` wins over `--params` for the same key. Guide: [ardia call and methods](./call.md).
 
 ```text
 ardia call [--params JSON] [-p KEY=VALUE] [--timeout S] [--json] [--data-dir DIR] METHOD
@@ -1610,7 +1605,7 @@ ardia pinned [--json] [--data-dir DIR]
 
 ## ardia events
 
-Prints Ardia's events as they happen, until interrupted. Without event names, every event except `notification.shown`, `app.activated`, `app.deactivated`, `system.sleep`, `system.wake`, `user.idle` and `user.active`, which come only when named. Exits 1 for an unknown event, 2 when Ardia can't be reached or the connection dropped, 130 when interrupted. Event list: [Events](/cli/events#events).
+Prints Ardia's events as they happen, until interrupted. Without event names, every event except `notification.shown`, `app.activated`, `app.deactivated`, `system.sleep`, `system.wake`, `user.idle` and `user.active`, which come only when named. Exits 1 for an unknown event, 2 when Ardia can't be reached or the connection dropped, 130 when interrupted. Event list: [Events](./events.md#events).
 
 ```text
 ardia events [--data-dir DIR] [--json] [--full-urls] [--idle DURATION] [EVENT ...]
@@ -1645,7 +1640,7 @@ ardia on [--data-dir DIR] [--match PATTERN] [--timeout S] [--idle DURATION] [--f
 
 ## ardia hooks
 
-Runs the hooks in `hooks.json` in the config folder in one process. File format: [Hooks](/config#hooks). Guide: [Events and hooks](/cli/events#keep-hooks-running-hooksjson).
+Runs the hooks in `hooks.json` in the config folder in one process. File format: [Hooks](../config.md#hooks). Guide: [Events and hooks](./events.md#keep-hooks-running-hooksjson).
 
 ```text
 ardia hooks <command> ...
@@ -1703,7 +1698,7 @@ ardia hooks list [--data-dir DIR] [--json]
 
 ## ardia config
 
-Reads, writes and checks `config.json`. None of these need Ardia running. Keys, allowed values and defaults come from the schema Ardia writes. Exit status: 0 done, 1 a check failed or the input is wrong. Guide: [Config and themes](/config).
+Reads, writes and checks `config.json`. None of these need Ardia running. Keys, allowed values and defaults come from the schema Ardia writes. Exit status: 0 done, 1 a check failed or the input is wrong. Guide: [Config and themes](../config.md).
 
 ```text
 ardia config <command> ...
@@ -1814,7 +1809,7 @@ ardia config check [--data-dir DIR] [--json]
 
 ## ardia theme
 
-Makes, picks, edits and checks themes in `themes/NAME.json` in the config folder. KEY is a dotted path: `dark.accent`, `type.sizes.body`, `metrics.radius.row`, `layout.hide`, `icons.chevron.down`. Exit status: 0 done, 1 a check failed or the input is wrong. Guide: [Themes](/config#themes).
+Makes, picks, edits and checks themes in `themes/NAME.json` in the config folder. KEY is a dotted path: `dark.accent`, `type.sizes.body`, `metrics.radius.row`, `layout.hide`, `icons.chevron.down`. Exit status: 0 done, 1 a check failed or the input is wrong. Guide: [Themes](../config.md#themes).
 
 ```text
 ardia theme <command> ...
@@ -1920,7 +1915,7 @@ ardia theme unset [--data-dir DIR] [--theme NAME] KEY
 
 ## ardia scripts
 
-Writes, tests and installs userscripts in TypeScript or JavaScript. A script starts with a `// ==UserScript==` block; `.user.js` files from Violentmonkey or Tampermonkey work as they are. Header keys Ardia reads: `@name`, `@namespace`, `@version`, `@description`, `@match`, `@exclude-match`, `@include`, `@exclude`, `@run-at` (`document-start`, `document-end`, `document-idle`), `@inject-into` (`page`, `content`, `auto`) and `@noframes`. There are no `GM_*` APIs; relative imports are bundled. Guide: [Userscripts](/config#userscripts).
+Writes, tests and installs userscripts in TypeScript or JavaScript. A script starts with a `// ==UserScript==` block; `.user.js` files from Violentmonkey or Tampermonkey work as they are. Header keys Ardia reads: `@name`, `@namespace`, `@version`, `@description`, `@match`, `@exclude-match`, `@include`, `@exclude`, `@run-at` (`document-start`, `document-end`, `document-idle`), `@inject-into` (`page`, `content`, `auto`) and `@noframes`. There are no `GM_*` APIs; relative imports are bundled. Guide: [Userscripts](../config.md#userscripts).
 
 ```text
 ardia scripts <command> ...
@@ -2001,7 +1996,7 @@ ardia scripts list [--json] [--data-dir DIR]
 
 ## ardia plugins
 
-Installs, lists and manages plugins in the `plugins` folder of the config folder (`~/.config/ardia/plugins`). Every plugin starts off: turning one on shows what it gets, in Ardia. Guide: [Plugins](/plugins).
+Installs, lists and manages plugins in the `plugins` folder of the config folder (`~/.config/ardia/plugins`). Every plugin starts off: turning one on shows what it gets, in Ardia. Guide: [Plugins](../plugins.md).
 
 ```text
 ardia plugins <command> ...

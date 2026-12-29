@@ -2,20 +2,15 @@
 title: "Keyboard shortcuts"
 description: "Ardia's keyboard shortcuts on Mac, Linux and Windows, and how to change them."
 date: "2026-12-01"
-category: "Browsing"
-categoryOrder: 1
-categoryIcon: "panel-left"
-order: 4
 ---
-# Keyboard shortcuts
 
 The shortcuts you'll use most, with their Mac keys and their Linux and Windows equivalents.
 
 On Linux and Windows, <kbd>Ctrl</kbd> takes the place of <kbd>⌘</kbd> and <kbd>Alt</kbd> the place of <kbd>⌥</kbd>. Where a row has no Linux and Windows key, open **Settings › Shortcuts** to see or set it.
 
-<Callout type="info">
-  To see every shortcut, choose **Help › Keyboard Shortcuts**. To change one, see [Change a shortcut](#change-a-shortcut).
-</Callout>
+:::info{notitle}
+To see every shortcut, choose **Help › Keyboard Shortcuts**. To change one, see [Change a shortcut](#change-a-shortcut).
+:::
 
 ## Tabs and windows
 
@@ -125,7 +120,7 @@ Copied links always have their tracking parameters removed.
 |---|---|
 | <kbd>⌘</kbd>-click or middle-click a link | Opens it in a background tab |
 | <kbd>⇧⌘</kbd>-click a link | Opens it in a new tab and switches to it |
-| <kbd>⇧</kbd>-click a link | Opens it in a [Peek](/split-view#peek) |
+| <kbd>⇧</kbd>-click a link | Opens it in a [Peek](./split-view.md#peek) |
 | <kbd>⌥⇧</kbd>-click a link | Opens it in a split view |
 | <kbd>⌥</kbd>-click a link | Downloads it |
 | Double-click a tab | Renames it |
@@ -135,17 +130,19 @@ On Linux and Windows, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd> and <kbd>Alt</kbd> 
 
 ## Change a shortcut
 
-<Steps>
-  <Step title="Open the Shortcuts settings">
-    Open **Settings › Shortcuts**, or type the command's name into the Settings search field.
-  </Step>
-  <Step title="Pick the command">
-    Click the shortcut next to the command you want to change.
-  </Step>
-  <Step title="Press the new keys">
-    Press the keys you want. If they're already used by another command, Ardia tells you.
-  </Step>
-</Steps>
+:::steps
+### Open the Shortcuts settings [!toc]
+
+Open **Settings › Shortcuts**, or type the command's name into the Settings search field.
+
+### Pick the command [!toc]
+
+Click the shortcut next to the command you want to change.
+
+### Press the new keys [!toc]
+
+Press the keys you want. If they're already used by another command, Ardia tells you.
+:::
 
 You can rebind every menu command. Shortcuts that extensions add are listed under **Extension commands**.
 

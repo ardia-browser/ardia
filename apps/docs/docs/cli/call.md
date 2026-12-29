@@ -2,12 +2,7 @@
 title: "ardia call and methods"
 description: "Discover every method your Ardia offers with ardia methods, and call any of them with ardia call."
 date: "2026-12-01"
-category: "Command Line"
-categoryOrder: 4
-categoryIcon: "terminal"
-order: 4
 ---
-# ardia call and methods
 
 `ardia methods` lists everything Ardia can do over its control socket, and `ardia call` sends any of it.
 
@@ -71,9 +66,9 @@ ardia methods profiles.list       # the result's shape, to write your jq filter 
 | `1` | Ardia refused or failed the method, with its message |
 | `2` | The parameters or options aren't valid (nothing was sent), Ardia can't be reached, or the connection dropped after the request went out (the method may or may not have run) |
 
-<Callout type="warning">
-  After exit code `2` on a method that changes something, check the state before you retry: it may have run.
-</Callout>
+:::warning{notitle}
+After exit code `2` on a method that changes something, check the state before you retry: it may have run.
+:::
 
 ## What you can reach
 
@@ -140,6 +135,6 @@ ardia call airTraffic.test -p url=https://github.com/ardia-browser/ardia --json
 ardia methods media.control       # check the actions it takes first
 ```
 
-<Callout type="info">
-  The examples above use the parameter names Ardia's control socket documents. Always confirm with `ardia methods <name>` on your version: it lists every parameter, its type and the result's shape.
-</Callout>
+:::info{notitle}
+The examples above use the parameter names Ardia's control socket documents. Always confirm with `ardia methods <name>` on your version: it lists every parameter, its type and the result's shape.
+:::

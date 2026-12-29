@@ -2,12 +2,7 @@
 title: "Events and hooks"
 description: "Watch what happens in Ardia with ardia events, run a program for each event with ardia on, and keep hooks running with ardia hooks."
 date: "2026-12-01"
-category: "Command Line"
-categoryOrder: 4
-categoryIcon: "terminal"
-order: 5
 ---
-# Events and hooks
 
 Ardia reports what happens in the browser as events, and the `ardia` command can print them, run a program for each one, or keep a set of hooks running all the time.
 
@@ -87,9 +82,9 @@ They're set or removed for every run, never left over from an earlier one, and n
 - `--timeout S` stops a run after that many seconds (default `60`): first `SIGTERM`, then `SIGKILL` 5 seconds later.
 - When Ardia quits or control turns off, `ardia on` waits and reconnects.
 
-<Callout type="warning">
-  URLs and titles come from web pages. Treat them as untrusted text: never paste them into a shell command line, and escape control characters before you print them to a terminal.
-</Callout>
+:::warning{notitle}
+URLs and titles come from web pages. Treat them as untrusted text: never paste them into a shell command line, and escape control characters before you print them to a terminal.
+:::
 
 ### A first hook program
 
@@ -106,7 +101,7 @@ ardia on tab.navigated --match 'https://*.youtube.com/*' --full-urls -- ~/bin/yt
 
 ## Keep hooks running: hooks.json
 
-`ardia on` runs until you stop it. To keep hooks running all the time, put them in `hooks.json` in your [config folder](/config) and let `ardia hooks` run them:
+`ardia on` runs until you stop it. To keep hooks running all the time, put them in `hooks.json` in your [config folder](../config.md) and let `ardia hooks` run them:
 
 ```json
 {
@@ -120,7 +115,7 @@ ardia on tab.navigated --match 'https://*.youtube.com/*' --full-urls -- ~/bin/yt
 }
 ```
 
-A hook has one trigger (`on`, `at`, `every` or `omnibox`) and one action (`run`, `command`, or an answer such as `rewrite` or `cancel`). The full file format, including rules that rewrite, cancel or route links before Ardia opens them, is in [Hooks](/config#hooks).
+A hook has one trigger (`on`, `at`, `every` or `omnibox`) and one action (`run`, `command`, or an answer such as `rewrite` or `cancel`). The full file format, including rules that rewrite, cancel or route links before Ardia opens them, is in [Hooks](../config.md#hooks).
 
 ```bash
 ardia hooks list               # check hooks.json and list each hook, and whether it runs at login
@@ -134,14 +129,13 @@ ardia hooks uninstall          # stop running them at login
 - `hooks list --json` prints the hooks as JSON, and exits `1` when `hooks.json` is invalid.
 - `hooks install` and `uninstall` are refused with `--data-dir` or `$ARDIA_DATA_DIR` set, so a test setup never touches your login items.
 
-<Tabs>
-  <TabContent title="macOS">
-    `ardia hooks install` writes the LaunchAgent `~/Library/LaunchAgents/dev.ardia.hooks.plist`, which runs `ardia hooks run` at login and keeps it alive. Output goes to `~/Library/Logs/Ardia/hooks.log`, rotated at 5 MB.
-  </TabContent>
-  <TabContent title="Linux">
-    `ardia hooks install` writes the systemd user service `dev.ardia.hooks.service` in `~/.config/systemd/user` and enables it. Output goes to `~/.local/state/ardia/hooks.log`.
-  </TabContent>
-</Tabs>
+:::tabs
+::tab[macOS]
+`ardia hooks install` writes the LaunchAgent `~/Library/LaunchAgents/dev.ardia.hooks.plist`, which runs `ardia hooks run` at login and keeps it alive. Output goes to `~/Library/Logs/Ardia/hooks.log`, rotated at 5 MB.
+
+::tab[Linux]
+`ardia hooks install` writes the systemd user service `dev.ardia.hooks.service` in `~/.config/systemd/user` and enables it. Output goes to `~/.local/state/ardia/hooks.log`.
+:::
 
 ### Scheduled hooks
 
@@ -151,4 +145,4 @@ Runs missed while the computer slept aren't replayed one by one: the first check
 
 ### Approvals
 
-Hooks that could send your browsing somewhere stay off until you approve them in **Settings › Advanced › Automation rules**: rewrites to another site, link routing, download folders outside `~/Downloads`, programs that decide what Ardia does, and address bar providers. Editing an approved hook needs a new approval. See [Hooks](/config#hooks).
+Hooks that could send your browsing somewhere stay off until you approve them in **Settings › Advanced › Automation rules**: rewrites to another site, link routing, download folders outside `~/Downloads`, programs that decide what Ardia does, and address bar providers. Editing an approved hook needs a new approval. See [Hooks](../config.md#hooks).

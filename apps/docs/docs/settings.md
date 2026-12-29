@@ -2,31 +2,25 @@
 title: "Settings"
 description: "A tour of Ardia's Settings window, pane by pane."
 date: "2026-12-01"
-category: "Personalize"
-categoryOrder: 2
-categoryIcon: "palette"
-order: 0
 ---
-# Settings
 
 Everything you can change in Ardia lives in one Settings window. Here's what's in each pane.
 
 ## Open Settings
 
-<Tabs>
-  <TabContent title="Mac">
-    Press <kbd>⌘</kbd> <kbd>,</kbd> or choose **Ardia › Settings…** from the menu bar.
-  </TabContent>
-  <TabContent title="Linux and Windows">
-    Press <kbd>Ctrl</kbd> <kbd>,</kbd> or choose **Settings…** from Ardia's menu.
-  </TabContent>
-</Tabs>
+:::tabs
+::tab[Mac]
+Press <kbd>⌘</kbd> <kbd>,</kbd> or choose **Ardia › Settings…** from the menu bar.
+
+::tab[Linux and Windows]
+Press <kbd>Ctrl</kbd> <kbd>,</kbd> or choose **Settings…** from Ardia's menu.
+:::
 
 The panes are listed down the left side. To jump straight to an option, type in the search field at the top of the sidebar. Search knows common names too, so "adblock" finds **Block ads** and "restore" finds **When Ardia quits**.
 
-<Callout type="note">
-  Some rows only appear when they apply. For example, **Sidebar position** shows only with tabs in the sidebar, and **Sync folder** shows only once Sync is on. A few options are Mac only, such as **App Icon** and the web engine choice.
-</Callout>
+:::note{notitle}
+Some rows only appear when they apply. For example, **Sidebar position** shows only with tabs in the sidebar, and **Sync folder** shows only once Sync is on. A few options are Mac only, such as **App Icon** and the web engine choice.
+:::
 
 ## General
 
@@ -35,13 +29,13 @@ The panes are listed down the left side. To jump straight to an option, type in 
 | Search | Choose the default search engine, add site searches and shortcuts, and manage suggestions for all profiles. |
 | Default browser | Make Ardia your default browser. |
 | Startup and quitting | **Open Ardia at login**, **When Ardia quits** (what you see next time you open it: **Keep windows and tabs**, **Keep tabs unloaded** to keep every tab in the sidebar but open to a new tab, loading a tab only when you click it, or **Start fresh**) and **Ask before** (confirmations before quitting, closing a window, a tab group, and so on). |
-| Web engine (Mac) | **Engine**: Automatic, Chromium or WebKit. See [Site controls](/site-controls) for when WebKit helps. |
+| Web engine (Mac) | **Engine**: Automatic, Chromium or WebKit. See [Site controls](./site-controls.md) for when WebKit helps. |
 | Downloads | **Downloads folder**, **Separate folder for each profile** and **Ask where to save each file**. |
-| Content blocking | **Block ads**, **Block trackers**, **Block cookie banners** and **Filters and exceptions**. See [Site controls](/site-controls). |
-| Sync | Turn on end-to-end encrypted sync and choose **What syncs**. See [Sync](/sync). |
+| Content blocking | **Block ads**, **Block trackers**, **Block cookie banners** and **Filters and exceptions**. See [Site controls](./site-controls.md). |
+| Sync | Turn on end-to-end encrypted sync and choose **What syncs**. See [Sync](./sync.md). |
 | Updates | **Install updates automatically** (**Download updates automatically** on Linux), **Update channel** (Stable or Nightly) and **Version**. |
-| Privacy | **Use secure DNS**, **Share anonymous crash reports and usage stats** and **What's sent**. See [Privacy](/privacy). |
-| Import | **Import from another browser** (Chrome, Safari, Firefox and more; see [Move from another browser](/import)) and **Set up Ardia again**. |
+| Privacy | **Use secure DNS**, **Share anonymous crash reports and usage stats** and **What's sent**. See [Privacy](./privacy.md). |
+| Import | **Import from another browser** (Chrome, Safari, Firefox and more; see [Move from another browser](./import.md)) and **Set up Ardia again**. |
 
 ### Secure DNS
 
@@ -76,7 +70,7 @@ Pick a profile at the top to edit it, and drag to reorder. <kbd>⌃</kbd> <kbd>1
 
 ## Appearance
 
-Choose a theme, interface style, text size and page frame. Open **Toolbar** to change the address bar, show the full URL or shrink the toolbar while scrolling. See [Appearance](/appearance).
+Choose a theme, interface style, text size and page frame. Open **Toolbar** to change the address bar, show the full URL or shrink the toolbar while scrolling. See [Appearance](./appearance.md).
 
 ## Automations
 
@@ -86,7 +80,7 @@ Choose a theme, interface style, text size and page frame. Open **Toolbar** to c
 
 ## Plugins (Mac)
 
-Official plugins, like **Command Line**, and plugins you add yourself. Plugins stay off until you turn them on, and each one asks first. See [Plugins](/plugins). Command Line's page also has **Show the control pill** and the programs you allowed to control Ardia.
+Official plugins, like **Command Line**, and plugins you add yourself. Plugins stay off until you turn them on, and each one asks first. See [Plugins](./plugins.md). Command Line's page also has **Show the control pill** and the programs you allowed to control Ardia.
 
 ## Shortcuts
 

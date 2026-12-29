@@ -2,12 +2,7 @@
 title: "Automation"
 description: "Control Ardia from AppleScript, Raycast, other apps' links and your own programs."
 date: "2026-12-01"
-category: "Extend"
-categoryOrder: 5
-categoryIcon: "puzzle"
-order: 2
 ---
-# Automation
 
 Ardia can be scripted from AppleScript, Raycast and your own programs, and it can react to what happens in the browser.
 
@@ -33,9 +28,9 @@ end tell
 
 The first time a script or app controls Ardia, macOS asks whether to allow it. You can change that later in **System Settings › Privacy & Security › Automation**.
 
-<Callout type="note">
-  `execute` is off by default, as in Chrome. To let scripts run JavaScript in pages, check **View › Developer › Allow JavaScript from Apple Events**. Until then, `execute` fails with an error saying it's turned off.
-</Callout>
+:::note{notitle}
+`execute` is off by default, as in Chrome. To let scripts run JavaScript in pages, check **View › Developer › Allow JavaScript from Apple Events**. Until then, `execute` fails with an error saying it's turned off.
+:::
 
 ## Raycast
 
@@ -67,7 +62,7 @@ Inside Ardia, `ardia://` addresses open Ardia's own pages, for example `ardia://
 
 ## Programs and scripts
 
-For anything beyond AppleScript, use the [`ardia` command](/cli). It works while control is on: the **Command Line** plugin's switch in **Settings › Plugins**, or **Settings › Advanced › Let programs control Ardia** where Command Line isn't installed. See [The control switch](/cli#the-control-switch).
+For anything beyond AppleScript, use the [`ardia` command](./cli/index.md). It works while control is on: the **Command Line** plugin's switch in **Settings › Plugins**, or **Settings › Advanced › Let programs control Ardia** where Command Line isn't installed. See [The control switch](./cli/index.md#the-control-switch).
 
 ```bash
 ardia run newTab                  # run one of Ardia's commands
@@ -88,7 +83,7 @@ Events include `window.opened`, `window.focused`, `tab.opened`, `tab.closed`, `t
 
 The program gets the event's JSON on stdin, plus `ARDIA_EVENT`, `ARDIA_URL`, `ARDIA_TITLE`, `ARDIA_TAB_ID`, `ARDIA_WINDOW_ID` and `ARDIA_PROFILE` in its environment. URLs arrive without their query and fragment unless you add `--full-urls`. Private windows never send events.
 
-To keep a reaction running all the time, write it as a hook in `hooks.json`. See [Hooks](/config#hooks).
+To keep a reaction running all the time, write it as a hook in `hooks.json`. See [Hooks](./config.md#hooks).
 
 ### The control socket
 
@@ -102,6 +97,6 @@ Ardia answers with `{"id": 1, "result": …}` or `{"id": 1, "error": {"code": "�
 
 On macOS, a program that isn't the bundled `ardia` must be allowed first: Ardia asks "A program wants to control Ardia" and you choose **Allow Once**, **Allow for 30 Minutes**, **Always Allow** or **Don't Allow**. A program that runs or forwards what it is given (a shell, an interpreter such as `python3` or `node`, a debugger or emulator, or a relay such as `nc`, `socat` or `ssh`) only gets **Allow Once**, because anything it runs or forwards would get in under the same approval. Manage them on Command Line's page in **Settings › Plugins**.
 
-<Callout type="info">
-  Most scripts don't need the socket directly. `ardia call <method> --json` sends any method and prints the answer, and `ardia methods` lists what your version of Ardia offers.
-</Callout>
+:::info{notitle}
+Most scripts don't need the socket directly. `ardia call <method> --json` sends any method and prints the answer, and `ardia methods` lists what your version of Ardia offers.
+:::

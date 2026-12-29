@@ -2,12 +2,7 @@
 title: "Install on Linux"
 description: "Install and update Ardia on Arch Linux, Omarchy, Debian, Ubuntu, Fedora, openSUSE, NixOS and other Linux distributions."
 date: "2026-12-17"
-category: "Getting Started"
-categoryOrder: 0
-categoryIcon: "rocket"
-order: 3
 ---
-# Install on Linux
 
 Ardia runs on Wayland and X11. The examples below use x86-64 packages; on ARM64, swap `x64` for `arm64` in the file name. Choose one installation method.
 
@@ -201,7 +196,7 @@ You can take your tabs, saved passwords, saved cards and website sign-ins with y
 
 Your extensions come along with their permissions. An extension that you allowed to open local files can reach more files in the `.deb` than in the Flatpak, so turn that off first if you don't want it.
 
-[Config files](/config) that you put in yourself, such as `config.json`, themes and plugins, aren't copied. The Flatpak keeps them in `~/.var/app/dev.ardia.Ardia/config/ardia`.
+[Config files](./config.md) that you put in yourself, such as `config.json`, themes and plugins, aren't copied. The Flatpak keeps them in `~/.var/app/dev.ardia.Ardia/config/ardia`.
 
 To go back to what you had before, close every Ardia window, check it as in step 2 and swap the folders. Put in the date and time from the folder's name:
 

@@ -2,12 +2,7 @@
 title: "Windows blocked Ardia"
 description: "Why Windows can stop Ardia from starting or installing (errors 4551, 1260 and 577), what you can do, and how to remove Ardia."
 date: "2026-12-22"
-category: "Help"
-categoryOrder: 6
-categoryIcon: "life-buoy"
-order: 2
 ---
-# Windows blocked Ardia
 
 If Ardia can't start, install or update and Windows gives error **4551** or **1260**, a security policy on your PC blocked it. **Installing Ardia again won't help**, even if an older Ardia's message suggests it.
 
@@ -66,9 +61,9 @@ The steps above keep your bookmarks, history, passwords and settings. If you ins
 
 To erase them as well, follow those steps first. **You can't undo this.** It deletes your saved passwords, bookmarks and tabs on this PC for good, and while Windows blocks Ardia, you can't open it to export them first.
 
-<Callout type="warning">
-  If you use [Sync](/sync), this also deletes this PC's key to your synced data. The files in your sync folder stay, but they're locked. Before you go on, make sure you have your 24-word recovery phrase or another device that's still syncing. Without either, nobody can unlock those files, so stop here and don't erase anything.
-</Callout>
+:::warning{notitle}
+If you use [Sync](./sync.md), this also deletes this PC's key to your synced data. The files in your sync folder stay, but they're locked. Before you go on, make sure you have your 24-word recovery phrase or another device that's still syncing. Without either, nobody can unlock those files, so stop here and don't erase anything.
+:::
 
 1. Press <kbd>Win</kbd> <kbd>R</kbd>, paste `%LOCALAPPDATA%` and press <kbd>Enter</kbd>. Delete the **Ardia** folder, and **Ardia GPUI** and **Ardia WebUI** if they're there. If you chose your own data folder with `--data-dir` or `ARDIA_DATA_DIR`, delete that one too. If it also holds anything that isn't Ardia's, keep that and delete the rest.
 2. Press <kbd>Win</kbd> <kbd>R</kbd>, paste `%USERPROFILE%` and press <kbd>Enter</kbd>. If there's a **.config** folder, open it and delete only the **ardia** folder inside. It holds your config files, themes and plugins.

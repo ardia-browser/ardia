@@ -2,12 +2,7 @@
 title: "Privacy"
 description: "What Ardia sends, what never leaves your device, and how crash reports work."
 date: "2026-12-01"
-category: "Help"
-categoryOrder: 6
-categoryIcon: "life-buoy"
-order: 0
 ---
-# Privacy
 
 Ardia has no accounts and no ads. Here's exactly what it sends, and what stays with you.
 
@@ -16,23 +11,25 @@ Ardia has no accounts and no ads. Here's exactly what it sends, and what stays w
 - Your browsing (history, tabs, bookmarks, passwords, cookies) stays on your computer. We never receive it.
 - Crash reports and usage stats are **off unless you turn them on**, and never include the sites you visit, what you type or what you search.
 - Either way, Ardia sends one anonymous "opened today" count a day and checks for updates.
-- [Sync](/sync) is end-to-end encrypted and goes through a folder you choose, not through us.
+- [Sync](./sync.md) is end-to-end encrypted and goes through a folder you choose, not through us.
 
 ## Crash reports and usage stats
 
 Ardia asks during setup whether you'd like to help. You can change your mind any time:
 
-<Steps>
-  <Step title="Open the setting">
-    Open **Settings › General** and find **Privacy**.
-  </Step>
-  <Step title="Turn sharing on or off">
-    Turn **Share anonymous crash reports and usage stats** on or off. Turning it off stops sending at once and deletes anything waiting to be sent.
-  </Step>
-  <Step title="See every item">
-    Click **What's sent** to see your anonymous ID, what stays on this computer and what Ardia sends.
-  </Step>
-</Steps>
+:::steps
+### Open the setting [!toc]
+
+Open **Settings › General** and find **Privacy**.
+
+### Turn sharing on or off [!toc]
+
+Turn **Share anonymous crash reports and usage stats** on or off. Turning it off stops sending at once and deletes anything waiting to be sent.
+
+### See every item [!toc]
+
+Click **What's sent** to see your anonymous ID, what stays on this computer and what Ardia sends.
+:::
 
 When sharing is on, reports go to ardia.dev with a random ID made on your computer, and are kept on our own servers. No third parties. This setting doesn't sync between your devices.
 
@@ -40,32 +37,30 @@ When sharing is on, reports go to ardia.dev with a random ID made on your comput
 
 The **What's sent** page lists every item. These are the main categories.
 
-<Accordion title="With everything">
-  - A random install ID, made on your computer once and kept through updates.
-  - A random ID for each time Ardia opens, so one session's events can be read together.
-  - App version and build, system version, chip and engine version.
-  - Whether it's a test build.
-</Accordion>
+:::accordion
+::item[With everything]
+- A random install ID, made on your computer once and kept through updates.
+- A random ID for each time Ardia opens, so one session's events can be read together.
+- App version and build, system version, chip and engine version.
+- Whether it's a test build.
 
-<Accordion title="Crashes and errors">
-  - The error's type and message, with web addresses, paths, file names, quoted text, long numbers and anything shaped like a password, key or access token taken out.
-  - Function names, script file names and line numbers from the stack trace.
-  - After a crash, the exception type and where it happened, never its message.
-  - Counts like how many tabs, windows and profiles were open, and memory use. Never a website's address.
-  - Warning and error log lines, cleaned the same way.
-</Accordion>
+::item[Crashes and errors]
+- The error's type and message, with web addresses, paths, file names, quoted text, long numbers and anything shaped like a password, key or access token taken out.
+- Function names, script file names and line numbers from the stack trace.
+- After a crash, the exception type and where it happened, never its message.
+- Counts like how many tabs, windows and profiles were open, and memory use. Never a website's address.
+- Warning and error log lines, cleaned the same way.
 
-<Accordion title="Usage">
-  Counts of which features get used, such as how many tabs and windows you open (a count, not which ones), how often downloads finish, and how often panels open. Never which sites, files or tabs.
-</Accordion>
+::item[Usage]
+Counts of which features get used, such as how many tabs and windows you open (a count, not which ones), how often downloads finish, and how often panels open. Never which sites, files or tabs.
 
-<Accordion title="Speed">
-  - How long launches, new tabs, tab switches, page loads and the command bar take, plus hourly summaries of memory use and frame rates.
-  - Individual reports of visible stutters: a slowdown that misses 4 or more screen refreshes, or a single frame that takes 33 ms or more of work. At most six of each a minute each time Ardia runs. When reports are left out, the next one says how many. Anything smaller is only counted in the hourly summaries. These can include the window type, activity, frame timings, target and measured FPS, whether frames were submitted or displayed, and the component and line in Ardia’s code that requested the frame.
-  - Suspected unresponsive clicks on Ardia controls. These reports include the window and control type, number of attempts, wait time and suspected reason. They exclude private windows and clicks on web pages.
+::item[Speed]
+- How long launches, new tabs, tab switches, page loads and the command bar take, plus hourly summaries of memory use and frame rates.
+- Individual reports of visible stutters: a slowdown that misses 4 or more screen refreshes, or a single frame that takes 33 ms or more of work. At most six of each a minute each time Ardia runs. When reports are left out, the next one says how many. Anything smaller is only counted in the hourly summaries. These can include the window type, activity, frame timings, target and measured FPS, whether frames were submitted or displayed, and the component and line in Ardia’s code that requested the frame.
+- Suspected unresponsive clicks on Ardia controls. These reports include the window and control type, number of attempts, wait time and suspected reason. They exclude private windows and clicks on web pages.
 
-  The reports use the same random install and session IDs listed above. They don't include what you typed, page contents, button labels or pointer positions.
-</Accordion>
+The reports use the same random install and session IDs listed above. They don't include what you typed, page contents, button labels or pointer positions.
+:::
 
 ### Even with sharing off
 
@@ -120,8 +115,8 @@ Ardia's engine is Chromium with Google's services turned off: no Google sign-in 
 
 ## Sync
 
-Sync sends nothing to us. Your data is encrypted on your device and written to a folder you pick, and the folder's own service carries it. See [Sync](/sync).
+Sync sends nothing to us. Your data is encrypted on your device and written to a folder you pick, and the folder's own service carries it. See [Sync](./sync.md).
 
 ## Your phone
 
-The phone apps keep your tabs, history and settings on your phone. See [Ardia on your phone](/phone) for what its optional features send.
+The phone apps keep your tabs, history and settings on your phone. See [Ardia on your phone](./phone.md) for what its optional features send.

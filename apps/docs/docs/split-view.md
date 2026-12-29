@@ -2,12 +2,7 @@
 title: "Split view, Peek and Little Ardia"
 description: "Show pages side by side, preview links without leaving your tab, and keep videos playing in a floating window."
 date: "2026-12-01"
-category: "Browsing"
-categoryOrder: 1
-categoryIcon: "panel-left"
-order: 3
 ---
-# Split view, Peek and Little Ardia
 
 Put up to three pages side by side, preview a link without losing your place, and keep media playing while you work.
 

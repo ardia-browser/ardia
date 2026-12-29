@@ -2,12 +2,7 @@
 title: "Appearance"
 description: "Change Ardia's theme, profile colors, app icon, toolbar and sidebar look."
 date: "2026-12-01"
-category: "Personalize"
-categoryOrder: 2
-categoryIcon: "palette"
-order: 1
 ---
-# Appearance
 
 Make Ardia look the way you like, from light or dark mode to each profile's colors.
 
@@ -26,19 +21,21 @@ Incognito windows are always dark.
 
 Each profile has its own color, which tints its windows, New Tab page and highlights.
 
-<Steps>
-  <Step title="Open the profile">
-    Go to **Settings › Profiles** and pick the profile at the top.
-  </Step>
-  <Step title="Choose a color">
-    Under **This profile › Colour**, pick a preset or build your own gradient.
-  </Step>
-  <Step title="Fine-tune it">
-    Add up to three colors, then adjust **Intensity**, **Pass-through blur**, **Noise** (with Grain, Sand, Denim or Tweed textures) and **Direction**. **Appearance** sets the profile to Light, Dark or Match System.
-  </Step>
-</Steps>
+:::steps
+### Open the profile [!toc]
 
-When you [import spaces](/import), Ardia can bring over their theme colours too.
+Go to **Settings › Profiles** and pick the profile at the top.
+
+### Choose a color [!toc]
+
+Under **This profile › Colour**, pick a preset or build your own gradient.
+
+### Fine-tune it [!toc]
+
+Add up to three colors, then adjust **Intensity**, **Pass-through blur**, **Noise** (with Grain, Sand, Denim or Tweed textures) and **Direction**. **Appearance** sets the profile to Light, Dark or Match System.
+:::
+
+When you [import spaces](./import.md), Ardia can bring over their theme colours too.
 
 To make every profile follow your light or dark choice, whatever its own theme says, turn on **Profile colors follow the theme** under **Settings › Profiles › For all profiles**.
 
@@ -105,6 +102,6 @@ Where your tabs live is set in **Settings › Tabs › Layout**:
 - **Sidebar position**: left or right.
 - **Auto-hide tabs**: tabs slide away until you point at the edge of the window.
 
-<Callout type="info">
-  Want to go further? Advanced users can write theme files in the `themes` folder of the [config folder](/config#the-config-folder) to override colors, fonts and sizes. See [Config and themes](/config).
-</Callout>
+:::info{notitle}
+Want to go further? Advanced users can write theme files in the `themes` folder of the [config folder](./config.md#the-config-folder) to override colors, fonts and sizes. See [Config and themes](./config.md).
+:::

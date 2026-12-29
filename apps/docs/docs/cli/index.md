@@ -2,54 +2,52 @@
 title: "The ardia command"
 description: "Drive the Ardia you're running from the terminal: read and act on pages, organize tabs, react to events and reach every part of the browser."
 date: "2026-12-01"
-category: "Command Line"
-categoryOrder: 4
-categoryIcon: "terminal"
-order: 0
 ---
-# The ardia command
 
 The `ardia` command drives the Ardia you're running from your terminal, shell scripts and other tools, with your own tabs and signed-in sites.
 
 ## What you can do with it
 
-- **Read and use web pages** in your own browser, logged in as you: read a page's text, fill a form, click through a flow, take a screenshot, pull a table into JSON. See [Pages](/cli/browse).
-- **Organize your workspace**: open tabs in a group, pin, move, sleep, rename, build a whole layout in one call. See [Tabs, groups and windows](/cli/tabs).
+- **Read and use web pages** in your own browser, logged in as you: read a page's text, fill a form, click through a flow, take a screenshot, pull a table into JSON. See [Pages](./browse.md).
+- **Organize your workspace**: open tabs in a group, pin, move, sleep, rename, build a whole layout in one call. See [Tabs, groups and windows](./tabs.md).
 - **Run Ardia's own commands** (new tab, toggle sidebar, select tab 3) from a script or a keyboard tool.
-- **Read your browser data**: history, pinned tabs, bookmarks, downloads and per-site notes. See [History, bookmarks and notes](/cli/data).
-- **Reach anything else** in the browser with `ardia call`: settings, profiles, splits, extensions, sync and more. See [ardia call](/cli/call).
-- **React to the browser**: run a program when a page loads, a tab goes idle or the Mac wakes. See [Events and hooks](/cli/events).
-- **Set Ardia up from files**: `config.json`, themes, userscripts and plugins. See [Config and themes](/config).
+- **Read your browser data**: history, pinned tabs, bookmarks, downloads and per-site notes. See [History, bookmarks and notes](./data.md).
+- **Reach anything else** in the browser with `ardia call`: settings, profiles, splits, extensions, sync and more. See [ardia call](./call.md).
+- **React to the browser**: run a program when a page loads, a tab goes idle or the Mac wakes. See [Events and hooks](./events.md).
+- **Set Ardia up from files**: `config.json`, themes, userscripts and plugins. See [Config and themes](../config.md).
 
 ## Install it
 
 On macOS and Linux the command comes with the official **Command Line** plugin.
 
-<Steps>
-  <Step title="Open Settings › Plugins">
-    Find **Command Line** under **Official**. Onboarding offers it too.
-  </Step>
-  <Step title="Click Install… and confirm">
-    Ardia downloads the plugin, checks it against the copy this version of Ardia was released with, and turns it on. Its page in Settings › Plugins lists what it gets.
-  </Step>
-  <Step title="Check that its switch is on">
-    Command Line's switch in Settings › Plugins should read on. In safe mode Ardia installs the plugin but leaves it off, and the switch can't turn it on until safe mode ends: click **Open Plugin Inspector** in Settings › Plugins, choose **Exit Safe Mode**, then turn Command Line on before you go on.
-  </Step>
-  <Step title="Open a new terminal window and check">
-    ```bash
-    ardia --version
-    ardia skills status
-    ```
-  </Step>
-</Steps>
+:::steps
+### Open Settings › Plugins [!toc]
+
+Find **Command Line** under **Official**. Onboarding offers it too.
+
+### Click Install… and confirm [!toc]
+
+Ardia downloads the plugin, checks it against the copy this version of Ardia was released with, and turns it on. Its page in Settings › Plugins lists what it gets.
+
+### Check that its switch is on [!toc]
+
+Command Line's switch in Settings › Plugins should read on. In safe mode Ardia installs the plugin but leaves it off, and the switch can't turn it on until safe mode ends: click **Open Plugin Inspector** in Settings › Plugins, choose **Exit Safe Mode**, then turn Command Line on before you go on.
+
+### Open a new terminal window and check [!toc]
+
+```bash
+ardia --version
+ardia skills status
+```
+:::
 
 Ardia links the command at `~/.local/bin/ardia`. Command Line's page in **Settings › Plugins** shows whether it's on your PATH, or why not, with **Try Again**.
 
 The command updates with Ardia: when a new Ardia brings a new version and it asks for nothing new, it installs by itself. To remove it, open Command Line in Settings › Plugins and click **Remove…**.
 
-<Callout type="note">
-  If your shell says `ardia: command not found`, `~/.local/bin` isn't on your PATH yet. Open a new terminal window, or add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file.
-</Callout>
+:::note{notitle}
+If your shell says `ardia: command not found`, `~/.local/bin` isn't on your PATH yet. Open a new terminal window, or add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file.
+:::
 
 ## Set up a coding agent
 
@@ -67,15 +65,15 @@ ardia browse script --close -e "return await withTab('https://example.com', p =>
 
 If the command reports an unknown flag, check `ardia --version` and update Ardia to get the latest Command Line plugin.
 
-If your agent doesn't see the skill, run `ardia skills status`. After adding an agent, run `ardia skills install --auto` and restart its session. See [multi-step scripts](/cli/browse#multi-step-tasks) for a comparison across pages.
+If your agent doesn't see the skill, run `ardia skills status`. After adding an agent, run `ardia skills install --auto` and restart its session. See [multi-step scripts](./browse.md#multi-step-tasks) for a comparison across pages.
 
 ## The control switch
 
 The command reaches Ardia while control is on. Where Command Line is installed, control is its switch in **Settings › Plugins**. Where Command Line isn't offered, or a profile had control on before Command Line was installed, the switch is **Settings › Advanced › Let programs control Ardia**. Ardia's control socket checks that switch, not whether the plugin is installed. With it off, commands that talk to Ardia exit with code `2` and say that Ardia can't be reached. Commands that only work on files (`ardia config`, `ardia theme`, `ardia plugins check`) work either way.
 
-<Callout type="warning">
-  While control is on, any program you run can fully control Ardia: every tab and page, your signed-in sites and their cookies, and uploads and downloads of any file on your computer. Turn it off when you don't need it.
-</Callout>
+:::warning{notitle}
+While control is on, any program you run can fully control Ardia: every tab and page, your signed-in sites and their cookies, and uploads and downloads of any file on your computer. Turn it off when you don't need it.
+:::
 
 An Off you chose stays off across restarts, and updating the plugin doesn't turn it back on. The control pill's **Stop** turns the switch off too. A program that isn't part of Ardia still asks before it can control Ardia, and the ones you allowed are listed on Command Line's page in **Settings › Plugins**.
 
@@ -121,29 +119,21 @@ By default the command finds the installed Ardia. `--data-dir DIR` (or `$ARDIA_D
 
 ## Next
 
-<Columns cols={2}>
-  <Card title="Pages" icon="globe" href="/cli/browse">
-    Read pages, click, fill forms, take screenshots, wait, batch and script with `ardia browse`.
-  </Card>
-  <Card title="Tabs, groups and windows" icon="layout-panel-left" href="/cli/tabs">
-    List and organize tabs and groups, run Ardia commands, apply whole layouts.
-  </Card>
-  <Card title="History, bookmarks and notes" icon="history" href="/cli/data">
-    Read history, pinned tabs, bookmarks and downloads, and keep notes per site.
-  </Card>
-  <Card title="ardia call" icon="plug" href="/cli/call">
-    Discover and call any method Ardia offers, with parameters as JSON.
-  </Card>
-  <Card title="Events and hooks" icon="zap" href="/cli/events">
-    Stream events, run a program for each one, keep hooks running at login.
-  </Card>
-  <Card title="Scripting" icon="file-code" href="/cli/scripting">
-    JSON output, exit codes, options, environment variables and full recipes.
-  </Card>
-  <Card title="Reference" icon="book-open" href="/cli/reference">
-    Every command and subcommand, with its usage line and every flag.
-  </Card>
-  <Card title="Config and themes" icon="settings" href="/config">
-    `ardia config`, `ardia theme`, userscripts and hooks.json.
-  </Card>
-</Columns>
+:::cards{cols=2}
+::card[Pages](./browse.md){icon=globe}
+Read pages, click, fill forms, take screenshots, wait, batch and script with `ardia browse`.
+::card[Tabs, groups and windows](./tabs.md){icon=panel-left}
+List and organize tabs and groups, run Ardia commands, apply whole layouts.
+::card[History, bookmarks and notes](./data.md){icon=history}
+Read history, pinned tabs, bookmarks and downloads, and keep notes per site.
+::card[ardia call](./call.md){icon=plug}
+Discover and call any method Ardia offers, with parameters as JSON.
+::card[Events and hooks](./events.md){icon=zap}
+Stream events, run a program for each one, keep hooks running at login.
+::card[Scripting](./scripting.md){icon=file-code}
+JSON output, exit codes, options, environment variables and full recipes.
+::card[Reference](./reference.md){icon=book}
+Every command and subcommand, with its usage line and every flag.
+::card[Config and themes](../config.md){icon=settings}
+`ardia config`, `ardia theme`, userscripts and hooks.json.
+:::

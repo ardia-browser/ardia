@@ -2,12 +2,7 @@
 title: "Tabs, groups and windows"
 description: "List and organize tabs and groups, apply whole layouts, list windows and run Ardia's own commands from the terminal."
 date: "2026-12-01"
-category: "Command Line"
-categoryOrder: 4
-categoryIcon: "terminal"
-order: 2
 ---
-# Tabs, groups and windows
 
 `ardia tabs`, `ardia groups` and `ardia apply` do what the sidebar does, and `ardia run` runs Ardia's own commands.
 
@@ -129,9 +124,9 @@ ardia groups delete Old                       # gone, with its tabs
 - Pinned groups are in every window of their profile, so they don't move between windows.
 - A group backed by a shared folder can't be ungrouped, closed, deleted, unpinned or moved from here.
 
-<Callout type="warning">
-  `ardia groups close` and `delete` don't ask for confirmation, unlike the sidebar. `delete` also skips Recently Closed Groups.
-</Callout>
+:::warning{notitle}
+`ardia groups close` and `delete` don't ask for confirmation, unlike the sidebar. `delete` also skips Recently Closed Groups.
+:::
 
 ## Apply a whole layout
 
@@ -180,7 +175,7 @@ ardia run togglePin --window 2 --tab 5   # a tab id from ardia windows; never ch
 
 Commands that quit Ardia, change which engine shows a page, change control itself or need an argument other than a variant (a profile, a bookmark, a window) aren't available. `ardia commands` lists only the ones that are.
 
-`ardia windows` lists the windows and their tabs. For new windows, splits, Little Ardia and window sizes, use [`ardia call`](/cli/call) with the `windows.*`, `splits.*` and `littleArdia.*` methods.
+`ardia windows` lists the windows and their tabs. For new windows, splits, Little Ardia and window sizes, use [`ardia call`](./call.md) with the `windows.*`, `splits.*` and `littleArdia.*` methods.
 
 ## Exit codes
 

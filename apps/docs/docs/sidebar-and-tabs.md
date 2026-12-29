@@ -2,16 +2,11 @@
 title: "Sidebar and tabs"
 description: "Top Apps, pinned tabs, folders, groups, clean-up, and how to lay out the sidebar."
 date: "2026-12-01"
-category: "Browsing"
-categoryOrder: 1
-categoryIcon: "panel-left"
-order: 0
 ---
-# Sidebar and tabs
 
 Your tabs live in the sidebar, with the tabs you keep around pinned at the top and everything else in a list below.
 
-The shortcuts on this page are the Mac's. For Linux and Windows keys, see [Keyboard shortcuts](/shortcuts).
+The shortcuts on this page are the Mac's. For Linux and Windows keys, see [Keyboard shortcuts](./shortcuts.md).
 
 ## How the sidebar is organized
 

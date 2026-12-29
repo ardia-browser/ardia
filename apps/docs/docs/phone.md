@@ -2,45 +2,41 @@
 title: "Ardia on your phone"
 description: "Get Ardia on iPhone and Android, sync it with your computer, and use its phone-only features."
 date: "2026-12-01"
-category: "Sync and Phone"
-categoryOrder: 3
-categoryIcon: "smartphone"
-order: 1
 ---
-# Ardia on your phone
 
 Take your tabs with you: Ardia runs on iPhone and Android, and both apps sync with Ardia on your computer.
 
 ## Get the app
 
-<Tabs>
-  <TabContent title="iPhone and iPad">
-    Ardia for iPhone is in beta on TestFlight. Open [ardia.dev/downloads](https://ardia.dev/downloads) on your iPhone and tap **Join TestFlight**. On an iPad it runs as the iPhone app.
-  </TabContent>
-  <TabContent title="Android">
-    Ardia for Android is a signed APK from our GitHub releases, so you don't need the Play Store. Open [ardia.dev/downloads](https://ardia.dev/downloads) on your phone and download the APK.
-  </TabContent>
-</Tabs>
+:::tabs
+::tab[iPhone and iPad]
+Ardia for iPhone is in beta on TestFlight. Open [ardia.dev/downloads](https://ardia.dev/downloads) on your iPhone and tap **Join TestFlight**. On an iPad it runs as the iPhone app.
+
+::tab[Android]
+Ardia for Android is a signed APK from our GitHub releases, so you don't need the Play Store. Open [ardia.dev/downloads](https://ardia.dev/downloads) on your phone and download the APK.
+:::
 
 ## Pair your iPhone with your Mac
 
-Your iPhone joins the same end-to-end encrypted [sync](/sync) as your Macs. Turn on sync on your Mac first, using its default iCloud Drive folder.
+Your iPhone joins the same end-to-end encrypted [sync](./sync.md) as your Macs. Turn on sync on your Mac first, using its default iCloud Drive folder.
 
-<Steps>
-  <Step title="Start on your iPhone">
-    In Ardia on your iPhone, open **Settings › Sync With Computer** and tap **Connect to Your Computer**.
-  </Step>
-  <Step title="Show the code on your Mac">
-    On your Mac, go to **Settings › General › Sync**, click **Connect Another Device…**, then **Show Code**. On your iPhone, tap **Scan Code** and point the camera at it.
-  </Step>
-  <Step title="Choose the sync folder">
-    Choose the **Ardia Sync** folder in iCloud Drive. Your Mac's tabs appear on your iPhone.
-  </Step>
-</Steps>
+:::steps
+### Start on your iPhone [!toc]
 
-<Callout type="note">
-  Can't scan? Type the 24 words of your recovery phrase instead. Your Mac shows them under **Connect Another Device**. Ardia uses the camera only to read the code your Mac shows.
-</Callout>
+In Ardia on your iPhone, open **Settings › Sync With Computer** and tap **Connect to Your Computer**.
+
+### Show the code on your Mac [!toc]
+
+On your Mac, go to **Settings › General › Sync**, click **Connect Another Device…**, then **Show Code**. On your iPhone, tap **Scan Code** and point the camera at it.
+
+### Choose the sync folder [!toc]
+
+Choose the **Ardia Sync** folder in iCloud Drive. Your Mac's tabs appear on your iPhone.
+:::
+
+:::note{notitle}
+Can't scan? Type the 24 words of your recovery phrase instead. Your Mac shows them under **Connect Another Device**. Ardia uses the camera only to read the code your Mac shows.
+:::
 
 Once paired, you get:
 
@@ -55,28 +51,31 @@ To stop, open **Settings › Sync With Computer** and tap **Stop Syncing…**. T
 
 ## Sync your Android phone
 
-The Android app joins the same end-to-end encrypted [sync](/sync). It reads and writes a sync folder on your phone.
+The Android app joins the same end-to-end encrypted [sync](./sync.md). It reads and writes a sync folder on your phone.
 
-<Callout type="warning">
-  Ardia doesn't copy that folder between your devices. Another app has to do it, in both directions, for example Syncthing. iCloud Drive isn't available on Android, so use a folder that such an app can copy.
-</Callout>
+:::warning{notitle}
+Ardia doesn't copy that folder between your devices. Another app has to do it, in both directions, for example Syncthing. iCloud Drive isn't available on Android, so use a folder that such an app can copy.
+:::
 
 We tested these steps with Ardia on Linux. Older versions of the app say "Mac" where these steps say "Computer".
 
-<Steps>
-  <Step title="Get the folder onto your phone">
-    Turn on [sync](/sync) on your computer. Then set up the app that copies your **Ardia Sync** folder to your phone, and wait until its files are there.
-  </Step>
-  <Step title="Show the words on your computer">
-    Go to **Settings › General › Sync**, click **Connect Another Device…**, then **Show Words**.
-  </Step>
-  <Step title="Enter them on your phone">
-    In Ardia on your phone, open **Settings › Sync With Computer** and tap **Connect to Your Computer**, then **Enter Recovery Phrase**. Type the 24 words and tap **Use Phrase**.
-  </Step>
-  <Step title="Choose the folder">
-    Tap **Choose Folder…**, open the **Ardia Sync** folder on your phone, tap **Use this folder** and allow access.
-  </Step>
-</Steps>
+:::steps
+### Get the folder onto your phone [!toc]
+
+Turn on [sync](./sync.md) on your computer. Then set up the app that copies your **Ardia Sync** folder to your phone, and wait until its files are there.
+
+### Show the words on your computer [!toc]
+
+Go to **Settings › General › Sync**, click **Connect Another Device…**, then **Show Words**.
+
+### Enter them on your phone [!toc]
+
+In Ardia on your phone, open **Settings › Sync With Computer** and tap **Connect to Your Computer**, then **Enter Recovery Phrase**. Type the 24 words and tap **Use Phrase**.
+
+### Choose the folder [!toc]
+
+Tap **Choose Folder…**, open the **Ardia Sync** folder on your phone, tap **Use this folder** and allow access.
+:::
 
 Once paired, you get:
 
@@ -108,14 +107,15 @@ Nothing reads on its own: tap the speaker button at the end of an answer, or rai
 
 Get a short summary of the page you're reading, in a card over the page.
 
-<Steps>
-  <Step title="Turn it on">
-    It's off until you turn it on. On iPhone, go to **Settings › Experimental** and turn on **Pinch to Summarize**. On Android, go to **Settings › Experimental › Pinch to Summarize**.
-  </Step>
-  <Step title="Pinch the page">
-    On a page that's fully zoomed out, pinch in. Or open the page menu and choose **Summarize Page**.
-  </Step>
-</Steps>
+:::steps
+### Turn it on [!toc]
+
+It's off until you turn it on. On iPhone, go to **Settings › Experimental** and turn on **Pinch to Summarize**. On Android, go to **Settings › Experimental › Pinch to Summarize**.
+
+### Pinch the page [!toc]
+
+On a page that's fully zoomed out, pinch in. Or open the page menu and choose **Summarize Page**.
+:::
 
 The summary is written on your phone: with Apple Intelligence on iPhone (an iPhone without it shows key lines from the page instead) and Gemini Nano on Android. On Android, you can instead pick your ChatGPT plan as the writer in **Settings › Experimental › Pinch to Summarize**. Then the text of each page you summarize, Incognito pages included, goes from your phone to OpenAI.
 
@@ -126,4 +126,4 @@ The summary is written on your phone: with Apple Intelligence on iPhone (an iPho
 - Voice search uses your phone's own speech recognition, which may send what you say to Apple or Google.
 - Gemini Nano runs on the phone, but Google's ML Kit, which Ardia uses to reach it, reports anonymous API usage to Google.
 
-See [Privacy](/privacy) for the full picture.
+See [Privacy](./privacy.md) for the full picture.

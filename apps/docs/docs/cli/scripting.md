@@ -2,16 +2,11 @@
 title: "Scripting"
 description: "Use the ardia command in shell scripts: JSON output, exit codes, global options, environment variables, error handling and complete recipes."
 date: "2026-12-01"
-category: "Command Line"
-categoryOrder: 4
-categoryIcon: "terminal"
-order: 6
 ---
-# Scripting
 
 Everything the `ardia` command prints can feed another program, so it fits into shell scripts, cron jobs, keyboard tools and editors.
 
-For complex browser tasks, start with [`ardia browse script --close`](/cli/browse#multi-step-tasks). Collect and filter results in one script, then pass the returned JSON to your shell.
+For complex browser tasks, start with [`ardia browse script --close`](./browse.md#multi-step-tasks). Collect and filter results in one script, then pass the returned JSON to your shell.
 
 ## JSON output
 
@@ -39,9 +34,9 @@ Some commands print JSON without `--json`:
 
 To save data rather than print it, use `--out <file>` on `ardia browse read`, `eval`, `script` and `batch`. A `.json` file gets JSON; for `script`, `read` and `eval` a `.csv` file gets a table.
 
-<Callout type="note">
-  By default `ardia browse` wraps text that came from a web page between markers with a random nonce, so a program reading it can tell page content from the command's own output. Pass `--no-content-boundaries` (or set `AGENT_BROWSER_CONTENT_BOUNDARIES=0`) when you pipe page text into another tool and don't want them.
-</Callout>
+:::note{notitle}
+By default `ardia browse` wraps text that came from a web page between markers with a random nonce, so a program reading it can tell page content from the command's own output. Pass `--no-content-boundaries` (or set `AGENT_BROWSER_CONTENT_BOUNDARIES=0`) when you pipe page text into another tool and don't want them.
+:::
 
 ### Output limits
 
@@ -139,7 +134,7 @@ ardia groups create \
   --name Morning --icon ☀️ --color yellow
 ```
 
-Run it from a keyboard tool or a login item. To run it at a time every day, use a [scheduled hook](/cli/events#scheduled-hooks) instead.
+Run it from a keyboard tool or a login item. To run it at a time every day, use a [scheduled hook](./events.md#scheduled-hooks) instead.
 
 ### 2. Put the hungriest tabs to sleep
 
@@ -236,7 +231,7 @@ The page stays open in a background tab of the script's own session. `osascript`
 ardia on tab.navigated --full-urls -- /bin/sh -c 'printf "%s\t%s\n" "$(date +%FT%T)" "$ARDIA_URL" >> "$HOME/visits.tsv"'
 ```
 
-To keep it running across restarts, move it into `hooks.json` and run `ardia hooks install`. See [Events and hooks](/cli/events).
+To keep it running across restarts, move it into `hooks.json` and run `ardia hooks install`. See [Events and hooks](./events.md).
 
 ### 10. Switch a setting from a keyboard shortcut
 
@@ -246,4 +241,4 @@ ardia run toggleSidebar
 ardia config set tabLayout top
 ```
 
-`ardia run` runs any command from `ardia commands`. `ardia config set` writes `config.json`, which Ardia applies at once; see [Config and themes](/config).
+`ardia run` runs any command from `ardia commands`. `ardia config set` writes `config.json`, which Ardia applies at once; see [Config and themes](../config.md).

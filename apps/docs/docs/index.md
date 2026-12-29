@@ -2,12 +2,7 @@
 title: "Welcome to Ardia"
 description: "Get started with Ardia, a free, open-source Chromium browser with a collapsible sidebar."
 date: "2026-12-01"
-category: "Getting Started"
-categoryOrder: 0
-categoryIcon: "rocket"
-order: 0
 ---
-# Welcome to Ardia
 
 Ardia is a free, open-source Chromium browser. Organize tabs in a sidebar, view pages side by side and keep work and personal browsing in separate profiles.
 
@@ -22,27 +17,21 @@ Ardia runs on macOS (Apple Silicon), Linux and Windows. The Mac app is the main 
 
 ## Start here
 
-<Columns cols={2}>
-  <Card title="Install and update" icon="download" href="/install">
-    Download Ardia, pick the Stable or Nightly channel, and keep it up to date.
-  </Card>
-  <Card title="Move from another browser" icon="import" href="/import">
-    Bring your tabs, spaces, bookmarks, passwords and logins from Chrome, Safari and other browsers.
-  </Card>
-  <Card title="Sidebar and tabs" icon="panel-left" href="/sidebar-and-tabs">
-    Top Apps, pinned tabs, folders, groups, and how to lay out the sidebar.
-  </Card>
-  <Card title="Command bar" icon="search" href="/command-bar">
-    Open sites, search, find open tabs and run commands from one place.
-  </Card>
-  <Card title="Sync" icon="refresh-cw" href="/sync">
-    Keep your profiles, tabs and settings the same on every computer.
-  </Card>
-  <Card title="Plugins" icon="puzzle" href="/plugins">
-    Add features to Ardia with plugins and Chrome extensions.
-  </Card>
-</Columns>
+:::cards{cols=2}
+::card[Install and update](./install.md){icon=download}
+Download Ardia, pick the Stable or Nightly channel, and keep it up to date.
+::card[Move from another browser](./import.md){icon=import}
+Bring your tabs, spaces, bookmarks, passwords and logins from Chrome, Safari and other browsers.
+::card[Sidebar and tabs](./sidebar-and-tabs.md){icon=panel-left}
+Top Apps, pinned tabs, folders, groups, and how to lay out the sidebar.
+::card[Command bar](./command-bar.md){icon=search}
+Open sites, search, find open tabs and run commands from one place.
+::card[Sync](./sync.md){icon=refresh}
+Keep your profiles, tabs and settings the same on every computer.
+::card[Plugins](./plugins.md){icon=puzzle}
+Add features to Ardia with plugins and Chrome extensions.
+:::
 
-<Callout type="info">
-  Each **profile** has its own tabs, colour, logins and extensions. See [Spaces and profiles](/spaces-and-profiles).
-</Callout>
+:::info{notitle}
+Each **profile** has its own tabs, colour, logins and extensions. See [Spaces and profiles](./spaces-and-profiles.md).
+:::

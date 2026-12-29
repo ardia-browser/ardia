@@ -2,18 +2,13 @@
 title: "Spaces and profiles"
 description: "Use profiles to keep work and personal browsing apart, each with its own tabs, colour, logins and extensions."
 date: "2026-12-01"
-category: "Browsing"
-categoryOrder: 1
-categoryIcon: "panel-left"
-order: 1
 ---
-# Spaces and profiles
 
 Profiles keep different parts of your life apart, like work and personal, each with its own tabs, colour and logins.
 
 ## Profiles are Ardia's spaces
 
-When you [import spaces](/import), the first selected space in source order usually goes into the Ardia profile you choose. In the default Zen profile, a selected space without a container takes priority. If you deselect all spaces in the default Zen profile, the profile stays selected and its data goes into the chosen Ardia profile. Spaces you select from other Zen profiles go into new or replacement profiles.
+When you [import spaces](./import.md), the first selected space in source order usually goes into the Ardia profile you choose. In the default Zen profile, a selected space without a container takes priority. If you deselect all spaces in the default Zen profile, the profile stays selected and its data goes into the chosen Ardia profile. Spaces you select from other Zen profiles go into new or replacement profiles.
 
 Each remaining space gets a new profile unless you choose to replace an existing profile with the same name.
 
@@ -31,17 +26,19 @@ Every window shows one profile at a time, and you can switch between them in the
 
 ## Create a profile
 
-<Steps>
-  <Step title="Open Create a Profile">
-    Click **+** in **Settings › Profiles**, or choose **New Profile…** from the **Profiles** submenu of the **Window** menu.
-  </Step>
-  <Step title="Name it">
-    Type a name. To share logins and history with an existing profile instead of starting fresh, turn on **Share data with current profile** (see below).
-  </Step>
-  <Step title="Create it">
-    Click **Create Profile**. Then give it a colour and icon in **Settings › Profiles**.
-  </Step>
-</Steps>
+:::steps
+### Open Create a Profile [!toc]
+
+Click **+** in **Settings › Profiles**, or choose **New Profile…** from the **Profiles** submenu of the **Window** menu.
+
+### Name it [!toc]
+
+Type a name. To share logins and history with an existing profile instead of starting fresh, turn on **Share data with current profile** (see below).
+
+### Create it [!toc]
+
+Click **Create Profile**. Then give it a colour and icon in **Settings › Profiles**.
+:::
 
 In **Settings › Profiles** you can also rename, delete and reorder profiles (drag them), and pick the **Default profile** that new windows open in.
 

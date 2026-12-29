@@ -76,10 +76,10 @@ pub fn row_shell(
     id: ElementId,
     c: &Chrome,
     selected: bool,
-    secondary: bool,
+    partner: bool,
     indent: f32,
 ) -> gpui::Stateful<gpui::Div> {
-    row_base(id, c, selected, secondary, indent, true)
+    row_base(id, c, selected, partner, indent, true)
 }
 
 fn painted(
@@ -114,7 +114,7 @@ pub(crate) fn paint_row(
     lit: Option<bool>,
 ) -> gpui::Stateful<gpui::Div> {
     let lit_hover = fill.hover.filter(|_| hoverable && lit == Some(true));
-    row.when_some(fill.rest.or(lit_hover), |this, color| this.bg(color))
+    row.when_some(lit_hover.or(fill.rest), |this, color| this.bg(color))
         .when_some(fill.border, |this, hairline| {
             this.child(row_hairline(hairline))
         })
@@ -152,14 +152,14 @@ pub fn row_base(
     id: ElementId,
     c: &Chrome,
     selected: bool,
-    secondary: bool,
+    partner: bool,
     indent: f32,
     hoverable: bool,
 ) -> gpui::Stateful<gpui::Div> {
     painted(
         row_frame(id, indent),
         c,
-        row_look::row_fill(c, selected, secondary && !selected),
+        crate::sidebar::pinned_split::marked_row_fill(c, selected, partner),
         hoverable,
     )
 }
@@ -1022,7 +1022,6 @@ pub fn row_in_motion(c: &Chrome, key: &TabId) -> bool {
 pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     note_row_built();
     let active = c.is_active(&tab.id);
-    let selected = crate::sidebar::pinned_split::row_selected(c, &tab.id, active);
     let renaming = c.renaming_tab(&tab.id);
     let indent = depth as f32 * sidebar::GROUP_INDENT;
     let title = SharedString::from(shown_title(c, tab));
@@ -1070,7 +1069,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     let defer_pick = c.layout.peek.is_some()
         || holds_selection(c, &tab.id)
         || crate::window::active_switch::picks_on_release(c, &tab.id);
-    let mut fill = row_look::row_fill(c, active, selected);
+    let mut fill = crate::sidebar::pinned_split::row_fill(c, &tab.id, active);
     if active
         && crate::sidebar::active_indicator::vertical_gliding_to(
             c.window.id.as_str(),

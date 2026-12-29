@@ -821,6 +821,22 @@ mod tests {
             !split_partner(&world.state, Some(&x), &y),
             "a split of two rows already shows as one split row"
         );
+
+        for (item, tab) in [("1", &x), ("2", &y)] {
+            world.act(Action::SetTabLiveItem {
+                tab: tab.clone(),
+                live_item: Some(ardia_state::model::LiveItem {
+                    folder_id: "lf".into(),
+                    item_id: item.into(),
+                    completed: false,
+                }),
+                home: None,
+            });
+        }
+        assert!(
+            split_partner(&world.state, Some(&x), &y),
+            "two live folder items have no split row, so the other one is marked"
+        );
     }
 
     #[test]

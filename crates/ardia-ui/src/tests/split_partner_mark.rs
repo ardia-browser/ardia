@@ -249,6 +249,119 @@ fn a_pinned_tab_beside_two_tabs_marks_their_row_and_is_marked(cx: &mut TestAppCo
     }
 }
 
+fn wash(browser: &Browser, cx: &mut TestAppContext, element: &'static str) -> Vec<String> {
+    let bounds = browser.drawn(cx, element);
+    let whole = format!(
+        "0.0 0.0 {:.1} {:.1} ",
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height)
+    );
+    face(browser, cx, element)
+        .into_iter()
+        .filter(|quad| quad.starts_with(&whole) && quad.ends_with("None"))
+        .collect()
+}
+
+fn point_at(browser: &Browser, cx: &mut TestAppContext, element: &'static str) {
+    let at = browser.drawn(cx, element).center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    play_out(browser, cx);
+}
+
+#[gpui::test]
+fn a_marked_row_still_shows_its_hover_highlight(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let lead = pinned(&browser, cx, "https://pinned.test/", TabPin::Row);
+    let outside = browser.new_tab(cx, "https://outside.test/");
+    let beside = add_split_view(&browser, cx, &lead);
+
+    switch_to(&browser, cx, &lead);
+    let marked = wash(&browser, cx, row(&beside));
+    point_at(&browser, cx, row(&outside));
+    let hovered = wash(&browser, cx, row(&outside));
+    point_at(&browser, cx, row(&beside));
+
+    assert_ne!(marked, hovered);
+    assert_eq!(
+        wash(&browser, cx, row(&beside)),
+        hovered,
+        "a marked row under the pointer lights like any other row"
+    );
+}
+
+#[gpui::test]
+fn a_marked_split_row_still_shows_its_hover_highlight(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let lead = pinned(&browser, cx, "https://pinned.test/", TabPin::Row);
+    let outside = browser.new_tab(cx, "https://outside.test/");
+    let first = add_split_view(&browser, cx, &lead);
+    add_split_view(&browser, cx, &first);
+    let shared = split_row(&browser, &first);
+
+    switch_to(&browser, cx, &lead);
+    let marked = wash(&browser, cx, shared);
+    point_at(&browser, cx, row(&outside));
+    let hovered = wash(&browser, cx, row(&outside));
+    point_at(&browser, cx, shared);
+
+    assert_ne!(marked, hovered);
+    assert_eq!(wash(&browser, cx, shared), hovered);
+}
+
+#[gpui::test]
+fn a_live_folder_item_that_is_the_other_pane_is_marked(cx: &mut TestAppContext) {
+    use crate::sidebar::live_folders::rows;
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let lead = pinned(&browser, cx, "https://pinned.test/", TabPin::Row);
+    let outside = browser.new_tab(cx, "https://outside.test/");
+    let item = browser.new_tab(cx, "https://item.test/");
+    browser.act(
+        cx,
+        Action::SetTabLiveItem {
+            tab: item.clone(),
+            live_item: Some(ardia_state::model::LiveItem {
+                folder_id: "lf".into(),
+                item_id: "1".into(),
+                completed: false,
+            }),
+            home: None,
+        },
+    );
+    browser.host.set_live_folder(
+        rows::fixtures::folder(rows::FolderKind::PullRequests),
+        rows::FolderData {
+            items: vec![rows::fixtures::pr("1", rows::Section::Authored, None)],
+            status: Some(rows::Status {
+                state: rows::FetchState::Idle,
+                last_fetch: Some(0),
+                error: None,
+            }),
+            ..Default::default()
+        },
+    );
+    browser.act(
+        cx,
+        Action::SplitLinkTab {
+            tab: item,
+            page: lead.clone(),
+        },
+    );
+    browser.settle_rows(cx);
+
+    assert_marked(
+        &browser,
+        cx,
+        "live-item-row",
+        &lead,
+        &outside,
+        "the live folder item is marked while the pinned row is focused",
+    );
+}
+
 #[gpui::test]
 fn a_tab_added_beside_a_pinned_folder_tab_shares_its_split_row(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);

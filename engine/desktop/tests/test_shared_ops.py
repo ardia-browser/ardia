@@ -3959,6 +3959,7 @@ class RenderProcessHost {
     'content/public/browser/render_widget_host.h': r'''
 #ifndef CONTENT_PUBLIC_BROWSER_RENDER_WIDGET_HOST_H_
 #define CONTENT_PUBLIC_BROWSER_RENDER_WIDGET_HOST_H_
+#include <cassert>
 #include "content/public/browser/render_process_host.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/mojom/input/input_event_result.mojom-shared.h"
@@ -3984,8 +3985,9 @@ class RenderWidgetHost {
   int GetRoutingID() const { return id; }
   void AddInputEventObserver(InputEventObserver*) {}
   void RemoveInputEventObserver(InputEventObserver*) {}
-  void AddObserver(RenderWidgetHostObserver*) {}
-  void RemoveObserver(RenderWidgetHostObserver*) {}
+  RenderWidgetHostObserver* observer = nullptr;
+  void AddObserver(RenderWidgetHostObserver* next) { assert(!observer); observer = next; }
+  void RemoveObserver(RenderWidgetHostObserver* prev) { assert(observer == prev); observer = nullptr; }
   RenderProcessHost proc_;
 };
 }
@@ -4292,6 +4294,19 @@ void TestHostHooks() {
   assert(sent.size() == 2 && *sent.back().FindString("name") == "unresponsive");
   assert(recover(page, &second) && *sent.back().FindString("name") == "responsive");
   assert(!recover(page, &second));
+  for (bool another : {false, true}) {
+    content::RenderWidgetHost closing;
+    closing.id = 3;
+    assert(hang(page, &closing, restart));
+    if (another) assert(hang(page, &first, restart));
+    if (closing.observer) closing.observer->RenderWidgetHostDestroyed(&closing);
+    assert(!closing.observer);
+    if (another) {
+      assert(*sent.back().FindString("name") == "unresponsive");
+      assert(recover(page, &first));
+    }
+    assert(*sent.back().FindString("name") == "responsive");
+  }
   assert(hang(page, &first, restart) && hang(page, &second, restart));
   tab->ResolveUnresponsive(false);
   tab->ResolveUnresponsive(false);
@@ -4313,6 +4328,8 @@ void TestHostHooks() {
   assert(present(&browser, true) && host.events.empty());
   UninstallDesktopHostHooks();
   assert(!hover && !present && !hang && !recover);
+  browser.model.tabs_.clear();
+  assert(!first.observer && !second.observer);
 }
 
 void TestDesktopDevToolsLifetime() {

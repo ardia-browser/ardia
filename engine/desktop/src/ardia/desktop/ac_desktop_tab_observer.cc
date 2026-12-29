@@ -153,7 +153,7 @@ DesktopTabObserver::DesktopTabObserver(
 
 DesktopTabObserver::~DesktopTabObserver() {
   media_session_receiver_.reset();
-  StopWatchingKeys();
+  StopWatchingWidgets();
   if (auto* popups = LivePopups()) {
     popups->manager()->RemoveObserver(this);
   }
@@ -928,7 +928,7 @@ void DesktopTabObserver::WebContentsDestroyed() {
   media_session_sample_ = {};
   media_position_.reset();
   last_now_playing_.reset();
-  StopWatchingKeys();
+  StopWatchingWidgets();
   audible_subscription_ = {};
   favicon_observation_.Reset();
   if (auto* popups = LivePopups()) {
@@ -1001,12 +1001,30 @@ void DesktopTabObserver::OnInputEventAck(
 void DesktopTabObserver::RenderWidgetHostDestroyed(
     content::RenderWidgetHost* widget_host) {
   auto found = std::ranges::find(key_widgets_, widget_host);
-  if (found == key_widgets_.end()) {
-    return;
+  if (found != key_widgets_.end()) {
+    key_widgets_.erase(found);
+    widget_host->RemoveInputEventObserver(this);
   }
-  key_widgets_.erase(found);
-  widget_host->RemoveInputEventObserver(this);
+  std::erase(watched_widgets_, widget_host);
   widget_host->RemoveObserver(this);
+  if (!unresponsive_.empty()) {
+    RendererResponsive(widget_host);
+  }
+}
+
+void DesktopTabObserver::WatchWidget(content::RenderWidgetHost* widget) {
+  if (std::ranges::find(watched_widgets_, widget) == watched_widgets_.end()) {
+    watched_widgets_.push_back(widget);
+    widget->AddObserver(this);
+  }
+}
+
+void DesktopTabObserver::StopWatchingWidgets() {
+  StopWatchingKeys();
+  unresponsive_.clear();
+  for (content::RenderWidgetHost* widget : std::exchange(watched_widgets_, {})) {
+    widget->RemoveObserver(this);
+  }
 }
 
 void DesktopTabObserver::WatchKeys() {
@@ -1028,7 +1046,7 @@ void DesktopTabObserver::WatchKeysOf(content::RenderFrameHost* frame) {
   }
   key_widgets_.push_back(widget);
   widget->AddInputEventObserver(this);
-  widget->AddObserver(this);
+  WatchWidget(widget);
 }
 
 void DesktopTabObserver::StopWatchingKeys() {
@@ -1037,7 +1055,6 @@ void DesktopTabObserver::StopWatchingKeys() {
   key_widgets_.clear();
   for (content::RenderWidgetHost* widget : widgets) {
     widget->RemoveInputEventObserver(this);
-    widget->RemoveObserver(this);
   }
 }
 
@@ -1154,6 +1171,7 @@ void DesktopTabObserver::RendererUnresponsive(
     base::RepeatingClosure restarter) {
   const auto id = std::make_pair(host->GetProcess()->GetDeprecatedID(),
                                  host->GetRoutingID());
+  WatchWidget(host);
   unresponsive_[id] = std::move(restarter);
   Send("unresponsive", base::DictValue());
 }

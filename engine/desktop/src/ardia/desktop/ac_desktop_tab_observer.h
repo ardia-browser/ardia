@@ -252,6 +252,8 @@ class DesktopTabObserver : public content::WebContentsObserver,
   void CheckSecurity();
   void OnRecentlyAudibleChanged(bool was_recently_audible);
   void SendBlockedPopup(int32_t popup_id, base::DictValue popup);
+  void WatchWidget(content::RenderWidgetHost* widget);
+  void StopWatchingWidgets();
   void WatchKeys();
   void WatchKeysOf(content::RenderFrameHost* frame);
   void StopWatchingKeys();
@@ -278,6 +280,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   CloseStep close_step_ = CloseStep::kOpen;
   std::optional<DesktopTabThemeSample> sampled_theme_;
   content::WeakDocumentPtr sampled_theme_document_;
+  std::vector<raw_ptr<content::RenderWidgetHost>> watched_widgets_;
   std::vector<raw_ptr<content::RenderWidgetHost>> key_widgets_;
   base::ScopedObservation<favicon::FaviconDriver,
                           favicon::FaviconDriverObserver>

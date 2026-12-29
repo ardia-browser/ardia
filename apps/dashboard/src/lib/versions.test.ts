@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isPublishedVersion, isReleaseVersion, isStableRelease, newestVersion, selectStableVersions } from "./versions.ts";
+import { isEligibleStableVersion, isPublishedVersion, isReleaseVersion, isStableRelease, newestVersion, selectStableVersions } from "./versions.ts";
 
 test("the newest affected version is chosen by version order, not by recency or text order", () => {
   assert.equal(newestVersion(["0.2.9", "0.2.10", "0.2.40"]), "0.2.40");
@@ -51,4 +51,8 @@ test("release and published version predicates handle 1.x releases and empty tag
   assert.equal(isPublishedVersion("0.3.0", new Set(["0.2.53"])), false);
   assert.equal(isPublishedVersion("0.2.53", new Set(["0.2.53"])), true);
   assert.equal(isPublishedVersion("0.2.53", []), true);
+  assert.equal(isEligibleStableVersion("0.3.0", 2, []), false);
+  assert.equal(isEligibleStableVersion("0.2.53", 10, []), true);
+  assert.equal(isEligibleStableVersion("0.2.53", 2, new Set(["0.2.53"])), true);
+  assert.equal(isEligibleStableVersion("0.3.0", 50, new Set(["0.2.53"])), false);
 });

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { isReleaseVersion } from "../lib/versions.ts";
 import { isDev, serverEnv } from "./env.ts";
 import { APP_VERSION } from "./fix-status.ts";
 
@@ -147,6 +148,12 @@ export function github(): Promise<GitHubData> {
     if (cached?.data === data) cached = null;
   });
   return data;
+}
+
+export async function publishedReleaseVersions(): Promise<ReadonlySet<string>> {
+  const data = await github().catch(() => null);
+  if (!data) return new Set();
+  return new Set(data.releases.filter((r) => r.tag !== "nightly" && isReleaseVersion(r.version)).map((r) => r.version));
 }
 
 export async function githubPage() {

@@ -1,9 +1,10 @@
 import { crashedVersionSql, type BuildVersions } from "../lib/crash-version.ts";
 import { identityOf } from "../lib/identity";
 import { THRESHOLDS } from "../lib/thresholds";
-import { compareVersions, isNightly, isPublishedVersion, isReleaseVersion } from "../lib/versions";
+import { compareVersions, isEligibleStableVersion, isNightly, isPublishedVersion, isReleaseVersion } from "../lib/versions";
 import { buildVersions } from "./build-versions";
 import { num, query, str } from "./clickhouse";
+import { publishedReleaseVersions } from "./github";
 import { OTEL_APP_SOURCE, otelLogs, otelRecentDays } from "./sql";
 
 export type Channel = "stable" | "nightly";
@@ -94,8 +95,8 @@ export type RegressionRow = {
 };
 
 export async function versionsOn(channel: Channel, signal?: AbortSignal) {
-  const [{ versions: published }, rows] = await Promise.all([
-    buildVersions(),
+  const [published, rows] = await Promise.all([
+    publishedReleaseVersions(),
     query(
       `SELECT toString(AppVersion) AS v, uniq(DistinctId), countIf(Event = 'app_launched'), max(toUnixTimestamp64Milli(Timestamp))
        FROM ${otelLogs(Date.now() - LOOKBACK_DAYS * 86_400_000)}
@@ -107,7 +108,13 @@ export async function versionsOn(channel: Channel, signal?: AbortSignal) {
   ]);
   return rows
     .map((r) => ({ version: str(r[0]), people: num(r[1]), launches: num(r[2]), lastSeen: num(r[3]) }))
-    .filter((r) => isReleaseVersion(r.version) && isNightly(r.version) === (channel === "nightly") && isPublishedVersion(r.version, published) && r.people >= MIN_PEOPLE)
+    .filter(
+      (r) =>
+        isReleaseVersion(r.version) &&
+        isNightly(r.version) === (channel === "nightly") &&
+        r.people >= MIN_PEOPLE &&
+        (channel === "nightly" ? isPublishedVersion(r.version, published) : isEligibleStableVersion(r.version, r.people, published)),
+    )
     .sort((a, b) => compareVersions(b.version, a.version));
 }
 

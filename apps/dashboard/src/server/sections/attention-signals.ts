@@ -1,6 +1,6 @@
 import { windowFor, type RangeKey } from "../../lib/range";
 import { THRESHOLDS, type RuleKey } from "../../lib/thresholds";
-import { compareVersions, isPublishedVersion, isReleaseVersion, isStableRelease, MIN_STABLE_USERS } from "../../lib/versions";
+import { compareVersions, isEligibleStableVersion, isPublishedVersion, isReleaseVersion } from "../../lib/versions";
 import { errorsExceptions } from "./errors";
 import { funnelsRetention, funnelsSite } from "./funnels";
 import { healthVersions } from "./health";
@@ -28,13 +28,15 @@ const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1
 const whole = (n: number) => new Intl.NumberFormat("en-US").format(Math.round(n));
 const RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 
-export function newestPair<T extends { version: string; nightly: boolean }>(
+export function newestPair<T extends { version: string; nightly: boolean; users?: number }>(
   rows: T[],
   enough: (r: T) => boolean,
   published?: ReadonlySet<string> | readonly string[] | null,
+  usersByVersion?: ReadonlyMap<string, number>,
 ) {
+  const publishedSet: ReadonlySet<string> | null = published ? ("has" in published ? published : new Set(published)) : null;
   const stable = rows
-    .filter((r) => !r.nightly && isStableRelease(r.version) && isPublishedVersion(r.version, published) && enough(r))
+    .filter((r) => !r.nightly && isEligibleStableVersion(r.version, r.users ?? usersByVersion?.get(r.version) ?? 0, publishedSet) && enough(r))
     .sort((a, b) => compareVersions(b.version, a.version));
   return { newest: stable[0] ?? null, previous: stable[1] ?? null };
 }
@@ -84,7 +86,12 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
     const published = h.publishedVersions;
     const newest = (nightly: boolean) =>
       h.versions
-        .filter((v) => v.nightly === nightly && isReleaseVersion(v.version) && isPublishedVersion(v.version, published) && v.users > 0)
+        .filter(
+          (v) =>
+            v.nightly === nightly &&
+            v.users > 0 &&
+            (nightly ? isReleaseVersion(v.version) && isPublishedVersion(v.version, published) : isEligibleStableVersion(v.version, v.users, published)),
+        )
         .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null;
     for (const latest of [newest(false), newest(true)]) {
       if (!latest) continue;
@@ -122,11 +129,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         });
       }
     }
-    const launches = newestPair(
-      h.versions,
-      (v) => v.launches >= THRESHOLDS.minLaunches && (published.length > 0 || v.users >= MIN_STABLE_USERS),
-      published,
-    );
+    const launches = newestPair(h.versions, (v) => v.launches >= THRESHOLDS.minLaunches, published);
     if (launches.newest && launches.previous && launches.newest.uncleanRate !== null && launches.previous.uncleanRate !== null) {
       const diff = launches.newest.uncleanRate - launches.previous.uncleanRate;
       if (diff >= THRESHOLDS.uncleanPoints) {
@@ -172,8 +175,9 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
       { key: "memory", label: "Memory", pick: (r) => r.memory, format: (n) => `${whole(n)} MB`, minDelta: d.memory },
     ];
     const published = health.status === "fulfilled" ? health.value.publishedVersions : null;
+    const usersByVersion = new Map(health.status === "fulfilled" ? health.value.versions.map((v) => [v.version, v.users]) : []);
     for (const m of metrics) {
-      const pair = newestPair(p.versions, (r) => enough(m.pick(r)), published);
+      const pair = newestPair(p.versions, (r) => enough(m.pick(r)), published, usersByVersion);
       if (!pair.newest || !pair.previous) continue;
       const a = m.pick(pair.newest)!;
       const b = m.pick(pair.previous)!;
@@ -317,9 +321,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
   const h = health.status === "fulfilled" ? health.value : null;
   const s = site.status === "fulfilled" ? site.value : null;
   const r = retention.status === "fulfilled" ? retention.value : null;
-  const latestStable = h
-    ? newestPair(h.versions, (v) => v.launches >= THRESHOLDS.minLaunches && (h.publishedVersions.length > 0 || v.users >= MIN_STABLE_USERS), h.publishedVersions)
-    : null;
+  const latestStable = h ? newestPair(h.versions, (v) => v.launches >= THRESHOLDS.minLaunches, h.publishedVersions) : null;
   const d1Ready = r ? r.cohorts.filter((c) => c.d1 !== null) : [];
   const d1Size = d1Ready.reduce((sum, c) => sum + c.size, 0);
 

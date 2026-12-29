@@ -3,6 +3,7 @@ import { DATA_START_MS, windowFor, type RangeKey } from "../../lib/range";
 import { compareVersions } from "../../lib/versions";
 import { buildVersions } from "../build-versions";
 import { num, query, str } from "../clickhouse";
+import { publishedReleaseVersions } from "../github";
 import { APP_EVENTS_SQL, OTEL_APP_SOURCE, at, otelDateSpan, otelLogs } from "../sql";
 import { earliestVersions, healthVersionRows } from "./health-rows";
 
@@ -17,7 +18,7 @@ const VALUE = `substring(coalesce(nullIf(JSONExtractString(LogAttributes['$excep
 export async function healthVersions(range: RangeKey, signal?: AbortSignal) {
   const w = windowFor(range);
   const version = `if(AppVersion = '', 'unknown', toString(AppVersion)) AS v`;
-  const { builds, versions: publishedVersions, problem: buildsProblem } = await buildVersions();
+  const [{ builds, problem: buildsProblem }, publishedVersions] = await Promise.all([buildVersions(), publishedReleaseVersions()]);
   const [usage, crashes] = await Promise.all([
     query(
       `SELECT v, uniq(DistinctId), countIf(launched), countIf(unclean), uniqIf(DistinctId, unclean), countIf(all_launched)

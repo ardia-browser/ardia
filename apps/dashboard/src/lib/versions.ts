@@ -41,20 +41,29 @@ export function isPublishedVersion(version: string, published?: ReadonlySet<stri
   return published.length === 0 || published.includes(version);
 }
 
+export function isEligibleStableVersion(
+  version: string,
+  users: number,
+  published?: ReadonlySet<string> | readonly string[] | null,
+): boolean {
+  if (!isStableRelease(version)) return false;
+  if (published) {
+    if ("has" in published) {
+      if (published.size > 0) return published.has(version);
+    } else if (published.length > 0) {
+      return published.includes(version);
+    }
+  }
+  return users >= MIN_STABLE_USERS;
+}
+
 export function selectStableVersions<T extends { version: string; nightly: boolean; launches: number; users: number }>(
   versions: readonly T[],
   published?: ReadonlySet<string> | readonly string[] | null,
 ): T[] {
   const publishedSet: ReadonlySet<string> | null = published ? ("has" in published ? published : new Set(published)) : null;
-  const hasPublished = Boolean(publishedSet && publishedSet.size > 0);
   return versions
-    .filter(
-      (v) =>
-        !v.nightly &&
-        isStableRelease(v.version) &&
-        v.launches >= MIN_STABLE_LAUNCHES &&
-        (hasPublished ? publishedSet!.has(v.version) : v.users >= MIN_STABLE_USERS),
-    )
+    .filter((v) => !v.nightly && v.launches >= MIN_STABLE_LAUNCHES && isEligibleStableVersion(v.version, v.users, publishedSet))
     .sort((a, b) => compareVersions(b.version, a.version));
 }
 

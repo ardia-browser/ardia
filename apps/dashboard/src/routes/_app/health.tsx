@@ -10,7 +10,7 @@ import { rangeSentence } from "@/lib/compare";
 import { formatAgo, formatExact, formatPercent } from "@/lib/format";
 import { THRESHOLDS } from "@/lib/thresholds";
 import { cn } from "@/lib/utils";
-import { compareVersions, isPublishedVersion, isReleaseVersion, isStableRelease } from "@/lib/versions";
+import { compareVersions, isEligibleStableVersion, isPublishedVersion, isReleaseVersion } from "@/lib/versions";
 import type { SectionData } from "@/server/sections";
 
 export const Route = createFileRoute("/_app/health")({
@@ -92,7 +92,7 @@ function Summary({ h }: { h: Health }) {
 function flagged(rows: Version[], published: readonly string[]) {
   const out = new Set<string>();
   const stable = rows
-    .filter((r) => !r.nightly && isStableRelease(r.version) && isPublishedVersion(r.version, published) && r.launches >= THRESHOLDS.minLaunches)
+    .filter((r) => !r.nightly && isEligibleStableVersion(r.version, r.users, published) && r.launches >= THRESHOLDS.minLaunches)
     .sort((a, b) => compareVersions(a.version, b.version));
   for (let i = 1; i < stable.length; i++) {
     const a = stable[i]!;
@@ -154,7 +154,12 @@ function Versions({ rows, published }: { rows: Version[]; published: readonly st
 function Signatures({ h }: { h: Health }) {
   const newest = (nightly: boolean) =>
     h.versions
-      .filter((v) => v.nightly === nightly && isReleaseVersion(v.version) && isPublishedVersion(v.version, h.publishedVersions) && v.users > 0)
+      .filter(
+        (v) =>
+          v.nightly === nightly &&
+          v.users > 0 &&
+          (nightly ? isReleaseVersion(v.version) && isPublishedVersion(v.version, h.publishedVersions) : isEligibleStableVersion(v.version, v.users, h.publishedVersions)),
+      )
       .sort((a, b) => compareVersions(b.version, a.version))[0]?.version;
   const latest = new Set([newest(false), newest(true)].filter(Boolean));
   return (

@@ -328,12 +328,12 @@ public final class SyncCoordinator {
     return updated
   }
 
-  private func movePairing(from previous: SyncPairing, to url: URL, bookmark: Data) -> SyncPairing? {
+  private func movePairing(from previous: SyncPairing, to url: URL, subfolder: String?, bookmark: Data) -> SyncPairing? {
     updatePairing(of: previous.deviceId) {
       $0.folderBookmark = bookmark
-      $0.folderName = url.lastPathComponent
-      $0.folderIdentity = SyncPairing.identity(of: url)
-      $0.folderSubfolder = nil
+      $0.folderName = subfolder ?? url.lastPathComponent
+      $0.folderIdentity = SyncPairing.identity(of: url, subfolder: subfolder)
+      $0.folderSubfolder = subfolder
       $0.chainSeen = previous.chainSeen
     }
   }
@@ -802,9 +802,9 @@ public final class SyncCoordinator {
       folderProblem = String(localized: "Add the code from your computer first.")
       return false
     }
-    let check = await Self.check(secret: entropy, folder: url)
+    let found = await Self.find(secret: entropy, in: url)
     guard !Task.isCancelled else { return false }
-    switch check {
+    switch found.check {
     case .matches, .noSyncData:
       break
     case .mismatch:
@@ -840,8 +840,8 @@ public final class SyncCoordinator {
       let ghosts = SyncStopping.unique(kept + replaced, excluding: deviceId)
       try syncPrepareFresh(store: ProtectedLocalStore(directory: paths.sync), deviceId: deviceId, ghosts: ghosts)
       let pairing = SyncPairing(
-        deviceId: deviceId, deviceName: deviceName, folderBookmark: bookmark, folderName: url.lastPathComponent,
-        folderIdentity: SyncPairing.identity(of: url), ghosts: ghosts, expoSeen: expo?.stamp)
+        deviceId: deviceId, deviceName: deviceName, folderBookmark: bookmark, folderName: found.subfolder ?? url.lastPathComponent,
+        folderIdentity: SyncPairing.identity(of: url, subfolder: found.subfolder), folderSubfolder: found.subfolder, ghosts: ghosts, expoSeen: expo?.stamp)
       try pairingStore.save(pairing)
       if let expo { LegacySyncPairing.markHandled(stamp: expo.stamp, directory: paths.sync) }
       pairingUnread = false
@@ -877,9 +877,24 @@ public final class SyncCoordinator {
     health = .needsReset
   }
 
+  nonisolated struct FoundFolder: Equatable, Sendable {
+    let subfolder: String?
+    let check: FolderCheck
+  }
+
   @concurrent
-  nonisolated static func check(secret: Data, folder url: URL) async -> FolderCheck {
-    await check(secret: secret, folder: CoordinatedSyncFolder(root: url))
+  nonisolated static func find(secret: Data, in url: URL) async -> FoundFolder {
+    let picked = CoordinatedSyncFolder(root: url)
+    let check = syncCheckFolder(secret: secret, folder: picked)
+    guard check == .noSyncData else { return FoundFolder(subfolder: nil, check: check) }
+    guard let entries = try? picked.list(path: "") else { return FoundFolder(subfolder: nil, check: .unavailable) }
+    var fallback: FoundFolder?
+    for name in LegacySyncPairing.subfolderNames where entries.contains(where: { $0.directory && $0.name == name }) {
+      let nested = FoundFolder(subfolder: name, check: syncCheckFolder(secret: secret, folder: CoordinatedSyncFolder(root: url, subfolder: name)))
+      if nested.check == .matches { return nested }
+      if fallback == nil || (fallback?.check == .noSyncData && nested.check != .noSyncData) { fallback = nested }
+    }
+    return fallback ?? FoundFolder(subfolder: nil, check: check)
   }
 
   @concurrent
@@ -888,13 +903,13 @@ public final class SyncCoordinator {
   }
 
   private func reconnect(to url: URL, bookmark: Data, pairing: SyncPairing, secret: Data) async -> Bool {
-    let check = await Self.check(secret: secret, folder: url)
+    let found = await Self.find(secret: secret, in: url)
     guard !Task.isCancelled else { return false }
-    guard check == .matches else {
+    guard found.check == .matches else {
       folderProblem = String(localized: "This folder doesn’t have your computer’s sync data.")
       return false
     }
-    guard let updated = movePairing(from: pairing, to: url, bookmark: bookmark) else { return false }
+    guard let updated = movePairing(from: pairing, to: url, subfolder: found.subfolder, bookmark: bookmark) else { return false }
     folderProblem = nil
     health = .connecting
     await begin(pairing: updated, secret: secret, folderURL: url)
@@ -906,15 +921,15 @@ public final class SyncCoordinator {
       folderProblem = String(localized: "Ardia couldn’t finish connecting. Try again.")
       return false
     }
-    let check = await Self.check(secret: secret, folder: url)
+    let found = await Self.find(secret: secret, in: url)
     guard !Task.isCancelled else { return false }
-    guard check == .matches else {
+    guard found.check == .matches else {
       folderProblem = String(localized: "This folder doesn’t have your computer’s sync data.")
       health = .folderProblem
       return false
     }
-    let folder = CoordinatedSyncFolder(root: url)
-    let identity = SyncPairing.identity(of: url)
+    let folder = CoordinatedSyncFolder(root: url, subfolder: found.subfolder)
+    let identity = SyncPairing.identity(of: url, subfolder: found.subfolder)
     do {
       try await session.session.changeFolder(folder: folder, folderIdentity: identity)
     } catch {
@@ -924,7 +939,7 @@ public final class SyncCoordinator {
       return false
     }
     guard !Task.isCancelled else { return false }
-    guard movePairing(from: pairing, to: url, bookmark: bookmark) != nil else { return false }
+    guard movePairing(from: pairing, to: url, subfolder: found.subfolder, bookmark: bookmark) != nil else { return false }
     use(folder)
     folderProblem = nil
     await cycleNow()

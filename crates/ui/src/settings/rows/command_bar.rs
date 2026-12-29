@@ -85,4 +85,7 @@ pub(super) const ROCK_MODE: Row = row(
 )
 .explains("The eyes raise an eyebrow when you go Incognito.")
 .keys("incognito private window eyebrow eyes logo animation new tab page")
-.when(When::NewTabPage, "Set New tab opens to New Tab page");
+.when(
+    When::NewTabPage,
+    "Turn off Minimalism mode and set New tab opens to New Tab page",
+);

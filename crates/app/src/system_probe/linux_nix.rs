@@ -120,13 +120,30 @@ fn has_access_list(at: &Path) -> bool {
 }
 
 fn is_private_group(gid: u32) -> bool {
-    let (Ok(users), Ok(groups)) = (
+    let (Ok(sources), Ok(users), Ok(groups)) = (
+        std::fs::read_to_string("/etc/nsswitch.conf"),
         std::fs::read_to_string("/etc/passwd"),
         std::fs::read_to_string("/etc/group"),
     ) else {
         return false;
     };
-    only_member(gid, unsafe { libc::geteuid() }, &users, &groups)
+    local_accounts_only(&sources) && only_member(gid, unsafe { libc::geteuid() }, &users, &groups)
+}
+
+fn local_accounts_only(switch: &str) -> bool {
+    ["passwd:", "group:"].iter().all(|database| {
+        switch
+            .lines()
+            .find_map(|line| line.trim_start().strip_prefix(database))
+            .and_then(|line| line.split('#').next())
+            .is_some_and(|sources| {
+                sources
+                    .split(['[', ']'])
+                    .step_by(2)
+                    .flat_map(str::split_whitespace)
+                    .all(|source| matches!(source, "files" | "systemd"))
+            })
+    })
 }
 
 fn only_member(gid: u32, me: u32, users: &str, groups: &str) -> bool {
@@ -251,7 +268,7 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::{
-        LINUX_AUTOSTART_FILE, SavedEntry, is_private_group, linux_escape_exec,
+        LINUX_AUTOSTART_FILE, SavedEntry, is_private_group, linux_escape_exec, local_accounts_only,
         no_other_account_can_repoint, only_member, repair_saved_entry,
     };
     use crate::platform::linux_login::autostart_fs::linux_set_open_at_login_in;
@@ -280,6 +297,26 @@ mod tests {
             assert_eq!(only_member(1000, 1000, &users, groups), private, "{groups}");
         }
         assert!(!only_member(1000, 1001, users, "ana:x:1000:\n"));
+    }
+
+    #[test]
+    fn a_group_is_never_private_where_a_directory_service_can_add_accounts() {
+        for (switch, local) in [
+            (
+                "passwd: files systemd\ngroup: files [SUCCESS=merge] systemd\n",
+                true,
+            ),
+            (
+                "passwd:\tfiles # sss\ngroup: files\nhosts: files dns\n",
+                true,
+            ),
+            ("passwd: files sss systemd\ngroup: files systemd\n", false),
+            ("passwd: files\ngroup: files [SUCCESS=merge] ldap\n", false),
+            ("passwd: compat\ngroup: compat\n", false),
+            ("passwd: files\n", false),
+        ] {
+            assert_eq!(local_accounts_only(switch), local, "{switch}");
+        }
     }
 
     #[test]

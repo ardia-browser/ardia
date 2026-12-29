@@ -104,9 +104,7 @@ fn a_closed_group_keeps_a_branch_to_the_tab_it_still_shows(cx: &mut TestAppConte
     settle(&nested, cx);
     let active = browser.active();
     let row = tab_row(browser, cx, &active);
-    BRANCH_ENDS.take();
-    browser.redraw(cx);
-    let ends = BRANCH_ENDS.take();
+    let ends = painted_ends(&nested, cx);
     assert!(!ends.is_empty(), "the branch is painted");
     for end in ends {
         assert!(
@@ -152,10 +150,44 @@ fn a_custom_icon_stands_in_for_the_dot(cx: &mut TestAppContext) {
     assert!(browser.bounds(cx, "group-branches").is_some());
 }
 
-fn painted_ends(nested: &Nested, cx: &mut TestAppContext) -> Vec<Pixels> {
+#[gpui::test]
+fn a_nested_tab_never_loses_its_branch_while_the_outer_group_folds(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let nested = minimal(cx, Active::Inner);
+    let active = nested.browser.active();
+    let mut partly = 0;
+    for collapsed in [true, false] {
+        set_folded(&nested.browser, cx, &nested.outer, collapsed);
+        for frame in 0..24 {
+            let ends = painted_branches(&nested, cx);
+            let center = tab_row(&nested.browser, cx, &active).center().y;
+            let meeting: Vec<f32> = ends
+                .iter()
+                .filter(|(end, _)| (*end - center).abs() <= px(1.0))
+                .map(|(_, opacity)| *opacity)
+                .collect();
+            let shown: f32 = meeting.iter().sum();
+            assert!(
+                (shown - 1.0).abs() < 0.02,
+                "closing {collapsed}, frame {frame}: {meeting:?} of {ends:?} at {center:?}"
+            );
+            partly += usize::from(meeting.len() == 2);
+            advance(Duration::from_millis(10));
+        }
+        settle(&nested, cx);
+    }
+    assert!(partly > 4, "both groups drew it while it moved: {partly}");
+}
+
+fn painted_branches(nested: &Nested, cx: &mut TestAppContext) -> Vec<(Pixels, f32)> {
     BRANCH_ENDS.take();
     nested.browser.redraw(cx);
     BRANCH_ENDS.take()
+}
+
+fn painted_ends(nested: &Nested, cx: &mut TestAppContext) -> Vec<Pixels> {
+    let painted = painted_branches(nested, cx);
+    painted.into_iter().map(|(end, _)| end).collect()
 }
 
 fn center(nested: &Nested, cx: &mut TestAppContext, row: usize) -> Point<Pixels> {

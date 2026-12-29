@@ -2,8 +2,9 @@ use gpui::{AnyElement, IntoElement, SharedString};
 use state::groups::{GroupColor, TabGroup};
 use theme::layout::sidebar;
 
-use super::{folder_art, group_tint, has_own_icon};
+use super::{branches, folder_art, group_tint, has_own_icon};
 use crate::primitives::favicon::{favicon_of, render_favicon};
+use crate::sidebar::row_look;
 use crate::sidebar::tab_row::row_id;
 use crate::window::chrome::Chrome;
 
@@ -78,6 +79,9 @@ pub(super) fn ghost_folder_art(
 ) -> Option<crate::sidebar::drag::GhostArt> {
     if group.icon.as_deref().is_some_and(|i| has_own_icon(Some(i))) {
         return None;
+    }
+    if row_look::quiet(c) {
+        return Some(branches::ghost_art(c, group));
     }
     let theme = &c.look.theme;
     let profile_tint = theme.power_up_hue();

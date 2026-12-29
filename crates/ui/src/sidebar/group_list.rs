@@ -36,6 +36,7 @@ pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
 
 #[cfg(test)]
 pub(crate) use branches::BRANCH_ENDS;
+pub(crate) use branches::dot as group_dot;
 #[cfg(test)]
 pub(crate) use chevron::CHEVRON_DRAWN;
 use chevron::Chevron;
@@ -339,24 +340,13 @@ fn hover_slot(c: &Chrome, group: &TabGroup, renaming: bool) -> AnyElement {
             .into_any_element()
         });
     let rest = (!renaming)
-        .then(|| {
-            div()
-                .flex()
-                .items_center()
-                .child(MeetingLabel {
-                    host: Arc::clone(c.host),
-                    group: group.id.to_string(),
-                    p: *c.p,
-                })
-                .children(branches::closed_count(c, group))
+        .then(|| MeetingLabel {
+            host: Arc::clone(c.host),
+            group: group.id.to_string(),
+            p: *c.p,
         })
         .map(IntoElement::into_any_element);
-    crate::sidebar::live_folders::HoverSwap {
-        key: header_hover_key(group.id.as_str()),
-        rest,
-        over,
-    }
-    .into_any_element()
+    branches::header_end(c, group, rest, over)
 }
 
 pub const WIGGLE_STEP: std::time::Duration = theme::motion::duration::FAST;
@@ -1523,7 +1513,8 @@ impl RenderOnce for GroupBlock {
                 tops.push(tops.last().copied().unwrap_or_default() + pitch(member, *share));
             }
             for frame in frames.into_iter().rev() {
-                backgrounds.extend(frame.background(&self.window_key, &tops, open));
+                let key = &self.window_key;
+                backgrounds.extend(frame.drawn(key, &shown_members, &shares, &tops, open));
             }
         }
         let stub = self

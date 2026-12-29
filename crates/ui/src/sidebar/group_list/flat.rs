@@ -13,6 +13,8 @@ pub(super) struct Frame {
     level: usize,
     surface: (Hsla, Hsla, bool),
     sides: (f32, f32),
+    branches: Option<branches::Branches>,
+    joins: Vec<f32>,
     collapsed: bool,
     kept: Vec<usize>,
     gap: f32,
@@ -20,7 +22,50 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    pub(super) fn background(self, window: &str, tops: &[f32], open: f32) -> Option<AnyElement> {
+    pub(super) fn drawn(
+        self,
+        window: &str,
+        members: &[FoldMember],
+        shares: &[f32],
+        tops: &[f32],
+        open: f32,
+    ) -> impl Iterator<Item = AnyElement> {
+        let lines = self.branches.and_then(|branches| {
+            let range = self.range.clone();
+            let left = self.sides.0 * (1.0 + self.level as f32 * open);
+            let child = branches.nested(
+                left,
+                &tops[range.start..=range.end],
+                &members[range.clone()],
+                &self.joins,
+                &shares[range],
+                open,
+            )?;
+            let (window, group) = (window.to_owned(), self.id.clone());
+            let pushed = Pushed {
+                window,
+                group,
+                child,
+            };
+            Some(pushed.into_any_element())
+        });
+        self.background(window, tops, open).into_iter().chain(lines)
+    }
+
+    fn join(&mut self, items: &[Item], open: f32) {
+        let depth = (self.level + 1) as f32;
+        let joins = |item: &Item| {
+            if item.depth < depth {
+                return 0.0;
+            }
+            let shown = if item.member.kept { open } else { 1.0 };
+            (1.0 - (item.depth - depth)).max(0.0) * item.member.joins * item.visibility * shown
+        };
+        let rows = items[self.range.clone()].iter();
+        self.joins = rows.map(|item| joins(item) * self.opacity).collect();
+    }
+
+    fn background(self, window: &str, tops: &[f32], open: f32) -> Option<AnyElement> {
         let open = open * self.opacity;
         let top = tops[self.range.start];
         let height = tops[self.range.end] - top - sidebar::row_gap();
@@ -168,6 +213,8 @@ impl FlatFold {
                 opacity: 1.,
                 surface: branches::surface(c, group),
                 sides: self.sides,
+                branches: branches::of(c, group),
+                joins: Vec::new(),
             });
         }
     }
@@ -212,6 +259,9 @@ impl FlatFold {
     ) -> (Vec<FoldMember>, Vec<Frame>) {
         if open > 0.0 {
             self.apply_inner_folds(ui);
+        }
+        for frame in &mut self.frames {
+            frame.join(&self.items, open);
         }
         let sides = self.sides;
         let members = self

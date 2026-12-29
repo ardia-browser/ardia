@@ -4,7 +4,7 @@ severity: error
 message: "Scanning a title group again for each member makes collision handling quadratic."
 note: "Compute the common prefix once per group, then apply it to each member."
 files:
-  - crates/ardia-state/src/strip_mode.rs
+  - crates/state/src/strip_mode.rs
 rule:
   all:
     - any:

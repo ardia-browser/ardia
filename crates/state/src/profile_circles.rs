@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn spaces_round_trip_uses_two_tables_and_restores_legacy_links() {
         let (mut initial, work, side, home) = three_profiles();
-        initial.profile_order = Arc::new(vec![home.clone(), side.clone(), work.clone()]);
+        initial.profile_order = Arc::new(vec![home, side.clone(), work.clone()]);
         let (_root, dir) = session(&initial);
         let store = open(&dir);
         let tab = open_tab(&store, &side, None);

@@ -1,4 +1,5 @@
 use super::*;
+use adapters::profile_config::{PREFIX, SCOPE, owner_of, owners};
 use state::{
     Action,
     settings::SettingsPatch,
@@ -77,6 +78,15 @@ impl SyncFolder {
     fn convert_scopes(&self, revision: u64, scopes: &Scopes) -> Result<(), TransportError> {
         let mut remaining = BTreeSet::from([APP_SCOPE.to_owned()]);
         remaining.extend(scopes.keys().filter(|s| s.starts_with("p:dp-")).cloned());
+        if let Some(config) = scopes.get(SCOPE) {
+            for (_, row) in config.records_with(PREFIX) {
+                if let Some(owner) = owner_of(&row.v)
+                    && state::profile_circles::independent_id(owner)
+                {
+                    remaining.insert(profile_scope(owner));
+                }
+            }
+        }
         while let Some(name) = remaining.pop_first() {
             let from = scope(revision - 1, &name);
             let to = scope(revision, &name);
@@ -162,7 +172,6 @@ impl SyncEngine {
             }
         } else if !retiring && enabled != (remote % 2 == 1) {
             if !enabled {
-                use adapters::profile_config::{SCOPE, owners};
                 if self.sync_one(inner, SCOPE, &target, device, &mut [], None)? > 0 {
                     return Err(incomplete());
                 }
@@ -173,13 +182,22 @@ impl SyncEngine {
         }
         let revision = target.revision;
         if revision != seen {
-            inner.scopes.shift_remove(adapters::profile_config::SCOPE);
+            inner.scopes.shift_remove(SCOPE);
         }
-        if remote > seen && remote % 2 == 0 {
+        let adopting = remote > seen && remote % 2 == 0;
+        if adopting {
             links = LegacyLinks::Adopt;
         }
         let pending =
             self.cycle_scopes_of(inner, &target, device, retiring, force_passwords, links)?;
+        if adopting
+            && inner.scopes[APP_SCOPE]
+                .unapplied
+                .iter()
+                .any(|key| key.starts_with(adapters::SHARE))
+        {
+            return Err(incomplete());
+        }
         if revision > remote {
             if pending > 0
                 || vault.spaces_revision()? != remote

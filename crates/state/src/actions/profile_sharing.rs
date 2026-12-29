@@ -23,6 +23,21 @@ impl Tx<'_> {
         }
     }
 
+    pub(super) fn insert_profile(&mut self, profile: Profile) {
+        let id = profile.id.clone();
+        Arc::make_mut(&mut self.s.profiles).insert(id.clone(), Arc::new(profile));
+        Arc::make_mut(&mut self.s.profile_order).push(id.clone());
+        if self.s.settings.spaces_enabled {
+            let name = crate::profile_circles::local_name(self.s, id.as_str());
+            Arc::make_mut(&mut self.s.settings)
+                .local_profile_names
+                .insert(id.to_string(), name);
+            self.out.changes.note(Topics::SETTINGS, false);
+        }
+        self.out.changes.note(Topics::PROFILES, false);
+        push_unique(&mut self.out.changes.profiles, &id);
+    }
+
     pub(super) fn prepare_spaces(&mut self) {
         if self.s.settings.spaces_enabled {
             self.join_container_lists();
@@ -45,15 +60,12 @@ impl Tx<'_> {
                     key
                 };
                 let name = crate::profile_circles::local_name(self.s, &owner);
-                let mut profile = Profile::new(id.clone(), &name, ProfileColor::Plum, self.now);
-                profile.data_id = (id.as_str() != owner).then(|| owner.clone());
+                let mut profile = Profile::new(id, &name, ProfileColor::Plum, self.now);
+                profile.data_id = (profile.id.as_str() != owner).then(|| owner.clone());
                 profile.containers = containers;
                 profile.icon = self.s.settings.local_profile_icons.get(&owner).cloned();
-                Arc::make_mut(&mut self.s.profiles).insert(id.clone(), Arc::new(profile));
-                Arc::make_mut(&mut self.s.profile_order).push(id.clone());
-                push_unique(&mut self.out.changes.profiles, &id);
+                self.insert_profile(profile);
             }
-            self.out.changes.note(Topics::PROFILES, false);
         }
     }
 

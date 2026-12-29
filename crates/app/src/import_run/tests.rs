@@ -212,18 +212,12 @@ fn arc_spaces_keep_three_local_identities_across_five_spaces() {
     assert_eq!(owners[0], owners[1]);
     assert_eq!(owners[2], owners[3]);
     assert_eq!(owners.iter().collect::<HashSet<_>>().len(), 3);
-    assert!(
-        state
-            .settings
-            .local_profile_names
-            .values()
-            .all(|name| name.starts_with("Unnamed Profile "))
-    );
+    assert_eq!(state.settings.local_profile_names.len(), 3);
     for (index, id) in [0, 2, 4].into_iter().enumerate() {
         let key = state::profile_circles::data_of(&state, &ids[id]).unwrap();
         assert_eq!(
-            state::profile_circles::local_name(&state, key),
-            format!("Unnamed Profile {}", index + 1)
+            state.settings.local_profile_names.get(key),
+            Some(&format!("Unnamed Profile {}", index + 1))
         );
     }
 }

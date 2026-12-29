@@ -33,10 +33,7 @@ impl Tx<'_> {
         });
         let mut profile = Profile::new(id.clone(), name, color, self.now);
         profile.icon = icon;
-        Arc::make_mut(&mut self.s.profiles).insert(id.clone(), Arc::new(profile));
-        Arc::make_mut(&mut self.s.profile_order).push(id.clone());
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, &id);
+        self.insert_profile(profile);
         self.out.profile = Some(id.clone());
         Ok(id)
     }

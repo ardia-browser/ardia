@@ -21,7 +21,7 @@ enum Message {
 }
 
 const FIRST_RETRY: Duration = Duration::from_millis(100);
-const LONGEST_RETRY: Duration = Duration::from_secs(2);
+const LONGEST_RETRY: Duration = Duration::from_secs(30);
 const TRIES_ALONE: usize = 3;
 
 pub struct Writer {

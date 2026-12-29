@@ -5,7 +5,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use rusqlite::Connection;
 
-use super::Writer;
+use super::{Pending, Writer};
 use crate::error::{StoreError, StoreResult};
 
 const TABLES: &str = "PRAGMA foreign_keys = ON; \
@@ -131,6 +131,34 @@ fn a_write_that_may_still_succeed_is_kept_with_the_ones_after_it_in_order() {
         flush_until_saved(&writer);
         assert_eq!(seen(&writer), [1, 2, 3], "{error:?}");
     }
+}
+
+#[test]
+fn a_full_disk_backs_off_to_thirty_seconds_and_a_save_clears_the_delay() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA max_page_count = 1").unwrap();
+    let mut pending = Pending {
+        steps: vec![Box::new(|tx| {
+            tx.execute_batch("CREATE TABLE seen (n INTEGER); INSERT INTO seen VALUES (1)")?;
+            Ok(())
+        })],
+        retry: None,
+        on_error: Arc::new(|_| {}),
+    };
+    for millis in [
+        100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 30000, 30000,
+    ] {
+        assert_eq!(pending.commit(&mut conn), Err(StoreError::Full));
+        assert_eq!(pending.retry, Some(Duration::from_millis(millis)));
+    }
+    conn.execute_batch("PRAGMA max_page_count = 10").unwrap();
+    pending.commit(&mut conn).unwrap();
+    assert_eq!(pending.retry, None);
+    assert_eq!(
+        conn.query_row("SELECT n FROM seen", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
 }
 
 #[test]

@@ -1216,16 +1216,8 @@ impl BrowserWindowView {
             crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             let layout = self.state.effective_layout(self.window_id.as_str());
             let strip = layout == EffectiveLayout::TopStrip;
-            let lands_from_strip_peek = shown
-                && strip
-                && crate::sidebar::tab_strip::with_peek(&self.window_id, |peek| peek.out);
             let peek_out = self.peek.value(now);
-            let movement = dock_move(
-                shown,
-                !self.reduce_motion(cx) && !lands_from_strip_peek,
-                strip,
-                peek_out > 0.01,
-            );
+            let movement = dock_move(shown, !self.reduce_motion(cx), strip, peek_out > 0.01);
             let animated = movement != DockMove::Jump;
             if animated {
                 crate::window::motion::begin_chrome_motion(window);
@@ -4284,16 +4276,18 @@ impl BrowserWindowView {
             .sidebar_drag
             .unwrap_or_else(|| self.state.sidebar_width(Some(width)));
         let corner = crate::window::layout::window_corner_in(self.host.window_corner(window));
+        let inset = self.inset(window, menu_bar_shown);
         let morph = FloatMorph {
             float: self.float_morph.value(now),
             peek: self.float_peek.value(now),
+            strip: self.moving_strip(inset, now),
         };
         let mut computed = chrome_layout_morphing(
             LayoutInput {
                 width,
                 height,
                 layout,
-                inset: self.inset(window, menu_bar_shown),
+                inset,
                 sidebar_width,
                 trailing: self.state.sidebar_side(id) == SidebarSide::Right,
                 dock: self.dock.value(now),

@@ -50,6 +50,8 @@ impl Warp {
 pub(super) struct CloseWarp {
     start: f64,
     card: Affine,
+    start_card: crate::window::layout::Rect,
+    start_source: crate::window::layout::Rect,
     offsets: [[f32; 2]; GENIE_POINTS],
     alpha: f64,
     scrim: f64,
@@ -120,6 +122,8 @@ impl PeekMotion {
         self.warp.close = Some(CloseWarp {
             start: now,
             card: shown.card,
+            start_card: g.card,
+            start_source: g.source,
             offsets,
             alpha: f64::from(shown.card_alpha),
             scrim: f64::from(shown.scrim_alpha),
@@ -141,7 +145,12 @@ impl PeekMotion {
     ) -> PeekFrame {
         let t = now - w.start;
         let shrink = w.card.apply(g.card);
-        let rows = peek_genie::row_aways(shrink, g.source, w.fold_clock(now), false);
+        let rows = peek_genie::row_aways(
+            w.card.apply(w.start_card),
+            w.start_source,
+            w.fold_clock(now),
+            false,
+        );
         let mut mesh = peek_genie::genie_grid(shrink, g.source, &rows);
         for (i, p) in mesh.points.iter_mut().enumerate() {
             let keep = 1.0 - rows[i / (GENIE_COLUMNS + 1)] as f32;
@@ -180,8 +189,8 @@ impl PeekMotion {
             self.presence.jump(1.0);
             self.presence.aim(0.0, Some(CLOSE_RESPONSE));
             self.m.aim(self.m.value.min(0.0), Some(CLOSE_RESPONSE));
-        } else if let (Some(g), Some(w)) = (self.geometry, self.warp.close)
-            && peek_genie::genie_settled(g.card, g.source, w.fold_clock(now), false)
+        } else if let Some(w) = self.warp.close
+            && peek_genie::genie_settled(w.start_card, w.start_source, w.fold_clock(now), false)
         {
             self.finish(PeekOutcome::Closed);
         }

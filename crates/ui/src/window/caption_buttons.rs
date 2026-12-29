@@ -849,7 +849,7 @@ pub fn panel_corner_room(layout: &crate::window::layout::ChromeLayout, platform:
 pub fn corner_in_strip(layout: &crate::window::layout::ChromeLayout) -> bool {
     layout
         .caption_corner
-        .is_some_and(|corner| layout.strip.is_some() && corner[1] < layout.card.y)
+        .is_some_and(|corner| layout.strip.is_some() && corner[1] < layout.strip_cover(0.0))
 }
 
 pub fn strip_corner_room(layout: &crate::window::layout::ChromeLayout, platform: Platform) -> f32 {

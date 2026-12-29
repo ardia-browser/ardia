@@ -96,6 +96,7 @@ pub struct ChromeLayout {
     pub page_full_screen: bool,
     pub window_frame: WindowFrame,
     pub strip: Option<Rect>,
+    pub strip_landing: Option<f32>,
     pub lights: Option<[f32; 2]>,
     pub controls: Option<[f32; 2]>,
     pub caption_corner: Option<[f32; 2]>,
@@ -382,7 +383,10 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
     let height = input.height.max(1.0);
     let window_radius = input.window_radius.max(0.0);
     let window_edge_radius = input.window_edge_radius.max(0.0);
-    let frame = PageFrame::concentric(input.inset, window_radius);
+    let landing = morph
+        .strip
+        .filter(|_| input.layout == EffectiveLayout::TopStrip && input.has_sidebar);
+    let frame = PageFrame::concentric(landing.map_or(input.inset, |s| s.inset), window_radius);
     let inset = frame.inset;
     let row = toolbar::row(input.compact);
     let sidebar_width = input.sidebar_width.max(0.0);
@@ -416,9 +420,9 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         } else {
             0.0
         };
-        let top = strip_card_top(inset, strip_dock);
+        let top = landing.map_or_else(|| strip_card_top(inset, strip_dock), |s| s.page);
         let card = Rect::new(inset, top, width - 2.0 * inset, height - top - inset);
-        let strip = (strip_dock > 0.0).then(|| strip_rect(width));
+        let strip = (strip_dock > 0.0 || landing.is_some()).then(|| strip_rect(width));
         let strip_spot = strip.map(|rect| {
             [
                 lights::TOP_STRIP_CENTER[0],
@@ -450,6 +454,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             page_full_screen: false,
             window_frame,
             strip,
+            strip_landing: landing.map(|s| s.cover),
             lights: strip_spot.filter(|_| !input.full_screen),
             controls: strip_spot,
             caption_corner: wants_corner(
@@ -561,6 +566,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         page_full_screen: false,
         window_frame,
         strip: None,
+        strip_landing: None,
         lights: visible_lights,
         controls: on_screen_spot,
         caption_corner: wants_corner(
@@ -1261,7 +1267,14 @@ mod tests {
             let floating = chrome_layout(docking).peek.expect("peeking");
             docking.peek = 0.0;
             let at = |dock: f32, float: f32, peek: f32| {
-                chrome_layout_morphing(LayoutInput { dock, ..docking }, FloatMorph { float, peek })
+                chrome_layout_morphing(
+                    LayoutInput { dock, ..docking },
+                    FloatMorph {
+                        float,
+                        peek,
+                        strip: None,
+                    },
+                )
             };
             let start = at(0.0, 1.0, 1.0);
             assert_eq!(start.peek, Some(floating));

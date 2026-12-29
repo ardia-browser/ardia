@@ -5,6 +5,7 @@ use theme::layout::PageFrame;
 pub struct FloatMorph {
     pub float: f32,
     pub peek: f32,
+    pub(in crate::window) strip: Option<crate::window::dock_motion::StripLanding>,
 }
 
 impl ChromeLayout {
@@ -107,7 +108,12 @@ impl ChromeLayout {
     pub fn chrome_beside_card(&self) -> Rect {
         let card = self.unreserved_card;
         if self.strip.is_some() {
-            Rect::new(0.0, 0.0, self.width, card.y.max(0.0))
+            Rect::new(
+                0.0,
+                0.0,
+                self.width,
+                self.strip_landing.unwrap_or(card.y).max(0.0),
+            )
         } else if self.trailing {
             let left = card.right().min(self.width);
             Rect::new(left, 0.0, self.width - left, self.height)

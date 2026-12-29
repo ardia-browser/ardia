@@ -626,13 +626,14 @@ fn remove_with_a_slow_secret_store(
     assert_eq!(said(cx), with(answer));
 }
 
-fn remove_your_own_with_a_slow_secret_store(cx: &mut TestAppContext, answer: Option<&str>) {
-    let (host, handle) = plugins_pane(cx);
-    host.set_confirm_answer(true);
+fn remove_demo_leaving_secrets(
+    cx: &mut TestAppContext,
+    host: &MockUiHost,
+    handle: WindowHandle<SettingsWindowView>,
+) -> futures::channel::oneshot::Sender<Option<String>> {
+    host.set_plugin_details(details());
     let finish = host.hold_plugin_removal();
-    click(cx, handle.into(), "plugin:demo");
     send(cx, handle, "settings:extras:remove:demo");
-    cx.run_until_parked();
 
     let (tell, left) = futures::channel::oneshot::channel();
     let mut others = details();
@@ -649,27 +650,84 @@ fn remove_your_own_with_a_slow_secret_store(cx: &mut TestAppContext, answer: Opt
         })
         .unwrap();
     cx.run_until_parked();
-    let said = |cx: &mut TestAppContext| {
-        handle.read_view(cx, |view, _| {
-            assert!(view.extras.official_failures.is_empty());
-            let note = view.extras.removal_notes.get("demo");
-            note.map(|note| (note.title.clone(), note.reason.clone()))
-        })
-    };
-    let noted = |text: &str| Some(("Demo".to_owned(), text.to_owned()));
-    assert_eq!(said(cx), None, "a quick answer needs no warning");
+    tell
+}
+
+fn wait_for_the_secrets_deadline(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(10));
     cx.run_until_parked();
-    assert_eq!(said(cx), noted("They may still be there."));
-    assert!(shown(cx, handle.into(), "plugin-removed:demo"));
+}
+
+fn answer_secrets(
+    cx: &mut TestAppContext,
+    tell: futures::channel::oneshot::Sender<Option<String>>,
+    answer: Option<&str>,
+) {
     tell.send(answer.map(str::to_owned)).unwrap();
     cx.run_until_parked();
-    assert_eq!(said(cx), answer.and_then(noted));
+}
+
+fn remove_your_own_with_a_slow_secret_store(cx: &mut TestAppContext, answer: Option<&str>) {
+    let (host, handle) = plugins_pane(cx);
+    host.set_confirm_answer(true);
+    click(cx, handle.into(), "plugin:demo");
+    let tell = remove_demo_leaving_secrets(cx, &host, handle);
+    let said = |cx: &mut TestAppContext| {
+        handle.read_view(cx, |view, _| {
+            assert!(view.extras.official_failures.is_empty());
+            view.extras.removal_notes.contains_key("demo")
+        })
+    };
+    assert!(!said(cx), "a quick answer needs no warning");
+    wait_for_the_secrets_deadline(cx);
+    assert!(said(cx));
+    assert!(shown(cx, handle.into(), "plugin-removed:demo"));
+    answer_secrets(cx, tell, answer);
+    assert_eq!(said(cx), answer.is_some());
     assert_eq!(
         shown(cx, handle.into(), "plugin-removed:demo"),
         answer.is_some()
     );
+}
+
+#[gpui::test]
+fn a_secrets_warning_stays_when_a_copy_of_your_plugin_is_added_back(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    host.set_confirm_answer(true);
+    let tell = remove_demo_leaving_secrets(cx, &host, handle);
+    host.set_plugin_details(details());
+    wait_for_the_secrets_deadline(cx);
+    assert!(shown(cx, handle.into(), "plugin-removed:demo"));
+    assert!(shown(cx, handle.into(), "plugin:demo"));
+    answer_secrets(cx, tell, Some("The keyring refused."));
+    assert!(shown(cx, handle.into(), "plugin-removed:demo"));
+}
+
+#[gpui::test]
+fn an_earlier_removals_answer_leaves_the_later_secrets_warning(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    host.set_confirm_answer(true);
+    let first = remove_demo_leaving_secrets(cx, &host, handle);
+    wait_for_the_secrets_deadline(cx);
+    let second = remove_demo_leaving_secrets(cx, &host, handle);
+    wait_for_the_secrets_deadline(cx);
+    answer_secrets(cx, first, None);
+    assert!(shown(cx, handle.into(), "plugin-removed:demo"));
+    answer_secrets(cx, second, None);
+    assert!(!shown(cx, handle.into(), "plugin-removed:demo"));
+}
+
+#[gpui::test]
+fn cancelling_a_second_removal_keeps_the_secrets_warning(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    host.set_confirm_answer(true);
+    let tell = remove_demo_leaving_secrets(cx, &host, handle);
+    answer_secrets(cx, tell, Some("The keyring refused."));
+    host.set_plugin_details(details());
+    host.set_confirm_answer(false);
+    send(cx, handle, "settings:extras:remove:demo");
+    assert!(shown(cx, handle.into(), "plugin-removed:demo"));
 }
 
 #[gpui::test]

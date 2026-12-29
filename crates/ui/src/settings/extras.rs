@@ -64,6 +64,15 @@ pub struct RemovalNote {
     pub removed: bool,
     pub title: String,
     pub reason: String,
+    pub secrets: String,
+}
+
+impl RemovalNote {
+    fn text(&self) -> String {
+        let parts = [self.reason.as_str(), self.secrets.as_str()];
+        let said: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        said.join(" ")
+    }
 }
 
 pub struct Extras {
@@ -75,6 +84,8 @@ pub struct Extras {
     pub relinking: HashMap<String, u64>,
     pub relinks: u64,
     pub removal_notes: HashMap<String, RemovalNote>,
+    pub clearing: HashMap<String, u64>,
+    pub clearings: u64,
     pub official_busy: Vec<String>,
     pub removing: Vec<String>,
     pub copied: Option<(String, Instant)>,
@@ -115,6 +126,8 @@ impl Extras {
             relinking: HashMap::new(),
             relinks: 0,
             removal_notes: HashMap::new(),
+            clearing: HashMap::new(),
+            clearings: 0,
             official_busy: Vec::new(),
             removing: Vec::new(),
             copied: None,
@@ -833,7 +846,9 @@ fn removed_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         .extras
         .removal_notes
         .iter()
-        .filter(|(name, note)| note.removed && view.host.plugin_detail(name).is_none())
+        .filter(|(name, note)| {
+            note.removed && (!note.secrets.is_empty() || view.host.plugin_detail(name).is_none())
+        })
         .collect();
     notes.sort_by(|a, b| a.0.cmp(b.0));
     notes
@@ -844,7 +859,7 @@ fn removed_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                 id.clone(),
                 row(id, &p)
                     .title(format!("{} was removed", note.title))
-                    .description(note.reason.clone()),
+                    .description(note.text()),
             )
         })
         .collect()
@@ -964,7 +979,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     {
         blocks.push(tagged(
             "plugin-removal-note".into(),
-            intro(&p, &note.reason),
+            intro(&p, &note.text()),
         ));
     }
     let mut top: Vec<AnyElement> = Vec::new();

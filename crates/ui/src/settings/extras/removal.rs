@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::time::Duration;
 
 use futures::future::{Either, select};
@@ -23,7 +24,14 @@ pub(super) fn remove_plugin(
     let official = detail.official;
     let title = detail.title.clone();
     let consent = telemetry::counts::consent_in_scope();
-    view.extras.removal_notes.remove(&name);
+    if let Entry::Occupied(mut noted) = view.extras.removal_notes.entry(name.clone()) {
+        let note = noted.get_mut();
+        note.removed = true;
+        note.reason.clear();
+        if note.secrets.is_empty() {
+            noted.remove();
+        }
+    }
     let confirmed = view.host.plugin_removal_identity(&name);
     let answer = view
         .host
@@ -77,23 +85,23 @@ pub(super) fn remove_plugin(
                     view.extras.official_failures.remove(&name);
                 }
                 (false, Some(reason)) => {
-                    view.extras.removal_notes.insert(
-                        name.clone(),
-                        RemovalNote {
-                            removed: removal.removed,
-                            title: title.clone(),
-                            reason,
-                        },
-                    );
+                    let note = user_note(&mut view.extras, &name, &title);
+                    note.removed = removal.removed;
+                    note.reason = reason;
                 }
                 (false, None) => {}
             }
             cx.notify();
-            removal.secrets
+            removal.secrets.map(|secrets| {
+                view.extras.clearings += 1;
+                let clearing = view.extras.clearings;
+                view.extras.clearing.insert(name.clone(), clearing);
+                (secrets, clearing)
+            })
         }) else {
             return;
         };
-        let Some(secrets) = secrets else {
+        let Some((secrets, clearing)) = secrets else {
             return;
         };
         let SecretsLeft {
@@ -109,7 +117,9 @@ pub(super) fn remove_plugin(
             Some(answer) => answer,
             None => {
                 let _ = this.update(cx, |view, cx| {
-                    if view.host.plugin_detail(&name).is_none() {
+                    if view.extras.clearing.get(&name) == Some(&clearing)
+                        && (!official || view.host.plugin_detail(&name).is_none())
+                    {
                         say(&mut view.extras, owner, &meanwhile);
                         cx.notify();
                     }
@@ -119,6 +129,9 @@ pub(super) fn remove_plugin(
         };
         let answer = answer.unwrap_or_else(|_| Some(meanwhile.clone()));
         let _ = this.update(cx, |view, cx| {
+            if view.extras.clearing.get(&name) != Some(&clearing) {
+                return;
+            }
             unsay(&mut view.extras, owner, &meanwhile);
             if let Some(left) = answer {
                 say(&mut view.extras, owner, &left);
@@ -136,21 +149,29 @@ struct NoteOwner<'a> {
     title: &'a str,
 }
 
+fn user_note<'a>(extras: &'a mut Extras, name: &str, title: &str) -> &'a mut RemovalNote {
+    let note = extras
+        .removal_notes
+        .entry(name.to_owned())
+        .or_insert_with(|| RemovalNote {
+            removed: true,
+            title: String::new(),
+            reason: String::new(),
+            secrets: String::new(),
+        });
+    title.clone_into(&mut note.title);
+    note
+}
+
 fn say(extras: &mut Extras, owner: NoteOwner, text: &str) {
-    let name = owner.name.to_owned();
-    let note = if owner.official {
-        extras.official_failures.entry(name).or_default()
-    } else {
-        let kept = extras
-            .removal_notes
-            .entry(name)
-            .or_insert_with(|| RemovalNote {
-                removed: true,
-                title: owner.title.to_owned(),
-                reason: String::new(),
-            });
-        &mut kept.reason
-    };
+    if !owner.official {
+        text.clone_into(&mut user_note(extras, owner.name, owner.title).secrets);
+        return;
+    }
+    let note = extras
+        .official_failures
+        .entry(owner.name.to_owned())
+        .or_default();
     if !note.is_empty() {
         note.push(' ');
     }
@@ -158,13 +179,16 @@ fn say(extras: &mut Extras, owner: NoteOwner, text: &str) {
 }
 
 fn unsay(extras: &mut Extras, owner: NoteOwner, text: &str) {
-    let note = if owner.official {
-        extras.official_failures.get_mut(owner.name)
-    } else {
-        let kept = extras.removal_notes.get_mut(owner.name);
-        kept.map(|kept| &mut kept.reason)
-    };
-    let Some(note) = note else {
+    if !owner.official {
+        if let Some(note) = extras.removal_notes.get_mut(owner.name) {
+            note.secrets.clear();
+            if note.reason.is_empty() {
+                extras.removal_notes.remove(owner.name);
+            }
+        }
+        return;
+    }
+    let Some(note) = extras.official_failures.get_mut(owner.name) else {
         return;
     };
     let Some(kept) = note.strip_suffix(text) else {
@@ -172,13 +196,8 @@ fn unsay(extras: &mut Extras, owner: NoteOwner, text: &str) {
     };
     let kept = kept.trim_end().len();
     note.truncate(kept);
-    if !note.is_empty() {
-        return;
-    }
-    if owner.official {
+    if note.is_empty() {
         extras.official_failures.remove(owner.name);
-    } else {
-        extras.removal_notes.remove(owner.name);
     }
 }
 

@@ -1080,6 +1080,8 @@ Go back to `imputnet/helium` once it tags a 160 release. What changed, and what 
   `WebLocalFrame`.
 - **Wayland.** The buffer records whether it was attached with explicit sync; a hosted page records it only for a frame
   it doesn't discard. Borderless windows stay off Chromium's new `OnFrameTypeChanged` path.
+- **Lost zygote.** 160 no longer writes a crash report when it can't reach a zygote. `chromium-linux-lost-zygote-report-waits`
+  used to delay that report and now adds it, so a browser that keeps running still reports the loss after 10 seconds.
 - **Linux typing.** 160 composes dead keys and Compose sequences itself (`xkb_composer_`), which adds two inserts to the
   Wayland text tracker and a preedit copy to the GTK context. `chromium-linux-ime-password-copies` now sends every insert
   through `TrackInsertedText`, which masks a password field's text, and wipes the new copies. A patch can't see a call that

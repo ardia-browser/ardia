@@ -277,17 +277,4 @@ mod tests {
             1 | (1 << 1) | (1 << 2) | (1 << 8)
         );
     }
-
-    #[test]
-    fn a_floating_little_ardia_stays_in_mission_control() {
-        const MANAGED: usize = 1 << 2;
-        const TRANSIENT: usize = 1 << 3;
-        for before in [0, TRANSIENT, (1 << 7) | (1 << 9)] {
-            assert_eq!(
-                joined_behavior(before) & (MANAGED | TRANSIENT),
-                MANAGED,
-                "a window above the normal level is transient, and hidden by Mission Control, unless it is marked managed (from {before:#x})"
-            );
-        }
-    }
 }

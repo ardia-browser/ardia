@@ -11,7 +11,7 @@ pub use docked_sidebar::FloatMorph;
 pub use page_corners::RoundEach;
 
 use crate::content::held_viewport::HeldPageSpans;
-use crate::window::caption_buttons::WindowFrame;
+use crate::window::caption_buttons::{Spot, WindowFrame};
 use ardia_state::model::EffectiveLayout;
 use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
 
@@ -287,14 +287,14 @@ fn resting_peek(
     Rect::new(x, inset, sidebar_width, height - 2.0 * inset)
 }
 
-fn wants_corner(spot: crate::window::caption_buttons::Spot, frame: WindowFrame) -> bool {
+fn wants_corner(spot: Spot, frame: WindowFrame) -> bool {
     let platform = crate::window::caption_buttons::platform();
     crate::window::caption_buttons::wants_corner(platform, spot, frame)
 }
 
-pub fn caption_row_height(arc: bool, frame: WindowFrame) -> f32 {
-    use crate::window::caption_buttons::{CAPTION_ROW_HEIGHT, Spot, caption_row, platform};
-    if arc && caption_row(platform(), Spot::ArcSidebar, frame) {
+pub fn caption_row_height(spot: Spot, frame: WindowFrame) -> f32 {
+    use crate::window::caption_buttons::{CAPTION_ROW_HEIGHT, caption_row, platform};
+    if caption_row(platform(), spot, frame) {
         CAPTION_ROW_HEIGHT
     } else {
         0.0
@@ -393,7 +393,12 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         full_screen: input.full_screen,
         titled_by_desktop: input.titled_by_desktop,
     };
-    let caption_row = caption_row_height(arc, window_frame);
+    let sidebar_spot = if arc {
+        Spot::arc(input.trailing, sidebar_field, sidebar_width, window_frame)
+    } else {
+        Spot::DiaSidebar
+    };
+    let caption_row = caption_row_height(sidebar_spot, window_frame);
     let header = if arc {
         sidebar::HEADER + caption_row
     } else {
@@ -450,11 +455,11 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             controls: strip_spot,
             caption_corner: wants_corner(
                 if strip.is_some() {
-                    crate::window::caption_buttons::Spot::Strip
+                    Spot::Strip
                 } else if arc {
-                    crate::window::caption_buttons::Spot::Bare
+                    Spot::Bare
                 } else {
-                    crate::window::caption_buttons::Spot::BareToolbar
+                    Spot::BareToolbar
                 },
                 window_frame,
             )
@@ -524,11 +529,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             *spot,
             width,
             sidebar_width,
-            if arc {
-                crate::window::caption_buttons::Spot::ArcSidebar
-            } else {
-                crate::window::caption_buttons::Spot::DiaSidebar
-            },
+            sidebar_spot,
             window_frame,
         )
     });
@@ -559,10 +560,9 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         controls: on_screen_spot,
         caption_corner: wants_corner(
             match on_screen_spot {
-                None if arc => crate::window::caption_buttons::Spot::Bare,
-                None => crate::window::caption_buttons::Spot::BareToolbar,
-                Some(_) if arc => crate::window::caption_buttons::Spot::ArcSidebar,
-                Some(_) => crate::window::caption_buttons::Spot::DiaSidebar,
+                None if arc => Spot::Bare,
+                None => Spot::BareToolbar,
+                Some(_) => sidebar_spot,
             },
             window_frame,
         )

@@ -18,6 +18,10 @@ use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
 use crate::window::place_at::PlaceAt;
 
+pub mod round_row;
+mod spot;
+pub use spot::Spot;
+
 pub const BUTTON: f32 = 16.0;
 pub const PITCH: f32 = 18.0;
 pub const GLYPH: f32 = 10.0;
@@ -249,46 +253,6 @@ fn lights(shown: &[Control]) -> bool {
     shown.first().is_some_and(|control| control.is_light())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spot {
-    ArcSidebar,
-    DiaSidebar,
-    Strip,
-    Bare,
-    BareToolbar,
-}
-
-impl Spot {
-    pub fn of(layout: &crate::window::layout::ChromeLayout) -> Spot {
-        use ardia_state::model::EffectiveLayout;
-        if layout.strip.is_some() {
-            Spot::Strip
-        } else if layout.controls.is_none() {
-            Self::without_tabs(layout)
-        } else if layout.layout == EffectiveLayout::ArcSidebar {
-            Spot::ArcSidebar
-        } else {
-            Spot::DiaSidebar
-        }
-    }
-
-    fn without_tabs(layout: &crate::window::layout::ChromeLayout) -> Spot {
-        if layout.layout == ardia_state::model::EffectiveLayout::ArcSidebar {
-            Spot::Bare
-        } else {
-            Spot::BareToolbar
-        }
-    }
-
-    fn sidebar(self) -> bool {
-        matches!(self, Spot::ArcSidebar | Spot::DiaSidebar)
-    }
-
-    fn bare(self) -> bool {
-        matches!(self, Spot::Bare | Spot::BareToolbar)
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Placement {
     pub spot: Vec<Control>,
@@ -337,7 +301,7 @@ fn linux_placement(sides: Sides, spot: Spot) -> Placement {
     let mut menu_row = vec![Control::Menu];
     menu_row.extend(sides.trailing.iter().copied());
     match spot {
-        Spot::ArcSidebar => Placement {
+        Spot::ArcSidebar | Spot::RightArcSidebar | Spot::RightArcRow => Placement {
             spot: sides.leading,
             row_end: menu_row,
             caption_row: true,
@@ -372,7 +336,7 @@ fn trailing_placement(shown: Vec<Control>, spot: Spot) -> Placement {
                 Vec::new()
             },
             header_menu: header,
-            caption_row: spot == Spot::ArcSidebar,
+            caption_row: spot.arc_sidebar(),
             ..Placement::default()
         };
     }
@@ -391,6 +355,16 @@ fn trailing_placement(shown: Vec<Control>, spot: Spot) -> Placement {
         Spot::ArcSidebar => Placement {
             spot: menu_row(),
             caption_row: true,
+            ..Placement::default()
+        },
+        Spot::RightArcSidebar => Placement {
+            row_end: menu_row(),
+            caption_row: true,
+            ..Placement::default()
+        },
+        Spot::RightArcRow => Placement {
+            spot: vec![Control::Menu],
+            row_end: shown,
             ..Placement::default()
         },
         Spot::Bare => Placement::default(),
@@ -941,8 +915,8 @@ pub fn controls_on_screen(
         )
     };
     let row_end_inside = row_end == 0 || {
-        let m = caption_metrics_of(platform);
-        let first = row_end_first(first_light, sidebar_width, row_end);
+        let m = row_end_metrics(spot);
+        let first = row_end_first(first_light, sidebar_width, row_end, m);
         inside(
             first,
             [first[0] + (row_end - 1) as f32 * m.pitch, first[1]],
@@ -952,8 +926,20 @@ pub fn controls_on_screen(
     spot_inside && row_end_inside
 }
 
-pub fn row_end_first(first_light: [f32; 2], sidebar_width: f32, count: usize) -> [f32; 2] {
-    let m = caption_metrics_of(platform());
+fn row_end_metrics(spot: Spot) -> Metrics {
+    if spot == Spot::RightArcRow {
+        round_row::METRICS
+    } else {
+        caption_metrics_of(platform())
+    }
+}
+
+pub fn row_end_first(
+    first_light: [f32; 2],
+    sidebar_width: f32,
+    count: usize,
+    m: Metrics,
+) -> [f32; 2] {
     let sidebar_left = first_light[0] - ardia_theme::layout::lights::ARC_CENTER[0];
     let last = sidebar_left + sidebar_width - crate::sidebar::header::TOOLS_EDGE - m.button / 2.0;
     [
@@ -1334,17 +1320,21 @@ fn row_end_controls(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let m = caption_metrics_of(platform());
-    let first = row_end_first(first_light, c.layout.sidebar_width, shown.len());
+    let spot = Spot::of(c.layout);
+    let m = row_end_metrics(spot);
+    let first = row_end_first(first_light, c.layout.sidebar_width, shown.len(), m);
     shown
         .into_iter()
         .enumerate()
         .map(|(index, control)| {
             let center = [first[0] + index as f32 * m.pitch, first[1]];
+            let close = closes_the_browser_window(c);
             if control == Control::Menu {
                 menu_control(c, m, center, origin, window, cx)
+            } else if spot == Spot::RightArcRow {
+                round_row::button(control, center, c.p, close)
             } else {
-                caption_button(control, center, c.p, closes_the_browser_window(c))
+                caption_button(control, center, c.p, close)
             }
         })
         .collect()
@@ -1488,8 +1478,10 @@ mod tests {
         })
     }
 
-    const EVERY_SPOT: [Spot; 5] = [
+    const EVERY_SPOT: [Spot; 7] = [
         Spot::ArcSidebar,
+        Spot::RightArcSidebar,
+        Spot::RightArcRow,
         Spot::DiaSidebar,
         Spot::Strip,
         Spot::Bare,
@@ -1511,7 +1503,7 @@ mod tests {
         }
         for spot in EVERY_SPOT {
             let linux = placement(Platform::Linux, spot, false, WindowFrame::OWN);
-            let drawn: Vec<Control> = linux.spot.iter().chain(&linux.corner).copied().collect();
+            let drawn: Vec<Control> = [&linux.spot[..], &linux.row_end, &linux.corner].concat();
             let expected = if spot == Spot::Bare {
                 Vec::new()
             } else {
@@ -1659,8 +1651,10 @@ mod tests {
         set_style(WindowButtons::Native);
         set_desktop_layout(desktop(&[B::Close, B::Minimize], &[]));
         let case = "close,minimize:";
-        assert_placed(case, Spot::ArcSidebar, [&[Close, Minimize], &[Menu], &[]]);
-        assert!(placed(Spot::ArcSidebar).caption_row);
+        for spot in [Spot::ArcSidebar, Spot::RightArcSidebar] {
+            assert_placed(case, spot, [&[Close, Minimize], &[Menu], &[]]);
+            assert!(placed(spot).caption_row);
+        }
         for spot in [Spot::DiaSidebar, Spot::Strip] {
             assert_placed(case, spot, [&[Close, Minimize], &[], &[Menu]]);
         }
@@ -1697,6 +1691,16 @@ mod tests {
             Spot::ArcSidebar,
             [&[Menu, Close, Maximize, Minimize], &[], &[]],
         );
+        assert_placed(
+            case,
+            Spot::RightArcSidebar,
+            [&[], &[Menu, Close, Maximize, Minimize], &[]],
+        );
+        assert_placed(
+            case,
+            Spot::RightArcRow,
+            [&[Menu], &[Close, Maximize, Minimize], &[]],
+        );
         for spot in [Spot::DiaSidebar, Spot::Strip, Spot::BareToolbar] {
             assert_placed(case, spot, [&[], &[], &[Menu, Close, Maximize, Minimize]]);
         }
@@ -1715,11 +1719,9 @@ mod tests {
         set_style(WindowButtons::Native);
         set_desktop_layout(desktop(&[B::Close], &[B::Minimize, B::Maximize]));
         let case = "close:minimize,maximize";
-        assert_placed(
-            case,
-            Spot::ArcSidebar,
-            [&[Close], &[Menu, Minimize, Maximize], &[]],
-        );
+        for spot in [Spot::ArcSidebar, Spot::RightArcSidebar] {
+            assert_placed(case, spot, [&[Close], &[Menu, Minimize, Maximize], &[]]);
+        }
         for spot in [Spot::DiaSidebar, Spot::Strip] {
             assert_placed(case, spot, [&[Close], &[], &[Menu, Minimize, Maximize]]);
         }
@@ -1783,7 +1785,7 @@ mod tests {
                         control_center(lights::ARC_CENTER, leading - 1, WindowFrame::OWN);
                     let ends = placed(Spot::ArcSidebar).row_end.len();
                     assert_eq!(ends, trailing + 1, "{case}");
-                    let row_end = row_end_first(lights::ARC_CENTER, width, ends);
+                    let row_end = row_end_first(lights::ARC_CENTER, width, ends, m);
                     let row_end_right = row_end[0] + (ends - 1) as f32 * m.pitch + m.button / 2.0;
                     assert!(
                         arc_last[0] + m.button / 2.0 + 4.0 <= row_end[0] - m.button / 2.0,
@@ -1933,20 +1935,13 @@ mod tests {
         let _linux = Pinned::on(Platform::Linux);
         let menu_captions = vec![Menu, Minimize, Maximize, Close];
         let lights_set = vec![CloseLight, MinimizeLight, ZoomLight];
-        let spots = [
-            Spot::ArcSidebar,
-            Spot::DiaSidebar,
-            Spot::Strip,
-            Spot::Bare,
-            Spot::BareToolbar,
-        ];
         for style in [
             WindowButtons::Native,
             WindowButtons::TrafficLights,
             WindowButtons::Hidden,
         ] {
             set_style(style);
-            for spot in spots {
+            for spot in EVERY_SPOT {
                 assert_eq!(
                     placement(Platform::Mac, spot, false, WindowFrame::OWN),
                     Placement::default()
@@ -1969,12 +1964,23 @@ mod tests {
                     spot.bare()
                 );
                 let linux = placement(Platform::Linux, spot, false, WindowFrame::OWN);
-                let sidebar = matches!(spot, Spot::ArcSidebar | Spot::DiaSidebar);
+                let sidebar = spot.sidebar();
                 let case = format!("{style:?} {spot:?}");
                 match style {
                     WindowButtons::Native if spot == Spot::ArcSidebar => {
                         assert_eq!(linux.spot, menu_captions, "{case}");
+                        assert!(linux.row_end.is_empty(), "{case}");
                         assert!(linux.corner.is_empty() && linux.caption_row, "{case}");
+                    }
+                    WindowButtons::Native if spot == Spot::RightArcSidebar => {
+                        assert_eq!(linux.row_end, menu_captions, "{case}");
+                        assert!(linux.spot.is_empty(), "{case}");
+                        assert!(linux.corner.is_empty() && linux.caption_row, "{case}");
+                    }
+                    WindowButtons::Native if spot == Spot::RightArcRow => {
+                        assert_eq!(linux.spot, vec![Menu], "{case}");
+                        assert_eq!(linux.row_end, menu_captions[1..], "{case}");
+                        assert!(linux.corner.is_empty() && !linux.caption_row, "{case}");
                     }
                     WindowButtons::Native if spot == Spot::Bare => {
                         assert_eq!(linux, Placement::default(), "{case}");
@@ -1985,7 +1991,7 @@ mod tests {
                         assert!(!linux.caption_row, "{case}");
                     }
                     WindowButtons::TrafficLights => {
-                        assert_eq!(linux.caption_row, spot == Spot::ArcSidebar, "{case}");
+                        assert_eq!(linux.caption_row, spot.arc_sidebar(), "{case}");
                         let spot_lights = if spot.bare() {
                             Vec::new()
                         } else {
@@ -2021,7 +2027,10 @@ mod tests {
                 let keeps_toolbar_menu =
                     style == WindowButtons::Native && spot == Spot::BareToolbar;
                 assert_eq!(
-                    linux.header_menu || linux.spot.contains(&Menu) || linux.corner.contains(&Menu),
+                    linux.header_menu
+                        || [&linux.spot, &linux.row_end, &linux.corner]
+                            .iter()
+                            .any(|group| group.contains(&Menu)),
                     !spot.bare() || keeps_toolbar_menu,
                     "{case}: no floating menu when bare"
                 );
@@ -3001,13 +3010,7 @@ mod tests {
             full_screen: false,
             titled_by_desktop: true,
         };
-        for spot in [
-            Spot::ArcSidebar,
-            Spot::DiaSidebar,
-            Spot::Strip,
-            Spot::Bare,
-            Spot::BareToolbar,
-        ] {
+        for spot in EVERY_SPOT {
             for maximized in [false, true] {
                 set_style(WindowButtons::Hidden);
                 let hidden = placement(Platform::Linux, spot, maximized, WindowFrame::OWN);

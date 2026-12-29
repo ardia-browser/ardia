@@ -30,6 +30,13 @@ internal class PageMediaDocument<R : Any>(
         }
     }
 
+    private inner class Snapshot(
+        val committed: Boolean,
+        val main: R?,
+        val frames: Map<R, Frame>,
+        val documents: Map<String, R>,
+    )
+
     private val frames = mutableMapOf<R, Frame>()
     private val documents = mutableMapOf<String, R>()
     private val joins = PageMediaBudget.Joins<R>(perFrame = 2, perPage = MAX_FRAMES)
@@ -39,21 +46,52 @@ internal class PageMediaDocument<R : Any>(
     private var nextBatchAt = 0L
     private var committed = false
     private var closed = false
+    private var stashed: Snapshot? = null
 
     fun started() {
         if (closed) return
+        if (stashed == null && committed) {
+            stashed = Snapshot(committed, main, frames.toMap(), documents.toMap())
+        }
         clear()
         changed()
     }
 
     fun committed() {
         if (closed) return
+        stashed = null
         committed = true
         if (main == null && mainProbe == null) probeMain()
     }
 
+    fun stopped() {
+        if (closed || committed) return
+        val restored = stashed ?: return
+        stashed = null
+        clear()
+        committed = restored.committed
+        main = restored.main
+        frames.putAll(restored.frames)
+        documents.putAll(restored.documents)
+        for (frame in frames.values) {
+            frame.probe = null
+            frame.queued.clear()
+        }
+        val top = main
+        if (top != null) {
+            post(top, REFRESH)
+            for ((reply, frame) in frames) {
+                if (frame.admitted) post(reply, REFRESH)
+                else probeFrame(frame)
+            }
+        } else {
+            probeMain()
+        }
+    }
+
     fun close() {
         closed = true
+        stashed = null
         clear()
     }
 

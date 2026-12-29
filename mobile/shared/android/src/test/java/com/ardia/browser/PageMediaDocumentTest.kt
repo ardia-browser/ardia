@@ -24,6 +24,7 @@ class PageMediaDocumentTest {
         var shownTitle: String? = null
         val sound = PageSound<Any>({ _, _ -> }, { now }, {})
         val typedText = PageTypedText<Any>()
+        private var awaitingCommit = false
         val media = PageMediaPublisher<Any>(
             pageId = "page",
             isPrivate = false,
@@ -38,7 +39,6 @@ class PageMediaDocumentTest {
             emit = {},
             documentStarting = {
                 sound.reset()
-                typedText.reset()
             },
         )
         val document = PageMediaDocument<Any>(
@@ -66,8 +66,15 @@ class PageMediaDocumentTest {
         )
 
         fun start() {
+            awaitingCommit = true
             document.started()
             advance(1_001)
+        }
+
+        fun stop() {
+            if (!awaitingCommit) return
+            awaitingCommit = false
+            document.stopped()
         }
 
         fun advance(millis: Long = PageMediaDocument.BATCH_MILLIS) {
@@ -81,9 +88,21 @@ class PageMediaDocumentTest {
         }
 
         fun commit(top: Any) {
+            if (awaitingCommit) {
+                awaitingCommit = false
+                typedText.reset()
+            }
             document.committed()
             val nonce = evaluations.last()
             document.heard(top, true, "ardiaMediaDocument:main:$nonce")
+        }
+
+        fun sameDocumentHistoryUpdated() {
+            if (awaitingCommit) {
+                awaitingCommit = false
+                typedText.reset()
+            }
+            document.committed()
         }
 
         fun join(frame: Any, id: String) {
@@ -223,7 +242,95 @@ class PageMediaDocumentTest {
         browser.document.heard(top, true, "typedText:1")
         assertTrue(browser.typedText.hasTypedText)
         browser.start()
+        assertTrue(browser.typedText.hasTypedText)
+        browser.commit(Any())
         assertFalse(browser.typedText.hasTypedText)
+    }
+
+    @Test
+    fun stopBeforeCommitPreservesTypedTextAndRestoresMainAndIframeAdmission() {
+        val browser = Browser()
+        val top = Any()
+        val iframe = Any()
+        browser.start()
+        browser.commit(top)
+        browser.admitFrame(iframe)
+        browser.document.heard(top, true, "typedText:1")
+        browser.document.heard(iframe, false, "typedText:1")
+        browser.advance()
+        browser.proveFrame(iframe)
+        assertTrue(browser.typedText.hasTypedText)
+
+        browser.posted.clear()
+        browser.start()
+        assertTrue(browser.typedText.hasTypedText)
+        assertFalse(browser.document.admits(top))
+        assertFalse(browser.document.admits(iframe))
+
+        browser.start()
+        assertTrue(browser.typedText.hasTypedText)
+
+        browser.stop()
+        assertTrue(browser.typedText.hasTypedText)
+        assertTrue(browser.document.admits(top))
+        assertTrue(browser.document.admits(iframe))
+        assertTrue(browser.posted.contains(top to PageMediaDocument.REFRESH))
+        assertTrue(browser.posted.contains(iframe to PageMediaDocument.REFRESH))
+
+        browser.document.heard(top, true, "typedText:0")
+        assertTrue(browser.typedText.hasTypedText)
+        browser.document.heard(iframe, false, "typedText:0")
+        browser.advance()
+        browser.proveFrame(iframe)
+        assertFalse(browser.typedText.hasTypedText)
+
+        browser.document.heard(top, true, "typedText:1")
+        assertTrue(browser.typedText.hasTypedText)
+    }
+
+    @Test
+    fun crossDocumentCommitClearsDraftsAndDropsStashedFramesWhileSameDocumentPreservesThem() {
+        val browser = Browser()
+        val top = Any()
+        val iframe = Any()
+        val next = Any()
+        browser.start()
+        browser.commit(top)
+        browser.admitFrame(iframe)
+        browser.document.heard(top, true, "typedText:1")
+        assertTrue(browser.typedText.hasTypedText)
+
+        browser.sameDocumentHistoryUpdated()
+        assertTrue(browser.typedText.hasTypedText)
+        assertTrue(browser.document.admits(top))
+        assertTrue(browser.document.admits(iframe))
+
+        browser.start()
+        assertTrue(browser.typedText.hasTypedText)
+        browser.commit(next)
+        assertFalse(browser.typedText.hasTypedText)
+        assertFalse(browser.document.admits(top))
+        assertFalse(browser.document.admits(iframe))
+        browser.document.stopped()
+        assertFalse(browser.document.admits(top))
+        assertFalse(browser.document.admits(iframe))
+        browser.document.heard(top, true, "typedText:1")
+        assertFalse(browser.typedText.hasTypedText)
+    }
+
+    @Test
+    fun stopBeforeCommitReprobesMainWhenPreviousDocumentHadNotAnsweredYet() {
+        val browser = Browser()
+        val top = Any()
+        browser.start()
+        browser.document.committed()
+        val beforeStopEvaluations = browser.evaluations.size
+        browser.start()
+        browser.stop()
+        assertTrue(browser.evaluations.size > beforeStopEvaluations)
+        val nonce = browser.evaluations.last()
+        browser.document.heard(top, true, "ardiaMediaDocument:main:$nonce")
+        assertTrue(browser.document.admits(top))
     }
 
     @Test

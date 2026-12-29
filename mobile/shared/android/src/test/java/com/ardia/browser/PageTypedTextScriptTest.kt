@@ -136,19 +136,16 @@ fireDoc("input", { target: editor, isTrusted: true });
 seen.editableCleared = posted[posted.length - 1];
 
 const formA = makeForm();
-const formB = makeForm();
 const fieldA = formA.add(makeInput("text"));
-const fieldB = formB.add(makeTextarea());
 fieldA.value = "search query";
 fireDoc("input", { target: fieldA, isTrusted: true });
-fieldB.value = "other draft";
-fireDoc("input", { target: fieldB, isTrusted: true });
 fireDoc("submit", { target: formA, isTrusted: true, defaultPrevented: false });
 flushTimers();
-seen.submitKeepsOtherForm = posted[posted.length - 1];
-fireDoc("submit", { target: formB, isTrusted: true, defaultPrevented: false });
+seen.unpreventedSubmitKeepsPopulatedField = posted[posted.length - 1];
+fieldA.value = "";
+fireDoc("submit", { target: formA, isTrusted: true, defaultPrevented: false });
 flushTimers();
-seen.submitClearsLastForm = posted[posted.length - 1];
+seen.submitClearedFieldMarksClean = posted[posted.length - 1];
 
 const spaForm = makeForm();
 const spaField = spaForm.add(makeInput("text"));
@@ -187,6 +184,19 @@ fieldC.value = "";
 flushTimers();
 seen.resetCleared = posted[posted.length - 1];
 
+const formResetEditable = makeForm();
+const editableReset = formResetEditable.add(makeEditable("Original"));
+fireDoc("focusin", { target: editableReset, isTrusted: true });
+editableReset.textContent = "edited draft";
+fireDoc("input", { target: editableReset, isTrusted: true });
+fireDoc("reset", { target: formResetEditable, isTrusted: true, defaultPrevented: false });
+flushTimers();
+seen.allowedResetKeepsUntouchedEditable = posted[posted.length - 1];
+fireDoc("reset", { target: formResetEditable, isTrusted: true, defaultPrevented: false });
+editableReset.textContent = "Original";
+flushTimers();
+seen.allowedResetRestoredEditableClears = posted[posted.length - 1];
+
 const formD = makeForm();
 const editableD = formD.add(makeEditable(""));
 fireDoc("focusin", { target: editableD, isTrusted: true });
@@ -197,6 +207,70 @@ flushTimers();
 seen.preventedResetKeepsEditable = posted[posted.length - 1];
 editableD.textContent = "";
 fireDoc("input", { target: editableD, isTrusted: true });
+
+const preDisabled = makeInput("text", "blocked", "");
+preDisabled.disabled = true;
+const countBeforeLocked = posted.length;
+fireDoc("input", { target: preDisabled, isTrusted: true });
+const preReadOnly = makeTextarea("blocked", "");
+preReadOnly.readOnly = true;
+fireDoc("input", { target: preReadOnly, isTrusted: true });
+seen.preLockedIgnored = posted.length === countBeforeLocked;
+
+const trackedInput = makeInput("text");
+trackedInput.value = "saving";
+fireDoc("input", { target: trackedInput, isTrusted: true });
+trackedInput.disabled = true;
+fireDoc("focusout", { target: trackedInput, isTrusted: true });
+seen.disabledTrackedStaysDirty = posted[posted.length - 1];
+trackedInput.disabled = false;
+trackedInput.readOnly = true;
+tell("${PageMediaDocument.REFRESH}");
+seen.readOnlyTrackedStaysDirty = posted[posted.length - 1];
+trackedInput.readOnly = false;
+tell("${PageMediaDocument.REFRESH}");
+seen.reenabledTrackedStaysDirty = posted[posted.length - 1];
+trackedInput.value = "";
+fireDoc("input", { target: trackedInput, isTrusted: true });
+seen.reenabledRevertedClears = posted[posted.length - 1];
+
+const lockedEditable = makeEditable("Base");
+fireDoc("focusin", { target: lockedEditable, isTrusted: true });
+lockedEditable.textContent = "Base modified";
+fireDoc("input", { target: lockedEditable, isTrusted: true });
+lockedEditable.isContentEditable = false;
+fireDoc("focusout", { target: lockedEditable, isTrusted: true });
+seen.lockedEditableStaysDirty = posted[posted.length - 1];
+lockedEditable.textContent = "Base";
+fireDoc("focusout", { target: lockedEditable, isTrusted: true });
+seen.lockedEditableRevertedClears = posted[posted.length - 1];
+
+const disabledGroup = { nodeType: 1, tagName: "OPTGROUP", disabled: true };
+const optGroupDisabled = { selected: false, defaultSelected: false, disabled: false, parentElement: disabledGroup };
+const optDisabled = { selected: false, defaultSelected: false, disabled: true };
+const optImplicitDefault = { selected: true, defaultSelected: false, disabled: false };
+const optOther = { selected: false, defaultSelected: false, disabled: false };
+const implicitForm = makeForm();
+const implicitSelect = implicitForm.add({
+  nodeType: 1, tagName: "SELECT", disabled: false, multiple: false, size: 1, isConnected: true,
+  options: [optGroupDisabled, optDisabled, optImplicitDefault, optOther],
+});
+optImplicitDefault.selected = false;
+optOther.selected = true;
+fireDoc("change", { target: implicitSelect, isTrusted: true });
+seen.implicitSelectDirty = posted[posted.length - 1];
+optOther.selected = false;
+optImplicitDefault.selected = true;
+fireDoc("change", { target: implicitSelect, isTrusted: true });
+seen.implicitSelectReverted = posted[posted.length - 1];
+optImplicitDefault.selected = false;
+optOther.selected = true;
+fireDoc("change", { target: implicitSelect, isTrusted: true });
+fireDoc("reset", { target: implicitForm, isTrusted: true, defaultPrevented: false });
+optOther.selected = false;
+optImplicitDefault.selected = true;
+flushTimers();
+seen.implicitSelectReset = posted[posted.length - 1];
 
 const chat = makeTextarea();
 chat.value = "sending via enter";
@@ -220,6 +294,23 @@ fireWin("pageshow", { persisted: true });
 seen.pageshowPersistedRestores = posted[posted.length - 1];
 fireWin("pagehide", { persisted: false });
 seen.pagehideNonPersistedClears = posted[posted.length - 1];
+
+const overflowFields = [];
+for (let i = 0; i < 257; i++) {
+  const f = makeInput("text", "v" + i, "");
+  overflowFields.push(f);
+  fireDoc("input", { target: f, isTrusted: true });
+}
+for (let i = 0; i < 256; i++) {
+  overflowFields[i].value = "";
+  fireDoc("input", { target: overflowFields[i], isTrusted: true });
+}
+seen.overflowStaysDirtyAfterFirst256Clear = posted[posted.length - 1];
+fireWin("pagehide", { persisted: false });
+seen.overflowClearedByNonPersistedPagehide = posted[posted.length - 1];
+fireWin("pageshow", { persisted: true });
+seen.overflowDoesNotReassertAfterUnload = posted[posted.length - 1];
+
 seen.onlyBooleansPosted = posted.every((entry) => entry === "typedText:1" || entry === "typedText:0");
 console.log(JSON.stringify(seen));
 """.trimIndent()
@@ -270,16 +361,35 @@ console.log(JSON.stringify(seen));
 
     @Test
     fun submitResetAndEnterClearReevaluateRemainingDirtyFields() {
-        assertEquals("typedText:1", seen.getString("submitKeepsOtherForm"))
-        assertEquals("typedText:0", seen.getString("submitClearsLastForm"))
+        assertEquals("typedText:1", seen.getString("unpreventedSubmitKeepsPopulatedField"))
+        assertEquals("typedText:0", seen.getString("submitClearedFieldMarksClean"))
         assertEquals("typedText:1", seen.getString("preventedSubmitKeepsText"))
         assertEquals("typedText:0", seen.getString("preventedSubmitClearedField"))
         assertEquals("typedText:0", seen.getString("preventedSubmitRemovedField"))
         assertEquals("typedText:0", seen.getString("resetCleared"))
+        assertEquals("typedText:1", seen.getString("allowedResetKeepsUntouchedEditable"))
+        assertEquals("typedText:0", seen.getString("allowedResetRestoredEditableClears"))
         assertEquals("typedText:1", seen.getString("preventedResetKeepsEditable"))
         assertEquals("typedText:1", seen.getString("refreshReasserts"))
         assertTrue(seen.getBoolean("repeatEnterIgnored"))
         assertEquals("typedText:0", seen.getString("enterClearReevaluated"))
+    }
+
+    @Test
+    fun disabledReadOnlyImplicitSelectAndTrackedFieldOverflowPreserveProtection() {
+        assertTrue(seen.getBoolean("preLockedIgnored"))
+        assertEquals("typedText:1", seen.getString("disabledTrackedStaysDirty"))
+        assertEquals("typedText:1", seen.getString("readOnlyTrackedStaysDirty"))
+        assertEquals("typedText:1", seen.getString("reenabledTrackedStaysDirty"))
+        assertEquals("typedText:0", seen.getString("reenabledRevertedClears"))
+        assertEquals("typedText:1", seen.getString("lockedEditableStaysDirty"))
+        assertEquals("typedText:0", seen.getString("lockedEditableRevertedClears"))
+        assertEquals("typedText:1", seen.getString("implicitSelectDirty"))
+        assertEquals("typedText:0", seen.getString("implicitSelectReverted"))
+        assertEquals("typedText:0", seen.getString("implicitSelectReset"))
+        assertEquals("typedText:1", seen.getString("overflowStaysDirtyAfterFirst256Clear"))
+        assertEquals("typedText:0", seen.getString("overflowClearedByNonPersistedPagehide"))
+        assertEquals("typedText:0", seen.getString("overflowDoesNotReassertAfterUnload"))
     }
 
     @Test

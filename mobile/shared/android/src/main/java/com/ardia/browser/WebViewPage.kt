@@ -119,10 +119,10 @@ internal class WebViewPage(
     internal var webViewFactory: ((android.content.Context) -> WebView)? = null
     private val blobs = PageBlobs({ mainHandler.post(it) })
     private var mediaDocument: PageMediaDocument<JavaScriptReplyProxy>? = null
+    private var awaitingDocumentCommit = false
     private fun isCurrentMediaFrame(reply: JavaScriptReplyProxy): Boolean = mediaDocument?.admits(reply) == true
     internal val media = PageMedia(id, isPrivate, mainHandler, engine::mediaHeard, engine::mediaEvent, engine::mediaKeepsPlaying, ::isCurrentMediaFrame) {
         sound.reset()
-        typedText.reset()
         engine.mediaDocumentStarted(this@WebViewPage.id)
     }
     private val sound = PageSound<JavaScriptReplyProxy>(
@@ -432,7 +432,17 @@ internal class WebViewPage(
         }
     }
 
+    private fun commitPendingDocument() {
+        if (!awaitingDocumentCommit) return
+        awaitingDocumentCommit = false
+        typedText.reset()
+    }
+
     private fun finishStoppedNavigation() {
+        if (awaitingDocumentCommit) {
+            awaitingDocumentCommit = false
+            mediaDocument?.stopped()
+        }
         val committedUrl = lastCommittedUrl
         if (committedUrl != null && committedUrl != mutableState.value.url) {
             filterPageUrl = committedUrl
@@ -995,6 +1005,7 @@ internal class WebViewPage(
         launchGate.cancel()
         coverNavigation.reset()
         appLinks.reset()
+        awaitingDocumentCommit = false
         mediaDocument?.close()
         mediaDocument = null
         media.ended()
@@ -1128,8 +1139,8 @@ internal class WebViewPage(
         coverNavigation.legacyPageStarted(url)
         logins.navigated()
         logins.documentStarted()
+        awaitingDocumentCommit = true
         mediaDocument?.started()
-        typedText.reset()
         viewMoved()
         filterPageUrl = url
         reportsContent = false
@@ -1230,6 +1241,7 @@ internal class WebViewPage(
 
     internal fun pageCommitVisible(web: WebView) {
         if (web !== webView) return
+        commitPendingDocument()
         visibleDocument = startedDocuments
         logins.commitVisible(web)
         update { it.copy(visibleCommits = it.visibleCommits + 1) }
@@ -1243,6 +1255,7 @@ internal class WebViewPage(
         if (web !== webView) return
         coverNavigation.legacyHistoryUpdated(url, isReload)
         appLinks.committed(url, isReload)
+        commitPendingDocument()
         mediaDocument?.committed()
         processRecovery.pageCommitted(PageHost.key(url))
         viewMoved()

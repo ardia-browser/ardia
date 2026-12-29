@@ -43,17 +43,18 @@ class PageTypedTextTest {
     }
 
     @Test
-    fun framesBeyondTheCapAreNotKept() {
-        for (index in 0 until PageTypedText.MOST_FRAMES + 10) typedText.heard("typedText:1", "frame$index", isMainFrame = false)
+    fun framesBeyondTheCapPreserveProtectionUntilReset() {
+        for (index in 0 until PageTypedText.MOST_FRAMES + 1) typedText.heard("typedText:1", "frame$index", isMainFrame = false)
         for (index in 0 until PageTypedText.MOST_FRAMES) typedText.heard("typedText:0", "frame$index", isMainFrame = false)
-        assertFalse(typedText.hasTypedText)
-        typedText.heard("typedText:1", "frame${PageTypedText.MOST_FRAMES + 3}", isMainFrame = false)
         assertTrue(typedText.hasTypedText)
+        typedText.reset()
+        assertFalse(typedText.hasTypedText)
+        assertEquals(2, changes)
     }
 
     @Test
     fun mainFrameDirtyStateIsNeverBlockedOrDisplacedBySubframeCap() {
-        for (index in 0 until PageTypedText.MOST_FRAMES + 5) typedText.heard("typedText:1", "frame$index", isMainFrame = false)
+        for (index in 0 until PageTypedText.MOST_FRAMES) typedText.heard("typedText:1", "frame$index", isMainFrame = false)
         typedText.heard("typedText:1", "top", isMainFrame = true)
         for (index in 0 until PageTypedText.MOST_FRAMES) typedText.heard("typedText:0", "frame$index", isMainFrame = false)
         assertTrue(typedText.hasTypedText)

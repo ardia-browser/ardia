@@ -69,7 +69,7 @@ import WebKit
 
   @Test func `main frame dirty lane is never blocked or displaced by subframe cap`() {
     var tracker = TypedTextTracker()
-    for index in 0..<(TypedTextTracker.maxFrames + 5) {
+    for index in 0..<TypedTextTracker.maxFrames {
       let token = String(format: "%032x", index)
       _ = tracker.apply(.state(frame: token, isDirty: true), isMainFrame: false)
     }
@@ -87,6 +87,25 @@ import WebKit
     #expect(tracker.hasTypedText)
     let mainOff = tracker.apply(.state(frame: Self.frameA, isDirty: false), isMainFrame: true)
     #expect(mainOff)
+    #expect(!tracker.hasTypedText)
+  }
+
+  @Test func `subframe cap overflow stays protected after tracked subframes clear until reset`() {
+    var tracker = TypedTextTracker()
+    for index in 0..<(TypedTextTracker.maxFrames + 1) {
+      let token = String(format: "%032x", index)
+      _ = tracker.apply(.state(frame: token, isDirty: true), isMainFrame: false)
+    }
+    #expect(tracker.dirtySubframeCount == TypedTextTracker.maxFrames)
+    for index in 0..<TypedTextTracker.maxFrames {
+      let token = String(format: "%032x", index)
+      let subOff = tracker.apply(.state(frame: token, isDirty: false), isMainFrame: false)
+      #expect(!subOff)
+    }
+    #expect(tracker.dirtySubframeCount == 0)
+    #expect(tracker.hasTypedText)
+    let cleared = tracker.reset()
+    #expect(cleared)
     #expect(!tracker.hasTypedText)
   }
 }
@@ -237,23 +256,20 @@ import WebKit
     #expect(!context.evaluateScript("afterRevert").toBool())
   }
 
-  @Test func `form submit reset and pagehide clear dirty state cleanly`() throws {
+  @Test func `form submit reset and pagehide handle dirty state cleanly`() throws {
     let context = try context()
     context.evaluateScript("""
       var formA = makeForm();
-      var formB = makeForm();
       var fieldA = formA.add(makeInput('search', '', ''));
-      var fieldB = formB.add(makeTextarea('', ''));
       fieldA.value = 'query';
       fireDoc('input', { target: fieldA, isTrusted: true });
-      fieldB.value = 'unsaved comment';
-      fireDoc('input', { target: fieldB, isTrusted: true });
       fireDoc('submit', { target: formA, isTrusted: true, defaultPrevented: false });
       flushTimers();
-      var afterSubmitA = posted[posted.length - 1].dirty;
-      fireDoc('submit', { target: formB, isTrusted: true, defaultPrevented: false });
+      var afterUnpreventedPopulatedSubmit = posted[posted.length - 1].dirty;
+      fieldA.value = '';
+      fireDoc('submit', { target: formA, isTrusted: true, defaultPrevented: false });
       flushTimers();
-      var afterSubmitB = posted[posted.length - 1].dirty;
+      var afterSubmitClearedField = posted[posted.length - 1].dirty;
 
       var formC = makeForm();
       var fieldC = formC.add(makeInput('text', '', ''));
@@ -265,15 +281,28 @@ import WebKit
       var afterReset = posted[posted.length - 1].dirty;
 
       var formD = makeForm();
-      var editableD = formD.add(makeEditable(''));
+      var editableD = formD.add(makeEditable('Original'));
       fireDoc('focusin', { target: editableD, isTrusted: true });
       editableD.textContent = 'kept draft';
       fireDoc('input', { target: editableD, isTrusted: true });
-      fireDoc('reset', { target: formD, isTrusted: true, defaultPrevented: true });
+      fireDoc('reset', { target: formD, isTrusted: true, defaultPrevented: false });
+      flushTimers();
+      var afterAllowedResetUntouchedEditable = posted[posted.length - 1].dirty;
+      fireDoc('reset', { target: formD, isTrusted: true, defaultPrevented: false });
+      editableD.textContent = 'Original';
+      flushTimers();
+      var afterAllowedResetRestoredEditable = posted[posted.length - 1].dirty;
+
+      var formE = makeForm();
+      var editableE = formE.add(makeEditable(''));
+      fireDoc('focusin', { target: editableE, isTrusted: true });
+      editableE.textContent = 'kept on prevented reset';
+      fireDoc('input', { target: editableE, isTrusted: true });
+      fireDoc('reset', { target: formE, isTrusted: true, defaultPrevented: true });
       flushTimers();
       var afterPreventedReset = posted[posted.length - 1].dirty;
-      editableD.textContent = '';
-      fireDoc('input', { target: editableD, isTrusted: true });
+      editableE.textContent = '';
+      fireDoc('input', { target: editableE, isTrusted: true });
 
       var repeatField = makeInput('text', '', '');
       repeatField.value = 'chat';
@@ -295,9 +324,11 @@ import WebKit
       var afterUnload = posted[posted.length - 1].dirty;
       """)
     #expect(context.exception == nil)
-    #expect(context.evaluateScript("afterSubmitA").toBool())
-    #expect(!context.evaluateScript("afterSubmitB").toBool())
+    #expect(context.evaluateScript("afterUnpreventedPopulatedSubmit").toBool())
+    #expect(!context.evaluateScript("afterSubmitClearedField").toBool())
     #expect(!context.evaluateScript("afterReset").toBool())
+    #expect(context.evaluateScript("afterAllowedResetUntouchedEditable").toBool())
+    #expect(!context.evaluateScript("afterAllowedResetRestoredEditable").toBool())
     #expect(context.evaluateScript("afterPreventedReset").toBool())
     #expect(context.evaluateScript("timersBeforeRepeat === timersAfterRepeat").toBool())
     #expect(!context.evaluateScript("afterHide").toBool())
@@ -305,7 +336,7 @@ import WebKit
     #expect(!context.evaluateScript("afterUnload").toBool())
   }
 
-  @Test func `deferred submit honors defaultPrevented and reevaluates cleared or removed fields`() throws {
+  @Test func `deferred submit keeps populated drafts and clears when fields clear remove or pagehide`() throws {
     let context = try context()
     context.evaluateScript("""
       var form = makeForm();
@@ -336,19 +367,137 @@ import WebKit
       flushTimers();
       var afterPreventedRemove = posted[posted.length - 1].dirty;
 
-      var normalForm = makeForm();
-      var normalField = normalForm.add(makeInput('text', '', ''));
-      normalField.value = 'submitted';
-      fireDoc('input', { target: normalField, isTrusted: true });
-      fireDoc('submit', { target: normalForm, isTrusted: true, defaultPrevented: false });
+      var targetBlankForm = makeForm();
+      var targetBlankField = targetBlankForm.add(makeInput('text', '', ''));
+      targetBlankField.value = 'submitted elsewhere';
+      fireDoc('input', { target: targetBlankField, isTrusted: true });
+      fireDoc('submit', { target: targetBlankForm, isTrusted: true, defaultPrevented: false });
       flushTimers();
-      var afterNormalSubmit = posted[posted.length - 1].dirty;
+      var afterUnpreventedSubmit = posted[posted.length - 1].dirty;
+      fireWin('pagehide', { persisted: false });
+      var afterSubmitPagehide = posted[posted.length - 1].dirty;
       """)
     #expect(context.exception == nil)
     #expect(context.evaluateScript("afterPreventedKeep").toBool())
     #expect(!context.evaluateScript("afterPreventedClear").toBool())
     #expect(!context.evaluateScript("afterPreventedRemove").toBool())
-    #expect(!context.evaluateScript("afterNormalSubmit").toBool())
+    #expect(context.evaluateScript("afterUnpreventedSubmit").toBool())
+    #expect(!context.evaluateScript("afterSubmitPagehide").toBool())
+  }
+
+  @Test func `disabling or setting readOnly on tracked drafts preserves protection until reverted`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var preDisabled = makeInput('text', 'ignored', '');
+      preDisabled.disabled = true;
+      fireDoc('input', { target: preDisabled, isTrusted: true });
+      var preReadOnly = makeTextarea('ignored', '');
+      preReadOnly.readOnly = true;
+      fireDoc('input', { target: preReadOnly, isTrusted: true });
+      var ignoredCount = posted.length;
+
+      var input = makeInput('text', '', '');
+      input.value = 'saving draft';
+      fireDoc('input', { target: input, isTrusted: true });
+      input.disabled = true;
+      fireDoc('focusout', { target: input, isTrusted: true });
+      var afterDisabled = posted[posted.length - 1].dirty;
+      input.disabled = false;
+      input.readOnly = true;
+      fireDoc('visibilitychange', { target: document, isTrusted: true });
+      var afterReadOnly = posted[posted.length - 1].dirty;
+      input.readOnly = false;
+      fireDoc('focusout', { target: input, isTrusted: true });
+      var afterReenabled = posted[posted.length - 1].dirty;
+      input.value = '';
+      fireDoc('input', { target: input, isTrusted: true });
+      var afterReverted = posted[posted.length - 1].dirty;
+
+      var editable = makeEditable('Base');
+      fireDoc('focusin', { target: editable, isTrusted: true });
+      editable.textContent = 'Base draft';
+      fireDoc('input', { target: editable, isTrusted: true });
+      editable.isContentEditable = false;
+      fireDoc('focusout', { target: editable, isTrusted: true });
+      var afterEditableLocked = posted[posted.length - 1].dirty;
+      editable.textContent = 'Base';
+      fireDoc('focusout', { target: editable, isTrusted: true });
+      var afterEditableReverted = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("ignoredCount").toInt32() == 0)
+    #expect(context.evaluateScript("afterDisabled").toBool())
+    #expect(context.evaluateScript("afterReadOnly").toBool())
+    #expect(context.evaluateScript("afterReenabled").toBool())
+    #expect(!context.evaluateScript("afterReverted").toBool())
+    #expect(context.evaluateScript("afterEditableLocked").toBool())
+    #expect(!context.evaluateScript("afterEditableReverted").toBool())
+  }
+
+  @Test func `implicit default select compares against first enabled option across revert and reset`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var disabledGroup = { nodeType: 1, tagName: 'OPTGROUP', disabled: true };
+      var optGroupDisabled = { selected: false, defaultSelected: false, disabled: false, parentElement: disabledGroup };
+      var optDisabled = { selected: false, defaultSelected: false, disabled: true };
+      var optDefault = { selected: true, defaultSelected: false, disabled: false };
+      var optSecond = { selected: false, defaultSelected: false, disabled: false };
+      var form = makeForm();
+      var select = form.add({
+        nodeType: 1, tagName: 'SELECT', disabled: false, multiple: false, size: 1, isConnected: true,
+        options: [optGroupDisabled, optDisabled, optDefault, optSecond]
+      });
+
+      optDefault.selected = false;
+      optSecond.selected = true;
+      fireDoc('change', { target: select, isTrusted: true });
+      var afterChange = posted[posted.length - 1].dirty;
+
+      optSecond.selected = false;
+      optDefault.selected = true;
+      fireDoc('change', { target: select, isTrusted: true });
+      var afterRevert = posted[posted.length - 1].dirty;
+
+      optDefault.selected = false;
+      optSecond.selected = true;
+      fireDoc('change', { target: select, isTrusted: true });
+      var beforeReset = posted[posted.length - 1].dirty;
+      fireDoc('reset', { target: form, isTrusted: true, defaultPrevented: false });
+      optSecond.selected = false;
+      optDefault.selected = true;
+      flushTimers();
+      var afterReset = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("afterChange").toBool())
+    #expect(!context.evaluateScript("afterRevert").toBool())
+    #expect(context.evaluateScript("beforeReset").toBool())
+    #expect(!context.evaluateScript("afterReset").toBool())
+  }
+
+  @Test func `tracked field overflow past 256 stays dirty until non persisted pagehide`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var fields = [];
+      for (var i = 0; i < 257; i++) {
+        var f = makeInput('text', 'v' + i, '');
+        fields.push(f);
+        fireDoc('input', { target: f, isTrusted: true });
+      }
+      for (var j = 0; j < 256; j++) {
+        fields[j].value = '';
+        fireDoc('input', { target: fields[j], isTrusted: true });
+      }
+      var afterClearingFirst256 = posted[posted.length - 1].dirty;
+      fireWin('pagehide', { persisted: false });
+      var afterUnload = posted[posted.length - 1].dirty;
+      fireWin('pageshow', { persisted: true });
+      var afterPageshow = posted[posted.length - 1].dirty;
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("afterClearingFirst256").toBool())
+    #expect(!context.evaluateScript("afterUnload").toBool())
+    #expect(!context.evaluateScript("afterPageshow").toBool())
   }
 }
 #endif
@@ -368,6 +517,16 @@ import WebKit
 
   private func coreTab(_ id: String, url: String = "https://example.test/") -> CoreTab {
     CoreTab(id: id, url: url, title: id, isPrivate: true, lastActiveMs: 1)
+  }
+
+  private func host(_ webView: WKWebView) throws -> UIWindow {
+    let window = try #require((UIWindow.self as NSObject.Type).init() as? UIWindow)
+    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    webView.frame = window.bounds
+    window.addSubview(webView)
+    window.isHidden = false
+    try #require(webView.window != nil)
+    return window
   }
 
   @Test func `typed text keeps background tab loaded past loadedLimit and across memory warnings`() {
@@ -453,6 +612,11 @@ import WebKit
 
     let tab = session.show(coreTab("live", url: ""))
     let webView = try #require(tab.webView)
+    let window = try host(webView)
+    defer {
+      webView.removeFromSuperview()
+      window.isHidden = true
+    }
     let html = """
     <!doctype html>
     <html><body>
@@ -512,6 +676,11 @@ import WebKit
 
     let tab = session.show(coreTab("iframe-prune", url: ""))
     let webView = try #require(tab.webView)
+    let window = try host(webView)
+    defer {
+      webView.removeFromSuperview()
+      window.isHidden = true
+    }
     let subframeScript = """
       if (window !== window.top && window.__ardiaTypedText) {
         window.webkit.messageHandlers.ardiaTypedText.postMessage({ frame: '\(Self.frameB)', dirty: true });

@@ -18,18 +18,26 @@ nonisolated public enum TypedTextScript {
     const MAX_TRACKED = 256;
     const tracked = new Set();
     const baselines = new WeakMap();
+    let overflowed = false;
     let said = false;
     const isElement = (node) => !!node && node.nodeType === 1;
     const tagOf = (el) => String(el.tagName || '').toUpperCase();
-    const isFormField = (el) => {
-      if (!isElement(el) || el.disabled) { return false; }
+    const isEligibleFormControl = (el) => {
+      if (!isElement(el)) { return false; }
       const tag = tagOf(el);
-      if (tag === 'TEXTAREA') { return !el.readOnly; }
-      if (tag === 'SELECT') { return true; }
+      if (tag === 'TEXTAREA' || tag === 'SELECT') { return true; }
       if (tag !== 'INPUT') { return false; }
       const type = String(el.type || 'text').toLowerCase();
-      if (EXCLUDED.has(type)) { return false; }
-      if (type !== 'checkbox' && type !== 'radio' && el.readOnly) { return false; }
+      return !EXCLUDED.has(type);
+    };
+    const isEditableFormField = (el) => {
+      if (!isEligibleFormControl(el) || el.disabled) { return false; }
+      const tag = tagOf(el);
+      if (tag === 'TEXTAREA') { return !el.readOnly; }
+      if (tag === 'INPUT') {
+        const type = String(el.type || 'text').toLowerCase();
+        if (type !== 'checkbox' && type !== 'radio' && el.readOnly) { return false; }
+      }
       return true;
     };
     const editableRoot = (node) => {
@@ -41,7 +49,7 @@ nonisolated public enum TypedTextScript {
     };
     const resolveTarget = (node) => {
       if (!node) { return null; }
-      if (isFormField(node)) { return node; }
+      if (isEditableFormField(node)) { return node; }
       return editableRoot(node);
     };
     const targetOf = (event) => {
@@ -49,20 +57,32 @@ nonisolated public enum TypedTextScript {
       return (path && path.length > 0 ? path[0] : event.target) || null;
     };
     const normalizedText = (el) => String(el.textContent || '').replace(/[\u00a0\u200b]/g, ' ').trim();
+    const isOptionDisabled = (opt) => {
+      if (!opt || opt.disabled) { return true; }
+      const parent = opt.parentElement || opt.parentNode;
+      return isElement(parent) && tagOf(parent) === 'OPTGROUP' && Boolean(parent.disabled);
+    };
+    const isSelectDirty = (el) => {
+      const options = Array.from(el.options || []);
+      if (options.length === 0) { return false; }
+      if (el.multiple || Number(el.size || 0) > 1 || options.some((opt) => Boolean(opt.defaultSelected))) {
+        return options.some((opt) => Boolean(opt.selected) !== Boolean(opt.defaultSelected));
+      }
+      const defaultIndex = options.findIndex((opt) => !isOptionDisabled(opt));
+      return options.some((opt, index) => Boolean(opt.selected) !== (index === defaultIndex));
+    };
     const isDirty = (el) => {
       if (!el || el.isConnected === false) { return false; }
-      if (isFormField(el)) {
+      if (isEligibleFormControl(el)) {
         const tag = tagOf(el);
-        if (tag === 'SELECT') {
-          return Array.from(el.options || []).some((opt) => Boolean(opt.selected) !== Boolean(opt.defaultSelected));
-        }
+        if (tag === 'SELECT') { return isSelectDirty(el); }
         if (tag === 'INPUT') {
           const type = String(el.type || 'text').toLowerCase();
           if (type === 'checkbox' || type === 'radio') { return Boolean(el.checked) !== Boolean(el.defaultChecked); }
         }
         return String(el.value || '') !== String(el.defaultValue || '');
       }
-      if (el.isContentEditable) {
+      if (el.isContentEditable || baselines.has(el)) {
         const initial = baselines.has(el) ? baselines.get(el) : '';
         return normalizedText(el) !== initial;
       }
@@ -72,7 +92,7 @@ nonisolated public enum TypedTextScript {
       for (const el of Array.from(tracked)) {
         if (!isDirty(el)) { tracked.delete(el); }
       }
-      return tracked.size > 0;
+      return tracked.size > 0 || overflowed;
     };
     const report = (force) => {
       const dirty = evaluate();
@@ -95,52 +115,29 @@ nonisolated public enum TypedTextScript {
         if (!tracked.has(target)) {
           if (tracked.size >= MAX_TRACKED) { evaluate(); }
           if (tracked.size < MAX_TRACKED) { tracked.add(target); }
+          else { overflowed = true; }
         }
       } else {
         tracked.delete(target);
       }
       report();
     };
-    const clearForm = (form) => {
-      if (!isElement(form)) { return; }
-      for (const el of Array.from(tracked)) {
-        if (el.form === form || (typeof form.contains === 'function' && form.contains(el))) {
-          tracked.delete(el);
-        }
-      }
-    };
     document.addEventListener('focusin', (event) => rememberBaseline(event, false), true);
     document.addEventListener('beforeinput', (event) => rememberBaseline(event, true), true);
     document.addEventListener('input', edited, true);
     document.addEventListener('change', edited, true);
-    document.addEventListener('focusout', () => { if (tracked.size > 0) { report(); } }, true);
-    document.addEventListener('visibilitychange', () => { if (tracked.size > 0) { report(); } }, true);
+    document.addEventListener('focusout', () => { if (tracked.size > 0 || overflowed) { report(); } }, true);
+    document.addEventListener('visibilitychange', () => { if (tracked.size > 0 || overflowed) { report(); } }, true);
     document.addEventListener('keydown', (event) => {
-      if (event.isTrusted && !event.repeat && event.key === 'Enter' && tracked.size > 0 && typeof setTimeout === 'function') {
+      if (event.isTrusted && !event.repeat && event.key === 'Enter' && (tracked.size > 0 || overflowed) && typeof setTimeout === 'function') {
         setTimeout(() => report(), 50);
       }
     }, true);
-    document.addEventListener('submit', (event) => {
-      const form = targetOf(event);
-      const finish = () => {
-        if (!event.defaultPrevented) { clearForm(form); }
-        report();
-      };
-      if (typeof setTimeout === 'function') { setTimeout(finish, 0); } else { finish(); }
+    document.addEventListener('submit', () => {
+      if (typeof setTimeout === 'function') { setTimeout(() => report(), 0); } else { report(); }
     }, true);
-    document.addEventListener('reset', (event) => {
-      const form = targetOf(event);
-      const recheck = () => {
-        if (!event.defaultPrevented && isElement(form)) {
-          for (const el of Array.from(tracked)) {
-            if (el.isContentEditable && typeof form.contains === 'function' && form.contains(el)) {
-              baselines.set(el, normalizedText(el));
-            }
-          }
-        }
-        report();
-      };
-      if (typeof setTimeout === 'function') { setTimeout(recheck, 0); } else { recheck(); }
+    document.addEventListener('reset', () => {
+      if (typeof setTimeout === 'function') { setTimeout(() => report(), 0); } else { report(); }
     }, true);
     const hasIframe = (node) => isElement(node) && (tagOf(node) === 'IFRAME' || (typeof node.querySelector === 'function' && !!node.querySelector('iframe')));
     if (window === window.top && typeof MutationObserver === 'function') {
@@ -169,7 +166,10 @@ nonisolated public enum TypedTextScript {
       }).observe(document, { subtree: true, childList: true });
     }
     window.addEventListener('pagehide', (event) => {
-      if (!event || !event.persisted) { tracked.clear(); }
+      if (!event || !event.persisted) {
+        tracked.clear();
+        overflowed = false;
+      }
       if (said) {
         said = false;
         post(false);
@@ -214,10 +214,11 @@ nonisolated public struct TypedTextTracker: Sendable {
 
   private var mainFrameDirty = false
   private var dirtySubframes: Set<String> = []
+  private var overflowedSubframes = false
 
   public init() {}
 
-  public var hasTypedText: Bool { mainFrameDirty || !dirtySubframes.isEmpty }
+  public var hasTypedText: Bool { mainFrameDirty || !dirtySubframes.isEmpty || overflowedSubframes }
   public var dirtyFrameCount: Int { (mainFrameDirty ? 1 : 0) + dirtySubframes.count }
   public var dirtySubframeCount: Int { dirtySubframes.count }
 
@@ -229,8 +230,12 @@ nonisolated public struct TypedTextTracker: Sendable {
       if isMainFrame {
         mainFrameDirty = isDirty
       } else if isDirty {
-        if !dirtySubframes.contains(frame), dirtySubframes.count < Self.maxFrames {
-          dirtySubframes.insert(frame)
+        if !dirtySubframes.contains(frame) {
+          if dirtySubframes.count < Self.maxFrames {
+            dirtySubframes.insert(frame)
+          } else {
+            overflowedSubframes = true
+          }
         }
       } else {
         dirtySubframes.remove(frame)
@@ -257,6 +262,7 @@ nonisolated public struct TypedTextTracker: Sendable {
     guard hasTypedText else { return false }
     mainFrameDirty = false
     dirtySubframes.removeAll()
+    overflowedSubframes = false
     return true
   }
 }

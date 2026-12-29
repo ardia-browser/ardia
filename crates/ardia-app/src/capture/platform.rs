@@ -1,6 +1,7 @@
-use std::sync::Weak;
+use gpui::RenderImage;
+use std::sync::{Arc, Weak};
 
-use ardia_engine::{BrowserEngine, CapturedImage, EngineTabId, Reply};
+use ardia_engine::{BrowserEngine, CaptureFrame, CapturedImage, EngineTabId, Reply};
 use ardia_state::TabId;
 
 use crate::capture::{PageCapture, PagePicture, copy_png_here, desktop_copy_reaches_clipboard};
@@ -13,6 +14,35 @@ pub(crate) struct AppCopies;
 impl PageCapture for AppCopies {
     fn takes_frames(&self) -> bool {
         false
+    }
+
+    fn take_frame(
+        &self,
+        app: &AppCoordinator,
+        tab: EngineTabId,
+        _job: u64,
+    ) -> Reply<Option<CaptureFrame>> {
+        match app.engine() {
+            Some(engine) => engine.capture_frame(tab),
+            None => Reply::err(ardia_engine::EngineError::Unsupported(
+                "capture pages without an engine",
+            )),
+        }
+    }
+
+    fn cut_frame(
+        &self,
+        app: &AppCoordinator,
+        frame: u64,
+        _picture: &Arc<RenderImage>,
+        area: ardia_engine::CaptureArea,
+    ) -> Reply<CapturedImage> {
+        match app.engine() {
+            Some(engine) => engine.copy_capture(frame, area),
+            None => Reply::err(ardia_engine::EngineError::Unsupported(
+                "capture pages without an engine",
+            )),
+        }
     }
 
     fn begin_copy(&self, _: &dyn BrowserEngine, _: EngineTabId, _: u64) -> bool {

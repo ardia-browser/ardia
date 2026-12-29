@@ -43,28 +43,14 @@ pub(crate) trait PageCapture: Sync {
         app: &AppCoordinator,
         tab: ardia_engine::EngineTabId,
         _job: u64,
-    ) -> Reply<Option<CaptureFrame>> {
-        match app.engine() {
-            Some(engine) => engine.capture_frame(tab),
-            None => Reply::err(ardia_engine::EngineError::Unsupported(
-                "capture pages without an engine",
-            )),
-        }
-    }
+    ) -> Reply<Option<CaptureFrame>>;
     fn cut_frame(
         &self,
         app: &AppCoordinator,
         frame: u64,
         _picture: &Arc<RenderImage>,
         area: ardia_engine::CaptureArea,
-    ) -> Reply<CapturedImage> {
-        match app.engine() {
-            Some(engine) => engine.copy_capture(frame, area),
-            None => Reply::err(ardia_engine::EngineError::Unsupported(
-                "capture pages without an engine",
-            )),
-        }
-    }
+    ) -> Reply<CapturedImage>;
     fn begin_copy(
         &self,
         engine: &dyn BrowserEngine,

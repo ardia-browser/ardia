@@ -96,7 +96,7 @@ fn turning_on_shows_the_recovery_kit(cx: &mut TestAppContext) {
     run(cx, handle, "turnOn");
     assert_eq!(sheet(cx, handle), Some("recoveryKit"));
     assert!(
-        matches!(host.sync_actions().iter().find(|a| matches!(a, SyncAction::TurnOn { .. })), Some(SyncAction::TurnOn { folder }) if folder == "/tmp/sync-test/Ardia Sync")
+        matches!(host.sync_actions().iter().find(|a| matches!(a, SyncAction::TurnOn { .. })), Some(SyncAction::TurnOn { folder, data_shown: false }) if folder == "/tmp/sync-test/Ardia Sync")
     );
     assert!(
         host.sync_actions()
@@ -138,6 +138,32 @@ fn a_failed_turn_on_shows_the_reason_under_the_row(cx: &mut TestAppContext) {
         Some("Couldn’t use that folder: denied")
     );
     assert!(shown(cx, handle, "sync-failure"));
+}
+
+#[gpui::test]
+fn a_folder_that_turns_out_to_hold_data_asks_for_the_phrase(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.queue_sync_answer(SyncAnswer::Folder(Some(folder())));
+    let handle = open(cx, &host);
+    let found = FolderInfo {
+        has_sync_data: true,
+        ..folder()
+    };
+    host.queue_sync_answer(SyncAnswer::Failed("it already holds synced data".into()));
+    host.queue_sync_answer(SyncAnswer::Folder(Some(found)));
+    run(cx, handle, "turnOn");
+    assert!(shown(cx, handle, "sync-failure") && shown(cx, handle, "sync-phrase"));
+    assert!(!shown(cx, handle, "sync-turn-on"));
+    run(cx, handle, "menu:new");
+    let sent: Vec<bool> = host
+        .sync_actions()
+        .iter()
+        .filter_map(|action| match action {
+            SyncAction::TurnOn { data_shown, .. } => Some(*data_shown),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [false, true]);
 }
 
 #[gpui::test]
@@ -572,6 +598,37 @@ fn sync_menus_open_in_the_window_without_native_menus(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_recovery_kit_menu_opens_at_its_button_in_a_narrow_window(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for (width, scale) in [(720., 1.5_f64), (720., 1.), (1400., 1.5)] {
+        let host = MockUiHost::fresh();
+        let handle = open(cx, &host);
+        VisualTestContext::from_window(handle.into(), cx)
+            .simulate_resize(size(px(width), px(1200.)));
+        host.dispatch(ardia_state::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("interfaceScale", scale),
+            from_sync: false,
+        });
+        host.set_sync_status(on(SyncState::Updated));
+        cx.run_until_parked();
+        run(cx, handle, "kit");
+        click(cx, handle, "sync-kit-more");
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        let button = visual.debug_bounds("sync-kit-more").expect("the button");
+        let menu = visual.debug_bounds("sync-kit-more-menu").expect("the menu");
+        assert!(
+            menu.left() < button.right() && button.left() < menu.right(),
+            "{menu:?} {button:?} at {width} and {scale}"
+        );
+        assert!(
+            menu.left() >= px(0.) && menu.right() <= px(width),
+            "{menu:?}"
+        );
+    }
+    crate::scale::set(1.);
+}
+
+#[gpui::test]
 fn escape_and_sync_changes_close_only_the_in_window_sync_menu(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     let host = MockUiHost::fresh();
@@ -996,7 +1053,8 @@ fn an_icloud_folder_never_offers_icloud_settings_off_the_mac(cx: &mut TestAppCon
 #[test]
 fn send_tab_and_your_devices_menus_read_like_the_old_ones() {
     use crate::popovers::context_menu::{MenuEntry, titles};
-    use crate::popovers::menu_items::{send_tab_entry, tab_or_selection_with};
+    use crate::popovers::menu_items::{send_tab_entry, tab_or_selection_full};
+    use crate::popovers::tab_menu_extras::TabExtras;
     use crate::sidebar::overflow_menu::overflow_menu_with;
     use crate::sync_api::{RemoteTab, RemoteTabs, SendTarget};
     let host = MockUiHost::fresh();
@@ -1031,9 +1089,15 @@ fn send_tab_and_your_devices_menus_read_like_the_old_ones() {
         matches!(&both, MenuEntry::Submenu(sub) if sub.title.as_ref() == "Send to Device" && sub.children.len() == 2)
     );
     assert!(
-        titles(&tab_or_selection_with(&state, &window, &tab.id, &[phone]))
-            .iter()
-            .any(|t| t == "Send to Mantra’s iPhone")
+        titles(&tab_or_selection_full(
+            &state,
+            &window,
+            &tab.id,
+            &[phone],
+            &TabExtras::default()
+        ))
+        .iter()
+        .any(|t| t == "Send to Mantra’s iPhone")
     );
     let devices = vec![RemoteTabs {
         device_id: "M".into(),

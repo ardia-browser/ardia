@@ -1,6 +1,6 @@
 import { canonical } from "./canon.ts";
-import { hlcWall, type Clock, type HLC } from "./hlc.ts";
-import { holdsBack, noteFileHealth } from "./fileHealth.ts";
+import { hlcWall, MOST_CLOCK_LEAD, type Clock, type HLC } from "./hlc.ts";
+import { deferredFiles, holdsBack, noteFileHealth } from "./fileHealth.ts";
 import { baseKeysWith, baseWritesUnder, dropBase, dropRecord, putBase, putRecord, visible } from "./scopeKeys.ts";
 export * from "./scopeKeys.ts";
 import { covered, isApplied, markApplied, raiseApplied } from "./applied.ts";
@@ -8,36 +8,46 @@ import { awaitsRecovery, cancelIfRaced, countReapplied, failedTargets, finishWri
 import { recoverBatches } from "./applyRecovery.ts";
 import { ingestOrder, parseSyncFile } from "./syncFile.ts";
 import { discardUnsent, flush, settleWhenDurable, utf8Size } from "./outgoing.ts";
-import { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } from "./compaction.ts";
+import { DEFAULTS, newestSnapshot, prune, retiredBy, superseded, compactionDue } from "./compaction.ts";
 export { compactionDue } from "./compaction.ts";
 export { flush } from "./outgoing.ts";
 export { parseSyncFile } from "./syncFile.ts";
-import { has, own, putOwn, see, type Adapter, type LogFile, type ScopeOptions, type ScopeState, type SnapshotFile, type SyncFile, type SyncRecord, type Transport } from "./scopeState.ts";
-
+import { has, own, putOwn, recordOrder, see, type Adapter, type LogFile, type ScopeOptions, type ScopeState, type SnapshotFile, type SyncFile, type SyncRecord, type Transport } from "./scopeState.ts";
 
 function mergeRecord(state: ScopeState, key: string, record: SyncRecord, clock: Clock): boolean {
   clock.observe(record.h);
   const current = own(state.records, key);
-  if (current && current.h >= record.h) return false;
+  if (current && recordOrder(current, record) >= 0) return false;
   putRecord(state, key, record);
   return true;
 }
 
 function ingestLog(state: ScopeState, file: LogFile, clock: Clock, changed: Set<string>) {
   see(state, file.device, file.at);
-  if (isApplied(state, [file.device, file.seq])) return;
+  if (isApplied(state, [file.device, file.seq])) return undefined;
+  let retry: number | undefined;
   for (const op of file.ops) {
-    if (mergeRecord(state, op.k, { h: op.h, v: op.v, o: [file.device, file.seq] }, clock)) changed.add(op.k);
+    const at = clock.retryAt(op.h);
+    if (at !== undefined) retry = Math.min(retry ?? Infinity, at);
+    else if (mergeRecord(state, op.k, { h: op.h, v: op.v, o: [file.device, file.seq] }, clock)) changed.add(op.k);
   }
-  markApplied(state, file.device, file.seq);
+  if (retry === undefined) markApplied(state, file.device, file.seq);
+  return retry;
 }
 
 export function ingestSnapshot(state: ScopeState, file: SnapshotFile, clock: Clock, changed: Set<string>) {
   for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
   see(state, file.device, file.at);
+  const caps = new Map<string, number>();
+  let retry: number | undefined;
   for (const [key, record] of Object.entries(file.records)) {
     if (isApplied(state, record.o)) continue;
-    if (mergeRecord(state, key, record, clock)) changed.add(key);
+    const at = clock.retryAt(record.h);
+    if (at !== undefined) {
+      retry = Math.min(retry ?? Infinity, at);
+      const [device, seq] = record.o;
+      caps.set(device, Math.min(caps.get(device) ?? Infinity, seq - 1));
+    } else if (mergeRecord(state, key, record, clock)) changed.add(key);
   }
   const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
   for (const key in state.records) {
@@ -47,7 +57,8 @@ export function ingestSnapshot(state: ScopeState, file: SnapshotFile, clock: Clo
       changed.add(key);
     }
   }
-  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, seq);
+  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, Math.min(seq, caps.get(device) ?? Infinity));
+  return retry;
 }
 
 const parseBase = (json: string | undefined) => (json === undefined ? undefined : (JSON.parse(json) as unknown));
@@ -85,23 +96,12 @@ function sessionBaseWritesSinceStart(state: ScopeState): number {
   return start ? start.prefixes.reduce((n, prefix, i) => n + baseWritesUnder(state, prefix) - start.before[i]!, 0) : 0;
 }
 
-const rebasesFinished = new WeakMap<ScopeState, number>();
-
-export function takeSessionBaseWrites(state: ScopeState): number {
-  const writes = sessionBaseWritesSinceStart(state) + (rebasesFinished.get(state) ?? 0);
-  const start = sessionWritesAtStart.get(state);
-  if (start) start.before = start.prefixes.map((prefix) => baseWritesUnder(state, prefix));
-  rebasesFinished.delete(state);
-  return writes;
-}
-
 const publishesLate = (state: ScopeState, adapter: Adapter) => !!adapter.publishAfterPull || rebasing(state, adapter);
 
 function noteRebased(state: ScopeState, adapter: Adapter) {
   if (!rebasing(state, adapter)) return;
   for (const key of baseKeysWith(state, adapter.prefix)) if (!has(state.records, key)) dropBase(state, key);
   state.rebase!.push(adapter.prefix);
-  rebasesFinished.set(state, (rebasesFinished.get(state) ?? 0) + 1);
 }
 
 async function changesOf(state: ScopeState, adapter: Adapter, now: number, options: ScopeOptions = {}) {
@@ -158,8 +158,9 @@ async function publishAdapter(state: ScopeState, adapter: Adapter, clock: Clock,
     const candidate = stamps?.get(key);
     const h = candidate?.json === json ? candidate.h : stampOf(state, adapter, clock, change);
     const known = own(state.records, key);
-    if (known && known.h >= h) continue;
-    putRecord(state, key, { h, v: value, o: [device, state.seq + 1] });
+    const record: SyncRecord = { h, v: value, o: [device, state.seq + 1] };
+    if (known && recordOrder(known, record) >= 0) continue;
+    putRecord(state, key, record);
     state.outbox.push({ k: key, h, v: value });
     published.add(key);
   }
@@ -193,9 +194,10 @@ export function restoreJournal(state: ScopeState, batches: LogFile[], clock: Clo
     }
     for (const op of file.ops) {
       const restored: SyncRecord = { h: op.h, v: op.v, o: [file.device, file.seq] };
-      if (own(state.records, op.k)?.h === op.h) putRecord(state, op.k, restored);
-      else mergeRecord(state, op.k, restored, clock);
-      if (own(state.records, op.k)!.h > op.h) continue;
+      clock.observe(restored.h);
+      const known = own(state.records, op.k);
+      if (known && recordOrder(known, restored) > 0) continue;
+      putRecord(state, op.k, restored);
       if (op.v === null) dropBase(state, op.k);
       else putBase(state, op.k, canonical(op.v));
     }
@@ -206,13 +208,12 @@ export function restoreJournal(state: ScopeState, batches: LogFile[], clock: Clo
   state.seq = Math.max(state.seq, written);
 }
 
-export const writtenSeq = (state: ScopeState) => state.seq - (state.journal?.length ?? 0);
-
 export async function pull(state: ScopeState, transport: Transport, scope: string, clock: Clock, now: number, options: ScopeOptions = {}) {
   const { damagedGiveUp } = { ...DEFAULTS, ...options };
   const bounded = options.maxPayloadBytes !== undefined;
   const known = Object.entries(state.files).filter(([, file]) => file.k !== "bad" || bounded && now >= file.at && now - file.at < 300_000);
-  const listing = await transport.read(scope, known.map(([id]) => id));
+  const deferred = deferredFiles(state, now);
+  const listing = await transport.read(scope, [...known.map(([id]) => id), ...deferred.keys()]);
   const changed = new Set<string>();
   const parsed: { id: string; file: SyncFile; b: number }[] = [];
   const unreadable = listing.damaged.map(({ id }) => id);
@@ -223,17 +224,16 @@ export async function pull(state: ScopeState, transport: Transport, scope: strin
   }
   parsed.sort(ingestOrder);
   for (const { id, file, b } of parsed) {
-    if (file.kind === "snapshot") {
-      ingestSnapshot(state, file, clock, changed);
-      state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b };
-    } else {
-      ingestLog(state, file, clock, changed);
-      state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b };
-    }
+    const retry = file.kind === "snapshot" ? ingestSnapshot(state, file, clock, changed) : ingestLog(state, file, clock, changed);
+    if (retry !== undefined) deferred.set(id, retry);
+    else if (file.kind === "snapshot") state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b };
+    else state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b };
   }
   const present = new Set(listing.present);
   for (const id of Object.keys(state.files)) if (!present.has(id)) delete state.files[id];
+  for (const id of deferred.keys()) if (!present.has(id)) deferred.delete(id);
   noteFileHealth(state, { read: parsed.map(({ id }) => id), unreadable, pending: listing.pending, present }, now, damagedGiveUp);
+  for (const at of deferred.values()) if (Number.isFinite(at)) state.pending++;
   if (bounded) for (const id of unreadable) {
     const file = state.files[id];
     if (file?.k === "bad") file.at = now;
@@ -287,8 +287,7 @@ async function applyAdapter(state: ScopeState, adapter: Adapter, keys: Set<strin
 export async function compact(state: ScopeState, transport: Transport, scope: string, device: string, now: number, options: ScopeOptions = {}, force = false) {
   const o = { ...DEFAULTS, ...options };
   if (!force && !compactionDue(state, now, o)) {
-    const own = newestSnapshot(Object.entries(state.files), device);
-    if (own) await prune(state, transport, scope, retiredBy(Object.entries(state.files), own[0], own[1].vv ?? {}, now, o.pruneGrace, "logs")).catch((error) => console.warn("[sync] removing covered files failed", error));
+    await prune(state, transport, scope, superseded(Object.entries(state.files), now, o.pruneGrace)).catch((error) => console.warn("[sync] removing covered files failed", error));
     return false;
   }
   await flush(state, transport, scope, device, now, options);
@@ -296,7 +295,7 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
   const dropped: Array<[string, string]> = [];
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now) || (o.writeDeadline?.(key, record.v) ?? Infinity) <= now;
+    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL || hlcWall(record.h) - now > MOST_CLOCK_LEAD : o.expired(key, record.v, now) || (o.writeDeadline?.(key, record.v) ?? Infinity) <= now;
     if (drop) dropped.push([key, record.h]);
     else putOwn(records, key, record);
   }
@@ -310,7 +309,7 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
   for (const [key, h] of dropped) if (own(state.records, key)?.h === h) dropRecord(state, key);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
   state.snapshotAt = now;
-  await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace, "logsAndSnapshots"));
+  await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace));
   return true;
 }
 

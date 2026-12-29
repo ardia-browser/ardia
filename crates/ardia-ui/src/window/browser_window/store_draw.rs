@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ardia_state::windows::CommandBarPlacementState;
-use ardia_state::{BrowserState, Topics};
+use ardia_state::{BrowserState, TabId, Topics};
 use gpui::{AppContext as _, Context, Entity, Window};
 
 use super::BrowserWindowView;
@@ -73,7 +73,7 @@ impl BrowserWindowView {
                 bar.new_tab.is_some() || bar.placement != CommandBarPlacementState::Centred
             })
             || self.ui.rename.is_some()
-            || self.menu_or_prompt_holds_keys()
+            || self.menu_or_prompt_holds_keys(cx)
             || self.overlay_state.occludes_page
             || self.report_sheet.is_some()
             || self.switch_hold.is_some()
@@ -106,16 +106,35 @@ impl BrowserWindowView {
         {
             return false;
         }
-        let mut window = (**new).clone();
-        window.chrome.command_bar = old.chrome.command_bar.clone();
-        let mut probe = next.clone();
-        probe.windows = Arc::clone(&before.windows);
-        window == **old
-            && before.same_apart_from_library(&probe)
+        new.eq_ignoring_command_bar(old)
+            && before.same_apart_from_library_and_windows(next)
             && Arc::ptr_eq(&before.history, &next.history)
             && Arc::ptr_eq(&before.downloads, &next.downloads)
             && Arc::ptr_eq(&before.typed_redirects, &next.typed_redirects)
             && Arc::ptr_eq(&before.air_traffic, &next.air_traffic)
+    }
+
+    pub(super) fn lists_a_page_that_started_or_stopped(
+        &self,
+        next: &BrowserState,
+        tabs: &[TabId],
+    ) -> bool {
+        let runs = |state: &BrowserState, tab: &TabId| {
+            state.tab(tab.as_str()).is_some_and(|t| t.page.has_page())
+        };
+        let changed: Vec<&str> = tabs
+            .iter()
+            .filter(|tab| runs(&self.state, tab) != runs(next, tab))
+            .filter_map(|tab| next.tab(tab.as_str()))
+            .map(|t| t.pin_key())
+            .collect();
+        !changed.is_empty()
+            && next.window(self.window_id.as_str()).is_some_and(|w| {
+                w.tab_ids
+                    .iter()
+                    .filter_map(|id| next.tab(id.as_str()))
+                    .any(|t| changed.contains(&t.pin_key()))
+            })
     }
 
     pub(super) fn first_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -132,10 +151,7 @@ impl BrowserWindowView {
         let view = cx.weak_entity();
         window.on_next_frame(move |_, cx| {
             cx.defer(move |cx| {
-                let _ = view.update(cx, |view, cx| {
-                    view.panel
-                        .warm_active_index(&view.state, &view.window_id, cx);
-                });
+                let _ = view.update(cx, |view, cx| view.warm_active_index(false, cx));
             });
         });
     }
@@ -210,7 +226,9 @@ impl BrowserWindowView {
     }
 
     pub(super) fn restyle_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if cfg!(target_os = "macos")
+        if crate::platform::PlatformProfile::current()
+            .capabilities
+            .prepares_updates_early()
             && window.is_window_active()
             && self
                 .host

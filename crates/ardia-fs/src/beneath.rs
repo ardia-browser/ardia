@@ -330,7 +330,9 @@ impl Folder {
             return Err(Error::new(ErrorKind::FileTooLarge, "over its size limit"));
         }
         let mut bytes = Vec::new();
-        (&mut file).take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        (&mut file)
+            .take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)?;
         if bytes.len() > limit {
             return Err(Error::new(ErrorKind::FileTooLarge, "over its size limit"));
         }
@@ -403,6 +405,10 @@ fn stamp_of(info: &libc::stat) -> EntryStamp {
             info.st_ctime_nsec as u64,
             u64::from(info.st_mode),
         ],
+        changed_at: crate::settled_times::newest_of(
+            (info.st_mtime as i64, info.st_mtime_nsec as i64),
+            (info.st_ctime as i64, info.st_ctime_nsec as i64),
+        ),
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -48,6 +49,7 @@
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/page.h"
@@ -60,6 +62,13 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+
+namespace content {
+void ArdiaControlMediaPlayer(WebContents* contents,
+                             const MediaPlayerId& id,
+                             std::optional<double> volume,
+                             std::optional<double> rate);
+}
 
 namespace ardia::desktop {
 
@@ -286,6 +295,35 @@ bool WakeDesktopTabIfSleeping(content::WebContents* contents) {
   return true;
 }
 
+bool WantsDesktopPageView(const base::DictValue& args) {
+  const std::optional<int> which =
+      args.contains("which") ? OptionalIntArg(args, "which")
+                             : std::optional<int>(0);
+  return which && *which == 0;
+}
+
+base::Value DesktopNativeViewReply(uint64_t handle) {
+  if (handle == 0) {
+    return base::Value();
+  }
+  base::DictValue result;
+  result.Set("handle", base::NumberToString(handle));
+  return base::Value(std::move(result));
+}
+
+const char* DiscardDesktopTab(content::WebContents* contents) {
+  if (contents->WasDiscarded()) {
+    return "already";
+  }
+  auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(
+      contents);
+  if (unit && unit->DiscardTab(::mojom::LifecycleUnitDiscardReason::EXTERNAL) &&
+      contents->WasDiscarded()) {
+    return "discarded";
+  }
+  return "refused";
+}
+
 void TrackDesktopAutofillFocus(content::WebContents* contents) {
   auto* client =
       contents ? autofill::ContentAutofillClient::FromWebContents(contents)
@@ -470,16 +508,10 @@ bool DispatchDesktopTabCall(content::WebContents* contents,
     return true;
   }
   if (method == "discard") {
-    if (hooks.discard) {
-      hooks.discard.Run(contents, args, std::move(reply));
-      return true;
-    }
-    auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(
-        contents);
-    const bool discarded =
-        unit && unit->DiscardTab(::mojom::LifecycleUnitDiscardReason::EXTERNAL);
     base::DictValue result;
-    result.Set("outcome", discarded ? "discarded" : "kept");
+    result.Set("outcome", args.FindBool("unload").value_or(false)
+                              ? "unsupported"
+                              : DiscardDesktopTab(contents));
     ReplyDict(reply, std::move(result));
     return true;
   }
@@ -489,8 +521,7 @@ bool DispatchDesktopTabCall(content::WebContents* contents,
                              contents, args.FindDouble("seconds").value_or(0.0),
                              hooks.kept_awake
                                  ? hooks.kept_awake.Run(contents)
-                                 : std::vector<int>(),
-                             hooks.short_circuit_kept_awake));
+                                 : std::vector<int>()));
     ReplyDict(reply, std::move(result));
     return true;
   }
@@ -596,12 +627,10 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     std::move(reply).Run(base::Value(HasLiveDesktopFrame(contents, args)));
     return true;
   }
-  if (op == "discard" || op == "unloadKeepingHistory") {
-    auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(
-        contents);
-    const bool discarded =
-        unit && unit->DiscardTab(::mojom::LifecycleUnitDiscardReason::EXTERNAL);
-    std::move(reply).Run(base::Value(discarded));
+  if (op == "discard") {
+    std::move(reply).Run(
+        base::Value(std::string_view(DiscardDesktopTab(contents)) ==
+                    "discarded"));
     return true;
   }
   if (op == "evaluate" && hooks.evaluate) {
@@ -717,6 +746,24 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
   return false;
 }
 
+bool ControlHeardPlayer(content::WebContents* contents,
+                        const desktop_media::DesktopMediaCommandPlan& plan) {
+  const DesktopTabObserver* tab = DesktopTabObserver::FromWebContents(contents);
+  const std::optional<content::MediaPlayerId> player =
+      tab ? tab->heard_player() : std::nullopt;
+  if (!player) {
+    return false;
+  }
+  if (plan.operation == desktop_media::DesktopMediaCommandOp::kVolume) {
+    content::ArdiaControlMediaPlayer(contents, *player, plan.seconds,
+                                     std::nullopt);
+  } else {
+    content::ArdiaControlMediaPlayer(contents, *player, std::nullopt,
+                                     plan.seconds);
+  }
+  return true;
+}
+
 bool TryHandleDesktopMediaCommand(content::WebContents* contents,
                                   std::string_view action,
                                   std::optional<double> seconds) {
@@ -740,7 +787,7 @@ bool TryHandleDesktopMediaCommand(content::WebContents* contents,
   }
   if (plan->operation == desktop_media::DesktopMediaCommandOp::kRate ||
       plan->operation == desktop_media::DesktopMediaCommandOp::kVolume) {
-    return false;
+    return ControlHeardPlayer(contents, *plan);
   }
   if (session && session_active) {
     using SuspendType = media_session::mojom::MediaSession::SuspendType;

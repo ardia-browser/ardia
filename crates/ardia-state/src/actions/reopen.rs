@@ -1,72 +1,13 @@
+use ardia_browsing_core::tab_lifecycle::{LifecyclePolicy, after_reopen};
+
 use super::*;
 
 pub const CLEAR_SELECTED_TAB_CLOSES: &str = "clear_selected_tab_closes";
 
 impl Tx<'_> {
     pub(super) fn clear_unpinned(&mut self, window: &WindowId) -> Result<usize, ActionError> {
-        let w = self.require_window(window)?;
-        let view: Vec<TabId> = w
-            .tab_ids
-            .iter()
-            .filter(|t| {
-                self.s
-                    .tabs
-                    .get(*t)
-                    .is_some_and(|t| t.profile_id == w.profile_id)
-            })
-            .cloned()
-            .collect();
-        let unpinned: Vec<TabId> = view
-            .iter()
-            .filter(|t| !self.s.in_pinned_container(t.as_str()))
-            .cloned()
-            .collect();
-        let active = w.active_tab().cloned();
-        let with_panes = |ids: Vec<TabId>| -> HashSet<TabId> {
-            let mut out: HashSet<TabId> = ids.iter().cloned().collect();
-            for id in &ids {
-                if let Some(split) = self.s.split_of(id.as_str()) {
-                    out.extend(split.tab_ids());
-                }
-            }
-            out
-        };
-        let playing = |id: &TabId| {
-            self.s
-                .tabs
-                .get(id)
-                .map(|t| {
-                    crate::pin_share::holder_of_page(Some(t))
-                        .and_then(|h| self.s.tabs.get(h))
-                        .unwrap_or(t)
-                })
-                .is_some_and(|t| t.live.audible)
-        };
-        let kept = with_panes(
-            view.iter()
-                .filter(|t| Some(*t) == active.as_ref() || playing(t))
-                .cloned()
-                .collect(),
-        );
-        let mut cleared: Vec<TabId> = unpinned
-            .iter()
-            .filter(|t| !kept.contains(*t))
-            .cloned()
-            .collect();
-        if cleared.is_empty() && active.as_ref().is_some_and(|a| unpinned.contains(a)) {
-            let still_playing = with_panes(view.iter().filter(|t| playing(t)).cloned().collect());
-            let selected: Vec<TabId> = unpinned
-                .iter()
-                .filter(|t| !still_playing.contains(*t))
-                .cloned()
-                .collect();
-            if !selected
-                .iter()
-                .all(|t| self.s.tabs[t].url.is_empty() && self.s.split_of(t.as_str()).is_none())
-            {
-                cleared = selected;
-            }
-        }
+        let active = self.require_window(window)?.active_tab().cloned();
+        let cleared = crate::tab_use::tabs_to_clear(self.s, window.as_str());
         let selected_cleared = active.as_ref().is_some_and(|a| cleared.contains(a));
         let closed = self.close_undoably(window, cleared, true)?;
         if selected_cleared && closed > 0 {
@@ -119,7 +60,7 @@ impl Tx<'_> {
             .collect();
         let order_before = w.tab_ids.clone();
         let selected = active.filter(|a| gone.contains(a));
-        if refill
+        let refills = refill
             && !w.tab_ids.iter().any(|t| {
                 !gone.contains(t)
                     && self
@@ -127,10 +68,10 @@ impl Tx<'_> {
                         .tabs
                         .get(t)
                         .is_some_and(|t| t.profile_id == w.profile_id && !t.page.is_asleep())
-            })
-        {
-            let _ = self.replacement_tab(window, NewTab::default());
-        }
+            });
+        let replacement = refills
+            .then(|| self.replacement_tab(window, NewTab::default()).ok())
+            .flatten();
         let entries = self.remove_tabs(&cleared, true);
         let snapshot = ClearedTabs {
             window_id: window.clone(),
@@ -141,8 +82,8 @@ impl Tx<'_> {
             groups: groups_before,
             splits: splits_before,
             selected,
+            replacement,
             fingerprint: 0,
-            cleared_at: self.now,
         };
         Arc::make_mut(&mut self.s.cleared).insert(window.clone(), snapshot);
         Ok(cleared.len())
@@ -160,10 +101,11 @@ impl Tx<'_> {
         {
             return Err(ActionError::Invalid("the window changed since the clear"));
         }
+        let listed: HashSet<&EntryId> = self.s.closed.tabs.iter().map(|c| &c.id).collect();
         if !snapshot
             .closed_entry_ids
             .iter()
-            .all(|id| self.s.closed.tabs.iter().any(|c| c.id == *id))
+            .all(|id| listed.contains(id))
         {
             Arc::make_mut(&mut self.s.cleared).shift_remove(window);
             return Err(ActionError::Invalid(
@@ -171,19 +113,20 @@ impl Tx<'_> {
             ));
         }
         Arc::make_mut(&mut self.s.cleared).shift_remove(window);
-        let closed = self.closed_mut();
-        closed
-            .tabs
-            .retain(|c| !snapshot.closed_entry_ids.contains(&c.id));
+        let reopened: HashSet<&EntryId> = snapshot.closed_entry_ids.iter().collect();
+        self.closed_mut().tabs.retain(|c| !reopened.contains(&c.id));
+        let mut place: HashMap<&TabId, usize> = HashMap::new();
+        for (at, id) in snapshot.tab_order.iter().enumerate() {
+            place.entry(id).or_insert(at);
+        }
         let mut restored = Vec::new();
+        self.order_held = true;
         for entry in &snapshot.entries {
             let original = entry
                 .tab_id
                 .clone()
                 .filter(|id| !self.s.tabs.contains_key(id));
-            let index = original
-                .as_ref()
-                .and_then(|id| snapshot.tab_order.iter().position(|t| t == id));
+            let index = original.as_ref().and_then(|id| place.get(id).copied());
             let Ok(new) = self.new_tab(
                 window,
                 NewTab {
@@ -214,11 +157,18 @@ impl Tx<'_> {
                 t.unseen = false;
             }
             let id = match original {
-                Some(original) => self.rename_tab_id(&new, original),
+                Some(original) => {
+                    let id = self.rename_tab_id(&new, original);
+                    if let Some(t) = self.tab_mut(&id) {
+                        t.pin_key = entry.pin_key.clone();
+                    }
+                    id
+                }
                 None => new,
             };
             restored.push(id);
         }
+        self.order_held = false;
         let back: HashSet<TabId> = restored
             .iter()
             .filter(|t| {
@@ -294,9 +244,8 @@ impl Tx<'_> {
             }
         }
         if let Some(w) = self.window_mut(window) {
-            let order = &snapshot.tab_order;
             w.tab_ids
-                .sort_by_key(|t| order.iter().position(|o| o == t).unwrap_or(usize::MAX));
+                .sort_by_key(|t| place.get(t).copied().unwrap_or(usize::MAX));
         }
         self.reorder_window(window);
         if let Some(selected) = snapshot
@@ -305,7 +254,29 @@ impl Tx<'_> {
         {
             self.activate(&selected);
         }
+        if let Some(unused) = snapshot
+            .replacement
+            .filter(|id| self.is_unused_replacement(id, window, &snapshot.profile_id))
+        {
+            self.remove_tabs(std::slice::from_ref(&unused), false);
+        }
         Ok(restored.len())
+    }
+
+    fn is_unused_replacement(&self, id: &TabId, window: &WindowId, profile: &ProfileId) -> bool {
+        let (Some(tab), Some(w)) = (self.s.tabs.get(id), self.s.windows.get(window)) else {
+            return false;
+        };
+        let peeked_from = w
+            .chrome
+            .peek
+            .as_ref()
+            .is_some_and(|peek| peek.source_tab_id.as_ref() == Some(id));
+        self.s.is_empty_card_tab(tab)
+            && tab.live.new_tab_home.is_none()
+            && tab.custom_title.is_none()
+            && !peeked_from
+            && w.active_tab_ids.get(profile).is_some_and(|a| a != id)
     }
 
     pub(super) fn rename_tab_id(&mut self, from: &TabId, to: TabId) -> TabId {
@@ -432,13 +403,9 @@ impl Tx<'_> {
         };
         let profile_ok = entry.tab.profile_id.is_incognito()
             || self.s.profiles.contains_key(&entry.tab.profile_id);
-        let index = if window == entry.window_id && profile_ok {
-            entry.profile_index.map_or(Some(entry.index), |pi| {
-                self.index_for_profile_index(&window, &entry.tab.profile_id, pi)
-            })
-        } else {
-            None
-        };
+        let index = (window == entry.window_id && profile_ok)
+            .then(|| self.restore_index(&window, entry))
+            .flatten();
         let mut snapshot = TabSnapshot {
             pin: None,
             ..entry.tab.clone()
@@ -489,11 +456,7 @@ impl Tx<'_> {
                 }
                 None if info.auto_ungroup && !info.pinned => {}
                 None => {
-                    let gid = if self.s.groups.contains_key(&info.id) {
-                        self.ids.group()
-                    } else {
-                        info.id.clone()
-                    };
+                    let gid = TabGroup::reopened_id(&self.s.groups, &info.id, self.ids);
                     let profile = self.s.tabs[&id].profile_id.clone();
                     let mut group = TabGroup::new(
                         gid.clone(),
@@ -506,6 +469,7 @@ impl Tx<'_> {
                     group.icon = info.icon.clone();
                     group.color = info.color;
                     group.pinned = info.pinned;
+                    info.rejoin_open_copies(&mut group, &self.s.groups, self.ids);
                     Arc::make_mut(&mut self.s.groups).insert(gid, Arc::new(group));
                     self.out.changes.note(Topics::GROUPS, false);
                 }
@@ -736,9 +700,8 @@ impl Tx<'_> {
                 })
                 .cloned()
         });
-        let shown = pin
-            .or_else(|| w.active_tab().cloned())
-            .or_else(|| w.tab_ids.first().cloned());
+        let fallback = LifecyclePolicy::desktop().reopen_fallback;
+        let shown = after_reopen(&w.tab_ids, pin.as_ref(), w.active_tab(), fallback).cloned();
         if let Some(shown) = shown {
             self.activate(&shown);
         } else {
@@ -824,13 +787,21 @@ impl Tx<'_> {
 
     pub(super) fn clear_recently_closed(&mut self, window: Option<&WindowId>) -> usize {
         let gone = crate::closed::recently_closed_to_clear(self.s, window);
-        if gone.is_empty() {
+        let mut keys = crate::closed::history_keys_to_clear(self.s, window);
+        let rows = self.s.closed.left_histories.iter();
+        let waiting: HashSet<(&ProfileId, &str)> = rows
+            .filter(|row| row.cleared)
+            .map(|row| (&row.profile_id, row.key.as_str()))
+            .collect();
+        keys.retain(|(profile, key)| !waiting.contains(&(profile, key.as_str())));
+        if gone.is_empty() && keys.is_empty() {
             return 0;
         }
         let closed = self.closed_mut();
         closed.tabs.retain(|c| !gone.contains(&c.id));
         closed.windows.retain(|c| !gone.contains(&c.id));
         closed.groups.retain(|c| !gone.contains(&c.id));
+        closed.push_left_histories(keys, true);
         gone.len()
     }
 }

@@ -1,13 +1,16 @@
-use std::ffi::c_char;
+use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
-use super::{call_json, ensure_bridge_host, ffi, status_error, submit_async};
+use super::{
+    HOST_INSTALLED, bridge_host, call_json, ensure_bridge_host, ffi, status_error, submit_async,
+};
 use crate::abi::c_string;
 use crate::error::{EngineError, EngineResult};
 use crate::reply::{Completion, Reply};
-use crate::types::NativeWindow;
+use crate::types::{EngineWindowId, NativeWindow};
 
 fn checked(status: ffi::Status) -> EngineResult<()> {
     if status == ffi::OK {
@@ -23,6 +26,18 @@ pub fn prepare_little_link_window(window: &NativeWindow) {
     if let Some(object) = window.live_object() {
         unsafe { ffi::ardia_bridge_prepare_little_link_window(object) };
     }
+}
+
+pub fn bring_little_window_here(window: crate::types::NativeWindowHandle) {
+    unsafe { ffi::ardia_bridge_bring_little_window_here(window.0) };
+}
+
+pub fn show_in_front_with_keyboard(window: crate::types::NativeWindowHandle) {
+    unsafe { ffi::ardia_bridge_show_in_front_with_keyboard(window.0) };
+}
+
+pub fn give_keyboard(window: crate::types::NativeWindowHandle) {
+    unsafe { ffi::ardia_bridge_give_keyboard(window.0) };
 }
 
 pub fn close_foreign_window(window: crate::types::NativeWindowHandle) -> bool {
@@ -125,6 +140,19 @@ pub fn install_app_events(urls: bool, reopen: bool) -> EngineResult<()> {
     checked(unsafe { ffi::ardia_bridge_install_app_events(urls, reopen) })
 }
 
+#[doc(hidden)]
+pub fn install_bridge_host_for_test(
+    event: unsafe extern "C" fn(*mut c_void, *const c_char),
+) -> EngineResult<()> {
+    let host = ffi::BridgeHost {
+        event,
+        ..bridge_host()
+    };
+    checked(unsafe { ffi::ardia_bridge_install(&host) })?;
+    HOST_INSTALLED.store(true, Ordering::Release);
+    Ok(())
+}
+
 pub fn ask_before_terminating() -> EngineResult<()> {
     super::ensure_bridge_host()?;
     checked(unsafe { ffi::ardia_bridge_ask_before_terminating() })
@@ -144,6 +172,19 @@ fn live_window(window: &NativeWindow) -> EngineResult<*mut std::ffi::c_void> {
     })
 }
 
+pub(super) fn window_object(
+    window: EngineWindowId,
+    which: u32,
+) -> EngineResult<*mut std::ffi::c_void> {
+    let gone = || EngineError::UnknownWindow(window);
+    let mut object = std::ptr::null_mut();
+    let status = unsafe { ffi::ardia_bridge_window_object(window.get(), which, &mut object) };
+    if status != ffi::OK {
+        return Err(status_error(status, gone));
+    }
+    (!object.is_null()).then_some(object).ok_or_else(gone)
+}
+
 pub fn window_levels(window: &NativeWindow) -> EngineResult<(i64, i64)> {
     let window = live_window(window)?;
     let (mut asked, mut actual) = (0, 0);
@@ -151,27 +192,30 @@ pub fn window_levels(window: &NativeWindow) -> EngineResult<(i64, i64)> {
     Ok((asked, actual))
 }
 
-pub fn set_handoff(
-    window: &NativeWindow,
-    url: Option<&str>,
-    title: Option<&str>,
-) -> EngineResult<()> {
+pub fn set_handoff(window: &NativeWindow, page: Option<(&str, &str)>) -> EngineResult<()> {
     let window = live_window(window)?;
-    let url = url
-        .map(|url| c_string(url, "the handoff URL"))
+    let page = page
+        .map(|(url, title)| {
+            Ok((
+                c_string(url, "the handoff URL")?,
+                c_string(&title.replace('\0', " "), "the handoff title")?,
+            ))
+        })
         .transpose()?;
-    let title = title
-        .map(|title| c_string(title, "the handoff title"))
-        .transpose()?;
-    checked(unsafe {
-        ffi::ardia_bridge_set_handoff(
-            window,
-            url.as_ref().map_or(std::ptr::null(), |url| url.as_ptr()),
-            title
-                .as_ref()
-                .map_or(std::ptr::null(), |title| title.as_ptr()),
-        )
-    })
+    let (url, title) = page
+        .as_ref()
+        .map_or((std::ptr::null(), std::ptr::null()), |(url, title)| {
+            (url.as_ptr(), title.as_ptr())
+        });
+    checked(unsafe { ffi::ardia_bridge_set_handoff(window, url, title) })
+}
+
+impl crate::ClipboardText for super::MacEngine {
+    fn read_clipboard_text(&self, _only_private: bool) -> Reply<String> {
+        Reply::err(EngineError::Unsupported("read the clipboard"))
+    }
+
+    fn write_private_clipboard_text(&self, _text: &str) {}
 }
 
 #[cfg(test)]
@@ -213,7 +257,6 @@ mod tests {
         assert!(
             set_handoff(
                 &NativeWindow::borrowed(crate::types::NativeWindowHandle::NULL),
-                None,
                 None
             )
             .is_err()

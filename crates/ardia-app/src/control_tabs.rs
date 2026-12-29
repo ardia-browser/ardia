@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use ardia_state::actions::Action;
 use ardia_state::model::{PageKind, TabPin};
+use ardia_state::pin_share::page_tab_of;
 use ardia_state::{BrowserState, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
@@ -332,6 +333,10 @@ fn whole_number(value: f64) -> Value {
     }
 }
 
+fn page_row(state: &BrowserState, asked: &TabId) -> Value {
+    tab_row(state, page_tab_of(state, asked).as_str())
+}
+
 pub fn tab_row(state: &BrowserState, id: &str) -> Value {
     let Some(t) = state.tab(id) else {
         return Value::Null;
@@ -471,7 +476,8 @@ pub fn commands_listing() -> Value {
         COMMANDS
             .iter()
             .filter(|spec| {
-                crate::control_methods::catalog_command(spec.command.id()).is_some()
+                spec.command.refusal().is_none()
+                    && crate::control_methods::catalog_command(spec.command.id()).is_some()
                     && crate::control_methods::decision(spec.command)
                         == crate::control_methods::Decision::Run
             })
@@ -553,7 +559,10 @@ pub(crate) fn shared_link_refusal(
     let Some(t) = state.tab(tab.as_str()) else {
         return Ok(());
     };
-    if t.pinned_url.as_deref().is_some_and(|u| !u.is_empty()) {
+    if t.pinned_url
+        .as_deref()
+        .is_some_and(|u| !ardia_state::tabs::is_blank_address(u))
+    {
         return Ok(());
     }
     let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) else {
@@ -806,7 +815,7 @@ impl AppCoordinator {
                 .map_err(|problem| {
                     ControlError::new("failed", format!("Ardia didn't do that: {problem}."))
                 })?;
-                Ok(tab_row(&self.store().snapshot(), tab.as_str()))
+                Ok(page_row(&self.store().snapshot(), &tab))
             }
             "tabs.reload" | "tabs.back" | "tabs.forward" => {
                 let tab = tab_of(&state, params.get("tab"))?;
@@ -827,8 +836,7 @@ impl AppCoordinator {
                 if method == "tabs.forward" {
                     shared_link_refusal(self, &state, &tab, "going forward")?;
                 }
-                let has_page =
-                    self.engine_tab(&tab).is_some() || self.internal_page_of(&tab).is_some();
+                let has_page = self.has_loaded_page(&tab) || self.internal_page_of(&tab).is_some();
                 let can = match method {
                     "tabs.back" => t.live.can_go_back || self.internal_page_of(&tab).is_some(),
                     "tabs.forward" => t.live.can_go_forward,
@@ -914,7 +922,7 @@ impl AppCoordinator {
                 if let Err(problem) = self.dispatch_action(action) {
                     log::debug!("{method} changed nothing: {problem}");
                 }
-                Ok(tab_row(&self.store().snapshot(), tab.as_str()))
+                Ok(page_row(&self.store().snapshot(), &tab))
             }
             "closed.list" => {
                 let window = window_or_focused(&state, text("window"))?;
@@ -1187,5 +1195,38 @@ mod tests {
                 "{id} reaches the plugin path of run"
             );
         }
+    }
+
+    #[test]
+    fn caller_rpc_updates_title_and_validates_params() {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::ids::IdGen;
+
+        use crate::coordinator::CoordinatorConfig;
+
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "ctrl-caller-rpc",
+        )));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let visible = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        visible.start();
+        visible.pump();
+
+        visible
+            .answer_control(
+                "hello",
+                &json!({ "caller": { "agent": "claude-code", "title": "Inspect tabs" } }),
+            )
+            .expect("hello");
+        let updated = visible
+            .answer_control("caller", &json!({ "title": "Settings QA" }))
+            .expect("caller update");
+        assert_eq!(updated["ok"], json!(true));
+        let bad = visible
+            .answer_control("caller", &json!({ "title": 123 }))
+            .expect_err("bad title");
+        assert_eq!(bad.code, "bad_request");
     }
 }

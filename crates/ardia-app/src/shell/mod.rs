@@ -10,7 +10,6 @@ use ardia_ui::look::system_dark;
 use ardia_ui::primitives::theme_bridge::hsla;
 use ardia_ui::primitives::tokens::typography::TextRole;
 use ardia_ui::{OpenWindowTarget, UiHost, UtilityWindowKind};
-use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
     ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
@@ -25,6 +24,7 @@ mod downloads;
 mod effects;
 mod images;
 mod pump;
+pub(crate) use pump::{WakeReceiver, wake_channel};
 mod utility;
 
 pub(crate) use backend::ShellBackend;
@@ -155,8 +155,10 @@ fn open_placeholder_with_focus(
 
 fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
     cx.on_window_closed(move |cx, closed| {
+        coordinator.wake();
         crate::window_watch::closed(closed);
-        Shell::window_closed(&coordinator, closed);
+        crate::mouse_shortcuts::forget_settings_window(closed);
+        coordinator.front_window_closed(closed);
         if let Some(window) = coordinator.state_window_for_gpui(closed) {
             coordinator.unregister_gpui_window(window);
         }
@@ -180,6 +182,7 @@ pub struct Shell {
     opened_browser: bool,
     onboarding_waits: Option<UtilityWindowKind>,
     pending_focus: Option<(WindowId, Option<String>)>,
+    quit_question: std::rc::Weak<AnyWindowHandle>,
     interface_scale: f32,
     health_refreshed: Option<std::time::Instant>,
 }
@@ -206,6 +209,7 @@ impl Shell {
             opened_browser: false,
             onboarding_waits: None,
             pending_focus: None,
+            quit_question: std::rc::Weak::new(),
             interface_scale: ardia_ui::scale::current(),
             health_refreshed: None,
         }
@@ -252,6 +256,8 @@ impl Shell {
         follow_platform_focus(&self.coordinator, cx);
         crate::window_watch::pumped(&self.coordinator, &mut self.health_refreshed, cx);
         self.follow_key_utility(cx);
+        self.coordinator.follow_front_window(cx);
+        crate::window_looks::follow_window_looks(&self.coordinator, cx);
         self.follow_interface_scale(cx);
         if self.apply_effects(cx) {
             return true;
@@ -339,6 +345,8 @@ impl Shell {
             window_id: window.clone(),
             host_window: external(host),
             background,
+            opening: self.coordinator.opening_of(&window),
+            from_link: crate::little_handoff::opened_by_link(&window),
         };
         let ui: Arc<dyn UiHost> = self.coordinator.clone();
         let opening = ardia_profile::window_opening(match kind {
@@ -375,7 +383,7 @@ impl Shell {
             }
         };
         crate::window_watch::opened(handle, crate::window_watch::category(kind), cx);
-        crate::window_roles::mark_browser_window(handle, &window, kind, cx);
+        crate::window_roles::mark_browser_window(&self.coordinator, handle, &window, kind, cx);
         self.coordinator
             .register_gpui_window(window.clone(), handle);
         self.observe_browser(&window, kind, handle, cx);
@@ -401,7 +409,10 @@ impl Shell {
             if !background {
                 Self::focus_window(handle, token.as_deref(), cx);
             }
-        } else if host.is_some() {
+        } else if host.is_some()
+            || (Self::NEW_WINDOWS_ASK_FOR_THE_FRONT
+                && crate::window_present::asked_from_another_app(background, opening.as_ref()))
+        {
             self.present(&window, handle, opening.as_ref(), cx);
         }
         self.presented_browser = true;
@@ -432,13 +443,20 @@ impl Shell {
 pub const WINDOWS_APP_ID: &str = "Ardia.Browser";
 pub const WINDOWS_APP_NAME: &str = "Ardia";
 
+pub(crate) fn claim_identity(cx: &mut App) {
+    Shell::install_identity(cx);
+}
+
 pub fn install(
     cx: &mut App,
     coordinator: Arc<AppCoordinator>,
-    wakes: UnboundedReceiver<()>,
+    wakes: WakeReceiver,
     mode: ShellMode,
 ) {
     Shell::install_identity(cx);
+    if !ardia_platform::scheduling::ThreadRole::Interactive.apply() {
+        log::debug!("the host kept the UI thread at its existing priority");
+    }
     images::install(cx);
     let icons = coordinator.weak();
     ardia_ui::primitives::favicon::start_data_uri_decoder(cx, move |uri, theme| {
@@ -457,10 +475,9 @@ pub fn install(
     let executor = cx.foreground_executor().clone();
     coordinator.attach_spawner(move |task| executor.spawn(task).detach());
     crate::dev_hot_tokens::install(cx, coordinator.config().data_dir.as_deref());
-    Shell::install_controls(cx, mode);
+    Shell::install_controls(cx, mode, &coordinator);
     ardia_ui::bind_global_keybindings(cx);
     crate::text_services::install(cx, coordinator.clone());
-    Shell::install_scripting(cx, &coordinator);
     crate::profiling::observe_keys(cx);
     crate::pip_activation::install(&coordinator);
     crate::system_contrast::install(cx, &coordinator);
@@ -487,7 +504,10 @@ pub fn install(
             let coordinator = coordinator.clone();
             async move {
                 crate::updater::stop_retries();
-                coordinator.begin_shutdown();
+                match mode {
+                    ShellMode::Hosted => coordinator.begin_shutdown_with_a_drain_to_follow(),
+                    ShellMode::Standalone => coordinator.begin_shutdown(),
+                };
                 crate::webkit::page::close_main_pump();
                 if !coordinator.flush() {
                     log::warn!("the session didn't finish saving before quitting");
@@ -496,6 +516,13 @@ pub fn install(
             }
         })
         .detach();
+    }
+    {
+        let coordinator = coordinator.clone();
+        cx.on_session_end(move |step| match step {
+            gpui::SessionEnd::Asked => coordinator.save_before_the_session_ends(),
+            gpui::SessionEnd::Cancelled => coordinator.session_goes_on(),
+        });
     }
     watch_closed_windows(coordinator.clone(), cx);
     if crate::hidden_frames::nudges_hidden_windows(coordinator.config().background) {
@@ -547,9 +574,13 @@ fn prewarm_ui_fonts(cx: &App, coordinator: &AppCoordinator) {
     coordinator.after_first_windows(move |_| warm(later));
 }
 
+fn in_front(active: Option<AnyWindowHandle>) -> bool {
+    active.is_some_and(|window| !ardia_ui::little_search::is_bar(window))
+}
+
 fn follow_platform_focus(coordinator: &AppCoordinator, cx: &App) {
     let active = cx.active_window();
-    Shell::note_app_active(coordinator, active.is_some());
+    Shell::note_app_active(coordinator, active.is_some(), in_front(active));
     let browser = active.and_then(|handle| coordinator.state_window_for_gpui(handle.window_id()));
     coordinator.follow_platform_focus(browser.as_ref());
 }

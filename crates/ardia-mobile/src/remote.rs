@@ -1,6 +1,6 @@
 use ardia_mobile_store::bookmarks::{Bookmark, BookmarkKind};
 use ardia_mobile_store::downloads::{
-    DownloadCursor, DownloadRecord, DownloadState, DownloadsChange,
+    DownloadCursor, DownloadRecord, DownloadState, DownloadsChange, StoredFile,
 };
 use ardia_mobile_store::hidden_elements::HiddenElement;
 use ardia_mobile_store::history::{
@@ -123,6 +123,7 @@ pub enum TabAction {
     ReopenLastClosed,
     RestoreArchived {
         id: String,
+        selecting: bool,
     },
     DeleteArchived {
         ids: Vec<String>,
@@ -142,6 +143,7 @@ pub enum TabAction {
     },
     RunAutoArchive {
         interval: AutoArchiveInterval,
+        in_use: Vec<String>,
     },
 }
 
@@ -160,6 +162,7 @@ pub struct TabsSnapshot {
 pub struct TabsDeck {
     pub revision: u64,
     pub order: Vec<Tab>,
+    pub stack: Vec<String>,
     pub selected_id: Option<String>,
     pub can_reopen: bool,
     pub spaces: TabSpaces,
@@ -196,6 +199,7 @@ pub enum SettingKey {
     SwipeNavigation,
     AppLinks,
     SearchSuggestions,
+    SwitchToOpenTab,
     SearchEngine,
     CustomSiteSearches,
     CollapseBottomBar,
@@ -380,6 +384,13 @@ pub struct Bookmark {
     pub updated_ms: i64,
 }
 
+#[uniffi::remote(Record)]
+pub struct StoredFile {
+    pub name: String,
+    pub made_ms: i64,
+    pub bytes: Option<i64>,
+}
+
 #[uniffi::remote(Enum)]
 pub enum DownloadState {
     Running,
@@ -412,6 +423,7 @@ pub struct DownloadCursor {
 pub enum DownloadsChange {
     Put { record: DownloadRecord },
     Removed { ids: Vec<String> },
+    Reset,
 }
 
 #[uniffi::remote(Enum)]

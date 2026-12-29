@@ -33,9 +33,18 @@ impl Tally {
 #[derive(Default)]
 struct ImportBatch {
     tallies: std::collections::HashMap<&'static str, Tally>,
+    sidebar_problems: Vec<String>,
     groups: Vec<ExtensionGroup>,
     later: Vec<Later>,
     addresses_landed: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+fn pinned_step(plan: &ImportPlan) -> &'static str {
+    if wants(plan, "pinnedTabs") {
+        "pinnedTabs"
+    } else {
+        "tabs"
+    }
 }
 
 impl AppCoordinator {
@@ -50,6 +59,33 @@ impl AppCoordinator {
         ardia_telemetry::counts::counting_under(consent.clone(), || {
             self.apply_import_under(run, cancel, plan, read, consent)
         });
+    }
+
+    fn take_lost_tabs(&self, plan: &ImportPlan) -> Vec<(&'static str, usize)> {
+        let lost = std::mem::take(&mut self.bridge.lock().import_tabs_lost);
+        let picked_tabs = ["tabs", "pinnedTabs"].iter().any(|k| wants(plan, k));
+        let favorites_step = if wants(plan, "favorites") || !picked_tabs {
+            "favorites"
+        } else {
+            "tabs"
+        };
+        [
+            ("tabs", lost.open),
+            (pinned_step(plan), lost.pinned),
+            (favorites_step, lost.favorites),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .collect()
+    }
+
+    fn take_made_tabs(&self, plan: &ImportPlan) -> [(&'static str, usize); 3] {
+        let made = std::mem::take(&mut self.bridge.lock().import_tabs_made);
+        [
+            ("tabs", made.open),
+            (pinned_step(plan), made.pinned),
+            ("favorites", made.favorites),
+        ]
     }
 
     fn apply_import_under(
@@ -71,6 +107,8 @@ impl AppCoordinator {
             .target
             .clone()
             .unwrap_or_else(|| self.store.snapshot().last_active_profile());
+        let _ = self.take_lost_tabs(&plan);
+        let _ = self.take_made_tabs(&plan);
         let mut batch = ImportBatch::default();
         let mut engines: Vec<(bool, Option<ImportedSearchEngine>)> = Vec::new();
         let mut destinations = 0usize;
@@ -80,6 +118,7 @@ impl AppCoordinator {
         let mut arc_home: Option<ProfileId> = None;
         let mut arc_routing = None;
         let mut arc_archive = None;
+        let mut in_spaces = 0usize;
         let mut arc_glyphs = 0usize;
         let mut arc_cached = 0usize;
         let zen = definition(&plan.source_id)
@@ -90,13 +129,15 @@ impl AppCoordinator {
                 return;
             }
             notes.append(&mut profile.notes);
-            for kind in profile.refused.drain(..) {
+            let refused = profile.refused.drain(..).map(|kind| (kind, "refused"));
+            let unanswered = profile.unanswered.drain(..).map(|kind| (kind, "no answer"));
+            for (kind, why) in refused.chain(unanswered) {
                 batch
                     .tallies
                     .entry(kind)
                     .or_default()
                     .problems
-                    .push(format!("{}: refused", profile.name));
+                    .push(format!("{}: {why}", profile.name));
             }
             if arc_routing.is_none() {
                 arc_routing = profile.arc_routing.take();
@@ -118,7 +159,7 @@ impl AppCoordinator {
             let mut members: Vec<Vec<ProfileId>> = Vec::new();
             let mut data_partition = 0usize;
             if let Some(spaces) = profile.spaces.take() {
-                let tally = batch.tallies.entry("tabs").or_default();
+                batch.tallies.entry("tabs").or_default();
                 match spaces {
                     Ok(spaces) => {
                         let favorites = match profile.favorites.take() {
@@ -141,7 +182,6 @@ impl AppCoordinator {
                             profile.separate_essentials,
                             &profile.every_container,
                         );
-                        let tally = batch.tallies.entry("tabs").or_default();
                         data_partition = planned.data_partition;
                         let partitions = planned
                             .spaces
@@ -172,6 +212,7 @@ impl AppCoordinator {
                                     .count()
                                     > 1;
                             let first = destinations == 0;
+                            let before = self.store.snapshot().profile_order.len();
                             let Some(dest) = self.import_destination(
                                 destinations,
                                 &target,
@@ -179,12 +220,13 @@ impl AppCoordinator {
                                 Some((&space.color, &space.emoji)),
                                 head.as_ref(),
                             ) else {
-                                tally
-                                    .problems
+                                batch
+                                    .sidebar_problems
                                     .push(format!("{name}: the profile isn't open"));
                                 continue;
                             };
                             destinations += 1;
+                            let made = self.store.snapshot().profile_order.len() > before;
                             if shared {
                                 let _ = self.dispatch_quietly(ardia_state::Action::UpdateProfile {
                                     profile: dest.clone(),
@@ -194,9 +236,8 @@ impl AppCoordinator {
                                     },
                                 });
                             }
-                            if first && self.adopt_space_identity(&dest, &space) {
-                                starters += 1;
-                            }
+                            let named = first && self.adopt_space_identity(&dest, &space);
+                            starters += u64::from(named);
                             members[entry.partition].push(dest.clone());
                             arc_homes.insert(space.id.clone(), dest.clone());
                             favicons_later(
@@ -211,7 +252,7 @@ impl AppCoordinator {
                                 ),
                             );
                             let (tabs, skipped) = self.import_space(&dest, &space);
-                            tally.done += tabs;
+                            in_spaces += usize::from(tabs > 0 || named || made);
                             if skipped > 0 {
                                 notes.push(format!(
                                     "{} in {name}'s folders weren't imported: each folder brings up to 5,000 links.",
@@ -245,7 +286,7 @@ impl AppCoordinator {
                         );
                         ardia_telemetry::counts::add("imported_starters_named", starters);
                     }
-                    Err(problem) => tally.problems.push(problem),
+                    Err(problem) => batch.sidebar_problems.push(problem),
                 }
             }
             let destination = match destination {
@@ -258,14 +299,12 @@ impl AppCoordinator {
                 }
             };
             let Some(destination) = destination else {
-                for key in ["bookmarks", "history", "passwords", "cookies", "tabs"] {
-                    batch
-                        .tallies
-                        .entry(key)
-                        .or_default()
-                        .problems
-                        .push(format!("{}: the profile isn't open", profile.name));
+                let problem = format!("{}: the profile isn't open", profile.name);
+                for key in ["bookmarks", "history", "passwords", "cookies"] {
+                    let tally = batch.tallies.entry(key).or_default();
+                    tally.problems.push(problem.clone());
                 }
+                batch.sidebar_problems.push(problem);
                 continue;
             };
             if members.len() <= data_partition {
@@ -290,13 +329,12 @@ impl AppCoordinator {
                         essentials += self.import_favorites(head, &tabs);
                     }
                 }
-                batch.tallies.entry("favorites").or_default().done += essentials;
-                batch.tallies.entry("tabs").or_default().done += essentials;
+                batch.tallies.entry("favorites").or_default();
                 ardia_telemetry::counts::add("imported_essentials", essentials as u64);
             }
             if let Some((dia_spaces, primary)) = profile.dia_spaces.take() {
                 let primary = primary.or_else(|| dia_spaces.first().map(|s| s.id.clone()));
-                let (mut tabs, mut groups_made, mut own) = (0, 0, 0);
+                let (mut groups_made, mut own) = (0, 0);
                 for space in &dia_spaces {
                     let into = if Some(&space.id) == primary.as_ref() {
                         Some(destination.clone())
@@ -327,8 +365,7 @@ impl AppCoordinator {
                         ),
                     );
                     let before = self.bridge.lock().import_groups_made;
-                    let (made, skipped) = self.import_space(&into, space);
-                    tabs += made;
+                    let (_, skipped) = self.import_space(&into, space);
                     groups_made += self.bridge.lock().import_groups_made - before;
                     if skipped > 0 {
                         notes.push(format!(
@@ -337,7 +374,7 @@ impl AppCoordinator {
                         ));
                     }
                 }
-                batch.tallies.entry("tabs").or_default().done += tabs;
+                batch.tallies.entry("tabs").or_default();
                 if wants(&plan, "pinnedTabs") {
                     batch.tallies.entry("pinnedTabs").or_default();
                 }
@@ -379,6 +416,7 @@ impl AppCoordinator {
             spaces: &arc_homes,
             named: &homes_named,
             fallback: arc_home.unwrap_or_else(|| target.clone()),
+            picked: read::picked_spaces(&plan),
         };
         let mut routed = None;
         let mut archived = None;
@@ -423,6 +461,31 @@ impl AppCoordinator {
             );
             ardia_telemetry::counts::add("import_arc_glyph_icons", arc_glyphs as u64);
             ardia_telemetry::counts::add("import_arc_cached_icons", arc_cached as u64);
+        }
+        for (step, count) in self
+            .take_made_tabs(&plan)
+            .into_iter()
+            .chain([("spaces", in_spaces)])
+            .filter(|(step, count)| *count > 0 && wants(&plan, step))
+        {
+            batch.tallies.entry(step).or_default().done += count;
+        }
+        let lost = self.take_lost_tabs(&plan);
+        for &(step, count) in &lost {
+            let problem = format!("{} couldn't be added.", plural(count, "tab"));
+            if step != "favorites" && wants(&plan, "spaces") {
+                let spaces = batch.tallies.entry("spaces").or_default();
+                spaces.problems.push(problem.clone());
+            }
+            let tally = batch.tallies.entry(step).or_default();
+            tally.problems.push(problem);
+        }
+        if !lost.is_empty() {
+            let count: usize = lost.iter().map(|(_, count)| count).sum();
+            notes.push(format!(
+                "{} couldn't be added. Import again to add what's missing: tabs you already have are skipped.",
+                plural(count, "tab")
+            ));
         }
         let mut seen_notes = HashSet::new();
         notes.retain(|n| seen_notes.insert(n.clone()));

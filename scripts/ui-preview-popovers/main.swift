@@ -96,7 +96,8 @@ final class Preview: NSObject, NSApplicationDelegate {
           clickable: true),
       ], chip: SiteChip(id: "Connection", symbol: "lock.fill", title: "Secure", tone: "normal"),
       more: "More")
-    let panel = SitePanel(body: body, press: action, secondary: action)
+    let panel = SitePanel(
+      body: body, press: action, pressExtension: { id, _ in self.action(id) }, secondary: action)
     show(site, panel.makeController(glass: glass.state == .on))
   }
 
@@ -133,13 +134,14 @@ final class Preview: NSObject, NSApplicationDelegate {
   }
 
   func show(_ popover: NSPopover, _ controller: NSViewController) {
-    popover.behavior = .applicationDefined
-    popover.animates = false
+    PopoverHost.prepare(popover)
+    PopoverHost.extend(controller, by: popover.contentViewController?.view.safeAreaInsets ?? NSEdgeInsets())
     popover.contentViewController = controller
     popover.contentSize = controller.preferredContentSize
     let button = popover === site ? left : right
     if !popover.isShown && !CommandLine.arguments.contains("--check") {
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      PopoverHost.extend(controller, by: controller.view.safeAreaInsets)
     }
   }
 }

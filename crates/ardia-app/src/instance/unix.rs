@@ -8,19 +8,21 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ardia_fs::atomic;
+use ardia_platform::OsKind;
 use serde_json::{Value, json};
 
 use crate::cli::LaunchConfig;
 
 use super::{
     LinkDelivery, MAX_QUEUE_FILE, MAX_QUEUE_FILES, MAX_QUEUED_LINKS, QUEUE_LINKS_REFUSED,
-    QUEUED_LINK_LIFETIME, forward_lines_before, is_record_name, queueable,
+    QUEUED_LINK_LIFETIME, QueuedRecord, forward_lines_before, is_record_name, queueable,
 };
 
 mod forward;
 pub(crate) use forward::window;
 
 const QUEUE_VERSION: u64 = 1;
+const OPENING: &str = "opening-";
 pub const SYSTEM_ALIASES: &[&str] = &["var", "tmp", "etc"];
 
 fn now_ms() -> u128 {
@@ -152,7 +154,8 @@ impl QueueDir {
 
     fn names(&self) -> Vec<String> {
         let Ok(entries) = atomic::read_dir_names_matching(&self.fd, MAX_QUEUE_FILES * 4, |name| {
-            name.to_str().is_some_and(is_record_name)
+            name.to_str()
+                .is_some_and(|name| is_record_name(queued_as(name)))
         }) else {
             return Vec::new();
         };
@@ -160,7 +163,7 @@ impl QueueDir {
             .into_iter()
             .filter_map(|entry| entry.into_string().ok())
             .collect();
-        names.sort();
+        names.sort_by(|a, b| queued_as(a).cmp(queued_as(b)));
         names
     }
 
@@ -257,9 +260,28 @@ pub fn enqueue(queue: &Path, urls: &[String]) -> io::Result<PathBuf> {
     Ok(queue.join(name))
 }
 
-fn claim_in(dir: &QueueDir, name: &str) -> Option<Vec<String>> {
+fn queued_as(name: &str) -> &str {
+    name.strip_prefix(OPENING).unwrap_or(name)
+}
+
+fn claim_in(dir: &QueueDir, queue: &Path, name: &str) -> Option<QueuedRecord> {
     let record = parse_record(&dir.read(name)?)?;
-    dir.remove(name).then(|| openable_links(record))
+    let opening = format!("{OPENING}{}", queued_as(name));
+    if opening != name {
+        atomic::rename_at(&dir.fd, name, &dir.fd, &opening).ok()?;
+    }
+    Some(QueuedRecord {
+        file: queue.join(opening),
+        urls: openable_links(record),
+    })
+}
+
+pub(crate) fn finish_queued(file: &Path) -> bool {
+    let (Some(queue), Some(name)) = (file.parent(), file.file_name().and_then(|n| n.to_str()))
+    else {
+        return false;
+    };
+    QueueDir::open(queue, false).is_ok_and(|dir| dir.remove(name))
 }
 
 pub fn claim_queued(file: &Path) -> Option<Vec<String>> {
@@ -268,41 +290,50 @@ pub fn claim_queued(file: &Path) -> Option<Vec<String>> {
         return None;
     }
     let dir = QueueDir::open(file.parent()?, false).ok()?;
-    claim_in(&dir, name)
+    let record = parse_record(&dir.read(name)?)?;
+    dir.remove(name).then(|| openable_links(record))
 }
 
 pub(super) fn take_queued_each(
     queue: &Path,
     first: Option<&str>,
     stop: impl Fn() -> bool,
-    mut take: impl FnMut(Vec<String>),
+    is_opening: impl Fn(&Path) -> bool,
+    mut take: impl FnMut(QueuedRecord),
 ) {
     let Ok(dir) = QueueDir::open(queue, false) else {
         return;
     };
     let named = first.filter(|name| is_record_name(name));
     let mut claimed = 0;
-    if let Some(urls) = named
+    if let Some(record) = named
         .filter(|_| !stop())
-        .and_then(|name| claim_in(&dir, name))
+        .and_then(|name| claim_in(&dir, queue, name))
     {
         claimed += 1;
-        take(urls);
+        take(record);
     }
     for name in dir.names() {
         if claimed == MAX_QUEUE_FILES || stop() {
             return;
         }
-        if let Some(urls) = claim_in(&dir, &name) {
+        if is_opening(&queue.join(&name)) {
+            continue;
+        }
+        if let Some(record) = claim_in(&dir, queue, &name) {
             claimed += 1;
-            take(urls);
+            take(record);
         }
     }
 }
 
 pub fn take_queued(queue: &Path) -> Vec<String> {
     let mut taken = Vec::new();
-    take_queued_each(queue, None, || false, |urls| taken.extend(urls));
+    let take = |record: QueuedRecord| {
+        finish_queued(&record.file);
+        taken.extend(record.urls);
+    };
+    take_queued_each(queue, None, || false, |_| false, take);
     taken
 }
 
@@ -559,6 +590,24 @@ enum Reply {
     Refused { code: String, message: String },
 }
 
+pub(super) fn forward_launch_window(
+    config: &LaunchConfig,
+    wait: Duration,
+    queue: Option<&Path>,
+    who: &str,
+) -> Option<i32> {
+    if !OsKind::current().is_mac() {
+        return None;
+    }
+    let asked = crate::launch_open::launch_window_switch(&config.switches)?;
+    Some(
+        window(config, asked, wait, queue, who).unwrap_or_else(|message| {
+            eprintln!("{message}");
+            1
+        }),
+    )
+}
+
 pub(super) fn is_pipe_disconnected_os(_problem: &io::Error) -> bool {
     false
 }
@@ -742,7 +791,11 @@ mod tests {
                     assert_eq!(asked["method"], crate::control_protocol::OPEN_QUEUED);
                     let record = asked["params"]["record"].as_str().unwrap();
                     assert!(is_record_name(record), "{record} names a queue record");
-                    take_queued_each(&queue, Some(record), || false, |urls| taken.push(urls));
+                    let take = |record: QueuedRecord| {
+                        finish_queued(&record.file);
+                        taken.push(record.urls);
+                    };
+                    take_queued_each(&queue, Some(record), || false, |_| false, take);
                     writeln!(stream, "{}", json!({ "id": 0, "result": {} })).unwrap();
                 }
                 taken
@@ -863,6 +916,7 @@ mod tests {
             framework: None,
             named_engine_dir: None,
             kept_engine_dir: None,
+            crash_profile: None,
         };
         assert_eq!(
             leave_for_later(&config(&["https://example.com/a"]), Some(&queue), "Ardia"),

@@ -1,10 +1,15 @@
-use ardia_state::Action;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
+use ardia_state::{Action, Interest, Topics};
 use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::support::{Browser, active_profile as profile};
+use crate::host::UiHost;
 use crate::mock::HostCall;
+use crate::window::close_question::CloseQuestion;
 
 fn visit(browser: &Browser, cx: &mut TestAppContext, url: &str, title: &str) {
     let profile = profile(browser);
@@ -137,6 +142,24 @@ fn clear_browsing_data_asks_the_host_for_the_last_hour(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_failed_clear_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    visit(&browser, cx, "https://recent.example/", "Recent");
+    open_history(&browser, cx);
+    browser.host.fail_data_clears(1);
+    browser.click(cx, "history-clear-data");
+    browser.click(cx, "clear-data-confirm");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "clear-data-dialog").is_some());
+    assert!(browser.bounds(cx, "clear-data-error").is_some());
+    assert_eq!(history_urls(&browser).len(), 1);
+    browser.click(cx, "clear-data-confirm");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "clear-data-dialog").is_none());
+    assert!(history_urls(&browser).is_empty());
+}
+
+#[gpui::test]
 fn the_clear_command_opens_history_with_the_dialog(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.update(cx, |view, window, cx| {
@@ -170,6 +193,7 @@ fn finished(id: &str, name: &str) -> Download {
         staging: None,
         start_time: None,
         file: None,
+        tab: None,
         extra: Default::default(),
     }
 }
@@ -207,13 +231,29 @@ fn hovering_a_download_does_not_paint_a_card_wide_action(cx: &mut TestAppContext
 #[gpui::test]
 fn the_downloads_page_lists_and_clears_downloads(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.upsert_download(cx, finished("d1", "report.pdf"));
+    for id in ["d1", "d2", "d3"] {
+        browser.upsert_download(cx, finished(id, "report.pdf"));
+    }
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     assert!(browser.bounds(cx, "downloads-page").is_some());
     assert!(browser.bounds(cx, "download-card").is_some());
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&changes);
+    let _counting =
+        browser
+            .host
+            .store()
+            .subscribe(Interest::Topics(Topics::DOWNLOADS), move |_| {
+                counted.fetch_add(1, Ordering::Relaxed);
+            });
     browser.click(cx, "downloads-clear-all");
     assert!(browser.state().downloads.items().is_empty());
+    assert_eq!(
+        changes.load(Ordering::Relaxed),
+        1,
+        "the list changes once, however many rows it had"
+    );
     browser.redraw(cx);
     assert!(browser.bounds(cx, "download-card").is_none());
 }
@@ -434,6 +474,7 @@ fn large_history_page_renders_selects_and_navigates_with_items_with_revision(
             visits: 1,
             last_visit: now - (i as i64) * 60_000,
             visit_times: vec![now - (i as i64) * 60_000],
+            earlier_visit: None,
         })
         .collect();
     browser.act(
@@ -456,15 +497,27 @@ fn large_history_page_renders_selects_and_navigates_with_items_with_revision(
 }
 
 fn six_pages(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
+    seed_pages(browser, cx, 6, |i| {
+        format!("{} Page {i}", if i % 2 == 0 { "Rust" } else { "Docs" })
+    })
+}
+
+fn seed_pages(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    count: usize,
+    title: impl Fn(usize) -> String,
+) -> Vec<String> {
     let now = ardia_state::store::now_ms();
-    let entries: Vec<ardia_state::history::HistoryEntry> = (0..6)
+    let entries: Vec<ardia_state::history::HistoryEntry> = (0..count)
         .map(|i| ardia_state::history::HistoryEntry {
             url: format!("https://page{i}.example/"),
-            title: format!("{} Page {i}", if i % 2 == 0 { "Rust" } else { "Docs" }),
+            title: title(i),
             favicon: None,
             visits: 1,
             last_visit: now - (i as i64) * 60_000,
             visit_times: vec![now - (i as i64) * 60_000],
+            earlier_visit: None,
         })
         .collect();
     let urls = entries.iter().map(|entry| entry.url.clone()).collect();
@@ -663,13 +716,13 @@ fn escape_closes_the_close_prompt_before_clearing_checked_rows(cx: &mut TestAppC
     browser.click(cx, "history-check-1");
     browser.click_with(cx, "history-check-2", Modifiers::shift());
     browser.update(cx, |view, _, cx| {
-        view.confirm_close = true;
+        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
         cx.notify();
     });
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(
-        !browser.view(cx, |view| view.confirm_close),
+        !browser.view(cx, |view| view.confirm_close.is_some()),
         "the first Escape closes the prompt"
     );
     assert!(
@@ -727,13 +780,13 @@ fn escape_in_the_search_field_closes_the_close_prompt_first(cx: &mut TestAppCont
     browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
     browser.update(cx, |view, _, cx| {
-        view.confirm_close = true;
+        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
         cx.notify();
     });
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(
-        !browser.view(cx, |view| view.confirm_close),
+        !browser.view(cx, |view| view.confirm_close.is_some()),
         "the first Escape closes the prompt"
     );
     assert!(
@@ -776,4 +829,31 @@ fn unchecking_the_last_row_by_keyboard_hands_focus_to_the_list(cx: &mut TestAppC
     assert!(browser.bounds(cx, "history-delete-selection").is_none());
     let focused = browser.update(cx, |_, window, cx| window.focused(cx));
     assert_eq!(focused, Some(list), "focus lands on the History list");
+}
+
+#[gpui::test]
+fn the_arrow_key_row_is_the_one_a_screen_reader_is_on(cx: &mut TestAppContext) {
+    use super::support::a11y_focus;
+    let browser = Browser::open(cx);
+    seed_pages(&browser, cx, 60, |i| format!("Row {i}"));
+    let list = crate::pages::history::last_list_focus().expect("the History list");
+    browser.update(cx, |_, window, cx| window.focus(&list, cx));
+    assert_eq!(
+        a11y_focus(&browser, cx),
+        (gpui::accesskit::Role::List, "History".to_owned())
+    );
+    browser.keys(cx, "down");
+    let first = a11y_focus(&browser, cx);
+    assert_eq!(first, (gpui::accesskit::Role::Link, "Row 0".to_owned()));
+    for _ in 0..40 {
+        browser.keys(cx, "down");
+    }
+    assert_eq!(a11y_focus(&browser, cx).1, "Row 40");
+    browser.keys(cx, "up");
+    assert_eq!(a11y_focus(&browser, cx).1, "Row 39");
+    browser.keys(cx, "space");
+    assert_eq!(
+        a11y_focus(&browser, cx),
+        (gpui::accesskit::Role::CheckBox, "Row 39".to_owned())
+    );
 }

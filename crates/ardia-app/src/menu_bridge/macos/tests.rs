@@ -37,6 +37,41 @@ fn untitled_bookmarks_and_folders_keep_a_name_in_the_bookmarks_menu() {
 }
 
 #[test]
+fn the_bookmarks_menu_is_rebuilt_only_when_its_bookmarks_change() {
+    let store =
+        crate::test_fixtures::fresh_store(ardia_state::ids::IdGen::with_launch("menu-shared"));
+    let profile = ardia_state::ProfileId::new(&store.snapshot().settings.default_profile_id);
+    let add = |title: &str| {
+        store
+            .dispatch(ardia_state::Action::AddBookmarkAt {
+                profile: profile.clone(),
+                parent: None,
+                index: None,
+                title: title.to_owned(),
+                url: format!("https://{title}.example/"),
+            })
+            .unwrap();
+    };
+    add("first");
+    let before = native::menu_bookmarks(&store.snapshot());
+    let same = native::menu_bookmarks(&store.snapshot());
+    assert!(std::ptr::eq(&*before, &*same));
+    add("second");
+    let after = native::menu_bookmarks(&store.snapshot());
+    assert_ne!(before, after);
+    let titles: Vec<&str> = after.bar.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(titles, ["first", "second"]);
+    let sign = |bookmarks| {
+        native::signature(&ardia_engine::macos::menu::MenuContext {
+            bookmarks,
+            ..Default::default()
+        })
+    };
+    assert_ne!(sign(before.clone()), sign(after));
+    assert_eq!(sign(before), sign(same));
+}
+
+#[test]
 fn every_menu_item_is_a_command_or_one_the_app_runs_itself() {
     use ardia_engine::macos::menu::MenuContext;
     use ardia_ui::window::command_home::APP_MENU_COMMANDS;
@@ -312,7 +347,7 @@ fn page_menu(
     }
     let map = ShortcutMap::resolve_on(&default_sources(Platform::Mac, &[]), &overrides, layer);
     let mut bar = native::menu_bar(&MenuContext::default());
-    native::apply_shortcuts_on(&mut bar, &map, layer);
+    native::apply_shortcuts_on(&mut bar, &map, layer, false);
     assert!(
         bar.shortcut_conflicts().is_empty(),
         "{:?}",
@@ -485,6 +520,38 @@ fn a_focused_page_finds_every_shortcut_typed_with_shift() {
         ["downloads"],
         "the explicit ⇧⌘7 keeps its press from ⌘/"
     );
+}
+
+#[test]
+fn option_characters_are_resolved_without_a_menu_equivalent() {
+    use ardia_engine::macos::menu::MenuContext;
+    use ardia_state::shortcuts::{Platform, Shortcut, set_override};
+
+    let mut state = ardia_state::BrowserState::default();
+    let shortcuts = &mut std::sync::Arc::make_mut(&mut state.settings).shortcuts;
+    let letter = Shortcut::parse_glyphs("⌥L").unwrap();
+    set_override(shortcuts, "toggleSidebar", Some(&letter));
+    set_override(
+        shortcuts,
+        "std:copy:",
+        Shortcut::parse_glyphs("⌥C").as_ref(),
+    );
+    let map = state.shortcut_map(Platform::Mac);
+    assert_eq!(map.command_for(&letter), Some("toggleSidebar"));
+    let mut bar = native::menu_bar(&MenuContext::default());
+    native::apply_shortcuts(&mut bar, &map);
+    let keys = native::commands_with_keys(&bar);
+    assert!(!keys.iter().any(|(_, _, chord)| chord == "alt-l"));
+    assert!(keys.iter().any(|(_, _, chord)| chord == "cmd-l"));
+    assert!(native::standard_items(&bar).iter().any(|item| {
+        item.action == "copy:"
+            && item
+                .shortcut
+                .as_ref()
+                .and_then(native::keystroke)
+                .as_deref()
+                == Some("alt-c")
+    }));
 }
 
 #[test]

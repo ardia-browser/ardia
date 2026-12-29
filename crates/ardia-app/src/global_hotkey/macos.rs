@@ -7,13 +7,13 @@ use block2::RcBlock;
 use objc2::runtime::AnyObject;
 use objc2_foundation::MainThreadMarker;
 
-mod search;
-
 use crate::coordinator::AppCoordinator;
-use crate::global_hotkey::{self, Chord, wanted};
-use crate::main_thread::mac::app_active;
+use crate::global_hotkey::driver;
+use crate::global_hotkey::registry::{GlobalShortcut, Registry};
+use crate::global_hotkey::search::{HotKeyRole, HotKeys, WantedKeys};
+use crate::global_hotkey::{self, Chord, LayoutCodes};
+pub(crate) use crate::main_thread::mac::app_in_front;
 use ardia_state::shortcuts::ShiftLayer;
-use search::{HotKeyRole, HotKeys, WantedKeys, wanted_search};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -188,38 +188,49 @@ const HOT_KEY_ID_TYPE: u32 = 0x686B_6964;
 const NOT_HANDLED: i32 = -9874;
 
 #[derive(Default)]
-struct Slot {
-    registered: Option<(Chord, usize)>,
-    held_back: Option<Chord>,
-    refused: Option<Chord>,
-}
-
-impl Slot {
-    fn current(&self) -> Option<Chord> {
-        self.registered
-            .map(|(chord, _)| chord)
-            .or(self.held_back)
-            .or(self.refused)
-    }
-}
-
-#[derive(Default)]
 struct HotKey {
     coordinator: Weak<AppCoordinator>,
     background: bool,
-    little: Slot,
-    search: Slot,
+    active: Option<bool>,
+    registry: Registry<usize>,
     handler: bool,
-    watching: bool,
     layout: Option<Vec<Option<String>>>,
     wanted: Option<WantedKeys>,
 }
 
-impl HotKey {
-    fn slot(&mut self, role: HotKeyRole) -> &mut Slot {
-        match role {
-            HotKeyRole::Little => &mut self.little,
-            HotKeyRole::Search => &mut self.search,
+struct Carbon<'a> {
+    handler: &'a mut bool,
+}
+
+impl GlobalShortcut for Carbon<'_> {
+    type Handle = usize;
+
+    fn register(&mut self, role: HotKeyRole, chord: Chord) -> Option<usize> {
+        install_handler(self.handler);
+        let mut reference = std::ptr::null_mut();
+        let status = unsafe {
+            RegisterEventHotKey(
+                chord.key_code,
+                chord.modifiers,
+                EventHotKeyId {
+                    signature: SIGNATURE,
+                    id: role.id(),
+                },
+                GetApplicationEventTarget(),
+                0,
+                &mut reference,
+            )
+        };
+        if status != 0 || reference.is_null() {
+            log::info!("Carbon refused the global shortcut ({status})");
+            return None;
+        }
+        Some(reference as usize)
+    }
+
+    fn unregister(&mut self, _: HotKeyRole, handle: usize) {
+        unsafe {
+            UnregisterEventHotKey(handle as *mut c_void);
         }
     }
 }
@@ -247,34 +258,21 @@ extern "C" fn pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32
     let Some(role) = HotKeyRole::from_id(id.id) else {
         return NOT_HANDLED;
     };
-    let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
+    let coordinator = HOT_KEY.with(|h| {
+        let hot_key = h.borrow();
+        hot_key
+            .registry
+            .registered(role)
+            .and_then(|_| hot_key.coordinator.upgrade())
+    });
     if let Some(coordinator) = coordinator {
-        match role {
-            HotKeyRole::Little => {
-                log::info!("the Little Ardia shortcut was pressed in another app");
-                coordinator.open_little_ardia_from_shortcut();
-            }
-            HotKeyRole::Search => {
-                log::info!("the Search with Little Ardia shortcut was pressed");
-                coordinator.toggle_little_search_from_shortcut();
-            }
-        }
+        coordinator.global_shortcut_pressed(role, None);
     }
     0
 }
 
-fn unregister(slot: &mut Slot) {
-    if let Some((_, reference)) = slot.registered.take() {
-        unsafe {
-            UnregisterEventHotKey(reference as *mut c_void);
-        }
-    }
-    slot.held_back = None;
-    slot.refused = None;
-}
-
-fn install_handler(hot_key: &mut HotKey) {
-    if hot_key.handler {
+fn install_handler(installed: &mut bool) {
+    if *installed {
         return;
     }
     let spec = EventTypeSpec {
@@ -292,26 +290,48 @@ fn install_handler(hot_key: &mut HotKey) {
             &mut handler,
         )
     };
-    hot_key.handler = status == 0;
+    *installed = status == 0;
 }
 
 fn watch_activation() {
     use crate::note_center::{Center, Queue, observe_forever};
     let names = [
-        (Center::App, "NSApplicationDidBecomeActiveNotification"),
-        (Center::App, "NSApplicationDidResignActiveNotification"),
-        (Center::Distributed, INPUT_SOURCE_CHANGED),
+        (
+            Center::App,
+            "NSApplicationDidBecomeActiveNotification",
+            Some(true),
+        ),
+        (
+            Center::App,
+            "NSApplicationDidResignActiveNotification",
+            Some(false),
+        ),
+        (Center::Distributed, INPUT_SOURCE_CHANGED, None),
     ];
-    for (center, name) in names {
-        let layout_changed = name == INPUT_SOURCE_CHANGED;
-        let block = RcBlock::new(move |_: NonNull<AnyObject>| {
-            if layout_changed {
-                let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
-                reset_input_source(coordinator.as_deref());
-            }
-            refresh();
-        });
+    for (center, name, active) in names {
+        let block = RcBlock::new(move |_: NonNull<AnyObject>| heard(active));
         observe_forever(center, name, Queue::Main, &block);
+    }
+}
+
+fn heard(active: Option<bool>) {
+    if active.is_some() {
+        HOT_KEY.with(|h| h.borrow_mut().active = active);
+    } else {
+        let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
+        reset_input_source(coordinator.as_deref());
+    }
+    refresh();
+}
+
+fn active_now() -> bool {
+    #[cfg(test)]
+    {
+        tests::MACOS_SAYS_ACTIVE.get()
+    }
+    #[cfg(not(test))]
+    {
+        crate::main_thread::mac::app_active()
     }
 }
 
@@ -342,19 +362,19 @@ fn refresh() {
         return;
     };
     let state = coordinator.store().snapshot();
-    let active = app_active();
+    let active = HOT_KEY.with(|h| h.borrow().active) == Some(true);
     let keys = wanted_keys(&state, active);
-    HOT_KEY.with(|h| {
+    let claims = HOT_KEY.with(|h| {
         let mut hot_key = h.borrow_mut();
-        for role in HotKeyRole::ALL {
-            if hot_key.slot(role).current() != role.chord(keys) {
-                unregister(hot_key.slot(role));
-            }
-        }
-        for role in HotKeyRole::ALL {
-            register(&mut hot_key, role, role.chord(keys));
-        }
+        let HotKey {
+            registry,
+            handler,
+            background,
+            ..
+        } = &mut *hot_key;
+        registry.sync(&mut Carbon { handler }, keys, *background)
     });
+    driver::report(claims);
 }
 
 fn wanted_keys(state: &ardia_state::BrowserState, active: bool) -> HotKeys {
@@ -368,77 +388,35 @@ fn wanted_keys(state: &ardia_state::BrowserState, active: bool) -> HotKeys {
     if let Some(keys) = known {
         return keys;
     }
-    let keys = HotKeys::of(
-        wanted(state, active, cached_layout),
-        wanted_search(state, active, cached_layout),
-    );
+    let keys = HotKeys::wanted(state, active, &mut LayoutCodes::new(cached_layout));
     HOT_KEY.with(|h| h.borrow_mut().wanted = Some(WantedKeys::new(state, active, keys)));
     keys
-}
-
-fn register(hot_key: &mut HotKey, role: HotKeyRole, want: Option<Chord>) {
-    if hot_key.slot(role).current() == want {
-        return;
-    }
-    let Some(chord) = want else {
-        return;
-    };
-    if hot_key.background {
-        hot_key.slot(role).held_back = Some(chord);
-        log::info!(
-            "global shortcut {}/{} not registered (background mode)",
-            chord.key_code,
-            chord.modifiers
-        );
-        return;
-    }
-    install_handler(hot_key);
-    let mut reference = std::ptr::null_mut();
-    let status = unsafe {
-        RegisterEventHotKey(
-            chord.key_code,
-            chord.modifiers,
-            EventHotKeyId {
-                signature: SIGNATURE,
-                id: role.id(),
-            },
-            GetApplicationEventTarget(),
-            0,
-            &mut reference,
-        )
-    };
-    if status != 0 || reference.is_null() {
-        log::info!(
-            "global shortcut {}/{} is taken ({status})",
-            chord.key_code,
-            chord.modifiers
-        );
-        if role == HotKeyRole::Search {
-            ardia_telemetry::counts::count("little_ardia_search_shortcut_taken");
-            hot_key.slot(role).refused = Some(chord);
-        }
-        return;
-    }
-    hot_key.slot(role).registered = Some((chord, reference as usize));
 }
 
 pub(crate) fn sync(coordinator: &AppCoordinator) {
     if MainThreadMarker::new().is_none() {
         return;
     }
-    let first = HOT_KEY.with(|h| {
-        let mut hot_key = h.borrow_mut();
-        hot_key.coordinator = coordinator.weak();
-        hot_key.background = coordinator.config.background;
-        !std::mem::replace(&mut hot_key.watching, true)
-    });
-    if first {
+    if start(coordinator) {
         watch_activation();
     }
     refresh();
 }
 
-pub const WORKS_FROM_OTHER_APPS: bool = true;
+fn start(coordinator: &AppCoordinator) -> bool {
+    HOT_KEY.with(|h| {
+        let mut hot_key = h.borrow_mut();
+        hot_key.coordinator = coordinator.weak();
+        hot_key.background = coordinator.config.background;
+        let first = hot_key.active.is_none();
+        hot_key.active.get_or_insert_with(active_now);
+        first
+    })
+}
+
+pub fn works_from_other_apps() -> bool {
+    true
+}
 
 pub fn window_cycle_key() -> Option<char> {
     let layout = live_layout();
@@ -446,17 +424,6 @@ pub fn window_cycle_key() -> Option<char> {
     let mut chars = text.chars();
     let c = chars.next()?;
     chars.next().is_none().then_some(c)
-}
-
-pub(crate) fn app_in_front() -> bool {
-    app_active()
-}
-
-impl AppCoordinator {
-    pub(crate) fn toggle_little_search_from_shortcut(&self) {
-        ardia_telemetry::counts::count("little_ardia_search_shortcut_presses");
-        self.toggle_little_search();
-    }
 }
 
 #[cfg(test)]
@@ -467,11 +434,121 @@ pub(crate) fn input_source_changed(coordinator: &AppCoordinator) {
 #[cfg(test)]
 mod tests {
     use super::{
-        HOT_KEY, HotKeys, WantedKeys, hold_shift_layer, live_layout, live_shift_layer,
-        reset_input_source, shift_layer_epoch,
+        Carbon, HOT_KEY, HotKey, HotKeys, Registry, WantedKeys, heard, hold_shift_layer,
+        live_layout, live_shift_layer, refresh, reset_input_source, shift_layer_epoch, start,
     };
-    use crate::global_hotkey::{LAYOUT_KEY_CODES, key_code};
+    use crate::global_hotkey::{LAYOUT_KEY_CODES, LayoutCodes, key_code};
     use ardia_state::shortcuts::Key;
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static MACOS_SAYS_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    #[test]
+    fn the_shortcuts_are_there_exactly_while_the_last_message_says_another_app_is_active() {
+        use std::sync::Arc;
+
+        use ardia_state::settings::SettingsPatch;
+
+        #[derive(Clone, Copy, Debug)]
+        enum Event {
+            BecameActive,
+            ResignedActive,
+            Refresh,
+            SyncedAgain,
+        }
+        const EVENTS: [Event; 4] = [
+            Event::BecameActive,
+            Event::ResignedActive,
+            Event::Refresh,
+            Event::SyncedAgain,
+        ];
+        const LONGEST: u32 = 4;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let ids = ardia_state::ids::IdGen::with_launch("shortcut-activation");
+        let app = crate::AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(ids)),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig {
+                background: true,
+                ..Default::default()
+            },
+        );
+        app.dispatch_quietly(ardia_state::Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("littleArdiaShortcutFromAnyApp", true)
+                .set(
+                    "shortcuts",
+                    serde_json::json!({ "searchWithLittleArdia": ["s", "control", "option", "command"] }),
+                ),
+            from_sync: false,
+        });
+        let layout = live_layout();
+        let state = app.store().snapshot();
+        let while_away = HotKeys::wanted(&state, false, &mut LayoutCodes::new(|| layout.clone()));
+        assert!(while_away.little.is_some() && while_away.search.is_some());
+        let held = |keys| {
+            let mut registry = Registry::<usize>::default();
+            registry.sync(&mut Carbon { handler: &mut true }, keys, true);
+            format!("{registry:?}")
+        };
+        let (away, active) = (held(while_away), held(HotKeys::default()));
+        assert_ne!(away, active);
+
+        let choices = EVENTS.len() * 2;
+        for says_active_at_start in [false, true] {
+            for length in 0..=LONGEST {
+                for run in 0..choices.pow(length) {
+                    HOT_KEY.with(|h| {
+                        *h.borrow_mut() = HotKey {
+                            layout: Some(layout.clone()),
+                            ..HotKey::default()
+                        }
+                    });
+                    MACOS_SAYS_ACTIVE.set(says_active_at_start);
+                    assert!(start(&app));
+                    refresh();
+                    let mut is_active = says_active_at_start;
+                    let mut trace = Vec::new();
+                    let mut rest = run;
+                    for _ in 0..=length {
+                        let now = HOT_KEY.with(|h| format!("{:?}", h.borrow().registry));
+                        assert_eq!(
+                            now,
+                            if is_active { &active } else { &away }.as_str(),
+                            "active at the start: {says_active_at_start}, then {trace:?}"
+                        );
+                        if trace.len() == length as usize {
+                            break;
+                        }
+                        let event = EVENTS[rest % choices / 2];
+                        let says_active = rest % 2 == 1;
+                        rest /= choices;
+                        trace.push((event, says_active));
+                        MACOS_SAYS_ACTIVE.set(says_active);
+                        match event {
+                            Event::BecameActive => {
+                                is_active = true;
+                                heard(Some(true));
+                            }
+                            Event::ResignedActive => {
+                                is_active = false;
+                                heard(Some(false));
+                            }
+                            Event::Refresh => refresh(),
+                            Event::SyncedAgain => {
+                                assert!(!start(&app), "the messages are watched once");
+                                refresh();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HOT_KEY.with(|h| *h.borrow_mut() = HotKey::default());
+    }
 
     #[test]
     fn wanted_keys_stay_until_settings_profiles_or_activation_change() {

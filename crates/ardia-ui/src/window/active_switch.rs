@@ -52,7 +52,7 @@ fn differs_only_in_active_tab(
     let (Some(old), Some(new)) = (before.windows.get(window), after.windows.get(window)) else {
         return false;
     };
-    if old.active_tab_ids == new.active_tab_ids || !same_apart_from_active(old, new) {
+    if old.active_tab_ids == new.active_tab_ids || !new.eq_ignoring_active_tabs(old) {
         return false;
     }
     let others_kept = before.windows.len() == after.windows.len()
@@ -66,17 +66,8 @@ fn differs_only_in_active_tab(
     if !others_kept {
         return false;
     }
-    let mut probe = after.clone();
-    probe.windows = Arc::clone(&before.windows);
-    probe.deselected = Arc::clone(&before.deselected);
-    before.same_apart_from_library_and_tabs(&probe)
+    before.same_apart_from_library_tabs_windows_and_deselected(after)
         && before.tabs_differ_only_in_page_details(after)
-}
-
-fn same_apart_from_active(old: &BrowserWindow, new: &BrowserWindow) -> bool {
-    let mut probe = new.clone();
-    probe.active_tab_ids = old.active_tab_ids.clone();
-    probe == *old
 }
 
 pub(crate) fn sections_keep_across(
@@ -107,12 +98,20 @@ fn folded_away(state: &BrowserState, tab: &TabId) -> bool {
         .any(|group| group.collapsed && group.tab_ids.contains(tab))
 }
 
+pub(crate) fn picks_on_release(c: &Chrome, tab: &TabId) -> bool {
+    c.active.is_some_and(|active| {
+        let brings_its_page = active.id == *tab && crate::window::frozen_page::is_frozen(active);
+        let split = c.state.split_of(active.id.as_str());
+        brings_its_page || split.is_some_and(|split| !split.contains(tab.as_str()))
+    })
+}
+
 pub(crate) fn row_bits<'a>(c: &Chrome, tabs: impl IntoIterator<Item = &'a TabId>) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for tab in tabs {
         let active = c.is_active(tab);
-        let elsewhere = crate::sidebar::tab_row::shows_another_split(c, tab);
-        (tab, active, elsewhere).hash(&mut hasher);
+        let on_release = picks_on_release(c, tab);
+        (tab, active, on_release).hash(&mut hasher);
     }
     hasher.finish()
 }

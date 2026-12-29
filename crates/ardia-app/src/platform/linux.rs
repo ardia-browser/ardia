@@ -1,5 +1,8 @@
 #[path = "../secrets/linux.rs"]
 pub(crate) mod account_secrets;
+#[cfg(test)]
+#[path = "../capture/memory_tests.rs"]
+mod capture_memory_tests;
 #[path = "../child_cpu/counters.rs"]
 pub(crate) mod child_counters;
 #[path = "../child_cpu/linux.rs"]
@@ -21,6 +24,8 @@ pub(crate) mod doorbell_admission;
 mod doorbell_tests;
 #[path = "../library_actions/unix/linux.rs"]
 pub(crate) mod file_rename;
+#[path = "../global_hotkey/linux.rs"]
+pub(crate) mod global_hotkey;
 #[cfg(test)]
 #[path = "../host_window/linux_tests.rs"]
 mod host_window_tests;
@@ -35,6 +40,10 @@ mod legacy_install_tests;
 pub(crate) mod linux_hosts;
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
+#[path = "../hosted_desktop/logout_announced.rs"]
+pub(crate) mod logout_announced;
+#[path = "../menu_bridge/linux.rs"]
+pub mod native_menu;
 #[path = "../native_messaging/linux/platform.rs"]
 pub(crate) mod native_messaging;
 #[cfg(test)]
@@ -80,10 +89,16 @@ pub(crate) mod relaunch;
 mod relaunch_environment;
 #[path = "../plugins/v3/safe_mode/platform.rs"]
 pub(crate) mod safe_mode;
+#[path = "../screen_capture/linux.rs"]
+pub(crate) mod screen_capture;
+#[path = "../hosted_desktop/session_end.rs"]
+pub(crate) mod session_end;
 #[path = "../system_setup/linux.rs"]
 pub(crate) mod setup_driver;
 #[path = "../shell/linux.rs"]
 pub(crate) mod shell_backend;
+#[path = "../spawn/answer.rs"]
+pub(crate) mod spawn_answer;
 #[cfg(test)]
 #[path = "../spawn/linux_tests.rs"]
 mod spawn_tests;

@@ -6,7 +6,11 @@ import unittest
 from support import VALUES, compile_and_run, method as extract, ROOT
 
 APP_HOST = (ROOT / 'src/ardia/linux/ac_linux_app_host.cc').read_text()
-SHUTDOWN_PATHS = ('  void StopLibrary() {', '  void FailStart(const std::string& reason) {', '  void CommitQuit(bool restart) {')
+SHUTDOWN_PATHS = ('  void StopLibrary() {', '  void FailStart(const std::string& reason) {',
+                  '  static void FinishFailedStart(std::unique_ptr<ScopedKeepAlive> keep_alive,',
+                  '  void CommitQuit(bool restart) {',
+                  '  void WatchCommittedQuit(bool restart) {', '  void CheckCommittedQuit() {',
+                  '  void StopWatchingCommittedQuit() {')
 
 HARNESS = r'''#include <cassert>
 #include <cstdint>
@@ -17,6 +21,7 @@ HARNESS = r'''#include <cassert>
 #include <utility>
 #include <vector>
 #include "base/values.h"
+#include "ardia/desktop/ac_desktop_quit_stall.h"
 
 #define FROM_HERE 0
 struct NullLog {
@@ -27,9 +32,16 @@ struct NullLog {
 enum class KeepAliveOrigin { APP_CONTROLLER, REMOTE_DEBUGGING };
 enum class KeepAliveRestartOption { DISABLED };
 int live_keep_alives = 0;
+bool main_message_loop_running = false;
+int unpins_before_run_loop = 0;
 struct ScopedKeepAlive {
   ScopedKeepAlive(KeepAliveOrigin, KeepAliveRestartOption) { ++live_keep_alives; }
-  ~ScopedKeepAlive() { --live_keep_alives; }
+  ~ScopedKeepAlive() {
+    --live_keep_alives;
+    if (live_keep_alives == 0 && !main_message_loop_running) {
+      ++unpins_before_run_loop;
+    }
+  }
 };
 
 std::unique_ptr<ScopedKeepAlive> remote_debugging_keep_alive;
@@ -38,22 +50,92 @@ struct ChromeDevToolsManagerDelegate {
 };
 
 std::vector<std::string> engine_calls;
+void (*g_ardia_linux_before_shutdown)() = nullptr;
 namespace chrome {
 void AttemptRestart() { engine_calls.push_back("restart"); }
 void CloseAllBrowsersAndQuit() {
   engine_calls.push_back(remote_debugging_keep_alive ? "quit-held-by-devtools" : "quit");
 }
+void CloseBrowsersIgnoringUnload() {
+  if (g_ardia_linux_before_shutdown) g_ardia_linux_before_shutdown();
+}
+void ExitIgnoreUnloadHandlers() {
+  engine_calls.push_back("exit-ignoring-unload");
+  CloseBrowsersIgnoringUnload();
+}
+void RelaunchIgnoreUnloadHandlers() {
+  engine_calls.push_back("relaunch-ignoring-unload");
+  CloseBrowsersIgnoringUnload();
+}
 }
 
+ardia::desktop::CommittedQuitState committed_quit_state;
+bool linux_asks_about_downloads = true;
+int blocking_downloads = 0;
+std::vector<bool> watch_reads_asked;
+int live_watches = 0;
+namespace ardia {
+bool LinuxQuitAsksAboutDownloads() { return linux_asks_about_downloads; }
+}
+namespace ardia::desktop {
+struct CommittedQuitWatch {
+  CommittedQuitWatch() { ++live_watches; }
+  ~CommittedQuitWatch() { --live_watches; }
+  CommittedQuitState Read(bool host_asks_about_downloads) const {
+    watch_reads_asked.push_back(host_asks_about_downloads);
+    CommittedQuitState state = committed_quit_state;
+    state.dialog_waiting = state.dialog_waiting ||
+                           NativeDownloadsPromptMayWait(host_asks_about_downloads, blocking_downloads);
+    return state;
+  }
+};
+}
+
+int64_t now_ms = 0;
 namespace base {
 inline std::function<void()> BindOnce(void (*fn)()) { return fn; }
+inline std::function<void()> BindOnce(
+    void (*fn)(std::unique_ptr<ScopedKeepAlive>, bool),
+    std::unique_ptr<ScopedKeepAlive> keep_alive,
+    bool relaunch) {
+  auto holder = std::make_shared<std::unique_ptr<ScopedKeepAlive>>(std::move(keep_alive));
+  return [fn, holder = std::move(holder), relaunch] {
+    fn(std::move(*holder), relaunch);
+  };
+}
 template <class T> std::function<void()> BindOnce(void (T::*fn)(), T* self) {
   return [fn, self] { if (self) (self->*fn)(); };
 }
+template <class T> std::function<void()> BindRepeating(void (T::*fn)(), T* self) {
+  return [fn, self] { if (self) (self->*fn)(); };
+}
+struct TimeDelta {
+  int64_t ms = 0;
+  int64_t InMilliseconds() const { return ms; }
+};
+inline TimeDelta Milliseconds(int64_t ms) { return {ms}; }
+struct TimeTicks {
+  int64_t ms = 0;
+  static TimeTicks Now() { return {now_ms}; }
+  TimeDelta operator-(const TimeTicks& other) const { return {ms - other.ms}; }
+};
+struct RepeatingTimer {
+  bool running = false;
+  int64_t every_ms = 0;
+  std::function<void()> task;
+  void Start(int, TimeDelta delay, std::function<void()> fired) {
+    running = true;
+    every_ms = delay.ms;
+    task = std::move(fired);
+  }
+  void Stop() { running = false; }
+  void Fire() { if (running) task(); }
+};
 struct SingleThreadTaskRunner {
   std::vector<std::function<void()>> posted;
   void PostTask(int, std::function<void()> task) { posted.push_back(std::move(task)); }
   void RunAll() {
+    main_message_loop_running = true;
     auto tasks = std::move(posted);
     for (auto& task : tasks) task();
   }
@@ -70,17 +152,32 @@ Lifecycle& TheLifecycle() { static Lifecycle lifecycle; return lifecycle; }
 
 struct WaylandHooks {};
 void InstallWaylandHooks(WaylandHooks) {}
+namespace content { class WebContents; }
+namespace ardia {
+using CliVisibleHoldObserver = void (*)(content::WebContents*, bool);
+void WatchHolds(content::WebContents*, bool) {}
+CliVisibleHoldObserver cli_hold_observer = nullptr;
+void SetCliVisibleHoldObserver(CliVisibleHoldObserver observer) { cli_hold_observer = observer; }
+}
 int extension_install_prompt_uninstalls = 0;
+int extension_side_panel_uninstalls = 0;
+int extension_request_uninstalls = 0;
 namespace ardia::desktop {
 void UninstallDesktopExtensionInstallPrompt() { ++extension_install_prompt_uninstalls; }
+void UninstallDesktopExtensionSidePanel() { ++extension_side_panel_uninstalls; }
+void UninstallDesktopExtensionRequests() { ++extension_request_uninstalls; }
 }
 void ac_engine_set_event_sink(void*, void*) {}
 class BrowserWindowInterface;
 bool (*g_ardia_linux_defer_quit)() = nullptr;
-void (*g_ardia_linux_before_shutdown)() = nullptr;
 bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*) = nullptr;
+bool (*g_ardia_hidden_from_sharing)(const BrowserWindowInterface*) = nullptr;
+bool (*g_ardia_hidden_from_extensions)(const BrowserWindowInterface*) = nullptr;
+bool (*g_ardia_allows_hidden_navigate)(const BrowserWindowInterface*) = nullptr;
 namespace content { class WebContents; }
 int (*g_ardia_linux_tab_shown)(content::WebContents*) = nullptr;
+bool (*g_ardia_linux_present_companion)(BrowserWindowInterface*, bool) = nullptr;
+bool PresentsEveryPage(BrowserWindowInterface*, bool) { return true; }
 
 struct Stoppable { void Stop() {} void StopAll() {} void Clear() {} };
 template <class T> struct WeakFactory {
@@ -88,6 +185,7 @@ template <class T> struct WeakFactory {
   T* GetWeakPtr() { return self; }
   void InvalidateWeakPtrs() { self = nullptr; }
 };
+bool x11_relaunch = false;
 int app_stops = 0;
 void AppStop() { ++app_stops; }
 
@@ -98,6 +196,11 @@ struct LinuxAppHost {
   int closing_all_browsers_subscription_ = 1;
   bool page_shortcuts_watched_ = true;
   Stoppable terminate_check_timer_;
+  ardia::desktop::CommittedQuitStall committed_quit_stall_;
+  std::unique_ptr<ardia::desktop::CommittedQuitWatch> committed_quit_watch_;
+  base::RepeatingTimer committed_quit_timer_;
+  base::TimeTicks committed_quit_checked_;
+  bool committed_quit_restarts_ = false;
   Stoppable fd_watches_;
   Stoppable page_notices_;
   Stoppable wanted_keyboard_pages_;
@@ -121,7 +224,7 @@ struct LinuxAppHost {
   void CallIntoApp(void (*fn)()) { fn(); }
   void DetachAllWindows() {}
   void StopWatchingBrowsers() {}
-  static bool PrepareX11Relaunch() { return false; }
+  static bool PrepareX11Relaunch() { return x11_relaunch; }
   void Emit(std::string_view topic, base::DictValue payload) {
     assert(topic == "bridge");
     bridge_events.push_back(*payload.FindString("event"));
@@ -129,6 +232,19 @@ struct LinuxAppHost {
 
 SHUTDOWN_METHODS
 };
+
+LinuxAppHost* stopping_host = nullptr;
+void StopHostBeforeShutdown() { stopping_host->StopLibrary(); }
+
+constexpr int kTicksToBound =
+    static_cast<int>(ardia::desktop::kCommittedQuitStallLimitMs / ardia::desktop::kCommittedQuitStallCheckMs);
+
+void Tick(LinuxAppHost& host, int ticks) {
+  for (int tick = 0; tick < ticks; ++tick) {
+    now_ms += host.committed_quit_timer_.every_ms;
+    host.committed_quit_timer_.Fire();
+  }
+}
 
 void LaunchedWithRemoteDebugging() {
   remote_debugging_keep_alive = std::make_unique<ScopedKeepAlive>(
@@ -141,9 +257,15 @@ int main() {
     LaunchedWithRemoteDebugging();
     LinuxAppHost host;
     assert(live_keep_alives == 2);
+    g_ardia_linux_present_companion = &PresentsEveryPage;
+    ardia::SetCliVisibleHoldObserver(&ardia::WatchHolds);
     host.StopLibrary();
     assert(app_stops == 1 && host.library_stopped_ && host.quit_committed_);
+    assert(!g_ardia_linux_present_companion);
+    assert(!ardia::cli_hold_observer);
     assert(extension_install_prompt_uninstalls == 1);
+    assert(extension_side_panel_uninstalls == 1);
+    assert(extension_request_uninstalls == 1);
     assert(!host.keep_alive_ && !remote_debugging_keep_alive && live_keep_alives == 0);
     LaunchedWithRemoteDebugging();
     host.StopLibrary();
@@ -153,18 +275,58 @@ int main() {
   {
     LaunchedWithRemoteDebugging();
     LinuxAppHost host;
+    g_ardia_linux_present_companion = &PresentsEveryPage;
+    ardia::SetCliVisibleHoldObserver(&ardia::WatchHolds);
     host.FailStart("library missing");
     assert(extension_install_prompt_uninstalls == 2);
+    assert(extension_side_panel_uninstalls == 2);
+    assert(extension_request_uninstalls == 2);
+    assert(!g_ardia_linux_present_companion);
+    assert(!ardia::cli_hold_observer);
     assert(!host.keep_alive_ && !remote_debugging_keep_alive && live_keep_alives == 0);
   }
   {
+    main_message_loop_running = false;
+    unpins_before_run_loop = 0;
+    x11_relaunch = false;
     LaunchedWithRemoteDebugging();
     base::SingleThreadTaskRunner runner;
     LinuxAppHost host;
     host.ui_task_runner_ = &runner;
     host.FailStart("refused");
+    assert(unpins_before_run_loop == 0 && live_keep_alives == 2 && !host.keep_alive_);
     runner.RunAll();
+    assert(unpins_before_run_loop == 0);
     assert(engine_calls == std::vector<std::string>{"quit"} && live_keep_alives == 0);
+  }
+  {
+    main_message_loop_running = false;
+    unpins_before_run_loop = 0;
+    x11_relaunch = false;
+    engine_calls.clear();
+    base::SingleThreadTaskRunner runner;
+    LinuxAppHost host;
+    host.ui_task_runner_ = &runner;
+    host.FailStart("refused without devtools");
+    assert(unpins_before_run_loop == 0 && live_keep_alives == 1 && !host.keep_alive_);
+    runner.RunAll();
+    assert(unpins_before_run_loop == 0);
+    assert(engine_calls == std::vector<std::string>{"quit"} && live_keep_alives == 0);
+  }
+  {
+    main_message_loop_running = false;
+    unpins_before_run_loop = 0;
+    x11_relaunch = true;
+    LaunchedWithRemoteDebugging();
+    base::SingleThreadTaskRunner runner;
+    LinuxAppHost host;
+    host.ui_task_runner_ = &runner;
+    host.FailStart("wayland fallback");
+    assert(unpins_before_run_loop == 0 && live_keep_alives == 2 && !host.keep_alive_);
+    runner.RunAll();
+    assert(unpins_before_run_loop == 0);
+    assert(engine_calls == std::vector<std::string>{"restart"} && live_keep_alives == 0);
+    x11_relaunch = false;
   }
   {
     LaunchedWithRemoteDebugging();
@@ -181,6 +343,132 @@ int main() {
     LinuxAppHost host;
     host.CommitQuit(false);
     assert(!host.keep_alive_ && !remote_debugging_keep_alive && live_keep_alives == 0);
+    assert(!host.committed_quit_timer_.running);
+  }
+  {
+    engine_calls.clear();
+    base::SingleThreadTaskRunner runner;
+    LinuxAppHost host;
+    host.ui_task_runner_ = &runner;
+    stopping_host = &host;
+    g_ardia_linux_before_shutdown = &StopHostBeforeShutdown;
+    committed_quit_state = {.dialog_waiting = false, .open = 3};
+    const int stops = app_stops;
+    host.CommitQuit(false);
+    runner.RunAll();
+    assert(host.committed_quit_timer_.running);
+    assert(host.committed_quit_timer_.every_ms == ardia::desktop::kCommittedQuitStallCheckMs);
+    assert(engine_calls == std::vector<std::string>{"quit"});
+    Tick(host, kTicksToBound - 1);
+    assert(engine_calls == std::vector<std::string>{"quit"} && app_stops == stops && !host.library_stopped_);
+    Tick(host, 1);
+    assert((engine_calls == std::vector<std::string>{"quit", "exit-ignoring-unload"}));
+    assert(app_stops == stops + 1 && host.library_stopped_ && TheLifecycle().stops_finished > 0);
+    assert(!host.committed_quit_timer_.running && !g_ardia_linux_before_shutdown);
+    Tick(host, kTicksToBound * 4);
+    assert(engine_calls.size() == 2 && app_stops == stops + 1);
+  }
+  {
+    engine_calls.clear();
+    base::SingleThreadTaskRunner runner;
+    LinuxAppHost host;
+    host.ui_task_runner_ = &runner;
+    stopping_host = &host;
+    g_ardia_linux_before_shutdown = &StopHostBeforeShutdown;
+    committed_quit_state = {.dialog_waiting = false, .open = 4};
+    const int stops = app_stops;
+    host.CommitQuit(false);
+    runner.RunAll();
+    Tick(host, kTicksToBound - 2);
+    committed_quit_state.dialog_waiting = true;
+    Tick(host, 60 * 60 * 4);
+    assert(engine_calls == std::vector<std::string>{"quit"} && app_stops == stops);
+    assert(host.committed_quit_timer_.running && !host.library_stopped_);
+    committed_quit_state.dialog_waiting = false;
+    Tick(host, kTicksToBound - 1);
+    assert(engine_calls == std::vector<std::string>{"quit"} && app_stops == stops);
+    Tick(host, 1);
+    assert((engine_calls == std::vector<std::string>{"quit", "exit-ignoring-unload"}));
+    assert(app_stops == stops + 1 && host.library_stopped_);
+  }
+  {
+    engine_calls.clear();
+    base::SingleThreadTaskRunner runner;
+    LinuxAppHost host;
+    host.ui_task_runner_ = &runner;
+    stopping_host = &host;
+    g_ardia_linux_before_shutdown = &StopHostBeforeShutdown;
+    committed_quit_state = {.dialog_waiting = false, .open = 9};
+    host.CommitQuit(true);
+    runner.RunAll();
+    for (uint64_t open = 9; open > 1; --open) {
+      committed_quit_state.open = open;
+      Tick(host, kTicksToBound - 1);
+    }
+    assert(engine_calls == std::vector<std::string>{"restart"});
+    Tick(host, kTicksToBound);
+    assert((engine_calls == std::vector<std::string>{"restart", "relaunch-ignoring-unload"}));
+    assert(host.library_stopped_);
+  }
+  {
+    engine_calls.clear();
+    base::SingleThreadTaskRunner runner;
+    LinuxAppHost host;
+    host.ui_task_runner_ = &runner;
+    g_ardia_linux_before_shutdown = nullptr;
+    committed_quit_state = {.dialog_waiting = false, .open = 2};
+    host.CommitQuit(false);
+    runner.RunAll();
+    Tick(host, 3);
+    assert(live_watches == 1);
+    host.StopLibrary();
+    assert(!host.committed_quit_timer_.running && live_watches == 0);
+    Tick(host, kTicksToBound * 2);
+    assert(engine_calls == std::vector<std::string>{"quit"});
+  }
+  {
+    engine_calls.clear();
+    base::SingleThreadTaskRunner runner;
+    LinuxAppHost host;
+    host.ui_task_runner_ = &runner;
+    stopping_host = &host;
+    g_ardia_linux_before_shutdown = &StopHostBeforeShutdown;
+    committed_quit_state = {.dialog_waiting = false, .open = 31, .answered = 0};
+    host.CommitQuit(false);
+    runner.RunAll();
+    for (int tab = 0; tab < 30; ++tab) {
+      Tick(host, 2);
+      ++committed_quit_state.answered;
+    }
+    Tick(host, 1);
+    assert(engine_calls == std::vector<std::string>{"quit"} && !host.library_stopped_);
+    Tick(host, kTicksToBound - 1);
+    assert(engine_calls == std::vector<std::string>{"quit"});
+    Tick(host, 1);
+    assert((engine_calls == std::vector<std::string>{"quit", "exit-ignoring-unload"}));
+    assert(host.library_stopped_ && live_watches == 0);
+  }
+  {
+    engine_calls.clear();
+    watch_reads_asked.clear();
+    base::SingleThreadTaskRunner runner;
+    LinuxAppHost host;
+    host.ui_task_runner_ = &runner;
+    stopping_host = &host;
+    g_ardia_linux_before_shutdown = &StopHostBeforeShutdown;
+    committed_quit_state = {.dialog_waiting = false, .open = 2, .answered = 0};
+    linux_asks_about_downloads = false;
+    blocking_downloads = 2;
+    host.CommitQuit(false);
+    runner.RunAll();
+    Tick(host, 60 * 60 * 4);
+    assert(engine_calls == std::vector<std::string>{"quit"} && !host.library_stopped_);
+    assert(!watch_reads_asked.empty());
+    for (bool asked : watch_reads_asked) assert(!asked);
+    blocking_downloads = 0;
+    Tick(host, kTicksToBound);
+    assert((engine_calls == std::vector<std::string>{"quit", "exit-ignoring-unload"}));
+    linux_asks_about_downloads = true;
   }
 }
 '''
@@ -203,6 +491,19 @@ class LinuxAppHostShutdownTests(unittest.TestCase):
         self.assertEqual(quitting, ['CommitQuit', 'FailStart', 'StopLibrary'])
         for name in quitting:
             self.assertIn('ChromeDevToolsManagerDelegate::AllowBrowserToClose();', bodies[name], name)
+
+    def test_fail_start_defers_keep_alive_release_until_run_loop(self):
+        fail_start = extract(APP_HOST, '  void FailStart(const std::string& reason) {')
+        no_runner = fail_start.index('if (!ui_task_runner_) {')
+        before_check = fail_start[:no_runner]
+        self.assertNotIn('keep_alive_.reset()', before_check)
+        self.assertNotIn('AllowBrowserToClose()', before_check)
+        self.assertIn('FinishFailedStart', fail_start[no_runner:])
+        finish = extract(APP_HOST, '  static void FinishFailedStart(std::unique_ptr<ScopedKeepAlive> keep_alive,')
+        self.assertIn('keep_alive.reset();', finish)
+        self.assertIn('ChromeDevToolsManagerDelegate::AllowBrowserToClose();', finish)
+        self.assertLess(finish.index('keep_alive.reset();'), finish.index('chrome::AttemptRestart();'))
+        self.assertLess(finish.index('AllowBrowserToClose();'), finish.index('chrome::CloseAllBrowsersAndQuit();'))
 
 
 if __name__ == '__main__':

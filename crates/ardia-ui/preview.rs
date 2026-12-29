@@ -216,7 +216,6 @@ fn stage_live(host: &MockUiHost, profile: ardia_state::ProfileId, alert: bool) {
 fn open(preview: Preview, cx: &mut gpui::App) -> Result<()> {
     ardia_ui::bind_global_keybindings(cx);
     let host = MockUiHost::fresh();
-    #[cfg(target_os = "macos")]
     if preview == Preview::Settings {
         host.enable_preview_popups();
     }
@@ -550,8 +549,7 @@ fn open(preview: Preview, cx: &mut gpui::App) -> Result<()> {
 
 fn main() -> Result<()> {
     let preview = preview(&std::env::args().skip(1).collect::<Vec<_>>())?;
-    #[cfg(target_os = "macos")]
-    ardia_engine::macos::platform::install_background_guard_if_requested()?;
+    ardia_ui::platform::install_background_guard_if_requested()?;
     gpui_platform::application()
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx| {

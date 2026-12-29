@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ardia_engine::LinkActivation;
-use ardia_platform::OsKind;
+use ardia_state::platform::PlatformProfile;
 
 use crate::cli::LaunchConfig;
 
@@ -18,11 +18,10 @@ use unix as platform;
 #[cfg(windows)]
 use windows as platform;
 
+pub(crate) use platform::finish_queued;
 pub use platform::{claim_queued, discard_queued, enqueue, take_queued};
 #[cfg(unix)]
 pub use unix::SYSTEM_ALIASES;
-#[cfg(unix)]
-pub(crate) use unix::window as forward_window;
 #[cfg(all(test, windows))]
 pub(crate) use windows::forward_pipe_links;
 
@@ -68,20 +67,61 @@ pub fn queueable(urls: &[String]) -> Vec<&String> {
         .collect()
 }
 
+#[derive(Debug)]
+pub(crate) struct QueuedRecord {
+    pub file: PathBuf,
+    pub urls: Vec<String>,
+}
+
 pub fn deliver_queued(
     data_dir: &Path,
     first: Option<&str>,
     coordinator: &crate::coordinator::AppCoordinator,
 ) -> usize {
-    let Some(queue) = launch_queue(data_dir) else {
-        return 0;
-    };
+    launch_queue(data_dir).map_or(0, |queue| deliver_queued_in(&queue, first, coordinator))
+}
+
+pub(crate) fn deliver_queued_from_a_worker(
+    data_dir: PathBuf,
+    coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>,
+) {
+    on_a_worker(coordinator, move |coordinator| {
+        deliver_queued(&data_dir, None, coordinator);
+    });
+}
+
+pub(crate) fn on_a_worker(
+    coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>,
+    deliver: impl FnOnce(&crate::coordinator::AppCoordinator) + Send + 'static,
+) {
+    let weak = coordinator.weak();
+    let started =
+        crate::counted::thread_under("ardia-queued-links", crate::counted::token(), move || {
+            if let Some(coordinator) = weak.upgrade() {
+                deliver(&coordinator);
+            }
+        });
+    if let Err(problem) = started {
+        log::warn!("the links another launch left wait for the next start: {problem}");
+    }
+}
+
+pub(crate) fn deliver_queued_in(
+    queue: &Path,
+    first: Option<&str>,
+    coordinator: &crate::coordinator::AppCoordinator,
+) -> usize {
+    let records = &coordinator.queued_records;
+    let _one_delivery = records.one_delivery();
     let mut count = 0;
     let quitting = || coordinator.is_shutting_down();
-    platform::take_queued_each(&queue, first, quitting, |urls| {
-        if !urls.is_empty() {
-            count += urls.len();
-            coordinator.queue_urls(urls);
+    let is_opening = |file: &Path| records.is_opening(file);
+    platform::take_queued_each(queue, first, quitting, is_opening, |record| {
+        if record.urls.is_empty() {
+            finish_queued(&record.file);
+        } else {
+            count += record.urls.len();
+            coordinator.queue_record(record);
         }
     });
     if count > 0 {
@@ -95,11 +135,16 @@ pub fn deliver_queued(
 pub struct InstanceLock {
     file: File,
     path: PathBuf,
+    never_opened: bool,
 }
 
 impl InstanceLock {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn never_opened(&self) -> bool {
+        self.never_opened
     }
 }
 
@@ -113,6 +158,17 @@ impl Drop for InstanceLock {
 pub enum Claim {
     Ours(InstanceLock),
     Taken { pid: Option<u32> },
+}
+
+fn write_over<F: Write + Seek>(
+    file: &mut F,
+    text: &str,
+    shorten: impl FnOnce(&F, u64) -> io::Result<()>,
+) -> io::Result<()> {
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(text.as_bytes())?;
+    file.flush()?;
+    shorten(file, text.len() as u64)
 }
 
 pub fn claim(data_dir: &Path) -> io::Result<Claim> {
@@ -132,12 +188,18 @@ pub fn claim(data_dir: &Path) -> io::Result<Claim> {
     platform::verify_lock_metadata(&path, &meta)?;
     match file.try_lock() {
         Ok(()) => {
-            file.set_len(0)?;
-            file.seek(SeekFrom::Start(0))?;
-            writeln!(file, "{}", std::process::id())?;
-            file.flush()?;
+            let never_opened = file.metadata()?.len() == 0;
+            write_over(
+                &mut file,
+                &format!("{}\n", std::process::id()),
+                File::set_len,
+            )?;
             platform::record_lock_pid(&path);
-            Ok(Claim::Ours(InstanceLock { file, path }))
+            Ok(Claim::Ours(InstanceLock {
+                file,
+                path,
+                never_opened,
+            }))
         }
         Err(TryLockError::WouldBlock) => Ok(Claim::Taken {
             pid: platform::read_lock_pid(&path, &mut file),
@@ -174,18 +236,15 @@ pub fn hand_off_with(
     );
     let folder = config.data_dir.display();
     if config.startup.ipc {
-        #[cfg(unix)]
-        if OsKind::current().is_mac()
-            && let Some(window) = crate::launch_open::launch_window_switch(&config.switches)
-        {
-            return forward_window(config, window, wait, queue, &who).unwrap_or_else(|message| {
-                eprintln!("{message}");
-                1
-            });
+        if let Some(code) = platform::forward_launch_window(config, wait, queue, &who) {
+            return code;
         }
         let asked = config.open_urls.len();
         let mut deliveries = vec![LinkDelivery::Pending; asked];
-        let activation = if OsKind::current().is_linux() {
+        let activation = if PlatformProfile::current()
+            .capabilities
+            .launch_carries_an_activation_token()
+        {
             launch_activation(
                 config.background || config.switches.iter().any(|s| s == "--open-in-background"),
                 |key| std::env::var(key).ok(),
@@ -233,6 +292,7 @@ pub fn hand_off_with(
     1
 }
 
+#[cfg(test)]
 pub fn forward_lines(
     reader: &mut impl io::BufRead,
     writer: &mut impl Write,
@@ -286,7 +346,9 @@ fn send_link(
     let mut request = json!({ "id": id, "method": "open_url", "params": { "url": url } });
     match activation {
         LinkActivation::Token(token) => request["activationToken"] = Value::String(token),
-        LinkActivation::Background => request["focus"] = Value::Bool(false),
+        LinkActivation::Background | LinkActivation::Behind => {
+            request["focus"] = Value::Bool(false);
+        }
         LinkActivation::Normal => {}
     }
     let frame = format!("{request}\n");
@@ -455,7 +517,7 @@ mod tests {
             .map(|line| crate::control_protocol::parse_request(line).unwrap());
         let first = requests.next().unwrap();
         assert_eq!(first.params, serde_json::json!({"url":"https://a/"}));
-        let expected = if OsKind::current().is_linux() {
+        let expected = if ardia_platform::OsKind::current().is_linux() {
             activation
         } else {
             LinkActivation::Normal
@@ -609,6 +671,52 @@ mod tests {
             matches!(claim(dir.path()).unwrap(), Claim::Ours(_)),
             "the folder frees up on exit"
         );
+    }
+
+    #[test]
+    fn a_used_folder_is_known_as_used_even_when_the_pid_cannot_be_written() {
+        struct Full(io::Cursor<Vec<u8>>);
+        impl Write for Full {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl Seek for Full {
+            fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+                self.0.seek(to)
+            }
+        }
+        let shortened = std::cell::Cell::new(false);
+        let mut full = Full(io::Cursor::new(b"4194304\n".to_vec()));
+        let refused = write_over(&mut full, "7\n", |_, _| {
+            shortened.set(true);
+            Ok(())
+        });
+        assert_eq!(
+            refused.expect_err("a full disk").kind(),
+            io::ErrorKind::StorageFull
+        );
+        assert!(!shortened.get(), "the old pid is the mark of a used folder");
+    }
+
+    #[test]
+    fn only_the_first_claim_of_a_folder_is_its_first_and_the_pid_replaces_a_longer_one() {
+        let dir = tempfile::tempdir().expect("dir");
+        let data = dir.path().join("data");
+        for first in [true, false] {
+            let Claim::Ours(lock) = claim(&data).expect("claimed") else {
+                panic!("nothing else holds the folder");
+            };
+            assert_eq!(lock.never_opened(), first);
+            let path = lock.path().to_path_buf();
+            drop(lock);
+            let written = std::fs::read_to_string(&path).expect("the lock");
+            assert_eq!(written, format!("{}\n", std::process::id()));
+            std::fs::write(&path, "429496729500000\n").expect("a longer pid");
+        }
     }
 
     #[test]

@@ -81,6 +81,9 @@ class CoreStore internal constructor(
     private val historyState = MutableStateFlow(0L)
     val historyRevision: StateFlow<Long> = historyState.asStateFlow()
 
+    private val unlistedIconsState = MutableStateFlow(0L)
+    val unlistedIconsRevision: StateFlow<Long> = unlistedIconsState.asStateFlow()
+
     private val bookmarkState = MutableStateFlow(0L)
     val bookmarkRevision: StateFlow<Long> = bookmarkState.asStateFlow()
 
@@ -113,9 +116,10 @@ class CoreStore internal constructor(
                     }
                     is CoreEvent.SettingsChanged -> {
                         settingState.value = readSettings()
-                        if (event.keys.contains(SettingKey.SEARCH_ENGINE)) configureSearch()
+                        if (event.keys.contains(SettingKey.SEARCH_ENGINE) || event.keys.contains(SettingKey.SWITCH_TO_OPEN_TAB)) configureSearch()
                     }
                     is CoreEvent.HistoryChanged -> historyState.value += 1
+                    is CoreEvent.IconsUnlisted -> unlistedIconsState.value += 1
                     is CoreEvent.BookmarksChanged -> bookmarkState.value += 1
                     is CoreEvent.DownloadsChanged -> downloadState.value += 1
                     is CoreEvent.SpacesChanged -> spaceState.value = tabs.spaces()
@@ -162,20 +166,23 @@ class CoreStore internal constructor(
         tabsCache.invalidate()
         refreshTabs()
         settingState.value = readSettings()
+        configureSearch()
         historyState.value += 1
+        unlistedIconsState.value += 1
         bookmarkState.value += 1
         downloadState.value += 1
         readingState.value += 1
     }
 
     @Volatile
-    private var deckOrderCache: Pair<ULong, List<Tab>>? = null
+    private var deckOrderCache: Triple<ULong, Boolean, List<Tab>>? = null
 
     fun deckOrderFor(snapshot: TabsSnapshot): List<Tab> {
+        val grid = flag(SettingKey.DECK_GRID)
         val cached = deckOrderCache
-        if (cached != null && cached.first == snapshot.revision) return cached.second
-        val ordered = runCatching { tabs.deckOrder() }.getOrDefault(snapshot.open)
-        deckOrderCache = snapshot.revision to ordered
+        if (cached != null && cached.first == snapshot.revision && cached.second == grid) return cached.third
+        val ordered = runCatching { if (grid) tabs.deckOrder() else tabs.stackOrder() }.getOrElse { return snapshot.open + snapshot.privates }
+        deckOrderCache = Triple(snapshot.revision, grid, ordered)
         return ordered
     }
 
@@ -190,6 +197,14 @@ class CoreStore internal constructor(
     } catch (error: CoreException) {
         Log.w(TAG, "tabs.apply failed: $error")
         null
+    }
+
+    suspend fun fetchArchived(id: String): Boolean = try {
+        tabs.fetchArchived(id)
+        true
+    } catch (error: CoreException) {
+        Log.w(TAG, "tabs.fetchArchived failed: $error")
+        false
     }
 
     private fun publishSnapshot(next: TabsSnapshot) {
@@ -238,7 +253,8 @@ class CoreStore internal constructor(
 
     fun configureSearch() {
         val engine = text(SettingKey.SEARCH_ENGINE) ?: "google"
-        val config = SearchConfig(engineId = engine, customEngines = emptyList(), websiteFirst = true, switchToOpenTab = true)
+        val switchToOpenTab = optionalFlag(SettingKey.SWITCH_TO_OPEN_TAB) ?: true
+        val config = SearchConfig(engineId = engine, customEngines = emptyList(), websiteFirst = true, switchToOpenTab = switchToOpenTab)
         try {
             omnibox.configure(config)
         } catch (error: CoreException) {
@@ -301,15 +317,20 @@ class CoreStore internal constructor(
                 },
                 carryPictures = {
                     val receipt = File(dataDir, ExpoPictureCarry.RECEIPT)
-                    val tabs = core.tabs()
-                    val files = tabs.snapshot().open.mapNotNullTo(mutableListOf()) { it.snapshotFile }
-                    var cursor: ArchiveCursor? = null
-                    do {
-                        val page = tabs.archivePage(cursor, "", null, 100u)
-                        page.mapNotNullTo(files) { it.snapshotFile }
-                        cursor = page.lastOrNull()?.let { ArchiveCursor(it.archivedAtMs ?: 0L, it.id) }
-                    } while (page.size == 100)
-                    ExpoPictureCarry(expo.pictureFolder, File(app.filesDir, TAB_PICTURES), receipt).run(files)
+                    val pictureDir = expo.pictureFolder
+                    if (!pictureDir.isDirectory || pictureDir.list()?.isEmpty() != false) {
+                        0
+                    } else {
+                        val tabs = core.tabs()
+                        val files = tabs.snapshot().open.mapNotNullTo(mutableListOf()) { it.snapshotFile }
+                        var cursor: ArchiveCursor? = null
+                        do {
+                            val page = tabs.archivePage(cursor, "", null, 100u)
+                            page.mapNotNullTo(files) { it.snapshotFile }
+                            cursor = page.lastOrNull()?.let { ArchiveCursor(it.archivedAtMs ?: 0L, it.id) }
+                        } while (page.size == 100)
+                        ExpoPictureCarry(pictureDir, File(app.filesDir, TAB_PICTURES), receipt).run(files)
+                    }
                 },
             )
             Log.i(TAG, "expo upgrade ${describe(report)}")

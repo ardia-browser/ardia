@@ -85,7 +85,7 @@ impl AppCoordinator {
         };
         let ran = Ok(CommandOutcome::Ran);
         let state = self.store().snapshot();
-        let window = target_window.or_else(|| focused_window(&state));
+        let window = target_window.or_else(|| focused_window(&self.shown_state()));
         let untargeted = target_tab.is_none();
         let peek_page = window
             .as_ref()
@@ -108,6 +108,9 @@ impl AppCoordinator {
         let need_window = || window.clone().ok_or_else(|| "there's no window".to_owned());
         let need_tab = || tab.clone().ok_or_else(|| "there's no tab".to_owned());
         let act = |action| self.menu_action(action);
+        if let Some(reason) = Command::parse_id(command).and_then(|(parsed, _)| parsed.refusal()) {
+            return Err(reason.to_owned());
+        }
         let Some(parsed) = BridgeCommand::parse(command) else {
             let Some((parsed, _)) = Command::parse_id(command) else {
                 return Err(format!("{command} isn't a command"));
@@ -136,7 +139,7 @@ impl AppCoordinator {
             }
             BridgeCommand::ToggleKeepOnTop => self.toggle_keep_on_top(run_window),
             BridgeCommand::App(Command::CopyLastFreeze) => {
-                self.copy_text(crate::app_commands::NO_FREEZE_RECORDS.to_owned());
+                self.copy_text(crate::app_commands::last_freeze());
                 ran
             }
             BridgeCommand::App(Command::VideoTour) => self.open_video_tour(run_window),
@@ -171,16 +174,20 @@ impl AppCoordinator {
                 self.effect(ShellEffect::OpenUtility(UtilityWindowKind::Onboarding));
                 ran
             }
+            BridgeCommand::App(Command::PluginInspector) => {
+                self.effect(ShellEffect::OpenUtility(UtilityWindowKind::PluginInspector));
+                ran
+            }
             BridgeCommand::App(Command::NewTab) => {
                 let window = need_window()?;
                 let outcome = self
                     .dispatch_action(Action::NewTab {
                         window: window.clone(),
-                        tab: NewTab::default(),
+                        tab: NewTab::by_command(),
                     })
                     .map_err(|e| e.to_string())?;
                 if let Some(created) = outcome.tab {
-                    self.dispatch_quietly(Action::SetCommandBar {
+                    self.dispatch_action(Action::SetCommandBar {
                         window,
                         state: CommandBarState {
                             open: true,
@@ -188,7 +195,8 @@ impl AppCoordinator {
                             new_tab: Some(NewTabTarget::Into(created)),
                             placement: CommandBarPlacementState::Centred,
                         },
-                    });
+                    })
+                    .map_err(|e| e.to_string())?;
                 }
                 ran
             }
@@ -215,7 +223,7 @@ impl AppCoordinator {
                 self.toggle_setting("openLinksInLittleArdia")
             }
             BridgeCommand::App(Command::SearchWithLittleArdia) => {
-                self.toggle_little_search();
+                self.toggle_little_search(None);
                 ran
             }
             BridgeCommand::App(Command::CloseTab) => {
@@ -399,6 +407,9 @@ impl AppCoordinator {
                 let tab = need_tab()?;
                 let target = match arg {
                     Some("new") | None => {
+                        if state.tab(tab.as_str()).is_some_and(|t| t.is_incognito()) {
+                            return Err("a private tab stays in its own window".to_owned());
+                        }
                         let outcome = self
                             .dispatch_action(Action::OpenWindow {
                                 kind: WindowKind::Main,
@@ -419,10 +430,10 @@ impl AppCoordinator {
                     .filter(|t| t.url.is_empty() && !t.is_pinned() && t.id != tab)
                     .map(|t| t.id.clone())
                     .collect();
-                act(Action::MoveTab {
-                    tab,
+                act(Action::MoveTabs {
+                    tabs: vec![tab],
                     window: target,
-                    index: usize::MAX,
+                    before: None,
                 })?;
                 if !blank.is_empty() && arg.is_none_or(|a| a == "new") {
                     self.dispatch_quietly(Action::CloseTabs {
@@ -433,22 +444,7 @@ impl AppCoordinator {
                 ran
             }
             BridgeCommand::App(Command::MergeAllWindows) => {
-                let target = need_window()?;
-                let moving: Vec<TabId> = state
-                    .window_order
-                    .iter()
-                    .filter(|w| **w != target)
-                    .filter_map(|w| state.window(w.as_str()))
-                    .filter(|w| w.kind == WindowKind::Main)
-                    .flat_map(|w| w.tab_ids.clone())
-                    .collect();
-                for tab in moving {
-                    self.dispatch_quietly(Action::MoveTab {
-                        tab,
-                        window: target.clone(),
-                        index: usize::MAX,
-                    });
-                }
+                self.merge_windows_into(&need_window()?);
                 ran
             }
             BridgeCommand::App(Command::SwitchProfile) => act(Action::SwitchProfile {

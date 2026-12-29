@@ -504,10 +504,12 @@ inline std::string StrCat(std::initializer_list<std::string_view> pieces) {
 #ifndef BASE_STRINGS_STRING_NUMBER_CONVERSIONS_H_
 #define BASE_STRINGS_STRING_NUMBER_CONVERSIONS_H_
 #include <charconv>
+#include <cstdint>
 #include <string>
 #include <string_view>
 namespace base {
 inline std::string NumberToString(int v) { return std::to_string(v); }
+inline std::string NumberToString(uint64_t v) { return std::to_string(v); }
 inline bool StringToInt(std::string_view input, int* output) {
   auto result = std::from_chars(input.data(), input.data() + input.size(), *output);
   return result.ec == std::errc() && result.ptr == input.data() + input.size();
@@ -577,10 +579,10 @@ class SingleThreadTaskRunner {
     return true;
   }
   bool PostDelayedTask(int, OnceClosure task, TimeDelta) {
-    tasks_.push_back(std::move(task));
+    delayed_.push_back(std::move(task));
     return true;
   }
-  void RunAll() {
+  void RunImmediate() {
     while (!tasks_.empty()) {
       auto batch = std::move(tasks_);
       tasks_.clear();
@@ -589,10 +591,33 @@ class SingleThreadTaskRunner {
       }
     }
   }
-  size_t pending() const { return tasks_.size(); }
-  void Clear() { tasks_.clear(); }
+  bool RunNextDelayed() {
+    if (delayed_.empty()) return false;
+    auto task = std::move(delayed_.front());
+    delayed_.erase(delayed_.begin());
+    if (task) std::move(task).Run();
+    return true;
+  }
+  void RunAll() {
+    while (!tasks_.empty() || !delayed_.empty()) {
+      RunImmediate();
+      if (!delayed_.empty()) {
+        auto batch = std::move(delayed_);
+        delayed_.clear();
+        for (auto& task : batch) {
+          if (task) std::move(task).Run();
+        }
+      }
+    }
+  }
+  size_t pending() const { return tasks_.size() + delayed_.size(); }
+  void Clear() {
+    tasks_.clear();
+    delayed_.clear();
+  }
  private:
   std::vector<OnceClosure> tasks_;
+  std::vector<OnceClosure> delayed_;
 };
 }
 #endif
@@ -621,6 +646,7 @@ struct TimeTicks {
   static TimeTicks Now() { return TimeTicks{g_test_ticks_s}; }
 };
 inline TimeDelta Seconds(double s) { return TimeDelta{s, false}; }
+constexpr TimeDelta Milliseconds(double ms) { return TimeDelta{ms / 1000.0, false}; }
 }
 #endif
 ''',
@@ -663,6 +689,7 @@ class DictValue {
   DictValue& Set(std::string_view key, DictValue value);
   DictValue& Set(std::string_view key, ListValue value);
   const Value* Find(std::string_view key) const;
+  bool contains(std::string_view key) const;
   const std::string* FindString(std::string_view key) const;
   std::optional<bool> FindBool(std::string_view key) const;
   std::optional<int> FindInt(std::string_view key) const;
@@ -716,6 +743,7 @@ inline DictValue& DictValue::Set(std::string_view key, int value) { return Set(k
 inline DictValue& DictValue::Set(std::string_view key, double value) { return Set(key, Value(value)); }
 inline DictValue& DictValue::Set(std::string_view key, DictValue value) { return Set(key, Value(std::move(value))); }
 inline DictValue& DictValue::Set(std::string_view key, ListValue value) { return Set(key, Value(std::move(value))); }
+inline bool DictValue::contains(std::string_view key) const { return Find(key) != nullptr; }
 inline const Value* DictValue::Find(std::string_view key) const { auto it = entries_.find(key); return it == entries_.end() ? nullptr : &it->second; }
 inline const std::string* DictValue::FindString(std::string_view key) const { auto* v = Find(key); return v && v->is_string() ? &v->GetString() : nullptr; }
 inline std::optional<bool> DictValue::FindBool(std::string_view key) const { auto* v = Find(key); return v && v->is_bool() ? std::optional<bool>(v->GetBool()) : std::nullopt; }
@@ -1049,6 +1077,7 @@ class Image {
     'chrome/common/chrome_isolated_world_ids.h': '#pragma once\n#define ISOLATED_WORLD_ID_CHROME_INTERNAL 1\n',
     'chrome/browser/ardia/ac_sensitive_args.h': '#pragma once\n#include <string>\nnamespace ardia { struct Secret { std::string v; const std::string& value() const { return v; } }; }\n',
     'chrome/browser/ardia/ac_engine.h': '#ifndef AC_ENGINE_H_\n#define AC_ENGINE_H_\n#endif\n',
+    'chrome/browser/ardia/ac_profile_deletion.h': '#pragma once\n#include "base/files/file_path.h"\nnamespace ardia { inline bool g_deleting = false; inline bool IsProfileDeletionPending(const base::FilePath&) { return g_deleting; } }\n',
     'chrome/browser/ardia/ac_container_partitions.h': r'''
 #ifndef AC_CONTAINER_PARTITIONS_H_
 #define AC_CONTAINER_PARTITIONS_H_
@@ -1066,7 +1095,7 @@ inline scoped_refptr<content::SiteInstance> ContainerSiteInstance(Profile*, cons
   g_last_container_requested = container;
   return g_container_site_available ? scoped_refptr<content::SiteInstance>(std::make_shared<content::SiteInstance>(container)) : nullptr;
 }
-inline bool IsInRequestedPartition(Profile*, const std::string& container, content::WebContents*) {
+inline bool ClaimPageForContainer(Profile*, const std::string& container, content::WebContents*) {
   g_last_container_requested = container;
   return g_in_requested_partition;
 }
@@ -1451,6 +1480,7 @@ namespace content {
 struct MediaPlayerId {
   GlobalRenderFrameHostId frame_routing_id;
   int player_id;
+  bool operator<(const MediaPlayerId& other) const { return std::tuple(frame_routing_id.child_id.value, frame_routing_id.frame_routing_id, player_id) < std::tuple(other.frame_routing_id.child_id.value, other.frame_routing_id.frame_routing_id, other.player_id); }
 };
 }
 ''',
@@ -1588,13 +1618,14 @@ class WebContents {
   bool HasPictureInPictureDocument() const { return pip_document_; }
   bool IsLoading() const { return shows_loading_ui_; }
   bool ShouldShowLoadingUI() const { return shows_loading_ui_; }
+  int GetCrashedErrorCode() const { return -139; }
   GURL GetVisibleURL() const { return main_frame_.url_; }
   GURL GetLastCommittedURL() const { return main_frame_.url_; }
   std::u16string GetTitle() const { return title_; }
   std::optional<uint32_t> GetThemeColor() const { return std::nullopt; }
   void UpdateWebContentsVisibility(Visibility v) { visibility_ = v; }
-  void DispatchBeforeUnload(bool) {}
-  void ClosePage() {}
+  void DispatchBeforeUnload(bool auto_cancel) { before_unload_calls_.push_back(auto_cancel); }
+  void ClosePage() { ++close_page_calls_; }
   void ExitFullscreen(bool) {}
   void Stop() {}
   void SetAudioMuted(bool muted) { audio_muted_ = muted; }
@@ -1619,6 +1650,8 @@ class WebContents {
   bool pip_video_ = false;
   bool pip_document_ = false;
   bool shows_loading_ui_ = false;
+  std::vector<bool> before_unload_calls_;
+  int close_page_calls_ = 0;
   std::u16string title_;
   std::string container_;
   bool allow_clone_ = true;
@@ -1638,6 +1671,7 @@ class WebContents {
 #ifndef CONTENT_PUBLIC_BROWSER_WEB_CONTENTS_OBSERVER_H_
 #define CONTENT_PUBLIC_BROWSER_WEB_CONTENTS_OBSERVER_H_
 #include <algorithm>
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/web_contents.h"
 namespace content {
 class WebContentsObserver {
@@ -1865,10 +1899,19 @@ class ExclusiveAccessManager {
     'chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h': '#pragma once\nnamespace mojom { enum class LifecycleUnitDiscardReason { EXTERNAL }; }\n',
     'chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h': r'''
 #pragma once
+#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
+namespace content { class WebContents; }
 namespace resource_coordinator {
 struct TabLifecycleUnitExternal {
-  static TabLifecycleUnitExternal* FromWebContents(content::WebContents*) { return nullptr; }
-  bool DiscardTab(::mojom::LifecycleUnitDiscardReason) { return false; }
+  static inline bool available = false;
+  static inline bool (*discard)(content::WebContents*) = nullptr;
+  static TabLifecycleUnitExternal* FromWebContents(content::WebContents* contents) {
+    static TabLifecycleUnitExternal unit;
+    unit.contents_ = contents;
+    return available ? &unit : nullptr;
+  }
+  bool DiscardTab(::mojom::LifecycleUnitDiscardReason) { return discard && discard(contents_); }
+  content::WebContents* contents_ = nullptr;
 };
 }
 ''',
@@ -1999,6 +2042,40 @@ class ScopedAutofillManagersObservation {
 }
 #endif
 ''',
+    'extensions/common/extension_id.h': r'''
+#ifndef EXTENSIONS_COMMON_EXTENSION_ID_H_
+#define EXTENSIONS_COMMON_EXTENSION_ID_H_
+#include <string>
+namespace extensions { using ExtensionId = std::string; }
+#endif
+''',
+    'components/tabs/public/tab_interface.h': r'''
+#ifndef COMPONENTS_TABS_PUBLIC_TAB_INTERFACE_H_
+#define COMPONENTS_TABS_PUBLIC_TAB_INTERFACE_H_
+namespace content { class WebContents; }
+namespace tabs {
+class TabInterface {
+ public:
+  explicit TabInterface(content::WebContents* contents) : contents_(contents) {}
+  content::WebContents* GetContents() const { return contents_; }
+
+ private:
+  content::WebContents* contents_;
+};
+}
+#endif
+''',
+    'chrome/browser/ui/browser_window/public/browser_window_interface.h': r'''
+#ifndef BROWSER_WINDOW_INTERFACE_H_
+#define BROWSER_WINDOW_INTERFACE_H_
+#include "components/tabs/public/tab_interface.h"
+class BrowserWindowInterface {
+ public:
+  tabs::TabInterface* GetActiveTabInterface() { return active_; }
+  tabs::TabInterface* active_ = nullptr;
+};
+#endif
+''',
     'extensions/common/extension.h': r'''
 #ifndef EXTENSIONS_COMMON_EXTENSION_H_
 #define EXTENSIONS_COMMON_EXTENSION_H_
@@ -2072,12 +2149,16 @@ bool ArdiaMainFrameHandlesEnterPictureInPicture(WebContents*);
 #define ARDIA_CORE_AC_HOOKS_H_
 #include "ardia/core/ac_content_hooks.h"
 #include "extensions/browser/extension_install_prompt_client.h"
+#include "extensions/common/extension_id.h"
+class BrowserWindowInterface;
 class Profile;
 namespace content { class WebContents; }
 namespace extensions { class InstallPromptData; }
 inline bool (*g_ardia_extension_install_prompt)(
     Profile*, content::WebContents*, const extensions::InstallPromptData&,
     extensions::ExtensionInstallPromptClient::DoneCallback*) = nullptr;
+inline bool (*g_ardia_extension_side_panel)(
+    BrowserWindowInterface*, content::WebContents*, const extensions::ExtensionId&, bool) = nullptr;
 #endif
 ''',
     'ardia/desktop/ac_desktop_engine_api.h': r'''
@@ -2156,7 +2237,7 @@ inline std::optional<int> OptionalIntArg(const base::DictValue& args, std::strin
 #include "base/values.h"
 namespace content { class WebContents; }
 namespace ardia::desktop {
-inline base::ListValue SleepDesktopTabIfHidden(content::WebContents*, double, std::vector<int>, bool) { return {}; }
+inline base::ListValue SleepDesktopTabIfHidden(content::WebContents*, double, std::vector<int>) { return {}; }
 inline base::ListValue SleepDesktopTabIfUnused(content::WebContents*, double, std::vector<int>) { return {}; }
 }
 #endif
@@ -2165,7 +2246,9 @@ inline base::ListValue SleepDesktopTabIfUnused(content::WebContents*, double, st
 #ifndef ARDIA_DESKTOP_AC_DESKTOP_TAB_OBSERVER_H_
 #define ARDIA_DESKTOP_AC_DESKTOP_TAB_OBSERVER_H_
 #include <map>
+#include <optional>
 #include <string>
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/web_contents.h"
 namespace ardia::desktop {
 class DesktopTabObserver {
@@ -2192,6 +2275,7 @@ class DesktopTabObserver {
   bool OnlyShowedOpeningBlank() const { return false; }
   void SendZoom(bool) {}
   void NoteNavigation() { ++note_navigation_calls_; }
+  std::optional<content::MediaPlayerId> heard_player() const { return heard_player_; }
   bool media_session_active() const { return media_active_; }
   bool media_session_playing() const { return media_active_ && media_playing_; }
   bool media_session_has_video() const { return media_active_ && media_has_video_; }
@@ -2199,6 +2283,7 @@ class DesktopTabObserver {
   std::string key_;
   std::string profile_name_;
   int note_navigation_calls_ = 0;
+  std::optional<content::MediaPlayerId> heard_player_;
   bool media_active_ = false;
   bool media_playing_ = false;
   bool media_has_video_ = false;
@@ -2304,11 +2389,13 @@ TEST_MAIN = r'''
 
 #include "ardia/core/ac_hooks.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_media_policy.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "ardia/desktop/ac_desktop_window_ops.h"
+#include "chrome/browser/ardia/ac_profile_deletion.h"
 #include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/pickle.h"
@@ -2320,6 +2407,7 @@ TEST_MAIN = r'''
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser_tabrestore.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
@@ -2336,6 +2424,10 @@ namespace content {
 WebContents* pip_handler = nullptr;
 WebContents* pip_source = nullptr;
 int requested_player = -1;
+std::string controlled_player;
+void ArdiaControlMediaPlayer(WebContents*, const MediaPlayerId& id, std::optional<double> volume, std::optional<double> rate) {
+  controlled_player = std::to_string(id.player_id) + (volume ? " volume " + std::to_string(*volume) : "") + (rate ? " rate " + std::to_string(*rate) : "");
+}
 bool ArdiaMainFrameHandlesEnterPictureInPicture(WebContents* tab) { return tab == pip_handler; }
 std::vector<ArdiaLinuxPictureInPictureCandidate> ArdiaLinuxPictureInPictureCandidates(WebContents* tab) {
   if (tab != pip_source) return {};
@@ -2419,6 +2511,10 @@ void TestWindowOps() {
     assert(res && res->is_dict() && res->GetDict().FindInt("id") == 505);
     auto missing = DispatchDesktopWindowOp("chromeWindowId", args, 99, hooks);
     assert(missing && missing->is_dict() && missing->GetDict().FindInt("id") == -1);
+    ardia::g_deleting = true;
+    auto deleting = DispatchDesktopWindowOp("chromeWindowId", args, 10, hooks);
+    assert(deleting && deleting->GetDict().FindInt("id") == -1);
+    ardia::g_deleting = false;
   }
 
   {
@@ -2721,9 +2817,10 @@ void TestEngineOpsAndInstallPrompt() {
     assert(res && res->is_dict() && res->GetDict().FindBool("ok") == true);
     assert(pip_pauses == true);
 
+    pip_pauses = false;
     DesktopEngineOpHooks empty_hooks;
-    auto res2 = DispatchDesktopEngineOp("setPictureInPictureClosePausesVideo", args, empty_hooks);
-    assert(res2 && res2->is_dict() && res2->GetDict().FindBool("ok") == true);
+    assert(!DispatchDesktopEngineOp("setPictureInPictureClosePausesVideo", args, empty_hooks).has_value());
+    assert(pip_pauses == false);
   }
 
   {
@@ -2900,6 +2997,49 @@ void TestEngineOpsAndInstallPrompt() {
     assert(*emitted[3].FindString("requestId") == dying_req);
 
     UninstallDesktopExtensionInstallPrompt();
+  }
+
+  {
+    std::vector<base::DictValue> emitted;
+    assert(g_ardia_extension_side_panel == nullptr);
+    InstallDesktopExtensionSidePanel(base::BindRepeating([&](base::DictValue ev) {
+      emitted.push_back(std::move(ev));
+    }));
+    const std::string id = "abcdefghijklmnopabcdefghijklmnop";
+    content::WebContents shown(&default_profile, 40);
+    content::WebContents behind(&default_profile, 41);
+    content::WebContents foreign(&default_profile, 42);
+    DesktopTabObserver shown_obs;
+    shown_obs.key_ = "shown";
+    DesktopTabObserver behind_obs;
+    behind_obs.key_ = "behind";
+    DesktopTabObserver released_obs;
+    DesktopTabObserver::All()[&shown] = &shown_obs;
+    DesktopTabObserver::All()[&behind] = &behind_obs;
+    tabs::TabInterface active(&shown);
+    BrowserWindowInterface window;
+    window.active_ = &active;
+    const auto last = [&](const std::string& key, bool open) {
+      const base::DictValue* panel = emitted.back().FindDict("panel");
+      return *emitted.back().FindString("event") == "extensionSidePanel" &&
+             *emitted.back().FindString("key") == key && *panel->FindString("extensionId") == id &&
+             panel->FindBool("open") == open;
+    };
+    assert(g_ardia_extension_side_panel(&window, nullptr, id, true));
+    assert(emitted.size() == 1 && last("shown", true));
+    assert(g_ardia_extension_side_panel(&window, &behind, id, true));
+    assert(emitted.size() == 2 && last("behind", true));
+    assert(g_ardia_extension_side_panel(&window, nullptr, id, false));
+    assert(emitted.size() == 3 && last("shown", false));
+    assert(g_ardia_extension_side_panel(&window, &foreign, id, true));
+    DesktopTabObserver::All()[&foreign] = &released_obs;
+    assert(g_ardia_extension_side_panel(&window, &foreign, id, true));
+    window.active_ = nullptr;
+    assert(g_ardia_extension_side_panel(&window, nullptr, id, true));
+    assert(g_ardia_extension_side_panel(nullptr, nullptr, id, true));
+    assert(emitted.size() == 3);
+    UninstallDesktopExtensionSidePanel();
+    assert(g_ardia_extension_side_panel == nullptr);
   }
 
   assert(!DispatchDesktopEngineOp("unknownEngineOp", base::DictValue(), hooks).has_value());
@@ -3204,6 +3344,14 @@ void TestEnterPipAndMediaCommands() {
     RunDesktopMediaCommand(&tab, "volume", -0.1);
     assert(tab.main_frame_.executed_scripts_.size() == 2);
 
+    obs.heard_player_ = content::MediaPlayerId{};
+    obs.heard_player_->player_id = 3;
+    assert(TryHandleDesktopMediaCommand(&tab, "volume", 0.4));
+    assert(content::controlled_player == "3 volume 0.400000");
+    assert(TryHandleDesktopMediaCommand(&tab, "rate", 1.5));
+    assert(content::controlled_player == "3 rate 1.500000");
+    assert(tab.main_frame_.executed_scripts_.size() == 2 && session.calls_.size() == 8);
+
     RunDesktopMediaCommand(&tab, "stop", 0.0);
     assert(session.calls_.size() == 9 && session.calls_[8].first == "stop");
     assert(obs.media_active_ == true);
@@ -3229,9 +3377,111 @@ void TestEnterPipAndMediaCommands() {
 
 }
 
+std::vector<std::string> g_search_engine_requests;
+std::optional<std::string> g_search_engine_error;
+
+namespace ardia::desktop {
+std::optional<std::string> SetDesktopDefaultSearchEngine(std::string name, std::string keyword, std::string url) {
+  g_search_engine_requests.push_back(name + "|" + keyword + "|" + url);
+  return g_search_engine_error;
+}
+}
+
+base::Value RunTabOp(content::WebContents* contents, std::string_view op, const base::DictValue& args,
+                     const DesktopTabCallHooks& hooks) {
+  base::Value reply_val;
+  DesktopTabCallReply reply = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
+  assert(DispatchDesktopTabOp(contents, op, args, reply, hooks));
+  return reply_val;
+}
+
+base::Value RunTabCall(content::WebContents* contents, std::string_view method, const base::DictValue& args,
+                       const DesktopTabCallHooks& hooks) {
+  base::Value reply_val;
+  DesktopTabCallReply reply = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
+  assert(DispatchDesktopTabCall(contents, method, args, reply, hooks));
+  return reply_val;
+}
+
+void TestDiscardAndUnloadShareOneOutcome() {
+  Profile profile("/profiles/Default", false);
+  DesktopTabCallHooks hooks;
+  using Unit = resource_coordinator::TabLifecycleUnitExternal;
+  for (const bool available : {false, true}) {
+    for (const bool accepts : {false, true}) {
+      for (const bool already : {false, true}) {
+        for (const bool unload : {false, true}) {
+          content::WebContents call_tab(&profile, 70);
+          content::WebContents op_tab(&profile, 71);
+          call_tab.discarded_ = already;
+          op_tab.discarded_ = already;
+          Unit::available = available;
+          Unit::discard = accepts ? +[](content::WebContents* c) { c->discarded_ = true; return true; }
+                                  : +[](content::WebContents*) { return false; };
+          base::DictValue args;
+          args.Set("unload", unload);
+          const base::Value call = RunTabCall(&call_tab, "discard", args, hooks);
+          const std::string outcome = *call.GetDict().FindString("outcome");
+          const std::string discard = already ? "already" : (available && accepts ? "discarded" : "refused");
+          assert(outcome == (unload ? "unsupported" : discard));
+          assert(call_tab.discarded_ == (unload ? already : (already || (available && accepts))));
+          if (unload) {
+            base::Value untouched;
+            DesktopTabCallReply refused = base::BindOnce([&](base::Value v) { untouched = std::move(v); });
+            assert(!DispatchDesktopTabOp(&op_tab, "unloadKeepingHistory", base::DictValue(), refused, hooks));
+            assert(untouched.is_none() && op_tab.discarded_ == already);
+          } else {
+            const base::Value op = RunTabOp(&op_tab, "discard", base::DictValue(), hooks);
+            assert(op.is_bool() && op.GetBool() == (discard == "discarded"));
+          }
+        }
+      }
+    }
+  }
+  Unit::available = false;
+  Unit::discard = nullptr;
+}
+
+void TestNativeViewReplyShape() {
+  base::DictValue none;
+  assert(WantsDesktopPageView(none));
+  base::DictValue page;
+  page.Set("which", 0);
+  assert(WantsDesktopPageView(page));
+  base::DictValue devtools;
+  devtools.Set("which", 1);
+  assert(!WantsDesktopPageView(devtools));
+  base::DictValue bad;
+  bad.Set("which", "page");
+  assert(!WantsDesktopPageView(bad));
+  assert(DesktopNativeViewReply(0).is_none());
+  const base::Value handle = DesktopNativeViewReply(18446744073709551615ull);
+  assert(*handle.GetDict().FindString("handle") == "18446744073709551615");
+}
+
+void TestSharedEngineOpsServeEveryDesktopHost() {
+  base::DictValue args;
+  args.Set("name", "Example");
+  args.Set("keyword", "ex");
+  args.Set("url", "https://example.org/?q=%s");
+  g_search_engine_requests.clear();
+  g_search_engine_error.reset();
+  auto ok = DispatchDesktopEngineOp("setDefaultSearchEngine", args, DesktopEngineOpHooks());
+  assert(ok && ok->GetDict().FindBool("ok") == true);
+  assert(g_search_engine_requests == std::vector<std::string>{"Example|ex|https://example.org/?q=%s"});
+  g_search_engine_error = "No installed search engine named Example";
+  auto refused = DispatchDesktopEngineOp("setDefaultSearchEngine", args, DesktopEngineOpHooks());
+  assert(refused && *refused->GetDict().FindString("error") == "No installed search engine named Example");
+  g_search_engine_error.reset();
+
+}
+
 int main() {
   TestWindowOps();
   TestTabOps();
+  TestDiscardAndUnloadShareOneOutcome();
+  TestNativeViewReplyShape();
+  TestSharedEngineOpsServeEveryDesktopHost();
   TestEngineOpsAndInstallPrompt();
   TestDesktopMediaPolicy();
   TestEnterPipAndMediaCommands();
@@ -3241,6 +3491,50 @@ int main() {
 
 
 OBSERVER_EXTRA_STUBS = {
+    'base/timer/timer.h': r'''
+#pragma once
+#include <functional>
+#include "base/time/time.h"
+namespace base {
+class OneShotTimer {
+ public:
+  static inline std::function<void()> task;
+  static inline double delay = 0;
+  template <typename T>
+  void Start(int, TimeDelta after, T* receiver, void (T::*method)()) {
+    delay = after.InSecondsF();
+    task = [this, receiver, method] { running_ = false; (receiver->*method)(); };
+    running_ = true;
+  }
+  bool IsRunning() const { return running_; }
+  void Stop() { if (running_) task = nullptr; running_ = false; }
+  static bool Fire() {
+    if (!task) return false;
+    std::exchange(task, nullptr)();
+    return true;
+  }
+ private:
+  bool running_ = false;
+};
+}
+''',
+    'components/javascript_dialogs/app_modal_dialog_controller.h': r'''
+#pragma once
+#include <cassert>
+namespace content { class WebContents; }
+namespace javascript_dialogs {
+struct AppModalDialogController {
+  content::WebContents* contents;
+  content::WebContents* web_contents() const { return contents; }
+};
+struct AppModalDialogObserver {
+  static inline AppModalDialogObserver* installed = nullptr;
+  AppModalDialogObserver() { assert(!installed); installed = this; }
+  virtual ~AppModalDialogObserver() = default;
+  virtual void Notify(AppModalDialogController* dialog) = 0;
+};
+}
+''',
     'ardia/core/ac_host_visibility.h': r'''
 #ifndef ARDIA_CORE_AC_HOST_VISIBILITY_H_
 #define ARDIA_CORE_AC_HOST_VISIBILITY_H_
@@ -3248,6 +3542,15 @@ OBSERVER_EXTRA_STUBS = {
 namespace content { class WebContents; }
 namespace ardiacore {
 inline std::optional<bool> ShownByHost(content::WebContents*) { return std::nullopt; }
+}
+#endif
+''',
+    'ardia/desktop/ac_desktop_page_in_use.h': r'''
+#ifndef ARDIA_DESKTOP_AC_DESKTOP_PAGE_IN_USE_H_
+#define ARDIA_DESKTOP_AC_DESKTOP_PAGE_IN_USE_H_
+namespace content { class WebContents; }
+namespace ardia::desktop {
+inline void WatchPostedDocuments(content::WebContents*) {}
 }
 #endif
 ''',
@@ -3278,6 +3581,10 @@ namespace base {
 enum TerminationStatus {
   TERMINATION_STATUS_NORMAL_TERMINATION,
   TERMINATION_STATUS_ABNORMAL_TERMINATION,
+  TERMINATION_STATUS_PROCESS_WAS_KILLED,
+  TERMINATION_STATUS_LAUNCH_FAILED,
+  TERMINATION_STATUS_INTEGRITY_FAILURE,
+  TERMINATION_STATUS_OOM,
   TERMINATION_STATUS_PROCESS_CRASHED,
   TERMINATION_STATUS_STILL_RUNNING,
 };
@@ -3559,11 +3866,15 @@ namespace content {
 class NavigationEntry;
 class NavigationHandle {
  public:
-  bool IsInPrimaryMainFrame() const { return true; }
-  bool HasCommitted() const { return false; }
-  bool IsSameDocument() const { return false; }
+  bool primary = true;
+  bool committed = false;
+  bool same_document = false;
+  bool error_page = false;
+  bool IsInPrimaryMainFrame() const { return primary; }
+  bool HasCommitted() const { return committed; }
+  bool IsSameDocument() const { return same_document; }
   bool IsDownload() const { return false; }
-  bool IsErrorPage() const { return false; }
+  bool IsErrorPage() const { return error_page; }
   int64_t GetNavigationId() const { return 0; }
   NavigationEntry* GetNavigationEntry() const { return nullptr; }
   const GURL& GetURL() const { return url_; }
@@ -3678,6 +3989,12 @@ class WebContentsObserver {
   virtual void DidUpdateAudioMutingState(bool) {}
   virtual void MediaPictureInPictureChanged(bool) {}
   virtual void MediaSessionCreated(MediaSession*) {}
+  struct MediaPlayerInfo { bool has_video = false; bool has_audio = false; };
+  enum class MediaStoppedReason { kUnspecified };
+  virtual void MediaStartedPlaying(const MediaPlayerInfo&, const MediaPlayerId&) {}
+  virtual void MediaStoppedPlaying(const MediaPlayerInfo&, const MediaPlayerId&, MediaStoppedReason) {}
+  virtual void MediaMetadataChanged(const MediaPlayerInfo&, const MediaPlayerId&) {}
+  virtual void MediaDestroyed(const MediaPlayerId&) {}
   virtual void OnWebContentsFocused(RenderWidgetHost*) {}
   virtual void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) {}
   virtual void WasDiscarded() {}
@@ -3790,10 +4107,15 @@ OBSERVER_TEST_MAIN = r'''
 #include "base/time/time.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/image/image.h"
+
+namespace content {
+void (*g_ardia_media_volume)(WebContents*, const MediaPlayerId&, double) = nullptr;
+}
 
 namespace content {
 WebContents::~WebContents() {
@@ -3876,6 +4198,28 @@ void TestDesktopDevToolsLifetime() {
   b.reset();
   expect("b", false);
   DevToolsWindow::windows.clear();
+}
+
+void TestPageQuestionsNameTheirTab() {
+  std::vector<std::string> asked;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    assert(topic == "tab" && *payload.FindString("name") == "questionShown");
+    asked.push_back(*payload.FindString("key"));
+  });
+  content::WebContents first(nullptr, 1), second(nullptr, 2), unwatched(nullptr, 3);
+  auto* observer = DesktopTabObserver::Attach(&first, "first", delegate);
+  DesktopTabObserver::Attach(&second, "second", delegate);
+  auto show = [](content::WebContents* contents) {
+    javascript_dialogs::AppModalDialogController dialog{contents};
+    javascript_dialogs::AppModalDialogObserver::installed->Notify(&dialog);
+  };
+  show(&second);
+  show(&first);
+  assert((asked == std::vector<std::string>{"second", "first"}));
+  observer->ReleaseKey();
+  for (auto* silent : {&first, &unwatched, static_cast<content::WebContents*>(nullptr)}) show(silent);
+  assert(asked.size() == 2);
 }
 
 void TestDesktopTabObserverMediaSession() {
@@ -4020,6 +4364,15 @@ void TestDesktopTabObserverMediaSession() {
   assert(sent.size() == 11);
   assert(sent[9].topic == "bridge" && *sent[9].payload.FindString("json") == "null");
   assert(sent[10].topic == "tab" && *sent[10].payload.FindString("name") == "crashed");
+  const auto* crash = sent[10].payload.FindDict("data");
+  assert(crash && crash->FindString("status") && *crash->FindString("status") == "crashed");
+  assert(crash->FindInt("code") == -139);
+  obs->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_LAUNCH_FAILED);
+  assert(*sent.back().payload.FindDict("data")->FindString("status") == "launchFailed");
+  sent.pop_back();
+  obs->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_INTEGRITY_FAILURE);
+  assert(*sent.back().payload.FindDict("data")->FindString("status") == "integrity");
+  sent.pop_back();
 
   obs->MediaSessionInfoChanged(MakeInfo(
       MediaSessionInfo::SessionState::kActive,
@@ -4046,6 +4399,91 @@ void TestDesktopTabObserverMediaSession() {
   content::MediaSession::Sessions().clear();
 }
 
+}
+
+void TestThePagesVolumeReachesTheApp() {
+  using Observer = content::WebContentsObserver;
+  using media_session::MediaPosition;
+  using media_session::mojom::MediaPlaybackState;
+  const auto playing = [] { return MakeInfo(MediaSessionInfo::SessionState::kActive, MediaPlaybackState::kPlaying, true, {}); };
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    if (topic == "bridge") sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 5);
+  auto* tab = DesktopTabObserver::Attach(wc.get(), "t-volume", std::move(delegate));
+  Observer* observer = tab;
+  const auto volume_in = [](const SentEvent& event) {
+    const std::string& json = *event.payload.FindString("json");
+    const std::string field = "\"volume\":";
+    const size_t at = json.find(field);
+    return at == std::string::npos ? std::string() : json.substr(at + field.size(), json.find_first_of(",}", at) - at - field.size());
+  };
+  const auto volume = [&] { return volume_in(sent.back()); };
+  const auto fire = [] { assert(base::OneShotTimer::delay == 0.1); return base::OneShotTimer::Fire(); };
+  sent.clear();
+  base::OneShotTimer::task = nullptr;
+
+  content::MediaPlayerId song;
+  song.player_id = 1;
+  content::MediaPlayerId advert;
+  advert.player_id = song.player_id;
+  advert.frame_routing_id.frame_routing_id = song.frame_routing_id.frame_routing_id + 1;
+  content::g_ardia_media_volume(wc.get(), song, 0.9);
+  observer->MediaStartedPlaying({false, true}, song);
+  assert(!base::OneShotTimer::task && sent.empty());
+  tab->MediaSessionInfoChanged(playing());
+  assert(sent.size() == 1 && volume() == "0.9");
+
+  for (int step = 1; step <= 50; ++step) content::g_ardia_media_volume(wc.get(), song, step / 100.0);
+  assert(sent.size() == 1 && fire() && sent.size() == 2 && volume() == "0.5" && !fire());
+  content::g_ardia_media_volume(wc.get(), song, 0.75);
+  for (int frame = 1; frame <= 5; ++frame) tab->MediaSessionPositionChanged(MediaPosition(1.0, base::Seconds(20), base::Seconds(2.0 * frame)));
+  for (size_t at = 2; at < sent.size(); ++at) assert(volume_in(sent[at]) == "0.5");
+  assert(sent.size() == 7 && fire() && sent.size() == 8 && volume() == "0.75");
+  tab->MediaSessionPositionChanged(std::nullopt);
+  sent.resize(2);
+  content::g_ardia_media_volume(wc.get(), song, 0.5);
+  assert(fire() && sent.size() == 3 && volume() == "0.5");
+  sent.resize(2);
+
+  content::g_ardia_media_volume(wc.get(), advert, 0);
+  observer->MediaStartedPlaying({true, true}, advert);
+  assert(fire() && sent.size() == 2);
+  content::g_ardia_media_volume(wc.get(), song, 0);
+  assert(fire() && sent.size() == 3 && volume() == "0");
+  content::g_ardia_media_volume(wc.get(), advert, 0.25);
+  assert(fire() && sent.size() == 4 && volume() == "0.25");
+  assert(tab->heard_player()->frame_routing_id == advert.frame_routing_id);
+  observer->MediaStoppedPlaying({true, true}, advert, Observer::MediaStoppedReason::kUnspecified);
+  assert(fire() && sent.size() == 5 && volume() == "0");
+
+  observer->MediaStartedPlaying({true, true}, advert);
+  content::g_ardia_media_volume(wc.get(), advert, 0.25);
+  assert(volume() == "0" && tab->heard_player()->frame_routing_id == song.frame_routing_id);
+  assert(fire() && sent.size() == 6 && volume() == "0.25");
+  observer->MediaDestroyed(advert);
+  assert(volume() == "0.25" && tab->heard_player()->frame_routing_id == advert.frame_routing_id);
+  assert(fire() && sent.size() == 7 && volume() == "0");
+  assert(tab->heard_player()->frame_routing_id == song.frame_routing_id);
+
+  tab->MediaSessionInfoChanged(MakeInfo(MediaSessionInfo::SessionState::kInactive, MediaPlaybackState::kPaused, false, {}));
+  observer->MediaDestroyed(song);
+  assert(!base::OneShotTimer::task && !tab->heard_player());
+  content::g_ardia_media_volume(wc.get(), song, 0.5);
+  observer->MediaStartedPlaying({false, true}, song);
+  assert(!base::OneShotTimer::task && tab->heard_player()->frame_routing_id == song.frame_routing_id);
+  tab->MediaSessionInfoChanged(playing());
+
+  content::g_ardia_media_volume(wc.get(), song, 1);
+  assert(base::OneShotTimer::task);
+  observer->WebContentsDestroyed();
+  assert(!base::OneShotTimer::task);
+  wc.reset();
+  auto other = std::make_unique<content::WebContents>(nullptr, 6);
+  content::g_ardia_media_volume(other.get(), song, 1);
+  assert(!base::OneShotTimer::task);
 }
 
 void TestFaviconUpdatesIncludeClears() {
@@ -4098,6 +4536,54 @@ void TestSubframeLoadsSendNoNavigation() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
 }
 
+void TestSameUrlCrashRecovery() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 3);
+  content::WebContentsObserver* observer =
+      DesktopTabObserver::Attach(wc.get(), "t-reload", std::move(delegate));
+  content::NavigationHandle navigation;
+  navigation.url_ = GURL("https://reload.ardia.test/");
+  wc->main_frame_.url_ = navigation.url_;
+  auto finish = [&](int expected) {
+    sent.clear();
+    observer->DidFinishNavigation(&navigation);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    for (const auto& event : sent) {
+      const auto* name = event.payload.FindString("name");
+      if (name && *name == "navigation") {
+        const auto* data = event.payload.FindDict("data");
+        assert(*data->FindString("committedUrl") == navigation.url_.spec());
+        assert(data->FindInt("documentCount") == expected);
+        return;
+      }
+    }
+    assert(false);
+  };
+  navigation.committed = true;
+  finish(1);
+  observer->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_PROCESS_CRASHED);
+  assert(*sent.back().payload.FindString("name") == "crashed");
+  navigation.committed = false;
+  finish(1);
+  navigation.committed = true;
+  navigation.primary = false;
+  observer->DidFinishNavigation(&navigation);
+  navigation.primary = true;
+  navigation.same_document = true;
+  finish(1);
+  navigation.same_document = false;
+  navigation.error_page = true;
+  finish(1);
+  navigation.error_page = false;
+  finish(2);
+  wc.reset();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+}
+
 void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   std::vector<SentEvent> sent;
   DesktopTabObserverDelegate delegate;
@@ -4139,12 +4625,67 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
 }
 
+void TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline() {
+  auto* runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  runner->Clear();
+
+  std::vector<content::WebContents*> deleted;
+  DesktopTabObserverDelegate delegate;
+  delegate.delete_closed_tab = base::BindRepeating([&](content::WebContents* contents) {
+    deleted.push_back(contents);
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 4);
+  DesktopTabObserver* observer = DesktopTabObserver::Attach(wc.get(), "t-close", delegate);
+  assert(observer != nullptr);
+  assert(!observer->closing_after_unload());
+
+  observer->CloseAfterUnloadHandlers(false);
+  assert(observer->closing_after_unload());
+  assert(wc->before_unload_calls_.size() == 1);
+  assert(wc->before_unload_calls_[0] == true);
+  assert(wc->close_page_calls_ == 0);
+
+  static_cast<content::WebContentsObserver*>(observer)->BeforeUnloadFired(false);
+  runner->RunImmediate();
+  assert(wc->close_page_calls_ == 1);
+  assert(deleted.empty());
+
+  assert(runner->RunNextDelayed());
+  assert(wc->close_page_calls_ == 1);
+  assert(deleted.empty());
+
+  assert(runner->RunNextDelayed());
+  assert(deleted.size() == 1);
+  assert(deleted[0] == wc.get());
+
+  wc.reset();
+  runner->RunAll();
+
+  deleted.clear();
+  auto closing_wc = std::make_unique<content::WebContents>(nullptr, 5);
+  DesktopTabObserver* closing_obs =
+      DesktopTabObserver::Attach(closing_wc.get(), "t-window-close", delegate);
+  assert(closing_obs != nullptr);
+  closing_obs->CloseAfterUnloadHandlers(true);
+  assert(closing_obs->closing_after_unload());
+  assert(closing_wc->before_unload_calls_.empty());
+  assert(closing_wc->close_page_calls_ == 1);
+
+  closing_wc.reset();
+  runner->RunAll();
+  assert(deleted.empty());
+}
+
 int main() {
   TestDesktopDevToolsLifetime();
+  TestPageQuestionsNameTheirTab();
   TestDesktopTabObserverMediaSession();
+  TestThePagesVolumeReachesTheApp();
   TestFaviconUpdatesIncludeClears();
   TestSubframeLoadsSendNoNavigation();
   TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
+  TestSameUrlCrashRecovery();
+  TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline();
   return 0;
 }
 '''

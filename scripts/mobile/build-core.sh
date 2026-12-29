@@ -41,7 +41,12 @@ ardia_cargo_on_path cargo rustc
 
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 work=""
+bindgen_build=""
 cleanup() {
+  if [[ -n "$bindgen_build" ]]; then
+    kill -- "-$bindgen_build" 2>/dev/null || true
+    wait "$bindgen_build" 2>/dev/null || true
+  fi
   if [[ -n "$work" ]]; then
     rm -rf "$work"
   fi
@@ -58,7 +63,7 @@ inputs_hash() {
   {
     printf '%s\n' "$profile" "${targets[@]}" "$rustc_version"
     git ls-files -s -- Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-core.sh scripts/lib/cargo-path.sh \
-      crates/ardia-mobile crates/ardia-mobile-store crates/ardia-mobile-sync crates/ardia-mobile-ux crates/ardia-browsing-core crates/ardia-omnibox crates/ardia-content-rules crates/ardia-theme \
+      crates/ardia-mobile crates/ardia-flight-recorder crates/ardia-mobile-store crates/ardia-mobile-sync crates/ardia-mobile-ux crates/ardia-browsing-core crates/ardia-omnibox crates/ardia-content-rules crates/ardia-theme \
       crates/ardia-sync-merge crates/ardia-sync-protocol crates/ardia-uniffi-bindgen packages/core-rs "${omnibox_inputs[@]}"
     git diff --no-ext-diff -- Cargo.toml Cargo.lock crates packages/core-rs scripts/mobile/build-core.sh scripts/lib/cargo-path.sh "${omnibox_inputs[@]}"
     git ls-files --others --exclude-standard -- crates packages/core-rs | while read -r file; do
@@ -116,10 +121,15 @@ export GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-30}"
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 
 cd "$root"
+set -m
+cargo build --locked --config 'profile.dev.package."*".opt-level=0' -p ardia-uniffi-bindgen &
+bindgen_build=$!
+set +m
 for target in "${targets[@]}"; do
   cargo build --locked --profile "$profile" --target "$target" -p ardia-mobile
 done
-cargo build --locked -p ardia-uniffi-bindgen
+wait "$bindgen_build"
+bindgen_build=""
 bindgen="$target_dir/debug/uniffi-bindgen-swift"
 
 tmp_root="${TMPDIR:-/tmp}"
@@ -135,11 +145,17 @@ libraries=()
 for target in "${targets[@]}"; do
   libraries+=(-library "$target_dir/$target/$profile_dir/libardia_mobile.a" -headers "$work/headers")
 done
-rm -rf "$framework"
-xcodebuild -create-xcframework "${libraries[@]}" -output "$framework" >/dev/null
-mkdir -p "$(dirname "$generated")"
-cp "$work/generated/ArdiaMobile.swift" "$generated"
-printf '%s\n' "$wanted" > "$hash_file"
+xcodebuild -create-xcframework "${libraries[@]}" -output "$work/ArdiaMobileFFI.xcframework" >/dev/null
+lock="$(git rev-parse --absolute-git-dir)/mobile-core.lock"
+lockf -s -k -t 120 "$lock" /bin/bash -euc '
+  work=$1 framework=$2 generated=$3 hash_file=$4 wanted=$5
+  mkdir -p "$(dirname "$generated")"
+  rm -f "$hash_file"
+  rm -rf "$framework"
+  mv "$work/ArdiaMobileFFI.xcframework" "$framework"
+  mv "$work/generated/ArdiaMobile.swift" "$generated"
+  printf "%s\n" "$wanted" > "$hash_file"
+' publish "$work" "$framework" "$generated" "$hash_file" "$wanted"
 
 for target in "${targets[@]}"; do
   size="$(stat -f %z "$target_dir/$target/$profile_dir/libardia_mobile.a")"

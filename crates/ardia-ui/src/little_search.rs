@@ -7,13 +7,16 @@ use ardia_state::{Action, BrowserState, WindowId};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext, ClipboardItem, Context, Entity, FontWeight,
     IntoElement, MouseButton, ParentElement, Render, Styled, Subscription, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, prelude::*,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions, div,
+    prelude::*,
 };
 
 use crate::host::UiHost;
 use crate::look::{Look, ui_font};
 use crate::omnibox::labels::{clip_row_text, suggestion_labels};
-use crate::omnibox::provider_queries::{discover_providers, query_providers, window_profile};
+use crate::omnibox::provider_queries::{
+    discover_providers, query_engine, query_providers, window_profile, window_search_engine,
+};
 use crate::omnibox::{
     CommandPanel, Disposition, IndexReady, Outcome, PanelKey, PanelRequest, SUGGESTION_LIMIT,
     Variant,
@@ -23,6 +26,9 @@ use crate::primitives::icons::Icon;
 use crate::primitives::suggestion;
 use crate::primitives::text_input::{AcceptCompletion, Backspace, InputEvent, TextInput};
 use crate::scale::px;
+use crate::window::opening_display::OpeningDisplay;
+
+pub(crate) mod own_shortcut;
 
 pub const WINDOW_ID: &str = "little-ardia-search";
 pub const WINDOW_TITLE: &str = "Search with Little Ardia";
@@ -46,11 +52,22 @@ pub fn window_size(scale: f32) -> [f32; 2] {
     ]
 }
 
+pub fn panel_width(window: f32) -> f32 {
+    let room = window - SHADOW_ROOM * 2.0;
+    if room + 1.0 > BAR_WIDTH {
+        BAR_WIDTH
+    } else {
+        room.max(0.0)
+    }
+}
+
 pub fn placed_origin(display: [f32; 4], size: [f32; 2]) -> [f32; 2] {
     let [left, top, width, height] = display;
     [
         left + ((width - size[0]) / 2.0).max(0.0),
-        top + (height * FROM_TOP - SHADOW_ROOM).max(0.0),
+        top + (height * FROM_TOP - SHADOW_ROOM)
+            .min(height - size[1])
+            .max(0.0),
     ]
 }
 
@@ -85,13 +102,14 @@ pub fn opened_url(outcome: &Outcome) -> Option<&str> {
     }
 }
 
-fn options(background: bool, cx: &App) -> WindowOptions {
-    let size = window_size(crate::scale::current());
-    let display = cx.primary_display();
+fn options(background: bool, cx: &mut App) -> WindowOptions {
+    let [width, height] = window_size(crate::scale::current());
+    let display = OpeningDisplay::choose(false, cx);
+    let primary = cx.primary_display();
     let frame = display
-        .as_ref()
-        .map(|display| {
-            let bounds = display.bounds();
+        .map(|display| display.bounds)
+        .or_else(|| Some(primary.as_ref()?.bounds()))
+        .map(|bounds| {
             [
                 f32::from(bounds.origin.x),
                 f32::from(bounds.origin.y),
@@ -100,8 +118,9 @@ fn options(background: bool, cx: &App) -> WindowOptions {
             ]
         })
         .unwrap_or([0.0, 0.0, 1512.0, 949.0]);
+    let size = [width.min(frame[2]), height.min(frame[3])];
     let [x, y] = placed_origin(frame, size);
-    WindowOptions {
+    let mut options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
             origin: gpui::point(gpui::px(x), gpui::px(y)),
             size: gpui::size(gpui::px(size[0]), gpui::px(size[1])),
@@ -112,16 +131,21 @@ fn options(background: bool, cx: &App) -> WindowOptions {
             traffic_light_position: None,
         }),
         window_background: WindowBackgroundAppearance::Transparent,
+        window_decorations: Some(WindowDecorations::Client),
         focus: !background,
         show: true,
         kind: WindowKind::PopUp,
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        display_id: display.map(|display| display.id()),
+        display_id: primary.map(|display| display.id()),
         app_id: Some(crate::window::WindowClass::Little.app_id()),
         ..WindowOptions::default()
+    };
+    if let Some(display) = display {
+        display.place(&mut options);
     }
+    options
 }
 
 pub fn open(
@@ -132,7 +156,8 @@ pub fn open(
     let state = host.store().snapshot();
     crate::scale::sync(&state, cx);
     let regular = !state.last_active_profile().is_incognito();
-    let handle = cx.open_window(options(background, cx), move |window, cx| {
+    let options = options(background, cx);
+    let handle = cx.open_window(options, move |window, cx| {
         if regular {
             crate::profiled::watch_window(ardia_profile::FrameSlot::Little, window, cx);
         }
@@ -142,11 +167,14 @@ pub fn open(
             Some(host.store()),
             crate::press_telemetry::dead_click::Surface::LittleSearch,
         );
-        #[cfg(target_os = "macos")]
-        window.set_native_titlebar_visibility(false);
+        crate::platform::set_native_titlebar_visibility(window, false);
         cx.new(|cx| LittleSearchView::new(host, window, cx))
     })?;
     Ok(handle.into())
+}
+
+pub fn is_bar(handle: AnyWindowHandle) -> bool {
+    handle.downcast::<LittleSearchView>().is_some()
 }
 
 pub fn dismiss(handle: AnyWindowHandle, cx: &mut App) -> bool {
@@ -291,7 +319,7 @@ impl LittleSearchView {
             return;
         }
         match event {
-            InputEvent::Changed { deleting } => {
+            InputEvent::Changed { edit } => {
                 self.state = self.host.store().snapshot();
                 let state = Arc::clone(&self.state);
                 self.panel.providers =
@@ -299,7 +327,7 @@ impl LittleSearchView {
                 self.panel.refresh(
                     &state,
                     &self.window_id,
-                    *deleting,
+                    *edit,
                     ardia_state::store::now_ms(),
                     cx,
                 );
@@ -307,9 +335,9 @@ impl LittleSearchView {
                 self.request_providers(window, cx);
                 cx.notify();
             }
-            InputEvent::Submit(_) => {
-                let engine = self.state.default_search_engine();
-                let outcome = self.panel.submit(Disposition::Current, &engine, cx);
+            InputEvent::Submit(kind) => {
+                let engine = window_search_engine(&self.state, &self.window_id);
+                let outcome = self.panel.submit_in_place(*kind, &engine, cx);
                 self.run_outcome(outcome, window, cx);
             }
             InputEvent::Cancel => {
@@ -327,7 +355,7 @@ impl LittleSearchView {
             return;
         }
         let state = Arc::clone(&self.state);
-        let engine = state.default_search_engine();
+        let engine = window_search_engine(&state, &self.window_id);
         let now = ardia_state::store::now_ms();
         let last = self.panel.result.items.len().saturating_sub(1);
         let outcome = match key {
@@ -375,7 +403,7 @@ impl LittleSearchView {
         if self.dismissed {
             return;
         }
-        let engine = self.state.default_search_engine();
+        let engine = window_search_engine(&self.state, &self.window_id);
         let outcome = self
             .panel
             .choose(Some(index), Disposition::Current, &engine, cx);
@@ -391,7 +419,9 @@ impl LittleSearchView {
         }
         match outcome {
             Outcome::Close => self.dismiss(window, cx),
-            Outcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Outcome::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
             Outcome::Remove(url) => {
                 let profile = window_profile(&self.state, &self.window_id);
                 self.host.dispatch(Action::RemoveHistory { profile, url });
@@ -415,31 +445,29 @@ impl LittleSearchView {
 
     fn request_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = Arc::clone(&self.state);
-        let Some(ask) = self.panel.begin_remote(&state, &self.window_id) else {
-            return;
-        };
-        let reply = self
-            .host
-            .search_suggestions(ask.profile.clone(), ask.url.clone());
-        cx.spawn_in(window, async move |view, cx| {
-            let body = reply.await.ok().flatten();
-            let _ = view.update_in(cx, |this, _, cx| {
+        query_engine(
+            &self.host,
+            &state,
+            &self.window_id,
+            &mut self.panel,
+            window,
+            cx,
+            |this: &mut Self, ask, body, cx| {
                 if this.dismissed {
                     return;
                 }
                 let state = Arc::clone(&this.state);
                 this.panel.take_remote(
-                    &ask,
-                    body.as_deref(),
+                    ask,
+                    body,
                     &state,
                     &this.window_id,
                     ardia_state::store::now_ms(),
                     cx,
                 );
                 cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn request_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -477,6 +505,7 @@ impl LittleSearchView {
         s: &Suggestion,
         selected: bool,
         profile: &ardia_state::ProfileId,
+        panel: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
         let p = self.look.p;
@@ -500,7 +529,7 @@ impl LittleSearchView {
             p.text_secondary,
         ))
         .child(
-            suggestion::title(&p, title, subtitle, Some(BAR_WIDTH * 0.6))
+            suggestion::title(&p, title, subtitle, Some(panel * 0.6))
                 .debug_selector(move || format!("little-search-title-{index}")),
         )
         .child(div().flex_1())
@@ -510,8 +539,9 @@ impl LittleSearchView {
 }
 
 impl Render for LittleSearchView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.look.p;
+        let panel = panel_width(crate::scale::points(window.viewport_size().width));
         let selected = self.panel.selected_index();
         let profile = window_profile(&self.state, &self.window_id);
         let rows: Vec<AnyElement> = self
@@ -521,12 +551,16 @@ impl Render for LittleSearchView {
             .iter()
             .take(SUGGESTION_LIMIT)
             .enumerate()
-            .map(|(index, s)| self.row(index, s, index == selected, &profile, cx))
+            .map(|(index, s)| self.row(index, s, index == selected, &profile, panel, cx))
             .collect();
         let list = (!rows.is_empty()).then(|| {
             div()
+                .id("little-search-list")
                 .flex()
                 .flex_col()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.panel.scroll)
                 .py(px(LIST_PADDING))
                 .border_t_1()
                 .border_color(p.divider)
@@ -535,7 +569,7 @@ impl Render for LittleSearchView {
         div()
             .id("little-search")
             .debug_selector(|| "little-search".into())
-            .key_context("LittleArdiaSearch")
+            .map(|root| own_shortcut::listen(root, cx))
             .capture_action(cx.listener(|this, _: &AcceptCompletion, window, cx| {
                 cx.stop_propagation();
                 this.handle_key(PanelKey::Tab, window, cx);
@@ -547,7 +581,9 @@ impl Render for LittleSearchView {
                 }
             }))
             .on_key_down(cx.listener(|this, event, window, cx| {
-                if let Some(key) = crate::omnibox::view::panel_key(event) {
+                if let Some(key) =
+                    crate::omnibox::view::panel_key(event, crate::platform::current(cx))
+                {
                     cx.stop_propagation();
                     this.handle_key(key, window, cx);
                 }
@@ -562,12 +598,14 @@ impl Render for LittleSearchView {
             )
             .child(
                 p.command_panel("little-search-card", ardia_theme::tokens::radius::panel())
-                    .w(px(BAR_WIDTH))
+                    .w(px(panel))
+                    .max_h_full()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
                     .child(
                         div()
+                            .flex_none()
                             .h(px(FIELD_HEIGHT))
                             .mx(px(LIST_PADDING))
                             .px(px(suggestion::ROW_PAD_X))

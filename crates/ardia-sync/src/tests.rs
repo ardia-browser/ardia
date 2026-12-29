@@ -21,6 +21,7 @@ use super::adapters::DeviceDetails;
 use super::keys::{FileKeyStore, KeyStore};
 use super::store::{Durable, RealFs};
 use super::vault::{PlainFolders, Ubiquity, Vault};
+use super::vault_parallel::NextStep;
 use super::{SYNC_FOLDERS_UNSUPPORTED, SyncEngine, SyncPlatformPolicy, TurnOnError};
 
 pub(super) struct Mac {
@@ -158,7 +159,7 @@ fn cycle(macs: &[&Mac]) {
     }
 }
 
-fn folder_files(folder: &Path) -> Vec<PathBuf> {
+pub(super) fn folder_files(folder: &Path) -> Vec<PathBuf> {
     let (mut out, mut stack) = (Vec::new(), vec![folder.to_path_buf()]);
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -763,24 +764,29 @@ fn cycle_consent_and_queued_setting_ordering() {
         m.cycles(1);
         (f, m)
     };
-    let run_held = |a: &Mac, force: bool, wait_ms: u64, mid: &dyn Fn()| {
+    let run_held = |a: &Mac, force: bool, mid: &dyn Fn()| {
         let (entered, release, enter) = gate();
         a.engine.hooks.lock().setting_edit_held = Some(Arc::new(enter));
         a.engine.queue_type_synced("history", false);
         entered.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (waits, waiting) = std::sync::mpsc::sync_channel(1);
+        a.engine.setting_edits.lock().once_awaited = Some(Arc::new(move || {
+            let _ = waits.send(());
+        }));
         let e = a.engine.clone();
-        let running = thread::spawn(move || e.run_cycle_now(false, force));
-        thread::sleep(Duration::from_millis(wait_ms));
+        let scope = ardia_telemetry::scope::Carried::here();
+        let running = thread::spawn(move || scope.run(|| e.run_cycle_now(false, force)));
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
         mid();
         release.send(()).unwrap();
         running.join().unwrap();
     };
 
     {
-        let started = ardia_telemetry::test_client::start_shared(false);
+        let started = ardia_telemetry::test_client::start_isolated(false);
         let (folder, a) = make_on("Late consent");
         fs::rename(chain_of(&a, folder.path()), folder.path().join("aside")).unwrap();
-        run_held(&a, false, 200, &|| {
+        run_held(&a, false, &|| {
             let c = &started.client;
             c.set_sharing(true, ardia_telemetry::SharingSource::Settings, None);
         });
@@ -793,7 +799,7 @@ fn cycle_consent_and_queued_setting_ordering() {
     a.engine.hooks.lock().cycle_began = Some(Arc::new(move |doc| {
         s.lock().push(doc.types.get("history").copied())
     }));
-    run_held(&a, true, 300, &|| {});
+    run_held(&a, true, &|| {});
     a.engine.hooks.lock().cycle_began = None;
     assert_eq!(*seen.lock(), vec![Some(false)]);
 }
@@ -810,28 +816,27 @@ fn retirement_survives_quit_and_scheduled_cycle() {
     assert_eq!(a.devs(), 2);
     let (entered, release, enter) = gate();
     let once = AtomicBool::new(false);
-    b.engine.hooks.lock().cycle_began = Some(Arc::new(move |_| {
+    *b.engine.folder_patience.before_access.lock() = Some(Arc::new(move || {
         if !once.swap(true, Ordering::SeqCst) {
             enter();
         }
     }));
-    let spawn = |f: fn(&SyncEngine)| {
-        let e = b.engine.clone();
-        thread::spawn(move || f(&e))
-    };
-    let running = spawn(|e| e.run_cycle_now(false, false));
+    const GIVE_UP: Duration = Duration::from_secs(60);
+    b.engine.folder_patience.wait_at_quit(GIVE_UP);
+    let e = b.engine.clone();
+    let running = thread::spawn(move || e.run_cycle_now(false, false));
     entered.recv_timeout(Duration::from_secs(10)).unwrap();
-    let stopping = spawn(|e| e.stop(false));
-    thread::sleep(Duration::from_millis(150));
-    let quitting = spawn(|e| {
-        e.shutdown();
-    });
-    thread::sleep(Duration::from_millis(300));
+    let e = b.engine.clone();
+    let stopping = thread::spawn(move || e.stop_checked(false));
+    wait_until(|| b.engine.stopping(), "sync starts turning off");
+    let e = b.engine.clone();
+    let quitting = thread::spawn(move || e.shutdown_by(Instant::now() + GIVE_UP));
+    wait_until(|| b.engine.schedule.lock().stop, "the quit starts");
     release.send(()).unwrap();
-    for h in [running, stopping, quitting] {
-        h.join().unwrap();
-    }
-    b.engine.hooks.lock().cycle_began = None;
+    running.join().unwrap();
+    stopping.join().unwrap().unwrap();
+    let quit = quitting.join().unwrap();
+    assert!(quit.finished && quit.succeeded, "{quit:?}");
     assert_retired(&a, &b);
 
     let (_f2, a, b) = paired();
@@ -998,7 +1003,7 @@ fn a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page() {
         ("https://example.com/shown", (true, 1)),
         ("file:///etc/hosts", (false, 0)),
     ] {
-        assert!(listed.iter().any(|t| t.url == url), "{url}: {listed:?}");
+        assert_eq!(listed.iter().any(|t| t.url == url), expected.0, "{url}");
         assert_eq!(b.open_remote(win.clone(), &a_id, url), expected);
     }
 }
@@ -1132,6 +1137,92 @@ fn a_send_checks_its_request_and_its_page_only_once_it_holds_the_document() {
 
     let doc = e.doc.clone();
     assert!(e.send_tab_if(&tab, &b_id, Some(url), || doc.try_lock().is_none()));
+}
+
+#[test]
+fn turning_on_never_starts_beside_data_that_was_not_shown() {
+    let folder = tmp();
+    let (keys, _) = vault_at(folder.path(), 7);
+    fs::create_dir_all(folder.path().join(keys.chain_tag())).unwrap();
+    let (machine, path) = (mac("Late Data"), pstr(folder.path()));
+    let refused = machine.engine.turn_on_in_empty(&path);
+    assert!(
+        matches!(&refused, Err(TurnOnError::Folder(why)) if why.contains("recovery phrase")),
+        "{refused:?}"
+    );
+    assert!(!machine.engine.enabled() && machine.engine.recovery_words().is_none());
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    machine.engine.turn_on(&path).unwrap();
+    assert!(machine.engine.enabled());
+}
+
+#[test]
+fn a_sync_folder_whose_listing_breaks_off_never_counts_as_empty() {
+    let folder = tmp();
+    let failed = || [Err(std::io::Error::other("read failed"))];
+    let listed = || fs::read_dir(folder.path()).unwrap();
+    assert!(!super::vault::any_sync_data(listed()).unwrap());
+    assert!(super::vault::any_sync_data(listed().chain(failed())).is_err());
+    let (keys, _) = vault_at(folder.path(), 7);
+    fs::create_dir_all(folder.path().join(keys.chain_tag())).unwrap();
+    assert!(super::vault::any_sync_data(listed().chain(failed())).unwrap());
+    let missing = folder.path().join("missing");
+    assert!(!super::vault::has_sync_data(&missing).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sync_folder_that_cant_be_read_is_never_taken_for_an_empty_one() {
+    use ardia_state::sync_engine::sync_core::phrase;
+    use std::os::unix::fs::PermissionsExt;
+    let home = tmp();
+    let folder = super::vault::icloud_drive(home.path()).join(super::vault::LEGACY_FOLDER_NAME);
+    let (keys, _) = vault_at(&folder, 7);
+    fs::create_dir_all(folder.join(keys.chain_tag())).unwrap();
+    let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    let (machine, path) = (mac("Unreadable Folder"), pstr(&folder));
+    let words = phrase::phrase(&[5u8; 32]).to_string();
+    let entered = || machine.engine.enter_phrase(&path, &words);
+    assert_eq!(entered(), Err(PhraseProblem::Mismatch));
+    mode(0o311);
+    if fs::read_dir(&folder).is_ok() {
+        mode(0o755);
+        return;
+    }
+    let phrase_answer = entered();
+    let turned_on = machine.engine.turn_on(&path);
+    let default = super::vault::icloud_default_folder_for(home.path(), true);
+    let shown = machine.engine.folder_info(Some(&path));
+    mode(0o755);
+    assert_eq!(phrase_answer, Err(PhraseProblem::FolderMissing));
+    assert!(matches!(turned_on, Err(TurnOnError::Folder(_))));
+    assert!(!machine.engine.enabled() && machine.engine.recovery_words().is_none());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "no second sync");
+    assert_eq!(default.as_deref(), Some(folder.as_path()));
+    assert!(shown.exists && !shown.has_sync_data);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_old_sync_folder_is_the_default_when_only_it_cant_be_looked_up() {
+    use super::vault::{FOLDER_NAME, LEGACY_FOLDER_NAME, icloud_default_folder_for, icloud_drive};
+    use std::os::unix::fs::PermissionsExt;
+    let home = tmp();
+    let drive = icloud_drive(home.path());
+    let (folder, old) = (drive.join(FOLDER_NAME), drive.join(LEGACY_FOLDER_NAME));
+    let default = || icloud_default_folder_for(home.path(), true);
+    fs::create_dir_all(&drive).unwrap();
+    assert_eq!(default().as_ref(), Some(&folder), "there is no old folder");
+    std::os::unix::fs::symlink(&old, &old).unwrap();
+    assert!(fs::metadata(&old).is_err());
+    assert_eq!(default().as_ref(), Some(&old));
+    let mode = |mode| fs::set_permissions(&drive, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o600);
+    let (closed, chosen) = (folder.try_exists().is_err(), default());
+    mode(0o755);
+    if closed {
+        assert_eq!(chosen.as_ref(), Some(&folder), "the whole drive is closed");
+    }
 }
 
 #[test]
@@ -1387,7 +1478,7 @@ fn a_legacy_icloud_folder_counts_as_chosen_only_when_it_holds_sync_data() {
         }
         let (keys, _) = vault_at(&legacy, 7);
         fs::create_dir_all(legacy.join(keys.chain_tag())).unwrap();
-        assert!(super::vault::has_sync_data(&legacy), "{name}");
+        assert!(super::vault::has_sync_data(&legacy).unwrap(), "{name}");
         for policy in [
             SyncPlatformPolicy::mac(),
             SyncPlatformPolicy::linux(),
@@ -1453,25 +1544,28 @@ fn folder_change_merges_into_longer_deadlines_and_parallel_decrypt_keeps_sorted_
         s.running = true;
         s.due = Some(now + Duration::from_secs(30));
     }
-    machine.engine.note_folder_changed();
+    let reported = [pstr(&folder.path().join("arrived.nns"))];
+    machine.engine.note_folder_changed_paths(&reported);
+    let far_due = now + Duration::from_secs(30);
     {
         let mut s = machine.engine.schedule.lock();
-        assert_eq!(s.next_wake, super::NextWake::WatchDebounce);
         s.finish_run(true, now, true);
-        assert_eq!(
-            s.due,
-            Some(now + Duration::from_millis(super::FOLDER_WATCH_DEBOUNCE_MS))
+        let soon = now + Duration::from_millis(super::FOLDER_WATCH_DEBOUNCE_MS);
+        assert!(matches!(s.next_step(now), NextStep::Wait(Some(due)) if due == soon));
+        assert!(
+            matches!(s.next_step(soon), NextStep::LookAtFolder(changed) if changed.paths.contains(&reported[0]))
         );
+        assert!(matches!(s.next_step(soon), NextStep::Wait(Some(due)) if due == far_due));
     }
-    let far_due = Instant::now() + Duration::from_secs(30);
-    machine.engine.schedule.lock().due = Some(far_due);
-    machine
-        .engine
-        .exclusively(false, || machine.engine.note_folder_changed());
-    let after = machine.engine.schedule.lock();
-    assert_eq!(after.next_wake, super::NextWake::None);
-    assert!(after.due.is_some_and(|due| due < far_due));
-    drop(after);
+    machine.engine.exclusively(false, || {
+        machine.engine.note_folder_changed_paths(&reported)
+    });
+    {
+        let mut s = machine.engine.schedule.lock();
+        assert!(matches!(s.next_step(now), NextStep::Wait(Some(due)) if due < far_due));
+        s.forget_wakes();
+        assert!(matches!(s.next_step(far_due), NextStep::Wait(None)));
+    }
 
     let vault_dir = tmp();
     let (_, vault) = vault_at(vault_dir.path(), 42);
@@ -1565,4 +1659,53 @@ fn timed_out_parallel_reads_stay_pending_and_keep_the_pull_unsettled() {
     assert_eq!(state.pending, 0);
     assert!(pull_settled(&state));
     assert_eq!(state.files.len(), ids.len());
+}
+
+#[cfg(unix)]
+#[test]
+fn idle_cycles_and_reobserved_files_never_rewrite_the_sync_folder() {
+    use std::os::unix::fs::MetadataExt;
+    let (folder, a, b) = paired();
+    let profile = ProfileId::new("default");
+    open_win(&a.store, &profile, Some("https://a.example/"));
+    open_win(&b.store, &profile, Some("https://b.example/"));
+    for _ in 0..4 {
+        cycle(&[&a, &b]);
+    }
+    let files = folder_files(folder.path());
+    let touched = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for file in &files {
+        let handle = fs::File::options().write(true).open(file).unwrap();
+        handle.set_modified(touched).unwrap();
+    }
+    let fingerprint = || {
+        let mut seen: Vec<(PathBuf, u64, i64, i64, u64)> = folder_files(folder.path())
+            .into_iter()
+            .map(|path| {
+                let meta = fs::metadata(&path).unwrap();
+                (
+                    path,
+                    meta.len(),
+                    meta.mtime(),
+                    meta.mtime_nsec(),
+                    meta.ino(),
+                )
+            })
+            .collect();
+        seen.sort();
+        seen
+    };
+    let settled = fingerprint();
+    assert!(!settled.is_empty());
+    let reported: Vec<String> = files.iter().map(|path| pstr(path)).collect();
+    for round in 0..12 {
+        let who = if round % 2 == 0 { &a } else { &b };
+        who.engine.note_folder_changed_paths(&reported);
+        who.engine.run_cycle_now(false, false);
+        assert_eq!(
+            fingerprint(),
+            settled,
+            "round {round} rewrote the sync folder"
+        );
+    }
 }

@@ -67,7 +67,6 @@ pub enum Popover {
     Zoom,
     Downloads,
     Extensions,
-    Share,
     Cast(TabId, i32),
     History,
     BlockedPopups,
@@ -164,10 +163,46 @@ pub struct WindowChrome {
     pub peek: Option<PeekCard>,
     pub toasts: VecDeque<Toast>,
     pub downloads_open: bool,
-    pub link_pointer: Option<[f64; 2]>,
     pub link_app: Option<String>,
     pub strip_detours: IndexMap<ProfileId, crate::strip_mode::StripDetour>,
     pub strip_returns: IndexMap<ProfileId, TabId>,
+    pub folder_opening: Option<crate::folder_opening::FolderOpening>,
+}
+
+impl WindowChrome {
+    pub fn eq_ignoring_command_bar(&self, other: &WindowChrome) -> bool {
+        let WindowChrome {
+            engine_window,
+            sidebar_peeking,
+            pager_offset,
+            selection,
+            selection_anchor,
+            popover,
+            popover_generation,
+            command_bar: _,
+            peek,
+            toasts,
+            downloads_open,
+            link_app,
+            strip_detours,
+            strip_returns,
+            folder_opening,
+        } = self;
+        *engine_window == other.engine_window
+            && *sidebar_peeking == other.sidebar_peeking
+            && *pager_offset == other.pager_offset
+            && *selection == other.selection
+            && *selection_anchor == other.selection_anchor
+            && *popover == other.popover
+            && *popover_generation == other.popover_generation
+            && *peek == other.peek
+            && *toasts == other.toasts
+            && *downloads_open == other.downloads_open
+            && *link_app == other.link_app
+            && *strip_detours == other.strip_detours
+            && *strip_returns == other.strip_returns
+            && *folder_opening == other.folder_opening
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -307,6 +342,62 @@ impl BrowserWindow {
         self.active_tab_ids.get(&self.profile_id)
     }
 
+    pub fn eq_ignoring_command_bar(&self, other: &BrowserWindow) -> bool {
+        self.same_apart_from(other, false, WindowChrome::eq_ignoring_command_bar)
+    }
+
+    pub fn eq_ignoring_active_tabs(&self, other: &BrowserWindow) -> bool {
+        self.same_apart_from(other, true, WindowChrome::eq)
+    }
+
+    fn same_apart_from(
+        &self,
+        other: &BrowserWindow,
+        any_active_tabs: bool,
+        same_chrome: impl Fn(&WindowChrome, &WindowChrome) -> bool,
+    ) -> bool {
+        let BrowserWindow {
+            id,
+            kind,
+            profile_id,
+            tab_ids,
+            active_tab_ids,
+            tab_layout,
+            auto_hide_tabs,
+            frame,
+            restored_frame,
+            maximized,
+            full_screen,
+            display,
+            created_at,
+            opens_behind,
+            profiles_left_at,
+            emptied_profiles,
+            docks,
+            chrome,
+            extra,
+        } = self;
+        *id == other.id
+            && *kind == other.kind
+            && *profile_id == other.profile_id
+            && *tab_ids == other.tab_ids
+            && (any_active_tabs || *active_tab_ids == other.active_tab_ids)
+            && *tab_layout == other.tab_layout
+            && *auto_hide_tabs == other.auto_hide_tabs
+            && *frame == other.frame
+            && *restored_frame == other.restored_frame
+            && *maximized == other.maximized
+            && *full_screen == other.full_screen
+            && *display == other.display
+            && *created_at == other.created_at
+            && *opens_behind == other.opens_behind
+            && *profiles_left_at == other.profiles_left_at
+            && *emptied_profiles == other.emptied_profiles
+            && *docks == other.docks
+            && same_chrome(chrome, &other.chrome)
+            && *extra == other.extra
+    }
+
     pub fn is_full_screen(&self) -> bool {
         self.full_screen.is_some()
     }
@@ -363,6 +454,179 @@ impl BrowserWindow {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn command_bar_put_back(new: &BrowserWindow, old: &BrowserWindow) -> bool {
+        let mut window = new.clone();
+        window.chrome.command_bar = old.chrome.command_bar.clone();
+        window == *old
+    }
+
+    fn one_field_apart() -> Vec<(&'static str, BrowserWindow)> {
+        let base =
+            || BrowserWindow::new(WindowId::new("w"), WindowKind::Main, ProfileId::new("p"), 0);
+        let with = |name, edit: fn(&mut BrowserWindow)| {
+            let mut window = base();
+            edit(&mut window);
+            (name, window)
+        };
+        vec![
+            ("base", base()),
+            with("id", |w| w.id = WindowId::new("other")),
+            with("kind", |w| w.kind = WindowKind::Incognito),
+            with("profile_id", |w| w.profile_id = ProfileId::new("q")),
+            with("tab_ids", |w| w.tab_ids.push(TabId::new("t"))),
+            with("active_tab_ids", |w| {
+                w.active_tab_ids
+                    .insert(ProfileId::new("p"), TabId::new("t"));
+            }),
+            with("tab_layout", |w| w.tab_layout = Some(TabLayout::Top)),
+            with("auto_hide_tabs", |w| w.auto_hide_tabs = Some(true)),
+            with("frame", |w| w.frame = Some(Frame::new(1.0, 2.0, 3.0, 4.0))),
+            with("restored_frame", |w| {
+                w.restored_frame = Some(Frame::new(1.0, 2.0, 3.0, 4.0))
+            }),
+            with("maximized", |w| w.maximized = true),
+            with("full_screen", |w| w.full_screen = Some(5)),
+            with("display", |w| w.display = Some("d".into())),
+            with("created_at", |w| w.created_at = 9),
+            with("opens_behind", |w| {
+                w.opens_behind = Some(WindowId::new("b"))
+            }),
+            with("profiles_left_at", |w| {
+                w.profiles_left_at.insert(ProfileId::new("p"), 3);
+            }),
+            with("emptied_profiles", |w| {
+                w.emptied_profiles.push(EmptiedProfile {
+                    profile_id: ProfileId::new("p"),
+                    window_id: WindowId::new("w"),
+                })
+            }),
+            with("docks", |w| w.docks.left.collapsed = true),
+            with("extra", |w| {
+                w.extra.insert("k".into(), Value::Bool(true));
+            }),
+            with("engine_window", |w| {
+                w.chrome.engine_window = Some("e".into())
+            }),
+            with("sidebar_peeking", |w| w.chrome.sidebar_peeking = true),
+            with("pager_offset", |w| w.chrome.pager_offset = 0.5),
+            with("pager_offset_nan", |w| w.chrome.pager_offset = f32::NAN),
+            with("selection", |w| w.chrome.selection.push(TabId::new("s"))),
+            with("selection_anchor", |w| {
+                w.chrome.selection_anchor = Some(TabId::new("s"))
+            }),
+            with("popover", |w| w.chrome.popover = Some(Popover::Zoom)),
+            with("popover_generation", |w| w.chrome.popover_generation = 2),
+            with("peek", |w| {
+                w.chrome.peek = Some(PeekCard {
+                    tab_id: TabId::new("k"),
+                    source_tab_id: None,
+                    click_px: None,
+                })
+            }),
+            with("toasts", |w| {
+                w.chrome.toasts.push_back(Toast {
+                    id: 1,
+                    kind: ToastKind::Info,
+                    message: "m".into(),
+                    action: None,
+                    icon: None,
+                    created_at: 0,
+                    expires_at: None,
+                })
+            }),
+            with("downloads_open", |w| w.chrome.downloads_open = true),
+            with("link_app", |w| w.chrome.link_app = Some("a".into())),
+            with("strip_detours", |w| {
+                w.chrome.strip_detours.insert(
+                    ProfileId::new("p"),
+                    crate::strip_mode::StripDetour {
+                        tab: TabId::new("t"),
+                        opener: TabId::new("o"),
+                    },
+                );
+            }),
+            with("strip_returns", |w| {
+                w.chrome
+                    .strip_returns
+                    .insert(ProfileId::new("p"), TabId::new("t"));
+            }),
+            with("folder_opening", |w| {
+                w.chrome.folder_opening = Some(crate::folder_opening::FolderOpening {
+                    tab: TabId::new("t"),
+                    folder: crate::ids::GroupId::new("g"),
+                    moved: false,
+                })
+            }),
+            with("command_bar_open", |w| w.chrome.command_bar.open = true),
+            with("command_bar_text", |w| {
+                w.chrome.command_bar.initial_text = "typed".into()
+            }),
+            with("command_bar_new_tab", |w| {
+                w.chrome.command_bar.new_tab = Some(NewTabTarget::List)
+            }),
+            with("command_bar_placement", |w| {
+                w.chrome.command_bar.placement = CommandBarPlacementState::Centred
+            }),
+        ]
+    }
+
+    #[test]
+    fn ignoring_the_command_bar_matches_putting_it_back_for_every_pair() {
+        let windows = one_field_apart();
+        let paired: Vec<(String, BrowserWindow)> = windows
+            .iter()
+            .flat_map(|(name, window)| {
+                let mut opened = window.clone();
+                opened.chrome.command_bar.open = !opened.chrome.command_bar.open;
+                opened.chrome.command_bar.initial_text.push('x');
+                [
+                    (name.to_string(), window.clone()),
+                    (format!("{name}+bar"), opened),
+                ]
+            })
+            .collect();
+        for (left, new) in &paired {
+            for (right, old) in &paired {
+                assert_eq!(
+                    new.eq_ignoring_command_bar(old),
+                    command_bar_put_back(new, old),
+                    "{left} against {right}"
+                );
+            }
+        }
+        let base = &windows[0].1;
+        for (name, window) in &windows[1..] {
+            assert_eq!(
+                base.eq_ignoring_command_bar(window),
+                name.starts_with("command_bar"),
+                "{name} alone decides whether only the command bar changed"
+            );
+        }
+    }
+
+    #[test]
+    fn ignoring_the_active_tabs_matches_putting_them_back_for_every_pair() {
+        let windows = one_field_apart();
+        for (left, new) in &windows {
+            for (right, old) in &windows {
+                let mut put_back = new.clone();
+                put_back.active_tab_ids = old.active_tab_ids.clone();
+                assert_eq!(
+                    new.eq_ignoring_active_tabs(old),
+                    put_back == *old,
+                    "{left} against {right}"
+                );
+            }
+        }
+        let base = &windows[0].1;
+        let mut switched = base.clone();
+        switched
+            .active_tab_ids
+            .insert(ProfileId::new("p"), TabId::new("switched"));
+        assert_ne!(switched, *base);
+        assert!(switched.eq_ignoring_active_tabs(base));
+    }
 
     #[test]
     fn both_shell_window_shapes_load_as_main_windows() {

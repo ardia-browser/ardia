@@ -1,12 +1,16 @@
+mod installed;
 mod profiles;
+mod shared_bookmarks;
 
+pub use installed::{ItemEnabled, set_items_enabled};
 pub use profiles::ProfileEntry;
+pub use shared_bookmarks::{MenuBookmarks, SharedBookmarks};
 use std::ffi::c_char;
 
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{call_json, ensure_bridge_host, ffi};
+use super::{call_json, ffi};
 use crate::error::{EngineError, EngineResult};
 use crate::types::Modifiers;
 
@@ -28,6 +32,7 @@ impl Shortcut {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MenuRole {
+    Edit,
     Services,
     Windows,
     Help,
@@ -102,13 +107,6 @@ pub struct MenuBookmark {
     pub children: Option<Vec<MenuBookmark>>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct MenuBookmarks {
-    pub recent: Vec<MenuBookmark>,
-    pub bar: Vec<MenuBookmark>,
-    pub other: Vec<MenuBookmark>,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MenuContext {
     pub app_name: String,
@@ -117,7 +115,7 @@ pub struct MenuContext {
     pub recently_closed: Vec<MenuEntry>,
     pub recently_closed_groups: Vec<MenuEntry>,
     pub extensions: Vec<MenuEntry>,
-    pub bookmarks: MenuBookmarks,
+    pub bookmarks: SharedBookmarks,
     pub bookmarks_hidden: bool,
     pub show_onboarding: bool,
     pub video_tour: bool,
@@ -224,12 +222,7 @@ impl StandardItem {
 }
 
 fn submenu(title: &str, items: Vec<MenuItem>) -> MenuItem {
-    MenuItem::Submenu(Menu {
-        title: title.to_owned(),
-        role: None,
-        hidden: false,
-        items,
-    })
+    hidden_submenu(title, items, false)
 }
 
 fn hidden_submenu(title: &str, items: Vec<MenuItem>, hidden: bool) -> MenuItem {
@@ -458,7 +451,7 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
     );
     let edit = menu(
         "Edit",
-        None,
+        Some(MenuRole::Edit),
         vec![
             standard("Undo", "undo:").key("z", CMD).item(),
             standard("Redo", "redo:").key("z", SHIFT | CMD).item(),
@@ -1019,17 +1012,6 @@ impl MenuBar {
         serde_json::to_value(self).map_err(|e| EngineError::bad_argument(e.to_string()))
     }
 
-    pub fn install(&self) -> EngineResult<()> {
-        ensure_bridge_host()?;
-        call_json(
-            |json: *const c_char, _| unsafe { ffi::ardia_bridge_menu_install(json) },
-            self,
-            false,
-            || EngineError::NotStarted,
-        )
-        .map(|_| ())
-    }
-
     pub fn build_and_describe(&self) -> EngineResult<Value> {
         call_json(
             |json: *const c_char, out| unsafe { ffi::ardia_bridge_menu_build_describe(json, out) },
@@ -1111,6 +1093,47 @@ mod tests {
         assert!(
             matches!(&bar.menus[0].items[6], MenuItem::Submenu(menu) if menu.role == Some(MenuRole::Services))
         );
+    }
+
+    #[test]
+    fn only_the_edit_menu_is_left_for_appkit_to_customize() {
+        let bar = dia_menu_bar(&context());
+        let edits: Vec<&Menu> = bar
+            .menus
+            .iter()
+            .filter(|menu| menu.role == Some(MenuRole::Edit))
+            .collect();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].title, "Edit");
+        let actions: Vec<&str> = edits[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Standard(standard) => Some(standard.action.as_str()),
+                _ => None,
+            })
+            .collect();
+        for action in ["cut:", "copy:", "paste:", "selectAll:"] {
+            assert!(actions.contains(&action), "Edit lacks {action}");
+        }
+        fn appkit_owned(items: &[MenuItem]) -> Vec<String> {
+            items
+                .iter()
+                .flat_map(|item| match item {
+                    MenuItem::Standard(standard)
+                        if ["orderFrontCharacterPalette:", "startDictation:"]
+                            .contains(&standard.action.as_str()) =>
+                    {
+                        vec![standard.title.clone()]
+                    }
+                    MenuItem::Submenu(menu) => appkit_owned(&menu.items),
+                    _ => Vec::new(),
+                })
+                .collect()
+        }
+        for menu in &bar.menus {
+            assert_eq!(appkit_owned(&menu.items), Vec::<String>::new());
+        }
     }
 
     #[test]

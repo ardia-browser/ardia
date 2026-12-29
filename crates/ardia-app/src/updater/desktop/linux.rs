@@ -4,12 +4,12 @@ use std::sync::{Arc, Weak};
 use ardia_ui::host::UpdateChannel;
 
 use super::progress::DesktopLabels;
-use super::{AUTOMATIC_DOWNLOADS_KEY, DesktopUpdateDriver, SessionOutcome, data_dir};
+use super::{AUTOMATIC_DOWNLOADS_KEY, DesktopUpdateDriver, data_dir};
 use crate::coordinator::AppCoordinator;
 use crate::linux_update_kind as kind;
-use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready, Session};
+use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready};
 use crate::net::Transport;
-use crate::updater::{display_version, pending_update};
+use crate::updater::lifecycle::SessionBackend;
 
 const LABELS: DesktopLabels = DesktopLabels {
     platform: "Linux",
@@ -19,26 +19,12 @@ const LABELS: DesktopLabels = DesktopLabels {
     checks: "linux_update_checks",
 };
 
-impl From<Session> for SessionOutcome<Offer, Ready> {
-    fn from(session: Session) -> Self {
-        match session {
-            Session::UpToDate { newer_than_latest } => Self::UpToDate { newer_than_latest },
-            Session::Found(offer) => Self::Found(offer),
-            Session::Ready(ready) => Self::Ready(ready),
-            Session::Failed(failure) => Self::Failed(failure),
-        }
-    }
-}
-
 pub(super) use LinuxDriver as ActiveDriver;
 
 pub(crate) struct LinuxDriver;
 
 impl DesktopUpdateDriver for LinuxDriver {
     type Backend = Backend;
-    type Install = Install;
-    type Offer = Offer;
-    type Ready = Ready;
 
     const AUTOMATIC_DOWNLOADS_PREF: &'static str = AUTOMATIC_DOWNLOADS_KEY;
     const LABELS: DesktopLabels = LABELS;
@@ -50,9 +36,9 @@ impl DesktopUpdateDriver for LinuxDriver {
     fn start_backend(downloads: PathBuf, transport: Arc<dyn Transport>) -> Option<Self::Backend> {
         Some(Backend::new(
             kind::feed()?,
-            std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(PathBuf::from)),
+            crate::control_peer::remembered_executable()
+                .and_then(std::path::Path::parent)
+                .map(PathBuf::from),
             updates::helper_env(|name| std::env::var(name).ok()),
             downloads,
             transport,
@@ -71,30 +57,18 @@ impl DesktopUpdateDriver for LinuxDriver {
         kind::has_other_channel_found(current)
     }
 
-    fn record_offer(channel: UpdateChannel, install: Self::Install, offer: &Self::Offer) {
+    fn record_offer(channel: UpdateChannel, install: Install, offer: &Offer) {
         kind::set_found(channel, install, offer.clone());
     }
 
-    fn offer_version(offer: &Self::Offer) -> &str {
-        &offer.version
+    fn on_found_install_after(install: &Install, offer: &Offer) {
+        if offer.package.is_none() {
+            kind::show_offer(install, offer);
+        }
     }
 
-    fn ready_offer(ready: &Self::Ready) -> &Self::Offer {
-        &ready.offer
-    }
-
-    fn ready_matches_offer(ready: &Self::Ready, offer: &Self::Offer) -> bool {
-        ready.offer.version == offer.version
-    }
-
-    fn should_count_download(version: &str) -> bool {
-        !pending_update().is_some_and(|pending| {
-            pending.downloaded && pending.version == display_version(version)
-        })
-    }
-
-    fn on_found_install_after(install: &Self::Install, offer: &Self::Offer) {
-        kind::show_offer(install, offer);
+    fn installing(backend: &Self::Backend) -> bool {
+        backend.active_session().is_none() && backend.busy()
     }
 
     fn installed_awaiting_relaunch() -> bool {
@@ -114,48 +88,10 @@ impl DesktopUpdateDriver for LinuxDriver {
         kind::show_found_steps(channel)
     }
 
-    fn busy(backend: &Self::Backend) -> bool {
-        backend.busy()
-    }
-
-    fn active_session(backend: &Self::Backend) -> Option<u64> {
-        backend.active_session()
-    }
-
-    fn current_session(backend: &Self::Backend) -> u64 {
-        backend.current_session()
-    }
-
-    fn ready(backend: &Self::Backend, channel: UpdateChannel) -> Option<Self::Ready> {
-        backend.ready(channel)
-    }
-
-    fn feed_url(backend: &Self::Backend, _channel: UpdateChannel) -> String {
-        backend.feed_url()
-    }
-
-    fn begin_with_progress(
-        backend: &Self::Backend,
-        channel: UpdateChannel,
-        fetch_package: bool,
-        mut progress: impl FnMut(&str, u64, u64) + Send + 'static,
-        finish: impl FnOnce(u64, Self::Install, SessionOutcome<Self::Offer, Self::Ready>)
-        + Send
-        + 'static,
-    ) -> Option<u64> {
-        backend.begin_with_progress(
-            channel,
-            crate::cli::current_app_version(),
-            fetch_package,
-            move |offer, got, total| progress(&offer.version, got, total),
-            move |id, install, session| finish(id, install, session.into()),
-        )
-    }
-
     fn install_ready(
         coordinator: Weak<AppCoordinator>,
         backend: &Self::Backend,
-        ready: Self::Ready,
+        ready: Ready,
         channel: UpdateChannel,
     ) {
         kind::install_ready(coordinator, backend, ready, channel);
@@ -189,17 +125,9 @@ mod tests {
         channel: UpdateChannel,
         session_id: u64,
         install: Install,
-        session: Session,
-        install_after: bool,
+        session: updates::Session,
     ) {
-        deliver_outcome::<LinuxDriver>(
-            backend,
-            channel,
-            session_id,
-            install,
-            session.into(),
-            install_after,
-        );
+        deliver_outcome::<LinuxDriver>(backend, channel, session_id, install, session);
     }
 
     fn keep_offer(
@@ -373,10 +301,17 @@ mod tests {
             &found(InstallKind::Managed),
             UpdateChannel::Nightly
         ));
-        assert!(
-            !shows_steps(&found(InstallKind::HelperFailed), UpdateChannel::Stable),
-            "a kind the helper couldn't report is read again instead"
-        );
+        for (kind, shows) in [
+            (InstallKind::Unsupported("notRoot".to_owned()), true),
+            (InstallKind::HelperFailed, false),
+            (InstallKind::no_helper(), false),
+        ] {
+            assert_eq!(
+                shows_steps(&found(kind.clone()), UpdateChannel::Stable),
+                shows,
+                "{kind:?}: an answer that can change is read again instead"
+            );
+        }
     }
 
     #[test]
@@ -563,7 +498,6 @@ mod tests {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let started = backend.begin_with_progress(
             UpdateChannel::Stable,
-            "0.2.51".to_owned(),
             false,
             |_, _, _| {},
             move |session, _, _| {
@@ -576,7 +510,6 @@ mod tests {
         let session_b = backend
             .begin_with_progress(
                 UpdateChannel::Stable,
-                "0.2.51".to_owned(),
                 false,
                 |_, _, _| {},
                 move |session, _, _| {
@@ -608,26 +541,23 @@ mod tests {
             current_channel(),
             session_a,
             install.clone(),
-            Session::Found(offer),
-            false,
+            updates::Session::Found(offer),
         );
         deliver(
             &backend,
             current_channel(),
             session_a,
             install.clone(),
-            Session::UpToDate {
+            updates::Session::UpToDate {
                 newer_than_latest: false,
             },
-            false,
         );
         deliver(
             &backend,
             current_channel(),
             session_a,
             install,
-            Session::Failed(crate::windows_updates::Failure::Status(503)),
-            false,
+            updates::Session::Failed(crate::windows_updates::Failure::Status(503)),
         );
         assert_eq!(updater::pending_update(), Some(downloading));
         assert!(updater::install_when_ready());
@@ -648,7 +578,6 @@ mod tests {
         let session_a = backend
             .begin_with_progress(
                 UpdateChannel::Stable,
-                "0.2.51".to_owned(),
                 false,
                 |_, _, _| {},
                 move |session, _, _| {
@@ -686,8 +615,7 @@ mod tests {
             current_channel(),
             session_a,
             install,
-            Session::Ready(ready_in(downloads.path())),
-            false,
+            updates::Session::Ready(ready_in(downloads.path())),
         );
         assert!(updater::install_when_ready_for(Some(session_b)));
         assert!(updater::take_install_when_ready_for(Some(session_b)));
@@ -714,7 +642,6 @@ mod tests {
         let session_a = backend
             .begin_with_progress(
                 UpdateChannel::Stable,
-                "0.2.51".to_owned(),
                 false,
                 |_, _, _| {},
                 move |session, _, _| {
@@ -741,8 +668,7 @@ mod tests {
             current_channel(),
             session_a,
             install,
-            Session::Ready(ready_in(&downloads)),
-            false,
+            updates::Session::Ready(ready_in(&downloads)),
         );
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while backend.busy() && std::time::Instant::now() < deadline {
@@ -762,5 +688,258 @@ mod tests {
         updater::NOTED.with(|noted| noted.borrow_mut().clear());
         updater::clear_install_when_ready();
         set_pending(None);
+    }
+
+    struct Running {
+        app: Arc<AppCoordinator>,
+        backend: Backend,
+        lib: tempfile::TempDir,
+        _data: tempfile::TempDir,
+    }
+
+    impl Running {
+        fn start(
+            staged: Option<&str>,
+            answer: impl Fn(&str) -> crate::net::Reply + Send + Sync + 'static,
+        ) -> Self {
+            let lib = tempfile::tempdir().unwrap();
+            let data = tempfile::tempdir().unwrap();
+            updates::tests::helper_script(
+                lib.path(),
+                &format!(
+                    "[ \"$1\" = kind ] && echo appimage && exit\nbasename \"$2\" > '{0}.new'\nmv '{0}.new' '{0}'\necho 'failed busy'",
+                    lib.path().join("installed").display()
+                ),
+            );
+            let app = super::super::tests::test_coordinator_in(data.path().to_path_buf(), false);
+            app.set_waker(|| {});
+            app.start();
+            super::super::attach_desktop(&app);
+            let downloads = data.path().join(updates::DOWNLOADS_FOLDER);
+            let backend = Backend::new(
+                updates::tests::feed(),
+                Some(lib.path().to_path_buf()),
+                updates::helper_env(|_| None),
+                downloads.clone(),
+                crate::net::stub::StubTransport::new(Box::new(move |_, url, _| answer(url))),
+            );
+            updater::CHANNEL.with(|channel| channel.set(UpdateChannel::Stable));
+            set_default_string(updater::CHANNEL_DEFAULTS_KEY, "stable");
+            if let Some(version) = staged {
+                let mut ready = ready_in(&downloads);
+                ready.kind = ardia_update_core::PackageKind::AppImage;
+                ready.offer.version = version.to_owned();
+                ready.folder = downloads.join(version);
+                backend.worker.0.lock().ready = Some((UpdateChannel::Stable, ready));
+                set_pending(Some(ardia_ui::host::PendingUpdate::ready(version)));
+            }
+            let mut running = updater::Updater::new(true, true);
+            running.sparkle = Some(Sparkle::from_backend(backend.clone()));
+            updater::UPDATER.with(|slot| *slot.borrow_mut() = Some(running));
+            Self {
+                app,
+                backend,
+                lib,
+                _data: data,
+            }
+        }
+
+        fn ask(&self, command: ardia_ui::host::UpdateCommand) {
+            updater::command(true, true, command);
+        }
+
+        fn installed(&self) -> Option<String> {
+            let version = std::fs::read_to_string(self.lib.path().join("installed")).ok()?;
+            Some(version.trim().split('+').next()?.to_owned())
+        }
+
+        fn notices(&self) -> Vec<String> {
+            use crate::coordinator::ShellEffect;
+            let effects = self.app.take_effects().into_iter();
+            effects
+                .filter_map(|effect| match effect {
+                    ShellEffect::Platform(crate::shell::PlatformEffect::UpdateNotice(it, _)) => {
+                        Some(it.message)
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn reaches(&self, done: impl Fn() -> bool) -> bool {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !done() && std::time::Instant::now() < deadline {
+                self.app.pump();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done()
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            if !std::thread::panicking() {
+                let ended = self.reaches(|| {
+                    self.backend.active_session().is_none() && !self.backend.undelivered()
+                });
+                assert!(ended, "a check outlived its test");
+            }
+            updater::UPDATER.with(|slot| *slot.borrow_mut() = None);
+            updater::NOTED.with(|noted| noted.borrow_mut().clear());
+            updater::clear_install_when_ready();
+            kind::clear_found();
+            set_pending(None);
+            ATTACHED.with(|attached| *attached.borrow_mut() = None);
+            PREFS.with(|prefs| *prefs.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn a_click_after_a_switch_away_and_back_installs_before_the_waiting_check() {
+        use ardia_ui::host::UpdateCommand::{Install, SetChannel};
+        let _serial = RELAUNCH_TESTS.lock();
+        for (package, installs) in [("intact", "9.9.9"), ("broken", "0.2.99")] {
+            let appimage = ardia_update_core::PackageKind::AppImage;
+            let mut files = updates::tests::release("9.9.9", &[(appimage, b"intact")]);
+            files.last_mut().unwrap().1.body = package.into();
+            let release = updates::tests::with_appcast(&[("9.9.9", false)], files);
+            let download: Arc<parking_lot::Mutex<()>> = Arc::default();
+            let held = download.clone();
+            let run = Running::start(Some("0.2.99"), move |url| {
+                let _arrives = url.ends_with(appimage.name()).then(|| held.lock());
+                (release.handler)("GET", url, None)
+            });
+            let downloading = || updater::pending_update().is_some_and(|it| it.in_progress());
+            let arrives = download.lock();
+            updater::with(true, true, |updater| {
+                updater.sparkle.as_ref().unwrap().check()
+            });
+            assert!(run.reaches(downloading));
+            run.ask(SetChannel(UpdateChannel::Nightly));
+            run.ask(SetChannel(UpdateChannel::Stable));
+            assert!(!downloading());
+            super::super::progress::deliver_desktop_progress(
+                run.backend.active_session(),
+                1,
+                UpdateChannel::Stable,
+                "9.9.9".to_owned(),
+                1,
+                6,
+            );
+            assert!(downloading());
+            run.ask(Install);
+            drop(arrives);
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while run.backend.busy() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(run.backend.undelivered(), "{package}");
+            updater::retry_switch();
+            assert!(run.reaches(|| run.installed().is_some()), "{package}");
+            assert_eq!(run.installed().as_deref(), Some(installs));
+            let checked = run.reaches(|| {
+                updater::retry_switch();
+                run.backend.current_session() == 2
+            });
+            assert!(checked, "the switch still gets its own check");
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_shown_offer_asks_a_helper_that_can_run_again() {
+        use ardia_ui::host::UpdateCommand;
+        let _serial = RELAUNCH_TESTS.lock();
+        let appimage = ardia_update_core::PackageKind::AppImage;
+        let files = updates::tests::release("9.9.9", &[(appimage, b"intact")]);
+        let release = updates::tests::with_appcast(&[("9.9.9", false)], files);
+        let run = Running::start(None, move |url| (release.handler)("GET", url, None));
+        let helper = run.lib.path().join(kind::HELPER_NAME);
+        ardia_fs::fs_modes::set_mode(&helper, 0o644).unwrap();
+        updater::with(true, true, |updater| {
+            updater.sparkle.as_ref().unwrap().check()
+        });
+        assert!(run.reaches(|| pending_downloaded() == Some(false)));
+        assert!(run.notices().is_empty());
+
+        run.ask(UpdateCommand::Install);
+        let told = RefCell::new(Vec::new());
+        assert!(run.reaches(|| {
+            told.borrow_mut().extend(run.notices());
+            !told.borrow().is_empty()
+        }));
+        assert!(told.borrow()[0].contains("can't install updates by itself"));
+        assert_eq!(run.installed(), None);
+
+        ardia_fs::fs_modes::set_mode(&helper, 0o755).unwrap();
+        run.ask(UpdateCommand::Install);
+        assert!(run.reaches(|| run.installed().is_some()));
+        assert_eq!(run.installed().as_deref(), Some("9.9.9"));
+    }
+
+    #[test]
+    fn an_install_that_cant_start_is_told() {
+        let _serial = RELAUNCH_TESTS.lock();
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let run = Running::start(Some("0.2.99"), |_| crate::net::Reply::default());
+        let ready = run.backend.ready(UpdateChannel::Stable).unwrap();
+        assert!(
+            run.backend
+                .worker
+                .start_install_with("held", || {}, |_| Ok(()))
+        );
+        kind::install_ready(
+            Arc::downgrade(&run.app),
+            &run.backend,
+            ready,
+            UpdateChannel::Stable,
+        );
+        let counts = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+        assert_eq!(
+            counts
+                .get("linux_update_install_failures")
+                .and_then(serde_json::Value::as_u64),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_ready_button_ends_in_time_even_when_its_package_was_just_dropped() {
+        use ardia_ui::host::{PendingUpdate, UpdateCommand};
+        let _serial = RELAUNCH_TESTS.lock();
+        let silence: Arc<parking_lot::Mutex<()>> = Arc::default();
+        let unanswered = silence.lock();
+        let held = silence.clone();
+        let nothing_newer = updates::tests::with_appcast(&[("0.2.1", false)], Vec::new());
+        let feeds = std::sync::atomic::AtomicU32::new(0);
+        let appcast = updates::tests::feed().appcast_url().to_owned();
+        let run = Running::start(Some("0.2.99"), move |url| {
+            if url == appcast && feeds.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                drop(held.lock());
+            }
+            (nothing_newer.handler)("GET", url, None)
+        });
+        super::super::set_default_bool(AUTOMATIC_DOWNLOADS_KEY, false);
+        updater::with(true, true, |updater| {
+            updater.sparkle.as_ref().unwrap().check_in_background()
+        });
+        while run.backend.busy() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(run.backend.ready(UpdateChannel::Stable).is_none());
+        assert_eq!(pending_downloaded(), Some(true));
+        run.ask(UpdateCommand::Install);
+        assert_eq!(run.backend.active_session(), Some(2));
+        assert!(run.reaches(|| updater::pending_update().is_none()));
+        assert!(!run.backend.busy() && !updater::install_when_ready());
+
+        set_pending(Some(PendingUpdate::available("0.2.99")));
+        run.ask(UpdateCommand::Install);
+        assert_eq!(run.backend.active_session(), Some(3));
+        assert_eq!(
+            run.backend.worker.read_until(),
+            None,
+            "with nothing downloaded there is no package to fall back to"
+        );
+        drop(unanswered);
     }
 }

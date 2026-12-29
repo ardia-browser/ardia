@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,7 +40,7 @@ void Policy() {
   assert(!open_urls::ShellTakesLaunch(Running(std::vector<std::string>(open_urls::kLaunchUrls + 1, "https://example.com/"))));
   for (const char* chromium : {"app", "app-id", "incognito", "guest", "kiosk", "new-window", "headless", "no-startup-window",
                                "silent-launch", "profile-directory", "profile-email", "load-and-launch-app",
-                               "install-chrome-app"}) {
+                               "install-chrome-app", "ardia-out-of-process-engine"}) {
     assert(open_urls::SwitchKeepsChromiumOpening(chromium));
     assert(!open_urls::ShellTakesLaunch(Running({"https://example.com/"}, {"user-data-dir", chromium})));
   }
@@ -50,6 +51,26 @@ void Policy() {
   assert(open_urls::ChromiumOpensWebApp(false, "", true));
   assert(!open_urls::ChromiumOpensWebApp(false, "", false));
   assert(!open_urls::ChromiumOpensWebApp(true, "mldnpnnoiloahfhddhobgjeophloidmo", true));
+}
+
+void AppLinks() {
+  for (const char* link : {"ardia://settings", "ardia://settings/tabs", "ardia://settings/nowhere", "ardia://history", "ardia://flags",
+                           "chrome://settings/", "about:blank"}) {
+    for (const bool with_a_page : {false, true}) {
+      open_urls::Launch app = Running(with_a_page ? std::vector<std::string>{link, "https://example.com/"} : std::vector<std::string>{link});
+      assert(!open_urls::ShellTakesLaunch(app));
+      app.app = true;
+      assert(open_urls::ShellTakesLaunch(app));
+      assert(!open_urls::ShellWindowFor(app));
+      for (const char* name : {"new-window", "incognito"}) {
+        app.switches = {name};
+        assert(!open_urls::ShellTakesLaunch(app));
+        const std::optional<open_urls::WindowAsk> window = open_urls::ShellWindowFor(app);
+        assert(window && window->urls == app.urls);
+      }
+    }
+    assert(!open_urls::ShellTakesUrl(link, open_urls::LinkScope::kWebOnly));
+  }
 }
 
 void Instances() {
@@ -72,25 +93,63 @@ void Instances() {
 
 void Window() {
   open_urls::Launch bare = Running({}, {"user-data-dir", "enable-features", "ozone-platform"});
-  assert(open_urls::ShellOpensWindowFor(bare));
+  const std::optional<open_urls::WindowAsk> asked = open_urls::ShellWindowFor(bare);
+  assert(asked && !asked->private_window && asked->urls.empty());
   assert(!open_urls::ShellTakesLaunch(bare));
 
   open_urls::Launch windowless = bare;
   windowless.has_window = false;
-  assert(!open_urls::ShellOpensWindowFor(windowless));
+  assert(!open_urls::ShellWindowFor(windowless));
 
   open_urls::Launch background = bare;
   background.background = true;
-  assert(!open_urls::ShellOpensWindowFor(background));
+  assert(!open_urls::ShellWindowFor(background));
 
   open_urls::Launch starting = bare;
   starting.process_startup = true;
-  assert(!open_urls::ShellOpensWindowFor(starting));
+  assert(!open_urls::ShellWindowFor(starting));
 
-  assert(!open_urls::ShellOpensWindowFor(Running({"https://example.com/"})));
-  for (const char* chromium : {"app", "incognito", "guest", "new-window", "no-startup-window", "profile-directory"}) {
-    assert(!open_urls::ShellOpensWindowFor(Running({}, {"user-data-dir", chromium})));
+  assert(!open_urls::ShellWindowFor(Running({"https://example.com/"})));
+  for (const char* chromium : {"app", "app-id", "guest", "kiosk", "headless", "no-startup-window", "silent-launch",
+                               "profile-directory", "profile-email"}) {
+    assert(!open_urls::ShellWindowFor(Running({}, {"user-data-dir", chromium})));
+    assert(!open_urls::ShellWindowFor(Running({}, {"incognito", chromium})));
   }
+}
+
+void Switches() {
+  const std::optional<open_urls::WindowAsk> bare_private = open_urls::ShellWindowFor(Running({}, {"incognito"}));
+  assert(bare_private && bare_private->private_window && bare_private->urls.empty());
+
+  const std::vector<std::string> links{"https://one.example/", "file:///home/me/page.html"};
+  const std::optional<open_urls::WindowAsk> private_links =
+      open_urls::ShellWindowFor(Running(links, {"user-data-dir", "incognito"}));
+  assert(private_links && private_links->private_window && private_links->urls == links);
+
+  const std::optional<open_urls::WindowAsk> new_window = open_urls::ShellWindowFor(Running(links, {"new-window"}));
+  assert(new_window && !new_window->private_window && new_window->urls == links);
+
+  const std::optional<open_urls::WindowAsk> both = open_urls::ShellWindowFor(Running({}, {"new-window", "incognito"}));
+  assert(both && both->private_window);
+  assert(!open_urls::ShellTakesLaunch(Running(links, {"incognito"})));
+
+  open_urls::Launch windowless = Running(links, {"incognito"});
+  windowless.has_window = false;
+  assert(!open_urls::ShellWindowFor(windowless));
+  open_urls::Launch background = Running(links, {"incognito"});
+  background.background = true;
+  assert(!open_urls::ShellWindowFor(background));
+  open_urls::Launch starting = Running(links, {"incognito"});
+  starting.process_startup = true;
+  assert(!open_urls::ShellWindowFor(starting));
+
+  for (const char* refused : {"chrome://settings/", "javascript:alert(1)", "mailto:someone@example.com", "about:blank"}) {
+    assert(!open_urls::ShellWindowFor(Running({"https://one.example/", refused}, {"incognito"})));
+  }
+  assert(open_urls::ShellWindowFor(Running(std::vector<std::string>(open_urls::kLaunchUrls, "https://many.example/"),
+                                           {"new-window"})));
+  assert(!open_urls::ShellWindowFor(Running(std::vector<std::string>(open_urls::kLaunchUrls + 1, "https://many.example/"),
+                                            {"new-window"})));
 }
 
 void Pending() {
@@ -124,9 +183,11 @@ int main(int argc, char** argv) {
   assert(argc == 2);
   const std::string scenario = argv[1];
   if (scenario == "policy") Policy();
+  else if (scenario == "app-links") AppLinks();
   else if (scenario == "instances") Instances();
   else if (scenario == "pending") Pending();
   else if (scenario == "window") Window();
+  else if (scenario == "switches") Switches();
   else return 2;
   std::puts("ok");
   return 0;

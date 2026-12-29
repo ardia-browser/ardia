@@ -29,7 +29,7 @@ pub const SECRET_SERVICES: &[&str] = &[
     "ac_passwords_reveal",
     "ac_passwords_update",
 ];
-pub const DESKTOP_SECRET_SERVICES: &[&str] = &["ac_tab_resolve_password"];
+pub const DESKTOP_SECRET_SERVICES: &[&str] = &["ac_secure_dns", "ac_tab_resolve_password"];
 pub const SECRET_REPLY_ERRORS: &[&str] = &[
     "Chrome didn't save the change",
     "Could not change the password",
@@ -372,7 +372,7 @@ impl<E: BrowserEngine + ?Sized> Passwords<'_, E> {
         password: Zeroizing<String>,
     ) -> Reply<SecretValue> {
         let mut args =
-            json!({ "origin": origin, "username": username, "password": password.as_str() });
+            json!({ "origin": origin, "username": username, "newPassword": password.as_str() });
         if let Some(new_username) = new_username {
             args["newUsername"] = json!(new_username);
         }
@@ -467,6 +467,7 @@ pub enum DownloadCommand {
     Pause,
     Resume,
     Keep,
+    Remove,
 }
 
 impl DownloadCommand {
@@ -476,6 +477,7 @@ impl DownloadCommand {
             Self::Pause => "pause",
             Self::Resume => "resume",
             Self::Keep => "keep",
+            Self::Remove => "remove",
         }
     }
 }
@@ -485,11 +487,6 @@ mod extensions;
 impl<E: BrowserEngine + ?Sized> Search<'_, E> {
     pub fn engines(&self) -> Reply<Value> {
         self.0.call("ac_search_engines_list", json!({}))
-    }
-
-    pub fn suggest(&self, url: &str, id: u32) -> Reply<Value> {
-        self.0
-            .call("ac_search_suggest", json!({ "url": url, "id": id }))
     }
 }
 
@@ -533,10 +530,6 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     pub fn reset(&self, origin: &str) -> Reply<Value> {
         self.0
             .call("ac_site_settings_reset", json!({ "origin": origin }))
-    }
-
-    pub fn clear_data(&self, origin: &str) -> Reply<Value> {
-        self.clear_data_in(origin, false, false)
     }
 
     pub fn clear_data_in(

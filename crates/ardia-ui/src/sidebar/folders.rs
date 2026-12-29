@@ -349,14 +349,14 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
     let menu_emit = c.emit.clone();
     let id = tab.id.clone();
     let menu_id = tab.id.clone();
-    let member = TabControl::action(
+    let member = TabControl::tab(
         row_id("folder-member", tab.id.as_str()),
         crate::sidebar::tab_row::shown_title(c, tab),
+        active,
         sidebar::row_height(),
         member_radius(),
     );
     member
-        .aria_selected(active)
         .debug_selector({
             let id = tab.id.clone();
             move || format!("folder-member:{}", id.as_str())
@@ -484,7 +484,7 @@ pub fn panel_top(index: usize, count: usize, inner: f32, balanced: bool, grid_to
     let row = index / columns.max(1);
     grid_top
         + (row + 1) as f32 * sidebar::pinned_tile_height()
-        + row as f32 * sidebar::PINNED_TILE_GAP
+        + row as f32 * sidebar::pinned_tile_gap()
         + PANEL_GAP
 }
 
@@ -660,9 +660,8 @@ mod tests {
         for pinned_height in 28..=72 {
             for size in ardia_theme::SidebarTextSize::all() {
                 let metrics = ardia_theme::theme_look::LookMetrics {
-                    row_height: sidebar::ROW_HEIGHT,
-                    row_gap: sidebar::ROW_GAP,
                     pinned_height: pinned_height as f32,
+                    ..ardia_theme::theme_look::LookMetrics::STOCK
                 };
                 let height = sidebar::RowMetrics::of_with(Some(metrics), false, size).pinned_height;
                 for backing in [1.0, 2.0, 3.0] {

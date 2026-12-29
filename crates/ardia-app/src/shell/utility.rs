@@ -22,7 +22,7 @@ impl Shell {
         });
     }
 
-    pub(super) fn toggle_little_search(&mut self, cx: &mut App) {
+    pub(super) fn toggle_little_search(&mut self, activation: Option<&str>, cx: &mut App) {
         if let Some(handle) = self.little_search.take()
             && ardia_ui::little_search::dismiss(handle, cx)
         {
@@ -36,7 +36,9 @@ impl Shell {
                 ardia_telemetry::counts::count("little_ardia_search_bar_opens");
                 crate::window_watch::little_search_opened(handle, &self.coordinator);
                 if !background {
-                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                    let _ = handle.update(cx, |_, window, _| {
+                        window.activate_window_with_token(activation)
+                    });
                 }
                 self.little_search = Some(handle);
             }
@@ -62,21 +64,46 @@ impl Shell {
             return;
         }
         self.show_utility(kind, true, cx);
+        if kind == UtilityWindowKind::Import {
+            ardia_ui::import::drop_untaken_request(cx);
+        }
+    }
+
+    pub(super) fn intro_closed(&mut self, was_active: bool, cx: &mut App) {
+        let onboarding_open = self
+            .utility
+            .get(&UtilityWindowKind::Onboarding)
+            .is_some_and(|handle| cx.windows().contains(handle));
+        if crate::onboarding_launch::onboarding_takes_activation(
+            was_active,
+            onboarding_open,
+            self.coordinator.config().background,
+        ) {
+            self.raise_utility(UtilityWindowKind::Onboarding, true, cx);
+        }
+    }
+
+    fn raise_utility(&mut self, kind: UtilityWindowKind, activates: bool, cx: &mut App) -> bool {
+        let Some(handle) = self.utility.get(&kind).copied() else {
+            return false;
+        };
+        let _ = handle.update(cx, |_, window, _| {
+            crate::window_roles::float_utility(window, kind)
+        });
+        crate::window_roles::restack_utilities(&self.coordinator, cx);
+        crate::window_roles::bring_app_forward(activates, cx);
+        if ardia_ui::bring_forward_utility(handle, activates, cx) {
+            return true;
+        }
+        self.utility.remove(&kind);
+        false
     }
 
     pub(super) fn show_utility(&mut self, kind: UtilityWindowKind, activate: bool, cx: &mut App) {
         let background = self.coordinator.config().background;
         let activates = activate && !background;
-        if let Some(handle) = self.utility.get(&kind).copied() {
-            let _ = handle.update(cx, |_, window, _| {
-                crate::window_roles::float_utility(window, kind)
-            });
-            crate::window_roles::restack_utilities(&self.coordinator, cx);
-            crate::window_roles::bring_app_forward(activates, cx);
-            if ardia_ui::bring_forward_utility(handle, activates, cx) {
-                return;
-            }
-            self.utility.remove(&kind);
+        if self.raise_utility(kind, activates, cx) {
+            return;
         }
         let ui: std::sync::Arc<dyn UiHost> = self.coordinator.clone();
         let opening = match kind {
@@ -87,20 +114,21 @@ impl Shell {
             | UtilityWindowKind::PluginInspector => None,
         }
         .map(ardia_profile::window_opening);
+        let data_dir = self.coordinator.config().data_dir.as_deref();
         let opened = match kind {
             UtilityWindowKind::Settings => ardia_ui::open_settings_window_with_focus(
                 ui,
-                Self::utility_placement(kind),
+                Self::utility_placement(kind, data_dir, cx),
                 activates,
                 cx,
             ),
-            UtilityWindowKind::Import => match Self::utility_placement(kind) {
-                Some(placement) => ardia_ui::open_import_window_unshown(ui, placement, cx),
+            UtilityWindowKind::Import => match Self::utility_placement(kind, data_dir, cx) {
+                Some(placement) => ardia_ui::open_import_window_at(ui, placement, cx),
                 None => ardia_ui::open_import_window(ui, cx),
             },
             UtilityWindowKind::Onboarding => ardia_ui::open_onboarding_picker(ui, activates, cx),
             UtilityWindowKind::Intro => ardia_ui::open_intro_window(ui, cx),
-            UtilityWindowKind::PluginInspector => ardia_ui::open_plugin_inspector_window(cx),
+            UtilityWindowKind::PluginInspector => ardia_ui::open_plugin_inspector_window(ui, cx),
         };
         if let Some(opening) = opening {
             opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
@@ -109,14 +137,14 @@ impl Shell {
         let handle = match opened {
             Ok(handle) => {
                 crate::window_roles::bring_app_forward(activates, cx);
-                let _ = handle.update(cx, |_, window, _| {
+                let _ = handle.update(cx, |_, window, cx| {
                     crate::window_roles::float_utility(window, kind);
                     let placed =
                         crate::window_frames::utility_native(window).is_some_and(|native| {
                             crate::window_frames::place_utility(native, kind, activates)
                         });
                     if !placed {
-                        crate::window_frames::remember_utility_frame(window, kind);
+                        crate::window_frames::remember_utility_frame(window, kind, data_dir, cx);
                         if activates {
                             window.activate_window();
                         }
@@ -148,6 +176,14 @@ impl Shell {
             }
         };
         crate::window_watch::utility_opened(handle, kind, cx);
+        if kind == UtilityWindowKind::Settings {
+            let _ = handle.update(cx, |_, window, _| {
+                crate::mouse_shortcuts::note_settings_window(
+                    handle.window_id(),
+                    crate::mouse_shortcuts::native_number_of(window),
+                );
+            });
+        }
         self.observe_utility(kind, handle, cx);
         crate::window_roles::restack_utilities(&self.coordinator, cx);
         self.utility.insert(kind, handle);

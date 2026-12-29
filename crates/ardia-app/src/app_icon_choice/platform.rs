@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -59,7 +60,12 @@ impl Loads {
 struct Writes {
     state: Mutex<WriteState>,
     settled: Condvar,
+    #[cfg(test)]
+    after_write: Mutex<Option<AfterWrite>>,
 }
+
+#[cfg(test)]
+type AfterWrite = Box<dyn FnOnce() -> bool + Send>;
 
 #[derive(Default)]
 struct WriteState {
@@ -102,7 +108,7 @@ pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
     let finishes = Arc::clone(&loads);
     let scope = ControlScope::current();
     let started =
-        crate::counted::thread_under("ardia-app-icon-load", crate::counted::token(), move || {
+        crate::counted::utility_under("ardia-app-icon-load", crate::counted::token(), move || {
             scope.run(|| {
                 let id = dir.as_ref().and_then(read);
                 let changed = STORE.with(|store| {
@@ -167,6 +173,7 @@ fn start_writer(dir: DataDir, writes: Arc<Writes>) {
         .name("ardia-app-icon-save".into())
         .spawn(move || {
             let _counting = carried.enter();
+            ardia_platform::scheduling::ThreadRole::Utility.apply();
             scope.run(|| write_until_settled(&dir, &writer));
         });
     if let Err(problem) = started {
@@ -180,6 +187,18 @@ fn start_writer(dir: DataDir, writes: Arc<Writes>) {
     }
 }
 
+fn write(dir: &DataDir) -> bool {
+    saved().is_none_or(|id| {
+        let bytes = serde_json::json!({ "icon": id }).to_string();
+        dir.write_atomic(CHOICE_FILE, bytes.as_bytes())
+            .inspect_err(|problem| {
+                log::warn!("[app-icon] couldn't save the app icon: {problem}");
+                ardia_telemetry::counts::count("app_icon_save_failures");
+            })
+            .is_ok()
+    })
+}
+
 fn write_until_settled(dir: &DataDir, writes: &Writes) {
     loop {
         let target = {
@@ -191,14 +210,21 @@ fn write_until_settled(dir: &DataDir, writes: &Writes) {
             }
             state.wanted
         };
-        let written = saved().is_none_or(|id| {
-            let bytes = serde_json::json!({ "icon": id }).to_string();
-            dir.write_atomic(CHOICE_FILE, bytes.as_bytes())
-                .inspect_err(|problem| {
-                    log::warn!("[app-icon] couldn't save the app icon: {problem}");
-                    ardia_telemetry::counts::count("app_icon_save_failures");
-                })
-                .is_ok()
+        let written = catch_unwind(AssertUnwindSafe(|| {
+            let written = write(dir);
+            #[cfg(test)]
+            {
+                let told = held(&writes.after_write).take();
+                if let Some(told) = told {
+                    return told();
+                }
+            }
+            written
+        }))
+        .unwrap_or_else(|_| {
+            log::error!("[app-icon] saving the app icon crashed");
+            ardia_telemetry::counts::count("app_icon_save_failures");
+            false
         });
         let mut state = held(&writes.state);
         state.written = target;
@@ -276,7 +302,7 @@ pub fn prepare(id: &'static str, ready: impl FnOnce() + Send + 'static) {
     }
     let scope = ControlScope::current();
     let dir = STORE.with(|store| store.dir.clone());
-    let started = crate::counted::thread_under(
+    let started = crate::counted::utility_under(
         "ardia-app-icon-prepare",
         crate::counted::token(),
         move || {

@@ -1,6 +1,7 @@
 pub use platform::api::*;
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,19 +22,12 @@ pub struct Variant {
 
 macro_rules! art {
     ($name:literal) => {
-        Some(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/resources/app-icons/",
-            $name,
-            ".png"
-        )) as &'static [u8])
+        Some(include_bytes!(concat!("../../resources/app-icons/", $name, ".png")) as &'static [u8])
     };
 }
 
-pub const DEFAULT_ARTWORK: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/resources/AppIcon.appiconset/icon_128x128_2x.png"
-));
+pub const DEFAULT_ARTWORK: &[u8] =
+    include_bytes!("../../resources/AppIcon.appiconset/icon_128x128_2x.png");
 
 pub static VARIANTS: [Variant; 14] = [
     Variant {
@@ -243,6 +237,7 @@ impl Previews {
             .name("ardia-icon-previews".into())
             .spawn(move || {
                 let _counting = carried.enter();
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 self.fill();
             });
         if started.is_err()
@@ -253,6 +248,7 @@ impl Previews {
     }
 
     fn fill(&self) {
+        let (mut crashed, mut added) = (false, false);
         loop {
             let Ok(mut queue) = self.queue.lock() else {
                 return;
@@ -261,7 +257,9 @@ impl Previews {
                 queue.running = false;
                 let ready = std::mem::take(&mut queue.ready);
                 drop(queue);
-                ready.into_iter().for_each(|ready| ready());
+                if added || !crashed {
+                    ready.into_iter().for_each(|ready| ready());
+                }
                 return;
             }
             let wanted = std::mem::take(&mut queue.wanted);
@@ -274,8 +272,13 @@ impl Previews {
                 let Some(epoch) = self.default_epoch() else {
                     continue;
                 };
-                let image = (self.render)(variant, bits);
-                self.store(key, epoch, image);
+                match catch_unwind(AssertUnwindSafe(|| (self.render)(variant, bits))) {
+                    Ok(image) => added |= self.store(key, epoch, image),
+                    Err(_) => {
+                        log::error!("[app-icon] drawing the preview of {} crashed", variant.id);
+                        crashed = true;
+                    }
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 #ifndef ARDIA_DESKTOP_AC_DESKTOP_TAB_CALLS_H_
 #define ARDIA_DESKTOP_AC_DESKTOP_TAB_CALLS_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -33,7 +34,6 @@ struct DesktopTabCallHooks {
   DesktopScriptEvaluator evaluate;
   DesktopTabPlatformOp execute_javascript;
   DesktopTabPlatformOp set_frozen;
-  DesktopTabPlatformOp discard;
   DesktopTabPlatformOp media_command;
   DesktopTabPlatformOp native_view;
   DesktopTabPlatformOp execute_extension_action;
@@ -43,7 +43,6 @@ struct DesktopTabCallHooks {
   bool stop_finding_clear_selection = true;
   bool navigation_entries_display_urls = true;
   bool notify_zoom_without_change = false;
-  bool short_circuit_kept_awake = false;
   bool evaluate_requires_live_frame = true;
 };
 
@@ -64,6 +63,9 @@ void EvaluateDesktopTabScript(content::WebContents* contents,
                               DesktopTabCallReply& reply,
                               const DesktopScriptEvaluator& evaluator,
                               bool require_live_frame = true);
+const char* DiscardDesktopTab(content::WebContents* contents);
+bool WantsDesktopPageView(const base::DictValue& args);
+base::Value DesktopNativeViewReply(uint64_t handle);
 bool WakeDesktopTabIfSleeping(content::WebContents* contents);
 bool TryHandleDesktopMediaCommand(content::WebContents* contents,
                                   std::string_view action,

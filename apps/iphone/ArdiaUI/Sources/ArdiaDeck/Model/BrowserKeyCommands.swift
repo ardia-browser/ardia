@@ -52,6 +52,7 @@ public struct BrowserKeyCommands {
 
   public func perform(_ command: BrowserKeyCommand) {
     guard isEnabled(command) else { return }
+    app.personActed()
     switch command {
     case .newTab: openSearch(incognito: false)
     case .newIncognitoTab: openSearch(incognito: true)
@@ -84,8 +85,7 @@ public struct BrowserKeyCommands {
   }
 
   private func openSearch(incognito: Bool) {
-    app.isIncognito = incognito
-    app.send(.openSearch(SearchSession(anchor: plusAnchor, incognito: incognito)))
+    app.openSearch(SearchSession(anchor: plusAnchor, incognito: incognito))
   }
 
   private func openLocation() {
@@ -94,14 +94,20 @@ public struct BrowserKeyCommands {
       return
     }
     let anchor: SearchAnchorID? = app.searchAnchors[.address] == nil ? nil : .address
-    app.send(.openSearch(SearchSession(anchor: anchor, query: tab.url, incognito: tab.isPrivate)))
+    app.editAddress(tab.url, from: anchor, incognito: tab.isPrivate)
   }
 
   private func reopen() {
     let before = Set(deck.source.snapshot.tabs.map(\.id))
     guard deck.source.perform(.reopenLastClosed) else { return }
     deck.refresh()
-    guard let fresh = deck.source.snapshot.tabs.first(where: { !before.contains($0.id) }) else { return }
+    let after = deck.source.snapshot
+    let restored = after.tabs.filter { !before.contains($0.id) }
+    guard
+      let fresh = restored.first(where: { $0.id == after.selectedId })
+        ?? restored.first(where: { !$0.isPrivate && $0.spaceId == after.currentSpace?.id })
+        ?? restored.first
+    else { return }
     app.isIncognito = false
     deck.open(fresh)
   }

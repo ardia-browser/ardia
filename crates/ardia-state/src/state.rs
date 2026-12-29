@@ -1,18 +1,16 @@
 use crate::air_traffic::{AirTrafficConfig, LinkSource, OpenAs, RoutedBy};
 use crate::bookmarks::BookmarkTree;
-use crate::closed::{ClearedTabs, ClosedEntry, ClosedLists, ParkedPins};
+use crate::closed::{ClearedTabs, ClosedEntry, ClosedLists, LeftHistory};
 use crate::downloads::DownloadList;
 use crate::groups::{self, Groups, TabGroup};
-use crate::history::History;
+use crate::history::{History, HistoryMap};
 use crate::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
-use crate::json::Fields;
 use crate::model::{EffectiveLayout, Millis, PageKind, SidebarSide, TabLayout, TabPin};
-use crate::omnibox::engines::{SearchEngine, all_engines, engine_by_id, extension_engine_id};
 use crate::omnibox::suggest::SuggestionIndex;
 use crate::omnibox::typed_redirects::{TypedRedirect, TypedRedirects};
 use crate::persistence::migrations::WRITTEN_SESSION_VERSION;
 use crate::persistence::session::SessionData;
-use crate::profiles::Profile;
+use crate::profiles::{Profile, ProfileDataToDelete};
 use crate::settings::{AddressBar, Appearance, OnLaunch, Settings, SettingsMeta};
 use crate::shortcuts::{Platform, ShortcutMap, default_sources};
 use crate::splits::{MAX_SPLIT_PANES, SplitView};
@@ -24,11 +22,11 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-pub type HistoryMap = IndexMap<String, Arc<History>>;
 pub type BookmarkMap = IndexMap<String, Arc<BookmarkTree>>;
 pub type ProfileMap = IndexMap<ProfileId, Arc<Profile>>;
 pub type WindowMap = IndexMap<WindowId, Arc<BrowserWindow>>;
 pub use crate::tab_map::TabMap;
+pub use persisted::Persisted;
 pub type SplitMap = IndexMap<SplitId, Arc<SplitView>>;
 
 type SplitLookup = OnceLock<(Arc<SplitMap>, HashMap<String, SplitId>)>;
@@ -48,17 +46,6 @@ impl FastLookups {
     pub(crate) fn reset_groups(&mut self) {
         self.groups = Arc::new(OnceLock::new());
     }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Persisted {
-    pub orphaned_profile_data: Vec<String>,
-    pub parked_pins: IndexMap<ProfileId, ParkedPins>,
-    pub pin_choices: Fields,
-    pub pin_sync: Fields,
-    pub top_apps_merged: String,
-    pub extra: Fields,
-    pub row_tables: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -97,6 +84,8 @@ pub struct LinkDecision {
     pub by: Option<RoutedBy>,
 }
 
+mod opening_profile;
+mod search_engines;
 mod session;
 
 fn to_json<T: serde::Serialize>(value: &T) -> Value {
@@ -126,6 +115,9 @@ fn sort_sections(ids: &mut [TabId], tabs: &TabMap, pinned: &HashSet<TabId>) {
     ids.sort_by_key(|id| tabs.get(id).map_or(2, |t| section_rank(t, pinned)));
 }
 
+mod compare;
+mod persisted;
+mod relisted;
 mod restore_order;
 use restore_order::restore_order;
 
@@ -225,76 +217,12 @@ impl BrowserState {
         }
     }
 
-    pub fn same_apart_from_library(&self, other: &BrowserState) -> bool {
-        self.same_apart_from(other, false)
-    }
-
-    pub fn same_apart_from_library_and_tabs(&self, other: &BrowserState) -> bool {
-        self.same_apart_from(other, true)
-    }
-
-    pub fn tabs_differ_only_in_page_details(&self, other: &BrowserState) -> bool {
-        self.tabs.len() == other.tabs.len()
-            && other.tabs.iter().all(|(id, next)| {
-                self.tabs.get(id).is_some_and(|before| {
-                    Arc::ptr_eq(before, next) || before.differs_only_in_page_details(next)
-                })
-            })
-    }
-
-    fn same_apart_from(&self, other: &BrowserState, tabs_may_differ: bool) -> bool {
-        let BrowserState {
-            profiles,
-            profile_order,
-            windows,
-            window_order,
-            focus_order,
-            tabs,
-            groups,
-            splits,
-            closed,
-            settings,
-            settings_meta,
-            last_profile_id,
-            downloads: _,
-            history: _,
-            bookmarks,
-            typed_redirects: _,
-            air_traffic: _,
-            cleared,
-            private_site_mutes,
-            persisted,
-            deselected,
-            lookups: _,
-            frozen_count: _,
-            last_tab_keeps_window,
-        } = self;
-        Arc::ptr_eq(profiles, &other.profiles)
-            && Arc::ptr_eq(profile_order, &other.profile_order)
-            && Arc::ptr_eq(windows, &other.windows)
-            && Arc::ptr_eq(window_order, &other.window_order)
-            && Arc::ptr_eq(focus_order, &other.focus_order)
-            && (tabs_may_differ || Arc::ptr_eq(tabs, &other.tabs))
-            && Arc::ptr_eq(groups, &other.groups)
-            && Arc::ptr_eq(splits, &other.splits)
-            && Arc::ptr_eq(closed, &other.closed)
-            && Arc::ptr_eq(settings, &other.settings)
-            && Arc::ptr_eq(settings_meta, &other.settings_meta)
-            && *last_profile_id == other.last_profile_id
-            && Arc::ptr_eq(bookmarks, &other.bookmarks)
-            && Arc::ptr_eq(cleared, &other.cleared)
-            && Arc::ptr_eq(private_site_mutes, &other.private_site_mutes)
-            && Arc::ptr_eq(persisted, &other.persisted)
-            && Arc::ptr_eq(deselected, &other.deselected)
-            && *last_tab_keeps_window == other.last_tab_keeps_window
-    }
-
     pub fn from_session(data: SessionData, now: Millis) -> BrowserState {
         Self::hydrate(data, now).0
     }
 
-    pub fn hydrate(data: SessionData, now: Millis) -> (BrowserState, usize) {
-        let mut discarded = 0;
+    pub fn hydrate(mut data: SessionData, now: Millis) -> (BrowserState, usize) {
+        let mut discarded = relisted::relist(&mut data, now);
         let mut profiles: ProfileMap = data
             .profiles
             .into_iter()
@@ -313,9 +241,7 @@ impl BrowserState {
                     discarded += 1;
                     return None;
                 }
-                if tab.pinned_url.is_none() && tab.pin.is_some() {
-                    tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
-                }
+                tab.settle_pin_address();
                 Some((id, Arc::new(tab)))
             })
             .collect();
@@ -434,6 +360,7 @@ impl BrowserState {
             .cleaned_tabs
             .retain(|c| !c.tab.profile_id.is_incognito());
         let keep_profile = |p: &str| profiles.contains_key(p);
+        discarded += closed.drop_left_histories(|row| !keep_profile(row.profile_id.as_str()));
         let unknown = data
             .parked_pins
             .keys()
@@ -444,10 +371,13 @@ impl BrowserState {
         discarded += unknown;
         let persisted = Persisted {
             orphaned_profile_data: data.orphaned_profile_data,
+            data_to_delete: data.data_to_delete,
+            deletions_wait: data.deletions_wait,
             parked_pins: data
                 .parked_pins
                 .into_iter()
                 .filter(|(p, _)| keep_profile(p.as_str()))
+                .map(|(profile, parked)| (profile, parked.with_pin_homes()))
                 .collect(),
             pin_choices: data
                 .pin_choices
@@ -480,11 +410,14 @@ impl BrowserState {
             ..BrowserState::default()
         };
         let state = state.placed_at_load(now);
+        let saved = Arc::clone(&state.closed);
         let state = match state.settings.on_launch() {
             OnLaunch::KeepWindowsAndTabs | OnLaunch::KeepTabsUnloaded => state,
             OnLaunch::StartFresh => state.closed_for_launch(now),
         };
-        (state.settled_at_load(now), discarded)
+        let mut state = state.settled_at_load(now);
+        crate::closed::settle_closed_tabs(&mut state, &saved);
+        (state, discarded)
     }
 
     fn closed_for_launch(mut self, now: Millis) -> BrowserState {
@@ -540,7 +473,9 @@ impl BrowserState {
     }
 
     pub fn hidden_empty_card(&self, tab: &Tab) -> bool {
-        self.new_tab_opens_bar() && self.is_empty_card_tab(tab)
+        self.new_tab_opens_bar()
+            && self.is_empty_card_tab(tab)
+            && self.group_of(tab.id.as_str()).is_none()
     }
 
     pub(crate) fn is_untouched_new_tab(&self, tab: &Tab) -> bool {
@@ -684,7 +619,7 @@ impl BrowserState {
             && !found.live.can_go_forward
             && !found.live.peek
             && self.split_of(tab).is_none()
-            && self.group_of(tab).is_none()
+            && self.still_where_it_opened(tab)
     }
 
     pub fn fresh_tab_returns_to(&self, tab: &str, previous: &str) -> bool {
@@ -797,11 +732,13 @@ impl BrowserState {
         profile: Option<&ProfileId>,
         closed_in: Option<&WindowId>,
     ) -> bool {
-        let default = ProfileId::new(&self.settings.default_profile_id);
-        let owner = profile
-            .filter(|p| self.profiles.contains_key(*p))
-            .unwrap_or(&default);
-        w.lists_closed_from(owner, closed_in)
+        match profile.filter(|p| self.profiles.contains_key(*p)) {
+            Some(owner) => w.lists_closed_from(owner, closed_in),
+            None => w.lists_closed_from(
+                &ProfileId::new(&self.settings.default_profile_id),
+                closed_in,
+            ),
+        }
     }
 
     pub fn lists_closed_group_in(
@@ -854,6 +791,11 @@ impl BrowserState {
             .get(window)
             .and_then(|w| w.tab_layout)
             .unwrap_or(self.settings.tab_layout)
+    }
+
+    pub fn letter_tiles(&self) -> bool {
+        use crate::settings::MinimalismPinnedIcons::Letters;
+        self.settings.minimalism_mode && self.settings.minimalism_pinned_icons == Letters
     }
 
     pub fn minimalism_in(&self, window: &str) -> bool {
@@ -1084,13 +1026,28 @@ impl BrowserState {
     }
 
     pub fn suggestion_history(&self, profile: &ProfileId) -> Option<&Arc<History>> {
-        self.history_of(&profile.suggestion_source())
+        self.history
+            .suggested(&self.engine_profile(&profile.suggestion_source()))
             .filter(|_| self.settings.command_bar_history)
     }
 
     pub fn suggestion_bookmarks(&self, profile: &ProfileId) -> Option<&Arc<BookmarkTree>> {
         self.bookmarks_of(&profile.suggestion_source())
             .filter(|_| self.settings.show_bookmarks)
+    }
+
+    pub(crate) fn edit_typed_redirects(
+        &mut self,
+        profile: &ProfileId,
+        edit: impl FnOnce(&mut TypedRedirects, &str) -> bool,
+    ) -> bool {
+        let engine = self.engine_profile(profile);
+        let mut next = (*self.typed_redirects).clone();
+        let changed = edit(&mut next, &engine);
+        if changed {
+            self.typed_redirects = Arc::new(next);
+        }
+        changed
     }
 
     pub fn suggestion_redirects(&self, profile: &ProfileId) -> &[TypedRedirect] {
@@ -1108,30 +1065,6 @@ impl BrowserState {
             history.into_iter().flat_map(|h| h.rows()),
             redirects.iter().map(TypedRedirect::row),
             bookmarks.into_iter().flat_map(|b| b.rows()),
-        )
-    }
-
-    pub fn search_engines(&self) -> Vec<SearchEngine> {
-        all_engines(
-            &self.settings.custom_search_engines,
-            &self.settings.extension_search_engines,
-            &self.settings.custom_search_url,
-        )
-    }
-
-    pub fn default_search_engine(&self) -> SearchEngine {
-        let engines = self.search_engines();
-        let controlling = self
-            .settings
-            .extension_search_engines
-            .iter()
-            .find(|e| e.is_default)
-            .map(|e| extension_engine_id(&e.extension_id));
-        engine_by_id(
-            &engines,
-            controlling
-                .as_deref()
-                .unwrap_or(&self.settings.search_engine),
         )
     }
 
@@ -1255,6 +1188,8 @@ impl BrowserState {
                 .map(|s| Value::from(s.as_str()))
                 .collect(),
         );
+        out.extend(ProfileDataToDelete::entry(&self.persisted.data_to_delete));
+        out.extend(LeftHistory::entry(&self.closed.left_histories));
         out.insert("settings".into(), self.settings.to_value());
         out.insert("settingsMeta".into(), to_json(&*self.settings_meta));
         out.insert(
@@ -1290,7 +1225,7 @@ impl BrowserState {
                     .filter(|t| {
                         saved.contains(&t.window_id) && public(&t.profile_id) && !t.live.peek
                     })
-                    .map(|t| to_json(&**t))
+                    .map(|t| to_json(&t.saved()))
                     .collect(),
             ),
         );

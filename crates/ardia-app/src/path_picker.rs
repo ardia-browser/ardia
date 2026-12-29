@@ -1,7 +1,12 @@
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use ardia_state::WindowId;
+use ardia_state::platform::PlatformProfile;
 use futures::channel::oneshot;
 
+use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
 
 pub type Picked = Result<Option<PathBuf>, String>;
@@ -57,11 +62,48 @@ impl PathRequest {
 }
 
 pub fn save_folder() -> PathBuf {
-    if cfg!(windows) {
+    if PlatformProfile::current()
+        .capabilities
+        .save_dialog_picks_its_first_folder()
+    {
         PathBuf::new()
     } else {
         crate::import::user_home().unwrap_or_default()
     }
+}
+
+const STOPPED: &str = "the work stopped";
+
+static WRITING: PerScope<HashMap<PathBuf, oneshot::Receiver<()>>> = PerScope::new();
+
+pub(crate) async fn write_picked(path: PathBuf, text: String) -> Result<PathBuf, String> {
+    let (written, writing) = oneshot::channel::<()>();
+    let earlier = WRITING.with(|paths| {
+        paths.retain(|_, writing| matches!(writing.try_recv(), Ok(None)));
+        paths.insert(path.clone(), writing)
+    });
+    if let Some(earlier) = earlier {
+        let _ = earlier.await;
+    }
+    crate::counted::prepare_in_background(None, "ardia-picked-write", move || {
+        let _written = written;
+        std::fs::write(&path, text).map_err(|problem| problem.to_string())?;
+        Ok(path)
+    })
+    .await
+    .unwrap_or_else(|_| Err(STOPPED.to_owned()))
+}
+
+pub(crate) async fn read_picked<T: Send + 'static>(
+    path: PathBuf,
+    parse: fn(&str) -> Result<T, String>,
+) -> Result<T, String> {
+    crate::counted::prepare_in_background(None, "ardia-picked-read", move || {
+        let text = std::fs::read_to_string(&path).map_err(|problem| problem.to_string())?;
+        parse(&text)
+    })
+    .await
+    .unwrap_or_else(|_| Err(STOPPED.to_owned()))
 }
 
 #[derive(Default)]
@@ -92,6 +134,42 @@ impl PathPickers {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OpenFileAsks(Arc<parking_lot::Mutex<HashSet<Option<WindowId>>>>);
+
+impl OpenFileAsks {
+    pub(crate) fn ask(&self, window: Option<WindowId>) -> Option<OpenFileAsk> {
+        self.0.lock().insert(window.clone()).then(|| OpenFileAsk {
+            window,
+            asks: self.clone(),
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct OpenFileAsk {
+    window: Option<WindowId>,
+    asks: OpenFileAsks,
+}
+
+impl OpenFileAsk {
+    pub fn window(&self) -> Option<&WindowId> {
+        self.window.as_ref()
+    }
+}
+
+impl PartialEq for OpenFileAsk {
+    fn eq(&self, other: &Self) -> bool {
+        self.window == other.window
+    }
+}
+
+impl Drop for OpenFileAsk {
+    fn drop(&mut self) {
+        self.asks.0.lock().remove(&self.window);
+    }
+}
+
 impl AppCoordinator {
     pub(crate) fn pending_path_picker(&self, id: u64) -> bool {
         self.bridge.lock().path_pickers.is_waiting(id)
@@ -106,9 +184,28 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
+pub(crate) mod slow_file_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use futures::executor::block_on;
+
+    #[test]
+    fn a_window_asks_for_files_to_open_once_until_its_answer() {
+        let asks = OpenFileAsks::default();
+        let (one, other) = (Some(WindowId::new("one")), Some(WindowId::new("other")));
+        let first = asks.ask(one.clone()).expect("nothing is open yet");
+        assert!(asks.ask(one.clone()).is_none(), "its dialog is still open");
+        let elsewhere = asks.ask(other.clone()).expect("another window may ask");
+        let nowhere = asks.ask(None).expect("so may the app without one");
+        assert!(asks.ask(None).is_none());
+        drop(first);
+        assert!(asks.ask(other).is_none(), "an answer frees only its window");
+        let again = asks.ask(one).expect("it was answered");
+        drop((elsewhere, nowhere, again));
+        assert!(asks.0.lock().is_empty());
+    }
 
     #[test]
     fn each_request_asks_the_platform_for_one_path_of_its_kind() {

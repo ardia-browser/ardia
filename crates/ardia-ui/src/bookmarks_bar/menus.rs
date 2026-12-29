@@ -16,8 +16,8 @@ use gpui::{
 
 use super::fit::{self, ItemHit, Spot, ZoneItem};
 use super::{
-    BarCtx, BarDrag, FOLDER_MANY, MenuListCache, Panel, chip_icon, measure, open_bookmark_url,
-    open_mode_for, panel_key,
+    BarCtx, BarDrag, FOLDER_MANY, MenuListCache, OutsideDrop as _, Panel, chip_icon, has_web_link,
+    measure, open_bookmark_url, open_mode_for, panel_key,
 };
 use crate::pages::bookmarks::edits;
 use crate::pages::bookmarks::open::OpenAll;
@@ -795,27 +795,27 @@ pub fn render_panels(
         let link_dropper = ctx.clone();
         let link_tracked = panel.clone();
         let link_ids = ids.clone();
-        let probe = CoverProbe::default();
+        let probe = if *fading {
+            CoverProbe::default()
+        } else {
+            ctx.ui.update(cx, |ui, _| {
+                ui.menu_covers
+                    .entry(super::appear_key(panel))
+                    .or_default()
+                    .clone()
+            })
+        };
         let link_probe = probe.clone();
         let marker = probe.marker();
         if !*fading && (line_slot.is_some() || into.as_ref().is_some_and(|id| ids.contains(id))) {
-            let watcher = ctx.clone();
-            let watched_probe = probe.clone();
-            let watched_spot = spot.clone();
-            let level = panel.level + 1;
-            window.on_next_frame(move |window, cx| {
-                if watcher.ui.read(cx).spot != watched_spot {
-                    return;
-                }
-                let dragging = cx.has_active_drag();
-                if !dragging || !watched_probe.uncovered_at(window.mouse_position(), window) {
-                    if dragging {
-                        ardia_telemetry::counts::count("bookmark_menu_covered_drop_markers");
-                    }
-                    let dragged = watcher.ui.read(cx).dragging.clone();
-                    super::set_spot(&watcher, None, dragged, level, cx);
-                }
-            });
+            super::drag_aim::clear_covered_spot(
+                ctx,
+                &probe,
+                spot.clone(),
+                panel.level + 1,
+                window,
+                || ardia_telemetry::counts::count("bookmark_menu_covered_drop_markers"),
+            );
         }
         let menu_key = format!("menu:{}", panel.level);
         let selector = format!("bookmark-folder-menu:{}", panel.level);
@@ -890,7 +890,7 @@ pub fn render_panels(
                         .on_drop::<BarDrag>(move |drag, _, cx| {
                             super::drop_bookmark(&dropper, &drag.id, cx)
                         })
-                        .on_drop::<gpui::ExternalItems>(move |items, _, cx| {
+                        .on_dropped_items(has_web_link, move |items, _, cx| {
                             super::drop_links(&link_dropper, items, cx)
                         })
                         .child(
@@ -926,7 +926,7 @@ pub fn render_panels(
                         .child(marker),
                     ),
             )
-            .with_priority(4 + panel.level)
+            .with_priority(crate::window::overlay_layers::MENU_PRIORITY_BASE + panel.level)
             .into_any_element(),
         );
     }

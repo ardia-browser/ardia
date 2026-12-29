@@ -1070,7 +1070,7 @@ impl<'a> Kit<'a> {
         div()
             .flex_none()
             .size(px(boxed * self.g.s))
-            .rotate(gpui::radians(degrees.to_radians()))
+            .rotate(gpui::degrees(degrees))
             .child(
                 gpui::canvas(
                     |_, _, _| {},
@@ -3161,11 +3161,9 @@ fn appearance(k: Kit, t: &Tracker, opts: &SceneOpts, mode: Option<bool>) -> AnyE
     let back = 2000.0;
     let s = k.g.s;
     let shown = |is_dark: bool| match mode {
-        None => format!(
-            "Auto · {} like your Mac",
-            if is_dark { "Dark" } else { "Light" }
-        ),
-        Some(_) => (if is_dark { "Dark" } else { "Light" }).to_owned(),
+        None => crate::i18n::t(crate::platform_copy::AUTO_APPEARANCE[usize::from(is_dark)]),
+        Some(_) if is_dark => "Dark",
+        Some(_) => "Light",
     };
     let make_pill = |l: &MockLook, opacity: f32| {
         let pk = k.with_look(l);

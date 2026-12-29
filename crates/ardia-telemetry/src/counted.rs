@@ -231,6 +231,14 @@ impl<T> Counted<T> {
     }
 }
 
+pub fn utility_under(
+    name: &str,
+    token: Token,
+    job: impl FnOnce() + Send + 'static,
+) -> std::io::Result<()> {
+    thread_under(name, token, ardia_platform::scheduling::background(job))
+}
+
 pub fn thread_under(
     name: &str,
     token: Token,
@@ -311,7 +319,7 @@ mod timer_tests {
         let (release_tx, release_rx) = mpsc::channel();
         wheel.push_at(Instant::now(), move || {
             let _ = entered_tx.send(());
-            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            let _ = release_rx.recv_timeout(Duration::from_secs(60));
         });
         entered_rx
             .recv_timeout(Duration::from_secs(5))

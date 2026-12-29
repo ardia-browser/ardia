@@ -1,16 +1,17 @@
-use ardia_ui::window::swipe_overlay::{PageSwipe, SwipeHaptic, SwipeList};
+use ardia_ui::window::swipe_overlay::{DetentWeight, PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use ardia_engine::{EngineBackend, Rect};
+use ardia_engine::{EngineBackend, PageSlot};
 use ardia_state::actions::Action;
+use ardia_state::shortcuts::Modifiers;
 use ardia_state::{BrowserStore, ProfileId, TabId, WindowId};
 use ardia_theme::IconTheme;
 use ardia_ui::host_data::{
-    CastPanel, ExtensionList, ExtensionPopupView, HostSignal, HostTopics, ImportProgress,
-    SyncStatus,
+    CastPanel, ExtensionList, ExtensionPopupView, HostSignal, ImportProgress, SyncStatus,
 };
-use ardia_ui::{HostCommand, HostTabView, UiHost, UtilityWindowKind};
+use ardia_ui::{Confirmation, HostCommand, HostTabView, UiHost, UtilityWindowKind};
+use futures::channel::oneshot::Receiver;
 use gpui::AnyWindowHandle;
 
 use super::{AppCoordinator, PAGE_DRAW_STATE_SCRIPT, ShellEffect, platform, top_app};
@@ -31,7 +32,19 @@ impl UiHost for AppCoordinator {
     }
 
     fn dispatch(&self, action: Action) {
-        super::new_tab::dispatch(self, action);
+        super::new_tab::dispatch_from_ui(self, action);
+    }
+
+    fn dispatch_batch(&self, actions: Vec<Action>) {
+        super::new_tab::dispatch_batch(self, actions);
+    }
+
+    fn tabs_safe_to_clean_up(&self, tabs: Vec<TabId>) -> Vec<TabId> {
+        self.without_unsaved_work(tabs)
+    }
+
+    fn conditional_dispatch(&self) -> ardia_ui::host::ConditionalDispatch {
+        self.conditional_dispatcher()
     }
 
     fn dispatch_new_tab(
@@ -166,7 +179,10 @@ impl UiHost for AppCoordinator {
     }
 
     fn run_app_command(&self, window: WindowId, command: &str) {
-        let target = Some(window).filter(|w| w.as_str() != ardia_ui::little_search::WINDOW_ID);
+        let target = Some(window).filter(|w| {
+            w.as_str() != ardia_ui::little_search::WINDOW_ID
+                && !ardia_ui::window::app_shortcuts::is_utility_window(w.as_str())
+        });
         if let Err(problem) = self.run_command_at(command, None, target, None) {
             log::debug!("{command} didn't run: {problem}");
         }
@@ -218,7 +234,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn offers_global_shortcut(&self) -> bool {
-        crate::global_hotkey::WORKS_FROM_OTHER_APPS
+        crate::global_hotkey::works_from_other_apps()
     }
 
     fn webkit_passkey_access(&self) -> ardia_ui::settings::engines::PasskeyAccess {
@@ -242,13 +258,21 @@ impl UiHost for AppCoordinator {
             .is_some_and(|engine| engine.app_owns_windows())
     }
 
+    fn page_views_never_attach(&self) -> bool {
+        self.tracks_page_slots() && !self.engine_serves_page_views()
+    }
+
+    fn page_holes_closed(&self, window: &WindowId) -> bool {
+        self.bridge.lock().page_holes_closed(window)
+    }
+
     fn page_slots(
         &self,
         window: WindowId,
-        frames: Vec<(TabId, Rect)>,
+        frames: Vec<(TabId, PageSlot)>,
         holes: Vec<(TabId, ardia_engine::PageHole)>,
     ) {
-        if self.is_shutting_down() || self.store.snapshot().window(window.as_str()).is_none() {
+        if self.store.snapshot().window(window.as_str()).is_none() {
             return;
         }
         let holes = if crate::popup_host::needs_page_holes(self.backend()) {
@@ -257,6 +281,9 @@ impl UiHost for AppCoordinator {
             Vec::new()
         };
         let mut bridge = self.bridge.lock();
+        if self.is_shutting_down() && !bridge.asks_in(&frames) {
+            return;
+        }
         let same_holes = bridge
             .page_holes
             .get(&window)
@@ -299,12 +326,9 @@ impl UiHost for AppCoordinator {
         if self.is_shutting_down() {
             return;
         }
-        let mut bridge = self.bridge.lock();
-        if recoverable {
-            bridge.chrome_recoverable.insert(window);
-        } else {
-            bridge.chrome_recoverable.remove(&window);
-        }
+        self.bridge
+            .lock()
+            .mark_chrome_recoverable(window, recoverable);
     }
 
     fn devtools_layout(
@@ -390,52 +414,11 @@ impl UiHost for AppCoordinator {
     }
 
     fn extension_command(&self, command: ardia_ui::host::ExtensionCommand) {
-        use ardia_ui::host::ExtensionCommand;
-        match command {
-            ExtensionCommand::ExecuteAction { tab, extension_id } => {
-                self.run_extension_action(&tab, &extension_id);
-            }
-            ExtensionCommand::SetPinned {
-                window,
-                extension_id,
-                pinned,
-            } => self.pin_extension(&window, &extension_id, pinned),
-            ExtensionCommand::ClosePopup(window) => self.close_popup(&window),
-            ExtensionCommand::Remove {
-                window,
-                extension_id,
-            } => self.uninstall_extension(&window, &extension_id),
-            ExtensionCommand::Move {
-                window,
-                extension_id,
-                to,
-            } => self.reorder_extension(&window, &extension_id, to),
-            ExtensionCommand::ToggleSidePanel {
-                window,
-                extension_id,
-            } => self.flip_side_panel(&window, &extension_id),
-            ExtensionCommand::CloseSidePanel(window) => self.close_side_panel_on_tab(&window),
-            ExtensionCommand::ResolveInstall {
-                request_id,
-                accepted,
-            } => self.answer_install(&request_id, accepted),
-            ExtensionCommand::SetPinDialog { window, open } => {
-                let changed = {
-                    let mut bridge = self.bridge.lock();
-                    if open {
-                        bridge.pin_dialogs.insert(window)
-                    } else {
-                        bridge.pin_dialogs.remove(&window)
-                    }
-                };
-                if changed {
-                    self.signal.emit(HostTopics::EXTENSIONS);
-                }
-            }
-            ExtensionCommand::InstallCrx { window, path } => {
-                self.install_dropped_crx(&window, &path);
-            }
-        }
+        self.run_extension_command(command);
+    }
+
+    fn run_extension_shortcut(&self, tab: &TabId, key: gpui::NativeKey) -> bool {
+        self.offer_key_to_extensions(tab, key)
     }
 
     fn open_little_ardia_in_main(&self, window_id: WindowId) {
@@ -448,6 +431,10 @@ impl UiHost for AppCoordinator {
 
     fn open_utility_window(&self, kind: UtilityWindowKind) {
         self.effect(ShellEffect::OpenUtility(kind));
+    }
+
+    fn intro_closed(&self, was_active: bool) {
+        self.effect(ShellEffect::IntroClosed { was_active });
     }
 
     fn request_window_close(&self, window_id: WindowId) {
@@ -552,9 +539,9 @@ impl UiHost for AppCoordinator {
     fn search_suggestions(
         &self,
         profile_id: ProfileId,
-        url: String,
+        request: ardia_state::omnibox::SuggestRequest,
     ) -> futures::channel::oneshot::Receiver<Option<String>> {
-        self.fetch_search_suggestions(&profile_id, url)
+        self.fetch_search_suggestions(&profile_id, request)
     }
 
     fn ntp_extras(&self) -> ardia_state::ntp_extras::NtpExtras {
@@ -578,7 +565,6 @@ impl UiHost for AppCoordinator {
         source: ardia_telemetry::SharingSource,
         placement: Option<ardia_telemetry::AskPlacement>,
     ) {
-        crate::webkit::telemetry::set_allowed(on);
         if let Some(dir) = self.config.data_dir.as_deref() {
             crate::ntp_extras::set_sharing(dir, on, source, placement);
         }
@@ -599,11 +585,10 @@ impl UiHost for AppCoordinator {
 
     fn make_default_browser(&self) {
         let consent = ardia_telemetry::counts::consent_in_scope();
-        ardia_telemetry::counts::add_for(consent.as_ref(), "default_browser_prompts_opened", 1);
         if !self.config.background {
             let coordinator = self.weak();
-            crate::system_probe::make_default_browser(move || {
-                if crate::system_probe::reprobe_default_browser() {
+            crate::system_probe::make_default_browser(move |accepted| {
+                if accepted {
                     ardia_telemetry::counts::add_for(
                         consent.as_ref(),
                         "default_browser_prompts_accepted",
@@ -709,12 +694,6 @@ impl UiHost for AppCoordinator {
             .unwrap_or_default()
     }
 
-    fn set_access_toggle(&self, change: ardia_ui::plugins::disclosure::AccessChange) {
-        if let Some(manager) = self.plugins_v3() {
-            manager.set_toggle(&change.plugin, change.toggle, change.on, &change.reviewed);
-        }
-    }
-
     fn plugin_rows(&self) -> Vec<ardia_ui::host::PluginRow> {
         let v3 = self.plugins_v3();
         let route = plugin_route(v3.as_ref());
@@ -745,8 +724,7 @@ impl UiHost for AppCoordinator {
         if self.is_control_plugin(&name) {
             if v3.is_some_and(|manager| manager.turn_on_installed_official(&name, Some(&reviewed)))
             {
-                self.set_control_by_user(true);
-                self.sync_control_server();
+                self.turn_on_program_control_with(&name);
             }
         } else {
             plugin_route(v3.as_ref()).turn_on(&name, &reviewed);
@@ -759,11 +737,14 @@ impl UiHost for AppCoordinator {
         plugin_route(v3.as_ref()).plugin_programs()
     }
 
-    fn relink_programs(&self, plugin: &str) -> Result<(), String> {
+    fn relink_programs(
+        &self,
+        plugin: &str,
+    ) -> Option<futures::channel::oneshot::Receiver<Result<(), String>>> {
         let v3 = self.plugins_v3();
-        let outcome = plugin_route(v3.as_ref()).relink_programs(plugin);
+        let reply = plugin_route(v3.as_ref()).relink_programs(plugin)?;
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
-        outcome
+        Some(reply)
     }
 
     fn download_settings(&self, profile: &ProfileId) -> Option<ardia_ui::DownloadSettings> {
@@ -855,12 +836,12 @@ impl UiHost for AppCoordinator {
         self.export_bookmarks_of(&window_id, &profile_id);
     }
 
-    fn confirm_in_window(
-        &self,
-        window_id: WindowId,
-        question: ardia_ui::Confirmation,
-    ) -> futures::channel::oneshot::Receiver<bool> {
+    fn confirm_in_window(&self, window_id: WindowId, question: Confirmation) -> Receiver<bool> {
         self.ask_in_window(&window_id, question)
+    }
+
+    fn data_deleted_with(&self, profile: &ProfileId) -> ardia_ui::settings::DeletedReply {
+        self.data_deleted_with(profile)
     }
 
     fn confirm_attached(
@@ -1009,6 +990,14 @@ impl UiHost for AppCoordinator {
         platform::will_exit_page_full_screen(self);
     }
 
+    fn window_sight(&self, window: &gpui::Window) -> ardia_ui::window::lost_screen::Sighting {
+        platform::window_sight(self, window)
+    }
+
+    fn space_switches(&self) -> u64 {
+        platform::space_switches()
+    }
+
     fn window_corner(&self, window: &gpui::Window) -> Option<ardia_ui::WindowCorner> {
         crate::window_corner::corner(window)
     }
@@ -1022,13 +1011,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn page_editing_text(&self, tab_id: &TabId) -> Option<bool> {
-        let engine_tab = self.engine_tab(tab_id)?;
-        let engine = self.engine()?;
-        let side = self.side()?.borrow();
-        let view = side.views.get(&engine_tab)?;
-        engine
-            .page_view(view, ardia_engine::PageViewQuery::IsEditingText)
-            .ok()
+        self.page_editing_text_of(tab_id)
     }
 
     fn sidebar_player_tab(&self, window_id: &WindowId, profile_id: &ProfileId) -> Option<TabId> {
@@ -1162,7 +1145,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {
-        self.installed_app_for(tab_id).map(|app| app.name)
+        self.shown_installed_app(tab_id).map(|app| app.name)
     }
 
     fn note_system_dark(&self, dark: bool) {
@@ -1376,12 +1359,16 @@ impl UiHost for AppCoordinator {
         self.copy_shown_capture_in(window_id, frame, block, crate::capture::OF_BLOCKS)
     }
 
-    fn switcher_keys_held(&self, binding: ardia_state::shortcuts::Modifiers) -> bool {
-        crate::popup_host::switcher_keys_held(self, binding)
+    fn switcher_keys_held(&self, binding: Modifiers, live: gpui::Modifiers) -> bool {
+        crate::popup_host::switcher_keys_held(self, binding, live)
+    }
+
+    fn switcher_keys_queued(&self) -> bool {
+        self.linux_page_holds.lock().more_from_this_press()
     }
 
     fn video_tour(&self) -> bool {
-        crate::app_commands::video_tour_url().is_some()
+        ardia_state::commands::offers_video_tour()
     }
 
     fn navigation_steps(
@@ -1439,26 +1426,26 @@ impl UiHost for AppCoordinator {
         crate::challenge_model::remove(self);
     }
 
+    fn agent_holds_in(&self, state: &ardia_state::BrowserState, tab_id: &TabId) -> bool {
+        crate::control_tabs::held_by_cli(tab_id)
+            && crate::control_methods::eligible_tab(state, tab_id.as_str())
+    }
+
     fn agent_holds(&self, tab_id: &TabId) -> bool {
         self.agent_marks(tab_id)
     }
 
-    #[cfg(windows)]
     fn take_keyboard_from_page(&self, window: AnyWindowHandle) {
-        crate::page_keys::take_keyboard_from_page(window);
+        ardia_ui::keybindings::page_keyboard::take_from_page(window);
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
-        log::debug!("focusing the page of {tab_id}");
-        if crate::webkit::page::has(&tab_id) {
-            return crate::webkit::page::focus(&tab_id);
-        }
-        self.with_engine_tab(&tab_id, "focus", |engine, id| engine.focus(id));
-        None
+        self.focus_page_of(&tab_id)
     }
 
     fn note_usable_window(&self) {
         crate::telemetry_events::launch_mark_arrived();
+        self.window_became_visible();
     }
 
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle) {
@@ -1468,6 +1455,7 @@ impl UiHost for AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.gpui_requested.remove(&window_id);
             bridge.gpui.insert(window_id.clone(), handle);
+            bridge.mirror_escape_facts(&window_id);
         }
         let kind = self
             .store
@@ -1534,27 +1522,13 @@ impl UiHost for AppCoordinator {
         &self,
         name: &str,
         confirmed: &ardia_ui::plugins::model::RemovalIdentity,
-    ) -> ardia_ui::plugins::model::PluginRemoval {
-        let controls = self.is_control_plugin(name);
-        let v3 = self.plugins_v3();
-        let removal = plugin_route(v3.as_ref()).remove(name, confirmed);
-        if removal.removed && controls {
-            self.stop_program_control_now();
-        }
-        self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
-        removal
+    ) -> futures::channel::oneshot::Receiver<ardia_ui::plugins::model::PluginRemoval> {
+        self.remove_plugin_in_background(name, confirmed)
     }
 
     fn plugin_command(&self, name: &str, command: ardia_ui::host::PluginCommand) {
         match command {
-            ardia_ui::host::PluginCommand::Remove => {
-                let removed = self
-                    .plugin_removal_identity(name)
-                    .is_some_and(|identity| self.remove_confirmed_plugin(name, &identity).removed);
-                if removed {
-                    ardia_telemetry::counts::count("plugin_removals");
-                }
-            }
+            ardia_ui::host::PluginCommand::Remove => self.remove_plugin_as_it_is(name),
             ardia_ui::host::PluginCommand::Restart | ardia_ui::host::PluginCommand::ShowLog => {}
         }
     }
@@ -1672,18 +1646,7 @@ impl UiHost for AppCoordinator {
             CastCommand::Start { tab, device } => self.cast_to(&tab, &device),
             CastCommand::Stop { tab, device } => self.stop_cast(&tab, &device),
             CastCommand::Source { tab, screen } => self.choose_cast_source(&tab, screen),
-            CastCommand::StopRoute(route_id) => {
-                let Some(engine) = self.engine() else {
-                    return;
-                };
-                if let Err(problem) =
-                    engine.global(ardia_engine::GlobalCommand::TerminateCastRoute {
-                        route_id: route_id.clone(),
-                    })
-                {
-                    log::warn!("casting to {route_id} didn't stop: {problem}");
-                }
-            }
+            CastCommand::StopRoute(route_id) => self.stop_cast_route(&route_id),
         }
     }
 
@@ -1716,17 +1679,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn tab_capture(&self, tab_id: &TabId) -> Option<ardia_ui::host_data::CaptureBadge> {
-        if self.shared_tab(tab_id) {
-            return Some(ardia_ui::host_data::CaptureBadge::Screen);
-        }
-        let access = self
-            .bridge
-            .lock()
-            .runtime(tab_id)
-            .media_access
-            .unwrap_or_default();
-        let screen = access.screen || self.shows_popup_screen_capture(tab_id);
-        ardia_ui::host_data::capture_badge(access.camera, access.microphone, screen)
+        self.capture_badge_for(tab_id)
     }
 
     fn pin_dialog_open(&self, window_id: &WindowId) -> bool {
@@ -1840,6 +1793,10 @@ impl UiHost for AppCoordinator {
         crate::page_swipe::haptic(haptic);
     }
 
+    fn detent_haptic(&self, fallback: SwipeHaptic, weight: DetentWeight) {
+        crate::page_swipe::detent(fallback, weight);
+    }
+
     fn page_scroll(
         &self,
         window_id: &WindowId,
@@ -1854,11 +1811,18 @@ impl UiHost for AppCoordinator {
     }
 
     fn settings_pane_shown(&self, pane: Option<&'static str>) {
-        crate::webui_pages::settings_shown(pane);
-        platform::settings_pane_shown(pane);
+        self.note_settings_pane(pane);
+    }
+
+    fn pages_on_screen(&self, window_id: &WindowId, pages: Vec<ardia_engine::ViewToken>) {
+        let window_id = window_id.clone();
+        self.post_effect_under(crate::counted::token(), move |coordinator| {
+            coordinator.note_pages_on_screen(&window_id, pages);
+        });
     }
 
     fn unregister_gpui_window(&self, window_id: WindowId) {
+        self.pages_on_screen(&window_id, Vec::new());
         crate::popup_host::forget_window(self, &window_id);
         self.end_capture_in(&window_id);
         let removed = self.unregister_gpui_bridge(&window_id);

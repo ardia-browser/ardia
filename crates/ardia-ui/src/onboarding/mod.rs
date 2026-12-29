@@ -1,4 +1,5 @@
 use crate::primitives::controls::flow_buttons;
+mod chosen_engine;
 pub mod copy;
 mod entry;
 pub mod flow;
@@ -13,12 +14,14 @@ mod screens;
 pub mod section_pager;
 pub mod setup_code;
 mod setup_screen;
+mod shortcuts;
 mod slots;
 pub mod source;
+mod system_probe;
 pub mod tour;
 mod window_layout;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -37,7 +40,7 @@ use gpui::{
 use serde_json::{Map, Value};
 
 use crate::host::{OnboardingSystem, OnboardingSystemChoice, UiHost, UtilityWindowKind};
-use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
+use crate::keybindings::Dismiss;
 use crate::look::{Look, ui_font};
 use crate::ntp::mark_image;
 use crate::primitives::a11y::Accessible;
@@ -107,7 +110,7 @@ pub struct OnboardingWindowView {
     layout_window: Option<WindowId>,
     pub(crate) pin_error: Option<&'static str>,
     pub(crate) pinned_keys: HashMap<(ProfileId, &'static str), pins::TrackedPinEntry>,
-    pub(crate) system: OnboardingSystem,
+    pub(crate) probed_system: Option<OnboardingSystem>,
     pub(crate) tiles: Vec<source::SourceTile>,
     pub(crate) source_motion: source::SourceMotion,
     pub(crate) selected_preview: Option<mock::PreviewId>,
@@ -125,7 +128,8 @@ pub struct OnboardingWindowView {
     pub(crate) intro_muted: bool,
     pub(crate) importing: Option<Source>,
     pub(crate) import_after: Option<u64>,
-    pub(crate) import_kept: std::cell::RefCell<Option<crate::host_data::ImportProgress>>,
+    import_results: HashMap<String, crate::host_data::ImportProgress>,
+    seen_engines: HashSet<String>,
     _import_window: gpui::Subscription,
     pub(crate) intro_started: Instant,
     pub(crate) intro_skipped: Option<Instant>,
@@ -152,6 +156,15 @@ pub struct OnboardingWindowView {
 impl Focusable for OnboardingWindowView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+impl FlowContext {
+    fn offered(&self, key: &str, value: &Value) -> Value {
+        if key != "searchEngine" || self.engines.iter().any(|e| *value == e.id) {
+            return value.clone();
+        }
+        self.setting(key)
     }
 }
 
@@ -203,7 +216,6 @@ impl OnboardingWindowView {
             cx.set_global(crate::import::FirstSetupOpen(false));
         })
         .detach();
-        let system = host.onboarding_system();
         let official_plugins = host.official_plugins();
         let mut view = OnboardingWindowView {
             host,
@@ -214,7 +226,7 @@ impl OnboardingWindowView {
             layout_window: None,
             pin_error: None,
             pinned_keys: HashMap::new(),
-            system,
+            probed_system: None,
             tiles: Vec::new(),
             source_motion: source::SourceMotion::default(),
             selected_preview: None,
@@ -236,7 +248,8 @@ impl OnboardingWindowView {
             intro_muted: false,
             importing: None,
             import_after: None,
-            import_kept: std::cell::RefCell::new(None),
+            import_results: HashMap::new(),
+            seen_engines: HashSet::new(),
             _import_window: cx
                 .observe_global::<crate::import::ImportWindowOpen>(Self::on_import_window),
             intro_started: crate::sidebar::motion_clock::now(),
@@ -273,7 +286,9 @@ impl OnboardingWindowView {
             _store: store,
             _plugins: plugins_link,
         };
+        view.remember_engine();
         view.sync_app_appearance(cx);
+        view.probe_system(cx);
         view.refresh_tiles();
         if view.flow.step != Step::Intro {
             let flow_cx = view.context();
@@ -356,6 +371,11 @@ impl OnboardingWindowView {
         cx.notify();
     }
 
+    fn remember_engine(&mut self) {
+        let engine = self.state.default_search_engine(&self.profile());
+        self.seen_engines.insert(engine.id);
+    }
+
     pub(crate) fn refresh_state(&mut self) {
         self.state = crate::store_link::utility_snapshot(self.host.store());
         if self.target.as_ref().is_none_or(|id| {
@@ -367,6 +387,7 @@ impl OnboardingWindowView {
         }) {
             self.target = self.state.main_window_for(None).cloned();
         }
+        self.remember_engine();
     }
 
     pub(crate) fn apply(&mut self, effects: Vec<Effect>) {
@@ -521,11 +542,7 @@ impl OnboardingWindowView {
         let profile = self.state.profile(subject.as_str())?;
         let original =
             crate::theme_editor::preset_starting_theme(profile.color.preset().spec().swatch);
-        let editing = profile
-            .theme
-            .as_deref()
-            .cloned()
-            .unwrap_or_else(|| original.clone());
+        let editing = profile.theme.as_deref().unwrap_or(&original).clone();
         let started = *self
             .editor_shown
             .get_or_insert_with(crate::sidebar::motion_clock::now);
@@ -602,17 +619,24 @@ impl OnboardingWindowView {
         }
         let ink = self.ink();
         let editor = crate::theme_editor::ThemeEditor {
+            host: self.host.clone(),
+            shown: {
+                let dark = self.look.app_dark(&self.state);
+                Rc::new(move |theme| {
+                    theme.shown(dark, ardia_theme::profile_theme::LookSource::Utility)
+                })
+            },
             id: "onboarding-theme".into(),
             subject: SharedString::from(self.profile().as_str().to_owned()),
+            editing_dark: None,
             theme: editing,
             start: Some(original),
             selected: self.theme_stop,
-            stacked: true,
+            presets: Self::theme_presets(profile.color.preset(), cx),
             p: self.look.p,
             on_change,
             on_select,
             on_reset,
-            host: self.host.clone(),
             on_texture,
             native_form: false,
         }
@@ -842,8 +866,11 @@ impl OnboardingWindowView {
             self.official_plugins = self.host.official_plugins();
         }
         let refresh = crate::platform::capabilities(cx).async_import_refresh();
-        if refresh && topics.contains(crate::host_data::HostTopics::IMPORT) {
-            self.refresh_tiles();
+        if topics.contains(crate::host_data::HostTopics::IMPORT) {
+            self.keep_import_result();
+            if refresh {
+                self.refresh_tiles();
+            }
         }
         cx.notify();
     }
@@ -857,48 +884,22 @@ impl OnboardingWindowView {
             }
             _ => {}
         }
-        self.importing = Some(source);
-        self.import_after = self.host.import_progress().map(|p| p.run);
-        self.import_kept.replace(None);
-        let tile = self.tiles.iter().find(|t| t.source == source);
-        let id = tile.and_then(|t| t.import_id).unwrap_or(source.key());
-        let name = tile
-            .filter(|t| t.found)
-            .map_or(source.name(), |t| t.name.as_str());
-        crate::import::request_source(id, name, cx);
+        let last = self.host.import_progress();
+        if last.as_ref().is_none_or(|p| p.finished) {
+            self.keep_import_result();
+            self.importing = Some(source);
+            self.import_after = last.map(|p| p.run);
+            let tile = self.tiles.iter().find(|t| t.source == source);
+            let again = tile.and_then(|t| self.import_from(t));
+            let (id, name) = match (&again, tile) {
+                (Some(run), _) => (source::import_id(run), run.source.as_str()),
+                (None, Some(t)) if t.found => (t.id(), t.name.as_str()),
+                _ => (source.key(), source.name()),
+            };
+            crate::import::request_source(id, name, cx);
+        }
         self.host.open_utility_window(UtilityWindowKind::Import);
         cx.notify();
-    }
-
-    pub(crate) fn this_import(&self) -> Option<crate::host_data::ImportProgress> {
-        self.importing?;
-        if let Some(kept) = self.import_kept.borrow().clone() {
-            return Some(kept);
-        }
-        let progress = self
-            .host
-            .import_progress()
-            .filter(|p| self.import_after.is_none_or(|after| p.run > after))?;
-        if progress.succeeded() && crate::import::failures(&progress).is_empty() {
-            self.import_kept.replace(Some(progress.clone()));
-        }
-        Some(progress)
-    }
-
-    fn on_import_window(&mut self, cx: &mut Context<Self>) {
-        let open = cx
-            .try_global::<crate::import::ImportWindowOpen>()
-            .is_some_and(|o| o.0);
-        if open || self.importing.is_none() {
-            return;
-        }
-        if !self
-            .this_import()
-            .is_some_and(|p| p.succeeded() && crate::import::failures(&p).is_empty())
-        {
-            self.importing = None;
-            cx.notify();
-        }
     }
 
     pub(crate) fn apply_system(&mut self) -> Vec<String> {
@@ -906,12 +907,16 @@ impl OnboardingWindowView {
         let set_default = extras.set_default.unwrap_or(true);
         let trial = !self.flow.redo && extras.trial.unwrap_or(false);
         let dock = extras.dock.unwrap_or(true);
-        let wants_default = !self.system.is_default && (set_default || trial);
+        let system = self.system();
+        let wants_default = !system.is_default && (set_default || trial);
         self.host.apply_onboarding_system(OnboardingSystemChoice {
             set_default: wants_default,
             trial: wants_default && !set_default,
             login: extras.login,
-            dock: dock && self.system.dock_available && !self.system.in_dock,
+            dock: dock
+                && self
+                    .probed_system
+                    .is_none_or(|probed| probed.dock_available && !probed.in_dock),
         });
         if !wants_default {
             Vec::new()
@@ -941,30 +946,6 @@ impl OnboardingWindowView {
             let run = run.clone();
             let _ = view.update(cx, |this, cx| run(this, window, cx));
         })
-    }
-
-    fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
-        self.command(action.id.as_ref(), window, cx);
-    }
-
-    fn on_reserved(
-        &mut self,
-        action: &RunReservedCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.command(action.id.as_ref(), window, cx);
-    }
-
-    fn command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match id {
-            "onboarding:next" => self.forward(window, cx),
-            "onboarding:back" => self.back(window, cx),
-            "onboarding:skip" => self.skip(false, window, cx),
-            "onboarding:done" => self.finish(window, cx),
-            "std:closeWindow:" | "closeTab" => window.remove_window(),
-            _ => {}
-        }
     }
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
@@ -1450,7 +1431,14 @@ impl OnboardingWindowView {
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.fit(&self.look, window);
         let now = crate::sidebar::motion_clock::now();
-        if self.backdrop.apply(window, now) {
+        let profile = self.profile();
+        if crate::theme_editor::LiveTheme::apply(
+            &mut self.backdrop,
+            profile.as_str(),
+            window,
+            cx,
+            now,
+        ) {
             window.request_animation_frame();
         }
         let ink = self.ink();
@@ -1468,8 +1456,7 @@ impl OnboardingWindowView {
             .relative()
             .font_family(ui_font())
             .text_color(ink.title)
-            .on_action(cx.listener(Self::on_run_command))
-            .on_action(cx.listener(Self::on_reserved))
+            .map(|root| crate::window::app_shortcuts::listen(root, cx))
             .on_action(cx.listener(Self::on_dismiss))
             .on_key_down(cx.listener(Self::on_key))
             .on_scroll(cx.listener(Self::on_wheel));

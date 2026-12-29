@@ -214,7 +214,7 @@ impl RenderOnce for Select {
                             .child(
                                 MenuRow::new(("select-choice", i), title, &p)
                                     .when_some(detail, |row, detail| row.detail(detail))
-                                    .choice(checked)
+                                    .choice(checked, !multiple)
                                     .selected(state.highlighted.get() && active == i)
                                     .on_click(move |_, window, cx| {
                                         if multiple {
@@ -269,6 +269,6 @@ impl RenderOnce for Select {
                 window.prevent_default();
                 cx.stop_propagation();
             })
-            .child(deferred(popup).with_priority(6))
+            .child(deferred(popup).with_priority(crate::window::overlay_layers::POPUP_PRIORITY))
     }
 }

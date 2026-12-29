@@ -118,6 +118,14 @@ fn eligible_tabs_skip_structural_settlement() {
             },
         }));
     }
+    let page_made = Action::UpdatePage {
+        tab: state.tabs.keys().next().unwrap().clone(),
+        update: PageUpdate {
+            opened_by_page: Some(true),
+            ..Default::default()
+        },
+    };
+    assert!(!state.is_fast_live_update(&page_made));
     let shared = fixture(15);
     for (id, tab) in shared.tabs.iter() {
         assert!(!shared.is_fast_activate(&Action::ActivateTab { tab: id.clone() }));
@@ -186,6 +194,35 @@ fn assert_equivalent(state: &BrowserState, full: &BrowserState, prior_seq: u64) 
     assert_eq!(state.focus_order, full.focus_order);
     assert_eq!(state.cleared, full.cleared);
     assert_eq!(state.session_json(), full.session_json());
+}
+
+#[test]
+fn a_history_update_does_not_change_a_frozen_pins_opening_link() {
+    let state = fixture(4);
+    let (copy, holder) = state
+        .tabs
+        .values()
+        .find_map(|t| match &t.page.kind {
+            PageKind::Frozen { holder } => Some((t.id.clone(), holder.clone())),
+            _ => None,
+        })
+        .unwrap();
+    for tab in [holder, copy] {
+        let action = Action::UpdatePage {
+            tab,
+            update: PageUpdate {
+                can_go_back: Some(true),
+                ..Default::default()
+            },
+        };
+        assert!(state.is_fast_live_update(&action));
+        let (full, expected) = full_settled_reduce(&state, action.clone(), 200);
+        let (fast, outcome) = state
+            .reduce(action, 200, &IdGen::with_launch("step"))
+            .unwrap();
+        assert_eq!(outcome, expected);
+        assert_eq!(fast.tabs, full.tabs);
+    }
 }
 
 proptest! {

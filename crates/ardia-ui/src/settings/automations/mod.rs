@@ -4,6 +4,7 @@ mod landing;
 mod links;
 pub(crate) mod live_folders;
 mod parts;
+mod rule_order;
 mod rules;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,7 @@ use crate::settings::panes::Block;
 
 pub use connect::ConnectSheet;
 pub use links::fallback_group_shown;
+pub use rule_order::cancel_drag as cancel_rule_drag;
 pub use rules::RuleSheet;
 
 pub const COMMAND: &str = "automations:";
@@ -126,7 +128,7 @@ impl Automations {
         cx: &mut Context<SettingsWindowView>,
     ) -> Automations {
         let make = |placeholder: &'static str, cx: &mut Context<SettingsWindowView>| {
-            let input = cx.new(|cx| TextInput::new(placeholder, cx).tab_to_next());
+            let input = cx.new(|cx| TextInput::exact(placeholder, cx).tab_to_next());
             input.update(cx, |input, cx| input.set_style(style, cx));
             input
         };
@@ -281,7 +283,8 @@ pub fn run(
         "ruleOpen" => rules::pick_open(view, argument, cx),
         "ruleGroup" => rules::pick_group(view, argument, cx),
         "ruleEnabled" => rules::set_enabled(view, argument),
-        "ruleMove" => rules::move_rule(view, argument),
+        "ruleMove" => rule_order::move_rule(view, argument),
+        "rulePlace" => rule_order::place_rule(view, argument),
         "ruleDelete" => rules::delete(view, argument),
         "testApp" => links::pick_test_app(view, argument, cx),
         "fallback" => links::set_fallback(view, argument),

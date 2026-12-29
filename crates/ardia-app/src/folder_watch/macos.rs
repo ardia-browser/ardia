@@ -1,6 +1,7 @@
 use super::OnChange;
 use super::paths::{
-    REANCHOR_FLAGS, Root, hit_paths, hits, path_is_below, reported_paths, stream_paths,
+    MUST_SCAN_SUB_DIRS, REANCHOR_FLAGS, Root, hit_paths, hits, path_is_below, reported_paths,
+    root_matches, stream_paths,
 };
 use objc2_foundation::{NSArray, NSString};
 use parking_lot::Mutex;
@@ -62,6 +63,11 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
+    fn dispatch_queue_attr_make_with_qos_class(
+        attr: *const c_void,
+        qos: libc::qos_class_t,
+        relative_priority: i32,
+    ) -> *const c_void;
     fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> Queue;
     fn dispatch_async_f(queue: *const DispatchQueue, context: *mut c_void, work: Work);
     fn dispatch_sync_f(queue: *const DispatchQueue, context: *mut c_void, work: Work);
@@ -175,8 +181,9 @@ extern "C" fn changed(
     let needs_reanchor = changed
         .iter()
         .any(|(_, flag)| (*flag & REANCHOR_FLAGS) != 0);
-    let hit = {
+    let (hit, missed) = {
         let mut state = inner.state.lock();
+        let missed = inner.report_changed_paths && missed_changes(&state.roots, &changed);
         let ancestor_moved = state.roots.iter().any(|root| {
             root.stream != root.real
                 && changed
@@ -189,11 +196,7 @@ extern "C" fn changed(
             hits(&state.roots, &changed)
         };
         if (needs_reanchor || ancestor_moved) && !state.roots.is_empty() {
-            let next: Vec<Root> = state
-                .roots
-                .iter()
-                .map(|r| Root::new(r.watched.clone()))
-                .collect();
+            let next: Vec<Root> = state.roots.iter().map(Root::again).collect();
             let reanchored = reanchored_roots(&state.roots, &next);
             let asked_at = unsafe { FSEventsGetCurrentEventId() };
             if !reanchored.is_empty() && restart(info, &mut state, &next, asked_at) {
@@ -205,11 +208,20 @@ extern "C" fn changed(
                 }
             }
         }
-        hit
+        if missed {
+            hit.clear();
+        }
+        (hit, missed)
     };
-    if !hit.is_empty() {
+    if missed || !hit.is_empty() {
         on_queue(|| (inner.on_change)(reported_paths(hit)));
     }
+}
+
+fn missed_changes(roots: &[Root], changed: &[(PathBuf, u32)]) -> bool {
+    changed.iter().any(|(path, flags)| {
+        flags & MUST_SCAN_SUB_DIRS != 0 && roots.iter().any(|root| root_matches(root, path, *flags))
+    })
 }
 
 fn reanchored_roots(roots: &[Root], next: &[Root]) -> Vec<PathBuf> {
@@ -338,6 +350,8 @@ impl FolderWatcher {
         Self::with_latency(std::time::Duration::from_secs_f64(LATENCY), on_change)
     }
 
+    pub(crate) const WATCHES_ONE_FOLDER_ALONE: bool = false;
+
     pub fn with_latency(latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
         Self::build(latency, false, on_change)
     }
@@ -352,7 +366,12 @@ impl FolderWatcher {
         on_change: OnChange,
     ) -> FolderWatcher {
         let queue = unsafe {
-            dispatch_queue_create(c"ardia.shared-folders.watch".as_ptr(), std::ptr::null())
+            let attr = dispatch_queue_attr_make_with_qos_class(
+                std::ptr::null(),
+                libc::qos_class_t::QOS_CLASS_UTILITY,
+                0,
+            );
+            dispatch_queue_create(c"ardia.shared-folders.watch".as_ptr(), attr)
         };
         let inner = Arc::new(Inner {
             queue: queue as usize,
@@ -394,9 +413,13 @@ impl FolderWatcher {
     }
 
     pub fn watch(&self, paths: Vec<String>) {
+        self.watch_with_names(paths, Vec::new());
+    }
+
+    pub(crate) fn watch_with_names(&self, paths: Vec<String>, names: Vec<PathBuf>) {
         let asked_at = unsafe { FSEventsGetCurrentEventId() };
         self.post(false, move |info| {
-            let next: Vec<Root> = paths.into_iter().map(Root::new).collect();
+            let next = Root::list(paths, names);
             let mut state = info.inner().state.lock();
             let same = next
                 .iter()
@@ -416,11 +439,7 @@ impl FolderWatcher {
             if state.roots.is_empty() {
                 return;
             }
-            let next: Vec<Root> = state
-                .roots
-                .iter()
-                .map(|r| Root::new(r.watched.clone()))
-                .collect();
+            let next: Vec<Root> = state.roots.iter().map(Root::again).collect();
             if restart(info, &mut state, &next, asked_at) {
                 state.roots = next;
             } else {
@@ -429,12 +448,13 @@ impl FolderWatcher {
         });
     }
 
-    pub fn stop(&self) {
+    pub fn stop(&self) -> bool {
         self.post(true, |info| {
             let mut state = info.inner().state.lock();
             state.roots.clear();
             stop_stream(&mut state);
         });
+        true
     }
 
     pub fn flush(&self) {
@@ -489,11 +509,11 @@ impl FolderWatcher {
         release
     }
 
-    pub(super) fn on_its_queue(&self, job: impl FnOnce() + Send + 'static) {
+    pub(crate) fn on_its_queue(&self, job: impl FnOnce() + Send + 'static) {
         self.post(false, move |_| job());
     }
 
-    pub(super) fn deliver_on_its_queue(
+    pub(crate) fn deliver_on_its_queue(
         &self,
         events: Vec<(PathBuf, u32)>,
         then: impl FnOnce() + Send + 'static,
@@ -527,5 +547,9 @@ impl FolderWatcher {
     pub(super) fn live_streams(&self) -> Arc<std::sync::atomic::AtomicUsize> {
         let inner = unsafe { &*self.inner };
         Arc::clone(&inner.state.lock().streams)
+    }
+
+    pub(crate) fn detach_stream(&self) {
+        self.post(true, |info| stop_stream(&mut info.inner().state.lock()));
     }
 }

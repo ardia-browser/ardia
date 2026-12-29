@@ -1,10 +1,14 @@
+use super::pin_keys::ByPinKey;
 use super::*;
 use crate::omnibox::url::same_page;
 use crate::{
-    split_origins::{PaneOrigins, map_slot_ids, mirror_split},
+    split_origins::{PaneOrigins, map_slot_ids, mirror_split, remove_splits_keeping_origins},
     splits::SplitSlot,
 };
 use std::collections::BTreeSet;
+
+pub(super) mod dropped_copies;
+mod kept_pages;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Item {
@@ -305,7 +309,7 @@ fn split_sig(v: &SplitView) -> String {
     )
 }
 
-fn pinned_section(s: &BrowserState, w: &BrowserWindow, profile: &ProfileId) -> Section {
+pub(super) fn pinned_section(s: &BrowserState, w: &BrowserWindow, profile: &ProfileId) -> Section {
     with_splits(s, w, section_of(s, w, profile))
 }
 
@@ -810,6 +814,10 @@ pub(crate) fn pins_may_differ(s: &BrowserState, prev: &BrowserState) -> bool {
 }
 
 impl Tx<'_> {
+    pub(super) fn tile_copy(&mut self, tile: &Tab, profile: &ProfileId) -> TabId {
+        self.copy_of(tile, &tile.window_id, profile, true)
+    }
+
     fn copy_of(&mut self, src: &Tab, window: &WindowId, profile: &ProfileId, tile: bool) -> TabId {
         let keep_page = super::pin_homes::keeps_last_page(&self.s.settings, src);
         let url = if tile && !keep_page {
@@ -838,9 +846,9 @@ impl Tx<'_> {
         t.pinned_url = src
             .pinned_url
             .clone()
-            .filter(|u| !u.is_empty())
+            .filter(|u| !crate::tabs::is_blank_address(u))
             .or_else(|| tile.then(|| src.url.clone()))
-            .filter(|u| !u.is_empty());
+            .filter(|u| !crate::tabs::is_blank_address(u));
         t.custom_title = src.custom_title.clone();
         t.custom_icon = src.custom_icon.clone();
         t.tile_letters = src.tile_letters.clone();
@@ -849,7 +857,7 @@ impl Tx<'_> {
         t.zoom = src.zoom;
         t.pin_key = Some(src.pin_key().to_owned());
         t.page = TabPage::ASLEEP;
-        t.unseen = false;
+        t.live.split_half = self.split_half_of_copy(src);
         Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(t));
         self.note_tab(&id, Topics::TABS, false);
         id
@@ -866,6 +874,7 @@ impl Tx<'_> {
         };
         let cur = section_of(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
+        let by_key = ByPinKey::of(&mine);
         let wanted: HashSet<String> = spec
             .items
             .iter()
@@ -878,13 +887,11 @@ impl Tx<'_> {
             let tile = item.group.is_none();
             let src = &item.tab;
             let key = src.pin_key().to_owned();
-            let same: Vec<&Arc<Tab>> = mine
-                .iter()
-                .filter(|m| m.pin_key() == key && !used.contains(&m.id))
-                .collect();
+            let same = by_key.unused(&key, &used);
             let mut found = same
                 .iter()
                 .find(|m| m.page.has_page())
+                .or_else(|| same.iter().find(|m| !pin_home(m).is_empty()))
                 .or_else(|| same.first())
                 .map(|m| Arc::clone(m));
             if found.is_none() && tile {
@@ -906,30 +913,26 @@ impl Tx<'_> {
                 }
                 Some(t) => {
                     used.insert(t.id.clone());
-                    let pinned_url = src
-                        .pinned_url
-                        .clone()
-                        .filter(|u| !u.is_empty())
-                        .or_else(|| tile.then(|| src.url.clone()))
-                        .filter(|u| !u.is_empty());
+                    let pinned_url = crate::tabs::pins::pin_home_address(
+                        src.pinned_url.as_deref(),
+                        if tile { &src.url } else { "" },
+                    )
+                    .or_else(|| super::pin_homes::pin_home_of(&t, true));
                     if let Some(home) = pinned_url.as_deref()
                         && t.pinned_url != pinned_url
                     {
                         self.update_pane_origin_url(&t.id, home);
                     }
-                    let target = if tile {
-                        Some(pin_home(src).to_owned())
+                    let wants = if tile {
+                        pinned_url.as_deref()
                     } else {
-                        src.pinned_url
-                            .as_deref()
-                            .filter(|home| !home.is_empty())
-                            .filter(|home| {
-                                t.pinned_url.as_deref().is_some_and(|was| {
-                                    !was.is_empty() && !super::pin_homes::same_address(was, home)
-                                })
-                            })
-                            .map(str::to_owned)
+                        src.pinned_url.as_deref()
                     };
+                    let is_blank = tile && crate::tabs::is_blank_address(&t.url);
+                    let target = wants
+                        .filter(|home| is_blank || super::pin_homes::is_new_home(&t, home))
+                        .filter(|home| !crate::tabs::is_blank_address(home))
+                        .map(str::to_owned);
                     let mut choosing = (*t).clone();
                     choosing.reopen_at_pinned_url = src.reopen_at_pinned_url;
                     let relocate = target.as_deref().is_some_and(|target| {
@@ -965,6 +968,9 @@ impl Tx<'_> {
                             }
                         }
                     });
+                    if relocate {
+                        self.record_replaced_page(Arc::clone(&t));
+                    }
                     t.id.clone()
                 }
             };
@@ -1013,18 +1019,14 @@ impl Tx<'_> {
             g.parent_id = src.parent.as_ref().and_then(|p| group_of.get(p).cloned());
             groups.insert(id, Arc::new(g));
         }
-        let shown: HashSet<TabId> = w.active_tab_ids.values().cloned().collect();
         let leaving: Vec<Arc<Tab>> = mine
             .iter()
             .filter(|t| !used.contains(&t.id))
             .cloned()
             .collect();
-        let off_screen_copy = |t: &Tab| {
-            matches!(t.page.kind, PageKind::Frozen { .. }) && t.profile_id != w.profile_id
-        };
         let demoted: Vec<TabId> = leaving
             .iter()
-            .filter(|t| t.page.has_page() || (shown.contains(&t.id) && !off_screen_copy(t)))
+            .filter(|t| dropped_copies::stays_open(&w, t, spec))
             .map(|t| t.id.clone())
             .collect();
         let gone: Vec<TabId> = leaving
@@ -1057,7 +1059,6 @@ impl Tx<'_> {
             } else {
                 let mut edited = (**g).clone();
                 edited.pinned = false;
-                edited.pin_key = None;
                 edited.tab_ids = left;
                 groups.insert(g.id.clone(), Arc::new(edited));
                 kept.insert(g.id.clone());
@@ -1094,7 +1095,7 @@ impl Tx<'_> {
                 .filter(|(i, _)| !is_tile(&i.tab))
                 .map(|(i, id)| (TabId::new(i.tab.pin_key()), id.clone()))
                 .collect();
-            (ids, restores) = self.conform_splits(window, want, &pane_of, ids);
+            (ids, restores) = self.conform_splits(window, want, &pane_of, &leaving, ids);
         }
         if let Some(win) = self.window_mut(window) {
             win.tab_ids = ids;
@@ -1112,9 +1113,11 @@ impl Tx<'_> {
         window: &WindowId,
         want: &[SplitView],
         pane_of: &HashMap<TabId, TabId>,
+        leaving: &[Arc<Tab>],
         mut ids: Vec<TabId>,
     ) -> (Vec<TabId>, PaneOrigins) {
         let panes: HashSet<&TabId> = pane_of.values().collect();
+        let left = |id: &TabId| leaving.iter().any(|t| t.id == *id && !is_tile(t));
         let blank = TabId::new("");
         let wanted: Vec<SplitView> = want
             .iter()
@@ -1143,19 +1146,18 @@ impl Tx<'_> {
             .splits
             .values()
             .filter(|v| {
+                let panes_of = v.tab_ids();
                 v.window_id == *window
-                    && v.tab_ids().iter().all(|id| panes.contains(id))
+                    && panes_of.iter().any(|id| panes.contains(id))
+                    && panes_of.iter().all(|id| panes.contains(id) || left(id))
                     && !wanted.iter().any(|x| same(v, x))
             })
             .map(|v| v.id.clone())
             .collect();
         let mut carried_local = PaneOrigins::new();
         if !stale.is_empty() {
-            crate::split_origins::remove_splits_keeping_origins(
-                self.splits_mut(),
-                &stale,
-                &mut carried_local,
-            );
+            remove_splits_keeping_origins(self.splits_mut(), &stale, &mut carried_local);
+            carried_local.retain(|id, _| !left(id));
         }
         for x in &wanted {
             if !self.s.splits.values().any(|v| same(v, x)) {

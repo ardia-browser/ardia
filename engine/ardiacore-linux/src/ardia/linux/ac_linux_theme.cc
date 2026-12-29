@@ -16,9 +16,9 @@ LinuxTheme::~LinuxTheme() { Reset(); }
 
 base::DictValue LinuxTheme::Snapshot() const {
   auto* contents = lease_ ? lease_->contents() : nullptr;
-  auto color = contents ? contents->GetThemeColor() : std::nullopt;
-  if (!color && contents && sampled_ && sampled_document_.AsRenderFrameHostIfValid() == contents->GetPrimaryMainFrame())
+  if (contents && sampled_ && sampled_document_.AsRenderFrameHostIfValid() == contents->GetPrimaryMainFrame())
     return base::DictValue().Set("themeColor", sampled_->first).Set("themeColorSource", sampled_->second);
+  auto color = contents ? contents->GetThemeColor() : std::nullopt;
   if (!color) return base::DictValue().Set("themeColor", base::Value()).Set("themeColorSource", base::Value());
   return base::DictValue().Set("themeColor", base::StringPrintf("#%02x%02x%02x",
       SkColorGetR(*color), SkColorGetG(*color), SkColorGetB(*color))).Set("themeColorSource", "meta");
@@ -40,7 +40,7 @@ bool LinuxTheme::SetSampled(std::optional<Sample> sample, content::WeakDocumentP
   auto* frame = document.AsRenderFrameHostIfValid();
   if (!contents || !frame || frame != contents->GetPrimaryMainFrame()) return false;
   sampled_ = std::move(sample);
-  sampled_document_ = std::move(document);
+  sampled_document_ = sampled_ ? std::move(document) : content::WeakDocumentPtr();
   return Emit();
 }
 
@@ -53,7 +53,16 @@ void LinuxTheme::Reset() {
   Observe(nullptr);
 }
 
-void LinuxTheme::DidChangeThemeColor() { Emit(); }
+void LinuxTheme::DidChangeThemeColor() {
+  auto* contents = lease_ ? lease_->contents() : nullptr;
+  auto* frame = sampled_document_.AsRenderFrameHostIfValid();
+  if (contents && frame && frame == contents->GetPrimaryMainFrame()) {
+    sampled_.reset();
+    return;
+  }
+  Emit();
+}
+
 void LinuxTheme::WebContentsDestroyed() { Reset(); }
 
 }

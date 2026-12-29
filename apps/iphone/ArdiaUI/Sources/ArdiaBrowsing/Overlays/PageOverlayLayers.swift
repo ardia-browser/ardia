@@ -9,6 +9,7 @@ import UIKit
 struct SaveOfferLayer: View {
   let tab: WebTab
   let safeTop: CGFloat
+  let sides: EdgeInsets
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -19,6 +20,7 @@ struct SaveOfferLayer: View {
         PasswordSaveBanner(offer: offer) { choice in
           withAnimation(reduceMotion ? Motion.fade : Motion.depart.animation) { tab.answerSave(offer, save: choice ?? false) }
         }
+        .padding(sides)
         .frame(maxHeight: .infinity, alignment: .top)
         .padding(.top, safeTop + Spacing.tight)
         .transition(.opacity.combined(with: .offset(y: -18)))
@@ -42,28 +44,13 @@ struct SummaryLayer: View {
         SummaryStage(
           phase: summary, title: page.title, host: page.barHost, isPrivate: page.isPrivate,
           snapshot: page.summarySnapshot, look: model.spaceLook, safeTop: safeTop,
-          share: { text in TextShare.present(text) },
+          share: { result in TextShare.present(result.sharedText(title: model.core.cleanLinkTitle(page.title, url: page.url?.absoluteString ?? ""))) },
           close: { withAnimation(Motion.stage.animation(reduceMotion: reduceMotion)) { tab.closeSummary() } }
         )
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
       }
     }
     .animation(Motion.stage.animation(reduceMotion: reduceMotion), value: page.summary == nil)
-  }
-}
-
-struct LoginOfferPill: ViewModifier {
-  let tab: WebTab
-  let bottomPadding: CGFloat
-
-  func body(content: Content) -> some View {
-    content.overlay(alignment: .bottom) {
-      if let offer = tab.state.loginOffer {
-        PasswordFillPill(offer: offer, fill: { tab.fill($0) }, dismiss: { tab.dismissLoginOffer() })
-          .padding(.bottom, bottomPadding)
-          .transition(.opacity)
-      }
-    }
   }
 }
 

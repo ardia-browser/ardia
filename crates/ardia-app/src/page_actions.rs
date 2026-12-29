@@ -157,19 +157,12 @@ impl AppCoordinator {
 
     fn open_in_app(&self, tab: &TabId) -> Result<(), String> {
         let reparented = match (self.engine(), self.engine_tab(tab)) {
-            (Some(engine), Some(engine_tab)) => {
-                self.bridge.lock().reparenting_tabs.insert(engine_tab);
-                let answer = engine.tab_action(
-                    engine_tab,
-                    TabAction::ExecuteChromeCommand {
-                        command: IDC_OPEN_IN_PWA_WINDOW,
-                    },
-                );
-                if !matches!(answer, Ok(true)) {
-                    self.bridge.lock().reparenting_tabs.remove(&engine_tab);
-                }
-                answer
-            }
+            (Some(engine), Some(engine_tab)) => engine.tab_action(
+                engine_tab,
+                TabAction::ExecuteChromeCommand {
+                    command: IDC_OPEN_IN_PWA_WINDOW,
+                },
+            ),
             _ => Ok(false),
         };
         match reparented {
@@ -180,8 +173,10 @@ impl AppCoordinator {
         let app = self
             .installed_app_for(tab)
             .ok_or("the page isn't an installed app")?;
+        let state = self.store.snapshot();
+        let url = state.tab(tab.as_str()).map_or("", |page| page.url.as_ref());
         let failed_tab = tab.clone();
-        if self.open_installed_app(&app, move |c| {
+        if self.open_installed_app(&app, url, move |c| {
             c.show_page_command_toast(&failed_tab, OPEN_IN_APP_FAILED, ToastKind::Error)
         }) {
             Ok(())
@@ -217,7 +212,7 @@ impl AppCoordinator {
             .ok_or_else(|| "the page isn't open".into())
     }
 
-    fn show_page_command_toast(&self, tab: &TabId, message: &str, kind: ToastKind) {
+    pub(crate) fn show_page_command_toast(&self, tab: &TabId, message: &str, kind: ToastKind) {
         let state = self.store.snapshot();
         let Some(window) = state
             .tab(tab.as_str())
@@ -363,7 +358,6 @@ impl AppCoordinator {
     }
 
     pub fn choose_files_to_open(&self, window: Option<WindowId>) -> Result<(), String> {
-        let engine = self.engine().ok_or("there's no engine")?;
         let state = self.store.snapshot();
         let window = window.or_else(|| focused_window(&state));
         let private = window
@@ -372,23 +366,24 @@ impl AppCoordinator {
             .is_some_and(|shown| {
                 shown.kind == WindowKind::Incognito || shown.profile_id.is_incognito()
             });
-        let parent = window
-            .as_ref()
-            .filter(|_| self.config.hosts_native_windows)
-            .and_then(|id| self.engine_window(id));
-        let reply = engine.choose_files_to_open(parent);
-        let me = self.weak();
-        self.spawn(async move {
-            match reply.await {
-                Ok(paths) => {
-                    if let Some(me) = me.upgrade() {
-                        me.open_chosen_files(window.as_ref(), private, paths);
-                    }
-                }
-                Err(problem) => log::debug!("the open panel didn't answer: {problem}"),
-            }
-        });
-        Ok(())
+        let Some(ask) = self.bridge.lock().open_file_asks.ask(window) else {
+            log::debug!("this window's Open File dialog is already open");
+            return Ok(());
+        };
+        self.ask_for_files_to_open(ask, private)
+    }
+
+    pub(crate) fn say_the_file_picker_failed(&self, window: Option<&WindowId>, problem: &str) {
+        log::error!("the picker for files to open failed: {problem}");
+        if let Some(window) = window {
+            self.notify_toast(
+                window,
+                ToastKind::Error,
+                format!("Couldn't open the file picker\n{problem}"),
+                None,
+                None,
+            );
+        }
     }
 
     fn files_window(&self, requested: Option<&WindowId>, private: bool) -> Option<WindowId> {
@@ -509,6 +504,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_file_picker_that_fails_says_so_in_the_window_that_asked() {
+        let (app, window, _) = save_test_app("picker-failed");
+        app.say_the_file_picker_failed(Some(&window), "no file chooser");
+        app.say_the_file_picker_failed(Some(&WindowId::new("gone")), "closed");
+        let state = app.store().snapshot();
+        let toasts: Vec<_> = state
+            .windows
+            .values()
+            .flat_map(|window| &window.chrome.toasts)
+            .map(|toast| (toast.kind, toast.message.as_str()))
+            .collect();
+        assert_eq!(
+            toasts,
+            [(
+                ToastKind::Error,
+                "Couldn't open the file picker\nno file chooser"
+            )]
+        );
+    }
+
+    #[test]
     #[cfg(unix)]
     fn files_become_file_urls() {
         assert_eq!(
@@ -523,28 +539,12 @@ pub(crate) mod tests {
         );
     }
 
-    pub(crate) struct WebkitTelemetryGuard;
-
-    impl WebkitTelemetryGuard {
-        pub(crate) fn allow() -> Self {
-            crate::webkit::telemetry::set_allowed(true);
-            Self
-        }
-    }
-
-    impl Drop for WebkitTelemetryGuard {
-        fn drop(&mut self) {
-            crate::webkit::telemetry::set_allowed(false);
-        }
-    }
-
     #[test]
     fn webkit_save_page_archive_failure_surfaces_error_toast_and_telemetry() {
         use serde_json::Value;
 
         let _scope = crate::control_scope::ControlScope::isolated();
         let _telemetry = crate::telemetry::test_client::start_isolated(true);
-        let _webkit_telemetry = WebkitTelemetryGuard::allow();
         let consent = ardia_telemetry::consent_now();
         let taken = || crate::webkit::telemetry::take_for(consent.as_ref());
         let count_of = |counts: &serde_json::Map<String, Value>, name: &str| {
@@ -581,7 +581,6 @@ pub(crate) mod tests {
 
         let _scope = crate::control_scope::ControlScope::isolated();
         let _telemetry = crate::telemetry::test_client::start_isolated(true);
-        let _webkit_telemetry = WebkitTelemetryGuard::allow();
         let consent = ardia_telemetry::consent_now();
         let taken = || crate::webkit::telemetry::take_for(consent.as_ref());
         let count_of = |counts: &serde_json::Map<String, Value>, name: &str| {

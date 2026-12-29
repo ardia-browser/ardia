@@ -79,6 +79,29 @@ test("macOS, Linux and Windows each disable MemoryMeasurementInFreezingPolicy by
   );
 });
 
+test("macOS, Linux and Windows each parse passkey CBOR and chunked replies in Rust, and none turns on the Rust image decoders", () => {
+  const parsers = ["UseRustCborParser", "UseRustCborWriter", "HttpChunkedDecoderInRust"];
+  const mac = read("../../../../crates/ardia-engine/src/launch.rs");
+  const linux = read("../../../../engine/ardiacore-linux/src/ardia/core/ac_launch_switches_linux.cc");
+  const windows = read("../src/ardia/win/launch_features.h");
+  const main = read("../src/ardia/win/main.cc");
+  const macList = features(mac.match(/const ENABLED_FEATURES: &str = "([^"]*)"/s)[1].replace(/\\\n/g, ""));
+  assert.deepEqual(macList.filter((name) => /Rust/.test(name)), parsers, "macOS enables them");
+  assert.deepEqual(features(cppString(linux, "kRustParserFeatures[]")), parsers, "Linux declares them");
+  assert.match(
+    linux,
+    /MergeLinuxFeaturesUnlessListed\(command, kEnableFeaturesSwitch,\s*kRustParserFeatures,\s*kDisableFeaturesSwitch\)/,
+    "Linux keeps one off when explicitly disabled",
+  );
+  assert.deepEqual(features(cppString(windows, "kRustParsers")), parsers, "Windows declares them");
+  const enable = /AddDefaultEnabledFeatures\(command_line,\s*ardia_win::launch_features::kRustParsers\)/;
+  assert.match(body(main, "void AddLaunchSwitches("), enable, "the GPUI host launch enables them");
+  assert.match(body(main, "void BeforeWebUIChromeMain("), enable, "the WebUI shell launch enables them");
+  for (const source of [mac, linux, windows, main]) {
+    assert.doesNotMatch(source, /RustyJpegFeature|RustyIcoFeature/);
+  }
+});
+
 test("a page script Windows compiles is one of the optimized shared copies, never a stale fork", () => {
   const root = new URL("../src/ardia/win/", import.meta.url);
   const files = readdirSync(root, { recursive: true }).filter((name) => name.endsWith("BUILD.gn"));
@@ -177,4 +200,14 @@ test("HeliumSelectorTokenCollector fast-path patch registers for all desktop pla
   assert.match(patch, /\+  const StringImpl\* recent_class_values_\[4\] = \{\};/);
   assert.match(patch, /\+  const StringImpl\* recent_ids_\[2\] = \{\};/);
   assert.doesNotMatch(patch, /!element\.IsSVGElement\(\)/);
+});
+
+test("Windows leaves Chromium's hidden resize fallback intact and does not poll for opacity", () => {
+  for (const entry of read("../series-win").split("\n")) {
+    const [, name] = entry.match(/^chromium (\S+)/) ?? [];
+    if (!name) continue;
+    const patch = read(`../patches/${name}`);
+    assert.doesNotMatch(patch, /^\+.*ardia_recheck_timer_/m, name);
+    assert.doesNotMatch(patch, /^-\s*surface_dip_size_ != current_frame_size_in_dip_\) \{$/m, name);
+  }
 });

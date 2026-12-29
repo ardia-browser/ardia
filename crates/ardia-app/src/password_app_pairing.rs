@@ -3,21 +3,26 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ardia_engine::{EngineProfileId, EngineTabId, ExtensionInstallPrompt, ServiceEvent};
+use ardia_state::platform::PlatformProfile;
+use ardia_state::platform_copy::password_app_pairing_steps;
 use ardia_state::windows::{Toast, ToastKind};
 use ardia_state::{Action, BrowserState, ProfileId, WindowId};
 use ardia_ui::host_data::ExtensionItem;
-use ardia_ui::platform_copy::{PLATFORM, Platform};
 use ardia_ui::popovers::toast::{
     PASSWORD_APP_COPY, PASSWORD_APP_DISMISS, PASSWORD_APP_OPEN, is_password_app_action,
     next_toast_id,
 };
 use ardia_ui::settings::extras::{
     ONE_PASSWORD_APP, ONE_PASSWORD_EXTENSIONS, PAIRING_TITLE, in_applications_folder,
-    linux_allow_command, pairing_steps_on, password_app_needs_pairing,
+    linux_allow_command, password_app_needs_pairing,
 };
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
+
+mod told_saves;
+
+pub use told_saves::ToldSaves;
 
 const PENDING: Duration = Duration::from_secs(10 * 60);
 const ICON: &str = "key";
@@ -39,7 +44,7 @@ pub type Told = BTreeSet<String>;
 #[derive(Default)]
 pub struct ToldState {
     folders: Told,
-    unsaved: bool,
+    saves: ToldSaves,
 }
 
 pub fn told_path(data_dir: &Path) -> PathBuf {
@@ -142,20 +147,21 @@ pub fn pairs_with_password_app(extension_id: &str) -> bool {
 }
 
 pub fn pairing_toast(now: i64, in_applications: bool) -> Toast {
-    pairing_toast_on(PLATFORM, now, in_applications)
+    pairing_toast_on(PlatformProfile::current(), now, in_applications)
 }
 
-pub fn pairing_toast_on(platform: Platform, now: i64, in_applications: bool) -> Toast {
-    let action = match platform {
-        Platform::Linux => PASSWORD_APP_COPY.to_owned(),
-        _ => format!("{PASSWORD_APP_OPEN}{ONE_PASSWORD_APP}"),
+pub fn pairing_toast_on(profile: PlatformProfile, now: i64, in_applications: bool) -> Toast {
+    let action = if profile.capabilities.password_app_pairs_by_command() {
+        PASSWORD_APP_COPY.to_owned()
+    } else {
+        format!("{PASSWORD_APP_OPEN}{ONE_PASSWORD_APP}")
     };
     Toast {
         id: next_toast_id(),
         kind: ToastKind::Info,
         message: format!(
             "{PAIRING_TITLE}\n{}",
-            pairing_steps_on(platform, in_applications)
+            password_app_pairing_steps(profile.platform, in_applications)
         ),
         action: Some(action),
         icon: Some(ICON.to_owned()),
@@ -307,7 +313,7 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         let told = bridge.password_app_told.get_or_insert_with(|| ToldState {
             folders: read_told(self.config.data_dir.as_deref()),
-            unsaved: false,
+            saves: ToldSaves::default(),
         });
         run(told)
     }
@@ -315,28 +321,44 @@ impl AppCoordinator {
     fn mark_told(&self, folder: &str) {
         self.with_told(|told| {
             if told.folders.insert(folder.to_owned()) {
-                told.unsaved = true;
+                told.saves.changed();
             }
         });
         self.save_told_if_needed();
     }
 
     fn save_told_if_needed(&self) {
-        let Some(dir) = self.config.data_dir.as_deref() else {
+        let Some(dir) = self.config.data_dir.clone() else {
             return;
         };
-        let Some(snapshot) = self.with_told(|told| told.unsaved.then(|| told.folders.clone()))
-        else {
+        let Some((generation, snapshot)) = self.with_told(|told| {
+            told.saves
+                .start()
+                .map(|generation| (generation, told.folders.clone()))
+        }) else {
             return;
         };
-        if save_told(dir, &snapshot) {
-            self.with_told(|told| {
-                if told.folders == snapshot {
-                    told.unsaved = false;
-                }
-            });
-        } else {
-            log::warn!("the 1Password pairing notice could not be remembered");
+        let me = self.weak();
+        let token = crate::counted::token();
+        let posted = token.clone();
+        let started = crate::counted::thread_under("password-app-told", token, move || {
+            let written = save_told(&dir, &snapshot);
+            if !written {
+                log::warn!("the 1Password pairing notice could not be remembered");
+            }
+            if let Some(me) = me.upgrade() {
+                me.post_under(posted, move |me| me.told_saved(generation, written));
+            }
+        });
+        if started.is_err() {
+            self.with_told(|told| told.saves.finished(generation, false));
+        }
+    }
+
+    fn told_saved(&self, generation: u64, written: bool) {
+        self.with_told(|told| told.saves.finished(generation, written));
+        if written {
+            self.save_told_if_needed();
         }
     }
 
@@ -437,8 +459,8 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_state::platform::Platform;
     use ardia_ui::popovers::toast::{title_lines, toast_buttons};
-    use ardia_ui::settings::extras::LINUX_ALLOWED_BROWSERS;
     use serde_json::json;
 
     const ONE_PASSWORD: &str = "aeblfdkhhhdcdjpifhhbdiojplfjncoa";
@@ -502,7 +524,7 @@ mod tests {
 
     #[test]
     fn the_toast_reads_and_acts_like_the_old_one() {
-        let toast = pairing_toast_on(Platform::Mac, 5, true);
+        let toast = pairing_toast_on(PlatformProfile::for_os(Platform::Mac), 5, true);
         let action = toast.action.clone().expect("an action");
         assert_eq!(
             toast_buttons(&action),
@@ -520,16 +542,24 @@ mod tests {
             toast.message,
             "Connect to the 1Password app\nThe 1Password app unlocks its extension only in browsers it trusts. Until it trusts Ardia, the extension locks itself on its own timer. In the 1Password app, open Settings › Browser › Add Browser and choose Ardia."
         );
-        assert!(
-            pairing_toast_on(Platform::Mac, 5, false)
-                .message
-                .contains("Move Ardia to your Applications folder")
+        assert_eq!(
+            pairing_toast_on(PlatformProfile::for_os(Platform::Mac), 5, false).message,
+            "Connect to the 1Password app\nThe 1Password app unlocks its extension only in browsers it trusts. Until it trusts Ardia, the extension locks itself on its own timer. Move Ardia to your Applications folder and reopen it (1Password only connects to browsers there), then in the 1Password app open Settings › Browser › Add Browser and choose Ardia."
         );
+        for in_applications in [true, false] {
+            let mac = pairing_toast_on(PlatformProfile::for_os(Platform::Mac), 5, in_applications);
+            let windows = pairing_toast_on(
+                PlatformProfile::for_os(Platform::Windows),
+                5,
+                in_applications,
+            );
+            assert_eq!((windows.message, windows.action), (mac.message, mac.action));
+        }
     }
 
     #[test]
     fn on_linux_the_toast_copies_the_allowed_browsers_command() {
-        let toast = pairing_toast_on(Platform::Linux, 5, false);
+        let toast = pairing_toast_on(PlatformProfile::for_os(Platform::Linux), 5, false);
         let action = toast.action.clone().expect("an action");
         assert_eq!(
             toast_buttons(&action),
@@ -540,9 +570,10 @@ mod tests {
         );
         assert_eq!(title_lines(&toast), Some(1));
         assert_eq!(toast.expires_at, None, "sticky");
-        assert!(toast.message.starts_with(PAIRING_TITLE));
-        assert!(toast.message.contains(LINUX_ALLOWED_BROWSERS));
-        assert!(!toast.message.contains("Applications folder"));
+        assert_eq!(
+            toast.message,
+            "Connect to the 1Password app\nThe 1Password app unlocks its extension only in browsers it trusts. Until it trusts Ardia, the extension locks itself on its own timer. On Linux, 1Password trusts a browser once its name, ardia, is in /etc/1password/custom_allowed_browsers. Copy the command, run it in a terminal, then quit and reopen 1Password."
+        );
     }
 
     #[test]
@@ -645,13 +676,8 @@ mod tests {
 
     #[cfg(unix)]
     fn make_fifo(path: &Path) {
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(path)
-                .status()
-                .expect("mkfifo runs")
-                .success()
-        );
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).expect("a path");
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
     }
 
     #[cfg(unix)]
@@ -922,6 +948,45 @@ mod tests {
         std::fs::create_dir(&file).expect("dir");
         chmod(&file, 0o755);
         assert_eq!(read_allowed_browsers(&dir, false), None, "a folder");
+    }
+
+    fn told_saves_of(app: &AppCoordinator) -> ToldSaves {
+        app.with_told(|told| told.saves)
+    }
+
+    #[test]
+    fn remembering_a_told_profile_writes_off_the_calling_thread_and_settles() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (app, _engine) = crate::coordinator::tests::unstarted_app_with(
+            "told-off-thread",
+            crate::CoordinatorConfig {
+                data_dir: Some(dir.path().to_path_buf()),
+                ..crate::CoordinatorConfig::default()
+            },
+        );
+        app.mark_told("Default");
+        app.mark_told("Work");
+        let first = told_saves_of(&app);
+        assert_eq!(
+            first.writing(),
+            Some(1),
+            "the first save is still in flight when mark_told returns"
+        );
+        assert_eq!(first.latest(), 2);
+        assert_eq!(first.saved(), 0);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while told_saves_of(&app).unsaved() {
+            assert!(Instant::now() < deadline, "the told file settles");
+            app.pump();
+            std::thread::yield_now();
+        }
+        let settled = told_saves_of(&app);
+        assert_eq!(settled.writing(), None);
+        assert_eq!(settled.saved(), 2);
+        assert_eq!(
+            read_told(Some(dir.path())),
+            Told::from(["Default".to_owned(), "Work".to_owned()])
+        );
     }
 
     #[test]

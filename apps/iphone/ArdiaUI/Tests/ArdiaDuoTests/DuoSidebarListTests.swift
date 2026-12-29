@@ -11,6 +11,7 @@ nonisolated private final class ScopedOmnibox: OmniboxServices, SpaceIdleSource 
   func resolve(_ text: String) -> String { base.resolve(text) }
   func currentEngine() -> OmniboxEngine { base.currentEngine() }
   func remoteRequest(_ query: String) -> String? { base.remoteRequest(query) }
+  func remoteAnswered(_ request: String, status: Int) { base.remoteAnswered(request, status: status) }
   func parseRemote(_ body: Data) -> OmniboxRemote { base.parseRemote(body) }
   func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(CoreError) -> OmniboxResult { try await base.suggest(query, options: options) }
   func forgetSearch(_ query: String) async throws(CoreError) { try await base.forgetSearch(query) }
@@ -35,6 +36,16 @@ struct DuoSidebarListTests {
     #expect(DuoSidebarList.incognito(chosen: nil, selected: nil, fallback: true))
     #expect(DuoSidebarList.incognito(chosen: true, selected: tab("a", isPrivate: false), fallback: false))
     #expect(!DuoSidebarList.incognito(chosen: false, selected: tab("a", isPrivate: true), fallback: true))
+  }
+
+  @Test func `the sidebar's reset leaves the mode to the model, which knows when a search is open`() throws {
+    let sidebar = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/ArdiaDuo/Views/DuoSidebar.swift").standardizedFileURL
+    let text = try String(contentsOf: sidebar, encoding: .utf8)
+    let start = try #require(text.range(of: "func resetIncognito() {"))
+    let end = try #require(text.range(of: "\n  }\n", range: start.upperBound..<text.endIndex))
+    let body = text[start.upperBound..<end.lowerBound]
+    #expect(body.contains("model.followMode(of:"))
+    #expect(!body.contains("isIncognito"))
   }
 
   @Test func `pins load for the selected Space when the omnibox can scope them`() async {

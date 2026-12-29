@@ -1,4 +1,5 @@
 #import "ArdiaPictureInPictureInternal.h"
+#import "../keyboard_holder.h"
 #import "ACPiPHost.h"
 #import "ACPiPHost.h"
 #import "ACPiPHost.h"
@@ -155,6 +156,20 @@ void InstallDragMonitor() {
                                                       [dragged dragMoved:event];
                                                     }
                                                     return nil;
+                                                  }];
+}
+
+constexpr NSTimeInterval kPagePressLasts = 5;
+
+NSTimeInterval gDocumentPressedAt = -INFINITY;
+
+void InstallDocumentPressMonitor() {
+  static id monitor;
+  if (monitor) return;
+  monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskKeyDown
+                                                  handler:^NSEvent *(NSEvent *event) {
+                                                    NoteDocumentPress(event);
+                                                    return event;
                                                   }];
 }
 
@@ -319,7 +334,7 @@ void ActivateWithOnlyPictureInPicture(ArdiaPiPController *controller, BOOL move)
     ConsumeBackToTabActivation();
     return EndActiveOnlyForPictureInPicture(@"activation refused");
   }
-  [window makeKeyWindow];
+  ardia_keyboard::Give(window);
 }
 
 BOOL ActivateApp(NSString *why) {
@@ -402,6 +417,7 @@ void LookForDocumentWindow(__weak ACPiPSource *weakView, NSUInteger session, ACP
     PreventActivation(found);
     [strongView keepBrowserKeyOnEntry:found];
     InstallZoomMonitor();
+    InstallDocumentPressMonitor();
     [strongView emit:@"pictureInPicture" payload:[stamp onto:@{@"kind" : @"document", @"active" : @YES, @"fullScreenSpaces" : @(JoinsFullScreenSpaces(found)), @"leftApp" : @(strongView.leftAppInPictureInPicture), @"leftTab" : @(!strongView.seenByUser)}]];
   }
   if (!strongView || found || tries >= 19) return;
@@ -410,6 +426,16 @@ void LookForDocumentWindow(__weak ACPiPSource *weakView, NSUInteger session, ACP
   });
 }
 
+}
+
+void NoteDocumentPress(NSEvent *event) {
+  const BOOL shortcut = event.type == NSEventTypeKeyDown && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl));
+  const BOOL inside = event.window && IsChromeDocumentPictureInPicture(event.window) && IsChromeFloatingWindow(event.window);
+  gDocumentPressedAt = inside && !shortcut ? NSProcessInfo.processInfo.systemUptime : -INFINITY;
+}
+
+BOOL DocumentJustPressed() {
+  return NSThread.isMainThread && NSProcessInfo.processInfo.systemUptime - gDocumentPressedAt <= kPagePressLasts;
 }
 
 void VideoEntered(ACPiPSource *view, NSString *host, ACPiPStamp *stamp) {

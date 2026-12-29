@@ -108,7 +108,10 @@ impl Destination {
         urls: Vec<String>,
         more: bool,
     ) -> Result<Value, ControlError> {
-        let search = app.store().snapshot().default_search_engine().url;
+        let state = app.store().snapshot();
+        let search = state
+            .default_search_engine(&state.last_active_profile())
+            .url;
         let mut accepted = Vec::new();
         if app.is_shutting_down() {
             return Err(ControlError::new("failed", QUITTING));
@@ -117,7 +120,7 @@ impl Destination {
         if urls.is_empty() {
             if self.private {
                 self.progress
-                    .open_decided(app, true, None, None, WINDOWS_OPENED)?;
+                    .open_decided(app, true, None, None, &[WINDOWS_OPENED])?;
             } else {
                 app.open_launch_home()?;
             }
@@ -128,7 +131,13 @@ impl Destination {
             };
             let before = self.progress.links;
             self.progress
-                .decide_link(&app.weak(), self.private, url, WINDOWS_OPENED, connection)
+                .decide_link(
+                    &app.weak(),
+                    self.private,
+                    url,
+                    &[WINDOWS_OPENED],
+                    connection,
+                )
                 .await?;
             if self.progress.links > before {
                 accepted.push(index);

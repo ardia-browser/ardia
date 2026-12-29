@@ -2,7 +2,7 @@ use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::{Browser, settle};
+use super::support::{Browser, SteppedClock, settle};
 use crate::host::UiHost as _;
 
 fn open(cx: &mut TestAppContext, style: &str) -> Browser {
@@ -76,6 +76,7 @@ fn assert_even_footer(label: &str, bar: Bounds<Pixels>, controls: [Bounds<Pixels
 
 #[gpui::test]
 fn the_command_bar_footer_is_evenly_inset_with_matching_controls(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     for style in ["glass", "classic"] {
         let browser = open(cx, style);
         show_new_tab_bar(&browser, cx);
@@ -93,5 +94,86 @@ fn the_command_bar_footer_is_evenly_inset_with_matching_controls(cx: &mut TestAp
             .bounds(cx, "command-panel")
             .unwrap_or_else(|| panic!("{label}: the panel is drawn"));
         assert_even_footer(&label, bar, footer_controls(&browser, cx, &label));
+    }
+}
+
+#[gpui::test]
+fn compact_new_tab_collapses_back_to_the_search_field(cx: &mut TestAppContext) {
+    let browser = open(cx, "classic");
+    let pinned = browser.new_tab(cx, "https://pinned.example");
+    browser.set_pin(cx, &pinned, Some(ardia_state::model::TabPin::Row));
+    browser.new_tab(cx, "https://active.example");
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("newTabOpens", "commandBar")
+            .set("newTabCommandBar", "compact"),
+    );
+    browser.keys(cx, "cmd-t");
+    let field_only = browser.drawn(cx, "command-panel");
+    assert!(browser.bounds(cx, "command-field").is_some());
+    assert!(browser.bounds(cx, "command-go").is_none());
+    assert!(browser.bounds(cx, "command-suggestions-viewport").is_none());
+
+    browser.typed(cx, "pinned.example");
+    assert!(browser.bounds(cx, "command-go").is_some());
+    assert!(browser.bounds(cx, "command-suggestions-viewport").is_some());
+    browser.keys(cx, "cmd-a backspace");
+    assert_eq!(browser.drawn(cx, "command-panel"), field_only);
+
+    browser.patch(cx, SettingsPatch::new().set("commandBarShowPinned", true));
+    assert!(browser.bounds(cx, "command-suggestions-viewport").is_some());
+    assert!(browser.bounds(cx, "command-go").is_none());
+    browser.patch(cx, SettingsPatch::new().set("commandBarShowPinned", false));
+    assert_eq!(browser.drawn(cx, "command-panel"), field_only);
+    assert!(browser.bounds(cx, "command-suggestions-viewport").is_none());
+}
+
+#[gpui::test]
+fn compact_new_tab_tracks_the_page_with_either_sidebar_side(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = open(cx, "classic");
+    browser.new_tab(cx, "https://active.example");
+    cx.simulate_window_resize(
+        browser.handle.into(),
+        gpui::size(gpui::px(1380.), gpui::px(850.)),
+    );
+    for (side, docked) in [("left", true), ("right", true), ("right", false)] {
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("newTabOpens", "commandBar")
+                .set("newTabCommandBar", "expanded")
+                .set("sidebarSide", side),
+        );
+        if browser.state().sidebar_shown(browser.window.as_str()) != docked {
+            browser.act(
+                cx,
+                Action::ToggleSidebar {
+                    window: browser.window.clone(),
+                },
+            );
+        }
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
+        browser.redraw(cx);
+        let layout = browser.view(cx, |view| view.chrome_layout().unwrap());
+        assert_eq!(layout.sidebar.is_some(), docked);
+        browser.keys(cx, "cmd-t");
+        let expanded = browser.drawn(cx, "command-panel");
+        let stable = crate::omnibox::frame::centred_frame(layout.card, layout.width);
+        assert_eq!(expanded.left(), crate::scale::px(stable.left));
+        browser.keys(cx, "escape");
+
+        browser.patch(cx, SettingsPatch::new().set("newTabCommandBar", "compact"));
+        browser.keys(cx, "cmd-t");
+        let compact = browser.drawn(cx, "command-panel");
+        let page_center = crate::scale::px(layout.card.x + layout.card.w / 2.);
+        assert!((compact.center().x - page_center).abs() <= gpui::px(0.5));
+        assert_eq!(compact.top(), expanded.top());
+        assert_eq!(compact.size.width, expanded.size.width);
+        browser.typed(cx, "example");
+        let searching = browser.drawn(cx, "command-panel");
+        assert_eq!(searching.origin, compact.origin);
+        browser.keys(cx, "escape");
     }
 }

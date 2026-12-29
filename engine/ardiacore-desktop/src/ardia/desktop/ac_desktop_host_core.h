@@ -3,12 +3,14 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "ardia/desktop/ac_desktop_quit_stall.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/auto_reset.h"
 #include "base/functional/callback.h"
@@ -37,9 +39,30 @@ namespace content {
 class WebContents;
 }
 
+namespace ardiacore {
+
+void ForgetTabShownByHost(content::WebContents* contents);
+
+}
+
 namespace ardia::desktop {
 
 inline constexpr char kDesktopOfferedPrefix[] = "ardiacore:";
+
+class CommittedQuitWatch {
+ public:
+  CommittedQuitWatch();
+  CommittedQuitWatch(const CommittedQuitWatch&) = delete;
+  CommittedQuitWatch& operator=(const CommittedQuitWatch&) = delete;
+  ~CommittedQuitWatch();
+
+  CommittedQuitState Read(bool host_asks_about_downloads) const;
+
+ private:
+  class AnswerCounter;
+  uint64_t answered_ = 0;
+  std::vector<std::unique_ptr<AnswerCounter>> counters_;
+};
 
 struct DesktopOffer {
   base::WeakPtr<content::WebContents> contents;
@@ -169,11 +192,16 @@ class DesktopHostCore {
   bool HandleBrowserCreated(BrowserWindowInterface* browser,
                             TabStripModelObserver* observer);
   void HandleBrowserClosed(BrowserWindowInterface* browser);
+  void ReleaseTabsInApp(
+      TabStripModel* model,
+      base::RepeatingCallback<void(content::WebContents*, const std::string&)>
+          let_go);
   void HandleTabRemoved(
       Browser* browser,
       const TabStripModelChange::Remove& remove,
       base::RepeatingCallback<void(Browser*, const std::string&)> hide_if_shown);
 
+  bool creating_browser() const { return creating_browser_; }
   base::AutoReset<bool> ScopedCreatingTab();
   bool creating_tab() const { return creating_tab_; }
   bool moving_tab() const { return moving_tab_; }
@@ -196,6 +224,8 @@ class DesktopHostCore {
   raw_ptr<content::WebContents> closing_tab_by_host_ = nullptr;
   base::WeakPtrFactory<DesktopHostCore> weak_factory_{this};
 };
+
+void SkipAutomationTabsInTabRestore();
 
 }
 

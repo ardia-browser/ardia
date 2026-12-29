@@ -7,7 +7,9 @@ mod platform;
 #[cfg(windows)]
 mod windows;
 
-pub use platform::{KEEPS_EXECUTE_BITS, NO_FOLLOW, NO_WAIT, mode_of, set_file_mode, set_mode};
+pub use platform::{
+    KEEPS_EXECUTE_BITS, NO_FOLLOW, NO_WAIT, is_runnable_file, mode_of, set_file_mode, set_mode,
+};
 
 pub fn pinned_executable(raw_mode: u64, keeps_execute_bits: bool) -> bool {
     keeps_execute_bits && raw_mode & 0o111 != 0
@@ -34,6 +36,7 @@ pub struct EntryStamp {
     pub writable: bool,
     pub executable: Option<bool>,
     pub stamp: [u64; 9],
+    pub changed_at: Option<std::time::SystemTime>,
 }
 
 impl EntryStamp {

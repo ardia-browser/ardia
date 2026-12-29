@@ -1,5 +1,8 @@
 use super::*;
 
+mod removal;
+pub use removal::*;
+
 pub(super) fn stored_override(profile: &str, host: &str) -> Option<f64> {
     ZOOMS.with(|z| {
         z.borrow()
@@ -38,6 +41,11 @@ fn scope() -> String {
     standardized.to_string()
 }
 
+fn store_uuid(profile: &str) -> Option<Retained<NSUUID>> {
+    let text = uuid_string(&store_identifier(&scope(), profile));
+    NSUUID::initWithUUIDString(NSUUID::alloc(), &NSString::from_str(&text))
+}
+
 pub(super) fn data_store(
     mtm: MainThreadMarker,
     profile: &str,
@@ -56,14 +64,10 @@ pub(super) fn data_store(
         s.borrow_mut()
             .entry(profile.to_owned())
             .or_insert_with(|| {
-                let text = uuid_string(&store_identifier(&scope(), profile));
-                let store =
-                    match NSUUID::initWithUUIDString(NSUUID::alloc(), &NSString::from_str(&text)) {
-                        Some(uuid) => unsafe {
-                            WKWebsiteDataStore::dataStoreForIdentifier(&uuid, mtm)
-                        },
-                        None => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
-                    };
+                let store = match store_uuid(profile) {
+                    Some(uuid) => unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&uuid, mtm) },
+                    None => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
+                };
                 crate::notification_workers::attach_workers(&store, profile);
                 store
             })
@@ -109,6 +113,26 @@ pub(super) fn base_preferences(preferences: &WKPreferences) {
         let pip: bool = msg_send![preferences, respondsToSelector: sel!(_setAllowsPictureInPictureMediaPlayback:)];
         if pip {
             let _: () = msg_send![preferences, _setAllowsPictureInPictureMediaPlayback: true];
+        }
+    }
+    decode_protected_video_in_webkit(preferences);
+}
+
+fn decode_protected_video_in_webkit(preferences: &WKPreferences) {
+    unsafe {
+        let listed: bool = msg_send![WKPreferences::class(), respondsToSelector: sel!(_features)];
+        let settable: bool =
+            msg_send![preferences, respondsToSelector: sel!(_setEnabled:forFeature:)];
+        if !listed || !settable {
+            return;
+        }
+        let name = NSString::from_str("VideoRendererUseDecompressionSessionForProtected");
+        let features: Retained<NSArray<AnyObject>> = msg_send![WKPreferences::class(), _features];
+        for feature in features.iter() {
+            let key: Retained<NSString> = msg_send![&*feature, key];
+            if key.isEqualToString(&name) {
+                let _: () = msg_send![preferences, _setEnabled: true, forFeature: &*feature];
+            }
         }
     }
 }
@@ -208,8 +232,10 @@ pub(super) fn apply_mute(web: &WKWebView, on: bool) {
 pub fn end_private_session(base_profile: &str) {
     let base = private_base(base_profile);
     let ended = PRIVATE.with(|p| p.borrow_mut().remove(base));
-    crate::certs::forget_store(&format!("private@{base}"));
-    crate::content_rules::forget_strict_passes(&format!("private@{base}"));
+    let session = private_lists::session(base);
+    private_lists::clear(base, None);
+    crate::certs::forget_store(&session);
+    crate::content_rules::forget_strict_passes(&session);
     crate::downloads::release_private_hosts(base);
     if let Some(store) = ended {
         remove_store_data(&store, &all_data_types(), None, Box::new(|| {}));
@@ -315,13 +341,16 @@ pub fn clear_browsing_data(
         done: Some(done),
     }));
     let since_ms = since_ms.filter(|ms| ms.is_finite() && *ms > 0.0);
-    if history && !profile.contains('@') {
+    let private = profile.contains('@');
+    if history {
+        private_lists::clear(profile, since_ms);
+    }
+    if history && !private {
         clear_history(profile, since_ms, clear_part(&join));
     }
-    if site_data && !profile.contains('@') {
+    if site_data && !private {
         crate::certs::forget_transport(profile, since_ms.map(|ms| ms / 1000.0), clear_part(&join));
     }
-    let private = profile.contains('@');
     let types = clear_types(&all_data_types(), site_data, cache);
     let store = if private {
         PRIVATE.with(|p| p.borrow().get(private_base(profile)).cloned())

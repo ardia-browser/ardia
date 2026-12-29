@@ -263,6 +263,7 @@ pub fn symbol_image(request: SymbolRequest<'_>) -> Option<Arc<Image>> {
     rendered
 }
 
+#[cfg(test)]
 pub fn symbol_mask(raster: &SymbolRaster<'_>) -> Option<SymbolMask> {
     fitted_symbol_mask(raster, 1.0)
 }
@@ -290,6 +291,7 @@ pub fn warm_from_last_launch(data_dir: &std::path::Path) {
     let _ = std::thread::Builder::new()
         .name("ardia-symbol-warm".into())
         .spawn(move || {
+            ardia_platform::scheduling::ThreadRole::Utility.apply();
             let saved = dir.read(WARM_DOC, WARM_MAX_BYTES).ok().flatten();
             let seeds = saved.as_deref().map(parse_warm_seeds).unwrap_or_default();
             warm_in_launch_order(&seeds, &FIRST_WINDOWS, REST_WAITS_AT_MOST, prerender_masks);

@@ -19,10 +19,6 @@ pub const LITTLE_ARDIA_MIN_SIZE: [f32; 2] = [420.0, 300.0];
 pub const LITTLE_ARDIA_MAX_SHARE: f32 = 0.8;
 pub const LITTLE_ARDIA_BAR_HEIGHT: f32 = 38.0;
 
-pub fn card_inset() -> f32 {
-    crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::CardInset, CARD_INSET)
-}
-
 pub fn window_corner_radius() -> f32 {
     crate::dev_tokens::f32_or(
         crate::dev_tokens::TokenSlot::WindowCornerRadius,
@@ -88,6 +84,7 @@ pub struct PeekFrame {
 pub struct PageFrame {
     pub inset: f32,
     pub radius: f32,
+    pub card_radius: f32,
     pub split_gap: f32,
     pub dock_gap: f32,
     pub peek: PeekFrame,
@@ -109,6 +106,7 @@ impl PageFrame {
         PageFrame {
             inset,
             radius,
+            card_radius: radius,
             split_gap: inset.max(SPLIT_MIN_GAP),
             dock_gap: (inset - sidebar::INSET).max(0.0),
             peek: PeekFrame {
@@ -120,6 +118,25 @@ impl PageFrame {
         }
     }
 
+    pub fn rounding_frameless_cards(self, window_radius: f32) -> Self {
+        if self.inset > 0.0 {
+            return self;
+        }
+        let card_radius = if window_radius > 0.0 {
+            window_radius
+        } else {
+            window_corner_radius()
+        };
+        PageFrame {
+            card_radius,
+            ..self
+        }
+    }
+
+    pub fn rounds_frameless_cards(&self) -> bool {
+        self.card_radius > self.radius
+    }
+
     pub fn docked_card_left(&self, sidebar_width: f32) -> f32 {
         sidebar_width + self.dock_gap
     }
@@ -127,10 +144,6 @@ impl PageFrame {
     pub fn card_left_at(&self, dock_progress: f32, sidebar_width: f32) -> f32 {
         self.inset
             + (self.docked_card_left(sidebar_width) - self.inset) * dock_progress.clamp(0.0, 1.0)
-    }
-
-    pub fn edge_watch_band(&self) -> f32 {
-        PEEK_EDGE_STRIP
     }
 
     pub fn peek_hold_width(&self, sidebar_width: f32) -> f32 {
@@ -279,6 +292,7 @@ pub mod sidebar {
     pub const PINNED_TOP: f32 = 54.0;
     pub const PINNED_TILE_HEIGHT: f32 = 41.0;
     pub const PINNED_TILE_GAP: f32 = 6.0;
+    pub const PINNED_TO_LIST: f32 = 6.0;
     pub const ROW_RADIUS: f32 = 10.0;
     pub const PINNED_TILE_RADIUS: f32 = ROW_RADIUS;
     pub const PINNED_RESTING_HAIRLINE: f32 = 0.5;
@@ -314,6 +328,8 @@ pub mod sidebar {
         pub row_height: f32,
         pub row_gap: f32,
         pub pinned_height: f32,
+        pub pinned_gap: f32,
+        pub pinned_to_list: f32,
     }
 
     impl RowMetrics {
@@ -321,6 +337,8 @@ pub mod sidebar {
             row_height: ROW_HEIGHT,
             row_gap: ROW_GAP,
             pinned_height: PINNED_TILE_HEIGHT,
+            pinned_gap: PINNED_TILE_GAP,
+            pinned_to_list: PINNED_TO_LIST,
         };
 
         pub fn of(minimalism: bool, text_size: super::SidebarTextSize) -> RowMetrics {
@@ -349,6 +367,8 @@ pub mod sidebar {
                     PINNED_TILE_HEIGHT,
                     MINIMALISM_PINNED_TILE_HEIGHT,
                 ),
+                pinned_gap: themed.map_or(PINNED_TILE_GAP, |m| m.pinned_gap),
+                pinned_to_list: themed.map_or(PINNED_TO_LIST, |m| m.pinned_to_list),
             };
             let scale = text_size.scale();
             if scale == 1.0 {
@@ -358,6 +378,7 @@ pub mod sidebar {
                 row_height: (base.row_height * scale).round(),
                 row_gap: (base.row_gap * scale).round(),
                 pinned_height: (base.pinned_height * scale).round(),
+                ..base
             }
         }
     }
@@ -389,6 +410,22 @@ pub mod sidebar {
 
     pub fn pinned_tile_height() -> f32 {
         row_metrics().pinned_height
+    }
+
+    pub fn pinned_tile_gap() -> f32 {
+        row_metrics().pinned_gap
+    }
+
+    pub fn pinned_to_list() -> f32 {
+        row_metrics().pinned_to_list
+    }
+
+    pub fn gap_under_scrolling_pins(pinned_rows: bool) -> f32 {
+        if pinned_rows {
+            pinned_to_list()
+        } else {
+            (pinned_to_list() - PINNED_TO_LIST).max(0.0)
+        }
     }
 
     pub fn group_radius() -> f32 {
@@ -515,7 +552,6 @@ pub mod toolbar {
     pub const ICON_CENTERS: [f32; 4] = REGULAR.icon_centers(true);
     pub const GLYPH: f32 = crate::tokens::icon_button::TOOLBAR.glyph;
     pub const STOP_GLYPH: f32 = 20.0;
-    pub const BREADCRUMB_X: f32 = REGULAR.field_left(true) + crate::tokens::space::M;
     pub const EXTENSION_ICON: f32 = 16.0;
 
     pub const fn row(compact: bool) -> &'static ToolbarRow {
@@ -537,28 +573,6 @@ pub mod toolbar {
             ),
             ..stock
         }
-    }
-
-    pub fn live_row(compact: bool) -> ToolbarRow {
-        use crate::dev_tokens::{TokenSlot, f32_or};
-        let stock = themed_row(compact);
-        let slot = if compact {
-            TokenSlot::ToolbarCompactHeight
-        } else {
-            TokenSlot::ToolbarRegularHeight
-        };
-        ToolbarRow {
-            height: f32_or(slot, stock.height),
-            ..stock
-        }
-    }
-
-    pub fn regular_height() -> f32 {
-        live_row(false).height
-    }
-
-    pub fn compact_height() -> f32 {
-        live_row(true).height
     }
 
     pub fn compact_lift(row: &ToolbarRow) -> f32 {
@@ -591,18 +605,6 @@ pub mod panel {
     pub const SEPARATOR_GAP: f32 = 5.0;
     pub const POPOVER_MARGIN: f32 = 8.0;
     pub const NATIVE_POINTER_CLEARANCE: f32 = 48.0;
-
-    pub fn inset() -> f32 {
-        crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::PanelInset, INSET)
-    }
-
-    pub fn radius() -> f32 {
-        crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::PanelRadius, RADIUS)
-    }
-
-    pub fn row_height() -> f32 {
-        crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::PanelRowHeight, ROW_HEIGHT)
-    }
 }
 
 pub mod command_bar {
@@ -616,22 +618,8 @@ pub mod command_bar {
 pub mod tab_strip {
     pub const CARD_TOP: f32 = 42.0;
     pub const ITEM_HEIGHT: f32 = 32.0;
-    pub const TAB_MIN_WITH_FAVICON: f32 = 32.0;
-    pub const TAB_MIN_SHARED_FAVICON: f32 = 64.0;
-    pub const TAB_MIN_SELECTED: f32 = 128.0;
     pub const EDGE_FADE: f32 = 88.0;
     pub const GROUP_GAP: f32 = 8.0;
-
-    pub fn card_top() -> f32 {
-        crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::TabStripCardTop, CARD_TOP)
-    }
-
-    pub fn item_height() -> f32 {
-        crate::dev_tokens::f32_or(
-            crate::dev_tokens::TokenSlot::TabStripItemHeight,
-            ITEM_HEIGHT,
-        )
-    }
 }
 
 pub mod split_target {
@@ -763,6 +751,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_frameless_window_rounds_its_cards_apart_from_the_page() {
+        for frame in PAGE_FRAME_MIN..=PAGE_FRAME_MAX {
+            let square = PageFrame::concentric(f32::from(frame), 26.0);
+            assert_eq!(square.card_radius, square.radius, "frame {frame}");
+            assert!(!square.rounds_frameless_cards(), "frame {frame}");
+            let asked = square.rounding_frameless_cards(26.0);
+            if frame > 0 {
+                assert_eq!(asked, square, "frame {frame}");
+            } else {
+                assert!(asked.rounds_frameless_cards());
+                assert_eq!((asked.radius, asked.card_radius), (0.0, 26.0));
+            }
+        }
+        let square_window = PageFrame::concentric(0.0, 0.0).rounding_frameless_cards(0.0);
+        assert_eq!(square_window.card_radius, DEFAULT_WINDOW_CORNER_RADIUS);
+    }
+
+    #[test]
     fn peek_and_split_gaps_never_collapse() {
         let zero = PageFrame::default_window(0.0);
         assert_eq!(
@@ -778,8 +784,6 @@ mod tests {
             PageFrame::default_window(9.0).docked_card_left(190.0),
             190.0
         );
-        assert_eq!(PageFrame::default_window(4.0).edge_watch_band(), 3.0);
-        assert_eq!(PageFrame::default_window(12.0).edge_watch_band(), 3.0);
         assert_eq!(PageFrame::default_window(9.0).peek_hold_width(190.0), 239.0);
     }
 
@@ -788,8 +792,8 @@ mod tests {
         use super::sidebar::RowMetrics;
         let themed = Some(crate::theme_look::LookMetrics {
             row_height: 30.0,
-            row_gap: 3.0,
-            pinned_height: 41.0,
+            pinned_gap: 10.0,
+            ..crate::theme_look::LookMetrics::STOCK
         });
         let plain = RowMetrics::of_with(themed, false, SidebarTextSize::DEFAULT);
         assert_eq!((plain.row_height, plain.row_gap), (30.0, 3.0));
@@ -801,6 +805,9 @@ mod tests {
         );
         let larger = RowMetrics::of_with(themed, false, SidebarTextSize::LARGER);
         assert_eq!(larger.row_height, (30.0_f32 * 17.0 / 13.0).round());
+        for metrics in [plain, minimal, larger] {
+            assert_eq!((metrics.pinned_gap, metrics.pinned_to_list), (10.0, 6.0));
+        }
     }
 
     #[test]

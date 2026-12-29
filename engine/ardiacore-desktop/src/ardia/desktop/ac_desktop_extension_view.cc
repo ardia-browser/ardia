@@ -1,10 +1,14 @@
 #include "ardia/desktop/ac_desktop_extension_view.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <tuple>
 #include <utility>
 
+#include "ardia/desktop/ac_desktop_extension_requests.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/extensions/extension_view_host.h"
 #include "chrome/browser/extensions/extension_view_host_factory.h"
@@ -16,7 +20,10 @@
 #include "extensions/browser/extension_util.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -38,6 +45,20 @@ constexpr gfx::Size kStartingSize(kPopupMinWidth, kPopupMinHeight);
 
 }
 
+base::DictValue PreferredSizeEvent(const std::string& key,
+                                   const gfx::Size& size,
+                                   float content_scale) {
+  base::DictValue event;
+  event.Set("event", "preferredSize");
+  event.Set("key", key);
+  event.Set("width", size.width());
+  event.Set("height", size.height());
+  if (std::isfinite(content_scale) && content_scale > 0) {
+    event.Set("scale", static_cast<double>(content_scale));
+  }
+  return event;
+}
+
 DesktopExtensionViewOptions::DesktopExtensionViewOptions() = default;
 DesktopExtensionViewOptions::DesktopExtensionViewOptions(
     DesktopExtensionViewOptions&&) = default;
@@ -52,6 +73,8 @@ std::unique_ptr<DesktopExtensionView> DesktopExtensionView::Open(
     Resized resized,
     base::OnceClosure closed,
     DesktopExtensionViewOptions options) {
+  base::ScopedClosureRunner fail_request(
+      base::BindOnce(&AnswerExtensionPopup, options.popup_request, nullptr));
   if (!browser || browser->IsDeleteScheduled() ||
       !url.SchemeIs(extensions::kExtensionScheme)) {
     return nullptr;
@@ -63,6 +86,11 @@ std::unique_ptr<DesktopExtensionView> DesktopExtensionView::Open(
   if (!extension ||
       (profile->IsOffTheRecord() &&
        !extensions::util::IsIncognitoEnabled(extension->id(), profile))) {
+    return nullptr;
+  }
+  if (options.popup_request != 0 &&
+      !IsExtensionPopupWaiting(options.popup_request, browser,
+                               extension->id())) {
     return nullptr;
   }
   std::unique_ptr<extensions::ExtensionViewHost> host =
@@ -78,6 +106,11 @@ std::unique_ptr<DesktopExtensionView> DesktopExtensionView::Open(
       std::move(host), browser, kind, std::move(resized), std::move(closed),
       std::move(options.before_widget_close)));
   view->BuildWidget(std::move(options.configure_params));
+  view->popup_request_ = options.popup_request;
+  std::ignore = fail_request.Release();
+  CloseExtensionPopupIfTabMoves(
+      options.popup_request, base::BindOnce(&DesktopExtensionView::CloseSoon,
+                                            view->weak_factory_.GetWeakPtr()));
   view->host_->CreateRendererSoon();
   return view;
 }
@@ -110,6 +143,7 @@ DesktopExtensionView::DesktopExtensionView(
 DesktopExtensionView::~DesktopExtensionView() {
   weak_factory_.InvalidateWeakPtrs();
   closed_.Reset();
+  AnswerExtensionPopup(popup_request_, nullptr);
   Observe(nullptr);
   if (web_view_) {
     web_view_->SetWebContents(nullptr);
@@ -171,9 +205,35 @@ void DesktopExtensionView::ShowInactive() {
   }
 }
 
+void DesktopExtensionView::TakenByApp() {
+  taken_by_app_ = true;
+  AnswerPopupRequest();
+}
+
 void DesktopExtensionView::SetMaximumWidth(int width) {
-  const gfx::Size maximum(std::clamp(width, kPopupMinWidth, kPopupMaxWidth),
-                          kPopupMaxHeight);
+  SetMaximumSize(gfx::Size(std::clamp(width, kPopupMinWidth, kPopupMaxWidth),
+                           maximum_size_.height()));
+}
+
+bool DesktopExtensionView::SetMaximumHeight(int height) {
+  if (height <= 0 || kind_ != DesktopExtensionViewKind::kPopup) {
+    return false;
+  }
+  SetMaximumSize(
+      gfx::Size(maximum_size_.width(),
+                std::clamp(height, kPopupMinHeight, kPopupMaxHeight)));
+  return true;
+}
+
+void DesktopExtensionView::SetCornerRadii(const gfx::RoundedCornersF& radii) {
+  if (!web_view_ || radii == corner_radii_) {
+    return;
+  }
+  corner_radii_ = radii;
+  web_view_->holder()->SetNativeViewCornerRadii(radii);
+}
+
+void DesktopExtensionView::SetMaximumSize(const gfx::Size& maximum) {
   if (maximum == maximum_size_) {
     return;
   }
@@ -184,6 +244,19 @@ void DesktopExtensionView::SetMaximumWidth(int width) {
   }
 }
 
+float DesktopExtensionView::ContentScale() const {
+  if (content::RenderWidgetHostView* view =
+          contents()->GetRenderWidgetHostView()) {
+    return view->GetDeviceScaleFactor();
+  }
+  display::Screen* screen = display::Screen::Get();
+  gfx::NativeView native = contents()->GetNativeView();
+  if (!screen || !native) {
+    return 0;
+  }
+  return screen->GetDisplayNearestView(native).device_scale_factor();
+}
+
 gfx::NativeView DesktopExtensionView::GetNativeView() {
   return contents()->GetNativeView();
 }
@@ -191,13 +264,35 @@ gfx::NativeView DesktopExtensionView::GetNativeView() {
 void DesktopExtensionView::ResizeDueToAutoResize(
     content::WebContents* web_contents,
     const gfx::Size& new_size) {
-  if (kind_ != DesktopExtensionViewKind::kPopup || new_size == preferred_size_) {
+  if (kind_ != DesktopExtensionViewKind::kPopup ||
+      !report_.Take(new_size.width(), new_size.height(), ContentScale())) {
     return;
   }
-  preferred_size_ = new_size;
   if (resized_) {
     resized_.Run(new_size);
   }
+}
+
+void DesktopExtensionView::RefreshContentScale() {
+  if (kind_ != DesktopExtensionViewKind::kPopup ||
+      !report_.Rescale(ContentScale())) {
+    return;
+  }
+  if (resized_) {
+    resized_.Run(gfx::Size(report_.width(), report_.height()));
+  }
+}
+
+void DesktopExtensionView::OnDisplayMetricsChanged(
+    const display::Display& display,
+    uint32_t changed_metrics) {
+  if (!(changed_metrics &
+        display::DisplayObserver::DISPLAY_METRIC_DEVICE_SCALE_FACTOR)) {
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&DesktopExtensionView::RefreshContentScale,
+                                weak_factory_.GetWeakPtr()));
 }
 
 void DesktopExtensionView::RenderFrameCreated(
@@ -213,7 +308,9 @@ bool DesktopExtensionView::HandleKeyboardEvent(
   return false;
 }
 
-void DesktopExtensionView::OnLoaded() {}
+void DesktopExtensionView::OnLoaded() {
+  AnswerPopupRequest();
+}
 
 void DesktopExtensionView::RenderFrameHostChanged(
     content::RenderFrameHost* old_host,
@@ -272,6 +369,14 @@ void DesktopExtensionView::EnableAutoResize(content::RenderFrameHost* frame) {
   frame->GetView()->EnableAutoResize(kPopupMinimum, maximum_size_);
 }
 
+void DesktopExtensionView::AnswerPopupRequest() {
+  const bool drawn =
+      host_->IsRendererLive() && host_->document_element_available();
+  if (PopupRequestIsOver(host_->has_loaded_once(), drawn, taken_by_app_)) {
+    AnswerExtensionPopup(popup_request_, drawn ? host_.get() : nullptr);
+  }
+}
+
 void DesktopExtensionView::ClosedByChrome(extensions::ExtensionHost* host) {
   CloseSoon();
 }
@@ -280,6 +385,7 @@ void DesktopExtensionView::CloseSoon() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&DesktopExtensionView::CloseNow,
                                 weak_factory_.GetWeakPtr()));
+  AnswerExtensionPopup(popup_request_, nullptr);
 }
 
 void DesktopExtensionView::CloseNow() {

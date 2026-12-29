@@ -141,8 +141,10 @@ pub(super) fn shoot_the_control_pill() {
                     caller: Some(ardia_ui::window::page_overlays::ControlCaller {
                         name: "Claude Code".into(),
                         app: None,
+                        title: None,
                     }),
                     hidden: false,
+                    off: false,
                 });
             });
         });

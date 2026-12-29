@@ -1,6 +1,5 @@
 package com.ardia.blocking
 
-
 enum class RequestType(internal val bit: Int) {
     DOCUMENT(1),
     SUBDOCUMENT(2),
@@ -112,6 +111,11 @@ object FilterParser {
         "not", "nth-child", "nth-of-type", "nth-last-child", "nth-last-of-type", "first-child", "last-child", "only-child",
         "first-of-type", "last-of-type", "only-of-type", "empty", "root", "is", "where", "has", "link", "visited", "checked",
     )
+    private val otherOptions = setOf(
+        "third-party", "3p", "first-party", "1p", "match-case", "important", "all", "redirect", "empty", "mp4", "document", "doc",
+        "elemhide", "ehide", "generichide", "ghide", "domain", "from", "badfilter",
+    )
+    private val optionStart = Regex("""(?<!\\)\$(?:_+,)*~?([A-Za-z0-9-]+)[,=]""")
     private const val HOST_STOPS = "^/*|?:$"
 
     internal const val MAX_LINE_LENGTH = 16_384
@@ -278,9 +282,12 @@ object FilterParser {
             return true
         }
 
-        fun build() = ParsedFilterList(
-            id, converted, skipped, network, cosmetic, badfilters, documentAllows, elemhideAllows, genericHideAllows, reasons, units, chars, scriptlets, regexOverBudget,
-        )
+        fun build(): ParsedFilterList {
+            for (rule in Preparser.listFixes(id, seenNetwork)) line(rule, 0, rule.length)
+            return ParsedFilterList(
+                id, converted, skipped, network, cosmetic, badfilters, documentAllows, elemhideAllows, genericHideAllows, reasons, units, chars, scriptlets, regexOverBudget,
+            )
+        }
     }
 
     internal fun hostsFileDomain(line: String): String? {
@@ -360,6 +367,7 @@ object FilterParser {
         }
         val isRegexBody = body.length > 2 && body.startsWith("/") && body.endsWith("/")
         if (!isRegexBody && body.any { it == ' ' || it == '\t' || it == '$' }) return skip(SkipReason.UNSUPPORTED_PATTERN)
+        if (isRegexBody && holdsOptions(body)) return skip(SkipReason.UNSUPPORTED_OPTION)
         if ("badfilter" in options) return NetworkParse.Badfilter(filterKey(isException, body, options.filter { it != "badfilter" }))
         val key = filterKey(isException, body, options)
 
@@ -500,6 +508,11 @@ object FilterParser {
 
     private fun filterKey(isException: Boolean, pattern: String, options: List<String>): String =
         (if (isException) "@@" else "") + pattern + if (options.isEmpty()) "" else "$" + options.joinToString(",")
+
+    private fun holdsOptions(body: String): Boolean = optionStart.findAll(body).any { match ->
+        val name = match.groupValues[1].lowercase()
+        name in skippedOptions || name in otherOptions || resourceType(name) != null
+    }
 
     private fun isOptionChar(char: Char): Boolean =
         char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || ",=|~._-*".indexOf(char) >= 0

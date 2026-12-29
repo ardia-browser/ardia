@@ -34,8 +34,10 @@ const MIGRATIONS: &[&[&str]] = &[&[
 ]];
 
 const COMPATIBLE: &[&str] = &[
+    "CREATE TEMP TABLE IF NOT EXISTS removed_downloads (id TEXT PRIMARY KEY) STRICT",
     "CREATE INDEX IF NOT EXISTS visits_url_visited ON visits(url, visited_ms)",
     "DROP INDEX IF EXISTS visits_url",
+    "CREATE INDEX IF NOT EXISTS bookmarks_parent_id ON bookmarks(parent_id)",
     "CREATE TABLE IF NOT EXISTS received_tabs (id INTEGER PRIMARY KEY, receipt TEXT NOT NULL UNIQUE) STRICT",
     "CREATE TRIGGER IF NOT EXISTS received_tab_insert AFTER INSERT ON tabs \
      WHEN NEW.origin = 'sent' AND NEW.received_key IS NOT NULL BEGIN \

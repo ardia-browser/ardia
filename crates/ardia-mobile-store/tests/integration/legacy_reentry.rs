@@ -392,6 +392,52 @@ fn an_interrupted_recovery_resumes_from_its_checkpoint_with_the_same_floor() {
     assert_eq!(family(legacy.path()), before);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_settled_share_list_that_cannot_be_read_is_kept_and_merged_on_the_next_import() {
+    use ardia_mobile_store::StoreError;
+    use std::os::unix::fs::PermissionsExt;
+    const OLD_SHARE: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    let data = tempfile::tempdir().unwrap();
+    let legacy = tempfile::tempdir().unwrap();
+    let source = legacy.path().join("browser.db");
+    expo_profile(&source);
+    imported_then_closed(data.path(), &source);
+    let list = data.path().join(SETTLED_SHARES);
+    let before = serde_json::to_vec(&[OLD_SHARE]).unwrap();
+    fs::write(&list, &before).unwrap();
+    expo_tab(
+        &Connection::open(&source).unwrap(),
+        "SHARE-NEW",
+        LATER,
+        None,
+        Some(&format!("share-{NEW_SHARE}")),
+    );
+    let store = open_store(data.path());
+    fs::set_permissions(&list, fs::Permissions::from_mode(0o000)).unwrap();
+    let locked = store.import_legacy(&source, 200);
+    fs::set_permissions(&list, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read(&list).unwrap(), before);
+    assert_eq!(locked, Err(StoreError::ProtectedDataUnavailable));
+    assert!(matches!(
+        store.import_legacy(&source, 300).unwrap(),
+        ImportOutcome::Imported(_)
+    ));
+    let settled: Vec<String> = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    assert_eq!(
+        settled,
+        [OLD_SHARE.to_owned(), NEW_SHARE.to_ascii_lowercase()]
+    );
+    assert_eq!(
+        tab_ids(data.path()),
+        ["ARCH-1", "OLD-1", "OLD-2", "SHARE-NEW"]
+    );
+    assert_eq!(
+        store.import_legacy(&source, 400).unwrap(),
+        ImportOutcome::AlreadyImported
+    );
+}
+
 #[test]
 fn a_rollback_to_a_newer_expo_schema_keeps_the_native_browser_running() {
     let data = tempfile::tempdir().unwrap();
@@ -548,4 +594,46 @@ fn same_tick_expo_write_with_unchanged_mtime_and_size_is_still_recovered() {
     };
     assert_eq!(report.tabs, 1);
     assert!(tab_ids(data.path()).iter().any(|id| id == "SAME-TICK"));
+}
+
+#[test]
+fn a_same_tick_commit_in_a_reused_wal_is_recovered() {
+    let data = tempfile::tempdir().unwrap();
+    let legacy = tempfile::tempdir().unwrap();
+    let source = legacy.path().join("browser.db");
+    let wal = legacy.path().join("browser.db-wal");
+    expo_profile(&source);
+    let expo = Connection::open(&source).unwrap();
+    expo.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;")
+        .unwrap();
+    for n in 0..8 {
+        expo_visit(&expo, "https://first.example/", 20 + n);
+    }
+    expo.execute_batch("PRAGMA wal_checkpoint(RESTART)")
+        .unwrap();
+    expo_visit(&expo, "https://second.example/", 40);
+    let before = fs::read(&wal).unwrap();
+    let mtime = fs::metadata(&wal).unwrap().modified().unwrap();
+    imported_then_closed(data.path(), &source);
+    expo_tab(&expo, "WAL-TAB", LATER, None, None);
+    fs::File::options()
+        .write(true)
+        .open(&wal)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    let after = fs::read(&wal).unwrap();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before.get(..32), after.get(..32));
+    assert_ne!(before, after);
+    let store = open_store(data.path());
+    let result = store.import_legacy(&source, 200).unwrap();
+    assert!(
+        tab_ids(data.path()).iter().any(|id| id == "WAL-TAB"),
+        "{result:?}"
+    );
+    assert_eq!(
+        store.import_legacy(&source, 300).unwrap(),
+        ImportOutcome::AlreadyImported
+    );
 }

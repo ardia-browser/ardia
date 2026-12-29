@@ -95,8 +95,8 @@ nonisolated private struct SchemeColorProvider: ShapeStyle, Hashable {
 nonisolated public enum ColorRoles {
   public static let barInk = SchemeColor(light: RGBA(red: 14, green: 15, blue: 16, alpha: 0.9), dark: RGBA(.white, alpha: 0.8))
   public static let barSecondaryInk = SchemeColor(light: RGBA(.black, alpha: 0.5), dark: RGBA(.white, alpha: 0.5))
-  public static let notSecure = SchemeColor(light: RGBA(hex: 0xFF3B30), dark: RGBA(hex: 0xFF453A))
-  public static let formAccent = SchemeColor(light: RGBA(hex: 0x007AFF), dark: RGBA(hex: 0x0A84FF))
+  public static let notSecure = SharedColors.destructive
+  public static let formAccent = SharedColors.formAccent
   public static let warningTile = SchemeColor(RGBA(hex: 0xFFB224))
   public static let warningGlyph = SchemeColor(RGBA(hex: 0x1C1C1E))
   public static let rowIconInk = SchemeColor(light: RGBA(.black, alpha: 0.42), dark: RGBA(.white, alpha: 0.5))
@@ -112,8 +112,6 @@ nonisolated public enum ColorRoles {
   public static let brandAccent = SchemeColor(light: RGBA(hex: 0x0F182C), dark: RGBA(hex: 0xDCCBD8))
   public static let onBrandAccent = SchemeColor(light: RGBA(.white), dark: RGBA(hex: 0x0F182C))
   public static let previewDarkPage = RGBA(RGB(red: 0.11, green: 0.11, blue: 0.11))
-  public static let previewPlaceholderStrong = RGBA(RGB(red: 0.85, green: 0.85, blue: 0.85))
-  public static let previewPlaceholderMuted = RGBA(RGB(red: 0.3, green: 0.3, blue: 0.3))
   public static let classicBarSurface = SchemeColor(light: RGBA(RGB(red: 0.96, green: 0.96, blue: 0.96)), dark: RGBA(RGB(red: 0.17, green: 0.17, blue: 0.17)))
   public static let themePadCenter = RGBA(RGB(red: 0.6, green: 0.6, blue: 0.6))
 }

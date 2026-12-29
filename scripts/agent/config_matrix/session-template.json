@@ -28,6 +28,7 @@
   "extensionSearchEngines": [],
   "searchSuggestions": true,
   "commandBarHistory": true,
+  "commandBarSwitchToTab": true,
   "showSelectionSearch": true,
   "tabLayout": "sidebar",
   "sidebarSide": "left",
@@ -51,6 +52,7 @@
   "peekModifier": "shift",
   "peekLinksToOtherSites": true,
   "newTabLinksOpenIn": "peek",
+  "switchToExistingTab": "off",
   "popupsOpenAsTabs": false,
   "peekButtons": "top",
   "splitLinkModifier": "altShift",
@@ -116,6 +118,7 @@
   "addressBarButtons": "hover",
   "pageFrame": 9,
   "borderlessMode": false,
+  "roundedCorners": false,
   "tabCornerRadius": null,
   "minimalismMode": false,
   "pageFrameZeroInFullScreen": false,
@@ -137,6 +140,7 @@
   "openLinksInLittleArdia": true,
   "littleArdiaOpensNewTabLinks": true,
   "littleArdiaShortcutFromAnyApp": false,
+  "littleArdiaStaysOnTop": true,
   "littleArdiaSize": [
    900,
    640

@@ -3,15 +3,17 @@
 # Cheap static checks for the GPUI app, meant to finish in about a minute on a warm target dir:
 #   1. ast-grep pattern rules (scripts/lint-patterns.sh --test) and the render-reach pass (scripts/lint-render-reach.mjs)
 #   2. cargo clippy on our crates with the workspace lints, --all-targets, -D warnings (third_party is not linted)
-#   3. rustfmt --check on .rs files under crates/ changed since the last run, plus last run's failures (--all-files checks every file)
+#   3. rustfmt --check on .rs files under crates/ and third_party/ changed since the last run, plus last run's failures (--all-files checks every file)
 # Outside CI, on a Mac whose `xcrun -sdk macosx metal` fails, clippy adds `--features <dep>/runtime_shaders` for the crates
 # that build GPUI's Metal shaders (scripts/lib/runtime-shaders.sh, shared with gpui-checks.sh). GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it.
+# On a Mac outside CI, clippy also selects ardia-test-features, so it reuses what a workspace build or gpui-checks.sh compiled.
 # Honours CARGO_TARGET_DIR and CARGO_BUILD_JOBS. Exits 1 when any step fails.
 set -uo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 . "$root/scripts/lib/runtime-shaders.sh"
+. "$root/scripts/lib/rust-format.sh"
 
 clippy=1
 fmt=1
@@ -21,13 +23,13 @@ for arg in "$@"; do
     --no-clippy) clippy=0 ;;
     --no-fmt) fmt=0 ;;
     --all-files) all_files=1 ;;
-    -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) echo "check-fast: unknown option $arg" >&2; exit 2 ;;
   esac
 done
 
 crates=(
-  ardia-theme ardia-state ardia-sync-merge ardia-omnibox ardia-content-rules ardia-engine ardia-ui ardia-app ardia-telemetry ardia-profile ardia-shell ardia-import-readers ardia-fs ardia-platform ardia-sync ardia-webkit
+  ardia-theme ardia-state ardia-sync-merge ardia-omnibox ardia-content-rules ardia-engine ardia-engine-ipc ardia-ui ardia-app ardia-telemetry ardia-profile ardia-shell ardia-import-readers ardia-fs ardia-platform ardia-sync ardia-webkit ardia-storage
   ardia-crypto ardia-ffi ardia-import-core ardia-import-ffi ardia-sync-core ardia-sync-vectors
   ardia-update-core ardia-update-ffi ardia-shell-migration ardia-apple-ffi
 )
@@ -54,40 +56,43 @@ step reach node scripts/lint-render-reach.mjs &
 state_dir="${CARGO_TARGET_DIR:-$root/target}/check-fast"
 mkdir -p "$state_dir"
 fmt_stamp="$state_dir/fmt-stamp"
-fmt_failed="$state_dir/fmt-failed"
+fmt_failed="$state_dir/fmt-failed-names"
 touch "$scratch/fmt-stamp-next"
 
 fmt_check() {
-  local status=0
-  rustfmt --edition 2024 --check "$@" >"$scratch/fmt-output" 2>&1 || status=$?
+  local status=0 failed_files="$scratch/fmt-failed"
+  : >"$failed_files"
+  "$@" >"$scratch/fmt-output" 2>&1 || status=$?
   cat "$scratch/fmt-output"
-  sed -n 's|^Diff in \(.*\):[0-9]*:$|\1|p' "$scratch/fmt-output" | sed "s|^$root/||" | sort -u >"$fmt_failed"
-  mv "$scratch/fmt-stamp-next" "$fmt_stamp"
+  sed -n 's|^Diff in \(.*\):[0-9]*:$|\1|p' "$scratch/fmt-output" | without_root "$(pwd -P)" | tr '\n' '\0' >>"$failed_files"
+  each_once <"$failed_files" >"$fmt_failed"
+  if [ "$status" -eq 0 ] || [ "$all_files" -eq 0 ]; then mv "$scratch/fmt-stamp-next" "$fmt_stamp"; fi
   return $status
 }
 
-if [ "$fmt" -eq 1 ]; then
-  if [ "$all_files" -eq 1 ]; then
-    git ls-files 'crates/*.rs' >"$scratch/fmt-files"
-  else
-    { git diff --name-only HEAD -- 'crates/*.rs'; git ls-files --others --exclude-standard -- 'crates/*.rs'; } | sort -u >"$scratch/fmt-files"
-  fi
-  : >"$scratch/fmt-wanted"
-  while IFS= read -r file; do
-    [ -f "$file" ] || continue
-    if [ "$all_files" -eq 1 ] || [ ! -f "$fmt_stamp" ] || [ "$file" -nt "$fmt_stamp" ]; then
-      echo "$file" >>"$scratch/fmt-wanted"
-    fi
-  done <"$scratch/fmt-files"
-  [ "$all_files" -eq 0 ] && [ -f "$fmt_failed" ] && cat "$fmt_failed" >>"$scratch/fmt-wanted"
-  existing=()
-  while IFS= read -r file; do
-    [ -f "$file" ] && existing+=("$file")
-  done < <(sort -u "$scratch/fmt-wanted")
-  if [ ${#existing[@]} -gt 0 ]; then
-    step fmt fmt_check "${existing[@]}" &
+each_once() {
+  perl -0ne 'print unless $seen{$_}++'
+}
+
+changed_files() {
+  {
+    git diff -z --name-only HEAD -- 'crates/*.rs' 'third_party/*.rs'
+    git ls-files -z --others --exclude-standard -- 'crates/*.rs' 'third_party/*.rs'
+  } | while IFS= read -r -d '' file; do
+    [ "$fmt_stamp" -nt "$file" ] || printf '%s\0' "$file"
+  done
+}
+
+if [ "$fmt" -eq 1 ] && [ "$all_files" -eq 1 ]; then
+  step fmt fmt_check check_format 2024 'crates/*.rs' 'third_party/*.rs' &
+elif [ "$fmt" -eq 1 ]; then
+  [ -f "$fmt_failed" ] || rm -f "$fmt_stamp"
+  { changed_files; [ ! -f "$fmt_failed" ] || cat "$fmt_failed"; } | each_once >"$scratch/fmt-wanted"
+  if [ -s "$scratch/fmt-wanted" ]; then
+    step fmt fmt_check check_files 2024 <"$scratch/fmt-wanted" &
   else
     mv "$scratch/fmt-stamp-next" "$fmt_stamp"
+    : >"$fmt_failed"
     echo "ok   fmt (nothing changed since the last check)" >"$scratch/fmt.status"
   fi
 fi
@@ -96,6 +101,7 @@ if [ "$clippy" -eq 1 ]; then
   packages=()
   selected=()
   for crate in "${crates[@]}"; do [ -d "crates/$crate" ] && packages+=(-p "$crate") && selected+=("$crate"); done
+  if [ "$(uname -s)" = Darwin ] && [ -z "${CI:-}" ]; then packages+=(-p ardia-test-features); fi
   if set_shader_flags ${selected[@]+"${selected[@]}"}; then
     step clippy cargo clippy ${packages[@]+"${packages[@]}"} ${shader_flags[@]+"${shader_flags[@]}"} --no-deps --all-targets --message-format=short -- -D warnings
   else

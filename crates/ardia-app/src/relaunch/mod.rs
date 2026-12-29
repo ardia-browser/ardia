@@ -17,6 +17,14 @@ pub(crate) fn names_data_dir(config: &CoordinatorConfig) -> bool {
     config.scratch || config.data_dir_from_env
 }
 
+fn keeps_data_dir(config: &CoordinatorConfig, keeps_env: bool) -> bool {
+    if keeps_env {
+        names_data_dir(config)
+    } else {
+        config.scratch
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RelaunchFlags(pub(crate) Vec<String>);
 
@@ -53,11 +61,7 @@ impl RelaunchTarget {
         Self::new(
             program,
             config.data_dir.as_deref()?,
-            if ardia_platform::OsKind::current().is_mac() {
-                config.scratch
-            } else {
-                names_data_dir(config)
-            },
+            keeps_data_dir(config, platform::KEEPS_ENV_DATA_DIR),
             config.background,
             &config.relaunch_flags,
         )
@@ -91,32 +95,36 @@ impl RelaunchTarget {
         }
         platform::start(self)
     }
+
+    pub(crate) fn start_at_quit(self) -> std::io::Result<()> {
+        use crate::windows_updates::{START_LIMIT, answer_within};
+        answer_within(START_LIMIT, move |_| self.start())?
+            .unwrap_or_else(|| Err(std::io::ErrorKind::TimedOut.into()))
+    }
 }
 
-pub(crate) fn if_chosen(app: &AppCoordinator) {
+pub(crate) fn chosen(app: &AppCoordinator) -> Option<crate::next_start::Start> {
     let committed = app.quit_relaunches();
     if let Some(update) = take_update(committed) {
-        match update.start() {
-            Ok(()) => ardia_telemetry::counts::count("linux_update_relaunches"),
-            Err(problem) => log::warn!("[updater] couldn't relaunch into the update: {problem}"),
-        }
-        return;
+        return Some(Box::new(move || {
+            if let Err(problem) = update.start_at_quit() {
+                log::warn!("[updater] couldn't relaunch into the update: {problem}");
+            }
+        }));
     }
     if !committed {
-        return;
+        return None;
     }
     let target = app.bridge.lock().relaunch.take();
     let Some(target) = target else {
         log::warn!("no app to relaunch");
-        return;
+        return None;
     };
-    match target.start() {
-        Ok(()) => ardia_telemetry::counts::count("app_relaunch_waiters_started"),
-        Err(problem) => {
-            ardia_telemetry::counts::count("app_relaunch_waiter_failures");
+    Some(Box::new(move || {
+        if let Err(problem) = target.start_at_quit() {
             log::warn!("couldn't start the relaunch: {problem}");
         }
-    }
+    }))
 }
 
 #[cfg(all(test, unix))]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::permissions::PERMISSION_DENY;
 
 define_class!(
         #[unsafe(super(NSObject))]
@@ -25,10 +26,13 @@ define_class!(
 
             #[unsafe(method(webView:didStartProvisionalNavigation:))]
             unsafe fn started(&self, web: &WKWebView, navigation: Option<&WKNavigation>) {
+                self.track_stop(StoppedLoad::started);
                 self.ivars().site_data_navigation.replace(navigation.map(|navigation| navigation.retain()));
-                drop_waiting_for_page_navigation(self, navigation);
+                let by = drop_waiting_for_page_navigation(self, navigation);
+                note_started(self, navigation);
                 provisional_started(self, web);
                 self.queue_navigation();
+                pass_on_held_stop(self, web, navigation, by);
             }
 
             #[unsafe(method(webView:didReceiveServerRedirectForProvisionalNavigation:))]
@@ -40,7 +44,14 @@ define_class!(
 
             #[unsafe(method(webView:didCommitNavigation:))]
             unsafe fn committed(&self, web: &WKWebView, navigation: Option<&WKNavigation>) {
+                with_safety(self, |s| {
+                    s.strict_url = s.pending_block_pages.committed_strict_url(navigation);
+                });
+                note_settled(self, navigation);
+                note_landed(self, web);
+                compare_with_history(self, web, navigation);
                 self.on_commit(web, self.finish_site_data_navigation(navigation));
+                finish_history_step(self);
             }
 
             #[unsafe(method(webView:didFinishNavigation:))]
@@ -61,6 +72,11 @@ define_class!(
                 navigation: Option<&WKNavigation>,
                 error: &NSError,
             ) {
+                self.track_stop(StoppedLoad::settled);
+                note_settled(self, navigation);
+                if let Some(navigation) = navigation {
+                    with_safety(self, |s| s.pending_block_pages.failed(navigation));
+                }
                 if self.finish_site_data_navigation(navigation) {
                     self.emit(WebKitEvent::PendingLoadEnded);
                 }
@@ -79,6 +95,16 @@ define_class!(
 
             #[unsafe(method(webViewWebContentProcessDidTerminate:))]
             unsafe fn terminated(&self, web: &WKWebView) {
+                self.track_stop(StoppedLoad::settled);
+                with_safety(self, |s| s.pending_block_pages.clear());
+                self.ivars().early_stop.borrow_mut().process_gone();
+                self.ivars().history_step.take();
+                self.ivars().lost_step.borrow_mut().ended();
+                self.ivars().lost_step.borrow_mut().landed();
+                let listed = unsafe { web.backForwardList().currentItem() }.is_some();
+                if listed && !self.ivars().first_load.waiting() {
+                    self.ivars().asked_address.take();
+                }
                 reveal_initial_page(web);
                 if let Some(tab) = self.ivars().tab.borrow().as_ref()
                     && let Some(host) = crate::host::current()
@@ -166,14 +192,16 @@ define_class!(
                     });
                 let tab = self.ivars().tab.borrow().clone();
                 let tab_can_go_back = tab
+                    .as_ref()
                     .zip(crate::host::coordinator())
-                    .is_some_and(|(tab,c)|c.can_go_back(&tab));
+                    .is_some_and(|(tab,c)|c.can_go_back(tab));
 crate::context_menu::mac::present(
                     web,
                     menu,
                     element,
                     handler,
                     emit,
+                    tab.as_ref(),
                     tab_can_go_back,
                 );
             }
@@ -232,6 +260,17 @@ crate::context_menu::mac::present(
                     return;
                 }
                 ask_capture(self, origin, vec!["location".into()], handler.copy());
+            }
+
+            #[unsafe(method(_webView:queryPermission:forOrigin:completionHandler:))]
+            fn permission_query(
+                &self,
+                _web: &WKWebView,
+                name: &NSString,
+                origin: &AnyObject,
+                handler: &block2::DynBlock<dyn Fn(isize)>,
+            ) {
+                answer_permission_query(self, name, origin, handler.copy());
             }
 
             #[unsafe(method(_webView:requestDisplayCapturePermissionForOrigin:initiatedByFrame:withSystemAudio:decisionHandler:))]
@@ -304,10 +343,7 @@ crate::context_menu::mac::present(
                             let _: () =
                                 msg_send![&**window, deminiaturize: std::ptr::null::<AnyObject>()];
                         }
-                        let _: () = msg_send![
-                            &**window,
-                            makeKeyAndOrderFront: std::ptr::null::<AnyObject>()
-                        ];
+                        ardia_engine::macos::platform::show_in_front_with_keyboard(ardia_engine::NativeWindowHandle(std::ptr::from_ref(&**window).cast_mut().cast()));
                     }
                 }
                 self.emit(WebKitEvent::ActivateForPictureInPicture { from_other_app });
@@ -331,6 +367,9 @@ crate::context_menu::mac::present(
             fn flush(&self) {
                 self.ivars().queued.set(false);
                 if let Some(web) = self.web() {
+                    if self.ivars().stopped_load.get().owes_stop() {
+                        stop_load(self, &web);
+                    }
                     let mut nav = snapshot(&web);
                     if let Some(color) = self.ivars().reported_theme.borrow().clone() {
                         nav.theme_color = Some(color);
@@ -338,6 +377,16 @@ crate::context_menu::mac::present(
                     adjust_snapshot(self, &mut nav);
                     self.emit(WebKitEvent::Navigation(nav));
                 }
+            }
+
+            #[unsafe(method(ardiaFinishFullscreenRetire))]
+            fn finish_fullscreen_retire(&self) {
+                run_scheduled_fullscreen_retire(self);
+            }
+
+            #[unsafe(method(ardiaFullscreenRetireTimeout))]
+            fn fullscreen_retire_timeout(&self) {
+                run_fullscreen_retire_timeout(self);
             }
 
             #[unsafe(method(ardiaShowNextDialog))]
@@ -381,6 +430,7 @@ crate::context_menu::mac::present(
                 let policy = response_policy(response, |hsts| {
                     with_safety(self, |s| s.pending_hsts = hsts);
                 });
+                note_answer(self, response);
                 handler.call((policy,));
             }
 
@@ -402,6 +452,21 @@ crate::context_menu::mac::present(
                 handler: &block2::DynBlock<dyn Fn(isize, *mut AnyObject)>,
             ) {
                 answer_challenge(self, challenge, handler.copy());
+            }
+
+            #[unsafe(method(_webView:willGoToBackForwardListItem:inPageCache:))]
+            fn heading_for(&self, _web: &AnyObject, entry: &WKBackForwardListItem, kept: Bool) {
+                #[cfg(any(test, feature = "test-hooks"))]
+                super::lost_steps::test_waits::note_event(format!(
+                    "steps to {} (kept by WebKit: {})",
+                    item_url(entry),
+                    kept.as_bool()
+                ));
+                let from = self.web().and_then(|web| shown_entry(&web));
+                let mut lost_step = self.ivars().lost_step.borrow_mut();
+                lost_step.heading_for(entry.retain(), from, kept.as_bool());
+                let mut history_step = self.ivars().history_step.borrow_mut();
+                history_step.heading_for(entry.retain());
             }
 
             #[unsafe(method(_webView:didFindMatches:forString:withMatchIndex:))]

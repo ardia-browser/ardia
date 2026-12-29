@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_ui::popovers::toast::{CAPTURE_SAVE_ACTION, REVEAL_ACTION};
+use jiff::tz::TimeZone;
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
@@ -66,31 +67,18 @@ pub fn capture_file_name(url: &str, at_ms: i64) -> String {
     } else {
         ardia_state::omnibox::url::display_host(&host)
     };
-    let (year, month, day, hour, minute, second) = local_parts(at_ms);
-    format!("Capture {host} {year:04}-{month:02}-{day:02} at {hour:02}.{minute:02}.{second:02}")
+    jiff::tz::reset_system_time_zone_cache();
+    let taken = taken_at(at_ms, TimeZone::system());
+    format!("Capture {host} {taken}")
 }
 
-#[cfg(unix)]
-fn local_parts(at_ms: i64) -> (i32, i32, i32, i32, i32, i32) {
-    let seconds = at_ms.div_euclid(1000) as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let filled = unsafe { libc::localtime_r(&seconds, &mut tm) };
-    if filled.is_null() {
-        return (1970, 1, 1, 0, 0, 0);
-    }
-    (
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec,
-    )
-}
-
-#[cfg(not(unix))]
-fn local_parts(_at_ms: i64) -> (i32, i32, i32, i32, i32, i32) {
-    (1970, 1, 1, 0, 0, 0)
+fn taken_at(at_ms: i64, zone: TimeZone) -> String {
+    jiff::Timestamp::from_millisecond(at_ms)
+        .map_or(jiff::ZonedDateTime::UNIX_EPOCH, |at| {
+            at.to_zoned_datetime(zone)
+        })
+        .strftime("%Y-%m-%d at %H.%M.%S")
+        .to_string()
 }
 
 fn safe_base(name: &str) -> String {
@@ -266,6 +254,41 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capture_is_named_for_the_moment_in_its_zone() {
+        let utc = |at_ms| taken_at(at_ms, TimeZone::UTC);
+        assert_eq!(utc(1_797_766_521_123), "2026-12-20 at 11.35.21");
+        assert_eq!(utc(0), "1970-01-01 at 00.00.00");
+        assert_eq!(utc(-1), "1969-12-31 at 23.59.59");
+        let new_york = TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("a POSIX zone");
+        let there = |at_ms| taken_at(at_ms, new_york.clone());
+        assert_eq!(there(1_797_766_521_123), "2026-12-20 at 06.35.21");
+        assert_eq!(there(1_772_953_199_999), "2026-03-08 at 01.59.59");
+        assert_eq!(there(1_772_953_200_000), "2026-03-08 at 03.00.00");
+        assert_eq!(there(1_793_512_799_999), "2026-11-01 at 01.59.59");
+        assert_eq!(there(1_793_512_800_000), "2026-11-01 at 01.00.00");
+    }
+
+    #[test]
+    fn a_moment_out_of_range_is_named_for_the_epoch() {
+        let west = TimeZone::posix("EST5").expect("a POSIX zone");
+        for at_ms in [i64::MIN, i64::MAX] {
+            assert_eq!(taken_at(at_ms, west.clone()), "1970-01-01 at 00.00.00");
+        }
+    }
+
+    #[test]
+    fn this_build_can_look_up_the_system_time_zone() {
+        let zone = TimeZone::try_system_with_tz_env(Some(b"America/New_York"))
+            .expect("jiff is built with the system zone and a zone database");
+        assert_eq!(taken_at(1_797_766_521_123, zone), "2026-12-20 at 06.35.21");
+        let native = TimeZone::try_system_with_tz_env(None);
+        assert!(
+            native.is_ok(),
+            "this computer's own zone is found without TZ: {native:?}"
+        );
+    }
 
     fn kept(url: &str) -> KeptCapture {
         KeptCapture {

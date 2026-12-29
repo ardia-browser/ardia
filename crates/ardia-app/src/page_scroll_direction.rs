@@ -1,4 +1,6 @@
 use ardia_engine::EngineTabId;
+use ardia_state::TabId;
+use ardia_ui::host::UiHost;
 
 use crate::coordinator::AppCoordinator;
 
@@ -14,12 +16,56 @@ pub fn tells_every_page(told: Option<bool>, wanted: bool) -> bool {
 
 pub const ASK: &str = "scrollDirectionAsk";
 
+fn runs_page_script(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| {
+        ["http", "https", "file"]
+            .iter()
+            .any(|known| scheme.eq_ignore_ascii_case(known))
+    })
+}
+
 impl AppCoordinator {
+    pub(crate) fn show_toolbar_unless_page_answers(&self, page: EngineTabId, tab: &TabId) {
+        let answers = self
+            .engine()
+            .and_then(|engine| engine.tab_info(page).ok())
+            .is_some_and(|info| runs_page_script(&info.committed_url));
+        if !answers {
+            self.reveal_toolbar(tab);
+        }
+    }
+
+    pub(crate) fn show_toolbar_over_load_error(&self, page: EngineTabId) {
+        if let Some(tab) = self.state_tab(page) {
+            self.reveal_toolbar(&tab);
+        }
+    }
+
     fn hides_toolbar_while_scrolling(&self) -> bool {
         self.store()
             .snapshot()
             .settings
             .hide_toolbar_while_scrolling
+    }
+
+    pub(crate) fn note_scroll_direction(&self, tab: &TabId, told: &serde_json::Value) {
+        let Some(state) = told.get("state").and_then(serde_json::Value::as_str) else {
+            return;
+        };
+        let hidden = state == "down" && self.hides_toolbar_while_scrolling();
+        let was_hidden = std::mem::replace(
+            &mut self.bridge.lock().runtime_mut(tab).scrolled_down,
+            hidden,
+        );
+        if hidden == was_hidden {
+            return;
+        }
+        if hidden {
+            crate::telemetry_events::note_toolbar_hidden(tab.as_str());
+        } else {
+            crate::telemetry_events::note_toolbar_shown(tab.as_str());
+        }
+        self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
     }
 
     fn switch_page_scroll_direction(&self, tab: EngineTabId, on: bool) {
@@ -67,7 +113,7 @@ impl AppCoordinator {
 
 #[cfg(test)]
 mod tests {
-    use ardia_engine::{EngineEvent, PageMessage};
+    use ardia_engine::{BrowserEngine, EngineEvent, PageMessage};
     use ardia_state::actions::Action;
     use ardia_state::settings::SettingsPatch;
 
@@ -177,6 +223,63 @@ mod tests {
         assert!(world.app.bridge.lock().runtime(&tab).scrolled_down);
     }
 
+    fn shrink_toolbar(world: &World, page: EngineTabId) {
+        page_says(world, page, "scroll", "{\"state\":\"down\"}", true);
+    }
+
+    fn open(world: &World, page: EngineTabId, url: &str) {
+        world.engine.load_url(page, url, true).unwrap();
+        world.pump();
+    }
+
+    #[test]
+    fn a_page_opened_over_a_shrunk_toolbar_decides_when_it_can_say_where_it_starts() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(1);
+        let front = world.engine_tab(&world.front);
+        let hidden = world.engine_tab(&world.hidden[0]);
+        let shrunk = |tab| world.app.bridge.lock().runtime(tab).scrolled_down;
+        hide_toolbar(&world, true);
+        shrink_toolbar(&world, front);
+        shrink_toolbar(&world, hidden);
+
+        open(&world, front, "https://next.example/");
+        assert!(shrunk(&world.front));
+        page_says(&world, front, "scroll", "{\"state\":\"top\"}", true);
+        assert!(!shrunk(&world.front));
+
+        shrink_toolbar(&world, front);
+        open(&world, front, "data:text/html,plain");
+        assert!(!shrunk(&world.front));
+
+        shrink_toolbar(&world, front);
+        world.engine.emit(EngineEvent::LoadFailed {
+            tab: front,
+            url: "https://down.example/".into(),
+            code: -105,
+            description: "ERR_NAME_NOT_RESOLVED".into(),
+        });
+        world.pump();
+        assert!(!shrunk(&world.front));
+        assert!(shrunk(&world.hidden[0]));
+    }
+
+    #[test]
+    fn only_web_and_file_pages_run_the_page_script() {
+        for url in ["https://a.test/", "HTTP://a.test/", "file:///tmp/a.html"] {
+            assert!(runs_page_script(url), "{url}");
+        }
+        for url in [
+            "",
+            "about:blank",
+            "chrome://settings/",
+            "data:text/html,a",
+            "httpsx://a",
+        ] {
+            assert!(!runs_page_script(url), "{url}");
+        }
+    }
+
     #[test]
     fn turning_the_setting_off_after_a_launch_with_it_on_reaches_every_page() {
         let _scope = crate::control_scope::ControlScope::isolated();
@@ -228,5 +331,43 @@ mod tests {
         assert!(!tells_every_page(Some(false), false));
         assert_eq!(payload(true), "true");
         assert_eq!(payload(false), "false");
+    }
+
+    #[test]
+    fn a_webkit_page_shrinks_the_toolbar_until_it_scrolls_up_or_another_page_opens() {
+        let world = World::new(1);
+        let tab = &world.front;
+        let shrunk = || world.app.bridge.lock().runtime(tab).scrolled_down;
+        let scroll = |state: &str, main_frame: bool| {
+            world.app.on_webkit_message(
+                tab,
+                crate::webkit::services::PageMessage {
+                    kind: "scroll".into(),
+                    data: serde_json::json!({ "state": state }),
+                    frame: "webkit".into(),
+                    main_frame,
+                    origin: None,
+                    autofill: false,
+                    page_url: None,
+                },
+            );
+        };
+        assert!(crate::webkit::services::OWNED_KINDS.contains(&"scroll"));
+        scroll("down", true);
+        assert!(!shrunk(), "the setting is off");
+        hide_toolbar(&world, true);
+        scroll("down", false);
+        assert!(!shrunk(), "a frame inside the page has no say");
+        scroll("down", true);
+        assert!(shrunk());
+        scroll("up", true);
+        assert!(!shrunk());
+        scroll("down", true);
+        world.app.webkit_services_committed(tab);
+        assert!(!shrunk(), "a new page starts with the whole toolbar");
+        scroll("down", true);
+        hide_toolbar(&world, false);
+        world.pump();
+        assert!(!shrunk(), "turning the setting off shows the toolbar");
     }
 }

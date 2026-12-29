@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use ardia_ui::host_data::{ImportBrowser, ImportBrowserProfile, ImportSidebar};
 use serde_json::Value;
 
+use super::platform::default_places;
 use super::{BROWSERS, BrowserDefinition, Family, Places, Platform, SAFARI_KINDS, arc_folder_of};
 
 pub(crate) fn inside_root(root: &Path, relative: &str) -> Option<PathBuf> {
@@ -190,12 +191,49 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
     out
 }
 
-fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut [ImportBrowserProfile]) {
+const ARC_SIDEBAR_KINDS: [&str; 4] = ["spaces", "pinnedTabs", "tabs", "favorites"];
+
+pub fn only_in_sidebar(profile: &ImportBrowserProfile) -> bool {
+    !profile.kinds.is_empty()
+        && !profile
+            .kinds
+            .iter()
+            .any(|kind| kind != "tabs" && CHROMIUM_FILE_KINDS.contains(&kind.as_str()))
+}
+
+fn sidebar_only_profile(user_data: &Path, id: &str) -> ImportBrowserProfile {
+    use std::path::Component;
+    let mut parts = Path::new(id).components();
+    let one_folder = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
+    let folder = if one_folder { id } else { "Unknown Profile" };
+    ImportBrowserProfile {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        path: user_data.join(folder).to_string_lossy().into_owned(),
+        ..ImportBrowserProfile::default()
+    }
+}
+
+fn sidebar_profile_ids(
+    sidebar: &crate::import_readers::arc_sidebar::ArcSidebar,
+) -> std::collections::BTreeSet<&str> {
+    let spaces = sidebar.spaces.iter().map(|s| s.profile_id.as_str());
+    spaces
+        .chain(sidebar.favorites.keys().map(String::as_str))
+        .collect()
+}
+
+fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut Vec<ImportBrowserProfile>) {
     use crate::import_readers::arc_sidebar;
     let Some(folder) = arc_folder_of(user_data) else {
         return;
     };
     let sidebar = arc_sidebar::load(folder);
+    for id in sidebar.iter().flat_map(sidebar_profile_ids) {
+        if !profiles.iter().any(|p| p.id == id) {
+            profiles.push(sidebar_only_profile(user_data, id));
+        }
+    }
     let names: std::collections::HashMap<String, String> = sidebar
         .as_ref()
         .map(|s| {
@@ -213,7 +251,7 @@ fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut [ImportBrowse
         crate::import_readers::arc_extras::ROUTING_BYTES,
     )
     .and_then(|data| crate::import_readers::arc_extras::routing(&data, &names).ok())
-        && (!routing.rules.is_empty() || routing.skipped > 0 || routing.changes_fallback())
+        && (!routing.rules.is_empty() || !routing.skipped.is_empty() || routing.changes_fallback())
     {
         extras.push("linkRules");
     }
@@ -233,6 +271,13 @@ fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut [ImportBrowse
         }
     }
     let Some(sidebar) = sidebar else {
+        if !crate::import_readers::confirmed_absent(&folder.join(arc_sidebar::SIDEBAR_FILE)) {
+            for profile in profiles {
+                for kind in ARC_SIDEBAR_KINDS {
+                    add_kind(&mut profile.kinds, kind);
+                }
+            }
+        }
         return;
     };
     for profile in profiles {
@@ -353,7 +398,7 @@ pub fn detect_browsers_with(
     home: &Path,
     installed: &dyn Fn(&[&str]) -> bool,
 ) -> Vec<ImportBrowser> {
-    detect_browsers_at(&Places::on(Platform::current(), home), installed)
+    detect_browsers_at(&default_places(home), installed)
 }
 
 pub(super) fn detect_browsers_at(
@@ -361,6 +406,7 @@ pub(super) fn detect_browsers_at(
     installed: &dyn Fn(&[&str]) -> bool,
 ) -> Vec<ImportBrowser> {
     let home = places.home.as_path();
+    let mut listed = std::collections::HashSet::new();
     BROWSERS
         .iter()
         .filter_map(|definition| {
@@ -371,7 +417,16 @@ pub(super) fn detect_browsers_at(
                     }
                     Vec::new()
                 }
-                Family::Firefox => firefox_profiles(definition, &definition.data_dir_in(places)?),
+                Family::Firefox => {
+                    let mut found = firefox_profiles(definition, &definition.data_dir_in(places)?);
+                    found.retain(|profile| {
+                        Path::new(&profile.path)
+                            .canonicalize()
+                            .ok()
+                            .is_none_or(|real| listed.insert(real))
+                    });
+                    found
+                }
                 Family::Chromium | Family::Arc => {
                     let root = definition.data_dir_in(places)?;
                     let mut found = chromium_profiles(definition, &root);
@@ -391,7 +446,7 @@ pub(super) fn detect_browsers_at(
                     profile.tabs_need_key = false;
                 }
             }
-            if definition.id == "dia" {
+            if definition.id == "dia" && places.platform == Platform::Mac {
                 for profile in &mut profiles {
                     if Path::new(&profile.path).join("tabs.db").exists() {
                         profile.dia_sidebar = true;

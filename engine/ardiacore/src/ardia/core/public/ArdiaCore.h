@@ -14,7 +14,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)engineWillShutDown;
 - (void)engineQuitCancelled;
 - (nullable ArdiaCoreWindow*)engineWindowForNewBrowserOfProfile:(ArdiaCoreProfile*)profile
-                                                        type:(NSString*)type;
+                                                        type:(NSString*)type
+                                                       frame:(NSRect)frame;
 - (void)engine:(ArdiaCoreEngine*)engine
     permissionRequest:(NSDictionary<NSString*, id>*)request
                   tab:(ArdiaCoreTab*)tab;
@@ -84,8 +85,6 @@ ARDIACORE_EXPORT
 + (void)cancelDeviceChooser:(int)chooserId;
 + (void)refreshDeviceChooser:(int)chooserId;
 + (void)openDeviceChooserSettings:(int)chooserId;
-- (void)deleteProfile:(ArdiaCoreProfile*)profile
-           completion:(nullable void (^)(BOOL deleted))completion;
 - (void)releaseProfile:(ArdiaCoreProfile*)profile;
 + (void)resolveExternalApp:(NSString*)requestId open:(BOOL)open remember:(BOOL)remember;
 @property(class, readonly) NSArray<NSDictionary*>* testExternalLaunches;
@@ -122,12 +121,6 @@ ARDIACORE_EXPORT
                      marked:(NSMutableIndexSet*)marked;
 @end
 
-@interface ArdiaCoreEngine (Tracing)
-+ (void)beginTracing:(void (^)(BOOL started))completion;
-+ (void)endTracing:(BOOL)keep completion:(void (^)(NSString* _Nullable path))completion;
-@property(class, readonly) BOOL isTracing;
-@end
-
 ARDIACORE_EXPORT
 @interface ArdiaCoreProfile : NSObject
 @property(readonly) NSString* name;
@@ -137,6 +130,7 @@ ARDIACORE_EXPORT
 - (nullable NSString*)loadComponentExtension:(NSString*)path;
 - (void)warmSpareRenderer;
 - (void)holdNavigationsUntilRulesetsOf:(NSString*)extensionId;
+- (BOOL)holdNavigationsUntilRulesetsOf:(NSString*)extensionId renew:(BOOL)renew;
 - (void)releaseNavigationHold:(NSString*)reason;
 - (void)releaseNavigationHoldReady;
 - (void)watchCastRoutes;
@@ -144,9 +138,6 @@ ARDIACORE_EXPORT
 @property BOOL addressesAutofilled;
 @property BOOL cardsAutofilled;
 @property BOOL preloadPages;
-- (void)clearBrowsingData:(NSArray<NSString*>*)types
-                    since:(nullable NSDate*)since
-               completion:(nullable void (^)(void))completion;
 - (void)clearContainer:(NSString*)container
                  types:(NSArray<NSString*>*)types
                sinceMs:(double)sinceMs
@@ -217,7 +208,8 @@ ARDIACORE_EXPORT
                      container:(NSString*)container;
 - (nullable ArdiaCoreTab*)openExtensionView:(NSString*)url
                                  profile:(ArdiaCoreProfile*)profile
-                                    kind:(NSString*)kind;
+                                    kind:(NSString*)kind
+                                 request:(int)request;
 @property(nonatomic, nullable) ArdiaCoreProfile* activeProfile;
 - (void)activateTab:(ArdiaCoreTab*)tab;
 - (NSArray<ArdiaCoreTab*>*)tabsForProfile:(ArdiaCoreProfile*)profile;
@@ -300,6 +292,7 @@ ARDIACORE_EXPORT
 - (void)tabDidChangeDiscarded:(ArdiaCoreTab*)tab;
 - (void)tabBecameUnresponsive:(ArdiaCoreTab*)tab;
 - (void)tabBecameResponsive:(ArdiaCoreTab*)tab;
+- (void)tabDidShowQuestion:(ArdiaCoreTab*)tab;
 - (void)tab:(ArdiaCoreTab*)tab didChangeMediaAccess:(NSDictionary<NSString*, NSNumber*>*)access;
 - (nullable NSArray<NSString*>*)tab:(ArdiaCoreTab*)tab
                   answerFileChooser:(NSDictionary<NSString*, id>*)chooser;
@@ -341,8 +334,10 @@ ARDIACORE_EXPORT
 @property(readonly) BOOL initialDocumentAccessed;
 @property(readonly) BOOL committedInitial;
 - (void)closeNow;
+- (void)closeNowLeavingDocument:(int)agreedDocument;
 @property(readonly) BOOL asksBeforeLeaving;
 - (void)askBeforeLeaving:(void (^)(BOOL leave))answer;
+- (void)endSilentPageForDocument:(int)document;
 @property(nonatomic) BOOL temporary;
 - (void)setTemporarySource:(nullable ArdiaCoreTab*)source;
 - (void)deliverHeldPageMessages;
@@ -358,6 +353,7 @@ ARDIACORE_EXPORT
 - (BOOL)showAutofillSuggestions:(BOOL)passwords;
 @property(readonly, nullable) NSDictionary<NSString*, NSNumber*>* popupFeatures;
 @property(readonly) NSSize preferredSize;
+- (void)setPopupMaxHeight:(NSInteger)height;
 @end
 
 @interface ArdiaCoreTab (Navigation)

@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use ardia_engine::NativeViewHandle;
+use ardia_engine::{NativeViewHandle, ViewToken};
 use ardia_state::TabId;
 use gpui::{
-    App, Corners, FocusHandle, Focusable, Global, Hsla, NativeView, Pixels, Window, WindowId,
+    App, Corners, FocusHandle, Focusable, Global, Hsla, NativeView, NativeViewId, Pixels, Window,
+    WindowId,
 };
 
 use crate::keybindings::RunReservedCommand;
@@ -13,6 +14,7 @@ use crate::keybindings::RunReservedCommand;
 struct Owned {
     window: WindowId,
     view: NativeView,
+    retired_seen: u64,
     corners: Option<Corners<Pixels>>,
     hole: Corners<Pixels>,
 }
@@ -52,7 +54,7 @@ pub fn page_retired(handle: NativeViewHandle) {
     RETIRED_LATEST.store(next, std::sync::atomic::Ordering::Release);
 }
 
-fn retired_since(seen: u64) -> (u64, Vec<usize>) {
+fn retired_since(seen: u64) -> (u64, Vec<(u64, usize)>) {
     let latest = RETIRED_LATEST.load(std::sync::atomic::Ordering::Acquire);
     if latest == seen {
         return (latest, Vec::new());
@@ -61,12 +63,12 @@ fn retired_since(seen: u64) -> (u64, Vec<usize>) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let latest = retired.back().map_or(latest, |(at, _)| *at);
-    let pointers = retired
+    let since = retired
         .iter()
         .filter(|(at, _)| *at > seen)
-        .map(|(_, pointer)| *pointer)
+        .copied()
         .collect();
-    (latest, pointers)
+    (latest, since)
 }
 
 fn key_of(handle: NativeViewHandle) -> usize {
@@ -174,6 +176,27 @@ fn release(pointer: usize, owner: WindowId, cx: &mut App) -> bool {
     false
 }
 
+fn let_go_of_a_reused_address(pointer: usize, cx: &mut App) {
+    let latest = RETIRED_LATEST.load(std::sync::atomic::Ordering::Acquire);
+    let checked = cx
+        .try_global::<NativeOwners>()
+        .and_then(|owners| owners.views.get(&pointer))
+        .is_none_or(|owned| owned.retired_seen == latest);
+    if checked {
+        return;
+    }
+    let views = &mut cx.global_mut::<NativeOwners>().views;
+    let gone = views.get_mut(&pointer).is_some_and(|owned| {
+        let (latest, retired) = retired_since(owned.retired_seen);
+        owned.retired_seen = latest;
+        retired.iter().any(|(_, gone)| *gone == pointer)
+    });
+    if gone {
+        let gone = views.remove(&pointer);
+        drop(gone);
+    }
+}
+
 impl NativeViews {
     pub fn attach(
         &mut self,
@@ -199,6 +222,7 @@ impl NativeViews {
             self.slots.remove(&slot);
             release(previous, me, cx);
         }
+        let_go_of_a_reused_address(pointer, cx);
         let existing = cx
             .try_global::<NativeOwners>()
             .and_then(|owners| owners.views.get(&pointer))
@@ -243,6 +267,7 @@ impl NativeViews {
             Owned {
                 window: me,
                 view: view.clone(),
+                retired_seen: RETIRED_LATEST.load(std::sync::atomic::Ordering::Acquire),
                 corners: None,
                 hole: Corners::default(),
             },
@@ -401,14 +426,23 @@ impl NativeViews {
         if retired.is_empty() {
             return;
         }
-        self.refused.retain(|pointer| !retired.contains(pointer));
+        let attached_here_since = |pointer: usize| {
+            cx.try_global::<NativeOwners>()
+                .and_then(|owners| owners.views.get(&pointer))
+                .filter(|owned| owned.window == owner)
+                .map_or(0, |owned| owned.retired_seen)
+        };
+        let gone: std::collections::HashSet<usize> = retired
+            .into_iter()
+            .filter(|(at, pointer)| *at > attached_here_since(*pointer))
+            .map(|(_, pointer)| pointer)
+            .collect();
+        self.refused.retain(|pointer| !gone.contains(pointer));
         let gone: Vec<usize> = self
             .slots
-            .values()
-            .copied()
-            .filter(|pointer| retired.contains(pointer))
+            .extract_if(|_, pointer| gone.contains(pointer))
+            .map(|(_, pointer)| pointer)
             .collect();
-        self.slots.retain(|_, pointer| !retired.contains(pointer));
         let released = gone
             .iter()
             .filter(|pointer| release(**pointer, owner, cx))
@@ -450,6 +484,11 @@ impl NativeViews {
             .and_then(|owned| owned.corners)
     }
 
+    pub fn page_token(&self, tab: &TabId) -> Option<ViewToken> {
+        let pointer = self.slots.get(&(tab.clone(), false))?;
+        ViewToken::from_raw(*pointer as u64)
+    }
+
     pub fn view_of(&self, tab: &TabId, owner: WindowId, cx: &App) -> Option<NativeView> {
         let pointer = self.slots.get(&(tab.clone(), false))?;
         cx.try_global::<NativeOwners>()?
@@ -457,6 +496,23 @@ impl NativeViews {
             .get(pointer)
             .filter(|owned| owned.window == owner)
             .map(|owned| owned.view.clone())
+    }
+
+    pub fn views_where(
+        &self,
+        owner: WindowId,
+        wanted: impl Fn(&TabId) -> bool,
+        cx: &App,
+    ) -> Vec<(NativeViewId, NativeView)> {
+        self.slots
+            .iter()
+            .filter(|((tab, _), _)| wanted(tab))
+            .filter_map(|((tab, _), pointer)| {
+                let page = self.view_of(tab, owner, cx)?;
+                let owned = cx.try_global::<NativeOwners>()?.views.get(pointer)?;
+                (owned.window == owner).then(|| (page.id(), owned.view.clone()))
+            })
+            .collect()
     }
 
     pub fn owner_of(handle: NativeViewHandle, cx: &App) -> Option<WindowId> {

@@ -31,6 +31,9 @@ class OpenUrlsTests(unittest.TestCase):
     def test_only_plain_web_and_file_links_without_a_chromium_window_switch_go_to_the_shell(self):
         self.run_case('policy')
 
+    def test_a_running_ardia_gets_the_links_that_only_the_app_can_open(self):
+        self.run_case('app-links')
+
     def test_background_instances_and_a_running_ardia_without_a_window_leave_links_to_chromium(self):
         self.run_case('instances')
 
@@ -40,11 +43,16 @@ class OpenUrlsTests(unittest.TestCase):
     def test_a_bare_relaunch_of_a_running_ardia_asks_it_for_a_window(self):
         self.run_case('window')
 
+    def test_incognito_or_new_window_sent_to_a_running_ardia_asks_it_for_that_window_with_its_links(self):
+        self.run_case('switches')
+
     def test_chromium_asks_ardia_before_it_opens_a_launch_url_at_startup_and_for_a_running_process(self):
         patch = (PATCHES / 'chromium-linux-open-urls.patch').read_text()
         self.assertIn('+      deps += [ "//ardia/linux:open_urls" ]', patch)
         self.assertIn('+#include "ardia/linux/ac_linux_launch_urls.h"', patch)
         self.assertEqual(patch.count('ArdiaShellTakesLaunchUrls('), 3)
+        self.assertIn('+    one.AppendArgNative(argument);', patch)
+        self.assertIn('+    urls.push_back(tabs.empty() ? GURL() : tabs.front().url);', patch)
         startup = patch[patch.index('"StartupBrowserCreator::Start"'):]
         self.assertIn('+    return ProcessCmdLineImpl(ardia::LinuxLaunchWithoutUrls(cmd_line), cur_dir,', startup)
         launch = patch[patch.index('     const Profiles& last_opened_profiles) {'):]
@@ -76,20 +84,28 @@ class OpenUrlsTests(unittest.TestCase):
         self.assertIn('launch.has_window = !process_startup && Sink().has_window && Sink().has_window.Run();', take)
         self.assertIn('if (app_library && process_startup) return false;', take)
         self.assertLess(take.index('linux_open_urls::ShellTakesLaunch(launch)'), take.index('Pending().Add('))
-        window = take[take.index('if (app_library && linux_open_urls::ShellOpensWindowFor(launch)) {'):]
-        self.assertLess(window.index('WindowRequested() = true;'), window.index('return true;'))
-        self.assertLess(take.index('ShellOpensWindowFor(launch)'), take.index('linux_open_urls::ShellTakesLaunch(launch)'))
-        self.assertIn('return !Pending().empty() || WindowRequested();', glue)
-        self.assertIn('return std::exchange(WindowRequested(), false);', glue)
+        self.assertIn('if (app_library) window = linux_open_urls::ShellWindowFor(launch);', take)
+        window = take[take.index('if (window) {'):]
+        self.assertLess(window.index('WindowRequests().push_back(std::move(*window));'), window.index('return true;'))
+        self.assertIn('WindowRequests().size() < linux_open_urls::kPendingWindows', window)
+        self.assertLess(take.index('ShellWindowFor(launch)'), take.index('linux_open_urls::ShellTakesLaunch(launch)'))
+        self.assertIn('return !Pending().empty() || !WindowRequests().empty();', glue)
+        self.assertIn('return std::exchange(WindowRequests(), {});', glue)
         app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
         deliver = app_host[app_host.index('  void DeliverOpenUrls() {'):app_host.index('  void TabDestroyed(')]
-        self.assertLess(deliver.index('ardia::TakeLinuxWindowRequest()'), deliver.index('ardia::TakeLinuxOpenUrls()'))
-        self.assertIn('Emit("bridge", base::DictValue().Set("event", "openWindow"));', deliver)
-        self.assertIn('if (!url.is_valid()) return false;', take)
+        self.assertLess(deliver.index('ardia::TakeLinuxWindowRequests()'), deliver.index('ardia::TakeLinuxOpenUrls()'))
+        window = deliver[deliver.index('for (ardia::linux_open_urls::WindowAsk& window : windows) {'):]
+        self.assertIn('payload.Set("event", "openWindow");', window)
+        self.assertIn('payload.Set("private", window.private_window);', window)
+        self.assertIn('payload.Set("activationToken", std::move(window.activation.token));', window)
+        self.assertIn('payload.Set("urls", std::move(window_urls));', window)
+        self.assertIn('read_as.push_back(url.is_valid() ? url.spec() : std::string());', take)
         strip = glue[glue.index('base::CommandLine LinuxLaunchWithoutUrls('):glue.index('bool LinuxOpenUrlsPending(')]
         self.assertIn('base::CommandLine launch(command_line.GetProgram());', strip)
         self.assertIn('for (const auto& [name, value] : command_line.GetSwitches()) launch.AppendSwitchNative(name, value);', strip)
-        self.assertNotIn('GetArgs', glue)
+        self.assertLess(take.index('launch.app = app_library;'), take.index('InLaunchOrder(command_line.GetArgs(), read_as)'))
+        self.assertLess(take.index('InLaunchOrder('), take.index('ShellWindowFor(launch)'))
+        self.assertEqual(glue.count('GetArgs'), 1)
         self.assertNotIn('getenv', glue)
 
     def test_the_host_delivers_to_the_last_active_listening_browser_window_and_advertises_the_event(self):
@@ -120,7 +136,8 @@ class OpenUrlsTests(unittest.TestCase):
         core_target = build[build.index('source_set("open_urls_core") {'):build.index('source_set("hand_off") {')]
         for name in ('ac_linux_open_urls.cc', 'ac_linux_open_urls.h'):
             self.assertIn(f'"{name}"', core_target)
-        self.assertNotIn('deps', core_target)
+        self.assertIn('public_deps = [ "//ardia/desktop:launch_links" ]', core_target)
+        self.assertEqual(core_target.count('deps'), 1)
         self.assertIn('    ":open_urls",', build[build.index('source_set("linux") {'):])
 
 

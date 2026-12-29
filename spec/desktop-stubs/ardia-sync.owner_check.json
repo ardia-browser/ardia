@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-sync/src/owner_check/platform.rs",
+  "stubs": {
+    "evaluate": "desktop-only:linux-asks-through-its-own-reauth"
+  }
+}

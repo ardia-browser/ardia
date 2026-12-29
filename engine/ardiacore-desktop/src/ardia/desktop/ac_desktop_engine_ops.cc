@@ -11,6 +11,7 @@
 #include "ardia/core/ac_content_hooks.h"
 #include "ardia/core/ac_hooks.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_search_engines.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/base64.h"
 #include "base/containers/span.h"
@@ -28,15 +29,18 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "extensions/browser/extension_install_prompt_client.h"
 #include "extensions/browser/install_prompt_data.h"
 #include "extensions/common/extension.h"
+#include "extensions/common/extension_id.h"
 #include "ui/gfx/image/image.h"
 
 namespace ardia::desktop {
@@ -297,6 +301,39 @@ bool HostDesktopExtensionInstallPrompt(
   return true;
 }
 
+DesktopBridgeEventEmitter& SidePanelEmitter() {
+  static base::NoDestructor<DesktopBridgeEventEmitter> emitter;
+  return *emitter;
+}
+
+bool HostDesktopExtensionSidePanel(BrowserWindowInterface* browser,
+                                   content::WebContents* contents,
+                                   const extensions::ExtensionId& extension_id,
+                                   bool open) {
+  if (!SidePanelEmitter()) {
+    return false;
+  }
+  if (tabs::TabInterface* active = !contents && browser
+                                       ? browser->GetActiveTabInterface()
+                                       : nullptr) {
+    contents = active->GetContents();
+  }
+  DesktopTabObserver* observer =
+      contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
+  if (!observer || observer->key().empty()) {
+    return true;
+  }
+  base::DictValue panel;
+  panel.Set("extensionId", extension_id);
+  panel.Set("open", open);
+  base::DictValue event;
+  event.Set("event", "extensionSidePanel");
+  event.Set("key", observer->key());
+  event.Set("panel", std::move(panel));
+  SidePanelEmitter().Run(std::move(event));
+  return true;
+}
+
 }
 
 DesktopEngineOpHooks::DesktopEngineOpHooks() = default;
@@ -335,6 +372,18 @@ void UninstallDesktopExtensionInstallPrompt() {
     entry.reset();
     std::move(done).Run(InstallPayload(InstallResult::ABORTED));
   }
+}
+
+void InstallDesktopExtensionSidePanel(DesktopBridgeEventEmitter emit) {
+  SidePanelEmitter() = std::move(emit);
+  g_ardia_extension_side_panel = &HostDesktopExtensionSidePanel;
+}
+
+void UninstallDesktopExtensionSidePanel() {
+  if (g_ardia_extension_side_panel == &HostDesktopExtensionSidePanel) {
+    g_ardia_extension_side_panel = nullptr;
+  }
+  SidePanelEmitter().Reset();
 }
 
 void ResolveDesktopExtensionInstall(const std::string& request_id,
@@ -384,17 +433,22 @@ std::optional<base::Value> DispatchDesktopEngineOp(
     SetDesktopAutoPictureInPicture(args.FindBool("enabled").value_or(false));
     return base::Value(OkDict());
   }
-  if (op == "setPictureInPictureClosePausesVideo") {
-    const bool pauses = args.FindBool("pauses").value_or(false);
-    if (hooks.set_pip_close_pauses_video) {
-      hooks.set_pip_close_pauses_video.Run(pauses);
-    }
+  if (op == "setPictureInPictureClosePausesVideo" &&
+      hooks.set_pip_close_pauses_video) {
+    hooks.set_pip_close_pauses_video.Run(
+        args.FindBool("pauses").value_or(false));
     return base::Value(OkDict());
   }
   if (op == "resolveExtensionInstall") {
     ResolveDesktopExtensionInstall(StringArg(args, "requestId"),
                                    args.FindBool("accepted").value_or(false));
     return base::Value(OkDict());
+  }
+  if (op == "setDefaultSearchEngine") {
+    const std::optional<std::string> error = SetDesktopDefaultSearchEngine(
+        StringArg(args, "name"), StringArg(args, "keyword"),
+        StringArg(args, "url"));
+    return base::Value(error ? ErrorDict(*error) : OkDict());
   }
   return std::nullopt;
 }

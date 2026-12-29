@@ -1,6 +1,13 @@
+use std::path::{Path, PathBuf};
+
+use ardia_telemetry::native_crash;
 use serde_json::{Map, Value, json};
 
 use super::running_image_uuid;
+
+mod platform;
+
+pub use platform::crash_database;
 
 pub fn crash_owner() -> ardia_telemetry::native_crash::Owner {
     let executable = std::env::current_exe()
@@ -35,7 +42,6 @@ pub fn crash_owner() -> ardia_telemetry::native_crash::Owner {
         executable,
         bundle,
         bundle_id: plist_string(&plist, "CFBundleIdentifier").unwrap_or_default(),
-        version: plist_string(&plist, "CFBundleShortVersionString"),
         executable_uuid: running_image_uuid(),
         helpers,
     }
@@ -49,25 +55,63 @@ pub fn plist_string(plist: &str, key: &str) -> Option<String> {
     Some(rest[open..open + close].trim().to_owned()).filter(|s| !s.is_empty())
 }
 
+fn own_database() -> Option<PathBuf> {
+    let profile = super::coordinator()?.config().crash_profile.clone()?;
+    let dump_location = std::env::var_os("BREAKPAD_DUMP_LOCATION")
+        .filter(|chosen| !chosen.is_empty())
+        .map(PathBuf::from);
+    platform::current_database(&profile, dump_location.as_deref())
+}
+
+pub fn note_this_run(data_dir: &Path) {
+    if let Some(started) = super::process_start_ms() {
+        let ran = native_crash::Ran {
+            version: Some(crate::cli::current_app_version()),
+            build: crate::updater::running_build(),
+        };
+        native_crash::note_run(data_dir, std::process::id(), started, &ran);
+    }
+}
+
+pub fn note_still_running() {
+    if platform::SYSTEM_WRITES_REPORTS
+        && let Some(client) = ardia_telemetry::client()
+        && let Some(started) = super::process_start_ms()
+    {
+        let (pid, now) = (std::process::id(), std::time::SystemTime::now());
+        native_crash::note_still_running(client.data_dir(), pid, started, now);
+    }
+}
+
+pub fn note_when_dumps_can_be_trusted() {
+    if platform::DUMPS_NEED_A_TRUSTED_START
+        && let Some(client) = ardia_telemetry::client()
+    {
+        native_crash::trust_dumps_from_now_on(&client, own_database().as_deref());
+    }
+}
+
 pub fn report_native_crashes() {
+    note_still_running();
+    note_when_dumps_can_be_trusted();
     let Some(client) = ardia_telemetry::client() else {
         return;
     };
-    let Some(dir) = ardia_telemetry::native_crash::reports_dir() else {
+    let consent = crate::counted::token();
+    if !platform::SYSTEM_WRITES_REPORTS {
+        if let Some(database) = own_database() {
+            native_crash::report_new_dumps(&client, &database, consent.as_ref(), &crash_context);
+        }
+        return;
+    }
+    let Some(dir) = native_crash::reports_dir() else {
         return;
     };
     let owner = crash_owner();
     if owner.bundle.is_empty() {
         return;
     }
-    let consent = crate::counted::token();
-    ardia_telemetry::native_crash::report_new(
-        &client,
-        &owner,
-        &dir,
-        consent.as_ref(),
-        &crash_context,
-    );
+    native_crash::report_new(&client, &owner, &dir, consent.as_ref(), &crash_context);
 }
 
 pub fn crash_context(report: &ardia_telemetry::native_crash::Report) -> Map<String, Value> {

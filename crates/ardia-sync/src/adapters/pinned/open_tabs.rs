@@ -1,3 +1,4 @@
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Value, json};
 
-use super::{home_window, main_windows, new_group_id, new_tab_id, pinned_members};
+use super::{home_window, keys_in_use, main_windows, new_group_id, new_tab_id, pinned_members};
 use crate::adapters::{CycleContext, PROFILE_OPEN_TABS};
 use crate::profile_scope;
 
@@ -512,15 +513,6 @@ pub fn adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>>
     })]
 }
 
-fn keys_in_use(s: &BrowserState) -> HashSet<String> {
-    let mut keys: HashSet<String> = s.tabs.keys().map(|k| k.to_string()).collect();
-    keys.extend(s.tabs.values().map(|t| t.pin_key().to_owned()));
-    for park in s.persisted.parked_pins.values() {
-        keys.extend(park.tabs.iter().map(|p| p.id.clone()));
-    }
-    keys
-}
-
 fn forget_closed_pages(
     s: &BrowserState,
     state: &ScopeState,
@@ -713,6 +705,15 @@ impl OpenTabsAdapter {
                 values.insert(format!("{OPEN_TAB}{key}"), tab_json(&value));
             }
         });
+        let outgoing = super::told_pages::hold_told_pages(
+            &self.cx,
+            (&s, &self.profile),
+            (OPEN_TAB, "t"),
+            &mut values,
+            &|k| cx.base(k),
+            &|_| false,
+            cx.now,
+        );
         let mut referenced: HashSet<String> = HashSet::new();
         let reference = |group: Option<String>,
                          referenced: &mut HashSet<String>,
@@ -762,6 +763,7 @@ impl OpenTabsAdapter {
         Extraction::of(values)
             .ignoring(move |k| !deletes(k))
             .on_published(move |keys| {
+                outgoing.sent(&cycle, &profile, keys);
                 ardia_telemetry::counts::add(
                     "sync_open_tabs_published",
                     keys.iter().filter(|k| k.starts_with(OPEN_TAB)).count() as u64,
@@ -856,6 +858,13 @@ impl Adapter for OpenTabsAdapter {
                     return false;
                 }
                 let closed: HashSet<String> = closes(&self.cx, &self.profile).into_iter().collect();
+                if super::claims::joining(records.state()) {
+                    let s = self.cx.host.state();
+                    let missing = orphans(&s, &self.profile, records.state(), &closed);
+                    if !missing.is_empty() {
+                        adopt_matching_tabs(&self.cx, &self.profile, records.state(), &missing);
+                    }
+                }
                 apply_open_tabs(
                     &self.cx,
                     &self.profile,
@@ -874,7 +883,7 @@ fn synced(t: &Tab, v: &OpenTabValue) -> Option<Tab> {
     let mut next = t.clone();
     let mut changed = false;
     if unloaded && t.url != v.u {
-        next.url = v.u.clone();
+        next.replace_synced_url(&v.u);
         next.title = v.t.clone();
         next.page.wake = None;
         changed = true;
@@ -982,7 +991,7 @@ pub fn open_tabs_state(
     Some((next, gone))
 }
 
-fn apply_open_tabs(
+pub(super) fn apply_open_tabs(
     cx: &CycleContext,
     profile: &ProfileId,
     visible: &IndexMap<String, Value>,
@@ -999,14 +1008,16 @@ fn apply_open_tabs(
                     || *next.windows != *s.windows
                     || *next.groups != *s.groups;
                 let folds = super::folds_of(&next, profile, false, OPEN_GROUP, visible);
-                (edited.then_some(next), Some((gone, seen, folds)))
+                let wrote = edited.then(|| (s.clone(), next.clone()));
+                (edited.then_some(next), Some((gone, seen, folds, wrote)))
             }
             None => (None, None),
         }
     });
-    let Some(Some((gone, seen, folds))) = settled else {
+    let Some(Some((gone, seen, folds, wrote))) = settled else {
         return false;
     };
+    super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, wrote);
     super::note_folds(cx, profile, folds);
     with_pages(cx, profile, |pages| pages.seen = seen);
     if !gone.is_empty() {
@@ -1025,20 +1036,13 @@ fn arrange(
     now: i64,
 ) {
     let members = pinned_members(s);
-    let chain_of = |group: Option<&String>| -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut at = group.cloned();
-        while let Some(g) = at {
-            if !group_values.contains_key(&g) || !seen.insert(g.clone()) {
-                break;
-            }
-            at = group_values[&g].p.clone();
-            out.push(g);
-        }
-        out.reverse();
-        out.truncate(ardia_state::groups::MAX_GROUP_DEPTH + 1);
-        out
+    let chain_of = |group| {
+        ardia_state::sync_engine::order::group_chain(
+            group_values,
+            group,
+            |value| value.p.as_deref(),
+            groups::MAX_GROUP_DEPTH,
+        )
     };
     let before: Groups = (*s.groups).clone();
     let mut all: Groups = (*s.groups).clone();
@@ -1092,8 +1096,13 @@ fn arrange(
             .map(|g| (g.pin_key().to_owned(), g.id.clone()))
             .collect();
         let mut wanted: IndexMap<String, Vec<TabId>> = IndexMap::new();
+        let mut roots = HashSet::new();
         for id in &sorted {
-            for key in chain_of(value_of(id).g.as_ref()) {
+            let chain = chain_of(value_of(id).g.as_deref());
+            if let Some(root) = chain.first() {
+                roots.insert(root.clone());
+            }
+            for key in chain {
                 wanted.entry(key).or_default().push(id.clone());
             }
         }
@@ -1159,7 +1168,7 @@ fn arrange(
             let parent = group_values[key]
                 .p
                 .as_ref()
-                .filter(|p| wanted.contains_key(*p))
+                .filter(|p| !roots.contains(key) && wanted.contains_key(*p))
                 .map(|p| id_of_key[p].clone());
             if let Some(g) = all.get_mut(&id)
                 && g.parent_id != parent
@@ -1204,26 +1213,21 @@ pub fn closed_open_tabs(
     if quitting || Arc::ptr_eq(&prev.tabs, &next.tabs) {
         return Vec::new();
     }
-    let members = pinned_members(prev);
-    let cleaned_up = newly_cleaned_up(prev, next);
+    let members = LazyCell::new(|| pinned_members(prev));
+    let cleaned_up = LazyCell::new(|| newly_cleaned_up(prev, next));
     let mut kept_local = 0u64;
-    let families: HashSet<(ProfileId, String)> = next
-        .tabs
-        .values()
-        .map(|t| (t.profile_id.clone(), t.pin_key().to_owned()))
-        .collect();
+    let families: LazyCell<HashSet<(&ProfileId, &str)>, _> = LazyCell::new(|| {
+        next.tabs
+            .values()
+            .map(|t| (&t.profile_id, t.pin_key()))
+            .collect()
+    });
     let mut out = Vec::new();
-    let mut ids: Vec<&TabId> = prev.tabs.keys().collect();
-    ids.extend(next.tabs.keys().filter(|k| !prev.tabs.contains_key(*k)));
-    for id in ids {
-        let was = prev.tabs.get(id);
+    for (id, was) in prev.tabs.iter() {
         let now = next.tabs.get(id);
-        if let (Some(a), Some(b)) = (was, now)
-            && Arc::ptr_eq(a, b)
-        {
+        if now.is_some_and(|now| Arc::ptr_eq(was, now)) {
             continue;
         }
-        let Some(was) = was else { continue };
         if !next
             .profiles
             .get(&was.profile_id)
@@ -1239,7 +1243,7 @@ pub fn closed_open_tabs(
             continue;
         }
         let key = was.pin_key().to_owned();
-        if families.contains(&(was.profile_id.clone(), key.clone())) {
+        if families.contains(&(&was.profile_id, key.as_str())) {
             continue;
         }
         if now.is_none() && cleaned_up.contains(&(was.profile_id.clone(), key.clone())) {
@@ -1273,4 +1277,36 @@ fn newly_cleaned_up(prev: &BrowserState, next: &BrowserState) -> HashSet<(Profil
         .filter(|c| !before.contains(c.id.as_str()))
         .filter_map(|c| Some((c.tab.profile_id.clone(), cleaned_key(c)?)))
         .collect()
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn syncing_a_new_page_drops_the_old_opening_link() {
+        let mut tab = Tab::new(
+            TabId::new("tab"),
+            WindowId::new("window"),
+            ProfileId::default_profile(),
+            "https://a.test/old?q=1",
+            1,
+        );
+        tab.page = TabPage::ASLEEP;
+        tab.opening_link = ardia_state::duplicate_tabs::OpeningLink::query_added(&tab.url);
+        let remote = |url: &str| OpenTabValue {
+            u: url.into(),
+            t: String::new(),
+            pos: String::new(),
+            g: None,
+            a: 2,
+        };
+        let mut same = synced(&tab, &remote("https://a.test/old?q=1#section")).unwrap();
+        assert!(same.matches_open_link("https://a.test/old"));
+        same.live.navigation = Some("https://a.test/pending".into());
+        let changed = synced(&same, &remote("https://a.test/new?q=2")).unwrap();
+        assert!(changed.matches_open_link("https://a.test/new?q=2"));
+        assert!(!changed.matches_open_link("https://a.test/pending"));
+        assert!(!changed.matches_open_link("https://a.test/new"));
+    }
 }

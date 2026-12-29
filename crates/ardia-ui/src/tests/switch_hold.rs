@@ -4,7 +4,7 @@ use gpui::{NativeViewId, TestAppContext};
 
 use super::support::{Browser, InWindow, handle_of};
 use crate::host::UiHost;
-use crate::window::switch_hold::{SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
+use crate::window::switch_hold::{LOST_DRAW_TIMEOUT, SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
 
 fn cold(mark: u64) -> Option<PageFrame> {
     Some(PageFrame {
@@ -193,6 +193,34 @@ fn a_stalled_switch_releases_the_engine_and_restores_input_without_display_ticks
     assert_ne!(visual.window_title(), old_title);
     assert_eq!(cx.hit_test_native_view(window, middle), Some(target));
     assert!(browser.host.take_finished_tab_switches().is_empty());
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_switch_whose_draws_are_all_lost_gives_input_back(cx: &mut TestAppContext) {
+    let (browser, _, second) = two_pages(cx);
+    let target = view_id(&browser, cx, &second);
+    let window = browser.handle.into();
+    let middle = browser.drawn(cx, "page").center();
+    let _ = browser.host.take_finished_tab_switches();
+    browser.host.set_page_frame(second.clone(), cold(21));
+    browser.activate_tab(cx, &second);
+    assert_eq!(cx.hit_test_native_view(window, middle), None);
+
+    cx.set_loses_draws(window, true);
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    elapse_without_frame(cx, SWITCH_HOLD_MAX - SWITCH_ACTIVATE_AFTER);
+    assert_eq!(
+        cx.hit_test_native_view(window, middle),
+        None,
+        "the draw at the limit is lost"
+    );
+    elapse_without_frame(cx, LOST_DRAW_TIMEOUT);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(target));
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        vec![(browser.window.clone(), second)]
+    );
     crate::sidebar::motion_clock::run_freely();
 }
 
@@ -1004,5 +1032,77 @@ fn closing_the_shown_page_onto_a_cold_neighbour_shows_it_at_once(cx: &mut TestAp
         browser.host.take_finished_tab_switches(),
         vec![(browser.window.clone(), second.clone())]
     );
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn the_app_hears_which_pages_are_on_screen_only_once_the_window_shows_them(
+    cx: &mut TestAppContext,
+) {
+    let (browser, first, second) = two_pages(cx);
+    let window = browser.handle.into();
+    let page = |address: usize| handle_of(address).token();
+    let (first_page, second_page) = (page(0x4100_0100), page(0x4100_0200));
+    let show = |cx: &mut TestAppContext| {
+        browser.redraw(cx);
+        cx.simulate_display_frame(window);
+        cx.run_until_parked();
+        browser.host.take_pages_on_screen()
+    };
+    let kept = |cx: &mut TestAppContext| browser.update(cx, |view, _, _| view.drawn_pages.kept());
+    assert_eq!(show(cx), vec![vec![first_page]]);
+    assert_eq!(
+        show(cx),
+        Vec::<Vec<ardia_engine::ViewToken>>::new(),
+        "nothing changed"
+    );
+    let checks_again = || {
+        gpui::take_frame_request_sites()
+            .iter()
+            .any(|site| site.file().ends_with("drawn_pages.rs"))
+    };
+    cx.set_native_view_placements_shown(window, false);
+    checks_again();
+    show(cx);
+    assert!(
+        !checks_again(),
+        "the same pages again leave nothing to wait for, so no frame is asked for"
+    );
+    cx.set_native_view_placements_shown(window, true);
+
+    browser.close_tabs(cx, vec![first]);
+    assert_eq!(browser.active(), second);
+    assert_eq!(
+        browser.host.take_pages_on_screen(),
+        Vec::<Vec<ardia_engine::ViewToken>>::new(),
+        "a frame that isn't shown yet leaves the closed page on screen"
+    );
+    assert_eq!(kept(cx), 1, "so its view stays in the window");
+    cx.set_native_view_placements_shown(window, false);
+    assert_eq!(
+        show(cx),
+        vec![vec![first_page, second_page]],
+        "either page can be on screen until that frame is shown"
+    );
+    assert!(checks_again(), "the closed page waits for that frame");
+    assert_eq!(kept(cx), 1);
+    cx.set_native_view_placements_shown(window, true);
+    assert_eq!(show(cx), vec![vec![second_page]]);
+    assert_eq!(kept(cx), 0, "the window lets go of the closed page");
+
+    let again = Some(handle_of(0x4100_0300));
+    browser.host.set_native_views(second.clone(), again, None);
+    assert_eq!(
+        show(cx),
+        vec![vec![page(0x4100_0300)]],
+        "a new page in the same tab is another page"
+    );
+
+    browser.close_tabs(cx, vec![second]);
+    assert_eq!(kept(cx), 1);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_eq!(kept(cx), 0, "it also lets go when nothing is drawn again");
     crate::sidebar::motion_clock::run_freely();
 }

@@ -8,7 +8,7 @@ pub struct HostedWindow {
     pub view: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum ShellEffect {
     OpenBrowserWindow {
         window: WindowId,
@@ -19,6 +19,9 @@ pub enum ShellEffect {
         window: WindowId,
     },
     FocusWindow {
+        window: WindowId,
+    },
+    FocusWindowBehindWebApp {
         window: WindowId,
     },
     FocusWindowWithToken {
@@ -32,6 +35,9 @@ pub enum ShellEffect {
     },
     OpenUtility(UtilityWindowKind),
     OpenOnboardingPicker,
+    IntroClosed {
+        was_active: bool,
+    },
     UtilityCommand {
         kind: UtilityWindowKind,
         command: String,
@@ -55,9 +61,14 @@ pub enum ShellEffect {
     DismissQuitQuestion {
         attempt: u64,
     },
+    ComeForwardToAsk {
+        window: Option<WindowId>,
+    },
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
+    CopyDiagnostics(String),
+    CopyImage(crate::capture::ImageCopy),
     Quit,
     WindowsRanOut,
     SyntheticInput {
@@ -74,10 +85,16 @@ pub enum ShellEffect {
         window: WindowId,
         generation: u64,
     },
+    InterruptHoverCards {
+        window: WindowId,
+    },
     RunPageShortcut {
         window: WindowId,
         command: String,
         hold: u64,
+        pressed: Vec<String>,
+        is_repeat: bool,
+        key_hold: gpui::KeyHold,
     },
     AskControlPeer {
         question: crate::control_doorbell::Question,
@@ -91,6 +108,10 @@ pub enum ShellEffect {
         id: u64,
         request: crate::path_picker::PathRequest,
     },
+    ChooseFilesToOpen {
+        ask: crate::path_picker::OpenFileAsk,
+        private: bool,
+    },
     DisplayOptions(ardia_ui::look::DisplayOptions),
     SystemReduceMotion(bool),
     ScreenLocked,
@@ -100,7 +121,9 @@ pub enum ShellEffect {
     ShowAbout,
     MinimizeAll,
     ArrangeInFront,
-    ToggleLittleSearch,
+    ToggleLittleSearch {
+        activation: Option<String>,
+    },
     TrimMemory,
 }
 

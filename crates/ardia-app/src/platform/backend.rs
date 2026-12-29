@@ -3,8 +3,6 @@ pub(crate) mod account_secrets;
 #[cfg(test)]
 #[path = "../child_cpu/counters.rs"]
 pub(crate) mod child_counters;
-#[path = "../child_cpu/platform.rs"]
-pub(crate) mod child_cpu;
 #[path = "../import_readers/chromium_secrets/platform.rs"]
 pub(crate) mod chromium_secrets;
 #[path = "../cli/platform.rs"]
@@ -30,6 +28,9 @@ pub(crate) mod linux_login;
 #[cfg(unix)]
 #[path = "../native_messaging/platform.rs"]
 pub(crate) mod native_messaging;
+#[cfg(test)]
+#[path = "../relaunch/no_update_flags.rs"]
+mod no_update_flags;
 #[path = "../notifications/platform.rs"]
 pub(crate) mod notifications;
 #[path = "../os_secrets/mod.rs"]
@@ -99,9 +100,9 @@ pub(crate) fn publish_staged(
     crate::plugins::os_fs::Published::Failed
 }
 
-pub(crate) use update_relaunch::take_update;
 #[cfg(test)]
-pub(crate) use update_relaunch::{UpdateFlags, update_flags};
+pub(crate) use no_update_flags::{UpdateFlags, update_flags};
+pub(crate) use update_relaunch::take_update;
 
 #[path = "../updater"]
 pub mod updater {

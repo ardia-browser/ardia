@@ -1,12 +1,12 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use ardia_ui::{OnboardingSystem, OnboardingSystemChoice};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use super::PlatformSystem;
+use crate::if_it_crashes::IfItCrashes;
 
 #[derive(Default)]
 struct ProbeCache {
+    probing: bool,
     generation: u64,
     queued_apply: u64,
     published_apply: u64,
@@ -15,6 +15,7 @@ struct ProbeCache {
 
 impl ProbeCache {
     fn refreshed(&mut self, generation: u64, answer: OnboardingSystem) {
+        self.probing = false;
         if self.generation == generation {
             self.answer = Some(answer);
         }
@@ -35,46 +36,62 @@ impl ProbeCache {
 }
 
 static PROBED: Mutex<ProbeCache> = Mutex::new(ProbeCache {
+    probing: false,
     generation: 0,
     queued_apply: 0,
     published_apply: 0,
     answer: None,
 });
-static PROBING: AtomicBool = AtomicBool::new(false);
+static ANSWER: Condvar = Condvar::new();
 
-fn refresh() {
-    if PROBING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let generation = PROBED.lock().generation;
+fn refresh(
+    cache: &'static Mutex<ProbeCache>,
+    answered: &'static Condvar,
+    probe: impl FnOnce() -> OnboardingSystem + Send + 'static,
+) {
+    let generation = {
+        let mut cache = cache.lock();
+        if std::mem::replace(&mut cache.probing, true) {
+            return;
+        }
+        cache.generation
+    };
+    let give_up = || {
+        cache.lock().probing = false;
+        answered.notify_all();
+    };
     let started = crate::counted::thread_under(
         "ardia-default-browser",
         crate::counted::token(),
         move || {
-            let answer = crate::system_setup::probe(&PlatformSystem);
-            PROBED.lock().refreshed(generation, answer);
-            PROBING.store(false, Ordering::Release);
+            let answer = {
+                let _claim = IfItCrashes(give_up);
+                probe()
+            };
+            cache.lock().refreshed(generation, answer);
+            answered.notify_all();
         },
     );
     if started.is_err() {
-        PROBING.store(false, Ordering::Release);
+        give_up();
     }
+}
+
+fn probe_the_system() -> OnboardingSystem {
+    crate::system_setup::probe(&PlatformSystem)
 }
 
 const FIRST_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 pub fn probed() -> OnboardingSystem {
-    refresh();
-    let started = std::time::Instant::now();
-    loop {
-        if let Some(answer) = PROBED.lock().answer {
-            return answer;
-        }
-        if started.elapsed() >= FIRST_ANSWER_WAIT || !PROBING.load(Ordering::Acquire) {
-            return OnboardingSystem::default();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    refresh(&PROBED, &ANSWER, probe_the_system);
+    let mut cache = PROBED.lock();
+    ANSWER.wait_while_for(
+        &mut cache,
+        |cache| cache.answer.is_none() && cache.probing,
+        FIRST_ANSWER_WAIT,
+    );
+    cache.answer.unwrap_or_default()
 }
 
 pub fn apply(choice: OnboardingSystemChoice, allowed: bool, data_dir: Option<std::path::PathBuf>) {
@@ -98,6 +115,7 @@ pub fn apply(choice: OnboardingSystemChoice, allowed: bool, data_dir: Option<std
             }
             let answer = crate::system_setup::probe(&calls);
             PROBED.lock().applied(sequence, answer);
+            ANSWER.notify_all();
         },
     );
     if let Err(problem) = started {
@@ -127,7 +145,10 @@ fn an_older_apply_cannot_overwrite_a_newer_default_status() {
 #[cfg(test)]
 #[test]
 fn a_refresh_started_before_apply_cannot_overwrite_its_result() {
-    let mut cache = ProbeCache::default();
+    let mut cache = ProbeCache {
+        probing: true,
+        ..ProbeCache::default()
+    };
     let stale = cache.generation;
     let is_default = OnboardingSystem {
         is_default: true,
@@ -138,6 +159,7 @@ fn a_refresh_started_before_apply_cannot_overwrite_its_result() {
     let apply = cache.queue_apply();
     cache.applied(apply, is_default);
     cache.refreshed(stale, not_default);
+    assert!(!cache.probing);
     assert_eq!(cache.answer, Some(is_default));
 
     cache.refreshed(cache.generation, not_default);
@@ -158,4 +180,28 @@ fn the_desktop_probe_answers_without_a_dock_and_matches_system_probe_login() {
         probed.login_enabled,
         login_status_from_probe() == LoginStatus::Enabled
     );
+}
+
+#[cfg(test)]
+#[test]
+fn a_probe_that_crashed_lets_the_next_one_answer() {
+    let crashed: &'static Mutex<ProbeCache> = Box::leak(Box::default());
+    let answered: &'static Condvar = Box::leak(Box::default());
+    let ended = || {
+        let mut cache = crashed.lock();
+        let wait = std::time::Duration::from_secs(60);
+        answered.wait_while_for(&mut cache, |cache| cache.probing, wait);
+        assert!(!cache.probing, "the next probe never starts");
+        cache.answer
+    };
+    refresh(crashed, answered, || {
+        std::panic::resume_unwind(Box::new("told to crash"))
+    });
+    assert_eq!(ended(), None);
+    let is_default = OnboardingSystem {
+        is_default: true,
+        ..OnboardingSystem::default()
+    };
+    refresh(crashed, answered, move || is_default);
+    assert_eq!(ended(), Some(is_default));
 }

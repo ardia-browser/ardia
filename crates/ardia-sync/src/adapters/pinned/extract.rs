@@ -81,7 +81,7 @@ impl Area {
 fn info_of_tab(t: &ardia_state::tabs::Tab) -> PinInfo {
     PinInfo {
         key: t.pin_key().to_owned(),
-        url: t.url.clone(),
+        url: t.saved_url().to_owned(),
         title: t.title.clone(),
         custom_title: t.custom_title.clone(),
         custom_icon: t.custom_icon.clone(),
@@ -93,7 +93,7 @@ fn info_of_tab(t: &ardia_state::tabs::Tab) -> PinInfo {
 fn info_of_parked(p: &ardia_state::closed::ParkedTab) -> PinInfo {
     PinInfo {
         key: p.id.clone(),
-        url: p.snapshot.url.clone(),
+        url: p.snapshot.saved_url().to_owned(),
         title: p.snapshot.title.clone(),
         custom_title: p.snapshot.custom_title.clone(),
         custom_icon: p.snapshot.custom_icon.clone(),
@@ -254,7 +254,7 @@ pub fn pinned_values(
             None => t
                 .pinned_url
                 .clone()
-                .filter(|u| !u.is_empty())
+                .filter(|u| !ardia_state::tabs::is_blank_address(u))
                 .unwrap_or_else(|| t.url.clone()),
         };
         let g = if waiting {
@@ -359,6 +359,14 @@ fn choice_of(key: &str) -> Option<String> {
     key.strip_prefix(PIN_TAB).map(place_choice_key)
 }
 
+fn has_news(cx: &ExtractContext, key: &str) -> bool {
+    let (Some(theirs), Some(was)) = (cx.remote(key), cx.base(key)) else {
+        return false;
+    };
+    let mut fields = ["g", "pos", "t", "i"].iter();
+    theirs.is_null() || fields.any(|field| theirs.get(field) != was.get(field))
+}
+
 pub fn extract_pinned(
     cycle: &CycleContext,
     profile: &ProfileId,
@@ -366,7 +374,17 @@ pub fn extract_pinned(
 ) -> Option<Extraction> {
     let s = cycle.view.profile_view(profile)?;
     let recorded = super::recorded_folds(cycle, profile, cx.state(), PIN_NEST_GROUP);
-    let values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let mut values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let outgoing = super::told_pages::hold_told_pages(
+        cycle,
+        (&s, profile),
+        (PIN_TAB, "ti"),
+        &mut values,
+        &|k| cx.base(k),
+        &|k| !cx.has_pulled() || has_news(cx, k),
+        cx.now,
+    );
+    super::removed_pins::note_left_over(cycle, profile, &s, cx.state(), &|k| cx.base(k));
     let chosen = choices(&s, profile);
     let republished: HashSet<String> = cx
         .state()
@@ -409,6 +427,7 @@ pub fn extract_pinned(
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
         .on_published(move |keys| {
+            outgoing.sent(&cycle, &profile, keys);
             let published: HashMap<String, String> = keys
                 .iter()
                 .filter(|k| k.starts_with("pin:"))
@@ -423,4 +442,40 @@ pub fn extract_pinned(
             settle_choices(&cycle, &profile, published);
         });
     Some(extraction)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardia_state::closed::ParkedPins;
+    use ardia_state::persistence::session::{LoadOptions, SessionData};
+    use std::sync::Arc;
+
+    const HOME: &str = "https://chat.example/channels/@me";
+
+    #[test]
+    fn a_parked_pin_in_a_folder_syncs_its_home_over_a_blank_address() {
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        let profile = ProfileId::new("profile");
+        for blank in ["", "about:blank"] {
+            let parked: ParkedPins = serde_json::from_value(json!({
+                "tabs": [{
+                    "id": "parked-top-app", "url": blank, "pinnedUrl": HOME,
+                    "profileId": profile.as_str(), "pin": { "as": "tile" }, "groupId": "folder",
+                }],
+                "groups": [{ "id": "folder", "name": "Work" }],
+            }))
+            .unwrap();
+            Arc::make_mut(&mut state.persisted)
+                .parked_pins
+                .insert(profile.clone(), parked);
+            let values = pinned_values(&state, &profile, &|_| None, &HashMap::new(), 0);
+            let synced: Vec<&Value> = values
+                .iter()
+                .filter(|(key, _)| key.ends_with("parked-top-app"))
+                .map(|(_, value)| &value["u"])
+                .collect();
+            assert_eq!(synced, [&json!(HOME)], "{blank:?} synced without its home");
+        }
+    }
 }

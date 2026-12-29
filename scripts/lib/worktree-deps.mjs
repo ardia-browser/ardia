@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { guardPushes } from "./worktree-push.mjs";
+import { guardPushes, warnMainUpstream } from "./worktree-push.mjs";
 import { mainCheckoutOf, seedTarget } from "../agent/warm-main-lib.mjs";
 
 export const MARKER = ".ardia-linked-deps.json";
@@ -25,7 +25,7 @@ export const HELP = `worktree-setup: give a worktree or scratch export working n
 read-only dependency tree instead of an APFS clone (a clone writes 100k+ inodes and keeps fseventsd busy).
 
   scripts/agent/worktree-setup <worktree> [--cache <dir>] [--replace]
-  scripts/agent/worktree-setup --if-missing <worktree>
+  scripts/agent/worktree-setup --if-missing [--install] <worktree>
   scripts/agent/worktree-setup --status <worktree>
   scripts/agent/worktree-setup --undo <worktree>
   scripts/agent/worktree-setup --prune [--older-than <days>] [--cache <dir>]
@@ -48,9 +48,8 @@ What it does to <worktree>:
   - .pnpmfile.cjs blocks pnpm install there (pnpm run and pnpm exec print the block, then still run the script).
     Run tools with node or node_modules/.bin. It and .metadata_never_index go into the repo's info/exclude.
     Setup refuses a worktree that already has its own .pnpmfile.cjs.
-  - node_modules/${MARKER} lists every folder setup manages, written before the first link. apps/browser/metro.config.js
-    reads it to watch and resolve through the links, so Metro, js-bench.mjs bundle and the Xcode bundle phase work
-    unchanged. The cache's ${USERS_DIR}/ records each linked worktree (a git worktree by its git dir, which survives
+  - node_modules/${MARKER} lists every folder setup manages, written before the first link. The cache's
+    ${USERS_DIR}/ records each linked worktree (a git worktree by its git dir, which survives
     git worktree move; anything else by its path) and the caches it claims. Setup holds one kernel lock
     (<cache>/.registry.lock, freed when its holder dies) from its claim until the marker names the new cache, and
     --prune holds it throughout; a build takes the pod lock first and never the other way round.
@@ -63,10 +62,14 @@ What it does to <worktree>:
   - In a Cargo workspace, an empty or missing target/ (or $CARGO_TARGET_DIR inside the worktree) is seeded from the
     warm origin/main snapshot with an APFS clone (scripts/agent/warm-main --seed; ARDIA_WARM_SEED=0 skips it).
 
---if-missing  links node_modules only when the worktree has none, never installing anything: from the cached tree
+--if-missing  links node_modules only when the worktree has none or an earlier link was cut short, never installing anything: from the cached tree
            for its install inputs when one exists, else per entry from the main checkout's own install when its inputs
            match (@ardia/* still point into the worktree). A project's own node_modules is refused unless --replace,
-           as in setup. scripts/agent/locked cargo and scripts/agent/run call it. Run plain setup later to move such a worktree onto a read-only cached tree.
+           as in setup. scripts/agent/locked cargo and scripts/agent/run call it, and so does a root Node check whose
+           package is missing (scripts/lib/packages.cjs); callers in one worktree take turns.
+           --install (which those checks pass) also builds the cached tree when none matches, once per set of install
+           inputs and only for a linked git worktree, never the main checkout. Run plain setup later to move such a worktree onto a read-only cached tree.
+           On a machine of the Agent check workflow, which starts without packages, it installs the root package.json's packages instead (1 to 3 seconds).
 --status   says which tree the worktree uses and whether it still matches its install inputs.
 --undo     removes the links, the guard, the marker and the worktree's record; the dependency tree is left alone.
 --prune    deletes a cached tree unused for --older-than days (default 7) only when every claim on it is provably
@@ -381,8 +384,15 @@ until (flock($fh, LOCK_EX | LOCK_NB)) {
 open(my $r, ">", $ready) or die;
 close $r;
 until (parent_gone(undef)) {}
+close $fh;
 unlink $ready;
 `;
+
+const RELEASE_TIMEOUT_MS = 2_000;
+
+export class LockUnavailableError extends Error {}
+
+export class LockHeldError extends LockUnavailableError {}
 
 export function withKernelLock(lockFile, action, { waitSeconds = 300 } = {}) {
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
@@ -392,12 +402,15 @@ export function withKernelLock(lockFile, action, { waitSeconds = 300 } = {}) {
   const deadline = Date.now() + (waitSeconds + 5) * 1000;
   try {
     while (!fs.existsSync(ready)) {
-      if (fs.existsSync(`${ready}.failed`)) throw new Error(`can't take ${lockFile}: ${readIfExists(`${ready}.failed`)}`);
-      if (fs.existsSync(`${ready}.timeout`) || Date.now() > deadline) throw new Error(`${lockFile} is still held after ${waitSeconds} s`);
+      if (fs.existsSync(`${ready}.failed`)) throw new LockUnavailableError(`can't take ${lockFile}: ${readIfExists(`${ready}.failed`)}`);
+      if (fs.existsSync(`${ready}.timeout`) || Date.now() > deadline) throw new LockHeldError(`${lockFile} is still held after ${waitSeconds} s`);
       Atomics.wait(sleeper, 0, 0, 10);
     }
     return action();
   } finally {
+    holder.stdin.destroy();
+    const releaseBy = Date.now() + RELEASE_TIMEOUT_MS;
+    while (fs.existsSync(ready) && Date.now() < releaseBy) Atomics.wait(sleeper, 0, 0, 1);
     holder.kill("SIGKILL");
     fs.rmSync(ready, { force: true });
     fs.rmSync(`${ready}.timeout`, { force: true });
@@ -688,10 +701,45 @@ function mainInstallFor(worktree, key, runtime) {
   return installedLockfileMatches(main) ? fs.realpathSync(main) : null;
 }
 
+function isLinkedWorktree(worktree) {
+  const main = mainCheckoutOf(worktree);
+  return Boolean(main && fs.existsSync(main) && fs.realpathSync(main) !== worktree);
+}
+
+const ROOT_INSTALL = "corepack pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only --filter .";
+const onAgentCheckMachine = (env) => env.GITHUB_ACTIONS === "true" && Boolean(env.AGENT_NONCE);
+
+function installRootPackages(worktree) {
+  const result = spawnSync(ROOT_INSTALL, { cwd: worktree, shell: true, encoding: "utf8", env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" } });
+  if (result.status === 0) return;
+  const said = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim().split("\n").slice(-20).join("\n");
+  throw new Error(`${ROOT_INSTALL} failed in ${worktree} (exit ${result.status ?? result.error?.code}):\n${said}`);
+}
+
 export function linkIfMissing(worktreeArg, options = {}) {
-  const log = options.log ?? console.log;
   const worktree = fs.realpathSync(worktreeArg);
-  if (lstatOrNull(path.join(worktree, "node_modules"))) return { linked: false, worktree, reason: "node_modules is already there" };
+  return withKernelLock(linkLock(worktree), () => linkMissing(worktree, options));
+}
+
+export function linkLock(worktree) {
+  const { gitDir } = identityOf(worktree);
+  if (gitDir) return path.join(gitDir, "ardia-link-deps.lock");
+  const user = process.getuid?.() ?? os.userInfo().username;
+  return path.join(os.tmpdir(), `ardia-link-deps-${user}-${createHash("sha256").update(worktree).digest("hex").slice(0, 16)}.lock`);
+}
+
+function clearedUnfinishedLink(worktree) {
+  const modules = path.join(worktree, "node_modules");
+  if (!lstatOrNull(modules)?.isDirectory()) return false;
+  if (!markerState(worktree).absent) return !markerState(worktree).unknown && markerOf(worktree).state === "linking";
+  if (!fs.readdirSync(modules).every((name) => name.startsWith(`${MARKER}.`) && name.endsWith(".partial"))) return false;
+  fs.rmSync(modules, { recursive: true, force: true });
+  return true;
+}
+
+function linkMissing(worktree, options) {
+  const log = options.log ?? console.log;
+  if (lstatOrNull(path.join(worktree, "node_modules")) && !clearedUnfinishedLink(worktree)) return { linked: false, worktree, reason: "node_modules is already there" };
   if (!lstatOrNull(path.join(worktree, "pnpm-lock.yaml"))) return { linked: false, worktree, reason: "no pnpm-lock.yaml" };
   const cacheRoot = path.resolve(options.cacheRoot ?? defaultCacheRoot());
   const runtime = options.runtime ?? runtimeOf();
@@ -705,15 +753,25 @@ export function linkIfMissing(worktreeArg, options = {}) {
     return { linked: true, source: "cache", ...result };
   }
   const main = (options.mainInstall ?? mainInstallFor)(worktree, key, runtime);
+  if (!main && options.install && isLinkedWorktree(worktree)) {
+    return { linked: true, source: "install", ...setupWorktree(worktree, { ...options, cacheRoot, runtime, seed: false, log }) };
+  }
+  if (!main && options.install && onAgentCheckMachine(options.env ?? process.env)) {
+    (options.installRoot ?? installRootPackages)(worktree);
+    log(`worktree-setup: installed the root packages in ${worktree}`);
+    return { linked: true, source: "root install", worktree, key };
+  }
   if (!main) return { linked: false, worktree, reason: `no cached install for key ${key} and no main checkout install with the same inputs; run scripts/agent/worktree-setup ${worktree}` };
   checkGuardSlot(worktree);
   const plans = planAll(worktree, main, inputs.projects);
-  const ownDirs = ownInstallDirs(worktree, plans.map((plan) => plan.project), options.replace ?? false);
+  const previous = markerOf(worktree);
+  const managed = (previous?.projects ?? []).map((project) => checkedProject(worktree, project));
+  const ownDirs = ownInstallDirs(worktree, plans.map((plan) => plan.project).filter((project) => !managed.includes(project)), options.replace ?? false);
   const guardPartial = path.join(worktree, `${GUARD_FILE}.${process.pid}.partial`);
   fs.writeFileSync(guardPartial, GUARD_SOURCE, { flag: "wx" });
   fs.renameSync(guardPartial, path.join(worktree, GUARD_FILE));
   for (const dir of ownDirs) fs.rmSync(dir, { recursive: true, force: true });
-  const { marker, links, warnings } = linkInto(worktree, main, key, inputs.projects, plans, null, { source: "main" });
+  const { marker, links, warnings } = linkInto(worktree, main, key, inputs.projects, plans, previous, { source: "main" });
   excludeFromGit(worktree, [GUARD_FILE]);
   log(`worktree-setup: linked ${links} entries in ${marker.projects.length} node_modules folders of ${worktree} from the main checkout's install ${main} (key ${key})`);
   for (const warning of warnings) log(`  warning: ${warning}`);
@@ -919,6 +977,9 @@ export function parseArgs(argv) {
       case "--older-than":
         options.olderThanDays = checkedAge(Number(value()));
         break;
+      case "--install":
+        options.install = true;
+        break;
       case "--replace":
         options.replace = true;
         break;
@@ -956,7 +1017,8 @@ export function main(argv) {
     return 0;
   }
   if (options.command === "if-missing") {
-    const result = linkIfMissing(worktree, { cacheRoot, replace: options.replace });
+    warnMainUpstream(worktree);
+    const result = linkIfMissing(worktree, { cacheRoot, replace: options.replace, install: options.install });
     if (!result.linked) process.stderr.write(`worktree-setup: left ${result.worktree} alone: ${result.reason}\n`);
     return 0;
   }
@@ -968,7 +1030,7 @@ export function main(argv) {
     return status.linked && status.problems.length === 0 ? 0 : 1;
   }
   guardPushes(worktree);
-  setupWorktree(worktree, { ...options, cacheRoot });
+  withKernelLock(linkLock(fs.realpathSync(worktree)), () => setupWorktree(worktree, { ...options, cacheRoot }));
   return 0;
 }
 

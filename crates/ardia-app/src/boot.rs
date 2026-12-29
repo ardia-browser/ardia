@@ -1,40 +1,24 @@
 use crate::platform::boot as platform;
 
-#[cfg(any(unix, windows))]
 mod ipc;
-#[cfg(not(any(unix, windows)))]
-mod ipc {
-    use super::{AppCoordinator, Arc, LaunchConfig};
-
-    pub(super) fn start_ipc(config: &LaunchConfig, _: &Arc<AppCoordinator>) {
-        if config.startup.ipc {
-            log::warn!("the ardia command's control socket needs Ardia on macOS or Linux for now");
-        }
-    }
-}
 
 #[cfg(windows)]
 #[path = "boot/windows.rs"]
 mod handoff;
-#[cfg(not(windows))]
-mod handoff {
-    pub(super) fn retry_after_handoff(
-        _: &super::LaunchConfig,
-        _: i32,
-    ) -> std::io::Result<Option<crate::instance::InstanceLock>> {
-        Ok(None)
-    }
-}
+#[cfg(unix)]
+#[path = "boot/unix.rs"]
+mod handoff;
 
 mod shutdown;
 pub use shutdown::*;
 
 use std::{ffi::OsString, sync::Arc};
 
+use ardia_engine::desktop::profile_folder_on_disk;
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
 use ardia_state::persistence::{documents, session::SessionSource};
+use ardia_state::platform::PlatformProfile;
 use ardia_state::{BrowserStore, DataDir};
-use futures::channel::mpsc::unbounded;
 
 use crate::cli::{self, CliOutcome, LaunchConfig};
 use crate::coordinator::{AppCoordinator, CoordinatorConfig};
@@ -75,7 +59,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> i32 {
     }
 }
 
-fn prepare_environment(config: &LaunchConfig) {
+pub(crate) fn prepare_environment(config: &LaunchConfig) {
     if config.background {
         unsafe { std::env::set_var(cli::BACKGROUND_ENV, "1") };
     }
@@ -84,6 +68,7 @@ fn prepare_environment(config: &LaunchConfig) {
         && !crate::private_pasteboard::isolate(name)
     {
         log::error!("a hidden instance couldn't move its clipboard off the general pasteboard");
+        crate::logging::flush();
         std::process::exit(70);
     }
     if let Some(framework) = &config.framework {
@@ -95,6 +80,7 @@ pub struct OwnerWrites {
     data_dir: std::path::PathBuf,
     mark_onboarding: bool,
     has_saved_session: bool,
+    tabs_unloaded: bool,
 }
 
 impl OwnerWrites {
@@ -111,6 +97,9 @@ impl OwnerWrites {
     }
 
     pub fn run(self, coordinator: &Arc<AppCoordinator>) {
+        if self.tabs_unloaded {
+            coordinator.leave_tabs_unloaded();
+        }
         let weak = coordinator.weak();
         let version = coordinator
             .config()
@@ -122,6 +111,7 @@ impl OwnerWrites {
             .name("ardia-ntp-extras".into())
             .spawn(move || {
                 let _counting = carried.enter();
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 let inspected = self.launch_documents(&version);
                 let doc = inspected.doc.clone();
                 if let Some(coordinator) = weak.upgrade() {
@@ -137,18 +127,37 @@ impl OwnerWrites {
 
 pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, bool, OwnerWrites)> {
     crate::private_folder::ensure(&config.data_dir)?;
-    let dir = DataDir::new(&config.data_dir);
+    let dir =
+        DataDir::new(&config.data_dir).with_profile_folders(config.chromium_data_dir(), |folder| {
+            profile_folder_on_disk(
+                folder,
+                PlatformProfile::current()
+                    .capabilities
+                    .engine_uses_windows_profile_layout(),
+            )
+        });
     let saved = documents::load_onboarding(&dir);
-    let mut onboarding =
-        config.startup.onboarding && saved.as_ref().is_none_or(|doc| !doc.completed());
-    let (store, report) = {
+    let ardia_state::launch_rescue::Opened {
+        store,
+        report,
+        tabs_unloaded,
+        problem,
+    } = {
         let _span = ardia_profile::span(ardia_profile::Span::SessionRestore);
         let config_dir = crate::plugins::folders::config_dir_for(&config.data_dir, config.scratch);
-        BrowserStore::open(
+        let note = crate::launch_guard::note(&dir);
+        ardia_state::launch_rescue::open(
             dir,
             crate::config_settings::launch_load_options(&config_dir),
+            note,
         )?
     };
+    if tabs_unloaded {
+        log::warn!("the last starts didn't finish, so the session opens with its tabs unloaded");
+    }
+    if let Some(problem) = problem {
+        log::warn!("couldn't fully bring back the session the launch guard set aside: {problem}");
+    }
     if let SessionSource::Backup { age_days, .. } = &report.source {
         RESTORED_BACKUP_DAYS.store(*age_days, std::sync::atomic::Ordering::Relaxed);
     }
@@ -158,9 +167,16 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
     );
     let has_saved_session = report.source != SessionSource::Fresh;
     let mark_onboarding = saved.is_none() && has_saved_session;
-    if mark_onboarding {
-        onboarding = false;
-    }
+    let onboarding = crate::onboarding_launch::wanted_at_boot(
+        config.startup.onboarding,
+        saved
+            .as_ref()
+            .map(|doc| crate::onboarding_launch::SavedOnboarding {
+                completed: doc.completed(),
+                at_intro: doc.step.as_deref().is_none_or(|step| step == "intro"),
+            }),
+        has_saved_session,
+    );
     log::info!(
         "session from {:?} ({} rows dropped{}), program control {}",
         report.source,
@@ -179,6 +195,7 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
             data_dir: config.data_dir.clone(),
             mark_onboarding,
             has_saved_session,
+            tabs_unloaded,
         },
     ))
 }
@@ -188,6 +205,16 @@ static WINDOWS_REALIGNED_TO_AUTO_HIDE_TABS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
 static LINUX_WAYLAND_LAUNCH: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static NATIVE_WAYLAND_HOST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn note_native_wayland_host() {
+    NATIVE_WAYLAND_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn native_wayland_host() -> bool {
+    NATIVE_WAYLAND_HOST.load(std::sync::atomic::Ordering::Relaxed)
+}
 const WAYLAND_NATIVE: u8 = 1;
 const WAYLAND_FELL_BACK_TO_X11: u8 = 2;
 
@@ -296,7 +323,7 @@ fn download_history_counts(
 }
 
 fn launch(mut config: LaunchConfig) -> anyhow::Result<i32> {
-    let _instance = match crate::instance::claim(&config.data_dir)? {
+    let instance = match crate::instance::claim(&config.data_dir)? {
         crate::instance::Claim::Ours(lock) => lock,
         crate::instance::Claim::Taken { pid } => {
             let exit = crate::instance::hand_off(&mut config, pid);
@@ -314,7 +341,12 @@ fn launch(mut config: LaunchConfig) -> anyhow::Result<i32> {
     prepare_environment(&config);
     crate::launch_journey::mark_startup();
     crate::profiling::start(&config.data_dir);
-    platform::launch(config, adopts)
+    let ended = platform::launch(config, adopts);
+    let left_running = LEFT_RUNNING.load(std::sync::atomic::Ordering::Acquire);
+    if left_running || !ardia_telemetry::writes_ended() {
+        std::mem::forget(instance);
+    }
+    ended
 }
 
 pub(crate) fn launch_standalone(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
@@ -337,18 +369,38 @@ pub fn take_adoption(
     config: &LaunchConfig,
 ) -> Result<(), crate::adopt::Refusal> {
     if let Some(adopted) = crate::adopt::take_for_start(adoption, config)? {
-        log::info!(
-            "kept {} React Native documents in {}{}",
-            adopted.files,
-            adopted.backup.display(),
-            if adopted.reused {
-                " (a copy an interrupted start had made, unchanged since)"
-            } else {
-                ""
-            }
-        );
+        log_kept(&adopted);
     }
     Ok(())
+}
+
+pub fn take_adoption_or_ask(
+    adoption: crate::adopt::Adoption,
+    config: &LaunchConfig,
+) -> Result<Option<crate::adopt::Unanswered>, crate::adopt::Refusal> {
+    if crate::adopt::answers_itself(config) {
+        return take_adoption(adoption, config).map(|()| None);
+    }
+    Ok(match crate::adopt::take_or_leave_open(adoption, config) {
+        Ok(adopted) => {
+            log_kept(&adopted);
+            None
+        }
+        Err(unanswered) => Some(*unanswered),
+    })
+}
+
+fn log_kept(adopted: &crate::adopt::Adopted) {
+    log::info!(
+        "kept {} React Native documents in {}{}",
+        adopted.files,
+        adopted.backup.display(),
+        if adopted.reused {
+            " (a copy an interrupted start had made, unchanged since)"
+        } else {
+            ""
+        }
+    );
 }
 
 #[allow(clippy::arc_with_non_send_sync)]
@@ -380,6 +432,7 @@ pub fn hosted_coordinator(
             data_dir: Some(config.data_dir.clone()),
             scratch: config.scratch,
             data_dir_from_env: config.data_dir_from_env,
+            crash_profile: config.crash_profile.clone(),
             force_low_power: config.overrides.force_low_power,
             favicon_dir: Some(config.data_dir.join("Favicons")),
             delays_new_tab_pages: true,
@@ -387,12 +440,16 @@ pub fn hosted_coordinator(
             force_release_notes: config.overrides.force_release_notes,
             safe_mode: config.startup.safe_mode,
             relaunch_flags: crate::relaunch::RelaunchFlags::from_launch(config),
+            link_rules_wait: crate::automation_rules::LINK_RULES_WAIT,
+            launch_window: crate::launch_open::launch_window_switch(&config.switches),
             ..CoordinatorConfig::default()
         },
     );
     engine.set_policy(Arc::new(AppPolicy::new(coordinator.weak(), reserved)));
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
     coordinator.take_launch(&config.switches, config.open_urls.clone());
+    let plugins =
+        crate::plugins::v3::Launch::preload(&coordinator, &config.data_dir, config.scratch);
     let once_owned: Owned = {
         let coordinator = coordinator.clone();
         let config = config.clone();
@@ -416,7 +473,8 @@ pub fn hosted_coordinator(
             }
             coordinator.after_first_windows(crate::auto_clean_up::start);
             owner_writes.run(&coordinator);
-            coordinator.start_plugins(&config.data_dir, config.scratch);
+            coordinator.start_omnibox_cache(config.chromium_data_dir());
+            coordinator.start_plugins(&config.data_dir, config.scratch, plugins);
             coordinator.start_user_scripts(&config.data_dir);
             ipc::start_ipc(&config, &coordinator);
             kept
@@ -427,6 +485,8 @@ pub fn hosted_coordinator(
         once_owned,
     })
 }
+
+static LEFT_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn run_standalone(
     config: LaunchConfig,
@@ -470,21 +530,26 @@ fn run_standalone(
             force_release_notes: config.overrides.force_release_notes,
             safe_mode: config.startup.safe_mode,
             relaunch_flags: crate::relaunch::RelaunchFlags::from_launch(&config),
+            link_rules_wait: crate::automation_rules::LINK_RULES_WAIT,
+            launch_window: crate::launch_open::launch_window_switch(&config.switches),
             ..CoordinatorConfig::default()
         },
     );
+    let plugins =
+        crate::plugins::v3::Launch::preload(&coordinator, &config.data_dir, config.scratch);
     owner_writes.run(&coordinator);
+    coordinator.start_omnibox_cache(config.chromium_data_dir());
     engine.set_policy(Arc::new(AppPolicy::new(coordinator.weak(), Vec::new())));
     crate::telemetry::started(&coordinator);
     crate::auto_clean_up::start(&coordinator);
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
     coordinator.take_launch(&config.switches, config.open_urls.clone());
-    coordinator.start_plugins(&config.data_dir, config.scratch);
+    coordinator.start_plugins(&config.data_dir, config.scratch, plugins);
     coordinator.start_user_scripts(&config.data_dir);
     ipc::start_ipc(&config, &coordinator);
-    let (sender, wakes) = unbounded();
+    let (sender, wakes) = shell::wake_channel();
     coordinator.set_waker(move || {
-        let _ = sender.unbounded_send(());
+        let _ = sender.try_send(());
     });
     let app = gpui_platform::application();
     {
@@ -501,12 +566,15 @@ fn run_standalone(
     }
     let shell_coordinator = coordinator.clone();
     app.run(move |cx| shell::install(cx, shell_coordinator, wakes, ShellMode::Standalone));
+    let quit_by = std::time::Instant::now() + QUIT_DRAIN.total;
     coordinator.begin_shutdown();
     crate::webkit::page::close_main_pump();
     crate::telemetry::quit();
     crate::profiling::stop();
     coordinator.flush();
-    coordinator.stop_control_socket();
+    if !coordinator.stop_extras_by(quit_by) {
+        LEFT_RUNNING.store(true, std::sync::atomic::Ordering::Release);
+    }
     Ok(0)
 }
 
@@ -684,7 +752,61 @@ mod launch_session_counts {
             framework: None,
             named_engine_dir: None,
             kept_engine_dir: None,
+            crash_profile: None,
         }
+    }
+
+    #[test]
+    fn a_hosted_background_launch_keeps_captures_in_the_instance_without_the_env_var() {
+        assert_ne!(
+            std::env::var(crate::cli::BACKGROUND_ENV).as_deref(),
+            Ok("1"),
+            "run this test without ARDIA_BACKGROUND=1"
+        );
+        let dir = tempfile::tempdir().expect("dir");
+        let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+        let boot = super::hosted_coordinator(&launch_config(dir.path()), engine, false, Vec::new())
+            .expect("a hosted coordinator");
+        let app = &boot.coordinator;
+        assert!(
+            app.hidden_instance(),
+            "a --background hosted launch is hidden"
+        );
+        let reaches = crate::capture::desktop_copy_reaches_clipboard(app.hidden_instance(), false);
+        assert!(!reaches);
+        let _ = app.take_effects();
+        let mut png = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut png),
+            &[0u8; 4],
+            1,
+            1,
+            image::ExtendedColorType::Rgba8,
+        )
+        .expect("encoded");
+        let picture = crate::capture::PagePicture { png, bitmap: None };
+        crate::capture::copy_png_here(app, picture, reaches, Default::default())
+            .block()
+            .expect("kept in the instance");
+        assert!(
+            !app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, crate::coordinator::ShellEffect::CopyImage(_))),
+            "a hidden hosted instance never writes the system clipboard"
+        );
+        assert!(!crate::screen_capture::may_capture(
+            "screen:1:0",
+            app.hidden_instance()
+        ));
+        assert!(!crate::screen_capture::may_capture(
+            "window:7:0",
+            app.hidden_instance()
+        ));
+        assert!(crate::screen_capture::may_capture(
+            "web-contents-media-stream://1:2",
+            app.hidden_instance()
+        ));
     }
 
     #[test]

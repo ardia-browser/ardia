@@ -154,6 +154,19 @@ bool X11WindowExists(uint64_t xid) {
 #endif
 }
 
+void SetX11DialogParent(gfx::NativeWindow dialog, uint64_t parent) {
+#if BUILDFLAG(SUPPORTS_OZONE_X11)
+  const uint32_t window = IsRunningOnX11() ? X11WindowOfNative(dialog) : 0;
+  if (window == 0 || !X11WindowExists(parent)) {
+    return;
+  }
+  ActiveX11Connection()->SetProperty(
+      static_cast<x11::Window>(window), x11::Atom::WM_TRANSIENT_FOR,
+      x11::Atom::WINDOW,
+      static_cast<x11::Window>(static_cast<uint32_t>(parent)));
+#endif
+}
+
 void ParkX11PageWindow(uint32_t page_xid) {
   if (page_xid == 0) {
     return;
@@ -399,6 +412,46 @@ std::optional<WindowGeometry> X11WindowGeometry(uint32_t window_xid) {
   return result;
 #else
   return std::nullopt;
+#endif
+}
+
+gfx::Rect X11WindowBoundsInScreen(uint64_t window_xid) {
+  if (window_xid == 0 || window_xid > 0xFFFFFFFFu) {
+    return gfx::Rect();
+  }
+#if BUILDFLAG(SUPPORTS_OZONE_X11)
+  x11::Connection* connection = ActiveX11Connection();
+  const display::Screen* screen = display::Screen::Get();
+  if (!connection || !screen) {
+    return gfx::Rect();
+  }
+  const auto window = static_cast<x11::Window>(window_xid);
+  auto geometry_request = connection->GetGeometry(window);
+  auto origin_request =
+      connection->TranslateCoordinates({window, connection->default_root()});
+  const auto geometry = geometry_request.Sync();
+  const auto origin = origin_request.Sync();
+  if (!geometry || !origin) {
+    return gfx::Rect();
+  }
+  const gfx::Rect pixels(origin->dst_x, origin->dst_y, geometry->width,
+                         geometry->height);
+  float scale = screen->GetPrimaryDisplay().device_scale_factor();
+  int64_t largest = 0;
+  for (const display::Display& display : screen->GetAllDisplays()) {
+    const int64_t shown =
+        gfx::IntersectRects(
+            pixels, gfx::Rect(display.native_origin(), display.GetSizeInPixel()))
+            .size()
+            .Area64();
+    if (shown > largest) {
+      largest = shown;
+      scale = display.device_scale_factor();
+    }
+  }
+  return gfx::ScaleToEnclosingRect(pixels, 1.0f / scale);
+#else
+  return gfx::Rect();
 #endif
 }
 

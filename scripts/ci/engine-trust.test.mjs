@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const WORKFLOWS = join(REPO, ".github/workflows");
-const ENGINE = ["engine-ci.yml", "engine-seed.yml", "engine-seed-mac.yml", "engine-seed-tree.yml", "engine-store.yml", "engine-series-base.yml"];
+const ENGINE = ["engine-ci.yml", "engine-pgo.yml", "engine-seed.yml", "engine-seed-mac.yml", "engine-seed-tree.yml", "engine-store.yml", "engine-series-base.yml"];
 
 function read(name) {
   return readFileSync(join(WORKFLOWS, name), "utf8").replace(/\r\n/g, "\n");
@@ -150,8 +150,8 @@ test("only main's engine jobs publish, each in the main-only engine-publish envi
       publishers++;
       const condition = jobIf(body);
       assert.ok(conjuncts(condition).includes("github.event_name != 'pull_request'"), `${name} ${job} publishes without excluding pull requests`);
-      assert.ok(["engine-ci.yml", "engine-store.yml", "engine-series-base.yml"].includes(name), `${name} ${job} publishes outside Engine CI`);
-      if (name === "engine-ci.yml" || name === "engine-series-base.yml") {
+      assert.ok(["engine-ci.yml", "engine-store.yml", "engine-series-base.yml", "engine-pgo.yml"].includes(name), `${name} ${job} publishes outside Engine CI`);
+      if (name !== "engine-store.yml") {
         assert.match(body, /^    environment: engine-publish$/m, `${name} ${job} publishes outside the engine-publish environment`);
         assert.ok(job === "tables" || conjuncts(condition).includes("github.ref == 'refs/heads/main'"), `${name} ${job} publishes from a ref other than main`);
       }
@@ -169,6 +169,20 @@ test("only main's engine jobs publish, each in the main-only engine-publish envi
   const mac = readFileSync(join(REPO, "scripts/publish-engine.sh"), "utf8");
   assert.match(mac, /if \[ "\$keep" = 1 \]; then\n  run gh release upload "\$tag" -R "\$REPO" "\$\{assets\[@\]\}"\n/);
   assert.doesNotMatch(readFileSync(join(REPO, "scripts/linux/publish_engine.py"), "utf8"), /--clobber/);
+});
+
+test("Engine CI's only App token opens the tables pull request, and can't write anything else", () => {
+  const holders = [...jobs(read("engine-ci.yml"))].filter(([, body]) => /create-github-app-token|LAND_APP_|TABLES_PR_TOKEN/.test(body));
+  assert.deepEqual(holders.map(([job]) => job), ["tables"]);
+  const steps = holders[0][1].split(/\n      - /);
+  const minted = steps.findIndex((step) => step.includes("actions/create-github-app-token@"));
+  assert.match(steps[minted], /^        if: \$\{\{ steps\.ready\.outputs\.open == 'true' && vars\.LAND_APP_ID != '' \}\}$/m, "without the App the job works as before");
+  assert.match(steps[minted], /^        continue-on-error: true$/m, "an App that can't open pull requests falls back too");
+  assert.deepEqual([...steps[minted].matchAll(/^          (permission-[a-z-]+): (\w+)$/gm)].map(([, name, level]) => [name, level]), [["permission-contents", "read"], ["permission-pull-requests", "write"]]);
+  assert.doesNotMatch(steps[minted], /^          (owner|repositories):/m, "the token reaches this repository only");
+  const users = steps.filter((step) => step.includes("steps.app.outputs.token"));
+  assert.equal(users.length, 1);
+  assert.match(users[0], /TABLES_PR_TOKEN: \$\{\{ steps\.app\.outputs\.token \}\}\n        run: scripts\/engine\/ci\/commit-tables\.sh /);
 });
 
 test("main's engine runs start only from main or a dispatch", () => {

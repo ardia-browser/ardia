@@ -40,7 +40,6 @@ fn a_restarted_test_client_carries_no_counts_from_the_last_one() {
 #[test]
 fn webkit_counts_from_before_an_anonymous_id_reset_never_land_in_the_new_period() {
     let started = start(true);
-    crate::webkit::telemetry::set_allowed(true);
     let first = ardia_telemetry::consent_now();
     super::webkit_counts(first.as_ref());
     crate::webkit::telemetry::note_webkit_count("notification");
@@ -60,7 +59,6 @@ fn webkit_counts_from_before_an_anonymous_id_reset_never_land_in_the_new_period(
     crate::webkit::telemetry::note_webkit_count("notification");
     let fields = super::webkit_counts(next.as_ref());
     assert_eq!(fields["webkit_notifications"], 1);
-    crate::webkit::telemetry::set_allowed(false);
 }
 
 #[test]
@@ -151,7 +149,7 @@ fn a_watch_that_ends_while_a_window_is_focused_shows_its_notice_and_clears_the_s
         ("watchUntil".to_owned(), json!(now - 1)),
         ("sharingUntil".to_owned(), json!(now - 1)),
     ]));
-    started.client.check_watch(now);
+    started.client.check_watch(|| now);
     let toasts = |store: &ardia_state::BrowserStore| {
         store
             .snapshot()

@@ -13,16 +13,6 @@ test("ten readers at once start one poller, and readers never call GitHub themse
     if (!existsSync(parentLog)) return new Set();
     return new Set(readFileSync(parentLog, "utf8").trim().split(/\s+/).map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 1));
   };
-  t.after(() => {
-    for (const pid of githubParents()) {
-      if (readerPids.has(pid)) continue;
-      try {
-        process.kill(pid);
-      } catch (error) {
-        if (error.code !== "ESRCH") throw error;
-      }
-    }
-  });
   const read = async () => {
     const result = execute(ciStatus, ["7"], {
       env: { ...env, AC_CI_POLL: "120", AC_CI_IDLE_EXIT: "120", FAKE_GH_PARENT_LOG: parentLog },
@@ -74,11 +64,70 @@ test("each check counts by its latest result per workflow: a later failure isn't
     pr(8, { state: "SUCCESS", checks: [["build", "COMPLETED", "FAILURE", "2026-11-30T20:00:00Z"], ["build", "COMPLETED", "SUCCESS", "2026-11-30T20:05:00Z"]] }),
     pr(9, { state: "FAILURE", checks: [["gate", "COMPLETED", "SUCCESS", "2026-11-30T20:05:00Z", "GPUI"], ["gate", "COMPLETED", "FAILURE", "2026-11-30T20:00:00Z", "iOS"]] }),
     pr(10, { state: "FAILURE", checks: [["build", "COMPLETED", "CANCELLED"]] }),
+    ...[["CANCELLED", "SUCCESS"], ["CANCELLED"], [null, "SUCCESS"], ["SUCCESS", "FAILURE"]].map(([job, verdict], index) =>
+      pr(11 + index, { state: "FAILURE", checks: [["judge", job ? "COMPLETED" : "IN_PROGRESS", job, "2026-11-30T20:00:00Z", "Land"], ...(verdict ? [["Land gate", "COMPLETED", verdict]] : []), ["build", "COMPLETED", "SUCCESS"]] })),
   );
   assert.match(run(["7"]).stdout, /, red, /, "a failure after a pass");
   assert.match(run(["8"]).stdout, /, green, /, "a pass after a failure");
   assert.match(run(["9"]).stdout, /, red, /, "same job name in two workflows stays apart");
   assert.match(run(["10"]).stdout, /, red, /, "a lone cancelled check");
+  assert.match(run(["11"]).stdout, /, green, /, "a replaced Land job beside a green gate");
+  assert.match(run(["12"]).stdout, /, pending, /, "a replaced Land job before the gate wrote anything");
+  assert.match(run(["13"]).stdout, /, green, /, "a Land job still serving other PRs");
+  assert.match(run(["14"]).stdout, /, red, /, "a gate that failed");
+});
+
+test("--until done leaves the red Land gate out until the PR has the land label", async (t) => {
+  const { env, setPrs, run, calls } = fixture(t);
+  const gate = (at) => ["Land gate", "COMPLETED", "FAILURE", at, "CLA"];
+  const tests = (status, conclusion) => ["tests", status, conclusion];
+  const wait = (number, goal) => run(["--wait", String(number), "--until", goal, "--deadline", "30"]);
+  setPrs(pr(7, { state: "FAILURE", checks: [gate(), tests("IN_PROGRESS", null)], labels: ["bug"] }));
+  const waiter = spawn(ciStatus, ["--wait", "7", "--until", "done", "--deadline", "30"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let shown = "";
+  waiter.stdout.on("data", (chunk) => (shown += chunk));
+  const closed = new Promise((resolve) => waiter.on("close", resolve));
+  await until(() => graphqlCalls(calls()) >= 4 || waiter.exitCode !== null, 20_000, "the poller to see the running tests");
+  assert.equal(waiter.exitCode, null, `it waits for the tests: ${shown}`);
+  setPrs(pr(7, { state: "FAILURE", checks: [gate(), tests("COMPLETED", "SUCCESS")], labels: ["bug"] }));
+  assert.equal(await closed, 0, shown);
+  assert.match(shown, /, green, [^]*the Land gate is left out: the PR has no land label yet/);
+  assert.match(run(["7"]).stdout, /, red, /, "a look without waiting still counts the gate");
+  setPrs(
+    pr(7, { state: "FAILURE", checks: [gate(), tests("COMPLETED", "SUCCESS")], labels: ["bug"] }),
+    pr(8, { state: "FAILURE", checks: [gate(), tests("COMPLETED", "SUCCESS")], labels: ["land"] }),
+    pr(9, { state: "FAILURE", checks: [gate(), tests("COMPLETED", "FAILURE"), ["more", "IN_PROGRESS", null]], labels: [] }),
+    pr(10, { state: "FAILURE", checks: [["judge", "COMPLETED", "CANCELLED", undefined, "Land"], tests("COMPLETED", "SUCCESS")], labels: [] }),
+  );
+  assert.equal(wait(7, "green").status, 1, "green still needs the gate");
+  assert.equal(wait(8, "done").status, 1, "with the label a red gate counts");
+  assert.equal(wait(9, "done").status, 1, "a failed check still ends the wait");
+  assert.equal(wait(10, "done").status, 0, "a gate that isn't there yet isn't waited for");
+  const leftOut = (...args) => JSON.parse(run([...args, "--json"]).stdout).land_gate_left_out;
+  assert.equal(leftOut("--wait", "7", "--until", "done", "--deadline", "30"), true);
+  assert.equal(leftOut("7"), false);
+  assert.equal(leftOut("--wait", "8", "--until", "done", "--deadline", "30"), false);
+});
+
+test("up to 200 checks are judged one by one, and none is listed twice", (t) => {
+  const { setPrs, run } = fixture(t);
+  const many = (count, last = "SUCCESS") => Array.from({ length: count }, (_, at) => [`check-${at}`, "COMPLETED", at === count - 1 ? last : "SUCCESS"]);
+  setPrs(...[101, 144, 200, 201].map((count) => pr(count, { state: "SUCCESS", checks: many(count) })), pr(8, { state: "SUCCESS", checks: many(144, "CANCELLED") }));
+  for (const count of [101, 144, 200]) {
+    const entry = JSON.parse(run([String(count), "--json"]).stdout);
+    assert.deepEqual(entry.checks.map((check) => check.name), many(count).map(([name]) => name));
+    assert.match(run([String(count)]).stdout, /, green, /);
+  }
+  assert.match(run(["201"]).stdout, /, pending, [^]*more than 200/);
+  assert.match(run(["8"]).stdout, /, red, [^]*cancelled\s+CI \/ check-143/);
+  const gate = ["Land gate", "COMPLETED", "FAILURE", undefined, "CLA"];
+  setPrs(
+    pr(9, { state: "FAILURE", checks: [gate, ...many(201)], labels: [] }),
+    pr(10, { state: "FAILURE", checks: [gate, ["tests", "COMPLETED", "FAILURE"], ...many(201)], labels: [] }),
+  );
+  const wait = (number) => run(["--wait", number, "--until", "done", "--deadline", "2"]);
+  assert.equal(wait("9").status, 124, "with checks it can't see, a red gate alone settles nothing");
+  assert.equal(wait("10").status, 1, "a failure it can see does");
 });
 
 test("a PR with more checks or threads than one page is never green from the partial list", (t) => {
@@ -149,7 +198,7 @@ test("a STALE check is never green", (t) => {
 
 test("a watched old run survives the 400-run cap, and one failed lookup doesn't stop another reader", async (t) => {
   const { env, dir, setRuns } = fixture(t);
-  setRuns(...Array.from({ length: 401 }, (_, i) => ({ id: 10_000 + i, path: ".github/workflows/gpui.yml", status: "completed", conclusion: "success" })));
+  setRuns(...Array.from({ length: 401 }, (_, i) => ({ id: 10_000 + i, path: ".github/workflows/gpui.yml", status: "in_progress", conclusion: null })));
   writeJson(join(dir, "run-5.json"), { id: 5, path: ".github/workflows/agent-check.yml", status: "completed", conclusion: "success", display_title: "old" });
   const ask = (id) =>
     new Promise((resolve) => {

@@ -1,6 +1,8 @@
 use super::*;
 use crate::split_origins::{OriginGroup, PaneOrigin, PaneOrigins};
 
+mod pinned_again;
+
 impl Tx<'_> {
     pub(super) fn lane_matches_origin(&self, anchor: &TabId, origin: &PaneOrigin) -> bool {
         let Some(lead) = self.s.tabs.get(anchor) else {
@@ -245,9 +247,7 @@ impl Tx<'_> {
             return false;
         }
         entries.sort_by_key(|(_, origin)| std::cmp::Reverse(origin.index));
-        for (tab_id, origin) in &entries {
-            self.restore_single_origin(window, tab_id, origin);
-        }
+        self.restore_or_keep_open(window, &entries);
         let holding: Vec<GroupId> = self
             .s
             .groups
@@ -270,11 +270,7 @@ impl Tx<'_> {
             origin.pin.clone()
         };
         let pinned_url = pin.as_ref().and_then(|_| {
-            origin
-                .pinned_url
-                .clone()
-                .filter(|u| !u.is_empty())
-                .or_else(|| (!tab.url.is_empty()).then(|| tab.url.clone()))
+            crate::tabs::pins::pin_home_address(origin.pinned_url.as_deref(), &tab.url)
         });
         let pin_key = pin.as_ref().and_then(|_| origin.pin_key.clone());
         if let Some(t) = self.tab_mut(tab_id) {
@@ -346,7 +342,7 @@ impl Tx<'_> {
                     group.pinned = pinned;
                     group.auto_ungroup = og.auto_ungroup;
                     group.pinned_opener_id = og.pinned_opener_id.clone();
-                    group.pin_key = pinned.then(|| og.pin_key.clone()).flatten();
+                    og.give_key_back(&mut group, &next, self.ids);
                     group.parent_id = parent_id.clone();
                     next.insert(gid.clone(), Arc::new(group));
                     parent_id = Some(gid);
@@ -363,11 +359,7 @@ impl Tx<'_> {
             self.set_groups(next);
             let pinned_url = target_pinned
                 .then(|| {
-                    origin
-                        .pinned_url
-                        .clone()
-                        .filter(|u| !u.is_empty())
-                        .or_else(|| (!tab.url.is_empty()).then(|| tab.url.clone()))
+                    crate::tabs::pins::pin_home_address(origin.pinned_url.as_deref(), &tab.url)
                 })
                 .flatten();
             let pin_key = target_pinned.then(|| origin.pin_key.clone()).flatten();
@@ -532,6 +524,7 @@ impl Tx<'_> {
             Action::PinTabs { tabs, .. } | Action::DropPinnedRows { tabs, .. } => {
                 crate::tidy::with_split_rows(self.s, tabs)
             }
+            Action::MoveIntoFolder { tab, .. } => self.with_split_partners(vec![tab.clone()]),
             Action::CreateGroup { tabs, .. }
             | Action::GroupTabs { tabs, .. }
             | Action::AddToGroup { tabs, .. }
@@ -583,6 +576,7 @@ impl Tx<'_> {
         tab: &TabId,
         track_origin: bool,
     ) -> Result<(), ActionError> {
+        let copies = self.placeholder_copies(pane);
         let (carried, dissolved) = self.detach_from_splits(&HashSet::from([tab.clone()]));
         let tab_origin = track_origin
             .then(|| self.resolve_pane_origin(tab, pane, carried.get(tab).cloned()))
@@ -590,7 +584,10 @@ impl Tx<'_> {
         self.join_lane(pane, std::slice::from_ref(tab));
         self.fill_pane(split, pane, tab)?;
         self.set_pane_origin(split, Some(pane), tab_origin.map(|o| (tab.clone(), o)));
-        self.close_tabs(std::slice::from_ref(pane), false);
+        if copies.is_empty() {
+            self.close_tabs(std::slice::from_ref(pane), false);
+        }
+        self.close_tabs_recording(&copies, false, false);
         self.restore_dissolved_origins(dissolved);
         self.reorder_window(&held.window_id);
         self.activate(tab);
@@ -600,6 +597,9 @@ impl Tx<'_> {
     pub(super) fn clear_split_origins_for(&mut self, tabs: &[TabId]) {
         if tabs.is_empty() || self.s.splits.is_empty() {
             return;
+        }
+        for tab in tabs {
+            self.mark_placeholder(tab, false);
         }
         let target: HashSet<&TabId> = tabs.iter().collect();
         let touched: Vec<SplitId> = self

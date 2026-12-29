@@ -1,5 +1,5 @@
 use super::{
-    App, AppCoordinator, DownloadsChoice, DownloadsQuestion, Shell, ShellEffect, UnboundedReceiver,
+    App, AppCoordinator, DownloadsChoice, DownloadsQuestion, Shell, ShellEffect, WakeReceiver,
 };
 
 use crate::platform::shell_backend as native;
@@ -41,10 +41,10 @@ impl Shell {
 
     pub(super) async fn wait_for_pump(
         &mut self,
-        wakes: &mut UnboundedReceiver<()>,
+        wakes: &mut WakeReceiver,
         _: impl FnMut(&mut Self),
     ) -> bool {
-        futures::StreamExt::next(wakes).await.is_some()
+        wakes.recv().await.is_some()
     }
 
     fn choose_sync_folder(&self, id: uuid::Uuid, prompt: &'static str, cx: &mut App) {
@@ -82,10 +82,11 @@ impl Shell {
         cx: &mut App,
     ) {
         let coordinator = self.coordinator.clone();
+        let no_window_is_open = coordinator.focused_window().is_none();
         self.ask_about_downloads(
             None,
             DownloadsQuestion::new(count, true),
-            true,
+            no_window_is_open,
             cx,
             move |choice: DownloadsChoice| {
                 if choice.leave {
@@ -97,7 +98,22 @@ impl Shell {
         );
     }
 
-    pub(super) fn note_app_active(coordinator: &AppCoordinator, active: bool) {
+    pub(super) fn ask_without_a_window(
+        _: &AppCoordinator,
+        _: DownloadsQuestion,
+        unanswerable: bool,
+        answer: impl FnOnce(DownloadsChoice) + 'static,
+    ) {
+        log::warn!("there's no window to ask about the downloads in");
+        answer(DownloadsChoice::unchosen(unanswerable));
+    }
+
+    pub(super) fn answer_dock_click(app: &AppCoordinator, cx: &mut App) {
+        app.answer_dock_click(cx, |_| true, || false);
+    }
+
+    pub(super) fn note_app_active(coordinator: &AppCoordinator, active: bool, in_front: bool) {
         crate::calendar::note_app_active(coordinator, active);
+        crate::global_hotkey::note_app_active(coordinator, in_front);
     }
 }

@@ -1,8 +1,8 @@
 use ardia_theme::WindowTreatment;
 use gpui::{
-    App, BackdropAppearance, BackdropGradient, BackdropGradients, Bounds, BoxShadow, Div,
-    GrainLayer, IntoElement, Pixels, RenderOnce, Styled, VisualEffectLayers, VisualEffectMaterial,
-    Window, div, prelude::*,
+    App, BackdropAppearance, BackdropGradient, BackdropGradients, BorderStyle, Bounds, BoxShadow,
+    Div, GrainLayer, IntoElement, Pixels, RenderOnce, Styled, VisualEffectLayers,
+    VisualEffectMaterial, Window, div, prelude::*,
 };
 
 use crate::look::Look;
@@ -24,6 +24,7 @@ pub struct SidebarBackdrop {
     window: [f32; 2],
     panel: Rect,
     radius: f32,
+    continuous: bool,
     keep_active: bool,
     painted: Option<PanelFallback>,
 }
@@ -38,9 +39,15 @@ impl SidebarBackdrop {
             window,
             panel,
             radius,
+            continuous: true,
             keep_active: false,
             painted: None,
         }
+    }
+
+    fn circular_corners(mut self) -> Self {
+        self.continuous = false;
+        self
     }
 
     fn sidebar_tint(mut self, glass: bool) -> Self {
@@ -77,6 +84,10 @@ impl RenderOnce for SidebarBackdrop {
             backdrop.layers,
             fallback.under,
         )
+        .when(!self.continuous, |mut panel| {
+            panel.style().border_style = Some(BorderStyle::Solid);
+            panel
+        })
         .when(window.composites_visual_effects(), |panel| {
             let x = self.panel.x + self.panel.w / 2.0;
             let colour = |y| fallback.color_at(self.window, [x, y]);
@@ -104,7 +115,7 @@ fn raised_shadow(look: &Look, elevation: f32) -> Vec<BoxShadow> {
 }
 
 pub fn panel_rim(look: &Look, radius: f32) -> Div {
-    raised_rim(look, radius, 1.0)
+    raised_rim(look, radius, 1.0).continuous_corners()
 }
 
 fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
@@ -114,9 +125,16 @@ fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .continuous_corners()
         .border(px(PANEL_RIM))
         .border_color(colour)
+}
+
+pub(crate) fn hover_card_look(look: &Look) -> &Look {
+    if look.glass {
+        look.surface()
+    } else {
+        look.ink()
+    }
 }
 
 pub(crate) fn hover_card_surface(
@@ -129,15 +147,21 @@ pub(crate) fn hover_card_surface(
 ) -> gpui::Stateful<gpui::Div> {
     let radius = ardia_theme::tokens::radius::card();
     look.p
-        .sidebar_hover_panel(panel.w(px(frame.w)), radius, |shell| {
-            shell
-                .shadow(panel_shadow(look))
-                .shadow_outside_only()
-                .child(
-                    SidebarBackdrop::new("hover-card-backdrop", look, window, frame, radius)
-                        .painted(painted),
-                )
-        })
+        .sidebar_hover_panel(
+            panel
+                .w(px(frame.w))
+                .child(crate::content::web_slot::page_hole(radius)),
+            radius,
+            |shell| {
+                shell
+                    .shadow(panel_shadow(look))
+                    .shadow_outside_only()
+                    .child(
+                        SidebarBackdrop::new("hover-card-backdrop", look, window, frame, radius)
+                            .painted(painted),
+                    )
+            },
+        )
         .child(body)
         .when(!look.glass, |this| this.child(panel_rim(look, radius)))
 }
@@ -146,6 +170,7 @@ pub struct FloatingCard {
     pub backdrop_id: &'static str,
     pub window: [f32; 2],
     pub rect: Rect,
+    pub surface: Rect,
     pub radius: f32,
     pub keep_active: bool,
     pub painted: Option<PanelFallback>,
@@ -162,6 +187,7 @@ pub fn floating_card(
         backdrop_id,
         window,
         rect,
+        surface,
         radius,
         keep_active,
         painted,
@@ -169,23 +195,35 @@ pub fn floating_card(
     } = card;
     let elevation = elevation.clamp(0.0, 1.0);
     let radius = radius * elevation;
+    let over_surface = || {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(surface.x - rect.x))
+            .right(px(rect.right() - surface.right()))
+    };
     shell
         .place_at(rect)
-        .rounded(px(radius))
         .occlude()
-        .child(crate::content::web_slot::page_hole(radius))
-        .shadow(raised_shadow(look, elevation))
-        .shadow_outside_only()
         .child(
-            div().absolute().inset_0().opacity(elevation).child(
-                SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
-                    .sidebar_tint(look.glass)
-                    .keep_active(keep_active)
-                    .painted(painted),
-            ),
+            over_surface()
+                .rounded(px(radius))
+                .child(crate::content::web_slot::page_hole(radius))
+                .shadow(raised_shadow(look, elevation))
+                .shadow_outside_only()
+                .child(
+                    div().absolute().inset_0().opacity(elevation).child(
+                        SidebarBackdrop::new(backdrop_id, look, window, surface, radius)
+                            .circular_corners()
+                            .sidebar_tint(look.glass)
+                            .keep_active(keep_active)
+                            .painted(painted),
+                    ),
+                ),
         )
         .child(body)
-        .child(raised_rim(look, radius, elevation))
+        .child(over_surface().child(raised_rim(look, radius, elevation)))
 }
 
 pub const UNMEASURED_HEIGHT: f32 = 120.0;

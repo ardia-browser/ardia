@@ -133,6 +133,7 @@ fn download(i: usize) -> Download {
         staging: None,
         start_time: None,
         file: None,
+        tab: None,
         extra: Default::default(),
     }
 }
@@ -149,6 +150,7 @@ fn history_case(cx: &mut TestAppContext, n: usize, query: &str) -> Duration {
             visits: 1,
             last_visit: now - (i as i64) * 600_000,
             visit_times: Vec::new(),
+            earlier_visit: None,
         })
         .collect();
     browser.act(cx, Action::ReplaceHistory { profile, entries });
@@ -418,6 +420,7 @@ fn omnibox_browser(cx: &mut TestAppContext, n: usize, bookmarks: usize) -> Brows
             visits: (i % 37 + 1) as u32,
             last_visit: 1_800_000_000_000 - i as i64 * 60_000,
             visit_times: Vec::new(),
+            earlier_visit: None,
         })
         .collect();
     browser.act(cx, Action::ReplaceHistory { profile, entries });
@@ -514,11 +517,8 @@ fn list_perf_omnibox_first(cx: &mut TestAppContext) {
     assert_eq!(browser.view(cx, |v| v.panel().typed().to_owned()), "!gh");
 }
 
-fn cold_omnibox(cx: &mut TestAppContext) -> Browser {
-    let browser = Browser::open(cx);
-    super::support::setting(&browser, cx, "newTabOpens", "commandBar");
-    super::support::setting(&browser, cx, "searchSuggestions", false);
-    let entries = (0..4096)
+fn cold_history() -> Vec<HistoryEntry> {
+    (0..4096)
         .map(|i| HistoryEntry {
             url: format!("https://site{i}.example.org/"),
             title: format!("Site {i}"),
@@ -526,11 +526,18 @@ fn cold_omnibox(cx: &mut TestAppContext) -> Browser {
             visits: if i == 4095 { 50 } else { 1 },
             last_visit: 1_800_000_000_000,
             visit_times: Vec::new(),
+            earlier_visit: None,
         })
-        .collect();
+        .collect()
+}
+
+pub(super) fn cold_omnibox(cx: &mut TestAppContext) -> Browser {
+    let browser = Browser::open(cx);
+    super::support::setting(&browser, cx, "newTabOpens", "commandBar");
+    super::support::setting(&browser, cx, "searchSuggestions", false);
     browser.host.dispatch(Action::ReplaceHistory {
         profile: profile(&browser),
-        entries,
+        entries: cold_history(),
     });
     browser.update(cx, |view, window, cx| {
         view.on_store(ardia_state::Topics::HISTORY, window, cx);
@@ -541,7 +548,7 @@ fn cold_omnibox(cx: &mut TestAppContext) -> Browser {
     browser
 }
 
-fn press_without_workers(browser: &Browser, cx: &mut TestAppContext, key: &str) {
+pub(super) fn press_without_workers(browser: &Browser, cx: &mut TestAppContext, key: &str) {
     let os = cx.read(|cx| cx.platform_info().os);
     let key = gpui::Keystroke::parse_with_os(&super::support::chord(key), os).unwrap();
     cx.dispatch_keystroke(browser.handle.into(), key);
@@ -568,6 +575,54 @@ fn omnibox_accepts_keys_while_the_first_index_is_pending(cx: &mut TestAppContext
             .url,
         "https://site4095.example.org/"
     );
+}
+
+#[gpui::test]
+fn typing_during_a_profile_switch_uses_the_destination_history_once(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    super::support::setting(&browser, cx, "newTabOpens", "commandBar");
+    super::support::setting(&browser, cx, "searchSuggestions", false);
+    browser.create_profile(cx, "Work", None);
+    let work = browser.state().profile_order[1].clone();
+    browser.act(
+        cx,
+        Action::NewTab {
+            window: browser.window.clone(),
+            tab: ardia_state::NewTab {
+                profile: Some(work.clone()),
+                url: Some("https://work.test/".into()),
+                background: true,
+                ..Default::default()
+            },
+        },
+    );
+    browser.act(
+        cx,
+        Action::ReplaceHistory {
+            profile: work.clone(),
+            entries: cold_history(),
+        },
+    );
+    browser.switch_profile(cx, &work);
+    let before = browser.active();
+    press_without_workers(&browser, cx, "cmd-t");
+    cx.update_window(browser.handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+        .unwrap();
+    for key in ["s", "i", "enter"] {
+        press_without_workers(&browser, cx, key);
+    }
+    assert_eq!(browser.view(cx, |view| view.panel().queued_keys()), 1);
+    cx.run_until_parked();
+    let opened = browser.active();
+    assert_ne!(opened, before);
+    assert_eq!(
+        browser.state().tab(opened.as_str()).unwrap().url,
+        "https://site4095.example.org/"
+    );
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(browser.active(), opened);
+    assert_eq!(browser.view(cx, |view| view.panel().queued_keys()), 0);
 }
 
 #[gpui::test]

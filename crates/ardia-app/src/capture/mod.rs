@@ -1,15 +1,16 @@
-mod full_page;
+pub(crate) mod full_page;
 mod lookup;
-mod save;
+pub(crate) mod save;
 mod sessions;
 mod visible_page;
 
-use crate::platform::capture as platform;
+use crate::platform::capture::PAGES;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use ardia_engine::CaptureFrame;
+use ardia_engine::{BrowserEngine, CaptureFrame, CapturedImage, Reply, Responder};
+use ardia_state::commands::Command;
 use ardia_state::windows::ToastKind;
 use ardia_state::{Action, TabId, WindowId};
 use ardia_ui::host_data::HostTopics;
@@ -28,13 +29,131 @@ pub const CANCELLED: &str = "captures_cancelled";
 pub const FAILED: &str = "captures_failed";
 pub const SAVED: &str = "captures_saved";
 pub const COPIED: &str = "Capture copied";
+pub const KEPT: &str = "Captured, not copied";
 pub const NOT_CAPTURED: &str = "Couldn't capture the page";
+pub const NOT_COPIED: &str = "Couldn't copy the capture";
 pub const COPIED_SYMBOL: &str = "camera.viewfinder";
 pub const FAILED_SYMBOL: &str = "exclamationmark.triangle";
 const SETTLED_SCROLL: Duration = Duration::from_millis(150);
 
+pub(crate) trait PageCapture: Sync {
+    fn takes_frames(&self) -> bool;
+    fn begin_copy(
+        &self,
+        engine: &dyn BrowserEngine,
+        tab: ardia_engine::EngineTabId,
+        job: u64,
+    ) -> bool;
+    fn copy_is_live(&self, engine: &dyn BrowserEngine, job: u64) -> bool;
+    fn wants_bitmap(&self, app: &AppCoordinator) -> bool;
+    fn copy_image(
+        &self,
+        app: &AppCoordinator,
+        picture: PagePicture,
+        points: (f64, f64),
+        job: u64,
+        wanted: Weak<()>,
+    ) -> Reply<CapturedImage>;
+    fn reaches_system_clipboard(&self, app: &AppCoordinator) -> bool;
+    fn forward_current_scroll(&self, app: &AppCoordinator, tab: &TabId);
+}
+
+pub fn desktop_copy_reaches_clipboard(hidden: bool, native_wayland_host: bool) -> bool {
+    !hidden && !native_wayland_host
+}
+
 pub fn captures_page(url: &str) -> bool {
-    platform::SUPPORTED && !url.is_empty() && !ardia_ui::pages::is_internal(url)
+    ardia_ui::omnibox::page_commands::runs_on(Command::CaptureFullPage, url)
+}
+
+pub fn captures_frames(url: &str) -> bool {
+    PAGES.takes_frames() && captures_page(url)
+}
+
+pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if png.get(..8)? != SIGNATURE || png.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+pub struct PagePicture {
+    pub png: Vec<u8>,
+    pub bitmap: Option<full_page::PageBitmap>,
+}
+
+#[derive(Debug)]
+pub struct ImageCopy {
+    pub(crate) image: CapturedImage,
+    pub(crate) bitmap: Option<full_page::PageBitmap>,
+    pub(crate) wanted: Weak<()>,
+    pub(crate) answer: Responder<CapturedImage>,
+}
+
+impl PartialEq for ImageCopy {
+    fn eq(&self, other: &Self) -> bool {
+        self.image == other.image && self.bitmap == other.bitmap
+    }
+}
+
+impl ImageCopy {
+    pub(crate) fn write(mut self, write: impl FnOnce(gpui::ClipboardItem) -> bool) {
+        if self.wanted.strong_count() == 0 {
+            return;
+        }
+        let (bitmap, _turn) = self.bitmap.map(|made| (made.image, made.turn)).unzip();
+        let png = full_page::room_for(self.image.png.len());
+        self.image.copied = png.is_ok_and(|mut png| {
+            png.extend_from_slice(&self.image.png);
+            let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+            write(gpui::ClipboardItem {
+                entries: std::iter::once(png)
+                    .chain(bitmap)
+                    .map(gpui::ClipboardEntry::Image)
+                    .collect(),
+            })
+        });
+        self.answer.send(Ok(self.image));
+    }
+}
+
+pub fn copy_png_here(
+    app: &AppCoordinator,
+    PagePicture { png, bitmap }: PagePicture,
+    reaches_clipboard: bool,
+    wanted: Weak<()>,
+) -> Reply<CapturedImage> {
+    let Some((width, height)) = png_size(&png) else {
+        return Reply::err(ardia_engine::EngineError::bad_argument(
+            "the captured page isn't a PNG",
+        ));
+    };
+    let image = CapturedImage {
+        width,
+        height,
+        png,
+        copied: false,
+    };
+    if reaches_clipboard {
+        let (answer, reply) = Reply::channel();
+        app.effect(crate::coordinator::ShellEffect::CopyImage(ImageCopy {
+            image,
+            bitmap,
+            wanted,
+            answer,
+        }));
+        reply
+    } else {
+        log::info!("the capture stays in this instance: its copy can't reach the system clipboard");
+        Reply::ok(image)
+    }
+}
+
+pub(crate) fn copied_message(reaches_clipboard: bool) -> &'static str {
+    if reaches_clipboard { COPIED } else { KEPT }
 }
 
 fn picture_of(frame: CaptureFrame) -> Option<sessions::Taken> {
@@ -46,6 +165,10 @@ fn picture_of(frame: CaptureFrame) -> Option<sessions::Taken> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn hidden_instance(&self) -> bool {
+        self.config.background || crate::screen_capture::background()
+    }
+
     pub(crate) fn capture_shown_in(&self, window: &WindowId) -> Option<CaptureShown> {
         self.bridge.lock().capture.shown(window)
     }
@@ -55,7 +178,7 @@ impl AppCoordinator {
         let Some(listed) = state.tab(tab.as_str()) else {
             return false;
         };
-        if !captures_page(&listed.url)
+        if !captures_frames(&listed.url)
             || self.engine_tab(tab).is_none()
             || self.bridge.lock().capture.pages.is_running(tab)
         {
@@ -211,7 +334,7 @@ impl AppCoordinator {
         let Some(tab) = self.bridge.lock().capture.tab_of(window) else {
             return;
         };
-        platform::forward_current_scroll(self, &tab);
+        PAGES.forward_current_scroll(self, &tab);
         let settle = self.bridge.lock().capture.note_scroll(window);
         self.take_capture_frame(window);
         let window = window.clone();
@@ -258,8 +381,121 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::sync::Arc;
+
     use ardia_state::WindowId;
+
+    pub(crate) static ONE_BITMAP: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+    pub(crate) fn change_header(png: &mut [u8], at: usize, bytes: &[u8]) {
+        png[at..at + bytes.len()].copy_from_slice(bytes);
+        let mut sum = flate2::Crc::new();
+        sum.update(&png[12..29]);
+        png[29..33].copy_from_slice(&sum.sum().to_be_bytes());
+    }
+
+    pub(crate) fn png_of(width: u32, height: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut png),
+            &vec![0u8; (width * height * 4) as usize],
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .expect("encoded");
+        png
+    }
+
+    #[test]
+    fn a_hidden_instance_keeps_its_page_capture_off_the_system_clipboard() {
+        use crate::coordinator::ShellEffect;
+        let world = World::new(1);
+        let _ = world.app.take_effects();
+        let png = png_of(4, 3);
+        let running = Arc::new(());
+        let copy = |png: &[u8], reaches: bool| {
+            let png = png.to_vec();
+            super::copy_png_here(
+                &world.app,
+                super::PagePicture { png, bitmap: None },
+                reaches,
+                Arc::downgrade(&running),
+            )
+        };
+        let kept = copy(&png, false).block().expect("kept in the instance");
+        assert_eq!((kept.width, kept.height, kept.copied), (4, 3, false));
+        assert!(
+            !world
+                .app
+                .take_effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::CopyImage(_))),
+            "a hidden instance never writes the system clipboard"
+        );
+        for written in [true, false] {
+            let mut reply = copy(&png, true);
+            assert!(reply.try_take().is_none(), "it waits for the clipboard");
+            let mut effects = world.app.take_effects();
+            let Some(ShellEffect::CopyImage(copy)) = effects.pop() else {
+                panic!("a visible instance copies the capture");
+            };
+            assert!(effects.is_empty());
+            copy.write(|_| written);
+            let image = reply.block().expect("answered");
+            assert_eq!((image.width, image.height), (4, 3));
+            assert_eq!((image.copied, &image.png), (written, &png));
+        }
+        assert!(copy(b"GIF89a", false).block().is_err());
+        assert!(world.app.take_effects().is_empty());
+    }
+
+    #[test]
+    fn a_desktop_copy_reaches_the_clipboard_only_from_a_visible_instance_off_hosted_wayland() {
+        assert!(super::desktop_copy_reaches_clipboard(false, false));
+        assert!(!super::desktop_copy_reaches_clipboard(true, false));
+        assert!(!super::desktop_copy_reaches_clipboard(false, true));
+        assert!(!super::desktop_copy_reaches_clipboard(true, true));
+        assert_eq!(super::copied_message(true), super::COPIED);
+        assert_eq!(super::copied_message(false), super::KEPT);
+    }
+
+    #[test]
+    fn png_sizes_come_from_the_header_and_anything_else_is_refused() {
+        let mut png = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut png),
+            &[0u8; 3 * 2 * 4],
+            3,
+            2,
+            image::ExtendedColorType::Rgba8,
+        )
+        .expect("encoded");
+        assert_eq!(super::png_size(&png), Some((3, 2)));
+        assert_eq!(super::png_size(&png[..20]), None);
+        assert_eq!(super::png_size(b"GIF89a"), None);
+        let mut zero = png.clone();
+        zero[16..20].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(super::png_size(&zero), None);
+        let mut renamed = png;
+        renamed[12..16].copy_from_slice(b"IDAT");
+        assert_eq!(super::png_size(&renamed), None);
+    }
+
+    #[test]
+    fn every_page_capture_needs_a_web_page_and_frames_need_the_adapter() {
+        for url in ["", "ardia://history", "ardia://newtab"] {
+            assert!(!super::captures_page(url));
+            assert!(!super::captures_frames(url));
+        }
+        let web = "https://example.com/";
+        assert!(super::captures_page(web));
+        assert_eq!(
+            super::captures_frames(web),
+            super::PageCapture::takes_frames(&super::PAGES)
+        );
+    }
 
     use crate::tab_lifecycle::tests::World;
 

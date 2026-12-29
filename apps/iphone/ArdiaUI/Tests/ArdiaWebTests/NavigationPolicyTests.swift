@@ -98,6 +98,12 @@ import Testing
     AppLinkCase(name: "a navigation the page started", page: "https://a.example/", target: "https://www.youtube.com/", linkTap: false, triesApp: false),
     AppLinkCase(name: "a link inside a frame", page: "https://a.example/", target: "https://www.youtube.com/", mainFrame: false, triesApp: false),
     AppLinkCase(name: "a link that downloads", page: "https://a.example/", target: "https://files.example/app.zip", download: true, triesApp: false),
+    AppLinkCase(
+      name: "a link to a file, not marked as a download", page: "https://a.example/", target: "https://github.com/a/b/releases/download/1/App.DMG?raw=1",
+      triesApp: false),
+    AppLinkCase(name: "a file with an encoded dot", page: "https://a.example/", target: "https://github.com/a/App%2Eapk", triesApp: false),
+    AppLinkCase(name: "a file with an encoded letter", page: "https://a.example/", target: "https://github.com/a/App.%61pk", triesApp: false),
+    AppLinkCase(name: "a dot in the address, not a file", page: "https://a.example/", target: "https://github.com/a/b.zip/issues", triesApp: true),
     AppLinkCase(name: "a plain http link", page: "https://a.example/", target: "http://www.youtube.com/", triesApp: false),
     AppLinkCase(name: "a tap on a page without a host", page: "about:blank", target: "https://www.youtube.com/", triesApp: false),
     AppLinkCase(name: "an App Store link keeps its own prompt", page: "https://a.example/", target: "https://apps.apple.com/app/id1", triesApp: false),
@@ -122,5 +128,63 @@ import Testing
     #expect(PageApp(meta: "app-id=12ab", page: page) == nil)
     #expect(PageApp(meta: "app-id=1234567890123", page: page) == nil)
     #expect(PageApp(meta: "app-id=", page: page) == nil)
+  }
+
+  @Test func `open in app outcome falls back to the App Store or an unavailable toast`() throws {
+    let store = try #require(URL(string: "https://apps.apple.com/app/id544007664"))
+    #expect(PageApp.fallback(opened: true, storeURL: nil) == .opened)
+    #expect(PageApp.fallback(opened: true, storeURL: store) == .opened)
+    #expect(PageApp.fallback(opened: false, storeURL: store) == .askAppStore(store))
+    #expect(PageApp.fallback(opened: false, storeURL: nil) == .unavailable)
+  }
+}
+
+@Suite struct AppLinkMissesTests {
+  @Test func `a host without an app is skipped until the answer goes stale`() {
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    misses.insert("example.com", at: start)
+    #expect(misses.contains("example.com", at: start + .seconds(599)))
+    #expect(!misses.contains("example.com", at: start + AppLinkMisses.lifetime))
+    #expect(!misses.contains("other.com", at: start))
+  }
+
+  @Test func `a full list forgets the oldest host first`() {
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    for index in 0..<AppLinkMisses.limit {
+      misses.insert("host\(index).com", at: start + .milliseconds(index))
+    }
+    misses.insert("new.com", at: start + .seconds(1))
+    #expect(!misses.contains("host0.com", at: start + .seconds(1)))
+    #expect(misses.contains("host1.com", at: start + .seconds(1)))
+    #expect(misses.contains("new.com", at: start + .seconds(1)))
+  }
+
+  @Test(arguments: [
+    ("https://amazon.com/gp/help/customer", true),
+    ("https://amazon.com/gp/help/customer#section", true),
+    ("https://amazon.com/gp/help/returns", false),
+    ("https://amazon.com/gp/product/B000123", false),
+    ("https://amazon.com/dp/B000123", false),
+    ("https://amazon.com/", false),
+  ])
+  func `a miss only skips the same URL`(address: String, skipped: Bool) throws {
+    let missedURL = try #require(URL(string: "https://Amazon.com/gp/help/customer"))
+    let missed = try #require(AppLinkMisses.key(for: missedURL))
+    let url = try #require(URL(string: address))
+    let key = try #require(AppLinkMisses.key(for: url))
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    misses.insert(missed, at: start)
+    #expect(misses.contains(key, at: start) == skipped)
+  }
+
+  @Test func `encoded slashes stay distinct from path separators`() throws {
+    let encodedURL = try #require(URL(string: "https://example.com/a%2Fb"))
+    let plainURL = try #require(URL(string: "https://example.com/a/b"))
+    let encoded = try #require(AppLinkMisses.key(for: encodedURL))
+    let plain = try #require(AppLinkMisses.key(for: plainURL))
+    #expect(encoded != plain)
   }
 }

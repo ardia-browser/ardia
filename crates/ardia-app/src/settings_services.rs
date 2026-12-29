@@ -1,4 +1,7 @@
 mod extensions;
+mod imported;
+mod reads;
+mod secure_dns;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -11,7 +14,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use crate::coordinator::AppCoordinator;
-use crate::path_picker::PathRequest;
+use crate::path_picker::{PathRequest, read_picked, write_picked};
 
 fn shown_error(error: ardia_engine::EngineError) -> String {
     match error {
@@ -60,16 +63,18 @@ impl SettingsValues {
 pub struct SettingsServices {
     values: SettingsValues,
     asked: HashSet<SettingsQuery>,
-    extension_generations: HashMap<ProfileId, u64>,
+    reads: u64,
+    newest_reads: HashMap<SettingsQuery, u64>,
+    #[cfg(test)]
+    held: Option<Vec<oneshot::Sender<Option<Value>>>>,
     unlocked: HashMap<ProfileId, Instant>,
 }
 
 impl SettingsServices {
-    fn extension_generation(&self, profile: &ProfileId) -> u64 {
-        self.extension_generations
-            .get(profile)
-            .copied()
-            .unwrap_or_default()
+    fn begin_read(&mut self, query: &SettingsQuery) -> u64 {
+        self.reads += 1;
+        self.newest_reads.insert(query.clone(), self.reads);
+        self.reads
     }
 
     pub fn unlocked(&self, profile: &ProfileId, now: Instant) -> bool {
@@ -82,6 +87,7 @@ impl SettingsServices {
         for query in queries {
             self.values.remove(query);
             self.asked.remove(query);
+            self.newest_reads.remove(query);
         }
     }
 
@@ -90,7 +96,8 @@ impl SettingsServices {
             .entries
             .retain(|query, _| query.profile() != Some(profile));
         self.asked.retain(|query| query.profile() != Some(profile));
-        self.extension_generations.remove(profile);
+        self.newest_reads
+            .retain(|query, _| query.profile() != Some(profile));
         self.unlocked.remove(profile);
     }
 }
@@ -199,6 +206,7 @@ impl AppCoordinator {
             self.fetch_hidden_elements(profile.clone());
             return;
         }
+        let read = self.bridge.lock().settings_services.begin_read(&query);
         let me = self.weak();
         let asked = std::time::Instant::now();
         self.spawn(async move {
@@ -216,12 +224,6 @@ impl AppCoordinator {
             let expected_folder =
                 crate::reconcile::canonical_profile_folder(&me.store().snapshot(), &profile);
             let expected_gen = me.bridge.lock().profile_generation(&profile);
-            let extension_generation = matches!(query, SettingsQuery::Extensions(_)).then(|| {
-                me.bridge
-                    .lock()
-                    .settings_services
-                    .extension_generation(&profile)
-            });
             let services = ardia_engine::Services::new(engine.as_ref(), &dir);
             let asked_at = Instant::now();
             let reply = match &query {
@@ -275,9 +277,7 @@ impl AppCoordinator {
                     return;
                 }
                 let services = &mut bridge.settings_services;
-                if extension_generation
-                    .is_some_and(|generation| generation != services.extension_generation(&profile))
-                {
+                if services.newest_reads.get(&query) != Some(&read) {
                     return;
                 }
                 match reply {
@@ -322,6 +322,15 @@ impl AppCoordinator {
         self.signal.emit(HostTopics::SYNC);
     }
 
+    pub(crate) fn recheck_settings_values(&self, wanted: impl Fn(&SettingsQuery) -> bool) {
+        let known: HashSet<SettingsQuery> = {
+            let services = &self.bridge.lock().settings_services;
+            let known = services.values.keys().chain(&services.asked);
+            known.cloned().collect()
+        };
+        self.refetch_settings_queries(known.into_iter().filter(wanted));
+    }
+
     fn refetch_settings_queries(&self, queries: impl IntoIterator<Item = SettingsQuery>) {
         for query in queries {
             if !matches!(query, SettingsQuery::PasswordsUnlocked(_)) {
@@ -343,22 +352,16 @@ impl AppCoordinator {
         std::thread::spawn(move || {
             let _ = found.send(crate::sharing_doc::install_id(&dir));
         });
-        let me = self.weak();
-        self.spawn(async move {
+        let answer = async move {
             let id = read.await.ok().flatten();
             let watch = ardia_telemetry::client()
                 .and_then(|client| client.watch_status())
                 .map(|(report, until, turned_sharing_on)| {
                     json!({ "report": report, "until": until, "turnedSharingOn": turned_sharing_on })
                 });
-            if let Some(me) = me.upgrade() {
-                me.bridge.lock().settings_services.values.insert(
-                    SettingsQuery::SavedInstallId,
-                    json!({ "installId": id, "watch": watch }),
-                );
-                me.signal.emit(HostTopics::SYNC);
-            }
-        });
+            Some(json!({ "installId": id, "watch": watch }))
+        };
+        self.store_newest_answer(SettingsQuery::SavedInstallId, answer, |_| true);
     }
 
     fn fetch_hidden_elements(&self, profile: ProfileId) {
@@ -371,48 +374,33 @@ impl AppCoordinator {
         let expected_folder =
             crate::reconcile::canonical_profile_folder(&self.store().snapshot(), &profile);
         let expected_gen = self.bridge.lock().profile_generation(&profile);
-        let me = self.weak();
-        self.spawn(async move {
-            let found = read.await;
-            let Some(me) = me.upgrade() else {
-                return;
-            };
+        let answer = async move {
+            let filters = read.await.unwrap_or_else(|problem| {
+                log::debug!("hidden elements weren't read: {problem}");
+                Vec::new()
+            });
+            Some(json!(filters))
+        };
+        self.store_newest_answer(query, answer, move |me| {
             let current_state = me.store().snapshot();
-            if !current_state.profiles.contains_key(&profile)
-                || crate::reconcile::canonical_profile_folder(&current_state, &profile)
-                    != expected_folder
-                || me.bridge.lock().profile_generation(&profile) != expected_gen
-            {
-                return;
-            }
-            let filters = match found {
-                Ok(filters) => filters,
-                Err(problem) => {
-                    log::debug!("hidden elements weren't read: {problem}");
-                    Vec::new()
-                }
-            };
-            me.bridge
-                .lock()
-                .settings_services
-                .values
-                .insert(query, json!(filters));
-            me.signal.emit(HostTopics::SYNC);
+            current_state.profiles.contains_key(&profile)
+                && crate::reconcile::canonical_profile_folder(&current_state, &profile)
+                    == expected_folder
+                && me.bridge.lock().profile_generation(&profile) == expected_gen
         });
     }
 
     pub(crate) fn hidden_elements_changed_for_settings(&self) {
-        let stale: Vec<SettingsQuery> = self
-            .bridge
-            .lock()
-            .settings_services
-            .values
-            .keys()
-            .filter(|query| matches!(query, SettingsQuery::HiddenElements(_)))
-            .cloned()
-            .collect();
+        let stale: HashSet<SettingsQuery> = {
+            let services = &self.bridge.lock().settings_services;
+            let known = services.values.keys().chain(&services.asked);
+            known
+                .filter(|query| matches!(query, SettingsQuery::HiddenElements(_)))
+                .cloned()
+                .collect()
+        };
         if !stale.is_empty() {
-            self.refresh_settings_values(stale);
+            self.refresh_settings_values(stale.into_iter().collect());
         }
     }
 
@@ -477,35 +465,19 @@ impl AppCoordinator {
         reply
     }
 
-    fn add_extension_from_link(&self, profile: &ProfileId) -> CallReply {
-        let Some(asked) = crate::platform::dialogs::ask_extension_link() else {
-            return refused("adding extensions from a link isn't supported here yet");
-        };
+    fn add_extension_from_link(&self, profile: &ProfileId, link: &str) -> CallReply {
         let (answer, reply) = oneshot::channel();
-        let me = self.weak();
-        let profile = profile.clone();
-        let consent = crate::counted::token();
-        self.spawn(async move {
-            let Some(typed) = asked.await else {
-                let _ = answer.send(Ok(json!({})));
-                return;
-            };
-            let result = match ardia_state::extension_rules::web_store_extension_id(&typed) {
-                None => Err(ardia_state::extension_rules::NOT_A_STORE_LINK.to_owned()),
-                Some(id) => {
-                    if let Some(me) = me.upgrade() {
-                        ardia_telemetry::counts::counting_under(consent, || {
-                            me.open_in_extension_profile(
-                                &profile,
-                                &[ardia_state::extension_rules::web_store_detail_url(&id)],
-                            )
-                        });
-                    }
-                    Ok(json!({ "opened": id }))
-                }
-            };
-            let _ = answer.send(result);
-        });
+        let result = match ardia_state::extension_rules::web_store_extension_id(link) {
+            None => Err(ardia_state::extension_rules::NOT_A_STORE_LINK.to_owned()),
+            Some(id) => {
+                self.open_in_extension_profile(
+                    profile,
+                    &[ardia_state::extension_rules::web_store_detail_url(&id)],
+                );
+                Ok(json!({ "opened": id }))
+            }
+        };
+        let _ = answer.send(result);
         reply
     }
 
@@ -537,34 +509,18 @@ impl AppCoordinator {
     }
 
     fn fetch_control_approvals(&self) {
-        let Some(dir) = self.config.data_dir.clone() else {
-            self.bridge.lock().settings_services.values.insert(
-                SettingsQuery::ControlApprovals,
-                json!({ "approvals": [], "problem": "Ardia has no data folder." }),
-            );
-            return;
-        };
         let (found, read) = oneshot::channel();
-        let doorbell = self.control_doorbell_on();
-        std::thread::spawn(move || {
-            let now = ardia_state::store::now_ms() as f64 / 1000.0;
-            let _ = found.send(crate::control_approvals::read_wire(&dir, now, doorbell));
-        });
-        let me = self.weak();
-        self.spawn(async move {
-            let Ok(value) = read.await else {
-                return;
-            };
-            if let Some(me) = me.upgrade() {
-                me.arm_approvals_recheck(&value);
-                me.bridge
-                    .lock()
-                    .settings_services
-                    .values
-                    .insert(SettingsQuery::ControlApprovals, value);
-                me.signal.emit(HostTopics::SYNC);
-            }
-        });
+        if let Some(dir) = self.config.data_dir.clone() {
+            let doorbell = self.control_doorbell_on();
+            std::thread::spawn(move || {
+                let now = ardia_state::store::now_ms() as f64 / 1000.0;
+                let _ = found.send(crate::control_approvals::read_wire(&dir, now, doorbell));
+            });
+        } else {
+            let _ = found.send(json!({ "approvals": [], "problem": "Ardia has no data folder." }));
+        }
+        let answer = async move { read.await.ok() };
+        self.store_newest_answer(SettingsQuery::ControlApprovals, answer, |_| true);
     }
 
     fn run_off_thread(
@@ -595,8 +551,9 @@ impl AppCoordinator {
         reply
     }
 
-    pub(crate) fn run_settings_call(&self, call: SettingsCall) -> CallReply {
+    pub(crate) fn settings_call_in(&self, call: SettingsCall, dir: Option<String>) -> CallReply {
         match &call {
+            SettingsCall::SecureDns(request) => return self.secure_dns(request),
             SettingsCall::ExportBookmarks(profile) => {
                 return self.export_bookmarks_for_settings(profile);
             }
@@ -616,6 +573,10 @@ impl AppCoordinator {
                     },
                     call.stale(),
                 );
+            }
+            SettingsCall::Recheck(queries) => {
+                self.recheck_settings_values(|query| queries.contains(query));
+                return answered(Value::Null);
             }
             SettingsCall::RevokeApproval(key) => {
                 let Some(dir) = self.config.data_dir.clone() else {
@@ -647,8 +608,8 @@ impl AppCoordinator {
             } => {
                 return self.save_user_filters_for_settings(profile, expected, text);
             }
-            SettingsCall::AddExtensionFromLink(profile) => {
-                return self.add_extension_from_link(profile);
+            SettingsCall::AddExtensionFromLink(profile, link) => {
+                return self.add_extension_from_link(profile, link);
             }
             SettingsCall::ChooseUnpackedExtension(_) => {
                 return self.choose_unpacked_extension();
@@ -683,7 +644,7 @@ impl AppCoordinator {
         let Some(profile) = call.profile().cloned() else {
             return refused("no profile");
         };
-        let (Some(engine), Some(dir)) = (self.engine(), self.service_profile_dir(&profile)) else {
+        let (Some(engine), Some(dir)) = (self.engine(), dir) else {
             return refused("the profile isn't open");
         };
         if let SettingsCall::RevealPassword { .. } = &call
@@ -862,15 +823,17 @@ impl AppCoordinator {
                     .install(&path)
                     .await
                     .map_err(shown_error),
-                SettingsCall::ExportBookmarks(_)
+                SettingsCall::SecureDns(_)
+                | SettingsCall::ExportBookmarks(_)
                 | SettingsCall::ResetAnonymousId
                 | SettingsCall::StopWatch
                 | SettingsCall::ViewMyData
                 | SettingsCall::RevokeApproval(_)
+                | SettingsCall::Recheck(_)
                 | SettingsCall::RestoreHiddenElements { .. }
                 | SettingsCall::ReadUserFilters(_)
                 | SettingsCall::SaveUserFilters { .. }
-                | SettingsCall::AddExtensionFromLink(_)
+                | SettingsCall::AddExtensionFromLink(..)
                 | SettingsCall::ChooseUnpackedExtension(_) => Err("unreachable".to_owned()),
             };
             if let Some(me) = me.upgrade() {
@@ -930,9 +893,9 @@ impl AppCoordinator {
         let (answer, reply) = oneshot::channel();
         self.spawn(async move {
             let result = match chosen.await {
-                Ok(Ok(Some(path))) => std::fs::write(&path, html.as_bytes())
-                    .map(|()| json!({ "path": path.to_string_lossy() }))
-                    .map_err(|problem| problem.to_string()),
+                Ok(Ok(Some(path))) => write_picked(path, html)
+                    .await
+                    .map(|path| json!({ "path": path.to_string_lossy() })),
                 Ok(Err(problem)) => Err(problem),
                 Ok(Ok(None)) | Err(_) => Ok(json!({})),
             };
@@ -1009,26 +972,25 @@ pub fn reset_install_id(data_dir: &std::path::Path) -> Result<Value, String> {
     use ardia_state::persistence::DataDir;
     use ardia_state::persistence::documents::{DocRead, read_versioned, write_versioned};
     let dir = DataDir::new(data_dir);
-    let mut doc = match read_versioned(
+    let doc = match read_versioned(
         &dir,
         crate::sharing_doc::DOC,
         "version",
         crate::sharing_doc::VERSION,
     ) {
-        DocRead::Usable { doc, .. } => Value::Object(doc.into_iter().collect()),
-        _ => json!({}),
+        DocRead::Usable { doc, .. } => doc.into_iter().collect(),
+        _ => serde_json::Map::new(),
     };
     let id = uuid::Uuid::new_v4().to_string();
-    if !doc.is_object() {
-        doc = json!({});
-    }
-    doc["installId"] = Value::from(id.clone());
+    let mut saved = ardia_telemetry::choice::Saved::from_doc(doc);
+    let session = ardia_telemetry::ids::uuidv7();
+    saved.apply(ardia_telemetry::choice::new_identity(&saved, &id, &session));
     write_versioned(
         &dir,
         crate::sharing_doc::DOC,
         "version",
         crate::sharing_doc::VERSION,
-        doc,
+        Value::Object(saved.doc().clone()),
     )
     .map_err(|e| e.to_string())?;
     let local = data_dir.join("Telemetry").join("local");
@@ -1067,9 +1029,8 @@ async fn import_passwords_csv<E: ardia_engine::BrowserEngine + ?Sized>(
     let Some(path) = chosen_csv(chosen).await? else {
         return Ok(json!({ "cancelled": true }));
     };
-    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let credentials = crate::import_readers::csv::passwords(&text)?;
-    let total = credentials.len();
+    let (credentials, left_out) = read_picked(path, crate::import_readers::csv::passwords).await?;
+    let total = credentials.len() + left_out;
     let mut saved = 0usize;
     for credential in credentials {
         let origin = origin_of_login(&credential.url);
@@ -1326,6 +1287,47 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_password_file_on_a_slow_drive_never_holds_the_main_thread() {
+        use futures::FutureExt;
+        let engine = ardia_engine::MockBrowserEngine::started();
+        engine.set_service_handler("ac_passwords_add", |_, _| Ok(json!({ "ok": true })));
+        let mut file = crate::path_picker::slow_file_tests::SlowFile::holding(
+            "url,username,password\nhttps://a.example/,alex,pw\n",
+        );
+        let (answer, chosen) = oneshot::channel();
+        answer.send(Ok(Some(file.path()))).unwrap();
+        let services = ardia_engine::Services::new(&engine, "/mock/Default");
+        let mut import = std::pin::pin!(import_passwords_csv(services, chosen));
+        assert_eq!(import.as_mut().now_or_never(), None);
+        file.answer();
+        assert_eq!(
+            futures::executor::block_on(import),
+            Ok(json!({ "saved": 1, "skipped": 0 }))
+        );
+    }
+
+    #[test]
+    fn a_password_import_counts_the_rows_it_left_out() {
+        let engine = ardia_engine::MockBrowserEngine::started();
+        engine.set_service_handler("ac_passwords_add", |_, _| Ok(json!({ "ok": true })));
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("logins.csv");
+        std::fs::write(
+            &file,
+            "url,username,password\nhttps://a.example/,alex,pw\nhttps://b.example/,alex,\n,alex,pw\n,,\n",
+        )
+        .expect("write");
+        let (answer, chosen) = oneshot::channel();
+        answer.send(Ok(Some(file))).unwrap();
+        let services = ardia_engine::Services::new(&engine, "/mock/Default");
+        assert_eq!(
+            futures::executor::block_on(import_passwords_csv(services, chosen)),
+            Ok(json!({ "saved": 1, "skipped": 2 }))
+        );
+    }
+
     #[test]
     fn logins_reduce_to_their_origin_like_the_old_import() {
         assert_eq!(origin_of_login("github.com/login"), "https://github.com");
@@ -1352,9 +1354,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         std::fs::write(
             dir.path().join(crate::sharing_doc::DOC),
-            r#"{"version":2,"sharing":true,"installId":"old"}"#,
+            r#"{"version":2,"sharing":true,"installId":"old","epoch":"old","crashCursor":1,"crashesSince":1,"futureField":7}"#,
         )
         .expect("write");
+        let before = ardia_state::store::now_ms();
         let local = dir.path().join("Telemetry").join("local");
         std::fs::create_dir_all(&local).expect("local");
         std::fs::write(local.join("app-2026-11-26.jsonl"), b"{}\n").expect("line");
@@ -1368,6 +1371,15 @@ mod tests {
         )
         .expect("json");
         assert_eq!(doc["sharing"], true);
+        assert_eq!(doc["version"], 2);
+        assert_eq!(doc["futureField"], 7);
+        assert_ne!(
+            doc["epoch"], "old",
+            "nothing queued before the reset is sent"
+        );
+        for field in ["crashCursor", "crashesSince"] {
+            assert!(doc[field].as_i64() >= Some(before), "{field}");
+        }
     }
 
     #[test]
@@ -1413,6 +1425,184 @@ mod tests {
             keys,
             ardia_telemetry::schema::old_events()[LOCAL_COPY_EXPORTED_EVENT].fields
         );
+    }
+
+    #[test]
+    fn a_site_changed_outside_settings_shows_its_new_value_in_settings() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const ORIGIN: &str = "https://maps.example";
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let app = &world.app;
+        let camera = std::sync::Arc::new(parking_lot::Mutex::new("ask".to_owned()));
+        let reads = std::sync::Arc::new(AtomicUsize::new(0));
+        let (saved, asked) = (camera.clone(), reads.clone());
+        world
+            .engine
+            .set_service_handler("ac_site_settings_get", move |_, _| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({ "settings": { "camera": { "value": *saved.lock() } } }))
+            });
+        let saved = camera.clone();
+        world
+            .engine
+            .set_service_handler("ac_site_settings_set", move |_, args| {
+                *saved.lock() = args["value"].as_str().unwrap_or_default().to_owned();
+                Ok(json!({ "ok": true }))
+            });
+        let state = app.store().snapshot();
+        let profile = state.windows[&state.window_order[0]].profile_id.clone();
+        let dir = app.service_profile_dir(&profile).expect("a profile folder");
+        let query = SettingsQuery::Site(profile.clone(), ORIGIN.into());
+        let write = |value: &str| {
+            let engine: &dyn ardia_engine::BrowserEngine = world.engine.as_ref();
+            let services = ardia_engine::Services::new(engine, &dir);
+            let reply = app.write_site_setting(services, ORIGIN, Some(("camera", value)));
+            app.spawn(async move {
+                reply.await.expect("the setting is saved");
+            });
+            world.pump();
+        };
+        let shown = || app.cached_settings_value(&query);
+
+        write("allow");
+        assert_eq!(reads.load(Ordering::SeqCst), 0, "Settings never asked");
+        app.settings_value_of(&query);
+        world.pump();
+        assert_eq!(shown(), Some(json!({ "camera": { "value": "allow" } })));
+
+        write("block");
+        assert_eq!(shown(), Some(json!({ "camera": { "value": "block" } })));
+
+        let late = SettingsQuery::Site(profile, "https://late.example".into());
+        world.engine.gate().hold_services(&["ac_site_settings_get"]);
+        app.settings_value_of(&late);
+        world.pump();
+        write("allow");
+        assert_eq!(app.cached_settings_value(&late), None);
+        assert_ne!(world.engine.gate().release_all(), 0);
+        app.poll_parked();
+        world.pump();
+        assert_eq!(
+            app.cached_settings_value(&late),
+            Some(json!({ "camera": { "value": "allow" } })),
+            "an answer from before the change doesn't stay"
+        );
+
+        *camera.lock() = "ask".to_owned();
+        drop(app.run_settings_call(SettingsCall::Recheck(vec![query.clone()])));
+        assert_eq!(
+            shown(),
+            Some(json!({ "camera": { "value": "allow" } })),
+            "the page keeps its value until the engine answers"
+        );
+    }
+
+    #[test]
+    fn only_the_newest_read_of_a_setting_counts_in_every_order_of_answers() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let app = &world.app;
+        let gate = world.engine.gate();
+        let camera = std::sync::Arc::new(parking_lot::Mutex::new(0));
+        let saved = camera.clone();
+        world
+            .engine
+            .set_service_handler("ac_site_settings_get", move |_, _| {
+                Ok(json!({ "settings": { "camera": { "value": *saved.lock() } } }))
+            });
+        let state = app.store().snapshot();
+        let profile = state.windows[&state.window_order[0]].profile_id.clone();
+        gate.hold_services(&["ac_site_settings_get"]);
+        let newest = Some(json!({ "camera": { "value": 2 } }));
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for order in orders {
+            for failing in 0..8 {
+                let case = format!("answers {order:?}, failing {failing:03b}");
+                let origin = format!("https://{order:?}-{failing}.example");
+                let query = SettingsQuery::Site(profile.clone(), origin);
+                let ids = [0, 1, 2].map(|read| {
+                    *camera.lock() = read;
+                    if read == 0 {
+                        app.settings_value_of(&query);
+                    } else {
+                        drop(app.run_settings_call(SettingsCall::Recheck(vec![query.clone()])));
+                    }
+                    world.pump();
+                    let held = gate.held();
+                    assert_eq!(held.len(), read + 1, "{case}");
+                    held[read].id
+                });
+                let mut expected = None;
+                for read in order {
+                    if failing & (1 << read) != 0 {
+                        assert!(gate.cancel(ids[read]));
+                    } else {
+                        assert!(gate.release(ids[read]));
+                        if read == 2 {
+                            expected = newest.clone();
+                        }
+                    }
+                    app.poll_parked();
+                    world.pump();
+                    assert_eq!(app.cached_settings_value(&query), expected, "{case}");
+                }
+                app.settings_value_of(&query);
+                world.pump();
+                let asks_again = usize::from(expected.is_none());
+                assert_eq!(gate.release_all(), asks_again, "{case}");
+                app.poll_parked();
+                world.pump();
+                assert_eq!(app.cached_settings_value(&query), newest, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn rechecking_a_page_reads_what_the_engine_changed_by_itself() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let app = &world.app;
+        let zoom = std::sync::Arc::new(parking_lot::Mutex::new(1.0));
+        let level = zoom.clone();
+        world
+            .engine
+            .set_service_handler("ac_zoom_list", move |_, _| {
+                let level = *level.lock();
+                if level == 0.0 {
+                    return Err(ardia_engine::EngineError::Cancelled);
+                }
+                Ok(json!({ "a.example": level }))
+            });
+        let state = app.store().snapshot();
+        let profile = state.windows[&state.window_order[0]].profile_id.clone();
+        let query = SettingsQuery::Zooms(profile);
+        app.settings_value_of(&query);
+        world.pump();
+        *zoom.lock() = 2.0;
+        app.settings_value_of(&query);
+        world.pump();
+        let shown = || app.cached_settings_value(&query);
+        assert_eq!(shown(), Some(json!({ "a.example": 1.0 })));
+        let recheck = || {
+            drop(app.run_settings_call(SettingsCall::Recheck(vec![query.clone()])));
+            world.pump();
+        };
+        recheck();
+        assert_eq!(shown(), Some(json!({ "a.example": 2.0 })));
+        *zoom.lock() = 0.0;
+        recheck();
+        assert_eq!(shown(), Some(json!({ "a.example": 2.0 })), "a failed read");
+        *zoom.lock() = 3.0;
+        recheck();
+        assert_eq!(shown(), Some(json!({ "a.example": 3.0 })), "it asks again");
     }
 
     #[test]

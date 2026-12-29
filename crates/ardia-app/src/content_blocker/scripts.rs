@@ -2,11 +2,18 @@ use serde_json::Value;
 
 pub const EXTENSION_ID: &str = ardia_ui::settings::destination::BUNDLED_CONTENT_BLOCKER_ID;
 pub const OFF_DIRECTIVE: &str = "/^(?:ardia-blocking-off|)/";
+pub const WHITELIST_KEY: &str = "netWhitelist";
 pub const PAGE_FILE: &str = "blank.html";
 pub const RELOAD_WAIT_MS: u64 = 4000;
 
 pub fn origin_of(extension_id: &str) -> String {
     format!("chrome-extension://{extension_id}/")
+}
+
+pub fn stored_off(answer: &Value) -> bool {
+    answer["value"]
+        .as_array()
+        .is_some_and(|lines| lines.iter().any(|line| line == OFF_DIRECTIVE))
 }
 
 pub fn is_blocked_page(url: &str) -> bool {
@@ -45,11 +52,20 @@ const withDeadline = (promise, what) => new Promise((resolve, reject) => {
   promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
 });
 const ready = () => new Promise((resolve, reject) => {
+  let settled = false;
+  let watched = null;
+  const settle = (finish) => (value) => { if (!settled) { settled = true; finish(value); } };
+  const done = settle(resolve);
+  const fail = settle(reject);
   const look = () => {
+    if (settled) return;
     const ublock = chrome.extension.getBackgroundPage()?.µBlock;
-    if (ublock?.isReadyPromise) return ublock.isReadyPromise.then(resolve, (e) => ublock.readyToFilter ? resolve() : reject(e));
-    if (ublock?.readyToFilter) return resolve();
-    if (left() === 0) return reject(new Error('uBlock Origin never started'));
+    if (ublock?.readyToFilter) return done();
+    if (ublock?.isReadyPromise && ublock.isReadyPromise !== watched) {
+      watched = ublock.isReadyPromise;
+      watched.then(done, (e) => ublock.readyToFilter ? done() : fail(e));
+    }
+    if (left() === 0) return fail(new Error('uBlock Origin never started'));
     setTimeout(look, 10);
   };
   look();
@@ -159,7 +175,9 @@ pub const STATE: &str = r#"Promise.all([lists(), trusted(), fetch('/assets/asset
   const langs = new Set([chrome.i18n.getUILanguage(), ...(navigator.languages || [])].map((x) => (/^[a-z]+/.exec(x) || [])[0]).filter(Boolean));
   const forLanguages = (lang) => typeof lang === 'string' && lang.split(/\s+/).some((x) => langs.has(x));
   const onByDefault = (id) => !!assets[id] && (assets[id].off !== true || forLanguages(assets[id].lang));
+  const {version_name: versionName, version} = chrome.runtime.getManifest();
   return {
+    version: versionName || version,
     lists: Object.entries(l.available)
       .filter(([id, list]) => list && list.content === 'filters' && list.group !== 'user')
       .map(([id, list]) => ({id, title: list.title || id, group: list.group || '', enabled: list.off !== true,
@@ -367,43 +385,18 @@ pub struct PickerKeys {
 }
 
 impl PickerKeys {
-    pub fn new() -> PickerKeys {
-        let mut bytes = [0u8; 8];
-        let filled = getrandom_bytes(&mut bytes);
+    pub fn new() -> Option<PickerKeys> {
+        let bytes: [u8; 8] = crate::random::bytes()?;
         let word = |b: &[u8]| (u32::from_le_bytes([b[0], b[1], b[2], b[3]]) % (1 << 30)) + 1;
-        if filled {
-            PickerKeys {
-                secret: word(&bytes[..4]),
-                challenge: word(&bytes[4..]),
-            }
-        } else {
-            let seed = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(7);
-            PickerKeys {
-                secret: ((seed % (1 << 30)) + 1) as u32,
-                challenge: (((seed >> 17) % (1 << 30)) + 1) as u32,
-            }
-        }
+        Some(PickerKeys {
+            secret: word(&bytes[..4]),
+            challenge: word(&bytes[4..]),
+        })
     }
 
     pub fn answer(&self) -> u64 {
         u64::from((self.secret ^ self.challenge) % 65521) * 65537 + u64::from(self.challenge % 9973)
     }
-}
-
-impl Default for PickerKeys {
-    fn default() -> Self {
-        PickerKeys::new()
-    }
-}
-
-fn getrandom_bytes(bytes: &mut [u8]) -> bool {
-    use std::io::Read;
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(bytes))
-        .is_ok()
 }
 
 fn edited(source: &str, edits: &[(&str, String)]) -> Option<String> {
@@ -472,6 +465,27 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn only_a_stored_list_holding_the_off_directive_reads_as_off() {
+        assert!(stored_off(
+            &json!({"value": ["news.example", OFF_DIRECTIVE]})
+        ));
+        for other in [
+            json!({"value": []}),
+            json!({"value": ["news.example"]}),
+            json!({"value": [format!("# {OFF_DIRECTIVE}")]}),
+            json!({"value": [[OFF_DIRECTIVE]]}),
+            json!({"value": OFF_DIRECTIVE}),
+            json!({"value": {OFF_DIRECTIVE: true}}),
+            json!({"value": null}),
+            json!({}),
+            json!([OFF_DIRECTIVE]),
+            Value::Null,
+        ] {
+            assert!(!stored_off(&other), "{other}");
+        }
+    }
+
+    #[test]
     fn scripts_substitute_json_arguments_in_order() {
         assert!(
             script_with(SET_ALLOWED, &[json!(true), json!("ads.example")])
@@ -488,7 +502,7 @@ mod tests {
         assert!(wrapped.contains("(null)), 'the call'"));
         assert!(wrapped.contains("let loadingClient = null;"));
         assert!(wrapped.contains("self.vAPI.messaging.shuttingDown"));
-        assert!(wrapped.contains("ublock.readyToFilter ? resolve() : reject(e)"));
+        assert!(wrapped.contains("if (ublock?.readyToFilter) return done();"));
         assert!(!wrapped.contains('%'));
         assert!(with_hiding_rules(READ_HIDDEN).starts_with("(() => { const hidingRule"));
     }
@@ -509,6 +523,16 @@ mod tests {
         assert_eq!(category("ublock-privacy", ""), "trackers");
         assert_eq!(category("easylist", "ads"), "ads");
         assert_eq!(category("x", "regions"), "regional");
+    }
+
+    #[test]
+    fn every_system_makes_new_picker_keys() {
+        let keys = || PickerKeys::new().expect("picker keys");
+        let (first, second) = (keys(), keys());
+        assert_ne!(
+            (first.secret, first.challenge),
+            (second.secret, second.challenge)
+        );
     }
 
     #[test]

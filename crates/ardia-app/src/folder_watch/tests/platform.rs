@@ -1,9 +1,12 @@
 use super::FolderWatcher;
+use super::backend::FLUSH_WAIT;
 use super::tests::{mkdir, tmp_sub, write_until_seen};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
+
+pub(super) const SHORTEST_WAITING_STOP: Duration = FLUSH_WAIT;
 
 pub(super) fn watch_and_write(
     watcher: &FolderWatcher,
@@ -62,4 +65,25 @@ fn a_change_handler_can_rewatch_and_flush_without_waiting_on_itself() {
     write_and_recv(&other.join("t.json"), &rx, "switched folder");
     slot.lock().take();
     watcher.stop();
+}
+
+#[test]
+fn a_stop_that_gives_up_on_a_running_handler_never_says_it_ended() {
+    let (_dir, folder) = tmp_sub("watched");
+    let (inside, handling) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    let held = parking_lot::Mutex::new(held);
+    let watcher = FolderWatcher::new(Box::new(move |_| {
+        let _ = inside.send(());
+        let _ = held.lock().recv();
+    }));
+    watcher.watch(vec![folder.to_str().unwrap().to_owned()]);
+    write_until_seen(
+        |touch| fs::write(folder.join("p.json"), touch.to_string()).unwrap(),
+        || handling.try_recv().is_ok(),
+        "a change being handled",
+    );
+    assert!(!watcher.stop_within(Duration::from_millis(50)));
+    drop(release);
+    assert!(watcher.stop_within(super::tests::HELD));
 }

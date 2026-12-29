@@ -1,7 +1,10 @@
 pub mod card;
 pub mod feed;
 pub mod menus;
+mod urls;
 pub mod views;
+
+use urls::{host, split_url};
 
 use crate::msg::Msg;
 use ardia_state::live::{GithubSessionStatus, LiveErrorKind, LiveSourceId};
@@ -68,11 +71,9 @@ pub mod tokens {
 
 pub const MINUTE: i64 = 60_000;
 pub const COUNTDOWN_LEADS: [i64; 5] = [5, 10, 15, 30, 60];
-pub const DEFAULT_COUNTDOWN_LEAD: i64 = 60;
 pub const WIGGLE_MARKS_MIN: [i64; 2] = [5, 2];
 pub const COUNTDOWN_SHOW_WITHIN_MIN: f64 = 10.0;
 pub const COUNTDOWN_URGENT_MIN: f64 = 2.0;
-const MAX_DISMISSED_NOW: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeetingProvider {
@@ -80,7 +81,6 @@ pub enum MeetingProvider {
     Zoom,
     Teams,
     Webex,
-    Other,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -216,40 +216,6 @@ pub struct CalendarEvent {
     pub attendees: Vec<Participant>,
 }
 
-fn split_url(url: &str) -> Option<(String, String)> {
-    let (scheme, rest) = url.split_once("://")?;
-    if scheme.is_empty()
-        || !scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-    {
-        return None;
-    }
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    let host = authority.rsplit('@').next().unwrap_or_default();
-    let host = host
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if host.is_empty() {
-        return None;
-    }
-    let tail = &rest[end..];
-    let path_end = tail.find(['?', '#']).unwrap_or(tail.len());
-    let path = if tail[..path_end].is_empty() {
-        "/".to_owned()
-    } else {
-        tail[..path_end].to_owned()
-    };
-    Some((host, path))
-}
-
-fn host(url: &str) -> String {
-    split_url(url).map(|(h, _)| h).unwrap_or_default()
-}
-
 fn is_teams(h: &str) -> bool {
     matches!(
         h,
@@ -258,7 +224,7 @@ fn is_teams(h: &str) -> bool {
 }
 
 pub fn is_calendar_url(url: &str) -> bool {
-    let Some((h, p)) = split_url(url) else {
+    let Some((_, h, _, p)) = split_url(url) else {
         return false;
     };
     match h.as_str() {
@@ -293,7 +259,10 @@ fn word_id(segment: &str) -> Option<&str> {
 }
 
 pub fn meeting_of(url: &str) -> Option<(MeetingProvider, String)> {
-    let (h, p) = split_url(url)?;
+    let (scheme, h, port, p) = split_url(url)?;
+    if scheme != "https" || port.is_some_and(|port| port != "443") || !h.is_ascii() {
+        return None;
+    }
     if h == "meet.google.com" {
         let first = p.trim_start_matches('/').split('/').next()?;
         let code = first
@@ -569,12 +538,6 @@ pub fn now_badge_event<'a>(
     current_or_next(events, now, dismissed).filter(|e| e.start <= now)
 }
 
-pub fn keep_dismissed_now(saved: &[(String, i64)], now: i64) -> DismissedNow {
-    let live: Vec<&(String, i64)> = saved.iter().filter(|(_, end)| *end > now).collect();
-    let skip = live.len().saturating_sub(MAX_DISMISSED_NOW);
-    live.into_iter().skip(skip).cloned().collect()
-}
-
 fn round_half_up(value: f64) -> i64 {
     (value + 0.5).floor() as i64
 }
@@ -808,6 +771,21 @@ mod tests {
             meeting_of("https://acme.webex.com/meet/pat").map(|m| m.0),
             Some(MeetingProvider::Webex)
         );
+        for spoof in [
+            "https://evil.example\\@meet.google.com/abc-defg-hij",
+            "https://meet.google.com\\@evil.example/abc-defg-hij",
+            "https://evil.example@meet.google.com/abc-defg-hij",
+            "https://meet.google.com@evil.example/abc-defg-hij",
+            "http://meet.google.com/abc-defg-hij",
+            "https://meet.google.com:8443/abc-defg-hij",
+            "javascript://meet.google.com/abc-defg-hij",
+            "https://evil.example\\.webex.com/meet/pat",
+        ] {
+            assert_eq!(meeting_of(spoof), None, "{spoof}");
+            let mut fake = event(0, 1);
+            fake.notes = Some(format!("Join {spoof}"));
+            assert_eq!(join_link(&fake), None, "{spoof}");
+        }
     }
 
     #[test]
@@ -862,6 +840,12 @@ mod tests {
         assert_eq!(
             related_links(&e),
             vec!["https://docs.example.com/x".to_owned()]
+        );
+        let mut unicode = event(0, 1);
+        unicode.notes = Some("Agenda https://bücher.example/notes".into());
+        assert_eq!(
+            related_links(&unicode),
+            vec!["https://bücher.example/notes".to_owned()]
         );
     }
 
@@ -969,7 +953,5 @@ mod tests {
         );
         assert!(due_alerts(&events, 8 * MINUTE, 1, &BTreeSet::new()).is_empty());
         assert!(due_alerts(&events, 15 * MINUTE, 1, &BTreeSet::new()).is_empty());
-        let kept = keep_dismissed_now(&[("a".into(), 5), ("b".into(), 50)], 10);
-        assert_eq!(kept.len(), 1);
     }
 }

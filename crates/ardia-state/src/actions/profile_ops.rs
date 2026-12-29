@@ -1,5 +1,7 @@
 use super::*;
 
+mod data_to_delete;
+
 impl Tx<'_> {
     pub(super) fn create_profile(
         &mut self,
@@ -138,14 +140,10 @@ impl Tx<'_> {
         } else {
             ProfileId::new(&self.s.settings.default_profile_id)
         };
-        let showing: Vec<Arc<BrowserWindow>> = self
-            .s
-            .windows
-            .values()
-            .filter(|w| w.profile_id == *id)
-            .cloned()
-            .collect();
-        for w in showing {
+        let windows: Vec<WindowId> = self.s.windows.keys().cloned().collect();
+        for window in windows {
+            let showing = self.s.windows.get(&window).filter(|w| w.profile_id == *id);
+            let Some(w) = showing.cloned() else { continue };
             if !w.kind.has_tabs() {
                 if let Some(w) = self.window_mut(&w.id) {
                     w.profile_id = fallback.clone();
@@ -198,6 +196,7 @@ impl Tx<'_> {
                 .collect();
             self.set_groups(kept);
         }
+        self.note_data_to_delete(id);
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
         let stale: Vec<WindowId> = self
@@ -220,7 +219,7 @@ impl Tx<'_> {
             persisted.orphaned_profile_data.push(engine.clone());
         }
         if engine_left {
-            Arc::make_mut(&mut self.s.history).shift_remove(&engine);
+            Arc::make_mut(&mut self.s.history).drop_engine(&engine);
             Arc::make_mut(&mut self.s.bookmarks).shift_remove(&engine);
             let looks = self.s.orphaned_folder_looks(&engine);
             self.forget_folder_looks(&engine, &looks);
@@ -235,6 +234,7 @@ impl Tx<'_> {
         let closed = self.closed_mut();
         closed.tabs.retain(|c| c.tab.profile_id != *id);
         closed.cleaned_tabs.retain(|c| c.tab.profile_id != *id);
+        closed.left_histories.retain_rows(|c| c.profile_id != *id);
         closed
             .groups
             .retain(|c| c.tabs.iter().all(|t| t.profile_id != *id));
@@ -248,6 +248,9 @@ impl Tx<'_> {
             .collect();
         let settings = Arc::make_mut(&mut self.s.settings);
         settings.default_profile_id = fallback.to_string();
+        settings
+            .extension_search_engines
+            .retain(|e| e.profile != id.as_str());
         settings.never_translate_sites.shift_remove(id.as_str());
         if self.s.last_profile_id.as_ref() == Some(id) {
             self.s.last_profile_id = Some(fallback);
@@ -312,10 +315,6 @@ impl Tx<'_> {
         Ok(())
     }
 
-    pub(super) fn update_settings(&mut self, patch: &SettingsPatch, from_sync: bool) {
-        self.write_settings(patch, from_sync, false);
-    }
-
     pub(super) fn write_settings(
         &mut self,
         patch: &SettingsPatch,
@@ -340,6 +339,7 @@ impl Tx<'_> {
         let mut settings = (*self.s.settings).clone();
         let mut meta = (*self.s.settings_meta).clone();
         let applied = settings.apply(&mut meta, patch, from_sync, inferring);
+        meta.remember_engine(&self.s.settings.search_engine, &settings.search_engine);
         let rejected = applied.rejected.len() + usize::from(unknown_profile);
         if rejected > 0 {
             self.out
@@ -418,7 +418,7 @@ impl Tx<'_> {
         }
     }
 
-    fn drop_window_overrides(&mut self, auto_hide: bool, tab_layout: bool) {
+    pub(super) fn drop_window_overrides(&mut self, auto_hide: bool, tab_layout: bool) {
         let overrides = |hides: &Option<bool>, layout: &Option<TabLayout>| {
             (auto_hide && hides.is_some()) || (tab_layout && layout.is_some())
         };
@@ -455,34 +455,6 @@ impl Tx<'_> {
                 }
             }
         }
-    }
-
-    pub(super) fn share_profile_data(
-        &mut self,
-        id: &ProfileId,
-        with: &ProfileId,
-    ) -> Result<(), ActionError> {
-        let source = self
-            .s
-            .profiles
-            .get(with)
-            .ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
-        let data_id = source
-            .data_id
-            .clone()
-            .unwrap_or_else(|| source.id.as_str().to_owned());
-        if id == with {
-            return Ok(());
-        }
-        let profiles = Arc::make_mut(&mut self.s.profiles);
-        let profile = profiles
-            .get_mut(id)
-            .map(Arc::make_mut)
-            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
-        profile.data_id = Some(data_id);
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, id);
-        Ok(())
     }
 
     pub(super) fn reorder_profiles(&mut self, order: Vec<ProfileId>) -> Result<(), ActionError> {

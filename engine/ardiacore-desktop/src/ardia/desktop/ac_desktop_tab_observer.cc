@@ -2,13 +2,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "ardia/core/ac_host_visibility.h"
+#include "ardia/desktop/ac_desktop_crash.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_page_in_use.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/no_destructor.h"
 #include "base/process/kill.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
@@ -21,6 +25,7 @@
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/find_in_page/find_notification_details.h"
 #include "components/find_in_page/find_tab_helper.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/media_session.h"
@@ -42,9 +47,17 @@
 #include "ui/gfx/geometry/size.h"
 #include "url/origin.h"
 
+namespace content {
+extern void (*g_ardia_media_volume)(WebContents* contents,
+                                    const MediaPlayerId& id,
+                                    double volume);
+}
+
 namespace ardia::desktop {
 
 namespace {
+
+constexpr base::TimeDelta kVolumeReportDelay = base::Milliseconds(100);
 
 bool HasMediaSessionVideo(const media_session::mojom::MediaSessionInfo& info) {
   if (!info.audio_video_states) {
@@ -110,6 +123,18 @@ std::string PrimaryFrameOrigin(content::WebContents* contents) {
   return origin.opaque() ? std::string() : origin.Serialize();
 }
 
+class PageQuestionObserver : public javascript_dialogs::AppModalDialogObserver {
+ public:
+  void Notify(javascript_dialogs::AppModalDialogController* dialog) override {
+    content::WebContents* contents = dialog->web_contents();
+    DesktopTabObserver* tab =
+        contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
+    if (tab) {
+      tab->Send("questionShown", base::DictValue());
+    }
+  }
+};
+
 }
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(DesktopTabObserver);
@@ -123,6 +148,7 @@ DesktopTabObserver::DesktopTabObserver(
       key_(std::move(key)),
       delegate_(std::move(delegate)),
       discarded_(contents->WasDiscarded()),
+      document_count_(contents->GetController().GetLastCommittedEntry() ? 1 : 0),
       last_visible_url_(contents->GetVisibleURL().spec()) {}
 
 DesktopTabObserver::~DesktopTabObserver() {
@@ -160,6 +186,8 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     observer->delegate_ = std::move(delegate);
   }
   if (observer) {
+    static base::NoDestructor<PageQuestionObserver> page_questions;
+    content::g_ardia_media_volume = &DesktopTabObserver::NoteMediaVolume;
     DevToolsWindow::ardia_devtools_changed = [](content::WebContents* tab) {
       if (auto* bound = DesktopTabObserver::FromWebContents(tab)) {
         bound->SetDevToolsOpen(
@@ -171,6 +199,7 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     if (observer->media_session_sample_.active) {
       observer->UpdateNowPlaying();
     }
+    WatchPostedDocuments(contents);
     TrackDesktopAutofillFocus(contents);
     if (observer->delegate_.watch_escape_shortcut) {
       observer->WatchKeys();
@@ -339,6 +368,7 @@ void DesktopTabObserver::SendNavigation() {
   data.Set("canGoForward", controller.CanGoForward());
   data.Set("isLoading", shows_loading_ui);
   data.Set("committedUrl", contents->GetLastCommittedURL().spec());
+  data.Set("documentCount", document_count_);
   if (http_status_) {
     data.Set("httpStatus", http_status_);
   }
@@ -503,7 +533,52 @@ void DesktopTabObserver::MediaSessionPositionChanged(
   UpdateNowPlaying();
 }
 
+void DesktopTabObserver::NoteMediaVolume(content::WebContents* contents,
+                                         const content::MediaPlayerId& id,
+                                         double volume) {
+  if (DesktopTabObserver* observer = FromWebContents(contents)) {
+    observer->player_volumes_.Note(id, volume);
+    observer->ReportVolumeSoon();
+  }
+}
+
+void DesktopTabObserver::MediaStartedPlaying(const MediaPlayerInfo& info,
+                                             const content::MediaPlayerId& id) {
+  player_volumes_.Start(id, info.has_audio);
+  ReportVolumeSoon();
+}
+
+void DesktopTabObserver::MediaStoppedPlaying(const MediaPlayerInfo&,
+                                             const content::MediaPlayerId& id,
+                                             MediaStoppedReason) {
+  player_volumes_.Stop(id);
+  ReportVolumeSoon();
+}
+
+void DesktopTabObserver::MediaMetadataChanged(
+    const MediaPlayerInfo& info,
+    const content::MediaPlayerId& id) {
+  player_volumes_.SetHasAudio(id, info.has_audio);
+  ReportVolumeSoon();
+}
+
+void DesktopTabObserver::MediaDestroyed(const content::MediaPlayerId& id) {
+  player_volumes_.Forget(id);
+  ReportVolumeSoon();
+}
+
+void DesktopTabObserver::ReportVolumeSoon() {
+  if (media_session_sample_.active && !volume_timer_.IsRunning()) {
+    volume_timer_.Start(FROM_HERE, kVolumeReportDelay, this,
+                       &DesktopTabObserver::UpdateNowPlaying);
+  }
+}
+
 void DesktopTabObserver::UpdateNowPlaying() {
+  if (!volume_timer_.IsRunning()) {
+    media_session_sample_.volume = player_volumes_.Heard();
+    shown_player_ = player_volumes_.HeardPlayer();
+  }
   if (media_position_) {
     media_session_sample_.position =
         media_position_->GetPositionAtTime(base::TimeTicks::Now())
@@ -556,6 +631,9 @@ void DesktopTabObserver::EmitNowPlaying(
     payload.Set("position", state->position);
     payload.Set("duration", state->duration ? base::Value(*state->duration)
                                             : base::Value());
+    if (state->volume) {
+      payload.Set("volume", *state->volume);
+    }
     payload.Set("playbackRate", state->playback_rate);
     payload.Set("timestamp", state->timestamp);
     payload.Set("hasVideo", state->has_video);
@@ -677,6 +755,11 @@ void DesktopTabObserver::DidFinishNavigation(content::NavigationHandle* handle) 
     }
   }
   if (handle->HasCommitted() && !handle->IsSameDocument()) {
+    if (!handle->IsErrorPage()) {
+      document_count_ = document_count_ == std::numeric_limits<int>::max()
+                            ? 1
+                            : document_count_ + 1;
+    }
     const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
     http_status_ = headers ? headers->response_code() : 0;
   }
@@ -810,9 +893,7 @@ void DesktopTabObserver::PrimaryMainFrameRenderProcessGone(
     return;
   }
   ClearMediaSession();
-  base::DictValue data;
-  data.Set("status", static_cast<int>(status));
-  Send("crashed", std::move(data));
+  Send("crashed", RendererCrash(status, web_contents()->GetCrashedErrorCode()));
 }
 
 void DesktopTabObserver::WasDiscarded() {
@@ -841,6 +922,7 @@ void DesktopTabObserver::DidToggleFullscreenModeForTab(bool entered_fullscreen,
 
 void DesktopTabObserver::WebContentsDestroyed() {
   SetDevToolsOpen(false);
+  volume_timer_.Stop();
   media_session_receiver_.reset();
   media_session_sample_ = {};
   media_position_.reset();

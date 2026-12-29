@@ -25,8 +25,10 @@ pub fn window_scroll_body(
     scroll: &gpui::ScrollHandle,
     canvas: Hsla,
     high_contrast: bool,
+    window: &Window,
     body: impl IntoElement,
 ) -> gpui::Div {
+    let strip = needs_own_drag_strip(window);
     let viewport = div()
         .id(id)
         .debug_selector(move || id.into())
@@ -35,7 +37,7 @@ pub fn window_scroll_body(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .px(px(inset))
-        .pt(px(space::S))
+        .pt(px(if strip { space::S } else { space::XL }))
         .pb(px(space::XXL))
         .child(body);
     div()
@@ -43,9 +45,14 @@ pub fn window_scroll_body(
         .min_h_0()
         .flex()
         .flex_col()
-        .child(crate::sidebar::header::frame_window_drag(
-            div().flex_none().h(px(WINDOW_DRAG_HEIGHT)),
-        ))
+        .children(strip.then(|| {
+            crate::sidebar::header::frame_window_drag(
+                div()
+                    .debug_selector(|| "window-drag-strip".into())
+                    .flex_none()
+                    .h(px(WINDOW_DRAG_HEIGHT)),
+            )
+        }))
         .child(super::edge_fade::scroll_edges(
             viewport,
             scroll,
@@ -54,6 +61,11 @@ pub fn window_scroll_body(
             canvas,
             high_contrast,
         ))
+}
+
+pub fn needs_own_drag_strip(window: &Window) -> bool {
+    crate::window::caption_buttons::platform() != ardia_state::shortcuts::Platform::Linux
+        || !crate::window::caption_buttons::titled_by_desktop(window)
 }
 
 pub const DIALOG_REST_SCALE: f32 = 0.96;
@@ -477,6 +489,21 @@ pub fn sheet_note(color: Hsla) -> gpui::Div {
         .mt(px(10.))
         .text_size(px(type_size::caption()))
         .text_color(color)
+}
+
+pub fn sheet_message(
+    color: Hsla,
+    id: &'static str,
+    text: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    let text = text.into();
+    sheet_note(color)
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(gpui::accesskit::Role::Label)
+        .aria_value(text.clone())
+        .aria_live(gpui::accesskit::Live::Assertive)
+        .child(text)
 }
 
 pub fn dialog_actions(

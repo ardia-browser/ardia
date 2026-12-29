@@ -1,5 +1,5 @@
 use super::FolderWatcher;
-use super::paths::{Root, hits};
+use super::paths::{ITEM_INODE_META_MOD, ITEM_XATTR_MOD, Root, hit_paths, hits, metadata_only};
 use super::streams::{self, StreamWatch, WatchMode};
 use super::test_backend as platform;
 use super::touches;
@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 pub(super) const EVENT_CEILING: Duration = Duration::from_secs(90);
+pub(super) const HELD: Duration = Duration::from_secs(60);
 
 pub(crate) fn write_until_seen(
     mut write: impl FnMut(u64),
@@ -94,6 +95,116 @@ fn trailing_separators_preserve_windows_drive_roots() {
 }
 
 #[test]
+fn metadata_only_events_never_report_a_changed_path() {
+    const ITEM_CREATED: u32 = 0x0000_0100;
+    const ITEM_REMOVED: u32 = 0x0000_0200;
+    const ITEM_RENAMED: u32 = 0x0000_0800;
+    const ITEM_MODIFIED: u32 = 0x0000_1000;
+    const ITEM_FINDER_INFO_MOD: u32 = 0x0000_2000;
+    const ITEM_CHANGE_OWNER: u32 = 0x0000_4000;
+    const ITEM_IS_FILE: u32 = 0x0001_0000;
+    const ITEM_IS_DIR: u32 = 0x0002_0000;
+    const OWN_EVENT: u32 = 0x0008_0000;
+    for flags in [
+        ITEM_XATTR_MOD | ITEM_IS_FILE,
+        ITEM_INODE_META_MOD | ITEM_IS_DIR,
+        ITEM_FINDER_INFO_MOD | ITEM_CHANGE_OWNER | ITEM_IS_FILE | OWN_EVENT,
+        ITEM_XATTR_MOD | ITEM_INODE_META_MOD,
+    ] {
+        assert!(metadata_only(flags), "{flags:#x} is metadata only");
+    }
+    for flags in [
+        0,
+        ITEM_IS_FILE,
+        ITEM_CREATED | ITEM_XATTR_MOD | ITEM_IS_FILE,
+        ITEM_REMOVED | ITEM_INODE_META_MOD | ITEM_IS_FILE,
+        ITEM_RENAMED | ITEM_XATTR_MOD | ITEM_IS_FILE,
+        ITEM_MODIFIED | ITEM_XATTR_MOD | ITEM_IS_FILE,
+        super::paths::MUST_SCAN_SUB_DIRS | ITEM_XATTR_MOD,
+        super::paths::ROOT_CHANGED | ITEM_INODE_META_MOD,
+    ] {
+        assert!(!metadata_only(flags), "{flags:#x} changes content");
+    }
+    let roots = vec![Root {
+        watched: "/w/sync".into(),
+        real: "/r/sync".into(),
+        stream: "/r/sync".into(),
+        name_only: false,
+    }];
+    let file = PathBuf::from("/r/sync/chain/scope/one.nns");
+    let scope = PathBuf::from("/r/sync/chain/scope");
+    assert!(
+        hit_paths(
+            &roots,
+            &[
+                (file.clone(), ITEM_XATTR_MOD | ITEM_IS_FILE),
+                (
+                    scope.clone(),
+                    ITEM_INODE_META_MOD | ITEM_XATTR_MOD | ITEM_IS_DIR
+                ),
+            ]
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        hit_paths(
+            &roots,
+            &[
+                (scope, ITEM_XATTR_MOD | ITEM_IS_DIR),
+                (file.clone(), ITEM_MODIFIED | ITEM_XATTR_MOD | ITEM_IS_FILE),
+            ]
+        ),
+        vec![file]
+    );
+}
+
+#[test]
+fn a_missing_folder_is_looked_for_again_only_after_a_change_on_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let (parent, missing) = (base.join("a"), base.join("a/b"));
+    let root = Root::new(missing.clone());
+    let on_its_path = [&base, &parent, &missing, &missing.join("file")];
+    assert!(
+        !on_its_path
+            .iter()
+            .any(|path| root.can_step_down_after(path))
+    );
+    mkdir(&parent);
+    assert!(
+        on_its_path
+            .iter()
+            .all(|path| root.can_step_down_after(path))
+    );
+    assert!(!root.can_step_down_after(&base.join("other")));
+    let root = root.again();
+    assert!(
+        !on_its_path
+            .iter()
+            .any(|path| root.can_step_down_after(path))
+    );
+    mkdir(&missing);
+    assert!(
+        on_its_path
+            .iter()
+            .all(|path| root.can_step_down_after(path))
+    );
+    let root = root.again();
+    assert!(
+        !on_its_path
+            .iter()
+            .any(|path| root.can_step_down_after(path))
+    );
+    let file = Root::name_only(missing.join("file"));
+    fs::write(missing.join("file"), "{}").unwrap();
+    assert!(
+        !on_its_path
+            .iter()
+            .any(|path| file.can_step_down_after(path))
+    );
+}
+
+#[test]
 fn path_matching_and_non_utf8_and_missing_roots() {
     for (changed, root, expected) in [
         ("/a/b", "/a/b", true),
@@ -108,6 +219,7 @@ fn path_matching_and_non_utf8_and_missing_roots() {
         watched: "/w/x".into(),
         real: "/r/x".into(),
         stream: "/r/x".into(),
+        name_only: false,
     }];
     assert_eq!(
         hits(&roots, &[("/r/x/one".into(), 0)]),
@@ -165,6 +277,57 @@ fn writing_into_a_watched_folder_reports_that_folder() {
     drain(&rx);
     fs::write(folder.join("b.webloc"), "y").unwrap();
     assert!(rx.recv_timeout(Duration::from_millis(800)).is_err());
+}
+
+#[test]
+fn a_stop_with_no_time_left_returns_while_a_change_is_still_being_handled() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    let (_dir, folder) = tmp_sub("watched");
+    let handling = Arc::new(AtomicBool::new(false));
+    let inside = Arc::clone(&handling);
+    let (release, held) = mpsc::channel::<()>();
+    let held = parking_lot::Mutex::new(held);
+    let watcher = Arc::new(FolderWatcher::new(Box::new(move |_| {
+        inside.store(true, Ordering::SeqCst);
+        let _ = held.lock().recv_timeout(HELD);
+        inside.store(false, Ordering::SeqCst);
+    })));
+    watcher.watch(vec![folder.to_str().unwrap().to_owned()]);
+    write_until_seen(
+        |touch| fs::write(folder.join("p.json"), touch.to_string()).unwrap(),
+        || handling.load(Ordering::SeqCst),
+        "a change being handled",
+    );
+    let left = Arc::downgrade(&watcher);
+    let asked = Instant::now();
+    assert!(!watcher.stop_by(asked));
+    assert!(
+        asked.elapsed() < platform::SHORTEST_WAITING_STOP / 2,
+        "the stop waited for the watcher"
+    );
+    assert!(
+        handling.load(Ordering::SeqCst),
+        "the stop waited for the handler"
+    );
+    drop(release);
+    let deadline = Instant::now() + EVENT_CEILING;
+    while left.upgrade().is_some() {
+        assert!(Instant::now() < deadline, "the watcher is let go of");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn a_stop_with_time_left_finishes_before_it_returns() {
+    let (_dir, folder) = tmp_sub("watched");
+    let watcher = std::sync::Arc::new(FolderWatcher::new(Box::new(|_| {})));
+    watcher.watch(vec![folder.to_str().unwrap().to_owned()]);
+    let left = std::sync::Arc::downgrade(&watcher);
+    assert!(watcher.stop_by(std::time::Instant::now() + EVENT_CEILING));
+    assert!(left.upgrade().is_none());
 }
 
 #[cfg(unix)]
@@ -359,4 +522,24 @@ fn nested_missing_target_ignores_sibling_subdirs_and_delivers_after_step_down() 
         || rx.try_iter().any(|batch| batch == vec![watched.clone()]),
         "manifest write inside stepped-down target",
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_watched_by_name_is_never_watched_as_a_whole_folder() {
+    let (dir, _) = tmp_sub("store/large/tree");
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("hooks.json");
+    fs::write(&file, "{}").unwrap();
+    let roots = Root::list(vec![file.to_str().unwrap().to_owned()], vec![file.clone()]);
+    assert_eq!(streams::stream_mode(&roots, &file), WatchMode::Recursive);
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(root.join("store"), &file).unwrap();
+    let roots: Vec<_> = roots.iter().map(Root::again).collect();
+    assert_eq!(roots[0].stream, root.join("store"));
+    for watch in streams::watches(&roots) {
+        assert_eq!(watch.mode, WatchMode::NonRecursive, "{watch:?}");
+    }
+    let alone = streams::watches(&roots[..1]);
+    assert_eq!(alone[0].mode, WatchMode::Recursive);
 }

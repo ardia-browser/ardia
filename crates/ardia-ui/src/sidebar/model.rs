@@ -292,21 +292,6 @@ fn build_sections(
     }
 }
 
-pub fn clearable(state: &BrowserState, window: &str) -> Vec<TabId> {
-    clearable_in(&sections(state, window), state, window)
-}
-
-pub fn clearable_in(sections: &Sections, state: &BrowserState, window: &str) -> Vec<TabId> {
-    let active = state.active_tab(window).map(|t| t.id.clone());
-    sections
-        .unpinned
-        .iter()
-        .flat_map(Entry::tab_ids)
-        .filter(|id| Some(id) != active.as_ref())
-        .filter(|id| state.tab(id.as_str()).is_some_and(|t| !t.live.audible))
-        .collect()
-}
-
 pub fn entry_holds(entry: &Entry, tab: &TabId) -> bool {
     match entry {
         Entry::Tab { tab: t, .. } => &t.id == tab,
@@ -650,6 +635,50 @@ mod tests {
     }
 
     #[test]
+    fn blank_group_members_stay_in_the_sidebar_and_strip_across_new_tab_modes() {
+        use crate::sidebar::strip_layout::{Entry as StripEntry, strip_entries};
+
+        for pinned in [false, true] {
+            let mut world = World::new();
+            let window = world.window("https://a.example");
+            let blank = tab(&mut world, &window, "");
+            let group = world
+                .act(Action::GroupTabs {
+                    tabs: vec![blank.clone()],
+                    name: String::new(),
+                    pinned,
+                })
+                .group
+                .expect("a group");
+            let child = world
+                .act(Action::NewNestedGroup {
+                    parent: group.clone(),
+                })
+                .tab
+                .expect("a nested tab");
+            for (mode, minimal) in [("page", false), ("commandBar", false), ("page", true)] {
+                world.act(Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("newTabOpens", mode)
+                        .set("minimalismMode", minimal),
+                    from_sync: false,
+                });
+                let rows = shared_sections(&world.state, window.as_str());
+                let entries = if pinned { &rows.pinned } else { &rows.unpinned };
+                let strip = strip_entries(&world.state, window.as_str());
+                for tab in [&blank, &child] {
+                    assert!(entries.iter().any(|entry| matches!(entry,
+                        Entry::Group { group: g, .. } if g.id == group && entry.tab_ids().contains(tab)
+                    )));
+                    assert!(strip.iter().any(|entry| matches!(entry,
+                        StripEntry::Group { id, members, .. } if id == &group && members.iter().any(|m| m.holds(tab))
+                    )));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_blank_tab_a_page_opened_stays_listed_when_new_tab_opens_the_bar() {
         let mut world = World::new();
         let window = world.window("https://docs.example");
@@ -799,24 +828,5 @@ mod tests {
         let sections = sections(&world.state, window.as_str());
         assert!(!sections.ordered_tabs().contains(&item));
         assert_eq!(sections.unpinned.len(), 1);
-    }
-
-    #[test]
-    fn clearing_keeps_the_selected_and_audible_tabs() {
-        let mut world = World::new();
-        let window = world.window("https://a.example");
-        let b = tab(&mut world, &window, "https://b.example");
-        let c = tab(&mut world, &window, "https://c.example");
-        world.act(Action::UpdatePage {
-            tab: b.clone(),
-            update: ardia_state::PageUpdate {
-                audible: Some(true),
-                ..Default::default()
-            },
-        });
-        let ids = clearable(&world.state, window.as_str());
-        assert!(!ids.contains(&b));
-        assert!(!ids.contains(&c));
-        assert_eq!(ids.len(), 1);
     }
 }

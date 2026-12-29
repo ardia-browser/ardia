@@ -1,0 +1,12 @@
+id: mac-screen-assumed-present
+language: rust
+severity: error
+message: "macOS can list no screen at all, so expecting one here panics and can abort Ardia while it launches"
+note: "Return None (screens.firstObject()?) and let the caller handle a missing display, as it does for primary_display()."
+rule:
+  any:
+    - pattern: $LOOKUP.expect($$$REASON)
+    - pattern: $LOOKUP.unwrap()
+constraints:
+  LOOKUP:
+    regex: '(?s)^(NSScreen::(mainScreen|deepestScreen)\([^()]*\)|(.*\W)?\w*(screens|SCREENS)(\([^()]*\))?\s*(\.\s*iter\(\)\s*)?\.\s*(firstObject|first|next)\(\))$'

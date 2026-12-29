@@ -1962,18 +1962,14 @@ impl MacWindow {
 
             let display = display_id
                 .and_then(MacDisplay::find_by_id)
-                .unwrap_or_else(MacDisplay::primary);
+                .or_else(MacDisplay::primary);
 
-            let mut target_screen = None;
-            let screens = NSScreen::screens(marker);
-            for screen in screens.iter() {
-                if display_id_for_screen(Retained::as_ptr(&screen).cast_mut().cast())
-                    == Some(display.0)
-                {
-                    target_screen = Some(screen);
-                    break;
-                }
-            }
+            let target_screen = display.as_ref().and_then(|display| {
+                NSScreen::screens(marker).iter().find(|screen| {
+                    display_id_for_screen(Retained::as_ptr(screen).cast_mut().cast())
+                        == Some(display.0)
+                })
+            });
             let matched_target_screen = target_screen.is_some();
             let target_screen = target_screen.or_else(|| NSScreen::mainScreen(marker));
             let screen_frame = target_screen
@@ -1982,7 +1978,9 @@ impl MacWindow {
             let display_height = if matched_target_screen {
                 screen_frame.size.height
             } else {
-                display.bounds().size.height.as_f32() as f64
+                display
+                    .map_or_else(|| bounds.bottom(), |display| display.bounds().size.height)
+                    .as_f32() as f64
             };
 
             let window_rect = NSRect::new(

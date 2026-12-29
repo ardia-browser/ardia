@@ -1,0 +1,13 @@
+id: mac-screen-assumed-present
+valid:
+  - 'fn primary(main: MainThreadMarker) -> Option<Screen> { let screens = NSScreen::screens(main); let screen = screens.firstObject()?; Some(Screen(screen)) }'
+  - 'fn frame(main: MainThreadMarker) -> NSRect { NSScreen::mainScreen(main).map_or_default(|screen| screen.frame()) }'
+  - 'fn number(main: MainThreadMarker) -> u32 { NSScreen::screens(main).iter().find(|screen| lit(screen)).map(number_of).unwrap_or_default() }'
+  - 'fn marker() -> MainThreadMarker { main_thread_marker().expect("displays require the main thread") }'
+  - 'fn first(files: &NSArray<NSURL>) -> Retained<NSURL> { files.firstObject().expect("one file") }'
+invalid:
+  - 'fn primary(screens: &NSArray<NSScreen>) -> Retained<NSScreen> { screens.firstObject().expect("no primary screen") }'
+  - 'fn primary(main: MainThreadMarker) -> Retained<NSScreen> { NSScreen::screens(main).firstObject().unwrap() }'
+  - 'fn primary(main: MainThreadMarker) -> Retained<NSScreen> { NSScreen::screens(main).iter().next().expect("a screen") }'
+  - 'fn listed() -> *mut AnyObject { *screens().first().expect("a screen") }'
+  - 'fn key(main: MainThreadMarker) -> Retained<NSScreen> { NSScreen::mainScreen(main).expect("a main screen") }'

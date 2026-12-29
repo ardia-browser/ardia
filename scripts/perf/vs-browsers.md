@@ -1,7 +1,7 @@
 # Ardia against Dia, Helium and Chrome
 
-A cross-browser benchmark for ardia.dev on the release gate's rows (docs/perf/0.2.36-to-0.2.37.md) that can be
-measured the same way in any Chromium browser. Harness: `apps/browser/scripts/perf/xbench.mjs` (`--help`). Results:
+A cross-browser benchmark for ardia.dev on the release gate's rows that can be
+measured the same way in any Chromium browser. Harness: `scripts/perf/desktop/xbench.mjs` (`--help`). Results:
 `apps/site/src/data/bench.json` (written by `xbench.mjs report`).
 Speedometer 3.1, which xbench doesn't run, has its own harness and write-up: [speedometer.md](speedometer.md).
 
@@ -413,8 +413,7 @@ Paint timing over CDP works with the screen locked: a locked-screen round of Ard
 
 ## Running it
 
-Every stable release re-measures Ardia alone and keeps the stored rivals; Dia and Helium are measured again only when
-a full rerun is due.
+Every stable release re-measures Ardia alone and keeps the stored results for Helium and Chrome until a full rerun is due.
 
 ### Ardia alone, every stable release
 
@@ -425,11 +424,11 @@ V=<version>; A=dist/$V-rc/export/Ardia.app   # dist/$V/export without an rc
 X=$HOME/ardia-scratch/xbench-$V-$(plutil -extract CFBundleVersion raw $A/Contents/Info.plist)-$(codesign -dvvv $A 2>&1 | sed -n 's/^CDHash=//p' | cut -c1-12)
 mkdir -p $X/apps/ardia && { [ -e $X/apps/ardia/Ardia.app ] || cp -Rc $A $X/apps/ardia/; }
 codesign --force --deep --sign - $X/apps/ardia/Ardia.app   # ad hoc, as the stored rows' Ardia and Helium ran
-node apps/browser/scripts/perf/xbench.mjs run --out $X/out --apps $X/apps --browsers ardia --rounds 3 --launches 2 \
+node scripts/perf/desktop/xbench.mjs run --out $X/out --apps $X/apps --browsers ardia --rounds 3 --launches 2 \
   --gate off --deadline 60   # run_in_background; about 35 min; rerun to resume
-node apps/browser/scripts/perf/xbench.mjs report --out $X/out --apps $X/apps --browsers ardia \
+node scripts/perf/desktop/xbench.mjs report --out $X/out --apps $X/apps --browsers ardia \
   --rivals-from apps/site/src/data/bench.json --json apps/site/src/data/bench.json --md $X/table.md
-node apps/browser/scripts/perf/xbench.mjs clean --out $X/out --apps $X/apps --browsers ardia
+node scripts/perf/desktop/xbench.mjs clean --out $X/out --apps $X/apps --browsers ardia
 ```
 
 - **What the merge keeps.** `--rivals-from` takes every browser the run didn't measure from the stored file with its
@@ -444,23 +443,22 @@ node apps/browser/scripts/perf/xbench.mjs clean --out $X/out --apps $X/apps --br
 
 ### Every browser (a full rerun)
 
-When it's flagged, or the method changed. It needs the owner for Dia's throwaway sign-in (`signin`), the copies from
-Method (Dia from the vendor's DMG, chmod a-w; Helium's background-only copy from `prepare-bg --browsers helium`, run
-as `helium-bg` and reported as `helium`), and about 2.5 h:
+When the report flags a rerun or the method changes, measure the browsers in the site's current dataset.
+Prepare Helium's background-only copy with `prepare-bg --browsers helium`. Run it as `helium-bg` so the report
+updates the stored `helium` results.
 
 ```sh
 OUT=$HOME/ardia-scratch/xbench-full; APPS=$HOME/ardia-scratch/xbench-apps
-node apps/browser/scripts/perf/xbench.mjs run --out $OUT --apps $APPS --browsers ardia,dia,helium-bg,chrome --rounds 5 \
-  --launches 2 --gate off --allow-focus --base dia=$HOME/ardia-scratch/dia-home --deadline 112   # run_in_background; rerun to resume
-node apps/browser/scripts/perf/xbench.mjs report --out $OUT --apps $APPS --browsers ardia,dia,helium-bg,chrome \
+node scripts/perf/desktop/xbench.mjs run --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome --rounds 5 \
+  --launches 2 --gate off --allow-focus --deadline 112   # run_in_background; rerun to resume
+node scripts/perf/desktop/xbench.mjs report --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome \
   --rivals-from apps/site/src/data/bench.json --json apps/site/src/data/bench.json
-node apps/browser/scripts/perf/xbench.mjs clean --out $OUT --apps $APPS --browsers ardia,dia,helium-bg,chrome
+node scripts/perf/desktop/xbench.mjs clean --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome
 ```
 
 `--rivals-from` with every browser measured replaces all of their xbench rows and still keeps the Speedometer 3 and
 power rows, which then show their own dates.
 
-- **Run time.** A full run takes about 2 h 10 min, plus about 2.5 min per session for the settled idle windows.
 - **A new Ardia build.** Add it as `--app ardia-main=<app>` beside `ardia` for a drift check against at least one
   competitor.
 - **A/Bs.** `--env ardia=ARDIA_INSTANCE=chromiumSwitches=…` (or any K=V) runs a variant without touching the others.

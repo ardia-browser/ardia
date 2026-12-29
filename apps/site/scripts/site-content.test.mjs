@@ -47,3 +47,19 @@ test("each release video has a clip and poster on the site", () => {
     for (const ext of ["mp4", "jpg"]) assert.ok(assets.has(`${video}.${ext}`), `${name} needs ${video}.${ext}`);
   }
 });
+
+test("permanent redirects never send visitors to retired pages", () => {
+  const nginx = readFileSync(join(root, "../../infra/site/nginx.conf"), "utf8");
+  for (const [, target] of nginx.matchAll(/\breturn 301 (\S+);/g)) {
+    assert.equal(mentionsRetiredBrowser(target), false, target);
+  }
+});
+
+test("the documented full benchmark refresh measures the published browsers", () => {
+  const guide = readFileSync(join(root, "../../scripts/perf/vs-browsers.md"), "utf8");
+  const bench = JSON.parse(readFileSync(join(root, "src/data/bench.json"), "utf8"));
+  const commands = guide.matchAll(/xbench\.mjs (?:run|report|clean) .*?--browsers (\S+,\S+)/g);
+  const lists = Array.from(commands, ([, list]) => list.split(",").map((name) => name.replace(/-bg$/, "")).sort());
+  assert.equal(lists.length, 3);
+  for (const browsers of lists) assert.deepEqual(browsers, Object.keys(bench.browsers).sort());
+});

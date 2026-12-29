@@ -184,7 +184,7 @@ export const nightly6: Scene[] = [
     ],
   },
   {
-    points: ["importing works even with missing files", "importing on windows and linux"],
+    points: ["importing spaces can continue", "importing on windows and linux"],
     title: "Imports bring what they can.",
     before: "Left out, not a word",
     after: "Lists what’s missing",

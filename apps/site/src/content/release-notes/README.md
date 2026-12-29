@@ -112,7 +112,7 @@ and `headline`. The body follows the rules above. List only changes in a build p
 The notes are plain and useful. The wit goes in the headline only.
 
 **Headline.** One sentence, 30 to 60 characters, ending with a full stop. It's about the release's most
-noticeable change, said flatly, as if nothing much had happened. Ardia is Arc plus Dia, its logo is a painted
+noticeable change, said flatly, as if nothing much had happened. Ardia’s logo is a painted
 field, and using it should feel like touching grass. So the wit is dry and calm. A light
 open-country touch (a lamb, a field, a quiet week) is welcome where it fits; most headlines won't need one,
 and none should be bent to make room for it. Deadpan, never a pun on the change, never an exclamation mark.
@@ -140,7 +140,6 @@ user's expense.
 - Name menus by their path (Ardia › Check for Updates…, System Settings › Privacy & Security), shortcuts
   with symbols (⌘T, ⇧⌘T), settings by their label in quotes.
 - Say which versions a regression affected when it matters ("In 0.1.0 and 0.1.1, …").
-- "Like Dia" / "as in Dia" is fine where the feature copies Dia's behaviour.
 - Don't write: "exciting", "we're thrilled", "various", "improvements", "bug fixes and performance
   improvements", "under the hood", emoji, exclamation marks.
 - Straight quotes and apostrophes in the file are fine; the site curls them.

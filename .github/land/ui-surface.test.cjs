@@ -63,7 +63,7 @@ test("PR #9499 fixture: adding suggestion-selection vertical pill triggers new_e
     "+    let _ = div().rounded_full();",
   ].join("\n");
   const result = uiSurface.analyzeFiles([
-    { filename: "crates/ui/src/omnibox/view.rs", patch: omniboxPatch, changes: 15, additions: 14, deletions: 1 },
+    { filename: "crates/ui/src/omnibox/view.rs", patch: omniboxPatch, changes: 11, additions: 10, deletions: 1 },
     { filename: "crates/theme/src/profile_theme.rs", patch: themePatch, changes: 2, additions: 1, deletions: 1 },
     { filename: "crates/ui/src/tests/command_bar_theme.rs", patch: testPatch, changes: 1, additions: 1, deletions: 0 },
   ]);
@@ -389,11 +389,11 @@ test("inline #[cfg(test)] modules are excluded without hiding production additio
 
   const testDeleteCannotCancelProdAdd = [
     "@@ -4,3 +4,4 @@ fn render() {",
-    "+    div()",
+    "+    svg()",
     " }",
     "@@ -8,5 +9,4 @@ #[cfg(test)]",
     " mod tests {",
-    "-    fn old() { let _ = div(); }",
+    "-    fn old() { let _ = svg(); }",
     " }",
   ].join("\n");
   const mixResult = uiSurface.analyzeFiles([
@@ -596,7 +596,7 @@ test("CLI checks --diff ranges cleanly in a git repository, including custom dif
 
     const message = spawnSync(process.execPath, [CLI, "--diff", "HEAD~1..HEAD"], { cwd: dir, encoding: "utf8" });
     assert.equal(message.status, 1, message.stdout + message.stderr);
-    assert.match(message.stdout, /Needs human UI sign-off \(ui-approved\)/);
+    assert.match(message.stdout, /Needs human UI sign-off \(ui-approved or current-head review\)/);
     assert.match(message.stdout, /explicitly ask their agent in chat to add it\. Agents must never add it on their own\./);
     assert.match(message.stdout, /Exception: a change under rule 3, 4 or 5 of The Owner's Golden Rules in AGENTS\.md needs the owner's own approval\. Another contributor's approval, or an agent reporting that the owner agreed, is not enough\./);
 
@@ -605,4 +605,85 @@ test("CLI checks --diff ranges cleanly in a git repository, including custom dif
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("only the mock host is excluded, onboarding mock scenes draw real UI", () => {
+  for (const path of ["mock.rs", "mock/page_slots.rs", "mock/menus/platform.rs"]) {
+    assert.equal(uiSurface.isDesktopUiSurfaceFile(`crates/ui/src/${path}`), false);
+    assert.equal(uiSurface.isDesktopUiSurfaceFile(`crates/ui/src/onboarding/${path}`), true);
+  }
+});
+
+test("cfg variants exclude test fixtures and keep the next production item", () => {
+  for (const cfg of ['all(test, target_os = "macos")', 'any(test, feature = "fixtures")', 'all(unix, test)']) {
+    const lines = [`#[cfg(${cfg})]`, "mod probes {", "    fn draw() { div().rounded_full(); }", "}", "fn draw() { svg(); }"];
+    assert.deepEqual([...uiSurface.inlineTestLines(lines.join("\n"))], [1, 2, 3, 4]);
+    const patch = lines.slice(0, 4).map((line) => "+" + line).join("\n");
+    assert.equal(uiSurface.analyzeFiles([{ filename: "crates/ui/src/view.rs", patch }]).state, "clean");
+  }
+  assert.equal(uiSurface.inlineTestLines("#[cfg(not(test))]\nfn draw() { svg(); }").size, 0);
+});
+
+test("invisible wrappers, existing menu states and Control patterns add no chrome", () => {
+  const filename = "crates/ui/src/settings/view.rs";
+  for (const patch of [
+    "+div()\n+    .absolute()\n+    .size_0()\n+    .on_mouse_down_out(close_on_press(c))",
+    "+div().size_full().children(still(Some(last)))",
+    "+div().flex_none().h(px(gap))",
+    '+let existing = row("general.secureDns");',
+    "+Control::Toggle => true,\n+Control::Popup(key, options) => render(key, options),",
+    "+let Control::Button(_, action) = control else { return };",
+    "+Icon::Gear => Some(Icon::Settings),\n+Mode::Pinned => Icon::Pin,",
+    " MenuItem::new(\"compact\", \"Compact Toolbar\")\n+    .icon(Icon::TopStrip)\n     .checked(compact)",
+    "+.when(self.checked, |this| {\n+    this.child(div().child(icon(Icon::Check, size, ink)))\n+})",
+    "-el.rounded(px(r))\n+if tall { el.rounded(px(r)) } else { el.rounded(px(s)) }",
+  ]) assert.equal(uiSurface.analyzeFiles([{ filename, patch }]).state, "clean", patch);
+});
+
+test("visible additions survive the wrapper, icon and control filters", () => {
+  for (const code of [
+    'div().child("New")', "div().child(label)", "div().size_full().bg(fill)", "div().rounded_full()", "gradient_fill(color, rows)",
+    'IconButton::new("back", Icon::ChevronRight, p)', 'PushButton::new("apply")',
+    'MenuItem::new("split", title).icon(if pair { Icon::Split } else { Icon::SplitThree })',
+    'icon(Icon::Check, size, ink)', '.child(Icon::Gear)', 'Control::Toggle("compact")',
+    'row("tabs.linksOpenInFront", Tabs, "Links", "Open in front", Toggle("linksOpenInFront"))',
+  ]) {
+    const result = uiSurface.analyzeFiles([{ filename: "crates/ui/src/settings/view.rs", patch: "+" + code }]);
+    assert.equal(result.state, "needs_approval", code);
+  }
+});
+
+test("whole source restores omitted deletions across splits and still catches new rows and chrome", () => {
+  const from = "crates/ui/src/settings/subpages.rs";
+  const to = "crates/ui/src/settings/subpages/controls.rs";
+  const source = 'row("tabs.foo", Tabs, "General", "Foo", Control::Toggle("foo"))\ndiv().rounded_full()';
+  const added = { filename: to, status: "added", patch: source.split("\n").map((line) => "+" + line).join("\n") };
+  for (const omitted of [
+    { filename: from, status: "modified", changes: 4000, additions: 1, deletions: 3999 },
+    { filename: from, status: "removed", changes: 4000, additions: 0, deletions: 4000 },
+    { filename: from, status: "modified", changes: 4000, additions: 1, deletions: 3999, patch: "@@ -1 +1 @@\n+mod controls;" },
+  ]) {
+    assert.equal(uiSurface.analyzeFiles([omitted, added]).state, "unknown");
+    const restored = { ...omitted, beforeContent: source, content: "mod controls;" };
+    assert.equal(uiSurface.analyzeFiles([restored, added]).state, "clean");
+    for (const patch of [added.patch + "\n+svg()", added.patch.replace("Tabs,", "Appearance,")]) {
+      assert.equal(uiSurface.analyzeFiles([restored, { ...added, patch }]).state, "needs_approval");
+    }
+  }
+});
+
+test("moving paint onto a new scroll wrapper or into a clipping helper leaves no net new element", () => {
+  const filename = "crates/ui/src/plugins/inspector/view.rs";
+  const scroll = [
+    "-div().id(\"inspector\").size_full().bg(panel).child(header)",
+    "+let body = div().flex().flex_col().child(header);",
+    "+div().size_full().flex().flex_col().bg(panel).child(window_scroll_body(body))",
+  ].join("\n");
+  assert.equal(uiSurface.analyzeFiles([{ filename, patch: scroll }]).state, "clean");
+  const band = "-div().absolute().rounded_tl(left).rounded_tr(right).bg(fill)\n+top_band(div().absolute(), fill)";
+  const helper = "+div().overflow_hidden().child(div().rounded_tl(left).rounded_tr(right).bg(fill))";
+  assert.equal(uiSurface.analyzeFiles([
+    { filename: "crates/ui/src/content/toolbar.rs", patch: band },
+    { filename: "crates/ui/src/content/toolbar/band.rs", patch: helper },
+  ]).state, "clean");
 });

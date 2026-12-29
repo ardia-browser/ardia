@@ -3,23 +3,27 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const DESKTOP_UI_PREFIXES = ["crates/ui/src/", "crates/theme/src/"];
-const EXCLUDED_PATH = /(?:^|\/)(?:tests?|i18n)\/|(?:^|\/)tests\.rs$|_tests?\.rs$/;
+const EXCLUDED_PATH = /(?:^|\/)(?:tests?|i18n)\/|^crates\/(?:ui|theme)\/src\/mock(?:\.rs$|\/)|(?:^|\/)tests\.rs$|_tests?\.rs$/;
 const NAMED_FILES = 3;
 const UI_SURFACE_NEEDS_APPROVAL = "Needs human UI sign-off";
-const UI_APPROVAL_GUIDANCE = "After reviewing before/after visual proof, any human contributor or maintainer driving this session can approve the change. They can add ui-approved or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does. Exception: a change under rule 3, 4 or 5 of The Owner's Golden Rules in AGENTS.md needs the owner's own approval. Another contributor's approval, or an agent reporting that the owner agreed, is not enough.";
+const UI_APPROVERS = fs.readFileSync(path.join(__dirname, "..", "UI_APPROVERS.td"), "utf8")
+  .split(/\r?\n/)
+  .map((line) => line.trim().toLowerCase())
+  .filter((line) => line && !line.startsWith("#"));
+const UI_APPROVAL_GUIDANCE = `After reviewing before/after visual proof, a reviewer in .github/UI_APPROVERS.td (${UI_APPROVERS.map((login) => "@" + login).join(", ")}) can approve the current head on GitHub. A human contributor or maintainer who reviewed the proof can also add ui-approved or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does. Exception: a change under rule 3, 4 or 5 of The Owner's Golden Rules in AGENTS.md needs the owner's own approval. Another contributor's approval, or an agent reporting that the owner agreed, is not enough.`;
 
 const COUNT_SIGNALS = [
-  ["new_element", /\b(?:div|svg)\s*\(\s*\)|\bimg\s*\(/g],
-  ["new_icon", /\bIcon::[A-Z]\w+/g],
+  ["new_element", /\b(?:svg|img|gradient_fill|(?:\w*Button|MenuItem)::new)\s*\(|\bdiv\s*\(\s*\)/g],
+  ["new_icon", /\b(?:(?:icon|child|trailing_icon)\s*\(|IconButton::new\s*\([^,\n]*,)\s*Icon::[A-Z]\w+/g],
   ["new_chrome_shape", /\.(?:(?:rounded|border)\s*\(\s*[^)\s]|(?:rounded_full|rounded_t[lr]?|rounded_b[lr]?|rounded_[lr](?:_full)?|border_1|border_2|border_[lrtb](?:_\d+)?|shadow_\w*)\s*\()/g],
-  ["new_settings_control", /\brow\s*\(\s*"|\bControl::(?:Toggle|Popup|Choice|Cards|Checklist|Button|Action|Link|Slider|Segmented)\b/g],
+  ["new_settings_control", /\brow\s*\(\s*"[^"\n]+"\s*,|\bControl::(?:Toggle|Popup|Choice|Cards|Checklist|Button|Action|Link|Slider|Segmented|Custom)\s*\(/g],
 ];
 
 const SETTINGS_ROW_RE = /\brow\s*\(\s*"([^"]+)"\s*,\s*(?:Pane::)?([A-Z]\w+)\s*,/g;
-const CFG_TEST_ATTR_RE = /^\s*#\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
+const CFG_TEST_ATTR_RE = /^\s*#\[\s*cfg\s*\(\s*(?:test|(?:all|any)\s*\(\s*(?:[^(),]+,\s*)*test\s*(?:,[^()]*)?\))\s*\)\s*\]/;
 const RUST_ATTR_RE = /^\s*#\[/;
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/;
-const HUNK_TEST_HEADER_RE = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]|\bmod\s+(?:tests?|\w+_tests?)\b/;
+const HUNK_TEST_HEADER_RE = /\bmod\s+(?:tests?|\w+_tests?)\b/;
 
 function isDesktopUiSurfaceFile(file) {
   if (typeof file !== "string" || !file.endsWith(".rs") || EXCLUDED_PATH.test(file)) return false;
@@ -99,7 +103,7 @@ function resetHunkTestState(state, headerContext, contiguous) {
     state.depth = 0;
     state.pending = false;
   }
-  state.inHeaderTest = !state.inBlock && HUNK_TEST_HEADER_RE.test(headerContext);
+  state.inHeaderTest = !state.inBlock && (CFG_TEST_ATTR_RE.test(headerContext) || HUNK_TEST_HEADER_RE.test(headerContext));
 }
 
 function isRemovedLineInTest(oldLine, newLine, excludedOldLines, excludedNewLines, patchTest) {
@@ -188,11 +192,29 @@ function parsePatchLines(patch, options = {}) {
   return { added, removed, hunks };
 }
 
+function visibleDiv(text, start) {
+  const method = /\s*\.(\w+)\s*\(\s*/y;
+  const args = /(?:[^(){};]|\((?:[^(){};]|\([^(){};]*\))*\))*\)/y;
+  method.lastIndex = start;
+  let match;
+  while ((match = method.exec(text))) {
+    if (/^(?:bg|rounded\w*|border(?:_\d+)?|shadow\w*|on_click|text_size)$/.test(match[1])) return true;
+    if (match[1] === "child" && /^(?:"|format!|(?:crate::)?i18n::t\b|(?:label|title|text|caption)\b)/.test(text.slice(method.lastIndex))) return true;
+    args.lastIndex = method.lastIndex;
+    if (!args.test(text)) break;
+    method.lastIndex = args.lastIndex;
+  }
+  return false;
+}
+
 function countMatches(text, pattern) {
   if (!text) return 0;
   let count = 0;
   const regex = new RegExp(pattern.source, pattern.flags);
-  while (regex.exec(text) !== null) count += 1;
+  let match;
+  while ((match = regex.exec(text))) {
+    if (!match[0].startsWith("div") || visibleDiv(text, regex.lastIndex)) count += 1;
+  }
   return count;
 }
 
@@ -213,10 +235,27 @@ function fileNameOf(file) {
 }
 
 function isTruncatedPatch(file) {
-  if (typeof file.patch === "string") return false;
-  if (file.additions === 0) return false;
   if (file.changes === 0) return false;
-  return true;
+  if (typeof file.patch !== "string") return true;
+  return file.changes > (file.patch.match(/^[+-]/gm) || []).length;
+}
+
+function productionLines(source) {
+  const excluded = inlineTestLines(source);
+  return source.split(/\r?\n/).filter((_, i) => !excluded.has(i + 1));
+}
+
+function signalText(lines) {
+  let checkDepth = 0;
+  const rendered = lines.map((line) => {
+    if (!checkDepth && !/\.when\(\s*(?:\w+\.)?checked\s*,/.test(line)) return line;
+    checkDepth = Math.max(0, checkDepth + braceDelta(line));
+    return line.replace(/\bIcon::Check\b/g, "checked");
+  });
+  return rendered.join("\n")
+    .replace(/\bControl::\w+\s*\([^()]*\)\s*(?==>|else\b|if\b|=)/g, "")
+    .replace(/(MenuItem::new\([^\n]*?\)\s*\.icon\()Icon::\w+\)/g, "$1existing)")
+    .replace(/(\b\w+\.(?:rounded\w*|border\w*|shadow\w*)\()[^;{}\n]*?\)\s*\}\s*else\s*\{\s*\1/g, "$1");
 }
 
 function analyzeFiles(files) {
@@ -231,16 +270,22 @@ function analyzeFiles(files) {
 
   for (const file of qualifying) {
     const filename = fileNameOf(file);
+    let hunks;
     if (isTruncatedPatch(file)) {
-      truncatedFiles.push(filename);
-      continue;
+      const before = file.status === "added" ? "" : file.beforeContent;
+      const after = file.status === "removed" ? "" : file.content;
+      if (typeof before !== "string" || typeof after !== "string") {
+        truncatedFiles.push(file);
+        continue;
+      }
+      hunks = [{ before: productionLines(before), after: productionLines(after) }];
+    } else {
+      const excludedNewLines = typeof file.content === "string" ? inlineTestLines(file.content) : null;
+      const excludedOldLines = typeof file.beforeContent === "string" ? inlineTestLines(file.beforeContent) : null;
+      hunks = parsePatchLines(file.patch, { excludedNewLines, excludedOldLines }).hunks;
     }
-    if (typeof file.patch !== "string") continue;
-    const excludedNewLines = typeof file.content === "string" ? inlineTestLines(file.content) : null;
-    const excludedOldLines = typeof file.beforeContent === "string" ? inlineTestLines(file.beforeContent) : null;
-    const { added, removed, hunks } = parsePatchLines(file.patch, { excludedNewLines, excludedOldLines });
-    const addedText = added.join("\n");
-    const removedText = removed.join("\n");
+    const addedText = hunks.map((hunk) => signalText(hunk.after)).join("\n;\n");
+    const removedText = hunks.map((hunk) => signalText(hunk.before)).join("\n;\n");
     const fileCounts = {};
     for (const [name, pattern] of COUNT_SIGNALS) {
       const a = countMatches(addedText, pattern);
@@ -273,6 +318,17 @@ function analyzeFiles(files) {
   const newRows = [...addedRows].filter((key) => !removedRows.has(key));
   if (newRows.length) signals.push("settings_row_changed");
 
+  if (truncatedFiles.some((file) => file.additions !== 0 || signals.length)) {
+    const shown = truncatedFiles.map(fileNameOf).slice(0, NAMED_FILES).join(", ") + (truncatedFiles.length > NAMED_FILES ? " and more" : "");
+    return {
+      state: "unknown",
+      detail: `GitHub omitted the patch for ${shown}`,
+      files: truncatedFiles.map(fileNameOf),
+      signals: [],
+      counts: totals,
+    };
+  }
+
   if (signals.length) {
     const newRowSet = new Set(newRows);
     const offending = [];
@@ -285,17 +341,6 @@ function analyzeFiles(files) {
       state: "needs_approval",
       files: offending.length ? offending : qualifying.map(fileNameOf),
       signals,
-      counts: totals,
-    };
-  }
-
-  if (truncatedFiles.length) {
-    const shown = truncatedFiles.slice(0, NAMED_FILES).join(", ") + (truncatedFiles.length > NAMED_FILES ? " and more" : "");
-    return {
-      state: "unknown",
-      detail: `GitHub omitted the patch for ${shown}`,
-      files: truncatedFiles,
-      signals: [],
       counts: totals,
     };
   }
@@ -359,14 +404,15 @@ function parseUnifiedDiff(diffText) {
       continue;
     }
     const patch = lines.slice(hunkStart).join("\n");
-    const { added, removed } = parsePatchLines(patch);
+    const additions = (patch.match(/^\+/gm) || []).length;
+    const deletions = (patch.match(/^-/gm) || []).length;
     files.push({
       filename,
       oldFilename: oldPath || filename,
       status,
-      additions: added.length,
-      deletions: removed.length,
-      changes: added.length + removed.length,
+      additions,
+      deletions,
+      changes: additions + deletions,
       patch,
     });
   }
@@ -488,7 +534,7 @@ function runCli(argv = process.argv.slice(2)) {
   if (asJson) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else if (result.state === "needs_approval") {
-    process.stdout.write(`${UI_SURFACE_NEEDS_APPROVAL} (ui-approved): ${result.files.join(", ")} (${result.signals.join(", ")})\n${UI_APPROVAL_GUIDANCE}\n`);
+    process.stdout.write(`${UI_SURFACE_NEEDS_APPROVAL} (ui-approved or current-head review): ${result.files.join(", ")} (${result.signals.join(", ")})\n${UI_APPROVAL_GUIDANCE}\n`);
   } else if (result.state === "unknown") {
     process.stdout.write(`Couldn't check UI surfaces: ${result.detail}\n`);
   } else {
@@ -506,6 +552,8 @@ if (require.main === module) {
 module.exports = {
   UI_SURFACE_NEEDS_APPROVAL,
   UI_APPROVAL_GUIDANCE,
+  UI_APPROVERS,
+  isTruncatedPatch,
   DESKTOP_UI_PREFIXES,
   EXCLUDED_PATH,
   COUNT_SIGNALS,

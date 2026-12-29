@@ -4,7 +4,7 @@
     "accessibility_subrole": "desktop-only:macos-accessibility-roles",
     "accessibility_title": "desktop-only:macos-accessibility-roles",
     "caller_app_for_link": "tracked:#13148",
-    "handoff_app_link_opened_from": "desktop-only:macos-app-activation",
+    "handoff_app_link_opened_in": "desktop-only:macos-app-activation",
     "handoff_close_asked": "desktop-only:macos-app-activation",
     "handoff_close_cancelled": "desktop-only:macos-app-activation",
     "handoff_closed": "desktop-only:macos-app-activation",

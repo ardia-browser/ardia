@@ -1,7 +1,8 @@
 {
   "kani": "0.68.0",
   "suites": [
-    { "name": "desktop-transitions", "manifest": "crates/ardia-ui/proofs/Cargo.toml", "root": "crates/ardia-ui/proofs/lib.rs", "jobs": 4 },
+    { "name": "desktop-transitions-glass", "manifest": "crates/ardia-ui/proofs/Cargo.toml", "root": "crates/ardia-ui/proofs/lib.rs", "targetDir": "target/kani/desktop-transitions", "targetCache": "desktop-transitions", "jobs": 4, "proofs": ["glass_hole_clip_preserves_bounds_and_valid_radii", "glass_hole_horizontal_band_lies_inside_rounded_rect", "glass_hole_vertical_band_lies_inside_rounded_rect", "glass_hole_subtract_band_preserves_uncovered_points"] },
+    { "name": "desktop-transitions", "manifest": "crates/ardia-ui/proofs/Cargo.toml", "root": "crates/ardia-ui/proofs/lib.rs", "targetCache": "desktop-transitions", "jobs": 4 },
     { "name": "app", "manifest": "crates/ardia-app/proofs/Cargo.toml", "root": "crates/ardia-app/proofs/lib.rs", "jobs": 2 },
     { "name": "app-hotkeys", "file": "crates/ardia-app/proofs/global_shortcuts.rs", "batch": "small" },
     { "name": "app-pressure", "file": "crates/ardia-app/proofs/pressure_budget.rs", "batch": "small" },

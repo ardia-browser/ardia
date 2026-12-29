@@ -215,19 +215,40 @@ test("a divided package runs every proof once, and a new one joins the part that
   assert.throws(() => suiteHarnesses({ ...suites[0], proofs: ["proofs::renamed"] }, root), /names proofs that don't exist: proofs::renamed/);
 });
 
+test("a divided proof crate runs every proof once, and another crate's parts don't affect it", (t) => {
+  const crate = (name) => ({ manifest: `crates/${name}/proofs/Cargo.toml`, root: `crates/${name}/proofs/lib.rs` });
+  const suites = [
+    { name: "a-slow", ...crate("a"), proofs: ["slow"] },
+    { name: "a", ...crate("a") },
+    { name: "b", ...crate("b") },
+    { name: "c", file: "c.rs" },
+  ];
+  const files = ["crates/a/proofs/lib.rs", "crates/b/proofs/lib.rs", "c.rs"];
+  const root = tree(t, {
+    [REGISTRY]: JSON.stringify({ suites }),
+    ...Object.fromEntries(files.map((file) => [file, proof("slow") + proof("quick")])),
+  });
+  const parts = suites.map((suite) => suiteHarnesses(suite, root));
+  assert.deepEqual(parts.map(({ harnesses }) => harnesses.map((found) => found.name)), [["slow"], ["quick"], ["slow", "quick"], ["slow", "quick"]]);
+  assert.deepEqual(parts.map(({ divided }) => divided), [true, true, false, false]);
+  assert.deepEqual(checkCoverage(root, files).problems, []);
+  assert.throws(() => suiteHarnesses({ ...suites[0], proofs: ["renamed"] }, root), /names proofs that don't exist: renamed/);
+});
+
 test("each divided crate in the registry runs every proof in exactly one part", () => {
   const { suites } = readRegistry();
   const divided = [
-    ["crates/ardia-state", ["state-windows", "state"]],
-    ["crates/ardia-engine-ipc", ["engine-ipc-pool", "engine-ipc"]],
+    ["crates/ardia-ui/proofs/lib.rs", ["desktop-transitions-glass", "desktop-transitions"]],
+    ["crates/ardia-state/src/lib.rs", ["state-windows", "state"]],
+    ["crates/ardia-engine-ipc/src/lib.rs", ["engine-ipc-pool", "engine-ipc"]],
   ];
   assert.deepEqual(suites.filter((suite) => suite.proofs).map((suite) => suite.name).sort(), divided.map(([, [named]]) => named).sort());
-  for (const [directory, parts] of divided) {
-    const all = reachableHarnesses(REPO, `${directory}/src/lib.rs`).harnesses.map((found) => found.name);
+  for (const [entry, parts] of divided) {
+    const all = reachableHarnesses(REPO, entry).harnesses.map((found) => found.name);
     const ran = parts.flatMap((name) => suiteHarnesses(suites.find((suite) => suite.name === name)).harnesses.map((found) => found.name));
-    assert.deepEqual(ran.sort(), all.sort(), directory);
-    assert.equal(new Set(ran).size, ran.length, `${directory} runs a proof twice`);
-    assert.deepEqual(affectedSuites([`${directory}/src/lib.rs`]).map((suite) => suite.name).filter((name) => parts.includes(name)), parts);
+    assert.deepEqual(ran.sort(), all.sort(), entry);
+    assert.equal(new Set(ran).size, ran.length, `${entry} runs a proof twice`);
+    assert.deepEqual(affectedSuites([entry]).map((suite) => suite.name).filter((name) => parts.includes(name)), parts);
   }
 });
 
@@ -327,7 +348,7 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
     return args[args.indexOf("--target-dir") + 1];
   };
   const jobsByName = new Map(ciJobs(suites).map((job) => [job.name, job]));
-  for (const [part, rest] of [["state-windows", "state"], ["engine-ipc-pool", "engine-ipc"]]) {
+  for (const [part, rest] of [["desktop-transitions-glass", "desktop-transitions"], ["state-windows", "state"], ["engine-ipc-pool", "engine-ipc"]]) {
     const [partSuite, restSuite] = [part, rest].map((name) => suites.find((suite) => suite.name === name));
     assert.equal(targetArg(partSuite), targetArg(restSuite));
     assert.deepEqual([jobsByName.get(rest).target_cache, jobsByName.get(rest).save_target_cache], [rest, true]);
@@ -360,6 +381,7 @@ test("each suite builds one command, and only its own scope", () => {
   const byName = new Map(readRegistry().suites.map((suite) => [suite.name, suite]));
   assert.equal(byName.get("state").jobs, 4);
   assert.equal(byName.get("desktop-transitions").jobs, 4);
+  assert.equal(byName.get("desktop-transitions-glass").jobs, 4);
   assert.equal(byName.get("sync-core").jobs, 4);
   assert.equal(byName.get("engine-ipc").jobs, 4);
   assert.equal(byName.get("engine-ipc-pool").jobs, 4);
@@ -464,7 +486,7 @@ test("runSuites writes summaries and collects all failures in suite order", asyn
 });
 
 test("kani.yml gates non-blocking suites on unlabelled PRs and runs all suites on land, full-ci and schedule", () => {
-  assert.deepEqual([...PR_BLOCKING_SUITES].sort(), ["desktop-transitions", "state"]);
+  assert.deepEqual([...PR_BLOCKING_SUITES].sort(), ["desktop-transitions", "desktop-transitions-glass", "state"]);
   const text = readFileSync(join(REPO, ".github/workflows/kani.yml"), "utf8");
   assert.match(text, /types: \[opened, synchronize, reopened, labeled\]/);
   assert.match(text, /scope\+=\(--pr-blocking\)/);

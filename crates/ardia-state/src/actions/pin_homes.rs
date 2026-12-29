@@ -10,8 +10,15 @@ fn fragment_of(url: &str) -> &str {
     url.split_once('#').map_or("", |(_, fragment)| fragment)
 }
 
+pub type AddressForm<'a> = (bool, std::borrow::Cow<'a, str>, &'a str, &'a str);
+
+pub fn address_form(url: &str) -> AddressForm<'_> {
+    let (is_app, path, query) = crate::tabs::page_form(url);
+    (is_app, path, query, fragment_of(url))
+}
+
 pub fn same_address(a: &str, b: &str) -> bool {
-    crate::tabs::same_page_key(a, b) && fragment_of(a) == fragment_of(b)
+    address_form(a) == address_form(b)
 }
 
 pub fn reopens_at_pinned_url(settings: &crate::settings::Settings, tab: &Tab) -> bool {
@@ -52,6 +59,10 @@ pub fn away_from_home(tab: &Tab) -> bool {
     tab.pinned_url.as_deref().is_some_and(|home| {
         !crate::tabs::is_blank_address(home) && !tab.url.is_empty() && !same_address(&tab.url, home)
     })
+}
+
+pub fn went_on_in(tab: &Tab) -> bool {
+    away_from_home(tab) && super::pin_mirror::dropped_copies::was_opened(tab)
 }
 
 pub(super) fn is_new_home(tab: &Tab, home: &str) -> bool {

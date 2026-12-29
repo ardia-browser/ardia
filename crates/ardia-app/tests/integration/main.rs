@@ -28,6 +28,7 @@ mod menu_targets;
 mod navigate_shared_copy;
 mod new_tab_extensions;
 mod pages_and_prompts;
+mod pin_answers;
 mod pin_handoff;
 mod profile_move_decline;
 mod profile_moves;
@@ -63,6 +64,8 @@ mod gpui_chaos_native_contracts;
 mod challenge;
 #[cfg(unix)]
 mod control_areas;
+#[cfg(unix)]
+mod held_file;
 #[cfg(unix)]
 mod socket_methods;
 #[cfg(unix)]

@@ -8,7 +8,7 @@ pub struct HostedWindow {
     pub view: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum ShellEffect {
     OpenBrowserWindow {
         window: WindowId,
@@ -68,7 +68,7 @@ pub enum ShellEffect {
     InstallMenu,
     Copy(String),
     CopyDiagnostics(String),
-    CopyImage(Vec<u8>),
+    CopyImage(crate::capture::ImageCopy),
     Quit,
     WindowsRanOut,
     SyntheticInput {
@@ -109,7 +109,7 @@ pub enum ShellEffect {
         request: crate::path_picker::PathRequest,
     },
     ChooseFilesToOpen {
-        window: Option<WindowId>,
+        ask: crate::path_picker::OpenFileAsk,
         private: bool,
     },
     DisplayOptions(ardia_ui::look::DisplayOptions),

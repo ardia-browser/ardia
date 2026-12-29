@@ -24,8 +24,9 @@ use crate::mock::{HostCall, MockUiHost};
 use crate::onboarding::flow::Source;
 use crate::onboarding::plugins_step::Phase;
 use crate::onboarding::{OnboardingWindowView, Step};
+use crate::settings::front_window::{shown_auto_hide_tabs, shown_tab_layout};
 use crate::settings::panes::{
-    ShortcutEntry, conflict_names, description, key_hits, shortcut_entries, shown_tab_layout,
+    ShortcutEntry, conflict_names, description, key_hits, shortcut_entries,
 };
 use crate::settings::rows::{self, Pane};
 use crate::settings::{SettingsWindowView, request_pane};
@@ -321,6 +322,7 @@ fn norwegian() -> ShiftLayer {
 
 fn import_run(id: u64, source: &str, finished: bool) -> ImportProgress {
     let mut p = ImportProgress::new(id, source, vec![ImportStage::new("bookmarks", "Bookmarks")]);
+    p.source_id = source.to_lowercase();
     if finished {
         p.stages[0].state = StageState::Done;
         p.finished = true;
@@ -678,6 +680,32 @@ fn tab_layout_shows_the_front_window_and_private_window_drives_previews(cx: &mut
     s.reveal("tabs.buttons");
     assert!(s.has("check:showSidebarButton"));
     assert!(!s.has("check:showClearButton"));
+}
+
+#[gpui::test]
+fn auto_hide_tabs_shows_the_front_window_and_sets_every_window(cx: &mut TestAppContext) {
+    let mut s = Win::settings(cx);
+    let front = s.state().main_window_for(None).cloned().expect("main");
+    let other = s.host.open_window(WindowKind::Main, None).expect("other");
+    for default in [false, true] {
+        s.dispatch(Action::SetAutoHideTabs { hides: default });
+        for window in [&front, &other] {
+            let window = window.clone();
+            s.dispatch(Action::FocusWindow {
+                window: window.clone(),
+            });
+            s.dispatch(Action::ToggleSidebar { window });
+            assert_eq!(s.cfg().auto_hide_tabs, default);
+            assert_eq!(s.read(|v| shown_auto_hide_tabs(v.state())), !default);
+            s.reveal("tabs.autoHideTabs");
+            s.click("toggle:autoHideTabs");
+            let state = s.state();
+            assert_eq!(state.settings.auto_hide_tabs, default);
+            for window in [&front, &other] {
+                assert_eq!(state.auto_hides_tabs(window.as_str()), default);
+            }
+        }
+    }
 }
 
 #[gpui::test]
@@ -2274,6 +2302,8 @@ fn onboarding_shows_the_extension_that_controls_search_in_its_windows_profile(
         assert_eq!(o.has("onboarding-engine-google"), engine == "google");
         assert_eq!(o.has("onboarding-engine-extension:aaa"), engine != "google");
     }
+    o.click("onboarding-engine-extension:aaa");
+    o.update(|v, _, _| assert!(!v.flow.draft.contains_key("searchEngine")));
 }
 
 #[gpui::test]
@@ -2425,8 +2455,15 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
         o
     }
 
+    let safari = crate::onboarding::source::SourceTile {
+        source: Source::Safari,
+        name: "Safari".to_owned(),
+        found: true,
+        app: None,
+        import_id: None,
+    };
     let mut o = start_safari(cx);
-    let init = o.read(|v| (v.importing, v.this_import().is_some()));
+    let init = o.read(|v| (v.importing, v.import_from(&safari).is_some()));
     assert_eq!(init, (Some(Source::Safari), false));
     let pref =
         o.cx.update(|cx| cx.try_global::<PreferredSource>().cloned());
@@ -2441,11 +2478,12 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
     let o = start_safari(cx);
     let ok = Some(import_run(8, "Safari", true));
     o.host.set_import_progress(ok);
-    assert_eq!(o.read(|v| v.this_import().map(|p| p.run)), Some(8));
+    assert_eq!(o.read(|v| v.import_from(&safari).map(|p| p.run)), Some(8));
+    o.cx.run_until_parked();
     let other = Some(import_run(9, "Arc", false));
     o.host.set_import_progress(other);
     let shown = o.read(|v| {
-        v.this_import()
+        v.import_from(&safari)
             .map(|p| (p.run, p.source.clone(), p.succeeded()))
     });
     assert_eq!(shown, Some((8, "Safari".to_owned(), true)));
@@ -2504,6 +2542,32 @@ fn every_settings_slider_track_is_the_same_width(cx: &mut TestAppContext) {
         .bounds("slider:sidebarTextSize")
         .expect("text size slider");
     assert_eq!(text_size.size.width, frame_track);
+}
+
+#[gpui::test]
+fn rounded_corners_appears_right_below_the_frame_slider_once_the_frame_is_zero(
+    cx: &mut TestAppContext,
+) {
+    let mut s = Win::settings_on(cx, "settings-pane:Appearance");
+    s.reveal("appearance.pageFrame");
+    assert!(!s.has("setting:appearance.roundedCorners"));
+    let slider = s.bounds("slider:pageFrame").expect("page frame slider");
+    s.click_at(point(slider.left() + px(8.), slider.center().y));
+    assert!(s.cfg().frameless() && !s.cfg().rounded_corners);
+    s.reveal("appearance.roundedCorners");
+    let [frame, rounded, corners] = [
+        "setting:appearance.pageFrame",
+        "setting:appearance.roundedCorners",
+        "setting:appearance.tabCornerRadius",
+    ]
+    .map(|row| s.bounds(row).unwrap_or_else(|| panic!("{row}")));
+    assert!(frame.bottom() <= rounded.top() && rounded.bottom() <= corners.top());
+    s.click("toggle:roundedCorners");
+    assert!(s.cfg().rounded_corners);
+    s.reveal("appearance.pageFrame");
+    let slider = s.bounds("slider:pageFrame").expect("page frame slider");
+    s.click_at(slider.center());
+    assert!(!s.cfg().frameless() && !s.has("setting:appearance.roundedCorners"));
 }
 
 fn onboarding_texture_menu(cx: &mut TestAppContext) -> Win<'_, OnboardingWindowView> {

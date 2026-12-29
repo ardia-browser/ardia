@@ -7,6 +7,7 @@ use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::msg::Msg;
 use crate::primitives::controls::{Badge, BadgeSize, BadgeTone, ButtonKind, PushButton};
 use crate::scale::px;
+use crate::window::outside_drop::OutsideDrop as _;
 
 use super::{ImportWindowView, title_block};
 
@@ -159,7 +160,7 @@ fn file_drop(view: &ImportWindowView) -> gpui::AnyElement {
         .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
             style.bg(selected).border_color(accent)
         })
-        .on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
+        .on_dropped_files(move |paths, window, cx| {
             if let Some(path) = paths.paths().first() {
                 emit.send(
                     Msg::Command(SharedString::from(format!(
@@ -337,7 +338,7 @@ pub fn unlock_body(
         .debug_selector(|| "import-unlock".into())
         .child(title_block(
             "Unlock your data for import".into(),
-            Some("Ardia can securely import logins, cookies and cards from your previous browser, so you stay signed in and don't have to enter your passwords again."),
+            Some(&crate::platform_copy::IMPORT_UNLOCK_SUBTITLE.replace("{browser}", browser_name)),
             false,
             &p,
         ))
@@ -354,8 +355,22 @@ pub fn unlock_body(
                         .items_center()
                         .gap(px(space::XL))
                         .child(app_icon(view, browser_id, APP_ICON))
-                        .child(symbol(view.host.as_ref(), "arrow.right", 16.0, 20.0, SymbolWeight::Regular, p.text_tertiary))
-                        .child(symbol(view.host.as_ref(), "lock.fill", 30.0, APP_ICON, SymbolWeight::Regular, p.icon)),
+                        .child(symbol(
+                            view.host.as_ref(),
+                            "arrow.right",
+                            16.0,
+                            20.0,
+                            SymbolWeight::Regular,
+                            p.text_tertiary,
+                        ))
+                        .child(symbol(
+                            view.host.as_ref(),
+                            "lock.fill",
+                            30.0,
+                            APP_ICON,
+                            SymbolWeight::Regular,
+                            p.icon,
+                        )),
                 )
                 .child(
                     div()

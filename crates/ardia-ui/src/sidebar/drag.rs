@@ -96,6 +96,9 @@ mod cross_window;
 mod drop_hooks;
 mod edge_glow;
 mod ghost_face;
+mod incoming;
+#[cfg(test)]
+mod incoming_tests;
 mod pane_order;
 mod row_spots;
 #[cfg(test)]
@@ -106,6 +109,7 @@ mod tile_landing;
 use drop_hooks::{drop_event, in_a_group};
 pub use edge_glow::{EDGE_GLOW_FADE, EDGE_GLOW_FILL, edge_fade, edge_glow};
 pub use ghost_face::{GhostArt, GhostFace, GhostRest, ghost_face, ghost_faces, ghost_fill};
+pub use incoming::{Incoming, incoming, incoming_before};
 use row_spots::visible_group;
 
 pub type FoldedHeads = Rc<HashMap<TabId, FoldedHead>>;
@@ -749,8 +753,8 @@ fn external_left_rows(window: &str, win: &mut Window) {
 
 mod link_drop;
 pub use link_drop::{
-    folder_link_drop, items_drop, link_left_rows, row_items_drop, sidebar_link_drop,
-    strip_link_drop, tile_link_drop,
+    folder_link_drop, items_drop, link_left_rows, outside_drag_ended, row_items_drop,
+    sidebar_link_drop, strip_link_drop, tile_link_drop,
 };
 
 pub fn external_live(c: &Chrome) -> bool {
@@ -2035,41 +2039,6 @@ pub fn note_sidebar(window: &str, sidebar: Option<(f32, f32)>) {
     };
     let scale = crate::scale::current();
     with_window(window, |s| s.sidebar_px = Some((x * scale, w * scale)));
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Incoming {
-    Before(TabId),
-    End,
-}
-
-pub fn incoming_before(rows: &[(TabId, f32)], y: f32, row_height: f32) -> Incoming {
-    rows.iter()
-        .find(|(_, top)| top + row_height / 2.0 > y)
-        .map_or(Incoming::End, |(id, _)| Incoming::Before(id.clone()))
-}
-
-pub fn incoming(c: &Chrome) -> Option<Incoming> {
-    let state = c.host.store().snapshot();
-    let (_, y) = crate::sidebar::strip_drag::incoming(&c.window.id, &state.focus_order)?;
-    let drops = DropContext::new(c);
-    let window = c.window.id.as_str();
-    let rows: Vec<(TabId, f32)> = drops
-        .order
-        .iter()
-        .filter(|id| !matches!(drops.pins.get(*id), Some(Some(pin)) if pin.is_tile()))
-        .filter_map(|id| {
-            crate::sidebar::list_motion::row_top(window, id)
-                .map(|top| (id.clone(), crate::scale::points(Pixels::from(top))))
-        })
-        .collect();
-    let spot = incoming_before(&rows, y, sidebar::row_height());
-    let index = match &spot {
-        Incoming::Before(id) => c.window.tab_ids.iter().position(|t| t == id),
-        Incoming::End => None,
-    };
-    crate::sidebar::strip_drag::set_insert(&c.window.id, index);
-    Some(spot)
 }
 
 pub fn note_window_bounds(c: &Chrome) -> AnyElement {
@@ -5557,6 +5526,7 @@ pub(super) mod tests {
                 "https:///nohost".into(),
             ],
             text: Some("ardia.dev".into()),
+            links_left_out: false,
         });
         assert_eq!(urls, vec!["https://example.com/a".to_owned()]);
         assert_eq!(
@@ -5564,6 +5534,7 @@ pub(super) mod tests {
                 paths: Vec::new(),
                 urls: vec!["https://example.com/a".into()],
                 text: Some("https://example.com/a".into()),
+                links_left_out: false
             }),
             vec!["https://example.com/a".to_owned()],
             "a page link carries its URL as text too and opens once"
@@ -5577,6 +5548,7 @@ pub(super) mod tests {
                     "https://example.com/b".into(),
                 ],
                 text: None,
+                links_left_out: false
             }),
             vec![
                 "https://example.com/a".to_owned(),
@@ -5587,6 +5559,7 @@ pub(super) mod tests {
             paths: Vec::new(),
             urls: Vec::new(),
             text: Some("ardia.dev".into()),
+            links_left_out: false,
         });
         assert_eq!(text_only.len(), 1);
         assert!(text_only[0].contains("ardia.dev"));
@@ -5626,7 +5599,8 @@ pub(super) mod tests {
             dropped_item_urls(&gpui::ExternalItems {
                 paths: Vec::new(),
                 urls: Vec::new(),
-                text: Some("two words".into())
+                text: Some("two words".into()),
+                links_left_out: false
             })
             .is_empty()
         );

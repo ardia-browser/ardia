@@ -205,10 +205,10 @@ struct SearchRowView: View, Equatable {
   private var supportingText: String? {
     switch row.kind {
     case .page(let url, let title, nil), .currentPage(let url, let title):
-      guard !title.isEmpty, let host = Monogram.host(of: url), host != title else { return nil }
+      guard !title.isEmpty, let host = ReadableHost.of(url), host != title else { return nil }
       return host
     case .macTab(let url, let title, _):
-      guard let host = Monogram.host(of: url), host != title else { return nil }
+      guard let host = ReadableHost.of(url), host != title else { return nil }
       return host
     case .browseForMe:
       return nil
@@ -250,7 +250,7 @@ struct SearchRowView: View, Equatable {
       if incognito {
         Button("Search in New Tab", systemImage: "square.on.square") { actions.openOtherSide(row) }
       } else {
-        Button("Search in Incognito Tab", systemImage: "eyes") { actions.openOtherSide(row) }
+        Button { actions.openOtherSide(row) } label: { Label("Search in Incognito Tab", symbol: ArdiaSymbol.eyes) }
       }
       if remembered {
         Button("Delete", systemImage: "trash", role: .destructive) { actions.delete(text) }
@@ -259,7 +259,7 @@ struct SearchRowView: View, Equatable {
       if incognito {
         Button("Open in New Tab", systemImage: "square.on.square") { actions.openOtherSide(row) }
       } else {
-        Button("Open in Incognito Tab", systemImage: "eyes") { actions.openOtherSide(row) }
+        Button { actions.openOtherSide(row) } label: { Label("Open in Incognito Tab", symbol: ArdiaSymbol.eyes) }
       }
       Button("Copy Link", systemImage: "link") { actions.copyLink(url) }
       Button("Share", systemImage: "square.and.arrow.up") { actions.share(url) }

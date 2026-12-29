@@ -1,11 +1,31 @@
 use ardia_state::{TabId, WindowId};
 use gpui::AppContext as _;
-use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows_sys::Win32::Graphics::Gdi::MapWindowPoints;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
-use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, SendMessageW, WM_LBUTTONUP};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GA_ROOT, GetAncestor, IsWindowVisible, MSG, SendMessageW, WM_LBUTTONUP,
+};
 
-use super::{MODIFIERS, OFF_THE_PAGE, hosted_page_owner, shares_its_window, watched_by};
+use windows_sys::core::BOOL;
+
+use super::{MODIFIERS, OFF_THE_PAGE, PAGE_CLASS, class_of, hosted_page_owner, watched_by};
+
+unsafe extern "system" fn count_page_view(window: HWND, views: LPARAM) -> BOOL {
+    if class_of(window) == PAGE_CLASS && unsafe { IsWindowVisible(window) } != 0 {
+        unsafe { *(views as *mut usize) += 1 };
+    }
+    1
+}
+
+pub(crate) fn shares_its_window(page: HWND) -> bool {
+    let mut views = 0usize;
+    unsafe {
+        let root = GetAncestor(page, GA_ROOT);
+        EnumChildWindows(root, Some(count_page_view), &raw mut views as LPARAM);
+    }
+    views > 1
+}
 
 fn mapped_point(event: &MSG, owner: isize) -> POINT {
     let mut at = POINT {

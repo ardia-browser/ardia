@@ -140,6 +140,7 @@ pub struct ScopeRuntime {
     pub(crate) owed: Vec<super::apply_batches::ApplyBatch>,
     pub(crate) steps_dropped: u64,
     pub(crate) applies_waited: u64,
+    has_pulled: bool,
     session_writes_at_start: Option<(Vec<String>, Vec<u64>)>,
     rebases_finished: u64,
     stamps_refused: u64,
@@ -714,6 +715,7 @@ pub struct Extraction {
     pub published: Option<Settle>,
     pub json: Option<JsonOf>,
     pub only_remove: Option<Vec<String>>,
+    pub replaced: Option<KeyTest>,
 }
 
 pub struct ExtractContext<'a> {
@@ -792,6 +794,10 @@ impl<'a> ExtractContext<'a> {
 
     pub fn state(&self) -> &ScopeState {
         self.state
+    }
+
+    pub fn has_pulled(&self) -> bool {
+        self.state.runtime.has_pulled
     }
 
     pub fn has_overrides(&self) -> bool {
@@ -1137,6 +1143,7 @@ struct Change {
     key: String,
     value: Value,
     json: String,
+    replaced: bool,
 }
 
 struct Found {
@@ -1224,6 +1231,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         published,
         json,
         only_remove,
+        replaced,
     } = extraction;
     let kept = |key: &str| keep_local.as_ref().is_some_and(|k| k(key));
     let mut changes = Vec::new();
@@ -1255,6 +1263,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             key,
             value,
             json: text,
+            replaced: false,
         });
     }
     for key in deletable {
@@ -1266,6 +1275,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             continue;
         }
         changes.push(Change {
+            replaced: replaced.as_ref().is_some_and(|r| r(&key)),
             key,
             value: Value::Null,
             json: "null".into(),
@@ -1278,7 +1288,22 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
     })
 }
 
-fn stamp_of(state: &ScopeState, adapter: &dyn Adapter, clock: &mut Clock, change: &Change) -> Hlc {
+const REPLACED_STAMP_AGE: Millis = 15 * 86_400_000;
+
+fn stamp_of(
+    state: &ScopeState,
+    adapter: &dyn Adapter,
+    clock: &mut Clock,
+    change: &Change,
+    now: Millis,
+) -> Hlc {
+    let oldest = now - REPLACED_STAMP_AGE;
+    let known = state.records.get(&change.key);
+    if change.replaced
+        && let Some(after) = known.and_then(|record| clock.right_after(&record.h, oldest))
+    {
+        return after;
+    }
     let edited = if !state.records.contains_key(&change.key) && !change.value.is_null() {
         adapter.edited_at(&change.value)
     } else {
@@ -1307,7 +1332,10 @@ fn candidate_stamps(
         .map(|change| {
             (
                 change.key.clone(),
-                (change.json.clone(), stamp_of(state, adapter, clock, change)),
+                (
+                    change.json.clone(),
+                    stamp_of(state, adapter, clock, change, at.now),
+                ),
             )
         })
         .collect()
@@ -1334,7 +1362,7 @@ fn publish_adapter(
         }
         let h = match stamps.and_then(|s| s.get(&change.key)) {
             Some((json, h)) if *json == change.json => h.clone(),
-            _ => stamp_of(state, adapter, clock, change),
+            _ => stamp_of(state, adapter, clock, change, at.now),
         };
         let record = SyncRecord {
             h: h.clone(),
@@ -1898,6 +1926,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         .collect();
     state.runtime.session_writes_at_start = Some((session_prefixes, before));
     let mut published = 0usize;
+    state.runtime.has_pulled = false;
     let mut stamps: HashMap<usize, Stamps> = HashMap::new();
     for (i, adapter) in adapters.iter_mut().enumerate() {
         if publishes_late(state, adapter.as_ref()) {
@@ -1912,6 +1941,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
     }
     flush(state, transport, scope, device, now, &mut options)?;
     let changed = pull(state, transport, scope, clock, now(), &options)?;
+    state.runtime.has_pulled = true;
     let held = holds_back(state, waits_now(), options.damaged_give_up);
     let mut keys: IndexSet<String> = state
         .unapplied

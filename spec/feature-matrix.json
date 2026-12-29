@@ -1131,6 +1131,13 @@
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
+    "roundedCorners": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
     "searchEngine": {
       "macos": "shared",
       "windows": "shared",
@@ -1947,7 +1954,7 @@
       "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
-      "android": "shared",
+      "android": "tracked:#13532",
       "mobileAction": "MoveToSpace"
     },
     "moveTabToWindow": {

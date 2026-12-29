@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ardia_engine::{
@@ -9,7 +9,8 @@ use base64::Engine as _;
 use gpui::RenderImage;
 use serde_json::{Value, json};
 
-use crate::capture::{PageCapture, copy_png_here, desktop_copy_reaches_clipboard};
+use crate::capture::full_page::{BitmapTurn, page_picture};
+use crate::capture::{PageCapture, PagePicture, copy_png_here, desktop_copy_reaches_clipboard};
 use crate::coordinator::AppCoordinator;
 
 pub(crate) static PAGES: AppCopies = AppCopies;
@@ -103,16 +104,18 @@ fn cut_out(picture: &RenderImage, area: CaptureArea) -> Option<CapturedImage> {
         width,
         height,
         png: png_of(&pixels, width, height)?,
+        copied: false,
     })
 }
 
-fn cut_png(picture: &Arc<RenderImage>, area: CaptureArea) -> Reply<CapturedImage> {
+fn cut_png(picture: &Arc<RenderImage>, area: CaptureArea, bitmap: bool) -> Reply<PagePicture> {
     let picture = Arc::clone(picture);
     let (answer, reply) = Reply::channel();
     let started =
         crate::counted::thread_under("ardia-capture-cut", crate::counted::token(), move || {
             answer.send(
                 cut_out(&picture, area)
+                    .map(|image| page_picture(image.png, bitmap.then(BitmapTurn::wait)))
                     .ok_or_else(|| EngineError::bad_argument("the area is outside the frame")),
             );
         });
@@ -178,17 +181,24 @@ impl PageCapture for AppCopies {
         picture: &Arc<RenderImage>,
         area: CaptureArea,
     ) -> Reply<CapturedImage> {
-        let cut = cut_png(picture, area);
+        let cut = cut_png(picture, area, self.wants_bitmap(app));
         let (answer, reply) = Reply::channel();
         let me = app.weak();
         app.spawn(async move {
-            let image = match (cut.await, me.upgrade()) {
-                (Ok(image), Some(me)) => {
-                    copy_png_here(&me, image.png, PAGES.reaches_system_clipboard(&me)).await
-                }
-                (image, _) => image,
+            let picture = match cut.await {
+                Ok(picture) => picture,
+                Err(problem) => return answer.send(Err(problem)),
             };
-            answer.send(image);
+            let Some(app) = me.upgrade() else { return };
+            let wanted = Arc::new(());
+            let copy = copy_png_here(
+                &app,
+                picture,
+                PAGES.reaches_system_clipboard(&app),
+                Arc::downgrade(&wanted),
+            );
+            drop(app);
+            answer.send(copy.await);
         });
         reply
     }
@@ -201,14 +211,19 @@ impl PageCapture for AppCopies {
         true
     }
 
+    fn wants_bitmap(&self, app: &AppCoordinator) -> bool {
+        self.reaches_system_clipboard(app)
+    }
+
     fn copy_image(
         &self,
         app: &AppCoordinator,
-        png: Vec<u8>,
+        picture: PagePicture,
         _: (f64, f64),
         _: u64,
+        wanted: Weak<()>,
     ) -> Reply<CapturedImage> {
-        copy_png_here(app, png, self.reaches_system_clipboard(app))
+        copy_png_here(app, picture, self.reaches_system_clipboard(app), wanted)
     }
 
     fn reaches_system_clipboard(&self, app: &AppCoordinator) -> bool {

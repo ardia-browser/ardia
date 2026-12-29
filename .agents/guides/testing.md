@@ -22,7 +22,7 @@ End-to-end checks need a built app and are run by hand. Checks written in Node s
 
 | Check | Run | Guards |
 | --- | --- | --- |
-| Release smoke test | `.claude/skills/release/scripts/gpui-smoke.sh` (the `release` skill; CI's `gpui-update-smoke` job) | Every release, whole |
+| Release smoke test | `.claude/skills/release/scripts/gpui-smoke.sh` (the `release` skill; CI's `gpui-smoke`, `gpui-smoke-rn` and `gpui-update-smoke` jobs) | Every release, whole |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`spec/engine/build.md`) |
 | Native perf | `node scripts/benchmarks/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/benchmarks/perf/README.md`) |
 | Password save offer | `node scripts/password-save-check.mjs <Ardia.app>` (Mac) | A sign-in on a real form makes the engine offer to save the login (`chromium-password-bubble-hook.patch`, #11119). Run it when that patch or its Chromium base changes |
@@ -47,6 +47,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   root test names a file its job doesn't start on. On a scoped PR, `select-root-tests.mjs --plan` and `--run` also add
   every root test whose source names a changed file or one of its folders (`namedPaths`), and every file
   `gpui-invariants.test.mjs` scans (its pub item corpus and AppKit sources) selects that test.
+  A test that lists files another way, such as with `git ls-files "scripts/*.mjs"`, needs a rule in `SCANNED_PATHS`, or in
+  `SCANNED_TEXT` when only files with a certain text can fail it, and a case in the selector's test.
   `scripts/ci/select-root-tests.test.mjs` fails when a root test names or scans a file that doesn't run it or start
   Checks. List a root file a test only writes into a temporary repo in its `FIXTURE_NAMES`, and build a folder you
   only use as a fixture with a template (`${top}/${folder}/`) so it does not route.
@@ -58,6 +60,13 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `FILLS_A_RUNNER`, which spreads those over the shards. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
   shard 1 allowance uses fixed weights for four workers per runner, independent of local CPU availability.
+- The root suite's checkout (`repo` in `checks.yml`) gets one minute, since GitHub sometimes stalls on its
+  `blob:limit=300k` filter. A failed one doesn't fail the job: the next steps end the `git` it left running, empty the
+  workspace and check out again with `blob:none` (#19220).
+- **A rule `main` already fails**: when a rule in `scripts/ci/main-already-fails.json` fails on a pull request, `--run` runs
+  it on the `main` it is merged into, too. The same findings there, in files the pull request doesn't touch, don't fail it
+  (#18436). `main` stays strict, so fix it at once. List only a rule whose last assertion compares its whole list of
+  findings: a rule that stops at its first one would hide a second.
 - **Mac-only root tests**: `macos-scripts.yml` runs them on a Mac when a pull request changes the test, its script, a
   file the test names or a folder it names at least three levels deep. `select-root-tests.mjs` finds the tests by their
   `process.platform` comparison with `"darwin"`, so there is no list to update. Files it reads any other way run only
@@ -94,8 +103,10 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   apt-get update`.
   `expiring-skips.yml` runs its expiry part every Monday and lists skips past their date, as warnings, in the run's
   summary.
+- `conventions.yml` starts its test files through `node scripts/ci/select-root-tests.mjs --files …`, which stops a file after 120 s and names the test and the processes that were still running (#19050). `node --test` prints nothing about a file that hangs, and `--test-timeout` can't stop a test that waits in `spawnSync`.
+- **`process.exit()` can freeze Node 24 for good** (nodejs/node#66171, not in a Node 24 release up to 24.24.0): it waits for V8's compile threads while one of them waits for the main thread. A script that CI or a release waits for sets `process.exitCode` and lets Node end by itself; `apps/iphone/scripts/asc.mjs` throws `Ended` for that (#19050).
 - CI runs short jobs on GitHub's runners and heavy ones on Blacksmith; the [runner guide](ci-runners.md) lists which.
-  On fresh Mac releases, `gpui-smoke` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
+  On fresh Mac releases, `gpui-smoke`, `gpui-smoke-rn` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
   Sparkle updates on `macos-26`. Both `gpui-update-smoke` and `publish` require that feed.
   The release's `macos-tests` run on `blacksmith-6vcpu-macos-27`, except `signed`: `signed-carryover.test.mjs` skips itself
   anywhere but on GitHub's machines, so keep it in that suite.
@@ -412,7 +423,10 @@ everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS`
 
 `kani.yml` and `linux-engine-fixtures.yml` follow the same rules through `scripts/ci/matrix-reuse.mjs`, which takes passed jobs
 out of the matrix. Kani drops each job on its own. Fixture shards are dropped together or not at all, since which test runs in
-which shard depends on the number of shards. Fixtures that waited for `land` haven't run yet, so `land` runs them all.
+which shard depends on the number of shards. A pull request that edits `engine/ardiacore-linux/` or the
+`engine/ardiacore-desktop/` it shares with Windows, other than a `.md`, and can't be scoped to a few fixtures runs them all
+at once: a fixture that slices the text of such a file breaks with it (#18667, #18697). Any other change that can't be scoped,
+also elsewhere in `engine/`, waits for `land` or `full-ci`, which then runs them all.
 
 `rust.yml` follows them through `scripts/ci/rust-reuse.mjs`. Its jobs pass nothing to each other, so each is kept or run again
 on its own. The scope is what the path filter answered: without an answer, everything runs. The labels aren't part of it,
@@ -491,18 +505,25 @@ containing `ardia-ui` use 8 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes wi
 Other scopes use one shard for one or two crates, then one per crate up to 8. Tests that mostly sleep on a real
 timer (`LIBTEST_WAITING_TESTS`) are balanced apart from the rest and run in two extra lanes, so they never hold a CPU
 worker. List a test there only when its time barely changes between runs and it has
-no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The planner tests fail when a new content blocker or
-control event test uses one of their fixed waits without being listed. The first shard reports doctests. The last runs the
+no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The planner tests fail when a new control event test
+uses one of its fixed waits without being listed. The first shard reports doctests. The last runs the
 attached harnesses after its libtests, because `attached_linux` checks focus as little as 20 ms after a change and busy
 workers could make it flaky. That shard gets fewer libtests to make up for its longest harness. When a harness gets
-slower, copy its `==> harness ... ended after` time into `LINUX_HARNESS_SECONDS`. `GPUI Linux shards` verifies every
+slower, copy its `==> harness ... ended after` time into `LINUX_HARNESS_SECONDS` and into
+`test_the_linux_harness_shard_ends_with_the_others_on_a_full_run`, which fails when `LINUX_WEIGHT_PER_HARNESS_SECOND`
+no longer fits. Average that factor over several inventories: one added test reshuffles the shards by several seconds, so
+a single run can't show which value is better (#18579). `GPUI Linux shards` verifies every
 listed test passed exactly once across all reports.
 `attached_linux` reads the X server over its own connection, and `engine.sync()` waits only for that one. Before it
 reads what GPUI has just changed, wait for the new state with `host.pump_until`, or call `server_applies_gpuis_requests`
 to check the state once (#18125). The lint rule `x11-sync-on-another-connection` rejects the plain `sync()`.
-When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
+`LIBTEST_SINGLETON_WEIGHTS` counts about 20 per measured second, with a floor of 20, because ordinary chunks (1 or 2 per
+test) come out near that. `LINUX_WEIGHT_PER_HARNESS_SECOND` is the same scale times the 4 workers, so change them
+together. Waiting tests are balanced only against each other and keep their own scale of about 34. Use the median of
+several runs. A test split into parts needs a prefix that covers every part: the rest fall back to an ordinary chunk
+(#19060). When tuning the table, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
-The ten macOS app harnesses share one Cargo target. Run one with
+The eleven macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
 To repeat a flaky check without the rest, add `--only=<part of its name>`: `cargo test --locked -p ardia-app --test
@@ -538,7 +559,7 @@ draft ready for review runs them, and the Land gate refuses a draft. `GPUI macOS
 ready, only with `land` or `full-ci`, and on every `main` push that touches packaging inputs and every release tag. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
-`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `6`; without `-Shard` it runs everything.
+`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `7`; without `-Shard` it runs everything.
 Give a new slow check a shard, and keep the jobs about equally long ([CI runners](ci-runners.md)). A release runs them on
 the installer it ships.
 

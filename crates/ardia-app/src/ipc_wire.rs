@@ -246,6 +246,15 @@ fn answer_parsed(
                 }),
             );
         });
+    } else if method == "apply" {
+        let serving = abandoned.clone();
+        post_under(&coordinator, ticket, move |coordinator| {
+            crate::control_events::serving(request, serving, || {
+                coordinator.control_apply_then(connection, &params, move |answer| {
+                    let _ = sender.send(answer);
+                });
+            });
+        });
     } else if method == "windows" {
         post_under(&coordinator, ticket, move |coordinator| {
             if let Err(problem) = coordinator.control_admits(connection, &method) {
@@ -299,6 +308,7 @@ fn answer_parsed(
             let _ = sender.send(answer);
         });
     }
+    crate::control_scope::request_queued(&id);
     let gate = coordinator.weak();
     drop(coordinator);
     ardia_profile::strict::blocking(ardia_profile::strict::Blocking::Ipc);

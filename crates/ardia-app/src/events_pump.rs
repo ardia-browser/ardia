@@ -478,6 +478,8 @@ impl AppCoordinator {
         self.begin_engine_events();
         let mut batch = PageBatch::default();
         let mut commits = Vec::new();
+        let mut moved = crate::moved_pages::MovedPages::default();
+        let mut recoveries = recovery::RendererRecoveries::default();
         for counted in events {
             let _counting = counted.enter();
             let event = counted.into_inner();
@@ -489,6 +491,7 @@ impl AppCoordinator {
             }
             self.note_reader_event(&event);
             self.note_page_overlay(&event);
+            recoveries.note(self, &event);
             self.note_media_event(&event);
             self.note_little_page_event(&event);
             self.note_share_event(&event);
@@ -527,10 +530,13 @@ impl AppCoordinator {
             }
             self.flush_pages(&mut batch);
             self.report_commits(&mut commits);
+            moved.note(self, &event);
             self.apply_event(event);
         }
         self.flush_pages(&mut batch);
         self.report_commits(&mut commits);
+        moved.let_go(self);
+        recoveries.finish(self);
         if let Some(recovery) = media_recovery {
             recovery.run(|frames| self.refresh_resynced_media(&frames));
         }
@@ -1019,19 +1025,6 @@ impl AppCoordinator {
             EngineEvent::TabRemoved { window, tab } => {
                 self.finish_adopting_offer(tab, false);
                 self.hidden_tab_removed(window, tab);
-                let reparented_from_home = {
-                    let mut bridge = self.bridge.lock();
-                    let from_home = bridge
-                        .tabs
-                        .by_right(&tab)
-                        .and_then(|state_tab| bridge.tab_home(state_tab))
-                        .and_then(|home| bridge.windows.by_left(home))
-                        .is_some_and(|home_window| *home_window == window);
-                    from_home && bridge.reparenting_tabs.remove(&tab)
-                };
-                if reparented_from_home {
-                    self.on_tab_will_close(tab);
-                }
             }
             EngineEvent::RendererGone { .. } => {}
             EngineEvent::TabActivated { window, tab } => self.on_tab_activated(window, tab),
@@ -1516,8 +1509,8 @@ impl AppCoordinator {
                     && let Some(window) = self.window_of(&tab)
                     && !extension.is_empty()
                 {
-                    self.close_popup(&window);
-                    self.open_extension_popup(&window, &tab, &extension, None);
+                    let request = popup.get("request").and_then(serde_json::Value::as_i64);
+                    self.open_extension_popup(&window, &tab, &extension, None, request);
                 }
             }
             EngineEvent::NotificationRefused { tab, frame_id, id } => {
@@ -2056,6 +2049,13 @@ impl AppCoordinator {
         if disposition == "popup" && self.opens_popup_window(window, tab, opener, &info) {
             return;
         }
+        let (opener, disposition, by_page) = if !window_private
+            && self.cli_blank_insert(&*engine, &state_window, &info, opener, disposition)
+        {
+            (None, "background_tab", false)
+        } else {
+            (opener, disposition, by_page)
+        };
         let disposition = if opener.is_some() {
             behind_if_blocked(disposition, &info.url)
         } else {
@@ -2619,7 +2619,7 @@ impl AppCoordinator {
         self.replay_unbound_commits(tab);
     }
 
-    fn on_tab_will_close(&self, tab: EngineTabId) {
+    pub(crate) fn on_tab_will_close(&self, tab: EngineTabId) {
         self.note_shown_tab_closing(tab);
         self.forget_app_link_tab(tab);
         self.forget_page_notes_of(tab);
@@ -2656,7 +2656,6 @@ impl AppCoordinator {
         }
         let (state_tab, bound_engine_profile, ours, window_closing) = {
             let mut bridge = self.bridge.lock();
-            bridge.reparenting_tabs.remove(&tab);
             let ours = bridge.closing_tabs.remove(&tab);
             let state_tab = bridge.tabs.by_right(&tab).cloned();
             let bound_engine_profile = state_tab
@@ -3188,6 +3187,7 @@ impl AppCoordinator {
         let Some(engine) = self.engine() else {
             return;
         };
+        self.forget_lost_popups(engine.as_ref());
         let open = engine.open_prompts_stamped();
         let still_asked: HashSet<String> = open
             .iter()

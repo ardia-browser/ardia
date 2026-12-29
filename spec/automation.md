@@ -265,8 +265,9 @@ and nothing is sampled.
 first runs: an unknown `op` or field (typos included), a wrong type, more than 500 operations or 100 URLs in one
 list is `bad_request`, a URL the socket won't open is `refused`, and nothing runs. Then each one checks its targets
 just before it runs, against the state the earlier ones left: a tab or group that is gone, moved out of reach, private
-or in an incognito profile is `no_window`, never a stand-in. Ids are looked up as the store's own entries only, so
-`constructor` or `__proto__` is no id. Each operation works on the tabs the store will really move: the ones named
+or in an incognito profile is `no_window`, never a stand-in. The one exception is a pinned copy whose page an earlier
+`tab.activate` of the same batch brought over: its id means the tab with the page (below). Ids are looked up as the
+store's own entries only, so `constructor` or `__proto__` is no id. Each operation works on the tabs the store will really move: the ones named
 plus the other panes of their split rows (`withSplitRows`, as `placeTabs`, `pinTabs` and `groupTabs` expand them).
 Before its first change it checks every target, destination, section and restriction on that set; what fails there
 changes nothing. After its changes it checks that the store did what was asked (each tab in the window, profile,
@@ -279,6 +280,7 @@ cancels stops the operation as `refused` and closes the tabs it had opened befor
 the reply, so it can still cancel (close) a tab the reply listed. The first failure stops the batch; the
 operations before it stay (no rollback: each was the user's own complete action). Batches never interleave: a
 second `apply` waits for the first. Turning control off stops a running batch before its next operation.
+That means the operations: a reply that waits for a page (below) may already show what a later batch changed.
 
 Reply: `{"ok", "applied", "results": [{"op", "tabs"?, "group"?, "label"?, "icon"?, "outcomes"?}], "error"?: {"index", "code",
 "message"}, "tabs": [tab], "groups": [group without items, with "tabs"], "windows": [{"id", "activeTab"}]}`: every tab
@@ -286,6 +288,14 @@ and group an operation named or made, as they ended up, and the shown tab of eve
 operation's result also has the group's `label` and `icon` (for `group.ungroup`, `close` and `delete`, as they were
 before it went), so the CLI prints `created group 💼 Work (g-…) with 4 tabs`. A failed operation is a normal reply
 with `ok: false`; only a request that fails the up-front check is an `error` reply.
+
+`tab.activate` on a pinned tab whose page is in another window brings the page over. Its result's `tabs` then names the
+one tab that has the page, which can be another id than the one sent; the reply's `tabs` and `windows` list both sides
+of the move. For the rest of the batch, its `$N` means the tab with the page. So does the id that was sent, and the `$N`
+of an earlier step that named it. Later steps that name it list the page's tab in `tabs` and `outcomes`. That ends for
+good once a step moves or closes one of the two tabs, and with the batch; then it means the copy again. The page has
+moved before the next operation runs. When the last operation is the `tab.activate`, the reply waits for the move, at
+most 1 s. When control is turned off during that wait, the reply shows everything as it was right after the operations.
 
 Ids may be `$N` (N less than the operation's own index): what operation N made, its group in a group field, its
 tabs in a tab field (one tab where only one fits). A group field (`group`, `parent`) also takes a group's name, as a
@@ -600,6 +610,10 @@ something new waits.
   approval, `Approvals` is the saved file) and `crates/ardia-app/src/automation_rules.rs` (reading the files, offering and approving
   rules).
 
+- A `hooks.json` from an earlier Windows version is copied only if every hook in it either needs approval here or starts
+  nothing (`spec/config.md`, Files from earlier Windows versions). Event and scheduled hooks have no approval: the runner starts
+  them as soon as they are in the file.
+
 ## Omnibox providers from hooks
 
 `{"name": "jira", "omnibox": {"title": "Jira", "keyword": "j"}, "run": ["~/bin/jira-suggest"]}` (or `"global": true`
@@ -615,7 +629,7 @@ an aborted query is cancelled (the program is killed). The program prints `[{"ti
 the request arrives until its reply is written, then the usual 3 s hold. A `run`, `apply` or `caller` on a connection whose
 `hello` named a caller puts that name (and app icon) on the pill, the most recent one winning (`spec/cli.md`). The indicator combines CDP connections and
 socket runs; neither overwrites the other. `hello`, `commands`, `windows`, `workspace` and `subscribe` don't show it, so a hooks
-runner connected all day doesn't keep it up. Stop turns control off and hides it at once; the close button hides the pill without stopping control until control is toggled off and back on, Ardia restarts or Show the control pill (on the Command Line plugin's page in Settings › Plugins, or Settings › Advanced › Automation where Command Line isn't installed) is turned back on. Turning Show the control pill off hides the pill persistently (programs can't change `showCliPill` through `config.json` or the control socket).
+runner connected all day doesn't keep it up. Stop turns control off and hides it as soon as no program is connected any more, without the 3 s hold (#18904); the close button hides the pill without stopping control until control is toggled off and back on, Ardia restarts or Show the control pill (on the Command Line plugin's page in Settings › Plugins, or Settings › Advanced › Automation where Command Line isn't installed) is turned back on. Turning Show the control pill off hides the pill persistently (programs can't change `showCliPill` through `config.json` or the control socket).
 
 ## The ardia command
 

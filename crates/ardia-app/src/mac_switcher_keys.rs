@@ -13,7 +13,7 @@ pub fn window_cycle_claimed(
     let claimed = |modifiers| {
         std::iter::once('`').chain(layout_key).any(|key| {
             map.command_for(&Shortcut::new(Key::Char(key), modifiers))
-                .is_some()
+                .is_some_and(|command| !runs_only_in_the_bar(command))
         })
     };
     (claimed(cmd), claimed(cmd_shift))
@@ -63,8 +63,12 @@ pub(crate) fn option_character_command(
 ) -> bool {
     shortcut.text_field_takes_first(ardia_state::shortcuts::Platform::Mac)
         && !ardia_ui::keybindings::handled_by_platform(command)
-        && !ardia_state::commands::Command::parse_id(command)
-            .is_some_and(|(command, _)| command.acts_on_bar_result())
+        && !runs_only_in_the_bar(command)
+}
+
+fn runs_only_in_the_bar(command: &str) -> bool {
+    ardia_state::commands::Command::parse_id(command)
+        .is_some_and(|(command, _)| command.acts_on_bar_result())
 }
 
 pub(crate) fn mac_page_command(

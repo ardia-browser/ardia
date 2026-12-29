@@ -19,12 +19,20 @@ pub(crate) fn tabular_digits() -> FontFeatures {
 
 #[cfg(test)]
 thread_local! {
-    static PAINTED_LABELS: std::cell::RefCell<Vec<(Bounds<Pixels>, Hsla)>> =
+    static PAINTED_LABELS: std::cell::RefCell<Vec<(Bounds<Pixels>, Hsla, SharedString)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
 pub(crate) fn take_painted_labels() -> Vec<(Bounds<Pixels>, Hsla)> {
+    take_painted_labels_with_text()
+        .into_iter()
+        .map(|(bounds, color, _)| (bounds, color))
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) fn take_painted_labels_with_text() -> Vec<(Bounds<Pixels>, Hsla, SharedString)> {
     PAINTED_LABELS.with(|labels| std::mem::take(&mut *labels.borrow_mut()))
 }
 
@@ -202,7 +210,11 @@ impl Element for FadeLabel {
             return;
         };
         #[cfg(test)]
-        PAINTED_LABELS.with(|labels| labels.borrow_mut().push((bounds, self.color)));
+        PAINTED_LABELS.with(|labels| {
+            labels
+                .borrow_mut()
+                .push((bounds, self.color, self.text.clone()))
+        });
         let line_height = self.line_height;
         let text_inset = self.text_inset;
         let shift = if *fades {

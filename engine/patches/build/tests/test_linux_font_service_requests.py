@@ -204,7 +204,7 @@ class LinuxFontServiceRequests(unittest.TestCase):
     def answer(self, request):
         ran = subprocess.run([str(self.service), request], capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.returncode, 0, f'{request} ended the browser: {ran.stderr}'
-                         f'If Chromium moved these handlers, copy them into PINNED_HANDLERS from {SERVICE}')
+                         f'\nIf Chromium moved these handlers, copy them into PINNED_HANDLERS from {SERVICE}')
         return ran.stdout.strip()
 
     def test_a_font_list_request_gets_an_empty_list(self):

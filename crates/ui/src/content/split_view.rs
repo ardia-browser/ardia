@@ -1884,6 +1884,35 @@ mod tests {
     }
 
     #[test]
+    fn held_page_matches_live_edges_through_a_sidebar_slide() {
+        use crate::window::layout::{LayoutInput, chrome_layout};
+        use state::model::EffectiveLayout;
+
+        for trailing in [false, true] {
+            for step in 1..=100 {
+                let layout = chrome_layout(LayoutInput {
+                    trailing,
+                    dock: step as f32 / 100.0,
+                    ..LayoutInput::for_tests(EffectiveLayout::Sidebar)
+                });
+                let native = layout.native_page(true, false);
+                let card = layout.card;
+                assert!(native.w > card.w);
+                for scale in RASTERS {
+                    let r = raster(scale);
+                    let held = quantize_held_card(card, native, None, layout.frame.split_gap, r);
+                    let [left, _, right, _] = dots_of(held, r);
+                    assert_eq!(
+                        (left, right),
+                        (laid_out(card.x, r), laid_out(card.right(), r)),
+                        "trailing={trailing} step={step} scale={scale:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn held_split_geometry_never_widens_any_pane_past_its_held_bounds() {
         #[derive(Clone, Copy)]
         struct Case<'a>(Rect, &'a [(f32, f32)]);

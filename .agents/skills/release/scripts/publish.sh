@@ -72,6 +72,26 @@ while read -r from url length signature; do
 done <<<"$delta_lines"
 echo "PASS  $deltas Sparkle delta(s) join the release"
 if [ "${PUBLISH_PACKAGES_CHECKED:-0}" != 1 ]; then
+  origin_answer=0
+  origin_tag="$(git -C "$root" ls-remote --exit-code --tags origin "refs/tags/v$version" "refs/tags/v$version^{}")" || origin_answer=$?
+  tagged=""
+  case "$origin_answer" in
+    0)
+      tagged="$(tail -n 1 <<<"$origin_tag" | cut -f1)"
+      git -C "$root" cat-file -e "$tagged^{commit}" 2>/dev/null \
+        || die "origin's v$version tags a commit that isn't here: run git fetch origin refs/tags/v$version, so the plugin history is checked against what it releases"
+      ;;
+    2) if git -C "$root" rev-parse -q --verify "refs/tags/v$version" >/dev/null; then tagged="refs/tags/v$version"; fi ;;
+    *) die "couldn't ask origin what v$version tags: check the connection, then publish again" ;;
+  esac
+  pins="$root/apps/browser/official-plugins.json"
+  if [ -n "$tagged" ]; then
+    pins="$work/official-plugins.json"
+    git -C "$root" show "$tagged:apps/browser/official-plugins.json" > "$pins" || die "couldn't read the plugins v$version pins"
+  fi
+  history="$(python3 -I "$root/scripts/release/official-plugins.py" --pin "$pins" history-check --upcoming "v$version")" \
+    || die "add v$version's pinned plugins to apps/browser/official-plugins-history.json and commit it (the release skill's bump checklist), then publish"
+  echo "PASS  $history"
   "$root/scripts/release/check-packages.sh" "$dist" "$version" || die "the update zip or the DMG isn't laid out as installs expect (scripts/release/check-packages.sh)"
 fi
 if [ "$arch" = arm64 ]; then

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import "../lib/scratch-git.mjs";
+import { testFolder } from "../lib/test-folder.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const publish = join(root, ".claude/skills/release/scripts/publish.sh");
@@ -42,7 +44,7 @@ const git = `#!/usr/bin/env bash
 for arg in "$@"; do
   case "$arg" in
     push) exit 0 ;;
-    ls-remote) [ -n "\${STUB_TAG:-}" ] && exit 0; exit 2 ;;
+    ls-remote) [ -n "\${STUB_REAL_ORIGIN:-}" ] && exec ${JSON.stringify(realGit)} "$@"; [ -n "\${STUB_TAG:-}" ] && exit 0; exit 2 ;;
     hash-object | commit-tree) echo 0123456789abcdef0123456789abcdef01234567; exit 0 ;;
   esac
 done
@@ -89,7 +91,7 @@ const intelRedirects = [
   "https://ardia.dev/nightly-intel 302 https://github.com/ardia-browser/ardia/releases/download/nightly/Ardia-Nightly-x86_64.dmg",
 ];
 
-function setup(t, { arch, version = nightlyVersion, releasesWith = {}, latest = "v0.2.50", stables = ["v0.2.50", "v0.2.49"], redirects = intelRedirects }) {
+function setup(t, { arch, version = nightlyVersion, script = publish, releasesWith = {}, latest = "v0.2.50", stables = ["v0.2.50", "v0.2.49"], redirects = intelRedirects }) {
   const work = mkdtempSync(join(tmpdir(), "ac-publish-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const bin = join(work, "bin");
@@ -113,7 +115,7 @@ function setup(t, { arch, version = nightlyVersion, releasesWith = {}, latest = 
   for (const name of [`${stem}.dmg`, `${stem}.zip`, `${stem}-symbols.tar.xz`, `${stem}-uuids.txt`, "release-notes.md"]) writeFileSync(join(dist, name), "x");
   writeFileSync(join(dist, `appcast${suffix(arch)}.xml`), feed([item(version, 30, version.includes("-nightly.") ? "nightly" : null, `${stem}.zip`)]));
   const run = (extra = [], env = {}) => {
-    const result = spawnSync(deadline, ["--timeout", "180", "--", "env", `PATH=${bin}:${process.env.PATH}`, publish, version, ...extra], {
+    const result = spawnSync(deadline, ["--timeout", "180", "--", "env", `PATH=${bin}:${process.env.PATH}`, script, version, ...extra], {
       encoding: "utf8",
       env: {
         ...process.env,
@@ -485,5 +487,116 @@ test("both Linux asset lists reach the release only after each checksum passes",
     assert.match(invalid.err, /the Linux build .* can't ship/);
     assert.doesNotMatch(invalid.gh, /release (create|upload|edit)/);
     writeFileSync(tarball, "x");
+  }
+});
+
+const unlisted = "9.9.9-nightly.1";
+const published = /^gh release (create|upload|edit) /m;
+const pins = JSON.parse(readFileSync(join(root, "apps/browser/official-plugins.json"), "utf8"));
+const cli = pins.plugins.find((plugin) => plugin.name === "cli");
+const listed = { release: `v${unlisted}`, version: cli.version, artifact: cli.artifacts["macos-arm64"].sha256 };
+const newerCli = { version: "99.0.0", artifact: "f".repeat(64) };
+
+function releaseCheckout(t, { history = [], tag = true } = {}) {
+  const checkout = testFolder("ac-publish-checkout-");
+  for (const path of [".agents/skills/release/scripts", "scripts/lib", "scripts/release", "apps/browser/official-plugins.json"]) {
+    cpSync(join(root, path), join(checkout, path), { recursive: true });
+  }
+  writeFileSync(join(checkout, "scripts/release/check-packages.sh"), "#!/usr/bin/env bash\nexit 0\n");
+  mkdirSync(join(checkout, ".claude"));
+  symlinkSync("../.agents/skills", join(checkout, ".claude/skills"));
+  const pin = (next) => {
+    const changed = structuredClone(pins);
+    const plugin = changed.plugins.find((entry) => entry.name === "cli");
+    plugin.version = next.version;
+    plugin.artifacts["macos-arm64"].sha256 = next.artifact;
+    writeFileSync(join(checkout, "apps/browser/official-plugins.json"), JSON.stringify(changed));
+  };
+  pin(listed);
+  writeFileSync(join(checkout, "apps/browser/official-plugins-history.json"), JSON.stringify({ version: 1, plugins: { cli: history } }));
+  const gitIn = (folder) => (...args) => execFileSync(realGit, ["-C", folder, "-c", "user.name=test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { stdio: "pipe" });
+  const git = gitIn(checkout);
+  const origin = testFolder("ac-publish-origin-");
+  gitIn(origin)("init", "-q", "--bare");
+  git("init", "-q");
+  git("remote", "add", "origin", origin);
+  git("add", "-A");
+  git("commit", "-q", "-m", "release");
+  if (tag) {
+    git("tag", `v${unlisted}`);
+    git("push", "-q", "origin", `v${unlisted}`);
+  }
+  const tagElsewhere = () => {
+    const other = testFolder("ac-publish-other-");
+    git("clone", "-q", checkout, other);
+    gitIn(other)("commit", "-q", "--allow-empty", "-m", "tagged elsewhere");
+    gitIn(other)("tag", "-a", "-m", "release", `v${unlisted}`);
+    gitIn(other)("push", "-q", origin, `v${unlisted}`);
+  };
+  const stubbed = setup(t, { arch: "arm64", version: unlisted, script: join(checkout, ".agents/skills/release/scripts/publish.sh"), releasesWith: { "v0.2.50": { "appcast.xml": armFeed }, nightly: {} } });
+  const run = (extra = [], env = {}) => stubbed.run(extra, { PUBLISH_PACKAGES_CHECKED: "0", STUB_REAL_ORIGIN: "1", ...env });
+  return { run, pin, git, tagElsewhere };
+}
+
+test("publish.sh refuses a release whose official-plugins history has no entry for its tag, before it creates anything", (t) => {
+  const { run } = releaseCheckout(t);
+  for (const extra of [[], ["--dry-run"]]) {
+    const result = run(extra, extra.length ? {} : { PUBLISH_LOCK: "" });
+    assert.doesNotMatch(result.gh, published, "an unlisted release reached GitHub");
+    assert.equal(result.status, 1, result.out);
+    assert.deepEqual(result.commands, []);
+    assert.match(result.err, /plugins\.cli missing v9\.9\.9-nightly\.1\. Add it with version \S+ and artifact [0-9a-f]{64}/);
+    assert.match(result.err, /add v9\.9\.9-nightly\.1's pinned plugins to apps\/browser\/official-plugins-history\.json/);
+  }
+});
+
+test("publish.sh checks the history against the plugins the tagged commit pins, not a later checkout's", (t) => {
+  const released = releaseCheckout(t, { history: [listed] });
+  released.pin(newerCli);
+  const accepted = released.run(["--dry-run"]);
+  assert.equal(accepted.status, 0, accepted.err + accepted.out);
+  assert.match(accepted.out, /PASS {2}\S+official-plugins-history\.json matches the pinned plugins for v9\.9\.9-nightly\.1/);
+
+  const moved = releaseCheckout(t, { history: [{ release: `v${unlisted}`, ...newerCli }] });
+  moved.pin(newerCli);
+  const refused = moved.run(["--dry-run"]);
+  assert.equal(refused.status, 1, refused.out);
+  assert.match(refused.err, /plugins\.cli v9\.9\.9-nightly\.1 has version 99\.0\.0/);
+});
+
+test("publish.sh checks the plugins origin's tag releases, not those of a local tag moved after the push", (t) => {
+  const { run, pin, git } = releaseCheckout(t, { history: [{ release: `v${unlisted}`, ...newerCli }] });
+  pin(newerCli);
+  git("commit", "-q", "-a", "-m", "bump");
+  git("tag", "-f", `v${unlisted}`);
+  const result = run(["--dry-run"]);
+  assert.equal(result.status, 1, result.out);
+  assert.deepEqual(result.commands, []);
+  assert.match(result.err, /plugins\.cli v9\.9\.9-nightly\.1 has version 99\.0\.0/);
+});
+
+test("publish.sh asks for the commit origin's tag releases when it isn't here", (t) => {
+  const { run, git, tagElsewhere } = releaseCheckout(t, { history: [listed], tag: false });
+  tagElsewhere();
+  const unfetched = run(["--dry-run"]);
+  assert.equal(unfetched.status, 1, unfetched.out);
+  assert.match(unfetched.err, /git fetch origin refs\/tags\/v9\.9\.9-nightly\.1,/);
+  git("fetch", "-q", "origin", `refs/tags/v${unlisted}`);
+  const fetched = run(["--dry-run"]);
+  assert.equal(fetched.status, 0, fetched.err + fetched.out);
+  assert.match(fetched.out, /matches the pinned plugins for v9\.9\.9-nightly\.1/);
+});
+
+test("publish.sh stops when origin can't say what it tagged, and before the tag exists checks the checkout's plugins", (t) => {
+  const { run, git } = releaseCheckout(t, { history: [listed], tag: false });
+  const untagged = run(["--dry-run"]);
+  assert.equal(untagged.status, 0, untagged.err + untagged.out);
+  assert.match(untagged.out, /matches the pinned plugins for v9\.9\.9-nightly\.1/);
+  git("remote", "set-url", "origin", testFolder("ac-publish-no-origin-"));
+  for (const tagged of [false, true]) {
+    if (tagged) git("tag", `v${unlisted}`);
+    const unanswered = run(["--dry-run"]);
+    assert.equal(unanswered.status, 1, unanswered.out);
+    assert.match(unanswered.err, /couldn't ask origin what v9\.9\.9-nightly\.1 tags/);
   }
 });

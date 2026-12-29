@@ -60,6 +60,9 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `FILLS_A_RUNNER`, which spreads those over the shards. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
   shard 1 allowance uses fixed weights for four workers per runner, independent of local CPU availability.
+- The root suite's checkout (`repo` in `checks.yml`) gets one minute, since GitHub sometimes stalls on its
+  `blob:limit=300k` filter. A failed one doesn't fail the job: the next steps end the `git` it left running, empty the
+  workspace and check out again with `blob:none` (#19220).
 - **A rule `main` already fails**: when a rule in `scripts/ci/main-already-fails.json` fails on a pull request, `--run` runs
   it on the `main` it is merged into, too. The same findings there, in files the pull request doesn't touch, don't fail it
   (#18436). `main` stays strict, so fix it at once. List only a rule whose last assertion compares its whole list of

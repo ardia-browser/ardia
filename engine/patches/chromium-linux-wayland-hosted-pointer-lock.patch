@@ -48,7 +48,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    HideChildPopups();
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
-@@ -38,7 +38,6 @@
+@@ -42,7 +42,6 @@
  #include "ui/ozone/platform/wayland/host/wayland_popup.h"
  #include "ui/ozone/platform/wayland/host/wayland_window.h"
  #include "ui/ozone/platform/wayland/host/wayland_window_drag_controller.h"
@@ -56,7 +56,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  #include "ui/ozone/platform/wayland/host/xdg_activation.h"
  #include "ui/ozone/platform/wayland/host/xdg_session.h"
  #include "ui/ozone/platform/wayland/host/xdg_surface.h"
-@@ -985,19 +984,6 @@ void WaylandToplevelWindow::StartWindowDraggingSessionIfNeeded(
+@@ -1243,19 +1242,6 @@ void WaylandToplevelWindow::StartWindowDraggingSessionIfNeeded(
    connection()->window_drag_controller()->StartDragSession(this, event_source);
  }
  
@@ -78,7 +78,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    appmenu_service_name_ = service_name;
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
-@@ -135,8 +135,6 @@ class WaylandToplevelWindow : public WaylandWindow,
+@@ -144,8 +144,6 @@ class WaylandToplevelWindow : public WaylandWindow,
    void StartWindowDraggingSessionIfNeeded(
        ui::mojom::DragEventSource event_source,
        bool allow_system_drag) override;
@@ -89,7 +89,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    void UnsetAppmenu() override;
 --- a/ui/ozone/platform/wayland/host/wayland_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_window.cc
-@@ -52,6 +52,7 @@
+@@ -53,6 +53,7 @@
  #include "ui/ozone/platform/wayland/host/wayland_data_drag_controller.h"
  #include "ui/ozone/platform/wayland/host/wayland_event_source.h"
  #include "ui/ozone/platform/wayland/host/wayland_frame_manager.h"
@@ -97,16 +97,16 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  #include "ui/ozone/platform/wayland/host/wayland_output.h"
  #include "ui/ozone/platform/wayland/host/wayland_output_manager.h"
  #include "ui/ozone/platform/wayland/host/wayland_popup.h"
-@@ -59,6 +60,7 @@
- #include "ui/ozone/platform/wayland/host/wayland_seat.h"
- #include "ui/ozone/platform/wayland/host/wayland_subsurface.h"
+@@ -62,6 +63,7 @@
  #include "ui/ozone/platform/wayland/host/wayland_surface.h"
+ #include "ui/ozone/platform/wayland/host/wayland_tablet_seat.h"
+ #include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
 +#include "ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h"
  #include "ui/ozone/platform/wayland/mojom/wayland_overlay_config.mojom.h"
  #include "ui/platform_window/common/platform_window_defaults.h"
  #include "ui/platform_window/wm/wm_drag_handler.h"
-@@ -1895,6 +1897,26 @@ void WaylandWindow::SetLatchImmediately(bool latch_immediately) {
-   latch_immediately_for_testing_ = latch_immediately;
+@@ -2007,6 +2009,26 @@ void WaylandWindow::ActivateWithinToplevel() {
+   }
  }
  
 +bool WaylandWindow::SupportsPointerLock() {
@@ -134,10 +134,10 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    applied_state_.window_state = window_state;
 --- a/ui/ozone/platform/wayland/host/wayland_window.h
 +++ b/ui/ozone/platform/wayland/host/wayland_window.h
-@@ -260,6 +260,8 @@ class WaylandWindow : public PlatformWindow,
-   int64_t GetVizSequenceIdForAppliedState() const override;
+@@ -289,6 +289,8 @@ class WaylandWindow : public PlatformWindow,
    int64_t GetVizSequenceIdForLatchedState() const override;
    void SetLatchImmediately(bool latch_immediately) override;
+   void ActivateWithinToplevel() override;
 +  bool SupportsPointerLock() override;
 +  void LockPointer(bool enabled) override;
  
@@ -285,9 +285,9 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  
 --- a/ui/platform_window/extensions/wayland_extension.h
 +++ b/ui/platform_window/extensions/wayland_extension.h
-@@ -33,6 +33,9 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandExtension {
-   // `WaylandWindow` for more details.
-   virtual void SetLatchImmediately(bool latch_immediately) = 0;
+@@ -37,6 +37,9 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandExtension {
+   // OS-active toplevel hierarchy without requesting compositor activation.
+   virtual void ActivateWithinToplevel() = 0;
  
 +  virtual bool SupportsPointerLock() = 0;
 +  virtual void LockPointer(bool enabled) = 0;
@@ -295,7 +295,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
   protected:
    virtual ~WaylandExtension();
  
-@@ -55,10 +58,6 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandToplevelExtension {
+@@ -59,10 +62,6 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandToplevelExtension {
        ui::mojom::DragEventSource event_source,
        bool allow_system_drag) = 0;
  
@@ -308,7 +308,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    // com.canonical.dbusmenu interface.
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc
 +++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc
-@@ -547,7 +547,7 @@ DesktopWindowTreeHostLinux::GetKeyboardLayoutMap() {
+@@ -601,7 +601,7 @@ void DesktopWindowTreeHostLinux::AddAdditionalInitProperties(
  }
  
  bool DesktopWindowTreeHostLinux::SupportsMouseLock() {
@@ -317,7 +317,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    if (!wayland_extension) {
      return false;
    }
-@@ -559,8 +559,7 @@ void DesktopWindowTreeHostLinux::LockMouse(aura::Window* window) {
+@@ -613,8 +613,7 @@ void DesktopWindowTreeHostLinux::LockMouse(aura::Window* window) {
    DesktopWindowTreeHostPlatform::LockMouse(window);
  
    if (SupportsMouseLock()) {
@@ -327,7 +327,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
      wayland_extension->LockPointer(true /*enabled*/);
    }
  }
-@@ -568,9 +567,7 @@ void DesktopWindowTreeHostLinux::LockMouse(aura::Window* window) {
+@@ -622,9 +621,7 @@ void DesktopWindowTreeHostLinux::LockMouse(aura::Window* window) {
  void DesktopWindowTreeHostLinux::UnlockMouse(aura::Window* window) {
    DesktopWindowTreeHostPlatform::UnlockMouse(window);
  

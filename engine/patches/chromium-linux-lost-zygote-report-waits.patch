@@ -72,17 +72,12 @@ status stay as they were.
  ZygoteCommunication::ZygoteCommunication(ZygoteType type)
      : type_(type),
        pid_(),
-@@ -317,12 +348,13 @@
-     if (sent) {
-       len = ReadReply(buf, sizeof(buf));
-     } else {
+@@ -336,7 +367,9 @@ base::TerminationStatus ZygoteCommunication::GetTerminationStatus(
+       // code to return. This will fall through to return the default
+       // TERMINATION_STATUS_NORMAL_TERMINATION, which isn't ideal, but
+       // SendMessage() failures are rare enough that it doesn't really matter.
 +      const int send_error = errno;
        PLOG(ERROR) << "Failed to send GetTerminationStatus message to zygote";
-       // SendMessage() should very rarely fail, but if it does we return
-       // TERMINATION_STATUS_NORMAL_TERMINATION. If there are many dumps,
-       // investigate why SendMessage() is failing, and consider adding a
-       // TERMINATION_STATUS_UNKNOWN or similar.
--      base::debug::DumpWithoutCrashing();
 +      ReportLostZygoteIfStillRunning(send_error);
      }
    }

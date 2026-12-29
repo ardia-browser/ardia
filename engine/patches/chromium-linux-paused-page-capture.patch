@@ -7,10 +7,7 @@ turns it off. SetPagePaused() stops a page's compositor and follows the same cou
 
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
 +++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
-@@ -1000,29 +1000,41 @@
- }
- 
- gfx::Rect DesktopWindowTreeHostPlatform::GetBoundsInDIP() const {
+@@ -992,11 +992,23 @@ gfx::Rect DesktopWindowTreeHostPlatform::GetBoundsInDIP() const {
    return platform_window()->GetBoundsInDIP();
  }
  
@@ -35,11 +32,7 @@ turns it off. SetPagePaused() stops a page's compositor and follows the same cou
      if (compositor()) {
        compositor()->SetVisible(true);
      }
-   }
- }
- 
- void DesktopWindowTreeHostPlatform::OnVideoCaptureLockDestroyed() {
-   WindowTreeHostPlatform::OnVideoCaptureLockDestroyed();
+@@ -1008,7 +1020,7 @@ void DesktopWindowTreeHostPlatform::OnVideoCaptureLockDestroyed() {
    CHECK_GT(video_capture_count_, 0, base::NotFatalUntil::M163);
    --video_capture_count_;
  
@@ -48,15 +41,9 @@ turns it off. SetPagePaused() stops a page's compositor and follows the same cou
      if (compositor()) {
        compositor()->SetVisible(false);
      }
-   }
- }
- 
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.h
 +++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.h
-@@ -68,12 +68,14 @@
-   static void CleanUpWindowList(void (*func)(aura::Window* window));
- 
-   // Accessor for DesktopNativeWidgetAura::content_window().
+@@ -71,6 +71,8 @@ class VIEWS_EXPORT DesktopWindowTreeHostPlatform
    aura::Window* GetContentWindow();
    const aura::Window* GetContentWindow() const;
  
@@ -65,13 +52,7 @@ turns it off. SetPagePaused() stops a page's compositor and follows the same cou
    // DesktopWindowTreeHost:
    void Init(const Widget::InitParams& params) override;
    void OnNativeWidgetCreated(const Widget::InitParams& params) override;
-   void OnWidgetInitDone() override;
-   void OnActiveWindowChanged(bool active) override;
-   std::unique_ptr<corewm::Tooltip> CreateTooltip() override;
-@@ -264,12 +266,13 @@
- 
-   // Holds the platform window's paint-as-active hint. Null on platforms that
-   // do not fire OnPaintAsActiveChanged.
+@@ -260,6 +262,7 @@ class VIEWS_EXPORT DesktopWindowTreeHostPlatform
    std::unique_ptr<Widget::PaintAsActiveLock> paint_as_active_lock_;
  
    int video_capture_count_ = 0;
@@ -79,6 +60,3 @@ turns it off. SetPagePaused() stops a page's compositor and follows the same cou
  
    std::u16string window_title_;
  
-   // We can optionally have a parent which can order us to close, or own
-   // children who we're responsible for closing when we CloseNow().
-   raw_ptr<DesktopWindowTreeHostPlatform> window_parent_ = nullptr;

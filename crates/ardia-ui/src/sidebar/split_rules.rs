@@ -5,7 +5,6 @@ use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
-use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::{Favicon, render_favicon};
@@ -13,7 +12,7 @@ use crate::scale::px;
 use crate::sidebar::drag;
 use crate::sidebar::tab_row::{
     PANE_CLOSE_INSET, PANE_GAP, PANE_ICON, PANE_INSET, PANE_LABEL_GAP, PANE_LEADING,
-    pane_title_size, split_pane_shape,
+    pane_icon_gives_way, pane_title_size, split_pane_shape, split_pane_width,
 };
 use crate::window::chrome::{Chrome, tab_title};
 
@@ -64,8 +63,10 @@ pub fn ghost_panes(c: &Chrome, ids: &[TabId]) -> drag::GhostArt {
     })
 }
 
-pub fn ghost_pane_chips(panes: &GhostPanes, ink: Hsla, p: &Palette) -> AnyElement {
+pub fn ghost_pane_chips(panes: &GhostPanes, ink: Hsla, ghost: &drag::Ghost) -> AnyElement {
     let shape = split_pane_shape();
+    let pane_width = split_pane_width(ghost.row_width, panes.panes.len());
+    let icon_shown = !pane_icon_gives_way(pane_width, panes.icon, shape);
     div()
         .debug_selector(|| "drag-ghost-panes".into())
         .size_full()
@@ -84,12 +85,15 @@ pub fn ghost_pane_chips(panes: &GhostPanes, ink: Hsla, p: &Palette) -> AnyElemen
                 .pr(px(PANE_CLOSE_INSET))
                 .flex()
                 .items_center()
-                .child(
-                    div()
-                        .flex_none()
-                        .mr(px(PANE_LABEL_GAP))
-                        .child(render_favicon(&pane.favicon, panes.icon, p)),
-                )
+                .when(icon_shown, |chip| {
+                    chip.child(
+                        div()
+                            .debug_selector(|| "drag-ghost-pane-favicon".into())
+                            .flex_none()
+                            .mr(px(PANE_LABEL_GAP))
+                            .child(render_favicon(&pane.favicon, panes.icon, &ghost.p)),
+                    )
+                })
                 .child(
                     div().flex_1().min_w_0().flex().items_center().child(
                         fade_label(pane.title.clone(), ink, panes.title_size)

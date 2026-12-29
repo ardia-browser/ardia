@@ -319,6 +319,72 @@ fn a_window_opened_after_the_close_starts_its_copy_on_the_page_the_choice_keeps(
 }
 
 #[test]
+fn a_later_windows_folder_row_follows_the_open_page_unless_it_was_opened_there() {
+    let next = "https://app.example.com/#/next";
+    for own in [None, Some(AWAY), Some("https://app.example.com/#/own")] {
+        let mut w = World::new();
+        let first = window_at(&mut w, "https://a.com/");
+        let front = w.active(&first);
+        let p = w.open_tab(&first, HOME);
+        w.act(Action::GroupTabs {
+            tabs: vec![p.clone()],
+            name: "Folder".into(),
+            pinned: true,
+        });
+        w.act(Action::ActivateTab { tab: p.clone() });
+        move_to(&mut w, &p, AWAY);
+        let second = window_at(&mut w, "https://b.com/");
+        let regular = w.active(&second);
+        let copy = copy_in(&w, &second, HOME).expect("the new window has the folder tab");
+        assert_eq!(w.state.tabs[&copy].url, AWAY);
+        if let Some(own) = own {
+            w.act(Action::ActivateTab { tab: front });
+            w.act(Action::SleepTabs {
+                tabs: vec![p.clone()],
+            });
+            w.act(Action::ActivateTab { tab: copy.clone() });
+            move_to(&mut w, &copy, own);
+            w.act(Action::ActivateTab {
+                tab: regular.clone(),
+            });
+            w.act(Action::SleepTabs {
+                tabs: vec![copy.clone()],
+            });
+            w.act(Action::ActivateTab { tab: p.clone() });
+            move_to(&mut w, &p, AWAY);
+        }
+        move_to(&mut w, &p, next);
+        w.act(Action::UpdatePage {
+            tab: p.clone(),
+            update: PageUpdate {
+                title: Some("Next".into()),
+                ..PageUpdate::default()
+            },
+        });
+        let row = w.state.tabs[&copy].clone();
+        assert!(row.page.is_asleep());
+        if let Some(own) = own {
+            assert_eq!((row.url.as_str(), row.title.as_str()), (own, "Settings"));
+            continue;
+        }
+        assert_eq!((row.url.as_str(), row.title.as_str()), (next, "Next"));
+        let both_open = w.state.clone();
+        w.act(Action::CloseTabs {
+            tabs: vec![regular],
+            last_closes_window: true,
+        });
+        assert!(!w.state.windows.contains_key(&second));
+        assert_eq!(w.active(&first), p, "the page stays in its window");
+        w.state = both_open;
+        w.act(Action::ActivateTab { tab: copy });
+        assert_eq!(w.active(&second), p, "the open page is handed over");
+        assert_eq!(w.active_url(&second), next);
+        assert!(w.state.tabs[&p].page.has_page());
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
 fn a_sleeping_copy_that_takes_the_kept_page_drops_the_history_it_would_have_restored() {
     let mut w = World::new();
     let (first, _) = pinned_at(&mut w, HOME, AWAY);

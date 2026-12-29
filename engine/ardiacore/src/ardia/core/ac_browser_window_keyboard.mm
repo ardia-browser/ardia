@@ -22,15 +22,14 @@ bool ACBrowserWindow::HandleExtensionKeyEquivalent(NSEvent* event) {
 
 namespace {
 
-bool MenuHasKeyEquivalent(NSMenu* menu, NSEvent* event) {
+bool MenuHasKeyEquivalent(NSMenu* menu, NSEvent* event, NSArray<NSString*>* chars) {
   const NSEventModifierFlags mask =
       NSEventModifierFlagCommand | NSEventModifierFlagOption |
       NSEventModifierFlagControl | NSEventModifierFlagShift;
   const NSEventModifierFlags flags = event.modifierFlags & mask;
-  NSString* chars = event.charactersIgnoringModifiers.lowercaseString;
   for (NSMenuItem* item in menu.itemArray) {
     if (item.hasSubmenu) {
-      if (MenuHasKeyEquivalent(item.submenu, event)) {
+      if (MenuHasKeyEquivalent(item.submenu, event, chars)) {
         return true;
       }
       continue;
@@ -43,7 +42,7 @@ bool MenuHasKeyEquivalent(NSMenu* menu, NSEvent* event) {
     if (![key isEqualToString:key.lowercaseString]) {
       item_flags |= NSEventModifierFlagShift;
     }
-    if (item_flags == flags && [key.lowercaseString isEqualToString:chars]) {
+    if (item_flags == flags && [chars containsObject:key.lowercaseString]) {
       return true;
     }
   }
@@ -78,7 +77,9 @@ content::KeyboardEventProcessingResult ACBrowserWindow::PreHandleKeyboardEvent(
     return content::KeyboardEventProcessingResult::HANDLED;
   }
   if ((ns_event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption)) &&
-      MenuHasKeyEquivalent(NSApp.mainMenu, ns_event)) {
+      MenuHasKeyEquivalent(NSApp.mainMenu, ns_event,
+                           @[ ShortcutCharacters(ns_event).lowercaseString,
+                              LayoutCharacters(ns_event).lowercaseString ])) {
     return content::KeyboardEventProcessingResult::NOT_HANDLED_IS_SHORTCUT;
   }
   return content::KeyboardEventProcessingResult::NOT_HANDLED;

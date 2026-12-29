@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use app::report::ReportHub;
+use serde_json::Value;
 use state::ids::IdGen;
 use state::persistence::session::{LoadOptions, SessionData};
 use state::windows::WindowKind;
 use state::{Action, BrowserState, BrowserStore};
 use ui::report::state::{AttachmentKey, ReportCommand, ReportSource};
-use serde_json::Value;
 
 #[test]
 fn a_report_carries_system_info_and_settings_only_while_their_switches_are_on() {

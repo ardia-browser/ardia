@@ -1182,6 +1182,7 @@ impl ReportHub {
         self.set(|v| {
             if let Some(failed) = v.claim_send() {
                 *self.send_cancelled.lock() = Arc::clone(&cancelled);
+                self.details.keep_sending(None);
                 claimed = Some((failed, v.clone()));
             }
         });
@@ -1219,6 +1220,11 @@ impl ReportHub {
                 };
                 context.install_id.clone_from(&id);
                 let payload = build_payload(&view.draft, &context);
+                hub.set(|_| {
+                    if !is_cancelled() {
+                        hub.details.keep_sending(Some(payload.clone()));
+                    }
+                });
                 let uploader = Uploader {
                     transport: transport.as_ref(),
                     endpoint: endpoint(),

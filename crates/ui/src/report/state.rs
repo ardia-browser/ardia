@@ -296,8 +296,7 @@ pub fn restart_reason(
         FailureClass::Rejected => return Some(RestartReason::Rejected),
         _ => {}
     }
-    let unchanged = !created.declared.is_empty()
-        && created.declared.len() == files.len()
+    let unchanged = created.declared.len() == files.len()
         && files
             .iter()
             .all(|f| created.declared.get(&f.name) == Some(&f.bytes));
@@ -671,6 +670,15 @@ mod tests {
             restart_reason(&unrecorded, &[], &draft, &changed),
             Some(RestartReason::FilesChanged)
         );
+        let mut without_files = failed_after(asked_by(&payload));
+        if let UploadState::Failed {
+            created: Some(created),
+            ..
+        } = &mut without_files
+        {
+            created.declared.clear();
+        }
+        assert_eq!(restart_reason(&without_files, &[], &draft, &payload), None);
         let on = |page: &str| asked_by(&serde_json::json!({ "page_address": page }));
         assert!(!on("https://a.test/private").to_string().contains("a.test"));
         assert_eq!(on("https://a.test/"), on("https://a.test/"));

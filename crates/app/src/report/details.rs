@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
+use parking_lot::Mutex;
+use serde_json::{Map, Value, json};
 use state::BrowserState;
 use state::windows::WindowKind;
 use ui::report::state::{RestartReason, restart_reason};
 use ui::report::{PayloadContext, ReportFile};
-use parking_lot::Mutex;
-use serde_json::{Map, Value, json};
 
 use super::{ReportHub, ReportView, UploadState, build_payload};
 
@@ -16,6 +16,7 @@ pub(super) struct Details {
     engine_reader: Mutex<Option<EngineVersionReader>>,
     engine: Mutex<Option<String>>,
     read: Mutex<Option<Read>>,
+    sending: Mutex<Option<Value>>,
 }
 
 #[derive(Clone)]
@@ -35,18 +36,30 @@ impl Details {
             *self.engine.lock() = Some(version);
         }
     }
+
+    pub(super) fn keep_sending(&self, body: Option<Value>) {
+        *self.sending.lock() = body;
+    }
 }
 
 impl ReportHub {
     pub fn preview_payload(&self) -> String {
         let view = self.view();
-        let id = self
-            .identity
-            .lock()
-            .clone()
-            .unwrap_or_else(|| "<anonymous id, made when you send>".into());
-        let (context, _) = self.context_to_send(&view, &view.upload, &id, self.files());
-        serde_json::to_string_pretty(&build_payload(&view.draft, &context)).unwrap_or_default()
+        let sending = view
+            .upload
+            .busy()
+            .then(|| self.details.sending.lock().clone())
+            .flatten();
+        let body = sending.unwrap_or_else(|| {
+            let id = self
+                .identity
+                .lock()
+                .clone()
+                .unwrap_or_else(|| "<anonymous id, made when you send>".into());
+            let (context, _) = self.context_to_send(&view, &view.upload, &id, self.files());
+            build_payload(&view.draft, &context)
+        });
+        serde_json::to_string_pretty(&body).unwrap_or_default()
     }
 
     pub(super) fn context_to_send(
@@ -89,9 +102,7 @@ impl ReportHub {
         diagnostics: &mut Map<String, Value>,
     ) {
         let asked = match upload {
-            UploadState::Uploading { created, .. }
-            | UploadState::Completing { created }
-            | UploadState::Failed {
+            UploadState::Failed {
                 created: Some(created),
                 ..
             } => Some(&created.asked),
@@ -163,6 +174,9 @@ fn system(state: Option<&BrowserState>, engine: Option<String>) -> Map<String, V
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     use state::ids::IdGen;
     use state::{Action, NewTab, WindowId};
     use ui::report::sheet::attached_rows;
@@ -240,6 +254,13 @@ mod tests {
         }
 
         fn at(launch: &str, step: &'static str) -> Failing {
+            Failing::answering(
+                launch,
+                Box::new(move |_, url, _| answer(if url.ends_with(step) { 429 } else { 201 })),
+            )
+        }
+
+        fn answering(launch: &str, handler: crate::net::stub::Handler) -> Failing {
             let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
                 launch,
             )));
@@ -254,13 +275,7 @@ mod tests {
                 .window
                 .expect("id");
             open_tab(&store, &window);
-            let stub = StubTransport::new(Box::new(move |_, url, _| Reply {
-                status: if url.ends_with(step) { 429 } else { 201 },
-                body: json!({"id": "FB-1", "upload_token": "tok"})
-                    .to_string()
-                    .into_bytes(),
-                ..Reply::default()
-            }));
+            let stub = StubTransport::new(handler);
             let dir = tempfile::tempdir().expect("dir");
             let hub = ReportHub::new(
                 Some(stub.clone()),
@@ -336,6 +351,16 @@ mod tests {
             self.hub.command(ReportCommand::SetPreview(true));
             let text = self.hub.view().payload_preview.clone().expect("preview");
             serde_json::from_str::<Value>(&text).expect("json")["diagnostics"].clone()
+        }
+    }
+
+    fn answer(status: u16) -> Reply {
+        Reply {
+            status,
+            body: json!({"id": "FB-1", "upload_token": "tok"})
+                .to_string()
+                .into_bytes(),
+            ..Reply::default()
         }
     }
 
@@ -458,34 +483,75 @@ mod tests {
     }
 
     #[test]
-    fn preview_keeps_the_posted_details_while_the_report_is_resumed() {
-        let failing = Failing::new("report-resuming");
-        let posted = failing.send()[0]["diagnostics"].clone();
-        open_tab(&failing.store, &failing.window);
-        failing.hub.command(ReportCommand::Close);
-        failing.hub.command(ReportCommand::Open {
-            window: failing.window.clone(),
-            source: ReportSource::Menu,
-        });
-        let UploadState::Failed {
-            created: Some(created),
-            ..
-        } = failing.hub.view().upload.clone()
-        else {
-            panic!("the send didn't fail");
+    fn preview_shows_what_is_being_posted_however_the_sheet_changes_meanwhile() {
+        let (reached, requests) = mpsc::channel::<String>();
+        let (answered, answers) = mpsc::channel::<u16>();
+        let answers = Mutex::new(answers);
+        let failing = Failing::answering(
+            "report-in-flight",
+            Box::new(move |_, url, _| {
+                reached.send(url.to_owned()).expect("the test is waiting");
+                answer(answers.lock().recv().expect("answer"))
+            }),
+        );
+        let preview = || {
+            failing.hub.command(ReportCommand::SetPreview(true));
+            let text = failing.hub.view().payload_preview.clone().expect("preview");
+            serde_json::from_str::<Value>(&text).expect("json")
         };
-        for upload in [
-            UploadState::Uploading {
-                created: created.clone(),
-                file: "recording.mp4".into(),
-                sent: 0,
-                total: 3,
-            },
-            UploadState::Completing { created },
-        ] {
-            failing.hub.set(|v| v.upload = upload.clone());
-            assert_eq!(failing.previewed(), posted, "during {upload:?}");
-        }
+        let flip_switches = || {
+            for row in attached_rows(&failing.hub.view()) {
+                failing.hub.command(ReportCommand::SetAttach {
+                    key: row.key,
+                    on: !row.on,
+                });
+            }
+        };
+        let step = |ends_with: &str, status: u16, posted: Option<&Value>| {
+            let url = requests
+                .recv_timeout(Duration::from_secs(10))
+                .expect("request");
+            assert!(url.ends_with(ends_with), "{url}");
+            let posted = posted.cloned().unwrap_or_else(|| {
+                let calls = failing.stub.calls.lock();
+                serde_json::from_slice(calls[0].3.as_deref().expect("body")).expect("json")
+            });
+            open_tab(&failing.store, &failing.window);
+            failing.hub.command(ReportCommand::Open {
+                window: failing.window.clone(),
+                source: ReportSource::Menu,
+            });
+            flip_switches();
+            assert_eq!(
+                preview()["diagnostics"],
+                posted["diagnostics"],
+                "during {ends_with}"
+            );
+            flip_switches();
+            answered.send(status).expect("the send is waiting");
+            posted
+        };
+        failing.hub.command(ReportCommand::Send);
+        let posted = step("/feedback", 201, None);
+        step("/files/recording.mp4", 201, Some(&posted));
+        step("/complete", 429, Some(&posted));
+        failing.hub.settle();
+        failing.hub.command(ReportCommand::Send);
+        step("/complete", 201, Some(&posted));
+        failing.hub.settle();
+        assert!(failing.hub.view().sent.is_some());
+    }
+
+    #[test]
+    fn try_again_on_a_report_without_files_resumes_it_until_the_sheet_changes() {
+        let failing = Failing::new("report-without-files");
+        failing.hub.set(|v| v.recording = RecordingState::default());
+        assert_eq!(failing.send().len(), 1);
+        assert_eq!(failing.send().len(), 1, "it was posted a second time");
+        failing
+            .hub
+            .command(ReportCommand::SetTitle("Black video".into()));
+        assert_eq!(failing.send().len(), 2, "the new title was never sent");
     }
 
     #[test]

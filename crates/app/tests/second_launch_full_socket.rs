@@ -1,10 +1,11 @@
 #![cfg(unix)]
 
 use app::cli::{CliOutcome, LaunchConfig};
+use app::control_doorbell::{Outcome, refusal_line};
 use app::instance::{forward, hand_off_with, take_queued};
 use app::ipc::socket::{ControlServer, MAX_CONNECTIONS};
 use app::{AppCoordinator, CoordinatorConfig};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const LINK: &str = "https://handed.example/";
-const FREED_AFTER: Duration = Duration::from_millis(300);
+
+fn turn_away_one(listener: UnixListener, then: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let (mut launch, _) = listener.accept().expect("the launch");
+        then();
+        writeln!(launch, "{}", refusal_line(Outcome::Full)).expect("turned away");
+    });
+}
 
 fn private(folder: &Path) {
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).expect("private");
@@ -96,27 +104,27 @@ impl FullArdia {
         }
     }
 
-    fn launch<T: Send>(
-        &mut self,
-        free_a_slot: bool,
-        launch: impl FnOnce(&mut LaunchConfig, &Path) -> T + Send,
-    ) -> T {
+    fn free_a_slot_once_the_launch_is_turned_away(&mut self) {
+        let socket = self.config.socket_path();
+        let server = socket.with_extension("server");
+        std::fs::rename(&socket, &server).expect("the server moved aside");
+        let full = UnixListener::bind(&socket).expect("a full socket");
+        let slot = self.held.pop();
+        turn_away_one(full, move || {
+            std::fs::rename(&server, &socket).expect("the server back");
+            drop(slot);
+        });
+    }
+
+    fn launch<T: Send>(&mut self, launch: impl FnOnce(&mut LaunchConfig, &Path) -> T + Send) -> T {
         let Self {
-            app,
-            config,
-            queue,
-            held,
-            ..
+            app, config, queue, ..
         } = self;
         let started = Instant::now();
         std::thread::scope(|threads| {
             let launching = threads.spawn(|| launch(config, queue));
             while !launching.is_finished() {
                 assert!(started.elapsed() < Duration::from_secs(60), "stuck");
-                if free_a_slot && started.elapsed() >= FREED_AFTER && held.len() == MAX_CONNECTIONS
-                {
-                    held.pop();
-                }
                 app.pump();
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -139,9 +147,9 @@ impl FullArdia {
 #[test]
 fn a_second_launch_opens_its_link_once_a_full_ardia_frees_a_slot() {
     let mut ardia = FullArdia::new();
-    let code = ardia.launch(true, |config, queue| {
-        hand_off_with(config, None, Duration::from_secs(15), Some(queue))
-    });
+    ardia.free_a_slot_once_the_launch_is_turned_away();
+    let code = ardia
+        .launch(|config, queue| hand_off_with(config, None, Duration::from_secs(15), Some(queue)));
     assert_eq!(code, 0, "a slot freed mid-wait, so the link must open");
     assert_eq!(ardia.opened(), 1);
     assert!(take_queued(&ardia.queue).is_empty());
@@ -152,22 +160,30 @@ fn a_hand_off_to_an_ardia_that_stays_full_says_so_at_its_deadline() {
     let mut ardia = FullArdia::new();
     let wait = Duration::from_millis(500);
     let started = Instant::now();
-    let refused = ardia.launch(false, |config, _| {
-        forward(&config.socket_path(), &config.open_urls, wait)
-    });
+    let refused = ardia.launch(|config, _| forward(&config.socket_path(), &config.open_urls, wait));
     assert_eq!(
         refused.map_err(|problem| problem.to_string()),
         Err("every control connection is in use".to_owned())
     );
     assert!(started.elapsed() >= wait - Duration::from_millis(100));
-    let code = ardia.launch(false, |config, queue| {
-        hand_off_with(config, None, wait, Some(queue))
-    });
+    let code = ardia.launch(|config, queue| hand_off_with(config, None, wait, Some(queue)));
     assert_eq!(code, 1);
     assert_eq!(ardia.opened(), 0);
     assert!(
         take_queued(&ardia.queue).is_empty(),
         "a link the launch gave up on must not open later"
+    );
+}
+
+#[test]
+fn an_ardia_that_stops_listening_during_the_retries_is_not_called_full() {
+    let dir = tempfile::tempdir().expect("dir");
+    let socket = private_folder(&dir).join("ArdiaControl.sock");
+    turn_away_one(UnixListener::bind(&socket).expect("a full socket"), || {});
+    let refused = forward(&socket, &[LINK.into()], Duration::from_millis(500));
+    assert_eq!(
+        refused.map_err(|problem| problem.kind()),
+        Err(std::io::ErrorKind::ConnectionRefused)
     );
 }
 

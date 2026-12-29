@@ -19,10 +19,11 @@ token (`control.devtoolsEndpoint`, › The DevTools token) instead of reading `A
 
 On macOS and Linux a connection refused due to capacity reads the same line with the message that too many programs
 are connected. A second launch with links retries that refusal, or a write the closed socket turned away, within the
-15 s handoff deadline. If Ardia stays full it says every control connection is in use and queues nothing, because the
-running app reads the queue only when asked or restarted. On macOS `--new-window` and `--incognito` retry only the
-refusal of their first request. macOS refuses to set a timeout on a socket the app has already closed (`EINVAL`), so the
-launcher carries on and reads the refusal.
+15 s handoff deadline; a request already sent still has 10 s for its answer. If Ardia stays full it says every control
+connection is in use and queues nothing, because the running app reads the queue only when asked or restarted. If Ardia
+stops listening during the retries, the launch handles it as an Ardia it couldn't reach. On macOS `--new-window` and
+`--incognito` retry only the refusal of their first request. macOS refuses to set a timeout on a socket the app has
+already closed (`EINVAL`), so the launcher carries on and reads the refusal.
 
 GPUI on Windows uses the same wire format on the local named pipe
 `\\.\pipe\ardia-control-<user SID>-<data-folder key>`. Its profile's `ardia.pipes` file lists up to eight

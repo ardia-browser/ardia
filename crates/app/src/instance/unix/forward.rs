@@ -10,17 +10,13 @@ use crate::instance::{LinkAttempt, LinkDelivery, every_connection_in_use, forwar
 use crate::launch_open::{LAUNCH_URLS, LaunchWindow};
 
 impl RunningArdia {
-    fn reconnect(socket: &Path, deadline: Instant) -> Option<Self> {
+    fn reconnect(socket: &Path, deadline: Instant) -> io::Result<Option<Self>> {
         let left = || deadline.saturating_duration_since(Instant::now());
         std::thread::sleep(left().min(Duration::from_millis(100)));
         if left().is_zero() {
-            return None;
+            return Ok(None);
         }
-        Self::connect(socket, left())
-            .inspect_err(|problem| {
-                log::warn!("the running Ardia didn't free a control slot: {problem}");
-            })
-            .ok()
+        Self::connect(socket, left()).map(Some)
     }
 }
 
@@ -49,10 +45,17 @@ pub(in crate::instance) fn forward_recording(
             LinkAttempt::Full => full = true,
             LinkAttempt::Unsent => {}
         }
-        let Some(next) = RunningArdia::reconnect(socket, deadline) else {
-            break;
-        };
-        app = next;
+        match RunningArdia::reconnect(socket, deadline) {
+            Ok(Some(next)) => app = next,
+            Ok(None) => break,
+            Err(problem) if deliveries.iter().all(|sent| *sent == LinkDelivery::Pending) => {
+                return Err(problem);
+            }
+            Err(problem) => {
+                log::warn!("the running Ardia stopped answering: {problem}");
+                return Ok(());
+            }
+        }
     }
     if full {
         return Err(io::Error::new(
@@ -73,26 +76,30 @@ pub(crate) fn window(
     let private = window == LaunchWindow::Private;
     let deadline = Instant::now() + wait;
     let socket = config.socket_path();
+    let unreachable = |problem: io::Error| {
+        if !private && let Some(code) = super::leave_for_later(config, queue, who) {
+            return Ok(code);
+        }
+        Err(format!(
+            "Couldn't ask the running Ardia to open a window: {problem}"
+        ))
+    };
     let mut app = match RunningArdia::connect(&socket, wait) {
         Ok(app) => app,
-        Err(problem) => {
-            if !private && let Some(code) = super::leave_for_later(config, queue, who) {
-                return Ok(code);
-            }
-            return Err(format!(
-                "Couldn't ask the running Ardia to open a window: {problem}"
-            ));
-        }
+        Err(problem) => return unreachable(problem),
     };
     while !send(&mut app, private, &config.open_urls)? {
-        let Some(next) = RunningArdia::reconnect(&socket, deadline) else {
-            return Err(every_connection_in_use(
-                who,
-                &config.data_dir,
-                "no window opened",
-            ));
+        app = match RunningArdia::reconnect(&socket, deadline) {
+            Ok(Some(next)) => next,
+            Ok(None) => {
+                return Err(every_connection_in_use(
+                    who,
+                    &config.data_dir,
+                    "no window opened",
+                ));
+            }
+            Err(problem) => return unreachable(problem),
         };
-        app = next;
     }
     Ok(0)
 }

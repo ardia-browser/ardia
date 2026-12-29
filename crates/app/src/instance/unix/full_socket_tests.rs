@@ -1,17 +1,17 @@
 use crate::cli::{CliOutcome, LaunchConfig};
+use crate::control_doorbell::{Outcome, refusal_line};
 use crate::coordinator::AppCoordinator;
 use crate::instance::take_queued;
 use crate::ipc::socket::tests::private_folder;
 use crate::ipc::socket::{ControlServer, MAX_CONNECTIONS};
 use crate::launch_open::LaunchWindow;
-use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixStream;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const LINK: &str = "https://handed.example/";
-const FREED_AFTER: Duration = Duration::from_millis(300);
 
 struct FullArdia {
     app: Arc<AppCoordinator>,
@@ -78,27 +78,32 @@ impl FullArdia {
         }
     }
 
+    fn free_a_slot_once_the_launch_is_turned_away(&mut self) {
+        let socket = self.config.socket_path();
+        let server = socket.with_extension("server");
+        std::fs::rename(&socket, &server).expect("the server moved aside");
+        let full = UnixListener::bind(&socket).expect("a full socket");
+        let slot = self.held.pop();
+        std::thread::spawn(move || {
+            let (mut launch, _) = full.accept().expect("the launch");
+            std::fs::rename(&server, &socket).expect("the server back");
+            drop(slot);
+            writeln!(launch, "{}", refusal_line(Outcome::Full)).expect("turned away");
+        });
+    }
+
     fn launch<T: Send>(
         &mut self,
-        free_a_slot: bool,
         launch: impl FnOnce(&mut LaunchConfig, &std::path::Path) -> T + Send,
     ) -> T {
         let Self {
-            app,
-            config,
-            queue,
-            held,
-            ..
+            app, config, queue, ..
         } = self;
         let started = Instant::now();
         std::thread::scope(|threads| {
             let launching = threads.spawn(|| launch(config, queue));
             while !launching.is_finished() {
                 assert!(started.elapsed() < Duration::from_secs(60), "stuck");
-                if free_a_slot && started.elapsed() >= FREED_AFTER && held.len() == MAX_CONNECTIONS
-                {
-                    held.pop();
-                }
                 app.pump();
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -126,7 +131,8 @@ fn a_window_launch_opens_once_a_full_ardia_frees_a_slot() {
     ] {
         let mut ardia = FullArdia::new(&[switch]);
         let before = ardia.app.store().snapshot().windows.len();
-        let code = ardia.launch(true, |config, queue| {
+        ardia.free_a_slot_once_the_launch_is_turned_away();
+        let code = ardia.launch(|config, queue| {
             super::window(
                 config,
                 window,
@@ -145,7 +151,7 @@ fn a_window_launch_opens_once_a_full_ardia_frees_a_slot() {
 fn a_window_launch_to_an_ardia_that_stays_full_says_so() {
     let mut ardia = FullArdia::new(&["--new-window"]);
     let message = ardia
-        .launch(false, |config, queue| {
+        .launch(|config, queue| {
             super::window(
                 config,
                 LaunchWindow::New,

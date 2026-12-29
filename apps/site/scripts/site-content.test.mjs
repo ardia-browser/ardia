@@ -55,6 +55,14 @@ test("permanent redirects never send visitors to retired pages", () => {
   }
 });
 
+test("benchmark refreshes report only completed runs and start full reruns with fresh samples", () => {
+  const guide = readFileSync(join(root, "../../scripts/perf/vs-browsers.md"), "utf8").replace(/\\\n\s*/g, " ");
+  const runs = [...guide.matchAll(/node scripts\/perf\/desktop\/xbench\.mjs run (.+)\nnode scripts\/perf\/desktop\/xbench\.mjs report /g)];
+  assert.equal(runs.length, 2);
+  for (const [, run] of runs) assert.match(run, /&&$/);
+  assert.match(guide, /OUT=\$\(mktemp -d .+\) &&\nnode .+ run --out "\$OUT"/);
+});
+
 test("the documented full benchmark refresh measures the published browsers", () => {
   const guide = readFileSync(join(root, "../../scripts/perf/vs-browsers.md"), "utf8");
   const bench = JSON.parse(readFileSync(join(root, "src/data/bench.json"), "utf8"));

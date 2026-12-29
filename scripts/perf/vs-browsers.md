@@ -415,28 +415,34 @@ Paint timing over CDP works with the screen locked: a locked-screen round of Ard
 
 Every stable release re-measures Ardia alone and keeps the stored results for Helium and Chrome until a full rerun is due.
 
+In both examples, a nonzero exit stops the command chain. If `run` exits 75, it reached the deadline.
+Resume from the `node scripts/perf/desktop/xbench.mjs run` line with the same output directory. Repeat until
+`run` succeeds so `report` has all the measurements. Investigate any other error before continuing.
+
 ### Ardia alone, every stable release
 
-The release skill's step 4d (`.agents/skills/release/SKILL.md`), after the perf gate, on the build that passed it:
+In step 4c of the [release skill](../../.agents/skills/release/SKILL.md), set `V` to the version that passed the
+perf gate. Use `dist/$V/export` for a build without an RC. The ad hoc signature matches the stored measurements.
+Allow about 35 minutes.
 
 ```sh
-V=<version>; A=dist/$V-rc/export/Ardia.app   # dist/$V/export without an rc
-X=$HOME/ardia-scratch/xbench-$V-$(plutil -extract CFBundleVersion raw $A/Contents/Info.plist)-$(codesign -dvvv $A 2>&1 | sed -n 's/^CDHash=//p' | cut -c1-12)
-mkdir -p $X/apps/ardia && { [ -e $X/apps/ardia/Ardia.app ] || cp -Rc $A $X/apps/ardia/; }
-codesign --force --deep --sign - $X/apps/ardia/Ardia.app   # ad hoc, as the stored rows' Ardia and Helium ran
-node scripts/perf/desktop/xbench.mjs run --out $X/out --apps $X/apps --browsers ardia --rounds 3 --launches 2 \
-  --gate off --deadline 60   # run_in_background; about 35 min; rerun to resume
-node scripts/perf/desktop/xbench.mjs report --out $X/out --apps $X/apps --browsers ardia \
-  --rivals-from apps/site/src/data/bench.json --json apps/site/src/data/bench.json --md $X/table.md
-node scripts/perf/desktop/xbench.mjs clean --out $X/out --apps $X/apps --browsers ardia
+A=dist/${V:?Set V to the release version}-rc/export/Ardia.app &&
+X=$HOME/ardia-scratch/xbench-$V-$(plutil -extract CFBundleVersion raw $A/Contents/Info.plist)-$(codesign -dvvv $A 2>&1 | sed -n 's/^CDHash=//p' | cut -c1-12) &&
+mkdir -p "$X/apps/ardia" && { [ -e "$X/apps/ardia/Ardia.app" ] || cp -Rc "$A" "$X/apps/ardia/"; } &&
+codesign --force --deep --sign - "$X/apps/ardia/Ardia.app" &&
+node scripts/perf/desktop/xbench.mjs run --out "$X/out" --apps "$X/apps" --browsers ardia --rounds 3 --launches 2 \
+  --gate off --deadline 60 &&
+node scripts/perf/desktop/xbench.mjs report --out "$X/out" --apps "$X/apps" --browsers ardia \
+  --rivals-from apps/site/src/data/bench.json --json apps/site/src/data/bench.json --md "$X/table.md" &&
+node scripts/perf/desktop/xbench.mjs clean --out "$X/out" --apps "$X/apps" --browsers ardia
 ```
 
 - **What the merge keeps.** `--rivals-from` takes every browser the run didn't measure from the stored file with its
   own figures, version and `measured` date, replaces Ardia's entries on the rows it measured, recomputes `best`, keeps
   the rows xbench doesn't make (Speedometer 3, power) as they were, and keeps the stored `notes`.
 - **3 rounds of 2 launches** gives Ardia the stored rows' n (6 per launch row, 3 sessions).
-- **It refuses** (exit 65, nothing written) when this Mac's model or chip differ from the file's `machine`, or the
-  harness revision differs: measure every browser again then. `--force` merges anyway and records why in `forced`.
+- **Exit 65** leaves the file untouched. Check the Mac model, chip and idle profile against the stored values.
+  If the harness revision changed, follow the full rerun instructions below. Never force an Ardia-only refresh.
 - **It flags a full rerun, and never blocks.** The report prints `full rerun due: …` when a kept rival is over 60 days
   older than this run, or the copy in `/Applications` (its Info.plist only; never launched) is a new major or minor
   version of what was measured. Say so in the release report; the release goes on.
@@ -445,19 +451,23 @@ node scripts/perf/desktop/xbench.mjs clean --out $X/out --apps $X/apps --browser
 
 When the report flags a rerun or the method changes, measure the browsers in the site's current dataset.
 Prepare Helium's background-only copy with `prepare-bg --browsers helium`. Run it as `helium-bg` so the report
-updates the stored `helium` results.
+updates the stored `helium` results. Start each full rerun in a fresh directory. Reuse `$OUT` only to resume
+that run because `clean` leaves `samples.jsonl` in place and `run` skips samples it finds there.
 
 ```sh
-OUT=$HOME/ardia-scratch/xbench-full; APPS=$HOME/ardia-scratch/xbench-apps
-node scripts/perf/desktop/xbench.mjs run --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome --rounds 5 \
-  --launches 2 --gate off --allow-focus --deadline 112   # run_in_background; rerun to resume
-node scripts/perf/desktop/xbench.mjs report --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome \
-  --rivals-from apps/site/src/data/bench.json --json apps/site/src/data/bench.json
-node scripts/perf/desktop/xbench.mjs clean --out $OUT --apps $APPS --browsers ardia,helium-bg,chrome
+APPS=$HOME/ardia-scratch/xbench-apps
+OUT=$(mktemp -d "$HOME/ardia-scratch/xbench-full.XXXXXXXX") &&
+node scripts/perf/desktop/xbench.mjs run --out "$OUT" --apps "$APPS" --browsers ardia,helium-bg,chrome --rounds 5 \
+  --launches 2 --gate off --allow-focus --deadline 112 &&
+node scripts/perf/desktop/xbench.mjs report --out "$OUT" --apps "$APPS" --browsers ardia,helium-bg,chrome \
+  --rivals-from apps/site/src/data/bench.json --json apps/site/src/data/bench.json &&
+node scripts/perf/desktop/xbench.mjs clean --out "$OUT" --apps "$APPS" --browsers ardia,helium-bg,chrome
 ```
 
-`--rivals-from` with every browser measured replaces all of their xbench rows and still keeps the Speedometer 3 and
-power rows, which then show their own dates.
+After a harness change, `report` still exits 65 even after a full run because it checks compatibility before
+replacing the measured rows. Once every browser has finished and only the harness revision differs, rerun
+the `report` command above with `--force`, then run `clean`. The merge records the mismatch in `forced`
+and keeps the older Speedometer 3 and power rows with their original dates.
 
 - **A new Ardia build.** Add it as `--app ardia-main=<app>` beside `ardia` for a drift check against at least one
   competitor.

@@ -104,7 +104,7 @@ fn five_profiles_with_121_tabs_follow_every_120hz_swipe_frame_with_fallback_back
 fn assert_swipe_frames(cx: &mut TestAppContext, native_backdrop: bool) {
     use super::support::{MacGlass, row_selector, swipe_event};
     use crate::UiHost;
-    use crate::sidebar::{motion_clock, tab_row::rows_built};
+    use crate::sidebar::{drag::drop_table_builds, motion_clock, tab_row::rows_built};
     use std::time::Duration;
 
     let _clock = SteppedClock::start();
@@ -165,9 +165,11 @@ fn assert_swipe_frames(cx: &mut TestAppContext, native_backdrop: bool) {
     let mut last_x = f32::INFINITY;
     let mut built = Vec::new();
     let mut epochs = Vec::new();
+    let mut tables_at_lift = 0;
     for frame in 0..20 {
         let before = rows_built();
         if frame == 12 {
+            tables_at_lift = drop_table_builds();
             visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Ended));
         }
         motion_clock::advance(tick);
@@ -199,14 +201,21 @@ fn assert_swipe_frames(cx: &mut TestAppContext, native_backdrop: bool) {
             .all(|&rows| rows == 0),
         "steady tracking and spring frames should reuse both pages: {built:?}, epochs: {epochs:?}"
     );
-    if let Some(first) = first_raster {
+    if let Some(first) = &first_raster {
         browser.update(cx, |view, window, _| {
-            assert!(window.has_image_atlas_entry(&first));
+            assert!(window.has_image_atlas_entry(first));
             let latest = view.backdrop().fallback_image().expect("sliding raster");
             assert!(first.as_bytes(0) != latest.as_bytes(0), "the tint changed");
             assert!(window.has_image_atlas_entry(latest));
         });
-        browser.settle_rows(cx);
+    }
+    browser.settle_rows(cx);
+    assert_eq!(
+        drop_table_builds(),
+        tables_at_lift,
+        "settling on the incoming profile should reuse both pages' drop tables"
+    );
+    if let Some(first) = first_raster {
         cx.simulate_display_frame(browser.handle.into());
         browser.update(cx, |view, window, _| {
             assert!(!window.has_image_atlas_entry(&first));

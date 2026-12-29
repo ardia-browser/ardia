@@ -473,7 +473,9 @@ impl BrowserState {
     }
 
     pub fn hidden_empty_card(&self, tab: &Tab) -> bool {
-        self.new_tab_opens_bar() && self.is_empty_card_tab(tab)
+        self.new_tab_opens_bar()
+            && self.is_empty_card_tab(tab)
+            && self.group_of(tab.id.as_str()).is_none()
     }
 
     pub(crate) fn is_untouched_new_tab(&self, tab: &Tab) -> bool {
@@ -730,11 +732,13 @@ impl BrowserState {
         profile: Option<&ProfileId>,
         closed_in: Option<&WindowId>,
     ) -> bool {
-        let default = ProfileId::new(&self.settings.default_profile_id);
-        let owner = profile
-            .filter(|p| self.profiles.contains_key(*p))
-            .unwrap_or(&default);
-        w.lists_closed_from(owner, closed_in)
+        match profile.filter(|p| self.profiles.contains_key(*p)) {
+            Some(owner) => w.lists_closed_from(owner, closed_in),
+            None => w.lists_closed_from(
+                &ProfileId::new(&self.settings.default_profile_id),
+                closed_in,
+            ),
+        }
     }
 
     pub fn lists_closed_group_in(
@@ -1025,6 +1029,20 @@ impl BrowserState {
     pub fn suggestion_bookmarks(&self, profile: &ProfileId) -> Option<&Arc<BookmarkTree>> {
         self.bookmarks_of(&profile.suggestion_source())
             .filter(|_| self.settings.show_bookmarks)
+    }
+
+    pub(crate) fn edit_typed_redirects(
+        &mut self,
+        profile: &ProfileId,
+        edit: impl FnOnce(&mut TypedRedirects, &str) -> bool,
+    ) -> bool {
+        let engine = self.engine_profile(profile);
+        let mut next = (*self.typed_redirects).clone();
+        let changed = edit(&mut next, &engine);
+        if changed {
+            self.typed_redirects = Arc::new(next);
+        }
+        changed
     }
 
     pub fn suggestion_redirects(&self, profile: &ProfileId) -> &[TypedRedirect] {

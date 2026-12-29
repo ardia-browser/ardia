@@ -739,6 +739,78 @@ fn alpha_then_work() -> Vec<ReadProfile> {
     ]
 }
 
+fn three_taken_names(app: &AppCoordinator) -> Vec<ReadProfile> {
+    let mut read = vec![dia_profile_read(
+        "Alpha",
+        "Default",
+        vec![dia_group("Studio", &["https://studio.example/"])],
+    )];
+    for name in ["Work", "Home", "Travel"] {
+        made_profile(app, name);
+        read.push(dia_profile_read(
+            name,
+            name,
+            vec![dia_group(name, &["https://desk.example/"])],
+        ));
+    }
+    read
+}
+
+#[test]
+fn an_import_asks_once_for_each_taken_name_and_then_finishes() {
+    let _serial = crate::telemetry::test_client::serial();
+    let app = coordinator(|_| {});
+    let read = three_taken_names(&app);
+    let asked = import_replacing_on_ask(&app, dia_tabs_into(None), read, |_| {});
+    assert_eq!(asked, 3);
+    assert_eq!(app.store().snapshot().profile_order.len(), 4);
+}
+
+#[test]
+fn a_cancelled_import_asks_about_no_further_profile() {
+    let _serial = crate::telemetry::test_client::serial();
+    let app = coordinator(|_| {});
+    let read = three_taken_names(&app);
+    let before = app.store().snapshot().profile_order.len();
+    let cancel = Arc::new(AtomicBool::new(false));
+    app.hold_confirmations();
+    let run = app.begin_import("Dia", Vec::new());
+    app.apply_import_after_asking(
+        run,
+        Arc::clone(&cancel),
+        dia_tabs_into(None),
+        Ok(read),
+        ardia_telemetry::consent_now(),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.held_confirmations() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first clash asks before cancel"
+        );
+        app.pump();
+        app.poll_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(app.held_confirmations(), 1);
+    cancel.store(true, Ordering::Release);
+    app.answer_held_confirmations(!ardia_platform::OsKind::current().is_linux());
+    app.hold_confirmations();
+    for _ in 0..40 {
+        app.pump();
+        app.poll_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        app.held_confirmations(),
+        0,
+        "a cancelled import stops asking"
+    );
+    let state = app.store().snapshot();
+    assert_eq!(state.profile_order.len(), before);
+    assert!(state.groups.is_empty(), "nothing was brought over");
+}
+
 #[test]
 fn switching_profiles_while_asked_keeps_the_profile_the_import_fills_first() {
     let _serial = crate::telemetry::test_client::serial();
@@ -787,6 +859,35 @@ fn a_first_profile_deleted_while_asked_hands_over_without_merging() {
         "Dia's Work doesn't merge into the profile filled first"
     );
     assert!(state.profile(desk.as_str()).is_some());
+}
+
+#[test]
+fn a_space_that_reuses_a_profile_and_brings_nothing_is_not_counted() {
+    let _serial = crate::telemetry::test_client::serial();
+    let app = coordinator(|_| {});
+    let starter = app.store().snapshot().profile_order[0].clone();
+    made_profile(&app, "Travel");
+    let space = |id: &str| SpaceSuggestion {
+        id: id.into(),
+        name: id.into(),
+        ..SpaceSuggestion::default()
+    };
+    let read = ReadProfile {
+        name: "Default".into(),
+        spaces: Some(Ok(vec![space("First"), space("Reading"), space("Travel")])),
+        ..ReadProfile::default()
+    };
+    let plan = ImportPlan {
+        source_id: "arc".into(),
+        source_name: "Arc".into(),
+        kinds: vec!["spaces".into()],
+        target: Some(starter),
+        ..ImportPlan::default()
+    };
+    let asked = import_replacing_on_ask(&app, plan, vec![read], |_| {});
+    assert_eq!(asked, 1, "the open Travel is offered for replacing");
+    assert_eq!(app.store().snapshot().profile_order.len(), 3);
+    assert_eq!(super::cases::stage(&app, "spaces").done, 1);
 }
 
 #[test]
@@ -1653,9 +1754,8 @@ fn an_unreadable_zen_session_fails_its_kinds_while_a_missing_one_has_nothing_to_
         &["spaces", "pinnedTabs"],
         &["favorites", "tabs", "spaces", "pinnedTabs"],
     ] {
-        let from_firefox = |stage: &ardia_ui::host_data::ImportStage| {
-            usize::from(kinds.contains(&"tabs") && stage.key != "favorites")
-        };
+        let from_firefox =
+            |stage: &ardia_ui::host_data::ImportStage| usize::from(stage.key == "tabs");
         for stage in zen_stages(None, None, kinds) {
             assert_eq!((&stage.state, stage.done), (&StageState::Done, 0));
         }

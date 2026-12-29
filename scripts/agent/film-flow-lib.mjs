@@ -14,6 +14,7 @@ import { installedCopy } from "../lib/launchservices.mjs";
 import { appStatus, resolveSha } from "./warm-main-lib.mjs";
 
 import { isLinuxPackage, linuxDeps } from "./film-flow-linux.mjs";
+import { visibleDeps, whyNotVisible } from "./film-flow-visible.mjs";
 import { isWindowsPackage, windowsDeps } from "./film-flow-windows.mjs";
 
 export const DEFAULT_FPS = 60;
@@ -159,7 +160,57 @@ const grainArc = Array.from({ length: 11 }, (_, n) => {
   return { x: grainDial.x + grainDial.radius * Math.sin(turn), y: grainDial.y - grainDial.radius * Math.cos(turn) };
 });
 
+const grainLook = (grain) => {
+  const color = { r: 0.05, g: 0.08, b: 0.16, a: 1 };
+  return { angle: 90, grain, intensity: 1, mode: "dark", texture: "grain", translucency: 0, stops: [{ color, x: 0.1, y: 0.5 }, { color, x: 0.9, y: 0.5 }] };
+};
+
+export function settingsPage(page = "general", scroll = 0) {
+  const first = page.toLowerCase() === "general" ? "tabs" : "general";
+  const open = (name, label) => ({ type: "rpc", method: "open_url", params: { url: `ardia://settings/${name}` }, label });
+  return {
+    name: "settings-page",
+    description: "Open the Settings page named by --page from another one, and scroll down by --scroll points",
+    route: `ardia://settings/${page}`,
+    fps: DEFAULT_FPS,
+    window: "settings",
+    takesPage: true,
+    holdSec: 2,
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar" }, env: {} },
+    actions: [
+      open(first, "open-another-page"),
+      { type: "wait", ms: 1200, label: "settle-another-page" },
+      open(page, "open-page"),
+      { type: "wait", ms: 1800, label: "settle-page", capture: "page" },
+      ...(scroll > 0 ? [
+        { type: "rpc", method: "input", params: inSettings([{ type: "scroll", x: 520, y: 360, dx: 0, dy: -scroll, phase: "changed" }]), label: "scroll-page" },
+        { type: "wait", ms: 1500, label: "settle-scrolled", capture: "scrolled" },
+      ] : []),
+    ],
+    keyframes: [
+      { label: "another-page", atSec: 0.6 },
+      { label: "page", atSec: 2.8 },
+      ...(scroll > 0 ? [{ label: "scrolled", atSec: 4.4 }] : []),
+    ],
+  };
+}
+
 export const SCENARIOS = Object.freeze({
+  "settings-page": settingsPage(),
+  "sidebar-grain": {
+    name: "sidebar-grain",
+    description: "A dark profile theme with no grain, normal grain and full grain (on a Mac only with --visible)",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    drawnByMacOS: true,
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar" }, env: {} },
+    actions: [["none", 0], ["normal", 0.3], ["full", 1]].flatMap(([label, grain]) => [
+      { type: "rpc", method: "profiles.setLook", params: { profile: "default", theme: grainLook(grain) }, label: `grain-${label}` },
+      { type: "wait", ms: 2500, label: `hold-${label}`, ...(grain ? { capture: label } : {}) },
+    ]),
+    keyframes: [{ label: "none", atSec: 1.5 }, { label: "normal", atSec: 4 }, { label: "full", atSec: 6.5 }],
+  },
   omnibox: {
     name: "omnibox",
     description: "Open command bar (Cmd+L), type a query, then dismiss with Escape",
@@ -1045,6 +1096,30 @@ export const SCENARIOS = Object.freeze({
       { label: "one-window", atSec: 3.6 },
     ],
   },
+  "little-ardia": {
+    name: "little-ardia",
+    description: "Open a page in Little Ardia, open its address bar with Cmd+L, type in it and close it with Escape (films the Little Ardia window)",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "little",
+    holdSec: 2,
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar" }, env: {} },
+    actions: [
+      { type: "rpc", method: "littleArdia.open", params: { url: PEEK_PAGE }, saveAs: "little", label: "open-little-ardia" },
+      { type: "wait", ms: 2000, label: "settle-opened" },
+      { type: "rpc", method: "input", params: { window: "$little.id", actions: [{ type: "key", key: "cmd-l" }] }, label: "command-l" },
+      { type: "wait", ms: 1000, label: "settle-address-bar" },
+      { type: "rpc", method: "input", params: { window: "$little.id", actions: [{ type: "text", text: "example" }] }, label: "type-address" },
+      { type: "wait", ms: 1500, label: "settle-typed", capture: "typed" },
+      { type: "rpc", method: "input", params: { window: "$little.id", actions: [{ type: "key", key: "escape" }] }, label: "close-address-bar" },
+      { type: "wait", ms: 1500, label: "settle-closed", capture: "closed" },
+    ],
+    keyframes: [
+      { label: "opened", atSec: 1.5 },
+      { label: "typed", atSec: 4.2 },
+      { label: "closed", atSec: 5.8 },
+    ],
+  },
   "settings-rule-drag": {
     name: "settings-rule-drag",
     description: "Seed three link-routing rules, open Settings > Automations and drag the first rule below the others, holding mid-drag so the dragged rule's chip and its shadow show",
@@ -1213,7 +1288,26 @@ export function getScenario(name) {
   return SCENARIOS[name];
 }
 
-export function checkScenarioFits(scenario, platform = filmPlatform()) {
+export function scenarioFor({ scenario: name, page = null, scroll = 0 }) {
+  const scenario = getScenario(name);
+  if (!scenario.takesPage) {
+    if (page || scroll) throw new UsageError(`--page and --scroll are for scenario "settings-page", not "${name}"`);
+    return scenario;
+  }
+  if (!page) throw new UsageError(`scenario "${name}" needs --page <name>, the last part of the page's ardia://settings/ link`);
+  if (!/^[a-z]+$/i.test(page)) throw new UsageError(`--page is a name such as advanced or passwords, got "${page}"`);
+  return settingsPage(page, scroll);
+}
+
+export function assertHostedMac(host) {
+  const why = whyNotVisible(host);
+  if (why) throw new UsageError(why);
+}
+
+export function checkScenarioFits(scenario, platform = filmPlatform(), visible = false) {
+  if (scenario.drawnByMacOS && platform === "darwin" && !visible) {
+    throw new UsageError(`scenario "${scenario.name}" shows what macOS draws, which a hidden copy doesn't record: add --visible`);
+  }
   if (scenario.seed?.sideBySide && !platformOf(platform).filmsTheWholeScreen) {
     throw new UsageError(`scenario "${scenario.name}" shows two windows side by side, which only the Linux recorder films: the others film one window`);
   }
@@ -1285,6 +1379,10 @@ export function parseArgs(argv) {
     json: false,
     timeoutSeconds: 60,
     scratchRoot: null,
+    visible: false,
+    retina: false,
+    page: null,
+    scroll: 0,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -1305,7 +1403,14 @@ export function parseArgs(argv) {
     else if (flag === "--mode") options.mode = nextValue();
     else if (flag === "--dry-run") options.dryRun = true;
     else if (flag === "--json") options.json = true;
+    else if (flag === "--visible") options.visible = true;
+    else if (flag === "--retina") options.retina = true;
     else if (flag === "--scratch-root") options.scratchRoot = nextValue();
+    else if (flag === "--page") options.page = nextValue();
+    else if (flag === "--scroll") {
+      options.scroll = Number(nextValue());
+      if (!Number.isInteger(options.scroll) || options.scroll <= 0) throw new UsageError("--scroll must be a whole number of points above 0");
+    }
     else if (flag === "--timeout-seconds") {
       const parsed = Number(nextValue());
       if (!Number.isFinite(parsed) || parsed <= 0) throw new UsageError("--timeout-seconds must be a positive number");
@@ -1315,8 +1420,10 @@ export function parseArgs(argv) {
     }
   }
   if (options.help || options.list) return options;
+  if (options.retina && !options.visible) throw new UsageError("--retina gives the real screen 2x pixels, which a hidden copy never uses: add --visible");
+  if (options.visible && !options.dryRun) assertHostedMac();
   if (!options.scenario) throw new UsageError("--scenario is required (use --list to inspect available scenarios)");
-  getScenario(options.scenario);
+  scenarioFor(options);
   if (!options.before || !options.after || !options.out) {
     throw new UsageError("--scenario, --before, --after, and --out are required");
   }
@@ -1466,10 +1573,10 @@ const MOVED_PIXELS = 8;
 const BLACK = 3;
 const BLACK_SHARE = 0.05;
 
-function sampleFootage(videoPath) {
+function sampleFootage(videoPath, texture = false) {
   const { width, height } = FOOTAGE_SAMPLE;
   const result = spawnSync("ffmpeg", [
-    "-v", "error", "-i", videoPath, "-vf", `fps=${DEFAULT_FPS},scale=${width}:${height}:flags=area,format=gray`, "-f", "rawvideo", "-",
+    "-v", "error", "-i", videoPath, "-vf", `fps=${DEFAULT_FPS},${texture ? "format=gray,sobel=scale=8," : ""}scale=${width}:${height}:flags=area,format=gray`, "-f", "rawvideo", "-",
   ], { timeout: 120_000, maxBuffer: 1 << 29 });
   if (result.status !== 0) throw new Error(`ffmpeg couldn't read ${videoPath}: ${result.error?.message ?? result.stderr?.toString().trim()}`);
   const size = width * height;
@@ -1482,10 +1589,11 @@ function movedBetween(before, after) {
   return moved >= MOVED_PIXELS;
 }
 
-export function inspectFootage(videoPath, { anchorSec = 0, mode, side, fps = DEFAULT_FPS, sample = sampleFootage }) {
+export function inspectFootage(videoPath, { anchorSec = 0, mode, side, fps = DEFAULT_FPS, texture = false, sample = sampleFootage }) {
   const frames = sample(videoPath);
   if (!frames.length) throw new Error(`The ${side} capture has no frames: ${videoPath}`);
-  const shown = frames.slice(Math.min(frames.length - 1, Math.max(0, Math.floor(anchorSec * fps))));
+  const from = Math.min(frames.length - 1, Math.max(0, Math.floor(anchorSec * fps)));
+  const shown = frames.slice(from);
   if (shown.every((frame) => Math.max(...frame) - Math.min(...frame) < FLAT_RANGE)) {
     throw new Error(`The ${side} capture is blank: every frame from the first action on is one flat colour`);
   }
@@ -1497,7 +1605,8 @@ export function inspectFootage(videoPath, { anchorSec = 0, mode, side, fps = DEF
       "which hides the sidebar and its text. Use a newer build, or film --mode dark",
     );
   }
-  return { frames: shown.length, moves: shown.some((frame) => movedBetween(shown[0], frame)) };
+  const compared = texture ? sample(videoPath, true).slice(from) : shown;
+  return { frames: shown.length, moves: compared.some((frame) => movedBetween(compared[0], frame)) };
 }
 
 export function assertSomethingMoves(before, after) {
@@ -1725,8 +1834,8 @@ function collectPlanOutputPaths(plan) {
 }
 
 export function buildPlan(options, { runId = randomBytes(3).toString("hex"), home = homedir(), helperPath = LAUNCHSERVICES_HELPER } = {}) {
-  const scenario = getScenario(options.scenario);
-  checkScenarioFits(scenario);
+  const scenario = scenarioFor(options);
+  checkScenarioFits(scenario, filmPlatform(), options.visible);
   const modes = resolveModes(options.mode);
   const realHome = realizePath(home);
   const { scratchParent, scratchPrefix, runScratch } = pickScratchSpec({ scratchRoot: options.scratchRoot, home: realHome, runId });
@@ -1741,8 +1850,8 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
     allAppCopies.push(before.appCopy, after.appCopy);
     const beforeBadge = join(runScratch, `badge-${mode}-before.png`);
     const afterBadge = join(runScratch, `badge-${mode}-after.png`);
-    const beforeVideoPlaceholder = join(before.frameTapDir, scenario.window === "settings" ? "window-1-0.mp4" : "window-0-0.mp4");
-    const afterVideoPlaceholder = join(after.frameTapDir, scenario.window === "settings" ? "window-1-0.mp4" : "window-0-0.mp4");
+    const beforeVideoPlaceholder = join(before.frameTapDir, scenario.window === "main" ? "window-0-0.mp4" : "window-1-0.mp4");
+    const afterVideoPlaceholder = join(after.frameTapDir, scenario.window === "main" ? "window-0-0.mp4" : "window-1-0.mp4");
     const sideBySideSpec = buildSideBySideArgs({
       beforeVideo: beforeVideoPlaceholder,
       afterVideo: afterVideoPlaceholder,
@@ -1807,6 +1916,8 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
     },
     modes,
     out: options.out,
+    visible: options.visible === true,
+    retina: options.retina === true,
     timeoutSeconds: options.timeoutSeconds,
     home: realHome,
     scratchParent,
@@ -2049,10 +2160,8 @@ export function pickTapVideo(tapDir, windowKind = "main") {
   if (!entries.length) {
     throw new Error(`no non-empty window-*-*.mp4 captured in ${tapDir}`);
   }
-  const preferred = windowKind === "settings"
-    ? entries.filter((entry) => entry.windowIndex >= 1)
-    : entries.filter((entry) => entry.windowIndex === 0);
-  const pool = preferred.length ? preferred : entries;
+  const pool = entries.filter((entry) => (windowKind === "main" ? entry.windowIndex === 0 : entry.windowIndex >= 1));
+  if (!pool.length) throw new Error(`the ${windowKind} window was never drawn; ${tapDir} has only ${entries.map(({ name }) => name).join(", ")}`);
   pool.sort((a, b) => (b.windowIndex - a.windowIndex) || (b.segment - a.segment) || (b.size - a.size));
   return pool[0].full;
 }
@@ -2212,6 +2321,7 @@ export function defaultDeps() {
     waitUntilDrawn: async () => {},
     stopFilming: async () => {},
     finishRecording: async () => {},
+    closeScreen: async () => {},
     keepRejected: (videoPath, keptPath) => copyFileSync(videoPath, keptPath),
     ...platformOf(filmPlatform()).deps(),
   };
@@ -2430,8 +2540,8 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
 }
 
 export async function executePlan(plan, customDeps = {}) {
-  const deps = { ...defaultDeps(), ...customDeps };
   const scenario = getScenario(plan.scenario.name);
+  const deps = { ...defaultDeps(), ...(plan.visible ? visibleDeps(scenario.actions, process.env, { retina: plan.retina }) : {}), ...customDeps };
   const home = plan.home ?? realizePath(homedir());
   const scratchParent = plan.scratchParent ?? dirname(plan.scratchRoot);
   const scratchPrefix = plan.scratchPrefix ?? "ff-";
@@ -2493,7 +2603,7 @@ export async function executePlan(plan, customDeps = {}) {
       let footage;
       try {
         footage = Object.fromEntries(runs.map(([side, run]) =>
-          [side, deps.inspectFootage(run.videoPath, { anchorSec: run.anchorSec, mode: pass.mode, side })]));
+          [side, deps.inspectFootage(run.videoPath, { anchorSec: run.anchorSec, mode: pass.mode, side, texture: scenario.drawnByMacOS })]));
         assertSomethingMoves(footage.before, footage.after);
       } catch (error) {
         const { dir, stem } = outStem(plan.out);
@@ -2586,6 +2696,11 @@ export async function executePlan(plan, customDeps = {}) {
       } catch (error) {
         if (!cleanupError) cleanupError = new Error(`scratch cleanup failed for ${ownedRunDir}: ${error?.message ?? error}`);
       }
+    }
+    try {
+      await deps.closeScreen();
+    } catch (error) {
+      if (!cleanupError) cleanupError = new Error(`the 2x screen didn't go away: ${error?.message ?? error}`);
     }
   }
 

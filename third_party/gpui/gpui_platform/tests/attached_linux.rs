@@ -624,6 +624,9 @@ mod linux_host {
                 &host, &platform, &engine,
             );
             a_file_drag_lands_where_its_source_reported_it(&host, &platform, &engine);
+            for taken in [true, false] {
+                a_file_drag_is_reported_as_the_view_answered(&host, &platform, &engine, taken);
+            }
             a_window_move_no_window_manager_takes_follows_the_pointer(&host, &platform, &engine);
             an_extra_press_neither_ends_the_move_nor_keeps_the_pointer(&host, &platform, &engine);
             unmapping_the_window_ends_the_move(&host, &platform, &engine);
@@ -1178,10 +1181,9 @@ mod linux_host {
 
         window.draw(&scene_with_page(page_id, scale));
         host.pump_until(|| is_viewable(engine, page), "the page to show");
-        let focus = engine.get_input_focus().unwrap().reply().unwrap().focus;
-        assert_ne!(
-            focus, xid,
-            "a focused window moves its keys when a page shows"
+        host.pump_until(
+            || engine.get_input_focus().unwrap().reply().unwrap().focus != xid,
+            "a focused window to move its keys when a page shows",
         );
         assert_eq!(
             rect_in(engine, page, xid),
@@ -1936,6 +1938,10 @@ mod linux_host {
         );
     }
 
+    fn server_applies_gpuis_requests(window: &dyn PlatformWindow) {
+        window.mouse_position();
+    }
+
     fn outline(engine: &RustConnection, window: xproto::Window) -> Option<Vec<[i32; 4]>> {
         let extents = engine.shape_query_extents(window).unwrap().reply().unwrap();
         extents.bounding_shaped.then(|| {
@@ -1960,7 +1966,7 @@ mod linux_host {
             scene.client_corner_radii = Corners::all(ScaledPixels(radius));
             scene.finish();
             window.draw(&scene);
-            engine.sync().unwrap();
+            server_applies_gpuis_requests(window.as_ref());
         };
         let resize = |size: [i32; 2]| {
             place(engine, xid, [0, 0, size[0], size[1]]);
@@ -1984,7 +1990,7 @@ mod linux_host {
             "GNOME keeps the old outline of a window that drops its own"
         );
         resize([1000, 760]);
-        engine.sync().unwrap();
+        server_applies_gpuis_requests(window.as_ref());
         assert_eq!(
             outline(engine, xid),
             Some(vec![[0, 0, 1000, 760]]),
@@ -5404,6 +5410,127 @@ mod linux_host {
         );
         send(b"XdndLeave", [source, 0, 0, 0, 0]);
         host.pump_for(Duration::from_millis(20));
+        engine.destroy_window(source).unwrap();
+        engine.sync().unwrap();
+        drop(window);
+        host.pump_for(Duration::from_millis(20));
+    }
+
+    fn a_file_drag_is_reported_as_the_view_answered(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+        taken: bool,
+    ) {
+        let (window, xid) = open_window(platform, 48);
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+        let place_at = [100, 100, 400, 300];
+        place(engine, xid, place_at);
+        host.pump_until(
+            || device_bounds(window.as_ref()) == place_at,
+            "the window to settle where it was placed",
+        );
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        window.on_input(Box::new({
+            let asked = asked.clone();
+            move |input| {
+                if let PlatformInput::FileDrop(event) = input {
+                    asked.borrow_mut().push(match event {
+                        FileDropEvent::Entered { .. } => "entered",
+                        FileDropEvent::Submit { .. } => "dropped",
+                        _ => "moved",
+                    });
+                }
+                DispatchEventResult {
+                    propagate: !taken,
+                    ..Default::default()
+                }
+            }
+        }));
+
+        let source = create_page(engine);
+        let send = |kind: &[u8], data: [u32; 5]| {
+            let event = xproto::ClientMessageEvent::new(32, xid, atom(engine, kind), data);
+            engine
+                .send_event(false, xid, xproto::EventMask::NO_EVENT, event)
+                .unwrap();
+            engine.sync().unwrap();
+        };
+        engine
+            .set_selection_owner(source, atom(engine, b"XdndSelection"), x11rb::CURRENT_TIME)
+            .unwrap();
+        let copy = atom(engine, b"XdndActionCopy");
+        let kinds = [atom(engine, b"XdndStatus"), atom(engine, b"XdndFinished")];
+        let told = RefCell::new(Vec::new());
+        let listen = || {
+            while let Some(event) = engine.poll_for_event().unwrap() {
+                match event {
+                    Event::ClientMessage(event) if event.window == source => {
+                        if let Some(kind) = kinds.iter().position(|kind| *kind == event.type_) {
+                            told.borrow_mut().push((kind, event.data.as_data32()));
+                        }
+                    }
+                    Event::SelectionRequest(request) if request.owner == source => {
+                        engine
+                            .change_property8(
+                                xproto::PropMode::REPLACE,
+                                request.requestor,
+                                request.property,
+                                request.target,
+                                b"file:///tmp/dragged.txt\r\n",
+                            )
+                            .unwrap();
+                        let ready = xproto::SelectionNotifyEvent {
+                            response_type: xproto::SELECTION_NOTIFY_EVENT,
+                            sequence: 0,
+                            time: request.time,
+                            requestor: request.requestor,
+                            selection: request.selection,
+                            target: request.target,
+                            property: request.property,
+                        };
+                        engine
+                            .send_event(
+                                false,
+                                request.requestor,
+                                xproto::EventMask::NO_EVENT,
+                                ready,
+                            )
+                            .unwrap();
+                        engine.sync().unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            told.borrow().len()
+        };
+        let list = atom(engine, b"text/uri-list");
+        send(b"XdndEnter", [source, 5 << 24, list, 0, 0]);
+        let position = [source, 0, (240 << 16) | 240, 0, copy];
+        send(b"XdndPosition", position);
+        host.pump_until(
+            || listen() == 2 && asked.borrow().contains(&"entered"),
+            "the answer once the dragged file has arrived",
+        );
+        send(b"XdndPosition", position);
+        host.pump_until(|| listen() == 3, "the answer to the second move");
+        send(b"XdndDrop", [source, 0, 0, 0, 0]);
+        host.pump_until(|| listen() == 4, "the answer to the drop");
+
+        let [status, finished] = [0, 1];
+        let action = if taken { copy } else { x11rb::NONE };
+        assert_eq!(
+            *told.borrow(),
+            [
+                (status, [xid, 1, 0, 0, copy]),
+                (status, [xid, u32::from(taken), 0, 0, action]),
+                (status, [xid, u32::from(taken), 0, 0, action]),
+                (finished, [xid, u32::from(taken), action, 0, 0]),
+            ],
+            "the source hears what the view answered"
+        );
+        assert_eq!(asked.borrow().last(), Some(&"dropped"));
+
         engine.destroy_window(source).unwrap();
         engine.sync().unwrap();
         drop(window);

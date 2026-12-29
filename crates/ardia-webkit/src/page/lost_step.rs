@@ -10,6 +10,13 @@ enum Stage {
     Started,
     Answered,
     Arrived,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overdue {
+    GoAgain,
+    EndLoad,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,11 +27,16 @@ pub struct Wait {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LostStep<N, I> {
-    heading: Option<(I, bool)>,
+    heading: Option<(I, Option<I>, bool)>,
     navigation: Option<N>,
     entry: Option<I>,
+    from: Option<I>,
     kept: bool,
     lost: Option<I>,
+    showing: Option<(I, I)>,
+    declined: Option<I>,
+    aimed: Option<I>,
+    redirected: bool,
     second_try: Option<N>,
     stage: Stage,
     ticket: u64,
@@ -36,8 +48,13 @@ impl<N, I> Default for LostStep<N, I> {
             heading: None,
             navigation: None,
             entry: None,
+            from: None,
             kept: false,
             lost: None,
+            showing: None,
+            declined: None,
+            aimed: None,
+            redirected: false,
             second_try: None,
             stage: Stage::Idle,
             ticket: 0,
@@ -46,11 +63,11 @@ impl<N, I> Default for LostStep<N, I> {
 }
 
 impl<N, I: PartialEq> LostStep<N, I> {
-    pub fn heading_for(&mut self, entry: I, kept: bool) {
+    pub fn heading_for(&mut self, entry: I, from: Option<I>, kept: bool) {
         if self.entry.as_ref() != Some(&entry) {
             self.forget();
         }
-        self.heading = Some((entry, kept));
+        self.heading = Some((entry, from, kept));
     }
 
     pub fn asked(
@@ -61,11 +78,12 @@ impl<N, I: PartialEq> LostStep<N, I> {
         leads_to: impl Fn(&I) -> bool,
     ) {
         self.forget();
-        let heading = self.heading.take().filter(|(entry, _)| leads_to(entry));
+        let heading = self.heading.take().filter(|(entry, ..)| leads_to(entry));
         let second_try = self.second_try.take_if(|again| same(again, &navigation));
-        if let (true, None, Some((entry, kept))) = (repeatable, second_try, heading) {
+        if let (true, None, Some((entry, from, kept))) = (repeatable, second_try, heading) {
             self.navigation = Some(navigation);
             self.entry = Some(entry);
+            self.from = from;
             self.kept = kept;
             self.stage = Stage::Asked;
         }
@@ -111,17 +129,51 @@ impl<N, I: PartialEq> LostStep<N, I> {
     }
 
     pub fn waits_for(&self, ticket: u64) -> bool {
-        self.ticket == ticket && matches!(self.stage, Stage::Allowed | Stage::Arrived)
+        self.ticket == ticket
+            && matches!(self.stage, Stage::Allowed | Stage::Arrived | Stage::Stopped)
     }
 
-    pub fn is_lost(&mut self, ticket: u64) -> bool {
+    pub fn stopped(&mut self) -> Option<Wait> {
+        if matches!(self.stage, Stage::Idle | Stage::Asked) {
+            self.ended();
+            return None;
+        }
+        self.stay();
+        self.stage = Stage::Stopped;
+        Some(self.wait(PATIENCE_TO_SHOW))
+    }
+
+    pub fn overdue(&mut self, ticket: u64, stop_waits: bool) -> Option<Overdue> {
         if !self.waits_for(ticket) {
-            return false;
+            return None;
+        }
+        if stop_waits || self.stage == Stage::Stopped {
+            self.stay();
+            self.forget();
+            return Some(Overdue::EndLoad);
         }
         let entry = self.entry.take();
         self.forget();
         self.lost = entry;
-        true
+        self.redirected = false;
+        Some(Overdue::GoAgain)
+    }
+
+    pub fn shown_instead_of(&self, listed: &I) -> Option<&I> {
+        let (shown, lost) = self.showing.as_ref()?;
+        (lost == listed || self.declined.as_ref() == Some(listed)).then_some(shown)
+    }
+
+    pub fn landed(&mut self) {
+        self.showing = None;
+        self.declined = None;
+    }
+
+    fn stay(&mut self) {
+        if let (Some(shown), Some(lost)) = (self.from.take(), self.entry.take()) {
+            self.showing = Some((shown, lost));
+            self.declined = None;
+        }
     }
 
     pub fn take_lost(&mut self) -> Option<I> {
@@ -129,7 +181,27 @@ impl<N, I: PartialEq> LostStep<N, I> {
     }
 
     pub fn went_again(&mut self, navigation: Option<N>) {
-        self.second_try = navigation;
+        if !std::mem::take(&mut self.redirected) {
+            self.second_try = navigation;
+        }
+    }
+
+    pub fn aims_at(&mut self, entry: I) {
+        self.aimed = Some(entry);
+    }
+
+    pub fn stray_heading(&mut self) -> Option<(&I, &I, &I)> {
+        let aimed = self.aimed.take();
+        let (entry, ..) = self.heading.as_ref()?;
+        let (shown, lost) = self.showing.as_ref()?;
+        (aimed.as_ref() != Some(entry)).then_some((entry, shown, lost))
+    }
+
+    pub fn go_instead(&mut self, entry: Option<I>) {
+        self.forget();
+        self.declined = self.heading.take().map(|(entry, ..)| entry);
+        self.redirected = entry.is_some();
+        self.lost = entry;
     }
 
     fn is_ours(&self, ours: impl Fn(&N) -> bool) -> bool {
@@ -147,6 +219,7 @@ impl<N, I: PartialEq> LostStep<N, I> {
     fn forget(&mut self) {
         self.navigation = None;
         self.entry = None;
+        self.from = None;
         self.lost = None;
         self.stage = Stage::Idle;
     }

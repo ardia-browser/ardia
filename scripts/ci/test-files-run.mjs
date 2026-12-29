@@ -16,6 +16,7 @@ const NATIVE = /\.(?:cc|cpp|cxx|c|mm|m)$/;
 const NATIVE_NAMES = /[\w./+-]+\.(?:cc|cpp|cxx|c|mm|m)\b/g;
 const NODE_NAMES = /[\w./+-]+\.test\.[cm]?[jt]sx?\b/g;
 const CARGO_RUNNER = "scripts/ci/gpui-tests.py";
+const PARALLEL_RUNNER = "scripts/engine/ci/parallel_tests.py";
 const PREFIX = String.raw`^\s*(?:[{!]\s*|(?:if|elif|then|else|while|until|do|exec|env)\s+|timeout(?:\s+-k\s+\S+)?\s+\S+\s+|\w+=(?:"[^"]*"|'[^']*'|\$\(\)|[^\s"'(])*\s+|(?:launch|run_task)\s+\S+\s+)*`;
 const SHELL = String.raw`(?:bash|sh|zsh)\s+(?:-[eux]+\s+)*`;
 const INLINE_SHELL = new RegExp(`${PREFIX}(?:bash|sh|zsh)\\s+-[eux]*c\\s+(?:'([^']*)'|"([^"]*)")`);
@@ -27,6 +28,7 @@ const FIXTURE_RUNNER = new RegExp(`${PREFIX}(?:${SHELL})?${FIXTURES.replace(".",
 const CARGO_TEST = new RegExp(`${PREFIX}cargo\\s+(?:test|nextest\\s+run)\\s`);
 const NODE = new RegExp(`${PREFIX}node\\s+(.*)$`);
 const ROOT_TESTS = new RegExp(`${PREFIX}node\\s+scripts/ci/select-root-tests\\.mjs\\s+--run\\s*$`);
+const NAMED_TESTS = new RegExp(`${PREFIX}node\\s+scripts/ci/select-root-tests\\.mjs\\s+--files\\s+(.*)$`);
 const PACKAGE_SCRIPT = new RegExp(`${PREFIX}pnpm\\s+(?:(?:-C|--dir)\\s+(\\S+)\\s+)?(?:run\\s+)?(test[\\w:-]*)(?=\\s|$)`);
 const TURBO = /^\s*turbo\s+run\s+(\S+)((?:\s+--filter=!\S+)*)\s*$/;
 export const KNOWN_WAYS = [
@@ -34,7 +36,7 @@ export const KNOWN_WAYS = [
   "a Rust or Python test already run this way that names the Node test and starts node --test",
   "a .test.sh file invoked by name, or a shell or Python test that a Node test already run this way starts",
   "any of these in a run step of a workflow that pull requests start, or in a shell script that such a step or script invokes or sources by name",
-  "python3 <file> when the file calls unittest.main(), python3 -m unittest <file or module>, or python3 -m unittest discover -s <its folder>",
+  "python3 <file> when the file calls unittest.main(), python3 -m unittest <file or module>, python3 -m unittest discover -s <its folder>, or scripts/engine/ci/parallel_tests.py <its folder>",
   'python3 -m unittest "$file" inside a for loop over files or globs, or over an array of them',
   "a compiler command with -o <binary>, then <binary> itself later in the same script",
   "launch and launch_cc, while the wrapper's own body runs what it is given or built",
@@ -303,6 +305,8 @@ function nodeFiles(args) {
 }
 
 function nodeTestsRunBy(entry, tests) {
+  const handed = entry.command.match(NAMED_TESTS)?.[1].trim().split(/\s+/).map((word) => word.replace(/["']/g, ""));
+  if (handed) return dropsItsCommand(entry) ? [] : tests.filter((path) => handed.some((word) => posix.join(entry.dir, word) === path));
   const args = entry.command.match(NODE)?.[1].trim().split(/\s+/).map((word) => word.replace(/["']/g, ""));
   if (!args || dropsItsCommand(entry) || args.some((arg) => /^--test-(?:name-pattern|skip-pattern|only)\b/.test(arg))) return [];
   const globs = nodeFiles(args).map((word) => globToRegExp(posix.join(entry.dir, word)));
@@ -355,6 +359,8 @@ function pythonTestsRunBy(entry, tests, read) {
   if (!python || dropsItsCommand(entry)) return [];
   const args = [...words(python[1])];
   while (/^-[A-Zuv]+$/.test(args[0])) args.shift();
+  const inFolder = (folder, pattern) => tests.filter((path) => posix.dirname(path) === posix.join(dir, folder) && globMatches(pattern, posix.basename(path)));
+  if (posix.join(dir, args[0] ?? "") === PARALLEL_RUNNER) return args[1] ? inFolder(args[1], "test*.py") : [];
   if (args[0] !== "-m") {
     const path = named(args[0] ?? "", dir, new Set(tests));
     return path && /\bunittest\.main\(/.test(read(path)) ? [path] : [];
@@ -362,9 +368,7 @@ function pythonTestsRunBy(entry, tests, read) {
   if (args[1] !== "unittest") return [];
   if (args[2] === "discover") {
     const option = (flag) => args[args.indexOf(flag) + 1];
-    const start = posix.join(dir, args.includes("-s") ? option("-s") : ".");
-    const pattern = args.includes("-p") ? option("-p") : "test*.py";
-    return tests.filter((path) => posix.dirname(path) === start && globMatches(pattern, posix.basename(path)));
+    return inFolder(args.includes("-s") ? option("-s") : ".", args.includes("-p") ? option("-p") : "test*.py");
   }
   return args.slice(2).flatMap((word) => {
     if (/^\$\w+$/.test(word)) {

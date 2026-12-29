@@ -1,6 +1,7 @@
 {
   "source": "crates/ardia-webkit/src/page/platform.rs",
   "stubs": {
+    "HAS_STORES": "desktop-only:webkit-engine-is-macos-only",
     "adopt_held": "desktop-only:webkit-engine-is-macos-only",
     "apply_fraud_warnings": "desktop-only:webkit-engine-is-macos-only",
     "capture_history": "desktop-only:webkit-engine-is-macos-only",
@@ -42,6 +43,7 @@
     "page_frame": "desktop-only:webkit-engine-is-macos-only",
     "pages_before": "desktop-only:webkit-engine-is-macos-only",
     "popup_decisions_waiting": "desktop-only:webkit-engine-is-macos-only",
+    "prepare_sleep": "desktop-only:webkit-engine-is-macos-only",
     "profile_of": "desktop-only:webkit-engine-is-macos-only",
     "recolor_backdrop": "desktop-only:webkit-engine-is-macos-only",
     "release_retiring": "desktop-only:webkit-engine-is-macos-only",

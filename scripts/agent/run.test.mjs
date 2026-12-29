@@ -83,7 +83,7 @@ case "$*" in
   *"actions/runs/5150 --jq .html_url") echo https://example.invalid/runs/5150 ;;
   *"actions/runs/5150 --jq"*) [ -z "$FAKE_GH_CACHE_BACK" ] || { : > "$FAKE_GH_CACHE_BACK"; echo "in_progress "; exit 0; }; echo "completed $FAKE_GH_CONCLUSION" ;;
   *"actions/runs/5150/jobs"*) ;;
-  "run view 5150 --log") [ -f "$FAKE_GH_LOG" ] && cat "$FAKE_GH_LOG" ;;
+  "run view 5150 --log") [ -f "$FAKE_GH_LOG" ] && cat "$FAKE_GH_LOG" && bash -c "$FAKE_GH_LOG_THEN" >/dev/null ;;
   "run download 5150 "*) [ -f "$FAKE_GH_ARTIFACT" ] || { echo "no valid artifacts found to download" >&2; exit 1; }; cp "$FAKE_GH_ARTIFACT" "\${!#}/artifact.tgz" ;;
   *) exit 1 ;;
 esac
@@ -277,6 +277,18 @@ test("a CI run prints its output even when GitHub names no step, and a failed on
   assert.doesNotMatch(quiet.stderr, /couldn't read the log|GitHub gave no output/);
 });
 
+test("a run keeps its own log while another run that reads the same CI run's log comes and goes", { skip: !canLock && "needs lockf or flock" }, () => {
+  const [log, logs, other] = ["own-log", "own-logs", "other-run"].map((name) => join(scratch, name));
+  mkdirSync(logs);
+  writeFileSync(log, ['exec bash -c "$AGENT_COMMAND"', "##[endgroup]", "test the_only_one ... ok"].map((line) => `Command\tRun\t2026-12-25T01:02:03.4567890Z ${line}\n`).join(""));
+  const meanwhile = `cd "${repo}" && FAKE_GH_LOG= FAKE_GH_LOG_THEN= "${runScript}" --ci -- true 2> "${other}"`;
+  const result = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", FAKE_GH_LOG: log, FAKE_GH_LOG_THEN: meanwhile }), encoding: "utf8", timeout: 60_000 });
+  assert.match(readFileSync(other, "utf8"), /GitHub gave no output for this run[^]*CI run passed: \S+\n$/, "the other run ended in between");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "test the_only_one ... ok\n", result.stderr);
+  assert.deepEqual(readdirSync(join(logs, "ardia-agent-run-logs")), ["5150.log"]);
+});
+
 test("a digest that crashes is tried once more, and never costs the log or blames GitHub", { skip: !canLock && "needs lockf or flock" }, () => {
   const [log, logs, tries] = ["crash-log", "crash-logs", "crash-tries"].map((name) => join(scratch, name));
   const reader = join(repo, "scripts", "agent", "ci-log-digest.mjs");
@@ -310,7 +322,7 @@ test("a digest that crashes is tried once more, and never costs the log or blame
     writeFileSync(tries, "");
     const unmoved = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", FAKE_GH_LOG: log }), encoding: "utf8", timeout: 60_000 });
     const named = unmoved.stderr.match(/the whole log is in (\S+)/)?.[1];
-    assert.match(named ?? unmoved.stderr, /5150\.raw\.log$/);
+    assert.match(named ?? unmoved.stderr, /5150\.agent-\d+-\d+\.raw\.log$/);
     assert.equal(readFileSync(named, "utf8"), raw);
   } finally {
     rmSync(join(bin, "mv"), { force: true });
@@ -354,8 +366,8 @@ test("a spent rate limit delays a finished run's log and artifact, and a run wit
     });
     return { ...result, last: result.stderr.trimEnd().split("\n").at(-1), took: Number(readFileSync(now, "utf8")) - began, report: existsSync(join(repo, "late", "report.txt")) };
   };
-  for (const [extra, took] of [[{}, 1201], [{ FAKE_GH_HIDES_RESET: "1" }, 1865]]) {
-    const waited = finish(1200, ["--artifact", "late"], extra);
+  for (const [extra, took] of [[{}, 301], [{ FAKE_GH_HIDES_RESET: "1" }, 423]]) {
+    const waited = finish(300, ["--artifact", "late"], extra);
     assert.equal(waited.status, 0, waited.stderr);
     assert.match(waited.stdout, /the_only_one \.\.\. ok/);
     assert.match(waited.stderr, /GitHub's rate limit is used up until \d\d:\d\d; what the run made comes then/);
@@ -1382,6 +1394,26 @@ test("testing gpui_windows without gpui_platform on Windows is sent with a warni
   ];
   for (const command of fine) assert.doesNotMatch(pick(["--ci", "--runner", "windows", "--", ...command]).stderr, /warning/, command.join(" "));
   assert.doesNotMatch(pick(["--ci", "--runner", "ubuntu", "--", ...alone[0].slice(1)]).stderr, /warning/);
+});
+
+test("a command of 100,000 characters is read to its end and sent, on every route that reads it", (t) => {
+  const pick = runnerPicker(t);
+  const long = `echo ${"q1w2e3r4".repeat(12_500)}`;
+  const sent = (route, end) => {
+    const result = pick([...route, "--", "bash", "-c", `${long}; ${end}`]);
+    assert.ok(result.runner, `${route.join(" ")} sends it: ${result.stderr.slice(-300)}`);
+    return result;
+  };
+  assert.match(sent(["--ci"], "bash lab/probe.sh").stderr, /runner macos, because lab\/probe\.sh uses sw_vers/);
+  assert.equal(sent(["--ci"], "true").runner, "ubuntu");
+  assert.match(sent(["--ci"], "scripts/gpui-checks.sh --crates ardia-state").stderr, /runner macos, because gpui-checks\.sh builds the app bundle/);
+  assert.match(sent(["--ci", "--runner", "macos-26"], "lab/matrix").stderr, /warning: macos-26 has no Rust build cache, so what cargo compiles/);
+  assert.match(sent(["--ci", "--runner", "windows"], "cargo test -p gpui_windows").stderr, /warning: tests of gpui_windows alone/);
+});
+
+test("scripts/agent/run never replaces text inside a command with bash itself, which takes minutes for a long one on a Mac", () => {
+  const replaced = [...readFileSync(join(here, "run"), "utf8").matchAll(/\$\{([A-Za-z_@*][A-Za-z0-9_]*)(?:\[[^\]]*\])?\/\//g)].map(([, name]) => name);
+  assert.deepEqual(replaced, ["added"], "use tr or awk, as words_of does; only a short list of file names is replaced in bash");
 });
 
 test("the crates that keep the gpui_windows warning quiet all bring gpui_platform in, which turns the manifest on", () => {

@@ -800,6 +800,40 @@ fn a_remove_closes_the_window_as_the_user_would() {
 }
 
 #[test]
+fn a_remove_never_asks_the_question_that_closing_the_window_by_hand_asks() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let warnings = crate::close_warnings::WarningCaptureGuard::new();
+    let (app, engine, _) = world(true);
+    let second = new_window(&app, "https://b.test/");
+    new_tab(&app, &second, "https://c.test/");
+    let window = app.engine_window(&second).unwrap();
+    let is_open = || app.store().snapshot().window(second.as_str()).is_some();
+
+    let by_hand = Action::CloseWindow {
+        window: second.clone(),
+    };
+    app.dispatch_action(by_hand).unwrap();
+    settle(&app);
+    let question = warnings.take_reply().expect("closing it by hand asks");
+    let cancel = crate::close_warnings::WarningAnswer::default();
+    question.send(cancel).unwrap();
+    app.poll_parked();
+    settle(&app);
+    assert!(is_open(), "cancelling keeps it");
+
+    let since = engine.calls().len();
+    let remove = ExtensionWindowRequest::RemoveWindow {
+        request: "r1".into(),
+        window,
+        profile: None,
+    };
+    ask(&app, &engine, remove);
+    assert!(warnings.take_reply().is_none(), "an extension's close asks");
+    assert!(!is_open());
+    assert!(failures_since(&engine, since).is_empty());
+}
+
+#[test]
 fn a_remove_for_one_profile_leaves_a_window_that_holds_another() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let (app, engine, _) = world(true);

@@ -12,7 +12,7 @@ jobs:
   film:
     name: Film ${{ matrix.side }}
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ startsWith(github.ref_name, 'film-windows/long/') && 215 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +32,17 @@ jobs:
             /scripts/windows/*.ps1
             /scripts/windows/engine/prebuilt.json
             /scripts/windows/engine/inputs/Ardia.ico
+      - name: How long it may take
+        id: limit
+        shell: pwsh
+        run: |
+          $minutes = (Get-Content -Raw film-windows/plan.json | ConvertFrom-Json).minutes
+          $long = $env:GITHUB_REF_NAME.StartsWith("film-windows/long/")
+          if ($long -ne ($null -ne $minutes)) { throw "a film with minutes in its plan goes on a film-windows/long/ branch, and no other film does" }
+          if ($long -and ($minutes -isnot [long] -or $minutes -lt 4 -or $minutes -gt 180)) { throw "a long film takes 4 to 180 minutes, not $minutes" }
+          "film=$(if ($long) { $minutes + 12 } else { 25 })", "long=$($long.ToString().ToLower())" >> $env:GITHUB_OUTPUT
       - name: Tools
+        timeout-minutes: 10
         shell: bash
         env:
           FFMPEG: "9.1"
@@ -54,6 +64,7 @@ jobs:
           fi
           "$installed" -version | grep -F "ffmpeg version $FFMPEG-"
       - name: Ardia and its engine
+        timeout-minutes: 10
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,8 +109,11 @@ jobs:
             "EXTENSION=$env:RUNNER_TEMP\extension" >> $env:GITHUB_ENV
           }
       - name: Film
+        timeout-minutes: ${{ fromJSON(steps.limit.outputs.film) }}
         shell: pwsh
-        run: scripts/windows/film-gpui.ps1 -App "$env:RUNNER_TEMP/app" -Plan film-windows/plan.json -Scenario film-windows/scenario.txt -Side $env:SIDE -Out "$env:RUNNER_TEMP/film" -EngineHash $env:ENGINE_HASH -Extension "$env:EXTENSION"
+        env:
+          LONG: ${{ steps.limit.outputs.long }}
+        run: scripts/windows/film-gpui.ps1 -App "$env:RUNNER_TEMP/app" -Plan film-windows/plan.json -Scenario film-windows/scenario.txt -Side $env:SIDE -Out "$env:RUNNER_TEMP/film" -EngineHash $env:ENGINE_HASH -Extension "$env:EXTENSION" -Session $(if (Test-Path film-windows/session.json) { "film-windows/session.json" } else { "" }) -CutLongWaits:($env:LONG -eq "true")
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

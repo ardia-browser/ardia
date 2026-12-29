@@ -80,9 +80,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           limit() { if command -v timeout >/dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
+          fetch() { limit 600 gh run download "${1%%/*}" -R "$GITHUB_REPOSITORY" -n "${1#*/}" -D "$RUNNER_TEMP/agent-downloads/$1" || [[ "$1" == */film-linux-app-* || "$1" == */film-macos-app-* ]]; }
+          fetching=()
           for wanted in $AGENT_DOWNLOAD_LIST; do
-            limit 600 gh run download "${wanted%%/*}" -R "$GITHUB_REPOSITORY" -n "${wanted#*/}" -D "$RUNNER_TEMP/agent-downloads/$wanted" || [[ "$wanted" == */film-linux-app-* || "$wanted" == */film-macos-app-* ]]
+            fetch "$wanted" &
+            fetching+=("$!")
           done
+          failed=0
+          for one in ${fetching[@]+"${fetching[@]}"}; do wait "$one" || failed=1; done
+          exit "$failed"
       - name: Line endings as committed
         if: runner.os == 'Windows'
         timeout-minutes: 5
@@ -244,6 +250,16 @@ jobs:
         timeout-minutes: 5
         with:
           python-version: "3.12"
+      - name: Unpack artifacts of other agent checks
+        if: inputs.downloads != ''
+        timeout-minutes: 10
+        env:
+          AGENT_UNPACK_LIMIT_MB: "10240"
+          AGENT_UNPACK_LIMIT_FILES: "500000"
+        run: |
+          python_cmd=python3
+          if [ "$RUNNER_OS" = Windows ]; then python_cmd=python; fi
+          "$python_cmd" -I .agent-check-tools/scripts/ci/unpack-agent-artifacts.py "$RUNNER_TEMP/agent-downloads"
       - name: Reuse Cargo artifacts for unchanged sources
         timeout-minutes: 5
         run: |

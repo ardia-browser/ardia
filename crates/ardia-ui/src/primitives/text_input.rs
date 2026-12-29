@@ -13,21 +13,26 @@ use crate::primitives::text_editing::{
 use crate::primitives::tokens::{line_height, type_size};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
+use crate::window::outside_drop::{OutsideDrop as _, has_words};
 use ardia_theme::FieldSurface;
 use gpui::{
-    A11ySubtreeBuilder, App, Bounds, ClipboardItem, Context, CursorStyle, Element,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, ExternalItems, FocusHandle,
-    Focusable, FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    Render, Role, ScrollEvent, ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection,
-    UnderlineStyle, Window, WrappedLine, accesskit, actions, div, fill, hsla, point, prelude::*,
-    relative, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, ExternalItems, FocusHandle, Focusable, FontWeight,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, KeyBinding, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, Role,
+    ScrollEvent, ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, Window, WrappedLine, actions, div, fill, hsla, point, prelude::*, relative,
+    size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 pub use super::text_input_event::{Edit, InputEvent, SubmitKind};
+pub use assistive::a11y_text_children;
+mod assistive;
 mod limits;
+mod replacements;
 mod selection_drag;
+mod stands_for;
 
 actions!(
     ardia_input,
@@ -477,6 +482,8 @@ struct TextInputOptions {
     max_len: Option<usize>,
     accepts: Option<fn(&str) -> bool>,
     substitutions: Substitutions,
+    replaces_words: replacements::ReplacesWords,
+    stands_for: Option<stands_for::StandsFor>,
 }
 
 #[derive(Default)]
@@ -808,7 +815,7 @@ pub use super::text_input_wrap::{
     visual_target,
 };
 use super::text_input_wrap::{
-    clamp_to_boundary, next_boundary, normalize_newlines, previous_boundary,
+    backspace_boundary, clamp_to_boundary, next_boundary, normalize_newlines, previous_boundary,
 };
 
 fn is_word(piece: &str) -> bool {
@@ -1162,10 +1169,10 @@ impl TextInput {
     }
 
     pub fn share(&mut self, cx: &mut Context<Self>) {
-        if self.options.secure || self.selection.is_empty() {
+        if self.options.secure {
             return;
         }
-        let Some(selected) = self.text.get(self.selection.clone()).map(str::to_owned) else {
+        let Some(selected) = self.outgoing_selection() else {
             return;
         };
         if let Some(services) = TextServices::get(cx) {
@@ -1198,22 +1205,6 @@ impl TextInput {
             return Some((caret - 1..caret, "\u{2014}".to_owned()));
         }
         None
-    }
-
-    fn replacement_before(&self, typed: &str, cx: &App) -> Option<(Range<usize>, String)> {
-        if !self.options.substitutions.replacement
-            || self.options.secure
-            || self.inline.marked().is_some()
-            || !self.selection.is_empty()
-            || !editing::ends_word(typed)
-        {
-            return None;
-        }
-        let word = editing::word_before(&self.text, self.selection.start)?;
-        let key = &self.text[word.clone()];
-        let table = TextServices::get(cx)?.text_replacements();
-        let (_, to) = table.iter().find(|(from, _)| from == key)?;
-        Some((word, format!("{to}{typed}")))
     }
 
     pub fn folding_pasted_lines(mut self) -> Self {
@@ -1692,6 +1683,7 @@ impl TextInput {
         }
         let inserted = self.inserted_chars(&(start..end), &insert);
         self.text.replace_range(start..end, &insert);
+        self.options.stands_for = None;
         self.bump_text_revision();
         let cursor = start + insert.len();
         self.selection = cursor..cursor;
@@ -1714,7 +1706,7 @@ impl TextInput {
         let selected = (!self.selection.is_empty()).then(|| self.selection.clone());
         let (range, kind) = match (by, forward) {
             (DeleteBy::Character, false) => (
-                selected.unwrap_or(previous_boundary(&self.text, cursor)..cursor),
+                selected.unwrap_or_else(|| backspace_boundary(&self.text, cursor)..cursor),
                 EditKind::Deleting,
             ),
             (DeleteBy::Character, true) => (
@@ -2212,13 +2204,8 @@ impl TextInput {
         if self.options.secure {
             return false;
         }
-        match self
-            .text
-            .get(self.selection.clone())
-            .filter(|s| !s.is_empty())
-        {
+        match self.outgoing_selection() {
             Some(selected) => {
-                let selected = selected.to_owned();
                 let word = (self.granularity == Step::Word).then(|| selected.clone());
                 let copied = cx.write_to_clipboard(ClipboardItem::new_string(selected));
                 if copied {
@@ -3235,8 +3222,9 @@ impl EntityInputHandler for TextInput {
             Some(EditKind::Typing)
         };
         if kind == Some(EditKind::Typing) && range_utf16.is_none() {
-            if let Some((range, text)) = self.replacement_before(new_text, cx) {
-                self.edit_as(Some(EditKind::Discrete), range, &text, false, cx);
+            if let Some((range, text)) = self.replacement_before(new_text, cx)
+                && self.edit_as(Some(EditKind::Discrete), range, &text, false, cx)
+            {
                 return;
             }
             if let Some((range, text)) = self.typed_substitution(new_text) {
@@ -3385,31 +3373,6 @@ impl TextInput {
         shown
     }
 
-    fn a11y_selection(&self) -> (usize, usize) {
-        let anchor = if self.reversed {
-            self.selection.end
-        } else {
-            self.selection.start
-        };
-        let cursor = self.cursor();
-        if !self.options.secure && self.text.is_ascii() {
-            let len = self.text.len();
-            return (anchor.min(len), cursor.min(len));
-        }
-        let chars = |offset: usize| {
-            if self.options.secure {
-                self.text
-                    .get(..offset)
-                    .map_or(0, |head| head.graphemes(true).count())
-            } else {
-                self.text
-                    .get(..offset)
-                    .map_or(0, |head| head.chars().count())
-            }
-        };
-        (chars(anchor), chars(cursor))
-    }
-
     fn publish_session(&mut self, focused: bool, window: &Window, cx: &mut Context<Self>) {
         let active = focused && window.is_window_active();
         if focused {
@@ -3464,32 +3427,6 @@ impl Drop for TextInput {
     }
 }
 
-pub fn a11y_text_children(
-    builder: &mut A11ySubtreeBuilder,
-    shown: &str,
-    selection: (usize, usize),
-) {
-    let mut run = accesskit::Node::new(Role::TextRun);
-    run.set_value(shown.to_owned());
-    let lengths: Vec<u8> = shown
-        .chars()
-        .map(|c| u8::try_from(c.len_utf8()).unwrap_or(4))
-        .collect();
-    run.set_character_lengths(lengths);
-    let run_id = builder.synthetic_node_id("text-run");
-    builder.push_child(run_id, run);
-    let position = |character_index: usize| accesskit::TextPosition {
-        node: run_id,
-        character_index,
-    };
-    builder
-        .parent_node()
-        .set_text_selection(accesskit::TextSelection {
-            anchor: position(selection.0),
-            focus: position(selection.1),
-        });
-}
-
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
@@ -3535,6 +3472,7 @@ impl Render for TextInput {
             .when(wraps, |this| this.h_full().items_start())
             .when(!wraps, |this| this.items_center().h(px(line_height)))
             .overflow_hidden();
+        let field = Self::answering_assistive_tech(field, cx);
         listen_actions!(field, cx {
             backspace delete delete_word_left delete_decomposing_action delete_to_start left right
             word_left word_right select_left select_right select_word_left select_word_right home
@@ -3553,7 +3491,7 @@ impl Render for TextInput {
         .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
         .when(focused, |this| {
             this.drag_over::<ExternalItems>(|style, _, _, _| style)
-                .on_drop(cx.listener(Self::on_drop_items))
+                .on_dropped_items(has_words, cx.listener(Self::on_drop_items))
         })
         .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
         .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -4564,6 +4502,26 @@ mod tests {
         assert_eq!(next_word(text, 0), 5);
         assert_eq!(next_word(text, 5), 10);
         assert_eq!(next_word(text, 10), text.len());
+    }
+
+    #[test]
+    fn backspace_walks_every_prefix_of_stacked_marks_without_splitting_the_base() {
+        let marks = ['\u{e35}', '\u{e48}', '\u{301}', '\u{323}', '\u{93f}'];
+        for base in ["ก", "e", "👩🏽‍💻", "🇹🇭", "1️⃣", "❤️"] {
+            for first in marks {
+                for second in marks {
+                    let text = format!("x{base}{first}{second}y");
+                    let end = text.len() - 1;
+                    let middle = end - second.len_utf8();
+                    let start = middle - first.len_utf8();
+                    assert_eq!(backspace_boundary(&text, end), middle);
+                    assert_eq!(backspace_boundary(&text, middle), start);
+                    assert_eq!(backspace_boundary(&text, start), 1);
+                    assert_eq!(backspace_boundary(&text, 1), 0);
+                    assert_eq!(backspace_boundary(&text, 0), 0);
+                }
+            }
+        }
     }
 
     #[test]
@@ -6482,6 +6440,29 @@ mod tests {
             text_of(&input, cx),
             "say \u{201C}hi\u{201D} \u{2014} it\u{2019}s omw"
         );
+        input.update(cx, |i, cx| i.set_text("", false, cx));
+        cx.simulate_input("omw.com omw/a omw, ");
+        assert_eq!(text_of(&input, cx), "omw.com omw/a On my way!, ");
+        input.update(cx, |i, cx| {
+            i.set_text("", false, cx);
+            i.options.max_len = Some(6);
+        });
+        cx.simulate_input("omw go");
+        assert_eq!(text_of(&input, cx), "omw go", "no room to replace");
+        input.update(cx, |i, cx| {
+            i.set_text("", false, cx);
+            i.options.max_len = None;
+            i.keep_words();
+        });
+        cx.simulate_input("omw ");
+        assert_eq!(text_of(&input, cx), "omw ");
+        input.update(cx, |i, cx| {
+            i.set_text("", false, cx);
+            i.options.substitutions.replacement = true;
+            i.set_secure(true, cx);
+        });
+        cx.simulate_input("omw ");
+        assert_eq!(text_of(&input, cx), "omw ", "a password stays as typed");
     }
 
     #[gpui::test]
@@ -6805,6 +6786,64 @@ mod tests {
         cx.simulate_keystrokes("cmd-z");
         assert_eq!(text_of(&input, cx), "aaaa");
         assert_eq!(selection_of(&input, cx), 3..3);
+    }
+
+    #[gpui::test]
+    fn backspace_peels_typed_marks_on_every_desktop(cx: &mut TestAppContext) {
+        for platform in ardia_state::platform::Platform::ALL {
+            let (input, cx) = field_on(cx, false, platform);
+            for (word, steps) in [
+                ("ที่", &["ที", "ท", ""][..]),
+                ("น้ำ", &["น้", "น", ""]),
+                ("เพื่อ", &["เพื่", "เพื", "เพ", "เ", ""]),
+                ("e\u{301}\u{323}", &["e\u{301}", "e", ""]),
+                ("कि", &["क", ""]),
+                ("שָׁ", &["שָ", "ש", ""]),
+                ("ນ້ຳ", &["ນ້", "ນ", ""]),
+            ] {
+                cx.simulate_input(word);
+                for &expected in steps {
+                    cx.simulate_keystrokes("backspace");
+                    assert_eq!(text_of(&input, cx), expected, "{platform:?} {word}");
+                    assert_eq!(selection_of(&input, cx), expected.len()..expected.len());
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn backspace_keeps_emoji_and_precomposed_letters_whole(cx: &mut TestAppContext) {
+        let (input, cx) = field(cx, false);
+        cx.simulate_input("x");
+        for cluster in ["é", "한", "👍🏽", "👩🏽‍💻", "🏳️‍🌈", "🇹🇭", "❤️", "1️⃣", "👁️‍🗨️"]
+        {
+            cx.simulate_input(cluster);
+            cx.simulate_keystrokes("backspace");
+            assert_eq!(text_of(&input, cx), "x", "{cluster}");
+        }
+    }
+
+    #[gpui::test]
+    fn backspace_in_thai_preserves_navigation_selection_delete_and_undo(cx: &mut TestAppContext) {
+        let (input, cx) = mac_field(cx, false);
+        cx.simulate_input("aที่b");
+        cx.simulate_keystrokes("left left");
+        assert_eq!(selection_of(&input, cx), 1..1);
+        cx.simulate_keystrokes("right");
+        assert_eq!(selection_of(&input, cx), 10..10);
+        cx.simulate_keystrokes("backspace backspace");
+        assert_eq!(text_of(&input, cx), "aทb");
+        assert_eq!(selection_of(&input, cx), 4..4);
+        cx.simulate_keystrokes("cmd-z");
+        assert_eq!(text_of(&input, cx), "aที่b");
+        assert_eq!(selection_of(&input, cx), 10..10);
+        cx.simulate_keystrokes("shift-left");
+        assert_eq!(selection_of(&input, cx), 1..10);
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(text_of(&input, cx), "ab");
+        cx.simulate_input("ที่");
+        cx.simulate_keystrokes("left delete");
+        assert_eq!(text_of(&input, cx), "ab");
     }
 
     #[gpui::test]

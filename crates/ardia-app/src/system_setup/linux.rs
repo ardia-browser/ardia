@@ -14,12 +14,11 @@ pub(crate) fn set_default_from_settings() -> DefaultRequest {
 }
 
 pub mod desktop {
-    use std::io::{ErrorKind, Read};
-    use std::os::fd::AsRawFd;
-    use std::os::unix::process::CommandExt;
-    use std::process::{ChildStdout, Command, Stdio};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::time::{Duration, Instant};
 
+    use crate::platform::spawn_answer::{Keeps, answer};
     use crate::system_setup::{
         LoginStatus, SystemCalls, desktop_id, links_open_in, says_yes,
         xdg_settings_has_no_backend_for,
@@ -29,8 +28,8 @@ pub mod desktop {
     const ANSWER_LIMIT: usize = 1 << 20;
     const WEB_SCHEMES: [&str; 2] = ["x-scheme-handler/http", "x-scheme-handler/https"];
 
-    pub fn xdg_settings_command(args: &[&str], current_desktop: &str) -> Command {
-        let mut command = Command::new("xdg-settings");
+    pub fn xdg_settings_command(tool: &Path, args: &[&str], current_desktop: &str) -> Command {
+        let mut command = Command::new(tool);
         command.args(args);
         if xdg_settings_has_no_backend_for(current_desktop) {
             command
@@ -44,95 +43,72 @@ pub mod desktop {
         std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()
     }
 
-    fn xdg_settings(args: &[&str]) -> Option<Vec<u8>> {
-        answer(xdg_settings_command(args, &current_desktop()))
-    }
-
     fn desktop_link_handler(scheme: &str) -> Option<Vec<u8>> {
         let mut command = Command::new("xdg-mime");
         command.args(["query", "default", scheme]);
-        answer(command)
+        ask(command)
     }
 
-    fn answer(command: Command) -> Option<Vec<u8>> {
-        run(command, true, out_of_time())
+    fn ask(command: Command) -> Option<Vec<u8>> {
+        let start = Instant::now();
+        run(command, true, || start.elapsed() >= XDG_SETTINGS_WAIT)
     }
 
-    fn out_of_time() -> impl FnMut() -> bool {
-        let deadline = Instant::now() + XDG_SETTINGS_WAIT;
-        move || Instant::now() >= deadline
+    pub(super) fn set_timed_out(elapsed: Duration) -> bool {
+        elapsed >= XDG_SETTINGS_WAIT + Duration::from_secs(3 * 4)
     }
 
     pub(super) fn run(
         mut command: Command,
         keeps_output: bool,
-        mut expired: impl FnMut() -> bool,
+        expired: impl FnMut() -> bool,
     ) -> Option<Vec<u8>> {
-        let program = command.get_program().to_string_lossy().into_owned();
-        command
-            .stdin(Stdio::null())
-            .stdout(if keeps_output {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stderr(Stdio::null())
-            .process_group(0);
-        let mut child = crate::spawn::spawn(&mut command)
-            .inspect_err(|problem| log::warn!("[system] {program} didn't start: {problem}"))
-            .ok()?;
-        let mut pipe = child.stdout.take().filter(never_waits);
-        let mut out = Vec::new();
-        loop {
-            let ended = child.try_wait();
-            if let Some(pipe) = &mut pipe {
-                take_ready(pipe, &mut out);
-            }
-            match ended {
-                Ok(Some(status)) => return status.success().then_some(out),
-                Ok(None) if !expired() => std::thread::sleep(Duration::from_millis(20)),
-                _ => {
-                    unsafe {
-                        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
-                    }
-                    let _ = child.wait();
-                    log::warn!("[system] {program} didn't answer in time");
-                    return None;
-                }
-            }
-        }
+        let program = Path::new(command.get_program())
+            .file_name()?
+            .to_string_lossy()
+            .into_owned();
+        let answer = answer(
+            &mut command,
+            Keeps {
+                stdout: keeps_output.then_some(ANSWER_LIMIT),
+                stderr: None,
+                stops_children: true,
+            },
+            expired,
+        )
+        .inspect_err(|problem| log::warn!("[system] {program} didn't start: {problem}"))
+        .ok()?;
+        let Some(answer) = answer else {
+            log::warn!("[system] {program} didn't answer in time");
+            return None;
+        };
+        answer.status.success().then_some(answer.stdout)
     }
 
-    fn never_waits(pipe: &ChildStdout) -> bool {
-        let fd = pipe.as_raw_fd();
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0
-    }
-
-    fn take_ready(pipe: &mut ChildStdout, out: &mut Vec<u8>) {
-        let mut buffer = [0; 4096];
-        for _ in 0..ANSWER_LIMIT / buffer.len() {
-            match pipe.read(&mut buffer) {
-                Ok(0) => return,
-                Ok(read) => {
-                    out.extend_from_slice(&buffer[..read.min(ANSWER_LIMIT - out.len())]);
-                }
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(_) => return,
-            }
-        }
-    }
-
-    fn own_id() -> String {
-        desktop_id(std::env::var("FLATPAK_ID").ok().as_deref())
+    fn registered_browser() -> Option<(String, PathBuf)> {
+        let id = desktop_id(std::env::var("FLATPAK_ID").ok().as_deref());
+        let tool = if id == desktop_id(None) {
+            crate::platform::system_probe::browser_settings_tool()?
+        } else {
+            PathBuf::from("xdg-settings")
+        };
+        Some((id, tool))
     }
 
     pub(super) fn set_default() -> bool {
+        let Some((id, tool)) = registered_browser() else {
+            log::warn!(
+                "[system] Check xdg-utils and the active Ardia installation. For a custom registration use the full Exec and MimeType lines in the Linux guide."
+            );
+            return false;
+        };
         let command = xdg_settings_command(
-            &["set", "default-web-browser", &own_id()],
+            &tool,
+            &["set", "default-web-browser", &id],
             &current_desktop(),
         );
-        let set = run(command, false, out_of_time()).is_some();
+        let start = Instant::now();
+        let set = run(command, false, || set_timed_out(start.elapsed())).is_some();
         if !set {
             log::warn!("[system] xdg-settings couldn't set Ardia as the default browser");
         }
@@ -143,11 +119,18 @@ pub mod desktop {
 
     impl SystemCalls for DesktopSystem {
         fn is_default_browser(&self) -> bool {
-            let id = own_id();
-            xdg_settings(&["check", "default-web-browser", &id]).is_some_and(|out| says_yes(&out))
+            let Some((id, tool)) = registered_browser() else {
+                return false;
+            };
+            let command = xdg_settings_command(
+                &tool,
+                &["check", "default-web-browser", &id],
+                &current_desktop(),
+            );
+            ask(command).is_some_and(|out| says_yes(&out))
                 && (!xdg_settings_has_no_backend_for(&current_desktop())
                     || links_open_in(&id, &WEB_SCHEMES.map(desktop_link_handler), |resolver| {
-                        answer(Command::new(resolver))
+                        ask(Command::new(resolver))
                     }))
         }
 
@@ -174,37 +157,92 @@ pub mod desktop {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
     use super::desktop;
 
     #[test]
+    fn a_browser_write_allows_three_mime_repairs_and_still_times_out() {
+        for repairs in 0..=3 {
+            assert!(!desktop::set_timed_out(Duration::from_secs(
+                4 * repairs + 1
+            )));
+        }
+        assert!(!desktop::set_timed_out(Duration::from_millis(21_999)));
+        assert!(desktop::set_timed_out(Duration::from_secs(22)));
+    }
+
+    #[test]
+    fn onboarding_leaves_another_installations_registration_alone() {
+        use crate::system_setup::SystemCalls;
+        use std::os::unix::fs::PermissionsExt;
+
+        let case = "ARDIA_TEST_OTHER_INSTALLATION";
+        if let Some(root) = std::env::var_os(case) {
+            assert!(!desktop::DesktopSystem.is_default_browser());
+            assert!(!desktop::DesktopSystem.set_default_browser());
+            assert!(!std::path::Path::new(&root).join("called").exists());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let tool = root.join("xdg-settings");
+        std::fs::write(
+            &tool,
+            "#!/bin/sh\n: > \"$XDG_DATA_HOME/called\"\necho yes\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(root.join("applications")).unwrap();
+        std::fs::write(root.join("applications/ardia.desktop"), "[Desktop Entry]\nType=Application\nName=Ardia\nExec=/bin/sh %U\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n").unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .env(case, root)
+            .env("PATH", root)
+            .env("XDG_DATA_HOME", root)
+            .env_remove("FLATPAK_ID")
+            .args([
+                "--nocapture",
+                "onboarding_leaves_another_installations_registration_alone",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+    }
+
+    #[test]
     fn xdg_settings_drops_the_desktop_hint_and_browser_only_on_generic_desktops() {
         let removed = |current: &str| -> Vec<String> {
-            desktop::xdg_settings_command(
+            let tool = std::path::Path::new("/prefix/bin/xdg-settings");
+            let command = desktop::xdg_settings_command(
+                tool,
                 &["check", "default-web-browser", "ardia.desktop"],
                 current,
-            )
-            .get_envs()
-            .filter(|(_, value)| value.is_none())
-            .map(|(key, _)| key.to_string_lossy().into_owned())
-            .collect()
+            );
+            assert_eq!(command.get_program(), tool);
+            command
+                .get_envs()
+                .filter(|(_, value)| value.is_none())
+                .map(|(key, _)| key.to_string_lossy().into_owned())
+                .collect()
         };
         assert_eq!(removed("Hyprland"), ["BROWSER", "XDG_CURRENT_DESKTOP"]);
         assert!(removed("ubuntu:GNOME").is_empty());
         assert!(removed("").is_empty());
     }
 
-    struct Holder(libc::pid_t);
+    pub(crate) struct Holder(libc::pid_t);
 
     impl Holder {
-        fn named(text: &str) -> Self {
+        pub(crate) fn named(text: &str) -> Self {
             Self(text.trim().parse().expect("the helper names its child"))
         }
 
-        fn runs(&self) -> bool {
+        pub(crate) fn runs(&self) -> bool {
             crate::posix::read_lossy(format!("/proc/{}/stat", self.0)).is_some_and(|stat| {
                 let (_, state) = stat.rsplit_once(')').unwrap();
                 !state.starts_with(" Z")

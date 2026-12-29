@@ -119,6 +119,7 @@ pub(super) fn start_loading(web: &WKWebView, url: &str) -> Option<Retained<WKNav
 }
 
 fn bind(delegate: &PageDelegate, spec: &PageSpec) {
+    private_lists::bind(spec);
     *delegate.ivars().tab.borrow_mut() = Some(spec.tab.clone());
     *delegate.ivars().sink.borrow_mut() = Some(spec.sink.clone());
     delegate.ivars().generation.set(spec.generation);
@@ -163,8 +164,7 @@ pub fn open(spec: PageSpec) -> Option<NativeViewHandle> {
         delegate.emit(WebKitEvent::Zoom(zoom));
     }
     let plan = FirstLoad {
-        history: history_to_restore(&web, &spec)
-            .filter(|_| spec.history == crate::page::OpeningHistory::Saved),
+        history: history_to_restore(&spec),
         url: spec.url.clone(),
     };
     let ticket = (!plan.url.is_empty()).then(|| {
@@ -236,11 +236,17 @@ impl FirstLoadTarget for OpeningPage {
 
     fn restore(&self, state: &[u8]) -> bool {
         let restored = apply_history(&self.web, state);
-        if restored && let Some(delegate) = delegate_of(&self.tab) {
+        let Some(delegate) = delegate_of(&self.tab).filter(|_| self.owned()) else {
+            return restored;
+        };
+        if restored {
+            private_lists::restored(&self.tab, state);
             delegate.ivars().asked_address.take();
             note_asked(&delegate, Some(committed_url(&self.web)));
             note_restoring(&delegate);
             delegate.emit(WebKitEvent::HistoryRestored(pages_before(&self.tab)));
+        } else {
+            private_lists::fallback(&self.tab, state, delegate.ivars().generation.get());
         }
         restored
     }
@@ -286,7 +292,7 @@ fn note_navigation(outcome: FirstLoadOutcome) {
     }
 }
 
-fn owns_view(tab: &TabId, web: &WKWebView) -> bool {
+pub(super) fn owns_view(tab: &TabId, web: &WKWebView) -> bool {
     PAGES.with(|pages| {
         pages
             .borrow()

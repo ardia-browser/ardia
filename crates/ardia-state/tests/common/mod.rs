@@ -446,6 +446,21 @@ pub fn lost_pages(
             kept.entry(family(tab)).or_default().push(tab);
         }
     }
+    let is_back_in_its_pin = |tab: &Tab| {
+        let Some(split) = before.split_of(tab.id.as_str()) else {
+            return false;
+        };
+        let Some(origin) = split.origins.get(&tab.id) else {
+            return false;
+        };
+        let key = origin.pin_key.as_deref().unwrap_or(tab.id.as_str());
+        after.tabs.values().any(|t| {
+            (t.pin_key() == key || split.contains(t.id.as_str()))
+                && t.profile_id == tab.profile_id
+                && t.url == tab.url
+                && after.in_pinned_container(t.id.as_str())
+        })
+    };
     let page_kept = |tab: &Tab| {
         let window_closed = !after.windows.contains_key(tab.window_id.as_str());
         let at_home = tab.pinned_url.as_ref() == Some(&tab.url);
@@ -462,6 +477,7 @@ pub fn lost_pages(
             });
         still_open
             || listed_with_it
+            || is_back_in_its_pin(tab)
             || kept.get(&family(tab)).is_some_and(|copies| {
                 copies.iter().any(|copy| {
                     let same_home = at_home
@@ -529,8 +545,9 @@ fn check_keys(state: &BrowserState) {
             .filter_map(|(.., home)| home.as_ref())
             .collect();
         let one_pin = pinned == holders.len() && windows.len() == holders.len() && homes.len() < 2;
+        let one_folder_each = key.0 != "group" || windows.len() == holders.len();
         assert!(
-            one_pin || (shares_tabs && pinned == 0),
+            one_pin || (shares_tabs && pinned == 0 && one_folder_each),
             "different entries share a key: {key:?}, {holders:?}"
         );
     }

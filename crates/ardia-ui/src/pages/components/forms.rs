@@ -1,5 +1,5 @@
 use super::*;
-use crate::primitives::a11y::{Accessible, Role};
+use crate::primitives::a11y::{Accessible, Role, Scale};
 use crate::primitives::controls::{
     Checkbox, PopUp, RadioLook, ReadOnlyFace, ReadOnlyText, Segmented, Select, Slider, Toggle,
     ToggleLook, field_metrics, pop_up_metrics, radio, read_only_field, search_field_box,
@@ -241,11 +241,14 @@ impl Gallery {
                     .into_iter()
                     .enumerate()
                     .map(|(i, label)| {
-                        let button =
-                            PopUp::new(("gallery-popup", i), choices[self.form.selections[i]], p)
-                                .label(label)
-                                .native(i == 1)
-                                .widest_of(choices.into_iter().map(SharedString::from).collect());
+                        let button = PopUp::new(
+                            ("gallery-popup", i),
+                            label,
+                            choices[self.form.selections[i]],
+                            p,
+                        )
+                        .native(i == 1)
+                        .widest_of(choices.into_iter().map(SharedString::from).collect());
                         let notes = [
                             "Follow the system setting",
                             "Use it on every site",
@@ -270,17 +273,20 @@ impl Gallery {
             )
             .child(sample(
                 "Disabled",
-                PopUp::new("gallery-popup-disabled", "Never", p)
-                    .label("Disabled standard")
+                PopUp::new("gallery-popup-disabled", "Disabled standard", "Never", p)
                     .disabled(true),
                 p,
             ))
             .child(sample(
                 "Disabled inline",
-                PopUp::new("gallery-popup-disabled-native", "Never", p)
-                    .label("Disabled inline")
-                    .native(true)
-                    .disabled(true),
+                PopUp::new(
+                    "gallery-popup-disabled-native",
+                    "Disabled inline",
+                    "Never",
+                    p,
+                )
+                .native(true)
+                .disabled(true),
                 p,
             ));
         group(
@@ -297,9 +303,9 @@ impl Gallery {
             .enumerate()
             .map(|(i, label)| {
                 let fraction = self.form.levels[i];
-                let value = format!("{:.0}%", fraction * 100.);
+                let value = Scale::PERCENT.shown(fraction);
                 let slider = Slider::new(format!("gallery-slider-{i}"), fraction, p)
-                    .keyboard(label, value.clone())
+                    .keyboard(label, Scale::PERCENT)
                     .on_change(cx.processor(move |this, next, _, cx| {
                         this.form.levels[i] = next;
                         cx.notify();

@@ -194,26 +194,38 @@ pub(super) fn decide_navigation(
         }
         return;
     }
-    note_history_step(delegate, action);
-    let step = note_question(delegate, action);
-    let bound = delegate.ivars().tab.borrow().is_some();
-    if let Some(url) = main_frame_url(action)
-        && parks_until_adopted(&url, bound)
-    {
-        delegate
-            .ivars()
-            .held_decisions
-            .borrow_mut()
-            .push(HeldDecision {
-                action: action.retain(),
-                preferences: preferences.retain(),
-                handler: Some(handler.copy()),
-            });
-        return;
+    let url = main_frame_url(action);
+    let steps = unsafe { action.navigationType() } == WKNavigationType::BackForward;
+    if steps && url.is_some() && strays_from_shown(delegate, web) {
+        handler.call((WKNavigationActionPolicy::Cancel, NonNull::from(preferences)));
+        return queue_delegate_step(delegate, Step::RepeatLost);
     }
+    let step = if steps {
+        note_history_step(delegate, action)
+    } else {
+        if url.is_some() {
+            delegate.ivars().lost_step.borrow_mut().ended();
+        }
+        None
+    };
+    let bound = delegate.ivars().tab.borrow().is_some();
+    let url = match url {
+        Some(url) if parks_until_adopted(&url, bound) => {
+            delegate
+                .ivars()
+                .held_decisions
+                .borrow_mut()
+                .push(HeldDecision {
+                    action: action.retain(),
+                    preferences: preferences.retain(),
+                    handler: Some(handler.copy()),
+                });
+            return;
+        }
+        other => other,
+    };
     let policy = delegate.policy_for(web, action, preferences);
-    let Some(url) = main_frame_url(action).filter(|_| policy == WKNavigationActionPolicy::Allow)
-    else {
+    let Some(url) = url.filter(|_| policy == WKNavigationActionPolicy::Allow) else {
         handler.call((policy, NonNull::from(preferences)));
         return;
     };
@@ -239,11 +251,14 @@ pub(super) fn decide_navigation(
         delegate.ivars().site_data_navigation.take();
     }
     let allow_now = !waits_for_rules(&url) || sent_by_browser(delegate, &url);
+    let reloads = unsafe { action.navigationType() } == WKNavigationType::Reload;
+    let stays = moves_within_page(&url, current.as_deref(), reloads, sends(action));
     let settle = settle_page_decision(
         PageDecision {
             web: Weak::from_retained(&web.retain()),
             preferences: preferences.retain(),
             profile,
+            loads: !steps && !stays,
             url,
             current,
             owner,
@@ -265,6 +280,7 @@ struct PageDecision {
     url: String,
     current: Option<String>,
     owner: Option<crate::site_gate::Owner>,
+    loads: bool,
     step: Option<Retained<WKNavigation>>,
 }
 
@@ -284,6 +300,7 @@ fn settle_page_decision(
             url,
             current,
             owner,
+            loads,
             step,
             ..
         } = decision;
@@ -293,6 +310,9 @@ fn settle_page_decision(
         let shown = web.clone();
         let decided: Box<dyn FnOnce()> = Box::new(move || {
             let proceed: crate::site_gate::Proceed = Box::new(move || {
+                if loads && let Some(delegate) = page_delegate(&shown) {
+                    delegate.track_stop(StoppedLoad::allowed);
+                }
                 answer.give(WKNavigationActionPolicy::Allow);
                 note_allowed(&shown, step.as_deref());
             });
@@ -495,7 +515,7 @@ pub fn still_loading(web: &WKWebView) -> bool {
 }
 
 fn listed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
-    unsafe { web.backForwardList().currentItem().map(|item| item.URL()) }
+    shown_entry(web).map(|item| unsafe { item.URL() })
 }
 
 fn committed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
@@ -550,8 +570,8 @@ pub(super) fn snapshot(web: &WKWebView) -> WebKitNavigation {
             url: current_url(web),
             committed_url: committed_url(web),
             title: web.title().map(|t| t.to_string()).unwrap_or_default(),
-            can_go_back: web.canGoBack(),
-            can_go_forward: web.canGoForward(),
+            can_go_back: can_go_back(web),
+            can_go_forward: can_go_forward(web),
             loading: still_loading(web),
             theme_color: theme_hex(web),
         }

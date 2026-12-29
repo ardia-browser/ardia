@@ -78,6 +78,14 @@ pub fn clear_browsing_data(
     done(true);
 }
 
+pub const HAS_STORES: bool = false;
+
+pub fn remove_stores(profiles: Vec<String>) -> futures::channel::oneshot::Receiver<Vec<String>> {
+    let (done, left) = futures::channel::oneshot::channel();
+    let _ = (profiles, done.send(Vec::new()));
+    left
+}
+
 pub fn view(tab: &TabId) -> Option<NativeViewHandle> {
     let _ = tab;
     None
@@ -140,6 +148,10 @@ pub fn document_count(tab: &TabId) -> i32 {
 pub fn committed_document(tab: &TabId) -> Option<(i32, String)> {
     let _ = tab;
     None
+}
+
+pub fn prepare_sleep(_: &TabId, _: &str) -> bool {
+    false
 }
 
 pub fn close(tab: &TabId) {

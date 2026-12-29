@@ -68,8 +68,8 @@ resolved, and destructured aliases and computed names in these scripts are not g
 
 **Rust in `crates/` (the GPUI port), by pattern**, outside `tests/` folders and `tests.rs` files: per file, a count of
 WebKit script message handlers (`method(userContentController:didReceiveScriptMessage:…)` or the same selector in
-`sel!(…)`), of URL scheme handlers (`webView:startURLSchemeTask:`) and of `ExternalPaths`/`ExternalItems` (files, links
-and text dropped or pasted from another app); a row per `impl Adapter for <Type>` sync adapter; and per area, a count
+`sel!(…)`), of URL scheme handlers (`webView:startURLSchemeTask:`) and of `ExternalPaths`/`ExternalItems` and
+`.on_dropped_files`/`.on_dropped_links`/`.on_dropped_items` (files, links and text dropped or pasted from another app); a row per `impl Adapter for <Type>` sync adapter; and per area, a count
 of the control socket's `MethodSpec` entries in `control_protocol.rs` and its `SocketMethod` table
 entries in `control_ops/` (by the area before the first dot of the method name). Other Rust entry points (plugin channel
 methods, page message kinds inside a handler, Apple Events) need a hand-kept row.
@@ -109,7 +109,7 @@ plaintext. None of these types implements `Serialize`, so putting one in a paylo
 | Type | Holds |
 | --- | --- |
 | `SecretValue` (`crates/ardia-engine/src/services.rs`) | The engine's answer to a secret call, such as a revealed password. Its text is wiped when it is dropped. `expose` and deref give the plain JSON value, which can be serialized, so keep that inside the call that needs it |
-| `Secret` (`crates/ardia-ui/src/settings/data.rs`) | A password or card number on its way from a Settings field |
+| `Secret` (`crates/ardia-ui/src/settings/data/secret.rs`) | A password or card number on its way from a Settings field |
 | `PhraseText` (`crates/ardia-ui/src/sync_api.rs`) | The recovery phrase in the sync sheets |
 | `SyncKeys` (`crates/ardia-mobile-sync/src/keys.rs`) | Sync keys |
 | `Zeroizing<String>` | Plaintext in transit, wiped when it is dropped. Its `Debug` **does** print the text, so a struct with such a field writes its own `Debug`, as `ImportedCard` and `Cookie` do in `crates/ardia-import-readers` |

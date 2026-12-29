@@ -75,8 +75,8 @@ use changes::{push_unique, push_unique_tracked};
 pub use group_moves::can_move_group;
 pub use new_tab_command::NewTabSource;
 pub use pin_homes::{
-    away_from_home, keeps_last_page, left_home, left_pinned_page, reopens_at_pinned_url,
-    same_address,
+    address_form, away_from_home, keeps_last_page, left_home, left_pinned_page,
+    reopens_at_pinned_url, same_address,
 };
 use shown_counts::shown_change_counts;
 use top_app_mirror::WindowRestore;
@@ -120,6 +120,7 @@ pub struct Outcome {
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
     pub reopened_tabs: Vec<(TabId, TabId)>,
+    pub kept_pages: HashMap<String, String>,
     pub layout: Option<crate::saved_layout::RestoredLayout>,
 }
 
@@ -561,6 +562,11 @@ impl<'a> Tx<'a> {
                     w.auto_hide_tabs = Some(!hidden)
                 })
                 .map(|_| ())
+            }
+            Action::SetAutoHideTabs { hides } => {
+                self.update_settings(&SettingsPatch::new().set("autoHideTabs", hides), false);
+                self.drop_window_overrides(true, false);
+                Ok(())
             }
             Action::SetLastTabKeepsWindow { keeps } => {
                 self.s.last_tab_keeps_window = keeps;
@@ -1115,6 +1121,7 @@ impl BrowserState {
         tx.settle_groups();
         tx.settle_windows();
         tx.window_restore = restore;
+        tx.part_pages_of_ended_splits(prev);
         tx.settle_pins(prev, moved);
         tx.pages_into_splits(prev);
         tx.mirror_tabs(prev);

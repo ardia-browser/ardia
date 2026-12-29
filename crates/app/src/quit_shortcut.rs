@@ -51,13 +51,16 @@ impl QuitPresses {
         });
     }
 
-    fn shown(&mut self, window: &WindowId, toasts: &[u64], now: Instant) {
-        if let Some(hint) = &mut self.hint
-            && hint.window == *window
-            && toasts.contains(&hint.toast)
-        {
-            hint.shown_until.get_or_insert(now + SECOND_PRESS);
+    fn shown(&mut self, window: &WindowId, toasts: &[u64], now: Instant) -> bool {
+        let Some(hint) = &mut self.hint else {
+            return false;
+        };
+        let first =
+            hint.shown_until.is_none() && hint.window == *window && toasts.contains(&hint.toast);
+        if first {
+            hint.shown_until = Some(now + SECOND_PRESS);
         }
+        first
     }
 }
 
@@ -80,7 +83,9 @@ impl AppCoordinator {
 
     pub(crate) fn note_quit_hint_shown(&self, window: &WindowId, toasts: &[u64]) {
         let now = self.clock_now();
-        self.quit_presses.lock().shown(window, toasts, now);
+        if self.quit_presses.lock().shown(window, toasts, now) {
+            telemetry::counts::count("quit_shortcut_hints_shown");
+        }
     }
 
     pub(crate) fn withdraw_quit_hint(&self) -> LastHint {
@@ -129,9 +134,8 @@ impl AppCoordinator {
             .dispatch_quietly(Action::PushToast { window, toast })
             .is_none()
         {
-            return self.request_quit_from_user();
+            self.request_quit_from_user();
         }
-        telemetry::counts::count("quit_shortcut_hints_shown");
     }
 }
 
@@ -228,7 +232,10 @@ mod tests {
         ] {
             let mut presses = QuitPresses::default();
             presses.push(WindowId::from("w"), 7);
-            presses.shown(&WindowId::from(window), &toasts, now);
+            let window_id = WindowId::from(window);
+            let first = presses.shown(&window_id, &toasts, now);
+            assert_eq!(first, state == LastHint::Showing, "{window} {toasts:?}");
+            assert!(!presses.shown(&window_id, &toasts, now), "counted once");
             let hint = presses.hint.expect("a hint");
             assert_eq!(hint.state(now, true), state, "{window} {toasts:?}");
         }

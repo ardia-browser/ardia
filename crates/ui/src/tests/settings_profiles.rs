@@ -1505,6 +1505,53 @@ fn spaces_conversion_requires_confirmation_in_both_directions(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn sync_round_trip_invalidates_an_open_spaces_confirmation(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let (handle, _) = open_settings(&browser.host, cx, false, None);
+    browser.host.set_confirm_answer(true);
+    handle
+        .update(cx, |view, window, cx| {
+            let patch = |enabled: bool| SettingsPatch::new().set("spacesEnabled", enabled);
+            view.handle(
+                crate::msg::Msg::Store(crate::settings::panes::update_settings(patch(true))),
+                window,
+                cx,
+            );
+            for enabled in [true, false] {
+                browser.host.dispatch(Action::UpdateSettings {
+                    patch: patch(enabled),
+                    from_sync: true,
+                });
+            }
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(
+        browser
+            .host
+            .take_calls()
+            .iter()
+            .any(|c| matches!(c, HostCall::Confirm { .. }))
+    );
+    assert!(!browser.state().settings.spaces_enabled);
+}
+
+#[gpui::test]
+fn back_restores_the_profile_for_reset(cx: &mut TestAppContext) {
+    let (browser, studio, handle, mut v) = studio_settings(cx);
+    click(&mut v, "settings-pane:General");
+    click(&mut v, "settings-pane:Profiles");
+    let home = browser.state().profile_order[0].clone();
+    click(&mut v, &format!("profile-pill:{home}"));
+    for _ in 0..2 {
+        send_settings_command(cx, handle, "settings:back");
+    }
+    browser.host.set_confirm_answer(true);
+    send_settings_command(cx, handle, "settings:resetIdentity");
+    assert_eq!(clears(&browser.host), [(studio, None)]);
+}
+
+#[gpui::test]
 fn manage_an_unused_profile_without_attaching_a_space(cx: &mut TestAppContext) {
     let (browser, _, handle, mut v) = studio_settings(cx);
     let host = &browser.host;
@@ -1514,6 +1561,14 @@ fn manage_an_unused_profile_without_attaching_a_space(cx: &mut TestAppContext) {
     let state = browser.state();
     let owner = state.persisted.unassigned_profiles.keys().next().unwrap();
     click(&mut v, &format!("profile-pill:{owner}"));
+    send_settings_command(cx, handle, "clearBrowsingData");
+    assert!(
+        !browser
+            .state()
+            .tabs
+            .values()
+            .any(|tab| tab.url == "ardia://history")
+    );
     send_settings_command(cx, handle, "settings:renameIdentity");
     cx.simulate_input(handle.into(), "Music");
     click(&mut v, "rename-save");

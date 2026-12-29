@@ -45,7 +45,8 @@ pub(super) fn unassigned(
         let count = rows.len();
         let kept: Vec<_> = rows
             .into_iter()
-            .filter_map(|row| serde_json::from_value(row).ok())
+            .filter_map(|row| serde_json::from_value::<crate::profiles::Container>(row).ok())
+            .filter(|c| c.id.is_usable())
             .collect();
         *discarded += count - kept.len();
         unused.insert(key, kept);

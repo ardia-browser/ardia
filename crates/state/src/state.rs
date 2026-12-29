@@ -63,6 +63,7 @@ pub struct BrowserState {
     pub closed: Arc<ClosedLists>,
     pub settings: Arc<Settings>,
     pub settings_meta: Arc<SettingsMeta>,
+    pub spaces_generation: u64,
     pub last_profile_id: Option<ProfileId>,
     pub downloads: Arc<DownloadList>,
     pub history: Arc<HistoryMap>,

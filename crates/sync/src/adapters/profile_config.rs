@@ -347,11 +347,38 @@ pub(crate) fn legacy_groups(
                 .map(|l| l.sync_id.as_str())
                 .or_else(|| independent_id(key).then_some(key))
             {
-                owners.insert(link.sync_id.clone(), target.to_owned());
+                let base = scope.base_value(&format!("{PREFIX}{}", link.sync_id));
+                if !owners.contains_key(&link.sync_id)
+                    || base
+                        .as_ref()
+                        .and_then(owner_of)
+                        .is_some_and(|old| old != target)
+                {
+                    owners.insert(link.sync_id.clone(), target.to_owned());
+                }
             }
         }
     }
     Some(owners)
+}
+
+pub(crate) fn apply_legacy_link(host: &SyncHost, doc: &SyncDoc, id: &str, owner: &str) -> bool {
+    let state = host.state();
+    let linked = |key| crate::links::linked_profile_id(doc, &state, key);
+    let (Some(profile), Some(with)) = (linked(id), linked(owner)) else {
+        return true;
+    };
+    let key = state.profiles[&profile].data_key();
+    let change = if profile == with {
+        key != profile.as_str() && state.profiles.get(key).is_some_and(|p| p.data_id.is_none())
+    } else {
+        key != state.profiles[&with].data_key()
+    };
+    !change
+        || (!state.settings.spaces_enabled
+            && host
+                .dispatch_started_by_sync(Action::ShareProfileData { profile, with })
+                .is_ok())
 }
 
 pub struct SharedDataAdapter {
@@ -436,19 +463,18 @@ impl Adapter for SharedDataAdapter {
             return true;
         }
         let doc = self.cx.doc.lock().clone();
-        let host = &self.cx.host;
-        let state = host.state();
         for key in changed {
-            if let Some(owner) = visible.get(key).and_then(|v| v["o"].as_str())
-                && let Some(profile) =
-                    crate::links::linked_profile_id(&doc, &state, record_id(SHARE, key))
-                && let Some(with) = crate::links::linked_profile_id(&doc, &state, owner)
-                && state.profiles[&profile].data_key() != state.profiles[&with].data_key()
-                && (records.held()
-                    || host
-                        .dispatch_started_by_sync(Action::ShareProfileData { profile, with })
-                        .is_err())
-            {
+            let id = record_id(SHARE, key);
+            let owner = match visible.get(key) {
+                Some(row) => {
+                    let Some(owner) = row["o"].as_str() else {
+                        continue;
+                    };
+                    owner
+                }
+                None => id,
+            };
+            if records.held() || !apply_legacy_link(&self.cx.host, &doc, id, owner) {
                 records.defer(key);
             }
         }

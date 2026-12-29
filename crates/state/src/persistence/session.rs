@@ -244,7 +244,7 @@ pub(super) fn object(doc: &mut Map<String, Value>, key: &str) -> Fields {
 }
 
 pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (SessionData, usize) {
-    if doc.get("version").and_then(Value::as_u64) == Some(super::spaces::VERSION) {
+    if version_field(doc.get("version")) == Some(super::spaces::VERSION) {
         super::spaces::unpack(&mut doc);
     }
     let shape = listed_rows(&mut doc);

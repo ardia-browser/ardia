@@ -527,6 +527,12 @@ impl Tx<'_> {
         id: &ProfileId,
         with: &ProfileId,
     ) -> Result<(), ActionError> {
+        if id == with
+            && !self.s.settings.spaces_enabled
+            && crate::sync_writes::sharing_started_by_sync()
+        {
+            return self.bind_profile(id, id.as_str());
+        }
         let owner = crate::profile_circles::data_of(self.s, with)
             .ok_or_else(|| ActionError::NoProfile(with.to_string()))?
             .to_owned();

@@ -969,24 +969,46 @@ fn restoring_an_older_session_cannot_publish_an_old_spaces_setting() {
     assert!(!b.store.snapshot().settings.spaces_enabled);
 }
 
-#[test]
-fn disabling_spaces_publishes_the_last_move_to_offline_and_new_devices() {
-    let (folder, a, b, c) = (tmp(), mac("owner"), mac("offline"), mac("fresh"));
-    let (_, side, _, ss) = shared_import(&a, folder.path());
-    let home = sync_id(&a, &default_profile()).unwrap();
-    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+fn move_projects_before_sync(a: &Mac, b: &Mac, folder: &Path) -> (ProfileId, String, String) {
+    let (_, side, _, ss) = shared_import(a, folder);
+    let home = sync_id(a, &default_profile()).unwrap();
+    update_settings(a, SettingsPatch::new().set("spacesEnabled", true));
     a.cycles(3);
-    let path = folder.path().to_str().unwrap();
-    join(&b, path, &a.words());
+    join(b, folder.to_str().unwrap(), &a.words());
     let imported = b.engine.add_remote_profile(&ss).unwrap();
     b.cycles(3);
+    assert_ne!(b.store.snapshot().engine_profile(&imported), "");
     act(
-        &a,
+        a,
         Action::MoveSpace(
             side,
             state::profile_circles::Destination::Existing(default_profile()),
         ),
     );
+    (imported, ss, home)
+}
+
+#[test]
+fn disabling_spaces_preserves_a_move_just_pulled_from_another_device() {
+    let (folder, a, b) = (tmp(), mac("owner"), mac("offline"));
+    let (imported, ss, home) = move_projects_before_sync(&a, &b, folder.path());
+    a.cycles(2);
+    update_settings(&b, SettingsPatch::new().set("spacesEnabled", false));
+    b.cycles(3);
+    assert_eq!(
+        b.engine.inner.lock().scopes[APP_SCOPE].records[&format!("share:{ss}")].v["o"],
+        home
+    );
+    assert_eq!(b.store.snapshot().engine_profile(&imported), "");
+    a.cycles(2);
+    assert!(!a.store.snapshot().settings.spaces_enabled);
+}
+
+#[test]
+fn disabling_spaces_publishes_the_last_move_to_offline_and_new_devices() {
+    let (folder, a, b, c) = (tmp(), mac("owner"), mac("offline"), mac("fresh"));
+    let (imported, ss, home) = move_projects_before_sync(&a, &b, folder.path());
+    let path = folder.path().to_str().unwrap();
     update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
     a.cycles(3);
     assert_eq!(
@@ -1108,6 +1130,41 @@ fn disabling_without_importing_the_spaces_restores_links_and_independent_data() 
         a.engine.inner.lock().scopes[APP_SCOPE].records[&format!("share:{ss}")].v["o"],
         home
     );
+}
+
+#[test]
+fn converting_a_split_preserves_independent_data_on_existing_and_fresh_devices() {
+    let (folder, a, b, fresh) = (tmp(), mac("owner"), mac("offline"), mac("fresh"));
+    let (_, side, ws, ss) = shared_import(&a, folder.path());
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+    a.cycles(3);
+    let path = folder.path().to_str().unwrap();
+    join(&b, path, &a.words());
+    let imported = b.engine.add_remote_profile(&ss).unwrap();
+    b.cycles(3);
+    let original = links_to(&b, &ws)[0].clone();
+    assert_eq!(b.store.snapshot().engine_profile(&imported), original);
+    act(
+        &a,
+        Action::MoveSpace(
+            side.clone(),
+            state::profile_circles::Destination::New("School".into()),
+        ),
+    );
+    bookmarks(&a, &side, true);
+    a.cycles(2);
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
+    a.cycles(3);
+    join(&fresh, path, &a.words());
+    let new = fresh.engine.add_remote_profile(&ss).unwrap();
+    for (m, id) in [(&b, imported), (&fresh, new)] {
+        m.cycles(2);
+        assert_ne!(m.store.snapshot().engine_profile(&id), original);
+        bookmarks(m, &id, false);
+        m.cycles(2);
+        let state = m.store.snapshot();
+        assert!(state.bookmarks_of(&id).unwrap().find_url(SCHOOL).is_some());
+    }
 }
 
 #[test]

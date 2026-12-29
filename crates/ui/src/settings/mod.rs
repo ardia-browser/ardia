@@ -531,21 +531,15 @@ impl SettingsWindowView {
             Some(profile) => current_profile.as_ref() != Some(profile),
             None => false,
         };
-        self.identity = None;
         let place_changed = destination.pane != self.pane || destination.detail != self.sub.detail;
         if place_changed || profile_changed {
             if destination.pane == Pane::General && self.pane != Pane::General {
                 self.host.sync_command(crate::host::SyncCommand::Refresh);
             }
             self.save_new_tab_edit();
-            self.history.visit(
-                Place {
-                    pane: self.pane,
-                    profile: current_profile,
-                    detail: self.sub.detail.take(),
-                },
-                self.scroll.offset(),
-            );
+            self.history
+                .visit(self.current_place(), self.scroll.offset());
+            self.sub.detail = None;
             if let Some(profile) = destination.profile {
                 self.profile = Some(profile);
             }
@@ -561,6 +555,7 @@ impl SettingsWindowView {
             self.sub.sheet = None;
             self.menu = None;
         }
+        self.identity = None;
         if let Some(row) = destination.reveal {
             self.reveal(row, cx);
         }
@@ -670,20 +665,24 @@ impl SettingsWindowView {
         }
     }
 
+    fn current_place(&self) -> Place {
+        Place {
+            pane: self.pane,
+            profile: panes::selected_profile(self),
+            identity: self.identity.clone(),
+            detail: self.sub.detail.clone(),
+        }
+    }
+
     pub fn go_to(&mut self, pane: Pane, cx: &mut Context<Self>) {
         if pane == Pane::General && self.pane != Pane::General {
             self.host.sync_command(crate::host::SyncCommand::Refresh);
         }
         if pane != self.pane || self.sub.detail.is_some() {
             self.save_new_tab_edit();
-            self.history.visit(
-                Place {
-                    pane: self.pane,
-                    profile: panes::selected_profile(self),
-                    detail: self.sub.detail.take(),
-                },
-                self.scroll.offset(),
-            );
+            self.history
+                .visit(self.current_place(), self.scroll.offset());
+            self.sub.detail = None;
             self.sub.sheet = None;
             self.menu = None;
             self.scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -697,11 +696,7 @@ impl SettingsWindowView {
     }
 
     fn step_history(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let current = Place {
-            pane: self.pane,
-            profile: panes::selected_profile(self),
-            detail: self.sub.detail.clone(),
-        };
+        let current = self.current_place();
         let offset = self.scroll.offset();
         let target = if back {
             self.history.back(current, offset)
@@ -713,6 +708,7 @@ impl SettingsWindowView {
                 Place {
                     pane,
                     profile,
+                    identity,
                     detail,
                 },
             scroll,
@@ -726,6 +722,7 @@ impl SettingsWindowView {
             } else {
                 pane
             };
+            self.identity = identity;
             if let Some(profile) = profile.filter(|id| self.state.profile(id.as_str()).is_some()) {
                 self.profile = Some(profile);
             }
@@ -766,14 +763,8 @@ impl SettingsWindowView {
         if detail == self.sub.detail {
             return;
         }
-        self.history.visit(
-            Place {
-                pane: self.pane,
-                profile: panes::selected_profile(self),
-                detail: self.sub.detail.take(),
-            },
-            self.scroll.offset(),
-        );
+        self.history
+            .visit(self.current_place(), self.scroll.offset());
         self.sub.detail = detail;
         self.menu = None;
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -2746,6 +2737,7 @@ struct PaneHistory {
 #[derive(Clone, Debug)]
 struct Place {
     pane: Pane,
+    identity: Option<String>,
     profile: Option<state::ProfileId>,
     detail: Option<subpages::Detail>,
 }

@@ -12,7 +12,7 @@ impl SettingsWindowView {
         if state.settings.spaces_enabled == enabled {
             return;
         }
-        let revision = state.settings_meta.choice_revision("spacesEnabled");
+        let generation = state.spaces_generation;
         let (title, message, confirm) = if enabled {
             (
                 "Enable Spaces?",
@@ -40,7 +40,7 @@ impl SettingsWindowView {
             if answer.await.unwrap_or(false) {
                 let current = host.store().snapshot();
                 if current.settings.spaces_enabled != enabled
-                    && current.settings_meta.choice_revision("spacesEnabled") == revision
+                    && current.spaces_generation == generation
                 {
                     host.dispatch(panes::update_settings(
                         state::settings::SettingsPatch::new().set("spacesEnabled", enabled),

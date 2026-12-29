@@ -392,6 +392,7 @@ impl Tx<'_> {
             let toggled = settings.spaces_enabled != self.s.settings.spaces_enabled;
             self.s.settings = Arc::new(settings);
             if toggled {
+                self.s.spaces_generation += 1;
                 self.prepare_spaces();
             }
             self.s.settings_meta = Arc::new(meta);

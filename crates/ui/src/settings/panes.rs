@@ -3190,12 +3190,15 @@ fn inline_row(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
         }
         Control::Button(label, action) => {
             let destructive = matches!(action, Act::DeleteProfile);
-            let disabled = destructive
-                && (view.state.profile_order.len() <= 1
-                    || (view.state.settings.spaces_enabled
-                        && selected_profile(view).is_some_and(|id| {
-                            !state::profile_circles::can_delete_space(&view.state, &id)
-                        })));
+            let disabled = match action {
+                Act::DeleteProfile if settings.spaces_enabled => selected_profile(view)
+                    .is_none_or(|id| !state::profile_circles::can_delete_space(&view.state, &id)),
+                Act::DeleteProfile => view.state.profile_order.len() <= 1,
+                Act::Command("clearBrowsingData") if settings.spaces_enabled => {
+                    view.clear_data_target(&view.state).is_none()
+                }
+                _ => false,
+            };
             let button = div()
                 .debug_selector(move || format!("button:{}", row.id))
                 .child(

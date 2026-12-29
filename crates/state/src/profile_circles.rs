@@ -343,6 +343,15 @@ mod tests {
         assert_eq!(saved["profiles"]["work"]["name"], "Unnamed Profile 2");
         assert_eq!(saved["spaces"]["side"]["dataId"], "work");
         assert_eq!(saved["spaces"]["side"]["name"], "Side");
+        let mut decimal = saved.clone();
+        decimal["version"] = 13.0.into();
+        let bytes = decimal.to_string();
+        assert!(crate::persistence::session::usable_session(bytes.as_bytes()).is_ok());
+        let (loaded, _) = crate::persistence::session::session_from_doc(
+            decimal.as_object().unwrap().clone(),
+            Default::default(),
+        );
+        assert_eq!(loaded.profiles[&side].data_key(), work.as_str());
         let mut broken = saved.clone();
         broken["spaces"]["side"]["dataId"] = "missing".into();
         assert_eq!(
@@ -395,7 +404,7 @@ mod tests {
         data.extra.insert(
             "unassignedProfiles".into(),
             json!({
-                "school": [{"id":"good"}, {"name":"missing id"}],
+                "school": [{"id":"good"}, {"name":"missing id"}, {"id":""}, {"id":"bad\n"}],
                 "bad": 42, "../unsafe": []
             }),
         );
@@ -403,7 +412,7 @@ mod tests {
         let kept = &state.persisted.unassigned_profiles["school"];
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id.as_str(), "good");
-        assert_eq!(discarded, 3);
+        assert_eq!(discarded, 5);
     }
 
     #[test]

@@ -13,15 +13,27 @@ pub(super) fn matching_main(state: &BrowserState, profile: Option<&ProfileId>) -
 }
 
 impl SettingsWindowView {
+    pub(super) fn clear_data_target(&self, state: &BrowserState) -> Option<ProfileId> {
+        if self.pane != super::Pane::Profiles {
+            return super::panes::selected_profile(self);
+        }
+        if !state.settings.spaces_enabled {
+            return None;
+        }
+        let owner = self.selected_identity()?;
+        state::profile_circles::representative(state, &owner)
+    }
+
     pub(super) fn pass_on(&self, id: &str, cx: &mut Context<Self>) {
         if id != "clearBrowsingData" || !self.state.settings.spaces_enabled {
             crate::window::app_shortcuts::pass_on(&self.host, UtilityWindowKind::Settings, id, cx);
             return;
         }
-        let Some(profile) = super::panes::selected_profile(self) else {
+        let state = self.host.store().snapshot();
+        let Some(profile) = self.clear_data_target(&state) else {
             return;
         };
-        let main = matching_main(&self.host.store().snapshot(), Some(&profile));
+        let main = matching_main(&state, Some(&profile));
         if let Some(handle) = main.and_then(|main| WindowRegistry::get(&main, cx)) {
             let _ = handle.update(cx, |view, window, cx| {
                 view.run_command(id, window, cx);

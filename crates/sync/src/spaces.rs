@@ -144,7 +144,7 @@ impl SyncFolder {
         &self,
         remote: u64,
         groups: IndexMap<String, String>,
-    ) -> Result<LegacyLinks, TransportError> {
+    ) -> Result<IndexMap<String, String>, TransportError> {
         let mut representatives = std::collections::HashMap::new();
         let mut targets = IndexMap::new();
         for (id, owner) in &groups {
@@ -158,7 +158,7 @@ impl SyncFolder {
             }
             targets.insert(id.clone(), rep.clone());
         }
-        Ok(LegacyLinks::Publish(targets))
+        Ok(targets)
     }
 
     fn convert_scopes(&self, revision: u64, scopes: &Scopes) -> Result<(), TransportError> {
@@ -271,7 +271,14 @@ impl SyncEngine {
             target.revision = remote.checked_add(1).ok_or_else(incomplete)?;
             vault.convert_scopes(target.revision, &inner.scopes)?;
             if let Some(groups) = groups {
-                links = vault.restore_profiles(remote, groups)?;
+                let targets = vault.restore_profiles(remote, groups)?;
+                let doc = inner.doc.lock().clone();
+                for (id, owner) in &targets {
+                    if !adapters::profile_config::apply_legacy_link(&self.host, &doc, id, owner) {
+                        return Err(incomplete());
+                    }
+                }
+                links = LegacyLinks::Publish(targets);
             }
         }
         let revision = target.revision;

@@ -181,7 +181,7 @@ impl AppCoordinator {
                 == Some(&note);
             let (done, cleared) = oneshot::channel();
             if valid {
-                app.clear_loaded_data(owner, request, done, Some((note.data, id)));
+                app.clear_loaded_data(owner, request, done, Some((note, id)));
             }
             drop(app);
             let ok = valid && cleared.await.unwrap_or(false);
@@ -229,10 +229,13 @@ impl AppCoordinator {
         profile: ProfileId,
         request: ClearBrowsingData,
         answer: oneshot::Sender<bool>,
-        unused: Option<(String, engine::EngineProfileId)>,
+        unused: Option<(
+            state::profiles::ProfileDataToDelete,
+            engine::EngineProfileId,
+        )>,
     ) {
-        let (carry_profile, id) = match unused {
-            Some((key, id)) => (key, Some(id)),
+        let (carry_profile, id) = match &unused {
+            Some((note, id)) => (note.data.clone(), Some(*id)),
             None => (
                 self.store().snapshot().engine_profile(&profile),
                 self.engine_profile(&profile),
@@ -288,6 +291,15 @@ impl AppCoordinator {
                 Some(settled) => settled.await,
                 None => true,
             };
+            if let Some((note, _)) = unused
+                && me
+                    .upgrade()
+                    .and_then(|app| app.store().snapshot().unused_profile_data(profile.as_str()))
+                    != Some(note)
+            {
+                let _ = answer.send(false);
+                return;
+            }
             if let Some(me) = me.upgrade() {
                 me.forget_download_addresses(&profile, &carry_profile, &request, None);
             }

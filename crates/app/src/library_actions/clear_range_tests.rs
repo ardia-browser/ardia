@@ -722,3 +722,58 @@ fn a_space_move_during_a_clear_cannot_erase_the_destination_history() {
     assert_eq!(world.visits(NOT_IN_ENGINE), Some(vec![10, 30]));
     assert_eq!(store.snapshot().persisted.data_to_delete[0].data, "");
 }
+
+#[test]
+fn attaching_a_space_while_waiting_for_a_write_cancels_the_reset() {
+    use crate::webkit::site_data::{claim_write, clear_epoch};
+    use state::{Action, ProfileId, profile_circles::Destination, settings::SettingsPatch};
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let mut world = World::new(true);
+    let app = world.app.clone();
+    let store = app.store();
+    store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("spacesEnabled", true),
+            from_sync: false,
+        })
+        .unwrap();
+    store
+        .dispatch(Action::CreateDataProfile("Empty".into()))
+        .unwrap();
+    let snapshot = store.snapshot();
+    let key = snapshot
+        .persisted
+        .unassigned_profiles
+        .keys()
+        .next()
+        .unwrap();
+    let owner = ProfileId::new(key);
+    let epoch = clear_epoch(key);
+    let write = claim_write(key, epoch).unwrap();
+    world.cleared = Some(app.clear_unused_data(
+        owner.clone(),
+        ui::ClearBrowsingData {
+            history: true,
+            site_data: true,
+            since: None,
+            started_at: STARTED_AT,
+        },
+    ));
+    world.settle();
+    assert!(clear_epoch(key) > epoch);
+    store
+        .dispatch(Action::MoveSpace(
+            world.home.clone(),
+            Destination::Existing(owner),
+        ))
+        .unwrap();
+    drop(write);
+    assert!(!world.finished_well());
+    assert!(
+        !world
+            .engine
+            .take_calls()
+            .iter()
+            .any(|c| matches!(c, engine::mock::MockCall::ClearBrowsingData(..)))
+    );
+}

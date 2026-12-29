@@ -138,14 +138,15 @@ const checkType = (type) => {
   }
   fields += type.slice(at);
   const tagged = loadsPages(type);
-  const check = ({ body, stored, test, name }) => [...body.matchAll(made)].flatMap(({ 0: call, 1: assigned, 2: shown, 3: live, index }) => {
+  const check = ({ body, stored, test, name, init }) => [...body.matchAll(made)].flatMap(({ 0: call, 1: assigned, 2: shown, 3: live, index }) => {
     if (shown) return [];
     const page = live ?? assigned, end = index + call.length;
     const inline = inlineLoad(body, index, end);
     if (!page) return tagged || inline ? [call.trim()] : [];
     const local = uses(body, page, end);
     if (local.shown) return [];
-    if (stored) {
+    const field = !stored && !test && (page.startsWith("self.") || !new RegExp(`\\b(?:let|var)\\s+${page}\\b`).test(body.slice(0, end)));
+    if (stored || init && field) {
       const users = methods.map((method) => ({ ...method, ...uses(method.body, page) }));
       const initializers = users.filter((use) => use.init);
       if (initializers.length && initializers.every((use) => use.shown)) return [];
@@ -153,7 +154,10 @@ const checkType = (type) => {
       if (users.some((use) => use.shown)) return [];
     }
     const callback = name && new RegExp(`\\b${name}\\s*(?:\\([^{}]*\\)\\s*)?$`);
-    const helper = !stored && !test && methods.some((method) => method.test && uses(method.body, page, 0, callback).loaded);
+    const helper = !stored && !test && methods.some((method) => {
+      const use = uses(method.body, page, 0, method.test ? callback : undefined);
+      return use.loaded && (method.test || field && !use.shown);
+    });
     return tagged || inline || local.loaded || helper ? [call.trim()] : [];
   });
   return [{ body: fields, stored: true }, ...methods].flatMap(check);
@@ -224,6 +228,7 @@ test("the window check tells a page in a window from one outside it", () => {
 
 const untagged = (body) => `struct A {\n  @Test func check() async throws {\n    ${body}\n  }\n}\n`;
 const stored = (...methods) => `struct A {\n  let view = WKWebView()\n${methods.map((body, i) => `  @Test func check${i}() async throws {\n    ${body}\n  }`).join("\n")}\n}\n`;
+const fixture = (setup, test = "browse()") => `struct A {\n  var view: WKWebView\n  ${setup}\n  func browse() { view.load(request) }\n  @Test func check() async throws { ${test} }\n}\n`;
 const layout = "view.layoutIfNeeded()";
 const download = "let download = await view.startDownload(using: request)";
 const hosted = `try window.show(view); ${download}`;
@@ -266,6 +271,16 @@ for (const [name, source, expected = 1] of [
   ["host after guard", "@Suite(.loadsPages)\n" + untagged("let view: WKWebView? = WKWebView(); guard let view else { return }; try window.show(view); view.load(request)"), 0],
   ["guard alias", untagged("let view: WKWebView? = WKWebView(); guard let page = view else { return }; page.load(request)")],
   ["separate generic helpers", "struct A { func browse<T>(_ value: T) { tab.makeLive(); tab.load(page) }\nfunc unused<T>(_ value: T) throws where T: Equatable { try window.show(tab) }\n@Test func check() { browse(0) } }"],
+  ["fixture made in an initializer", fixture("init() { self.view = WKWebView() }")],
+  ["fixture made in an initializer without self", fixture("init() { view = WKWebView() }")],
+  ["live tab made in an initializer", "struct A { init() { tab.makeLive() }\nfunc browse() { tab.load(page) }\n@Test func check() { browse() } }"],
+  ["fixture made in a setup method", fixture("func prepare() { self.view = WKWebView() }", "prepare(); browse()")],
+  ["initializer fixture hosted in the initializer", fixture("init() throws { self.view = WKWebView(); try window.show(self.view) }"), 0],
+  ["initializer fixture hosted by the test", fixture("init() { self.view = WKWebView() }", "try window.show(view); view.load(request)").replace(/ {2}func browse.*\n/, ""), 0],
+  ["setup fixture hosted by its loader", fixture("func prepare() { self.view = WKWebView() }", "prepare(); try browse()").replace("{ view.load", "throws { try window.show(view); view.load"), 0],
+  ["initializer fixture that loads nothing", fixture("init() { self.view = WKWebView() }", layout).replace(/ {2}func browse.*\n/, ""), 0],
+  ["initializer local beside a stored view", fixture("init() { let view = WKWebView(); view.layoutIfNeeded() }"), 0],
+  ["initializer default argument beside a stored view", fixture("init(view: WKWebView = WKWebView()) { view.layoutIfNeeded() }"), 0],
   ["shadowed alias load", untagged("let view = WKWebView(); let page = view; run { page in page.load(request) }"), 0],
   ["unrelated closure parameter", "struct A { func layout() { tab.makeLive() }\n@Test func check() { run { tab in tab.load(page) } } }", 0],
   ...["page", "(first, page)", "[weak self] first, page"].map((params) => [`closure shadow: ${params}`, untagged(`let view = WKWebView(); let page = view; try withExtendedLifetime(other) { ${params} in try window.show(page) }; view.load(request)`)]),

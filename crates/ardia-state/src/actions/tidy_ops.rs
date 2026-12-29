@@ -6,6 +6,9 @@ impl Tx<'_> {
         window: &WindowId,
         profile: Option<&ProfileId>,
     ) -> Result<(), ActionError> {
+        if !self.s.settings.tidy_tabs {
+            return Err(ActionError::Invalid("tidy tabs is turned off"));
+        }
         self.tidy_in(window, profile, crate::tidy::TidyScope::Tabs)
     }
 

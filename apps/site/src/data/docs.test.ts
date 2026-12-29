@@ -57,8 +57,8 @@ test("site links and docs config point to ardia.dev/docs", () => {
 
 test("Linux package links on Downloads and Install lead to guide headings", () => {
   const downloads = readFileSync(new URL("src/pages/downloads.astro", site), "utf8");
-  const guide = readFileSync(new URL("apps/docs/docs/linux.mdx", root), "utf8");
-  const install = readFileSync(new URL("apps/docs/docs/install.mdx", root), "utf8");
+  const guide = readFileSync(new URL("apps/docs/docs/linux.md", root), "utf8");
+  const install = readFileSync(new URL("apps/docs/docs/install.md", root), "utf8");
   const sections = new Set(
     Array.from(guide.matchAll(/^#{2,3} (.+)$/gm), ([, title]) => title.toLowerCase().replaceAll(" ", "-")),
   );

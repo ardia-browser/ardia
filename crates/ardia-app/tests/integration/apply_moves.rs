@@ -417,6 +417,7 @@ fn a_pin_the_command_moves_into_a_folder_keeps_its_own_address() {
 #[test]
 fn a_tab_moved_to_the_top_of_another_profile_goes_after_its_tabs() {
     for pin in [None, Some(TabPin::Row)] {
+        let _scope = ardia_app::control_scope::ControlScope::isolated();
         let h = harness();
         let window = h.window();
         let page = h.open(&window, "https://page.example/");

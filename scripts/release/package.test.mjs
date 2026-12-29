@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -240,4 +240,58 @@ test("export-developer-id.sh uses APFS clone staging with ditto fallback and ver
     verify,
     /wait "\$deep_pid" \|\| deep_rc=\$\?[\s\S]*if \[ "\$deep_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/deep\.log" >&2[\s\S]*exit "\$deep_rc"[\s\S]*wait "\$plugins_pid" \|\| plugins_rc=\$\?[\s\S]*if \[ "\$plugins_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/plugins\.log" >&2[\s\S]*exit "\$plugins_rc"/,
   );
+});
+
+const signHelper = 'set -euo pipefail; . scripts/release/lib.sh; sign_chromium_helper - "$1"';
+
+test("only Chromium's plain and Aperitif utility helpers get the Widevine library constraint", (t) => {
+  const box = lab(t);
+  const signing = join(root, "packages/ardiacore/scripts/signing");
+  const readPlist = (name) =>
+    JSON.parse(execFileSync("python3", ["-I", "-c", "import json, plistlib, sys; print(json.dumps(plistlib.loads(sys.stdin.buffer.read())))"], {
+      input: readFileSync(join(signing, name)),
+    }));
+  for (const suffix of ["", " (Aperitif)", " (Alerts)", " (Aperitif Alerts)", " (GPU)", " (Aperitif GPU)", " (Renderer)", " (Aperitif Renderer)", " (Other)"]) {
+    const helper = join(box.dir, "Chromium Helper" + suffix + ".app");
+    execFileSync("bash", ["-c", signHelper, "bash", helper], { cwd: root, env: box.env() });
+    const call = box.calls().at(-1);
+    assert.ok(call.endsWith(" " + helper));
+    if (suffix === "" || suffix === " (Aperitif)") {
+      assert.ok(call.includes(suffix ? "--options kill,runtime " : "--options restrict,kill,runtime "), call);
+      assert.ok(call.includes("--entitlements " + join(signing, "widevine.entitlements")), call);
+      assert.ok(call.includes("--enforce-constraint-validity --library-constraint " + join(signing, "widevine.plist")), call);
+    } else if (suffix.endsWith("Renderer)") || suffix.endsWith("GPU)")) {
+      const file = suffix.endsWith("Renderer)") ? "renderer.entitlements" : "gpu.entitlements";
+      assert.ok(call.endsWith("restrict,kill,runtime --entitlements " + join(signing, file) + " " + helper), call);
+    } else {
+      assert.ok(call.endsWith("--options restrict,library,kill,runtime " + helper), call);
+    }
+  }
+  assert.deepEqual(readPlist("widevine.entitlements"), { "com.apple.security.cs.disable-library-validation": true });
+  assert.deepEqual(readPlist("widevine.plist"), {
+    $or: {
+      "team-identifier": "U5L5T3NGVV",
+      $and: { "team-identifier": "EQHXZ8M8AV", "signing-identifier": "libwidevinecdm", "validation-category": 6 },
+    },
+  });
+});
+
+test("the signed helper refuses an ad hoc library with Widevine's identifier", { skip: process.platform !== "darwin" }, (t) => {
+  const { dir } = lab(t);
+  const helper = join(dir, "Chromium Helper.app");
+  const exe = join(helper, "Contents/MacOS/probe");
+  const dylib = join(dir, "test.dylib");
+  mkdirSync(dirname(exe), { recursive: true });
+  writeFileSync(join(helper, "Contents/Info.plist"), "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>probe</string><key>CFBundleIdentifier</key><string>dev.ardia.probe</string></dict></plist>");
+  execFileSync("clang", ["-dynamiclib", "-x", "c", "-", "-o", dylib], { input: "int example(void) { return 0; }\n" });
+  execFileSync("codesign", ["--force", "--sign", "-", "--identifier", "libwidevinecdm", dylib]);
+  execFileSync("clang", ["-x", "c", "-", "-o", exe], {
+    input: "#include <dlfcn.h>\nint main(int argc, char **argv) { return dlopen(argv[1], RTLD_NOW) ? 0 : 1; }\n",
+  });
+  assert.equal(spawnSync(exe, [dylib]).status, 0);
+  execFileSync("bash", ["-c", signHelper, "bash", helper], { cwd: root });
+  execFileSync("codesign", ["--verify", "--strict", helper]);
+  const signed = spawnSync("codesign", ["-dvvv", helper], { encoding: "utf8" });
+  assert.match(signed.stderr, /Has Library Load Constraints/);
+  assert.equal(spawnSync(exe, [dylib]).status, 1);
 });

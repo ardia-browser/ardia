@@ -4,7 +4,7 @@ use std::io::Cursor;
 
 use ardia_app::menu_bridge::{IDC_INSTALL_PWA, IDC_OPEN_IN_PWA_WINDOW, IDC_PRINT, IDC_SAVE_PAGE};
 use ardia_engine::mock::MockCall;
-use ardia_engine::{BrowserEngine, EngineEvent, TabAction};
+use ardia_engine::{BlockedPopup, BrowserEngine, EngineEvent, TabAction};
 use ardia_state::TabId;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::settings::SettingsPatch;
@@ -23,6 +23,74 @@ impl Harness {
             })
             .unwrap();
         self.pump();
+    }
+}
+
+#[test]
+fn blocked_pop_ups_leave_with_the_document_that_blocked_them() {
+    let h = Harness::new("pages");
+    let window = h.window();
+    let neighbour = h.open(&window, "https://neighbour.example/");
+    let tab = h.open(&window, "https://left.example/");
+    let page = h.live(&tab);
+    let block = |tab: &TabId, id: &str, origin: &str| {
+        h.engine.emit(EngineEvent::PopupBlocked {
+            tab: h.live(tab),
+            popup: BlockedPopup {
+                id: id.into(),
+                url: format!("{origin}/ad"),
+                origin: origin.into(),
+            },
+        });
+        h.pump();
+    };
+    let held = |tab: &TabId| {
+        h.app
+            .blocked_popups(tab)
+            .into_iter()
+            .map(|popup| popup.id)
+            .collect::<Vec<_>>()
+    };
+
+    block(&tab, "left-1", "https://left.example");
+    block(&tab, "left-2", "https://left.example");
+    block(&neighbour, "neighbour-1", "https://neighbour.example");
+    assert_eq!(held(&tab), ["left-1", "left-2"]);
+    assert_eq!(held(&neighbour), ["neighbour-1"]);
+
+    h.engine.emit(EngineEvent::DocumentCommitted { tab: page });
+    h.pump();
+    assert!(
+        held(&tab).is_empty(),
+        "the next document in the same tab doesn't inherit the left document's pop-ups"
+    );
+    assert_eq!(
+        held(&neighbour),
+        ["neighbour-1"],
+        "another tab keeps the pop-ups its own page blocked"
+    );
+
+    block(&tab, "here", "https://here.example");
+    assert_eq!(held(&tab), ["here"]);
+    let shown = h.app.blocked_popups(&tab);
+    assert_eq!(
+        shown.first().map(|popup| popup.origin.as_str()),
+        Some("https://here.example"),
+        "the prompt names the site the tab is on now"
+    );
+
+    if !ardia_platform::OsKind::current().is_mac() {
+        h.engine.emit(EngineEvent::LoadFailed {
+            tab: page,
+            url: "https://unreachable.example/".into(),
+            code: -105,
+            description: "ERR_NAME_NOT_RESOLVED".into(),
+        });
+        h.pump();
+        assert!(
+            held(&tab).is_empty(),
+            "an error page replaces the document, though only Mac also reports a commit for it"
+        );
     }
 }
 

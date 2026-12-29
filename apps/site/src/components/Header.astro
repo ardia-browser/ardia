@@ -15,7 +15,7 @@ import { DISCORD, LINUX_NIGHTLY, MIN_MACOS_MAJOR, REPO, WINDOWS_LABEL } from "..
 const starPath =
   "M8 .75l2.22 4.5 4.97.72-3.6 3.5.85 4.95L8 12.08l-4.44 2.34.85-4.95-3.6-3.5 4.97-.72L8 .75z";
 
-export type Page = "try" | "cli" | "arc" | "benchmarks" | "downloads" | "donate" | "notes";
+export type Page = "try" | "features" | "cli" | "arc" | "benchmarks" | "downloads" | "donate" | "notes";
 interface Props {
   home?: string;
   current?: Page;
@@ -24,6 +24,7 @@ const { home = "", current } = Astro.props;
 const donateHref = pagePath("donate");
 const pages: { page?: Page; href: string; section?: string; label: string; labelWidth: string }[] = [
   { page: "try", href: `${home}#demo`, section: "demo", label: "Try it", labelWidth: "2.26em" },
+  { page: "features", href: `${base}/features/`, label: "Features", labelWidth: "4.14em" },
   { page: "cli", href: `${home}#agents`, section: "agents", label: "Agents", labelWidth: "3.26em" },
   { page: "benchmarks", href: `${home}#speed`, section: "speed", label: "Benchmarks", labelWidth: "5.75em" },
   { href: `${home}#voices`, section: "voices", label: "Reviews", labelWidth: "3.9em" },
@@ -580,15 +581,20 @@ const pages: { page?: Page; href: string; section?: string; label: string; label
     display: none;
   }
 
-  @media (max-width: 1080px) {
+  @media (max-width: 1200px) {
     .actions { --button-padding: var(--ardia-space-tight); }
     .links {
       gap: var(--ardia-space-micro);
     }
     .links a {
-      padding: 0 9px;
+      padding: 0 7px;
       font-size: 0.91rem;
     }
+  }
+
+  @media (901px <= width <= 1024px) {
+    .bar-inner { padding-inline: clamp(var(--ardia-space-medium), (100vw - 874px) / 2, var(--gutter)); }
+    .links a { padding-inline: 5px; }
   }
 
   @media (max-width: 900px) {

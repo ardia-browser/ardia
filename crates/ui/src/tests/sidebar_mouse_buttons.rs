@@ -451,6 +451,23 @@ fn middle_click_closes_no_tab_when_the_setting_is_off(cx: &mut TestAppContext) {
         loading(&row),
         "a pinned row stays loaded when the setting is off"
     );
+    browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: vec![row.clone()],
+            last_closes_window: false,
+        },
+    );
+    browser.redraw(cx);
+    assert!(
+        !loading(&row) && browser.state().tabs.contains_key(&row),
+        "the pinned row stays in place once its page is closed"
+    );
+    middle_click(cx, row_key);
+    assert!(
+        browser.state().tabs.contains_key(&row),
+        "a closed pinned row stays in place when the setting is off"
+    );
     let plain_key = Box::leak(format!("tab-row:{}", plain.as_str()).into_boxed_str());
     middle_click(cx, plain_key);
     assert!(

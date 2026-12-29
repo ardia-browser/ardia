@@ -204,6 +204,9 @@ inline DWORD DoubledSetSecurityInfo(HANDLE handle, SE_OBJECT_TYPE, SECURITY_INFO
 SCENARIOS = r"""#include <windows.h>
 #include <aclapi.h>
 #include <sddl.h>
+#ifdef _MSC_VER
+#include <winternl.h>
+#endif
 #include <iostream>
 #include <string>
 #include "chrome/browser/ardia/ac_cli_control_file.h"
@@ -283,6 +286,36 @@ std::wstring Account() {
   return text;
 }
 
+#ifdef _MSC_VER
+NTSTATUS CreateUnder(HANDLE folder, std::wstring name) {
+  UNICODE_STRING relative;
+  relative.Buffer = name.data();
+  relative.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
+  relative.MaximumLength = relative.Length;
+  OBJECT_ATTRIBUTES attributes;
+  InitializeObjectAttributes(&attributes, &relative, OBJ_CASE_INSENSITIVE, folder, nullptr);
+  IO_STATUS_BLOCK status{};
+  HANDLE made = nullptr;
+  const NTSTATUS created = NtCreateFile(&made, GENERIC_WRITE | SYNCHRONIZE, &attributes, &status, nullptr,
+                                        FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_CREATE,
+                                        FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, nullptr, 0);
+  if (created >= 0) CloseHandle(made);
+  return created;
+}
+
+void OldHandlesDoNotOutliveTheAccessList(const std::wstring& folder, const std::wstring& me) {
+  Check(CreateDirectoryW(folder.c_str(), nullptr), "make a folder to hold open");
+  Give(folder, L"D:P(A;;FA;;;" + me + L")");
+  HANDLE held = Open(folder, FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_TRAVERSE);
+  Check(CreateUnder(held, L"while allowed") >= 0, "the held folder takes a file while its list allows it");
+  Give(folder, L"D:P(A;;0x1200a9;;;" + me + L")");
+  Check(CreateUnder(held, L"after") == static_cast<NTSTATUS>(0xC0000022),
+        "a handle opened before the list changed can't add a file afterwards");
+  CloseHandle(held);
+  Give(folder, L"D:P(A;OICI;FA;;;" + me + L")");
+}
+#endif
+
 std::string Refusal(const std::wstring& data) {
   ardia::SetLiveGeneration(1);
   return Message(ardia::WriteControlFile(base::FilePath(data + L"\\ArdiaControl.json"), "{}", 1));
@@ -317,16 +350,14 @@ int main() {
   Check(Access(profile).find(L";;;WD)") == std::wstring::npos, "nobody else can write to what was already in it");
   Publish(data);
 
-  const std::wstring stale = std::wstring(here) + L"\\left by a deleted account";
-  Check(CreateDirectoryW(stale.c_str(), nullptr), "make a stale data folder");
-  Give(stale, L"D:P" + trusted + L"(A;OICI;FA;;;S-1-5-21-1111111111-2222222222-3333333333-4444)");
-  Publish(stale);
-
   const std::wstring held = std::wstring(here) + L"\\everyone may change permissions";
   Check(CreateDirectoryW(held.c_str(), nullptr), "make a held data folder");
   Give(held, L"D:P" + trusted + L"(A;OICI;FA;;;WD)");
-  Check(!Refusal(held).empty(), "a folder an existing account could take back is refused");
+  Check(!Refusal(held).empty(), "a folder another account could take back is refused");
   Check(Access(held).find(L";;;WD)") != std::wstring::npos, "and its access list is left alone");
+#ifdef _MSC_VER
+  OldHandlesDoNotOutliveTheAccessList(std::wstring(here) + L"\\held open", me);
+#endif
 
   const std::wstring left = std::wstring(here) + L"\\left by an administrator start";
   Check(CreateDirectoryW(left.c_str(), nullptr), "make a second data folder");
@@ -354,7 +385,7 @@ class ControlFolderTests(unittest.TestCase):
                 path.write_text(text)
             binary = scratch / "scenarios.exe"
             platform = (
-                ["-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
+                ["-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "-lntdll"]
                 if WINDOWS
                 else ["-static", "-include", scratch / "wine_access_lists.h"]
             )

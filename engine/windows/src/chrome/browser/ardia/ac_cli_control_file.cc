@@ -232,20 +232,6 @@ std::optional<policy::Entry> EntryOf(HANDLE handle) {
                        std::move(final_path), std::move(*security)};
 }
 
-bool DeletedAccount(const std::wstring& sid) {
-  PSID parsed = nullptr;
-  if (!::ConvertStringSidToSidW(sid.c_str(), &parsed)) {
-    return false;
-  }
-  const Local owned(parsed);
-  DWORD name = 0;
-  DWORD domain = 0;
-  SID_NAME_USE use;
-  return !::LookupAccountSidW(nullptr, parsed, nullptr, &name, nullptr, &domain,
-                              &use) &&
-         ::GetLastError() == ERROR_NONE_MAPPED;
-}
-
 DWORD CompareFolders(HANDLE first, HANDLE second, bool& same) {
   BY_HANDLE_FILE_INFORMATION one{};
   BY_HANDLE_FILE_INFORMATION two{};
@@ -296,7 +282,7 @@ DWORD MakeFolderPrivate(HANDLE checked,
       failed != ERROR_SUCCESS) {
     return failed;
   }
-  if (!same || !policy::CanMakePrivate(*folder, who, DeletedAccount)) {
+  if (!same || !policy::CanMakePrivate(*folder, who)) {
     return ERROR_SUCCESS;
   }
   const DWORD failed = ::SetSecurityInfo(
@@ -495,7 +481,7 @@ ControlFileError WriteControlFile(const base::FilePath& path,
     return SystemFailure("readFolder", cant_read);
   }
   DWORD repair_error = ERROR_SUCCESS;
-  if (policy::CanMakePrivate(*folder, *who, DeletedAccount)) {
+  if (policy::CanMakePrivate(*folder, *who)) {
     repair_error = MakeFolderPrivate(dir.get(), dir_path, *who,
                                      folder->security.owner != who->user);
     folder = EntryOf(dir.get());

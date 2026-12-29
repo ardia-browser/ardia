@@ -159,19 +159,16 @@ inline bool LeftByAdministratorStart(const Security& security,
          });
 }
 
-template <typename Deleted>
-inline bool CanMakePrivate(const Entry& folder,
-                           const Identity& who,
-                           Deleted deleted) {
+inline bool CanMakePrivate(const Entry& folder, const Identity& who) {
   const std::string_view step = UnsafeFolder(folder, who).step;
   return (step == "accessList" ||
           (step == "owner" &&
            LeftByAdministratorStart(folder.security, who))) &&
          std::ranges::none_of(folder.security.aces, [&](const Ace& ace) {
-           return ace.type == kAllowAce && !(ace.flags & kInheritOnlyAce) &&
-                  !Trusts(who, ace.sid) &&
-                  (ace.mask & (kWriteDacl | kWriteOwner | kGenericAll)) &&
-                  !deleted(ace.sid);
+           return ace.type != kDenyAce && !(ace.flags & kInheritOnlyAce) &&
+                  (ace.type != kAllowAce ||
+                   (!Trusts(who, ace.sid) &&
+                    (ace.mask & (kWriteDacl | kWriteOwner | kGenericAll))));
          });
 }
 

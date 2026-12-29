@@ -256,21 +256,21 @@ void TestAdministratorLeftover() {
 }
 
 void TestNobodyElseCouldPutAccessBack() {
-  const auto exists = [](const std::wstring&) { return false; };
-  const auto deleted = [](const std::wstring&) { return true; };
   const Ace mine = Allow(kUser, kFullControl);
   for (const uint32_t mask : {kWriteDacl, kWriteOwner, kGenericAll,
                               static_cast<uint32_t>(kFullControl)}) {
-    const Entry folder = Folder({mine, Allow(kOtherUser, mask)});
-    assert(!CanMakePrivate(folder, kStandard, exists));
-    assert(CanMakePrivate(folder, kStandard, deleted));
+    assert(!CanMakePrivate(Folder({mine, Allow(kOtherUser, mask)}), kStandard));
+  }
+  for (const uint8_t type : {kAllowObjectAce, kAllowCallbackAce}) {
+    assert(!CanMakePrivate(Folder({Ace{type, 0, 0, std::wstring()}}),
+                           kStandard));
   }
   for (const Ace& ace :
        {Allow(kOtherUser, 0x1301bf),
         Allow(kOtherUser, kFullControl, kInheritOnlyAce)}) {
     const Entry folder =
         Folder({mine, ace, Allow(kEveryone, kAddFile)});
-    assert(CanMakePrivate(folder, kStandard, exists));
+    assert(CanMakePrivate(folder, kStandard));
   }
 }
 
@@ -310,16 +310,16 @@ void TestOnlyYourOwnFolderIsMadePrivate() {
                     Owns(who, owner) ||
                     LeftByAdministratorStart(folder.security, who);
                 const bool held = std::ranges::any_of(aces, [](const Ace& ace) {
-                  return ace.sid == kEveryone && ace.mask == kFullControl;
+                  return ace.type == kAllowCallbackAce ||
+                         (ace.sid == kEveryone && ace.mask == kFullControl);
                 });
-                const auto exists = [](const std::wstring&) { return false; };
-                assert(CanMakePrivate(folder, who, exists) ==
+                assert(CanMakePrivate(folder, who) ==
                        (shape && yours && !held && !Accepts(folder, who)));
-                if (CanMakePrivate(folder, who, exists)) {
+                if (CanMakePrivate(folder, who)) {
                   folder.security = {who.user, true, true,
                                      Folder().security.aces};
                   assert(Accepts(folder, who));
-                  assert(!CanMakePrivate(folder, who, exists));
+                  assert(!CanMakePrivate(folder, who));
                 }
               }
             }

@@ -3,6 +3,7 @@ package com.ardia.android.ui
 import com.ardia.mobile.TabSpaces
 import com.ardia.mobile.ViewPinned
 import com.ardia.mobile.ViewProfile
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -143,5 +144,16 @@ class DeckHeaderTest {
         gate.invalidate()
         onDeck = true
         assertFalse(gate.canCommit(second) { onDeck })
+    }
+
+    @Test
+    fun anOlderSwipeSettlesBeforeTheNewProfileIsPresentedAndObserved() {
+        val start = File("src/main/kotlin/com/ardia/android/ui/StartScreen.kt").readText()
+        val pager = start.substringAfter("private fun SpacePager(", "")
+        val idle = pager.indexOf("snapshotFlow { pager.isScrollInProgress }.first { !it }")
+        val align = pager.indexOf("pager.scrollToPage(shownIndex)")
+        val observe = pager.indexOf("snapshotFlow { pager.settledPage }")
+        assertTrue(idle >= 0 && align > idle && observe > align)
+        assertTrue("current = shownSpace ?: currentSpace" in start)
     }
 }

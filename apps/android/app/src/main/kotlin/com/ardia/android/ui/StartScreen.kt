@@ -42,7 +42,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -81,6 +80,7 @@ import com.ardia.mobile.SettingValue
 import com.ardia.mobile.StoredTheme
 import com.ardia.mobile.ViewProfile
 import com.ardia.mobile.spaceTheme
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private data class StartLeading(val glyph: ImageVector, val label: String, val onPress: () -> Unit)
@@ -197,7 +197,7 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
                     .graphicsLayer { alpha = 1f - searchProgress.value }
                 if (spaces.size > 1) {
                     SpaceSwitcherPill(
-                        current = currentSpace,
+                        current = shownSpace ?: currentSpace,
                         profiles = spaces,
                         onSelectSpace = { id -> chooseSpace(browser, spaces, id) },
                         modifier = pillModifier,
@@ -287,17 +287,14 @@ private fun SpacePager(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val shownIndex = spaces.indexOfFirst { it.syncId == shownSpace?.syncId }.coerceAtLeast(0)
-    val currentSpaces by rememberUpdatedState(spaces)
-    val currentShown by rememberUpdatedState(shownSpace?.syncId)
-    LaunchedEffect(shownIndex, spaces.size) {
-        if (!pager.isScrollInProgress && pager.currentPage != shownIndex) pager.scrollToPage(shownIndex)
-    }
-    LaunchedEffect(pager) {
+    LaunchedEffect(pager, shownIndex, spaces.map { it.syncId }) {
+        snapshotFlow { pager.isScrollInProgress }.first { !it }
+        if (pager.currentPage != shownIndex) pager.scrollToPage(shownIndex)
         snapshotFlow { pager.settledPage }.collect { page ->
-            val space = currentSpaces.getOrNull(page) ?: return@collect
-            if (space.syncId == currentShown) return@collect
+            val space = spaces.getOrNull(page) ?: return@collect
+            if (page == shownIndex) return@collect
             haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-            chooseSpace(browser, currentSpaces, space.syncId)
+            if (!chooseSpace(browser, spaces, space.syncId)) pager.scrollToPage(shownIndex)
         }
     }
     val index = pager.currentPage.coerceIn(0, spaces.lastIndex)

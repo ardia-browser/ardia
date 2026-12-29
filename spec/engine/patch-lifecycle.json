@@ -135,6 +135,7 @@
     "chromium-linux-shell-above-input.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Aura event targeting between the app's view and page views", "gate": "The shell receives all pointer input"},
     "chromium-linux-thin-scroll-bars.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Thin scroll bars setting"},
     "chromium-linux-unhandled-key.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Keys a page didn't take go back to the app"},
+    "chromium-linux-unshown-windows-keep-dialog-clicks.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A window never shown restarts every dialog's click wait when it closes"},
     "chromium-linux-wayland-cursor-fallback.patch": {"class": "retire-phase-4", "group": "wayland", "why": "Cursor position fallback across Chromium's own Wayland windows", "gate": "The shell tracks the pointer"},
     "chromium-linux-wayland-hosted-pages.patch": {"class": "retire-phase-4", "group": "wayland", "why": "One wl_display, event queue and subsurface tree shared by GPUI and Ozone", "gate": "The shell attaches the engine's DMA-BUF to its own wl_subsurface (#17720)"},
     "chromium-linux-wayland-hosted-pointer-lock.patch": {"class": "retire-phase-4", "group": "wayland", "why": "Pointer lock on a hosted Wayland subsurface", "gate": "The shell locks the pointer and forwards relative motion"},

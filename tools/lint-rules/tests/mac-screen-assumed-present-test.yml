@@ -5,7 +5,11 @@ valid:
   - 'fn number(main: MainThreadMarker) -> u32 { NSScreen::screens(main).iter().find(|screen| lit(screen)).map(number_of).unwrap_or_default() }'
   - 'fn marker() -> MainThreadMarker { main_thread_marker().expect("displays require the main thread") }'
   - 'fn first(files: &NSArray<NSURL>) -> Retained<NSURL> { files.firstObject().expect("one file") }'
+  - 'fn primary() -> Option<Screen> { NSScreen::screens(main_thread_marker().expect("main thread")).firstObject().map(Screen) }'
 invalid:
+  - 'fn key() -> Retained<NSScreen> { NSScreen::mainScreen(main_thread_marker().unwrap()).unwrap() }'
+  - 'fn primary() -> Retained<NSScreen> { NSScreen::screens(main_thread_marker().expect("main thread")).firstObject().expect("a screen") }'
+  - 'fn primary() -> Retained<NSScreen> { NSScreen::screens(main_thread_marker().unwrap()).iter().next().unwrap() }'
   - 'fn primary(screens: &NSArray<NSScreen>) -> Retained<NSScreen> { screens.firstObject().expect("no primary screen") }'
   - 'fn primary(main: MainThreadMarker) -> Retained<NSScreen> { NSScreen::screens(main).firstObject().unwrap() }'
   - 'fn primary(main: MainThreadMarker) -> Retained<NSScreen> { NSScreen::screens(main).iter().next().expect("a screen") }'

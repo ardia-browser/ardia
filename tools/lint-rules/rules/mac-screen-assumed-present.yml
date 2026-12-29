@@ -3,10 +3,50 @@ language: rust
 severity: error
 message: "macOS can list no screen at all, so expecting one here panics and can abort Ardia while it launches"
 note: "Return None (screens.firstObject()?) and let the caller handle a missing display, as it does for primary_display()."
+utils:
+  screen-list:
+    any:
+      - any:
+          - kind: identifier
+          - kind: field_expression
+          - kind: scoped_identifier
+        regex: '(screens|SCREENS)$'
+      - kind: call_expression
+        has:
+          field: function
+          any:
+            - regex: '(screens|SCREENS)$'
+            - kind: field_expression
+              all:
+                - has:
+                    field: field
+                    regex: '^iter$'
+                - has:
+                    field: value
+                    matches: screen-list
+  screen-lookup:
+    kind: call_expression
+    has:
+      field: function
+      any:
+        - regex: '(^|::)NSScreen::(mainScreen|deepestScreen)$'
+        - kind: field_expression
+          all:
+            - has:
+                field: field
+                regex: '^(firstObject|first|next)$'
+            - has:
+                field: value
+                matches: screen-list
 rule:
-  any:
-    - pattern: $LOOKUP.expect($$$REASON)
-    - pattern: $LOOKUP.unwrap()
-constraints:
-  LOOKUP:
-    regex: '(?s)^(NSScreen::(mainScreen|deepestScreen)\([^()]*\)|(.*\W)?\w*(screens|SCREENS)(\([^()]*\))?\s*(\.\s*iter\(\)\s*)?\.\s*(firstObject|first|next)\(\))$'
+  kind: call_expression
+  has:
+    field: function
+    kind: field_expression
+    all:
+      - has:
+          field: field
+          regex: '^(expect|unwrap)$'
+      - has:
+          field: value
+          matches: screen-lookup

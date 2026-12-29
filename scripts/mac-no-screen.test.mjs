@@ -49,9 +49,12 @@ fn main() { println!("{:?}", MacDisplay::primary()); }
 test("with macOS listing no screen, there is no primary display and no panic", () => {
   const folder = mkdtempSync(join(tmpdir(), "ardia-mac-no-screen-"));
   try {
-    writeFileSync(join(folder, "main.rs"), appKitListingNoScreen(rustFunction(displaySource, "pub fn primary()")));
-    execFileSync("rustc", ["--edition", "2021", "-A", "warnings", "-o", "lookup", "main.rs"], { cwd: folder, stdio: "pipe" });
-    const run = spawnSync(join(folder, "lookup"), { encoding: "utf8" });
+    const source = join(folder, "main.rs");
+    const lookup = join(folder, "lookup");
+    writeFileSync(source, appKitListingNoScreen(rustFunction(displaySource, "pub fn primary()")));
+    const repo = new URL("..", import.meta.url);
+    execFileSync("rustc", ["--edition", "2021", "-A", "warnings", "-o", lookup, source], { cwd: repo, stdio: "pipe" });
+    const run = spawnSync(lookup, { encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout.trim(), "None");
   } finally {

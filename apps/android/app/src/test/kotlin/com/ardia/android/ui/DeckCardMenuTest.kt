@@ -219,4 +219,13 @@ class DeckCardMenuTest {
             moveTabToSpaceNotice(MoveToSpaceResult.MovedButGroupRemovalFailed, "Work"),
         )
     }
+
+    @Test
+    fun aStaleMenuCannotMoveToARemovedSpace() {
+        val profiles = listOf(profile("work", "Work"))
+        assertFalse(acceptsSpaceMove("work", emptyList(), listOf("work")))
+        assertFalse(acceptsSpaceMove("work", profiles, listOf("home")))
+        assertTrue(acceptsSpaceMove("work", profiles, listOf("home", "work")))
+        assertTrue(acceptsSpaceMove("work", profiles, emptyList()))
+    }
 }

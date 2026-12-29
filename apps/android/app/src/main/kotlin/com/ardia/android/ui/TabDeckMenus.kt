@@ -145,10 +145,13 @@ internal fun moveTabToSpaceNotice(result: MoveToSpaceResult, targetName: String)
     MoveToSpaceResult.MovedButGroupRemovalFailed -> DeckMenuWords.movedToSpaceGroupFailed(targetName)
 }
 
-internal fun moveTabToSpace(browser: Browser, tab: Tab, target: ViewProfile): Boolean {
-    if (tab.isPrivate) return false
+internal fun acceptsSpaceMove(targetId: String, profiles: List<ViewProfile>, known: List<String>): Boolean =
+    targetId.isNotBlank() && profiles.any { it.syncId == targetId } && (known.isEmpty() || targetId in known)
+
+internal fun moveTabToSpace(browser: Browser, tab: Tab, target: ViewProfile, profiles: List<ViewProfile>): Boolean {
+    if (tab.isPrivate || !acceptsSpaceMove(target.syncId, profiles, browser.store.snapshot.value.spaces.known)) return false
     val change = browser.store.apply(TabAction.MoveToSpace(tab.id, target.syncId))
-    val moved = change?.upserted?.any { it.id == tab.id } == true
+    val moved = change?.upserted?.any { it.id == tab.id && it.spaceId == target.syncId } == true
     if (!moved) return false
     val groupRemoval = browser.store.attemptGroups { it.removeTabs(listOf(tab.id)) }
     val result = moveTabToSpaceResult(moved = true, groupRemoval = groupRemoval)
@@ -171,7 +174,8 @@ internal fun DeckCardMenu(
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val snapshot by browser.snapshot.collectAsState()
-    val syncState = syncStateOf(rememberAndroidSync())
+    val sync = rememberAndroidSync()
+    val syncState = syncStateOf(sync)
     val syncEnabled = syncState?.isEnabled == true
     val view = syncedView(syncState)
     val profiles = view?.profiles.orEmpty()
@@ -313,7 +317,7 @@ internal fun DeckCardMenu(
                         },
                         onClick = {
                             onDismiss()
-                            moveTabToSpace(browser, tab, space)
+                            moveTabToSpace(browser, tab, space, syncedView(sync?.state?.value)?.profiles.orEmpty())
                         },
                     )
                 }

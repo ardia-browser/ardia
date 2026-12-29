@@ -538,8 +538,8 @@ fn run_case(cx: &mut TestAppContext, case: Case) {
     let mut watched_selectors =
         if case.page.is_empty() || (sidebar_left_close && case.target.is_some()) {
             Vec::new()
-        } else if sidebar_left_close {
-            vec!["url-trail-shown"]
+        } else if *bar == SIDEBAR {
+            vec![bar.copy, bar.site_controls]
         } else {
             vec!["url-trail-shown", bar.copy, bar.site_controls]
         };
@@ -789,7 +789,7 @@ fn escape_while_pointer_rests_on_search_bar_never_bounces(cx: &mut TestAppContex
     visual.simulate_click(btn_center, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(popover(&browser), Some(Popover::SiteControls));
-    let watched = ["field-site-trailing", "url-trail-shown"];
+    let watched = ["field-site-trailing", "field-copy"];
     let mut film = Film {
         browser: &browser,
         spec: FlickerSpec {

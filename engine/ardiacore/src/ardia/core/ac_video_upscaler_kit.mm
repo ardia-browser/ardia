@@ -1,5 +1,6 @@
 // Copyright 2026 Ardia. Apache-2.0.
 
+#include "ardia/core/ac_video_upscaler_ase.h"
 #include "ardia/core/ac_video_upscaler_internal.h"
 
 #include <cmath>
@@ -79,6 +80,8 @@ kernel void ardia_yuv_to_rgb(texture2d<float, access::sample> luma [[texture(0)]
 @synthesize vtOutput = _vtOutput;
 @synthesize scaler = _scaler;
 @synthesize rgb = _rgb;
+@synthesize aseAccelerator = _aseAccelerator;
+@synthesize aseQueue = _aseQueue;
 @synthesize processorQuarantined = _processorQuarantined;
 - (void)dealloc {
   if (@available(macOS 26.0, *)) {
@@ -97,6 +100,9 @@ kernel void ardia_yuv_to_rgb(texture2d<float, access::sample> luma [[texture(0)]
   if (_vtOutput) {
     CVPixelBufferRelease(_vtOutput);
   }
+  if (_aseAccelerator) {
+    CFRelease(_aseAccelerator);
+  }
 }
 - (void)setPaddedInput:(CVPixelBufferRef)buffer {
   if (_paddedInput) {
@@ -109,6 +115,15 @@ kernel void ardia_yuv_to_rgb(texture2d<float, access::sample> luma [[texture(0)]
     CVPixelBufferRelease(_vtOutput);
   }
   _vtOutput = buffer ? CVPixelBufferRetain(buffer) : nullptr;
+}
+- (void)setAseAccelerator:(CFTypeRef)accelerator {
+  if (_aseAccelerator == accelerator) {
+    return;
+  }
+  if (_aseAccelerator) {
+    CFRelease(_aseAccelerator);
+  }
+  _aseAccelerator = accelerator ? CFRetain(accelerator) : nullptr;
 }
 @end
 
@@ -139,7 +154,6 @@ CVPixelBufferRef CreateBuffer(int width, int height, NSDictionary* required) {
 
 }
 
-API_AVAILABLE(macos(26.0))
 ArdiaVideoUpscalerKit* BuildKit(ArdiaVideoUpscalerKit* previous,
                                 const Plan& plan,
                                 const SetupCancel& cancel) {
@@ -147,105 +161,127 @@ ArdiaVideoUpscalerKit* BuildKit(ArdiaVideoUpscalerKit* previous,
     return nil;
   }
   ArdiaVideoUpscalerKit* kit = [[ArdiaVideoUpscalerKit alloc] init];
-  kit.device = previous.device ?: MTLCreateSystemDefaultDevice();
-  if (!kit.device) {
-    return nil;
-  }
-  kit.queue = previous.queue ?: [kit.device newCommandQueue];
-  kit.pad = previous.pad;
-  kit.convert = previous.convert;
-  if (!kit.pad || !kit.convert) {
-    NSError* error = nil;
-    id<MTLLibrary> library =
-        [kit.device newLibraryWithSource:@(kShaderSource) options:nil error:&error];
-    if (!library) {
-      return nil;
-    }
-    kit.pad = [kit.device
-        newComputePipelineStateWithFunction:[library newFunctionWithName:@"ardia_pad"]
-                                      error:&error];
-    kit.convert = [kit.device
-        newComputePipelineStateWithFunction:[library newFunctionWithName:@"ardia_yuv_to_rgb"]
-                                      error:&error];
-    if (!kit.pad || !kit.convert) {
-      return nil;
-    }
-  }
-  if (cancel.cancelled) {
-    return nil;
-  }
-  if (plan.vt_factor > 0) {
-    if (previous.processor && !previous.processorQuarantined &&
-        previous.configuration.frameWidth == plan.vt_input.width() &&
-        previous.configuration.frameHeight == plan.vt_input.height() &&
-        previous.configuration.scaleFactor == plan.vt_factor) {
-      kit.processor = previous.processor;
-      kit.configuration = previous.configuration;
-      previous.processor = nil;
+  if (plan.use_ase) {
+    if (previous.aseAccelerator) {
+      kit.aseAccelerator = previous.aseAccelerator;
     } else {
-      kit.configuration = [[VTLowLatencySuperResolutionScalerConfiguration alloc]
-          initWithFrameWidth:plan.vt_input.width()
-                 frameHeight:plan.vt_input.height()
-                 scaleFactor:plan.vt_factor];
-      kit.processor = [[VTFrameProcessor alloc] init];
+      base::apple::ScopedCFTypeRef<CFTypeRef> accelerator = AseCreate();
+      if (!accelerator) {
+        return nil;
+      }
+      kit.aseAccelerator = accelerator.get();
+    }
+    kit.aseQueue = previous.aseQueue ?: dispatch_queue_create(
+                                            "ardia.video.upscaler.ase",
+                                            dispatch_queue_attr_make_with_qos_class(
+                                                DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED,
+                                                0));
+    if (!kit.aseAccelerator || !kit.aseQueue) {
+      return nil;
+    }
+    return kit;
+  }
+  if (@available(macOS 26.0, *)) {
+    kit.device = previous.device ?: MTLCreateSystemDefaultDevice();
+    if (!kit.device) {
+      return nil;
+    }
+    kit.queue = previous.queue ?: [kit.device newCommandQueue];
+    kit.pad = previous.pad;
+    kit.convert = previous.convert;
+    if (!kit.pad || !kit.convert) {
       NSError* error = nil;
-      if (![kit.processor startSessionWithConfiguration:kit.configuration error:&error]) {
+      id<MTLLibrary> library =
+          [kit.device newLibraryWithSource:@(kShaderSource) options:nil error:&error];
+      if (!library) {
+        return nil;
+      }
+      kit.pad = [kit.device
+          newComputePipelineStateWithFunction:[library newFunctionWithName:@"ardia_pad"]
+                                        error:&error];
+      kit.convert = [kit.device
+          newComputePipelineStateWithFunction:[library newFunctionWithName:@"ardia_yuv_to_rgb"]
+                                        error:&error];
+      if (!kit.pad || !kit.convert) {
         return nil;
       }
     }
     if (cancel.cancelled) {
       return nil;
     }
-    {
-      const int out_width = (int)std::lround(plan.vt_input.width() * plan.vt_factor);
-      const int out_height = (int)std::lround(plan.vt_input.height() * plan.vt_factor);
-      CVPixelBufferRef output = CreateBuffer(
-          out_width, out_height, kit.configuration.destinationPixelBufferAttributes);
-      kit.vtOutput = output;
-      if (output) {
-        CVPixelBufferRelease(output);
+    if (plan.vt_factor > 0) {
+      if (previous.processor && !previous.processorQuarantined &&
+          previous.configuration.frameWidth == plan.vt_input.width() &&
+          previous.configuration.frameHeight == plan.vt_input.height() &&
+          previous.configuration.scaleFactor == plan.vt_factor) {
+        kit.processor = previous.processor;
+        kit.configuration = previous.configuration;
+        previous.processor = nil;
+      } else {
+        kit.configuration = [[VTLowLatencySuperResolutionScalerConfiguration alloc]
+            initWithFrameWidth:plan.vt_input.width()
+                   frameHeight:plan.vt_input.height()
+                   scaleFactor:plan.vt_factor];
+        kit.processor = [[VTFrameProcessor alloc] init];
+        NSError* error = nil;
+        if (![kit.processor startSessionWithConfiguration:kit.configuration error:&error]) {
+          return nil;
+        }
       }
-      CVPixelBufferRef padded = CreateBuffer(plan.vt_input.width(), plan.vt_input.height(),
-                                             kit.configuration.sourcePixelBufferAttributes);
-      kit.paddedInput = padded;
-      if (padded) {
-        CVPixelBufferRelease(padded);
+      if (cancel.cancelled) {
+        return nil;
       }
-      if (!kit.vtOutput || !kit.paddedInput || HasExtendedPixels(kit.paddedInput) ||
-          HasExtendedPixels(kit.vtOutput)) {
+      {
+        const int out_width = (int)std::lround(plan.vt_input.width() * plan.vt_factor);
+        const int out_height = (int)std::lround(plan.vt_input.height() * plan.vt_factor);
+        CVPixelBufferRef output = CreateBuffer(
+            out_width, out_height, kit.configuration.destinationPixelBufferAttributes);
+        kit.vtOutput = output;
+        if (output) {
+          CVPixelBufferRelease(output);
+        }
+        CVPixelBufferRef padded = CreateBuffer(plan.vt_input.width(), plan.vt_input.height(),
+                                               kit.configuration.sourcePixelBufferAttributes);
+        kit.paddedInput = padded;
+        if (padded) {
+          CVPixelBufferRelease(padded);
+        }
+        if (!kit.vtOutput || !kit.paddedInput || HasExtendedPixels(kit.paddedInput) ||
+            HasExtendedPixels(kit.vtOutput)) {
+          return nil;
+        }
+      }
+    }
+    if (cancel.cancelled) {
+      return nil;
+    }
+    if (plan.needs_metalfx) {
+      MTLTextureDescriptor* descriptor =
+          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                             width:plan.rgb_size.width()
+                                                            height:plan.rgb_size.height()
+                                                         mipmapped:NO];
+      descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+      descriptor.storageMode = MTLStorageModePrivate;
+      kit.rgb = [kit.device newTextureWithDescriptor:descriptor];
+      MTLFXSpatialScalerDescriptor* scaler = [[MTLFXSpatialScalerDescriptor alloc] init];
+      scaler.colorTextureFormat = MTLPixelFormatRGBA8Unorm;
+      scaler.outputTextureFormat = MTLPixelFormatBGRA8Unorm;
+      scaler.inputWidth = plan.rgb_size.width();
+      scaler.inputHeight = plan.rgb_size.height();
+      scaler.outputWidth = plan.key.target.width();
+      scaler.outputHeight = plan.key.target.height();
+      scaler.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;
+      kit.scaler = [scaler newSpatialScalerWithDevice:kit.device];
+      if (!kit.rgb || !kit.scaler) {
         return nil;
       }
     }
+    return kit;
   }
-  if (cancel.cancelled) {
-    return nil;
-  }
-  if (plan.needs_metalfx) {
-    MTLTextureDescriptor* descriptor =
-        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                           width:plan.rgb_size.width()
-                                                          height:plan.rgb_size.height()
-                                                       mipmapped:NO];
-    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    descriptor.storageMode = MTLStorageModePrivate;
-    kit.rgb = [kit.device newTextureWithDescriptor:descriptor];
-    MTLFXSpatialScalerDescriptor* scaler = [[MTLFXSpatialScalerDescriptor alloc] init];
-    scaler.colorTextureFormat = MTLPixelFormatRGBA8Unorm;
-    scaler.outputTextureFormat = MTLPixelFormatBGRA8Unorm;
-    scaler.inputWidth = plan.rgb_size.width();
-    scaler.inputHeight = plan.rgb_size.height();
-    scaler.outputWidth = plan.key.target.width();
-    scaler.outputHeight = plan.key.target.height();
-    scaler.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;
-    kit.scaler = [scaler newSpatialScalerWithDevice:kit.device];
-    if (!kit.rgb || !kit.scaler) {
-      return nil;
-    }
-  }
-  return kit;
+  return nil;
 }
 
-API_AVAILABLE(macos(26.0))
 void Upscaler::RequestKit(const Plan& plan) {
   if ((kit_requested_ && *kit_requested_ == plan) || (kit_failed_ && *kit_failed_ == plan)) {
     return;
@@ -257,7 +293,6 @@ void Upscaler::RequestKit(const Plan& plan) {
   BuildNextKit();
 }
 
-API_AVAILABLE(macos(26.0))
 void Upscaler::BuildNextKit() {
   if (!kit_requested_ || !gate_open_) {
     kit_requested_.reset();
@@ -288,7 +323,6 @@ void Upscaler::BuildNextKit() {
   });
 }
 
-API_AVAILABLE(macos(26.0))
 void Upscaler::KitBuilt(uint64_t setup,
                         Plan plan,
                         std::unique_ptr<KitBox> box,
@@ -311,6 +345,12 @@ void Upscaler::KitBuilt(uint64_t setup,
   if (!kit && plan.vt_factor > 0) {
     vt_failed_ = plan.vt_input;
   }
+  if (!kit && plan.use_ase) {
+    ase_failed_ = true;
+    if (kit_requested_ && kit_requested_->use_ase) {
+      kit_requested_.reset();
+    }
+  }
   if (kit_requested_ && !(*kit_requested_ == plan)) {
     kit_ = kit;
     BuildNextKit();
@@ -319,7 +359,7 @@ void Upscaler::KitBuilt(uint64_t setup,
   kit_requested_.reset();
   if (!kit) {
     kit_failed_ = plan;
-    if (plan.vt_factor > 0) {
+    if (plan.vt_factor > 0 || plan.use_ase) {
       on_upscaled_.Run();
     }
     return;

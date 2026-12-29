@@ -62,6 +62,7 @@ struct Plan {
   bool vt_needs_pad = false;
   gfx::Size rgb_size;
   bool needs_metalfx = true;
+  bool use_ase = false;
   bool operator==(const Plan& other) const = default;
 };
 
@@ -79,6 +80,8 @@ struct Plan {
 @property(nonatomic) CVPixelBufferRef vtOutput;
 @property(nonatomic) id<MTLFXSpatialScaler> scaler API_AVAILABLE(macos(26.0));
 @property(nonatomic) id<MTLTexture> rgb;
+@property(nonatomic) CFTypeRef aseAccelerator;
+@property(nonatomic) dispatch_queue_t aseQueue;
 @property(atomic) BOOL processorQuarantined;
 @end
 
@@ -94,7 +97,6 @@ bool VideoToolboxQuarantined();
 API_AVAILABLE(macos(26.0))
 void KeepQuarantinedProcessor(VTFrameProcessor* processor);
 
-API_AVAILABLE(macos(26.0))
 ArdiaVideoUpscalerKit* BuildKit(ArdiaVideoUpscalerKit* previous,
                                 const Plan& plan,
                                 const SetupCancel& cancel);
@@ -118,19 +120,14 @@ class Upscaler : public VideoUpscaler {
 
   std::optional<VideoKey> Eligible(const VideoUpscaleCandidate& candidate);
   bool Upscaling(const VideoKey& key);
-  API_AVAILABLE(macos(26.0))
   std::optional<Plan> MakePlan(const VideoUpscaleCandidate& candidate, const VideoKey& key);
-  API_AVAILABLE(macos(26.0))
   void RequestKit(const Plan& plan);
-  API_AVAILABLE(macos(26.0))
   void BuildNextKit();
-  API_AVAILABLE(macos(26.0))
   void KitBuilt(uint64_t setup,
                 Plan plan,
                 std::unique_ptr<KitBox> box,
                 base::TimeDelta took);
   base::apple::ScopedCFTypeRef<IOSurfaceRef> TakeOutputSurface(const gfx::Size& size);
-  API_AVAILABLE(macos(26.0))
   void Start(const VideoUpscaleCandidate& candidate, const Plan& plan);
   void AbandonStalledJob();
   void JobDone(uint64_t operation,
@@ -172,6 +169,7 @@ class Upscaler : public VideoUpscaler {
   std::optional<VideoKey> active_;
   std::optional<VideoKey> disabled_;
   gfx::Size vt_failed_;
+  bool ase_failed_ = false;
   int jobs_ = 0;
   int misses_ = 0;
   base::OneShotTimer idle_timer_;

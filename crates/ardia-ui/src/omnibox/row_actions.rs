@@ -58,11 +58,21 @@ impl RowAction {
             RowAction::Open | RowAction::SwitchToTab => enter(false, false),
             RowAction::OpenInSplitView => enter(true, !platform.is_mac()),
             RowAction::OpenInBackground => None,
-            RowAction::CopyUrl => copies_row
-                .then(|| crate::keybindings::hint(state, Command::CopyUrl.id()))
-                .flatten(),
+            RowAction::CopyUrl => state
+                .shortcut_map(platform)
+                .primary(Command::CopyUrl.id())
+                .filter(|keys| copies_row && !field_takes(keys))
+                .and_then(|_| crate::keybindings::hint(state, Command::CopyUrl.id())),
         }
     }
+}
+
+pub(crate) fn field_takes(keys: &Shortcut) -> bool {
+    keys.text_field_takes_first(crate::platform::Platform::current())
+        || crate::primitives::text_input::bindings()
+            .iter()
+            .filter_map(|binding| binding.keystrokes().first())
+            .any(|stroke| crate::settings::shortcut_of(stroke.inner()).as_ref() == Some(keys))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

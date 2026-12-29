@@ -294,6 +294,31 @@ fn the_list_shows_the_keys_that_work(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_list_shows_no_copy_key_that_edits_the_text(cx: &mut TestAppContext) {
+    for (glyphs, press, copies) in [("⌘←", "cmd-left", false), ("⌘J", "cmd-j", true)] {
+        let browser = bar_with_results(cx);
+        browser.typed(cx, ".org");
+        browser.act(
+            cx,
+            Action::SetShortcut {
+                id: "copyUrl".into(),
+                shortcut: Shortcut::parse_glyphs(glyphs),
+            },
+        );
+        open_actions(&browser, cx);
+        let shown = browser.view(cx, |view| {
+            assert!(view.panel.actions_open());
+            view.panel.row_action_keys(RowAction::CopyUrl, &view.state)
+        });
+        assert_eq!(shown.is_some(), copies, "{glyphs}");
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+        browser.keys(cx, press);
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref() != Some("before"), copies, "{glyphs}");
+    }
+}
+
+#[gpui::test]
 fn an_empty_bar_shows_no_copy_key_for_another_tab(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.patch(cx, SettingsPatch::new().set("newTabOpens", "commandBar"));

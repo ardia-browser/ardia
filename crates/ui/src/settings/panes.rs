@@ -2141,6 +2141,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
         .filter(|(_, id, _)| {
             paths.contains_key(menu_anchor(id))
                 || (paths.is_empty() && !id.starts_with("std:"))
+                || !map.defaults(id).is_empty()
                 || !keys_in_settings(&map, id).is_empty()
         })
         .chain(expanded_rows(&view.state))

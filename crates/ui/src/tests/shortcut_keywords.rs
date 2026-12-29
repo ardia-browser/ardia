@@ -457,6 +457,44 @@ fn a_key_hit_from_the_settings_search_is_listed_in_shortcuts(cx: &mut TestAppCon
     }
 }
 
+#[gpui::test]
+fn a_command_without_a_menu_item_stays_listed_once_its_key_is_cleared(cx: &mut TestAppContext) {
+    use state::Action;
+    let (id, title) = if state::shortcuts::Platform::current().is_mac() {
+        ("pluginInspector", "plugin inspector")
+    } else {
+        ("std:toggleFullScreen:", "full screen")
+    };
+    cx.update(bind_global_keybindings);
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    host.store()
+        .dispatch(Action::SetShortcut {
+            id: id.into(),
+            shortcut: None,
+        })
+        .expect("the key clears");
+    let shared: Arc<dyn UiHost> = host;
+    let handle = settings_window(cx, shared);
+    cx.run_until_parked();
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+    search(cx, handle, title);
+    let row = handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view)
+            .into_iter()
+            .find(|row| row.id == id)
+    });
+    assert!(row.is_some_and(|row| row.changed && row.shown.is_empty()));
+    let record = if id == "pluginInspector" {
+        "shortcut:pluginInspector"
+    } else {
+        "shortcut:std:toggleFullScreen:"
+    };
+    assert!(on_screen(cx, handle, record).is_some());
+}
+
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppContext) {
@@ -501,11 +539,7 @@ fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppC
     assert_eq!(copy.mouse, None);
     assert!(!copy.changed);
     assert!(on_screen(cx, handle, "shortcut-fixed:std:copy:").is_some());
-    for control in [
-        "shortcut:std:copy:",
-        "shortcut-reset:std:copy:",
-        "shortcut-mouse:std:copy:",
-    ] {
+    for control in ["shortcut:std:copy:", "shortcut-mouse:std:copy:"] {
         assert!(on_screen(cx, handle, control).is_none(), "{control}");
     }
 

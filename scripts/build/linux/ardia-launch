@@ -398,7 +398,8 @@ repair_web_app_entries() {
           token=$program
         fi
         [[ "${APPIMAGE:-}" == /* && "$program" == /*/.mount_*/lib/ardia/ardia && ! -e "$program" ]] ||
-          [[ -n "$nix_package" && "$program" == /nix/store/*-ardia-*/lib/ardia/ardia ]] || continue
+          [[ -n "$nix_package" && "$token" != "$command" &&
+            ( "$program" == /nix/store/*-ardia-*/lib/ardia/ardia || "$program" == /nix/store/*-ardia-*/bin/ardia ) ]] || continue
       fi
       lines[index]="Exec=$command${value:${#token}}"
       changed=1

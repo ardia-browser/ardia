@@ -834,8 +834,8 @@ python3 scripts/build/linux/package.py \
   `ardia-launch` always sets it, over another browser's value: the AppImage file, or itself. A Nix package names the
   `ardia` on `PATH` outside the store that is its own wrapper (its store wrapper without one, as in `nix run`).
   Ardia's Flatpak leaves it to cobalt. Each start also moves older entries: only an `Exec` line whose program is this
-  engine, a gone `lib/ardia` AppImage mount (from an AppImage) or an Ardia engine in the Nix store (from a Nix
-  package). Chrome and Helium use the same file names, so never match an entry by its name.
+  engine, a gone `lib/ardia` AppImage mount (from an AppImage) or an Ardia engine or wrapper in the Nix store (from a
+  Nix package). Chrome and Helium use the same file names, so never match an entry by its name.
 - **`.deb`.** Installs under `/usr` (`/usr/bin/ardia` links the launcher), with `chrome-sandbox` setuid root, the
   polkit policy and the AppArmor profile; details under Debian package below.
 - **`.rpm`.** The `.deb`'s `/usr` tree with rpm's dependency generator; details under RPM package below.

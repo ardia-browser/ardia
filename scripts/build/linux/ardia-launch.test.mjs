@@ -673,6 +673,9 @@ test("a Nix package moves entries naming any Ardia engine in the store, and only
   const env = { PATH: "/usr/bin:/bin" };
   assert.equal(repaired(t, { [path]: webApp(old) }, { env, setup: nixPackage })[path], webApp("ROOT/bin/ardia"));
   assert.equal(repaired(t, { [path]: webApp(old) })[path], webApp(old));
+  const wrapper = "ROOT/nix/store/0abc-ardia-0.2.52/bin/ardia";
+  assert.equal(repaired(t, { [path]: webApp(wrapper) }, { env, setup: nixPackage })[path], webApp("ROOT/bin/ardia"));
+  assert.equal(repaired(t, { [path]: webApp(wrapper) })[path], webApp(wrapper));
 });
 
 test("repairing an entry keeps its permissions, leaves links alone and no draft behind", (t) => {

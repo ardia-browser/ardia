@@ -2407,6 +2407,9 @@ void Host::NoteOpened(Browser* browser,
   if (!offered_profile) {
     return;
   }
+  if (!foreground) {
+    contents->WasHidden();
+  }
   ardia::desktop::DesktopOpenedTab opened = core_.BuildOpenedTab(
       browser, model, contents, index, foreground, ParentId(parent),
       *offered_profile);

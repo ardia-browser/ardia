@@ -10,9 +10,9 @@ export const STARTUP_COMPONENTS = {
 
 const TEMPLATE_LIMITS = {
   uboStoreMB: [25, 85],
-  uboSeededStoreMB: [13, 85],
+  uboSeededStoreMB: [5, 85],
   uboBlobsMB: [15, 40],
-  uboSeededBlobsMB: [8, 40],
+  uboSeededBlobsMB: [4, 40],
   uboLogMB: 1,
   sidesUboStoreRatio: 1.6,
 };

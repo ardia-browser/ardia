@@ -1,5 +1,6 @@
 from pathlib import Path
 import configparser
+import re
 import shutil
 import subprocess
 import tempfile
@@ -165,7 +166,7 @@ DRIVER = r"""int main(int, char** argv) {
 """
 
 
-def linux_hunks():
+def linux_sections():
     for line in SERIES.read_text().splitlines():
         fields = line.split('#', 1)[0].split()
         if len(fields) < 2 or fields[0] != 'chromium' or (len(fields) == 3 and 'linux' not in fields[2].split(',')):
@@ -177,12 +178,20 @@ def linux_hunks():
             yield text[start:] if end < 0 else text[start:end + 1]
 
 
+def original(hunk):
+    return ''.join(line[1:] for line in hunk.splitlines(True)[1:] if line.startswith((' ', '-')))
+
+
 def build(folder):
     source = folder / SERVICE
     source.parent.mkdir(parents=True)
     source.write_text(PINNED_HANDLERS)
-    for hunks in linux_hunks():
-        subprocess.run(['patch', '-p1', '--fuzz=0', '-s'], cwd=folder, check=True, text=True, input=hunks)
+    for section in linux_sections():
+        header, *hunks = re.split(r'(?m)^(?=@@ )', section)
+        copied = [hunk for hunk in hunks if original(hunk) in source.read_text()]
+        if copied:
+            subprocess.run(['patch', '-p1', '--fuzz=0', '-s'], cwd=folder, check=True, text=True,
+                           input=header + ''.join(copied))
     (folder / 'driver.cc').write_text(STAND_INS + source.read_text().split(NEXT_HANDLER)[0] + DRIVER)
     subprocess.run([COMPILER, '-std=c++20', '-w', '-o', str(folder / 'driver'), str(folder / 'driver.cc')], check=True)
     return folder / 'driver'

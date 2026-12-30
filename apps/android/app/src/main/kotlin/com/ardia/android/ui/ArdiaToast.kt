@@ -155,6 +155,8 @@ class ToastCenter(
     var generation by mutableIntStateOf(0)
         private set
 
+    internal var sheetOwner by mutableStateOf<Any?>(null)
+
     private val queue = ArrayDeque<ArdiaToast>()
     private val holds = mutableSetOf<ToastHoldReason>()
     private var timer: Job? = null
@@ -346,7 +348,7 @@ fun ArdiaToastHost(
     val density = LocalDensity.current
     val reduceMotion = LocalReduceMotion.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val windowFocused = LocalWindowInfo.current.isWindowFocused || center.sheetOwner != null
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val navBottomPx = WindowInsets.navigationBars.getBottom(density)
     val statusTopPx = WindowInsets.statusBars.getTop(density)
@@ -387,6 +389,8 @@ fun ArdiaToastHost(
             center.release(ToastHoldReason.WindowOccluded)
         }
     }
+
+    if (center.sheetOwner != null) return
 
     val placeAtTop = keyboardWasUpOnArrival && keyboardHeightDp > 0.dp
     val bottomPadding = if (keyboardHeightDp > 0.dp) {
@@ -434,15 +438,7 @@ fun ArdiaToastHost(
         ) {
             val shown = if (current != null) current to generation else displayed
             if (shown != null) {
-                ArdiaToastCard(
-                    toast = shown.first,
-                    generation = shown.second,
-                    corner = ToastTokens.defaultCorner,
-                    onAction = { gen -> center.runAction(gen) },
-                    onDismiss = { gen -> center.dismiss(gen) },
-                    onHold = { center.hold(ToastHoldReason.Drag) },
-                    onRelease = { center.release(ToastHoldReason.Drag) },
-                )
+                HostedToast(center, shown.first, shown.second)
             }
         }
     }

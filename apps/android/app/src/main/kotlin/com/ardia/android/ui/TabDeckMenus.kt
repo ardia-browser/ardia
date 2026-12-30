@@ -182,6 +182,7 @@ private fun RecentlyClosedSheet(browser: Browser, onDismiss: () -> Unit) {
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, shape = Corners.top(Radius.panel), containerColor = scheme.surfaceContainerLow, contentWindowInsets = { sheetInsets() }) {
+        SheetToastHost()
         val room = sheetRoom()
         Text(
             DeckMenuWords.recentlyClosed,

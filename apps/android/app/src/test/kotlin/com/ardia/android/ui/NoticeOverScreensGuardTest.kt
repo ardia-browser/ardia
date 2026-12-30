@@ -18,4 +18,14 @@ class NoticeOverScreensGuardTest {
             lastScreen > 0 && onboarding > lastScreen && host > onboarding && host == root.lastIndexOf("ArdiaToastHost(") && !gated,
         )
     }
+
+    @Test
+    fun eachModalSheetHostsFeedbackInItsOwnWindow() {
+        val ui = File("src/main/kotlin/com/ardia/android/ui")
+        val sheets = ui.listFiles().orEmpty().flatMap { it.readText().split("ModalBottomSheet(").drop(1) }
+        assertTrue(sheets.isNotEmpty())
+        for (sheet in sheets) {
+            assertTrue(sheet.substringAfter(") {").trimStart().startsWith("SheetToastHost()"))
+        }
+    }
 }

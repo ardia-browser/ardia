@@ -149,10 +149,20 @@ with their data, and the other computers it knows.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
 - **Once.** The phone keeps which deletions it acted on in the same transaction, so a crash repeats it and a tab restored
-  from Archive later stays open. Another computer reporting the deletion later changes nothing. A newer deletion time
-  from the same computer counts again even if the phone missed the Space's return. Until the clear succeeds, the phone
-  keeps the Space's tabs and visits out of sync because those of an unknown Space go to the default one. Only a computer
-  that reports having the Space again can bring it back.
+  from Archive later stays open. It keeps each deletion it accepted, with the time each computer gave for it, and clears
+  nothing before that is saved. "Certain" below means every condition under "When a phone acts" holds:
+
+  | Kept deletion | The Space is | Its tabs and visits | Clear |
+  | --- | --- | --- | --- |
+  | Accepted, certain | hidden | held back from sync, as an unknown Space's go to the default one | yes, until the store says it is done |
+  | Accepted, not certain | listed | synced as usual | no, and it is the same deletion once certain again |
+  | Done | hidden | a restored tab goes to the default Space | no |
+  | Done, a newer time arrived, not certain | hidden | held back from sync | no |
+  | Done, a newer time arrived, certain | hidden | held back from sync | yes, as a new deletion |
+
+  Only a newer time from a computer that already gave one is a new deletion, even if the phone missed the Space's return.
+  Another computer reporting the same deletion later isn't one. Only a computer that reports having the Space brings it back,
+  certain or not, and then the phone forgets the deletion.
 - **Known limits.** A computer that added the Space while offline isn't known until it syncs. Two kinds of computer on an
   older version can't be seen at all: one that turned sync off before any computer had this version, and longer ago than
   its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two

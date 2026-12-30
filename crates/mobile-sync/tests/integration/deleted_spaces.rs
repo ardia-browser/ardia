@@ -75,6 +75,7 @@ struct Phone {
     actor: Rc<RefCell<Actor>>,
     companion: Companion,
     now: i64,
+    fail_save: bool,
 }
 
 impl Phone {
@@ -88,6 +89,7 @@ impl Phone {
             actor: Rc::new(RefCell::new(Actor::default())),
             companion: Companion::new(),
             now: START + 1000,
+            fail_save: false,
         };
         let fresh = json!({ "device": PHONE, "fresh": true });
         phone.load(&fresh);
@@ -99,7 +101,7 @@ impl Phone {
             folder: Rc::clone(&self.folder),
             actor: Rc::clone(&self.actor),
             fail_write: None,
-            fail_save: false,
+            fail_save: self.fail_save,
         }
     }
 
@@ -513,11 +515,61 @@ fn a_newer_deletion_waits_for_missing_files_before_repeating_the_clear() {
     let first = phone.cycle().deleted_spaces;
     phone.companion.space_cleared(&first[0]);
     phone.receive_all(DESK, 3, 30, &[said(DESK, &[HOME], Some(30), &[])]);
-    assert_eq!(phone.cycle().deleted_spaces, Vec::new());
-    assert!(!phone.told_home_about_work());
-    phone.restart();
+    for _ in 0..2 {
+        assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+        assert!(!phone.told_home_about_work());
+        assert!(!phone.lists_work());
+        phone.restart();
+    }
     phone.receive_all(DESK, 2, 20, &[]);
     assert_eq!(phone.cycle().deleted_spaces, wanted(&[(DESK, 30)]));
+}
+
+#[test]
+fn a_computer_that_has_the_space_brings_it_back_while_files_are_missing() {
+    let mut phone = phone_told_of_the_deletion();
+    let first = phone.cycle().deleted_spaces;
+    phone.companion.space_cleared(&first[0]);
+    let has_it = [current(LAPTOP), has(LAPTOP, &[HOME, WORK])];
+    phone.receive_all(LAPTOP, 2, 20, &has_it);
+    assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+    assert!(phone.lists_work());
+}
+
+#[test]
+fn a_clear_that_was_not_noted_before_a_restart_is_the_same_one_after_it() {
+    for told_again in [None, Some(DESK), Some(LAPTOP)] {
+        let mut phone = phone_told_of_the_deletion();
+        let carried_out = phone.cycle().deleted_spaces;
+        phone.restart();
+        let too = said(LAPTOP, &[HOME], Some(20), &[DESK]);
+        phone.receive_all(LAPTOP, 1, 20, &[current(LAPTOP), too]);
+        phone.receive_all(DESK, 3, 30, &[]);
+        for _ in 0..2 {
+            assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+            assert!(phone.lists_work());
+            phone.restart();
+        }
+        phone.receive_all(DESK, 2, 25, &[]);
+        assert_eq!(phone.cycle().deleted_spaces, carried_out);
+        phone.companion.space_cleared(&carried_out[0]);
+        assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+        assert!(!phone.lists_work());
+        if let Some(computer) = told_again {
+            let seq = if computer == DESK { 4 } else { 2 };
+            phone.receive_all(computer, seq, 40, &[said(computer, &[HOME], Some(40), &[])]);
+            assert_eq!(phone.cycle().deleted_spaces.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn nothing_is_cleared_until_the_deletion_is_saved() {
+    let mut phone = phone_told_of_the_deletion();
+    phone.fail_save = true;
+    assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+    phone.fail_save = false;
+    assert_eq!(phone.cycle().deleted_spaces, wanted(&[(DESK, 10)]));
 }
 
 #[test]

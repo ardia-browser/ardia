@@ -230,13 +230,14 @@ impl Companion {
         let status = host.chain_status();
         if status != ChainStatus::Ok {
             let saved = self.save(false, host);
+            let durable = self.state().filter(|_| saved);
             return Ok(CycleOutput {
                 status,
                 view: None,
                 received: Vec::new(),
                 history_removed,
                 visits_due,
-                deleted_spaces: spaces_to_clear(self.state().and_then(|c| c.scopes.get(APP))),
+                deleted_spaces: spaces_to_clear(durable.and_then(|c| c.scopes.get(APP))),
                 published: 0,
                 changed: 0,
                 pending: 0,
@@ -282,7 +283,7 @@ impl Companion {
             received,
             history_removed: removals_of(c),
             visits_due: due_of(c),
-            deleted_spaces: spaces_to_clear(c.scopes.get(APP)),
+            deleted_spaces: Vec::new(),
             published: run.published,
             changed: run.changed,
             pending: run.pending,
@@ -290,6 +291,8 @@ impl Companion {
         };
         let dirty = run.published > 0 || run.changed > 0 || run.recovered;
         out.saved = self.save(dirty, host);
+        let durable = self.state().filter(|_| out.saved);
+        out.deleted_spaces = spaces_to_clear(durable.and_then(|c| c.scopes.get(APP)));
         if !input.retiring
             && (dirty || scopes_changed || !self.has_view())
             && let Some(c) = self.state()

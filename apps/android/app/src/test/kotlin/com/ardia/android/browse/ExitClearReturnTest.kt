@@ -251,4 +251,14 @@ class ExitClearReturnTest {
         runMainWhile { browser.surface.value != Surface.Deck }
         assertNull(browser.pageOf(id))
     }
+
+    @Test
+    fun aTabArchivedRightAfterItOpensLeavesNoPage() {
+        val id = browser.openTab("https://archived.example/", TabOrigin.TYPED, isPrivate = false, select = false)!!
+        val kept = browser.openTab("https://kept.example/", TabOrigin.TYPED, isPrivate = false, select = false)!!
+        assertNotNull(browser.pageOf(id))
+        browser.store.apply(TabAction.Archive(listOf(id), false))
+        runMainWhile { browser.pageOf(id) != null }
+        assertNotNull(browser.pageOf(kept))
+    }
 }

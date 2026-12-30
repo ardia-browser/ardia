@@ -2,6 +2,7 @@ use super::{HistoryDelta, HistoryEntry};
 use crate::model::Millis;
 use crate::omnibox::suggest::{document_key, route_of, with_root_slash};
 use hashbrown::HashTable;
+use indexmap::IndexMap;
 use std::cmp::Reverse;
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Deref;
@@ -76,6 +77,7 @@ impl From<HistoryEntry> for SharedEntry {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Rows {
     blocks: Vec<Block>,
+    removed: Arc<IndexMap<u64, Millis>>,
     index: Vec<Arc<HashTable<usize>>>,
     hash: RandomState,
     slots: usize,
@@ -286,10 +288,20 @@ impl Rows {
         }
     }
 
+    pub fn removed_through(&self, url: &str) -> Option<Millis> {
+        self.removed.get(&self.hash.hash_one(key(url))).copied()
+    }
+
     pub fn remove(&mut self, url: &str) -> bool {
         let Some(at) = self.position(url) else {
             return false;
         };
+        let last = self.entry_at(at).expect("indexed history slot").last_visit;
+        let removed = Arc::make_mut(&mut self.removed);
+        if removed.len() >= super::MAX_ENTRIES {
+            removed.swap_remove_index(0);
+        }
+        removed.insert(self.hash.hash_one(key(url)), last);
         self.remove_at(at);
         self.compact_if_sparse();
         true
@@ -311,6 +323,8 @@ impl Rows {
             return;
         }
         let old = std::mem::replace(self, Self::with_capacity(self.len));
+        self.hash = old.hash;
+        self.removed = old.removed;
         for block in old.blocks {
             if self.slots.is_multiple_of(BLOCK) && block.iter().all(Option::is_some) {
                 let start = self.slots;

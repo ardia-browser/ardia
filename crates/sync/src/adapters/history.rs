@@ -25,6 +25,7 @@ mod before_18490;
 mod delete_calls_tests;
 mod extract;
 mod merge;
+mod revisits;
 #[cfg(test)]
 mod same_page_tests;
 
@@ -125,15 +126,22 @@ impl HistoryAdapter {
         state::store::now_ms()
     }
 
-    fn install(&self, plan: &ApplyPlan) -> bool {
+    fn install(&self, plan: &ApplyPlan, cuts: &revisits::Revisits) -> bool {
         let syncs = |profile: &ProfileId| {
             let doc = self.cx.doc.lock();
             let linked = doc.profiles.get(profile.as_str());
             linked.is_some_and(|link| link.enabled) && doc.types.get("tabs") == Some(&true)
         };
         let host = &self.cx.host;
-        host.update_state(|state| (applied_state(state, &self.profile, plan, &syncs), ()))
-            .is_some()
+        host.update_state(|state| {
+            let pruned = cuts.pruned_state(state, &self.profile);
+            let state = pruned.as_ref().unwrap_or(state);
+            (
+                applied_state(state, &self.profile, plan, &syncs).or(pruned),
+                (),
+            )
+        })
+        .is_some()
     }
 }
 
@@ -237,10 +245,13 @@ impl Adapter for HistoryAdapter {
             return false;
         }
         let state = self.cx.host.state();
-        let Some(history) = state.history_of(&self.profile).cloned() else {
+        let Some(mut history) = state.history_of(&self.profile).cloned() else {
             return false;
         };
-        let Some(mut plan) = plan_apply(&history, visible, changed, self.now()) else {
+        let now = self.now();
+        let cuts = revisits::Revisits::collect(&history, visible, changed, now);
+        cuts.prune(&mut history);
+        let Some(mut plan) = plan_apply(&history, visible, changed, now) else {
             return false;
         };
         name_every_address(&mut plan.remove, records);
@@ -264,6 +275,9 @@ impl Adapter for HistoryAdapter {
                 return false;
             }
         }
+        if !cuts.persist(self, &mut plan.forget) {
+            return false;
+        }
         let removed = whole_pages(&plan.remove).into_iter().all(|urls| {
             let args = json!({ "urls": urls });
             data_engine::call(&self.cx, &self.profile, "ac_history_delete_urls", args).is_some()
@@ -272,7 +286,7 @@ impl Adapter for HistoryAdapter {
             log::warn!("[sync] the engine didn't remove synced history pages");
             plan.updates.clear();
         }
-        self.install(&plan) && removed
+        self.install(&plan, &cuts) && removed
     }
 }
 

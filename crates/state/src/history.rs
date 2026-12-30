@@ -282,6 +282,10 @@ impl History {
         self.entries.remove(url)
     }
 
+    pub fn removed_through(&self, url: &str) -> Option<Millis> {
+        self.entries.removed_through(url)
+    }
+
     pub fn remove_between(&mut self, from: Millis, to: Millis) -> usize {
         let before = self.len();
         let gone = from..to;

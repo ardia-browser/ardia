@@ -2488,9 +2488,10 @@
     {
       "id": "rust-sync-adapter:sync/src/adapters/history.rs#HistoryAdapter",
       "source": "sync",
-      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter: http and https entries only (is_web_url), recorded and never opened on receipt; file: entries are neither published nor applied",
+      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter: http and https entries only (is_web_url), recorded and never opened on receipt; file: entries are neither published nor applied. A revisit can only clear through a positive past timestamp before every incoming visit",
       "checks": [
-        "crates/sync/src/adapters/history.rs#impl Adapter for HistoryAdapter"
+        "crates/sync/src/adapters/history.rs#impl Adapter for HistoryAdapter",
+        "crates/sync/src/adapters/history/revisits.rs#pub(super) fn collect"
       ]
     },
     {
@@ -2643,10 +2644,11 @@
     {
       "id": "rust-sync-adapter:mobile-sync/src/companion/adapters/history.rs#HistoryAdapter",
       "source": "sync",
-      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter for the native iPhone: a peer's history value is read only for its visit times (kept_times keeps finite numbers, at most MAX_VISIT_TIMES) to decide whether this phone republishes its own visit, and a tombstone only removes this phone's own entry for that URL; nothing is opened on receipt",
+      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter for iPhone and Android: a peer's history value supplies a validated past cutoff and visit times (kept_times keeps finite numbers, at most MAX_VISIT_TIMES) to decide whether this phone republishes its own visit, and a tombstone only removes this phone's own entry for that URL; nothing is opened on receipt",
       "checks": [
         "crates/mobile-sync/src/companion/adapters/history.rs#impl Adapter for HistoryAdapter",
         "crates/mobile-sync/src/companion/adapters/history.rs#fn kept_times",
+        "crates/mobile-sync/src/companion/adapters/history.rs#fn cleared_through",
         "crates/sync-protocol/src/history.rs#pub const MAX_VISIT_TIMES"
       ]
     },

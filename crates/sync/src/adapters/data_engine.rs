@@ -211,7 +211,12 @@ pub mod fake {
                 .lock()
                 .as_ref()
                 .and_then(|a| a(name, &args))
-                .or(Some(Value::Object(Default::default())))
+                .or_else(|| {
+                    if name == "ac_history_delete_urls" && args.get("through").is_some() {
+                        return Some(serde_json::json!({"cleared":true}));
+                    }
+                    Some(Value::Object(Default::default()))
+                })
         }
 
         fn call_secret(

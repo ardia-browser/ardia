@@ -8,9 +8,9 @@ const LOGIN_TEST = `${SHARED_TESTS}com/ardia/logins/LoginStoreTest.kt`;
 const POLICY_TEST = `${SHARED_TESTS}com/ardia/research/ResearchAddressPolicyTest.kt`;
 const DEBUG_ONLY_TEST = "apps/android/app/src/testDebug/kotlin/com/ardia/android/MainThreadPolicyKeepsAndroidsOwnTest.kt";
 const NOT_RUN = {
-  "mobile/shared/android/src/androidTest/": { files: 26, why: "needs a device, #13260" },
+  "mobile/shared/android/src/androidTest/": { files: 19, why: "needs a device, #13260" },
 };
-const MOST_UNCOMPILED = 68;
+const MOST_UNCOMPILED = 1;
 
 const repo = repository();
 const uncompiled = JSON.parse(repo.read(MANIFEST)).uncompiled;

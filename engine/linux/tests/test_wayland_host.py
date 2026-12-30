@@ -111,9 +111,18 @@ struct WaylandWindow {
   WaylandHostedWindow* AsWaylandHostedWindow() { return hosted; }
   base::WeakPtr<WaylandWindow> AsWeakPtr() { return {this}; }
 };
+namespace wl {
+enum class SerialType { kKeyPress };
+}
+struct SerialTracker {
+  void UpdateSerial(wl::SerialType, uint32_t serial) { key_press = serial; }
+  uint32_t key_press = 0;
+};
 struct WaylandConnection {
   WaylandWindow* keyboard_focus = nullptr;
   std::vector<WaylandWindow*> windows;
+  SerialTracker tracker;
+  SerialTracker& serial_tracker() { return tracker; }
   WaylandConnection* window_manager() { return this; }
   const std::vector<WaylandWindow*>& GetAllWindows() { return windows; }
   WaylandWindow* GetCurrentKeyboardFocusedWindow() { return keyboard_focus; }
@@ -185,6 +194,9 @@ struct WaylandKeyboard {
   static void OnModifiers(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t,
                           uint32_t, uint32_t) {}
   void ProcessKey(uint32_t serial, uint32_t, uint32_t key, uint32_t state, KeyEventKind) {
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+      connection_->serial_tracker().UpdateSerial(wl::SerialType::kKeyPress, serial);
+    }
     if (!connection_->keyboard_focus) {
       return;
     }
@@ -354,6 +366,34 @@ int main() {
             'after the keyboard went away before the app took its key:next',
             'on an unshared display no key waits for the app:k',
         ])
+
+    def test_chromium_has_a_key_press_serial_before_the_app_acts_on_the_key(self):
+        harness = claimed_key_harness(PATCH.read_text(), r'''
+int main() {
+  claims.Clear();
+  WaylandConnection connection;
+  WaylandKeyboard::Delegate delegate;
+  WaylandKeyboard keyboard;
+  keyboard.connection_ = &connection;
+  keyboard.delegate_ = &delegate;
+  WaylandKeyboard::OnKey(&keyboard, nullptr, 7, 0, 1, WL_KEYBOARD_KEY_STATE_PRESSED);
+  std::printf("before the app:%u\n", connection.tracker.key_press);
+  AppClaims(claims, 1, 7);
+  if (auto replay = std::exchange(held_replay, nullptr)) {
+    replay();
+  }
+  WaylandKeyboard::OnKey(&keyboard, nullptr, 8, 0, 1, WL_KEYBOARD_KEY_STATE_RELEASED);
+  if (auto replay = std::exchange(held_replay, nullptr)) {
+    replay();
+  }
+  std::printf("after its release:%u\n", connection.tracker.key_press);
+}
+''')
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp) / 'wayland_key_serial_test.cc'
+            source.write_text(harness)
+            output = compile_and_run(self, 'wayland-key-serial', [source, '-Wno-missing-field-initializers'])
+        self.assertEqual(output.splitlines(), ['before the app:7', 'after its release:7'])
 
     def test_a_claim_is_never_spent_by_another_press_of_the_same_key(self):
         harness = claimed_key_harness(PATCH.read_text(), r'''

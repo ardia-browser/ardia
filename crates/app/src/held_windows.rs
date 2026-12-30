@@ -134,6 +134,19 @@ impl AppCoordinator {
     }
 
     pub(crate) fn dispatch_to_store(&self, action: Action) -> Result<Outcome, ActionError> {
+        let removal = sync::adapters::history::HistoryRemoval::from_action(
+            &action,
+            || self.store().snapshot(),
+            state::store::now_ms,
+        );
+        let outcome = self.commit_to_store(action)?;
+        if let Some(removal) = removal {
+            crate::sync_engine::ui_bridge::note_history_removal(self, removal);
+        }
+        Ok(outcome)
+    }
+
+    fn commit_to_store(&self, action: Action) -> Result<Outcome, ActionError> {
         self.forget_pages_deleted_by(&action);
         self.forget_closed_pages_deleted_by(&action);
         if !self.holds_windows() {

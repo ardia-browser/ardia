@@ -761,6 +761,7 @@ pub struct Extraction {
     pub published: Option<Settle>,
     pub json: Option<JsonOf>,
     pub only_remove: Option<Vec<String>>,
+    pub restore: Vec<String>,
     pub replaced: Option<KeyTest>,
 }
 
@@ -1304,7 +1305,9 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         json,
         only_remove,
         replaced,
+        restore,
     } = extraction;
+    state.unapplied.extend(restore);
     let kept = |key: &str| keep_local.as_ref().is_some_and(|k| k(key));
     let mut changes = Vec::new();
     let deletable = state.deletable_keys(&prefix, adopting, &values, only_remove);

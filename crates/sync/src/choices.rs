@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use state::ProfileId;
 
+use super::adapters::history::HistoryRemoval;
+
 pub struct ChoiceAck(Option<Box<dyn FnOnce(bool) + Send>>);
 
 impl ChoiceAck {
@@ -30,6 +32,7 @@ pub enum SyncChoice {
     Type(String, bool),
     Profile(ProfileId, bool),
     OpenTabs(ProfileId, bool),
+    HistoryRemoval(HistoryRemoval),
     Stop,
 }
 
@@ -169,6 +172,19 @@ pub fn write_choices_each(
                     },
                 )
             }
+            SyncChoice::HistoryRemoval(removal) => {
+                if !removal.clone().record_in(&mut doc) {
+                    processed = at + 1;
+                    continue;
+                }
+                sync.commit(
+                    base,
+                    Txn {
+                        doc: Some(doc),
+                        ..Txn::default()
+                    },
+                )
+            }
             SyncChoice::Stop if !doc.enabled => Ok(base),
             SyncChoice::Stop => {
                 let mut off = state::sync::SyncDoc {
@@ -255,6 +271,11 @@ fn write_unmigrated(
         }
         SyncChoice::OpenTabs(profile, on) => {
             crate::profile_sync::mark_open_tabs_synced(&mut doc, profile, *on);
+        }
+        SyncChoice::HistoryRemoval(removal) => {
+            if !removal.clone().record_in(&mut doc) {
+                return Ok(Unmigrated::DoesntApply);
+            }
         }
         SyncChoice::Stop => {
             let off = state::sync::SyncDoc {

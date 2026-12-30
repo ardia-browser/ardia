@@ -234,6 +234,19 @@ After one page arrives, the next look at history reads only that page if nothing
 
 `HistoryExtractAnchor::source` is never read on purpose: the weak reference keeps the last list's address taken, because
 `source_of` recognises a list by its address (#18483, #19317). It can go once `source_of` stops using addresses.
+## History missing at startup
+
+Chromium can return a successful, empty history query after losing its database (#18266). On the first full extraction after
+startup, a desktop device queues missing pages for the usual incoming history write. While that write is pending, the pages
+stay protected even if the engine refuses a batch. The retention window and the local size limit still apply.
+
+To distinguish a clear followed by an immediate quit, the local sync document keeps the requested time ranges and the
+digests of individually removed pages by profile scope, also while syncing history is off for that profile. A deletion made
+before sync has started is held with the sync choices, which a quit saves. A page's entry covers every visit the page had, even
+one stamped ahead of this computer's clock. Only user actions add these entries. An engine notification can
+also be the result of applying a remote deletion. The document uses the existing outgoing journal to retire the matching
+requests, once the list it read is the current one. A page that lost only some of its visits keeps the rest, but the shared
+record can't say which visits went, so another computer can bring those back. The shared history format is unchanged, so older devices can still send deletions after losing a database.
 
 ## A page visited at two addresses
 

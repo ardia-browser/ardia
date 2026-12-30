@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use state::ProfileId;
+use sync::adapters::history::HistoryRemoval;
 pub use sync::choices::{ChoiceAck, SyncChoice};
 use sync::choices::{WriteChoices, write_choices_each};
 use sync::quit::Stop;
@@ -140,12 +141,24 @@ pub fn choose_then(coordinator: &AppCoordinator, choice: SyncChoice, ack: Option
     }
 }
 
+pub(crate) fn note_history_removal(coordinator: &AppCoordinator, removal: HistoryRemoval) {
+    if running(coordinator).is_some() || can_build(coordinator) {
+        choose_then(coordinator, SyncChoice::HistoryRemoval(removal), None);
+    }
+}
+
 fn apply_choice(engine: &Arc<SyncEngine>, held: HeldChoice) {
     let HeldChoice { choice, ack } = held;
     match choice {
         SyncChoice::Type(data_type, on) => engine.queue_type_synced_then(&data_type, on, ack),
         SyncChoice::Profile(profile, on) => engine.queue_profile_synced_then(&profile, on, ack),
         SyncChoice::OpenTabs(profile, on) => engine.queue_open_tabs_synced_then(&profile, on, ack),
+        SyncChoice::HistoryRemoval(removal) => {
+            engine.record_history_removal(removal);
+            if let Some(ack) = ack {
+                ack.answer(true);
+            }
+        }
         SyncChoice::Stop => {
             if let Some(ack) = ack {
                 ack.answer(true);
@@ -257,7 +270,7 @@ fn preview_choices(coordinator: &AppCoordinator, status: &mut SyncStatus) {
                     link.enabled = *on;
                 }
             }
-            SyncChoice::OpenTabs(..) => {}
+            SyncChoice::OpenTabs(..) | SyncChoice::HistoryRemoval(_) => {}
             SyncChoice::Stop => {
                 status.enabled = false;
                 status.folder_state = SyncFolderState::Unset;
@@ -773,6 +786,48 @@ mod deferred_choice_tests {
         assert_eq!(watched.as_deref(), folder.path().to_str());
         watch.wait_for_end();
         assert!(watch.watched().is_none());
+    }
+
+    #[test]
+    fn history_cleared_while_sync_starts_is_saved_by_a_quit() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(
+            data.path().join("sync.json"),
+            serde_json::json!({
+                "v": 1, "enabled": true, "deviceId": "dev-1",
+                "profiles": {"default": {"syncId": "shared", "enabled": true}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let app = AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+                "early-clear",
+            ))),
+            Arc::new(engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig {
+                data_dir: Some(data.path().to_owned()),
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        assert!(running(&app).is_none());
+        let clear = state::Action::ClearHistory {
+            profile: state::ProfileId::default_profile(),
+            since: None,
+            until: 1_750_000_000_000,
+        };
+        app.dispatch_to_store(clear).unwrap();
+        assert!(running(&app).is_none());
+        shutdown_by(
+            &app,
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(data.path().join("sync.json")).unwrap()).unwrap();
+        let requests = saved["historyRemovals"].to_string();
+        assert!(requests.contains("[0,1750000000000]"), "{requests}");
     }
 
     #[test]

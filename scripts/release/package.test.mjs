@@ -105,59 +105,37 @@ function retry(t, plan, args = "create -ov out.dmg") {
   return { status: Number(/status=(\d+)/.exec(res.stdout)[1]), calls: box.calls(), sleeps: box.sleeps(), cleanups, stderr: res.stderr };
 }
 
-test("hdiutil Resource busy once is cleaned up and retried after one injected pause", (t) => {
-  const run = retry(t, { create: [16] });
-  assert.equal(run.status, 0);
-  assert.deepEqual(run.calls, ["create -ov out.dmg", "create -ov out.dmg"]);
-  assert.deepEqual(run.sleeps, ["2"]);
-  assert.equal(run.cleanups, 1);
-  assert.match(run.stderr, /hdiutil create: Resource busy \(attempt 1 of 5\), cleaning up and retrying/);
-});
+for (const [title, plan, args, expected, message] of [
+  ["Resource busy once is cleaned up and retried after one injected pause", { create: [16] }, undefined, { status: 0, runs: 2, sleeps: ["2"], cleanups: 1 }, /hdiutil create: Resource busy \(attempt 1 of 5\), cleaning up and retrying/],
+  ["Resource busy twice backs off longer each time and then succeeds", { convert: [16, 16] }, "convert in.dmg -o out.dmg", { status: 0, runs: 3, sleeps: ["2", "4"], cleanups: 2 }],
+  ...[1, 2, 35].map((code) => [`exit ${code}, not Resource busy, fails at once with its own exit code, with no pause or cleanup`, { attach: [code] }, "attach in.dmg", { status: code, runs: 1, sleeps: [], cleanups: 0 }]),
+  ["a real failure after a busy retry still fails fast with that failure's code", { create: [16, 1] }, undefined, { status: 1, runs: 2, sleeps: ["2"], cleanups: 1 }],
+  ["that stays Resource busy gives up after five attempts with exit 16 and says so", { create: [16, 16, 16, 16, 16, 16] }, undefined, { status: 16, runs: 5, sleeps: ["2", "4", "6", "8"], cleanups: 4 }, /error: hdiutil create stayed Resource busy after 5 attempts/],
+]) {
+  test(`hdiutil: ${title}`, (t) => {
+    const { calls, stderr, ...run } = retry(t, plan, args);
+    const { runs, ...rest } = expected;
+    assert.deepEqual(run, rest);
+    assert.deepEqual(calls, Array(runs).fill(args ?? "create -ov out.dmg"));
+    if (message) assert.match(stderr, message);
+  });
+}
 
-test("hdiutil Resource busy twice backs off longer each time and then succeeds", (t) => {
-  const run = retry(t, { convert: [16, 16] }, "convert in.dmg -o out.dmg");
-  assert.equal(run.status, 0);
-  assert.equal(run.calls.length, 3);
-  assert.deepEqual(run.sleeps, ["2", "4"]);
-  assert.equal(run.cleanups, 2);
-});
-
-test("any hdiutil failure other than Resource busy fails at once with its own exit code, with no pause or cleanup", (t) => {
-  for (const code of [1, 2, 35]) {
-    const run = retry(t, { attach: [code] }, "attach in.dmg");
-    assert.equal(run.status, code);
-    assert.deepEqual(run.calls, ["attach in.dmg"]);
-    assert.deepEqual(run.sleeps, []);
-    assert.equal(run.cleanups, 0);
-  }
-});
-
-test("a real failure after a busy retry still fails fast with that failure's code", (t) => {
-  const run = retry(t, { create: [16, 1] });
-  assert.equal(run.status, 1);
-  assert.equal(run.calls.length, 2);
-  assert.deepEqual(run.sleeps, ["2"]);
-});
-
-test("hdiutil that stays Resource busy gives up after five attempts with exit 16 and says so", (t) => {
-  const run = retry(t, { create: [16, 16, 16, 16, 16, 16] });
-  assert.equal(run.status, 16);
-  assert.equal(run.calls.length, 5);
-  assert.deepEqual(run.sleeps, ["2", "4", "6", "8"]);
-  assert.equal(run.cleanups, 4);
-  assert.match(run.stderr, /error: hdiutil create stayed Resource busy after 5 attempts/);
-});
-
-function packageDmg(t, plan) {
+function dmgLab(t, plan) {
   const box = lab(t, plan);
   const dist = join(box.dir, "dist");
   mkdirSync(join(dist, "export", "Ardia.app", "Contents", "Resources"), { recursive: true });
   writeFileSync(join(dist, "export", "Ardia.app", "Contents", "Resources", "AppIcon.icns"), "icns");
-  const res = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
+  const run = (extra = {}) => spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
     encoding: "utf8",
-    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt") }),
+    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), ...extra }),
   });
-  return { ...box, res, dist };
+  return { ...box, dist, run };
+}
+
+function packageDmg(t, plan) {
+  const box = dmgLab(t, plan);
+  return { ...box, res: box.run() };
 }
 
 test("package.sh rides out Resource busy on create, detach and convert and still ships a signed DMG with its scratch image removed", (t) => {
@@ -200,11 +178,9 @@ test("every hdiutil call in the release scripts goes through hdiutil_retry or ha
 });
 
 test("package.sh stages Ardia.app via APFS clone and falls back to ditto when cp -c fails", (t) => {
-  const box = lab(t);
-  const dist = join(box.dir, "dist");
+  const box = dmgLab(t);
+  const { dist } = box;
   const bin = join(box.dir, "bin");
-  mkdirSync(join(dist, "export", "Ardia.app", "Contents", "Resources"), { recursive: true });
-  writeFileSync(join(dist, "export", "Ardia.app", "Contents", "Resources", "AppIcon.icns"), "icns");
   tool(
     bin,
     "cp",
@@ -226,33 +202,21 @@ echo "ditto $*" >> "$STATE/calls"
 /bin/cp -R "$1" "$2"
 `,
   );
-  const runClone = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
-    encoding: "utf8",
-    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), FAIL_CLONE: "0" }),
-  });
-  assert.equal(runClone.status, 0, runClone.stderr);
-  assert.ok(box.calls().includes("cp -cpR"));
-  assert.ok(!box.calls().some((line) => line.startsWith("ditto ")));
+  const stage = (extra) => {
+    writeFileSync(join(box.state, "calls"), "");
+    const run = box.run(extra);
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(box.calls().includes("cp -cpR"));
+    return box.calls().some((line) => line.startsWith("ditto "));
+  };
+  assert.equal(stage(), false);
 
-  writeFileSync(join(box.state, "calls"), "");
   mkdirSync(join(dist, "dmg", "Ardia.app"), { recursive: true });
   writeFileSync(join(dist, "dmg", "Ardia.app", "stale-partial"), "partial");
-  const runRetry = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
-    encoding: "utf8",
-    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), FAIL_CLONE: "0" }),
-  });
-  assert.equal(runRetry.status, 0, runRetry.stderr);
-  assert.ok(box.calls().includes("cp -cpR"));
+  stage();
   assert.ok(!existsSync(join(dist, "dmg", "Ardia.app", "Ardia.app")));
 
-  writeFileSync(join(box.state, "calls"), "");
-  const runFallback = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
-    encoding: "utf8",
-    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), FAIL_CLONE: "1" }),
-  });
-  assert.equal(runFallback.status, 0, runFallback.stderr);
-  assert.ok(box.calls().includes("cp -cpR"));
-  assert.ok(box.calls().some((line) => line.startsWith("ditto ")));
+  assert.equal(stage({ FAIL_CLONE: "1" }), true);
 });
 
 test("export-developer-id.sh uses APFS clone staging with ditto fallback and verify.sh overlaps deep codesign and plugin checks", () => {

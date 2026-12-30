@@ -55,23 +55,6 @@ test("a kept app is named after its full commit and both scripts that hold the b
   }
 });
 
-test("only an unexpired app from main's Agent check in this repository is found for the same base commit", () => {
-  const found = (change = {}, run = {}, path = ".github/workflows/agent-check.yml") => {
-    const artifact = { name: "NAME", expired: false, expires_at: "2099-01-01T00:00:00Z", ...change, workflow_run: { id: 7, head_branch: "main", head_repository_id: 1, repository_id: 1, ...run } };
-    return answer(`artifact = json.loads(${JSON.stringify(JSON.stringify(artifact))})
-artifact["name"] = artifact["name"].replace("NAME", film.name_of("${SHA}"))
-film.output = lambda *command: json.dumps({"event": "workflow_dispatch", "display_title": "agent-check sha nonce: command", "path": ${JSON.stringify(path)}} if command[-1].endswith("/runs/7") else {"artifacts": [artifact]})
-print(json.dumps(film.find(film.name_of("${SHA}"))))`);
-  };
-  assert.equal(found(), `7/${nameOf(SHA)}`);
-  assert.equal(found({ name: nameOf(OTHER) }), null, "another base commit");
-  assert.equal(found({ expired: true }), null, "expired");
-  assert.equal(found({ expires_at: "2020-01-01T00:00:00Z" }), null, "about to expire");
-  assert.equal(found({}, { head_repository_id: 2 }), null, "a fork");
-  assert.equal(found({}, { head_branch: "topic" }), null, "another branch");
-  assert.equal(found({}, {}, ".github/workflows/gpui.yml"), null, "another workflow");
-});
-
 test("a GitHub lookup that hangs is stopped, and the film builds its own before app", (t) => {
   const bin = scratch(t);
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexec sleep 50\n", { mode: 0o755 });

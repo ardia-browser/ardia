@@ -104,22 +104,15 @@ test("sweep --dry-run lists scratch com.ardia.browser bundles and changes nothin
   assert.deepEqual(f.calls(), []);
 });
 
-test("sweep unregisters the scratch bundles and re-registers the installed app", () => {
-  const f = sweepFixture();
-  const res = f.run(["sweep"]);
-  assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, new RegExp(`^unregistered +${f.scratch}$`, "m"));
-  assert.match(res.stdout, new RegExp(`^registered +${f.installed}$`, "m"));
-  assert.deepEqual(f.calls(), [`-u ${f.scratch}`, `-f ${f.installed}`]);
-});
-
-test("sweep exits non-zero when a scratch bundle fails to unregister", () => {
-  const f = sweepFixture();
-  const res = f.run(["sweep"], { ARDIA_TEST_FAIL_UNREGISTER: "1" });
-  assert.equal(res.status, 1, res.stderr);
-  assert.match(res.stdout, new RegExp(`^failed +${f.scratch}$`, "m"));
-  assert.match(res.stdout, new RegExp(`^registered +${f.installed}$`, "m"));
-  assert.deepEqual(f.calls(), [`-u ${f.scratch}`, `-f ${f.installed}`]);
+test("sweep unregisters the scratch bundles and re-registers the installed app, and exits non-zero when a bundle fails to unregister", () => {
+  for (const [env, status, outcome] of [[{}, 0, "unregistered"], [{ ARDIA_TEST_FAIL_UNREGISTER: "1" }, 1, "failed"]]) {
+    const f = sweepFixture();
+    const res = f.run(["sweep"], env);
+    assert.equal(res.status, status, res.stderr);
+    assert.match(res.stdout, new RegExp(`^${outcome} +${f.scratch}$`, "m"));
+    assert.match(res.stdout, new RegExp(`^registered +${f.installed}$`, "m"));
+    assert.deepEqual(f.calls(), [`-u ${f.scratch}`, `-f ${f.installed}`]);
+  }
 });
 
 test("sweep reports an empty index and refuses unknown flags", () => {
@@ -130,15 +123,6 @@ test("sweep reports an empty index and refuses unknown flags", () => {
   assert.equal(f.run(["sweep", "--apply"]).status, 2);
   assert.equal(f.run(["bogus"]).status, 2);
   assert.match(f.run(["--help"]).stdout, /^usage: scripts\/lib\/launchservices\.sh/);
-});
-
-test("unregister-builds re-registers the installed app after unregistering agent builds", () => {
-  const f = fixture();
-  const build = f.app(join(f.dir, "target/gpui-app/Ardia.app"));
-  writeFileSync(f.dump, f.record(build, "com.ardia.browser"));
-  const res = spawnSync(join(root, "scripts/dev/agent/unregister-builds"), [], { encoding: "utf8", env: f.env });
-  assert.equal(res.status, 0, res.stderr);
-  assert.deepEqual(f.calls(), [`-u ${build}`, `-f ${f.installed}`]);
 });
 
 test("forget unregisters an app whose path holds a newline as one bundle", () => {
@@ -344,40 +328,23 @@ test("forget --strict exits non-zero when unregister or reclaim fails and forget
   const okStrict = f.run(["forget", "--strict", join(f.dir, "strict-work")]);
   assert.equal(okStrict.status, 0, okStrict.stderr);
 
-  const failedExit = forgetAppsChecked([copy], {
-    tool: f.tool,
-    installed: f.installed,
-    run: () => ({ status: 1 }),
-  });
+  const checked = (run) => forgetAppsChecked([copy], { tool: f.tool, installed: f.installed, run });
+  const failedExit = checked(() => ({ status: 1 }));
   assert.equal(failedExit.ok, false);
   assert.equal(failedExit.forgotten.length, 0);
   assert.deepEqual(failedExit.failures.map(({ path }) => path), [helperOf(copy), copy, f.installed]);
-
-  const failedSignal = forgetAppsChecked([copy], {
-    tool: f.tool,
-    installed: f.installed,
-    run: () => ({ status: null, signal: "SIGTERM" }),
-  });
-  assert.equal(failedSignal.ok, false);
-  assert.match(failedSignal.failures[0].reason, /SIGTERM/);
-
-  const failedError = forgetAppsChecked([copy], {
-    tool: f.tool,
-    installed: f.installed,
-    run: () => ({ status: null, error: new Error("ETIMEDOUT") }),
-  });
-  assert.equal(failedError.ok, false);
-  assert.match(failedError.failures[0].reason, /ETIMEDOUT/);
-
-  const failedThrow = forgetAppsChecked([copy], {
-    tool: f.tool,
-    installed: f.installed,
-    run: () => {
-      throw new Error("boom");
-    },
-  });
-  assert.equal(failedThrow.ok, false);
-  assert.match(failedThrow.failures[0].reason, /boom/);
+  const thrown = () => {
+    throw new Error("boom");
+  };
+  for (const [run, reason] of [
+    [() => ({ status: null, signal: "SIGTERM" }), /SIGTERM/],
+    [() => ({ status: null, error: new Error("ETIMEDOUT") }), /ETIMEDOUT/],
+    [thrown, /boom/],
+  ]) {
+    const { ok, failures } = checked(run);
+    assert.equal(ok, false);
+    assert.match(failures[0].reason, reason);
+  }
 });
 
 const DELETION = /\brm -rf "\$\{?(\w+)\}?"/g;

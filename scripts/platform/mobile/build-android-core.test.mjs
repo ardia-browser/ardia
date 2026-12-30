@@ -217,24 +217,19 @@ for (const holdAt of ["tree", "rustc", "run"]) {
   });
 }
 
-test("a .core.lock folder an older build left behind is ignored, even naming a live pid (#12208)", onUnix, async (t) => {
-  const box = sandbox(t);
-  mkdirSync(join(box.module, ".core.lock"));
-  writeFileSync(join(box.module, ".core.lock/pid"), `${process.pid}\n`);
-  writeFileSync(join(box.module, ".core.lock.break"), "");
-  const result = await finishes(box.build("a"), 8000);
-  assert.doesNotMatch(result.stderr, /waiting for another Android core build/);
-  assert.match(result.stdout, /^built /m);
-});
-
-test("a pidless .core.lock folder fresh from a killed build is ignored without a grace wait (#12208)", onUnix, async (t) => {
-  const box = sandbox(t);
-  mkdirSync(join(box.module, ".core.lock"));
-  const started = Date.now();
-  const result = await finishes(box.build("a"), 8000);
-  assert.doesNotMatch(result.stderr, /waiting for another Android core build/);
-  assert.ok(Date.now() - started < 8000);
-});
+for (const [title, files] of [
+  ["a .core.lock folder an older build left behind is ignored, even naming a live pid (#12208)", { ".core.lock/pid": `${process.pid}\n`, ".core.lock.break": "" }],
+  ["a pidless .core.lock folder fresh from a killed build is ignored without a grace wait (#12208)", {}],
+]) {
+  test(title, onUnix, async (t) => {
+    const box = sandbox(t);
+    mkdirSync(join(box.module, ".core.lock"));
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(box.module, file), text);
+    const result = await finishes(box.build("a"), 8000);
+    assert.doesNotMatch(result.stderr, /waiting for another Android core build/);
+    assert.match(result.stdout, /^built /m);
+  });
+}
 
 test("a symlink at the lock path is refused and its target is never created or truncated (#12208)", onUnix, async (t) => {
   const box = sandbox(t);

@@ -318,12 +318,9 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
     assert.deepEqual([jobsByName.get(rest).target_cache, jobsByName.get(rest).save_target_cache], [rest, true]);
     assert.deepEqual([jobsByName.get(part).target_cache, jobsByName.get(part).save_target_cache], [rest, false]);
   }
-  assert.equal(jobsByName.get("sync-merge").target_cache, "sync-merge");
-  assert.equal(jobsByName.get("sync-merge").save_target_cache, true);
-  assert.equal(jobsByName.get("sync-adapters").target_cache, "sync-adapters");
-  assert.equal(jobsByName.get("sync-adapters").save_target_cache, true);
-  assert.equal(jobsByName.get("webkit").target_cache, "webkit");
-  assert.equal(jobsByName.get("webkit").save_target_cache, true);
+  for (const name of ["sync-merge", "sync-adapters", "webkit"]) {
+    assert.deepEqual([jobsByName.get(name).target_cache, jobsByName.get(name).save_target_cache], [name, true]);
+  }
   assert.throws(() => ciJobs([{ name: "a", batch: "x", targetCache: "one" }, { name: "b", batch: "x", targetCache: "two" }]), /mixes targetCache/);
   const cachesWorkflow = readFileSync(join(REPO, ".github/workflows/maintenance.yml"), "utf8");
   for (const suite of suites.filter((entry) => entry.targetCache)) {
@@ -341,13 +338,9 @@ test("each suite builds one command, and only its own scope", () => {
     assert.ok(args.includes("--target-dir"));
   }
   const byName = new Map(readRegistry().suites.map((suite) => [suite.name, suite]));
-  assert.equal(byName.get("state").jobs, 4);
-  assert.equal(byName.get("desktop-transitions").jobs, 4);
-  assert.equal(byName.get("desktop-transitions-glass").jobs, 4);
-  assert.equal(byName.get("sync-core").jobs, 4);
-  assert.equal(byName.get("engine-ipc").jobs, 4);
-  assert.equal(byName.get("engine-ipc-pool").jobs, 4);
-  assert.equal(byName.get("profile").jobs, 2);
+  for (const [name, jobs] of [["state", 4], ["desktop-transitions", 4], ["desktop-transitions-glass", 4], ["sync-core", 4], ["engine-ipc", 4], ["engine-ipc-pool", 4], ["profile", 2]]) {
+    assert.equal(byName.get(name).jobs, jobs, name);
+  }
 });
 
 test("runSuites runs distinct targetDirs in parallel, serializes shared targetDirs, and keeps summary order deterministic", async (t) => {

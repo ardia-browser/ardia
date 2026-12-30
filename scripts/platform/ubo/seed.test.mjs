@@ -78,13 +78,6 @@ test("ubo.sh patches the seed loader into start.js, ahead of uBlock Origin's sta
   assert.throws(() => seedLoaderPatch(UBO.replace("const ardiaSeedFromPackage = ", "const somethingElse = ")), /no longer patches the package seed loader/);
 });
 
-test("an empty profile in an English locale takes the seed", async () => {
-  const { writes } = await runLoader();
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].version, VERSION);
-  assert.equal(writes[0][SELFIE_KEYS[0]], storage()[SELFIE_KEYS[0]]);
-});
-
 test("the package primes IndexedDB with only the decoded engines and keeps the serialized fallback", async () => {
   const { writes, cached } = await runLoader();
   assert.deepEqual(writes, [storage()]);

@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { groupAlive, hasEnded, isAlive, processTableHidden, runningState, signalState, statState } from "./pid.mjs";
@@ -27,6 +28,15 @@ test("isAlive answers for real pids and refuses ones that would signal a group",
   for (const pgid of [0, 1, -5, NaN, null, 2 ** 31, 2 ** 32 + process.pid]) assert.equal(groupAlive(pgid), false, String(pgid));
 });
 
+function lineReader(child) {
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  return async () => {
+    const { value, done } = await lines.next();
+    assert.ok(!done, "the process exited before its next line");
+    return value;
+  };
+}
+
 function pidStat(pid) {
   if (process.platform === "linux") {
     try {
@@ -50,15 +60,7 @@ function pidStat(pid) {
 test("groupAlive counts a group whose only members are exited but unreaped as gone, though signal 0 still finds it", { skip: (process.platform === "win32" && "no process groups on Windows") || (processTableHidden() && "/proc is hidden or in another PID namespace, so groupAlive falls back to signal 0") }, async (t) => {
   const parent = spawn("perl", ["-e", "$| = 1; my $child = fork // die qq(fork: $!\\n); unless ($child) { setpgrp(0, 0); exit 0 } print qq($child\\n); <STDIN>; waitpid $child, 0;"], { stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => parent.stdin.end());
-  const zombie = await new Promise((resolve, reject) => {
-    let printed = "";
-    parent.stdout.on("data", (chunk) => {
-      printed += chunk;
-      if (printed.includes("\n")) resolve(Number(printed));
-    });
-    parent.once("error", reject);
-    parent.once("close", (code) => reject(new Error(`perl exited ${code} before printing its child's pid`)));
-  });
+  const zombie = Number(await lineReader(parent)());
   for (const end = Date.now() + 5000; Date.now() < end && (signalState(-zombie) === "gone" || groupAlive(zombie)); ) await new Promise((r) => setTimeout(r, 20));
   assert.notEqual(signalState(-zombie), "gone");
   assert.equal(groupAlive(zombie), false);
@@ -124,32 +126,7 @@ test("groupAlive returns true when the process-group leader is a zombie but a ch
       });
     }
   });
-  const nextLine = (() => {
-    let buffer = "";
-    let failure = null;
-    const queued = [];
-    const waiters = [];
-    const failAll = (error) => {
-      failure ??= error;
-      while (waiters.length) waiters.shift().reject(error);
-    };
-    parent.stdout.on("data", (chunk) => {
-      buffer += chunk;
-      for (let cut = buffer.indexOf("\n"); cut !== -1; cut = buffer.indexOf("\n")) {
-        const line = buffer.slice(0, cut);
-        buffer = buffer.slice(cut + 1);
-        if (waiters.length) waiters.shift().resolve(line);
-        else queued.push(line);
-      }
-    });
-    parent.once("error", failAll);
-    parent.once("close", (code, signal) => failAll(new Error(`perl exited (${code ?? signal}) unexpectedly`)));
-    return () => {
-      if (queued.length) return Promise.resolve(queued.shift());
-      if (failure) return Promise.reject(failure);
-      return new Promise((resolve, reject) => waiters.push({ resolve, reject }));
-    };
-  })();
+  const nextLine = lineReader(parent);
   const [leader, member] = (await nextLine()).trim().split(/\s+/).map(Number);
   if (processTableHidden()) {
     assert.equal(groupAlive(leader), true);
@@ -242,98 +219,43 @@ function linuxDeps({
 }
 
 test("groupAlive treats Linux /proc PID-namespace mismatches and inconclusive tables as alive when signal 0 succeeds", () => {
-  const ancestorEmpty = linuxDeps({ pid: 1, selfLink: "4231", status: "NSpid:\t4231\t1\n", procs: {} });
-  assert.equal(processTableHidden(ancestorEmpty), true);
-  assert.equal(groupAlive(100, ancestorEmpty), true);
-
-  const ancestorCollidingZombie = linuxDeps({
-    pid: 1,
-    selfLink: "4231",
-    status: "NSpid:\t4231\t1\n",
-    procs: { 100: procStat(100, "Z", 100, 1) },
-  });
-  assert.equal(processTableHidden(ancestorCollidingZombie), true);
-  assert.equal(groupAlive(100, ancestorCollidingZombie), true);
-
-  const sameNumericPidInAncestor = linuxDeps({
-    pid: 50,
-    selfLink: "50",
-    status: "NSpid:\t50\t50\n",
-    procs: { 100: procStat(100, "Z", 100, 1) },
-  });
-  assert.equal(processTableHidden(sameNumericPidInAncestor), true);
-  assert.equal(groupAlive(100, sameNumericPidInAncestor), true);
-
-  const missingNsPid = linuxDeps({
-    pid: 50,
-    selfLink: "50",
-    status: "Name:\tnode\n",
-    procs: { 100: procStat(100, "Z", 100, 1) },
-  });
-  assert.equal(processTableHidden(missingNsPid), true);
-  assert.equal(groupAlive(100, missingNsPid), true);
-
-  const unreadableSelfLink = linuxDeps({
-    pid: 50,
-    selfLink: Object.assign(new Error("ENOENT"), { code: "ENOENT" }),
-    procs: { 100: procStat(100, "Z", 100, 1) },
-  });
-  assert.equal(processTableHidden(unreadableSelfLink), true);
-  assert.equal(groupAlive(100, unreadableSelfLink), true);
-
-  const matchingZombie = linuxDeps({
-    procs: { 100: procStat(100, "Z", 100, 1, "odd ) name") },
-  });
-  assert.equal(processTableHidden(matchingZombie), false);
-  assert.equal(groupAlive(100, matchingZombie), false);
-
-  assert.equal(groupAlive(100, linuxDeps({ procs: { 100: procStat(100, "X", 100, 0) } })), false, "a group whose last process is being reaped has ended");
-
-  const matchingZombieLeaderWithLiveMember = linuxDeps({
-    procs: {
-      100: procStat(100, "Z", 100, 1),
-      101: procStat(101, "S", 100, 1),
-    },
-  });
-  assert.equal(groupAlive(100, matchingZombieLeaderWithLiveMember), true);
-
-  const matchingZombieLeaderWithWorkerThread = linuxDeps({
-    procs: { 100: procStat(100, "Z", 100, 2) },
-  });
-  assert.equal(groupAlive(100, matchingZombieLeaderWithWorkerThread), true);
-
-  const matchingEmptyWhileSignalStillAlive = linuxDeps({ procs: {} });
-  assert.equal(groupAlive(100, matchingEmptyWhileSignalStillAlive), true);
+  const ancestor = { pid: 1, selfLink: "4231", status: "NSpid:\t4231\t1\n" };
+  const zombie = { 100: procStat(100, "Z", 100) };
+  const mountedWith = (option) => `25 1 0:21 / /proc rw,relatime - proc proc rw,${option}\n`;
+  for (const [name, options, hidden, alive] of [
+    ["an ancestor's empty table", ancestor, true, true],
+    ["an ancestor's zombie with the same pid", { ...ancestor, procs: zombie }, true, true],
+    ["our own pid number in an ancestor", { status: "NSpid:\t50\t50\n", procs: zombie }, true, true],
+    ["no NSpid line", { status: "Name:\tnode\n", procs: zombie }, true, true],
+    ["an unreadable /proc/self", { selfLink: Object.assign(new Error("ENOENT"), { code: "ENOENT" }), procs: zombie }, true, true],
+    ["hidepid=invisible", { mountinfo: mountedWith("hidepid=invisible"), procs: zombie }, true, true],
+    ["hidepid=0", { mountinfo: mountedWith("hidepid=0"), procs: zombie }, false, false],
+    ["a zombie with an odd name", { procs: { 100: procStat(100, "Z", 100, 1, "odd ) name") } }, false, false],
+    ["a group whose last process is being reaped has ended", { procs: { 100: procStat(100, "X", 100, 0) } }, false, false],
+    ["a zombie leader with a live member", { procs: { ...zombie, 101: procStat(101, "S", 100) } }, false, true],
+    ["a zombie leader with a worker thread", { procs: { 100: procStat(100, "Z", 100, 2) } }, false, true],
+    ["an empty table while signal 0 still succeeds", {}, false, true],
+  ]) {
+    const deps = linuxDeps(options);
+    assert.equal(processTableHidden(deps), hidden, name);
+    assert.equal(groupAlive(100, deps), alive, name);
+  }
 
   let signalCalls = 0;
   const reapedBetweenProbeAndScan = linuxDeps({
-    procs: {},
-    signal: () => {
-      if (++signalCalls === 1) return true;
-      throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
-    },
+    signal: () => ++signalCalls === 1 || failing("ESRCH")(),
   });
   assert.equal(groupAlive(100, reapedBetweenProbeAndScan), false);
 
-  const hidepidInvisible = linuxDeps({
-    mountinfo: "25 1 0:21 / /proc rw,relatime - proc proc rw,hidepid=invisible\n",
-    procs: { 100: procStat(100, "Z", 100, 1) },
-  });
-  assert.equal(processTableHidden(hidepidInvisible), true);
-  assert.equal(groupAlive(100, hidepidInvisible), true);
-
-  const hidepidZero = linuxDeps({
-    mountinfo: "25 1 0:21 / /proc rw,relatime - proc proc rw,hidepid=0\n",
-    procs: { 100: procStat(100, "Z", 100, 1) },
-  });
-  assert.equal(processTableHidden(hidepidZero), false);
-  assert.equal(groupAlive(100, hidepidZero), false);
-
-  assert.equal(groupAlive(100, { platform: "darwin", signal: () => true, spawn: () => ({ status: 0, stdout: "1 Ss\n" }) }), true);
-  assert.equal(groupAlive(100, { platform: "darwin", signal: failing("EPERM"), spawn: () => ({ status: 0, stdout: "1 Ss\n" }) }), true);
-  assert.equal(groupAlive(100, { platform: "darwin", signal: () => true, spawn: () => ({ status: 0, stdout: "" }) }), true);
-  assert.equal(groupAlive(100, { platform: "darwin", signal: () => true, spawn: () => ({ status: 0, stdout: "100 Z\n" }) }), false);
-  assert.equal(groupAlive(100, { platform: "darwin", signal: () => true, spawn: () => ({ status: 0, stdout: "100 Z\n100 S\n" }) }), true);
+  for (const [stdout, alive, signal = () => true] of [
+    ["1 Ss\n", true],
+    ["1 Ss\n", true, failing("EPERM")],
+    ["", true],
+    ["100 Z\n", false],
+    ["100 Z\n100 S\n", true],
+  ]) {
+    assert.equal(groupAlive(100, { platform: "darwin", signal, spawn: () => ({ status: 0, stdout }) }), alive, stdout);
+  }
 });
 
 const refusesOurSignals = (pid) => {

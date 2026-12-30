@@ -68,6 +68,22 @@ const complete = (app = "/dist/0.2.48/export/Ardia.app", source = { version: "0.
   windows: Array.from({ length: 2 }, () => ({ newWindow: Array(8).fill(win) })),
 });
 
+const earlier = () => complete("/dist/0.2.47/export/Ardia.app", { version: "0.2.47", build: "127", cdhash: "cc" });
+
+function runCli(t, rounds) {
+  const dir = mkdtempSync(join(tmpdir(), "gate-verdict-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dirs = rounds.map(({ control, candidate }, i) => {
+    const round = join(dir, `r${i + 1}`);
+    for (const [label, results] of [["0.2.47", control], ["rc", candidate]]) {
+      mkdirSync(join(round, label), { recursive: true });
+      writeFileSync(join(round, label, "results.json"), JSON.stringify(results));
+    }
+    return round;
+  });
+  return spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "gate-verdict.mjs"), "--control", "0.2.47", "--candidate", "rc", ...dirs], { encoding: "utf8" });
+}
+
 test("a complete round has no problems", () => {
   assert.deepEqual(roundProblems(complete()), []);
 });
@@ -85,26 +101,17 @@ test("a launch without a mark says what the bench kept about it", () => {
   assert.deepEqual(roundProblems(r), ["launch 2 is missing a time (frames its windows drew: 203; app.log in /out/missing/launch-2)", "launch 3 is missing a time"]);
 });
 
-test("a new window without a mark is named beside the verdict and doesn't make its round invalid", () => {
-  const dir = mkdtempSync(join(tmpdir(), "gate-verdict-"));
-  try {
-    const bad = complete();
-    const missing = "frames its windows drew: 203; app.log in /out/missing/windows-1-w3";
-    bad.windows[1].newWindow[3] = { ...win, missing };
-    bad.session[0].newWindow[2] = { ...win, missing };
-    const notes = ["round 1, candidate: session 0, new window 2 never marked its interface", "round 1, candidate: windows 1, new window 3 never marked its interface"].map((note) => `${note} (${missing})`);
-    assert.deepEqual(roundProblems(bad), []);
-    assert.deepEqual(missingWindowMarks([{ control: complete(), candidate: bad }]), notes);
-    assert.deepEqual(missingWindowMarks([{ control: null, candidate: { windows: "x", session: [null], quick: [{ newWindow: [null, { missing }] }] } }]), [`round 1, candidate: quick 0, new window 1 never marked its interface (${missing})`]);
-    for (const [label, results] of [["old", complete()], ["rc", bad]]) {
-      mkdirSync(join(dir, "r1", label), { recursive: true });
-      writeFileSync(join(dir, "r1", label, "results.json"), JSON.stringify(results));
-    }
-    const cli = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "gate-verdict.mjs"), "--control", "old", "--candidate", "rc", join(dir, "r1")], { encoding: "utf8" });
-    assert.deepEqual(cli.stdout.split("\n").filter((line) => line.startsWith("note: ")), notes.map((note) => `note: ${note}`), cli.stderr);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("a new window without a mark is named beside the verdict and doesn't make its round invalid", (t) => {
+  const bad = complete();
+  const missing = "frames its windows drew: 203; app.log in /out/missing/windows-1-w3";
+  bad.windows[1].newWindow[3] = { ...win, missing };
+  bad.session[0].newWindow[2] = { ...win, missing };
+  const notes = ["round 1, candidate: session 0, new window 2 never marked its interface", "round 1, candidate: windows 1, new window 3 never marked its interface"].map((note) => `${note} (${missing})`);
+  assert.deepEqual(roundProblems(bad), []);
+  assert.deepEqual(missingWindowMarks([{ control: complete(), candidate: bad }]), notes);
+  assert.deepEqual(missingWindowMarks([{ control: null, candidate: { windows: "x", session: [null], quick: [{ newWindow: [null, { missing }] }] } }]), [`round 1, candidate: quick 0, new window 1 never marked its interface (${missing})`]);
+  const cli = runCli(t, [{ control: complete(), candidate: bad }]);
+  assert.deepEqual(cli.stdout.split("\n").filter((line) => line.startsWith("note: ")), notes.map((note) => `note: ${note}`), cli.stderr);
 });
 
 test("a missing phase, run or idle window, a part-only session, or too few launches makes the round invalid", () => {
@@ -149,7 +156,7 @@ test("the judged rows are the 19 the 0.2.47 and 0.2.48 gates' pooled tables judg
 });
 
 test("rounds of the same path but another build or code signature are refused", () => {
-  const control = complete("/dist/0.2.47/export/Ardia.app", { version: "0.2.47", build: "127", cdhash: "cc" });
+  const control = earlier();
   const a = { control, candidate: complete() };
   const rebuilt = { control, candidate: complete("/dist/0.2.48/export/Ardia.app", { version: "0.2.48", build: "140", cdhash: "ab12" }) };
   const resigned = { control, candidate: complete("/dist/0.2.48/export/Ardia.app", { version: "0.2.48", build: "139", cdhash: "ff99" }) };
@@ -178,32 +185,19 @@ test("samples left out are counted from the raw runs", () => {
   assert.deepEqual(roundProblems(r), ["session 0: 3 samples left out because a page couldn't paint (screen locked or display asleep)"]);
 });
 
-test("the CLI checks every round before it prints a row: an incomplete or empty round prints only INVALID and exits 2", () => {
-  const dir = mkdtempSync(join(tmpdir(), "gate-verdict-"));
-  try {
-    const write = (round, label, results) => {
-      mkdirSync(join(dir, round, label), { recursive: true });
-      writeFileSync(join(dir, round, label, "results.json"), JSON.stringify(results));
-    };
-    const short = complete();
-    short.session[0].tabSwitch = [7];
-    const noMemory = complete("/dist/0.2.47/export/Ardia.app", { version: "0.2.47", build: "127", cdhash: "cc" });
-    delete noMemory.session[0].memory;
-    write("r1", "0.2.47", complete("/dist/0.2.47/export/Ardia.app", { version: "0.2.47", build: "127", cdhash: "cc" }));
-    write("r1", "rc", short);
-    write("r2", "0.2.47", noMemory);
-    write("r2", "rc", {});
-    const r = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "gate-verdict.mjs"), "--control", "0.2.47", "--candidate", "rc", join(dir, "r1"), join(dir, "r2")], { encoding: "utf8" });
-    assert.equal(r.status, 2, r.stderr);
-    assert.equal(r.stderr, "");
-    assert.doesNotMatch(r.stdout, /^\|/m);
-    assert.match(r.stdout, /invalid: round 1, candidate: session 0: 1 of 16 tab switches/);
-    assert.match(r.stdout, /invalid: round 2, control: session 0: no tabs1 memory reading/);
-    assert.match(r.stdout, /invalid: round 2, candidate: it didn't run the launch phase/);
-    assert.match(r.stdout, /gate: INVALID\n$/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("the CLI checks every round before it prints a row: an incomplete or empty round prints only INVALID and exits 2", (t) => {
+  const short = complete();
+  short.session[0].tabSwitch = [7];
+  const noMemory = earlier();
+  delete noMemory.session[0].memory;
+  const cli = runCli(t, [{ control: earlier(), candidate: short }, { control: noMemory, candidate: {} }]);
+  assert.equal(cli.status, 2, cli.stderr);
+  assert.equal(cli.stderr, "");
+  assert.doesNotMatch(cli.stdout, /^\|/m);
+  assert.match(cli.stdout, /invalid: round 1, candidate: session 0: 1 of 16 tab switches/);
+  assert.match(cli.stdout, /invalid: round 2, control: session 0: no tabs1 memory reading/);
+  assert.match(cli.stdout, /invalid: round 2, candidate: it didn't run the launch phase/);
+  assert.match(cli.stdout, /gate: INVALID\n$/);
 });
 
 test("a build identity of nulls or empty strings is no identity", () => {
@@ -225,36 +219,21 @@ test("a session run missing what summary() reads (memory, idle, the sample array
   assert.deepEqual(roundProblems(r), ["1 of its windows entries aren't runs", "session 0: no tabs1 memory reading", "session 0: no tabs10 memory reading", "session 0: no tabs20 memory reading", "session 0: no closed memory reading", "session 1: 0 of 16 tab switches", "windows 0: 0 of 8 new windows"]);
 });
 
-test("malformed runs (session: [null], session: {}, a string, results that aren't an object) are invalid, not a crash", () => {
-  for (const session of [[null], {}, "x", [1]]) {
-    const r = complete();
-    r.session = session;
-    assert.notDeepEqual(roundProblems(r), []);
-  }
+test("malformed runs (session: [null], session: {}, a string, results that aren't an object) are invalid, not a crash", (t) => {
+  const withSession = (session) => ({ ...complete(), session });
+  for (const session of [[null], {}, "x", [1]]) assert.notDeepEqual(roundProblems(withSession(session)), []);
   assert.deepEqual(roundProblems(null), ["its results aren't an object"]);
   assert.deepEqual(roundProblems([]), ["its results aren't an object"]);
-  const dir = mkdtempSync(join(tmpdir(), "gate-verdict-"));
-  try {
-    for (const [i, session] of [[null], {}].entries()) {
-      const r = complete();
-      r.session = session;
-      for (const label of ["0.2.47", "rc"]) {
-        mkdirSync(join(dir, `r${i}`, label), { recursive: true });
-        writeFileSync(join(dir, `r${i}`, label, "results.json"), JSON.stringify(label === "rc" ? r : complete("/dist/0.2.47/export/Ardia.app", { version: "0.2.47", build: "127", cdhash: "cc" })));
-      }
-    }
-    const cli = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "gate-verdict.mjs"), "--control", "0.2.47", "--candidate", "rc", join(dir, "r0"), join(dir, "r1")], { encoding: "utf8" });
-    assert.equal(cli.status, 2, cli.stderr);
-    assert.equal(cli.stderr, "");
-    assert.match(cli.stdout, /invalid: round 1, candidate: 1 of its session entries aren't runs/);
-    assert.match(cli.stdout, /invalid: round 2, candidate: its session isn't a list/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const cli = runCli(t, [withSession([null]), withSession({}), null].map((candidate) => ({ control: earlier(), candidate })));
+  assert.equal(cli.status, 2, cli.stderr);
+  assert.equal(cli.stderr, "");
+  assert.match(cli.stdout, /invalid: round 1, candidate: 1 of its session entries aren't runs/);
+  assert.match(cli.stdout, /invalid: round 2, candidate: its session isn't a list/);
+  assert.match(cli.stdout, /invalid: round 3, candidate: its results aren't an object/);
 });
 
 test("rounds that measured different bench bundles don't pool, and a round without the bundle's hash is invalid", () => {
-  const control = complete("/dist/0.2.47/export/Ardia.app", { version: "0.2.47", build: "127", cdhash: "cc" });
+  const control = earlier();
   const a = { control, candidate: complete() };
   const otherBundle = complete();
   otherBundle.meta.bundleSha = "f00d";
@@ -263,22 +242,6 @@ test("rounds that measured different bench bundles don't pool, and a round witho
   const none = complete();
   delete none.meta.bundleSha;
   assert.match(roundProblems(none).join(), /no bench bundle hash/);
-});
-
-test("results that are a bare JSON null are invalid through the CLI, not a crash", () => {
-  const dir = mkdtempSync(join(tmpdir(), "gate-verdict-"));
-  try {
-    for (const label of ["0.2.47", "rc"]) {
-      mkdirSync(join(dir, "r1", label), { recursive: true });
-      writeFileSync(join(dir, "r1", label, "results.json"), label === "rc" ? "null" : JSON.stringify(complete()));
-    }
-    const cli = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "gate-verdict.mjs"), "--control", "0.2.47", "--candidate", "rc", join(dir, "r1")], { encoding: "utf8" });
-    assert.equal(cli.status, 2, cli.stderr);
-    assert.equal(cli.stderr, "");
-    assert.match(cli.stdout, /invalid: round 1, candidate: its results aren't an object/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("a finite footprint cannot validate an orphaned close or a mixed refresh-rate comparison", () => {

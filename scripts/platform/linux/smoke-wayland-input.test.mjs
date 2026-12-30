@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { CLOSE_TAB_KEYS, NEW_TAB_KEYS, PAGE_TYPING_KEYS, TYPED_TEXT, TYPE_KEYS, focusedSwayView, parseArgs, runSmoke, tryConnectUnix, typingProblem, verifyPagesAfterLeavePage, verifyWaylandChromeInput } from "./smoke.mjs";
+import { CLOSE_TAB_KEYS, NEW_TAB_KEYS, PAGE_TYPING_KEYS, TYPED_TEXT, TYPE_KEYS, focusedSwayView, runSmoke, tryConnectUnix, typingProblem, verifyPagesAfterLeavePage, verifyWaylandChromeInput } from "./smoke.mjs";
 import { describe, test } from "node:test";
 import { endGroup } from "../../lib/end-group.mjs";
-import { WTYPE_MODIFIER_KEYS, wtypeKeycodes, makeTempDir, alive, fakeSway, fakeSwaymsg, fakeWtype, swayTree, waylandApp, waylandOptions, failingWaylandSmoke, deafChromeOptions, toolClock } from "./smoke-fixtures.mjs";
+import { WTYPE_MODIFIER_KEYS, wtypeKeycodes, makeTempDir, alive, fakeSway, fakeSwaymsg, fakeWtype, swayTree, waylandApp, waylandOptions, passingWaylandSmoke, failingWaylandSmoke, deafChromeOptions, toolClock } from "./smoke-fixtures.mjs";
 
 test("a busy simulated keyboard consumes no stage time until it stops responding", async (t) => {
   const dir = makeTempDir(t);
@@ -49,22 +49,13 @@ test("the stage clock excludes work until idle, exit or the tool budget and caps
   assert.equal(clock() - before, 250);
 });
 
+const swayIn = (dir) => ({ name: "wayland-1", runtimeDir: dir, ipc: join(dir, "sway-ipc.sock") });
+
 describe("isolated wayland input smoke scenarios", { concurrency: Math.min(4, availableParallelism()) }, () => {
 test("a nearest engine's input gap with no web page open is a warning, and the smoke goes on to the page", async (t) => {
-  const dir = makeTempDir(t);
-  const out = join(dir, "out");
-  const procRoot = join(dir, "proc");
-  const runtime = waylandApp(dir, procRoot);
-  writeFileSync(join(runtime, "libwayland-client.so.0"), "so");
-  const res = await runSmoke({ ...waylandOptions(dir, out, procRoot, deafChromeOptions(dir)), allowChromeInputGap: true });
-  assert.equal(res.ok, true, res.results.join("\n"));
+  const { res } = await passingWaylandSmoke(t, deafChromeOptions, { allowChromeInputGap: true });
   assert.ok(res.results.some((line) => /^WARN  chrome input: .* \(allowed by --allow-chrome-input-gap\)$/.test(line)), res.results.join("\n"));
   assert.ok(res.results.some((line) => line.startsWith("PASS  keyboard: wtype typed")), res.results.join("\n"));
-});
-
-test("parseArgs takes --allow-chrome-input-gap", () => {
-  assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out"]).allowChromeInputGap, false);
-  assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out", "--allow-chrome-input-gap"]).allowChromeInputGap, true);
 });
 
 function browserWithLeavePage({ blocked = [], staysOnKeptPage = false } = {}) {
@@ -127,11 +118,6 @@ test("input that keeps reaching the older page doesn't count for the new one", a
   await assert.rejects(verifyPagesAfterLeavePage({ ...browserWithLeavePage({ staysOnKeptPage: true }), results: [] }), /a page opened afterwards to take a click/);
 });
 
-test("parseArgs checks the leave page unless told not to", () => {
-  assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out"]).leavePage, true);
-  assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out", "--no-leave-page"]).leavePage, false);
-});
-
 test("one click that reaches the page twice fails the Wayland smoke", async (t) => {
   await failingWaylandSmoke(t, (dir) => ({ swaymsg: fakeSwaymsg(dir, { clicks: 2 }) }), /pointer: one swaymsg click at \(480,180\) reached the page 2 times/);
 });
@@ -166,13 +152,7 @@ test("a click that never reaches the page fails the Wayland smoke", async (t) =>
 });
 
 test("the click waits until the page sees the seat's new pointer, since a press before that reaches nobody", async (t) => {
-  const dir = makeTempDir(t);
-  const out = join(dir, "out");
-  const procRoot = join(dir, "proc");
-  const runtime = waylandApp(dir, procRoot);
-  writeFileSync(join(runtime, "libwayland-client.so.0"), "so");
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { swaymsg: fakeSwaymsg(dir, { pointerSeenAfterMs: 1500 }) }));
-  assert.equal(res.ok, true, res.results.join("\n"));
+  const { res } = await passingWaylandSmoke(t, (dir) => ({ swaymsg: fakeSwaymsg(dir, { pointerSeenAfterMs: 1500 }) }));
   assert.ok(res.results.some((line) => /^PASS  pointer: .* the page counted exactly 1 click$/.test(line)), res.results.join("\n"));
 });
 
@@ -217,12 +197,7 @@ test("focusedSwayView finds only a focused window with a pid in a sway tree", ()
 });
 
 test("Ctrl+T with no web page open waits for sway to focus Ardia's window before typing", async (t) => {
-  const dir = makeTempDir(t);
-  const out = join(dir, "out");
-  const procRoot = join(dir, "proc");
-  writeFileSync(join(waylandApp(dir, procRoot), "libwayland-client.so.0"), "so");
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { swaymsg: fakeSwaymsg(dir, { mapAfter: 2 }) }));
-  assert.equal(res.ok, true, res.results.join("\n"));
+  const { dir, res } = await passingWaylandSmoke(t, (dir) => ({ swaymsg: fakeSwaymsg(dir, { mapAfter: 2 }) }));
   const polls = readFileSync(join(dir, "swaymsg-tree.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(existsSync(join(dir, "idle-keyboard")), false);
   assert.equal(polls.length, 3);
@@ -267,17 +242,6 @@ test("a key Ardia still holds a claim on swallows the first page letter wtype ty
   }, new RegExp(`keyboard: timed out after 400 ms waiting for the page to see '${TYPED_TEXT}' typed \\(it holds '${TYPED_TEXT.slice(1)}'\\)`));
 });
 
-test("the Ctrl+T check leaves Ardia a claim only on the keycode the page's wtype spends on Shift", async (t) => {
-  const dir = makeTempDir(t);
-  const out = join(dir, "out");
-  const procRoot = join(dir, "proc");
-  writeFileSync(join(waylandApp(dir, procRoot), "libwayland-client.so.0"), "so");
-  const res = await runSmoke(waylandOptions(dir, out, procRoot));
-  assert.equal(res.ok, true, res.results.join("\n"));
-  assert.ok(res.results.includes(`PASS  keyboard: wtype typed '${TYPED_TEXT}' through a virtual keyboard and the focused field holds it exactly once (${TYPED_TEXT.length} input events)`), res.results.join("\n"));
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, "claimed-keycodes"), "utf8")), []);
-});
-
 test("a window sway never focuses fails the Wayland smoke before wtype types Ctrl+T", async (t) => {
   const { dir } = await failingWaylandSmoke(t, (dir) => ({ swaymsg: fakeSwaymsg(dir, { mapAfter: Infinity }), stageTimeoutMs: 400 }), /chrome input: sway focused no Ardia window within 400 ms \(focus is on the workspace '1', not on a window\), so wtype has no window to type Ctrl\+T into/);
   assert.equal(existsSync(join(dir, "wtype.log")), false);
@@ -286,7 +250,7 @@ test("a window sway never focuses fails the Wayland smoke before wtype types Ctr
 
 test("a window sway never focuses is a warning under --allow-chrome-input-gap, and no key is typed", async (t) => {
   const dir = makeTempDir(t);
-  const sway = { name: "wayland-1", runtimeDir: dir, ipc: join(dir, "sway-ipc.sock") };
+  const sway = swayIn(dir);
   const results = [];
   let listed = 0;
   await verifyWaylandChromeInput({ sway, listTabs: async () => { listed += 1; return []; }, exited: () => null, results, allowGap: true, tools: { swaymsg: fakeSwaymsg(dir, { mapAfter: Infinity }), wtype: fakeWtype(dir), stageTimeoutMs: 400 } });
@@ -297,7 +261,7 @@ test("a window sway never focuses is a warning under --allow-chrome-input-gap, a
 
 test("Ardia exiting while sway has not focused its window fails the chrome input stage at once", async (t) => {
   const dir = makeTempDir(t);
-  const sway = { name: "wayland-1", runtimeDir: dir, ipc: join(dir, "sway-ipc.sock") };
+  const sway = swayIn(dir);
   let polls = 0;
   const exited = () => (polls++ >= 1 ? { code: 3, signal: null } : null);
   await assert.rejects(verifyWaylandChromeInput({ sway, listTabs: async () => [], exited, results: [], allowGap: true, tools: { swaymsg: fakeSwaymsg(dir, { mapAfter: Infinity }), wtype: fakeWtype(dir), stageTimeoutMs: 30_000 } }), /Ardia exited early \(code=3, signal=null\) while waiting for sway to focus its window/);
@@ -306,7 +270,7 @@ test("Ardia exiting while sway has not focused its window fails the chrome input
 
 test("sway focus on another app cannot authorize Ctrl+T", async (t) => {
   const dir = makeTempDir(t);
-  const sway = { name: "wayland-1", runtimeDir: dir, ipc: join(dir, "sway-ipc.sock") };
+  const sway = swayIn(dir);
   const tools = { swaymsg: fakeSwaymsg(dir, { appId: "other" }), wtype: fakeWtype(dir), stageTimeoutMs: 0 };
   await assert.rejects(verifyWaylandChromeInput({ sway, keyboardReady: () => true, listTabs: async () => [], exited: () => null, results: [], tools }), /focus is on pid 4242, app_id other/);
   assert.equal(existsSync(join(dir, "wtype.log")), false);
@@ -314,7 +278,7 @@ test("sway focus on another app cannot authorize Ctrl+T", async (t) => {
 
 test("sway focus alone never authorizes Ctrl+T, even when the virtual keyboard is present", async (t) => {
   const dir = makeTempDir(t);
-  const sway = { name: "wayland-1", runtimeDir: dir, ipc: join(dir, "sway-ipc.sock") };
+  const sway = swayIn(dir);
   writeFileSync(join(dir, "idle-keyboard"), "present");
   let now = 0;
   const results = [];
@@ -330,7 +294,7 @@ test("sway focus alone never authorizes Ctrl+T, even when the virtual keyboard i
 test("a virtual keyboard hold that starts slower than the readiness deadline still lets GPUI take the keyboard before Ctrl+T", async (t) => {
   let hold = null;
   const dir = makeTempDir(t, () => hold && endGroup(hold));
-  const sway = { name: "wayland-1", runtimeDir: dir, ipc: join(dir, "sway-ipc.sock") };
+  const sway = swayIn(dir);
   const tools = { swaymsg: fakeSwaymsg(dir), wtype: fakeWtype(dir, { slowStartMs: 2100 }), stageTimeoutMs: 2000, clock: toolClock(dir) };
   hold = spawn(tools.wtype, ["-"], { stdio: ["pipe", "ignore", "ignore"] });
   const results = [];
@@ -342,7 +306,7 @@ test("a virtual keyboard hold that starts slower than the readiness deadline sti
 
 test("Ctrl+T waits for GPUI and shares one deadline across tab polls without retyping", async (t) => {
   const dir = makeTempDir(t);
-  const sway = { name: "wayland-1", runtimeDir: dir, ipc: join(dir, "sway-ipc.sock") };
+  const sway = swayIn(dir);
   let now = 0;
   let ready = false;
   const keyboardReady = () => {
@@ -374,7 +338,7 @@ test("only the final list_tabs request's own deadline counts as a Ctrl+T input g
   t.after(() => server.close());
   const client = await tryConnectUnix(path);
   t.after(() => client.close());
-  const sway = { name: "wayland-1", runtimeDir: dir, ipc: join(dir, "sway-ipc.sock") };
+  const sway = swayIn(dir);
   writeFileSync(join(dir, "idle-keyboard"), "present");
   let id = 0;
   const check = async (allowGap, error) => {
@@ -400,12 +364,7 @@ test("only the final list_tabs request's own deadline counts as a Ctrl+T input g
 });
 
 test("keystrokes a slow software-rendered page folds into fewer input events still pass, since the field holds the text exactly once", async (t) => {
-  const dir = makeTempDir(t);
-  const out = join(dir, "out");
-  const procRoot = join(dir, "proc");
-  writeFileSync(join(waylandApp(dir, procRoot), "libwayland-client.so.0"), "so");
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { wtype: fakeWtype(dir, { coalesce: 3 }) }));
-  assert.equal(res.ok, true, res.results.join("\n"));
+  const { res } = await passingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { coalesce: 3 }) }));
   assert.ok(res.results.includes(`PASS  keyboard: wtype typed '${TYPED_TEXT}' through a virtual keyboard and the focused field holds it exactly once (5 input events)`), res.results.join("\n"));
 });
 

@@ -11,6 +11,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const bench = join(here, "scroll-frames.mjs");
 const PAGE = "http://127.0.0.1:9571/pdf";
 const EXTENSION = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html";
+const pageTarget = { id: "page", type: "page", url: PAGE };
+const viewerTarget = { id: "viewer", type: "iframe", parentId: "page", url: EXTENSION };
+const contentTarget = { id: "content", type: "iframe", parentId: "viewer", url: PAGE };
 
 const burst = (pid, name, from, count, everyUs, ph = "X") => Array.from({ length: count }, (_, i) => ({ pid, tid: 1, ph, name, ts: from + i * everyUs, dur: 100 }));
 const mark = (pid, name, ts) => ({ pid, tid: 1, ph: "R", name, ts });
@@ -70,9 +73,9 @@ test("pdf/trackpad is a case, and the bench's --list and --help name it", () => 
 
 test("the viewer is the PDF extension's frame under the bench's page, and the content frame sits under the viewer", () => {
   const list = [
-    { id: "page", type: "page", url: PAGE },
-    { id: "viewer", type: "iframe", parentId: "page", url: EXTENSION },
-    { id: "content", type: "iframe", parentId: "viewer", url: PAGE },
+    pageTarget,
+    viewerTarget,
+    contentTarget,
     { id: "ad", type: "iframe", parentId: "page", url: "https://ads.example/frame" },
   ];
   const found = pdfFrameTargets(list, PAGE);
@@ -83,15 +86,15 @@ test("the viewer is the PDF extension's frame under the bench's page, and the co
 });
 
 test("a PDF page with no viewer frame has no viewer and no content frame", () => {
-  const found = pdfFrameTargets([{ id: "page", type: "page", url: PAGE }], PAGE);
+  const found = pdfFrameTargets([pageTarget], PAGE);
   assert.equal(found.viewer, undefined);
   assert.equal(found.content, undefined);
 });
 
 test("an unrelated iframe is never taken for the content frame", () => {
   const found = pdfFrameTargets([
-    { id: "page", type: "page", url: PAGE },
-    { id: "viewer", type: "iframe", parentId: "page", url: EXTENSION },
+    pageTarget,
+    viewerTarget,
     { id: "other-tab", type: "page", url: "https://example.com/" },
     { id: "ad", type: "iframe", parentId: "other-tab", url: "https://ads.example/frame" },
   ], PAGE);
@@ -101,7 +104,7 @@ test("an unrelated iframe is never taken for the content frame", () => {
 
 test("another extension's frame, or a PDF viewer in another tab, is not the bench's viewer", () => {
   const found = pdfFrameTargets([
-    { id: "page", type: "page", url: PAGE },
+    pageTarget,
     { id: "ext", type: "iframe", parentId: "page", url: "chrome-extension://cjpalhdlnbpafiamejdnhcphjbkeiagm/frame.html" },
     { id: "elsewhere", type: "page", url: "http://127.0.0.1:9571/other.pdf" },
     { id: "theirs", type: "iframe", parentId: "elsewhere", url: EXTENSION },
@@ -111,9 +114,9 @@ test("another extension's frame, or a PDF viewer in another tab, is not the benc
 
 test("a PDF gesture that fails before it runs is a row with its error, not a thrown benchmark", async () => {
   const inst = { targets: async () => [
-    { id: "page", type: "page", url: PAGE },
-    { id: "viewer", type: "iframe", parentId: "page", url: EXTENSION, webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/viewer" },
-    { id: "content", type: "iframe", parentId: "viewer", url: PAGE, webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/content" },
+    pageTarget,
+    { ...viewerTarget, webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/viewer" },
+    { ...contentTarget, webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/content" },
   ] };
   const rep = await pdfRep({ inst, pageUrl: PAGE, r: 0, postscroll: { acperf: "/usr/bin/false", args: [] } });
   assert.match(rep.error, /^the PDF gesture failed: DevTools connection to .* failed$/);
@@ -143,14 +146,11 @@ test("frameRates counts draws, main frames, late draws and stale draws inside th
   assert.equal(rates.stalePct, 50);
 });
 
-test("a draw gap over one and a half refresh intervals counts as late", () => {
-  const events = [...burst(7, "ProxyImpl::ScheduledActionDraw", 0, 4, 8333), ...burst(7, "ProxyImpl::ScheduledActionDraw", 60_000, 4, 8333)];
-  assert.equal(frameRates(events, 7, 0, 200_000, 8.33).drawsLate, 1);
-});
-
-test("a stall of 100 ms or more still counts as a late draw", () => {
-  const events = [...burst(7, "ProxyImpl::ScheduledActionDraw", 0, 4, 8333), ...burst(7, "ProxyImpl::ScheduledActionDraw", 225_000, 4, 8333)];
-  assert.equal(frameRates(events, 7, 0, 300_000, 8.33).drawsLate, 1);
+test("a draw gap over one and a half refresh intervals counts as late, and so does a stall of 100 ms or more", () => {
+  for (const resume of [60_000, 225_000]) {
+    const events = [...burst(7, "ProxyImpl::ScheduledActionDraw", 0, 4, 8333), ...burst(7, "ProxyImpl::ScheduledActionDraw", resume, 4, 8333)];
+    assert.equal(frameRates(events, 7, 0, 300_000, 8.33).drawsLate, 1, `resumed at ${resume}`);
+  }
 });
 
 const rep = (frames) => ({ start: "pdf-start", end: "pdf-end", frames });
@@ -223,17 +223,16 @@ test("pdfRates keeps the frames drawn after the last scroll event until the PDF 
   assert.ok(rows[1].tailMs >= 150 && rows[1].tailMs < 200, `tailMs ${rows[1].tailMs}`);
 });
 
-test("pdfRates reports a missing frame mark as that frame's error and keeps the other row", () => {
+test("pdfRates reports a frame that was never found, or whose mark is missing, as that frame's error and keeps the other row", () => {
   const events = [mark(11, "pdf-start", 1_000_000), ...frameBurst(11, 1_000_000, 10, 8333), mark(11, "pdf-end", 1_200_000)];
-  const rows = pdfRates(events, rep([viewer, content]), 8.33);
-  assert.equal(rows[0].pid, 11);
-  assert.deepEqual([rows[1].role, rows[1].error], ["content", "the content mark is missing from the trace"]);
-});
-
-test("pdfRates passes a frame that was never found on as an error row", () => {
-  const events = [mark(11, "pdf-start", 1_000_000), ...frameBurst(11, 1_000_000, 10, 8333), mark(11, "pdf-end", 1_200_000)];
-  const rows = pdfRates(events, rep([viewer, { role: "content", error: "no content frame" }]), 8.33);
-  assert.deepEqual([rows[1].role, rows[1].error], ["content", "no content frame"]);
+  for (const [frame, error] of [
+    [content, "the content mark is missing from the trace"],
+    [{ role: "content", error: "no content frame" }, "no content frame"],
+  ]) {
+    const rows = pdfRates(events, rep([viewer, frame]), 8.33);
+    assert.equal(rows[0].pid, 11);
+    assert.deepEqual([rows[1].role, rows[1].error], ["content", error]);
+  }
 });
 
 test("pdfRates reports a missing start or end mark, and an error from the frame search, without rows of rates", () => {

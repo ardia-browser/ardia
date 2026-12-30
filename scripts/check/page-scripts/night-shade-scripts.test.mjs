@@ -178,9 +178,10 @@ function createPage({ host, prefersDark = true, handlerName, inlineBackground = 
       page.readyState = "interactive";
       dispatch("document", "DOMContentLoaded", {});
     },
-    loadEvent() {
-      page.readyState = "complete";
-      dispatch("window", "load", {});
+    load() {
+      page.startHead();
+      page.startBody();
+      page.domContentLoaded();
     },
     drawFrame() {
       for (const callback of page.frames.splice(0)) callback();
@@ -221,9 +222,7 @@ for (const phone of ["iPhone", "Android"]) {
       const page = createPage({ host: start.host, inlineBackground });
       page.context.document.createElement = (tag) => tag === "canvas" ? { getContext } : new FakeElement(tag);
       page.run(source);
-      page.startHead();
-      page.startBody();
-      page.domContentLoaded();
+      page.load();
       return page.isShaded();
     };
     const pixel = (alpha) => () => ({
@@ -259,17 +258,13 @@ describe("the native iPhone app's Night Shade script", () => {
 
   test("keeps the shade on a page that measures light and tells native", async () => {
     const page = nativePage({ start: light, inlineBackground: WHITE });
-    page.startHead();
-    page.startBody();
-    page.domContentLoaded();
+    page.load();
     await page.flush();
     assert.equal(page.isShaded(), true);
     assert.deepEqual(page.reports().at(-1), { type: "nightShadeState", active: true, dark: false, surface: [41, 41, 41] });
 
     const turnedLight = nativePage({ start: { ...light, knownDark: true }, inlineBackground: WHITE });
-    turnedLight.startHead();
-    turnedLight.startBody();
-    turnedLight.domContentLoaded();
+    turnedLight.load();
     turnedLight.drawFrame();
     assert.equal(turnedLight.isShaded(), true);
     assert.deepEqual(turnedLight.reports(), [{ type: "nightShadeState", active: true, dark: false, surface: [41, 41, 41] }], "a late first frame reports nothing");
@@ -302,9 +297,7 @@ describe("the native iPhone app's Night Shade script", () => {
 
   test("lifts the shade from a page that turns out to have its own dark look", async () => {
     const page = nativePage({ start: light, inlineBackground: DARK });
-    page.startHead();
-    page.startBody();
-    page.domContentLoaded();
+    page.load();
     await page.flush();
     assert.equal(page.isShaded(), false);
     assert.deepEqual(page.reports().at(-1), { type: "nightShadeState", active: false, dark: true, surface: null });
@@ -328,9 +321,7 @@ describe("the native iPhone app's Night Shade script", () => {
     assert.deepEqual(page.reports(), [], "the last page is still on screen");
     page.drawFrame();
     assert.deepEqual(page.reports(), [{ type: "nightShadeState", active: false, dark: null, surface: null }], "clears the last page's color");
-    page.startHead();
-    page.startBody();
-    page.domContentLoaded();
+    page.load();
     await page.flush();
     assert.equal(page.isShaded(), false);
     page.head.appendChild(new FakeElement("style")).id = STYLE_ID;
@@ -374,9 +365,7 @@ describe("the native iPhone app's Night Shade script", () => {
 
   test("a later setting change still updates the open page", async () => {
     const page = nativePage({ start: light, inlineBackground: WHITE });
-    page.startHead();
-    page.startBody();
-    page.domContentLoaded();
+    page.load();
     await page.flush();
     page.run(`window.__ardiaNightShade("disabled")`);
     assert.equal(page.isShaded(), false);
@@ -440,9 +429,7 @@ function shadedPixel(css, rgb) {
 test("the color iPhone puts around a page is the one its filter gives the page", () => {
   for (const rgb of [[255, 255, 255], [255, 241, 229], [255, 255, 0], [230, 240, 255], [200, 220, 200]]) {
     const page = nativePage({ start: { host: "light.example", mode: "always", knownDark: false }, inlineBackground: `rgb(${rgb.join(", ")})` });
-    page.startHead();
-    page.startBody();
-    page.domContentLoaded();
+    page.load();
     const reported = page.reports().at(-1).surface;
     const drawn = shadedPixel(PHONE_CSS.iPhone, rgb);
     assert.ok(drawn.every((value, index) => Math.abs(value - reported[index]) <= 1), `rgb(${rgb}) is drawn as ${drawn} and reported as ${reported}`);

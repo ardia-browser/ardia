@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { execute, ciStatus, cacheOf, writeJson, pr, fixture, until, graphqlCalls } from "./ci-status-fixtures.mjs";
+import { watchRun, holdLock, execute, ciStatus, cacheOf, writeJson, pr, fixture, until, graphqlCalls } from "./ci-status-fixtures.mjs";
 
 test("ten readers at once start one poller, and readers never call GitHub themselves", { timeout: 60_000 }, async (t) => {
   const { env, dir, calls } = fixture(t);
@@ -164,15 +164,11 @@ test("a poller still running from other code never answers this copy's readers",
   const now = Date.now() / 1000;
   const fresh = { repo: "example/repo", fetched_at: now, errors: [], runs: {}, prs: { 7: { number: 7, head: pr(7).headRefOid, rollup: "SUCCESS", counts: { success: 1 }, checks: [], detailed_at: now, fetched_at: now } } };
   const others = [join(env.AC_CI_CACHE, "example--repo"), join(env.AC_CI_CACHE, "example--repo@000000000000")];
-  const holders = others.map((other) => {
+  for (const other of others) {
     mkdirSync(other, { recursive: true });
     writeJson(join(other, "status.json"), fresh);
-    const lock = join(other, "poller.lock");
-    writeFileSync(lock, "");
-    return spawn("python3", ["-c", "import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(60)", lock], { stdio: ["ignore", "pipe", "ignore"] });
-  });
-  t.after(() => holders.forEach((holder) => holder.kill()));
-  await Promise.all(holders.map((holder) => new Promise((resolve) => holder.stdout.once("data", resolve))));
+    await holdLock(t, join(other, "poller.lock"));
+  }
   setPrs(pr(7, { state: "FAILURE", checks: [["build", "COMPLETED", "FAILURE"]] }));
   const result = run(["--wait", "7", "--until", "green", "--deadline", "30"]);
   assert.equal(result.status, 1, result.stderr);
@@ -200,11 +196,7 @@ test("a watched old run survives the 400-run cap, and one failed lookup doesn't 
   const { env, dir, setRuns } = fixture(t);
   setRuns(...Array.from({ length: 401 }, (_, i) => ({ id: 10_000 + i, path: ".github/workflows/gpui.yml", status: "in_progress", conclusion: null })));
   writeJson(join(dir, "run-5.json"), { id: 5, path: ".github/workflows/maintenance.yml", status: "completed", conclusion: "success", display_title: "old" });
-  const ask = (id) =>
-    new Promise((resolve) => {
-      const child = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "40"], { env: { ...env, AC_CI_POLL: "0.05", AC_CI_OLD_RUNS_PER_POLL: "1" }, stdio: "ignore" });
-      child.on("exit", resolve);
-    });
+  const ask = (id) => watchRun({ ...env, AC_CI_OLD_RUNS_PER_POLL: "1" }, id).exited;
   const [missing, kept] = await Promise.all([ask(4), ask(5)]);
   assert.equal(kept, 0, "the run that exists is answered although run 4's lookup keeps failing and sorts first");
   assert.equal(missing, 2, "the run whose lookup failed gets no answer");

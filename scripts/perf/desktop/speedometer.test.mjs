@@ -8,6 +8,20 @@ import { test } from "node:test";
 import { quitOnSignal, QUIT_SIGNALS, appFingerprint, bundlePids, bundleVersion, plistStrings, readPlist, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize, openArgs, seedTabs, MIN_SEED_TABS, savedTabCount, scratchDataDir, seedsOnlyFreshProfiles, profileTemplate, cloneProfile, pageSocket, LIVE_MARKERS, waitForLoad, positiveNumber, cloneArgs, profileFingerprint, loadGate, refuseOpenDevtools, handshakeStatus, FOREIGN_ORIGIN, ARDIA_SYNC_STATE, armsToVet, vetBuilds } from "./speedometer.mjs";
 import { writeSeed } from "./seed.mjs";
 
+function scratch(t) {
+  const dir = mkdtempSync(join(tmpdir(), "speedometer-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function suiteCheckout(t) {
+  const root = scratch(t);
+  mkdirSync(join(root, "resources"));
+  writeFileSync(join(root, "index.html"), "a");
+  writeFileSync(join(root, "resources", "tests.mjs"), "suites v1");
+  return root;
+}
+
 test("every app leads one round in turn", () => {
   assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
   assert.deepEqual(rotation(["a", "b", "c"], 1), ["b", "c", "a"]);
@@ -56,22 +70,18 @@ test("a front instance is activated and Ardia leaves its background mode for it"
   assert.equal(launchEnv("helium", { home: "/h", port: 9, front: true }).ARDIA_BACKGROUND, undefined);
 });
 
-test("only an Ardia profile is seeded, with enough tabs for both seeded profiles", () => {
+test("only an Ardia profile is seeded, with enough tabs for both seeded profiles", (t) => {
   assert.equal(seedTabs("ardia-tabs", "200"), 200);
   assert.equal(seedTabs("ardia", String(MIN_SEED_TABS)), MIN_SEED_TABS);
   assert.throws(() => seedTabs("helium", "200"), /Ardia profile only/);
   assert.throws(() => seedTabs("ardia", String(MIN_SEED_TABS - 1)), /at least 72/);
   assert.throws(() => seedTabs("ardia", "lots"));
-  const dir = mkdtempSync(join(tmpdir(), "sp-seed-"));
-  try {
-    writeSeed(dir, "http://127.0.0.1:9472", "0.2.52", { tabs: 200 });
-    assert.equal(savedTabCount(join(dir, "session.json")), 200);
-    const { tabs } = JSON.parse(readFileSync(join(dir, "session.json"), "utf8"));
-    assert.ok(tabs.every((t) => t.url.startsWith("http://127.0.0.1:9472/")), "seeded tabs stay on the suite's own server");
-    assert.equal(savedTabCount(join(dir, "missing.json")), null);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const dir = scratch(t);
+  writeSeed(dir, "http://127.0.0.1:9472", "0.2.52", { tabs: 200 });
+  assert.equal(savedTabCount(join(dir, "session.json")), 200);
+  const { tabs } = JSON.parse(readFileSync(join(dir, "session.json"), "utf8"));
+  assert.ok(tabs.every((t) => t.url.startsWith("http://127.0.0.1:9472/")), "seeded tabs stay on the suite's own server");
+  assert.equal(savedTabCount(join(dir, "missing.json")), null);
 });
 
 test("seeding never writes into a data dir other than the run's own fresh one", () => {
@@ -84,37 +94,33 @@ test("seeding never writes into a data dir other than the run's own fresh one", 
   assert.doesNotThrow(() => seedsOnlyFreshProfiles("ardia-tabs"));
 });
 
-test("a lived-in profile template is cloned only once it holds no live browser's locks", () => {
-  const root = mkdtempSync(join(tmpdir(), "sp-profile-"));
-  try {
-    const template = join(root, "template");
-    mkdirSync(join(template, "Chromium/Default"), { recursive: true });
-    writeFileSync(join(template, "session.json"), JSON.stringify({ tabs: [{}, {}] }));
-    assert.equal(profileTemplate("ardia-real", template), realpathSync(template));
-    for (const marker of LIVE_MARKERS) {
-      const path = join(template, marker);
-      mkdirSync(join(path, ".."), { recursive: true });
-      symlinkSync("live-host-1234", path);
-      assert.throws(() => profileTemplate("ardia-real", template), new RegExp(`still holds .*${marker.replace(/[/.]/g, "\\$&")}`));
-      rmSync(path);
-    }
-    assert.throws(() => profileTemplate("ardia-real", join(root, "missing")), /isn't a folder/);
-    assert.throws(() => profileTemplate("ardia-real", template, { tabs: 200 }), /can't be combined with --seed-tabs/);
-    assert.throws(() => profileTemplate("ardia-real", template, { env: ["ARDIA_DATA_DIR=/x"] }), /can't be combined with --env/);
-    const live = join(root, "Library/Application Support/com.ardia.browser");
-    mkdirSync(live, { recursive: true });
-    assert.throws(() => profileTemplate("ardia-real", live), /live profile location/);
-    const target = join(root, "runs/00-ardia-real/home/data");
-    mkdirSync(target, { recursive: true });
-    writeFileSync(join(target, "stale"), "x");
-    cloneProfile(template, target);
-    assert.equal(savedTabCount(join(target, "session.json")), 2);
-    assert.throws(() => readFileSync(join(target, "stale")), /ENOENT/);
-    writeFileSync(join(target, "session.json"), "{}");
-    assert.equal(savedTabCount(join(template, "session.json")), 2, "a run never writes back into its template");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+test("a lived-in profile template is cloned only once it holds no live browser's locks", (t) => {
+  const root = scratch(t);
+  const template = join(root, "template");
+  mkdirSync(join(template, "Chromium/Default"), { recursive: true });
+  writeFileSync(join(template, "session.json"), JSON.stringify({ tabs: [{}, {}] }));
+  assert.equal(profileTemplate("ardia-real", template), realpathSync(template));
+  for (const marker of LIVE_MARKERS) {
+    const path = join(template, marker);
+    mkdirSync(join(path, ".."), { recursive: true });
+    symlinkSync("live-host-1234", path);
+    assert.throws(() => profileTemplate("ardia-real", template), new RegExp(`still holds .*${marker.replace(/[/.]/g, "\\$&")}`));
+    rmSync(path);
   }
+  assert.throws(() => profileTemplate("ardia-real", join(root, "missing")), /isn't a folder/);
+  assert.throws(() => profileTemplate("ardia-real", template, { tabs: 200 }), /can't be combined with --seed-tabs/);
+  assert.throws(() => profileTemplate("ardia-real", template, { env: ["ARDIA_DATA_DIR=/x"] }), /can't be combined with --env/);
+  const live = join(root, "Library/Application Support/com.ardia.browser");
+  mkdirSync(live, { recursive: true });
+  assert.throws(() => profileTemplate("ardia-real", live), /live profile location/);
+  const target = join(root, "runs/00-ardia-real/home/data");
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, "stale"), "x");
+  cloneProfile(template, target);
+  assert.equal(savedTabCount(join(target, "session.json")), 2);
+  assert.throws(() => readFileSync(join(target, "stale")), /ENOENT/);
+  writeFileSync(join(target, "session.json"), "{}");
+  assert.equal(savedTabCount(join(template, "session.json")), 2, "a run never writes back into its template");
 });
 
 test("a run waits for the Mac's load to fall to --max-load, and gives up after --load-wait", async () => {
@@ -138,64 +144,52 @@ test("a profile clones copy-on-write on macOS and as a plain copy elsewhere", ()
   assert.deepEqual(cloneArgs("/t", "/d", "linux"), ["-R", "/t", "/d"]);
 });
 
-test("a clone that cp didn't finish is removed and stops the run", () => {
-  const root = mkdtempSync(join(tmpdir(), "sp-clone-"));
-  try {
-    const target = join(root, "home/data");
-    const partial = (_, [, , to]) => {
-      mkdirSync(to, { recursive: true });
-      writeFileSync(join(to, "half"), "x");
-      return { status: 1, stderr: "cp: No space left on device\n" };
-    };
-    assert.throws(() => cloneProfile(join(root, "t"), target, { copy: partial }), /No space left on device/);
-    assert.throws(() => readFileSync(join(target, "half")), /ENOENT/);
-    const missing = () => ({ error: new Error("spawnSync cp ENOENT"), status: null });
-    assert.throws(() => cloneProfile(join(root, "t"), target, { copy: missing }), /spawnSync cp ENOENT/);
-    const killed = (_, [, , to]) => (mkdirSync(to, { recursive: true }), { status: null, signal: "SIGKILL", stderr: "" });
-    assert.throws(() => cloneProfile(join(root, "t"), target, { copy: killed }), /cp exited with SIGKILL/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+test("a clone that cp didn't finish is removed and stops the run", (t) => {
+  const root = scratch(t);
+  const target = join(root, "home/data");
+  const partial = (_, [, , to]) => {
+    mkdirSync(to, { recursive: true });
+    writeFileSync(join(to, "half"), "x");
+    return { status: 1, stderr: "cp: No space left on device\n" };
+  };
+  assert.throws(() => cloneProfile(join(root, "t"), target, { copy: partial }), /No space left on device/);
+  assert.throws(() => readFileSync(join(target, "half")), /ENOENT/);
+  const missing = () => ({ error: new Error("spawnSync cp ENOENT"), status: null });
+  assert.throws(() => cloneProfile(join(root, "t"), target, { copy: missing }), /spawnSync cp ENOENT/);
+  const killed = (_, [, , to]) => (mkdirSync(to, { recursive: true }), { status: null, signal: "SIGKILL", stderr: "" });
+  assert.throws(() => cloneProfile(join(root, "t"), target, { copy: killed }), /cp exited with SIGKILL/);
 });
 
-test("a profile template's fingerprint changes when any of its files does", () => {
-  const root = mkdtempSync(join(tmpdir(), "sp-print-"));
-  try {
-    mkdirSync(join(root, "Chromium/Default"), { recursive: true });
-    writeFileSync(join(root, "session.json"), '{"lastProfileId":"p-2"}');
-    writeFileSync(join(root, "Chromium/Default/Secure Preferences"), "{}");
-    const before = profileFingerprint(root);
-    assert.equal(profileFingerprint(root), before);
-    writeFileSync(join(root, "session.json"), '{"lastProfileId":"default"}');
-    const edited = profileFingerprint(root);
-    assert.notEqual(edited, before);
-    rmSync(join(root, "Chromium/Default/Secure Preferences"));
-    assert.notEqual(profileFingerprint(root), edited);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+test("a profile template's fingerprint changes when any of its files does", (t) => {
+  const root = scratch(t);
+  mkdirSync(join(root, "Chromium/Default"), { recursive: true });
+  writeFileSync(join(root, "session.json"), '{"lastProfileId":"p-2"}');
+  writeFileSync(join(root, "Chromium/Default/Secure Preferences"), "{}");
+  const before = profileFingerprint(root);
+  assert.equal(profileFingerprint(root), before);
+  writeFileSync(join(root, "session.json"), '{"lastProfileId":"default"}');
+  const edited = profileFingerprint(root);
+  assert.notEqual(edited, before);
+  rmSync(join(root, "Chromium/Default/Secure Preferences"));
+  assert.notEqual(profileFingerprint(root), edited);
 });
 
-test("an Ardia clone of a lived-in profile carries no sync or shared-folder state", () => {
-  const root = mkdtempSync(join(tmpdir(), "sp-sync-"));
-  try {
-    const template = join(root, "template");
-    mkdirSync(join(template, "sync/g42"), { recursive: true });
-    writeFileSync(join(template, "sync/CURRENT"), '{"v":1,"gen":42}');
-    writeFileSync(join(template, "sync.json"), '{"v":2,"movedTo":"sync/"}');
-    writeFileSync(join(template, "shared-folders.json"), '{"folders":{"a":{}},"version":1}');
-    writeFileSync(join(template, "session.json"), '{"tabs":[{}]}');
-    const ardia = join(root, "runs/00-ardia-real/home/data");
-    cloneProfile(template, ardia, { ardia: true });
-    for (const entry of ARDIA_SYNC_STATE) assert.throws(() => statSync(join(ardia, entry)), /ENOENT/, `${entry} left in the clone`);
-    assert.equal(savedTabCount(join(ardia, "session.json")), 1);
-    for (const entry of ARDIA_SYNC_STATE) assert.ok(statSync(join(template, entry)), `${entry} removed from the template`);
-    const chromium = join(root, "runs/00-helium-real/home/udd");
-    cloneProfile(template, chromium);
-    assert.ok(statSync(join(chromium, "sync.json")));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+test("an Ardia clone of a lived-in profile carries no sync or shared-folder state", (t) => {
+  const root = scratch(t);
+  const template = join(root, "template");
+  mkdirSync(join(template, "sync/g42"), { recursive: true });
+  writeFileSync(join(template, "sync/CURRENT"), '{"v":1,"gen":42}');
+  writeFileSync(join(template, "sync.json"), '{"v":2,"movedTo":"sync/"}');
+  writeFileSync(join(template, "shared-folders.json"), '{"folders":{"a":{}},"version":1}');
+  writeFileSync(join(template, "session.json"), '{"tabs":[{}]}');
+  const ardia = join(root, "runs/00-ardia-real/home/data");
+  cloneProfile(template, ardia, { ardia: true });
+  for (const entry of ARDIA_SYNC_STATE) assert.throws(() => statSync(join(ardia, entry)), /ENOENT/, `${entry} left in the clone`);
+  assert.equal(savedTabCount(join(ardia, "session.json")), 1);
+  for (const entry of ARDIA_SYNC_STATE) assert.ok(statSync(join(template, entry)), `${entry} removed from the template`);
+  const chromium = join(root, "runs/00-helium-real/home/udd");
+  cloneProfile(template, chromium);
+  assert.ok(statSync(join(chromium, "sync.json")));
 });
 
 test("Ardia's DevTools port admits only its own origin, and a copied profile stops on a build that admits any", async () => {
@@ -385,19 +379,20 @@ test("a run that never starts fails at once instead of waiting out the timeout",
   assert.equal((await page({ benchmarkClient: idle }, { now: () => 0 })).error, "Speedometer didn't start");
 });
 
-test("the suite server serves files inside the checkout and nothing outside it", async () => {
-  const root = mkdtempSync(join(tmpdir(), "speedometer-suite-"));
-  mkdirSync(join(root, "resources"));
+test("the suite server serves files inside the checkout and nothing outside it", async (t) => {
+  const dir = scratch(t);
+  const root = join(dir, "suite");
+  mkdirSync(join(root, "resources"), { recursive: true });
   writeFileSync(join(root, "index.html"), "<p>home</p>");
   writeFileSync(join(root, "resources", "main.mjs"), "export {};");
-  writeFileSync(join(tmpdir(), "speedometer-outside.txt"), "secret");
+  writeFileSync(join(dir, "speedometer-outside.txt"), "secret");
   assert.equal(suiteFile(root, "/").file, join(realpathSync(root), "index.html"));
   assert.equal(suiteFile(root, "/resources/main.mjs?x=1").type, "text/javascript");
   assert.equal(suiteFile(root, "/resources").status, 404);
   assert.equal(suiteFile(root, "/missing.js").status, 404);
   assert.equal(suiteFile(root, "/%E0%A4%A").status, 400);
   assert.equal(suiteFile(root, "/..%2Fspeedometer-outside.txt").status, 403);
-  symlinkSync(join(tmpdir(), "speedometer-outside.txt"), join(root, "leak.txt"));
+  symlinkSync(join(dir, "speedometer-outside.txt"), join(root, "leak.txt"));
   assert.equal(suiteFile(root, "/leak.txt").status, 403);
   const server = await serve(root, 0);
   try {
@@ -413,7 +408,7 @@ test("the suite server serves files inside the checkout and nothing outside it",
   }
 });
 
-test("a resumed out dir refuses runs measured with another app, build or setting", () => {
+test("a resumed out dir refuses runs measured with another app, build or setting, failed ones too", () => {
   const base = { app: "/s/A.app", version: "1", iterations: 10, suites: "", settle: 20, env: [], args: [], preload: [] };
   const id = runIdentity(base);
   assert.equal(runIdentity({ ...base }), id);
@@ -424,9 +419,10 @@ test("a resumed out dir refuses runs measured with another app, build or setting
     { name: "ardia", round: 0, identity: id },
     { name: "ardia", round: 1, identity: "old" },
     { name: "ardia", round: 2 },
+    { name: "ardia", round: 3, ok: false, identity: "old" },
     { name: "chrome", round: 0, identity: "anything" },
   ];
-  assert.deepEqual(staleRuns(done, identities), ["ardia round 2", "ardia round 3"]);
+  assert.deepEqual(staleRuns(done, identities), ["ardia round 2", "ardia round 3", "ardia round 4"]);
 });
 
 test("a failure seen during the settle ends the wait at once, even with an empty dialog message", async () => {
@@ -438,17 +434,8 @@ test("a failure seen during the settle ends the wait at once, even with an empty
   await waitUnlessFailed(20, { failure: null }, 5);
 });
 
-test("resume checks every saved run, failed ones too", () => {
-  const identities = new Map([["chrome", "B"]]);
-  const saved = [
-    { name: "chrome", round: 0, ok: true, identity: "B" },
-    { name: "chrome", round: 1, ok: false, identity: "A" },
-  ];
-  assert.deepEqual(staleRuns(saved, identities), ["chrome round 2"]);
-});
-
-test("a rebuild at the same path and version is a different build", () => {
-  const app = join(mkdtempSync(join(tmpdir(), "speedometer-app-")), "Fake.app");
+test("a rebuild at the same path and version is a different build", (t) => {
+  const app = join(scratch(t), "Fake.app");
   const engine = join(app, "Contents/Frameworks/Fake Framework.framework/Versions/A");
   mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
   mkdirSync(engine, { recursive: true });
@@ -476,12 +463,9 @@ test("a rebuild at the same path and version is a different build", () => {
   assert.notEqual(appFingerprint(app), enabled);
 });
 
-test("the suite's identity follows its files, not its git metadata", () => {
-  const root = mkdtempSync(join(tmpdir(), "speedometer-checkout-"));
-  mkdirSync(join(root, "resources"));
+test("the suite's identity follows its files, not its git metadata", (t) => {
+  const root = suiteCheckout(t);
   mkdirSync(join(root, ".git"));
-  writeFileSync(join(root, "index.html"), "a");
-  writeFileSync(join(root, "resources", "tests.mjs"), "suites v1");
   const first = suiteFingerprint(root);
   writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/other");
   assert.equal(suiteFingerprint(root), first);
@@ -489,7 +473,7 @@ test("the suite's identity follows its files, not its git metadata", () => {
   assert.notEqual(suiteFingerprint(root), first);
 });
 
-test("Info.plist strings are read in plain JS, so Linux CI needs no PlistBuddy", () => {
+test("Info.plist strings are read in plain JS, so Linux CI needs no PlistBuddy", (t) => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -500,7 +484,7 @@ test("Info.plist strings are read in plain JS, so Linux CI needs no PlistBuddy",
   <key>LSMinimumSystemVersion</key><integer>12</integer>
 </dict></plist>`;
   assert.deepEqual(plistStrings(xml), { CFBundleExecutable: "Google Chrome", CFBundleShortVersionString: "159.0.8154.59", CFBundleName: "A & B <AB>" });
-  const app = join(mkdtempSync(join(tmpdir(), "speedometer-plist-")), "X.app");
+  const app = join(scratch(t), "X.app");
   mkdirSync(join(app, "Contents"), { recursive: true });
   writeFileSync(join(app, "Contents/Info.plist"), xml);
   assert.deepEqual(bundleVersion(app), { version: "159.0.8154.59", executable: join(app, "Contents/MacOS/Google Chrome") });
@@ -513,8 +497,8 @@ test("Info.plist strings are read in plain JS, so Linux CI needs no PlistBuddy",
   assert.throws(() => readPlist(binary, "linux"), /binary plist, which only macOS can read/);
 });
 
-test("a binary Info.plist is converted with plutil on macOS", { skip: process.platform !== "darwin" && "binary plists are only read on macOS" }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "speedometer-bplist-"));
+test("a binary Info.plist is converted with plutil on macOS", { skip: process.platform !== "darwin" && "binary plists are only read on macOS" }, (t) => {
+  const dir = scratch(t);
   const file = join(dir, "Info.plist");
   writeFileSync(file, "<plist><dict><key>CFBundleExecutable</key><string>Ardia</string><key>CFBundleShortVersionString</key><string>0.3.0</string></dict></plist>");
   execFileSync("/usr/bin/plutil", ["-convert", "binary1", file]);
@@ -522,11 +506,8 @@ test("a binary Info.plist is converted with plutil on macOS", { skip: process.pl
   assert.deepEqual(readPlist(file), { CFBundleExecutable: "Ardia", CFBundleShortVersionString: "0.3.0" });
 });
 
-test("results written under the suite's own folder don't change its fingerprint", () => {
-  const root = mkdtempSync(join(tmpdir(), "speedometer-outin-"));
-  mkdirSync(join(root, "resources"));
-  writeFileSync(join(root, "index.html"), "a");
-  writeFileSync(join(root, "resources", "tests.mjs"), "suites v1");
+test("results written under the suite's own folder don't change its fingerprint", (t) => {
+  const root = suiteCheckout(t);
   const out = join(root, "results");
   mkdirSync(out);
   const first = suiteFingerprint(root, out);

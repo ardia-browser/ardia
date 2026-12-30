@@ -393,7 +393,8 @@ test("replays a legacy Mini archive only when asked and keeps its status unknown
         capture: { kernelDrops: 0, tcpdumpVersion: "tcpdump" }, httpResponseBytes: httpReceived[0].received } });
   }
   const input = join(root, "captures.jsonl");
-  writeFileSync(input, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+  const writeRows = (all) => writeFileSync(input, all.map((row) => `${JSON.stringify(row)}\n`).join(""));
+  writeRows(rows);
   assert.throws(() => buildRecords(input), /Pass --legacy/);
   const records = buildRecords(input, { legacy: true });
   assert.deepEqual(Object.keys(records[1]).slice(0, 6), ["host", "mode", "scenario", "run", "startedAt", "seconds"]);
@@ -402,26 +403,26 @@ test("replays a legacy Mini archive only when asked and keeps its status unknown
   assert.throws(() => matchedPairAccounting(records), /Pass --legacy/);
   assert.equal(matchedPairAccounting(records, { legacy: true }).count, 1);
   const differentSite = { ...rows[1], run: 2, capture: { ...rows[1].capture, url: "https://different.example/" } };
-  writeFileSync(input, [...rows, differentSite].map((row) => `${JSON.stringify(row)}\n`).join(""));
+  writeRows([...rows, differentSite]);
   assert.throws(() => buildRecords(input, { legacy: true }), /Legacy Mini baseline uses more than one HTTPS target/);
-  writeFileSync(input, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+  writeRows(rows);
   assert.throws(() => matchedPairAccounting(records.map((row) => ({ ...row, host: "Primary" }))),
     /Record 1 does not use the current schema/);
   const mixed = records.map((row, index) => index ? { ...row, urlhaus: row.urlhaus.map((response) => ({ ...response, status: 200 })) } : row);
   assert.throws(() => matchedPairAccounting(mixed, { legacy: true }), /Record 2 does not use the legacy schema/);
 
-  const unmatchedStatus = JSON.parse(readFileSync(join(root, rows[0].netLog), "utf8"));
-  unmatchedStatus.events.push({ type: types.HTTP_TRANSACTION_READ_RESPONSE_HEADERS, time: "999999999", source: { id: 99, type: 1 },
-    params: { headers: [], status: 206 } });
-  writeFileSync(join(root, rows[0].netLog), JSON.stringify(unmatchedStatus));
-  assert.throws(() => buildRecords(input, { legacy: true }), /cannot carry a response status/);
-  unmatchedStatus.events.pop();
-
-  const withStatus = JSON.parse(readFileSync(join(root, rows[0].netLog), "utf8"));
-  withStatus.events[1].params.status = 200;
-  writeFileSync(join(root, rows[0].netLog), JSON.stringify(withStatus));
-  assert.throws(() => buildRecords(input, { legacy: true }), /cannot carry a response status/);
-  writeFileSync(input, `${JSON.stringify({ ...rows[1], netLog: "netlog/primary/site-1.netlog.json", host: "Primary" })}\n`);
+  const netLog = readFileSync(join(root, rows[0].netLog), "utf8");
+  for (const addStatus of [
+    (events) => events.push({ type: types.HTTP_TRANSACTION_READ_RESPONSE_HEADERS, time: "999999999", source: { id: 99, type: 1 },
+      params: { headers: [], status: 206 } }),
+    (events) => { events[1].params.status = 200; },
+  ]) {
+    const changed = JSON.parse(netLog);
+    addStatus(changed.events);
+    writeFileSync(join(root, rows[0].netLog), JSON.stringify(changed));
+    assert.throws(() => buildRecords(input, { legacy: true }), /cannot carry a response status/);
+  }
+  writeRows([{ ...rows[1], netLog: "netlog/primary/site-1.netlog.json", host: "Primary" }]);
   assert.throws(() => buildRecords(input, { legacy: true }), /Unexpected relative NetLog path netlog\/primary/);
   assert.equal(mirrorEncoding([{ status: 200, bytes: 3000, header: ["content-length: 3000"] }], { legacy: true }), "unclassified");
   assert.equal(mirrorEncoding([{ bytes: 3000, header: ["content-length: 3000"] }]), "unclassified");

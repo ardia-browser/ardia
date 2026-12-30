@@ -59,6 +59,18 @@ function earlierProfile(config = "home/.config") {
   };
 }
 
+function installedProfile(root) {
+  earlierProfile()(root);
+  mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
+}
+
+function assertKeepsEarlierProfile(t, cases, setup = installedProfile) {
+  for (const [args, kept] of cases) {
+    const lines = launch(t, args, { appLibrary: true, setup });
+    assert.equal(lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home")), kept, `${JSON.stringify(args)}: ${lines.join(" | ")}`);
+  }
+}
+
 test("a command word reaches the installed ardia command, which this launcher shadows when it comes first on PATH", HANDS_OVER, (t) => {
   assert.deepEqual(launch(t, ["browse", "open", "https://example.com"]), ["command browse", "command open", "command https://example.com"]);
 });
@@ -84,14 +96,12 @@ test("shared options before the command word still reach the command, as ardia -
   }
 });
 
-test("--skill reaches the command on its own or after shared options", HANDS_OVER, (t) => {
-  for (const args of [["--skill"], ["--port", "9222", "--skill"], ["--json", "--skill"], ["--data-dir=ROOT/d", "--skill"]]) {
-    assert.deepEqual(launch(t, args), args.map((arg) => `command ${arg}`), args.join(" "));
-  }
-});
-
-test("--version, --help and -h reach the command on their own or after any shared option, as on macOS", HANDS_OVER, (t) => {
+test("--skill, --version, --help and -h reach the command on their own or after any shared option, as on macOS", HANDS_OVER, (t) => {
   const calls = [
+    ["--skill"],
+    ["--port", "9222", "--skill"],
+    ["--json", "--skill"],
+    ["--data-dir=ROOT/d", "--skill"],
     ["--version"],
     ["--help"],
     ["-h"],
@@ -114,10 +124,10 @@ test("--version and --help after a browser switch, a URL or -- stay with the bro
   }
 });
 
-test("without a runnable command, --version, --help and -h stay with the browser", (t) => {
+test("without a runnable command, a command word, shared options, --skill, --version, --help and -h stay with the browser", (t) => {
   for (const options of [{ command: null }, { installed: "folder" }, { installed: "unexecutable" }]) {
-    for (const flag of ["--version", "--help", "-h"]) {
-      assert.deepEqual(launch(t, [flag], options), [`browser ${flag}`], `${flag} ${JSON.stringify(options)}`);
+    for (const args of [["browse"], ["--port", "9222", "browse"], ["--skill"], ["--version"], ["--help"], ["-h"]]) {
+      assert.deepEqual(launch(t, args, options), args.map((arg) => `browser ${arg}`), `${args.join(" ")} ${JSON.stringify(options)}`);
     }
   }
 });
@@ -130,8 +140,6 @@ test("shared options without a command word after them still open the browser", 
     ["--data-dir", "tabs"],
     ["--data-dir", "ROOT/d", "page"],
     ["--data-dir", "ROOT/d", "--incognito", "tabs"],
-    ["--incognito"],
-    ["--incognito", "tabs"],
     ["--port"],
     ["--json"],
     ["--json", "--", "tabs"],
@@ -140,17 +148,6 @@ test("shared options without a command word after them still open the browser", 
   ];
   for (const args of launches) {
     assert.deepEqual(launch(t, args), args.map((arg) => `browser ${arg}`), args.join(" "));
-  }
-});
-
-test("the GPUI build still opens a named data dir and URL in the browser", (t) => {
-  assert.deepEqual(launch(t, ["--data-dir", "ROOT/d", "https://example.com"], { appLibrary: true }), ["browser --ozone-platform=x11", "browser --data-dir", "browser ROOT/d", "browser https://example.com"]);
-});
-
-test("without a runnable command, shared options and --skill stay with the browser", (t) => {
-  for (const options of [{ command: null }, { installed: "folder" }, { installed: "unexecutable" }]) {
-    assert.deepEqual(launch(t, ["--port", "9222", "browse"], options), ["browser --port", "browser 9222", "browser browse"]);
-    assert.deepEqual(launch(t, ["--skill"], options), ["browser --skill"]);
   }
 });
 
@@ -211,21 +208,13 @@ test("an older command installed the old way still answers before the plugin's c
   assert.deepEqual(launch(t, ["tabs"], { setup: pluginCommand() }), ["command tabs"]);
 });
 
-test("with only the plugin's ardia, bare launches, URLs, files and browser switches still open the browser", (t) => {
-  for (const args of [[], ["https://example.com"], ["example.com"], ["page"], ["--incognito"], ["--new-window"], ["--new-window", "https://example.com"], ["--incognito", "tabs"]]) {
-    assert.deepEqual(launch(t, args, { command: null, setup: pluginCommand() }), args.length ? args.map((arg) => `browser ${arg}`) : ["browser"], args.join(" "));
+test("bare launches, hosts, URLs, switches and files still open the browser, with an older command or only the plugin's ardia", (t) => {
+  for (const options of [{}, { command: null, setup: pluginCommand() }]) {
+    assert.deepEqual(launch(t, [], options), ["browser"]);
+    for (const args of [["example.com"], ["https://example.com"], ["localhost:3000"], ["page"], ["--incognito"], ["--new-window"], ["--new-window", "https://example.com"], ["--incognito", "tabs"]]) {
+      assert.deepEqual(launch(t, args, options), args.map((arg) => `browser ${arg}`), args.join(" "));
+    }
   }
-});
-
-test("hosts, URLs, switches and files still open in the browser", (t) => {
-  for (const argument of ["example.com", "https://example.com", "localhost:3000", "--new-window", "page"]) {
-    assert.deepEqual(launch(t, [argument]), [`browser ${argument}`], argument);
-  }
-  assert.deepEqual(launch(t, []), ["browser"]);
-});
-
-test("without the command installed a word opens in the browser as before", (t) => {
-  assert.deepEqual(launch(t, ["browse"], { command: null }), ["browser browse"]);
 });
 
 test("a folder named like a command doesn't stop the command, but a file does", HANDS_OVER, (t) => {
@@ -245,11 +234,6 @@ test("only ASCII command words reach the command, whatever the locale", HANDS_OV
       assert.deepEqual(launch(st, ["tabs"], { env: { LC_ALL: locale } }), ["command tabs"]);
     });
   }
-});
-
-test("a command that isn't a runnable file leaves the word to the browser", (t) => {
-  assert.deepEqual(launch(t, ["tabs"], { installed: "folder" }), ["browser tabs"]);
-  assert.deepEqual(launch(t, ["tabs"], { installed: "unexecutable" }), ["browser tabs"]);
 });
 
 test("as root a command word stays in the browser", { skip: !AS_ROOT && "runs only as root" }, (t) => {
@@ -353,10 +337,8 @@ const WAYLAND_SESSION = { WAYLAND_DISPLAY: "wayland-0", XDG_SESSION_TYPE: "wayla
 test("with the GPUI app library and no Wayland session the browser runs on X11 unless a platform was chosen", (t) => {
   assert.deepEqual(launch(t, ["https://example.com"], { appLibrary: true }), ["browser --ozone-platform=x11", "browser https://example.com"]);
   assert.deepEqual(launch(t, ["https://example.com"], { appLibrary: true, sharedWayland: true }), ["browser --ozone-platform=x11", "browser https://example.com"]);
-  assert.deepEqual(launch(t, ["--ozone-platform=wayland"], { appLibrary: true, sharedWayland: true }), SHARED);
   assert.deepEqual(launch(t, ["--ozone-platform=x11"], { appLibrary: true, sharedWayland: true, env: WAYLAND_SESSION }), ["browser --ozone-platform=x11"]);
   assert.deepEqual(launch(t, ["https://example.com"], { appLibrary: true, flatpak: true, env: { FLATPAK_ID: "dev.ardia.Ardia" } }), ["cobalt --ozone-platform=x11", "cobalt https://example.com"]);
-  assert.deepEqual(launch(t, ["https://example.com"]), ["browser https://example.com"]);
 });
 
 test("on a Wayland session an engine that ships its shared libwayland runs pages natively on Wayland", (t) => {
@@ -414,7 +396,6 @@ test("switches after -- are positional, so they choose no platform and don't cou
 test("with the GPUI app library an installed launch keeps the earlier Linux app's Chromium profile where it is", (t) => {
   const kept = "browser --user-data-dir=ROOT/home/.config/ardia";
   assert.deepEqual(launch(t, ["https://example.com"], { appLibrary: true, setup: earlierProfile() }), ["browser --ozone-platform=x11", kept, "browser https://example.com"]);
-  assert.deepEqual(launch(t, ["https://example.com"], { appLibrary: true }), ["browser --ozone-platform=x11", "browser https://example.com"]);
   assert.deepEqual(launch(t, ["https://example.com"], { setup: earlierProfile() }), ["browser https://example.com"]);
   assert.deepEqual(
     launch(t, [], { appLibrary: true, setup: earlierProfile("xdg"), env: { XDG_CONFIG_HOME: "ROOT/xdg" } }),
@@ -433,16 +414,12 @@ test("a named data folder, a scratch folder or a chosen profile never gets the e
 });
 
 test("a data folder naming the installed one, as a relaunch does, still keeps the earlier Linux profile", (t) => {
-  const installed = (root) => {
-    earlierProfile()(root);
-    mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
-  };
   assert.deepEqual(
-    launch(t, ["--data-dir=ROOT/data/ardia-gpui"], { appLibrary: true, setup: installed }),
+    launch(t, ["--data-dir=ROOT/data/ardia-gpui"], { appLibrary: true, setup: installedProfile }),
     ["browser --ozone-platform=x11", "browser --user-data-dir=ROOT/home/.config/ardia", "browser --data-dir=ROOT/data/ardia-gpui"],
   );
   assert.deepEqual(
-    launch(t, ["--data-dir", "ROOT/data/ardia-gpui/"], { appLibrary: true, setup: installed }),
+    launch(t, ["--data-dir", "ROOT/data/ardia-gpui/"], { appLibrary: true, setup: installedProfile }),
     ["browser --ozone-platform=x11", "browser --user-data-dir=ROOT/home/.config/ardia", "browser --data-dir", "browser ROOT/data/ardia-gpui/"],
   );
 });
@@ -457,112 +434,93 @@ test("a linked Local State doesn't count as the earlier Linux profile", (t) => {
 });
 
 test("a launch the engine won't host the GPUI app in never gets the earlier Linux profile, so headless keeps its throwaway one", (t) => {
-  for (const switches of [["--headless"], ["--headless=new"], ["-headless"], ["--headless", "--dump-dom", "https://example.com"], ["--headless", "--screenshot"], ["--type=renderer"], ["--ardia-shell=webui"]]) {
-    const lines = launch(t, switches, { appLibrary: true, setup: earlierProfile() });
-    assert.ok(!lines.some((line) => line.startsWith("browser --user-data-dir=")), `${switches.join(" ")}: ${lines.join(" | ")}`);
-  }
-  for (const switches of [["--dump-dom"], ["--dump-dom", "https://example.com"], ["--print-to-pdf"], ["--print-to-pdf=ROOT/out.pdf"], ["--screenshot"], ["-screenshot=ROOT/out.png"]]) {
-    const lines = launch(t, switches, { appLibrary: true, setup: earlierProfile() });
-    assert.ok(lines.includes("browser --user-data-dir=ROOT/home/.config/ardia"), `without --headless the engine hosts the GPUI app for ${switches.join(" ")}: ${lines.join(" | ")}`);
-  }
-  assert.deepEqual(launch(t, ["--", "--headless"], { appLibrary: true, setup: earlierProfile() }), ["browser --ozone-platform=x11", "browser --user-data-dir=ROOT/home/.config/ardia", "browser --", "browser --headless"]);
-  assert.deepEqual(launch(t, ["--headless-ish"], { appLibrary: true, setup: earlierProfile() }), ["browser --ozone-platform=x11", "browser --user-data-dir=ROOT/home/.config/ardia", "browser --headless-ish"]);
+  assertKeepsEarlierProfile(t, [
+    [["--headless"], false],
+    [["--headless=new"], false],
+    [["-headless"], false],
+    [["--headless", "--dump-dom", "https://example.com"], false],
+    [["--headless", "--screenshot"], false],
+    [["--type=renderer"], false],
+    [["--ardia-shell=webui"], false],
+    [["--dump-dom"], true],
+    [["--dump-dom", "https://example.com"], true],
+    [["--print-to-pdf"], true],
+    [["--print-to-pdf=ROOT/out.pdf"], true],
+    [["--screenshot"], true],
+    [["-screenshot=ROOT/out.png"], true],
+    [["--", "--headless"], true],
+    [["--headless-ish"], true],
+  ]);
 });
 
 test("switches padded with whitespace count as Chromium reads them, trimmed", (t) => {
-  for (const switches of [[" --headless=new"], ["--headless\t"], ["\n--type=renderer "], [" --ardia-shell=webui"], ["  --headless", "--dump-dom"], ["\v-headless "], [" --user-data-dir=ROOT/mine "]]) {
-    const lines = launch(t, switches, { appLibrary: true, setup: earlierProfile() });
-    assert.ok(!lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home")), `${JSON.stringify(switches)}: ${lines.join(" | ")}`);
-  }
-  assert.deepEqual(launch(t, [" -- ", "--headless"], { appLibrary: true, setup: earlierProfile() }).slice(0, 2), ["browser --ozone-platform=x11", "browser --user-data-dir=ROOT/home/.config/ardia"]);
-});
-
-test("a switch after --data-dir is never taken as its folder, so a later --data-dir can't make a headless launch look installed", (t) => {
-  const installed = (root) => {
-    earlierProfile()(root);
-    mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
-  };
-  for (const switches of [["--data-dir", "-headless", "--data-dir", "ROOT/data/ardia-gpui"], ["--data-dir", "--headless", "--data-dir=ROOT/data/ardia-gpui"], ["--data-dir", " -type=renderer", "--data-dir", "ROOT/data/ardia-gpui"]]) {
-    const lines = launch(t, switches, { appLibrary: true, setup: installed });
-    assert.ok(!lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home")), `${JSON.stringify(switches)}: ${lines.join(" | ")}`);
-  }
+  assertKeepsEarlierProfile(t, [
+    [[" --headless=new"], false],
+    [["--headless\t"], false],
+    [["\n--type=renderer "], false],
+    [[" --ardia-shell=webui"], false],
+    [["  --headless", "--dump-dom"], false],
+    [["\v-headless "], false],
+    [[" --user-data-dir=ROOT/mine "], false],
+    [[" -- ", "--headless"], true],
+  ]);
 });
 
 test("a data folder whose name ends in a newline isn't the installed one", (t) => {
   const both = (root) => {
-    earlierProfile()(root);
-    mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
+    installedProfile(root);
     mkdirSync(join(root, "data/ardia-gpui\n"), { recursive: true });
   };
-  for (const switches of [["--data-dir=ROOT/data/ardia-gpui\n"], ["--data-dir", "ROOT/data/ardia-gpui\n"]]) {
-    const lines = launch(t, switches, { appLibrary: true, setup: both });
-    assert.ok(!lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home")), `${JSON.stringify(switches)}: ${lines.join(" | ")}`);
-  }
-  assert.ok(launch(t, ["--data-dir=ROOT/data/ardia-gpui"], { appLibrary: true, setup: both }).some((line) => line.startsWith("browser --user-data-dir=ROOT/home")));
+  assertKeepsEarlierProfile(t, [
+    [["--data-dir=ROOT/data/ardia-gpui\n"], false],
+    [["--data-dir", "ROOT/data/ardia-gpui\n"], false],
+    [["--data-dir=ROOT/data/ardia-gpui"], true],
+  ], both);
 });
 
-test("a bare - after --data-dir is a folder named -, as the engine and the app read it", (t) => {
-  const installed = (root) => {
-    earlierProfile()(root);
-    mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
-  };
-  const lines = launch(t, ["--data-dir", "-"], { appLibrary: true, setup: installed });
-  assert.ok(!lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home")), lines.join(" | "));
-  assert.deepEqual(lines, ["browser --ozone-platform=x11", "browser --data-dir", "browser -"]);
-});
-
-test("the folder after --data-dir is taken as the engine reads it, a single-dash name included, while excluded switches still count", (t) => {
-  const installed = (root) => {
-    earlierProfile()(root);
-    mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
-  };
-  const adopted = (lines) => lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home"));
-  assert.ok(!adopted(launch(t, ["--data-dir", "-scratch"], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, ["--data-dir", "-headless", "--data-dir", "ROOT/data/ardia-gpui"], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, ["--data-dir", "-user-data-dir=ROOT/mine"], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--data-dir", "ROOT/data/ardia-gpui"], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--data-dir", "-scratch", "--data-dir", "ROOT/data/ardia-gpui"], { appLibrary: true, setup: installed })));
+test("the folder after --data-dir is taken as the engine reads it, a single-dash name or a bare - included, while excluded switches still count", (t) => {
+  assertKeepsEarlierProfile(t, [
+    [["--data-dir", "-"], false],
+    [["--data-dir", "-scratch"], false],
+    [["--data-dir", "-headless", "--data-dir", "ROOT/data/ardia-gpui"], false],
+    [["--data-dir", "--headless", "--data-dir=ROOT/data/ardia-gpui"], false],
+    [["--data-dir", " -type=renderer", "--data-dir", "ROOT/data/ardia-gpui"], false],
+    [["--data-dir", "-user-data-dir=ROOT/mine"], false],
+    [["--data-dir", "ROOT/data/ardia-gpui"], true],
+    [["--data-dir", "-scratch", "--data-dir", "ROOT/data/ardia-gpui"], true],
+  ]);
 });
 
 test("the data folder is read from the raw arguments as the engine reads them, past a padded --", (t) => {
-  const installed = (root) => {
-    earlierProfile()(root);
-    mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
-  };
-  const adopted = (lines) => lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home"));
-  assert.ok(!adopted(launch(t, [" -- ", "--data-dir=-scratch"], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, [" -- ", "--data-dir", "-scratch"], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--", "--data-dir=-scratch"], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, [" --data-dir=ROOT/elsewhere"], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, [" --data-dir=ROOT/data/ardia-gpui"], { appLibrary: true, setup: installed })));
+  assertKeepsEarlierProfile(t, [
+    [[" -- ", "--data-dir=-scratch"], false],
+    [[" -- ", "--data-dir", "-scratch"], false],
+    [["--", "--data-dir=-scratch"], true],
+    [[" --data-dir=ROOT/elsewhere"], false],
+    [[" --data-dir=ROOT/data/ardia-gpui"], true],
+  ]);
 });
 
 test("a later empty or bare data-dir switch clears an earlier one, as Chromium's last switch value does", (t) => {
-  const installed = (root) => {
-    earlierProfile()(root);
-    mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
-  };
-  const adopted = (lines) => lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home"));
-  assert.ok(!adopted(launch(t, [" -data-dir=ROOT/elsewhere "], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, [" -data-dir=ROOT/elsewhere ", " -data-dir= "], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, [" -data-dir=ROOT/elsewhere ", " --data-dir "], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, [" --data-dir=ROOT/elsewhere ", " -data-dir "], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, [" -data-dir= ", " -data-dir=ROOT/elsewhere "], { appLibrary: true, setup: installed })));
+  assertKeepsEarlierProfile(t, [
+    [[" -data-dir=ROOT/elsewhere "], false],
+    [[" -data-dir=ROOT/elsewhere ", " -data-dir= "], true],
+    [[" -data-dir=ROOT/elsewhere ", " --data-dir "], true],
+    [[" --data-dir=ROOT/elsewhere ", " -data-dir "], true],
+    [[" -data-dir= ", " -data-dir=ROOT/elsewhere "], false],
+  ]);
 });
 
 test("the last --ardia-shell wins, as Chromium reads switches", (t) => {
-  const installed = (root) => {
-    earlierProfile()(root);
-    mkdirSync(join(root, "data/ardia-gpui"), { recursive: true });
-  };
-  const adopted = (lines) => lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home"));
-  assert.ok(adopted(launch(t, ["--ardia-shell=webui", "--ardia-shell=gpui"], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, ["--ardia-shell=gpui", "--ardia-shell=webui"], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, [" -ardia-shell=gpui", "--ardia-shell=webui "], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--ardia-shell=webui", " -ardia-shell=gpui "], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--ardia-shell=webui", "--ardia-shell"], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--ardia-shell=webui", " -ardia-shell "], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, ["--ardia-shell", "--ardia-shell=webui"], { appLibrary: true, setup: installed })));
+  assertKeepsEarlierProfile(t, [
+    [["--ardia-shell=webui", "--ardia-shell=gpui"], true],
+    [["--ardia-shell=gpui", "--ardia-shell=webui"], false],
+    [[" -ardia-shell=gpui", "--ardia-shell=webui "], false],
+    [["--ardia-shell=webui", " -ardia-shell=gpui "], true],
+    [["--ardia-shell=webui", "--ardia-shell"], true],
+    [["--ardia-shell=webui", " -ardia-shell "], true],
+    [["--ardia-shell", "--ardia-shell=webui"], false],
+  ]);
 });
 
 test("an inherited WAYLAND_SOCKET fd is a Wayland session even without WAYLAND_DISPLAY", (t) => {

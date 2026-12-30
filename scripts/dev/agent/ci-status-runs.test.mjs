@@ -3,7 +3,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { cacheOf, ciStatus, writeJson, fixture, until } from "./ci-status-fixtures.mjs";
+import { watchRun, cacheOf, ciStatus, writeJson, fixture, until } from "./ci-status-fixtures.mjs";
+
+const requests = (calls, id) => calls().filter((line) => line.endsWith(`actions/runs/${id} -i`)).length;
 
 test("readers queued behind other watched runs wait for their turn instead of giving up", async (t) => {
   const { env, dir } = fixture(t);
@@ -11,13 +13,7 @@ test("readers queued behind other watched runs wait for their turn instead of gi
   for (const id of ids) {
     writeJson(join(dir, `run-${id}.json`), { id, path: ".github/workflows/maintenance.yml", status: "completed", conclusion: "success", display_title: `old ${id}` });
   }
-  const waits = ids.map(
-    (id) =>
-      new Promise((resolve) => {
-        const child = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "60"], { env: { ...env, AC_CI_POLL: "0.05", AC_CI_OLD_RUNS_PER_POLL: "1" }, stdio: "ignore" });
-        child.on("exit", resolve);
-      }),
-  );
+  const waits = ids.map((id) => watchRun({ ...env, AC_CI_OLD_RUNS_PER_POLL: "1" }, id).exited);
   assert.deepEqual(await Promise.all(waits), ids.map(() => 0), "every queued reader got its answer, none gave up with 2");
 });
 
@@ -83,12 +79,11 @@ test("a finished run is forgotten once it was read, so the poller stops asking f
   old(123, "completed", "success");
   old(456, "in_progress", null);
   assert.equal(run(["--run", "123", "--wait", "--deadline", "30"]).status, 0);
-  const asked = (id) => calls().filter((line) => line.endsWith(`actions/runs/${id} -i`)).length;
-  const before = asked(123);
-  const reader = spawn(ciStatus, ["--run", "456", "--wait", "--deadline", "60"], { env, stdio: "ignore" });
+  const before = requests(calls, 123);
+  const { reader } = watchRun(env, 456);
   t.after(() => reader.kill("SIGKILL"));
-  await until(() => asked(456) >= 8, 50_000, "the poller to ask eight more times");
-  assert.ok(asked(123) - before <= 1, `the finished run was asked for ${asked(123) - before} more times`);
+  await until(() => requests(calls, 456) >= 8, 50_000, "the poller to ask eight more times");
+  assert.ok(requests(calls, 123) - before <= 1, `the finished run was asked for ${requests(calls, 123) - before} more times`);
 });
 
 test("a reader at the end of the queue keeps its turn when the finished runs before it are dropped", async (t) => {
@@ -126,24 +121,17 @@ test("runs still going are read from two lists, and each is asked for by itself 
   const { env, setRuns, calls } = fixture(t);
   const ids = Array.from({ length: 12 }, (_, i) => 601 + i);
   const runs = (status, conclusion) => ids.map((id, i) => ({ id, path: ".github/workflows/maintenance.yml", status: status ?? (i % 2 ? "queued" : "in_progress"), conclusion, display_title: `run ${id}` }));
-  const asked = (id) => calls().filter((line) => line.endsWith(`actions/runs/${id} -i`)).length;
   const polls = () => calls().filter((line) => line.includes("status=in_progress")).length;
   setRuns(...runs(null, null));
-  const waits = ids.map(
-    (id) =>
-      new Promise((resolve) => {
-        const child = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "60"], { env, stdio: "ignore" });
-        child.on("exit", resolve);
-      }),
-  );
+  const waits = ids.map((id) => watchRun(env, id).exited);
   const watching = () => ids.every((id) => existsSync(join(cacheOf(env), "watch", `run-${id}`)));
   await until(watching, 40_000, "every reader to be waiting");
   const seen = polls();
   await until(() => polls() >= seen + 5, 40_000, "five more polls");
-  assert.deepEqual(ids.map(asked), ids.map(() => 0), "no run was asked for while it was in a list");
+  assert.deepEqual(ids.map((id) => requests(calls, id)), ids.map(() => 0), "no run was asked for while it was in a list");
   setRuns(...runs("completed", "success"));
   assert.deepEqual(await Promise.all(waits), ids.map(() => 0));
-  for (const id of ids) assert.ok(asked(id) >= 1 && asked(id) <= 3, `run ${id} was asked for ${asked(id)} times`);
+  for (const id of ids) assert.ok(requests(calls, id) >= 1 && requests(calls, id) <= 3, `run ${id} was asked for ${requests(calls, id)} times`);
 });
 
 test("a run missing from both lists is finished only when its own answer says so", async (t) => {
@@ -152,10 +140,10 @@ test("a run missing from both lists is finished only when its own answer says so
   setRuns(...Array.from({ length: 100 }, (_, i) => ({ id: 9_000 + i, path: ".github/workflows/land.yml", status: "in_progress", conclusion: null })));
   answer("in_progress", null);
   let ended = null;
-  const reader = spawn(ciStatus, ["--run", "777", "--wait", "--deadline", "60"], { env, stdio: "ignore" });
-  const exited = new Promise((resolve) => reader.on("exit", resolve)).then((code) => (ended = code));
+  const { reader, exited } = watchRun(env, 777);
+  exited.then((code) => (ended = code));
   t.after(() => reader.kill("SIGKILL"));
-  await until(() => calls().filter((line) => line.endsWith("actions/runs/777 -i")).length >= 5, 50_000, "five answers of its own");
+  await until(() => requests(calls, 777) >= 5, 50_000, "five answers of its own");
   assert.equal(ended, null, "the wait goes on while the run says it is in progress");
   answer("completed", "failure");
   assert.equal(await exited, 1);

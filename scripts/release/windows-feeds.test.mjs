@@ -26,7 +26,11 @@ function envelope(build, version = "0.2.52", { key = RELEASE_KEY, extra = {} } =
   return Buffer.concat([MAGIC, sign(null, signed, key.privateKey), signed]);
 }
 
-function world(t) {
+function publishLive(dirs, channel, bytes) {
+  writeFileSync(join(dirs.releases, "v0.2.51", `windows-update-${channel}.feed`), bytes);
+}
+
+function world(t, live = {}) {
   const root = mkdtempSync(join(tmpdir(), "windows feeds "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dirs = {
@@ -37,6 +41,7 @@ function world(t) {
     log: join(root, "gh calls.log"),
   };
   for (const dir of [dirs.temp, join(dirs.dist, "windows"), join(dirs.releases, "v0.2.51"), dirs.bin]) mkdirSync(dir, { recursive: true });
+  for (const [channel, bytes] of Object.entries(live)) publishLive(dirs, channel, bytes);
   dirs.key = join(root, "release key.pem");
   writeFileSync(dirs.key, RELEASE_KEY.publicKey.export({ type: "spki", format: "pem" }));
   writeFileSync(
@@ -110,16 +115,20 @@ function ghEnv(dirs) {
   return { PATH: `${dirs.bin}:${process.env.PATH}`, GH_LOG: dirs.log, RELEASES: dirs.releases };
 }
 
+function ghCalls(dirs) {
+  return readFileSync(dirs.log, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split("\0").filter(Boolean));
+}
+
 function restore(dirs, output, header) {
   const failure = output.split("\n").find((line) => line.startsWith(header));
   assert.ok(failure, output);
   const command = failure.slice(failure.indexOf("put it back: ") + "put it back: ".length, -1);
   writeFileSync(dirs.log, "");
   execFileSync("bash", ["-c", command], { env: { ...process.env, ...ghEnv(dirs) } });
-  return readFileSync(dirs.log, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.split("\0").filter(Boolean));
+  return ghCalls(dirs);
 }
 
 function lines(output, kind) {
@@ -130,9 +139,7 @@ function lines(output, kind) {
 }
 
 test("feeds whose paths hold spaces are planned, uploaded and read back whole", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7600, "0.2.52-nightly.1"));
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), envelope(7000, "0.2.51"));
+  const dirs = world(t, { nightly: envelope(7600, "0.2.52-nightly.1"), stable: envelope(7000, "0.2.51") });
   const output = run(dirs, { channel: "stable", build: 7500 });
   const assets = lines(output, "asset");
   assert.equal(assets.length, 2);
@@ -168,8 +175,7 @@ test("publishing a nightly again leaves the feed that already offers it", (t) =>
 });
 
 test("a feed that reads back wrong prints a restore command that survives spaces in TMPDIR and RELEASE_DIST", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7400, "0.2.52-nightly.1"));
+  const dirs = world(t, { nightly: envelope(7400, "0.2.52-nightly.1") });
   const output = run(dirs, { channel: "nightly", build: 7500, corruptReadback: true });
   assert.equal(lines(output, "nightly").length, 1);
   assert.deepEqual(lines(output, "live"), ["0"]);
@@ -180,8 +186,7 @@ test("a feed that reads back wrong prints a restore command that survives spaces
 });
 
 test("a carried-over feed that reads back wrong is restored from the release it came from", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7600, "0.2.52-nightly.1"));
+  const dirs = world(t, { nightly: envelope(7600, "0.2.52-nightly.1") });
   const output = run(dirs, { channel: "stable", build: 7500, corruptReadback: true });
   const calls = restore(dirs, output, "FAIL  v0.2.52 serves the windows-update-nightly.feed");
   const kept = join(dirs.temp, "windows-update-nightly.feed");
@@ -190,65 +195,25 @@ test("a carried-over feed that reads back wrong is restored from the release it 
   assert.deepEqual(calls.at(-1), ["release", "upload", "v0.2.52", "-R", "ardia-browser/ardia", "--clobber", kept]);
 });
 
-test("a listed live feed that isn't a signed envelope stops a publish whatever its channel", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), "not an envelope");
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7400, "0.2.52-nightly.1"));
-  assert.throws(
-    () => run(dirs, { channel: "nightly", build: 7500 }),
-    (error) => /v0\.2\.51's windows-update-stable\.feed isn't a Windows update envelope the release key signed/.test(String(error.stderr)),
-  );
-});
-
-function refusesLiveFeed(dirs, name, why, options = { channel: "stable", build: 7500 }) {
-  assert.throws(
-    () => run(dirs, options),
-    (error) => {
-      const stderr = String(error.stderr);
-      return new RegExp(`v0\\.2\\.51's ${name.replaceAll(".", "\\.")} isn't a Windows update envelope the release key signed`).test(stderr) && why.test(stderr);
-    },
-  );
-  assert.throws(() => readFileSync(join(dirs.releases, "v0.2.52", name)), /ENOENT/, "nothing was published");
-}
-
-test("a live feed another key signed stops a publish instead of being carried over or compared by its build", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(9999, "0.2.52-nightly.9", { key: OTHER_KEY }));
-  refusesLiveFeed(dirs, "windows-update-nightly.feed", /signature doesn't verify against the release key/);
-});
-
-test("a live feed whose signed bytes changed after signing stops a publish", (t) => {
-  const dirs = world(t);
-  const tampered = Buffer.from(envelope(7000, "0.2.51").toString("latin1").replace('"build":7000', '"build":9000'), "latin1");
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), tampered);
-  refusesLiveFeed(dirs, "windows-update-stable.feed", /signature doesn't verify/, { channel: "nightly", build: 7500 });
-});
-
-test("a signed live feed whose manifest installed apps would refuse stops a publish", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7600, "0.2.52-nightly.1", { extra: { x64: { url: "https://example.com/Ardia.exe", sha256: "c".repeat(64), bytes: 1 } } }));
-  refusesLiveFeed(dirs, "windows-update-nightly.feed", /x64 installer URL https:\/\/example\.com\/Ardia\.exe isn't an \.exe under/);
-});
-
-test("a live stable feed that carries a nightly stops a publish", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), envelope(7000, "0.2.51-nightly.3"));
-  refusesLiveFeed(dirs, "windows-update-stable.feed", /stable apps refuse the nightly 0\.2\.51-nightly\.3/);
-});
-
-for (const version of ["1", "0.2.1000000000"]) {
-  test(`a signed live feed whose version installed apps can't compare (${version}) stops a publish`, (t) => {
-    const dirs = world(t);
-    writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(9000, version));
-    refusesLiveFeed(dirs, "windows-update-nightly.feed", new RegExp(`installed apps can't read ${version.replaceAll(".", "\\.")} as an Ardia version`));
+for (const [feed, live, name, why, options] of [
+  ["listed live feed that isn't a signed envelope", { stable: "not an envelope", nightly: envelope(7400, "0.2.52-nightly.1") }, "windows-update-stable.feed", /it isn't a Windows update envelope/, { channel: "nightly", build: 7500 }],
+  ["live feed another key signed", { nightly: envelope(9999, "0.2.52-nightly.9", { key: OTHER_KEY }) }, "windows-update-nightly.feed", /signature doesn't verify against the release key/],
+  ["live feed whose signed bytes changed after signing", { stable: Buffer.from(envelope(7000, "0.2.51").toString("latin1").replace('"build":7000', '"build":9000'), "latin1") }, "windows-update-stable.feed", /signature doesn't verify/, { channel: "nightly", build: 7500 }],
+  ["signed live feed whose manifest installed apps would refuse", { nightly: envelope(7600, "0.2.52-nightly.1", { extra: { x64: { url: "https://example.com/Ardia.exe", sha256: "c".repeat(64), bytes: 1 } } }) }, "windows-update-nightly.feed", /x64 installer URL https:\/\/example\.com\/Ardia\.exe isn't an \.exe under/],
+  ["live stable feed that carries a nightly", { stable: envelope(7000, "0.2.51-nightly.3") }, "windows-update-stable.feed", /stable apps refuse the nightly 0\.2\.51-nightly\.3/],
+  ["signed live feed whose version installed apps can't compare (1)", { nightly: envelope(9000, "1") }, "windows-update-nightly.feed", /installed apps can't read 1 as an Ardia version/],
+  ["signed live feed whose version installed apps can't compare (0.2.1000000000)", { nightly: envelope(9000, "0.2.1000000000") }, "windows-update-nightly.feed", /installed apps can't read 0\.2\.1000000000 as an Ardia version/],
+  ["live feed the pinned release key, the default, didn't sign", { stable: envelope(7000, "0.2.51") }, "windows-update-stable.feed", /signature doesn't verify against the release key/, { channel: "stable", build: 7500, pinnedKey: true }],
+]) {
+  test(`a ${feed} stops a publish before anything is published`, (t) => {
+    const dirs = world(t, live);
+    assert.throws(
+      () => run(dirs, options ?? { channel: "stable", build: 7500 }),
+      ({ stderr }) => stderr.includes(`v0.2.51's ${name} isn't a Windows update envelope the release key signed`) && why.test(stderr),
+    );
+    assert.throws(() => readFileSync(join(dirs.releases, "v0.2.52", name)), /ENOENT/, "nothing was published");
   });
 }
-
-test("the live feeds are checked against the pinned release key by default", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), envelope(7000, "0.2.51"));
-  refusesLiveFeed(dirs, "windows-update-stable.feed", /signature doesn't verify against the release key/, { channel: "stable", build: 7500, pinnedKey: true });
-});
 
 const RESTORE = fileURLToPath(new URL("./restore-windows-feeds.sh", import.meta.url));
 
@@ -260,12 +225,15 @@ function restoreFeeds(dirs, { version, build, feedBytes, key = dirs.key, failUpl
     encoding: "utf8",
     env: { ...process.env, ...ghEnv(dirs), TMPDIR: dirs.temp, LATEST_TAG: "v0.2.51", FAIL_UPLOAD: failUpload, FAIL_AFTER_UPLOAD: failAfterUpload },
   });
-  const uploads = readFileSync(dirs.log, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.split("\0").filter(Boolean))
-    .filter((call) => call[1] === "upload");
+  const uploads = ghCalls(dirs).filter((call) => call[1] === "upload");
   return { ...result, uploads };
+}
+
+function refusesRestore(dirs, options, why) {
+  const refused = restoreFeeds(dirs, options);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, why);
+  assert.deepEqual(refused.uploads, []);
 }
 
 function live(dirs, name) {
@@ -273,9 +241,7 @@ function live(dirs, name) {
 }
 
 test("a hand-signed stable restores the older stable feed and leaves a newer nightly feed alone", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), envelope(7000, "0.2.51"));
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7600, "0.2.52-nightly.1"));
+  const dirs = world(t, { stable: envelope(7000, "0.2.51"), nightly: envelope(7600, "0.2.52-nightly.1") });
   const { status, stdout, stderr, uploads } = restoreFeeds(dirs, { version: "0.2.52", build: 7500 });
   assert.equal(status, 0, stderr);
   assert.match(stdout, /PASS  windows-update-stable\.feed moves from build 7000 to 7500/);
@@ -297,9 +263,7 @@ test("a feed the release doesn't list counts as build 0 and gets the hand-signed
 });
 
 test("a hand-signed nightly moves only an older nightly feed", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), envelope(7000, "0.2.51"));
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7400, "0.2.52-nightly.1"));
+  const dirs = world(t, { stable: envelope(7000, "0.2.51"), nightly: envelope(7400, "0.2.52-nightly.1") });
   const { status, stderr } = restoreFeeds(dirs, { version: "0.2.52-nightly.2", build: 7500 });
   assert.equal(status, 0, stderr);
   assert.deepEqual(live(dirs, "windows-update-nightly.feed"), envelope(7500, "0.2.52-nightly.2"));
@@ -307,28 +271,17 @@ test("a hand-signed nightly moves only an older nightly feed", (t) => {
 });
 
 test("a listed feed that won't open or download stops the restore before anything uploads", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), "not an envelope");
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7400, "0.2.52-nightly.1"));
-  const unopened = restoreFeeds(dirs, { version: "0.2.52-nightly.2", build: 7500 });
-  assert.notEqual(unopened.status, 0);
-  assert.match(unopened.stderr, /v0\.2\.51's windows-update-stable\.feed isn't a Windows update envelope the release key signed/);
-  assert.deepEqual(unopened.uploads, []);
+  const dirs = world(t, { stable: "not an envelope", nightly: envelope(7400, "0.2.52-nightly.1") });
+  refusesRestore(dirs, { version: "0.2.52-nightly.2", build: 7500 }, /v0\.2\.51's windows-update-stable\.feed isn't a Windows update envelope the release key signed/);
   rmSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"));
   mkdirSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"));
-  const undownloaded = restoreFeeds(dirs, { version: "0.2.52", build: 7500 });
-  assert.notEqual(undownloaded.status, 0);
-  assert.match(undownloaded.stderr, /v0\.2\.51 lists windows-update-stable\.feed but it wouldn't download/);
-  assert.deepEqual(undownloaded.uploads, []);
+  refusesRestore(dirs, { version: "0.2.52", build: 7500 }, /v0\.2\.51 lists windows-update-stable\.feed but it wouldn't download/);
   assert.deepEqual(live(dirs, "windows-update-nightly.feed"), envelope(7400, "0.2.52-nightly.1"));
 });
 
 test("a feed signed for another version is refused", (t) => {
   const dirs = world(t);
-  const refused = restoreFeeds(dirs, { version: "0.2.53", feedBytes: envelope(7500, "0.2.52") });
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /isn't 0\.2\.53's signed Windows update feed/);
-  assert.deepEqual(refused.uploads, []);
+  refusesRestore(dirs, { version: "0.2.53", feedBytes: envelope(7500, "0.2.52") }, /isn't 0\.2\.53's signed Windows update feed/);
 });
 
 test("a hand-signed feed the release key didn't sign, or checked with a key that isn't Ed25519, is refused before anything uploads", (t) => {
@@ -340,10 +293,7 @@ test("a hand-signed feed the release key didn't sign, or checked with a key that
   }
   const ecKey = join(dirs.temp, "p-256 key.pem");
   writeFileSync(ecKey, generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ type: "spki", format: "pem" }));
-  const wrongKind = restoreFeeds(dirs, { version: "0.2.52", build: 7500, key: ecKey });
-  assert.notEqual(wrongKind.status, 0);
-  assert.match(wrongKind.stderr, /the key is not an Ed25519 key/);
-  assert.deepEqual(wrongKind.uploads, []);
+  refusesRestore(dirs, { version: "0.2.52", build: 7500, key: ecKey }, /the key is not an Ed25519 key/);
   assert.throws(() => live(dirs, "windows-update-stable.feed"), /ENOENT/);
 });
 
@@ -352,17 +302,12 @@ test("a build that isn't a whole number stops the restore, in the feed or on the
   const unknown = restoreFeeds(dirs, { version: "0.2.52", feedBytes: envelope("unknown", "0.2.52") });
   assert.notEqual(unknown.status, 0);
   assert.deepEqual(unknown.uploads, []);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope("invalid", "0.2.52-nightly.1"));
-  const invalid = restoreFeeds(dirs, { version: "0.2.52", build: 7500 });
-  assert.notEqual(invalid.status, 0);
-  assert.match(invalid.stderr, /v0\.2\.51's windows-update-nightly\.feed isn't a Windows update envelope the release key signed/);
-  assert.deepEqual(invalid.uploads, []);
+  publishLive(dirs, "nightly", envelope("invalid", "0.2.52-nightly.1"));
+  refusesRestore(dirs, { version: "0.2.52", build: 7500 }, /v0\.2\.51's windows-update-nightly\.feed isn't a Windows update envelope the release key signed/);
 });
 
 test("an upload that drops a feed and fails is read back, reported and given its put-it-back command", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-stable.feed"), envelope(7000, "0.2.51"));
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7400, "0.2.52-nightly.1"));
+  const dirs = world(t, { stable: envelope(7000, "0.2.51"), nightly: envelope(7400, "0.2.52-nightly.1") });
   const { status, stdout, stderr, uploads } = restoreFeeds(dirs, { version: "0.2.52", build: 7500, failUpload: "windows-update-stable.feed" });
   assert.notEqual(status, 0);
   assert.equal(uploads.length, 2, "each destination uploads by itself");
@@ -377,8 +322,7 @@ test("an upload that drops a feed and fails is read back, reported and given its
 });
 
 test("an upload that errors after the release took its bytes is reported as that, not as a failed read-back", (t) => {
-  const dirs = world(t);
-  writeFileSync(join(dirs.releases, "v0.2.51", "windows-update-nightly.feed"), envelope(7400, "0.2.52-nightly.1"));
+  const dirs = world(t, { nightly: envelope(7400, "0.2.52-nightly.1") });
   const { status, stdout, stderr } = restoreFeeds(dirs, { version: "0.2.52-nightly.2", build: 7500, failAfterUpload: "windows-update-nightly.feed" });
   assert.equal(status, 0, stderr);
   assert.match(stdout, /note: gh release upload exited with an error for windows-update-nightly\.feed/);

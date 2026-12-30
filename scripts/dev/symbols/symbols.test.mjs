@@ -186,21 +186,31 @@ test("release UUID lists are read strictly", () => {
   assert.deepEqual(rows.map((r) => r.uuid), [ENGINE_UUID]);
 });
 
+function pack(name, files, options = "-cJf") {
+  const from = join(scratch, `pack-${name}`);
+  mkdirSync(from, { recursive: true });
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(from, path)), { recursive: true });
+    if (typeof content === "string") symlinkSync(content, join(from, path));
+    else writeFileSync(join(from, path), content);
+  }
+  const archive = join(scratch, name);
+  const { status, stderr } = spawnSync("tar", [options, archive, "-C", from, ...Object.keys(files)], { encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  return readFileSync(archive);
+}
+
 const haveXz = spawnSync("xz", ["--version"]).status === 0 && spawnSync("tar", ["--version"]).status === 0;
 
 test("end to end: frames from events are named from a published release's dSYM and a symbol-map asset, and written", { skip: !haveXz && "needs tar and xz" }, async () => {
-  const release = join(scratch, "release");
   const dwarf = "Chromium Framework.dSYM/Contents/Resources/DWARF/Chromium Framework";
-  mkdirSync(join(release, "Chromium Framework.dSYM/Contents/Resources/DWARF"), { recursive: true });
   const engine = machO({ uuid: ENGINE_UUID, base: 0, textAddr: 0x4000, text: Buffer.alloc(0x200), symbols: [{ name: "_ac_cli_control", address: 0x4000 }, { name: "-[CrApplication sendAction:to:from:]", address: 0x4100, type: 0x0e }] });
-  writeFileSync(join(release, dwarf), fat([machO({ uuid: OTHER_UUID, cpu: 0x01000007, text: Buffer.alloc(16) }), engine]));
-  const archive = join(scratch, "ArdiaCore-367b6b04ea64-symbols.tar.xz");
-  assert.equal(spawnSync("tar", ["-cJf", archive, "-C", release, "Chromium Framework.dSYM"]).status, 0);
+  const archive = pack("ArdiaCore-367b6b04ea64-symbols.tar.xz", { [dwarf]: fat([machO({ uuid: OTHER_UUID, cpu: 0x01000007, text: Buffer.alloc(16) }), engine]) });
   const appMap = buildMap(appBinary(), APP_UUID, { demanglers: NO_DEMANGLERS });
   const assets = {
     "engine-dca8c35f7ac2/ArdiaCore-dca8c35f7ac2-uuids.txt": `${ENGINE_UUID}\tarm64\t${dwarf}\n`,
     "engine-367b6b04ea64/ArdiaCore-367b6b04ea64-uuids.txt": `${ENGINE_UUID}\tarm64\t${dwarf}\n`,
-    "engine-367b6b04ea64/ArdiaCore-367b6b04ea64-symbols.tar.xz": readFileSync(archive),
+    "engine-367b6b04ea64/ArdiaCore-367b6b04ea64-symbols.tar.xz": archive,
     "v0.2.47/Ardia-0.2.47-symbol-map.tsv.gz": gzipSync(serializeMap({ ...appMap, source: "match" })),
   };
   const releases = [
@@ -335,11 +345,7 @@ test("a function the linker folded with identical ones says so instead of passin
 
 test("a cached match map gives way to a dSYM a release publishes later, and stays when that download fails", { skip: !haveXz && "needs tar and xz" }, async () => {
   const dwarf = "Ardia.app.dSYM/Contents/Resources/DWARF/Ardia";
-  const release = join(scratch, "later-release");
-  mkdirSync(join(release, "Ardia.app.dSYM/Contents/Resources/DWARF"), { recursive: true });
-  writeFileSync(join(release, dwarf), appBinary());
-  const archive = join(scratch, "Ardia-0.2.49-symbols.tar.xz");
-  assert.equal(spawnSync("tar", ["-cJf", archive, "-C", release, "Ardia.app.dSYM"]).status, 0);
+  const archive = pack("Ardia-0.2.49-symbols.tar.xz", { [dwarf]: appBinary() });
   const releases = [
     { tag_name: "v0.2.50", assets: [{ name: "Ardia-0.2.50-uuids.txt" }, { name: "Ardia-0.2.50-symbols.tar.xz" }] },
     { tag_name: "v0.2.49", assets: [{ name: "Ardia-0.2.49-uuids.txt" }, { name: "Ardia-0.2.49-symbols.tar.xz" }] },
@@ -350,7 +356,7 @@ test("a cached match map gives way to a dSYM a release publishes later, and stay
     if (u.startsWith("https://api.github.com/")) return new Response(JSON.stringify(u.endsWith("page=1") ? releases : []), { status: 200 });
     if (u.endsWith("Ardia-0.2.50-uuids.txt")) return new Response("gone", { status: 404 });
     if (u.endsWith("Ardia-0.2.49-uuids.txt")) return new Response(`${APP_UUID}\tarm64\t${dwarf}\n`, { status: 200 });
-    if (u.endsWith("Ardia-0.2.49-symbols.tar.xz") && serveArchive) return new Response(readFileSync(archive), { status: 200 });
+    if (u.endsWith("Ardia-0.2.49-symbols.tar.xz") && serveArchive) return new Response(archive, { status: 200 });
     return new Response("missing", { status: 404 });
   };
   const cache = join(scratch, "later-cache");
@@ -500,11 +506,7 @@ test("a release map is imported again when its cached copy went bad, and dSYMs f
   const cache = join(scratch, "reimport-cache");
   const mapAsset = gzipSync(serializeMap({ ...buildMap(appBinary(), APP_UUID, { demanglers: NO_DEMANGLERS }), source: "match" }));
   const dwarf = "Chromium Framework.dSYM/Contents/Resources/DWARF/Chromium Framework";
-  const release = join(scratch, "page-one-release");
-  mkdirSync(join(release, "Chromium Framework.dSYM/Contents/Resources/DWARF"), { recursive: true });
-  writeFileSync(join(release, dwarf), machO({ uuid: ENGINE_UUID, base: 0, textAddr: 0x4000, text: Buffer.alloc(0x100), symbols: [{ name: "_engine_fn", address: 0x4000 }] }));
-  const archive = join(scratch, "ArdiaCore-111111111111-symbols.tar.xz");
-  assert.equal(spawnSync("tar", ["-cJf", archive, "-C", release, "Chromium Framework.dSYM"]).status, 0);
+  const archive = pack("ArdiaCore-111111111111-symbols.tar.xz", { [dwarf]: machO({ uuid: ENGINE_UUID, base: 0, textAddr: 0x4000, text: Buffer.alloc(0x100), symbols: [{ name: "_engine_fn", address: 0x4000 }] }) });
   const pageOne = [
     { tag_name: "v0.2.47", assets: [{ name: "Ardia-0.2.47-symbol-map.tsv.gz" }] },
     { tag_name: "engine-111111111111", assets: [{ name: "ArdiaCore-111111111111-uuids.txt" }, { name: "ArdiaCore-111111111111-symbols.tar.xz" }] },
@@ -515,7 +517,7 @@ test("a release map is imported again when its cached copy went bad, and dSYMs f
     if (u.startsWith("https://api.github.com/")) return new Response("rate limited", { status: 403 });
     if (u.endsWith("Ardia-0.2.47-symbol-map.tsv.gz")) return new Response(mapAsset, { status: 200 });
     if (u.endsWith("ArdiaCore-111111111111-uuids.txt")) return new Response(`${ENGINE_UUID}\tarm64\t${dwarf}\n`, { status: 200 });
-    if (u.endsWith("ArdiaCore-111111111111-symbols.tar.xz")) return new Response(readFileSync(archive), { status: 200 });
+    if (u.endsWith("ArdiaCore-111111111111-symbols.tar.xz")) return new Response(archive, { status: 200 });
     return new Response("missing", { status: 404 });
   };
   const first = new SymbolStore({ cache, repo: "ardia-browser/ardia", fetch, log: () => {} });
@@ -558,20 +560,6 @@ function linuxLibrary(id = LINUX_APP, options = {}) {
     ],
     ...options,
   });
-}
-
-function pack(name, files, options = "-cJf") {
-  const from = join(scratch, `pack-${name}`);
-  mkdirSync(from, { recursive: true });
-  for (const [path, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(from, path)), { recursive: true });
-    if (typeof content === "string") symlinkSync(content, join(from, path));
-    else writeFileSync(join(from, path), content);
-  }
-  const archive = join(scratch, name);
-  const { status, stderr } = spawnSync("tar", [options, archive, "-C", from, ...Object.keys(files)], { encoding: "utf8" });
-  assert.equal(status, 0, stderr);
-  return readFileSync(archive);
 }
 
 function github(releases, assets) {

@@ -358,32 +358,33 @@ function harness({ version, build, base, fixtures = {}, appKey = publicKey, newZ
   writeFileSync(baseFeed, base ?? "");
   const summary = join(dir, "summary.md");
   writeFileSync(summary, "");
-  return {
-    dist,
-    log,
-    summary,
-    run(env = {}) {
-      const result = spawnSync("bash", [appcastSh, dist, version, "Headline", join(dir, "body.md"), baseFeed], {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${bin}:${process.env.PATH}`,
-          SPARKLE_BIN: sparkle,
-          SPARKLE_KEY_FILE: join(dir, "key"),
-          APPCAST_ED25519: join(bin, "ed25519"),
-          CURL_FIXTURES: served,
-          STUB_LOG: log,
-          GITHUB_ACTIONS: "",
-          GITHUB_STEP_SUMMARY: summary,
-          APPCAST_DELTAS: "",
-          APPCAST_DELTA_FETCH_PAUSE_SECONDS: "0",
-          ARDIA_ARCH: arch,
-          ...env,
-        },
-      });
-      return { status: result.status, out: result.stdout + result.stderr };
-    },
+  const run = (env = {}) => {
+    const result = spawnSync("bash", [appcastSh, dist, version, "Headline", join(dir, "body.md"), baseFeed], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        SPARKLE_BIN: sparkle,
+        SPARKLE_KEY_FILE: join(dir, "key"),
+        APPCAST_ED25519: join(bin, "ed25519"),
+        CURL_FIXTURES: served,
+        STUB_LOG: log,
+        GITHUB_ACTIONS: "",
+        GITHUB_STEP_SUMMARY: summary,
+        APPCAST_DELTAS: "",
+        APPCAST_DELTA_FETCH_PAUSE_SECONDS: "0",
+        ARDIA_ARCH: arch,
+        ...env,
+      },
+    });
+    return { status: result.status, out: result.stdout + result.stderr };
   };
+  const ship = (env) => {
+    const { status, out } = run(env);
+    assert.equal(status, 0, out);
+    return out;
+  };
+  return { dist, log, summary, run, ship };
 }
 
 function servedZips(items) {
@@ -396,11 +397,15 @@ function lengthsMatch(items) {
 
 const zipsIn = (dist) => readdirSync(dist).filter((name) => name !== "export").sort();
 
+const live = lengthsMatch(published);
+
+function overPublished(options) {
+  return harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live), ...options });
+}
+
 test("appcast.sh: a stable with earlier stables downloads them, verifies them, and ships signed deltas from each", () => {
-  const live = lengthsMatch(published);
-  const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const { status, out } = h.run({ GITHUB_ACTIONS: "true" });
-  assert.equal(status, 0, out);
+  const h = overPublished();
+  const out = h.ship({ GITHUB_ACTIONS: "true" });
   assert.match(out, /PASS {2}2 signed Sparkle delta\(s\) for 0\.3\.1, from build\(s\) 22 20/);
   assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1.zip", "Ardia25-20.delta", "Ardia25-22.delta", "appcast.xml"]);
   const verified = readFileSync(join(h.dist, "..", "bin", "ed25519.log"), "utf8");
@@ -416,71 +421,57 @@ test("appcast.sh: a stable with earlier stables downloads them, verifies them, a
 });
 
 test("appcast.sh: a nightly defaults to 1 delta and builds from the newest releases of either channel when asked for more", () => {
-  const live = lengthsMatch(published);
-  const hDefault = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const def = hDefault.run();
-  assert.equal(def.status, 0, def.out);
-  assert.match(def.out, /from build\(s\) 24$/m);
-  assert.match(readFileSync(join(hDefault.dist, "appcast.xml"), "utf8"), /<sparkle:channel>nightly<\/sparkle:channel><sparkle:version>25</);
-
-  const h = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const { status, out } = h.run({ APPCAST_DELTAS: "3" });
-  assert.equal(status, 0, out);
-  assert.match(out, /from build\(s\) 24 23 22/);
-  assert.match(readFileSync(join(h.dist, "appcast.xml"), "utf8"), /<sparkle:channel>nightly<\/sparkle:channel><sparkle:version>25</);
-});
-
-test("appcast.sh: no deltas although earlier zips were there warns, on a stable as on a nightly, and the release goes on", () => {
-  const live = lengthsMatch(published);
-  const stable = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const shipped = stable.run({ STUB_DELTAS: "none", GITHUB_ACTIONS: "true" });
-  assert.equal(shipped.status, 0, shipped.out);
-  assert.match(shipped.out, /^::warning::generate_appcast made no delta for 0\.3\.1 from build\(s\) 22 20/m);
-  assert.doesNotMatch(shipped.out, /::error::/);
-  assert.ok(existsSync(join(stable.dist, "appcast.xml")));
-  assert.match(readFileSync(stable.summary, "utf8"), /Sparkle deltas: none, although builds 22 20/);
-  const nightly = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const warned = nightly.run({ STUB_DELTAS: "none", GITHUB_ACTIONS: "true", APPCAST_DELTAS: "3" });
-  assert.equal(warned.status, 0, warned.out);
-  assert.match(warned.out, /^::warning::generate_appcast made no delta for 0\.3\.1-nightly\.3/m);
-  assert.match(readFileSync(nightly.summary, "utf8"), /Sparkle deltas: none, although builds 24 23 22/);
-});
-
-test("appcast.sh: earlier zips that don't download or don't match the feed only warn, even on a stable", () => {
-  const live = lengthsMatch(published);
-  const missing = harness({ version: "0.3.1", build: 25, base: feed(live) });
-  const offline = missing.run();
-  assert.equal(offline.status, 0, offline.out);
-  assert.match(offline.out, /warning: couldn't download build 22/);
-  assert.match(offline.out, /warning: none of the 2 earlier zips to build deltas from could be used/);
-  assert.ok(existsSync(join(missing.dist, "appcast.xml")));
-
-  for (const forged of ["build=22\ntampered\n", "build=27\n"]) {
-    const tampered = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: { ...servedZips(live), "Ardia-0.3.0.zip": forged } });
-    const partly = tampered.run();
-    assert.equal(partly.status, 0, partly.out);
-    assert.match(partly.out, /warning: build 22's zip .* doesn't match the length and EdDSA signature .* SUPublicEDKey/);
-    assert.match(partly.out, /from build\(s\) 20$/m);
+  for (const [env, builds] of [[{}, /from build\(s\) 24$/m], [{ APPCAST_DELTAS: "3" }, /from build\(s\) 24 23 22/]]) {
+    const h = overPublished({ version: "0.3.1-nightly.3" });
+    assert.match(h.ship(env), builds);
+    assert.match(readFileSync(join(h.dist, "appcast.xml"), "utf8"), /<sparkle:channel>nightly<\/sparkle:channel><sparkle:version>25</);
   }
 });
 
-test("appcast.sh: without the app's SUPublicEDKey no earlier zip is downloaded or used", () => {
-  const live = lengthsMatch(published);
-  const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live), appKey: null });
-  const { status, out } = h.run();
-  assert.equal(status, 0, out);
-  assert.match(out, /warning: no SUPublicEDKey in the exported app/);
-  assert.ok(!existsSync(join(h.log, "curl.log")));
-  assert.match(readFileSync(h.summary, "utf8"), /Sparkle deltas: none \(the earlier zips can't be checked\)/);
+test("appcast.sh: no deltas although earlier zips were there warns, on a stable as on a nightly, and the release goes on", () => {
+  for (const [version, deltas, builds] of [["0.3.1", "", "22 20"], ["0.3.1-nightly.3", "3", "24 23 22"]]) {
+    const h = overPublished({ version });
+    const out = h.ship({ STUB_DELTAS: "none", GITHUB_ACTIONS: "true", APPCAST_DELTAS: deltas });
+    assert.match(out, new RegExp(`^::warning::generate_appcast made no delta for ${version.replaceAll(".", "\\.")} from build\\(s\\) ${builds}`, "m"));
+    assert.doesNotMatch(out, /::error::/);
+    assert.ok(existsSync(join(h.dist, "appcast.xml")));
+    assert.match(readFileSync(h.summary, "utf8"), new RegExp(`Sparkle deltas: none, although builds ${builds}`));
+  }
+});
+
+test("appcast.sh: earlier zips that don't download or don't match the feed only warn, even on a stable", () => {
+  const missing = overPublished({ fixtures: {} });
+  const offline = missing.ship();
+  assert.match(offline, /warning: couldn't download build 22/);
+  assert.match(offline, /warning: none of the 2 earlier zips to build deltas from could be used/);
+  assert.ok(existsSync(join(missing.dist, "appcast.xml")));
+
+  for (const forged of ["build=22\ntampered\n", "build=27\n"]) {
+    const partly = overPublished({ fixtures: { ...servedZips(live), "Ardia-0.3.0.zip": forged } }).ship();
+    assert.match(partly, /warning: build 22's zip .* doesn't match the length and EdDSA signature .* SUPublicEDKey/);
+    assert.match(partly, /from build\(s\) 20$/m);
+  }
+});
+
+test("appcast.sh: no earlier zip is downloaded without the app's SUPublicEDKey, with APPCAST_DELTAS=0 or once the shared time budget is spent, and each only warns", () => {
+  for (const [options, env, warnings, summary] of [
+    [{ appKey: null }, {}, [/warning: no SUPublicEDKey in the exported app/], /Sparkle deltas: none \(the earlier zips can't be checked\)/],
+    [{}, { APPCAST_DELTAS: "0" }, [/warning: APPCAST_DELTAS=0/], /Sparkle deltas: none/],
+    [{}, { APPCAST_DELTA_FETCH_SECONDS: "0" }, [/warning: out of time for earlier zips \(APPCAST_DELTA_FETCH_SECONDS\): no delta from build 22/, /warning: none of the 2 earlier zips to build deltas from could be used/], /Sparkle deltas: none/],
+  ]) {
+    const h = overPublished(options);
+    const out = h.ship(env);
+    for (const warning of warnings) assert.match(out, warning);
+    assert.ok(!existsSync(join(h.log, "curl.log")), warnings[0].source);
+    assert.match(readFileSync(h.summary, "utf8"), summary);
+  }
 });
 
 test("appcast.sh: an earlier zip named like the new one never replaces it", () => {
   const clash = { version: "0.3.0", build: 22, url: `${releases}/v0.3.0-rebuilt/Ardia-0.3.1.zip` };
-  const live = lengthsMatch([clash, published[4]]);
-  const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: { "Ardia-0.3.1.zip": "build=22\n", "Ardia-0.2.9.zip": "build=20\n" } });
+  const h = overPublished({ base: feed(lengthsMatch([clash, published[4]])), fixtures: { "Ardia-0.3.1.zip": "build=22\n", "Ardia-0.2.9.zip": "build=20\n" } });
   const before = readFileSync(join(h.dist, "Ardia-0.3.1.zip"), "utf8");
-  const { status, out } = h.run();
-  assert.equal(status, 0, out);
+  const out = h.ship();
   assert.match(out, /warning: build 22's zip is named Ardia-0\.3\.1\.zip, like a file already staged/);
   assert.equal(readFileSync(join(h.dist, "Ardia-0.3.1.zip"), "utf8"), before);
   assert.match(out, /from build\(s\) 20$/m);
@@ -489,32 +480,30 @@ test("appcast.sh: an earlier zip named like the new one never replaces it", () =
 
 test("appcast.sh: with nothing published there are no deltas to build and nothing to warn about", () => {
   const h = harness({ version: "0.3.1", build: 25, base: "" });
-  const { status, out } = h.run();
-  assert.equal(status, 0, out);
+  const out = h.ship();
   assert.match(out, /no published appcast to build deltas from/);
   assert.doesNotMatch(out, /warning/);
   const xml = readFileSync(join(h.dist, "appcast.xml"), "utf8");
   assert.equal(xml.match(/<item>/g).length, 1);
 });
 
-test("appcast.sh: a failed generate_appcast, an unsigned delta or one that doesn't verify only warns, and the appcast is built again from the new zip alone", () => {
-  const live = lengthsMatch(published);
-  for (const [mode, reason] of [
-    ["crash", /generate_appcast failed with the earlier zips/],
-    ["unsigned", /Ardia25-22\.delta has no well-formed sparkle:edSignature/],
-    ["badsig", /Ardia25-22\.delta's EdDSA signature doesn't verify with the app's SUPublicEDKey/],
+test("appcast.sh: a failed generate_appcast, an unsigned or misnamed delta or one that doesn't verify only warns, and the appcast is built again from the new zip alone", () => {
+  for (const [env, reason] of [
+    [{ STUB_DELTAS: "crash" }, /generate_appcast failed with the earlier zips/],
+    [{ STUB_DELTAS: "unsigned" }, /Ardia25-22\.delta has no well-formed sparkle:edSignature/],
+    [{ STUB_DELTAS: "badsig" }, /Ardia25-22\.delta's EdDSA signature doesn't verify with the app's SUPublicEDKey/],
+    [{ STUB_DELTA_APP: "Netnyahoo" }, /.*Netnyahoo25-22\.delta, not Ardia25-22\.delta/],
   ]) {
-    const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
-    const { status, out } = h.run({ STUB_DELTAS: mode, GITHUB_ACTIONS: "true" });
-    assert.equal(status, 0, `${mode}: ${out}`);
-    assert.match(out, new RegExp(`^::warning::${reason.source}: 0\\.3\\.1 ships without deltas`, "m"), mode);
-    assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1.zip", "appcast.xml"], mode);
+    const h = overPublished();
+    const out = h.ship({ ...env, GITHUB_ACTIONS: "true" });
+    assert.match(out, new RegExp(`^::warning::${reason.source}: 0\\.3\\.1 ships without deltas`, "m"));
+    assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1.zip", "appcast.xml"], out);
     const runs = readFileSync(join(h.log, "generate_appcast.args"), "utf8").split("--\n").filter(Boolean);
-    assert.equal(runs.length, 2, mode);
-    assert.match(runs[1], /--maximum-deltas\n0\n/, mode);
-    assert.doesNotMatch(readFileSync(join(h.dist, "appcast.xml"), "utf8"), /Ardia25-/, mode);
-    assert.equal(py("deltas", join(h.dist, "appcast.xml"), "0.3.1").out, "", mode);
-    assert.match(readFileSync(h.summary, "utf8"), /Sparkle deltas: none \(/, mode);
+    assert.equal(runs.length, 2, out);
+    assert.match(runs[1], /--maximum-deltas\n0\n/, out);
+    assert.doesNotMatch(readFileSync(join(h.dist, "appcast.xml"), "utf8"), /(Ardia|Netnyahoo)25-/, out);
+    assert.equal(py("deltas", join(h.dist, "appcast.xml"), "0.3.1").out, "", out);
+    assert.match(readFileSync(h.summary, "utf8"), /Sparkle deltas: none \(/, out);
   }
 });
 
@@ -532,47 +521,24 @@ test("feed-check.mjs: an empty or broken live feed is not a feed, a whole one is
   assert.equal(check(feed(published).replace("</channel>", "")), 1);
 });
 
-test("appcast.sh: APPCAST_DELTAS=0 ships without deltas, loudly", () => {
-  const live = lengthsMatch(published);
-  const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const { status, out } = h.run({ APPCAST_DELTAS: "0" });
-  assert.equal(status, 0, out);
-  assert.match(out, /warning: APPCAST_DELTAS=0/);
-  assert.ok(!existsSync(join(h.log, "curl.log")));
-});
-
-test("appcast.sh: earlier zips share one time budget, and running out only warns", () => {
-  const live = lengthsMatch(published);
-  const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const { status, out } = h.run({ APPCAST_DELTA_FETCH_SECONDS: "0" });
-  assert.equal(status, 0, out);
-  assert.match(out, /warning: out of time for earlier zips \(APPCAST_DELTA_FETCH_SECONDS\): no delta from build 22/);
-  assert.match(out, /warning: none of the 2 earlier zips to build deltas from could be used/);
-  assert.ok(!existsSync(join(h.log, "curl.log")));
-});
-
 test("appcast.sh: the fetch budgets are whole decimal seconds, a download needs at least one, and none starts with nothing left", () => {
-  const live = lengthsMatch(published);
-  const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
+  const h = overPublished();
   for (const [name, value] of [["APPCAST_DELTA_FETCH_MIN_SECONDS", "0"], ["APPCAST_DELTA_FETCH_MIN_SECONDS", "00"], ["APPCAST_DELTA_FETCH_PAUSE_SECONDS", "1.5"], ["APPCAST_DELTA_FETCH_SECONDS", "-1"], ["APPCAST_DELTA_FETCH_PAUSE_SECONDS", "86401"], ["APPCAST_DELTA_FETCH_PAUSE_SECONDS", "9223372036854775807"], ["APPCAST_DELTA_FETCH_SECONDS", "99999999999999999999"]]) {
     const refused = h.run({ [name]: value });
     assert.notEqual(refused.status, 0, `${name}=${value}`);
     assert.match(refused.out, new RegExp(`${name} is a whole number of seconds from \\d+ to 86400`));
   }
   assert.ok(!existsSync(join(h.log, "curl.log")));
-  const exhausted = h.run({ APPCAST_DELTA_FETCH_SECONDS: "0", APPCAST_DELTA_FETCH_MIN_SECONDS: "1" });
-  assert.equal(exhausted.status, 0, exhausted.out);
-  assert.match(exhausted.out, /warning: out of time for earlier zips \(APPCAST_DELTA_FETCH_SECONDS\): no delta from build 22/);
+  const exhausted = h.ship({ APPCAST_DELTA_FETCH_SECONDS: "0", APPCAST_DELTA_FETCH_MIN_SECONDS: "1" });
+  assert.match(exhausted, /warning: out of time for earlier zips \(APPCAST_DELTA_FETCH_SECONDS\): no delta from build 22/);
   assert.ok(!existsSync(join(h.log, "curl.log")), "curl never runs with no budget left");
-  const octalLooking = h.run({ APPCAST_DELTA_FETCH_SECONDS: "08", APPCAST_DELTA_FETCH_MIN_SECONDS: "09", APPCAST_DELTA_FETCH_PAUSE_SECONDS: "08" });
-  assert.equal(octalLooking.status, 0, octalLooking.out);
-  assert.match(octalLooking.out, /warning: out of time for earlier zips/);
+  const octalLooking = h.ship({ APPCAST_DELTA_FETCH_SECONDS: "08", APPCAST_DELTA_FETCH_MIN_SECONDS: "09", APPCAST_DELTA_FETCH_PAUSE_SECONDS: "08" });
+  assert.match(octalLooking, /warning: out of time for earlier zips/);
   assert.ok(!existsSync(join(h.log, "curl.log")), "08 seconds left is under a 09 second minimum, read as decimal");
 });
 
 test("appcast.sh: a retry gets only what's left of the budget, so stalls can't overrun it", () => {
-  const live = lengthsMatch(published);
-  const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
+  const h = overPublished();
   const clock = join(h.log, "clock.sh");
   writeFileSync(clock, `
 perl() {
@@ -583,7 +549,7 @@ sleep() {
 }
 `);
   const started = Date.now();
-  const { status, out } = h.run({
+  const out = h.ship({
     BASH_ENV: clock,
     APPCAST_TEST_FRACTIONAL_SECONDS: "1",
     APPCAST_DELTA_FETCH_SECONDS: "0.80",
@@ -592,7 +558,6 @@ sleep() {
     STUB_CURL_STALL: "0.26",
   });
   const seconds = (Date.now() - started) / 1000;
-  assert.equal(status, 0, out);
   assert.ok(seconds < 10, `took ${seconds} s`);
   const limits = readFileSync(join(h.log, "curl-max-time.log"), "utf8").trim().split("\n").map(Number);
   assert.ok(limits.length >= 2 && limits.length <= 4, `each attempt starts only with 0.50 s or more left: ${limits}`);
@@ -622,28 +587,12 @@ test("only and merge title the channel Ardia, whatever generate_appcast or the p
 });
 
 test("appcast.sh: the feed's channel is titled Ardia with or without a published feed", () => {
-  const live = lengthsMatch(published);
-  const renamed = feed(live).replace("<title>Ardia</title>", "<title>Netnyahoo</title>");
-  const onto = harness({ version: "0.3.1", build: 25, base: renamed, fixtures: servedZips(live) });
-  const merged = onto.run({ STUB_TITLE: "Netnyahoo" });
-  assert.equal(merged.status, 0, merged.out);
-  assert.equal(channelTitle(readFileSync(join(onto.dist, "appcast.xml"), "utf8")), "Ardia");
-  const first = harness({ version: "0.3.1", build: 25 });
-  const alone = first.run({ STUB_TITLE: "Netnyahoo" });
-  assert.equal(alone.status, 0, alone.out);
-  assert.equal(channelTitle(readFileSync(join(first.dist, "appcast.xml"), "utf8")), "Ardia");
+  for (const base of [feed(live).replace("<title>Ardia</title>", "<title>Netnyahoo</title>"), ""]) {
+    const h = overPublished({ base });
+    h.ship({ STUB_TITLE: "Netnyahoo" });
+    assert.equal(channelTitle(readFileSync(join(h.dist, "appcast.xml"), "utf8")), "Ardia");
+  }
 });
-
-test("appcast.sh: a delta named after anything but Ardia isn't shipped", () => {
-  const live = lengthsMatch(published);
-  const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const { status, out } = h.run({ STUB_DELTA_APP: "Netnyahoo" });
-  assert.equal(status, 0, out);
-  assert.match(out, /Netnyahoo25-22\.delta, not Ardia25-22\.delta/);
-  assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1.zip", "appcast.xml"]);
-  assert.equal(py("deltas", join(h.dist, "appcast.xml"), "0.3.1").out, "");
-});
-
 
 function appBases(kinds) {
   const items = published.slice(0, kinds.length).map((item, index) => {
@@ -653,9 +602,11 @@ function appBases(kinds) {
   return { live: [...items.map((entry) => entry.item), ...published.slice(kinds.length)], fixtures: Object.fromEntries(items.map((entry) => [entry.name, entry.zip])) };
 }
 
-function deltaHarness(kinds, { newKind = "gpui", binaryDelta = true, version = "0.3.1-nightly.3" } = {}) {
+const gpuiNightly = { version: "0.3.1-nightly.3", newZip: appZip(25), newKind: "gpui", binaryDelta: true };
+
+function deltaHarness(kinds, options) {
   const { live, fixtures } = appBases(kinds);
-  return harness({ version, build: 25, base: feed(live), fixtures, newZip: appZip(25, { kind: newKind }), newKind, binaryDelta });
+  return harness({ ...gpuiNightly, build: 25, base: feed(live), fixtures, ...options });
 }
 
 function deltaRuns(h) {
@@ -670,8 +621,7 @@ function deltaRuns(h) {
 
 test("appcast.sh: the deltas build side by side, each reported, and generate_appcast only signs them", () => {
   const h = deltaHarness([{}, {}, {}]);
-  const { status, out } = h.run({ APPCAST_DELTAS: "3", APPCAST_DELTA_JOBS: "3", STUB_DELTA_BARRIER_COUNT: "3" });
-  assert.equal(status, 0, out);
+  const out = h.ship({ APPCAST_DELTAS: "3", APPCAST_DELTA_JOBS: "3", STUB_DELTA_BARRIER_COUNT: "3" });
   assert.doesNotMatch(out, /delta barrier timed out/);
   assert.match(out, /3 delta\(s\) from build\(s\) 24 23 22, 3 at a time/);
   for (const from of [24, 23, 22]) {
@@ -690,8 +640,7 @@ test("appcast.sh: the deltas build side by side, each reported, and generate_app
 
 test("appcast.sh: APPCAST_DELTA_JOBS=1 builds the deltas one after another", () => {
   const h = deltaHarness([{}, {}]);
-  const { status, out } = h.run({ APPCAST_DELTAS: "2", APPCAST_DELTA_JOBS: "1", STUB_DELTA_SECONDS: "0.1" });
-  assert.equal(status, 0, out);
+  const out = h.ship({ APPCAST_DELTAS: "2", APPCAST_DELTA_JOBS: "1", STUB_DELTA_SECONDS: "0.1" });
   const runs = Object.values(deltaRuns(h)).sort((a, b) => a.start - b.start);
   assert.equal(runs.length, 2);
   assert.ok(runs[1].start > runs[0].end, JSON.stringify(runs));
@@ -701,24 +650,21 @@ test("appcast.sh: APPCAST_DELTA_JOBS=1 builds the deltas one after another", () 
 test("appcast.sh: a delta from the other Mac app is built by default, and APPCAST_CROSS_APP_DELTAS=skip leaves it out", () => {
   const kinds = [{}, { kind: "react-native" }, { kind: "react-native" }];
   const built = deltaHarness(kinds);
-  const all = built.run({ APPCAST_DELTAS: "3" });
-  assert.equal(all.status, 0, all.out);
-  assert.match(all.out, /delta from build 23 \(react-native → gpui\): started/);
-  assert.match(all.out, /from build\(s\) 24 23 22$/m);
+  const all = built.ship({ APPCAST_DELTAS: "3" });
+  assert.match(all, /delta from build 23 \(react-native → gpui\): started/);
+  assert.match(all, /from build\(s\) 24 23 22$/m);
 
   const skipping = deltaHarness(kinds);
-  const some = skipping.run({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip" });
-  assert.equal(some.status, 0, some.out);
-  assert.match(some.out, /no delta: build 23 is the react-native app and this release the gpui app/);
+  const some = skipping.ship({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip" });
+  assert.match(some, /no delta: build 23 is the react-native app and this release the gpui app/);
   assert.match(readFileSync(join(skipping.log, "generate_appcast.args"), "utf8"), /--maximum-deltas\n1\n/);
   assert.deepEqual(zipsIn(skipping.dist), ["Ardia-0.3.1-nightly.3.zip", "Ardia25-24.delta", "appcast.xml"]);
   assert.match(readFileSync(skipping.summary, "utf8"), /Sparkle deltas: 1 \(from builds 24; none from build\(s\) 23 22, the other Mac app/);
 
   const none = deltaHarness([{ kind: "react-native" }, { kind: "react-native" }, { kind: "react-native" }]);
-  const quiet = none.run({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip", GITHUB_ACTIONS: "true" });
-  assert.equal(quiet.status, 0, quiet.out);
-  assert.match(quiet.out, /note: 0\.3\.1-nightly\.3 ships without deltas: every earlier build is the other Mac app/);
-  assert.doesNotMatch(quiet.out, /::warning::/);
+  const quiet = none.ship({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip", GITHUB_ACTIONS: "true" });
+  assert.match(quiet, /note: 0\.3\.1-nightly\.3 ships without deltas: every earlier build is the other Mac app/);
+  assert.doesNotMatch(quiet, /::warning::/);
   assert.notEqual(none.run({ APPCAST_CROSS_APP_DELTAS: "sometimes" }).status, 0);
 });
 
@@ -731,14 +677,13 @@ test("appcast.sh: a GPUI stable over React Native builds serves the whole zip on
       fixtures[entry.url.split("/").pop()] = zip;
       return { ...entry, length: zip.length, signature: sig(zip) };
     });
-    return harness({ version: "0.3.1", build: 25, base: feed(live), fixtures, newZip: appZip(25, { kind: "gpui" }), newKind: "gpui", binaryDelta: true });
+    return harness({ ...gpuiNightly, version: "0.3.1", build: 25, base: feed(live), fixtures });
   };
   const skipping = stableOverReactNative();
-  const skipped = skipping.run({ APPCAST_CROSS_APP_DELTAS: "skip", GITHUB_ACTIONS: "true" });
-  assert.equal(skipped.status, 0, skipped.out);
-  for (const from of [22, 20]) assert.match(skipped.out, new RegExp(`no delta: build ${from} is the react-native app and this release the gpui app`));
-  assert.match(skipped.out, /note: 0\.3\.1 ships without deltas: every earlier build is the other Mac app/);
-  assert.doesNotMatch(skipped.out, /::warning::/);
+  const skipped = skipping.ship({ APPCAST_CROSS_APP_DELTAS: "skip", GITHUB_ACTIONS: "true" });
+  for (const from of [22, 20]) assert.match(skipped, new RegExp(`no delta: build ${from} is the react-native app and this release the gpui app`));
+  assert.match(skipped, /note: 0\.3\.1 ships without deltas: every earlier build is the other Mac app/);
+  assert.doesNotMatch(skipped, /::warning::/);
   assert.deepEqual(zipsIn(skipping.dist), ["Ardia-0.3.1.zip", "appcast.xml"]);
   const xml = join(skipping.dist, "appcast.xml");
   assert.equal(py("channel", xml, "0.3.1").out.trim(), "stable");
@@ -747,10 +692,9 @@ test("appcast.sh: a GPUI stable over React Native builds serves the whole zip on
   assert.match(readFileSync(xml, "utf8"), new RegExp(`url="${releases}/v0\\.3\\.1/Ardia-0\\.3\\.1\\.zip"`));
 
   const failing = stableOverReactNative();
-  const warned = failing.run({ STUB_APPLY_FAIL: "Ardia25-22.delta", GITHUB_ACTIONS: "true" });
-  assert.equal(warned.status, 0, warned.out);
-  assert.match(warned.out, /delta from build 22 \(react-native → gpui\): started/);
-  assert.match(warned.out, /^::warning::no delta from build 22: the delta doesn.t apply to build 22/m);
+  const warned = failing.ship({ STUB_APPLY_FAIL: "Ardia25-22.delta", GITHUB_ACTIONS: "true" });
+  assert.match(warned, /delta from build 22 \(react-native → gpui\): started/);
+  assert.match(warned, /^::warning::no delta from build 22: the delta doesn.t apply to build 22/m);
   assert.deepEqual(zipsIn(failing.dist), ["Ardia-0.3.1.zip", "Ardia25-20.delta", "appcast.xml"]);
   assert.equal(py("channel", join(failing.dist, "appcast.xml"), "0.3.1").out.trim(), "stable");
 });
@@ -768,19 +712,15 @@ test("appcast.sh: a delta that doesn't build or doesn't apply drops only its bui
 
 test("appcast.sh: each delta takes the format the earlier app's Sparkle reads and defaults format 3+ to lzfse compression", () => {
   const h = deltaHarness([{ sparkle: "2041" }, { sparkle: "2030" }, { sparkle: "-" }]);
-  const { status, out } = h.run({ APPCAST_DELTAS: "3" });
-  assert.equal(status, 0, out);
+  const out = h.ship({ APPCAST_DELTAS: "3" });
   const runs = deltaRuns(h);
-  assert.equal(runs["Ardia25-24.delta"].format, "4");
-  assert.equal(runs["Ardia25-24.delta"].compression, "lzfse");
-  assert.equal(runs["Ardia25-23.delta"].format, "3");
-  assert.equal(runs["Ardia25-23.delta"].compression, "lzfse");
-  assert.equal(runs["Ardia25-22.delta"].format, "default");
-  assert.equal(runs["Ardia25-22.delta"].compression, "default");
+  for (const [from, format, compression] of [[24, "4", "lzfse"], [23, "3", "lzfse"], [22, "default", "default"]]) {
+    assert.equal(runs[`Ardia25-${from}.delta`].format, format);
+    assert.equal(runs[`Ardia25-${from}.delta`].compression, compression);
+  }
 
   const override = deltaHarness([{ sparkle: "2041" }]);
-  const overridden = override.run({ APPCAST_DELTA_COMPRESSION: "lzma" });
-  assert.equal(overridden.status, 0, overridden.out);
+  const overridden = override.ship({ APPCAST_DELTA_COMPRESSION: "lzma" });
   assert.equal(deltaRuns(override)["Ardia25-24.delta"].compression, "lzma");
 });
 
@@ -793,17 +733,15 @@ test("appcast.sh: APPCAST_PREFETCH_DIR reuses prefetched base zips and pre-unpac
     mkdirSync(buildDir, { recursive: true });
     writeFileSync(join(buildDir, name), fixtures[name]);
   }
-  const h = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures, newZip: appZip(25, { kind: "gpui" }), newKind: "gpui", binaryDelta: true });
-  const { status, out } = h.run({ APPCAST_PREFETCH_DIR: prefetchDir, APPCAST_DELTAS: "2", APPCAST_DELTA_SKIP_FIRST_APPLY: "1", STUB_APPLY_FAIL: "Ardia25-24.delta" });
-  assert.equal(status, 0, out);
+  const h = harness({ ...gpuiNightly, build: 25, base: feed(live), fixtures });
+  const out = h.ship({ APPCAST_PREFETCH_DIR: prefetchDir, APPCAST_DELTAS: "2", APPCAST_DELTA_SKIP_FIRST_APPLY: "1", STUB_APPLY_FAIL: "Ardia25-24.delta" });
   assert.ok(!existsSync(join(h.log, "curl.log")), "prefetched zips avoid curl");
   assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1-nightly.3.zip", "Ardia25-23.delta", "Ardia25-24.delta", "appcast.xml"]);
 });
 
 test("appcast.sh: APPCAST_CROSS_APP_DELTAS=skip holds when generate_appcast builds the deltas itself", () => {
   const h = deltaHarness([{}, { kind: "react-native" }, { kind: "react-native" }], { binaryDelta: false });
-  const { status, out } = h.run({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip" });
-  assert.equal(status, 0, out);
+  const out = h.ship({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip" });
   assert.match(out, /no BinaryDelta in .*: generate_appcast builds the deltas itself/);
   assert.match(out, /no delta: build 22 is the react-native app and this release the gpui app/);
   assert.match(readFileSync(join(h.log, "generate_appcast.args"), "utf8"), /--maximum-deltas\n1\n/);
@@ -816,8 +754,7 @@ test("appcast.sh: an Intel nightly writes appcast-x86_64.xml and names its delta
     { version: "0.3.1-nightly.1", build: 23, channel: "nightly", url: `${releases}/v0.3.1-nightly.1/Ardia-0.3.1-nightly.1-x86_64.zip` },
   ]);
   const h = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(intel), fixtures: servedZips(intel), arch: "x86_64" });
-  const { status, out } = h.run({ APPCAST_DELTAS: "2" });
-  assert.equal(status, 0, out);
+  const out = h.ship({ APPCAST_DELTAS: "2" });
   assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1-nightly.3-x86_64.zip", "Ardia25-23-x86_64.delta", "Ardia25-24-x86_64.delta", "appcast-x86_64.xml"]);
   const xml = readFileSync(join(h.dist, "appcast-x86_64.xml"), "utf8");
   assert.match(xml, new RegExp(`url="${releases}/v0\\.3\\.1-nightly\\.3/Ardia-0\\.3\\.1-nightly\\.3-x86_64\\.zip"`));
@@ -833,8 +770,7 @@ test("appcast.sh: an Intel nightly writes appcast-x86_64.xml and names its delta
 
 test("appcast.sh: the first Intel nightly starts appcast-x86_64.xml from nothing", () => {
   const h = harness({ version: "0.3.1-nightly.3", build: 25, base: "", arch: "x86_64" });
-  const { status, out } = h.run();
-  assert.equal(status, 0, out);
+  const out = h.ship();
   assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1-nightly.3-x86_64.zip", "appcast-x86_64.xml"]);
   const xml = readFileSync(join(h.dist, "appcast-x86_64.xml"), "utf8");
   assert.equal(xml.match(/<item>/g).length, 1);

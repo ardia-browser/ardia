@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { inflateSync } from "node:zlib";
-import { EXTENSION_SETTINGS, LOAD_EXTENSION_SWITCH, siteControlsPoint, FIELD_BOX, FULL_SCREEN_KEYS, GRAIN_MIN_TEXTURE, NEW_TAB_KEYS, PAGE_COLOR, FIELD_COLOR, SMOKE_PAGE, TYPED_TEXT, VIRTUAL_POINTER_MANAGER, captureBacktrace, checkWaylandMappings, displayLaunch, encodePng, findPage, grainLook, pageBackAt, holdVirtualPointer, menuBoxOverPage, pageShare, ESCAPE_KEYS, latestViewport, fillsOutput, libwaylandPaths, parseArgs, sameViewport, parsePpm, runSmoke, sidebarGrainBox, startSway, swayConfig, swayEnv, swayViewState, fullScreenTrail, texture } from "./smoke.mjs";
+import { EXTENSION_SETTINGS, LOAD_EXTENSION_SWITCH, siteControlsPoint, FIELD_BOX, FULL_SCREEN_KEYS, GRAIN_MIN_TEXTURE, NEW_TAB_KEYS, PAGE_COLOR, FIELD_COLOR, SMOKE_PAGE, TYPED_TEXT, VIRTUAL_POINTER_MANAGER, captureBacktrace, checkWaylandMappings, displayLaunch, encodePng, findPage, grainLook, pageBackAt, holdVirtualPointer, menuBoxOverPage, pageShare, ESCAPE_KEYS, latestViewport, fillsOutput, libwaylandPaths, sameViewport, parsePpm, runSmoke, sidebarGrainBox, startSway, swayConfig, swayEnv, swayViewState, fullScreenTrail, texture } from "./smoke.mjs";
 import { describe, test } from "node:test";
-import { EXTENSION_UI, makeTempDir, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, deafChromeOptions, bouncedClock } from "./smoke-fixtures.mjs";
-
-test("parseArgs takes --wayland", () => {
-  assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out"]).wayland, false);
-  assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out", "--wayland"]).wayland, true);
-});
+import { EXTENSION_UI, makeTempDir, fakeDebugger, frame, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, passingWaylandSmoke, failingWaylandSmoke, deafChromeOptions, bouncedClock } from "./smoke-fixtures.mjs";
 
 test("on X11 the launch pins the X11 platform and hides any Wayland session, including an inherited WAYLAND_SOCKET", () => {
   const launch = displayLaunch({ xvfb: true, noSandbox: true }, "/opt/ardia/bin/ardia", { WAYLAND_DISPLAY: "wayland-0", WAYLAND_SOCKET: "5", DISPLAY: ":5", KEEP: "1" });
@@ -103,13 +98,9 @@ test("startSway hands over its stop handle as soon as sway starts, before it ser
 
 test("captureBacktrace hands over the process family it watches so an interrupted smoke can stop the debugger", async (t) => {
   const dir = makeTempDir(t);
-  const launcher = join(dir, "chrome");
-  writeFileSync(launcher, "#!/bin/sh\n");
-  const quickGdb = join(dir, "gdb");
-  writeFileSync(quickGdb, "#!/bin/sh\necho '#0  0x1 in crash ()'\n", "utf8");
-  chmodSync(quickGdb, 0o755);
+  const { launch, gdb } = fakeDebugger(dir, "echo '#0  0x1 in crash ()'");
   let watched = null;
-  await captureBacktrace({ launcher, args: [], env: process.env, cwd: dir, xvfb: false }, quickGdb, dir, 60_000, null, (family) => { watched = family; });
+  await captureBacktrace(launch, gdb, dir, 60_000, null, (family) => { watched = family; });
   assert.equal(typeof watched?.stop, "function");
 });
 
@@ -124,44 +115,30 @@ test("the seat gets a virtual pointer from zwlr_virtual_pointer_manager_v1 for a
   const destroyed = Date.now() + 5_000;
   while (!readFileSync(join(dir, "wayland.log"), "utf8").includes("destroy") && Date.now() < destroyed) await new Promise((done) => setTimeout(done, 20));
   assert.match(readFileSync(join(dir, "wayland.log"), "utf8"), /destroy virtual pointer/);
-
-  const bare = join(dir, "bare");
-  mkdirSync(bare);
-  const plain = await startSway(join(dir, "run2"), { command: fakeSway(bare, { globals: ["wl_seat"] }), swaymsg: fakeSwaymsg(bare) });
-  stops.push(plain.stop);
-  await assert.rejects(holdVirtualPointer(plain), /could not give the seat a pointer: the compositor offers no zwlr_virtual_pointer_manager_v1/);
 });
 
-function frame(paint) {
-  const pixels = Buffer.alloc(OUTPUT.width * OUTPUT.height * 3, 30);
-  const fill = (rect, colour) => {
-    for (let y = rect.y; y < rect.y + rect.height; y += 1) for (let x = rect.x; x < rect.x + rect.width; x += 1) pixels.set(colour, (y * OUTPUT.width + x) * 3);
-  };
-  paint(fill);
-  return { ...OUTPUT, pixels };
+const VIEWPORT = { width: PAGE_RECT.width, height: PAGE_RECT.height, scale: 1 };
+
+function pageFrame(paintOver = () => {}) {
+  return frame((fill) => {
+    fill(PAGE_RECT, PAGE_COLOR);
+    paintOver(fill);
+  });
 }
 
 test("the frame check finds the page's colour filling its viewport and its field where the page put it", () => {
-  const viewport = { width: PAGE_RECT.width, height: PAGE_RECT.height, scale: 1 };
-  const good = findPage(frame((fill) => {
-    fill(PAGE_RECT, PAGE_COLOR);
-    fill(FIELD_RECT, FIELD_COLOR);
-  }), viewport);
+  const good = findPage(pageFrame((fill) => fill(FIELD_RECT, FIELD_COLOR)), VIEWPORT);
   assert.equal(good.ok, true, good.why);
   assert.deepEqual([good.page.x, good.page.y, good.page.width, good.page.height], [PAGE_RECT.x, PAGE_RECT.y, PAGE_RECT.width, PAGE_RECT.height]);
   assert.deepEqual([good.field.x, good.field.y], [FIELD_RECT.x, FIELD_RECT.y]);
-  assert.match(findPage(frame(() => {}), viewport).why, /shows none of the page's colour, so the page frame is blank/);
-  assert.match(findPage(frame((fill) => fill({ ...PAGE_RECT, width: 500 }, PAGE_COLOR)), viewport).why, /spans 500x900 at \(240,100\), not the 1000x900 viewport/);
-  const holed = findPage(frame((fill) => {
-    fill(PAGE_RECT, PAGE_COLOR);
+  assert.match(findPage(frame(() => {}), VIEWPORT).why, /shows none of the page's colour, so the page frame is blank/);
+  assert.match(findPage(frame((fill) => fill({ ...PAGE_RECT, width: 500 }, PAGE_COLOR)), VIEWPORT).why, /spans 500x900 at \(240,100\), not the 1000x900 viewport/);
+  const holed = findPage(pageFrame((fill) => {
     fill(FIELD_RECT, FIELD_COLOR);
     fill({ x: 600, y: 400, width: 300, height: 300 }, [0, 0, 0]);
-  }), viewport);
+  }), VIEWPORT);
   assert.match(holed.why, /covers only 90\.0% of its 1000x900 viewport/);
-  const moved = findPage(frame((fill) => {
-    fill(PAGE_RECT, PAGE_COLOR);
-    fill({ ...FIELD_RECT, x: FIELD_RECT.x + 20 }, FIELD_COLOR);
-  }), viewport);
+  const moved = findPage(pageFrame((fill) => fill({ ...FIELD_RECT, x: FIELD_RECT.x + 20 }, FIELD_COLOR)), VIEWPORT);
   assert.match(moved.why, /the page's field is 400x80 at \(300,140\), not 400x80 at \(280,140\)/);
   const scaled = findPage(frame((fill) => {
     fill({ x: 0, y: 0, width: 1200, height: 1000 }, PAGE_COLOR);
@@ -176,17 +153,11 @@ test("the menu stage aims beside the page and measures how much of a box over th
   assert.ok(box.x >= PAGE_RECT.x && box.x + box.width <= PAGE_RECT.x + PAGE_RECT.width && box.y >= PAGE_RECT.y);
   const scaled = menuBoxOverPage(PAGE_RECT, 1.5);
   assert.deepEqual([scaled.box.width, scaled.box.height], [90, 150]);
-  const page = frame((fill) => fill(PAGE_RECT, PAGE_COLOR));
+  const page = pageFrame();
   assert.equal(pageShare(page, box), 1);
-  const menu = frame((fill) => {
-    fill(PAGE_RECT, PAGE_COLOR);
-    fill({ x: cursor.x, y: cursor.y, width: 220, height: 300 }, [250, 250, 250]);
-  });
+  const menu = pageFrame((fill) => fill({ x: cursor.x, y: cursor.y, width: 220, height: 300 }, [250, 250, 250]));
   assert.equal(pageShare(menu, box), 0);
-  const clipped = frame((fill) => {
-    fill(PAGE_RECT, PAGE_COLOR);
-    fill({ x: cursor.x, y: cursor.y, width: PAGE_RECT.x - cursor.x, height: 300 }, [250, 250, 250]);
-  });
+  const clipped = pageFrame((fill) => fill({ x: cursor.x, y: cursor.y, width: PAGE_RECT.x - cursor.x, height: 300 }, [250, 250, 250]));
   assert.equal(pageShare(clipped, box), 1, "a menu cut off at the page's edge hides none of it");
 });
 
@@ -197,45 +168,21 @@ test("the smoke page paints the colours and field the frame check looks for", ()
   for (const type of ["click", "input", "ready", "fullscreen", "pointer"]) assert.ok(SMOKE_PAGE.includes(`type: "${type}"`), type);
 });
 
-function runSmokePageScript() {
+function runSmokePage(answer = () => Promise.resolve()) {
   const script = SMOKE_PAGE.slice(SMOKE_PAGE.indexOf("<script>") + "<script>".length, SMOKE_PAGE.indexOf("</script>"));
-  const listeners = {};
+  const heard = { window: {}, document: {}, field: {} };
   const frames = [];
   const reports = [];
-  const window = {
-    innerWidth: 1280,
-    innerHeight: 799,
-    devicePixelRatio: 1,
-    URLSearchParams,
-    performance: { now: () => 1234.4 },
-    document: { getElementById: () => ({ addEventListener() {} }), addEventListener() {} },
-    addEventListener: (type, listener) => (listeners[type] ??= []).push(listener),
-    requestAnimationFrame: (callback) => frames.push(callback),
-    fetch: (url) => {
-      reports.push(Object.fromEntries(new URL(url, "http://127.0.0.1").searchParams));
-      return Promise.resolve();
-    },
-  };
-  vm.runInNewContext(script, window);
-  const dispatch = (type) => (listeners[type] ?? []).forEach((listener) => listener());
-  const paint = () => frames.splice(0).forEach((callback) => callback());
-  return { window, dispatch, paint, layouts: () => reports.filter((report) => report.type === "ready") };
-}
-
-function runSmokePageFullScreen(answer) {
-  const script = SMOKE_PAGE.slice(SMOKE_PAGE.indexOf("<script>") + "<script>".length, SMOKE_PAGE.indexOf("</script>"));
-  const fieldListeners = {};
-  const documentListeners = {};
-  const reports = [];
   const asked = [];
+  const listen = (target) => (type, listener) => (heard[target][type] ??= []).push(listener);
   const document = {
     fullscreenElement: null,
     hasFocus: () => true,
     documentElement: { requestFullscreen: () => (asked.push("html"), answer(document)) },
-    getElementById: () => ({ addEventListener: (type, listener) => (fieldListeners[type] ??= []).push(listener) }),
-    addEventListener: (type, listener) => (documentListeners[type] ??= []).push(listener),
+    getElementById: () => ({ addEventListener: listen("field") }),
+    addEventListener: listen("document"),
   };
-  vm.runInNewContext(script, {
+  const window = {
     innerWidth: 1280,
     innerHeight: 799,
     devicePixelRatio: 1,
@@ -243,37 +190,38 @@ function runSmokePageFullScreen(answer) {
     performance: { now: () => 1234.4 },
     document,
     navigator: { userActivation: { isActive: false } },
-    addEventListener() {},
-    requestAnimationFrame() {},
+    addEventListener: listen("window"),
+    requestAnimationFrame: (callback) => frames.push(callback),
     fetch: (url) => {
       reports.push(Object.fromEntries(new URL(url, "http://127.0.0.1").searchParams));
       return Promise.resolve();
     },
-  });
-  const key = (name) => (fieldListeners.keydown ?? []).forEach((listener) => listener({ key: name }));
-  const change = () => (documentListeners.fullscreenchange ?? []).forEach((listener) => listener());
-  return { key, change, document, asked, fullScreens: () => reports.filter((report) => report.type === "fullscreen") };
+  };
+  vm.runInNewContext(script, window);
+  const dispatch = (target, type, event) => (heard[target][type] ?? []).forEach((listener) => listener(event));
+  const paint = () => frames.splice(0).forEach((callback) => callback());
+  return { window, document, asked, dispatch, paint, reported: (type) => reports.filter((report) => report.type === type) };
 }
 
 test("Enter in the smoke page's field asks for full screen and the page reports each change", () => {
-  const page = runSmokePageFullScreen(() => Promise.resolve());
-  page.key("a");
+  const page = runSmokePage();
+  page.dispatch("field", "keydown", { key: "a" });
   assert.deepEqual(page.asked, []);
-  page.key("Enter");
+  page.dispatch("field", "keydown", { key: "Enter" });
   assert.deepEqual(page.asked, ["html"]);
   page.document.fullscreenElement = {};
-  page.change();
+  page.dispatch("document", "fullscreenchange");
   page.document.fullscreenElement = null;
-  page.change();
-  assert.deepEqual(page.fullScreens().map(({ on, t }) => [on, t]), [["true", "1234"], ["false", "1234"]]);
+  page.dispatch("document", "fullscreenchange");
+  assert.deepEqual(page.reported("fullscreen").map(({ on, t }) => [on, t]), [["true", "1234"], ["false", "1234"]]);
   assert.deepEqual(FULL_SCREEN_KEYS, ["-k", "Return", "-"]);
 });
 
 test("a refused full screen reaches the smoke as a refusal with its reason", async () => {
-  const page = runSmokePageFullScreen(() => Promise.reject(Object.assign(new Error("not granted"), { name: "TypeError" })));
-  page.key("Enter");
+  const page = runSmokePage(() => Promise.reject(Object.assign(new Error("not granted"), { name: "TypeError" })));
+  page.dispatch("field", "keydown", { key: "Enter" });
   await new Promise((done) => setImmediate(done));
-  assert.deepEqual(page.fullScreens().map(({ on, reason, active, focused }) => [on, reason, active, focused]), [["refused", "TypeError", "false", "true"]]);
+  assert.deepEqual(page.reported("fullscreen").map(({ on, reason, active, focused }) => [on, reason, active, focused]), [["refused", "TypeError", "false", "true"]]);
 });
 
 test("a full-screen page fills the output only at the output's size", () => {
@@ -289,30 +237,24 @@ test("a full-screen page fills the output only at the output's size", () => {
 });
 
 test("the smoke page reports its viewport again after the compositor resizes it, never before it loads", () => {
-  const page = runSmokePageScript();
-  page.dispatch("resize");
+  const page = runSmokePage();
+  page.dispatch("window", "resize");
   page.paint();
-  assert.deepEqual(page.layouts(), []);
+  assert.deepEqual(page.reported("ready"), []);
 
-  page.dispatch("load");
+  page.dispatch("window", "load");
   page.paint();
-  assert.deepEqual(page.layouts(), []);
+  assert.deepEqual(page.reported("ready"), []);
   page.paint();
-  assert.deepEqual(page.layouts().map(({ width, height, scale }) => [width, height, scale]), [["1280", "799", "1"]]);
+  assert.deepEqual(page.reported("ready").map(({ width, height, scale }) => [width, height, scale]), [["1280", "799", "1"]]);
 
   Object.assign(page.window, { innerWidth: 1081, innerHeight: 964 });
-  page.dispatch("resize");
+  page.dispatch("window", "resize");
   page.paint();
-  const layouts = page.layouts();
+  const layouts = page.reported("ready");
   assert.deepEqual(layouts.map(({ width, height }) => [width, height]), [["1280", "799"], ["1081", "964"]]);
   assert.ok(Number(layouts[1].seq) > Number(layouts[0].seq));
   assert.deepEqual(latestViewport(layouts), { width: 1081, height: 964, scale: 1 });
-});
-
-test("the frame check measures against the page's latest reported viewport", () => {
-  assert.deepEqual(latestViewport([{ width: "1280", height: "799", scale: "1" }]), { width: 1280, height: 799, scale: 1 });
-  assert.deepEqual(latestViewport([{ width: "1280", height: "799", scale: "1" }, { width: "1081", height: "964", scale: "2" }]), { width: 1081, height: 964, scale: 2 });
-  assert.deepEqual(latestViewport([{ width: "800", height: "600", scale: "" }]), { width: 800, height: 600, scale: 1 });
 });
 
 test("the frame check ignores reports with missing, non-numeric or non-positive sizes and keeps the last valid viewport", () => {
@@ -320,6 +262,7 @@ test("the frame check ignores reports with missing, non-numeric or non-positive 
   const broken = [{}, { width: "abc", height: "600", scale: "1" }, { width: "0", height: "600", scale: "1" }, { width: "800", height: "-1", scale: "1" }, { width: "Infinity", height: "600", scale: "1" }, { width: "800", height: "", scale: "1" }];
   assert.equal(latestViewport(broken), null);
   const valid = { width: "1081", height: "964", scale: "2" };
+  assert.deepEqual(latestViewport([{ width: "1280", height: "799", scale: "1" }, valid]), { width: 1081, height: 964, scale: 2 });
   assert.deepEqual(latestViewport([valid, ...broken]), { width: 1081, height: 964, scale: 2 });
   assert.deepEqual(latestViewport([...broken, valid]), { width: 1081, height: 964, scale: 2 });
   for (const scale of [undefined, "", "abc", "0", "-2", "Infinity"]) assert.deepEqual(latestViewport([{ width: "800", height: "600", scale }]), { width: 800, height: 600, scale: 1 }, String(scale));
@@ -444,6 +387,7 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.equal(chromeKeys.wayland, "wayland-1");
   assert.deepEqual(wtype.args, ["-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"]);
   assert.equal(wtype.wayland, "wayland-1");
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "claimed-keycodes"), "utf8")), [], "the page's wtype spends the keycode Ctrl+T leaves claimed on Shift");
   const pointerLife = ["bind wl_seat v1", `bind ${VIRTUAL_POINTER_MANAGER} v1`, "create_virtual_pointer seat=wl_seat", "destroy virtual pointer"];
   assert.deepEqual(readFileSync(join(dir, "wayland.log"), "utf8").trim().split("\n"), pointerLife, "one pointer serves every stage, so no later stage presses a pointer Ardia hasn't taken up yet");
   const summary = readFileSync(join(out, "smoke.md"), "utf8");
@@ -486,30 +430,15 @@ test("a Wayland click on an extension in the page menu that opens no popup fails
   assert.equal(readFileSync(join(dir, "wayland.log"), "utf8").trim().split("\n").filter((line) => line === "destroy virtual pointer").length, 1, "the seat's pointer is let go even when a later stage fails");
 });
 
-test("a page the compositor resizes after it reported ready is checked at its new size, not the frozen first one", async (t) => {
-  const dir = makeTempDir(t);
-  const out = join(dir, "out");
-  const procRoot = join(dir, "proc");
-  const runtime = waylandApp(dir, procRoot, { loadsAt: { width: 1280, height: 799 } });
-  writeFileSync(join(runtime, "libwayland-client.so.0"), "so");
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { grim: fakeGrim(dir, { resizesPage: true }) }));
-  assert.equal(res.ok, true, res.results.join("\n"));
-  assert.equal(readFileSync(join(dir, "grim.log"), "utf8").trim().split("\n").filter((line) => line.includes("frame.ppm")).length, 2);
-  assert.ok(res.results.includes("PASS  grim: the page's colour pattern fills its 1000x900 viewport at (240,100) on the 1280x1024 output, 100.0% solid (wayland-page.png)"), res.results.join("\n"));
-});
-
-test("fake tools that take longer to start than a stage's whole deadline still pass the stages that wait on them", async (t) => {
-  const dir = makeTempDir(t);
-  const out = join(dir, "out");
-  const procRoot = join(dir, "proc");
-  writeFileSync(join(waylandApp(dir, procRoot, { loadsAt: { width: 1280, height: 799 } }), "libwayland-client.so.0"), "so");
+test("fake tools that take longer to start than a stage's whole deadline still pass the stages that wait on them, and a page resized after it reported ready is checked at its new size", async (t) => {
   const slow = { slowStartMs: 550 };
   let looks = 0;
   const stageClock = () => looks++;
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { stageClock, stageTimeoutMs: 500, frameTimeoutMs: 500, swaymsg: fakeSwaymsg(dir, { ...slow, mapAfter: 2 }), wtype: fakeWtype(dir, slow), grim: fakeGrim(dir, { ...slow, resizesPage: true }) }));
-  assert.equal(res.ok, true, res.results.join("\n"));
+  const tools = (dir) => ({ stageClock, stageTimeoutMs: 500, frameTimeoutMs: 500, swaymsg: fakeSwaymsg(dir, { ...slow, mapAfter: 2 }), wtype: fakeWtype(dir, slow), grim: fakeGrim(dir, { ...slow, resizesPage: true }) });
+  const { dir, res } = await passingWaylandSmoke(t, tools, { loadsAt: { width: 1280, height: 799 } });
   assert.equal(readFileSync(join(dir, "swaymsg-tree.log"), "utf8").trim().split("\n").length, 3);
   assert.equal(readFileSync(join(dir, "grim.log"), "utf8").trim().split("\n").filter((line) => line.includes("frame.ppm")).length, 2);
+  assert.ok(res.results.includes("PASS  grim: the page's colour pattern fills its 1000x900 viewport at (240,100) on the 1280x1024 output, 100.0% solid (wayland-page.png)"), res.results.join("\n"));
 });
 
 test("a run that has to pass within a short limit gets no clock that counts real time", (t) => {
@@ -521,40 +450,26 @@ test("a run that has to pass within a short limit gets no clock that counts real
   }
 });
 
-test("a page that never draws fails the Wayland smoke and keeps the blank frame", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { blank: true }), frameTimeoutMs: 250 }), /grim: the 1280x1024 output shows none of the page's colour, so the page frame is blank/);
-  assert.ok(existsSync(join(out, "wayland-page.png")));
-});
-
-test("a menu drawn under the page fails the Wayland smoke and keeps its frame", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { menuUnderPage: true }) }), /menu: a right-click on the sidebar at \(216,260\) opened no menu over the page: only 0\.0% of the 60x100 box at \(248,276\) isn't the page/);
-  assert.ok(existsSync(join(out, "wayland-menu.png")));
-});
-
-test("a command bar drawn under the page fails the Wayland smoke and keeps its frame", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { barUnderPage: true }) }), /command bar: Ctrl\+T over the page with New Tab set to the command bar left only 0 of the page's pixels covered, under the 20000 the bar draws/);
-  assert.ok(existsSync(join(out, "wayland-command-bar.png")));
-});
-
-test("a page whose requestFullscreen() never settles fails the Wayland smoke", async (t) => {
-  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "silent" }) }), /full screen: timed out after 2000 ms waiting for the page's requestFullscreen\(\) after Enter in its field to settle: no fullscreenchange and no refusal, so the hosted page never took Chromium's full screen/);
-});
-
-test("a refused full screen fails the Wayland smoke with the page's reason", async (t) => {
-  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "refused" }) }), /full screen: Enter in the page's field called requestFullscreen\(\), which was refused \(TypeError, user activation=false, focus=true\)/);
-});
-
-test("a page that leaves full screen as soon as it enters fails the Wayland smoke", async (t) => {
-  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "dropped" }) }), /full screen: Enter in the page's field called requestFullscreen\(\), and the page left full screen at once \(sway holds Ardia's window out of full screen \(fullscreen_mode 0\) at 1280x1024, focused; page events: viewport 1000x900 -> fullscreen true -> fullscreen false\)/);
-});
-
-test("a full-screen page that stays at its windowed size fails the Wayland smoke", async (t) => {
-  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "windowed" }) }), /full screen: timed out after 2000 ms waiting for the full-screen page to fill the 1280x1024 output: the page is in full screen and its viewport is 1000x900/);
-});
-
-test("a page that enters full screen and drops out before filling the output fails with the compositor's state and the page's event trail", async (t) => {
-  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "bounced" }), stageClock: bouncedClock(dir) }), /full screen: timed out after 2000 ms waiting for the full-screen page to fill the 1280x1024 output: the page is out of full screen and its viewport is 1000x900 \(sway holds Ardia's window out of full screen \(fullscreen_mode 0\) at 1280x1024, focused; page events: viewport 1000x900 -> fullscreen true@1200ms -> fullscreen false@1450ms\)/);
-});
+for (const [title, tools, failure, shots = []] of [
+  ["a page that never draws fails the Wayland smoke and keeps the blank frame", (dir) => ({ grim: fakeGrim(dir, { blank: true }), frameTimeoutMs: 250 }), /grim: the 1280x1024 output shows none of the page's colour, so the page frame is blank/, ["wayland-page.png"]],
+  ["a menu drawn under the page fails the Wayland smoke and keeps its frame", (dir) => ({ grim: fakeGrim(dir, { menuUnderPage: true }) }), /menu: a right-click on the sidebar at \(216,260\) opened no menu over the page: only 0\.0% of the 60x100 box at \(248,276\) isn't the page/, ["wayland-menu.png"]],
+  ["a command bar drawn under the page fails the Wayland smoke and keeps its frame", (dir) => ({ grim: fakeGrim(dir, { barUnderPage: true }) }), /command bar: Ctrl\+T over the page with New Tab set to the command bar left only 0 of the page's pixels covered, under the 20000 the bar draws/, ["wayland-command-bar.png"]],
+  ["a page whose requestFullscreen() never settles fails the Wayland smoke", (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "silent" }) }), /full screen: timed out after 2000 ms waiting for the page's requestFullscreen\(\) after Enter in its field to settle: no fullscreenchange and no refusal, so the hosted page never took Chromium's full screen/],
+  ["a refused full screen fails the Wayland smoke with the page's reason", (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "refused" }) }), /full screen: Enter in the page's field called requestFullscreen\(\), which was refused \(TypeError, user activation=false, focus=true\)/],
+  ["a page that leaves full screen as soon as it enters fails the Wayland smoke", (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "dropped" }) }), /full screen: Enter in the page's field called requestFullscreen\(\), and the page left full screen at once \(sway holds Ardia's window out of full screen \(fullscreen_mode 0\) at 1280x1024, focused; page events: viewport 1000x900 -> fullscreen true -> fullscreen false\)/],
+  ["a full-screen page that stays at its windowed size fails the Wayland smoke", (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "windowed" }) }), /full screen: timed out after 2000 ms waiting for the full-screen page to fill the 1280x1024 output: the page is in full screen and its viewport is 1000x900/],
+  ["a page that enters full screen and drops out before filling the output fails with the compositor's state and the page's event trail", (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "bounced" }), stageClock: bouncedClock(dir) }), /full screen: timed out after 2000 ms waiting for the full-screen page to fill the 1280x1024 output: the page is out of full screen and its viewport is 1000x900 \(sway holds Ardia's window out of full screen \(fullscreen_mode 0\) at 1280x1024, focused; page events: viewport 1000x900 -> fullscreen true@1200ms -> fullscreen false@1450ms\)/],
+  ["a page that Escape leaves in full screen fails the Wayland smoke", (dir) => ({ wtype: fakeWtype(dir, { stuckFullScreen: true }) }), /full screen: timed out after 2000 ms waiting for Escape to leave full screen with the page back at its 1000x900 viewport: the page is still in full screen at 1280x1024/],
+  ["a page the compositor never shows back in place after full screen fails the Wayland smoke and keeps its frame", (dir) => ({ wtype: fakeWtype(dir, { screenLagFrames: Infinity }) }), /full screen: the page reported its 1000x900 viewport after Escape, but the compositor never showed it back at \(240,100\): the page's colour spans 1280x1024 at \(0,0\), not the 1000x900 viewport the page reported \(wayland-fullscreen-left\.png\)/, ["wayland-fullscreen-left.png"]],
+  ["a menu that still covers the page after Escape fails the Wayland smoke", (dir) => ({ grim: fakeGrim(dir, { menuStays: true }) }), /menu: after Escape only 0\.0% of the box at \(248,276\) shows the page again/],
+  ["a sidebar that drops the theme's grain fails the Wayland smoke and keeps both frames", (dir) => ({ grim: fakeGrim(dir, { dropsGrain: true }), grainTimeoutMs: 300 }), /grain: a theme with grain 1 left the 216x270 sidebar box at \(12,550\) at 0\.00 levels between neighbouring pixels, against 0\.00 at grain 0, under the 2 more the grain draws/, ["wayland-sidebar-flat.png", "wayland-sidebar-grain.png"]],
+  ["a sidebar that keeps its grain at grain 0 fails the Wayland smoke", (dir) => ({ grim: fakeGrim(dir, { keepsGrain: true }), grainTimeoutMs: 300 }), /grain: a theme with grain 0 left the 216x270 sidebar box at \(12,550\) at \d+\.\d\d levels between neighbouring pixels, not under the 2 of a smooth fill/, ["wayland-sidebar-flat.png"]],
+]) {
+  test(title, async (t) => {
+    const { out } = await failingWaylandSmoke(t, tools, failure);
+    for (const shot of shots) assert.ok(existsSync(join(out, shot)), shot);
+  });
+}
 
 test("fullScreenTrail orders full-screen changes and viewports by the page's sequence", () => {
   assert.equal(fullScreenTrail([], []), "no page events");
@@ -573,16 +488,11 @@ test("swayViewState reports Ardia's full-screen mode, size and focus from a sway
   assert.equal(swayViewState({ type: "root", nodes: [] }), null);
 });
 
-test("a page that Escape leaves in full screen fails the Wayland smoke", async (t) => {
-  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { stuckFullScreen: true }) }), /full screen: timed out after 2000 ms waiting for Escape to leave full screen with the page back at its 1000x900 viewport: the page is still in full screen at 1280x1024/);
-});
-
 test("a toolbar in the page's own colour is not taken for the page", () => {
-  const viewport = { width: PAGE_RECT.width, height: PAGE_RECT.height, scale: 1 };
   const below = (toolbar, down = 0) => findPage(frame((fill) => {
     fill({ ...PAGE_RECT, y: PAGE_RECT.y - toolbar, height: PAGE_RECT.height + toolbar }, PAGE_COLOR);
     fill({ ...FIELD_RECT, y: FIELD_RECT.y + down }, FIELD_COLOR);
-  }), viewport);
+  }), VIEWPORT);
   const tinted = below(41);
   assert.equal(tinted.ok, true, tinted.why);
   assert.deepEqual([tinted.page.x, tinted.page.y, tinted.page.width, tinted.page.height], [PAGE_RECT.x, PAGE_RECT.y, PAGE_RECT.width, PAGE_RECT.height]);
@@ -591,55 +501,27 @@ test("a toolbar in the page's own colour is not taken for the page", () => {
 });
 
 test("the full-screen exit waits for the page back where it was on screen, not just for its windowed viewport", () => {
-  const viewport = { width: PAGE_RECT.width, height: PAGE_RECT.height, scale: 1 };
-  const windowed = frame((fill) => {
-    fill(PAGE_RECT, PAGE_COLOR);
-    fill(FIELD_RECT, FIELD_COLOR);
-  });
-  assert.equal(pageBackAt(windowed, viewport, PAGE_RECT).ok, true);
+  const windowed = pageFrame((fill) => fill(FIELD_RECT, FIELD_COLOR));
+  assert.equal(pageBackAt(windowed, VIEWPORT, PAGE_RECT).ok, true);
   const fullScreen = frame((fill) => {
     fill({ x: 0, y: 0, width: OUTPUT.width, height: OUTPUT.height }, PAGE_COLOR);
     fill(FIELD_BOX, FIELD_COLOR);
   });
-  assert.match(pageBackAt(fullScreen, viewport, PAGE_RECT).why, /spans 1280x1024 at \(0,0\), not the 1000x900 viewport/);
+  assert.match(pageBackAt(fullScreen, VIEWPORT, PAGE_RECT).why, /spans 1280x1024 at \(0,0\), not the 1000x900 viewport/);
   const elsewhere = frame((fill) => {
     fill({ ...PAGE_RECT, x: 0, y: 0 }, PAGE_COLOR);
     fill({ ...FIELD_RECT, x: FIELD_BOX.x, y: FIELD_BOX.y }, FIELD_COLOR);
   });
-  assert.match(pageBackAt(elsewhere, viewport, PAGE_RECT).why, /the page shows at \(0,0\), not back at \(240,100\)/);
-  assert.equal(pageBackAt(windowed, viewport, { ...PAGE_RECT, width: 1100, height: 950 }).ok, true, "the size is checked against the viewport the page reported, the place against where it was");
+  assert.match(pageBackAt(elsewhere, VIEWPORT, PAGE_RECT).why, /the page shows at \(0,0\), not back at \(240,100\)/);
+  assert.equal(pageBackAt(windowed, VIEWPORT, { ...PAGE_RECT, width: 1100, height: 950 }).ok, true, "the size is checked against the viewport the page reported, the place against where it was");
 });
 
 test("a page that reports its windowed viewport before the compositor shows it there gets the sidebar click only once it is back", async (t) => {
-  const dir = makeTempDir(t);
-  const out = join(dir, "out");
-  const procRoot = join(dir, "proc");
-  writeFileSync(join(waylandApp(dir, procRoot), "libwayland-client.so.0"), "so");
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { wtype: fakeWtype(dir, { screenLagFrames: 1 }) }));
-  assert.equal(res.ok, true, res.results.join("\n"));
+  const { dir, res } = await passingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { screenLagFrames: 1 }) }));
   const calls = readFileSync(join(dir, "swaymsg.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const menuAt = calls.find((call) => call.args.includes("set") && Number(call.args.at(-2)) === PAGE_RECT.x - 24);
   assert.equal(menuAt.fullScreen, false, "the cursor moved to the sidebar only once the compositor showed the windowed layout");
   assert.ok(res.results.includes("PASS  full screen: Escape left full screen and the page is back at its 1000x900 viewport, shown again at (240,100) (wayland-fullscreen-left.png)"), res.results.join("\n"));
-});
-
-test("a page the compositor never shows back in place after full screen fails the Wayland smoke and keeps its frame", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { screenLagFrames: Infinity }) }), /full screen: the page reported its 1000x900 viewport after Escape, but the compositor never showed it back at \(240,100\): the page's colour spans 1280x1024 at \(0,0\), not the 1000x900 viewport the page reported \(wayland-fullscreen-left\.png\)/);
-  assert.ok(existsSync(join(out, "wayland-fullscreen-left.png")));
-});
-
-test("a menu that still covers the page after Escape fails the Wayland smoke", async (t) => {
-  await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { menuStays: true }) }), /menu: after Escape only 0\.0% of the box at \(248,276\) shows the page again/);
-});
-
-test("a sidebar that drops the theme's grain fails the Wayland smoke and keeps both frames", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { dropsGrain: true }), grainTimeoutMs: 300 }), /grain: a theme with grain 1 left the 216x270 sidebar box at \(12,550\) at 0\.00 levels between neighbouring pixels, against 0\.00 at grain 0, under the 2 more the grain draws/);
-  assert.ok(existsSync(join(out, "wayland-sidebar-flat.png")) && existsSync(join(out, "wayland-sidebar-grain.png")));
-});
-
-test("a sidebar that keeps its grain at grain 0 fails the Wayland smoke", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { keepsGrain: true }), grainTimeoutMs: 300 }), /grain: a theme with grain 0 left the 216x270 sidebar box at \(12,550\) at \d+\.\d\d levels between neighbouring pixels, not under the 2 of a smooth fill/);
-  assert.ok(existsSync(join(out, "wayland-sidebar-flat.png")));
 });
 
 test("the grain stage measures a box inside the sidebar and tells grain from a flat fill", () => {

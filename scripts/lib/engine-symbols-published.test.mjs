@@ -79,40 +79,18 @@ before(() => {
     execFileSync("tar", ["-cJf", join(dir, "out.tar.xz"), "-C", dir, "Chromium Framework.dSYM"]);
     return readFileSync(join(dir, "out.tar.xz"));
   };
-  release("engine-aaaaaaaaaaaa", {
-    "ArdiaCore-aaaaaaaaaaaa.tar.xz": "engine",
-    "ArdiaCore-aaaaaaaaaaaa-symbols.tar.xz": archive(FRAMEWORK_UUID),
-    "ArdiaCore-aaaaaaaaaaaa-uuids.txt": `${FRAMEWORK_UUID}\tarm64\t${dwarf}\n`,
-  });
+  const listed = (uuid) => `${uuid}\tarm64\t${dwarf}\n`;
+  const symbols = (commit, tarball, uuids) => release(`engine-${commit}`, { [`ArdiaCore-${commit}-symbols.tar.xz`]: tarball, [`ArdiaCore-${commit}-uuids.txt`]: uuids });
+  symbols("aaaaaaaaaaaa", archive(FRAMEWORK_UUID), listed(FRAMEWORK_UUID));
+  release("engine-aaaaaaaaaaaa", { "ArdiaCore-aaaaaaaaaaaa.tar.xz": "engine" });
   release("engine-bbbbbbbbbbbb", { "ArdiaCore-bbbbbbbbbbbb.tar.xz": "engine" });
-  release("engine-cccccccccccc", {
-    "ArdiaCore-cccccccccccc-symbols.tar.xz": archive(OTHER_UUID),
-    "ArdiaCore-cccccccccccc-uuids.txt": `${OTHER_UUID}\tarm64\t${dwarf}\n`,
-  });
-  release("engine-dddddddddddd", {
-    "ArdiaCore-dddddddddddd-symbols.tar.xz": "",
-    "ArdiaCore-dddddddddddd-uuids.txt": `${FRAMEWORK_UUID}\tarm64\t${dwarf}\n`,
-  });
-  release("engine-ffffffffffff", {
-    "ArdiaCore-ffffffffffff-symbols.tar.xz": archive(FRAMEWORK_UUID),
-    "ArdiaCore-ffffffffffff-uuids.txt": `${FRAMEWORK_UUID}\tarm64\n`,
-  });
-  release("engine-222222222222", {
-    "ArdiaCore-222222222222-symbols.tar.xz": archive(FRAMEWORK_UUID, "DYLIB", 2791),
-    "ArdiaCore-222222222222-uuids.txt": `${FRAMEWORK_UUID}\tarm64\t${dwarf}\n`,
-  });
-  release("engine-333333333333", {
-    "ArdiaCore-333333333333-symbols.tar.xz": archive(FRAMEWORK_UUID, "DSYM", 2791),
-    "ArdiaCore-333333333333-uuids.txt": `${FRAMEWORK_UUID}\tarm64\t${dwarf}\n`,
-  });
-  release("engine-444444444444", {
-    "ArdiaCore-444444444444-symbols.tar.xz": archive(FRAMEWORK_UUID, "DSYM", 1, 100010),
-    "ArdiaCore-444444444444-uuids.txt": `${FRAMEWORK_UUID}\tarm64\t${dwarf}\n`,
-  });
-  release("engine-111111111111", {
-    "ArdiaCore-111111111111-symbols.tar.xz": archive(OTHER_UUID),
-    "ArdiaCore-111111111111-uuids.txt": `${FRAMEWORK_UUID}\tarm64\t${dwarf}\n`,
-  });
+  symbols("cccccccccccc", archive(OTHER_UUID), listed(OTHER_UUID));
+  symbols("dddddddddddd", "", listed(FRAMEWORK_UUID));
+  symbols("ffffffffffff", archive(FRAMEWORK_UUID), `${FRAMEWORK_UUID}\tarm64\n`);
+  symbols("222222222222", archive(FRAMEWORK_UUID, "DYLIB", 2791), listed(FRAMEWORK_UUID));
+  symbols("333333333333", archive(FRAMEWORK_UUID, "DSYM", 2791), listed(FRAMEWORK_UUID));
+  symbols("444444444444", archive(FRAMEWORK_UUID, "DSYM", 1, 100010), listed(FRAMEWORK_UUID));
+  symbols("111111111111", archive(OTHER_UUID), listed(FRAMEWORK_UUID));
 });
 
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -123,50 +101,22 @@ test("an engine release whose uuids list names the framework's UUID passes", () 
   assert.match(result.stdout, new RegExp(`names Chromium Framework ${FRAMEWORK_UUID} \\(arm64\\) with Chromium Framework\\.dSYM`));
 });
 
-test("an engine release with no symbols fails and says how to publish them", () => {
-  const result = run("engine-bbbbbbbbbbbb");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /has no ArdiaCore-bbbbbbbbbbbb-symbols\.tar\.xz/);
-});
-
-test("symbols from another build of the engine fail: they can't name this framework's frames", () => {
-  const result = run("engine-cccccccccccc");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, new RegExp(`doesn't list Chromium Framework ${FRAMEWORK_UUID} \\(arm64\\)`));
-});
-
-test("a uuids row without a DWARF file fails: symbolicate-crash.sh would have nothing to hand atos", () => {
-  const result = run("engine-ffffffffffff");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /with a DWARF file/);
-});
-
-test("an archive whose DWARF file is from another build fails, even when the uuids list names this one", () => {
-  const result = run("engine-111111111111");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, new RegExp(`has UUID ${OTHER_UUID} for arm64, not ${FRAMEWORK_UUID}`));
-});
-
-test("the stripped framework packed as its own dSYM fails: it has the UUID but names no frames", () => {
-  const stripped = run("engine-222222222222");
-  assert.equal(stripped.status, 1);
-  assert.match(stripped.stderr, /is a DYLIB file, not a dSYM/);
-  const thin = run("engine-333333333333");
-  assert.equal(thin.status, 1);
-  assert.match(thin.stderr, /names 100000 functions or fewer/);
-});
-
-test("a dSYM full of data symbols but stripped of its functions fails: only function names name frames", () => {
-  const result = run("engine-444444444444");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /names 100000 functions or fewer/);
-});
-
-test("an empty symbols archive fails", () => {
-  const result = run("engine-dddddddddddd");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /symbols\.tar\.xz is empty/);
-});
+for (const [title, commit, error] of [
+  ["an engine release with no symbols fails and names the missing archive", "bbbbbbbbbbbb", /has no ArdiaCore-bbbbbbbbbbbb-symbols\.tar\.xz/],
+  ["symbols from another build of the engine fail: they can't name this framework's frames", "cccccccccccc", new RegExp(`doesn't list Chromium Framework ${FRAMEWORK_UUID} \\(arm64\\)`)],
+  ["a uuids row without a DWARF file fails: symbolicate-crash.sh would have nothing to hand atos", "ffffffffffff", /with a DWARF file/],
+  ["an archive whose DWARF file is from another build fails, even when the uuids list names this one", "111111111111", new RegExp(`has UUID ${OTHER_UUID} for arm64, not ${FRAMEWORK_UUID}`)],
+  ["the stripped framework packed as its own dSYM fails: it has the UUID but names no frames", "222222222222", /is a DYLIB file, not a dSYM/],
+  ["a dSYM that names too few functions fails", "333333333333", /names 100000 functions or fewer/],
+  ["a dSYM full of data symbols but stripped of its functions fails: only function names name frames", "444444444444", /names 100000 functions or fewer/],
+  ["an empty symbols archive fails", "dddddddddddd", /symbols\.tar\.xz is empty/],
+]) {
+  test(title, () => {
+    const result = run(`engine-${commit}`);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, error);
+  });
+}
 
 test("an unpublished release, a non-engine tag and a missing framework fail before anything is downloaded", () => {
   assert.equal(run("engine-eeeeeeeeeeee").status, 1);

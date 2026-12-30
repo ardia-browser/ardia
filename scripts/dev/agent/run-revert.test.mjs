@@ -81,6 +81,22 @@ function agentRun(...args) {
   return { ...result, said: existsSync(ciLog) ? readFileSync(ciLog, "utf8") : "", dispatch: calls.find((line) => line.includes("dispatches")) };
 }
 
+const refused = ({ status, stderr, dispatch }, expected, args) => {
+  assert.equal(status, 64, `${JSON.stringify(args)}: ${stderr}`);
+  assert.match(stderr, expected);
+  assert.equal(dispatch, undefined);
+};
+const withCargo = (script, run) => {
+  const cargo = join(bin, "cargo");
+  writeFileSync(cargo, `#!/bin/bash\nbuilds() { [ "\${!#}" = --no-run ]; }\n${script}`);
+  chmodSync(cargo, 0o755);
+  try {
+    return run();
+  } finally {
+    rmSync(cargo);
+  }
+};
+
 const FIX = { "src/limit.txt": "200\n", "test.sh": 'echo "limit $(cat src/limit.txt)"; [ "$(cat src/limit.txt)" = 200 ]\n' };
 
 test("a test that passes with the fix and fails without it is proven, whether the fix is committed or not", notWindows, () => {
@@ -99,10 +115,7 @@ test("a test that passes with the fix and fails without it is proven, whether th
 test("a revert that changes no line is refused before anything is sent", notWindows, () => {
   fresh(FIX);
   for (const paths of [["src/unrelated.txt"], ["src/no-such-file"], ["src/limit.txt", "src/unrelated.txt"], ["src/*.txt"]]) {
-    const { status, stderr, dispatch } = agentRun(...paths.flatMap((path) => ["--fail-on-revert", path]), "--", ...TEST_COMMAND);
-    assert.equal(status, 64, stderr);
-    assert.match(stderr, /would revert no line.*Nothing was sent/);
-    assert.equal(dispatch, undefined);
+    refused(agentRun(...paths.flatMap((path) => ["--fail-on-revert", path]), "--", ...TEST_COMMAND), /would revert no line.*Nothing was sent/, paths);
   }
   fresh({});
   chmodSync(join(repo, "src/limit.txt"), 0o755);
@@ -129,10 +142,7 @@ test("arguments with spaces and quotes reach both runs unchanged", notWindows, (
 test("--fail-on-revert refuses --local, --artifact and paths outside the repository", notWindows, () => {
   fresh(FIX);
   for (const args of [["--local", "--fail-on-revert", "src"], ["--artifact", "src/limit.txt", "--fail-on-revert", "src"], ["--host", "mini9", "--fail-on-revert", "src", "--artifact", "out"], ...["", ".", "./", "/etc", "../x", "src/../.."].map((path) => ["--fail-on-revert", path]), ["--fail-on-revert"]]) {
-    const { status, stderr, dispatch } = agentRun(...args, "--", "true");
-    assert.equal(status, 64, `${JSON.stringify(args)}: ${stderr}`);
-    assert.match(stderr, /--fail-on-revert/);
-    assert.equal(dispatch, undefined);
+    refused(agentRun(...args, "--", "true"), /--fail-on-revert/, args);
   }
 });
 
@@ -171,42 +181,36 @@ test("a command that fails with the fix, or doesn't run to its end without it, p
 });
 
 test("cargo test is proof only when the code without the fix still builds, whatever it prints", notWindows, () => {
-  const cargo = join(bin, "cargo");
   const calls = join(scratch, "cargo.log");
-  const run = (builds, ...command) => {
-    writeFileSync(cargo, `#!/bin/bash\necho "$*" >> "${calls}"\necho "error: could not compile, says the test"\n[ "$(cat src/limit.txt)" = 200 ] && exit 0\n[ "\${!#}" = --no-run ] && exit ${builds ? 0 : 101}\nexit 101\n`);
-    chmodSync(cargo, 0o755);
-    rmSync(calls, { force: true });
-    fresh(FIX);
-    const { status, said } = agentRun("--fail-on-revert", "src", "--", ...command);
-    return { status, said, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
-  };
-  try {
-    const proven = run(true, "env", "A=b", "cargo", "+nightly", "test", "-p", "demo", "--lib", "limit", "--", "--exact");
-    assert.equal(proven.status, 0, proven.said);
-    assert.match(proven.said, /: PROVEN: .*\(exit 101\)/);
-    assert.deepEqual(proven.calls, ["+nightly test -p demo --lib limit -- --exact", "+nightly test -p demo --lib limit --no-run", "+nightly test -p demo --lib limit -- --exact"]);
-    const broken = run(false, "env", "--", "cargo", "t", "--test", "limit");
-    assert.equal(broken.status, 1, broken.said);
-    assert.match(broken.said, /NOT PROVEN: without the fix the code doesn't build/);
-    assert.deepEqual(broken.calls, ["t --test limit", "t --test limit --no-run"]);
-    for (const command of [["cargo", "test", "limit"], ["cargo", "test", "--doc"], ["cargo", "test", "limit", "--", "--lib"]]) {
-      const doctests = run(true, ...command);
-      assert.equal(doctests.status, 1, doctests.said);
-      assert.match(doctests.said, /NOT PROVEN: this cargo test also runs doctests/);
-      assert.deepEqual(doctests.calls, []);
-    }
-    const shifted = run(true, "bash", "-c", 'shift; "$@"', "bash", "--lib", "cargo", "test");
-    assert.match(shifted.said, /NOT PROVEN: exit 101 is also how cargo reports code that doesn't build/);
-    assert.deepEqual(shifted.calls, ["test", "test"], "a wrapped cargo test gets no build of its own");
-    const named = run(true, ...TEST_COMMAND, "--", "cargo", "test");
-    assert.equal(named.status, 0, named.said);
-    assert.match(named.said, /: PROVEN: .*\(exit 1\)/);
-    const wrapped = run(true, "bash", "-c", "cargo test limit");
-    assert.match(wrapped.said, /NOT PROVEN: exit 101 is also how cargo reports code that doesn't build/);
-  } finally {
-    rmSync(cargo);
+  const run = (builds, ...command) =>
+    withCargo(`echo "$*" >> "${calls}"\necho "error: could not compile, says the test"\n[ "$(cat src/limit.txt)" = 200 ] && exit 0\nbuilds "$@" && exit ${builds ? 0 : 101}\nexit 101\n`, () => {
+      rmSync(calls, { force: true });
+      fresh(FIX);
+      const { status, said } = agentRun("--fail-on-revert", "src", "--", ...command);
+      return { status, said, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
+    });
+  const proven = run(true, "env", "A=b", "cargo", "+nightly", "test", "-p", "demo", "--lib", "limit", "--", "--exact");
+  assert.equal(proven.status, 0, proven.said);
+  assert.match(proven.said, /: PROVEN: .*\(exit 101\)/);
+  assert.deepEqual(proven.calls, ["+nightly test -p demo --lib limit -- --exact", "+nightly test -p demo --lib limit --no-run", "+nightly test -p demo --lib limit -- --exact"]);
+  const broken = run(false, "env", "--", "cargo", "t", "--test", "limit");
+  assert.equal(broken.status, 1, broken.said);
+  assert.match(broken.said, /NOT PROVEN: without the fix the code doesn't build/);
+  assert.deepEqual(broken.calls, ["t --test limit", "t --test limit --no-run"]);
+  for (const command of [["cargo", "test", "limit"], ["cargo", "test", "--doc"], ["cargo", "test", "limit", "--", "--lib"]]) {
+    const doctests = run(true, ...command);
+    assert.equal(doctests.status, 1, doctests.said);
+    assert.match(doctests.said, /NOT PROVEN: this cargo test also runs doctests/);
+    assert.deepEqual(doctests.calls, []);
   }
+  const shifted = run(true, "bash", "-c", 'shift; "$@"', "bash", "--lib", "cargo", "test");
+  assert.match(shifted.said, /NOT PROVEN: exit 101 is also how cargo reports code that doesn't build/);
+  assert.deepEqual(shifted.calls, ["test", "test"], "a wrapped cargo test gets no build of its own");
+  const named = run(true, ...TEST_COMMAND, "--", "cargo", "test");
+  assert.equal(named.status, 0, named.said);
+  assert.match(named.said, /: PROVEN: .*\(exit 1\)/);
+  const wrapped = run(true, "bash", "-c", "cargo test limit");
+  assert.match(wrapped.said, /NOT PROVEN: exit 101 is also how cargo reports code that doesn't build/);
 });
 
 test("deleted and binary files are reverted, and neither run sees the check's own files", notWindows, () => {
@@ -232,10 +236,7 @@ test("deleted and binary files are reverted, and neither run sees the check's ow
 test("check.sh is refused, since a failed build inside it looks like a failed test", notWindows, () => {
   fresh(FIX);
   for (const command of [["scripts/check/check.sh", "test"], ["bash", "-c", "cd scripts/check && ./check.sh --crates state test"]]) {
-    const { status, stderr, dispatch } = agentRun("--fail-on-revert", "src", "--", ...command);
-    assert.equal(status, 64, stderr);
-    assert.match(stderr, /give it the cargo test command itself/);
-    assert.equal(dispatch, undefined);
+    refused(agentRun("--fail-on-revert", "src", "--", ...command), /give it the cargo test command itself/);
   }
 });
 
@@ -295,16 +296,6 @@ const stopsWhatItStarted = (check) =>
     check();
     assert.ok(ended(readFileSync(left, "utf8").trim()), "what the command started is still running");
   });
-const withCargo = (script, run) => {
-  const cargo = join(bin, "cargo");
-  writeFileSync(cargo, `#!/bin/bash\nbuilds() { [ "\${!#}" = --no-run ]; }\n${script}`);
-  chmodSync(cargo, 0o755);
-  try {
-    run();
-  } finally {
-    rmSync(cargo);
-  }
-};
 
 test("a mutant that hangs is stopped with what it started, and the next one still runs", notWindows, () => {
   const hangs = "== hangs\nsrc/limit.txt\n-high\n+stop\n== low limit\nsrc/limit.txt\n-10\n+11\n";
@@ -365,26 +356,21 @@ test("a mutants file named from a subfolder is the one beside you", notWindows, 
 });
 
 test("with cargo test, a mutant has to build, and the tests that caught it are named", notWindows, () => {
-  const cargo = join(bin, "cargo");
-  writeFileSync(cargo, `#!/bin/bash
-grep -q broken src/limit.txt && [ "\${!#}" = --no-run ] && exit 101
-[ "\${!#}" = --no-run ] && exit 0
+  const script = `grep -q broken src/limit.txt && builds "$@" && exit 101
+builds "$@" && exit 0
 grep -q 200 src/limit.txt && exit 0
 for name in a b c d e; do echo "test limits::$name ... FAILED"; done
 echo "test limits::f ... ok"
 exit 101
-`);
-  chmodSync(cargo, 0o755);
-  try {
+`;
+  withCargo(script, () => {
     fresh(LIMITS);
     const { status, said } = withMutants("== high limit\nsrc/limit.txt\n-200\n+20\n== doesn't compile\nsrc/limit.txt\n-low\n+broken\n", "--", "cargo", "test", "--lib", "--", "--exact");
     assert.equal(status, 1, said);
     assert.match(said, /mutants: caught: high limit \(\d+ s\) by limits::a, limits::b, limits::c and 2 more\nmutants: DOESN'T BUILD: doesn't compile/);
     const doctests = withMutants("== high limit\nsrc/limit.txt\n-200\n+20\n", "--", "cargo", "test");
     assert.match(doctests.said, /NOT PROVEN: this cargo test also runs doctests/);
-  } finally {
-    rmSync(cargo);
-  }
+  });
 });
 
 test("mutants that can't be applied are refused before anything is sent", notWindows, () => {
@@ -406,16 +392,10 @@ test("mutants that can't be applied are refused before anything is sent", notWin
     ["== x\n../outside\n-10\n+11\n", /--mutants: .*Nothing was sent/],
   ];
   for (const [text, expected] of refusals) {
-    const { status, stderr, dispatch } = withMutants(text, "--", ...TEST_COMMAND);
-    assert.equal(status, 64, `${JSON.stringify(text)}: ${stderr}`);
-    assert.match(stderr, expected);
-    assert.equal(dispatch, undefined);
+    refused(withMutants(text, "--", ...TEST_COMMAND), expected, text);
   }
   for (const args of [["--local"], ["--artifact", "out"], ["--fail-on-revert", "src"], ["--mutants", mutantsFile]]) {
-    const { status, stderr, dispatch } = withMutants("== x\nsrc/limit.txt\n-10\n+11\n", ...args, "--", "true");
-    assert.equal(status, 64, `${args}: ${stderr}`);
-    assert.match(stderr, /--mutants/);
-    assert.equal(dispatch, undefined);
+    refused(withMutants("== x\nsrc/limit.txt\n-10\n+11\n", ...args, "--", "true"), /--mutants/, args);
   }
   assert.match(withMutants("== x\nsrc/limit.txt\n-10\n+11\n", "--", "scripts/check/check.sh", "test").stderr, /--mutants can't tell a failing test/);
   assert.match(agentRun("--mutants", join(scratch, "absent"), "--", "true").stderr, /takes one readable file/);
@@ -488,7 +468,7 @@ test("--repeat without --compare passes only when no run failed", notWindows, ()
 
 test("--repeat refuses what it can't do before anything is sent", notWindows, () => {
   fresh(FIX);
-  const refused = [
+  const refusals = [
     [["--at-once", "4"], /belong to --repeat/],
     [["--compare", "src"], /belong to --repeat/],
     [["--repeat", "0"], /whole number from 1 to 5000/],
@@ -498,12 +478,7 @@ test("--repeat refuses what it can't do before anything is sent", notWindows, ()
     [["--repeat", "5", "--compare", "../x"], /--compare takes a path inside the repository/],
     [["--repeat", "5", "--compare", "src/unrelated.txt"], /--compare src\/unrelated\.txt would revert no line/],
   ];
-  for (const [args, expected] of refused) {
-    const { status, stderr, dispatch } = agentRun(...args, "--", ...TEST_COMMAND);
-    assert.equal(status, 64, `${args}: ${stderr}`);
-    assert.match(stderr, expected);
-    assert.equal(dispatch, undefined);
-  }
+  for (const [args, expected] of refusals) refused(agentRun(...args, "--", ...TEST_COMMAND), expected, args);
   const wrapped = agentRun("--repeat", "5", "--", "scripts/check/check.sh", "test");
   assert.match(wrapped.stderr, /give it the cargo test command itself/);
 });

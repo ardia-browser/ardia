@@ -12,6 +12,11 @@ DEV_PACKAGES = SCRIPT.parents[2] / "ci/linux-dev-packages.sh"
 DPKG = shutil.which("dpkg-query") and shutil.which("dpkg")
 
 
+def executable(path, body):
+    path.write_text(body)
+    path.chmod(0o755)
+
+
 class AptInstallTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -22,8 +27,7 @@ class AptInstallTests(unittest.TestCase):
         self.eatmydata = self.root / "eatmydata"
         self.script = self.root / SCRIPT.name
         self.script.write_text(SCRIPT.read_text().replace("/usr/bin/eatmydata", str(self.eatmydata)))
-        sudo = self.root / "sudo"
-        sudo.write_text('''#!/usr/bin/env bash
+        executable(self.root / "sudo", '''#!/usr/bin/env bash
 set -eu
 echo "$*" >> "$CALLS"
 case " $* " in
@@ -42,16 +46,9 @@ case " $* " in
     exit "${INSTALL_RC:-0}" ;;
 esac
 ''')
-        sudo.chmod(0o755)
-        find = self.root / "find"
-        find.write_text(f'#!/bin/sh\nset -e\ncase "$1" in "{self.cache}/debs") head -c 200000 /dev/zero ;; esac\nexec {shutil.which("find")} "$@"\n')
-        find.chmod(0o755)
-        query = self.root / "dpkg-query"
-        query.write_text('#!/bin/sh\necho "${PACKAGE_STATUS:-installed} arm64"\n')
-        query.chmod(0o755)
-        dpkg = self.root / "dpkg"
-        dpkg.write_text("#!/bin/sh\necho arm64\n")
-        dpkg.chmod(0o755)
+        executable(self.root / "find", f'#!/bin/sh\nset -e\ncase "$1" in "{self.cache}/debs") head -c 200000 /dev/zero ;; esac\nexec {shutil.which("find")} "$@"\n')
+        executable(self.root / "dpkg-query", '#!/bin/sh\necho "${PACKAGE_STATUS:-installed} arm64"\n')
+        executable(self.root / "dpkg", "#!/bin/sh\necho arm64\n")
 
     def install(self, *packages, status=0, **options):
         self.log.write_text("")
@@ -83,8 +80,7 @@ esac
         self.assertNotIn("--path-exclude", self.install("tool", ARDIA_APT_EATMYDATA="1", ARDIA_APT_NO_DOCS="0"))
 
     def test_sudo_wraps_apt_and_interrupted_dpkg_only_when_opted_in(self):
-        self.eatmydata.write_text("#!/bin/sh\nexit 99\n")
-        self.eatmydata.chmod(0o755)
+        executable(self.eatmydata, "#!/bin/sh\nexit 99\n")
         default = self.install("tool")
         self.assertNotIn("eatmydata", default)
         self.assertNotIn("--path-exclude", default)
@@ -175,7 +171,7 @@ esac
         timeout_log = self.root / "timeouts"
         counter = self.root / "timeout-count"
         timeout_bin = self.root / "timeout"
-        timeout_bin.write_text('''#!/usr/bin/env bash
+        executable(timeout_bin, '''#!/usr/bin/env bash
 set -eu
 duration="$1"
 shift
@@ -189,7 +185,6 @@ if [ "$n" -le "${FAIL_TIMEOUTS:-0}" ]; then
 fi
 exec "$@"
 ''')
-        timeout_bin.chmod(0o755)
         timeout_log.write_text("")
         counter.write_text("0")
         calls = self.install(
@@ -219,7 +214,7 @@ exec "$@"
             with self.subTest(bad=bad):
                 calls = self.install("tool", status=2, ARDIA_APT_TIMEOUT_SECONDS=bad)
                 self.assertEqual(calls, "")
-        timeout_bin.write_text('''#!/usr/bin/env bash
+        executable(timeout_bin, '''#!/usr/bin/env bash
 set -eu
 duration="$1"
 shift
@@ -230,7 +225,6 @@ case " $* " in
 esac
 exec "$@"
 ''')
-        timeout_bin.chmod(0o755)
         timeout_log.write_text("")
         self.install(
             "tool",
@@ -247,14 +241,6 @@ exec "$@"
     def test_fallback_reuses_only_verified_needed_debs_and_drops_corrupt_or_extra(self):
         self.install("tool", "extra")
         (self.cache / "debs/extra.deb").write_text("unused")
-        manifest = subprocess.run(
-            ["sha256sum", "./extra.deb", "./lib.deb", "./tool.deb"],
-            cwd=self.cache / "debs",
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-        (self.cache / "manifest").write_text(manifest)
         (self.cache / "debs/tool.deb").write_text("reused-package")
         manifest = subprocess.run(
             ["sha256sum", "./extra.deb", "./lib.deb", "./tool.deb"],
@@ -264,15 +250,13 @@ exec "$@"
             text=True,
         ).stdout
         (self.cache / "manifest").write_text(manifest)
-        apt_get = self.root / "apt-get"
-        apt_get.write_text('''#!/usr/bin/env bash
+        executable(self.root / "apt-get", '''#!/usr/bin/env bash
 set -eu
 if [[ " $* " == *" --print-uris "* ]]; then
   echo "'http://example/tool.deb' tool.deb 123 SHA256:abc"
   echo "'http://example/lib.deb' lib.deb 456 SHA256:def"
 fi
 ''')
-        apt_get.chmod(0o755)
         seen = self.root / "seeded"
         sudo = self.root / "sudo"
         sudo.write_text(sudo.read_text().replace(
@@ -309,9 +293,7 @@ class InstalledTests(unittest.TestCase):
         self.native = subprocess.run(["dpkg", "--print-architecture"], check=True, capture_output=True, text=True).stdout.strip()
         self.foreign = "arm64" if self.native == "amd64" else "amd64"
         (self.root / "arch").write_text(f"{self.native}\n{self.foreign}\n")
-        sudo = self.root / "sudo"
-        sudo.write_text('#!/bin/sh\ncase " $* " in *" install "*) touch "$DEBS/tool.deb" ;; esac\n')
-        sudo.chmod(0o755)
+        executable(self.root / "sudo", '#!/bin/sh\ncase " $* " in *" install "*) touch "$DEBS/tool.deb" ;; esac\n')
 
     def run_with(self, copies, script, *args):
         (self.root / "status").write_text("".join(

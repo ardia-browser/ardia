@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -136,6 +136,17 @@ export function fixture(t) {
   setPrs(pr(7));
   setRuns({ id: 900, name: "Maintenance", path: ".github/workflows/maintenance.yml", display_title: "agent-check x", status: "completed", conclusion: "success", event: "workflow_dispatch", head_branch: "main", html_url: "https://example.invalid/runs/900" });
   return { env, dir, setPrs, setPrsIn, setPartialAnswer, setRuns, run, calls };
+}
+
+export async function holdLock(t, lock) {
+  const holder = spawn("python3", ["-c", "import fcntl, sys, time; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(60)", lock], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => holder.kill("SIGKILL"));
+  await new Promise((resolve) => holder.stdout.once("data", resolve));
+}
+
+export function watchRun(env, id) {
+  const reader = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "60"], { env, stdio: "ignore" });
+  return { reader, exited: new Promise((resolve) => reader.on("exit", resolve)) };
 }
 
 export async function until(check, ms, what) {

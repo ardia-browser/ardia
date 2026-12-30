@@ -233,6 +233,32 @@ function script(path, body) {
   return path;
 }
 
+function installedApp(dir, launcher = fakeApp(), { name = "chrome", mode = 0o755 } = {}) {
+  const runtime = join(dir, "app/lib/ardia");
+  mkdirSync(runtime, { recursive: true });
+  writeFileSync(join(runtime, "libardia_app.so"), "so");
+  writeFileSync(join(runtime, name), launcher, "utf8");
+  chmodSync(join(runtime, name), mode);
+  return join(dir, "app");
+}
+
+function fakeDebugger(dir, body) {
+  const launcher = join(dir, "chrome");
+  writeFileSync(launcher, "#!/bin/sh\n");
+  const gdb = join(dir, "gdb");
+  writeFileSync(gdb, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  return { launch: { launcher, args: [], env: process.env, cwd: dir, xvfb: false }, gdb };
+}
+
+function frame(paint) {
+  const pixels = Buffer.alloc(OUTPUT.width * OUTPUT.height * 3, 30);
+  const fill = (rect, colour) => {
+    for (let y = rect.y; y < rect.y + rect.height; y += 1) for (let x = rect.x; x < rect.x + rect.width; x += 1) pixels.set(colour, (y * OUTPUT.width + x) * 3);
+  };
+  paint(fill);
+  return { ...OUTPUT, pixels };
+}
+
 function fakeSway(dir, { globals = ["wl_seat", "zwlr_virtual_pointer_manager_v1"] } = {}) {
   return script(join(dir, "sway"), `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
@@ -569,9 +595,6 @@ writeFileSync(args.at(-1), Buffer.concat([Buffer.from("P6\\n" + width + " " + he
 }
 
 function waylandApp(dir, procRoot, { strayLibrary = false, loadsAt = PAGE_RECT } = {}) {
-  const runtime = join(dir, "app/lib/ardia");
-  mkdirSync(runtime, { recursive: true });
-  writeFileSync(join(runtime, "libardia_app.so"), "so");
   const app = fakeApp()
     .replace(
       "const tabs = [];",
@@ -621,9 +644,7 @@ const tabs = [];`,
             writeFileSync(${JSON.stringify(join(dir, "page-origin"))}, origin);
             http.get(origin + "/event?type=ready&width=${loadsAt.width}&height=${loadsAt.height}&scale=1&seq=0");`,
     );
-  writeFileSync(join(runtime, "chrome"), app, "utf8");
-  chmodSync(join(runtime, "chrome"), 0o755);
-  return runtime;
+  return join(installedApp(dir, app), "lib/ardia");
 }
 
 function deafChromeOptions(dir) {
@@ -646,6 +667,17 @@ function withEnv(t, values) {
   });
 }
 
+async function passingWaylandSmoke(t, tools = () => ({}), { loadsAt, ...options } = {}) {
+  const dir = makeTempDir(t);
+  const out = join(dir, "out");
+  const procRoot = join(dir, "proc");
+  const runtime = waylandApp(dir, procRoot, { loadsAt });
+  writeFileSync(join(runtime, "libwayland-client.so.0"), "so");
+  const res = await runSmoke({ ...waylandOptions(dir, out, procRoot, tools(dir)), ...options });
+  assert.equal(res.ok, true, res.results.join("\n"));
+  return { dir, out, runtime, res };
+}
+
 async function failingWaylandSmoke(t, tools, pattern, { strayLibrary = false } = {}) {
   const dir = makeTempDir(t);
   const out = join(dir, "out");
@@ -660,4 +692,4 @@ async function failingWaylandSmoke(t, tools, pattern, { strayLibrary = false } =
   return { dir, out, results };
 }
 
-export { wtypeKeycodes, WTYPE_MODIFIER_KEYS, swayTree, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, deafChromeOptions, toolClock, bouncedClock };
+export { wtypeKeycodes, WTYPE_MODIFIER_KEYS, swayTree, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, installedApp, fakeDebugger, frame, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, passingWaylandSmoke, failingWaylandSmoke, deafChromeOptions, toolClock, bouncedClock };

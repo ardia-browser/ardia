@@ -104,6 +104,8 @@ done
 printf '%s' "$STUB_RELEASE" | jq -r "$query"
 `;
 
+const unreadable = "#!/usr/bin/env bash\necho \"$0: read error\" >&2\nexit 1\n";
+
 const hermeticGit = (work) => ({
   ...gitIdentity,
   GIT_CONFIG_GLOBAL: SCRATCH_GIT_CONFIG,
@@ -162,55 +164,65 @@ const assetsFor = (version, arm, intel) => [
   [`Ardia-${version}.zip`, `sha256:${"9".repeat(64)}`],
 ];
 
-test("a release with only the Apple Silicon DMG keeps the arm-only cask and moves its version and sha256", (t) => {
-  const work = tapWith(t, { [casks.nightly.path]: armCask("nightly", nightly, armSum) });
-  const result = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum) });
-  assert.equal(result.status, 0, result.output);
-  assert.equal(caskOf(work, casks.nightly.path), armCask("nightly", nextNightly, newArmSum));
-  assert.equal(commitsOf(work), 2);
-  assert.match(result.stdout, new RegExp(`PASS {2}\\S+ Casks/ardia@nightly\\.rb is ${nextNightly.replaceAll(".", "\\.")} \\(sha256 ${newArmSum}\\)`));
-});
+const nightlyPath = casks.nightly.path;
+const armNightly = armCask("nightly", nightly, armSum);
+const dualNightly = dualCask("nightly", nightly, armSum, intelSum);
+const nextArm = armCask("nightly", nextNightly, newArmSum);
+const nextDual = dualCask("nightly", nextNightly, newArmSum, newIntelSum);
+const armAssets = assetsFor(nextNightly, newArmSum);
+const dualAssets = assetsFor(nextNightly, newArmSum, newIntelSum);
+const armDmg = `Ardia-${nextNightly}.dmg`;
+const intelDmg = `Ardia-${nextNightly}-x86_64.dmg`;
+const multilineArch = dualNightly.replace('  arch intel: "-x86_64"\n', '  arch arm:   "",\n       intel: "-x86_64"\n');
 
-test("a release with Ardia-<version>-x86_64.dmg turns the arm-only cask into the two-architecture one", (t) => {
-  const work = tapWith(t, { [casks.nightly.path]: armCask("nightly", "0.2.51-nightly.3", "3".repeat(64)) });
-  const result = run(work, nightly, { assets: assetsFor(nightly, armSum, intelSum) });
-  assert.equal(result.status, 0, result.output);
-  const cask = caskOf(work, casks.nightly.path);
-  assert.equal(cask, dualCask("nightly", nightly, armSum, intelSum));
-  assert.doesNotMatch(cask, /depends_on arch:/);
-  assert.match(result.stdout, /^\+ {2}arch intel: "-x86_64"$/m);
-  assert.match(result.stdout, /^- {2}depends_on arch: :arm64$/m);
-  assert.match(result.stdout, new RegExp(`Intel sha256 ${intelSum}\\)$`, "m"));
-});
+for (const [title, cask, assets, expected, outputs = []] of [
+  ["a release with only the Apple Silicon DMG keeps the arm-only cask and moves its version and sha256", armNightly, armAssets, nextArm, [new RegExp(`PASS {2}\\S+ Casks/ardia@nightly\\.rb is ${nextNightly.replaceAll(".", "\\.")} \\(sha256 ${newArmSum}\\)`)]],
+  ["a release with Ardia-<version>-x86_64.dmg turns the arm-only cask into the two-architecture one", armNightly, dualAssets, nextDual, [/^\+ {2}arch intel: "-x86_64"$/m, /^- {2}depends_on arch: :arm64$/m, new RegExp(`Intel sha256 ${newIntelSum}\\)$`, "m")]],
+  ["a newer dual-architecture release rewrites both digests in the two-architecture cask", dualNightly, dualAssets, nextDual],
+  ["a cask hand-written with arch arm: \"\" is rewritten in the brew style form", dualNightly.replace('  arch intel: "-x86_64"', '  arch arm: "", intel: "-x86_64"'), dualAssets, nextDual],
+  ["an arch stanza written over several lines is replaced whole by the two-architecture one", multilineArch, dualAssets, nextDual],
+  ["an arch stanza written over several lines is removed whole by an arm-only release", multilineArch, armAssets, nextArm],
+  ["a release that skipped Intel turns the two-architecture cask back into the arm-only one", dualNightly, armAssets, nextArm],
+]) {
+  test(`${title}, and a rerun pushes nothing`, (t) => {
+    const work = tapWith(t, { [nightlyPath]: cask });
+    const result = run(work, nextNightly, { assets });
+    assert.equal(result.status, 0, result.output);
+    assert.equal(caskOf(work, nightlyPath), expected);
+    for (const output of outputs) assert.match(result.stdout, output);
+    const again = run(work, nextNightly, { assets });
+    assert.equal(again.status, 0, again.output);
+    assert.match(again.stdout, /PASS {2}\S+ Casks\/ardia@nightly\.rb is already 0\.2\.51-nightly\.5/);
+    assert.equal(caskOf(work, nightlyPath), expected);
+    assert.equal(commitsOf(work), 2);
+  });
+}
 
-test("rerunning the same dual-architecture release changes nothing and pushes nothing", (t) => {
-  const work = tapWith(t, { [casks.nightly.path]: armCask("nightly", "0.2.51-nightly.3", "3".repeat(64)) });
-  const assets = assetsFor(nightly, armSum, intelSum);
-  assert.equal(run(work, nightly, { assets }).status, 0);
-  const once = caskOf(work, casks.nightly.path);
-  assert.equal(once, dualCask("nightly", nightly, armSum, intelSum));
-  const again = run(work, nightly, { assets });
-  assert.equal(again.status, 0, again.output);
-  assert.match(again.stdout, /PASS {2}\S+ Casks\/ardia@nightly\.rb is already 0\.2\.51-nightly\.4/);
-  assert.equal(caskOf(work, casks.nightly.path), once);
-  assert.equal(commitsOf(work), 2);
-});
-
-test("a newer dual-architecture release rewrites both digests in the two-architecture cask", (t) => {
-  const work = tapWith(t, { [casks.nightly.path]: dualCask("nightly", nightly, armSum, intelSum) });
-  const result = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum, newIntelSum) });
-  assert.equal(result.status, 0, result.output);
-  assert.equal(caskOf(work, casks.nightly.path), dualCask("nightly", nextNightly, newArmSum, newIntelSum));
-  assert.equal(commitsOf(work), 2);
-});
-
-test("a cask hand-written with arch arm: \"\" is rewritten in the brew style form", (t) => {
-  const handWritten = dualCask("nightly", nightly, armSum, intelSum).replace('  arch intel: "-x86_64"', '  arch arm: "", intel: "-x86_64"');
-  const work = tapWith(t, { [casks.nightly.path]: handWritten });
-  const result = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum, newIntelSum) });
-  assert.equal(result.status, 0, result.output);
-  assert.equal(caskOf(work, casks.nightly.path), dualCask("nightly", nextNightly, newArmSum, newIntelSum));
-});
+for (const [title, options, error] of [
+  ["a digest that isn't hex", { assets: assetsFor(nextNightly, "not-a-digest") }, /error: Ardia-0\.2\.51-nightly\.5\.dmg's sha256 on v0\.2\.51-nightly\.5's release isn't 64 hex digits/],
+  ["an uppercase Intel digest", { assets: assetsFor(nextNightly, newArmSum, "A".repeat(64)) }, /error: Ardia-0\.2\.51-nightly\.5-x86_64\.dmg's sha256 on v0\.2\.51-nightly\.5's release isn't 64 hex digits/],
+  ["a short Intel digest", { assets: assetsFor(nextNightly, newArmSum, "2".repeat(63)) }, /error: Ardia-0\.2\.51-nightly\.5-x86_64\.dmg's sha256 on v0\.2\.51-nightly\.5's release isn't 64 hex digits/],
+  ["a release without its Apple Silicon DMG", { assets: [[intelDmg, `sha256:${newIntelSum}`]] }, /error: v0\.2\.51-nightly\.5's release has no Ardia-0\.2\.51-nightly\.5\.dmg yet: publish it first/],
+  ["an Apple Silicon DMG GitHub lists without a digest yet", { assets: [[armDmg, null]] }, /error: GitHub lists Ardia-0\.2\.51-nightly\.5\.dmg on v0\.2\.51-nightly\.5 without a sha256 digest yet/],
+  ["an Intel DMG GitHub lists without a digest yet", { assets: [[armDmg, `sha256:${newArmSum}`], [intelDmg, null]], arch: "x86_64", dist: { [intelDmg]: "intel" } }, /error: GitHub lists Ardia-0\.2\.51-nightly\.5-x86_64\.dmg on v0\.2\.51-nightly\.5 without a sha256 digest yet/],
+  ["an Intel publish whose DMG isn't on the release", { assets: armAssets, arch: "x86_64" }, /error: v0\.2\.51-nightly\.5's release has no Ardia-0\.2\.51-nightly\.5-x86_64\.dmg, which the Intel publish uploads first/],
+  ["a local DMG that isn't the published one", { assets: dualAssets, dist: { [intelDmg]: "other" } }, /error: the published Ardia-0\.2\.51-nightly\.5-x86_64\.dmg \(2{64}\) isn't \S+ \([0-9a-f]{64}\)/],
+  ["a local DMG that can't be hashed", { assets: armAssets, dist: { [armDmg]: "arm" }, stubs: { sha256sum: unreadable, shasum: unreadable } }, /error: couldn't hash \S+\/dist\/Ardia-0\.2\.51-nightly\.5\.dmg/],
+  ["a gh failure other than a missing release", { assets: armAssets, env: { STUB_GH_ERROR: "HTTP 403: API rate limit exceeded" } }, /^(?![^]*publish it first)[^]*error: couldn't read v0\.2\.51-nightly\.5's release on ardia-browser\/ardia: HTTP 403: API rate limit exceeded/],
+  ["a version older than the cask's", { cask: dualCask("nightly", "0.2.51-nightly.6", armSum, intelSum), assets: dualAssets }, /error: \S+ Casks\/ardia@nightly\.rb is at 0\.2\.51-nightly\.6, newer than 0\.2\.51-nightly\.5/],
+  ["a cask laid out some other way", { cask: armNightly.replace("  depends_on macos: :sonoma\n", "").replace("  depends_on arch: :arm64\n", ""), assets: armAssets }, /error: \S+ Casks\/ardia@nightly\.rb isn't laid out as expected: depends_on arch lines \(got 0, expected 1\)/],
+]) {
+  test(`${title} stops the update without touching the tap`, (t) => {
+    const { cask = armNightly, stubs = {}, ...rest } = options;
+    const work = tapWith(t, { [nightlyPath]: cask });
+    for (const [tool, text] of Object.entries(stubs)) writeFileSync(join(work, "bin", tool), text, { mode: 0o755 });
+    const result = run(work, nextNightly, rest);
+    assert.notEqual(result.status, 0, result.output);
+    assert.match(result.stderr, error);
+    assert.equal(caskOf(work, nightlyPath), cask);
+    assert.equal(commitsOf(work), 1);
+  });
+}
 
 test("options after the DMG url, on its line or the next ones, survive both directions", (t) => {
   const layouts = {
@@ -218,140 +230,54 @@ test("options after the DMG url, on its line or the next ones, survive both dire
     "next lines": (text) => text.replace(/(\/Ardia-#\{version\}(?:#\{arch\})?\.dmg")\n/, '$1,\n      verified: "github.com/ardia-browser/ardia/"\n'),
   };
   for (const [layout, withOptions] of Object.entries(layouts)) {
-    const work = tapWith(t, { [casks.nightly.path]: withOptions(armCask("nightly", nightly, armSum)) });
-    const dual = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum, newIntelSum) });
+    const work = tapWith(t, { [nightlyPath]: withOptions(armNightly) });
+    const dual = run(work, nextNightly, { assets: dualAssets });
     assert.equal(dual.status, 0, `${layout}: ${dual.output}`);
-    assert.equal(caskOf(work, casks.nightly.path), withOptions(dualCask("nightly", nextNightly, newArmSum, newIntelSum)), layout);
+    assert.equal(caskOf(work, nightlyPath), withOptions(nextDual), layout);
     const back = run(work, "0.2.51-nightly.6", { assets: assetsFor("0.2.51-nightly.6", armSum) });
     assert.equal(back.status, 0, `${layout}: ${back.output}`);
-    assert.equal(caskOf(work, casks.nightly.path), withOptions(armCask("nightly", "0.2.51-nightly.6", armSum)), layout);
+    assert.equal(caskOf(work, nightlyPath), withOptions(armCask("nightly", "0.2.51-nightly.6", armSum)), layout);
   }
-});
-
-test("an arch stanza written over several lines is replaced whole, in both directions", (t) => {
-  const multiline = dualCask("nightly", nightly, armSum, intelSum).replace('  arch intel: "-x86_64"\n', '  arch arm:   "",\n       intel: "-x86_64"\n');
-  const toDual = tapWith(t, { [casks.nightly.path]: multiline });
-  const dual = run(toDual, nextNightly, { assets: assetsFor(nextNightly, newArmSum, newIntelSum) });
-  assert.equal(dual.status, 0, dual.output);
-  assert.equal(caskOf(toDual, casks.nightly.path), dualCask("nightly", nextNightly, newArmSum, newIntelSum));
-  const toArm = tapWith(t, { [casks.nightly.path]: multiline });
-  const arm = run(toArm, nextNightly, { assets: assetsFor(nextNightly, newArmSum) });
-  assert.equal(arm.status, 0, arm.output);
-  assert.equal(caskOf(toArm, casks.nightly.path), armCask("nightly", nextNightly, newArmSum));
-});
-
-test("a local DMG that can't be hashed stops instead of passing on the published digest alone", (t) => {
-  const original = armCask("nightly", nightly, armSum);
-  const work = tapWith(t, { [casks.nightly.path]: original });
-  for (const tool of ["sha256sum", "shasum"]) {
-    writeFileSync(join(work, "bin", tool), "#!/usr/bin/env bash\necho \"$0: read error\" >&2\nexit 1\n");
-    chmodSync(join(work, "bin", tool), 0o755);
-  }
-  const result = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum), dist: { [`Ardia-${nextNightly}.dmg`]: "arm" } });
-  assert.notEqual(result.status, 0, result.output);
-  assert.match(result.stderr, /error: couldn't hash \S+\/dist\/Ardia-0\.2\.51-nightly\.5\.dmg/);
-  assert.equal(caskOf(work, casks.nightly.path), original);
-});
-
-test("a release that skipped Intel turns the two-architecture cask back into the arm-only one", (t) => {
-  const work = tapWith(t, { [casks.nightly.path]: dualCask("nightly", nightly, armSum, intelSum) });
-  const result = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum) });
-  assert.equal(result.status, 0, result.output);
-  assert.equal(caskOf(work, casks.nightly.path), armCask("nightly", nextNightly, newArmSum));
 });
 
 test("a stable release with an Intel DMG writes the two-architecture ardia cask and leaves the nightly one alone", (t) => {
-  const nightlyCask = armCask("nightly", nightly, armSum);
-  const work = tapWith(t, { [casks.stable.path]: armCask("stable", "0.2.50", "4".repeat(64)), [casks.nightly.path]: nightlyCask });
+  const work = tapWith(t, { [casks.stable.path]: armCask("stable", "0.2.50", "4".repeat(64)), [nightlyPath]: armNightly });
   const result = run(work, "0.2.51", { assets: assetsFor("0.2.51", newArmSum, newIntelSum) });
   assert.equal(result.status, 0, result.output);
   assert.equal(caskOf(work, casks.stable.path), dualCask("stable", "0.2.51", newArmSum, newIntelSum));
-  assert.equal(caskOf(work, casks.nightly.path), nightlyCask);
+  assert.equal(caskOf(work, nightlyPath), armNightly);
 });
 
 test("an Intel DMG built locally but not yet published keeps the cask arm-only outside a dry run", (t) => {
-  const work = tapWith(t, { [casks.nightly.path]: armCask("nightly", nightly, armSum) });
-  const result = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum), dist: { [`Ardia-${nextNightly}-x86_64.dmg`]: "intel" } });
+  const work = tapWith(t, { [nightlyPath]: armNightly });
+  const result = run(work, nextNightly, { assets: armAssets, dist: { [intelDmg]: "intel" } });
   assert.equal(result.status, 0, result.output);
   assert.match(result.stdout, /note: Ardia-0\.2\.51-nightly\.5-x86_64\.dmg isn't on v0\.2\.51-nightly\.5's release yet/);
-  assert.equal(caskOf(work, casks.nightly.path), armCask("nightly", nextNightly, newArmSum));
+  assert.equal(caskOf(work, nightlyPath), nextArm);
 });
 
 test("a dry run before publishing shows the two-architecture diff from the local DMGs and pushes nothing", (t) => {
-  const original = armCask("nightly", nightly, armSum);
-  const work = tapWith(t, { [casks.nightly.path]: original });
-  const result = run(work, nextNightly, { args: ["--dry-run"], dist: { [`Ardia-${nextNightly}.dmg`]: "arm", [`Ardia-${nextNightly}-x86_64.dmg`]: "intel" } });
+  const work = tapWith(t, { [nightlyPath]: armNightly });
+  const result = run(work, nextNightly, { args: ["--dry-run"], dist: { [armDmg]: "arm", [intelDmg]: "intel" } });
   assert.equal(result.status, 0, result.output);
   assert.match(result.stdout, /^\+ {2}arch intel: "-x86_64"$/m);
   assert.match(result.stdout, /^\+ {9}intel: "[0-9a-f]{64}"$/m);
   assert.match(result.stdout, /dry run: \S+ not pushed/);
-  assert.equal(caskOf(work, casks.nightly.path), original);
+  assert.equal(caskOf(work, nightlyPath), armNightly);
   assert.equal(commitsOf(work), 1);
 });
 
-test("a digest that isn't 64 hex digits stops before the tap is cloned", (t) => {
-  for (const assets of [
-    assetsFor(nextNightly, "not-a-digest"),
-    assetsFor(nextNightly, newArmSum, "A".repeat(64)),
-    assetsFor(nextNightly, newArmSum, "2".repeat(63)),
-  ]) {
-    const original = armCask("nightly", nightly, armSum);
-    const work = tapWith(t, { [casks.nightly.path]: original });
-    const result = run(work, nextNightly, { assets });
-    assert.notEqual(result.status, 0, result.output);
-    assert.match(result.stderr, /error: Ardia-0\.2\.51-nightly\.5(-x86_64)?\.dmg's sha256 on v0\.2\.51-nightly\.5's release isn't 64 hex digits/);
-    assert.equal(caskOf(work, casks.nightly.path), original);
-  }
-});
-
-test("a release without its Apple Silicon DMG or its digest, or a local DMG that isn't the published one, stops without pushing", (t) => {
-  const original = armCask("nightly", nightly, armSum);
-  const missing = tapWith(t, { [casks.nightly.path]: original });
-  const noArm = run(missing, nextNightly, { assets: [[`Ardia-${nextNightly}-x86_64.dmg`, `sha256:${newIntelSum}`]] });
-  assert.notEqual(noArm.status, 0, noArm.output);
-  assert.match(noArm.stderr, /error: v0\.2\.51-nightly\.5's release has no Ardia-0\.2\.51-nightly\.5\.dmg yet: publish it first/);
-  assert.equal(caskOf(missing, casks.nightly.path), original);
-
-  const undigested = run(missing, nextNightly, { assets: [[`Ardia-${nextNightly}.dmg`, null]] });
-  assert.notEqual(undigested.status, 0, undigested.output);
-  assert.match(undigested.stderr, /error: GitHub lists Ardia-0\.2\.51-nightly\.5\.dmg on v0\.2\.51-nightly\.5 without a sha256 digest yet/);
-  assert.equal(caskOf(missing, casks.nightly.path), original);
-
-  const mismatched = tapWith(t, { [casks.nightly.path]: original });
-  const wrongIntel = run(mismatched, nextNightly, { assets: assetsFor(nextNightly, newArmSum, newIntelSum), dist: { [`Ardia-${nextNightly}-x86_64.dmg`]: "other" } });
-  assert.notEqual(wrongIntel.status, 0, wrongIntel.output);
-  assert.match(wrongIntel.stderr, /error: the published Ardia-0\.2\.51-nightly\.5-x86_64\.dmg \(2{64}\) isn't \S+ \([0-9a-f]{64}\)/);
-  assert.equal(caskOf(mismatched, casks.nightly.path), original);
-});
-
-test("a version older than the cask's, or a cask laid out some other way, stops without pushing", (t) => {
-  const newer = dualCask("nightly", nextNightly, newArmSum, newIntelSum);
-  const ahead = tapWith(t, { [casks.nightly.path]: newer });
-  const older = run(ahead, nightly, { assets: assetsFor(nightly, armSum, intelSum) });
-  assert.notEqual(older.status, 0, older.output);
-  assert.match(older.stderr, /error: \S+ Casks\/ardia@nightly\.rb is at 0\.2\.51-nightly\.5, newer than 0\.2\.51-nightly\.4/);
-  assert.equal(caskOf(ahead, casks.nightly.path), newer);
-
-  const unknown = armCask("nightly", nightly, armSum).replace("  depends_on macos: :sonoma\n", "");
-  const odd = tapWith(t, { [casks.nightly.path]: unknown.replace("  depends_on arch: :arm64\n", "") });
-  const fallback = run(odd, nextNightly, { assets: assetsFor(nextNightly, newArmSum) });
-  assert.notEqual(fallback.status, 0, fallback.output);
-  assert.match(fallback.stderr, /error: \S+ Casks\/ardia@nightly\.rb isn't laid out as expected: depends_on arch lines \(got 0, expected 1\)/);
-  assert.equal(commitsOf(odd), 1);
-});
-
 test("an Intel publish of a version older than the cask's leaves the tap alone instead of failing", (t) => {
-  const newer = dualCask("nightly", nextNightly, newArmSum, newIntelSum);
-  const work = tapWith(t, { [casks.nightly.path]: newer });
+  const work = tapWith(t, { [nightlyPath]: nextDual });
   const result = run(work, nightly, { assets: assetsFor(nightly, armSum, intelSum), arch: "x86_64" });
   assert.equal(result.status, 0, result.output);
   assert.match(result.stdout, /note: \S+ Casks\/ardia@nightly\.rb is at 0\.2\.51-nightly\.5, newer than 0\.2\.51-nightly\.4: an Intel publish \(ARDIA_ARCH=x86_64\) leaves it alone/);
-  assert.equal(caskOf(work, casks.nightly.path), newer);
+  assert.equal(caskOf(work, nightlyPath), nextDual);
   assert.equal(commitsOf(work), 1);
 });
 
 test("with RELEASE_DIST set, leftover DMGs in the checkout's dist/ are never compared", (t) => {
-  const work = tapWith(t, { [casks.nightly.path]: armCask("nightly", nightly, armSum) });
+  const work = tapWith(t, { [nightlyPath]: armNightly });
   const checkout = join(work, "checkout");
   const scripts = join(checkout, "scripts/release");
   mkdirSync(scripts, { recursive: true });
@@ -360,53 +286,11 @@ test("with RELEASE_DIST set, leftover DMGs in the checkout's dist/ are never com
   chmodSync(join(scripts, "update-tap.sh"), 0o755);
   copyFileSync(join(root, "scripts/lib/releases.sh"), join(checkout, "scripts/lib/releases.sh"));
   git(work, "init", "-q", checkout);
-  for (const [dir, name] of [[nextNightly, `Ardia-${nextNightly}.dmg`], [`${nextNightly}-x86_64`, `Ardia-${nextNightly}-x86_64.dmg`]]) {
+  for (const [dir, name] of [[nextNightly, armDmg], [`${nextNightly}-x86_64`, intelDmg]]) {
     mkdirSync(join(checkout, "dist", dir), { recursive: true });
     writeFileSync(join(checkout, "dist", dir, name), "stale");
   }
-  const leftovers = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum, newIntelSum), script: join(scripts, "update-tap.sh") });
+  const leftovers = run(work, nextNightly, { assets: dualAssets, script: join(scripts, "update-tap.sh") });
   assert.equal(leftovers.status, 0, leftovers.output);
-  assert.equal(caskOf(work, casks.nightly.path), dualCask("nightly", nextNightly, newArmSum, newIntelSum));
-});
-
-test("rerunning an arm-only release, or one that went back to arm-only, changes nothing and pushes nothing", (t) => {
-  for (const start of [armCask("nightly", nightly, armSum), dualCask("nightly", nightly, armSum, intelSum)]) {
-    const work = tapWith(t, { [casks.nightly.path]: start });
-    const assets = assetsFor(nextNightly, newArmSum);
-    assert.equal(run(work, nextNightly, { assets }).status, 0);
-    const again = run(work, nextNightly, { assets });
-    assert.equal(again.status, 0, again.output);
-    assert.match(again.stdout, /PASS {2}\S+ Casks\/ardia@nightly\.rb is already 0\.2\.51-nightly\.5/);
-    assert.equal(caskOf(work, casks.nightly.path), armCask("nightly", nextNightly, newArmSum));
-    assert.equal(commitsOf(work), 2);
-  }
-});
-
-test("an Intel DMG GitHub lists without a digest yet stops instead of quietly writing the arm-only cask", (t) => {
-  const original = armCask("nightly", nightly, armSum);
-  const work = tapWith(t, { [casks.nightly.path]: original });
-  const assets = [[`Ardia-${nextNightly}.dmg`, `sha256:${newArmSum}`], [`Ardia-${nextNightly}-x86_64.dmg`, null]];
-  const result = run(work, nextNightly, { assets, arch: "x86_64", dist: { [`Ardia-${nextNightly}-x86_64.dmg`]: "intel" } });
-  assert.notEqual(result.status, 0, result.output);
-  assert.match(result.stderr, /error: GitHub lists Ardia-0\.2\.51-nightly\.5-x86_64\.dmg on v0\.2\.51-nightly\.5 without a sha256 digest yet/);
-  assert.equal(caskOf(work, casks.nightly.path), original);
-});
-
-test("an Intel publish whose DMG isn't on the release stops instead of writing the arm-only cask", (t) => {
-  const original = armCask("nightly", nightly, armSum);
-  const work = tapWith(t, { [casks.nightly.path]: original });
-  const result = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum), arch: "x86_64" });
-  assert.notEqual(result.status, 0, result.output);
-  assert.match(result.stderr, /error: v0\.2\.51-nightly\.5's release has no Ardia-0\.2\.51-nightly\.5-x86_64\.dmg, which the Intel publish uploads first/);
-  assert.equal(caskOf(work, casks.nightly.path), original);
-});
-
-test("a gh failure other than a missing release stops with gh's own error", (t) => {
-  const original = armCask("nightly", nightly, armSum);
-  const work = tapWith(t, { [casks.nightly.path]: original });
-  const result = run(work, nextNightly, { assets: assetsFor(nextNightly, newArmSum), env: { STUB_GH_ERROR: "HTTP 403: API rate limit exceeded" } });
-  assert.notEqual(result.status, 0, result.output);
-  assert.match(result.stderr, /error: couldn't read v0\.2\.51-nightly\.5's release on ardia-browser\/ardia: HTTP 403: API rate limit exceeded/);
-  assert.doesNotMatch(result.stderr, /publish it first/);
-  assert.equal(caskOf(work, casks.nightly.path), original);
+  assert.equal(caskOf(work, nightlyPath), nextDual);
 });

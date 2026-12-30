@@ -94,11 +94,27 @@ function fakeTree(t, { published = false, git = true } = {}) {
   return { work, repo, bin, cache, run, curlCalls, gitIn, commitHeader };
 }
 
-test("CI verifies the engine before parallel extraction and rejects a decoder failure even after a complete tar stream", (t) => {
-  const { work, bin, cache, run } = fakeTree(t, { published: true });
+function assertPicks(result, engine) {
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), engine);
+}
+
+function assertRefuses(result, message) {
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, message);
+}
+
+function archiveEngine(work) {
   const archive = join(work, "fixture.tar");
   const source = cacheEngine(work, "source", { key: requested });
   assert.equal(spawnSync("tar", ["-cf", archive, "-C", dirname(source), framework]).status, 0);
+  return { archive, source, sha: createHash("sha256").update(readFileSync(archive)).digest("hex") };
+}
+
+test("CI verifies the engine before parallel extraction and rejects a decoder failure even after a complete tar stream", (t) => {
+  const { work, bin, cache, run } = fakeTree(t, { published: true });
+  const { archive, source, sha } = archiveEngine(work);
   writeTool(join(bin, "curl"), 'while [[ "$1" != -o ]]; do shift; done\ncp "$ARCHIVE" "$2"');
   writeTool(join(bin, "xz"), `[[ "$1 $2" == "-T0 -dc" ]] || exit 1
 touch "$ARCHIVE.decoded"
@@ -107,7 +123,6 @@ exit "$DECODER_STATUS"`);
   const env = { CI: "true", ARCHIVE: archive, DECODER_STATUS: "42" };
   assert.match(run(["--release"], env).stderr, /doesn't match its SHA-256/);
   assert.throws(() => readFileSync(archive + ".decoded"), { code: "ENOENT" });
-  const sha = createHash("sha256").update(readFileSync(archive)).digest("hex");
   writeFileSync(join(work, "repo/engine/prebuilt/macos-arm64.tsv"), `${requested}\tengine-fixture\t${sha}\n`);
   const failed = run(["--release"], env);
   assert.notEqual(failed.status, 0);
@@ -145,8 +160,7 @@ test("a dev build whose engine key has no published engine bundles the newest co
   const newest = seedCache(cache);
   for (const env of [{}, { CI: "false" }, { CI: "0" }]) {
     const result = run([], env);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), newest);
+    assertPicks(result, newest);
     assert.match(result.stderr, /no prebuilt engine is published for HEAD's engine key abcdef012345/);
     assert.match(result.stderr, /WARNING: bundling the cached engine 222222222222 \(engine-222222222222\) instead of abcdef012345, the engine key of HEAD/);
     assert.match(result.stderr, /never ship it/);
@@ -157,8 +171,7 @@ test("a dev build whose published engine can't be downloaded falls back to the c
   const { cache, run } = fakeTree(t, { published: true });
   const newest = seedCache(cache);
   const result = run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), newest);
+  assertPicks(result, newest);
   assert.match(result.stderr, /couldn't download ArdiaCore-abcdef012345\.tar\.xz/);
   assert.match(result.stderr, /WARNING: bundling the cached engine 222222222222/);
 });
@@ -167,10 +180,10 @@ test("an Intel dev build falls back only to a cached Intel engine", (t) => {
   const { cache, run } = fakeTree(t);
   seedCache(cache);
   const result = run(["--arch", "x86_64"]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), join(cache, "444444444444-mac-x64", framework));
+  assertPicks(result, join(cache, "444444444444-mac-x64", framework));
 });
 
+const requestedMismatch = /the engine abcdef012345 was built with another ArdiaCore\.h/;
 const nextStep = /pass --local-engine, pass --framework <path> \(engine\/scripts\/fetch-ci-engine\.sh .* or check out a commit with a published engine/;
 
 test("a dev build refuses cached engines built with another ArdiaCore.h and says what to do (#18286)", (t) => {
@@ -187,8 +200,7 @@ test("a dev build refuses cached engines built with another ArdiaCore.h and says
   assert.match(refused.stderr, nextStep);
   assert.doesNotMatch(refused.stderr, /bundling the cached engine/);
   const allowed = run([], { ARDIACORE_ALLOW_PUBLIC_MISMATCH: "1" });
-  assert.equal(allowed.status, 0, allowed.stderr);
-  assert.equal(allowed.stdout.trim(), newest);
+  assertPicks(allowed, newest);
   assert.match(allowed.stderr, /was built with another ArdiaCore\.h/);
 });
 
@@ -198,8 +210,7 @@ test("a dev build passes over a newer cached engine with another ArdiaCore.h for
   const fits = cacheEngine(cache, "222222222222", { age: 2 });
   cacheEngine(cache, "777777777777", { age: 9, header: otherHeader });
   const result = run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), fits);
+  assertPicks(result, fits);
   assert.match(result.stderr, /the cached engine 777777777777 .* was built with another ArdiaCore\.h/);
   assert.match(result.stderr, /WARNING: bundling the cached engine 222222222222/);
 });
@@ -213,8 +224,7 @@ test("an engine cached without its ArdiaCore.h is judged by its release tag here
   const fits = cacheEngine(cache, "222222222222", { age: 2, header: null });
   cacheEngine(cache, "333333333333", { age: 3, header: null });
   const tagged = run();
-  assert.equal(tagged.status, 0, tagged.stderr);
-  assert.equal(tagged.stdout.trim(), fits);
+  assertPicks(tagged, fits);
   assert.equal(readFileSync(join(dirname(fits), "ArdiaCore.h"), "utf8"), appHeader);
   assert.doesNotMatch(curlCalls(), /ArdiaCore\.h/);
 
@@ -228,8 +238,7 @@ test("an engine cached without its ArdiaCore.h is judged by its release tag here
   writeFileSync(join(work, "served.h"), appHeader);
   writeTool(join(bin, "curl"), `case "$*" in *engine-444444444444/*ArdiaCore.h) ;; *) exit 22 ;; esac\nwhile [[ "$1" != -o ]]; do shift; done\ncp ${JSON.stringify(join(work, "served.h"))} "$2"`);
   const served = run();
-  assert.equal(served.status, 0, served.stderr);
-  assert.equal(served.stdout.trim(), published);
+  assertPicks(served, published);
   assert.equal(readFileSync(join(dirname(published), "ArdiaCore.h"), "utf8"), appHeader);
 });
 
@@ -240,13 +249,11 @@ test("a dev build refuses the engine of its own key or of --engine-commit once t
   assert.equal(run().stdout.trim(), exact);
   writeFileSync(join(repo, headerPath), otherHeader);
   const edited = run();
-  assert.notEqual(edited.status, 0);
-  assert.match(edited.stderr, /the engine abcdef012345 was built with another ArdiaCore\.h/);
+  assertRefuses(edited, requestedMismatch);
   assert.match(edited.stderr, nextStep);
   commitHeader(otherHeader);
   const older = run(["--engine-commit", first]);
-  assert.notEqual(older.status, 0);
-  assert.match(older.stderr, /the engine abcdef012345 was built with another ArdiaCore\.h/);
+  assertRefuses(older, requestedMismatch);
   const allowed = run(["--engine-commit", first], { ARDIACORE_ALLOW_PUBLIC_MISMATCH: "1" });
   assert.equal(allowed.stdout.trim(), exact);
   assert.equal(allowed.stderr.match(/WARNING: .*bundling it anyway/g).length, 1, allowed.stderr);
@@ -260,17 +267,13 @@ test("an engine served under another engine's key is judged by its own ArdiaCore
   const served = cacheEngine(cache, requested.slice(0, 12), { key: requested, header: null });
   writeFileSync(join(dirname(served), ".complete"), `${requested} engine-0123456789ab\n`);
   const result = run();
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /the engine abcdef012345 was built with another ArdiaCore\.h/);
+  assertRefuses(result, requestedMismatch);
   assert.equal(readFileSync(join(dirname(served), "ArdiaCore.h"), "utf8"), otherHeader);
 });
 
 test("an engine that downloads while the checkout moves on is judged by the commit it was picked for", (t) => {
   const { work, repo, bin, cache, run } = fakeTree(t);
-  const archive = join(work, "fixture.tar");
-  const source = cacheEngine(work, "source", { key: requested });
-  assert.equal(spawnSync("tar", ["-cf", archive, "-C", dirname(source), framework]).status, 0);
-  const sha = createHash("sha256").update(readFileSync(archive)).digest("hex");
+  const { archive, sha } = archiveEngine(work);
   writeFileSync(join(repo, "engine/prebuilt/macos-arm64.tsv"), `${requested}\tengine-${requested.slice(0, 12)}\t${sha}\n`);
   writeFileSync(join(work, "moved.h"), otherHeader);
   writeTool(join(bin, "xz"), 'for last; do :; done\n[[ -f "$last" ]] && exec cat "$last"\nexec cat');
@@ -280,8 +283,7 @@ git -C ${JSON.stringify(repo)} -c user.name=t -c user.email=t@example.test commi
 while [[ "$1" != -o ]]; do shift; done
 cp ${JSON.stringify(archive)} "$2"`);
   const result = run();
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /the engine abcdef012345 was built with another ArdiaCore\.h/);
+  assertRefuses(result, requestedMismatch);
   assert.equal(readFileSync(join(cache, requested.slice(0, 12), "ArdiaCore.h"), "utf8"), appHeader);
 });
 
@@ -412,9 +414,7 @@ for (const [mode, args, env] of strictModes) {
     const { cache, run } = fakeTree(t);
     seedCache(cache);
     const result = run(args, env);
-    assert.notEqual(result.status, 0);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /no prebuilt engine is published for HEAD's engine key abcdef012345/);
+    assertRefuses(result, /no prebuilt engine is published for HEAD's engine key abcdef012345/);
     assert.match(result.stderr, /bundles only the engine for its own key abcdef012345, never a cached one/);
     assert.doesNotMatch(result.stderr, /WARNING/);
   });
@@ -424,9 +424,7 @@ test("a strict build whose published engine can't be downloaded fails too", (t) 
   const { cache, run } = fakeTree(t, { published: true });
   seedCache(cache);
   const result = run(["--release"]);
-  assert.notEqual(result.status, 0);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /couldn't download ArdiaCore-abcdef012345\.tar\.xz/);
+  assertRefuses(result, /couldn't download ArdiaCore-abcdef012345\.tar\.xz/);
   assert.doesNotMatch(result.stderr, /WARNING/);
 });
 
@@ -436,8 +434,7 @@ test("the engine cached under the exact key is used by every build, strict or no
   const exact = cacheEngine(cache, requested.slice(0, 12), { key: requested, age: 0 });
   for (const args of [[], ["--release"], ["--strict-engine"]]) {
     const result = run(args);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), exact);
+    assertPicks(result, exact);
     assert.doesNotMatch(result.stderr, /WARNING/);
   }
   assert.equal(curlCalls(), "");
@@ -448,8 +445,7 @@ test("a dev build in a tree without .git bundles the cached engine of the table'
   seedCache(cache);
   const newest = cacheEngine(cache, requested.slice(0, 12), { key: requested, age: 0 });
   const result = run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), newest);
+  assertPicks(result, newest);
   assert.match(result.stderr, /has no \.git, so its engine key is unknown; bundling the newest engine in engine\/prebuilt\/macos-arm64\.tsv \(abcdef012345\)/);
   assert.doesNotMatch(result.stderr, /couldn't compute the engine key/);
   assert.equal(curlCalls(), "");
@@ -459,8 +455,7 @@ test("a dev build in a tree without .git falls back to the newest cached engine 
   const { cache, run, curlCalls } = fakeTree(t, { published: true, git: false });
   const newest = seedCache(cache);
   const result = run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), newest);
+  assertPicks(result, newest);
   assert.match(curlCalls(), /ArdiaCore-abcdef012345\.tar\.xz/);
   assert.match(result.stderr, /WARNING: bundling the cached engine 222222222222 \(engine-222222222222\)\n/);
 });
@@ -469,8 +464,7 @@ test("a dev build in a tree without .git and without a table still falls back to
   const { cache, run, curlCalls } = fakeTree(t, { git: false });
   const newest = seedCache(cache);
   const result = run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), newest);
+  assertPicks(result, newest);
   assert.equal(curlCalls(), "");
 });
 
@@ -479,17 +473,13 @@ test("a strict build in a tree without .git fails and asks for --framework, sinc
   seedCache(cache);
   cacheEngine(cache, requested.slice(0, 12), { key: requested, age: 0 });
   const result = run(["--strict-engine"]);
-  assert.notEqual(result.status, 0);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /has no \.git, so its engine key can't be computed .* pass --framework <path>/);
+  assertRefuses(result, /has no \.git, so its engine key can't be computed .* pass --framework <path>/);
 });
 
 test("a dev build with nothing cached still fails and says how to proceed", (t) => {
   const { run } = fakeTree(t);
   const result = run();
-  assert.notEqual(result.status, 0);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /no engine is cached in \S+ to fall back to; pass --framework <path> or --local-engine/);
+  assertRefuses(result, /no engine is cached in \S+ to fall back to; pass --framework <path> or --local-engine/);
 });
 
 test("the engine download gives up on a stalled connection instead of hanging", (t) => {
@@ -510,8 +500,7 @@ test("a gh download that hangs after curl fails is killed at its deadline, so th
   const started = Date.now();
   const result = run(undefined, { ARDIA_ENGINE_GH_DEADLINE: "2" }, { timeout: 180_000 });
   assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), newest);
+  assertPicks(result, newest);
   assert.match(result.stderr, /couldn't download ArdiaCore-abcdef012345\.tar\.xz/);
   assert.ok(Date.now() - started >= 2_000);
   const pid = Number(readFileSync(ghPid, "utf8").trim());

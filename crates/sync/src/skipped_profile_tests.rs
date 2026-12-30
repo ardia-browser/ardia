@@ -95,3 +95,47 @@ fn a_rename_made_here_after_the_profile_is_back_on_still_syncs_out() {
     assert_eq!(look(&a, &profile), changed());
     assert_eq!(look(&b, &profile), changed());
 }
+
+#[test]
+fn device_order_follows_reordered_profiles_across_sync_and_deletion() {
+    use super::rebase_tests::create_profile;
+    use super::summary::device_records;
+
+    for skipped in [false, true] {
+        let (folder, a) = (tmp(), mac("device-order"));
+        let home = default_profile();
+        let work = create_profile(&a.store, "Work");
+        let other = create_profile(&a.store, "Other");
+        a.turn_on_dir(folder.path());
+        let sync_id = |id: &ProfileId| a.engine.doc.lock().profiles[id.as_str()].sync_id.clone();
+        let (h, w, o) = (sync_id(&home), sync_id(&work), sync_id(&other));
+        let order = || {
+            a.cycles(1);
+            let records = device_records(&a.engine.inner.lock().scopes);
+            assert_eq!(records.len(), 1);
+            records[0].1["o"].clone()
+        };
+        assert_eq!(order(), serde_json::json!([h, w, o]));
+        if skipped {
+            assert!(a.engine.set_profile_synced(&work, false));
+        }
+        a.store
+            .dispatch(Action::ReorderProfiles {
+                order: vec![other.clone(), work.clone(), other.clone()],
+            })
+            .unwrap();
+        change(&a, &other);
+        if skipped {
+            assert_eq!(order(), serde_json::json!([o, h]));
+            assert!(a.engine.set_profile_synced(&work, true));
+        }
+        assert_eq!(order(), serde_json::json!([o, w, h]));
+        let record =
+            super::links::remote_profile_record(&a.engine.inner.lock().scopes, &o).unwrap();
+        assert_eq!(record.n, changed().name);
+        a.store
+            .dispatch(Action::DeleteProfile { profile: work })
+            .unwrap();
+        assert_eq!(order(), serde_json::json!([o, h]));
+    }
+}

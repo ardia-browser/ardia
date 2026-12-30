@@ -36,7 +36,8 @@ pub(super) fn local_group_depths(
     profile: &ProfileId,
     pinned: bool,
 ) -> HashMap<String, usize> {
-    s.groups
+    let mut depths: HashMap<String, usize> = s
+        .groups
         .values()
         .filter(|g| g.profile_id == *profile && g.pinned == pinned)
         .map(|g| {
@@ -45,7 +46,19 @@ pub(super) fn local_group_depths(
                 state::groups::depth(&s.groups, g.id.as_str()),
             )
         })
-        .collect()
+        .collect();
+    if pinned && let Some(park) = s.persisted.parked_pins.get(profile) {
+        let parked: HashMap<&str, Option<&str>> = park
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), g.parent_id.as_deref()))
+            .collect();
+        let tree = tree::Tree::of(&parked, |id| id);
+        for (id, depth) in tree.depths() {
+            depths.entry(id.to_owned()).or_insert(depth);
+        }
+    }
+    depths
 }
 
 pub(super) fn folded_into(
@@ -518,7 +531,57 @@ fn until_joined(
     })
 }
 
+fn note_folds_in_applied(cx: &CycleContext, profile: &ProfileId, state: &ScopeState) {
+    let Some(s) = cx.view.profile_view(profile) else {
+        return;
+    };
+    let mut folds = Vec::new();
+    for (prefix, pinned) in [(PIN_NEST_GROUP, true), (open_tabs::OPEN_GROUP, false)] {
+        let mut keys = state.base_keys_with(prefix);
+        if keys.len() <= state::groups::MAX_GROUP_DEPTH {
+            continue;
+        }
+        let local = local_group_depths(&s, profile, pinned);
+        if keys
+            .iter()
+            .all(|key| local.contains_key(&key[prefix.len()..]))
+        {
+            continue;
+        }
+        if pinned {
+            keys.extend(state.base_keys_with(PIN_GROUP));
+        }
+        let applied: IndexMap<String, Value> = keys
+            .into_iter()
+            .filter_map(|key| {
+                let value = state.base_value(&key)?;
+                value.is_object().then_some((key, value))
+            })
+            .collect();
+        let tree = if pinned {
+            ids::tree_of(&applied)
+        } else {
+            let parents = applied
+                .iter()
+                .map(|(key, value)| (&key[prefix.len()..], value.get("p").and_then(Value::as_str)))
+                .collect();
+            tree::Tree::open_tabs(&parents)
+        };
+        for key in applied.keys() {
+            if let Some(group) = key.strip_prefix(prefix)
+                && !local.contains_key(group)
+                && let Some(keeper) = tree.shown_in(group)
+                && local.contains_key(keeper)
+            {
+                folds.push((key.clone(), Some(keeper.to_owned())));
+            }
+        }
+    }
+    note_folds(cx, profile, folds);
+}
+
 pub fn prepare_scope(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
     open_tabs::prepare(cx, profile, state);
+    note_folds_in_applied(cx, profile, state);
     keep_folds(cx, profile, state);
 }

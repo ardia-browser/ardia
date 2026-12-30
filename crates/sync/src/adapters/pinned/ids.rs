@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -163,7 +163,7 @@ impl<'a> Ids<'a> {
     }
 }
 
-fn tree_of(visible: &IndexMap<String, Value>) -> Tree<'_> {
+pub(super) fn tree_of(visible: &IndexMap<String, Value>) -> Tree<'_> {
     let mut parents: HashMap<&str, Option<&str>> = HashMap::new();
     for (name, look) in visible {
         if let Some(key) = name.strip_prefix(PIN_GROUP) {
@@ -172,10 +172,6 @@ fn tree_of(visible: &IndexMap<String, Value>) -> Tree<'_> {
             let parent = look.get("p").and_then(Value::as_str);
             parents.insert(key, parent.filter(|parent| *parent != key));
         }
-    }
-    let live: HashSet<&str> = parents.keys().copied().collect();
-    for parent in parents.values_mut() {
-        *parent = parent.filter(|parent| live.contains(parent));
     }
     Tree::of(&parents, |key| key)
 }

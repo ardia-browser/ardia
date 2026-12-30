@@ -10,6 +10,11 @@ struct Node<'a> {
     depth: usize,
 }
 
+enum RingRoots {
+    FirstKey,
+    EachMember,
+}
+
 #[derive(Default)]
 pub(super) struct Tree<'a> {
     nodes: HashMap<&'a str, Node<'a>>,
@@ -20,8 +25,22 @@ impl<'a> Tree<'a> {
         parents: &HashMap<&'a str, Option<&'a str>>,
         key_of: impl Fn(&'a str) -> &'k str,
     ) -> Self {
+        Self::build(parents, key_of, RingRoots::FirstKey)
+    }
+
+    pub(super) fn open_tabs(parents: &HashMap<&'a str, Option<&'a str>>) -> Self {
+        Self::build(parents, |id| id, RingRoots::EachMember)
+    }
+
+    fn build<'k>(
+        parents: &HashMap<&'a str, Option<&'a str>>,
+        key_of: impl Fn(&'a str) -> &'k str,
+        roots: RingRoots,
+    ) -> Self {
         let mut starts: Vec<&str> = parents.keys().copied().collect();
-        starts.sort_by_key(|id| key_of(id));
+        if matches!(roots, RingRoots::FirstKey) {
+            starts.sort_by_key(|id| key_of(id));
+        }
         let mut tree = Tree::default();
         for start in starts {
             let mut path: Vec<&str> = Vec::new();
@@ -35,17 +54,26 @@ impl<'a> Tree<'a> {
                 }
                 on_path.insert(id, path.len());
                 path.push(id);
-                at = parents.get(id).copied().flatten();
+                at = parents[id].filter(|parent| parents.contains_key(parent));
             }
             if let Some(from) = ring {
-                let top = (from..path.len()).min_by_key(|i| key_of(path[*i]));
-                let top = top.expect("a ring has a folder");
-                tree.add(path[top], None);
-                path[from..].rotate_left(top + 1 - from);
-                path.pop();
+                match roots {
+                    RingRoots::FirstKey => {
+                        let top = (from..path.len()).min_by_key(|i| key_of(path[*i]));
+                        let top = top.expect("a ring has a folder");
+                        tree.add(path[top], None);
+                        path[from..].rotate_left(top + 1 - from);
+                        path.pop();
+                    }
+                    RingRoots::EachMember => {
+                        for id in path.drain(from..) {
+                            tree.add(id, None);
+                        }
+                    }
+                }
             }
             for id in path.into_iter().rev() {
-                tree.add(id, parents.get(id).copied().flatten());
+                tree.add(id, parents[id]);
             }
         }
         tree
@@ -83,9 +111,16 @@ impl<'a> Tree<'a> {
         self.nodes.get(id).map(|node| node.root)
     }
 
+    pub(super) fn depths(&self) -> impl Iterator<Item = (&'a str, usize)> {
+        self.nodes.iter().map(|(&id, node)| (id, node.depth))
+    }
+
+    pub(super) fn shown_in(&self, id: &str) -> Option<&'a str> {
+        self.nodes.get(id).map(|node| node.shown_in)
+    }
+
     pub(super) fn shown_around(&self, id: &str) -> Vec<&'a str> {
-        let shown_in = self.nodes.get(id).map(|node| node.shown_in);
-        std::iter::successors(shown_in, |id| self.parent(id)).collect()
+        std::iter::successors(self.shown_in(id), |id| self.parent(id)).collect()
     }
 }
 
@@ -104,6 +139,37 @@ mod tests {
             chain.push(parent);
         }
         chain
+    }
+
+    #[test]
+    fn open_tab_folders_follow_the_apply_chain_for_every_parent_map() {
+        use state::sync_engine::{IndexMap, order::group_chain};
+
+        let choices = [
+            None,
+            Some("missing"),
+            Some("a"),
+            Some("b"),
+            Some("c"),
+            Some("d"),
+        ];
+        for n in 0..choices.len().pow(4) {
+            let parents: HashMap<_, _> = (0..4)
+                .map(|i| {
+                    let choice = n / choices.len().pow(i) % choices.len();
+                    (NAMES[i as usize], choices[choice])
+                })
+                .collect();
+            let groups: IndexMap<_, _> =
+                parents.iter().map(|(&id, &p)| (id.to_owned(), p)).collect();
+            let tree = Tree::open_tabs(&parents);
+            for &id in parents.keys() {
+                let expected = group_chain(&groups, Some(id), |parent| *parent, MAX_GROUP_DEPTH);
+                let mut shown = tree.shown_around(id);
+                shown.reverse();
+                assert_eq!(shown, expected, "{parents:?}: {id}");
+            }
+        }
     }
 
     #[test]

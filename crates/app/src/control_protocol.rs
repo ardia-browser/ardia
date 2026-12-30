@@ -1,4 +1,5 @@
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 
 use crate::ipc::ControlError;
 
@@ -73,7 +74,7 @@ pub fn parse_request(line: &[u8]) -> Result<Request, (Value, ControlError)> {
             ),
         ));
     }
-    let Some(method) = doc.get("method").and_then(Value::as_str).map(str::to_owned) else {
+    let Some(method) = doc.string_at("method") else {
         return Err(bad(id, "A request needs a method."));
     };
     let params = match doc.remove("params") {
@@ -633,8 +634,7 @@ fn compact_write(id: &Value, result: &Value) -> String {
     }
     if let Some(failure) = failure_of(fields, true) {
         let message = failure
-            .get("message")
-            .and_then(Value::as_str)
+            .str_at("message")
             .map(|m| chars(m, 256))
             .unwrap_or_default();
         receipt.insert(
@@ -663,10 +663,7 @@ pub fn fitted_reply(reply: &Value, mutating: bool) -> String {
         id
     };
     if let Some(error) = reply.get("error") {
-        let code = error
-            .get("code")
-            .and_then(Value::as_str)
-            .map_or("failed", |code| code);
+        let code = error.str_at("code").map_or("failed", |code| code);
         let message = error.get("message").map_or_else(String::new, |m| match m {
             Value::String(text) => text.clone(),
             other => other.to_string(),

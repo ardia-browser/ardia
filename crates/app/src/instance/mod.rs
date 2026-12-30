@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use engine::LinkActivation;
+use state::json::JsonFields;
 use state::platform::PlatformProfile;
 
 use crate::cli::LaunchConfig;
@@ -431,10 +432,7 @@ fn send_link(
     let matches_request = answer_id.and_then(Value::as_u64) == Some(id as u64);
     let result = reply.get("result");
     let error = reply.get("error");
-    if matches_request
-        && error.is_none()
-        && result.is_some_and(|result| result.get("opened").and_then(Value::as_bool) == Some(true))
-    {
+    if matches_request && error.is_none() && result.is_some_and(|result| result.flag_at("opened")) {
         return Ok(LinkReply::Opened);
     }
     let refusal = answer_id.is_some_and(Value::is_null) && result.is_none();
@@ -445,8 +443,7 @@ fn send_link(
         ));
     };
     let message = error
-        .get("message")
-        .and_then(Value::as_str)
+        .str_at("message")
         .unwrap_or("the running Ardia refused");
     log::warn!("a link didn't open in the running Ardia: {message}");
     Ok(LinkReply::Refused)

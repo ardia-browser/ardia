@@ -1,7 +1,7 @@
 use super::pin_keys::ByPinKey;
 use super::pin_mirror::{
-    GroupSpec, Item, Section, chain_of, has_duplicates, innermost_pinned, is_regular, key_field,
-    pinned_chain, signature, tree_order, union,
+    GroupSpec, Item, Section, chain_of, has_duplicates, is_regular, key_field, section_where,
+    signature, tree_order, union,
 };
 use super::*;
 use crate::tab_share::{family_key, has_own_or_shared_page, shares_tabs};
@@ -60,56 +60,7 @@ fn list_section_with(
     profile: &ProfileId,
     member: &ListMember,
 ) -> Section {
-    let mine: Vec<Arc<TabGroup>> = s
-        .groups
-        .values()
-        .filter(|g| !g.pinned && g.window_id == w.id && g.profile_id == *profile)
-        .cloned()
-        .collect();
-    let own_ids: HashSet<GroupId> = mine.iter().map(|g| g.id.clone()).collect();
-    let inner = innermost_pinned(&s.groups, &mine);
-    let mut x = Section::default();
-    let mut owned: HashSet<GroupId> = HashSet::new();
-    for id in &w.tab_ids {
-        let Some(t) = s.tabs.get(id) else {
-            continue;
-        };
-        if t.profile_id != *profile || !member.holds(t) {
-            continue;
-        }
-        let g = inner.get(id).cloned();
-        if let Some(g) = g.as_ref() {
-            for c in pinned_chain(&s.groups, g, &own_ids) {
-                if !owned.insert(c.id.clone()) {
-                    continue;
-                }
-                let key = c.pin_key().to_owned();
-                if x.groups.contains_key(&key) {
-                    x.duplicate = true;
-                } else {
-                    let parent = c
-                        .parent_id
-                        .as_ref()
-                        .filter(|p| own_ids.contains(*p))
-                        .and_then(|p| s.groups.get(p))
-                        .map(|p| p.pin_key().to_owned());
-                    x.groups.insert(
-                        key,
-                        GroupSpec {
-                            group: Arc::clone(&c),
-                            parent,
-                        },
-                    );
-                }
-                x.own.push(c);
-            }
-        }
-        x.items.push(Item {
-            tab: Arc::clone(t),
-            group: g.map(|g| g.pin_key().to_owned()),
-        });
-    }
-    x
+    section_where(s, w, profile, false, |t| member.holds(t))
 }
 
 fn list_may_differ(s: &BrowserState, prev: &BrowserState) -> bool {

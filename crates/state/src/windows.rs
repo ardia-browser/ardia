@@ -215,17 +215,9 @@ pub struct BrowserWindow {
     pub tab_ids: Vec<TabId>,
     #[serde(default, deserialize_with = "active_tabs")]
     pub active_tab_ids: IndexMap<ProfileId, TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub tab_layout: Option<TabLayout>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub auto_hide_tabs: Option<bool>,
     #[serde(default, deserialize_with = "frame")]
     pub frame: Option<Frame>,
@@ -235,32 +227,15 @@ pub struct BrowserWindow {
         deserialize_with = "frame"
     )]
     pub restored_frame: Option<Frame>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub maximized: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::option_millis"
-    )]
+    #[serde(default, with = "json::stamp", skip_serializing_if = "Option::is_none")]
     pub full_screen: Option<Millis>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub display: Option<String>,
     #[serde(default, deserialize_with = "json::millis")]
     pub created_at: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub opens_behind: Option<WindowId>,
     #[serde(
         default,
@@ -268,11 +243,7 @@ pub struct BrowserWindow {
         deserialize_with = "json::lenient"
     )]
     pub profiles_left_at: IndexMap<ProfileId, Millis>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Vec::is_empty")]
     pub emptied_profiles: Vec<EmptiedProfile>,
     #[serde(
         default,

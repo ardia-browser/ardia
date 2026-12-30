@@ -107,6 +107,26 @@ unsafe fn configured_symbol(name: &str, point_size: f32, weight: SymbolWeight) -
     }
 }
 
+unsafe fn bitmap_rep(wide: isize, high: isize) -> *mut AnyObject {
+    unsafe {
+        let space = ns_string("NSDeviceRGBColorSpace");
+        let allocated: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
+        msg_send![
+            allocated,
+            initWithBitmapDataPlanes: null_mut::<*mut u8>(),
+            pixelsWide: wide,
+            pixelsHigh: high,
+            bitsPerSample: 8isize,
+            samplesPerPixel: 4isize,
+            hasAlpha: Bool::YES,
+            isPlanar: Bool::NO,
+            colorSpaceName: space,
+            bytesPerRow: 0isize,
+            bitsPerPixel: 0isize
+        ]
+    }
+}
+
 unsafe fn draw_mask(raster: &SymbolRaster<'_>, fit: f32) -> Option<SymbolMask> {
     unsafe {
         let image = configured_symbol(raster.name, raster.point_size, raster.weight);
@@ -125,21 +145,7 @@ unsafe fn draw_mask(raster: &SymbolRaster<'_>, fit: f32) -> Option<SymbolMask> {
         };
         let wide = (glyph.width * scale).ceil().clamp(1.0, 4096.0) as isize;
         let high = (glyph.height * scale).ceil().clamp(1.0, 4096.0) as isize;
-        let space = ns_string("NSDeviceRGBColorSpace");
-        let allocated: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
-        let rep: *mut AnyObject = msg_send![
-            allocated,
-            initWithBitmapDataPlanes: null_mut::<*mut u8>(),
-            pixelsWide: wide,
-            pixelsHigh: high,
-            bitsPerSample: 8isize,
-            samplesPerPixel: 4isize,
-            hasAlpha: Bool::YES,
-            isPlanar: Bool::NO,
-            colorSpaceName: space,
-            bytesPerRow: 0isize,
-            bitsPerPixel: 0isize
-        ];
+        let rep = bitmap_rep(wide, high);
         if rep.is_null() {
             return None;
         }
@@ -235,21 +241,7 @@ pub fn image_view_ink_width(
         let scale = f64::from(raster.scale);
         let wide = (drawn.width * scale).ceil() as isize;
         let high = (drawn.height * scale).ceil() as isize;
-        let space = ns_string("NSDeviceRGBColorSpace");
-        let allocated: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
-        let rep: *mut AnyObject = msg_send![
-            allocated,
-            initWithBitmapDataPlanes: null_mut::<*mut u8>(),
-            pixelsWide: wide,
-            pixelsHigh: high,
-            bitsPerSample: 8isize,
-            samplesPerPixel: 4isize,
-            hasAlpha: Bool::YES,
-            isPlanar: Bool::NO,
-            colorSpaceName: space,
-            bytesPerRow: 0isize,
-            bitsPerPixel: 0isize
-        ];
+        let rep = bitmap_rep(wide, high);
         if rep.is_null() {
             let _: () = msg_send![view, release];
             return None;
@@ -273,49 +265,14 @@ pub fn image_view_ink_width(
 
 unsafe fn draw(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
     unsafe {
-        let name = ns_string(request.name);
-        if name.is_null() {
-            return None;
-        }
-        let base: *mut AnyObject = msg_send![
-            class!(NSImage),
-            imageWithSystemSymbolName: name,
-            accessibilityDescription: null_mut::<AnyObject>()
-        ];
-        if base.is_null() {
-            return None;
-        }
-        let config: *mut AnyObject = msg_send![
-            class!(NSImageSymbolConfiguration),
-            configurationWithPointSize: f64::from(request.point_size),
-            weight: font_weight(request.weight)
-        ];
-        let image: *mut AnyObject = if config.is_null() {
-            base
-        } else {
-            msg_send![base, imageWithSymbolConfiguration: config]
-        };
+        let image = configured_symbol(request.name, request.point_size, request.weight);
         if image.is_null() {
             return None;
         }
         let glyph: Size = msg_send![image, size];
         let side = f64::from(request.box_size);
         let pixels = (side * PIXEL_SCALE).round().max(1.0) as isize;
-        let space = ns_string("NSDeviceRGBColorSpace");
-        let allocated: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
-        let rep: *mut AnyObject = msg_send![
-            allocated,
-            initWithBitmapDataPlanes: null_mut::<*mut u8>(),
-            pixelsWide: pixels,
-            pixelsHigh: pixels,
-            bitsPerSample: 8isize,
-            samplesPerPixel: 4isize,
-            hasAlpha: Bool::YES,
-            isPlanar: Bool::NO,
-            colorSpaceName: space,
-            bytesPerRow: 0isize,
-            bitsPerPixel: 0isize
-        ];
+        let rep = bitmap_rep(pixels, pixels);
         if rep.is_null() {
             return None;
         }

@@ -8,6 +8,7 @@ use engine::{EngineResult, ServiceEvent, Services};
 use serde_json::Value;
 use state::actions::Action;
 use state::history::{History, MAX_ENTRIES, MAX_VISIT_TIMES, same_entry};
+use state::json::JsonFields;
 use state::store::ReplaceLibraryOutcome;
 use state::{BrowserState, Millis, ProfileId};
 
@@ -26,8 +27,7 @@ pub use merge::merged_history;
 pub(crate) fn event_profile_folder(event: &ServiceEvent) -> &str {
     let named = event
         .payload
-        .get("profile")
-        .and_then(Value::as_str)
+        .str_at("profile")
         .or(event.profile.as_deref())
         .unwrap_or_default();
     let trimmed = named.trim_end_matches(['/', '\\']);

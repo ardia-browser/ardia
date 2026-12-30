@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use state::TabId;
 use state::engines::tab_engine;
+use state::json::JsonFields;
 use state::model::PageEngine;
 
 mod chromium_proof;
@@ -635,10 +636,7 @@ impl Drop for SettleMutation {
 }
 
 fn parse_items(value: &Value) -> Option<StorageItems> {
-    let list = value
-        .get("items")
-        .and_then(Value::as_array)
-        .or_else(|| value.as_array())?;
+    let list = value.array_at("items").or_else(|| value.as_array())?;
     Some(
         list.iter()
             .filter_map(|pair| {
@@ -720,12 +718,8 @@ impl AppCoordinator {
                     let (deleted, webkit_ok) =
                         execute_webkit_site_clear(wk_snapshot, &target_site, &resolved).await;
                     wk_cookies = deleted;
-                    let chromium_cookies_ok =
-                        value.get("cookies").and_then(Value::as_u64).is_some();
-                    let chromium_storage_ok = value
-                        .get("storage")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
+                    let chromium_cookies_ok = value.u64_at("cookies").is_some();
+                    let chromium_storage_ok = value.flag_at("storage");
                     let scope_ok =
                         site_resolved && listed_ok && all_candidates_resolved && webkit_ok;
                     forget_site_bases(
@@ -739,11 +733,10 @@ impl AppCoordinator {
                     local_ok = drained && scope_ok;
                 }
                 if let Some(obj) = value.as_object_mut() {
-                    if let Some(n) = obj.get("cookies").and_then(Value::as_u64) {
+                    if let Some(n) = obj.u64_at("cookies") {
                         obj.insert("cookies".into(), json!(n + wk_cookies));
                     }
-                    let chromium_storage =
-                        obj.get("storage").and_then(Value::as_bool).unwrap_or(false);
+                    let chromium_storage = obj.flag_at("storage");
                     obj.insert("storage".into(), json!(chromium_storage && local_ok));
                 }
             }
@@ -775,7 +768,7 @@ impl AppCoordinator {
             .registrable_domains(&wanted);
         let work = async move {
             if let Ok(value) = reply.await
-                && let Some(domains) = value.get("domains").and_then(Value::as_array)
+                && let Some(domains) = value.array_at("domains")
             {
                 for (host, domain) in wanted.iter().zip(domains) {
                     if let Some(domain) = domain.as_str() {
@@ -895,7 +888,7 @@ impl AppCoordinator {
                     )
                     .await;
                 if let Ok(answer) = answer
-                    && let Some(list) = answer.get("cookies").and_then(Value::as_array)
+                    && let Some(list) = answer.array_at("cookies")
                 {
                     let cookies = list
                         .iter()
@@ -1151,13 +1144,9 @@ impl AppCoordinator {
                     .write_storage(origin, set, &change.remove)
                     .await;
                 let reply = reply.ok();
-                let stopped = reply
-                    .as_ref()
-                    .and_then(|v| v.get("stoppedByClear").and_then(Value::as_bool))
-                    == Some(true);
-                let written = reply
-                    .and_then(|v| v.get("written").and_then(Value::as_u64))
-                    .unwrap_or(0);
+                let stopped =
+                    reply.as_ref().and_then(|v| v.bool_at("stoppedByClear")) == Some(true);
+                let written = reply.and_then(|v| v.u64_at("written")).unwrap_or(0);
                 stored += written;
                 if stopped {
                     ::telemetry::counts::count("site_data_writes_stopped_by_engine_clear");
@@ -1208,16 +1197,10 @@ impl AppCoordinator {
             let Ok(value) = reply.await else {
                 return 0;
             };
-            let imported = value.get("imported").and_then(Value::as_u64).unwrap_or(0);
-            let replaced = value.get("replaced").and_then(Value::as_u64).unwrap_or(0);
-            let same_site_kept = value
-                .get("sameSiteKept")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let stopped = value
-                .get("stoppedByClear")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let imported = value.u64_at("imported").unwrap_or(0);
+            let replaced = value.u64_at("replaced").unwrap_or(0);
+            let same_site_kept = value.u64_at("sameSiteKept").unwrap_or(0);
+            let stopped = value.u64_at("stoppedByClear").unwrap_or(0);
             if stopped > 0 {
                 ::telemetry::counts::add("site_data_writes_stopped_by_engine_clear", stopped);
             }

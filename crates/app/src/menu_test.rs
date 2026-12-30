@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 use ui::NativeMenuItem;
 
 pub const APP_MENU_TEST_KEY: &str = "appMenu";
@@ -160,15 +161,12 @@ pub fn page_menu_title(label: &str) -> String {
 
 pub fn find_page_menu_item(items: &[Value], label: &str) -> Option<(Value, Vec<usize>)> {
     for (index, item) in items.iter().enumerate() {
-        let title = item
-            .get("label")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let title = item.text_at("label");
         if page_menu_title(title) == label {
             let command = item.get("id").filter(|id| id.is_number())?.clone();
             return Some((command, vec![index]));
         }
-        if let Some(children) = item.get("submenu").and_then(Value::as_array)
+        if let Some(children) = item.array_at("submenu")
             && let Some((command, mut path)) = find_page_menu_item(children, label)
         {
             path.insert(0, index);
@@ -179,11 +177,7 @@ pub fn find_page_menu_item(items: &[Value], label: &str) -> Option<(Value, Vec<u
 }
 
 pub fn page_menu_answer(menu: &Value, file: &Path) -> Option<(Value, String)> {
-    let items = menu
-        .get("items")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let items = menu.array_at("items").cloned().unwrap_or_default();
     let dump = json!({
         "url": menu.get("url").cloned().unwrap_or(Value::Null),
         "link": menu.get("link").cloned().unwrap_or(Value::Null),

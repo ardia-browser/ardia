@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 use state::{Action, BrowserStore, NewTab, WindowId};
 use ui::report::identity::anonymous_identity;
 use ui::report::state::{
@@ -164,14 +165,12 @@ impl Uploader<'_> {
                 }
                 let id = reply
                     .json
-                    .get("id")
-                    .and_then(Value::as_str)
+                    .str_at("id")
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 let token = reply
                     .json
-                    .get("upload_token")
-                    .and_then(Value::as_str)
+                    .str_at("upload_token")
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 let (Some(id), true) = (
@@ -182,11 +181,7 @@ impl Uploader<'_> {
                 };
                 Created {
                     upload_urls: upload_urls_from(&reply.json, &self.endpoint, &id, files),
-                    name: reply
-                        .json
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    name: reply.json.string_at("name"),
                     token: token.unwrap_or_default(),
                     uploaded: Vec::new(),
                     declared: files
@@ -256,27 +251,16 @@ impl Uploader<'_> {
                 Some(created),
             ));
         }
-        let issue_url = reply
-            .json
-            .get("issue_url")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let issue_url = reply.json.string_at("issue_url");
         finish(UploadState::Sent(Sent {
             id: reply
                 .json
-                .get("id")
-                .and_then(Value::as_str)
+                .str_at("id")
                 .map_or_else(|| created.id.clone(), str::to_owned),
-            name: reply
-                .json
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .or(created.name),
+            name: reply.json.string_at("name").or(created.name),
             issue_number: reply
                 .json
-                .get("issue_number")
-                .and_then(Value::as_u64)
+                .u64_at("issue_number")
                 .or_else(|| issue_number_of(issue_url.as_deref())),
             issue_url,
             upload_ms: now_ms() - started,

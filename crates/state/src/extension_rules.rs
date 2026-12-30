@@ -1,3 +1,4 @@
+use crate::json::JsonFields;
 use std::collections::BTreeSet;
 
 pub const MAX_SITE_LENGTH: usize = 2048;
@@ -16,20 +17,12 @@ pub enum ExtensionInstallSource {
 
 impl ExtensionInstallSource {
     pub fn from_engine_row(row: &serde_json::Value) -> Self {
-        let location = row.get("location").and_then(serde_json::Value::as_str);
+        let location = row.str_at("location");
         match location {
             Some("UNPACKED") => Self::Unpacked,
             Some("FROM_STORE") => Self::WebStore,
-            _ if row.get("fromWebStore").and_then(serde_json::Value::as_bool) == Some(true) => {
-                Self::WebStore
-            }
-            None if row
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|path| !path.is_empty()) =>
-            {
-                Self::Unpacked
-            }
+            _ if row.flag_at("fromWebStore") => Self::WebStore,
+            None if row.str_at("path").is_some_and(|path| !path.is_empty()) => Self::Unpacked,
             _ => Self::Other,
         }
     }

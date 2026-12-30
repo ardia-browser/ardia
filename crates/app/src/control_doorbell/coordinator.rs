@@ -381,14 +381,8 @@ impl AppCoordinator {
         self.spawn(async move {
             match call.await {
                 Ok(reply) => {
-                    let took = reply
-                        .get("revoked")
-                        .and_then(serde_json::Value::as_bool)
-                        .unwrap_or(false)
-                        || reply
-                            .get("closed")
-                            .and_then(serde_json::Value::as_i64)
-                            .is_some_and(|n| n > 0);
+                    let took =
+                        reply.flag_at("revoked") || reply.i64_at("closed").is_some_and(|n| n > 0);
                     if took {
                         telemetry::counts::counting_under(consent, || {
                             telemetry::counts::count("cli_socket_devtools_grants_revoked");

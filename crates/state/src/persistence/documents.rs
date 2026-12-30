@@ -1,6 +1,7 @@
 use crate::air_traffic::{self, AirTrafficConfig, SourceApp};
 use crate::bookmarks::{BookmarkNode, BookmarkTree};
 use crate::closed::ParkedPins;
+use crate::json::JsonFields;
 use crate::json::{self, Fields};
 use crate::model::Millis;
 use crate::omnibox::typed_redirects::{self, TypedRedirects};
@@ -288,10 +289,7 @@ pub fn load_recent_apps(dir: &DataDir) -> Vec<SourceApp> {
         return Vec::new();
     };
     let mut seen = std::collections::HashSet::new();
-    doc.get("apps")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    doc.items_at("apps")
         .filter_map(|v| {
             SourceApp::deserialize(v)
                 .ok()
@@ -328,10 +326,9 @@ pub fn load_bookmarks(dir: &DataDir, now: Millis) -> IndexMap<String, BookmarkTr
     )) else {
         return IndexMap::new();
     };
-    let pending_map = doc.get("pending").and_then(Value::as_object);
-    let pending_keys = doc.get("pendingKeys").and_then(Value::as_object);
-    doc.get("trees")
-        .and_then(Value::as_object)
+    let pending_map = doc.object_at("pending");
+    let pending_keys = doc.object_at("pendingKeys");
+    doc.object_at("trees")
         .into_iter()
         .flatten()
         .map(|(profile, nodes)| {
@@ -461,35 +458,15 @@ pub fn save_bookmarks<'a>(
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Onboarding {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::option_millis"
-    )]
+    #[serde(default, with = "json::stamp", skip_serializing_if = "Option::is_none")]
     pub started_at: Option<Millis>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::option_millis"
-    )]
+    #[serde(default, with = "json::stamp", skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<Millis>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     #[serde(flatten)]
     pub extra: Fields,
@@ -549,14 +526,9 @@ pub fn load_shared_folders(dir: &DataDir) -> Vec<SharedFolder> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for (profile, groups) in doc
-        .get("folders")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
+    for (profile, groups) in doc.object_at("folders").into_iter().flatten() {
         for (group, folder) in groups.as_object().into_iter().flatten() {
-            if let Some(path) = folder.get("path").and_then(Value::as_str) {
+            if let Some(path) = folder.str_at("path") {
                 out.push(SharedFolder {
                     profile_id: profile.clone(),
                     group_key: group.clone(),

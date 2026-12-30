@@ -20,9 +20,18 @@ pub struct Variant {
     pub artwork: Option<&'static [u8]>,
 }
 
-macro_rules! art {
-    ($name:literal) => {
-        Some(include_bytes!(concat!("../../resources/app-icons/", $name, ".png")) as &'static [u8])
+macro_rules! variant {
+    ($id:literal, $name:literal, $flat:literal) => {
+        Variant {
+            id: $id,
+            name: $name,
+            flat: $flat,
+            artwork: Some(include_bytes!(concat!(
+                "../../resources/app-icons/",
+                $id,
+                ".png"
+            ))),
+        }
     };
 }
 
@@ -36,84 +45,19 @@ pub static VARIANTS: [Variant; 14] = [
         flat: false,
         artwork: None,
     },
-    Variant {
-        id: "midnight",
-        name: "Midnight",
-        flat: false,
-        artwork: art!("midnight"),
-    },
-    Variant {
-        id: "daylight",
-        name: "Daylight",
-        flat: false,
-        artwork: art!("daylight"),
-    },
-    Variant {
-        id: "plum",
-        name: "Plum",
-        flat: false,
-        artwork: art!("plum"),
-    },
-    Variant {
-        id: "ocean",
-        name: "Ocean",
-        flat: false,
-        artwork: art!("ocean"),
-    },
-    Variant {
-        id: "mono",
-        name: "Mono",
-        flat: false,
-        artwork: art!("mono"),
-    },
-    Variant {
-        id: "noir",
-        name: "Noir",
-        flat: false,
-        artwork: art!("noir"),
-    },
-    Variant {
-        id: "default-flat",
-        name: "Default",
-        flat: true,
-        artwork: art!("default-flat"),
-    },
-    Variant {
-        id: "midnight-flat",
-        name: "Midnight",
-        flat: true,
-        artwork: art!("midnight-flat"),
-    },
-    Variant {
-        id: "daylight-flat",
-        name: "Daylight",
-        flat: true,
-        artwork: art!("daylight-flat"),
-    },
-    Variant {
-        id: "plum-flat",
-        name: "Plum",
-        flat: true,
-        artwork: art!("plum-flat"),
-    },
-    Variant {
-        id: "ocean-flat",
-        name: "Ocean",
-        flat: true,
-        artwork: art!("ocean-flat"),
-    },
-    Variant {
-        id: "mono-flat",
-        name: "Mono",
-        flat: true,
-        artwork: art!("mono-flat"),
-    },
-    Variant {
-        id: "noir-flat",
-        name: "Noir",
-        flat: true,
-        artwork: art!("noir-flat"),
-    },
+    variant!("midnight", "Midnight", false),
+    variant!("daylight", "Daylight", false),
+    variant!("plum", "Plum", false),
+    variant!("ocean", "Ocean", false),
+    variant!("mono", "Mono", false),
+    variant!("noir", "Noir", false),
+    variant!("default-flat", "Default", true),
+    variant!("midnight-flat", "Midnight", true),
+    variant!("daylight-flat", "Daylight", true),
+    variant!("plum-flat", "Plum", true),
+    variant!("ocean-flat", "Ocean", true),
+    variant!("mono-flat", "Mono", true),
+    variant!("noir-flat", "Noir", true),
 ];
 
 pub(crate) fn choices(ready: impl FnOnce() + Send + 'static) -> Vec<ui::AppIconChoice> {

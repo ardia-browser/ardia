@@ -4,6 +4,7 @@ use state::actions::Action;
 use state::air_traffic::{
     AirTrafficConfig, LinkSource, MAX_RULES, link_text_problem, pattern_problem, site_host,
 };
+use state::json::JsonFields;
 use state::link_routing::{route_group_name, route_groups};
 
 use super::kit::{bad, didnt, failed, no_window, now, refused, shown};
@@ -33,13 +34,10 @@ fn rule_of(s: &BrowserState, id: Option<&Value>) -> Result<Value, ControlError> 
 fn condition_of(value: &Value) -> Result<Value, ControlError> {
     let empty = Map::new();
     let fields = value.as_object().unwrap_or(&empty);
-    let kind = fields
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let kind = fields.text_at("kind");
     let others: Vec<&String> = fields.keys().filter(|k| *k != "kind").collect();
     let only = |key: &str| -> Result<String, ControlError> {
-        match fields.get(key).and_then(Value::as_str) {
+        match fields.str_at(key) {
             Some(text) if others.iter().all(|k| *k == key) => Ok(text.to_owned()),
             _ => Err(bad(format!(
                 "when of kind {kind} takes {key} and nothing else."
@@ -111,17 +109,14 @@ fn target_of(
         None => base.get("profileId").cloned().unwrap_or(Value::Null),
     };
     let open = p
-        .get("open")
-        .and_then(Value::as_str)
-        .or_else(|| base.get("open").and_then(Value::as_str))
+        .str_at("open")
+        .or_else(|| base.str_at("open"))
         .unwrap_or("tab")
         .to_owned();
     let kept = if p.get("profile").is_some() || open != "tab" {
         None
     } else {
-        base.get("groupKey")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
+        base.string_at("groupKey")
     };
     let group = match p.get("group") {
         Some(v) => v.as_str().map(str::to_owned),
@@ -150,12 +145,8 @@ fn from_of(value: &Value) -> Result<Value, ControlError> {
     if value.is_null() {
         return Ok(Value::Null);
     }
-    let name = value
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default();
-    let bundle = value.get("bundleId").and_then(Value::as_str).map(str::trim);
+    let name = value.str_at("name").map(str::trim).unwrap_or_default();
+    let bundle = value.str_at("bundleId").map(str::trim);
     if name.is_empty() || bundle.is_some_and(str::is_empty) {
         return Err(bad(
             "from is {name, bundleId?}, an app's name and its bundle id.",
@@ -183,16 +174,12 @@ fn draft_of(
             .unwrap_or(json!({ "kind": "any" })),
     };
     let enabled = p
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .or_else(|| base.get("enabled").and_then(Value::as_bool))
+        .bool_at("enabled")
+        .or_else(|| base.bool_at("enabled"))
         .unwrap_or(true);
     let target = target_of(s, p, base)?;
     if enabled
-        && let (Some(key), Some(profile)) = (
-            target.get("groupKey").and_then(Value::as_str),
-            target.get("profileId").and_then(Value::as_str),
-        )
+        && let (Some(key), Some(profile)) = (target.str_at("groupKey"), target.str_at("profileId"))
         && let Some(folders) = FolderGuard::for_route(c, s, &state::ProfileId::new(profile), key)
     {
         let tail = if turning_off_ok {
@@ -393,10 +380,7 @@ fn set_fallback(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlE
         )?)
     };
     if let Some(t) = &target
-        && let (Some(key), Some(profile)) = (
-            t.get("groupKey").and_then(Value::as_str),
-            t.get("profileId").and_then(Value::as_str),
-        )
+        && let (Some(key), Some(profile)) = (t.str_at("groupKey"), t.str_at("profileId"))
         && let Some(folders) = FolderGuard::for_route(c, &s, &state::ProfileId::new(profile), key)
     {
         return Err(refused(folders.message(format!(

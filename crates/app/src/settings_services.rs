@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use futures::channel::oneshot;
 use serde_json::{Value, json};
 use state::ProfileId;
+use state::json::JsonFields;
 use ui::host_data::HostTopics;
 use ui::settings::data::{CallReply, SettingsCall, SettingsQuery};
 use zeroize::Zeroizing;
@@ -286,7 +287,7 @@ impl AppCoordinator {
                             note_password_list_shown(&value, asked_at.elapsed());
                         }
                         if matches!(query, SettingsQuery::Extensions(_))
-                            && let Some(rows) = value.get("extensions").and_then(Value::as_array)
+                            && let Some(rows) = value.array_at("extensions")
                         {
                             let recovered = rows
                                 .iter()
@@ -673,7 +674,7 @@ impl AppCoordinator {
                     let open = reply
                         .as_ref()
                         .ok()
-                        .and_then(|v| v.get("unlocked").and_then(Value::as_bool))
+                        .and_then(|v| v.bool_at("unlocked"))
                         .unwrap_or(false);
                     if open && let Some(me) = me.upgrade() {
                         me.bridge
@@ -1059,7 +1060,7 @@ async fn export_passwords_csv<E: engine::BrowserEngine + ?Sized>(
         e.to_string()
     })?;
     let mut answer = reply.expose().clone();
-    match answer.get("status").and_then(Value::as_str) {
+    match answer.str_at("status") {
         Some("succeeded") => telemetry::counts::add_for(consent.as_ref(), "password_exports", 1),
         Some("writeFailed") => {
             telemetry::counts::add_for(consent.as_ref(), "password_export_failures", 1)
@@ -1075,7 +1076,7 @@ async fn export_passwords_csv<E: engine::BrowserEngine + ?Sized>(
 fn note_password_list_shown(value: &Value, took: std::time::Duration) {
     let logins = value
         .as_array()
-        .or_else(|| value.get("passwords").and_then(Value::as_array))
+        .or_else(|| value.array_at("passwords"))
         .map_or(0, Vec::len);
     telemetry::counts::count("password_list_shows");
     if logins >= 1000 {
@@ -1088,12 +1089,9 @@ fn note_password_list_shown(value: &Value, took: std::time::Duration) {
 
 pub(crate) fn enabled_extension_ids(listed: &Value) -> Vec<String> {
     listed
-        .get("extensions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|row| row.get("enabled").and_then(Value::as_bool) == Some(true))
-        .filter_map(|row| row.get("id").and_then(Value::as_str))
+        .items_at("extensions")
+        .filter(|row| row.flag_at("enabled"))
+        .filter_map(|row| row.str_at("id"))
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect()
@@ -1101,12 +1099,9 @@ pub(crate) fn enabled_extension_ids(listed: &Value) -> Vec<String> {
 
 pub(crate) fn with_api_permissions(mut listed: Value, grants: &Value) -> Value {
     let apis: HashMap<&str, &Value> = grants
-        .get("grants")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("grants")
         .filter_map(|grant| {
-            let id = grant.get("id").and_then(Value::as_str)?;
+            let id = grant.str_at("id")?;
             let apis = grant.get("apis").filter(|apis| apis.is_array())?;
             Some((id, apis))
         })
@@ -1118,10 +1113,7 @@ pub(crate) fn with_api_permissions(mut listed: Value, grants: &Value) -> Value {
         .flatten()
         .filter_map(Value::as_object_mut);
     for row in rows {
-        let found = row
-            .get("id")
-            .and_then(Value::as_str)
-            .and_then(|id| apis.get(id));
+        let found = row.str_at("id").and_then(|id| apis.get(id));
         if let Some(found) = found {
             row.insert("apis".to_owned(), (*found).clone());
         }
@@ -1130,22 +1122,16 @@ pub(crate) fn with_api_permissions(mut listed: Value, grants: &Value) -> Value {
 }
 
 pub(crate) fn grants_differ(listed: &Value, grants: &Value) -> bool {
-    let Some(id) = grants.get("id").and_then(Value::as_str) else {
+    let Some(id) = grants.str_at("id") else {
         return false;
     };
     let Some(apis) = grants.get("apis").filter(|apis| apis.is_array()) else {
         return false;
     };
     listed
-        .get("extensions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
-        .is_some_and(|row| {
-            row.get("enabled").and_then(Value::as_bool) == Some(true)
-                && row.get("apis") != Some(apis)
-        })
+        .items_at("extensions")
+        .find(|row| row.str_at("id") == Some(id))
+        .is_some_and(|row| row.flag_at("enabled") && row.get("apis") != Some(apis))
 }
 
 pub(crate) fn shaped_reply(query: &SettingsQuery, value: serde_json::Value) -> serde_json::Value {

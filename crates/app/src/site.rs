@@ -9,6 +9,7 @@ use engine::{
 };
 use serde_json::Value;
 use state::TabId;
+use state::json::JsonFields;
 use state::windows::Popover;
 use ui::host_data::HostTopics;
 use ui::site::model::{
@@ -38,9 +39,9 @@ struct PagePanel {
 }
 
 pub(crate) fn site_clear_note(outcome: Option<&Value>) -> (String, bool) {
-    let cookies = outcome.and_then(|value| value.get("cookies").and_then(Value::as_u64));
+    let cookies = outcome.and_then(|value| value.u64_at("cookies"));
     let storage = outcome
-        .and_then(|value| value.get("storage").and_then(Value::as_bool))
+        .and_then(|value| value.bool_at("storage"))
         .unwrap_or(false);
     match (cookies, storage) {
         (Some(count), true) if count > 0 => (
@@ -79,11 +80,7 @@ impl SiteBook {
 }
 
 fn text(value: &Value, key: &str) -> String {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    value.text_at(key).to_owned()
 }
 
 fn flag(value: &Value, key: &str) -> bool {
@@ -96,8 +93,7 @@ fn flag(value: &Value, key: &str) -> bool {
 
 fn optional_text(value: &Value, key: &str) -> Option<String> {
     value
-        .get(key)
-        .and_then(Value::as_str)
+        .str_at(key)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
 }
@@ -218,7 +214,7 @@ fn external_app_ask_with_icon(
 pub fn autofill_ask(prompt: &engine::AutofillPrompt) -> AutofillAsk {
     let line = |value: &Value| match value {
         Value::String(text) => Some(text.clone()),
-        other => other.get("text").and_then(Value::as_str).map(str::to_owned),
+        other => other.string_at("text"),
     };
     AutofillAsk {
         id: prompt.id,
@@ -237,16 +233,8 @@ pub fn autofill_ask(prompt: &engine::AutofillPrompt) -> AutofillAsk {
                 to: text(change, "to"),
             })
             .collect(),
-        new_label: prompt
-            .extra
-            .get("newLabel")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        old_label: prompt
-            .extra
-            .get("oldLabel")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        new_label: prompt.extra.string_at("newLabel"),
+        old_label: prompt.extra.string_at("oldLabel"),
     }
 }
 
@@ -321,14 +309,8 @@ pub fn security_view(info: &SecurityInfo) -> SecurityView {
             issuer_common_name: text(&issuer, "commonName"),
             issuer_display_name: text(&issuer, "displayName"),
             issuer_organizations: names(issuer.get("organizations")),
-            valid_from: cert
-                .get("validFrom")
-                .and_then(Value::as_f64)
-                .unwrap_or_default(),
-            valid_until: cert
-                .get("validUntil")
-                .and_then(Value::as_f64)
-                .unwrap_or_default(),
+            valid_from: cert.f64_at("validFrom").unwrap_or_default(),
+            valid_until: cert.f64_at("validUntil").unwrap_or_default(),
             sha256: optional_text(cert, "sha256"),
         }
     });
@@ -346,7 +328,7 @@ pub fn parse_selection(json: &str) -> Option<PageSelection> {
         return None;
     }
     let rect = value.get("rect")?;
-    let number = |key: &str| rect.get(key).and_then(Value::as_f64).unwrap_or_default() as f32;
+    let number = |key: &str| rect.f64_at(key).unwrap_or_default() as f32;
     let rect = SelectionRect {
         x: number("x"),
         y: number("y"),
@@ -883,13 +865,7 @@ impl AppCoordinator {
                     request_id,
                     request,
                     ..
-                } if request_id == id => Some(
-                    request
-                        .get("url")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                ),
+                } if request_id == id => Some(request.text_at("url").to_owned()),
                 _ => None,
             })
     }

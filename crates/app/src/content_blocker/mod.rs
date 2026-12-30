@@ -22,6 +22,7 @@ use engine::{
 use futures::channel::oneshot;
 use futures::future::{Either, select};
 use serde_json::{Value, json};
+use state::json::JsonFields;
 use state::{
     Action, ProfileId, TabId,
     windows::{Toast, ToastKind},
@@ -172,17 +173,10 @@ pub fn parse_state(read: &Value) -> Option<ContentBlockerView> {
         .iter()
         .filter_map(|list| {
             let id = list.get("id")?.as_str()?.to_owned();
-            let group = list
-                .get("group")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let flag = |key: &str| list.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let group = list.text_at("group");
+            let flag = |key: &str| list.flag_at(key);
             Some(BlockerList {
-                title: list
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&id)
-                    .to_owned(),
+                title: list.str_at("title").unwrap_or(&id).to_owned(),
                 category: scripts::category(&id, group).to_owned(),
                 enabled: flag("enabled"),
                 default_on: flag("defaultOn"),
@@ -193,8 +187,7 @@ pub fn parse_state(read: &Value) -> Option<ContentBlockerView> {
         })
         .collect();
     let allowed_hosts = read
-        .get("allowedHosts")
-        .and_then(Value::as_array)
+        .array_at("allowedHosts")
         .map(|hosts| {
             hosts
                 .iter()
@@ -203,17 +196,10 @@ pub fn parse_state(read: &Value) -> Option<ContentBlockerView> {
                 .collect()
         })
         .unwrap_or_default();
-    let enabled = read
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let enabled = read.flag_at("enabled");
     Some(ContentBlockerView {
         enabled,
-        version: read
-            .get("version")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
+        version: read.text_at("version").to_owned(),
         lists,
         allowed_hosts,
         stats: BlockerStats {
@@ -360,11 +346,8 @@ fn cannot_say(problem: &EngineError) -> bool {
 }
 
 fn names_extension(grants: &Value, id: &str) -> bool {
-    (grants.get("grants").and_then(Value::as_array)).is_some_and(|grants| {
-        grants
-            .iter()
-            .any(|one| one.get("id").and_then(Value::as_str) == Some(id))
-    })
+    (grants.array_at("grants"))
+        .is_some_and(|grants| grants.iter().any(|one| one.str_at("id") == Some(id)))
 }
 
 fn blocker_profile_alive(engine: &dyn engine::BrowserEngine, id: EngineProfileId) -> bool {
@@ -1848,7 +1831,7 @@ impl AppCoordinator {
 
 fn note_blocker_write(adds_list: bool, removes_list: bool, result: &Result<Value, String>) {
     let failed = match result {
-        Ok(value) => value.get("failed").and_then(Value::as_bool) == Some(true),
+        Ok(value) => value.flag_at("failed"),
         Err(_) => true,
     };
     let field = match (adds_list, removes_list, failed) {

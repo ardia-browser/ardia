@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 use state::actions::Action;
 use state::commands::{Command, InLittleArdia, Scope};
+use state::json::JsonFields;
 use state::windows::WindowKind;
 use state::{BrowserState, EntryId, TabId, WindowId};
 
@@ -298,8 +299,7 @@ pub fn private_in_front(state: &BrowserState) -> bool {
 
 pub fn plugin_run_target(params: &Value) -> Option<&str> {
     params
-        .get("command")
-        .and_then(Value::as_str)
+        .str_at("command")
         .filter(|command| !command.is_empty() && catalog_command(command).is_none())
 }
 
@@ -676,13 +676,12 @@ pub fn endpoint_from_engine(
         return Err(SERVER_OFF);
     };
     if let Some(expected) = expected_grant
-        && reply.get("grant").and_then(Value::as_str) != Some(expected)
+        && reply.str_at("grant") != Some(expected)
     {
         return Err(UNREADABLE);
     }
     let token = reply
-        .get("token")
-        .and_then(Value::as_str)
+        .str_at("token")
         .filter(|t| is_token(t))
         .ok_or(UNREADABLE)?;
     Ok(json!({ "port": port, "generation": generation, "token": token }))
@@ -700,13 +699,12 @@ pub fn endpoint_args(scope: &crate::control_doorbell::TokenScope) -> Value {
 pub fn endpoint_from_status(status: &Value, pid: u32) -> Result<Value, &'static str> {
     let port = whole(status.get("port")).filter(|p| (1..=65535).contains(p));
     let generation = whole(status.get("generation")).filter(|g| *g > 0);
-    let on = status.get("state").and_then(Value::as_str) == Some("on");
+    let on = status.str_at("state") == Some("on");
     let (true, Some(port), Some(generation)) = (on, port, generation) else {
         return Err(SERVER_OFF);
     };
     let file = status
-        .get("file")
-        .and_then(Value::as_str)
+        .str_at("file")
         .filter(|path| path.starts_with('/'))
         .and_then(own_file)
         .ok_or(UNREADABLE)?;
@@ -717,8 +715,7 @@ pub fn endpoint_from_status(status: &Value, pid: u32) -> Result<Value, &'static 
         return Err(STALE);
     }
     let token = file
-        .get("token")
-        .and_then(Value::as_str)
+        .str_at("token")
         .filter(|t| is_token(t))
         .ok_or(UNREADABLE)?;
     Ok(json!({ "port": port, "generation": generation, "token": token }))

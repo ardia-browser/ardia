@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::json::JsonFields;
 use serde_json::Value;
 
 mod checks;
@@ -59,11 +60,11 @@ pub fn details_query() -> String {
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
+    value.str_at(key)
 }
 
 fn number(value: &Value, key: &str) -> u64 {
-    value.get(key).and_then(Value::as_u64).unwrap_or(0)
+    value.u64_at(key).unwrap_or(0)
 }
 
 pub fn parse_time(text: &str) -> i64 {
@@ -135,7 +136,7 @@ pub fn pr_item(raw: &Value, section: Option<PullRequestSection>) -> Option<LiveI
             .pointer("/author/avatarUrl")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        draft: raw.get("isDraft").and_then(Value::as_bool).unwrap_or(false),
+        draft: raw.flag_at("isDraft"),
         head_ref: text(raw, "headRefName").unwrap_or_default().to_owned(),
         base_ref: text(raw, "baseRefName").unwrap_or_default().to_owned(),
         review: match text(raw, "reviewDecision") {
@@ -250,13 +251,12 @@ pub fn listing_of(authored: &Value, review: &Value, direct: &Value) -> Listing {
 
 pub fn blocked_nodes(response: &Value) -> Vec<Value> {
     response
-        .get("errors")
-        .and_then(Value::as_array)
+        .array_at("errors")
         .map(|errors| {
             errors
                 .iter()
                 .filter(|e| {
-                    let path = e.get("path").and_then(Value::as_array);
+                    let path = e.array_at("path");
                     text(e, "type") == Some("FORBIDDEN")
                         && path.is_some_and(|p| {
                             p.len() == 3 && p.get(1).and_then(Value::as_str) == Some("nodes")
@@ -336,11 +336,7 @@ pub fn sectioned(
 }
 
 pub fn detail_nodes(ids: &[String], response: &Value) -> Result<Vec<Value>, LiveError> {
-    let errors = response
-        .get("errors")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let errors = response.array_at("errors").cloned().unwrap_or_default();
     if errors
         .iter()
         .any(|e| text(e, "type") == Some("RATE_LIMITED"))
@@ -370,7 +366,7 @@ pub fn detail_nodes(ids: &[String], response: &Value) -> Result<Vec<Value>, Live
             continue;
         }
         let error = errors.iter().find(|e| {
-            let path = e.get("path").and_then(Value::as_array);
+            let path = e.array_at("path");
             path.is_some_and(|p| {
                 p.first().and_then(Value::as_str) == Some("nodes")
                     && p.get(1).and_then(Value::as_u64) == Some(i as u64)
@@ -385,11 +381,7 @@ pub fn detail_nodes(ids: &[String], response: &Value) -> Result<Vec<Value>, Live
 }
 
 pub fn graphql_rate_limited(response: &Value, remaining_header: Option<&str>) -> bool {
-    let Some(errors) = response
-        .get("errors")
-        .and_then(Value::as_array)
-        .filter(|e| !e.is_empty())
-    else {
+    let Some(errors) = response.array_at("errors").filter(|e| !e.is_empty()) else {
         return false;
     };
     remaining_header == Some("0")

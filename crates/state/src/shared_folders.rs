@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::groups::{self, TabGroup};
 use crate::ids::{GroupId, ProfileId, TabId, WindowId};
+use crate::json::JsonFields;
 use crate::model::{Millis, TabPage};
 use crate::state::BrowserState;
 use crate::tabs::Tab;
@@ -69,16 +70,12 @@ pub fn clean_base(list: &[Value]) -> Vec<BaseEntry> {
             let key = text(e.get("key"))?;
             let file = text(e.get("file"))?;
             let name = e.get("name")?.as_str()?.to_owned();
-            match e.get("kind").and_then(Value::as_str) {
+            match e.str_at("kind") {
                 Some("dir") => Some(BaseEntry::Dir {
                     key,
                     file,
                     name,
-                    children: clean_base(
-                        e.get("children")
-                            .and_then(Value::as_array)
-                            .map_or(&[][..], Vec::as_slice),
-                    ),
+                    children: clean_base(e.array_at("children").map_or(&[][..], Vec::as_slice)),
                 }),
                 Some("link") => Some(BaseEntry::Link {
                     key,
@@ -376,13 +373,13 @@ pub fn manifest_text(order: &[String]) -> String {
 
 pub fn manifest_is_newer(text: Option<&str>) -> bool {
     text.and_then(|t| serde_json::from_str::<Value>(t).ok())
-        .and_then(|v| v.get("version").and_then(Value::as_f64))
+        .and_then(|v| v.f64_at("version"))
         .is_some_and(|v| v > MANIFEST_VERSION as f64)
 }
 
 pub fn parse_manifest(text: Option<&str>) -> Option<Vec<String>> {
     let doc: Value = serde_json::from_str(text?).ok()?;
-    if doc.get("version").and_then(Value::as_f64) != Some(MANIFEST_VERSION as f64) {
+    if doc.f64_at("version") != Some(MANIFEST_VERSION as f64) {
         return None;
     }
     Some(

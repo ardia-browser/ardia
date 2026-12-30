@@ -8,9 +8,13 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use state::json::JsonFields;
+#[cfg(test)]
 use state::windows::WindowKind;
-use state::{BrowserState, ProfileId};
+use state::{BrowserState, ProfileId, WindowId};
 
+use super::host::state::window_visible;
+use super::state_changes::{Changed, Event, deleted_history, history_counts, profile_ids};
 use disk::{Disk, DiskOp};
 
 mod disk;
@@ -106,13 +110,6 @@ struct Inner {
 pub struct EventJournal {
     inner: Arc<Mutex<Inner>>,
     disk: Disk,
-}
-
-fn non_private_window(state: &BrowserState, window: &state::WindowId) -> bool {
-    state.window(window.as_str()).is_some_and(|listed| {
-        let private = listed.kind == WindowKind::Incognito || listed.profile_id.is_incognito();
-        !private && matches!(listed.kind, WindowKind::Main | WindowKind::LittleArdia)
-    })
 }
 
 impl EventJournal {
@@ -234,13 +231,11 @@ impl EventJournal {
                 prime_diff(&mut inner.diff, state);
                 return Vec::new();
             };
-            let mut produced: Vec<(&'static str, Value)> = Vec::new();
+            let mut produced: Vec<Event> = Vec::new();
             let mut deleted_profiles = Vec::new();
             let mut purged_profile_ids: BTreeSet<String> = BTreeSet::new();
             let mut purged_engine_profiles: BTreeSet<String> = BTreeSet::new();
-            let mut topics: Vec<&'static str> = Vec::new();
-            let mut changed_tabs = Vec::new();
-            let mut removed_tabs = Vec::new();
+            let mut changed = Changed::default();
             if !Arc::ptr_eq(&previous.tabs, &state.tabs) {
                 for (id, tab) in state.tabs.iter() {
                     if previous
@@ -250,12 +245,12 @@ impl EventJournal {
                     {
                         continue;
                     }
-                    if !non_private_window(state, &tab.window_id) {
+                    if !window_visible(state, &tab.window_id, false) {
                         inner.diff.tab_urls.remove(id.as_str());
                         continue;
                     }
                     let tab_id = id.to_string();
-                    changed_tabs.push(tab_id.clone());
+                    changed.tabs.push(tab_id.clone());
                     let prev_url = inner.diff.tab_urls.get(&tab_id).map(String::as_str);
                     if prev_url != Some(tab.url.as_str()) {
                         if !tab.url.is_empty() {
@@ -279,196 +274,77 @@ impl EventJournal {
                 }
                 for (id, old) in previous.tabs.iter() {
                     if !state.tabs.contains_key(id) {
-                        if non_private_window(&previous, &old.window_id) {
-                            removed_tabs.push(id.to_string());
+                        if window_visible(&previous, &old.window_id, false) {
+                            changed.removed_tabs.push(id.to_string());
                         }
                         inner.diff.tab_urls.remove(id.as_str());
                     }
                 }
-                if !changed_tabs.is_empty() || !removed_tabs.is_empty() {
-                    topics.push("tabs");
-                }
             }
-            let mut changed_windows = Vec::new();
             if !Arc::ptr_eq(&previous.windows, &state.windows)
                 || !Arc::ptr_eq(&previous.window_order, &state.window_order)
                 || !Arc::ptr_eq(&previous.focus_order, &state.focus_order)
             {
+                let was_visible = |id: &&WindowId| window_visible(&previous, id, false);
+                let visible = |id: &&WindowId| window_visible(state, id, false);
                 for (id, window) in state.windows.iter() {
-                    if !non_private_window(state, id) {
-                        continue;
-                    }
-                    if previous
-                        .windows
-                        .get(id)
-                        .is_none_or(|old| !Arc::ptr_eq(old, window))
+                    if visible(&id)
+                        && previous
+                            .windows
+                            .get(id)
+                            .is_none_or(|old| !Arc::ptr_eq(old, window))
                     {
-                        changed_windows.push(id.to_string());
+                        changed.windows.push(id.to_string());
                     }
                 }
-                let removed_public_window = previous
-                    .windows
-                    .keys()
-                    .any(|id| non_private_window(&previous, id) && !state.windows.contains_key(id));
-                let public_order_changed = !previous
-                    .window_order
-                    .iter()
-                    .filter(|id| non_private_window(&previous, id))
-                    .eq(state
+                changed.window_topic = !changed.windows.is_empty()
+                    || previous
+                        .windows
+                        .keys()
+                        .any(|id| was_visible(&id) && !state.windows.contains_key(id))
+                    || !previous
                         .window_order
                         .iter()
-                        .filter(|id| non_private_window(state, id)));
-                let public_focus_changed = !previous
-                    .focus_order
-                    .iter()
-                    .filter(|id| non_private_window(&previous, id))
-                    .eq(state
+                        .filter(was_visible)
+                        .eq(state.window_order.iter().filter(visible))
+                    || !previous
                         .focus_order
                         .iter()
-                        .filter(|id| non_private_window(state, id)));
-                if !changed_windows.is_empty()
-                    || removed_public_window
-                    || public_order_changed
-                    || public_focus_changed
-                {
-                    topics.push("windows");
-                }
-            }
-            let groups_changed = !Arc::ptr_eq(&previous.groups, &state.groups);
-            if groups_changed {
-                topics.push("groups");
-            }
-            let splits_changed = !Arc::ptr_eq(&previous.splits, &state.splits);
-            if splits_changed {
-                topics.push("splits");
+                        .filter(was_visible)
+                        .eq(state.focus_order.iter().filter(visible));
             }
             let profiles_changed = !Arc::ptr_eq(&previous.profiles, &state.profiles)
                 || !Arc::ptr_eq(&previous.profile_order, &state.profile_order);
-            if profiles_changed {
-                topics.push("profiles");
-            }
-            let settings_changed = !Arc::ptr_eq(&previous.settings, &state.settings);
-            if settings_changed {
-                topics.push("settings");
-            }
             let history_changed = !Arc::ptr_eq(&previous.history, &state.history)
                 || !history_deleted_profiles.is_empty();
+            changed.flags = [
+                !Arc::ptr_eq(&previous.groups, &state.groups),
+                !Arc::ptr_eq(&previous.splits, &state.splits),
+                profiles_changed,
+                !Arc::ptr_eq(&previous.settings, &state.settings),
+                history_changed,
+                !Arc::ptr_eq(&previous.bookmarks, &state.bookmarks),
+                !Arc::ptr_eq(&previous.downloads, &state.downloads),
+                !Arc::ptr_eq(&previous.closed, &state.closed),
+            ];
+            produced.extend(changed.event());
             if history_changed {
-                topics.push("history");
-            }
-            let bookmarks_changed = !Arc::ptr_eq(&previous.bookmarks, &state.bookmarks);
-            if bookmarks_changed {
-                topics.push("bookmarks");
-            }
-            let downloads_changed = !Arc::ptr_eq(&previous.downloads, &state.downloads);
-            if downloads_changed {
-                topics.push("downloads");
-            }
-            let closed_changed = !Arc::ptr_eq(&previous.closed, &state.closed);
-            if closed_changed {
-                topics.push("closed");
-            }
-            if !topics.is_empty() {
-                produced.push((
-                    "changed",
-                    json!({
-                        "topics": topics,
-                        "changedTabs": changed_tabs,
-                        "removedTabs": removed_tabs,
-                        "changedWindows": changed_windows,
-                        "groupsChanged": groups_changed,
-                        "splitsChanged": splits_changed,
-                        "profilesChanged": profiles_changed,
-                        "settingsChanged": settings_changed,
-                        "historyChanged": history_changed,
-                        "bookmarksChanged": bookmarks_changed,
-                        "downloadsChanged": downloads_changed,
-                        "closedChanged": closed_changed,
-                    }),
-                ));
-            }
-            if history_changed {
-                let mut emitted_engine: BTreeSet<String> = BTreeSet::new();
                 for profile in history_deleted_profiles {
-                    if profile.is_incognito() {
-                        continue;
-                    }
-                    purged_profile_ids.insert(profile.to_string());
-                    let engine = state.engine_profile(profile);
-                    purged_engine_profiles.insert(engine.clone());
-                    if emitted_engine.insert(engine.clone()) {
-                        let before = inner.diff.history_counts.get(&engine).copied().unwrap_or(0);
-                        let now = state
-                            .history
-                            .get(&engine)
-                            .map_or(0, |history| history.len());
-                        produced.push((
-                            "historyDeleted",
-                            json!({
-                                "profile": engine,
-                                "beforeCount": before,
-                                "afterCount": now,
-                                "cleared": now == 0,
-                            }),
-                        ));
+                    if !profile.is_incognito() {
+                        purged_profile_ids.insert(profile.to_string());
+                        purged_engine_profiles.insert(state.engine_profile(profile));
                     }
                 }
-                for (profile, history) in state.history.iter() {
-                    if emitted_engine.contains(profile) {
-                        continue;
-                    }
-                    if previous
-                        .history
-                        .get(profile)
-                        .is_some_and(|old| Arc::ptr_eq(old, history))
-                    {
-                        continue;
-                    }
-                    let before = inner.diff.history_counts.get(profile).copied().unwrap_or(0);
-                    let now = history.len();
-                    if now < before {
-                        purged_engine_profiles.insert(profile.clone());
-                        produced.push((
-                            "historyDeleted",
-                            json!({
-                                "profile": profile,
-                                "beforeCount": before,
-                                "afterCount": now,
-                                "cleared": now == 0,
-                            }),
-                        ));
-                    }
+                let counts = &mut inner.diff.history_counts;
+                for (engine, event) in
+                    deleted_history(state, counts, history_deleted_profiles, false)
+                {
+                    purged_engine_profiles.insert(engine);
+                    produced.push(event);
                 }
-                for (profile, before) in &inner.diff.history_counts {
-                    if emitted_engine.contains(profile) {
-                        continue;
-                    }
-                    if *before > 0 && !state.history.contains_key(profile) {
-                        purged_engine_profiles.insert(profile.clone());
-                        produced.push((
-                            "historyDeleted",
-                            json!({
-                                "profile": profile,
-                                "beforeCount": before,
-                                "afterCount": 0,
-                                "cleared": true,
-                            }),
-                        ));
-                    }
-                }
-                inner.diff.history_counts = state
-                    .history
-                    .iter()
-                    .map(|(profile, history)| (profile.clone(), history.len()))
-                    .collect();
             }
             if profiles_changed {
-                let current: BTreeSet<String> = state
-                    .profiles
-                    .keys()
-                    .filter(|id| !id.is_incognito())
-                    .map(|id| id.to_string())
-                    .collect();
+                let current = profile_ids(state, false);
                 for removed in inner.diff.profiles.difference(&current) {
                     deleted_profiles.push(removed.clone());
                     purged_profile_ids.insert(removed.clone());
@@ -543,20 +419,11 @@ fn prime_diff(diff: &mut DiffState, state: &Arc<BrowserState>) {
     diff.tab_urls = state
         .tabs
         .iter()
-        .filter(|(_, tab)| non_private_window(state, &tab.window_id))
+        .filter(|(_, tab)| window_visible(state, &tab.window_id, false))
         .map(|(id, tab)| (id.to_string(), tab.url.clone()))
         .collect();
-    diff.history_counts = state
-        .history
-        .iter()
-        .map(|(profile, history)| (profile.clone(), history.len()))
-        .collect();
-    diff.profiles = state
-        .profiles
-        .keys()
-        .filter(|id| !id.is_incognito())
-        .map(|id| id.to_string())
-        .collect();
+    diff.history_counts = history_counts(state);
+    diff.profiles = profile_ids(state, false);
     diff.last = Some(Arc::clone(state));
 }
 
@@ -592,23 +459,17 @@ fn purge_navigations(
         if entry.kind != "navigation" {
             return true;
         }
-        let profile_id = entry
-            .payload
-            .get("profileId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let profile_id = entry.payload.text_at("profileId");
         if profile_ids.contains(profile_id) {
             return false;
         }
-        let engine_profile = entry
-            .payload
-            .get("engineProfile")
-            .and_then(Value::as_str)
-            .unwrap_or(if profile_id == state::ids::DEFAULT_PROFILE_ID {
+        let engine_profile = entry.payload.str_at("engineProfile").unwrap_or(
+            if profile_id == state::ids::DEFAULT_PROFILE_ID {
                 ""
             } else {
                 profile_id
-            });
+            },
+        );
         !engine_profiles.contains(engine_profile)
     });
     if inner.events.len() == before {

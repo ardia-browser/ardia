@@ -137,19 +137,9 @@ pub struct ProfileDataToDelete {
     pub name: String,
     #[serde(default)]
     pub containers: Vec<ContainerId>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub whole_folder: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub chromium_done: bool,
     #[serde(flatten)]
     pub extra: Fields,
@@ -233,20 +223,11 @@ pub struct Profile {
     pub color: ColorChoice,
     #[serde(deserialize_with = "json::lenient", default)]
     pub icon: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub switcher_dot: bool,
     #[serde(deserialize_with = "json::millis", default)]
     pub created_at: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub data_id: Option<String>,
     #[serde(
         default,
@@ -281,31 +262,13 @@ pub struct Profile {
         deserialize_with = "lenient_seen_color"
     )]
     pub seen_color: Option<ColorChoice>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pinned_collapsed: Option<bool>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub share_top_apps: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub sync_tabs: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub password_manager: Option<String>,
     #[serde(default, deserialize_with = "lenient_containers")]
     pub containers: Vec<Container>,

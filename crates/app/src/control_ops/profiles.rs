@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use state::actions::{Action, ProfilePatch};
+use state::json::JsonFields;
 use state::{BrowserState, ProfileId};
 use theme::ProfileColor;
 use theme::profile_theme::ProfileTheme;
@@ -80,9 +81,7 @@ pub(super) fn is_name(value: Option<&Value>) -> bool {
 }
 
 fn color_param(p: &Value) -> Option<ProfileColor> {
-    p.get("color")
-        .and_then(Value::as_str)
-        .and_then(ProfileColor::from_key)
+    p.str_at("color").and_then(ProfileColor::from_key)
 }
 
 fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -100,7 +99,7 @@ fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
         Action::CreateProfile {
             name: p["name"].as_str().unwrap_or_default().trim().to_owned(),
             color: color_param(p),
-            icon: p.get("icon").and_then(Value::as_str).map(str::to_owned),
+            icon: p.string_at("icon"),
         },
     )?;
     let after = now(c);
@@ -121,7 +120,7 @@ fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
             },
         )?;
     }
-    if p.get("shareTopApps").and_then(Value::as_bool) == Some(true) {
+    if p.flag_at("shareTopApps") {
         act(
             c,
             Action::UpdateProfile {
@@ -143,20 +142,17 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
         return Err(bad("name is 1 to 200 characters."));
     }
     let patch = ProfilePatch {
-        name: p
-            .get("name")
-            .and_then(Value::as_str)
-            .map(|n| n.trim().to_owned()),
+        name: p.str_at("name").map(|n| n.trim().to_owned()),
         icon: p.get("icon").map(|v| v.as_str().map(str::to_owned)),
-        pinned_collapsed: p.get("pinnedCollapsed").and_then(Value::as_bool),
-        share_top_apps: p.get("shareTopApps").and_then(Value::as_bool),
+        pinned_collapsed: p.bool_at("pinnedCollapsed"),
+        share_top_apps: p.bool_at("shareTopApps"),
         ..ProfilePatch::default()
     };
     let touched = patch.name.is_some()
         || patch.icon.is_some()
         || patch.pinned_collapsed.is_some()
         || patch.share_top_apps.is_some();
-    let sync_tabs = p.get("syncTabs").and_then(Value::as_bool);
+    let sync_tabs = p.bool_at("syncTabs");
     if !touched && sync_tabs.is_none() {
         return Err(bad(
             "profiles.update needs name, icon, pinnedCollapsed, shareTopApps or syncTabs.",
@@ -237,10 +233,7 @@ fn set_look(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError
 fn reorder(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let s = now(c);
     let given: Vec<String> = p
-        .get("profiles")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("profiles")
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();

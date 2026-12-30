@@ -10,6 +10,7 @@ use state::actions::{Action, Outcome};
 use state::air_traffic::{LinkSource, OpenAs, matches_url, parse_match_pattern};
 use state::automation_rules::{Approvals, approval_for, is_inside_downloads};
 use state::automation_rules::{HookSpec, Rewrite, parse_hooks_document};
+use state::json::JsonFields;
 use state::omnibox::providers::{PluginProvider, ProviderRow};
 use state::{BrowserState, ProfileId, TabId, WindowId};
 
@@ -768,7 +769,7 @@ pub fn opening_answer(answer: &Value, url: &str) -> Option<Opening> {
     if fields.get("cancel") == Some(&Value::Bool(true)) {
         return Some(Opening::Cancel);
     }
-    let target = safe_rewrite_target(fields.get("url").and_then(Value::as_str))?;
+    let target = safe_rewrite_target(fields.str_at("url"))?;
     (target != url).then_some(Opening::Url(target))
 }
 
@@ -937,7 +938,7 @@ pub fn permission_rule(hook: &HookSpec) -> Option<Option<PermissionVerdict>> {
 }
 
 pub fn permission_answer(answer: &Value) -> PermissionVerdict {
-    if answer.get("permission").and_then(Value::as_str) == Some("deny") {
+    if answer.str_at("permission") == Some("deny") {
         PermissionVerdict::Deny
     } else {
         PermissionVerdict::Ask
@@ -988,8 +989,7 @@ pub fn download_rule(hook: &HookSpec) -> Option<Option<String>> {
 
 pub fn download_answer(answer: &Value, approved: &[String]) -> Option<String> {
     answer
-        .get("folder")
-        .and_then(Value::as_str)
+        .str_at("folder")
         .filter(|f| download_folder_allowed(f, approved))
         .map(str::to_owned)
 }
@@ -1243,27 +1243,21 @@ pub fn hook_provider_rows(answer: &Value) -> Vec<ProviderRow> {
         let Some(fields) = item.as_object() else {
             continue;
         };
-        let Some(title) = fields
-            .get("title")
-            .and_then(Value::as_str)
-            .filter(|t| !t.trim().is_empty())
-        else {
+        let Some(title) = fields.str_at("title").filter(|t| !t.trim().is_empty()) else {
             continue;
         };
-        let Some(url) = fields.get("url").and_then(Value::as_str).and_then(web_url) else {
+        let Some(url) = fields.str_at("url").and_then(web_url) else {
             continue;
         };
         let icon = fields
-            .get("icon")
-            .and_then(Value::as_str)
+            .str_at("icon")
             .filter(|i| i.starts_with("http:") || i.starts_with("https:") || i.starts_with("sf:"))
             .map(str::to_owned);
         rows.push(ProviderRow {
             title: utf16_prefix(title, HOOK_ROW_TEXT_LIMIT),
             url: format_url(&url),
             subtitle: fields
-                .get("subtitle")
-                .and_then(Value::as_str)
+                .str_at("subtitle")
                 .map(|s| utf16_prefix(s, HOOK_ROW_TEXT_LIMIT)),
             icon,
         });

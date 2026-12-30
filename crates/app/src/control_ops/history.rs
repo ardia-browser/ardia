@@ -5,6 +5,7 @@ use engine::Services;
 use serde_json::{Value, json};
 use state::ProfileId;
 use state::actions::Action;
+use state::json::JsonFields;
 use ui::host::ClearBrowsingData;
 
 use super::kit::{bad, didnt, failed, now, or_done, page, profile_arg};
@@ -92,13 +93,12 @@ struct Visited {
 }
 
 fn visited(row: &Value) -> Option<Visited> {
-    let url = row.get("u").and_then(Value::as_str)?.to_owned();
+    let url = row.str_at("u")?.to_owned();
     if !crate::history_sync::is_web_page_url(&url) {
         return None;
     }
     let times: Vec<i64> = row
-        .get("v")
-        .and_then(Value::as_array)
+        .array_at("v")
         .map(|v| {
             v.iter()
                 .filter_map(Value::as_f64)
@@ -107,15 +107,8 @@ fn visited(row: &Value) -> Option<Visited> {
         })
         .unwrap_or_default();
     Some(Visited {
-        title: row
-            .get("t")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        visits: row
-            .get("n")
-            .and_then(Value::as_u64)
-            .unwrap_or(times.len() as u64),
+        title: row.text_at("t").to_owned(),
+        visits: row.u64_at("n").unwrap_or(times.len() as u64),
         last_visit: times.iter().copied().max().unwrap_or(0),
         url,
     })
@@ -151,10 +144,7 @@ impl Search {
     }
 
     fn select(&self, answer: &Value, requested: usize) -> Option<Read> {
-        let raw = answer
-            .get("entries")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
+        let raw = answer.array_at("entries").map_or(&[][..], Vec::as_slice);
         let ended = raw.len() < requested;
         let mut pages = 0;
         let mut hit_count = 0;
@@ -241,15 +231,11 @@ fn search(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             "Profile {profile}'s history hasn't loaded yet; open a window in it first."
         ))));
     };
-    let q = p
-        .get("query")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_lowercase();
-    let since = p.get("since").and_then(Value::as_f64);
-    let until = p.get("until").and_then(Value::as_f64);
-    let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+    let q = p.text_at("query").to_lowercase();
+    let since = p.f64_at("since");
+    let until = p.f64_at("until");
+    let offset = p.u64_at("offset").unwrap_or(0) as usize;
+    let limit = p.u64_at("limit").unwrap_or(100) as usize;
     let search = Search {
         query: q,
         since,
@@ -312,7 +298,7 @@ fn search(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
 }
 
 fn strings(p: &Value, key: &str) -> Option<Vec<String>> {
-    p.get(key).and_then(Value::as_array).map(|list| {
+    p.array_at(key).map(|list| {
         list.iter()
             .filter_map(Value::as_str)
             .map(str::to_owned)
@@ -425,7 +411,7 @@ fn clear(c: &AppCoordinator, _: u64, p: Value, done: Done) {
         ClearBrowsingData {
             history: true,
             site_data: false,
-            since: p.get("since").and_then(Value::as_i64),
+            since: p.i64_at("since"),
             started_at: state::store::now_ms(),
         },
     );

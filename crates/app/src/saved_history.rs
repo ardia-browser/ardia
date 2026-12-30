@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use state::closed::{
     HistoryKeys, cleared_histories_of, drop_history_keys_in_use, without_left_histories,
 };
+use state::json::JsonFields;
 use state::omnibox::url::same_page;
 use state::tabs::Tab;
 use state::{ProfileId, TabId};
@@ -59,10 +60,10 @@ pub fn history_file(profile_dir: &Path, tab: &TabId) -> PathBuf {
 }
 
 pub fn generation_of(reply: &Value, profile_dir: &Path) -> Option<String> {
-    if let Some(generation) = reply.get("generation").and_then(Value::as_str) {
+    if let Some(generation) = reply.str_at("generation") {
         return Some(generation.to_owned());
     }
-    if reply.get("fromMarker").and_then(Value::as_bool) != Some(true) {
+    if reply.bool_at("fromMarker") != Some(true) {
         return None;
     }
     let marker = profile_dir.join(CLEARED_MARKER);
@@ -75,23 +76,19 @@ pub fn generation_of(reply: &Value, profile_dir: &Path) -> Option<String> {
 
 pub fn saved_state(bytes: &[u8], url: &str, generation: &str) -> Option<String> {
     let saved: Value = serde_json::from_slice(bytes).ok()?;
-    if saved.get("version").and_then(Value::as_i64) != Some(1) {
+    if saved.i64_at("version") != Some(1) {
         return None;
     }
-    let state = saved
-        .get("state")
-        .and_then(Value::as_str)
-        .filter(|state| !state.is_empty())?;
+    let state = saved.str_at("state").filter(|state| !state.is_empty())?;
     let matches = |key: &str| {
         saved
-            .get(key)
-            .and_then(Value::as_str)
+            .str_at(key)
             .is_some_and(|saved_url| same_page(saved_url, url))
     };
     if !(matches("url") || matches("virtualUrl")) {
         return None;
     }
-    (saved.get("generation").and_then(Value::as_str) == Some(generation)).then(|| state.to_owned())
+    (saved.str_at("generation") == Some(generation)).then(|| state.to_owned())
 }
 
 fn read_capped(file: &Path) -> Option<Vec<u8>> {

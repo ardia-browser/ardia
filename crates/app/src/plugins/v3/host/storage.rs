@@ -427,6 +427,34 @@ fn checked_profile_option(
     Ok(Some(profile))
 }
 
+fn write_text(
+    ctx: &PluginCtx,
+    args: &[Value],
+    append: bool,
+    write: impl FnOnce(&Path, &str) -> Result<(), String>,
+) -> Result<Value, String> {
+    let name = text_arg(args, 0, "name")?;
+    let text = text_arg(args, 1, "text")?;
+    let profile = checked_profile_option(ctx, args, 2)?;
+    let bytes = text.len() as u64;
+    ctx.stores.with_profile_lock(profile.as_deref(), || {
+        let files_root = scope_dir(&ctx.storage_dir, profile.as_deref())?.join(FILES_FOLDER);
+        let path = resolve_storage_file(&ctx.storage_dir, profile.as_deref(), &name)?;
+        let _budget = ctx.stores.budget_lock.lock();
+        check_files_budget(&files_root, &path, bytes, append, MAX_STORAGE_FILES_BYTES)?;
+        check_plugin_total_budget(
+            &ctx.storage_dir,
+            &path,
+            bytes,
+            append,
+            MAX_PLUGIN_STORAGE_BYTES,
+        )?;
+        ensure_private_parent(&path)?;
+        write(&path, &text)?;
+        Ok(Value::Null)
+    })
+}
+
 pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
     let stores = Arc::clone(&ctx.stores);
     let get_stores = Arc::clone(&stores);
@@ -570,37 +598,13 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 .returns("void"),
             move |args, responder| {
                 write_file_ctx.io(responder, move |ctx| {
-                    let name = text_arg(&args, 0, "name")?;
-                    let text = text_arg(&args, 1, "text")?;
-                    let profile = checked_profile_option(ctx, &args, 2)?;
-                    ctx.stores.with_profile_lock(profile.as_deref(), || {
-                        let files_root =
-                            scope_dir(&ctx.storage_dir, profile.as_deref())?.join(FILES_FOLDER);
-                        let path =
-                            resolve_storage_file(&ctx.storage_dir, profile.as_deref(), &name)?;
-                        let _budget = ctx.stores.budget_lock.lock();
-                        check_files_budget(
-                            &files_root,
-                            &path,
-                            text.len() as u64,
-                            false,
-                            MAX_STORAGE_FILES_BYTES,
-                        )?;
-                        check_plugin_total_budget(
-                            &ctx.storage_dir,
-                            &path,
-                            text.len() as u64,
-                            false,
-                            MAX_PLUGIN_STORAGE_BYTES,
-                        )?;
-                        ensure_private_parent(&path)?;
+                    write_text(ctx, &args, false, |path, text| {
                         ::fs::durable::replace(
-                            &path,
+                            path,
                             text.as_bytes(),
                             ::fs::durable::Options::PLAIN.private(),
                         )
-                        .map_err(|error| error.to_string())?;
-                        Ok(Value::Null)
+                        .map_err(|error| error.to_string())
                     })
                 });
             },
@@ -614,39 +618,15 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 .returns("void"),
             move |args, responder| {
                 append_ctx.io(responder, move |ctx| {
-                    let name = text_arg(&args, 0, "name")?;
-                    let text = text_arg(&args, 1, "text")?;
-                    let profile = checked_profile_option(ctx, &args, 2)?;
-                    ctx.stores.with_profile_lock(profile.as_deref(), || {
-                        let files_root =
-                            scope_dir(&ctx.storage_dir, profile.as_deref())?.join(FILES_FOLDER);
-                        let path =
-                            resolve_storage_file(&ctx.storage_dir, profile.as_deref(), &name)?;
-                        let _budget = ctx.stores.budget_lock.lock();
-                        check_files_budget(
-                            &files_root,
-                            &path,
-                            text.len() as u64,
-                            true,
-                            MAX_STORAGE_FILES_BYTES,
-                        )?;
-                        check_plugin_total_budget(
-                            &ctx.storage_dir,
-                            &path,
-                            text.len() as u64,
-                            true,
-                            MAX_PLUGIN_STORAGE_BYTES,
-                        )?;
-                        ensure_private_parent(&path)?;
+                    write_text(ctx, &args, true, |path, text| {
                         let mut file = std::fs::OpenOptions::new()
                             .create(true)
                             .append(true)
-                            .open(&path)
+                            .open(path)
                             .map_err(|error| error.to_string())?;
-                        set_private_file(&path);
+                        set_private_file(path);
                         file.write_all(text.as_bytes())
-                            .map_err(|error| error.to_string())?;
-                        Ok(Value::Null)
+                            .map_err(|error| error.to_string())
                     })
                 });
             },

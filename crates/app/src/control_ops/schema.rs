@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
@@ -88,7 +89,7 @@ fn pattern_matches(pattern: &str, text: &str) -> bool {
 }
 
 fn number(schema: &Map<String, Value>, key: &str) -> Option<f64> {
-    schema.get(key).and_then(Value::as_f64)
+    schema.f64_at(key)
 }
 
 pub fn schema_problem(schema: &Value, value: &Value, path: &str) -> Option<String> {
@@ -103,7 +104,7 @@ pub fn schema_problem(schema: &Value, value: &Value, path: &str) -> Option<Strin
 fn problem_in(schema: &Value, value: &Value, path: &str, unconverted: &mut bool) -> Option<String> {
     let empty = Map::new();
     let schema = schema.as_object().unwrap_or(&empty);
-    if let Some(options) = schema.get("anyOf").and_then(Value::as_array) {
+    if let Some(options) = schema.array_at("anyOf") {
         let matched = options.iter().find_map(|o| {
             let mut seen = false;
             problem_in(o, value, path, &mut seen)
@@ -132,7 +133,7 @@ fn problem_in(schema: &Value, value: &Value, path: &str, unconverted: &mut bool)
     {
         return Some(format!("{path} must be {constant}."));
     }
-    if let Some(options) = schema.get("enum").and_then(Value::as_array)
+    if let Some(options) = schema.array_at("enum")
         && !options.contains(value)
     {
         let listed: Vec<String> = options.iter().map(shown).collect();
@@ -164,10 +165,8 @@ fn problem_in(schema: &Value, value: &Value, path: &str, unconverted: &mut bool)
             ));
         }
     }
-    if let (Some(text), Some(pattern)) = (
-        value.as_str(),
-        schema.get("pattern").and_then(Value::as_str),
-    ) && !pattern_matches(pattern, text)
+    if let (Some(text), Some(pattern)) = (value.as_str(), schema.str_at("pattern"))
+        && !pattern_matches(pattern, text)
     {
         return Some(format!("{path} doesn't have the right form."));
     }
@@ -189,7 +188,7 @@ fn problem_in(schema: &Value, value: &Value, path: &str, unconverted: &mut bool)
                 number_text(&json!(max))
             ));
         }
-        if let Some(prefix) = schema.get("prefixItems").and_then(Value::as_array) {
+        if let Some(prefix) = schema.array_at("prefixItems") {
             for (i, item) in prefix.iter().enumerate() {
                 let at = items.get(i).unwrap_or(&Value::Null);
                 if items.get(i).is_none() {
@@ -213,18 +212,9 @@ fn problem_in(schema: &Value, value: &Value, path: &str, unconverted: &mut bool)
         }
     }
     if let Some(fields) = value.as_object() {
-        let properties = schema
-            .get("properties")
-            .and_then(Value::as_object)
-            .unwrap_or(&empty);
+        let properties = schema.object_at("properties").unwrap_or(&empty);
         let top = path == "params";
-        for key in schema
-            .get("required")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
+        for key in schema.items_at("required").filter_map(Value::as_str) {
             if !fields.contains_key(key) {
                 let lead = if top {
                     String::new()

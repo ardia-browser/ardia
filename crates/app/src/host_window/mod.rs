@@ -1,7 +1,6 @@
-#[cfg(test)]
-use std::cell::RefCell;
-use std::sync::Arc;
 use std::time::Duration;
+#[cfg(test)]
+use std::{cell::RefCell, sync::Arc};
 
 use ::platform::{
     CallerApp, FrameOpError, HostCapabilities, HostWindowHandle, LogicalRect, WindowGeometry,
@@ -323,35 +322,8 @@ pub fn caller_app_for_link(sent_by: Option<&str>) -> Option<CallerApp> {
     with_bridge(|bridge| bridge.caller_app_for_link(sent_by))
 }
 
-pub fn handoff_install(coordinator: &Arc<AppCoordinator>) {
-    backend::handoff_install(coordinator);
-}
-
-pub fn handoff_opened(window: &WindowId, link_from: Option<&crate::little_handoff::LinkReturn>) {
-    backend::handoff_opened(window, link_from);
-}
-
-pub fn handoff_close_asked(coordinator: &AppCoordinator, window: &WindowId) {
-    backend::handoff_close_asked(coordinator, window);
-}
-
-pub fn handoff_close_cancelled(window: &WindowId) {
-    backend::handoff_close_cancelled(window);
-}
-
-pub fn handoff_closed(window: &WindowId) {
-    backend::handoff_closed(window);
-}
-
-pub fn handoff_disarm(window: &WindowId) {
-    backend::handoff_disarm(window);
-}
-
-pub fn handoff_app_link_opened_from(tab: Option<state::TabId>) {
-    backend::handoff_app_link_opened_from(tab);
-}
-
 pub use backend::{
-    corner_sample, floats_above_other_apps, keep_above_other_apps, request_hidden_frame,
-    settle_utility_level, toggle_keep_on_top,
+    corner_sample, floats_above_other_apps, handoff_app_link_opened_from, handoff_close_asked,
+    handoff_close_cancelled, handoff_closed, handoff_disarm, handoff_install, handoff_opened,
+    keep_above_other_apps, request_hidden_frame, settle_utility_level, toggle_keep_on_top,
 };

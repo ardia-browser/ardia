@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use state::json::JsonFields;
 
 use super::bridge_shim::{BACKGROUND_FILE, CONTENT_FILE, SHIM_DIR, WORKER_BESIDE, WORKER_FILE};
 
@@ -130,24 +131,12 @@ fn in_shim_dir(raw: &str) -> bool {
 
 pub fn exposes_shim(manifest: &Map<String, Value>) -> bool {
     let exposed_war = manifest
-        .get("web_accessible_resources")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .flat_map(|entry| {
-            entry
-                .get("resources")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-        })
+        .items_at("web_accessible_resources")
+        .flat_map(|entry| entry.array_at("resources").cloned().unwrap_or_default())
         .filter_map(|resource| resource.as_str().map(str::to_owned))
         .any(|resource| reaches_shim(&resource));
     let exposed_scripts = manifest
-        .get("content_scripts")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("content_scripts")
         .flat_map(|entry| {
             ["js", "css"]
                 .into_iter()
@@ -158,8 +147,7 @@ pub fn exposes_shim(manifest: &Map<String, Value>) -> bool {
         .filter_map(Value::as_str)
         .any(in_shim_dir);
     let exposed_worker = manifest
-        .get("background")
-        .and_then(Value::as_object)
+        .object_at("background")
         .and_then(|bg| bg.get("service_worker"))
         .and_then(Value::as_str)
         .is_some_and(in_shim_dir);

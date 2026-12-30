@@ -1,6 +1,6 @@
 use crate::ids::is_own_id;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 pub use theme::json::{is_integral, js_number, serialize_f64, serialize_option_f64};
@@ -8,6 +8,69 @@ pub use theme::json::{is_integral, js_number, serialize_f64, serialize_option_f6
 pub use sync_merge::json::{as_millis, millis};
 
 pub type Fields = Map<String, Value>;
+
+pub trait JsonFields {
+    fn field(&self, key: &str) -> Option<&Value>;
+
+    fn str_at(&self, key: &str) -> Option<&str> {
+        self.field(key).and_then(Value::as_str)
+    }
+
+    fn text_at(&self, key: &str) -> &str {
+        self.str_at(key).unwrap_or_default()
+    }
+
+    fn string_at(&self, key: &str) -> Option<String> {
+        self.str_at(key).map(str::to_owned)
+    }
+
+    fn bool_at(&self, key: &str) -> Option<bool> {
+        self.field(key).and_then(Value::as_bool)
+    }
+
+    fn flag_at(&self, key: &str) -> bool {
+        self.bool_at(key).unwrap_or_default()
+    }
+
+    fn u64_at(&self, key: &str) -> Option<u64> {
+        self.field(key).and_then(Value::as_u64)
+    }
+
+    fn i64_at(&self, key: &str) -> Option<i64> {
+        self.field(key).and_then(Value::as_i64)
+    }
+
+    fn f64_at(&self, key: &str) -> Option<f64> {
+        self.field(key).and_then(Value::as_f64)
+    }
+
+    fn array_at(&self, key: &str) -> Option<&Vec<Value>> {
+        self.field(key).and_then(Value::as_array)
+    }
+
+    fn items_at(&self, key: &str) -> std::slice::Iter<'_, Value> {
+        self.array_at(key)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+    }
+
+    fn object_at(&self, key: &str) -> Option<&Fields> {
+        self.field(key).and_then(Value::as_object)
+    }
+}
+
+impl JsonFields for Value {
+    fn field(&self, key: &str) -> Option<&Value> {
+        self.get(key)
+    }
+}
+
+impl JsonFields for Fields {
+    fn field(&self, key: &str) -> Option<&Value> {
+        self.get(key)
+    }
+}
 
 pub fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -42,6 +105,30 @@ pub fn is_false(v: &bool) -> bool {
 
 pub fn serialize_true<S: Serializer>(_: &bool, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_bool(true)
+}
+
+pub mod loose {
+    pub use super::lenient as deserialize;
+    pub use super::plain as serialize;
+}
+
+pub mod stamp {
+    pub use super::option_millis as deserialize;
+    pub use super::plain as serialize;
+}
+
+pub mod flag {
+    pub use super::serialize_true as serialize;
+    pub use super::true_flag as deserialize;
+}
+
+pub mod finite {
+    pub use super::finite_f64 as deserialize;
+    pub use super::serialize_f64 as serialize;
+}
+
+pub fn plain<T: Serialize, S: Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+    value.serialize(serializer)
 }
 
 pub fn finite_f64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {

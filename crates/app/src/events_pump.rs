@@ -9,6 +9,7 @@ use engine::{
 };
 use parking_lot::Mutex;
 use state::actions::{Action, NewTab, PageUpdate};
+use state::json::JsonFields;
 use state::model::Frame;
 use state::new_tab_home::NewTabHome;
 use state::omnibox::safety::clean_title;
@@ -239,46 +240,24 @@ pub(crate) fn security_state(level: SecurityLevel) -> SecurityState {
 }
 
 fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
-    let PageUpdate {
-        new_tab_home,
-        url,
-        title,
-        favicon,
-        favicon_navigation,
-        loading,
-        progress,
-        can_go_back,
-        can_go_forward,
-        audible,
-        in_use,
-        discarded,
-        theme_color,
-        icon_theme,
-        security,
-        unread_count,
-        blocked_requests,
-        engine_tab_id,
-        fullscreen,
-        requested,
-        history_taken,
-        opened_by_page,
-    } = from;
-    into.history_taken |= history_taken;
-    if favicon.is_some() {
-        into.favicon_navigation = favicon_navigation;
-    }
     macro_rules! take {
-        ($($field:ident),+) => {$(
-            if $field.is_some() {
-                into.$field = $field;
+        ($favicon:ident, $($field:ident),+) => {
+            let PageUpdate { history_taken, favicon_navigation, $favicon, $($field),+ } = from;
+            into.history_taken |= history_taken;
+            if $favicon.is_some() {
+                into.$favicon = $favicon;
+                into.favicon_navigation = favicon_navigation;
             }
-        )+};
+            $(if $field.is_some() {
+                into.$field = $field;
+            })+
+        };
     }
     take!(
+        favicon,
         new_tab_home,
         url,
         title,
-        favicon,
         loading,
         progress,
         can_go_back,
@@ -576,8 +555,7 @@ impl AppCoordinator {
 
     pub(crate) fn note_page_press(&self, payload: &serde_json::Value) {
         let Some(tab) = payload
-            .get("tab")
-            .and_then(serde_json::Value::as_u64)
+            .u64_at("tab")
             .and_then(EngineTabId::from_raw)
             .and_then(|tab| self.state_tab(tab))
         else {
@@ -1486,16 +1464,12 @@ impl AppCoordinator {
                 _ => log::debug!("engine service event {}", service.topic),
             },
             EngineEvent::ExtensionActionPopup { tab, popup } => {
-                let extension = popup
-                    .get("extensionId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
+                let extension = popup.text_at("extensionId").to_owned();
                 if let Some(tab) = tab.and_then(|tab| self.state_tab(tab))
                     && let Some(window) = self.window_of(&tab)
                     && !extension.is_empty()
                 {
-                    let request = popup.get("request").and_then(serde_json::Value::as_i64);
+                    let request = popup.i64_at("request");
                     self.open_extension_popup(&window, &tab, &extension, None, request);
                 }
             }
@@ -1533,10 +1507,7 @@ impl AppCoordinator {
                 self.side_panel_requested(tab, &panel);
             }
             EngineEvent::ExtensionActionShortcut { tab, shortcut } => {
-                let extension = shortcut
-                    .get("extensionId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
+                let extension = shortcut.text_at("extensionId");
                 if let Some(tab) = tab.and_then(|tab| self.state_tab(tab))
                     && !extension.is_empty()
                 {
@@ -1627,7 +1598,7 @@ impl AppCoordinator {
         request: serde_json::Value,
         counter: &'static str,
     ) {
-        let id = request.get("id").and_then(serde_json::Value::as_str);
+        let id = request.str_at("id");
         if request.get("askedInPopupWindow") == Some(&serde_json::Value::Bool(true)) {
             telemetry::counts::count("external_app_prompts_in_popup_windows");
             if let Some(id) = id {
@@ -3530,10 +3501,7 @@ fn allowlisted_engine_app_url(url: &str) -> bool {
 fn open_request_id(event: &EngineEvent) -> Option<String> {
     match event {
         EngineEvent::PermissionRequested { request, .. } => Some(request.id.clone()),
-        EngineEvent::ExternalAppRequest { request, .. } => request
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
+        EngineEvent::ExternalAppRequest { request, .. } => request.string_at("id"),
         _ => None,
     }
 }

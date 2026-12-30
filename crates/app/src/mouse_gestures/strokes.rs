@@ -33,78 +33,77 @@ pub const STRAYING_DISTANCE: f64 = 2.0 * STEP_DISTANCE;
 
 use Direction::{Down, Left, Right, Up};
 
+const fn action(
+    command: &'static str,
+    title: &'static str,
+    telemetry: &'static str,
+    field: &'static str,
+) -> GestureAction {
+    GestureAction {
+        command,
+        title,
+        telemetry,
+        field,
+    }
+}
+
 pub const ACTIONS: &[(&[Direction], GestureAction)] = &[
     (
         &[Left],
-        GestureAction {
-            command: "back",
-            title: "Back",
-            telemetry: "back",
-            field: "mouse_gesture_runs_back",
-        },
+        action("back", "Back", "back", "mouse_gesture_runs_back"),
     ),
     (
         &[Right],
-        GestureAction {
-            command: "forward",
-            title: "Forward",
-            telemetry: "forward",
-            field: "mouse_gesture_runs_forward",
-        },
+        action(
+            "forward",
+            "Forward",
+            "forward",
+            "mouse_gesture_runs_forward",
+        ),
     ),
     (
         &[Up, Down],
-        GestureAction {
-            command: "reload",
-            title: "Reload",
-            telemetry: "reload",
-            field: "mouse_gesture_runs_reload",
-        },
+        action("reload", "Reload", "reload", "mouse_gesture_runs_reload"),
     ),
     (
         &[Down, Right],
-        GestureAction {
-            command: "closeTab",
-            title: "Close Tab",
-            telemetry: "close_tab",
-            field: "mouse_gesture_runs_close_tab",
-        },
+        action(
+            "closeTab",
+            "Close Tab",
+            "close_tab",
+            "mouse_gesture_runs_close_tab",
+        ),
     ),
     (
         &[Left, Up],
-        GestureAction {
-            command: "reopenClosedTab",
-            title: "Reopen Closed Tab",
-            telemetry: "reopen_closed_tab",
-            field: "mouse_gesture_runs_reopen_closed_tab",
-        },
+        action(
+            "reopenClosedTab",
+            "Reopen Closed Tab",
+            "reopen_closed_tab",
+            "mouse_gesture_runs_reopen_closed_tab",
+        ),
     ),
     (
         &[Right, Up],
-        GestureAction {
-            command: "newTab",
-            title: "New Tab",
-            telemetry: "new_tab",
-            field: "mouse_gesture_runs_new_tab",
-        },
+        action("newTab", "New Tab", "new_tab", "mouse_gesture_runs_new_tab"),
     ),
     (
         &[Up, Left],
-        GestureAction {
-            command: "previousTab",
-            title: "Previous Tab",
-            telemetry: "previous_tab",
-            field: "mouse_gesture_runs_previous_tab",
-        },
+        action(
+            "previousTab",
+            "Previous Tab",
+            "previous_tab",
+            "mouse_gesture_runs_previous_tab",
+        ),
     ),
     (
         &[Up, Right],
-        GestureAction {
-            command: "nextTab",
-            title: "Next Tab",
-            telemetry: "next_tab",
-            field: "mouse_gesture_runs_next_tab",
-        },
+        action(
+            "nextTab",
+            "Next Tab",
+            "next_tab",
+            "mouse_gesture_runs_next_tab",
+        ),
     ),
 ];
 

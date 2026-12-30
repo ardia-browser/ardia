@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use shell::{HostModule, Signature};
+use state::json::JsonFields;
 use state::model::TabPin;
 use state::windows::WindowKind;
 use state::{Action, BrowserState, NewTab, ProfileId, TabId, WindowId};
@@ -540,7 +541,7 @@ fn layout_window(
     options: &serde_json::Map<String, Value>,
     private_windows: bool,
 ) -> Result<Option<WindowId>, String> {
-    let Some(raw) = options.get("windowId").and_then(Value::as_str) else {
+    let Some(raw) = options.str_at("windowId") else {
         return Ok(focused_layout_window(state, private_windows));
     };
     let window = WindowId::new(raw);
@@ -654,7 +655,7 @@ pub fn tabs_module(ctx: &Arc<PluginCtx>) -> HostModule {
                     let url = checked_url_for(ctx, &args)?;
                     let options = options_arg(&args, 1);
                     let state = ctx.env.state().ok_or(STOPPED)?;
-                    let window = match options.get("windowId").and_then(Value::as_str) {
+                    let window = match options.str_at("windowId") {
                         Some(raw) => {
                             let window = WindowId::new(raw);
                             if !window_visible(&state, &window, ctx.effective.private_windows) {
@@ -666,23 +667,19 @@ pub fn tabs_module(ctx: &Arc<PluginCtx>) -> HostModule {
                             .ok_or("there's no browser window open")?,
                     };
                     let profile = checked_profile(
-                        options.get("profile").and_then(Value::as_str),
+                        options.str_at("profile"),
                         ctx.effective.private_windows,
                     )?;
                     let index = options
-                        .get("index")
-                        .and_then(Value::as_u64)
+                        .u64_at("index")
                         .map(|n| n as usize);
                     let after = options
-                        .get("after")
-                        .and_then(Value::as_str)
+                        .str_at("after")
                         .filter(|t| !t.is_empty())
                         .map(TabId::new);
                     let pin = parse_pin(options.get("pin"));
                     let opens_split = options
-                        .get("opensSplit")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
+                        .flag_at("opensSplit");
                     ctx.audit.record("tabs", &format!("open {url}"));
                     let tab = ctx.env.dispatch(Action::NewTab {
                         window,
@@ -694,9 +691,7 @@ pub fn tabs_module(ctx: &Arc<PluginCtx>) -> HostModule {
                             pin,
                             opens_split,
                             background: options
-                                .get("background")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
+                                .flag_at("background"),
                             ..NewTab::default()
                         },
                     })?;
@@ -760,7 +755,7 @@ pub fn tabs_module(ctx: &Arc<PluginCtx>) -> HostModule {
                     return Ok(Value::Null);
                 };
                 let profile = checked_profile(
-                    options.get("profile").and_then(Value::as_str),
+                    options.str_at("profile"),
                     private_windows,
                 )?;
                 let Some(layout) =
@@ -872,7 +867,7 @@ pub(crate) fn prepare_browser_call_for(
         }
     }
     if method == "tabs.navigate"
-        && let Some(raw) = params.get("url").and_then(Value::as_str)
+        && let Some(raw) = params.str_at("url")
     {
         let resolved = plugin_browser_url(raw)?;
         if let Some(map) = params.as_object_mut() {

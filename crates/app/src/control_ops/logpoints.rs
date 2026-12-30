@@ -7,6 +7,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use state::TabId;
+use state::json::JsonFields;
 
 use super::devtools_inspect::{Inspection, SESSION_ENDED};
 use super::kit::{bad, failed, or_done, refused};
@@ -150,7 +151,7 @@ impl ScriptBook {
             .get("executionContextAuxData")
             .filter(|a| a.is_object());
         let frame_id = text(aux.and_then(|a| a.get("frameId")), 256);
-        let context_id = params.get("executionContextId").and_then(Value::as_f64);
+        let context_id = params.f64_at("executionContextId");
         let fresh_context = match (&frame_id, context_id) {
             (Some(frame), Some(context)) => {
                 aux.and_then(|a| a.get("isDefault")) == Some(&Value::Bool(true))
@@ -184,10 +185,7 @@ impl ScriptBook {
         if fresh_context && let (Some(frame), Some(context)) = (&frame_id, context_id) {
             self.frame_contexts.insert(frame.clone(), context);
         }
-        let offered = params
-            .get("sourceMapURL")
-            .and_then(Value::as_str)
-            .filter(|u| is_data_url(u));
+        let offered = params.str_at("sourceMapURL").filter(|u| is_data_url(u));
         let kept = offered
             .filter(|u| RETAINED_MAP_BYTES.load(Ordering::Acquire) + u.len() <= MAX_HELD_MAP_BYTES);
         let bytes = kept.map_or(0, str::len);
@@ -467,8 +465,7 @@ async fn place(
         1
     } else {
         reply
-            .get("locations")
-            .and_then(Value::as_array)
+            .array_at("locations")
             .map_or(0, |l| l.iter().filter(|v| v.is_object()).count())
     };
     let mut answer = logpoint.public();
@@ -499,7 +496,7 @@ fn logpoint(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         let owned = owns
             .await
             .ok()
-            .and_then(|r| r.get("owned").and_then(Value::as_bool))
+            .and_then(|r| r.bool_at("owned"))
             .unwrap_or(false);
         if !owned {
             telemetry::counts::add_for(consent.as_ref(), "cli_devtools_logpoints_refused", 1);
@@ -510,11 +507,7 @@ fn logpoint(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         if let Err(problem) = serving.still() {
             return done(Err(problem));
         }
-        let url = params
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let url = params.text_at("url").to_owned();
         if url.is_empty() || url.encode_utf16().count() > 2048 || url.contains('\0') {
             return done(Err(bad(
                 "url must be a script address or a source path of at most 2048 characters.",
@@ -527,17 +520,10 @@ fn logpoint(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             connection,
             tab,
             url,
-            line: params.get("line").and_then(Value::as_i64).unwrap_or(1),
-            column: params.get("column").and_then(Value::as_i64),
-            expression: params
-                .get("expression")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            condition: params
-                .get("condition")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            line: params.i64_at("line").unwrap_or(1),
+            column: params.i64_at("column"),
+            expression: params.text_at("expression").to_owned(),
+            condition: params.string_at("condition"),
         };
         let answer = set_logpoint(&coordinator, request, &serving).await;
         if answer.is_ok() {
@@ -571,7 +557,7 @@ fn list(_: &AppCoordinator, connection: u64, _: &Value) -> Result<Value, Control
 }
 
 fn clear(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
-    let wanted = params.get("id").and_then(Value::as_str).map(str::to_owned);
+    let wanted = params.string_at("id");
     let entries: Vec<(Key, Rc<Held>)> = with_held(|held| {
         held.iter()
             .filter(|((owner, _), _)| *owner == connection)

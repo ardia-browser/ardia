@@ -6,6 +6,7 @@ use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use state::json::JsonFields;
 use tungstenite::Message;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
@@ -66,15 +67,9 @@ pub(super) fn serve(stream: TcpStream, id: u64, shared: &Arc<Shared>, slot: Hand
         match socket.read() {
             Ok(Message::Text(text)) => {
                 let frame: Value = serde_json::from_str(text.as_str()).unwrap_or(Value::Null);
-                let token = frame
-                    .get("token")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let plugin = frame
-                    .get("pluginId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                break frame.get("type").and_then(Value::as_str) == Some("auth")
+                let token = frame.text_at("token");
+                let plugin = frame.text_at("pluginId");
+                break frame.str_at("type") == Some("auth")
                     && same_secret(&shared.token, token)
                     && plugin == shared.plugin_id;
             }

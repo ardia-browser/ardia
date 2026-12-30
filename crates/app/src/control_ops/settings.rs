@@ -3,6 +3,7 @@ mod lookup;
 use serde_json::{Map, Value, json};
 use state::BrowserState;
 use state::actions::Action;
+use state::json::JsonFields;
 use state::model::TabLayout;
 use state::omnibox::engines::SearchEngine;
 use state::settings::{Settings, SettingsPatch};
@@ -73,10 +74,7 @@ fn why_not(key: &str) -> Option<String> {
 }
 
 fn get(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
-    lookup::read(
-        &now(c).settings,
-        p.get("keys").and_then(Value::as_array).map(Vec::as_slice),
-    )
+    lookup::read(&now(c).settings, p.array_at("keys").map(Vec::as_slice))
 }
 
 fn shortcuts_input() -> Value {
@@ -231,7 +229,7 @@ fn rule(
             shaped(settings, key, value, || {
                 let url = value.as_str().unwrap_or_default().trim().to_owned();
                 if url.is_empty() {
-                    if requested.get("searchEngine").and_then(Value::as_str) == Some("custom") {
+                    if requested.str_at("searchEngine") == Some("custom") {
                         return Err("customSearchUrl: the Custom engine can't be the default without its URL".into());
                     }
                     let fall_back = settings.search_engine == "custom"
@@ -395,19 +393,13 @@ fn apply(
 
 fn set(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let empty = Map::new();
-    let values = p.get("values").and_then(Value::as_object).unwrap_or(&empty);
+    let values = p.object_at("values").unwrap_or(&empty);
     apply(c, values, "settings.set", Vec::new())
 }
 
 fn reset(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let defaults = Settings::default();
-    let keys: Vec<&str> = p
-        .get("keys")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
+    let keys: Vec<&str> = p.items_at("keys").filter_map(Value::as_str).collect();
     let values: Map<String, Value> = keys
         .iter()
         .map(|k| ((*k).to_owned(), defaults.get(k).unwrap_or(Value::Null)))
@@ -481,8 +473,7 @@ fn set_default(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlEr
 }
 
 fn field<'a>(p: &'a Value, key: &str, was: Option<&'a Value>) -> &'a str {
-    p.get(key)
-        .and_then(Value::as_str)
+    p.str_at(key)
         .or_else(|| was.and_then(|w| w[key].as_str()))
         .unwrap_or_default()
 }

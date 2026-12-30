@@ -3,6 +3,7 @@ use crate::actions::pin_mirror::key_field;
 use crate::closed::ClosedGroup;
 use crate::groups::ClosedGroupInfo;
 use crate::json::Fields;
+use crate::json::JsonFields;
 use crate::split_origins::OriginGroup;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -107,7 +108,7 @@ impl ClosedGroupInfo {
         groups: &groups::Groups,
         ids: &IdGen,
     ) {
-        let saved = self.extra.get(CLOSED_KEY).and_then(|key| key.as_str());
+        let saved = self.extra.str_at(CLOSED_KEY);
         let key = saved.unwrap_or(self.id.as_str());
         rejoin(group, key, self.pinned, &open_copies(groups), ids);
     }
@@ -188,10 +189,7 @@ impl TabGroup {
         ids: &'a IdGen,
     ) -> impl FnMut(&mut TabGroup, &GroupId) + 'a {
         let mut restore_chromium_id = Self::chromium_id_restorer(groups, &entry.extra);
-        let saved = entry
-            .extra
-            .get(CLOSED_KEYS)
-            .and_then(|keys| keys.as_object());
+        let saved = entry.extra.object_at(CLOSED_KEYS);
         let open = open_copies(groups);
         move |group, original| {
             restore_chromium_id(group, original);
@@ -222,9 +220,7 @@ impl TabGroup {
         groups: &groups::Groups,
         extra: &'a Fields,
     ) -> impl FnMut(&mut TabGroup, &GroupId) + 'a {
-        let saved = extra
-            .get(CLOSED_CHROMIUM_IDS)
-            .and_then(|ids| ids.as_object());
+        let saved = extra.object_at(CLOSED_CHROMIUM_IDS);
         let mut claimed = HashSet::new();
         if saved.is_some() {
             for group in groups.values() {

@@ -1,5 +1,6 @@
 use crate::groups::{ClosedGroupInfo, GroupColor, TabGroup};
 use crate::ids::{EntryId, GroupId, ProfileId, TabId, WindowId};
+use crate::json::JsonFields;
 use crate::json::{self, Fields};
 use crate::model::{Frame, Millis, TabLayout};
 use crate::tabs::TabSnapshot;
@@ -68,63 +69,29 @@ pub struct ClosedTab {
     pub kind: ClosedKind,
     pub id: EntryId,
     pub tab: TabSnapshot,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub tab_id: Option<TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub restore_from: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub close_batch: Option<String>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub window_id: WindowId,
     #[serde(default, deserialize_with = "json::lenient")]
     pub index: usize,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub profile_index: Option<usize>,
     #[serde(default, deserialize_with = "json::lenient_option")]
     pub group: Option<ClosedGroupInfo>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Vec::is_empty")]
     pub parents: Vec<ClosedGroupInfo>,
     #[serde(default, deserialize_with = "json::millis")]
     pub closed_at: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub pinned_tile: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pin_key: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub small: bool,
     #[serde(flatten)]
     pub extra: Fields,
@@ -145,30 +112,13 @@ pub struct ClosedWindowFrame {
     pub profile_id: Option<ProfileId>,
     #[serde(default, deserialize_with = "json::lenient_option")]
     pub frame: Option<Frame>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub restored_frame: Option<Frame>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub maximized: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub tab_layout: Option<TabLayout>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub auto_hide_tabs: Option<bool>,
     #[serde(
         default,
@@ -176,11 +126,7 @@ pub struct ClosedWindowFrame {
         deserialize_with = "json::lenient"
     )]
     pub profiles_left_at: indexmap::IndexMap<ProfileId, Millis>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Vec::is_empty")]
     pub emptied_profiles: Vec<crate::windows::EmptiedProfile>,
     #[serde(flatten)]
     pub extra: Fields,
@@ -193,11 +139,7 @@ pub struct ClosedWindowTab {
     pub snapshot: TabSnapshot,
     #[serde(default, deserialize_with = "json::lenient")]
     pub active: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub tab_id: Option<TabId>,
 }
 
@@ -217,11 +159,7 @@ pub struct ClosedWindowGroup {
     pub pinned: bool,
     #[serde(default, deserialize_with = "json::millis")]
     pub created_at: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<GroupId>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub tab_indexes: Vec<usize>,
@@ -248,18 +186,9 @@ pub struct ClosedWindow {
     pub splits: Option<Vec<SplitShape>>,
     #[serde(default, deserialize_with = "json::millis")]
     pub closed_at: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub last_window: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub active_pin: Option<String>,
     #[serde(flatten)]
     pub extra: Fields,
@@ -324,8 +253,7 @@ impl ClosedWindow {
     pub fn row_is_valid(row: &Value) -> bool {
         row.as_object().is_some_and(|f| {
             json::string(f.get("id"))
-                && f.get("tabs")
-                    .and_then(Value::as_array)
+                && f.array_at("tabs")
                     .is_some_and(|tabs| tabs.iter().all(TabSnapshot::row_is_valid))
         })
     }
@@ -360,11 +288,7 @@ pub struct ClosedGroupHeader {
     pub color: Option<GroupColor>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub pinned: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<GroupId>,
 }
 
@@ -376,29 +300,17 @@ pub struct ClosedGroup {
     pub id: EntryId,
     pub group: ClosedGroupHeader,
     pub tabs: Vec<TabSnapshot>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub tab_ids: Option<Vec<String>>,
     #[serde(skip)]
     pub closed_tab_ids: Vec<TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Vec::is_empty")]
     pub nested: Vec<NestedGroupSnapshot>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub window_id: WindowId,
     #[serde(default, deserialize_with = "json::lenient")]
     pub index: usize,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub profile_index: Option<usize>,
     #[serde(default, deserialize_with = "json::millis")]
     pub closed_at: Millis,
@@ -644,11 +556,7 @@ pub struct ParkedTab {
     pub id: String,
     #[serde(default, deserialize_with = "json::lenient")]
     pub group_id: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub restore_from: Option<String>,
 }
 
@@ -664,11 +572,7 @@ pub struct ParkedGroup {
     pub color: Option<GroupColor>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub collapsed: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
 }
 
@@ -687,16 +591,13 @@ pub struct ParkedPins {
 impl ParkedPins {
     pub fn row_is_valid(row: &Value) -> bool {
         row.as_object().is_some_and(|f| {
-            f.get("tabs")
-                .and_then(Value::as_array)
+            f.array_at("tabs")
                 .is_some_and(|tabs| tabs.iter().all(TabSnapshot::row_is_valid))
-                && f.get("groups")
-                    .and_then(Value::as_array)
-                    .is_some_and(|groups| {
-                        groups
-                            .iter()
-                            .all(|g| g.as_object().is_some_and(|g| json::string(g.get("id"))))
-                    })
+                && f.array_at("groups").is_some_and(|groups| {
+                    groups
+                        .iter()
+                        .all(|g| g.as_object().is_some_and(|g| json::string(g.get("id"))))
+                })
         })
     }
 }

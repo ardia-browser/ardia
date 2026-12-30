@@ -16,11 +16,7 @@ pub struct OriginGroup {
     pub id: GroupId,
     #[serde(default, deserialize_with = "json::lenient")]
     pub name: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(
         default,
@@ -28,38 +24,17 @@ pub struct OriginGroup {
         deserialize_with = "crate::groups::group_color"
     )]
     pub color: Option<GroupColor>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "json::is_false")]
     pub collapsed: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "json::is_false")]
     pub pinned: bool,
     #[serde(default, deserialize_with = "json::millis")]
     pub created_at: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub auto_ungroup: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pinned_opener_id: Option<TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pin_key: Option<String>,
 }
 
@@ -89,17 +64,9 @@ pub struct PaneOrigin {
         deserialize_with = "crate::model::pin_from_disk"
     )]
     pub pin: Option<TabPin>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pinned_url: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pin_key: Option<String>,
     #[serde(
         default,
@@ -107,17 +74,9 @@ pub struct PaneOrigin {
         deserialize_with = "deserialize_origin_groups"
     )]
     pub groups: Vec<OriginGroup>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub before: Option<TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub after: Option<TabId>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub index: usize,

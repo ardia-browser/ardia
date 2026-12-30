@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use state::json::JsonFields;
 
 use super::{ATTRIBUTABLE, MAX_TRACE_EVENTS, TASKS, THREAD_NAME, field, num, text};
 
@@ -85,11 +86,7 @@ fn normalized(raw: Value) -> Option<Ev> {
         .find(|known| **known == given)
         .copied()
         .unwrap_or_default();
-    let mut phase = fields
-        .get("ph")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .chars();
+    let mut phase = fields.text_at("ph").chars();
     let ph = phase.next().filter(|_| phase.next().is_none());
     let args = match fields.remove("args") {
         Some(Value::Object(args)) if !name.is_empty() => {

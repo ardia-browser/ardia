@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use engine::DownloadItem;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 
 #[cfg(unix)]
 #[path = "download_mover/unix.rs"]
@@ -155,8 +156,7 @@ fn read_store(path: &Path) -> (Vec<Moved>, Map<String, Value>) {
         return Default::default();
     };
     let moved = doc
-        .get("moved")
-        .and_then(Value::as_array)
+        .array_at("moved")
         .map(|entries| {
             entries
                 .iter()
@@ -170,11 +170,7 @@ fn read_store(path: &Path) -> (Vec<Moved>, Map<String, Value>) {
                 .collect()
         })
         .unwrap_or_default();
-    let journal = doc
-        .get("journal")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let journal = doc.object_at("journal").cloned().unwrap_or_default();
     (moved, journal)
 }
 

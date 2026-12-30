@@ -6,6 +6,7 @@ use import_core::BookmarkNode;
 use serde_json::{Value, json};
 use state::ProfileId;
 use state::import::{BookmarkSource, import_bookmarks_file, import_chromium_profile};
+use state::json::JsonFields;
 pub use state::shortcuts::Platform;
 
 use ui::host_data::{
@@ -579,25 +580,18 @@ pub fn read_imported_folders(dir: &DataDir) -> ImportedFolders {
     ) else {
         return ImportedFolders::new();
     };
-    doc.get("folders")
-        .and_then(Value::as_object)
+    doc.object_at("folders")
         .into_iter()
         .flatten()
         .filter_map(|(id, saved)| {
-            let text = |key: &str| saved.get(key).and_then(Value::as_str).map(str::to_owned);
+            let text = |key: &str| saved.string_at(key);
             Some((
                 id.clone(),
                 ImportedFolder {
                     source: text("source")?,
                     engine: text("engine")?,
-                    wrapper: saved
-                        .get("wrapper")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    adopted: saved
-                        .get("adopted")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
+                    wrapper: saved.flag_at("wrapper"),
+                    adopted: saved.flag_at("adopted"),
                 },
             ))
         })

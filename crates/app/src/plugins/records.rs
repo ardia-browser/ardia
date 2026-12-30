@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use state::json::JsonFields;
 
 use super::folders::is_name;
 
@@ -37,8 +38,7 @@ pub struct PluginRecord {
 impl PluginRecord {
     fn from_raw(raw: &Map<String, Value>) -> PluginRecord {
         let approved = raw
-            .get("approved")
-            .and_then(Value::as_str)
+            .str_at("approved")
             .filter(|h| is_hash(h))
             .map(str::to_owned);
         PluginRecord {
@@ -52,14 +52,10 @@ pub fn parse_records(json: Option<&str>) -> BTreeMap<String, PluginRecord> {
     let Some(doc) = json.and_then(|text| serde_json::from_str::<Value>(text).ok()) else {
         return BTreeMap::new();
     };
-    if doc
-        .get("version")
-        .and_then(Value::as_i64)
-        .is_some_and(|v| v > VERSION)
-    {
+    if doc.i64_at("version").is_some_and(|v| v > VERSION) {
         return BTreeMap::new();
     }
-    let Some(plugins) = doc.get("plugins").and_then(Value::as_object) else {
+    let Some(plugins) = doc.object_at("plugins") else {
         return BTreeMap::new();
     };
     plugins

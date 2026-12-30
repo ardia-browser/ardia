@@ -3,7 +3,7 @@ use super::*;
 impl AppCoordinator {
     pub(crate) fn webkit_login_submitted(&self, tab: &TabId, message: &PageMessage) {
         let data = &message.data;
-        let claimed = data.get("origin").and_then(Value::as_str).map(normalized);
+        let claimed = data.str_at("origin").map(normalized);
         let Some(origin) = message
             .origin
             .as_deref()
@@ -16,8 +16,7 @@ impl AppCoordinator {
             return;
         }
         let Some(password) = data
-            .get("password")
-            .and_then(Value::as_str)
+            .str_at("password")
             .filter(|p| !p.is_empty())
             .map(|p| Zeroizing::new(p.to_owned()))
         else {
@@ -28,11 +27,7 @@ impl AppCoordinator {
         {
             return;
         }
-        let username = data
-            .get("username")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let username = data.text_at("username").to_owned();
         let field = submitted_field(data.get("field"));
         let url = if self
             .webkit_page_origin(tab)
@@ -53,10 +48,7 @@ impl AppCoordinator {
             "ac_passwords_page_submitted",
             args,
             move |c, reply| {
-                let state = reply
-                    .get("state")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+                let state = reply.text_at("state");
                 let pending = |update: bool, username: String, usernames: Vec<String>| Pending {
                     url: url.clone(),
                     origin: origin.clone(),
@@ -72,14 +64,9 @@ impl AppCoordinator {
                         pending(false, username.clone(), vec![username.clone()]),
                     ),
                     "update" => {
-                        let saved = reply
-                            .get("username")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&username)
-                            .to_owned();
+                        let saved = reply.str_at("username").unwrap_or(&username).to_owned();
                         let usernames = reply
-                            .get("usernames")
-                            .and_then(Value::as_array)
+                            .array_at("usernames")
                             .map(|list| {
                                 list.iter()
                                     .filter_map(Value::as_str)

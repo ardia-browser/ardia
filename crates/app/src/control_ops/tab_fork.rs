@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use state::actions::Action;
 use state::agent_forks::{CloseVerdict, ForkLedger, ForkRefusal, ForkSource};
+use state::json::JsonFields;
 use state::{BrowserState, TabId};
 
 use super::kit::{failed, no_window, refused};
@@ -34,7 +35,7 @@ fn hidden(id: &str) -> ControlError {
 }
 
 fn source_of(state: &BrowserState, params: &Value) -> Result<TabId, ControlError> {
-    let id = match params.get("tab").and_then(Value::as_str) {
+    let id = match params.str_at("tab") {
         Some(id) => TabId::new(id),
         None => last_focused_eligible(state)
             .and_then(|w| state.active_tab(w.as_str()).map(|t| t.id.clone()))
@@ -113,8 +114,7 @@ fn close_quietly(c: &AppCoordinator, tabs: Vec<TabId>) -> Result<(), String> {
 fn clone_tab(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, ControlError> {
     let state = c.store().snapshot();
     let source = source_of(&state, params)?;
-    let flag =
-        |key: &str, default: bool| params.get(key).and_then(Value::as_bool).unwrap_or(default);
+    let flag = |key: &str, default: bool| params.bool_at(key).unwrap_or(default);
     let background = flag("background", true);
     let preserve_state = flag("preserveState", true);
     let until_disconnect = flag("untilDisconnect", false);
@@ -123,10 +123,7 @@ fn clone_tab(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Valu
             "untilDisconnect needs a socket connection that stays open.",
         ));
     }
-    let session = params
-        .get("session")
-        .and_then(Value::as_str)
-        .unwrap_or("default");
+    let session = params.str_at("session").unwrap_or("default");
     let owner = if until_disconnect {
         tethered(connection, session)
     } else {
@@ -200,18 +197,12 @@ fn clone_tab(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Valu
 
 fn close_clone(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, ControlError> {
     let state = c.store().snapshot();
-    let id = params
-        .get("tab")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let id = params.text_at("tab");
     if !crate::control_methods::eligible_tab(&state, id) {
         return Err(hidden(id));
     }
     let tab = TabId::new(id);
-    let session = params
-        .get("session")
-        .and_then(Value::as_str)
-        .unwrap_or("default");
+    let session = params.str_at("session").unwrap_or("default");
     let verdict = with_forks(&state, |forks| {
         let tethered_verdict = forks.verdict(&tab, &tethered(connection, session));
         if tethered_verdict == CloseVerdict::OwnClone {

@@ -8,6 +8,7 @@ use engine::{
 };
 use serde_json::Value;
 use state::TabId;
+use state::json::JsonFields;
 use state::tabs::{AutofillKind, PermissionKind, SitePrompt};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,17 +209,12 @@ impl PromptBook {
     }
 
     pub fn external_app(&mut self, tab: &TabId, request: &Value) -> bool {
-        let Some(id) = request
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(id) = request.str_at("id").filter(|id| !id.is_empty()) else {
             return false;
         };
         let origin = request
-            .get("origin")
-            .and_then(Value::as_str)
-            .or_else(|| request.get("scheme").and_then(Value::as_str))
+            .str_at("origin")
+            .or_else(|| request.str_at("scheme"))
             .unwrap_or_default()
             .to_owned();
         self.put(
@@ -423,7 +419,7 @@ impl PromptBook {
                     dropped.installs.push(prompt.request_id.clone());
                 }
                 EngineEvent::ExternalAppRequest { request, .. } => {
-                    if let Some(id) = request.get("id").and_then(Value::as_str) {
+                    if let Some(id) = request.str_at("id") {
                         dropped.external_apps.push(id.to_owned());
                     }
                 }

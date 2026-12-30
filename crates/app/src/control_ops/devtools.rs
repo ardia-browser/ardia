@@ -4,6 +4,7 @@ use std::time::Duration;
 use crate::control_scope::PerScope;
 use futures::StreamExt as _;
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 
 use super::kit::{bad, failed, no_window, or_done, refused};
 use super::source_maps::safe_whole;
@@ -37,10 +38,9 @@ enum BatchFailure {
 }
 
 pub(crate) fn size_refusal(reply: &Value) -> Option<String> {
-    (reply.get("refused").and_then(Value::as_str) == Some(REPLY_TOO_LARGE)).then(|| {
+    (reply.str_at("refused") == Some(REPLY_TOO_LARGE)).then(|| {
         reply
-            .get("message")
-            .and_then(Value::as_str)
+            .str_at("message")
             .unwrap_or("The reply is over the most a socket line carries; ask for less.")
             .to_owned()
     })
@@ -178,7 +178,7 @@ pub fn owned_session(connection: u64, session: i64) -> Result<Owned, ControlErro
 }
 
 fn session_of(params: &Value) -> i64 {
-    params.get("session").and_then(Value::as_i64).unwrap_or(0)
+    params.i64_at("session").unwrap_or(0)
 }
 
 fn attach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
@@ -203,12 +203,8 @@ fn attach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             Ok(opened) => opened,
             Err(problem) => return done(Err(engine_failure(problem))),
         };
-        let session = opened.get("session").and_then(Value::as_i64).unwrap_or(0);
-        let target_id = opened
-            .get("targetId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let session = opened.i64_at("session").unwrap_or(0);
+        let target_id = opened.text_at("targetId").to_owned();
         let alive = opened_alive(
             engine.as_ref(),
             session,
@@ -311,11 +307,7 @@ fn send(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
 }
 
 fn batch_commands(params: &Value) -> Result<Vec<Command>, ControlError> {
-    let items = params
-        .get("commands")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let items = params.array_at("commands").cloned().unwrap_or_default();
     items
         .iter()
         .enumerate()
@@ -522,7 +514,7 @@ fn detach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         let closed = reply
             .await
             .ok()
-            .and_then(|r| r.get("closed").and_then(Value::as_bool))
+            .and_then(|r| r.bool_at("closed"))
             .unwrap_or(false);
         done(Ok(json!({ "closed": closed })))
     });
@@ -595,7 +587,7 @@ pub fn forget_inspection(session: i64) {
 }
 
 pub fn route(payload: &Value) {
-    let Some(session) = payload.get("session").and_then(Value::as_i64) else {
+    let Some(session) = payload.i64_at("session") else {
         return;
     };
     let mut ended = false;
@@ -608,10 +600,10 @@ pub fn route(payload: &Value) {
             ended = true;
             return true;
         }
-        let told = |key| payload.get(key).and_then(Value::as_f64).unwrap_or(0.0) as u64;
+        let told = |key| payload.f64_at(key).unwrap_or(0.0) as u64;
         let cut = u64::from(payload.get("cut") == Some(&Value::Bool(true)));
         events.lose(cut + told("dropped") + told("droppedByHost"));
-        if let Some(method) = payload.get("method").and_then(Value::as_str)
+        if let Some(method) = payload.str_at("method")
             && payload.get("cut") != Some(&Value::Bool(true))
         {
             events.hold(method, payload.get("params").unwrap_or(&json!({})));
@@ -630,7 +622,7 @@ pub fn route(payload: &Value) {
         }
         return;
     }
-    let Some(method) = payload.get("method").and_then(Value::as_str) else {
+    let Some(method) = payload.str_at("method") else {
         return;
     };
     let Some(owned) = with_sessions(|sessions| sessions.get(&session).cloned()) else {

@@ -5,6 +5,7 @@ pub use webkit::autofill::*;
 use engine::{AutofillPrompt, AutofillPromptAction};
 use serde_json::{Map, Value, json};
 use state::TabId;
+use state::json::JsonFields;
 use zeroize::Zeroizing;
 
 use super::dropdown::Row;
@@ -78,11 +79,7 @@ impl AppCoordinator {
 
     pub(crate) fn webkit_autofill_message(&self, tab: &TabId, message: &PageMessage) {
         let data = &message.data;
-        let Some(token) = data
-            .get("token")
-            .and_then(Value::as_str)
-            .filter(|t| !t.is_empty())
-        else {
+        let Some(token) = data.str_at("token").filter(|t| !t.is_empty()) else {
             return;
         };
         let page = self.webkit_page_origin(tab);
@@ -94,16 +91,13 @@ impl AppCoordinator {
             return;
         };
         match message.kind.as_str() {
-            "field" => match data.get("event").and_then(Value::as_str).unwrap_or("show") {
+            "field" => match data.str_at("event").unwrap_or("show") {
                 "show" | "input" => self.webkit_autofill_show(tab, token, &origin, data),
                 "key" => {
                     let same =
                         with_book(|book| book.target.as_ref().is_some_and(|t| t.token == token));
                     if same {
-                        self.webkit_autofill_key(
-                            tab,
-                            data.get("key").and_then(Value::as_str).unwrap_or_default(),
-                        );
+                        self.webkit_autofill_key(tab, data.text_at("key"));
                     }
                 }
                 _ => {
@@ -123,25 +117,21 @@ impl AppCoordinator {
         let Some(toggles) = self.webkit_toggles(tab) else {
             return self.webkit_close_autofill(tab);
         };
-        let Some(kind) = data
-            .get("kind")
-            .and_then(Value::as_str)
-            .and_then(Kind::parse)
-        else {
+        let Some(kind) = data.str_at("kind").and_then(Kind::parse) else {
             return self.webkit_close_autofill(tab);
         };
         let fills = match kind {
             Kind::Address => toggles.addresses_autofilled,
             Kind::Card => toggles.cards_autofilled,
         };
-        let Some(kind_type) = data.get("type").and_then(Value::as_str).filter(|_| fills) else {
+        let Some(kind_type) = data.str_at("type").filter(|_| fills) else {
             return self.webkit_close_autofill(tab);
         };
         let rect = (
-            data.get("x").and_then(Value::as_f64).unwrap_or(0.0),
-            data.get("y").and_then(Value::as_f64).unwrap_or(0.0),
-            data.get("width").and_then(Value::as_f64).unwrap_or(0.0),
-            data.get("height").and_then(Value::as_f64).unwrap_or(0.0),
+            data.f64_at("x").unwrap_or(0.0),
+            data.f64_at("y").unwrap_or(0.0),
+            data.f64_at("width").unwrap_or(0.0),
+            data.f64_at("height").unwrap_or(0.0),
         );
         let frame = format!("autofill:{token}");
         let target = Target {
@@ -151,16 +141,10 @@ impl AppCoordinator {
             token: token.to_owned(),
             kind,
             kind_type: kind_type.to_owned(),
-            typed: data
-                .get("value")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .chars()
-                .take(100)
-                .collect(),
-            needs_number: data.get("needsNumber").and_then(Value::as_bool) == Some(true),
+            typed: data.text_at("value").chars().take(100).collect(),
+            needs_number: data.flag_at("needsNumber"),
         };
-        let input = data.get("event").and_then(Value::as_str) == Some("input");
+        let input = data.str_at("event") == Some("input");
         let (reuse, ticket) = with_book(|book| {
             let reuse = input
                 && book
@@ -200,11 +184,7 @@ impl AppCoordinator {
         let tab = tab.clone();
         let origin = origin.to_owned();
         self.webkit_call(&tab.clone(), service, json!({}), move |c, reply| {
-            let list = reply
-                .get(list_key)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let list = reply.array_at(list_key).cloned().unwrap_or_default();
             let current = with_book(|book| {
                 if book.ticket != ticket || book.target.as_ref().is_none_or(|t| t.tab != tab) {
                     return None;
@@ -299,7 +279,7 @@ impl AppCoordinator {
         let Some(entry) = with_book(|book| {
             book.entries
                 .iter()
-                .find(|e| e.get("id").and_then(Value::as_str) == Some(row.id.as_str()))
+                .find(|e| e.str_at("id") == Some(row.id.as_str()))
                 .cloned()
         }) else {
             return;
@@ -338,11 +318,7 @@ impl AppCoordinator {
                     "ac_autofill_card_number",
                     args,
                     move |c, reply| {
-                        let Some(number) = reply
-                            .get("number")
-                            .and_then(Value::as_str)
-                            .filter(|n| !n.is_empty())
-                        else {
+                        let Some(number) = reply.str_at("number").filter(|n| !n.is_empty()) else {
                             return c.webkit_service_count("autofillCardReauthRefused");
                         };
                         let mut values = values;

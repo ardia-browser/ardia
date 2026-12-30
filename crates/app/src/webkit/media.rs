@@ -4,6 +4,7 @@ pub use webkit::media::*;
 
 use serde_json::Value;
 use state::TabId;
+use state::json::JsonFields;
 use ui::host_data::HostTopics;
 use ui::media::session::MediaCommand;
 
@@ -62,12 +63,8 @@ impl AppCoordinator {
                 self.media_page_message(tab, &page);
             }
             "media" => {
-                let playing = message.data.get("playing").and_then(Value::as_bool) == Some(true);
-                let has_video = message
-                    .data
-                    .get("hasVideo")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(playing);
+                let playing = message.data.flag_at("playing");
+                let has_video = message.data.bool_at("hasVideo").unwrap_or(playing);
                 with_book(|book| {
                     let media = book.tabs.entry(tab.clone()).or_default();
                     if playing {

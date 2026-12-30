@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use state::BrowserState;
 use state::actions::Action;
+use state::json::JsonFields;
 use state::model::Orientation;
 use state::splits::{SplitSlot, SplitView};
 use state::{SplitId, TabId};
@@ -82,11 +83,7 @@ fn list(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
 
 fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let s = now(c);
-    let listed = p
-        .get("tabs")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let listed = p.array_at("tabs").cloned().unwrap_or_default();
     let tabs = listed
         .iter()
         .map(|t| tab_of(&s, Some(t)))
@@ -109,7 +106,7 @@ fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
     let folders = FolderGuard::new(c);
     ids.iter()
         .try_for_each(|t| folders.check_tab(&s, t.as_str()))?;
-    let orientation = match p.get("orientation").and_then(Value::as_str) {
+    let orientation = match p.str_at("orientation") {
         Some("vertical") => Orientation::Vertical,
         _ => Orientation::Horizontal,
     };
@@ -160,13 +157,7 @@ fn remove_tab(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlErr
 
 fn resize(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let v = split_arg(&now(c), p.get("split"))?;
-    let sizes: Vec<f64> = p
-        .get("sizes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_f64)
-        .collect();
+    let sizes: Vec<f64> = p.items_at("sizes").filter_map(Value::as_f64).collect();
     if sizes.len() != v.slots.len() {
         return Err(bad(format!("Split {} has {} panes.", v.id, v.slots.len())));
     }
@@ -203,7 +194,7 @@ fn flip(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
 
 fn set_orientation(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let v = split_arg(&now(c), p.get("split"))?;
-    if p.get("orientation").and_then(Value::as_str) != Some(v.orientation.key()) {
+    if p.str_at("orientation") != Some(v.orientation.key()) {
         act(
             c,
             Action::FlipSplit {

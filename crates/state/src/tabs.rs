@@ -140,11 +140,7 @@ pub struct Tab {
     pub custom_title: Option<String>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub custom_icon: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub tile_letters: Option<String>,
     #[serde(default, deserialize_with = "pinned_url_from_disk")]
     pub pinned_url: Option<String>,
@@ -154,11 +150,7 @@ pub struct Tab {
         deserialize_with = "pins::pinned_favicon_from_disk"
     )]
     pub pinned_favicon: Option<Arc<PinnedFavicon>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub reopen_at_pinned_url: Option<bool>,
     #[serde(
         default,
@@ -168,48 +160,19 @@ pub struct Tab {
     pub page: TabPage,
     #[serde(default, deserialize_with = "json::lenient")]
     pub opener_id: Option<TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub close_return_to: Option<TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub link_opener_id: Option<TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub live_item: Option<LiveItem>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pin_key: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub container_id: Option<ContainerId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub engine: Option<PageEngine>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub chrome_opened: bool,
     #[serde(
         default,
@@ -221,24 +184,11 @@ pub struct Tab {
     pub created_at: Millis,
     #[serde(default, deserialize_with = "json::millis")]
     pub last_active_at: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::option_millis"
-    )]
+    #[serde(default, with = "json::stamp", skip_serializing_if = "Option::is_none")]
     pub restored_at: Option<Millis>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::option_millis"
-    )]
+    #[serde(default, with = "json::stamp", skip_serializing_if = "Option::is_none")]
     pub went_home_at: Option<Millis>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub unseen: bool,
     #[serde(skip)]
     pub live: TabLive,

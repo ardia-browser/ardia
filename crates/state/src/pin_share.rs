@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::ids::{ProfileId, TabId, WindowId};
 use crate::model::{PageKind, TabPage, TabPin};
+use crate::profile_circles::circles_key;
 use crate::state::{BrowserState, TabMap};
 use crate::tabs::Tab;
 use crate::windows::{BrowserWindow, WindowKind};
@@ -78,36 +79,6 @@ pub fn top_apps_shared(s: &BrowserState, a: &ProfileId, b: &ProfileId) -> bool {
 
 pub fn same_top_app(s: &BrowserState, a: &Tab, b: &Tab) -> bool {
     is_top_app(a) && is_top_app(b) && top_apps_shared(s, &a.profile_id, &b.profile_id)
-}
-
-fn circles_key(s: &BrowserState) -> String {
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for id in s.profile_order.iter() {
-        let Some(p) = s.profiles.get(id) else {
-            continue;
-        };
-        let data = p.data_id.clone().unwrap_or_else(|| p.id.to_string());
-        let at = match groups.iter().position(|(d, _)| *d == data) {
-            Some(at) => at,
-            None => {
-                groups.push((data, Vec::new()));
-                groups.len() - 1
-            }
-        };
-        if p.share_top_apps {
-            groups[at].1.push(p.id.to_string());
-        }
-    }
-    let mut circles: Vec<String> = groups
-        .into_iter()
-        .filter(|(_, ids)| ids.len() > 1)
-        .map(|(_, mut ids)| {
-            ids.sort();
-            ids.join(",")
-        })
-        .collect();
-    circles.sort();
-    circles.join("|")
 }
 
 pub fn sharing_changed(s: &BrowserState, prev: &BrowserState) -> bool {

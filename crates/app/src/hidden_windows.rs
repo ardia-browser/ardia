@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use engine::{BrowserEngine, EngineProfileId, EngineTabId, EngineWindowId};
 
 use crate::coordinator::AppCoordinator;
+use state::json::JsonFields;
 
 pub const FIRST_RETRY: Duration = Duration::from_secs(1);
 pub const LONGEST_RETRY: Duration = Duration::from_secs(30);
@@ -749,11 +750,7 @@ impl AppCoordinator {
                 let live = status
                     .await
                     .ok()
-                    .and_then(|status| {
-                        status
-                            .get("connections")
-                            .and_then(serde_json::Value::as_u64)
-                    })
+                    .and_then(|status| status.u64_at("connections"))
                     .unwrap_or(0);
                 let Some(coordinator) = weak.upgrade() else {
                     return;

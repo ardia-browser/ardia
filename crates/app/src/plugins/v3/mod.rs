@@ -32,6 +32,7 @@ pub mod safe_mode;
 pub mod scripts;
 pub mod settings_route;
 pub mod staging;
+mod state_changes;
 pub mod style_shim;
 pub mod suspension;
 pub mod themes;

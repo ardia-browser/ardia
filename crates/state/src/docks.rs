@@ -1,4 +1,5 @@
-use serde::{Deserialize, Serialize};
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::json;
 
@@ -72,14 +73,32 @@ pub struct DockRail {
 
 struct BoundedPanelId(Option<String>);
 
+macro_rules! other_values_read_as {
+    ($empty:expr, $($visit:ident: $value:ty),+) => {
+        $(fn $visit<E>(self, _: $value) -> Result<Self::Value, E> {
+            Ok($empty)
+        })+
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok($empty)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok($empty)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok($empty)
+        }
+    };
+}
+
 impl<'de> Deserialize<'de> for BoundedPanelId {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct PanelVisitor;
 
-        impl<'de> serde::de::Visitor<'de> for PanelVisitor {
+        impl<'de> Visitor<'de> for PanelVisitor {
             type Value = BoundedPanelId;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -96,141 +115,54 @@ impl<'de> Deserialize<'de> for BoundedPanelId {
                 Ok(BoundedPanelId(valid_panel_id(&value).then_some(value)))
             }
 
-            fn visit_none<E>(self) -> Result<Self::Value, E> {
+            fn visit_some<D: Deserializer<'de>>(self, inner: D) -> Result<Self::Value, D::Error> {
+                inner.deserialize_any(self)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
                 Ok(BoundedPanelId(None))
             }
 
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(BoundedPanelId(None))
-            }
-
-            fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-            where
-                D: serde::Deserializer<'de>,
-            {
-                deserializer.deserialize_any(self)
-            }
-
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(BoundedPanelId(None))
-            }
-
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(BoundedPanelId(None))
-            }
-
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(BoundedPanelId(None))
-            }
-
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(BoundedPanelId(None))
-            }
-
-            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-            where
-                A: serde::de::SeqAccess<'de>,
-            {
-                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-                Ok(BoundedPanelId(None))
-            }
-
-            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                while map
-                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                    .is_some()
-                {}
-                Ok(BoundedPanelId(None))
-            }
+            other_values_read_as!(BoundedPanelId(None), visit_bool: bool, visit_i64: i64, visit_u64: u64, visit_f64: f64);
         }
 
         deserializer.deserialize_any(PanelVisitor)
     }
 }
 
-fn active_panel<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
+struct PanelListVisitor(fn(&mut Vec<String>, String));
+
+impl<'de> Visitor<'de> for PanelListVisitor {
+    type Value = Vec<String>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a list of dock panel ids")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut kept = Vec::new();
+        while let Some(BoundedPanelId(panel)) = seq.next_element()? {
+            if let Some(panel) = panel {
+                (self.0)(&mut kept, panel);
+            }
+        }
+        Ok(kept)
+    }
+
+    other_values_read_as!(Vec::new(), visit_bool: bool, visit_i64: i64, visit_u64: u64, visit_f64: f64, visit_str: &str);
+}
+
+fn active_panel<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Ok(BoundedPanelId::deserialize(deserializer)?.0)
 }
 
-fn rail_panels<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct RailPanelsVisitor;
-
-    impl<'de> serde::de::Visitor<'de> for RailPanelsVisitor {
-        type Value = Vec<String>;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a list of dock panel ids")
+fn rail_panels<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    deserializer.deserialize_any(PanelListVisitor(|kept, panel| {
+        if kept.len() < MAX_DOCK_PANELS && !kept.contains(&panel) {
+            kept.push(panel);
         }
-
-        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-        where
-            A: serde::de::SeqAccess<'de>,
-        {
-            let mut kept: Vec<String> = Vec::new();
-            while kept.len() < MAX_DOCK_PANELS {
-                let Some(BoundedPanelId(panel)) = seq.next_element::<BoundedPanelId>()? else {
-                    return Ok(kept);
-                };
-                if let Some(panel) = panel
-                    && !kept.iter().any(|known| known == &panel)
-                {
-                    kept.push(panel);
-                }
-            }
-            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-            Ok(kept)
-        }
-
-        fn visit_none<E>(self) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_unit<E>(self) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-        where
-            A: serde::de::MapAccess<'de>,
-        {
-            while map
-                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                .is_some()
-            {}
-            Ok(Vec::new())
-        }
-    }
-
-    deserializer.deserialize_any(RailPanelsVisitor)
+    }))
 }
 
 impl DockRail {
@@ -367,79 +299,15 @@ pub struct Docks {
     pub removed: Vec<String>,
 }
 
-fn removed_panels<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct RemovedPanelsVisitor;
-
-    impl<'de> serde::de::Visitor<'de> for RemovedPanelsVisitor {
-        type Value = Vec<String>;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a list of removed dock panel ids")
+fn removed_panels<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    deserializer.deserialize_any(PanelListVisitor(|kept, panel| {
+        if let Some(pos) = kept.iter().position(|known| *known == panel) {
+            kept.remove(pos);
+        } else if kept.len() >= MAX_REMOVED_PANELS {
+            kept.remove(0);
         }
-
-        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-        where
-            A: serde::de::SeqAccess<'de>,
-        {
-            let mut kept: Vec<String> = Vec::new();
-            while let Some(BoundedPanelId(panel)) = seq.next_element::<BoundedPanelId>()? {
-                let Some(panel) = panel else {
-                    continue;
-                };
-                if let Some(pos) = kept.iter().position(|known| known == &panel) {
-                    kept.remove(pos);
-                } else if kept.len() >= MAX_REMOVED_PANELS {
-                    kept.remove(0);
-                }
-                kept.push(panel);
-            }
-            Ok(kept)
-        }
-
-        fn visit_none<E>(self) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_unit<E>(self) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-            Ok(Vec::new())
-        }
-
-        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-        where
-            A: serde::de::MapAccess<'de>,
-        {
-            while map
-                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                .is_some()
-            {}
-            Ok(Vec::new())
-        }
-    }
-
-    deserializer.deserialize_any(RemovedPanelsVisitor)
+        kept.push(panel);
+    }))
 }
 
 impl Docks {

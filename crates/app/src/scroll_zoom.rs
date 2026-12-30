@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use engine::recent::{Recent, Ring};
 use serde_json::{Value, json};
 use state::TabId;
+use state::json::JsonFields;
 use telemetry::consent::Consent;
 
 use crate::control_scope::PerScope;
@@ -479,14 +480,10 @@ fn scrolled_on(
 
 impl AppCoordinator {
     pub(crate) fn command_wheel_from_page(&self, tab: TabId, data: &Value) {
-        if !data
-            .get("dy")
-            .and_then(Value::as_f64)
-            .is_some_and(f64::is_finite)
-        {
+        if !data.f64_at("dy").is_some_and(f64::is_finite) {
             return;
         }
-        let handled = data.get("handled").and_then(Value::as_bool).unwrap_or(true);
+        let handled = data.bool_at("handled").unwrap_or(true);
         let Some((redeemed, steps)) = WHEEL.with(|wheel| {
             let redeemed = wheel.redeem(&tab, Instant::now())?;
             (!handled).then(|| {

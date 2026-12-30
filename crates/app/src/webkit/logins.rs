@@ -6,6 +6,7 @@ pub use webkit::logins::*;
 use engine::{PasswordPrompt, PasswordPromptAction};
 use serde_json::{Value, json};
 use state::TabId;
+use state::json::JsonFields;
 use zeroize::Zeroizing;
 
 use super::dropdown::Row;
@@ -56,7 +57,7 @@ fn with_book<R>(run: impl FnOnce(&mut Book) -> R) -> R {
 }
 
 fn number(data: &Value, key: &str) -> f64 {
-    data.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+    data.f64_at(key).unwrap_or(0.0)
 }
 
 impl AppCoordinator {
@@ -129,7 +130,7 @@ impl AppCoordinator {
 
     pub(crate) fn webkit_login_field(&self, tab: &TabId, message: &PageMessage) {
         let data = &message.data;
-        let claimed = data.get("origin").and_then(Value::as_str).map(normalized);
+        let claimed = data.str_at("origin").map(normalized);
         let Some(origin) = message
             .origin
             .as_deref()
@@ -138,12 +139,9 @@ impl AppCoordinator {
         else {
             return self.webkit_close_logins(tab);
         };
-        match data.get("event").and_then(Value::as_str).unwrap_or("show") {
+        match data.str_at("event").unwrap_or("show") {
             "show" | "input" => self.webkit_show_logins(tab, data, &origin),
-            "key" => self.webkit_login_key(
-                tab,
-                data.get("key").and_then(Value::as_str).unwrap_or_default(),
-            ),
+            "key" => self.webkit_login_key(tab, data.text_at("key")),
             _ => self.webkit_close_logins(tab),
         }
     }
@@ -153,14 +151,11 @@ impl AppCoordinator {
         let Some(url) = services::page_url(tab).filter(|_| page.as_deref() == Some(origin)) else {
             return self.webkit_close_logins(tab);
         };
-        let password = data.get("password").and_then(Value::as_bool) == Some(true);
+        let password = data.flag_at("password");
         let typed = if password {
             String::new()
         } else {
-            data.get("value")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
+            data.text_at("value").to_owned()
         };
         let rect = (
             number(data, "x"),
@@ -304,19 +299,18 @@ impl AppCoordinator {
                         "ac_passwords_reveal",
                         args,
                         move |c, reply| {
-                            if let Some(password) = reply.get("password").and_then(Value::as_str) {
+                            if let Some(password) = reply.str_at("password") {
                                 c.webkit_fill_login(&tab, &origin, &username, password);
                             }
                         },
                     );
                     return;
                 }
-                let Some(password) = reply.get("password").and_then(Value::as_str) else {
+                let Some(password) = reply.str_at("password") else {
                     return;
                 };
                 let username = reply
-                    .get("username")
-                    .and_then(Value::as_str)
+                    .str_at("username")
                     .unwrap_or(&login.username)
                     .to_owned();
                 c.webkit_fill_login(&tab, &field.origin, &username, password);

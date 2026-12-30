@@ -205,23 +205,6 @@ impl Capabilities {
 
 impl Serialize for Capabilities {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        const BEFORE_WEBVIEW: [Capability; 15] = [
-            Capability::Tabs,
-            Capability::Browser,
-            Capability::State,
-            Capability::Engine,
-            Capability::ArdiaData,
-            Capability::FullAccess,
-            Capability::Cdp,
-            Capability::Secrets,
-            Capability::Clipboard,
-            Capability::Worker,
-            Capability::Shortcuts,
-            Capability::Chrome,
-            Capability::UiOverrides,
-            Capability::WindowRoot,
-            Capability::TabViewport,
-        ];
         let flag_fields = Capability::ALL
             .into_iter()
             .filter(|&cap| !cap.omit_when_false() || self.has(cap))
@@ -231,7 +214,10 @@ impl Serialize for Capabilities {
         state.serialize_field("process", &self.process)?;
         state.serialize_field("fs", &self.fs)?;
         state.serialize_field("net", &self.net)?;
-        for cap in BEFORE_WEBVIEW {
+        for cap in Capability::ALL
+            .into_iter()
+            .take_while(|cap| *cap != Capability::PrivateWindows)
+        {
             let on = self.has(cap);
             if on || !cap.omit_when_false() {
                 state.serialize_field(cap.key(), &on)?;

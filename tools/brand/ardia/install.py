@@ -21,19 +21,8 @@ def desktop():
     for entry in json.loads((catalog / "Contents.json").read_text())["images"]:
         size = int(entry["size"].split("x")[0]) * int(entry["scale"][0])
         shutil.copyfile(OUT / f"icon-{size}.png", catalog / entry["filename"])
-    for target in (UI / "ntp-mark").glob("*.png"):
-        profile, part = target.stem.split("-")
-        prefix = "ntp-mark" if profile == "green" else f"ntp-mark-{profile}"
-        shutil.copyfile(OUT / f"{prefix}-{part}@2x.png", target)
     shutil.copyfile(OUT / "new-tab-mark@2x.png", UI / "new-tab-mark.png")
-    tile_512 = tile.resize((512, 512), LZ)
-    for dest in (
-        UI / "app-icon.png",
-        UI / "onboarding/app-icon.png",
-        ROOT / "apps/browser/assets/app-icon.png",
-        ROOT / "extras/raycast-ardia/assets/icon.png",
-    ):
-        tile_512.save(dest)
+    tile.resize((512, 512), LZ).save(UI / "onboarding/app-icon.png")
 
 
 def web():

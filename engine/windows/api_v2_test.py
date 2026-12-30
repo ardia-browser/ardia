@@ -1,12 +1,123 @@
 #!/usr/bin/env python3
 import pathlib
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 WIN = HERE / 'src/ardia/win'
 DESKTOP = REPO / 'engine/desktop/src/ardia/desktop'
+COMPILER = shutil.which('clang++') or shutil.which('g++')
+
+UNUSED_KEY_STAND_INS = r'''
+#include <iostream>
+#include <map>
+#include <string>
+
+struct Window {};
+using HWND = Window*;
+constexpr int GA_ROOT = 2;
+Window page_window, app_window;
+HWND GetFocus() { return &page_window; }
+HWND GetAncestor(HWND window, int) { return window; }
+bool IsWindowEnabled(HWND) { return true; }
+
+namespace blink {
+struct WebInputEvent {
+  enum class Type { kRawKeyDown, kKeyUp };
+  enum { kShiftKey = 1, kControlKey = 2, kAltKey = 4, kMetaKey = 8, kAltGrKey = 16, kIsAutoRepeat = 32, kNumLockOn = 64 };
+};
+}
+namespace ui {
+enum KeyboardCode { VKEY_RETURN = 0x0D, VKEY_ESCAPE = 0x1B, VKEY_F1 = 0x70, VKEY_F12 = 0x7B, VKEY_F24 = 0x87, VKEY_PROCESSKEY = 0xE5 };
+}
+namespace input {
+struct NativeWebKeyboardEvent {
+  blink::WebInputEvent::Type type;
+  int modifiers;
+  int windows_key_code;
+  blink::WebInputEvent::Type GetType() const { return type; }
+  int GetModifiers() const { return modifiers; }
+};
+}
+namespace content { struct WebContents {}; }
+namespace base {
+struct DictValue {
+  void Set(const char*, std::string) {}
+  void Set(const char*, DictValue) {}
+};
+std::string NumberToString(int number) { return std::to_string(number); }
+}
+namespace ardia::desktop {
+base::DictValue KeyEventDict(const input::NativeWebKeyboardEvent&, const char*) { return {}; }
+}
+
+struct Browser {};
+Browser page_browser;
+struct Hosted {
+  HWND parent;
+  std::string shown;
+};
+struct Host {
+  std::map<Browser*, Hosted> hosted_{{&page_browser, {&app_window, "t-1"}}};
+  static Host* Get() {
+    static Host host;
+    return &host;
+  }
+  Browser* BrowserOf(content::WebContents*) { return &page_browser; }
+};
+struct TabState {
+  static TabState* FromWebContents(content::WebContents*) {
+    static TabState state;
+    return &state;
+  }
+  std::string key() const { return "t-1"; }
+};
+HWND WindowOf(Browser*) { return &page_window; }
+int ParentId(HWND) { return 7; }
+
+int asked = 0;
+std::string answer;
+std::string AskQuestion(const base::DictValue&) {
+  ++asked;
+  return answer;
+}
+'''
+
+UNUSED_KEY_PRESSES = r'''
+int main() {
+  using Event = blink::WebInputEvent;
+  constexpr auto kDown = Event::Type::kRawKeyDown;
+  const struct {
+    const char* name;
+    input::NativeWebKeyboardEvent event;
+  } presses[] = {
+      {"Escape", {kDown, 0, ui::VKEY_ESCAPE}},
+      {"Escape with Num Lock", {kDown, Event::kNumLockOn, ui::VKEY_ESCAPE}},
+      {"held Escape", {kDown, Event::kIsAutoRepeat, ui::VKEY_ESCAPE}},
+      {"Shift+Escape", {kDown, Event::kShiftKey, ui::VKEY_ESCAPE}},
+      {"released Escape", {Event::Type::kKeyUp, 0, ui::VKEY_ESCAPE}},
+      {"input method key", {kDown, 0, ui::VKEY_PROCESSKEY}},
+      {"AltGr+E", {kDown, Event::kAltGrKey | Event::kControlKey | Event::kAltKey, 'E'}},
+      {"E", {kDown, 0, 'E'}},
+      {"Enter", {kDown, 0, ui::VKEY_RETURN}},
+      {"F12", {kDown, 0, ui::VKEY_F12}},
+      {"Ctrl+R", {kDown, Event::kControlKey, 'R'}},
+  };
+  content::WebContents contents;
+  for (const auto& press : presses) {
+    for (const bool taken : {true, false}) {
+      asked = 0;
+      answer = taken ? "true" : "false";
+      if (hook(&contents, press.event) != (asked == 1 && taken)) return 1;
+    }
+    if (asked == 1) std::cout << press.name << '\n';
+  }
+}
+'''
 
 
 def method_body(source, signature):
@@ -88,6 +199,18 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertIn('question.Set("question", "handleKey")', start)
         self.assertIn('question.Set("event", ardia::desktop::KeyEventDict(event, "down"))', start)
         self.assertIn('AskQuestion(question)', start)
+
+    @unittest.skipUnless(COMPILER, 'needs a C++ compiler')
+    def test_the_app_is_asked_about_an_escape_the_page_left_unused(self):
+        start = self.host.index('[]', self.host.index('g_ardia_linux_unhandled_key = []'))
+        hook = self.host[start:self.host.index('\n  };\n', start)] + '\n  };\n'
+        with tempfile.TemporaryDirectory(prefix='ardia-unused-key-') as folder:
+            source, binary = pathlib.Path(folder, 'keys.cc'), pathlib.Path(folder, 'keys')
+            source.write_text(f'{UNUSED_KEY_STAND_INS}\nauto hook = {hook}{UNUSED_KEY_PRESSES}')
+            subprocess.run([COMPILER, '-std=c++20', '-Wall', '-Werror', str(source), '-o', str(binary)], check=True)
+            asked = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(asked.stdout.splitlines(),
+                         ['Escape', 'Escape with Num Lock', 'held Escape', 'F12', 'Ctrl+R'])
 
     def test_windows_host_wires_v2_ops_and_extension_views(self):
         call = method_body(self.host, 'void Host::Call(')

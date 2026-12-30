@@ -119,6 +119,28 @@ struct NativePopoverProbe {
     replacement.onSecondary?()
     let app = PopoverTestApp.shared as! PopoverTestApp
     precondition(app.events.popLast() == "menu:another-id")
+    replacement.onPress?()
+    precondition(app.events.popLast()?.hasSuffix(":another-id") == true)
+  }
+
+  static let tool = #"{"id":"tool-id","name":"Tool","symbol":"shield","icon":null}"#
+
+  static func checkSiteExtensionOrder(_ payload: String) {
+    let popover = PopoverHost.shared.popover!
+    func update(_ ids: [String]) {
+      let items = ids.map { tool.replacingOccurrences(of: "tool-id", with: $0) }
+      ardiaPopoverUpdate(payload.replacingOccurrences(of: tool, with: items.joined(separator: ",")))
+    }
+    let orders = [[], ["a"], ["b"], ["a", "b"], ["b", "a"]]
+    for before in orders {
+      for after in orders {
+        update(before)
+        let controller = popover.contentViewController!
+        update(after)
+        precondition((popover.contentViewController === controller) == (before == after),
+          "Unexpected controller reuse for \(before) to \(after)")
+      }
+    }
   }
 
   static func checkSiteStyle() {
@@ -465,7 +487,7 @@ struct NativePopoverProbe {
     let panels = [
       ("downloads", #"{"items":[],"clearable":false,"clear":"Clear","all":"Show All"}"#),
       ("site", #"""
-        {"actions":[],"extensions":[{"id":"tool-id","name":"Tool","symbol":"shield","icon":null}],
+        {"actions":[],"extensions":[\#(tool)],
          "rows":[{"id":"trackers","symbol":"shield","title":"Trackers","value":"1 blocked","on":true,"clickable":true}],
          "manage":"Manage","chip":{"id":"a","symbol":"lock","title":"Site","tone":"normal"},"more":"More"}
         """#),
@@ -496,7 +518,10 @@ struct NativePopoverProbe {
       show()
       precondition(app.events.isEmpty, "\(kind) must open before switching windows")
       checkShownChrome(kind, width: kind == "site" ? 288 : 300)
-      if kind == "site" { checkSiteRefresh(payload(y: 530)) }
+      if kind == "site" {
+        checkSiteRefresh(payload(y: 530))
+        checkSiteExtensionOrder(payload(y: 530))
+      }
       ardiaPopoverUpdate(payload(y: 520).replacingOccurrences(of: "\"dark\":false", with: "\"dark\":true"))
       checkShownChrome(kind, width: kind == "site" ? 288 : 300)
       if kind == "downloads" { checkFreeAreaReads(payload(y: 520)) }

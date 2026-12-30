@@ -155,7 +155,9 @@ impl Phone {
         let host = self.host();
         self.companion.set_space_receipts(self.receipts.clone());
         let out = self.companion.cycle(&input, &host, self.now).unwrap();
-        out.kept_receipts.iter().for_each(|kept| self.keep(kept));
+        for kept in &out.kept_receipts {
+            self.keep(kept);
+        }
         out
     }
 
@@ -171,7 +173,9 @@ impl Phone {
 
     fn clears(&mut self) -> usize {
         let deleted = self.cycle().deleted_spaces;
-        deleted.iter().for_each(|space| self.keep(space));
+        for space in &deleted {
+            self.keep(space);
+        }
         deleted.len()
     }
 

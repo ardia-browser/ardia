@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, hash_map::DefaultHasher};
-use std::hash::{Hash, Hasher};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 use state::WindowId;
 
+use super::identity::fnv1a32;
 use super::{ReportDraft, ReportFile, ReportKind};
 
 pub const RETRY_DELAYS_MS: [u64; 2] = [2_000, 8_000];
@@ -253,13 +253,19 @@ pub enum RestartReason {
 pub fn asked_by(payload: &Value) -> Value {
     let mut asked = payload.clone();
     if let Some(fields) = asked.as_object_mut() {
-        for own in ["install_id", "app_version", "app_build"] {
+        for own in [
+            "install_id",
+            "session_id",
+            "app_version",
+            "app_build",
+            "channel",
+            "os_version",
+            "arch",
+        ] {
             fields.remove(own);
         }
         if let Some(page) = fields.get_mut("page_address") {
-            let mut hasher = DefaultHasher::new();
-            page.as_str().hash(&mut hasher);
-            *page = Value::from(hasher.finish());
+            *page = Value::from(page.as_str().map_or(0, fnv1a32));
         }
     }
     asked
@@ -685,5 +691,7 @@ mod tests {
         assert!(!on("https://a.test/private").to_string().contains("a.test"));
         assert_eq!(on("https://a.test/"), on("https://a.test/"));
         assert_ne!(on("https://a.test/"), on("https://b.test/"));
+        let updated = serde_json::json!({"title": "t", "app_version": "2", "os_version": "macOS 27", "arch": "arm64"});
+        assert_eq!(asked_by(&updated), asked_by(&payload));
     }
 }

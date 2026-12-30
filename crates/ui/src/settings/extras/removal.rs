@@ -1,4 +1,3 @@
-use std::collections::hash_map::Entry;
 use std::time::Duration;
 
 use futures::future::{Either, select};
@@ -24,14 +23,6 @@ pub(super) fn remove_plugin(
     let official = detail.official;
     let title = detail.title.clone();
     let consent = telemetry::counts::consent_in_scope();
-    if let Entry::Occupied(mut noted) = view.extras.removal_notes.entry(name.clone()) {
-        let note = noted.get_mut();
-        note.removed = true;
-        note.reason.clear();
-        if note.secrets.is_empty() {
-            noted.remove();
-        }
-    }
     let confirmed = view.host.plugin_removal_identity(&name);
     let answer = view
         .host
@@ -44,6 +35,9 @@ pub(super) fn remove_plugin(
         let Ok(Some(removing)) = this.update(cx, |view, cx| {
             if view.extras.removing.contains(&name) {
                 return None;
+            }
+            if !official {
+                view.extras.clear_removal_reason(&name);
             }
             view.extras.removing.push(name.clone());
             view.extras.relinking.remove(&name);
@@ -64,11 +58,6 @@ pub(super) fn remove_plugin(
             return;
         };
         let removal = removing.await.unwrap_or_default();
-        let owner = NoteOwner {
-            official,
-            name: &name,
-            title: &title,
-        };
         if removal.removed && confirmed.is_some() {
             telemetry::counts::add_for(consent.as_ref(), "plugin_removals", 1);
         }
@@ -120,7 +109,8 @@ pub(super) fn remove_plugin(
                     if view.extras.clearing.get(&name) == Some(&clearing)
                         && (!official || view.host.plugin_detail(&name).is_none())
                     {
-                        say(&mut view.extras, owner, &meanwhile);
+                        view.extras
+                            .set_secret_warning(&name, &title, official, Some(&meanwhile));
                         cx.notify();
                     }
                 });
@@ -132,21 +122,13 @@ pub(super) fn remove_plugin(
             if view.extras.clearing.get(&name) != Some(&clearing) {
                 return;
             }
-            unsay(&mut view.extras, owner, &meanwhile);
-            if let Some(left) = answer {
-                say(&mut view.extras, owner, &left);
-            }
+            view.extras.clearing.remove(&name);
+            view.extras
+                .set_secret_warning(&name, &title, official, answer.as_deref());
             cx.notify();
         });
     })
     .detach();
-}
-
-#[derive(Clone, Copy)]
-struct NoteOwner<'a> {
-    official: bool,
-    name: &'a str,
-    title: &'a str,
 }
 
 fn user_note<'a>(extras: &'a mut Extras, name: &str, title: &str) -> &'a mut RemovalNote {
@@ -163,41 +145,39 @@ fn user_note<'a>(extras: &'a mut Extras, name: &str, title: &str) -> &'a mut Rem
     note
 }
 
-fn say(extras: &mut Extras, owner: NoteOwner, text: &str) {
-    if !owner.official {
-        text.clone_into(&mut user_note(extras, owner.name, owner.title).secrets);
-        return;
-    }
-    let note = extras
-        .official_failures
-        .entry(owner.name.to_owned())
-        .or_default();
-    if !note.is_empty() {
-        note.push(' ');
-    }
-    note.push_str(text);
-}
-
-fn unsay(extras: &mut Extras, owner: NoteOwner, text: &str) {
-    if !owner.official {
-        if let Some(note) = extras.removal_notes.get_mut(owner.name) {
-            note.secrets.clear();
-            if note.reason.is_empty() {
-                extras.removal_notes.remove(owner.name);
+impl Extras {
+    pub(super) fn clear_removal_reason(&mut self, name: &str) {
+        if let Some(note) = self.removal_notes.get_mut(name) {
+            note.removed = true;
+            note.reason.clear();
+            if note.secrets.is_empty() {
+                self.removal_notes.remove(name);
             }
         }
-        return;
     }
-    let Some(note) = extras.official_failures.get_mut(owner.name) else {
-        return;
-    };
-    let Some(kept) = note.strip_suffix(text) else {
-        return;
-    };
-    let kept = kept.trim_end().len();
-    note.truncate(kept);
-    if note.is_empty() {
-        extras.official_failures.remove(owner.name);
+
+    fn set_secret_warning(
+        &mut self,
+        name: &str,
+        title: &str,
+        official: bool,
+        warning: Option<&str>,
+    ) {
+        self.official_secret_warnings.remove(name);
+        if let Some(note) = self.removal_notes.get_mut(name) {
+            note.secrets.clear();
+            if note.reason.is_empty() {
+                self.removal_notes.remove(name);
+            }
+        }
+        if let Some(warning) = warning {
+            if official {
+                self.official_secret_warnings
+                    .insert(name.to_owned(), warning.to_owned());
+            } else {
+                warning.clone_into(&mut user_note(self, name, title).secrets);
+            }
+        }
     }
 }
 

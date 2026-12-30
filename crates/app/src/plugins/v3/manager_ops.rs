@@ -166,19 +166,25 @@ impl Manager {
 
     pub fn uninstall(&self, id: &str) -> Result<(), String> {
         let _serial = self.lifecycle.lock();
-        self.uninstall_locked(id)
+        self.remove_installed_folder_locked(id)?;
+        self.forget_uninstalled_locked(id)
     }
 
-    pub(super) fn uninstall_locked(&self, id: &str) -> Result<(), String> {
+    pub(super) fn remove_installed_folder_locked(&self, id: &str) -> Result<bool, String> {
         if !valid_id(id) {
             return Err(format!("{id:?} isn't a plugin id"));
         }
         self.disable_locked(id);
         self.unlink_programs(id, true);
         let installed = self.roots()[0].0.join(id);
-        if installed.is_dir() {
-            std::fs::remove_dir_all(&installed).map_err(|error| error.to_string())?;
+        if !installed.is_dir() {
+            return Ok(false);
         }
+        std::fs::remove_dir_all(installed).map_err(|error| error.to_string())?;
+        Ok(true)
+    }
+
+    pub(super) fn forget_uninstalled_locked(&self, id: &str) -> Result<(), String> {
         let forgotten = self.write_book(|book| book.forget(id));
         self.plugins.lock().remove(id);
         self.discover_locked();

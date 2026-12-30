@@ -573,11 +573,7 @@ fn remove_with_a_slow_secret_store(
     host.set_confirm_answer(true);
     let finish = host.hold_plugin_removal();
     let handle = settings(cx, host.clone());
-    let said = |cx: &mut TestAppContext| {
-        handle.read_view(cx, |view, _| {
-            view.extras.official_failures.get("cli").cloned()
-        })
-    };
+    let said = |cx: &mut TestAppContext| cli_shown(cx, handle).status;
     click(cx, handle.into(), "settings-pane:Plugins");
     click(cx, handle.into(), "official:cli");
     send(cx, handle, "settings:extras:remove:cli");
@@ -676,21 +672,20 @@ fn remove_your_own_with_a_slow_secret_store(cx: &mut TestAppContext, answer: Opt
     let said = |cx: &mut TestAppContext| {
         handle.read_view(cx, |view, _| {
             assert!(view.extras.official_failures.is_empty());
-            view.extras.removal_notes.contains_key("demo")
+            view.extras.removal_notes.get("demo").map(|note| {
+                assert!(note.removed);
+                assert_eq!(note.title, "Demo");
+                assert_eq!(note.text(), note.secrets);
+                note.secrets.clone()
+            })
         })
     };
-    assert!(!said(cx), "a quick answer needs no warning");
+    assert_eq!(said(cx), None, "a quick answer needs no warning");
     wait_for_the_secrets_deadline(cx);
-    assert!(said(cx));
+    assert_eq!(said(cx).as_deref(), Some("They may still be there."));
     assert!(shown(cx, handle.into(), "plugin-removed:demo"));
     answer_secrets(cx, tell, answer);
-    let note = handle.read_view(cx, |view, _| {
-        view.extras
-            .removal_notes
-            .get("demo")
-            .map(|note| note.secrets.clone())
-    });
-    assert_eq!(note.as_deref(), answer);
+    assert_eq!(said(cx).as_deref(), answer);
     assert_eq!(
         shown(cx, handle.into(), "plugin-removed:demo"),
         answer.is_some()
@@ -711,17 +706,87 @@ fn a_secrets_warning_stays_when_a_copy_of_your_plugin_is_added_back(cx: &mut Tes
 }
 
 #[gpui::test]
-fn an_earlier_removals_answer_leaves_the_later_secrets_warning(cx: &mut TestAppContext) {
+fn installing_an_official_copy_preserves_the_warning_until_cleanup_succeeds(
+    cx: &mut TestAppContext,
+) {
     let (host, handle) = plugins_pane(cx);
     host.set_confirm_answer(true);
     let first = remove_demo_leaving_secrets(cx, &host, handle);
     wait_for_the_secrets_deadline(cx);
-    let second = remove_demo_leaving_secrets(cx, &host, handle);
-    wait_for_the_secrets_deadline(cx);
-    answer_secrets(cx, first, None);
+    let demo = OfficialPlugin {
+        name: "demo".into(),
+        title: "Official Demo".into(),
+        state: OfficialPluginState::Available,
+        ..installed_cli(None)
+    };
+    host.set_official_plugins(Some(vec![demo]), None);
+    send(cx, handle, "settings:extras:install:demo");
+    cx.run_until_parked();
     assert!(shown(cx, handle.into(), "plugin-removed:demo"));
-    answer_secrets(cx, second, None);
-    assert!(!shown(cx, handle.into(), "plugin-removed:demo"));
+    answer_secrets(cx, first, Some("The keyring refused."));
+    let mut installed = details();
+    installed[1].official = true;
+    host.set_plugin_details(installed);
+    let finish = host.hold_plugin_removal();
+    send(cx, handle, "settings:extras:remove:demo");
+    let (tell, left) = futures::channel::oneshot::channel();
+    host.set_plugin_details(vec![]);
+    finish
+        .send(PluginRemoval {
+            removed: true,
+            reason: Some("Its approval is still there.".into()),
+            secrets: Some(SecretsLeft {
+                meanwhile: "Still waiting.".into(),
+                left,
+            }),
+        })
+        .unwrap();
+    cx.run_until_parked();
+    answer_secrets(cx, tell, None);
+    handle.read_view(cx, |view, _| {
+        assert!(!view.extras.removal_notes.contains_key("demo"));
+        assert_eq!(
+            view.extras.official_failures["demo"],
+            "Its approval is still there."
+        );
+        assert!(!view.extras.clearing.contains_key("demo"));
+    });
+}
+
+#[gpui::test]
+fn only_the_latest_removal_can_update_its_secrets_warning(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    host.set_confirm_answer(true);
+    let warning = |cx: &mut TestAppContext| {
+        handle.read_view(cx, |view, _| {
+            view.extras
+                .removal_notes
+                .get("demo")
+                .map(|note| note.secrets.clone())
+        })
+    };
+    for old in [None, Some("Old refusal.")] {
+        for latest in [None, Some("New refusal.")] {
+            for old_first in [false, true] {
+                let first = remove_demo_leaving_secrets(cx, &host, handle);
+                let second = remove_demo_leaving_secrets(cx, &host, handle);
+                wait_for_the_secrets_deadline(cx);
+                if old_first {
+                    answer_secrets(cx, first, old);
+                    assert_eq!(warning(cx).as_deref(), Some("They may still be there."));
+                    answer_secrets(cx, second, latest);
+                } else {
+                    answer_secrets(cx, second, latest);
+                    answer_secrets(cx, first, old);
+                }
+                assert_eq!(warning(cx).as_deref(), latest);
+                assert_eq!(
+                    shown(cx, handle.into(), "plugin-removed:demo"),
+                    latest.is_some()
+                );
+            }
+        }
+    }
 }
 
 #[gpui::test]

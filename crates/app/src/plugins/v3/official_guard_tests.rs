@@ -808,6 +808,83 @@ fn removing_your_own_plugin_clears_its_secrets_and_no_one_elses() {
 }
 
 #[test]
+fn removing_your_own_plugin_clears_secrets_even_if_another_copy_appears_and_grants_fail() {
+    for config_copy in [false, true] {
+        for refuse_save in [false, true] {
+            let mut bench = bench();
+            bench.manager = manager_at(&bench);
+            let dir = add_your_own_plugin(&bench);
+            let identity = bench.manager.user_removal_identity("mine").unwrap();
+            let secrets = PluginSecrets::isolated(bench.data.clone());
+            secrets.set("v3.mine", "token", "saved sign-in").unwrap();
+            let copy = bench.config.join("plugins").join("mine");
+            if config_copy {
+                write_plugin(&copy, &programs_manifest("mine", "2.0.0", "", ""), &[]);
+            }
+            let grants = bench
+                .data
+                .join(super::grants::GRANTS_FOLDER)
+                .join(super::grants::GRANTS_FILE);
+            let _refused = refuse_save.then(|| ::fs::durable::refuse_writes_to(&grants));
+
+            let removal = bench.manager.remove_confirmed_user("mine", &identity);
+
+            assert!(!dir.exists());
+            assert_eq!(copy.exists(), config_copy);
+            assert_eq!(bench.manager.user_detail("mine").is_some(), config_copy);
+            assert_eq!(removal.reason.is_some(), refuse_save, "{removal:?}");
+            assert!(removal.removed, "{removal:?}");
+            let clearing = removal.secrets.expect("cleanup follows folder deletion");
+            assert_eq!(futures::executor::block_on(clearing.left), Ok(None));
+            assert_eq!(secrets.get("v3.mine", "token").unwrap(), None);
+            bench.manager.shutdown();
+        }
+    }
+}
+
+#[test]
+fn removing_your_own_plugin_preserves_secrets_when_the_confirmed_copy_changed() {
+    let bench = bench();
+    let dir = add_your_own_plugin(&bench);
+    let identity = bench.manager.user_removal_identity("mine").unwrap();
+    let secrets = PluginSecrets::isolated(bench.data.clone());
+    secrets.set("v3.mine", "token", "keep").unwrap();
+    write_plugin(&dir, &programs_manifest("mine", "2.0.0", "", ""), &[]);
+
+    let removal = bench.manager.remove_confirmed_user("mine", &identity);
+
+    assert!(!removal.removed && removal.secrets.is_none());
+    assert!(removal.reason.is_some() && dir.exists());
+    assert_eq!(
+        secrets.get("v3.mine", "token").unwrap().as_deref(),
+        Some("keep")
+    );
+    bench.manager.shutdown();
+}
+
+#[test]
+fn removing_your_own_plugin_requires_a_folder_to_delete_even_with_a_missing_manifest() {
+    let bench = bench();
+    let dir = add_your_own_plugin(&bench);
+    std::fs::remove_file(dir.join("plugin.json")).unwrap();
+    bench.manager.discover();
+    let identity = bench.manager.user_removal_identity("mine").unwrap();
+    let secrets = PluginSecrets::isolated(bench.data.clone());
+    secrets.set("v3.mine", "token", "keep").unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let removal = bench.manager.remove_confirmed_user("mine", &identity);
+
+    assert!(!removal.removed && removal.secrets.is_none());
+    assert!(removal.reason.is_some());
+    assert_eq!(
+        secrets.get("v3.mine", "token").unwrap().as_deref(),
+        Some("keep")
+    );
+    bench.manager.shutdown();
+}
+
+#[test]
 fn removing_your_own_plugin_says_when_its_secrets_could_not_be_cleared() {
     let bench = bench();
     let store = Arc::new(SilentStore::never_asked_on_this_thread());

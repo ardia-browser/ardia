@@ -74,6 +74,7 @@ pub(crate) fn prepare_environment(config: &LaunchConfig) {
     if let Some(framework) = &config.framework {
         unsafe { std::env::set_var(cli::FRAMEWORK_ENV, framework) };
     }
+    ui::window::keep_background_windows_unfocused();
 }
 
 pub struct OwnerWrites {

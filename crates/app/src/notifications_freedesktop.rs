@@ -43,7 +43,7 @@ fn dbus_text(text: &str, max: usize) -> String {
 }
 
 fn desktop_entry() -> String {
-    ui::window::WindowClass::Main.app_id()
+    ui::window::main_app_id(std::env::var(ui::window::FLATPAK_ID_ENV).ok().as_deref())
 }
 
 pub fn escaped(text: &str) -> String {

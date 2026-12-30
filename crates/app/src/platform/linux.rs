@@ -34,6 +34,9 @@ pub(crate) mod global_hotkey;
 mod host_window_tests;
 #[path = "../hosted_desktop/linux.rs"]
 pub(crate) mod hosted_desktop;
+#[cfg(test)]
+#[path = "../boot/hyprland_focus_tests.rs"]
+mod hyprland_focus_tests;
 #[path = "../ipc/platform/linux.rs"]
 pub(crate) mod ipc_launch;
 #[cfg(test)]

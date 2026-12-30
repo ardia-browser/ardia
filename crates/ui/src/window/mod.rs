@@ -27,6 +27,7 @@ pub mod fresh_tab;
 pub mod frozen_page;
 pub mod full_screen_restore;
 pub mod hover_hold;
+mod hyprland;
 pub(crate) mod keyboard_claim;
 pub mod layout;
 pub mod leaving_key;
@@ -116,6 +117,8 @@ pub fn frame_bounds(frame: Option<&Frame>, fallback: [f32; 2], cx: &App) -> Boun
     }
 }
 
+pub use hyprland::keep_background_windows_unfocused;
+
 pub const FLATPAK_ID_ENV: &str = "FLATPAK_ID";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +154,10 @@ impl WindowClass {
     }
 
     pub fn app_id(self) -> String {
-        self.app_id_in(std::env::var(FLATPAK_ID_ENV).ok().as_deref())
+        match hyprland::background_class() {
+            Some(class) => class.to_owned(),
+            None => self.app_id_in(std::env::var(FLATPAK_ID_ENV).ok().as_deref()),
+        }
     }
 }
 

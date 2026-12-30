@@ -22,7 +22,7 @@ class PowerReads {
 
   bool on_battery() const { return on_battery_.value_or(true); }
 
-  bool known() const { return known_; }
+  bool NeedsRefresh(bool registered) const { return !known_ || !registered; }
 
  private:
   std::optional<bool> on_battery_;

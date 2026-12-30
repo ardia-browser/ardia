@@ -60,7 +60,11 @@ std::optional<bool> ReadBatteryPower() {
     return std::nullopt;
   }
   CFStringRef source = IOPSGetProvidingPowerSourceType(info);
-  const bool on_battery = source && CFEqual(source, CFSTR(kIOPSBatteryPowerValue));
+  if (!source) {
+    CFRelease(info);
+    return std::nullopt;
+  }
+  const bool on_battery = CFEqual(source, CFSTR(kIOPSBatteryPowerValue));
   CFRelease(info);
   return on_battery;
 }
@@ -201,17 +205,20 @@ void PowerAnswered(std::optional<bool> on_battery) {
   VideoUpscalingInputsChanged();
 }
 
-void ReadPowerIfUnsure() {
+void OnUpscalingNotification() {
   if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
-    content::GetUIThreadTaskRunner({})->PostTask(FROM_HERE, base::BindOnce(&ReadPowerIfUnsure));
+    content::GetUIThreadTaskRunner({})->PostTask(FROM_HERE,
+                                                 base::BindOnce(&OnUpscalingNotification));
     return;
   }
-  if (State().stopped) {
+  const Conditions& state = State();
+  if (state.stopped) {
     return;
   }
-  if (!State().power.known() || !State().power_source_token) {
+  if (state.power.NeedsRefresh(state.power_source_token.has_value())) {
     ReadPower();
   }
+  VideoUpscalingInputsChanged();
 }
 
 void Update() {
@@ -296,8 +303,7 @@ void StartVideoUpscaling() {
                                                      object:nil
                                                       queue:nil
                                                  usingBlock:^(NSNotification*) {
-                                                   ReadPowerIfUnsure();
-                                                   VideoUpscalingInputsChanged();
+                                                   OnUpscalingNotification();
                                                  }]];
   }
   VideoUpscalingInputsChanged();

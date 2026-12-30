@@ -1,0 +1,99 @@
+The system's media keys and Now Playing follow the newest tab that is playing. When none is playing they stay on the
+tab they already follow, so pausing with the key and pressing it again resumes the same tab. Chromium gives them to the
+newest controllable session, playing or not, so a video paused after the music started took the keys.
+diff --git a/services/media_session/audio_focus_manager.cc b/services/media_session/audio_focus_manager.cc
+--- a/services/media_session/audio_focus_manager.cc
++++ b/services/media_session/audio_focus_manager.cc
+@@ -401,7 +401,9 @@ void AudioFocusManager::EnforceAudioFocus() {
+ }
+ 
+ void AudioFocusManager::MaybeUpdateActiveSession() {
+-  AudioFocusRequest* active = nullptr;
++  AudioFocusRequest* playing = nullptr;
++  AudioFocusRequest* followed = nullptr;
++  AudioFocusRequest* newest = nullptr;
+ 
+   for (auto& row : std::views::reverse(audio_focus_stack_)) {
+     if (!row->info()->is_controllable ||
+@@ -409,11 +411,26 @@ void AudioFocusManager::MaybeUpdateActiveSession() {
+       continue;
+     }
+ 
+-    active = row.get();
+-    break;
++    if (row->IsPlaying()) {
++      playing = row.get();
++      break;
++    }
++
++    if (row->id() == active_request_id_) {
++      followed = row.get();
++    }
++
++    if (!newest) {
++      newest = row.get();
++    }
+   }
+ 
++  AudioFocusRequest* active = playing    ? playing
++                              : followed ? followed
++                                         : newest;
++
+   if (active) {
++    active_request_id_ = active->id();
+     active_media_controller_.SetMediaSession(active);
+   } else {
+     active_media_controller_.ClearMediaSession();
+diff --git a/services/media_session/audio_focus_manager.h b/services/media_session/audio_focus_manager.h
+--- a/services/media_session/audio_focus_manager.h
++++ b/services/media_session/audio_focus_manager.h
+@@ -165,6 +165,8 @@ class AudioFocusManager : public mojom::AudioFocusManager,
+   // |MediaSession| over mojo.
+   MediaController active_media_controller_;
+ 
++  RequestId active_request_id_;
++
+   // Holds mojo receivers for the Audio Focus Manager API.
+   mojo::ReceiverSet<mojom::AudioFocusManager, std::unique_ptr<ReceiverContext>>
+       receivers_;
+diff --git a/services/media_session/audio_focus_request.cc b/services/media_session/audio_focus_request.cc
+--- a/services/media_session/audio_focus_request.cc
++++ b/services/media_session/audio_focus_request.cc
+@@ -80,6 +80,12 @@ void AudioFocusRequest::MediaSessionInfoChanged(
+   }
+ }
+ 
++bool AudioFocusRequest::IsPlaying() const {
++  return session_info_->playback_state ==
++             mojom::MediaPlaybackState::kPlaying &&
++         !IsSuspended();
++}
++
+ bool AudioFocusRequest::IsSuspended() const {
+   return session_info_->state ==
+          mojom::MediaSessionInfo::SessionState::kSuspended;
+@@ -183,10 +189,11 @@ void AudioFocusRequest::SetSessionInfo(
+     mojom::MediaSessionInfoPtr session_info) {
+   bool is_controllable_changed =
+       session_info_->is_controllable != session_info->is_controllable;
++  bool was_playing = IsPlaying();
+ 
+   session_info_ = std::move(session_info);
+ 
+-  if (is_controllable_changed) {
++  if (is_controllable_changed || was_playing != IsPlaying()) {
+     owner_->MaybeUpdateActiveSession();
+   }
+ }
+diff --git a/services/media_session/audio_focus_request.h b/services/media_session/audio_focus_request.h
+--- a/services/media_session/audio_focus_request.h
++++ b/services/media_session/audio_focus_request.h
+@@ -54,6 +54,8 @@ class AudioFocusRequest : public mojom::AudioFocusRequestClient {
+   // Returns whether the underyling media session is currently suspended.
+   bool IsSuspended() const;
+ 
++  bool IsPlaying() const;
++
+   // Returns the state of this audio focus request.
+   mojom::AudioFocusRequestStatePtr ToAudioFocusRequestState() const;
+ 

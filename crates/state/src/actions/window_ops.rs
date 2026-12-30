@@ -575,7 +575,7 @@ impl Tx<'_> {
                 .iter()
                 .filter_map(|t| self.s.tabs.get(t))
                 .filter(|t| t.profile_id == profile)
-                .filter(|t| t.is_pinned() || innermost(t).is_some())
+                .filter(|t| self.s.keeps_pin_on_close(t))
                 .collect();
             let tabs: Vec<ParkedTab> = own
                 .iter()

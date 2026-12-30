@@ -369,3 +369,43 @@ fn closing_two_blank_tabs_in_either_order_leaves_no_pinned_rows() {
         assert_eq!(s.w.order(&s.win), before);
     }
 }
+
+#[test]
+fn closing_the_last_blank_tab_does_not_park_it_with_the_folder() {
+    let mut w = World::new();
+    let win = w.open();
+    let page = w.active(&win);
+    w.act(Action::Navigate {
+        tab: page.clone(),
+        input: "https://page.example/".into(),
+    });
+    folder(&mut w, &[&page], true);
+    w.set_setting("newTabPosition", NewTabPosition::NextToCurrent);
+    let blank = w
+        .act(Action::NewTab {
+            window: win.clone(),
+            tab: NewTab::by_command(),
+        })
+        .tab
+        .unwrap();
+    w.close(&[&page]);
+    assert_eq!(w.active(&win), blank);
+    w.act(Action::CloseTabs {
+        tabs: vec![blank],
+        last_closes_window: true,
+    });
+    assert!(!w.state.windows.contains_key(&win));
+    let reopened = w.open();
+    let restored = w
+        .state
+        .groups
+        .values()
+        .find(|g| g.window_id == reopened && g.pinned)
+        .unwrap();
+    assert_eq!(restored.tab_ids.len(), 1);
+    assert_eq!(
+        w.state.tabs[&restored.tab_ids[0]].url,
+        "https://page.example/"
+    );
+    check_invariants(&w.state);
+}

@@ -11,6 +11,10 @@ pub struct FolderOpening {
 }
 
 impl BrowserState {
+    pub(crate) fn keeps_pin_on_close(&self, tab: &Tab) -> bool {
+        self.in_pinned_container(tab.id.as_str()) && !self.untouched_blank_tab(tab)
+    }
+
     pub(crate) fn untouched_blank_tab(&self, found: &Tab) -> bool {
         let tab = found.id.as_str();
         found.url.is_empty()

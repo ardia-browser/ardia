@@ -623,7 +623,8 @@ fn a_linux_restart_waits_for_front_tabs_before_onboarding(cx: &mut gpui::TestApp
             assert_eq!(shell.onboarding_waits, Some(kind));
             assert!(!shell.utility.contains_key(&kind));
             if close_front {
-                app.dispatch_action(Action::CloseWindow { window: front }).unwrap();
+                app.dispatch_action(Action::CloseWindow { window: front })
+                    .unwrap();
             }
             app.pump();
             cx.update(|cx| shell.apply_effects(cx));

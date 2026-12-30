@@ -198,14 +198,13 @@ impl Inner {
             website_first: config.website_first,
             switch_to_open_tab: config.switch_to_open_tab,
         });
-        *self.omnibox.bangs.write() = None;
     }
 }
 
 pub(crate) struct OmniboxState {
     config: RwLock<Arc<Config>>,
     ranked_tabs: RankedTabs,
-    bangs: RwLock<Option<Arc<Bangs>>>,
+    bangs: RwLock<Option<(Arc<Config>, Arc<Bangs>)>>,
     index: RwLock<Option<IncrementalIndex>>,
     build_lock: Mutex<()>,
     pub(crate) saving: Mutex<()>,
@@ -345,12 +344,14 @@ impl OmniboxState {
     }
 
     fn bangs(&self) -> Arc<Bangs> {
-        if let Some(bangs) = self.bangs.read().as_ref() {
+        let config = self.config();
+        if let Some((built_for, bangs)) = self.bangs.read().as_ref()
+            && Arc::ptr_eq(built_for, &config)
+        {
             return Arc::clone(bangs);
         }
-        let config = self.config.read();
         let built = Arc::new(Bangs::bundled().with_custom(&config.custom));
-        *self.bangs.write() = Some(Arc::clone(&built));
+        *self.bangs.write() = Some((config, Arc::clone(&built)));
         built
     }
 }
@@ -555,8 +556,9 @@ impl Omnibox {
         let (etag, bangs) = Bangs::from_document(text)
             .ok_or_else(|| CoreError::invalid("bangs", InvalidReason::Malformed))?;
         let omnibox = &self.inner.omnibox;
-        let config = omnibox.config.read();
-        *omnibox.bangs.write() = Some(Arc::new(bangs.with_custom(&config.custom)));
+        let config = omnibox.config();
+        let bangs = Arc::new(bangs.with_custom(&config.custom));
+        *omnibox.bangs.write() = Some((config, bangs));
         Ok(etag)
     }
 

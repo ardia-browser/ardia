@@ -2163,14 +2163,15 @@ fn a_plugins_page_lists_every_site_that_turning_it_on_sums_up() {
         v3: Some(&world.manager),
     };
     let detail = route.detail("many-sites").expect("a page for your plugin");
-    let has = |lines: &[ardia_ui::host::PluginLine], text: &str| {
+    let has = |lines: &[ui::host::PluginLine], text: &str| {
         lines.iter().any(|line| line.text.contains(text))
     };
     for site in &sites {
         assert!(has(&detail.consent, site), "{site}: {:?}", detail.consent);
     }
-    assert!(has(&detail.turn_on, "https://site5.com/* and 2 more"));
-    assert!(!has(&detail.turn_on, "https://site6.com/*"));
+    let summary = detail.turn_on.expect("a shorter list for the sheet");
+    assert!(has(&summary, "https://site5.com/* and 2 more"));
+    assert!(!has(&summary, "https://site6.com/*"));
 }
 
 #[test]

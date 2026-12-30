@@ -401,12 +401,7 @@ impl Manager {
                     super::super::grants::what_it_gets(m, name == super::super::CONTROL_PLUGIN)
                 })
                 .unwrap_or_default(),
-            turn_on: manifest
-                .as_ref()
-                .map(|m| {
-                    super::super::grants::turn_on_lines(m, name == super::super::CONTROL_PLUGIN)
-                })
-                .unwrap_or_default(),
+            turn_on: None,
             problems,
             password_manager: false,
             plugins_folder: self.official_root().display().to_string(),
@@ -483,8 +478,8 @@ impl Manager {
                 .map(|m| super::super::grants::what_it_gets(m, false))
                 .unwrap_or_default(),
             turn_on: manifest
-                .map(|m| super::super::grants::turn_on_lines(m, false))
-                .unwrap_or_default(),
+                .filter(|m| !m.contributions.extensions.is_empty())
+                .map(|m| super::super::grants::turn_on_lines(m, false)),
             problems,
             password_manager: false,
             plugins_folder: self.official_root().display().to_string(),

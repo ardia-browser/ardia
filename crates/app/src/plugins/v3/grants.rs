@@ -11,6 +11,10 @@ pub use super::grant_set::{Activation, Grant, GrantSet};
 use super::manifest::ManifestV3;
 use crate::state_files::{self, Saved};
 
+use sites::{PermissionList, listed};
+
+mod sites;
+
 pub const GRANTS_FOLDER: &str = "PluginsV3";
 pub const GRANTS_FILE: &str = "grants.json";
 pub const MAX_GRANTS_BYTES: usize = 512 * 1024;
@@ -387,6 +391,10 @@ fn detail_items(blast: Blast, details: Option<&Vec<String>>, fallback: &str) -> 
 }
 
 pub fn access_items(manifest: &ManifestV3) -> Vec<AccessItem> {
+    access_items_for(manifest, PermissionList::Full)
+}
+
+fn access_items_for(manifest: &ManifestV3, list: PermissionList) -> Vec<AccessItem> {
     let caps = &manifest.capabilities;
     let mut items = Vec::new();
     items.extend(detail_items(
@@ -503,7 +511,7 @@ pub fn access_items(manifest: &ManifestV3) -> Vec<AccessItem> {
             detail: origin.clone(),
         });
     }
-    items.extend(page_items(manifest));
+    items.extend(page_items(manifest, list));
     items
 }
 
@@ -521,7 +529,19 @@ fn sentence_start(text: &str) -> String {
 }
 
 pub fn what_it_gets(manifest: &ManifestV3, controls_ardia: bool) -> Vec<PluginLine> {
-    let items = access_items(manifest);
+    consent_lines(manifest, controls_ardia, PermissionList::Full)
+}
+
+pub fn turn_on_lines(manifest: &ManifestV3, controls_ardia: bool) -> Vec<PluginLine> {
+    consent_lines(manifest, controls_ardia, PermissionList::Summary)
+}
+
+fn consent_lines(
+    manifest: &ManifestV3,
+    controls_ardia: bool,
+    list: PermissionList,
+) -> Vec<PluginLine> {
+    let items = access_items_for(manifest, list);
     let mut lines = Vec::new();
     if controls_ardia {
         lines.push(PluginLine {
@@ -555,50 +575,7 @@ pub fn what_it_gets(manifest: &ManifestV3, controls_ardia: bool) -> Vec<PluginLi
     lines
 }
 
-fn listed(items: &[String], limit: usize) -> String {
-    let shown: Vec<&str> = items.iter().take(limit).map(String::as_str).collect();
-    match items.len().saturating_sub(limit) {
-        0 => shown.join(", "),
-        more => format!("{} and {more} more", shown.join(", ")),
-    }
-}
-
-fn names_a_site(pattern: &str) -> bool {
-    let Some(("*" | "http" | "https", rest)) = pattern.split_once("://") else {
-        return false;
-    };
-    let host = rest.split(['/', ':']).next().unwrap_or_default();
-    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"*.-".contains(&byte);
-    let named = host.split('.').filter(|label| !matches!(*label, "" | "*"));
-    host.bytes().all(plain) && named.count() > 1
-}
-
-fn in_short(permissions: &[String]) -> Vec<String> {
-    let mut short = Vec::new();
-    let mut sites: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for permission in permissions {
-        match permission.split_once(": ") {
-            Some((key, site)) if names_a_site(site) => {
-                sites.entry(key).or_default().push(site.to_owned());
-            }
-            _ => short.push(permission.clone()),
-        }
-    }
-    for (key, sites) in sites {
-        short.push(format!("{key}: {}", listed(&sites, 6)));
-    }
-    short
-}
-
-pub fn turn_on_lines(manifest: &ManifestV3, controls_ardia: bool) -> Vec<PluginLine> {
-    let mut short = manifest.clone();
-    for extension in &mut short.contributions.extensions {
-        extension.permissions = in_short(&extension.permissions);
-    }
-    what_it_gets(&short, controls_ardia)
-}
-
-pub fn page_items(manifest: &ManifestV3) -> Vec<AccessItem> {
+fn page_items(manifest: &ManifestV3, list: PermissionList) -> Vec<AccessItem> {
     let contributions = &manifest.contributions;
     let mut items = Vec::new();
     if manifest.capabilities.has(Capability::Extensions) || !contributions.extensions.is_empty() {
@@ -620,7 +597,7 @@ pub fn page_items(manifest: &ManifestV3) -> Vec<AccessItem> {
         });
     }
     for extension in &contributions.extensions {
-        for permission in &extension.permissions {
+        for permission in list.permissions(&extension.permissions).iter() {
             items.push(AccessItem {
                 blast: Blast::PageScripts,
                 detail: format!("{}: {permission}", extension.name),
@@ -751,6 +728,7 @@ mod tests {
         declared.contributions.extensions = vec![super::super::contributions::ExtensionDecl {
             name: "bangs".into(),
             path: "bangs.crx".into(),
+            stored_as: "bangs.crx".into(),
             crx: true,
             permissions: permissions.to_vec(),
         }];
@@ -782,6 +760,21 @@ mod tests {
     }
 
     #[test]
+    fn each_permission_list_gets_its_own_six_sites() {
+        let mut permissions = Vec::new();
+        for n in 0..7 {
+            permissions.push(format!("host_permissions: https://site{n}.com/*"));
+            permissions.push(format!("content_scripts.matches: https://site{n}.org/*"));
+        }
+        let question = joined(turn_on_lines(&with_extension(&permissions), false));
+        assert!(question.contains("host_permissions: https://site0.com/*"));
+        assert!(question.contains("content_scripts.matches: https://site0.org/*"));
+        assert!(question.contains("https://site5.com/* and 1 more"));
+        assert!(question.contains("https://site5.org/* and 1 more"));
+        assert!(!question.contains("site6."));
+    }
+
+    #[test]
     fn access_that_names_no_site_is_never_counted_away() {
         let fillers: [fn(usize) -> String; 6] = [
             |n| format!("*://*.site{n:02}.com/*"),
@@ -805,7 +798,13 @@ mod tests {
             "file:///*",
             "file://any.host/*",
         ] {
-            for key in ["host_permissions", "permissions", "content_scripts.matches"] {
+            for key in [
+                "host_permissions",
+                "permissions",
+                "optional_host_permissions",
+                "optional_permissions",
+                "content_scripts.matches",
+            ] {
                 for filler in fillers {
                     let mut permissions: Vec<String> =
                         (0..40).map(|n| format!("{key}: {}", filler(n))).collect();

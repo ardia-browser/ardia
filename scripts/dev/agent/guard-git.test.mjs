@@ -349,6 +349,7 @@ test("--enable with core.hooksPath doesn't say main is guarded, and the line it 
   assert.match(enabled.stderr, /core\.hooksPath/);
   const line = enabled.stderr.split("\n").find((text) => text.includes("guard-git --pre-push"));
   assert.ok(line, enabled.stderr);
+  assert.doesNotMatch(line, /ardia-guard\/guard-launch/, "an older checkout's --install rewrites any pre-push hook with this text");
   const installed = launch(tree, ["--install"], { extra: guardsOff });
   assert.equal(installed.status, 0, installed.stderr);
   assert.match(installed.stderr, /core\.hooksPath/);
@@ -377,6 +378,23 @@ test("--enable doesn't say main is guarded over another script's pre-push hook, 
     assert.equal(readFileSync(hook, "utf8"), "#!/bin/sh\nexit 0\n");
     assert.equal(statSync(hook).mode & 0o777, mode);
   }
+});
+
+test("--enable doesn't say main is guarded while a worktree's own core.hooksPath skips the hook", () => {
+  const { base, tree, side, origin } = trackingMainFixture();
+  const hook = join(base, "side-hooks", "pre-push");
+  rustGit(tree, "config", "extensions.worktreeConfig", "true");
+  rustGit(side, "config", "--worktree", "core.hooksPath", dirname(hook));
+
+  const enabled = launch(tree, ["--enable"], { extra: guardsOff });
+  assert.doesNotMatch(enabled.stdout, guardedClaim);
+  assert.notEqual(enabled.status, 0);
+  assert.ok(enabled.stderr.includes(`core.hooksPath is ${dirname(hook)} in ${side}`), enabled.stderr);
+  assert.ok(existsSync(join(commonOf(tree), "hooks", "pre-push")), "the other worktrees still get the hook");
+
+  const line = enabled.stderr.split("\n").find((text) => text.includes("guard-git --pre-push"));
+  writeHook(hook, `#!/bin/sh\n${line.trim()}\n`);
+  assertMainPushBlocked(side, origin);
 });
 
 test("its own pre-push hook that lost the executable bit runs again after --enable or a guard run", () => {

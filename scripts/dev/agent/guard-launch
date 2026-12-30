@@ -101,7 +101,17 @@ hook_blocker() {
     echo "$hook is not executable, so git skips it"
   elif [ ! -x "$store/guard-launch" ]; then
     echo "$store/guard-launch, which the hook runs, is missing"
+  else
+    worktree_blocker
   fi
+}
+
+worktree_blocker() {
+  git --git-dir="$common" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' |
+    while IFS= read -r tree; do
+      hooks_path="$(git -C "$tree" config --get core.hooksPath 2>/dev/null)"
+      [ -z "$hooks_path" ] || { echo "core.hooksPath is $hooks_path in $tree, so git skips the guard's hook there"; break; }
+    done
 }
 
 hook_confirmed() {
@@ -109,7 +119,7 @@ hook_confirmed() {
   [ -n "$blocker" ] || return 0
   echo "guard-launch: can't confirm that pushes to main are guarded: $blocker." >&2
   echo "Unless the pre-push hook git runs already calls the guard, add this shell line to it, before anything there reads stdin (what follows still gets the refs):" >&2
-  echo '  refs="$(mktemp)" && cat >"$refs" && exec <"$refs" || exit 1; guard="$(git rev-parse --path-format=absolute --git-common-dir)/ardia-guard/guard-launch"; [ ! -x "$guard" ] || "$guard" guard-git --pre-push "$@" <"$refs" || { rm -f "$refs"; exit 1; }; rm -f "$refs"' >&2
+  echo '  refs="$(mktemp)" && cat >"$refs" && exec <"$refs" || exit 1; store="$(git rev-parse --path-format=absolute --git-common-dir)/ardia-guard"; [ ! -x "$store/guard-launch" ] || "$store/guard-launch" guard-git --pre-push "$@" <"$refs" || { rm -f "$refs"; exit 1; }; rm -f "$refs"' >&2
   return 1
 }
 

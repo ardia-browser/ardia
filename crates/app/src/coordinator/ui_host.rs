@@ -406,6 +406,42 @@ impl UiHost for AppCoordinator {
             && bridge.runtime(tab).engine.first_page == super::FirstPage::Pending
     }
 
+    fn extension_action_menu(
+        &self,
+        tab: &TabId,
+        extension: &str,
+        command: Option<&str>,
+    ) -> Vec<engine::ExtensionMenuItem> {
+        let state = self.store.snapshot();
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return Vec::new();
+        };
+        let window = &listed.window_id;
+        if state
+            .shown_page(window.as_str())
+            .is_none_or(|page| page.id != *tab)
+        {
+            return Vec::new();
+        }
+        let Some(engine) = self.engine() else {
+            return Vec::new();
+        };
+        let Some(page) = self.engine_tab(tab).or_else(|| {
+            if command.is_some() || !listed.shows_new_tab() {
+                return None;
+            }
+            self.materialize(&state, tab, window, self.engine_window(window)?, &engine)
+        }) else {
+            return Vec::new();
+        };
+        engine
+            .extension_action_menu(page, extension, command.unwrap_or_default())
+            .unwrap_or_else(|problem| {
+                log::warn!("{tab} couldn't read or run the extension menu: {problem}");
+                Vec::new()
+            })
+    }
+
     fn extension_command(&self, command: ui::host::ExtensionCommand) {
         self.run_extension_command(command);
     }

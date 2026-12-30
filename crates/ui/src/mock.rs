@@ -161,6 +161,7 @@ pub enum HostCall {
         prompt: i64,
         action: AutofillPromptAction,
     },
+    ExtensionMenu(TabId, String, String),
     Extension {
         tab: TabId,
         extension: String,
@@ -416,6 +417,7 @@ struct Recorded {
     find_matches: u32,
     installs: HashMap<WindowId, ExtensionInstallView>,
     pin_dialog: Option<WindowId>,
+    extension_menu: Vec<engine::ExtensionMenuItem>,
     extensions: Vec<ExtensionItem>,
     extension_new_tab_page: Option<String>,
     extension_new_tab_tabs: HashMap<TabId, String>,
@@ -2052,6 +2054,23 @@ impl UiHost for MockUiHost {
 
     fn pin_dialog_open(&self, window_id: &WindowId) -> bool {
         self.recorded.lock().pin_dialog.as_ref() == Some(window_id)
+    }
+
+    fn extension_action_menu(
+        &self,
+        tab: &TabId,
+        extension: &str,
+        command: Option<&str>,
+    ) -> Vec<engine::ExtensionMenuItem> {
+        if let Some(command) = command {
+            self.record(HostCall::ExtensionMenu(
+                tab.clone(),
+                extension.to_owned(),
+                command.to_owned(),
+            ));
+            return Vec::new();
+        }
+        self.recorded.lock().extension_menu.clone()
     }
 
     fn extension_command(&self, command: crate::host::ExtensionCommand) {

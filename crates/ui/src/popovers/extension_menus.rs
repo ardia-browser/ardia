@@ -145,6 +145,51 @@ pub fn cast_routes_entries(c: &Chrome) -> Vec<MenuEntry> {
     out
 }
 
+fn action_entries(
+    tab: &TabId,
+    extension: &str,
+    items: Vec<engine::ExtensionMenuItem>,
+) -> Vec<MenuEntry> {
+    items
+        .into_iter()
+        .map(|item| {
+            let engine::ExtensionMenuItem::Item {
+                key,
+                title,
+                enabled,
+                checked,
+                children,
+            } = item
+            else {
+                return MenuEntry::Separator;
+            };
+            let id = format!("action:{key}");
+            if !children.is_empty() {
+                return MenuEntry::submenu(
+                    id,
+                    title,
+                    None,
+                    action_entries(tab, extension, children),
+                )
+                .enabled(enabled)
+                .verbatim();
+            }
+            let mut row = MenuItem::new(id, title)
+                .verbatim()
+                .checked(checked)
+                .enabled(enabled);
+            if enabled {
+                row = row.msg(Msg::ExtensionMenu {
+                    tab: tab.clone(),
+                    extension: extension.to_owned(),
+                    command: key,
+                });
+            }
+            row.entry()
+        })
+        .collect()
+}
+
 pub fn extension_entries(c: &Chrome, extension: &str) -> Vec<MenuEntry> {
     let list = c.host.extensions(&c.window.id);
     let Some(item) = list.find(extension).cloned() else {
@@ -199,7 +244,20 @@ pub fn extension_entries(c: &Chrome, extension: &str) -> Vec<MenuEntry> {
         })
         .entry(),
     );
+    let actions = c
+        .state
+        .shown_page(c.window.id.as_str())
+        .filter(|_| item.enabled)
+        .map(|tab| {
+            action_entries(
+                &tab.id,
+                extension,
+                c.host.extension_action_menu(&tab.id, extension, None),
+            )
+        })
+        .unwrap_or_default();
     sections(vec![
+        actions,
         first,
         vec![
             MenuItem::new("manage", "Manage Extension")

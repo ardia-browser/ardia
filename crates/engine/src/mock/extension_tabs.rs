@@ -4,6 +4,27 @@ use crate::events::EngineEvent;
 use crate::types::{EngineProfileId, EngineTabId, EngineWindowId, ExtensionViewKind, TabOffer};
 
 impl MockBrowserEngine {
+    pub fn set_extension_popup(&self, extension_id: &str, url: Option<&str>) {
+        let mut state = self.state.lock();
+        match url {
+            Some(url) => state
+                .extension_popups
+                .insert(extension_id.to_owned(), url.to_owned()),
+            None => state.extension_popups.remove(extension_id),
+        };
+    }
+
+    pub fn set_side_panel_on_action_click(&self, extension_id: &str, opens: bool) {
+        let mut state = self.state.lock();
+        if opens {
+            state
+                .side_panels_on_action_click
+                .insert(extension_id.to_owned());
+        } else {
+            state.side_panels_on_action_click.remove(extension_id);
+        }
+    }
+
     pub fn set_presents_extension_windows(&self, presents: bool) {
         self.presents_extension_windows
             .store(presents, std::sync::atomic::Ordering::Relaxed);

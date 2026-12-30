@@ -1336,6 +1336,19 @@ impl BrowserEngine for MacEngine {
         )?)
     }
 
+    fn extension_action_menu(
+        &self,
+        tab: EngineTabId,
+        extension_id: &str,
+        command: &str,
+    ) -> EngineResult<Vec<ExtensionMenuItem>> {
+        typed(self.tab_call(
+            tab,
+            &json!({ "op": "extensionActionMenu", "extensionId": extension_id, "command": command }),
+            false,
+        )?)
+    }
+
     fn extension_action_states(
         &self,
         tab: EngineTabId,

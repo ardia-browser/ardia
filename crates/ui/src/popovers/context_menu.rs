@@ -795,6 +795,7 @@ struct CachedMenu {
 
 #[derive(Clone, PartialEq)]
 enum HostInput {
+    Extension(Option<Box<crate::host_data::ExtensionItem>>, bool),
     Tab(crate::popovers::tab_menu_extras::TabExtras),
     Group(menu_items::SharedFolderMenu),
     Reload(crate::site::model::ReloadBlocker),
@@ -803,6 +804,16 @@ enum HostInput {
 
 fn host_input(c: &Chrome, target: &MenuTarget) -> Option<HostInput> {
     match target {
+        MenuTarget::Extension(id) => Some(HostInput::Extension(
+            c.host
+                .extensions(&c.window.id)
+                .find(id)
+                .cloned()
+                .map(Box::new),
+            c.host
+                .side_panel(&c.window.id)
+                .is_some_and(|panel| panel.extension_id == *id),
+        )),
         MenuTarget::Tab(tab) => Some(HostInput::Tab(
             c.state
                 .tab(tab.as_str())
@@ -864,7 +875,6 @@ fn reads_outside_state(target: &MenuTarget) -> bool {
             | MenuTarget::CastRoutes
             | MenuTarget::Extensions
             | MenuTarget::ToolbarExtensions(..)
-            | MenuTarget::Extension(_)
     )
 }
 

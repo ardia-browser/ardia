@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "base/json/json_writer.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
@@ -31,6 +32,19 @@ id HexColor(SkColor color) {
 }
 
 @implementation ArdiaCoreTab (Extensions)
+
+- (NSArray<NSDictionary*>*)extensionActionMenu:(NSString*)extensionId
+                                       command:(NSString*)command {
+  auto items = ardia::ExtensionActionMenu(
+      _contents, base::SysNSStringToUTF8(extensionId),
+      base::SysNSStringToUTF8(command));
+  auto json = base::WriteJson(items);
+  if (!json) {
+    return @[];
+  }
+  NSData* data = [NS(*json) dataUsingEncoding:NSUTF8StringEncoding];
+  return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] ?: @[];
+}
 
 - (NSString*)executeExtensionAction:(NSString*)extensionId {
   if (!_contents) {

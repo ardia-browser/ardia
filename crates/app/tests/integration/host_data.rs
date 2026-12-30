@@ -873,6 +873,33 @@ fn delayed_extension_tab() -> (Harness, WindowId, TabId) {
 }
 
 #[test]
+fn extension_action_menu_only_runs_on_the_page_it_opened_for() {
+    let (h, _, tab) = delayed_extension_tab();
+    h.app.extension_action_menu(&tab, "alpha", None);
+    let page = h.app.engine_tab(&tab).unwrap();
+    h.app.extension_action_menu(&tab, "alpha", Some("send"));
+    h.new_tab(NewTab {
+        url: Some("https://example.com".into()),
+        ..NewTab::default()
+    });
+    assert_ne!(h.active(), tab);
+    h.app.extension_action_menu(&tab, "alpha", Some("stale"));
+    let calls: Vec<_> = h
+        .engine
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, MockCall::ExtensionActionMenu(..)))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            MockCall::ExtensionActionMenu(page, "alpha".into(), String::new()),
+            MockCall::ExtensionActionMenu(page, "alpha".into(), "send".into()),
+        ]
+    );
+}
+
+#[test]
 fn new_tab_extension_actions_use_the_blank_tabs_own_page_and_keep_it_selected() {
     let (h, window, tab) = delayed_extension_tab();
     let click = |id: &str| {

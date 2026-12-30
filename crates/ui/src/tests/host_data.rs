@@ -189,6 +189,81 @@ fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn extension_action_menu_keeps_nested_commands_and_their_tab(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(vec![extension("a", "Alpha", true)]);
+        host.set_extension_menu(serde_json::from_value(serde_json::json!([
+            {"kind":"item", "key":"parent", "title":"Alpha", "enabled":true, "checked":false,
+             "children":[
+                {"kind":"item", "key":"pin", "title":"Send only this tab", "enabled":true, "checked":true},
+                {"kind":"separator"},
+                {"kind":"item", "key":"other", "title":"Send selected tabs", "enabled":false, "checked":false}
+             ]}
+        ])).unwrap());
+        host.set_menu_pick(Some(Some("action:pin".into())));
+    });
+    let tab = browser.active();
+    menu(&browser, cx, MenuTarget::Extension("a".into()));
+    cx.run_until_parked();
+    let calls = browser.host.calls();
+    let items = calls
+        .iter()
+        .find_map(|call| match call {
+            HostCall::ShowMenu(items) => Some(items),
+            _ => None,
+        })
+        .expect("native extension menu");
+    assert_eq!(items[0].title, "Alpha");
+    assert!(items[1].separator);
+    assert_eq!(items[2].id, "pin");
+    let children = &items[0].children;
+    assert_eq!(children[0].title, "Send only this tab");
+    assert!(children[0].checked && children[0].enabled);
+    assert!(children[1].separator);
+    assert!(!children[2].enabled);
+    assert!(calls.contains(&HostCall::ExtensionMenu(tab, "a".into(), "pin".into())));
+    assert!(
+        !calls
+            .iter()
+            .any(|call| matches!(call, HostCall::PinExtension { .. }))
+    );
+}
+
+#[gpui::test]
+fn extension_action_menu_in_app_only_dispatches_enabled_rows(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(vec![extension("a", "Alpha", true)]);
+    });
+    for enabled in [false, true] {
+        for checked in [false, true] {
+            browser
+                .host
+                .set_extension_menu(vec![engine::ExtensionMenuItem::Item {
+                    key: "send".into(),
+                    title: "Send".into(),
+                    enabled,
+                    checked,
+                    children: vec![],
+                }]);
+            browser.host.take_calls();
+            menu(&browser, cx, MenuTarget::Extension("a".into()));
+            browser.click(cx, "menu-action:send");
+            assert_eq!(
+                browser.host.calls().contains(&HostCall::ExtensionMenu(
+                    browser.active(),
+                    "a".into(),
+                    "send".into(),
+                )),
+                enabled
+            );
+            if !enabled {
+                browser.click(cx, "menu-pin");
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn an_extensions_own_menu_pins_and_unpins_it(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| {
         host.set_extensions(vec![ExtensionItem {

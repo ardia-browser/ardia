@@ -552,6 +552,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `passwordPrompt` / `autofillPrompt` | `tab.op` | none | the prompt or null | `password_prompt`, `autofill_prompt` |
 | `sleepIfUnused` / `wakeIfSleeping` | `tab.op` | `seconds` / none | `{keptBy}` / bool | `sleep_if_unused`, `wake_if_sleeping` |
 | `executeExtensionAction` | `tab.op` | `extensionId` | outcome string | `execute_extension_action` |
+| `extensionActionMenu` | `tab.op` | `extensionId`, `command` (empty to list, otherwise the selected item's key) | visible action items with nested children, or an empty list after a pick | `extension_action_menu` |
 | `actionStates` | `tab.op` | `ids` | a map from extension id to `ExtensionActionState`, as the Mac bridge answers | `extension_action_states` |
 | `sidePanelUrl` | `tab.op` | `extensionId` | URL or null | `side_panel_url` |
 | `askBeforeLeaving` | `tab.op` | none | `{leave}` | `ask_before_leaving` |

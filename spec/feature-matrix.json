@@ -109,6 +109,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "extension-action-menu": {
+      "title": "Extension toolbar context menu commands",
+      "core": "engine, ui",
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "desktop-only:desktop-extensions",
+      "android": "desktop-only:desktop-extensions"
+    },
     "find-in-page": {
       "title": "Find in Page",
       "core": "platform-native",

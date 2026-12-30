@@ -596,6 +596,11 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     hooks.execute_extension_action.Run(contents, args, std::move(reply));
     return true;
   }
+  if (op == "extensionActionMenu") {
+    std::move(reply).Run(base::Value(ardia::ExtensionActionMenu(
+        contents, StringArg(args, "extensionId"), StringArg(args, "command"))));
+    return true;
+  }
   if (op == "actionStates" && hooks.action_states) {
     hooks.action_states.Run(contents, args, std::move(reply));
     return true;

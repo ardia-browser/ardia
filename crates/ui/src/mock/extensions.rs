@@ -38,6 +38,10 @@ impl MockUiHost {
         self.signal.emit(HostTopics::EXTENSIONS);
     }
 
+    pub fn set_extension_menu(&self, items: Vec<engine::ExtensionMenuItem>) {
+        self.recorded.lock().extension_menu = items;
+    }
+
     pub fn set_extensions(&self, items: Vec<ExtensionItem>) {
         self.recorded.lock().extensions = items;
         self.signal.emit(HostTopics::EXTENSIONS);

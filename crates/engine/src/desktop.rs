@@ -3322,6 +3322,18 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         )
     }
 
+    fn extension_action_menu(
+        &self,
+        tab: EngineTabId,
+        extension_id: &str,
+        command: &str,
+    ) -> EngineResult<Vec<ExtensionMenuItem>> {
+        self.tab_query(
+            tab,
+            json!({ "op": "extensionActionMenu", "extensionId": extension_id, "command": command }),
+        )
+    }
+
     fn extension_action_states(
         &self,
         tab: EngineTabId,

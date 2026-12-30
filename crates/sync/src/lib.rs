@@ -31,6 +31,8 @@ mod vault_cloud;
 mod vault_parallel;
 
 #[cfg(test)]
+mod convergence_tests;
+#[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
 mod cycle_crash_tests;

@@ -2,15 +2,17 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 
 use engine::NativeViewHandle;
 use gpui_platform::NativeViewNotice;
 use serde_json::Value;
 
-type Listener = Box<dyn FnMut(NativeViewNotice)>;
+type Listener = Rc<dyn Fn(NativeViewNotice)>;
 
 thread_local! {
-    static WATCHING: Cell<bool> = const { Cell::new(false) };
+    static PENDING: RefCell<VecDeque<NativeViewNotice>> = const { RefCell::new(VecDeque::new()) };
+    static DELIVERING: Cell<bool> = const { Cell::new(false) };
     static LISTENER: RefCell<Option<Listener>> = const { RefCell::new(None) };
     static HELD: RefCell<VecDeque<NativeViewNotice>> = const { RefCell::new(VecDeque::new()) };
     static DRAWING: Cell<bool> = const { Cell::new(false) };
@@ -18,22 +20,32 @@ thread_local! {
 }
 
 pub(crate) fn listen(listener: Listener) -> bool {
-    LISTENER.set(Some(listener));
-    !WATCHING.replace(true)
+    LISTENER.replace(Some(listener)).is_none()
 }
 
 pub(crate) fn listening() -> bool {
-    WATCHING.get()
+    LISTENER.with_borrow(Option::is_some)
 }
 
 pub(crate) fn stop_listening() {
-    WATCHING.set(false);
+    PENDING.take();
     HOLDING.set(false);
     HELD.take();
     drop(LISTENER.take());
 }
 
-pub(crate) fn take(notice: NativeViewNotice) {
+pub(crate) fn queue(notice: NativeViewNotice) {
+    PENDING.with_borrow_mut(|pending| pending.push_back(notice));
+}
+
+pub(crate) fn deliver_pending() {
+    while let Some(notice) = PENDING.with_borrow_mut(VecDeque::pop_front) {
+        take(notice);
+    }
+}
+
+fn take(notice: NativeViewNotice) {
+    let holding = HOLDING.replace(true);
     if let NativeViewNotice::Gone(page) = notice {
         HELD.with_borrow_mut(|held| held.retain(|held| page_of(held) != page));
         guarded(|| {
@@ -41,16 +53,15 @@ pub(crate) fn take(notice: NativeViewNotice) {
         });
         tell(notice);
     } else if !matches!(notice, NativeViewNotice::PointerLock(..))
-        && (DRAWING.get() || HOLDING.get() || HELD.with_borrow(|held| !held.is_empty()))
+        && (DRAWING.get()
+            || holding
+            || DELIVERING.get()
+            || HELD.with_borrow(|held| !held.is_empty()))
     {
         HELD.with_borrow_mut(|held| held.push_back(notice));
     } else {
         tell(notice);
     }
-}
-
-pub(crate) fn hold_the_rest_of_this_turn() {
-    HOLDING.set(true);
 }
 
 pub(crate) fn start_a_turn() {
@@ -70,30 +81,15 @@ pub(crate) fn deliver_held() {
 pub(crate) fn settle_for_drawing(ask: impl FnOnce()) {
     let drawing = DRAWING.replace(true);
     ask();
-    let gone: Vec<NativeViewNotice> = HELD.with_borrow_mut(|held| {
-        let (gone, rest): (Vec<_>, Vec<_>) = held
-            .drain(..)
-            .partition(|notice| matches!(notice, NativeViewNotice::Gone(_)));
-        *held = rest.into();
-        gone
-    });
-    gone.into_iter().for_each(tell);
     DRAWING.set(drawing);
 }
 
 fn tell(notice: NativeViewNotice) {
-    let Some(mut listener) = LISTENER.take() else {
-        if WATCHING.get() {
-            HELD.with_borrow_mut(|held| held.push_back(notice));
-        }
-        return;
-    };
-    guarded(|| listener(notice));
-    LISTENER.with_borrow_mut(|slot| {
-        if WATCHING.get() && slot.is_none() {
-            *slot = Some(listener);
-        }
-    });
+    if let Some(listener) = LISTENER.with_borrow(Clone::clone) {
+        let delivering = DELIVERING.replace(true);
+        guarded(|| listener(notice));
+        DELIVERING.set(delivering);
+    }
 }
 
 fn guarded(act: impl FnOnce()) {

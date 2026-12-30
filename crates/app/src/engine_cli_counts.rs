@@ -171,7 +171,7 @@ pub fn read_now() {
                 scope.run(|| {
                     SEEN.with(|seen| {
                         if seen.coordinator.ptr_eq(&owner) {
-                            seen.note(&status, Some(&consent));
+                            note_status(seen, &status, Some(&consent));
                         }
                     })
                 });
@@ -187,36 +187,30 @@ fn whole(value: Option<&Value>) -> u64 {
         .map_or(0, |n| n as u64)
 }
 
-pub fn note_status(status: &Value, consent: Option<&Consent>) {
-    SEEN.with(|seen| seen.note(status, consent));
-}
-
-impl Seen {
-    fn note(&mut self, status: &Value, consent: Option<&Consent>) {
-        if !telemetry::still_valid(consent) {
-            return;
-        }
-        if self.period.as_ref() != consent {
-            self.period = consent.cloned();
-            self.stale = [true; GROUPS.len()];
-        }
-        for (group, (key, fields)) in GROUPS.iter().enumerate() {
-            let Some(totals) = status.get(*key).filter(|totals| totals.is_object()) else {
-                continue;
+fn note_status(seen: &mut Seen, status: &Value, consent: Option<&Consent>) {
+    if !telemetry::still_valid(consent) {
+        return;
+    }
+    if seen.period.as_ref() != consent {
+        seen.period = consent.cloned();
+        seen.stale = [true; GROUPS.len()];
+    }
+    for (group, (key, fields)) in GROUPS.iter().enumerate() {
+        let Some(totals) = status.get(*key).filter(|totals| totals.is_object()) else {
+            continue;
+        };
+        let fresh = !seen.stale[group];
+        seen.stale[group] = false;
+        for &(name, field) in fields.iter() {
+            let total = whole(totals.get(name));
+            let before = seen.totals.entry(field).or_default();
+            let delta = if fresh {
+                total.saturating_sub(*before)
+            } else {
+                0
             };
-            let fresh = !self.stale[group];
-            self.stale[group] = false;
-            for &(name, field) in fields.iter() {
-                let total = whole(totals.get(name));
-                let before = self.totals.entry(field).or_default();
-                let delta = if fresh {
-                    total.saturating_sub(*before)
-                } else {
-                    0
-                };
-                *before = (*before).max(total);
-                telemetry::counts::add_for(consent, field, delta);
-            }
+            *before = (*before).max(total);
+            telemetry::counts::add_for(consent, field, delta);
         }
     }
 }

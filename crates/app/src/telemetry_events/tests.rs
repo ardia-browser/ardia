@@ -20,6 +20,37 @@ fn launch_waits_only_for_marks_or_one_deadline_and_hidden_settles_immediately() 
 }
 
 #[test]
+fn pending_launch_retries_with_the_original_coordinator_and_consent() {
+    let first = crate::telemetry::test_client::start(true);
+    let _scope = ControlScope::isolated();
+    let (app, _) = crate::coordinator::tests::unstarted_app("launch");
+    COORDINATOR.with(|owner| *owner = Arc::downgrade(&app));
+    let consent = ::telemetry::consent_now().unwrap();
+    let retries = Arc::new(AtomicI64::new(0));
+    let sent = retries.clone();
+    let pending = PendingLaunch::new(
+        Arc::downgrade(&first.client),
+        consent,
+        move |token, force| {
+            assert!(!force);
+            assert!(still_valid(token));
+            assert!(Arc::ptr_eq(&coordinator().unwrap(), &app));
+            sent.fetch_add(1, Ordering::Relaxed);
+            true
+        },
+    );
+    let _peer = ::telemetry::scope::isolated();
+    for scope in [ControlScope::PROCESS, ControlScope::fresh()] {
+        scope.run(|| {
+            (pending.retry)();
+            assert_eq!(ControlScope::current(), scope);
+            assert!(::telemetry::consent_now().is_none());
+        });
+    }
+    assert_eq!(retries.load(Ordering::Relaxed), 2);
+}
+
+#[test]
 fn a_page_that_crashed_while_sharing_was_off_stays_uncounted_when_sharing_turns_on_before_it_is_handled()
  {
     let started = crate::telemetry::test_client::start_isolated(false);
@@ -75,6 +106,28 @@ fn control_scopes_cannot_close_each_others_renderer_hangs() {
     }
     close_hang(&tab.to_string(), false, consent.as_ref());
     assert_eq!(take_hangs(consent.as_ref())["renderer_unresponsive"], 1);
+}
+
+#[test]
+fn hang_cleanup_only_drops_hangs_when_their_own_period_ends() {
+    let first = crate::telemetry::test_client::start(true);
+    let _scope = ControlScope::isolated();
+    let (app, _) = crate::coordinator::tests::unstarted_app("period");
+    watch_hangs();
+    let tab = ::engine::EngineTabId::from_raw(909).unwrap();
+    let consent = ::telemetry::consent_now();
+    app.note_telemetry_event(&::engine::EngineEvent::Unresponsive { tab });
+    {
+        let _other = ControlScope::isolated();
+        let peer = crate::telemetry::test_client::start_beside(true);
+        assert_ne!(consent, ::telemetry::consent_now());
+        peer.client.replace_install_id();
+    }
+    app.note_telemetry_event(&::engine::EngineEvent::Responsive { tab });
+    assert_eq!(take_hangs(consent.as_ref())["renderer_unresponsive"], 1);
+    app.note_telemetry_event(&::engine::EngineEvent::Unresponsive { tab });
+    first.client.replace_install_id();
+    HANGS.with(|hangs| assert!(hangs.open.is_empty()));
 }
 
 #[test]

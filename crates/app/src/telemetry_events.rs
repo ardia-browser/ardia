@@ -49,7 +49,7 @@ const FIRST_MEMORY_SAMPLE: Duration = Duration::from_secs(10 * 60);
 const LAUNCH_SETTLE: Duration = Duration::from_secs(3);
 const LAUNCH_LIMIT: Duration =
     Duration::from_millis(crate::launch_journey::LAUNCH_GIVE_UP_MS as u64);
-static PENDING_LAUNCH: Mutex<Option<Consent>> = Mutex::new(None);
+static PENDING_LAUNCH: Mutex<Option<PendingLaunch>> = Mutex::new(None);
 static STARTED_AT: AtomicI64 = AtomicI64::new(0);
 static COORDINATOR: PerScope<Weak<AppCoordinator>> = PerScope::new();
 static MARKS: Mutex<LaunchMarks> = Mutex::new(LaunchMarks::new());
@@ -61,6 +61,32 @@ static PAGE_GONE: Mutex<PageGone> = Mutex::new(PageGone {
 });
 static HANGS: PerScope<Hangs> = PerScope::new();
 static MAIN_WORK: Mutex<Option<WorkSample>> = Mutex::new(None);
+
+#[derive(Clone)]
+struct PendingLaunch {
+    client: Weak<telemetry::Client>,
+    retry: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl PendingLaunch {
+    fn new(
+        client: Weak<telemetry::Client>,
+        consent: Consent,
+        send: impl Fn(Option<&Consent>, bool) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            client,
+            retry: Arc::new(scoped_event(move || {
+                send(Some(&consent), false);
+            })),
+        }
+    }
+}
+
+fn scoped_event(job: impl Fn()) -> impl Fn() {
+    let scope = ControlScope::current();
+    telemetry::scope::weak_callback(move || scope.run(&job))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Usage {
@@ -166,11 +192,14 @@ pub fn mark_first_window() {
         let started = std::time::Instant::now();
         let fallback = AtomicBool::new(false);
         let scope = ControlScope::current();
+        let owner = Arc::downgrade(&client);
         client.rescheduling(LAUNCH_SETTLE, move || {
             let _scope = scope.enter();
             let last = fallback.swap(true, Ordering::Relaxed);
             if !last && !hidden {
-                *PENDING_LAUNCH.lock() = consent.clone();
+                *PENDING_LAUNCH.lock() = consent
+                    .clone()
+                    .map(|token| PendingLaunch::new(owner.clone(), token, try_send_launch));
             }
             launch_step(hidden, last, started.elapsed(), |force| {
                 try_send_launch(consent.as_ref(), force)
@@ -314,13 +343,11 @@ fn launch_step(
 }
 
 pub(crate) fn launch_mark_arrived() {
-    let Some(consent) = PENDING_LAUNCH.lock().clone() else {
+    let Some(pending) = PENDING_LAUNCH.lock().clone() else {
         return;
     };
-    if let Some(client) = telemetry::client() {
-        client.every(Duration::ZERO, None, move || {
-            try_send_launch(Some(&consent), false);
-        });
+    if let Some(client) = pending.client.upgrade() {
+        client.every(Duration::ZERO, None, move || (pending.retry)());
     }
 }
 
@@ -479,6 +506,15 @@ pub fn session_ending() {
     }
 }
 
+fn watch_hangs() {
+    telemetry::consent::on_period_change(scoped_event(|| {
+        HANGS.with(|hangs| {
+            hangs.open.retain(|_, (_, token)| still_valid(Some(token)));
+            hangs.taken.clear();
+        });
+    }));
+}
+
 pub fn start(coordinator: &Arc<AppCoordinator>, unclean: bool) {
     STARTED_AT.store(now_ms(), Ordering::Relaxed);
     COORDINATOR.with(|owner| *owner = Arc::downgrade(coordinator));
@@ -488,13 +524,8 @@ pub fn start(coordinator: &Arc<AppCoordinator>, unclean: bool) {
         process_start_ms().unwrap_or_else(|| STARTED_AT.load(Ordering::Relaxed)),
     );
     send_top_apps_at_launch(coordinator);
-    telemetry::consent::on_period_change(move || {
-        scope.run(|| {
-            HANGS.with(|hangs| {
-                hangs.open.retain(|_, (_, token)| still_valid(Some(token)));
-                hangs.taken.clear();
-            })
-        });
+    watch_hangs();
+    telemetry::consent::on_period_change(|| {
         *MAIN_WORK.lock() = None;
         let mut gone = PAGE_GONE.lock();
         gone.gone_this_session = 0;

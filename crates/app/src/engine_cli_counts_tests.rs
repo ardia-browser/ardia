@@ -137,7 +137,9 @@ fn control_scopes_keep_independent_engine_totals_in_every_read_order() {
             let i = usize::from((order >> shift) & 1);
             let baseline = [10, 100][i];
             let total = baseline + u64::from(seen[i]);
-            scopes[i].run(|| super::note_status(&engine_status(total, 0, 0, 0), token.as_ref()));
+            let status = engine_status(total, 0, 0, 0);
+            scopes[i]
+                .run(|| super::SEEN.with(|seen| super::note_status(seen, &status, token.as_ref())));
             let clicks = count(&taken(), "cli_engine_clicks");
             if seen[i] {
                 assert_eq!(clicks, 1, "order {order:04b}, scope {i}");

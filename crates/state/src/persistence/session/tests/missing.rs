@@ -277,7 +277,7 @@ fn rejected_pages_and_pins_do_not_displace_a_newer_empty_copy() {
 
 #[test]
 fn the_pages_counted_for_recovery_survive_window_and_profile_repairs() {
-    for case in 0..64 {
+    for case in 0..1024 {
         let url = ["", "chrome://newtab/", "about:blank", "https://kept.test/"][case % 4];
         let mut doc = whole(&[url]);
         if case & 4 != 0 {
@@ -292,54 +292,88 @@ fn the_pages_counted_for_recovery_survive_window_and_profile_repairs() {
         if case & 32 != 0 {
             doc["profiles"] = json!({});
         }
+        let mut group = json!({
+            "id": "g1", "windowId": "w1", "profileId": "default", "tabIds": ["t1"],
+            "pinned": case & 64 != 0
+        });
+        if case & 128 != 0 {
+            group["windowId"] = json!("lost");
+        }
+        if case & 256 != 0 {
+            group["profileId"] = json!("gone");
+        }
+        if case & 512 != 0 {
+            group["parentId"] = json!("outer");
+            doc["groups"] = json!([{
+                "id": "outer", "windowId": "w1", "profileId": "default", "tabIds": ["t1"]
+            }]);
+        }
+        doc["groups"].as_array_mut().unwrap().push(group);
         let (data, _) = session_from_doc(doc.as_object().unwrap().clone(), LoadOptions::default());
         let counted = data.holds_pages();
         let state = BrowserState::from_session(data, NOW);
-        let recovered = state
-            .tabs
-            .values()
-            .any(|tab| tab.is_pinned() || !crate::tabs::is_new_tab_url(&tab.url));
+        let recovered = state.tabs.values().any(|tab| {
+            state.in_pinned_container(tab.id.as_str()) || !crate::tabs::is_new_tab_url(&tab.url)
+        });
         assert_eq!(counted, recovered, "case {case}: {doc}");
     }
 }
 
 #[test]
 fn only_a_newer_explicit_denial_can_override_the_recovered_control_setting() {
-    for case in 0..64 {
-        let mut control = ControlChoice::default();
-        let mut latest = None;
-        for shift in [0, 2, 4] {
-            let choice = (case >> shift) & 3;
+    let keys = ["cliControl", "allowJavaScriptFromAppleEvents"];
+    for case in 0..4096 {
+        let mut control = ControlChoices::default();
+        let mut latest = [None; 2];
+        for shift in [0, 4, 8] {
             let mut data = SessionData::default();
-            let on = choice & 1 == 1;
-            data.settings.cli_control = on;
-            data.settings_meta.chosen.push("cliControl".to_owned());
-            if choice < 2 {
-                data.settings_meta.inferred.push("cliControl".to_owned());
-            } else {
-                latest.get_or_insert(on);
+            let choices = [(case >> shift) & 3, (case >> (shift + 2)) & 3];
+            let on = choices.map(|choice| choice & 1 == 1);
+            data.settings.cli_control = on[0];
+            data.settings.allow_javascript_from_apple_events = on[1];
+            for (i, key) in keys.into_iter().enumerate() {
+                data.settings_meta.chosen.push(key.to_owned());
+                if choices[i] < 2 {
+                    data.settings_meta.inferred.push(key.to_owned());
+                } else {
+                    latest[i].get_or_insert(on[i]);
+                }
             }
-            control.keep_denial(&mut data);
-            assert_eq!(
+            control.keep_denials(&mut data);
+            let enabled = [
                 data.settings.cli_control,
-                on && latest != Some(false),
-                "case {case}, shift {shift}"
-            );
-            assert_eq!(
-                data.settings_meta.chosen_here("cliControl"),
-                choice >= 2 || latest == Some(false)
-            );
+                data.settings.allow_javascript_from_apple_events,
+            ];
+            for (i, key) in keys.into_iter().enumerate() {
+                assert_eq!(
+                    enabled[i],
+                    on[i] && latest[i] != Some(false),
+                    "{key}, case {case}, shift {shift}"
+                );
+                assert_eq!(
+                    data.settings_meta.chosen_here(key),
+                    choices[i] >= 2 || latest[i] == Some(false)
+                );
+            }
         }
     }
 }
 
 #[test]
-fn recovering_older_pages_keeps_a_newer_program_control_denial() {
+fn recovering_older_pages_keeps_newer_control_denials_independently() {
+    let apple = "allowJavaScriptFromAppleEvents";
     let mut older = whole(&[&page("kept")]);
     older["settings"]["cliControl"] = json!(true);
+    older["settings"][apple] = json!(true);
     older["settingsMeta"] = json!({
-        "chosen": ["pageFrame", "cliControl"], "inferred": ["cliControl"],
+        "chosen": ["pageFrame", "cliControl", apple], "inferred": ["cliControl", apple],
         "chosenAt": {"pageFrame": 1, "cliControl": 2}, "choiceRevisions": {"cliControl": 1}
+    });
+    let mut middle = whole(&[""]);
+    middle["settings"][apple] = json!(false);
+    middle["settings"]["cliControl"] = json!(true);
+    middle["settingsMeta"] = json!({
+        "chosen": [apple, "cliControl"], "chosenAt": {(apple): 2}, "choiceRevisions": {(apple): 4}
     });
     let mut newer = whole(&[""]);
     newer["settings"]["cliControl"] = json!(false);
@@ -349,7 +383,7 @@ fn recovering_older_pages_keeps_a_newer_program_control_denial() {
     let folder = tempfile::tempdir().unwrap();
     let dir = DataDir::new(folder.path());
     put_backup(&dir, "session-backup-1.json", NOW - 3, &older);
-    put_backup(&dir, "session-backup-2.json", NOW - 2, &whole(&[""]));
+    put_backup(&dir, "session-backup-2.json", NOW - 2, &middle);
     put_backup(&dir, "session-backup-3.json", NOW - 1, &newer);
     let mut loaded = load(&dir, LoadOptions::default(), NOW, |data| {
         BrowserState::hydrate(data, NOW)
@@ -364,7 +398,49 @@ fn recovering_older_pages_keeps_a_newer_program_control_denial() {
     assert!(data.settings_meta.chosen_here("cliControl"));
     assert_eq!(data.settings_meta.chosen_at["cliControl"], 3.0);
     assert_eq!(data.settings_meta.choice_revision("cliControl"), 2);
+    assert!(!data.settings.allow_javascript_from_apple_events);
+    assert!(data.settings_meta.chosen_here(apple));
+    assert_eq!(data.settings_meta.chosen_at[apple], 2.0);
+    assert_eq!(data.settings_meta.choice_revision(apple), 4);
     assert_eq!(data.settings_meta.chosen_at["pageFrame"], 1.0);
+}
+
+#[test]
+fn a_pinned_folder_of_new_tabs_beats_an_older_page_open_or_parked() {
+    let mut open = whole(&["chrome://newtab/"]);
+    open["groups"] = json!([{
+        "id": "g1", "name": "Keep", "windowId": "w1", "profileId": "default",
+        "tabIds": ["t1"], "pinned": true
+    }]);
+    let mut parked = whole(&[]);
+    parked["windows"] = json!([]);
+    parked["windowOrder"] = json!([]);
+    parked["parkedPins"]["default"] = json!({
+        "tabs": [{"id": "t1", "profileId": "default", "groupId": "g1", "url": "", "title": ""}],
+        "groups": [{"id": "g1", "name": "Keep"}]
+    });
+    for (newer, closed) in [(open, false), (parked, true)] {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(folder.path());
+        put(&dir, "session-backup-1.json", copy_of("older", Whole, 3));
+        put_backup(&dir, "session-backup-2.json", NOW - 1, &newer);
+        let loaded = load(&dir, LoadOptions::default(), NOW, |data| {
+            BrowserState::hydrate(data, NOW)
+        });
+        assert!(
+            matches!(&loaded.report.source, SessionSource::Backup { name, .. } if name == "session-backup-2.json"),
+            "{:?}: {newer}",
+            loaded.report
+        );
+        if closed {
+            let pins = &loaded.value.persisted.parked_pins["default"];
+            assert_eq!(pins.groups[0].name, "Keep");
+            assert_eq!(pins.tabs[0].group_id.as_deref(), Some("g1"));
+        } else {
+            assert!(loaded.value.in_pinned_container("t1"));
+            assert_eq!(loaded.value.groups["g1"].name, "Keep");
+        }
+    }
 }
 
 #[test]

@@ -7,19 +7,68 @@ impl SessionData {
     }
 
     pub(crate) fn holds_pages(&self) -> bool {
-        self.tabs
-            .values()
-            .zip(listed_tabs(self))
-            .any(|(tab, listed)| {
-                self.loads_profile(&tab.profile_id)
-                    && (listed || can_relist(tab))
-                    && (tab.is_pinned() || !crate::tabs::is_new_tab_url(&tab.url))
-            })
-            || self
-                .parked_pins
-                .iter()
-                .any(|(profile, pins)| self.loads_profile(profile) && !pins.tabs.is_empty())
+        let listed = listed_tabs(self);
+        let survives = |at: usize, tab: &Tab| {
+            self.loads_profile(&tab.profile_id) && (listed[at] || can_relist(tab))
+        };
+        if self.tabs.values().enumerate().any(|(at, tab)| {
+            survives(at, tab) && (tab.is_pinned() || !crate::tabs::is_new_tab_url(&tab.url))
+        }) || self
+            .parked_pins
+            .iter()
+            .any(|(profile, pins)| self.loads_profile(profile) && !pins.tabs.is_empty())
+        {
+            return true;
+        }
+        if !self.groups.values().any(|group| group.pinned) {
+            return false;
+        }
+        let saved = self
+            .groups
+            .iter()
+            .map(|(id, group)| (id.clone(), Arc::new(group.clone())))
+            .collect();
+        let (groups, _) = restored_groups(saved, |id| {
+            let (at, _, tab) = self.tabs.get_full(id)?;
+            survives(at, tab).then_some(tab)
+        });
+        groups.values().any(|group| group.pinned)
     }
+}
+
+pub(super) fn restored_groups<'a>(
+    mut groups: Groups,
+    tab: impl Fn(&TabId) -> Option<&'a Tab>,
+) -> (Groups, usize) {
+    let mut discarded = 0;
+    groups.retain(|_, group| {
+        let group = Arc::make_mut(group);
+        let before = group.tab_ids.len();
+        group.tab_ids.retain(|id| {
+            tab(id).is_some_and(|tab| {
+                tab.window_id == group.window_id
+                    && tab.profile_id == group.profile_id
+                    && tab.pin.is_none()
+            })
+        });
+        discarded += before - group.tab_ids.len();
+        discarded += usize::from(group.tab_ids.is_empty());
+        !group.tab_ids.is_empty()
+    });
+    let snapshot = groups.clone();
+    groups::reparent(&mut groups, &snapshot);
+    let nested = groups::nest_groups(&groups);
+    for (id, before) in &groups {
+        match nested.get(id) {
+            Some(after) if Arc::ptr_eq(before, after) => {}
+            Some(after) => {
+                let kept: HashSet<_> = after.tab_ids.iter().collect();
+                discarded += before.tab_ids.iter().filter(|t| !kept.contains(*t)).count()
+            }
+            None => discarded += before.tab_ids.len() + 1,
+        }
+    }
+    (nested, discarded)
 }
 
 fn can_relist(tab: &Tab) -> bool {

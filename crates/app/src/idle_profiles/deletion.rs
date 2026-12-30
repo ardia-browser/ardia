@@ -346,7 +346,8 @@ impl AppCoordinator {
                 && worst == DataLeft::Nothing
                 && let Err(problem) = me.store().tell_sync_deleted(&note.profile)
             {
-                log::warn!("sync isn't told of a deleted profile: {problem}");
+                log::warn!("sync is told of a deleted profile at the next launch: {problem}");
+                return;
             }
             let asks_again = left.iter().any(|left| match left {
                 DataLeft::StillOnDisk | DataLeft::UntilRestart | DataLeft::Unanswered => true,

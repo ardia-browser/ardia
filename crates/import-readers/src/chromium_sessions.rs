@@ -19,15 +19,13 @@ pub struct SessionFile {
     pub encrypted: bool,
 }
 
-pub fn session_files(profile: &Path) -> Vec<SessionFile> {
+pub fn session_files(profile: &Path) -> Result<Vec<SessionFile>, String> {
     let mut candidates: Vec<(i64, SessionFile)> = Vec::new();
     for (dir, encrypted) in [("Sessions", false), ("Sessions_Encrypted", true)] {
         let folder = profile.join(dir);
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
+        let names = fs::listing::optional_names(std::fs::read_dir(&folder))
+            .map_err(|error| format!("Couldn't read {dir}: {error}"))?;
+        for name in names {
             if let Some(stamp) = name
                 .strip_prefix("Session_")
                 .and_then(|s| s.parse::<i64>().ok())
@@ -46,43 +44,43 @@ pub fn session_files(profile: &Path) -> Vec<SessionFile> {
         candidates.sort_by(|a, b| {
             (b.0, if b.1.encrypted { 0 } else { 1 }).cmp(&(a.0, if a.1.encrypted { 0 } else { 1 }))
         });
-        return candidates.into_iter().map(|(_, file)| file).collect();
+        return Ok(candidates.into_iter().map(|(_, file)| file).collect());
     }
-    ["Current Session", "Last Session"]
-        .iter()
-        .map(|name| profile.join(name))
-        .filter(|path| path.exists())
-        .map(|path| SessionFile {
-            path,
-            encrypted: false,
-        })
-        .collect()
-}
-
-pub fn session_folder_problem(profile: &Path) -> Option<String> {
-    for dir in ["Sessions", "Sessions_Encrypted"] {
-        if let Err(e) = std::fs::read_dir(profile.join(dir))
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Some(format!("Couldn't read {dir}: {e}"));
-        }
-    }
+    let mut legacy = Vec::new();
+    let mut problem = None;
     for name in ["Current Session", "Last Session"] {
-        if let Err(e) = std::fs::metadata(profile.join(name))
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Some(format!("Couldn't read {name}: {e}"));
+        let path = profile.join(name);
+        match path.try_exists() {
+            Ok(true) => legacy.push(SessionFile {
+                path,
+                encrypted: false,
+            }),
+            Ok(false) => {}
+            Err(error) => {
+                problem.get_or_insert_with(|| format!("Couldn't read {name}: {error}"));
+            }
         }
     }
-    None
+    if legacy.is_empty()
+        && let Some(problem) = problem
+    {
+        return Err(problem);
+    }
+    Ok(legacy)
 }
 
 pub fn latest_file(profile: &Path) -> Option<PathBuf> {
-    session_files(profile).into_iter().next().map(|f| f.path)
+    session_files(profile)
+        .ok()?
+        .into_iter()
+        .next()
+        .map(|f| f.path)
 }
 
 pub fn needs_key(profile: &Path) -> bool {
-    let files = session_files(profile);
+    let Ok(files) = session_files(profile) else {
+        return false;
+    };
     if !files.iter().any(|f| f.encrypted) {
         return false;
     }
@@ -119,10 +117,9 @@ pub fn is_complete(path: &Path) -> bool {
 }
 
 pub fn load(profile: &Path, key: Option<&SessionKey>) -> Result<OpenTabs, String> {
-    let files = session_files(profile);
+    let files = session_files(profile)?;
     if files.is_empty() {
-        return Err(session_folder_problem(profile)
-            .unwrap_or_else(|| "No session file in this profile".to_owned()));
+        return Err("No session file in this profile".into());
     }
     let mut first_error = None;
     for file in files.iter().filter(|f| key.is_some() || !f.encrypted) {
@@ -572,6 +569,29 @@ mod tests {
         state.tabs.entry(1).or_default().current = i32::MAX - 1;
         state.apply(24, &payload);
         assert_eq!(state.tabs[&1].current, i32::MAX - 1);
+    }
+
+    #[test]
+    fn an_unreadable_session_directory_blocks_older_candidates() {
+        for broken in ["Sessions", "Sessions_Encrypted"] {
+            for older in [
+                "Last Session",
+                "Sessions/Session_1",
+                "Sessions_Encrypted/Session_1",
+            ] {
+                if older.starts_with(&format!("{broken}/")) {
+                    continue;
+                }
+                let dir = tempfile::tempdir().unwrap();
+                let file = dir.path().join(older);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, [0x53, 0x4E, 0x53, 0x53, 1, 0, 0, 0]).unwrap();
+                assert_eq!(latest_file(dir.path()), Some(file));
+                std::fs::write(dir.path().join(broken), []).unwrap();
+                assert_eq!(latest_file(dir.path()), None);
+                assert!(load(dir.path(), None).unwrap_err().contains(broken));
+            }
+        }
     }
 
     #[test]

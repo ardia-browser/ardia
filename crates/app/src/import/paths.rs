@@ -231,7 +231,9 @@ pub(super) fn windows_package_folder(
     let real_packages = packages.canonicalize().ok()?;
     let mut folders: Vec<(PathBuf, PathBuf)> = std::fs::read_dir(&packages)
         .ok()?
-        .flatten()
+        .collect::<std::io::Result<Vec<_>>>()
+        .ok()?
+        .into_iter()
         .filter(|entry| {
             entry.file_type().is_ok_and(|kind| kind.is_dir())
                 && entry

@@ -2,7 +2,7 @@ id: folder-read-error-dropped
 language: rust
 severity: error
 message: "drops the entries of a folder that couldn't be read, so a short list passes for the whole folder"
-note: "A function that answers with a bool or a Result must say so when read_dir fails halfway: return false or the error for an Err entry, as programs/tree.rs does. flatten(), filter_map(Result::ok) and a skipped Err hide it, and a check then passes for files it never saw (#17366). It follows a list through one rename and through adapters such as filter() or peekable(). List a place where a missing entry does no harm in allow.txt."
+note: "Reject incomplete read_dir listings when discovering profiles, sessions or packages, or returning a bool or Result. See programs/tree.rs. flatten(), filter_map(Result::ok) and a skipped Err hide it, and a check then passes for files it never saw (#17366). It follows a list through one rename and through adapters such as filter() or peekable(). List a place where a missing entry does no harm in allow.txt."
 files:
   - crates/**/*.rs
 ignores:
@@ -15,9 +15,13 @@ utils:
     kind: function_item
     all:
       - regex: read_dir\(|DirEntry>
-      - has:
-          field: return_type
-          regex: ^(bool|(\w+::)*Result\b)
+      - any:
+          - has:
+              field: return_type
+              regex: ^(bool|(\w+::)*Result\b)
+          - has:
+              field: name
+              regex: ^(\w+_profiles|session_files|\w+_package_folder)$
   drops-errors:
     kind: call_expression
     any:

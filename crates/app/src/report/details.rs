@@ -108,12 +108,10 @@ impl ReportHub {
             } => Some(&created.asked),
             _ => None,
         };
-        if asked.is_some_and(|asked| asked.get("app_version").is_none()) {
+        if asked.is_some_and(|asked| asked.get("diagnostics").is_none()) {
             return;
         }
-        let posted = asked
-            .filter(|asked| asked["app_version"] == json!(crate::cli::current_app_version()))
-            .map(|asked| &asked["diagnostics"]);
+        let posted = asked.map(|asked| &asked["diagnostics"]);
         let read = self.details.read.lock().clone();
         let read = read.unwrap_or_else(|| self.details_now());
         let mut add = |key: &str, now: Map<String, Value>| {
@@ -464,6 +462,28 @@ mod tests {
             assert_eq!(failing.send().len(), sent + 2, "{what} was never sent");
         }
         assert_eq!(failing.send().last().expect("sent")["title"], "Black video");
+    }
+
+    #[test]
+    fn an_app_update_alone_never_posts_a_failed_report_again() {
+        let mut failing = Failing::new("report-after-update");
+        assert_eq!(failing.send().len(), 1);
+        failing.hub.settle();
+        let saved = failing
+            .dir
+            .path()
+            .join(crate::report_draft::SAVED_DRAFT_DOC);
+        let current = crate::cli::current_app_version();
+        let doc = std::fs::read_to_string(&saved).expect("saved draft");
+        assert!(doc.contains(&current));
+        std::fs::write(&saved, doc.replace(&current, "0.0.1")).expect("saved draft");
+        failing.relaunch();
+        assert_eq!(
+            failing.previewed()["system"]["app"],
+            "Ardia 0.0.1",
+            "Preview shows what was posted"
+        );
+        assert_eq!(failing.send().len(), 1, "it was posted a second time");
     }
 
     #[test]

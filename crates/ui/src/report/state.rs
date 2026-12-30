@@ -253,7 +253,9 @@ pub enum RestartReason {
 pub fn asked_by(payload: &Value) -> Value {
     let mut asked = payload.clone();
     if let Some(fields) = asked.as_object_mut() {
-        fields.remove("install_id");
+        for own in ["install_id", "app_version", "app_build"] {
+            fields.remove(own);
+        }
         if let Some(page) = fields.get_mut("page_address") {
             let mut hasher = DefaultHasher::new();
             page.as_str().hash(&mut hasher);

@@ -313,6 +313,8 @@ class ExpoSyncMigrationTest {
         assertTrue(pairings.file.mkdirs())
         assertEquals(SyncKeyRead.Unavailable, vault.read(deviceId))
         assertEquals(SyncPairingRead.Unavailable, pairings.load())
+        assertFalse(pairings.markChainSeen(SyncPairing(deviceId, "Pixel 9", tree, null, "Documents", "x")))
+        assertTrue(pairings.file.isDirectory)
 
         writeExpo(keyFor = null)
         val key = File(expoDir, "Keys/sync-key-$deviceId")

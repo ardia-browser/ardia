@@ -154,7 +154,7 @@ class SyncPairingStore(directory: File) {
     fun markChainSeen(seen: SyncPairing): Boolean {
         val stored = load().pairing ?: return false
         if (stored.deviceId != seen.deviceId || stored.folderIdentity != seen.folderIdentity) return false
-        return save(stored.copy(chainSeen = true))
+        return stored.chainSeen || save(stored.copy(chainSeen = true))
     }
 
     @Synchronized

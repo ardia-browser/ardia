@@ -1769,8 +1769,9 @@ if (ARGS.includes("--expired")) {
   test("an Android sync cycle never saves the pairing it read, because a rename or folder change can land while it saves (#15466)", () => {
     const source = readFileSync(REPO + "apps/android/app/src/main/kotlin/com/ardia/android/sync/AndroidSync.kt", "utf8");
     const [cycle] = source.match(/^ {4}private suspend fun runCycle\([\s\S]*?^ {4}\}$/m) ?? [];
-    assert.ok(cycle?.includes("pairingStore."), "runCycle moved: point this check at the code that marks the chain seen");
+    assert.ok(cycle, "runCycle moved: point this check at the code that marks the chain seen");
     assert.doesNotMatch(cycle, /\bpairingStore\s*\.\s*save\(/, "Change the stored pairing with a SyncPairingStore function that reads it again first, such as markChainSeen");
+    assert.match(cycle, /stateFlow\.update\s*\{\s*it\.withChainSeen\(/, "Check the current pairing inside the state update after the save");
   });
   test("Android code saves a core with shutdown(), because close() returns before the last changes are written", () => {
     const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--", "apps/android/*.kt"], { encoding: "utf8" }).stdout.split("\0").filter(Boolean);

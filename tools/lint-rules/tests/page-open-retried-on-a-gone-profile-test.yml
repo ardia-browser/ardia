@@ -96,7 +96,92 @@ valid:
             }
         }
     }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        loop {
+            let _ = engine.open_tab(window, request);
+            break;
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        loop {
+            let opened = engine.open_tab(window, OpenTab { url, profile, ..defaults });
+            if opened.is_ok() || cancelled || engine_profile_gone(engine, profile) {
+                break;
+            }
+        }
+    }
 invalid:
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        loop {
+            let opened = engine.open_tab(window, OpenTab { url, profile, ..defaults });
+            if opened.is_ok() || engine_profile_gone(engine, other) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, id: Id) {
+        loop {
+            let opened = engine.open_tab(window, OpenTab { profile: id, ..defaults });
+            if opened.is_ok() || engine_profile_gone(engine, other) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        loop {
+            if engine.open_tab(window, request.clone()).is_err() {
+                continue;
+            }
+            break;
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        loop {
+            let _ = app.blocker_page(profile, "id", window);
+            if app.forgot_dropped_profile(profile) {
+                loop {
+                    if ready {
+                        return;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        loop {
+            let _ = app.blocker_page(profile, "id", window);
+            if app.forgot_dropped_profile(other) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        loop {
+            if engine.open_tab(window, request(profile)).is_ok() || engine_profile_gone(engine, other) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        loop {
+            let _ = app.blocker_page(profile, "id", window);
+            if app.forgot_dropped_profile(profile) {
+                if ready {
+                    break;
+                }
+            }
+        }
+    }
   - |
     fn call(app: &App, profile: Id) {
         for _ in 0..40 {

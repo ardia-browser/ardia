@@ -51,6 +51,8 @@ std::wstring ResolvedFolder(std::wstring path) {
   if (path == L"C:\\CASE\\Chromium") return L"C:\\TargetB";
   if (path.rfind(L"unresolvable\\", 0) == 0) return std::wstring();
   if (path.rfind(L"\\\\server\\", 0) == 0) return std::wstring();
+  if (path.rfind(L"Z:\\", 0) == 0) return std::wstring();
+  if (path.rfind(L"\\\\?\\", 0) == 0) return std::wstring();
   return path.find(L'\\') == std::wstring::npos ? std::wstring() : path;
 }
 """
@@ -212,8 +214,22 @@ class WindowsCrashFolder(unittest.TestCase):
                 with self.subTest(data_dir=data_dir, policy=policy):
                     self.assertEqual(self.crash_folder(policy=policy, data_dir=data_dir), 'ended')
 
-    def test_non_unc_unresolved_paths_fail_closed(self):
-        self.assertEqual(self.crash_folder(policy='unresolvable\\Chromium', data_dir='unresolvable'), 'ended')
+    def test_identical_cleaned_text_launches_before_the_folder_is_resolved(self):
+        cases = (
+            ('Z:\\data\\Chromium', 'Z:\\data'),
+            ('Z:\\data\\Chromium\\', 'Z:/data/'),
+            ('\\\\?\\UNC\\server\\share\\data\\Chromium', '\\\\?\\UNC\\server\\share\\data'),
+            ('unresolvable\\Chromium', 'unresolvable'),
+        )
+        for policy, data_dir in cases:
+            with self.subTest(policy=policy, data_dir=data_dir):
+                landed = self.crash_folder(policy=policy, data_dir=data_dir)
+                expected = policy.replace('/', '\\')
+                self.assertIn(landed.replace('/', '\\'), (expected + '\\Crashpad', expected.rstrip('\\') + '\\Crashpad'))
+
+    def test_different_unresolved_text_still_ends(self):
+        self.assertEqual(self.crash_folder(policy='unresolvable\\Other\\Chromium', data_dir='unresolvable'), 'ended')
+        self.assertEqual(self.crash_folder(policy='Z:\\other\\Chromium', data_dir='Z:\\data'), 'ended')
 
     def test_distinct_resolved_targets_with_same_folded_text_still_end(self):
         self.assertEqual(self.crash_folder(policy='C:\\CASE\\Chromium', data_dir='C:\\Case'), 'ended')

@@ -15,9 +15,11 @@ enum Place {
     PinnedRow,
     TopApp,
     PinnedFolder,
+    NestedPinnedFolder,
+    SplitInPinnedFolder,
 }
 
-const PLACES: [Place; 8] = [
+const PLACES: [Place; 10] = [
     Place::Loose,
     Place::Folder,
     Place::FoldedFolder,
@@ -26,6 +28,8 @@ const PLACES: [Place; 8] = [
     Place::PinnedRow,
     Place::TopApp,
     Place::PinnedFolder,
+    Place::NestedPinnedFolder,
+    Place::SplitInPinnedFolder,
 ];
 
 const POSITIONS: [NewTabPosition; 3] = [
@@ -69,12 +73,12 @@ fn scene(place: Place, position: NewTabPosition, kind: WindowKind) -> Scene {
     let folders = match place {
         Place::Loose => Vec::new(),
         Place::Folder | Place::FoldedFolder => vec![folder(&mut w, &[&a, &b, &c], false)],
-        Place::NestedFolder => {
-            let outer = folder(&mut w, &[&a, &b, &c], false);
+        Place::NestedFolder | Place::NestedPinnedFolder => {
+            let outer = folder(&mut w, &[&a, &b, &c], place == Place::NestedPinnedFolder);
             vec![folder(&mut w, &[&a, &b], false), outer]
         }
-        Place::SplitInFolder => {
-            let made = folder(&mut w, &[&a, &b, &c], false);
+        Place::SplitInFolder | Place::SplitInPinnedFolder => {
+            let made = folder(&mut w, &[&a, &b, &c], place == Place::SplitInPinnedFolder);
             w.act(Action::SplitTabs {
                 tabs: vec![a.clone(), b.clone()],
                 orientation: Orientation::Horizontal,
@@ -133,14 +137,6 @@ fn index_of(s: &Scene, tab: &TabId) -> usize {
         .expect("a listed tab")
 }
 
-fn joins(place: Place, position: NewTabPosition) -> bool {
-    position == NewTabPosition::NextToCurrent
-        && matches!(
-            place,
-            Place::Folder | Place::FoldedFolder | Place::NestedFolder | Place::SplitInFolder
-        )
-}
-
 fn assert_joined(s: &Scene, new: &TabId, case: &str) {
     assert_eq!(index_of(s, new), index_of(s, &s.after) + 1, "{case}");
     assert_eq!(
@@ -167,7 +163,7 @@ fn only_new_tab_below_the_current_tab_joins_its_folder() {
                 elsewhere.w.state.group_of(other.as_str()).is_none(),
                 "{case}: a tab not from New Tab stays out of folders"
             );
-            if joins(place, position) {
+            if position == NewTabPosition::NextToCurrent && !command.folders.is_empty() {
                 assert_joined(&command, &new, &case);
             } else {
                 assert!(command.w.state.group_of(new.as_str()).is_none(), "{case}");
@@ -261,23 +257,94 @@ fn a_folder_asked_for_by_name_wins_over_the_current_one() {
 
 #[test]
 fn an_empty_tab_in_a_container_joins_the_current_folder_and_a_link_does_not() {
-    for (url, joined) in [(None, true), (Some("https://link.example/"), false)] {
-        let mut s = scene(
-            Place::Folder,
-            NewTabPosition::NextToCurrent,
-            WindowKind::Main,
-        );
-        let profile = s.w.default_profile();
-        s.w.act(Action::OpenInContainer {
-            profile,
-            container: None,
-            window: Some(s.win.clone()),
-            url: url.map(str::to_owned),
-            new_window: false,
+    for place in [Place::Folder, Place::PinnedFolder] {
+        for (url, joined) in [(None, true), (Some("https://link.example/"), false)] {
+            let mut s = scene(place, NewTabPosition::NextToCurrent, WindowKind::Main);
+            let profile = s.w.default_profile();
+            s.w.act(Action::OpenInContainer {
+                profile,
+                container: None,
+                window: Some(s.win.clone()),
+                url: url.map(str::to_owned),
+                new_window: false,
+            });
+            let new = s.w.active(&s.win);
+            assert_ne!(new, s.current);
+            if joined {
+                assert_joined(&s, &new, "container");
+            } else {
+                assert!(s.w.state.group_of(new.as_str()).is_none());
+            }
+            check_invariants(&s.w.state);
+        }
+    }
+}
+
+#[test]
+fn cancelling_a_blank_tab_in_a_pinned_folder_restores_both_windows() {
+    for place in [
+        Place::PinnedFolder,
+        Place::NestedPinnedFolder,
+        Place::SplitInPinnedFolder,
+    ] {
+        let mut s = scene(place, NewTabPosition::NextToCurrent, WindowKind::Main);
+        let other = s.w.open();
+        let before = [s.w.order(&s.win), s.w.order(&other)];
+        let new = open(&mut s, NewTab::by_command());
+        assert_joined(&s, &new, "pinned");
+        s.w.act(Action::CancelFreshTab {
+            tab: new,
+            previous: s.current.clone(),
         });
-        let new = s.w.active(&s.win);
-        assert_ne!(new, s.current);
-        assert_eq!(s.w.state.group_of(new.as_str()).is_some(), joined);
+        assert_eq!(s.w.active(&s.win), s.current);
+        assert_eq!([s.w.order(&s.win), s.w.order(&other)], before);
+        check_invariants(&s.w.state);
+    }
+}
+
+#[test]
+fn a_page_opened_in_a_pinned_folder_keeps_its_place_when_closed() {
+    let mut s = scene(
+        Place::PinnedFolder,
+        NewTabPosition::NextToCurrent,
+        WindowKind::Main,
+    );
+    let new = open(
+        &mut s,
+        NewTab {
+            url: Some("https://new.example/".into()),
+            ..NewTab::by_command()
+        },
+    );
+    assert_joined(&s, &new, "command bar");
+    assert_eq!(
+        s.w.state.tabs[&new].pinned_url.as_deref(),
+        Some("https://new.example/")
+    );
+    s.w.close(&[&new]);
+    assert_joined(&s, &new, "closed pin");
+    assert!(s.w.state.tabs[&new].is_unloaded());
+    check_invariants(&s.w.state);
+}
+
+#[test]
+fn unpinning_the_folder_marks_the_new_tab_as_moved() {
+    let mut s = scene(
+        Place::PinnedFolder,
+        NewTabPosition::NextToCurrent,
+        WindowKind::Main,
+    );
+    let new = open(&mut s, NewTab::by_command());
+    assert!(s.w.state.fresh_tab_untouched(new.as_str()));
+    for pinned in [false, true] {
+        s.w.act(Action::UpdateGroup {
+            group: s.folders[0].clone(),
+            patch: GroupPatch {
+                pinned: Some(pinned),
+                ..GroupPatch::default()
+            },
+        });
+        assert!(!s.w.state.fresh_tab_untouched(new.as_str()));
         check_invariants(&s.w.state);
     }
 }

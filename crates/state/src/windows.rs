@@ -555,6 +555,7 @@ mod tests {
                 w.chrome.folder_opening = Some(crate::folder_opening::FolderOpening {
                     tab: TabId::new("t"),
                     folder: crate::ids::GroupId::new("g"),
+                    pinned: false,
                     moved: false,
                 })
             }),

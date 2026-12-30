@@ -6,6 +6,7 @@ use std::sync::Arc;
 pub struct FolderOpening {
     pub tab: TabId,
     pub folder: GroupId,
+    pub pinned: bool,
     pub moved: bool,
 }
 
@@ -20,7 +21,9 @@ impl BrowserState {
             .filter(|opening| opening.tab.as_str() == tab);
         match opening {
             Some(opening) => {
-                !opening.moved && folder == Some(&opening.folder) && !self.in_pinned_container(tab)
+                !opening.moved
+                    && folder == Some(&opening.folder)
+                    && self.in_pinned_container(tab) == opening.pinned
             }
             None => folder.is_none(),
         }

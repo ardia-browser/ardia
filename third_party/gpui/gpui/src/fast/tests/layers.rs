@@ -703,7 +703,7 @@ fn scroll_layers_are_on_where_compiled_and_can_be_turned_off(cx: &mut crate::Tes
             window.refreshing,
             "the switch redraws the window from scratch"
         );
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert!(!crate::fast::layers::active(window, cx));
 
         window.set_scroll_layers(true);
@@ -711,14 +711,14 @@ fn scroll_layers_are_on_where_compiled_and_can_be_turned_off(cx: &mut crate::Tes
             !crate::fast::layers::active(window, cx),
             "not while the window is refreshing"
         );
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert_eq!(
             crate::fast::layers::active(window, cx),
             crate::fast::layers::COMPILED
         );
 
         window.set_view_retention(false);
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert!(!crate::fast::layers::active(window, cx));
     })
     .unwrap();
@@ -951,7 +951,7 @@ mod paint {
             height,
         });
         // The first frame redraws everything, which never uses layers.
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         window
     }
@@ -969,7 +969,7 @@ mod paint {
                 cx.notify();
             })
             .unwrap();
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx))
             .unwrap();
     }
 
@@ -1248,7 +1248,7 @@ mod paint {
                 cx.notify();
             })
             .unwrap();
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         let offset = seen.get();
         if crate::fast::layers::COMPILED {
@@ -1376,7 +1376,7 @@ mod paint {
                 cx.notify();
             })
             .unwrap();
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx))
             .unwrap();
     }
 
@@ -1605,7 +1605,7 @@ mod paint {
         // Nothing changed: the view is reused, its scene replayed.
         cx.update_window(window.into(), |_, window, cx| {
             window.reset_layout_stats();
-            window.draw(cx).clear(cx)
+            window.draw(cx)
         })
         .unwrap();
         cx.update_window(window.into(), |_, window, _| {
@@ -1733,7 +1733,7 @@ mod paint {
             return;
         }
         let window = cx.add_window(|_, _| PathRows);
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         let (direct_paths, direct) = cx
             .update_window(window.into(), |_, window, _| {
@@ -1751,7 +1751,7 @@ mod paint {
                 cx.notify();
             })
             .unwrap();
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         cx.update_window(window.into(), |_, window, _| {
             let stats = window.layout_stats();
@@ -1981,7 +1981,7 @@ mod invalidation {
     }
 
     pub(super) fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
-        with_window(cx, window, |window, cx| window.draw(cx).clear(cx));
+        with_window(cx, window, |window, cx| window.draw(cx));
     }
 
     /// Scrolls the page by `dy` with the wheel, returning the scroll
@@ -4399,7 +4399,7 @@ mod integration {
         let mut cx = TestAppContext::with_text_system(Arc::new(GlyphBoxTextSystem(NoopTextSystem)));
         let window = cx.add_window(|_, _| TallLine { top });
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.rendered_frame.scene.monochrome_sprites.len()
                 + window.rendered_frame.scene.subpixel_sprites.len()
         })
@@ -4493,7 +4493,7 @@ mod integration {
             cx.simulate_window_scale_factor_change(window.into(), scale_factor);
             cx.update_window(window.into(), |_, window, cx| {
                 window.set_scroll_layers(layers);
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
             window
@@ -4520,7 +4520,7 @@ mod integration {
                         }),
                         cx,
                     );
-                    window.draw(cx).clear(cx);
+                    window.draw(cx);
                 })
                 .unwrap();
             }
@@ -4603,7 +4603,7 @@ mod integration {
             .unwrap();
         let window: crate::AnyWindowHandle = handle.into();
         for _ in 0..2 {
-            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            cx.update_window(window, |_, window, cx| window.draw(cx))
                 .unwrap();
         }
         promote(cx, window);
@@ -4617,6 +4617,202 @@ mod integration {
             );
         }
         assert_eq!(renders.get(), before, "the child view was not rendered");
+    }
+
+    struct SettlingRows {
+        renders: std::rc::Rc<std::cell::Cell<usize>>,
+        scroll: crate::ScrollHandle,
+        paints: crate::Entity<usize>,
+        writes: bool,
+        grows: bool,
+    }
+
+    fn settled_row(ix: u32, shown: usize) -> crate::Rgba {
+        crate::rgb(0x100000 + ix * 0x100 + shown as u32)
+    }
+
+    impl Render for SettlingRows {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use crate::{InteractiveElement as _, prelude::FluentBuilder as _, rgb};
+            self.renders.set(self.renders.get() + 1);
+            let grows = self.grows;
+            let shown = *self.paints.read(cx);
+            let paints = self.paints.clone();
+            let scroll = self.scroll.clone();
+            let writes = self.writes;
+            div()
+                .prepaint_listener_ignores_scroll(true)
+                .on_children_prepainted(move |_, _, _| {
+                    scroll.offset();
+                })
+                .child(
+                    crate::canvas(
+                        |_, _, _| {},
+                        move |_, _, _, cx| {
+                            if writes {
+                                paints.update(cx, |paints, _| *paints += 1);
+                            }
+                        },
+                    )
+                    .size_0(),
+                )
+                .when(!writes, |this| {
+                    this.child(
+                        div()
+                            .debug_selector(|| "shown".into())
+                            .h(px(20. + if grows { shown as f32 } else { 0. })),
+                    )
+                })
+                .children((0..10).map(|ix| {
+                    let color = if writes {
+                        rgb(0x200000 + ix * 0x100)
+                    } else {
+                        settled_row(ix, shown)
+                    };
+                    div().h(px(20.)).bg(color).child("row")
+                }))
+        }
+    }
+
+    struct EnclosingRows {
+        rows: Vec<crate::AnyView>,
+    }
+
+    impl Render for EnclosingRows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().children(self.rows.clone())
+        }
+    }
+
+    struct SettlingPage {
+        rows: Vec<crate::AnyView>,
+        scroll: crate::ScrollHandle,
+    }
+
+    impl Render for SettlingPage {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use crate::{InteractiveElement as _, StatefulInteractiveElement as _, rgb};
+            div().size_full().bg(rgb(0xffffff)).child(
+                div()
+                    .id("scroller")
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .w(px(200.))
+                    .h(px(100.))
+                    .children(self.rows.clone()),
+            )
+        }
+    }
+
+    struct Settling {
+        window: crate::AnyWindowHandle,
+        renders: std::rc::Rc<std::cell::Cell<usize>>,
+        paints: crate::Entity<usize>,
+        scroll: crate::ScrollHandle,
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
+    struct Shape {
+        enclosed: bool,
+        grows: bool,
+    }
+
+    fn promoted_settling_page(cx: &mut TestAppContext, writes: &[bool], shape: Shape) -> Settling {
+        let renders = std::rc::Rc::new(std::cell::Cell::new(0));
+        let paints = cx.new(|_| 0);
+        let scroll = crate::ScrollHandle::new();
+        let handle = cx.add_window(|_, cx| {
+            let mut rows: Vec<crate::AnyView> = writes
+                .iter()
+                .map(|&writes| {
+                    let rows = SettlingRows {
+                        renders: renders.clone(),
+                        scroll: scroll.clone(),
+                        paints: paints.clone(),
+                        writes,
+                        grows: shape.grows,
+                    };
+                    cx.new(|_| rows).into()
+                })
+                .collect();
+            if shape.enclosed {
+                rows = vec![cx.new(|_| EnclosingRows { rows }).into()];
+            }
+            SettlingPage {
+                rows,
+                scroll: scroll.clone(),
+            }
+        });
+        let window: crate::AnyWindowHandle = handle.into();
+        for _ in 0..2 {
+            cx.update_window(window, |_, window, cx| window.draw(cx))
+                .unwrap();
+        }
+        super::decisions::promote(cx, window);
+        Settling {
+            window,
+            renders,
+            paints,
+            scroll,
+        }
+    }
+
+    #[crate::test]
+    fn a_child_view_that_writes_what_it_read_while_drawn_is_not_rendered(cx: &mut TestAppContext) {
+        use super::decisions::scroll;
+        use crate::fast::layers::policy::Decision;
+        if !crate::fast::layers::COMPILED {
+            return;
+        }
+        for enclosed in [false, true] {
+            let shape = Shape {
+                enclosed,
+                ..Shape::default()
+            };
+            let page = promoted_settling_page(cx, &[true], shape);
+            let before = page.renders.get();
+            for step in 0..4 {
+                assert_eq!(
+                    scroll(cx, page.window, -10.),
+                    Some(Decision::Composite),
+                    "{shape:?}, step {step}"
+                );
+            }
+            assert_eq!(page.renders.get(), before, "{shape:?}");
+        }
+    }
+
+    #[crate::test]
+    fn a_child_view_shows_what_its_sibling_wrote_while_drawn(cx: &mut TestAppContext) {
+        if !crate::fast::layers::COMPILED {
+            return;
+        }
+        for case in 0..4 {
+            let shape = Shape {
+                enclosed: case & 1 != 0,
+                grows: case & 2 != 0,
+            };
+            let page = promoted_settling_page(cx, &[false, true], shape);
+            let written = page.paints.read_with(cx, |paints, _| *paints);
+            super::decisions::scroll(cx, page.window, -10.);
+            let (shown, lines) = cx
+                .update_window(page.window, |_, window, _| {
+                    (
+                        window.rendered_frame.debug_bounds.get("shown").copied(),
+                        window.painted_primitives(),
+                    )
+                })
+                .unwrap();
+            let grown = px(if shape.grows { written as f32 } else { 0. });
+            assert_eq!(
+                shown.expect("the reader is drawn").size.height,
+                px(20.) + grown,
+                "{shape:?}"
+            );
+            assert_eq!(page.scroll.max_offset().y, px(320.) + grown, "{shape:?}");
+            let color = format!("{:?}", crate::Background::from(settled_row(3, written)));
+            assert!(lines.iter().any(|line| line.contains(&color)), "{shape:?}");
+        }
     }
 
     /// A child view laid out from what its layer kept draws as without
@@ -4679,7 +4875,7 @@ mod integration {
         });
         let window: crate::AnyWindowHandle = handle.into();
         for _ in 0..2 {
-            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            cx.update_window(window, |_, window, cx| window.draw(cx))
                 .unwrap();
         }
         promote(cx, window);
@@ -4787,7 +4983,7 @@ mod integration {
         let entity = window.entity(cx).unwrap();
         cx.update_window(handle, |_, window, cx| {
             window.fast_layers.enabled = true;
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         })
         .unwrap();
 
@@ -4795,7 +4991,7 @@ mod integration {
             window.fast_layers.forced_decision =
                 Some(crate::fast::layers::policy::Decision::Repaint);
             entity.update(cx, |_, cx| cx.notify());
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         })
         .unwrap();
 
@@ -4834,7 +5030,7 @@ mod integration {
                 window.fast_layers.forced_decision =
                     Some(crate::fast::layers::policy::Decision::Composite);
                 window.reset_layout_stats();
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 let stats = window.layout_stats();
                 (stats.layer_frames_repainted, stats.layer_frames_composited)
             })
@@ -4850,7 +5046,7 @@ mod integration {
             assert!(window.has_deferred_atlas_drops);
             let scans = window.atlas_scene_scans;
             for _ in 0..4 {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 assert!(window.has_image_atlas_entry(&probe));
             }
             assert_eq!(window.atlas_scene_scans, scans);
@@ -4860,7 +5056,7 @@ mod integration {
             });
             window.fast_layers.layers.clear();
             window.fast_layers.forced_decision = None;
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         })
         .unwrap();
         assert!(

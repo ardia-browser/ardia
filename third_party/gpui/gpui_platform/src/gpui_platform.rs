@@ -55,7 +55,7 @@ pub fn attached_windows_application(
 ))]
 pub use gpui_linux::{
     ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch, HostWaylandDisplay, NativeViewFrame,
-    NativeViewNotice, settle_native_view_notices,
+    NativeViewNotice, settle_native_view_notices, x11_popup_lost_keyboard_since,
 };
 
 #[cfg(all(
@@ -63,7 +63,7 @@ pub use gpui_linux::{
     not(target_env = "ohos"),
     feature = "wayland"
 ))]
-pub use gpui_linux::{WaylandShellSurfaces, wayland_shell_surfaces};
+pub use gpui_linux::{WaylandShellSurfaces, wayland_pointer_target, wayland_shell_surfaces};
 
 #[cfg(all(
     any(target_os = "linux", target_os = "freebsd"),

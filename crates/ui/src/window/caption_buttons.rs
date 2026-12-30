@@ -867,6 +867,8 @@ pub fn strip_corner_room(layout: &crate::window::layout::ChromeLayout, platform:
             )
             .len(),
         )
+    } else if layout.strip_hidden() {
+        corner_left(layout, platform).map_or(0.0, |left| layout.width - left + CORNER_GAP)
     } else {
         0.0
     }
@@ -978,7 +980,6 @@ pub fn maximized_for_buttons(platform: Platform, window: &Window) -> bool {
     platform != Platform::Mac && window.is_maximized()
 }
 
-#[cfg(test)]
 fn corner_left(layout: &crate::window::layout::ChromeLayout, platform: Platform) -> Option<f32> {
     let corner = layout.caption_corner?;
     let count = corner_controls_in(
@@ -2656,6 +2657,20 @@ mod tests {
             captions(Platform::Windows, false, WindowFrame::OWN).len(),
             CAPTION_COUNT
         );
+    }
+
+    #[test]
+    fn the_strip_peek_items_stop_short_of_the_corner_caption_buttons() {
+        let _windows = Pinned::on(Platform::Windows);
+        use state::model::EffectiveLayout;
+        let layout = hidden_layout(EffectiveLayout::TopStrip, 0.0, 0.0, false);
+        let left = corner_left(&layout, Platform::Windows).expect("a corner");
+        let items_end = layout.width - strip_corner_room(&layout, Platform::Windows);
+        assert!(
+            items_end <= left - CORNER_GAP + 0.01,
+            "the strip's items end left of minimize at {left}: {items_end}"
+        );
+        assert_eq!(strip_corner_room(&layout, Platform::Mac), 0.0);
     }
 
     #[test]

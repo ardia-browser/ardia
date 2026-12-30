@@ -4264,12 +4264,8 @@ pub fn strip_tabs_left(
 
 pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
     let platform = crate::window::caption_buttons::platform();
-    let left = strip_tabs_left(
-        c.layout,
-        rect,
-        platform,
-        crate::window::caption_fit::corner_holds_captions(c, platform),
-    );
+    let corner_holds_captions = crate::window::caption_fit::corner_holds_captions(c, platform);
+    let left = strip_tabs_left(c.layout, rect, platform, corner_holds_captions);
     let (downloads, presence_running) = crate::sidebar::header_room::downloads_presence(
         &c.window.id,
         crate::sidebar::header_room::DownloadsHome::Strip,
@@ -4289,7 +4285,11 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
         } else {
             0.0
         };
-    let corner_room = crate::window::caption_buttons::strip_corner_room(c.layout, platform);
+    let corner_room = if corner_holds_captions {
+        crate::window::caption_buttons::strip_corner_room(c.layout, platform)
+    } else {
+        0.0
+    };
     let right = strip_right(controls) + corner_room;
     div()
         .id("tab-strip-frame")

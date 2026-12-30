@@ -790,13 +790,13 @@ fn open_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mu
                 && super::InternalPage::of(&tab.url)
                     .is_some_and(|page| page.kind() == super::PageKind::Downloads)
         });
-        if still_here && let Some(shown) = state.downloads.get(id.as_str()) {
+        if still_here && let Some(shown) = state.downloads.items().shared().find(|d| d.id == id) {
             show_download_menu(&ctx, shown, at, cx)
         }
     });
 }
 
-fn show_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mut App) {
+fn show_download_menu(ctx: &Ctx, download: &Arc<Download>, at: Point<Pixels>, cx: &mut App) {
     let items = download_menu(
         download,
         file_exists(download),
@@ -804,7 +804,7 @@ fn show_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mu
     );
     if let Some(answer) = ctx.host.show_menu(items) {
         let run = ctx.clone();
-        let chosen = download.clone();
+        let chosen = Arc::clone(download);
         let consent = telemetry::counts::consent_in_scope();
         cx.spawn(async move |cx: &mut gpui::AsyncApp| {
             if let Ok(Some(choice)) = answer.await

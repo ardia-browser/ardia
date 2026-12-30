@@ -11,6 +11,7 @@ use futures::future::Either;
 
 use super::{hop, pressed, revoked};
 use crate::coordinator::AppCoordinator;
+use crate::counted;
 use crate::global_hotkey::registry::{GlobalShortcut, Presses};
 use crate::global_hotkey::search::HotKeyRole;
 use crate::global_hotkey::{self, Chord};
@@ -38,16 +39,27 @@ pub struct KeySignal {
     pub token: Option<String>,
 }
 
+type Batch = Vec<counted::Counted<Op>>;
+
 struct Binding {
+    consent: counted::Carried,
     role: HotKeyRole,
     ticket: u64,
     id: String,
     chord: Chord,
 }
 
-fn update(bindings: &mut Vec<Binding>, ops: &[Op], kde: bool) {
-    for &op in ops {
-        match op {
+impl Binding {
+    fn refuse(&self, coordinator: &Weak<AppCoordinator>) {
+        let _counting = self.consent.enter();
+        refuse(coordinator, self.role, self.ticket);
+    }
+}
+
+fn update(bindings: &mut Vec<Binding>, ops: &[counted::Counted<Op>], kde: bool) {
+    for op in ops {
+        let _counting = op.enter();
+        match *op.get() {
             Op::Unregister { role } => bindings.retain(|binding| binding.role != role),
             Op::Register {
                 ticket,
@@ -60,6 +72,7 @@ fn update(bindings: &mut Vec<Binding>, ops: &[Op], kde: bool) {
                     shortcut_id(role).to_owned()
                 };
                 bindings.push(Binding {
+                    consent: counted::carried(),
                     role,
                     ticket,
                     id,
@@ -96,8 +109,8 @@ fn target(bindings: &[Binding], path: &str, signal: &KeySignal) -> Option<(HotKe
 }
 
 pub struct Portal {
-    ops: UnboundedSender<Vec<Op>>,
-    pending: Vec<Op>,
+    ops: UnboundedSender<Batch>,
+    pending: Vec<counted::Counted<Op>>,
     next: u64,
 }
 
@@ -130,16 +143,17 @@ impl GlobalShortcut for Portal {
         }
         self.next += 1;
         let ticket = self.next;
-        self.pending.push(Op::Register {
+        self.pending.push(counted::Counted::new(Op::Register {
             ticket,
             role,
             chord,
-        });
+        }));
         Some(ticket)
     }
 
     fn unregister(&mut self, role: HotKeyRole, _: u64) {
-        self.pending.push(Op::Unregister { role });
+        self.pending
+            .push(counted::Counted::new(Op::Unregister { role }));
     }
 
     fn commit(&mut self) {
@@ -215,7 +229,7 @@ async fn bind(
                 .iter()
                 .any(|shortcut| shortcut.id() == binding.id);
             if !accepted {
-                refuse(coordinator, binding.role, binding.ticket);
+                binding.refuse(coordinator);
             }
             accepted
         });
@@ -285,18 +299,19 @@ fn refuse(coordinator: &Weak<AppCoordinator>, role: HotKeyRole, ticket: u64) {
 
 async fn refuse_everything(
     coordinator: &Weak<AppCoordinator>,
-    mut waiting: UnboundedReceiver<Vec<Op>>,
+    mut waiting: UnboundedReceiver<Batch>,
 ) {
     while let Some(ops) = waiting.next().await {
         for op in ops {
-            if let Op::Register { ticket, role, .. } = op {
+            let _counting = op.enter();
+            if let Op::Register { ticket, role, .. } = *op.get() {
                 refuse(coordinator, role, ticket);
             }
         }
     }
 }
 
-async fn serve(coordinator: Weak<AppCoordinator>, waiting: UnboundedReceiver<Vec<Op>>) {
+async fn serve(coordinator: Weak<AppCoordinator>, waiting: UnboundedReceiver<Batch>) {
     let kde = kde::desktop(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default());
     let portal = match if kde {
         kde::connect().await
@@ -327,7 +342,7 @@ async fn serve(coordinator: Weak<AppCoordinator>, waiting: UnboundedReceiver<Vec
                     apply(&portal, &coordinator, &mut sessions[0], &ops, true).await;
                 } else {
                     for op in ops {
-                        let role = match op {
+                        let role = match *op.get() {
                             Op::Register { role, .. } | Op::Unregister { role } => role,
                         };
                         presses.forget(role);
@@ -367,7 +382,7 @@ async fn apply(
     portal: &GlobalShortcuts,
     coordinator: &Weak<AppCoordinator>,
     bound: &mut Bound,
-    ops: &[Op],
+    ops: &[counted::Counted<Op>],
     kde: bool,
 ) {
     let mut bindings = if let Some(live) = bound.take() {
@@ -388,9 +403,13 @@ async fn apply(
         Err(problem) => log::info!("the global shortcuts portal refused the shortcuts: {problem}"),
     }
     for binding in bindings {
-        refuse(coordinator, binding.role, binding.ticket);
+        binding.refuse(coordinator);
     }
 }
+
+#[cfg(test)]
+#[path = "kde_bus_tests.rs"]
+mod kde_bus_tests;
 
 #[cfg(test)]
 mod tests {
@@ -401,6 +420,34 @@ mod tests {
     use ashpd::zvariant::{ObjectPath, OwnedValue, Str, Value};
 
     const SESSION: &str = "/org/freedesktop/portal/desktop/session/1_7/new";
+
+    #[test]
+    fn joint_bindings_keep_the_consent_of_each_registration() {
+        use super::{GlobalShortcut, Portal, counted, unbounded, update};
+        let (ops, mut waiting) = unbounded();
+        let mut portal = Portal {
+            ops,
+            pending: Vec::new(),
+            next: 0,
+        };
+        let epochs = [telemetry::Consent::from_epoch("first"), None];
+        for (role, epoch) in HotKeyRole::ALL.into_iter().zip(&epochs) {
+            telemetry::counts::counting_under(epoch.clone(), || {
+                let chord = super::global_hotkey::unmodified(role.id());
+                portal.register(role, chord).unwrap();
+            });
+        }
+        portal.commit();
+        let mut bindings = Vec::new();
+        telemetry::counts::counting_under(telemetry::Consent::from_epoch("worker"), || {
+            update(&mut bindings, &waiting.try_recv().unwrap(), true);
+        });
+        assert_eq!(bindings.len(), epochs.len());
+        for (binding, epoch) in bindings.iter().zip(epochs) {
+            let _counting = binding.consent.enter();
+            assert_eq!(counted::token(), epoch);
+        }
+    }
 
     fn sent(name: &str, role: HotKeyRole, at: u64) -> zbus::Message {
         let options = std::collections::HashMap::from([("activation_token", Value::from("xdg"))]);
@@ -426,6 +473,7 @@ mod tests {
     fn binding(role: HotKeyRole) -> Binding {
         Binding {
             role,
+            consent: crate::counted::carried(),
             ticket: 9,
             id: shortcut_id(role).to_owned(),
             chord: super::global_hotkey::unmodified(0x20),

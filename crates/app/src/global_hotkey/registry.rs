@@ -7,7 +7,7 @@ pub trait GlobalShortcut {
 
     fn unregister(&mut self, role: HotKeyRole, handle: Self::Handle);
 
-    fn commit(&mut self) {}
+    fn commit(&mut self);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +235,8 @@ mod model {
 
     impl GlobalShortcut for Os {
         type Handle = usize;
+
+        fn commit(&mut self) {}
 
         fn register(&mut self, role: HotKeyRole, chord: Chord) -> Option<usize> {
             self.calls += 1;

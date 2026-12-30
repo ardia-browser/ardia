@@ -912,6 +912,11 @@ if (ARGS.includes("--expired")) {
     assert.deepEqual(violationsOf("crates/hello/src/lib.rs", "// TRUSTED: the build applies it\nimpl Clone for A {}\n// TRUSTED(From<u8>): widening\nimpl From<u8> for A {}\n/// pdd_spot: one plus one is two.\nfn spot() {}\n"), {});
     assert.deepEqual(violationsOf("crates/hello/src/lib.rs", "// TRUSTED\n// trusted: lower case\n/// pdd_spotted\nfn f() {}\n"), { comments: 3 });
   });
+  test("iOS preferences use the settings bridge even with a qualified SwiftUI attribute", () => {
+    const path = "apps/ios/App/Reader.swift";
+    assert.deepEqual(violationsOf(path, '@AppStorage("reader.step") var step = 2\n@SwiftUI.AppStorage("reader.serif") var serif = true'), { "iphone-app-storage": 2 });
+    assert.deepEqual(violationsOf(path, 'let description = "@AppStorage"'), {});
+  });
   test("a Swift package manifest's tools version line is a compiler directive", () => {
     assert.deepEqual(violationsOf("packages/phone/ios/PhoneSync/Package.swift", "// swift-tools-version:6.2\nimport PackageDescription\n"), {});
     assert.deepEqual(violationsOf("packages/phone/ios/PhoneSync/Package.swift", "// swift-tools-version:6.2\n// a note\nimport PackageDescription\n"), { comments: 1 });

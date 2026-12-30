@@ -301,7 +301,7 @@ class Reading(
         fun live(context: Context, engine: PageEngine, store: CoreStore, scope: CoroutineScope, openSource: (url: String, isPrivate: Boolean) -> Unit): Reading {
             val account = ChatGPTAccount(context)
             val reading = Reading(
-                choices = ReadingChoices(store, context.getSharedPreferences(ReadingChoices.FILE, Context.MODE_PRIVATE)),
+                choices = ReadingChoices(store, context.getSharedPreferences(ReadingChoices.FILE, Context.MODE_PRIVATE), scope),
                 scope = scope,
                 webFor = { isPrivate -> InertResearchWeb(context, if (isPrivate) engine.privateFilter ?: engine.filter else engine.filter) },
                 openSource = openSource,

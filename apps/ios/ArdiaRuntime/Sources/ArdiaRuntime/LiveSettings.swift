@@ -70,6 +70,7 @@ public final class LiveSettings: SettingsServices {
   public func start() async {
     guard let client = await runtime.openedClient() else { return }
     SettingsBridge.carryTalkToMe(client.settings, defaults: .standard)
+    await SettingsBridge.carryReaderPreferences(client.settings, defaults: .standard)
     reload()
     await customLists.load()
     hooks.refreshBlocking()
@@ -86,10 +87,7 @@ public final class LiveSettings: SettingsServices {
 
   public func reload() {
     guard let settings = runtime.client?.settings else { return }
-    if keys.isEmpty {
-      keys = SettingsBridge.coreKeys(settings)
-      SettingsBridge.carryReaderPreferences(settings, defaults: .standard)
-    }
+    if keys.isEmpty { keys = SettingsBridge.coreKeys(settings) }
     var next: [SettingsKey: SettingsValue] = [:]
     for (key, core) in keys { next[key] = SettingsBridge.appValue(settings.get(key: core), for: key) }
     for key in SettingsBridge.unchosen(settings) { next[key] = .unset }

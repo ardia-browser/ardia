@@ -4,9 +4,13 @@ import android.content.SharedPreferences
 import com.ardia.android.core.CoreStore
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class SummaryWriterChoice(val raw: String) {
     OnDevice("on_device"),
@@ -55,28 +59,48 @@ data class ReaderLook(val step: Int, val serif: Boolean, val theme: ReaderTheme?
     }
 }
 
-class ReadingChoices(private val store: CoreStore, private val preferences: SharedPreferences) {
+class ReadingChoices(
+    private val store: CoreStore,
+    private val preferences: SharedPreferences,
+    private val scope: CoroutineScope,
+    private val persist: suspend () -> Unit = { withContext(Dispatchers.IO) { store.settings.persistWaiting() } },
+) {
+    private val summaryWrites = Dispatchers.IO.limitedParallelism(1)
+    @Volatile private var summarySave = 0L
+    private var pendingSummary: Boolean? = null
+
     init {
         val old = preferences.all
-        if (store.isExplicit(SettingKey.PAGE_SUMMARIES)) {
+        val pending = old[PENDING] as? Boolean
+        if (pending != null) {
+            pendingSummary = pending
+            saveSummaries(pending, summarySave)
+        } else if (store.isExplicit(SettingKey.PAGE_SUMMARIES)) {
             if (SUMMARIES in old) preferences.edit().remove(SUMMARIES).apply()
         } else {
             store.setFlag(SettingKey.PAGE_SUMMARIES, old[SUMMARIES] as? Boolean ?: false)
         }
+        val markers = mutableListOf<String>()
         fun carry(name: String, key: SettingKey, value: SettingValue?) {
             val marker = "$name.carried"
             if (old[marker] == true && store.isExplicit(key)) {
                 preferences.edit().remove(name).remove(marker).apply()
             } else if (value != null && store.trySet(key, value)) {
-                preferences.edit().putBoolean(marker, true).apply()
+                markers.add(marker)
             }
         }
         carry(READER_STEP, SettingKey.READER_SIZE_STEP, (old[READER_STEP] as? Number)?.let { SettingValue.Number(it.toDouble()) })
         carry(READER_SERIF, SettingKey.READER_SERIF, (old[READER_SERIF] as? Boolean)?.let { SettingValue.Bool(it) })
         carry(READER_THEME, SettingKey.READER_THEME, (old[READER_THEME] as? String)?.let { SettingValue.Text(it) })
+        if (markers.isNotEmpty()) scope.launch {
+            if (runCatching { persist() }.isFailure) return@launch
+            val editor = preferences.edit()
+            for (marker in markers) editor.putBoolean(marker, true)
+            editor.apply()
+        }
     }
 
-    private val summariesState = MutableStateFlow(store.flag(SettingKey.PAGE_SUMMARIES))
+    private val summariesState = MutableStateFlow(pendingSummary ?: store.flag(SettingKey.PAGE_SUMMARIES))
     val summariesOn: StateFlow<Boolean> = summariesState.asStateFlow()
 
     private val writerState = MutableStateFlow(SummaryWriterChoice.of(preferences.getString(WRITER, null)))
@@ -102,7 +126,7 @@ class ReadingChoices(private val store: CoreStore, private val preferences: Shar
     }
 
     private fun refresh() {
-        val enabled = store.flag(SettingKey.PAGE_SUMMARIES)
+        val enabled = pendingSummary ?: store.flag(SettingKey.PAGE_SUMMARIES)
         if (summariesState.value != enabled) {
             revision++
             summariesState.value = enabled
@@ -112,9 +136,27 @@ class ReadingChoices(private val store: CoreStore, private val preferences: Shar
 
     fun turnSummaries(on: Boolean) {
         if (summariesState.value == on) return
-        preferences.edit().remove(SUMMARIES).apply()
-        store.setFlag(SettingKey.PAGE_SUMMARIES, on)
+        val save = ++summarySave
+        pendingSummary = on
         refresh()
+        scope.launch {
+            withContext(summaryWrites) {
+                if (save == summarySave) preferences.edit().putBoolean(PENDING, on).remove(SUMMARIES).commit()
+            }
+            if (save != summarySave) return@launch
+            saveSummaries(on, save)
+            refresh()
+        }
+    }
+
+    private fun saveSummaries(on: Boolean, save: Long) {
+        if (!store.trySet(SettingKey.PAGE_SUMMARIES, SettingValue.Bool(on))) return
+        pendingSummary = null
+        scope.launch {
+            if (runCatching { persist() }.isSuccess && save == summarySave) {
+                preferences.edit().remove(PENDING).apply()
+            }
+        }
     }
 
     fun chooseWriter(choice: SummaryWriterChoice) {
@@ -152,6 +194,7 @@ class ReadingChoices(private val store: CoreStore, private val preferences: Shar
     companion object {
         const val FILE = "ardia-page-summary"
         const val SUMMARIES = "enabled"
+        private const val PENDING = "enabled.pending"
         const val WRITER = "provider"
         const val READER_STEP = "readerStep"
         const val READER_SERIF = "readerSerif"

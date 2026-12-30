@@ -19,7 +19,10 @@ nonisolated enum SettingsBridge {
     settings.all().filter { !$0.isExplicit }.compactMap { SettingsKey(rawValue: $0.name) }.filter(phoneDefaults.contains)
   }
 
-  static func carryReaderPreferences(_ settings: MobileSettings, defaults: UserDefaults) {
+  @MainActor static func carryReaderPreferences(
+    _ settings: MobileSettings, defaults: UserDefaults, persist: @Sendable (MobileSettings) async throws -> Void = persistReaderPreferences
+  ) async {
+    var markers: [String] = []
     for entry in settings.all() {
       let name: String
       let value: SettingValue
@@ -43,9 +46,15 @@ nonisolated enum SettingsBridge {
         defaults.removeObject(forKey: name)
         defaults.removeObject(forKey: marker)
       } else if (try? settings.set(key: entry.key, value: value)) != nil {
-        defaults.set(true, forKey: marker)
+        markers.append(marker)
       }
     }
+    guard !markers.isEmpty, (try? await persist(settings)) != nil else { return }
+    for marker in markers { defaults.set(true, forKey: marker) }
+  }
+
+  @concurrent private static func persistReaderPreferences(_ settings: MobileSettings) async throws {
+    try settings.persistWaiting()
   }
 
   static func appValue(_ value: SettingValue, for key: SettingsKey) -> SettingsValue {

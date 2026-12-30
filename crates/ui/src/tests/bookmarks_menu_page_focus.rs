@@ -124,28 +124,19 @@ fn assert_page_asked_once(
 }
 
 #[gpui::test]
-fn a_bookmarks_bar_menu_keeps_the_keyboard_until_escape_hands_it_to_the_page(
-    cx: &mut TestAppContext,
-) {
-    for order in ORDERS {
-        let (browser, page, _) = viewless_page_under_a_bar(cx);
-        let before = open_and_hold(&browser, cx, BOOKMARK, MouseButton::Right, MENU, order);
-        browser.keys(cx, "escape");
-        assert!(browser.bounds(cx, MENU).is_none());
-        assert_page_asked_once(&browser, cx, before, &page, &format!("escape, {order:?}"));
-    }
-}
-
-#[gpui::test]
-fn a_click_elsewhere_closes_the_bookmarks_bar_menu_and_hands_the_page_the_keyboard(
-    cx: &mut TestAppContext,
-) {
-    for order in ORDERS {
-        let (browser, page, _) = viewless_page_under_a_bar(cx);
-        let before = open_and_hold(&browser, cx, BOOKMARK, MouseButton::Right, MENU, order);
-        browser.click(cx, "sidebar-empty");
-        assert!(browser.bounds(cx, MENU).is_none());
-        assert_page_asked_once(&browser, cx, before, &page, &format!("click, {order:?}"));
+fn a_bookmarks_bar_menu_keeps_the_keyboard_until_dismissed(cx: &mut TestAppContext) {
+    for (label, by_click) in [("escape", false), ("click", true)] {
+        for order in ORDERS {
+            let (browser, page, _) = viewless_page_under_a_bar(cx);
+            let before = open_and_hold(&browser, cx, BOOKMARK, MouseButton::Right, MENU, order);
+            if by_click {
+                browser.click(cx, "sidebar-empty");
+            } else {
+                browser.keys(cx, "escape");
+            }
+            assert!(browser.bounds(cx, MENU).is_none());
+            assert_page_asked_once(&browser, cx, before, &page, &format!("{label}, {order:?}"));
+        }
     }
 }
 

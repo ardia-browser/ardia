@@ -147,40 +147,23 @@ fn assert_field_list_clips_below_the_header(
 }
 
 #[gpui::test]
-fn a_minimal_field_sidebar_clips_scrolled_rows_below_its_header(cx: &mut TestAppContext) {
-    for (placement, side, appearance) in [
-        (Placement::Docked, "left", "light"),
-        (Placement::Docked, "right", "dark"),
-        (Placement::Floating, "left", "dark"),
-        (Placement::Floating, "right", "light"),
-    ] {
-        assert_field_list_clips_below_the_header(
-            cx,
+fn a_sidebar_with_a_hidden_field_clips_scrolled_rows_below_its_header(cx: &mut TestAppContext) {
+    for (hidden, placement, side, appearance) in [
+        (FieldHidden::Minimalism, Placement::Docked, "left", "light"),
+        (FieldHidden::Minimalism, Placement::Docked, "right", "dark"),
+        (FieldHidden::Minimalism, Placement::Floating, "left", "dark"),
+        (
             FieldHidden::Minimalism,
-            placement,
-            side,
-            appearance,
-        );
-    }
-}
-
-#[gpui::test]
-fn a_sidebar_whose_theme_hides_the_field_clips_scrolled_rows_below_its_header(
-    cx: &mut TestAppContext,
-) {
-    for (placement, side, appearance) in [
-        (Placement::Docked, "left", "dark"),
-        (Placement::Docked, "right", "light"),
-        (Placement::Floating, "left", "light"),
-        (Placement::Floating, "right", "dark"),
+            Placement::Floating,
+            "right",
+            "light",
+        ),
+        (FieldHidden::Theme, Placement::Docked, "left", "dark"),
+        (FieldHidden::Theme, Placement::Docked, "right", "light"),
+        (FieldHidden::Theme, Placement::Floating, "left", "light"),
+        (FieldHidden::Theme, Placement::Floating, "right", "dark"),
     ] {
-        assert_field_list_clips_below_the_header(
-            cx,
-            FieldHidden::Theme,
-            placement,
-            side,
-            appearance,
-        );
+        assert_field_list_clips_below_the_header(cx, hidden, placement, side, appearance);
     }
 }
 

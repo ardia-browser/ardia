@@ -438,37 +438,39 @@ fn a_remote_provider_asks_once_typing_pauses_and_never_for_text_typed_past(
 }
 
 #[gpui::test]
-fn scoped_keyword_hook_queries_with_empty_text_on_space(cx: &mut TestAppContext) {
-    let browser = Browser::open_with(cx, |host| {
-        host.set_hook_providers(vec![hook("Notes", Some("nt"), false)])
-    });
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "nt");
-    browser.typed(cx, " ");
-    let scoped = browser.view(cx, |view| view.panel.scope.as_ref().map(|s| s.kind));
-    assert_eq!(scoped, Some(ScopeKind::Provider));
-    let ask = ask_for(browser.host.take_hook_asks(), "");
-    let _ = ask.answer.send(vec![row("recent-note")]);
-    cx.run_until_parked();
-    let titles = browser.view(cx, |view| provider_titles(&view.panel.result.items));
-    assert_eq!(titles, vec!["recent-note".to_owned()]);
+fn scoped_keyword_hook_queries_with_empty_text_on_space_or_tab(cx: &mut TestAppContext) {
+    for (use_tab, title) in [(false, "recent-note"), (true, "tab-note")] {
+        let browser = Browser::open_with(cx, |host| {
+            host.set_hook_providers(vec![hook("Notes", Some("nt"), false)])
+        });
+        browser.keys(cx, "cmd-l");
+        browser.typed(cx, "nt");
+        if use_tab {
+            browser.keys(cx, "tab");
+        } else {
+            browser.typed(cx, " ");
+        }
+        let scoped = browser.view(cx, |view| view.panel.scope.as_ref().map(|s| s.kind));
+        assert_eq!(scoped, Some(ScopeKind::Provider));
+        let ask = ask_for(browser.host.take_hook_asks(), "");
+        let _ = ask.answer.send(vec![row(title)]);
+        cx.run_until_parked();
+        assert_eq!(
+            browser.view(cx, |view| provider_titles(&view.panel.result.items)),
+            vec![title.to_owned()]
+        );
+    }
 }
 
-#[gpui::test]
-fn scoped_keyword_hook_queries_with_empty_text_on_tab(cx: &mut TestAppContext) {
-    let browser = Browser::open_with(cx, |host| {
-        host.set_hook_providers(vec![hook("Notes", Some("nt"), false)])
-    });
+fn bar_rows(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
+    browser.view(cx, |view| engine_rows(&view.panel.result.items))
+}
+
+fn open_bar(cx: &mut TestAppContext, typed: &str) -> Browser {
+    let browser = Browser::open(cx);
     browser.keys(cx, "cmd-l");
-    browser.typed(cx, "nt");
-    browser.keys(cx, "tab");
-    let scoped = browser.view(cx, |view| view.panel.scope.as_ref().map(|s| s.kind));
-    assert_eq!(scoped, Some(ScopeKind::Provider));
-    let ask = ask_for(browser.host.take_hook_asks(), "");
-    let _ = ask.answer.send(vec![row("tab-note")]);
-    cx.run_until_parked();
-    let titles = browser.view(cx, |view| provider_titles(&view.panel.result.items));
-    assert_eq!(titles, vec!["tab-note".to_owned()]);
+    browser.typed(cx, typed);
+    browser
 }
 
 fn engine_rows(items: &[Suggestion]) -> Vec<String> {
@@ -547,97 +549,56 @@ fn typing_a_word_asks_the_engine_once_and_the_next_letter_drops_the_request_on_i
 
 #[gpui::test]
 fn engine_suggestions_stay_while_the_next_reply_is_on_its_way(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "githu");
+    let browser = open_bar(cx, "githu");
     answer_engine(
         &browser,
         cx,
         r#"["githu",["github desktop","github copilot"]]"#,
     );
-    assert_eq!(rows(cx), ["github desktop", "github copilot"]);
+    assert_eq!(bar_rows(&browser, cx), ["github desktop", "github copilot"]);
     browser.typed(cx, "b");
-    assert_eq!(
-        rows(cx),
-        ["github desktop", "github copilot"],
-        "a typed letter keeps the rows until the engine answers"
-    );
+    assert_eq!(bar_rows(&browser, cx), ["github desktop", "github copilot"]);
     answer_engine(&browser, cx, r#"["github",["github status"]]"#);
-    assert_eq!(rows(cx), ["github status"]);
+    assert_eq!(bar_rows(&browser, cx), ["github status"]);
     browser.keys(cx, "backspace");
-    assert_eq!(
-        rows(cx),
-        ["github status"],
-        "a deleted letter keeps them too"
-    );
+    assert_eq!(bar_rows(&browser, cx), ["github status"]);
 }
 
 #[gpui::test]
 fn engine_suggestions_go_when_no_new_reply_is_coming(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "http");
-    answer_engine(&browser, cx, r#"["http",["http cat"]]"#);
-    assert_eq!(rows(cx), ["http cat"]);
-    browser.typed(cx, "s://");
-    assert!(
-        rows(cx).is_empty(),
-        "an address asks no engine, so the old rows go"
-    );
+    for (hover, suffix) in [(false, "s://"), (true, "s://example.com")] {
+        let browser = open_bar(cx, "http");
+        answer_engine(&browser, cx, r#"["http",["http cat"]]"#);
+        assert_eq!(bar_rows(&browser, cx), ["http cat"]);
+        if hover {
+            hover_rows(&browser, cx, true);
+        }
+        browser.typed(cx, suffix);
+        assert!(bar_rows(&browser, cx).is_empty(), "hover={hover}");
+        if hover {
+            assert!(!browser.view(cx, |view| view.panel.rows_held()));
+        }
+    }
 }
 
 #[gpui::test]
-fn engine_suggestions_go_on_an_address_edit_while_the_pointer_is_over_the_list(
-    cx: &mut TestAppContext,
-) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "http");
-    answer_engine(&browser, cx, r#"["http",["http cat"]]"#);
-    assert_eq!(rows(cx), ["http cat"]);
-    hover_rows(&browser, cx, true);
-    browser.typed(cx, "s://example.com");
-    assert!(
-        rows(cx).is_empty(),
-        "the pointer over the list never keeps an old query's rows for an address"
-    );
-    assert!(!browser.view(cx, |view| view.panel.rows_held()));
-}
-
-#[gpui::test]
-fn an_older_engine_reply_never_overwrites_a_newer_one(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "cat");
-    let first = last_engine_ask(&browser, cx);
-    browser.keys(cx, "backspace backspace backspace");
-    browser.typed(cx, "cat");
-    let second = last_engine_ask(&browser, cx);
-    reply(cx, second, Some(r#"["cat",["cat second"]]"#));
-    assert_eq!(rows(cx), ["cat second"]);
-    reply(cx, first, Some(r#"["cat",["cat first"]]"#));
-    assert_eq!(
-        rows(cx),
-        ["cat second"],
-        "the first request answered last is stale"
-    );
+fn an_older_engine_reply_never_overwrites_or_clears_newer_rows(cx: &mut TestAppContext) {
+    for stale in [Some(r#"["cat",["cat first"]]"#), None] {
+        let browser = open_bar(cx, "cat");
+        let first = last_engine_ask(&browser, cx);
+        browser.keys(cx, "backspace backspace backspace");
+        browser.typed(cx, "cat");
+        let second = last_engine_ask(&browser, cx);
+        reply(cx, second, Some(r#"["cat",["cat second"]]"#));
+        assert_eq!(bar_rows(&browser, cx), ["cat second"]);
+        reply(cx, first, stale);
+        assert_eq!(bar_rows(&browser, cx), ["cat second"], "stale={stale:?}");
+    }
 }
 
 #[gpui::test]
 fn an_engine_reply_from_before_the_bar_reopened_is_ignored(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "cat");
+    let browser = open_bar(cx, "cat");
     let before_close = last_engine_ask(&browser, cx);
     browser.keys(cx, "escape");
     assert!(!browser.view(cx, |view| view.panel.is_open()));
@@ -645,103 +606,48 @@ fn an_engine_reply_from_before_the_bar_reopened_is_ignored(cx: &mut TestAppConte
     browser.typed(cx, "cat");
     let after_reopen = last_engine_ask(&browser, cx);
     reply(cx, before_close, Some(r#"["cat",["cat before close"]]"#));
-    assert!(
-        rows(cx).is_empty(),
-        "a reply asked before the bar closed is stale"
-    );
+    assert!(bar_rows(&browser, cx).is_empty());
     reply(cx, after_reopen, Some(r#"["cat",["cat after reopen"]]"#));
-    assert_eq!(rows(cx), ["cat after reopen"]);
+    assert_eq!(bar_rows(&browser, cx), ["cat after reopen"]);
 }
 
 #[gpui::test]
-fn engine_suggestions_go_when_the_latest_reply_fails(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "githu");
+fn engine_suggestions_go_when_the_latest_reply_fails_or_is_empty(cx: &mut TestAppContext) {
+    let browser = open_bar(cx, "githu");
     answer_engine(&browser, cx, r#"["githu",["github desktop"]]"#);
-    assert_eq!(rows(cx), ["github desktop"]);
+    assert_eq!(bar_rows(&browser, cx), ["github desktop"]);
     browser.typed(cx, "b");
     let ask = last_engine_ask(&browser, cx);
     reply(cx, ask, None);
-    assert!(
-        rows(cx).is_empty(),
-        "an empty reply clears the old query's rows"
-    );
+    assert!(bar_rows(&browser, cx).is_empty());
     browser.keys(cx, "backspace");
     answer_engine(&browser, cx, r#"["githu",["github desktop"]]"#);
-    assert_eq!(rows(cx), ["github desktop"]);
     hover_rows(&browser, cx, true);
     browser.typed(cx, "b");
     drop(last_engine_ask(&browser, cx));
     cx.run_until_parked();
-    assert!(
-        rows(cx).is_empty(),
-        "a failed reply clears them too, even under the pointer"
-    );
-}
+    assert!(bar_rows(&browser, cx).is_empty());
 
-#[gpui::test]
-fn engine_suggestions_go_when_the_latest_reply_has_none_even_under_the_pointer(
-    cx: &mut TestAppContext,
-) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "githu");
+    let browser = open_bar(cx, "githu");
     answer_engine(&browser, cx, r#"["githu",["github desktop"]]"#);
-    assert_eq!(rows(cx), ["github desktop"]);
     hover_rows(&browser, cx, true);
     browser.typed(cx, "b");
     answer_engine(&browser, cx, r#"["github",[]]"#);
-    assert!(
-        rows(cx).is_empty(),
-        "a reply with no suggestions clears the old query's rows"
-    );
+    assert!(bar_rows(&browser, cx).is_empty());
     assert!(!browser.view(cx, |view| view.panel.rows_held()));
 }
 
 #[gpui::test]
-fn an_older_failed_reply_never_clears_newer_rows(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "cat");
-    let first = last_engine_ask(&browser, cx);
-    browser.keys(cx, "backspace backspace backspace");
-    browser.typed(cx, "cat");
-    let second = last_engine_ask(&browser, cx);
-    reply(cx, second, Some(r#"["cat",["cat second"]]"#));
-    assert_eq!(rows(cx), ["cat second"]);
-    reply(cx, first, None);
-    assert_eq!(
-        rows(cx),
-        ["cat second"],
-        "a stale failed reply changes nothing"
-    );
-}
-
-#[gpui::test]
 fn engine_suggestions_never_come_back_after_an_unrelated_edit(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let rows =
-        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
-    browser.keys(cx, "cmd-l");
-    browser.typed(cx, "cat");
+    let browser = open_bar(cx, "cat");
     answer_engine(&browser, cx, r#"["cat",["cat food"]]"#);
-    assert_eq!(rows(cx), ["cat food"]);
+    assert_eq!(bar_rows(&browser, cx), ["cat food"]);
     browser.keys(cx, "backspace");
-    assert_eq!(rows(cx), ["cat food"], "a deleted letter keeps them");
+    assert_eq!(bar_rows(&browser, cx), ["cat food"]);
     browser.typed(cx, "r");
-    assert!(rows(cx).is_empty(), "car is unrelated to cat");
+    assert!(bar_rows(&browser, cx).is_empty());
     browser.keys(cx, "backspace");
-    assert!(
-        rows(cx).is_empty(),
-        "going back to ca never brings the cat rows back"
-    );
+    assert!(bar_rows(&browser, cx).is_empty());
 }
 
 #[gpui::test]

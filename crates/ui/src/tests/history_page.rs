@@ -805,26 +805,32 @@ fn escape_in_the_search_field_clears_the_checked_rows(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn escape_closes_the_close_prompt_before_clearing_checked_rows(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let urls = six_pages(&browser, cx);
-    hover(&browser, cx, "history-link-1");
-    browser.click(cx, "history-check-1");
-    browser.click_with(cx, "history-check-2", Modifiers::shift());
-    browser.update(cx, |view, _, cx| {
-        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
-        cx.notify();
-    });
-    browser.redraw(cx);
-    browser.keys(cx, "escape");
-    assert!(
-        !browser.view(cx, |view| view.confirm_close.is_some()),
-        "the first Escape closes the prompt"
-    );
-    assert!(
-        browser.bounds(cx, "history-delete-selection").is_some(),
-        "the checked rows stay checked"
-    );
-    assert_eq!(delete_selected(&browser, cx), pages(&[1, 2], &urls));
+    for in_search in [false, true] {
+        let browser = Browser::open(cx);
+        let urls = six_pages(&browser, cx);
+        hover(&browser, cx, "history-link-1");
+        browser.click(cx, "history-check-1");
+        browser.click_with(cx, "history-check-2", Modifiers::shift());
+        if in_search {
+            browser.open_history_by_keyboard(cx);
+            browser.redraw(cx);
+        }
+        browser.update(cx, |view, _, cx| {
+            view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
+            cx.notify();
+        });
+        browser.redraw(cx);
+        browser.keys(cx, "escape");
+        assert!(
+            !browser.view(cx, |view| view.confirm_close.is_some()),
+            "in_search={in_search}"
+        );
+        assert!(
+            browser.bounds(cx, "history-delete-selection").is_some(),
+            "in_search={in_search}"
+        );
+        assert_eq!(delete_selected(&browser, cx), pages(&[1, 2], &urls));
+    }
 }
 
 #[gpui::test]
@@ -863,32 +869,6 @@ fn a_keyboard_toggle_keeps_focus_on_the_checkbox(cx: &mut TestAppContext) {
     let after = browser.update(cx, |_, window, cx| window.focused(cx));
     assert_eq!(after, Some(checkbox), "focus stays on the toggled checkbox");
     assert_eq!(delete_selected(&browser, cx), pages(&[1], &urls));
-}
-
-#[gpui::test]
-fn escape_in_the_search_field_closes_the_close_prompt_first(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let urls = six_pages(&browser, cx);
-    hover(&browser, cx, "history-link-1");
-    browser.click(cx, "history-check-1");
-    browser.click_with(cx, "history-check-2", Modifiers::shift());
-    browser.open_history_by_keyboard(cx);
-    browser.redraw(cx);
-    browser.update(cx, |view, _, cx| {
-        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
-        cx.notify();
-    });
-    browser.redraw(cx);
-    browser.keys(cx, "escape");
-    assert!(
-        !browser.view(cx, |view| view.confirm_close.is_some()),
-        "the first Escape closes the prompt"
-    );
-    assert!(
-        browser.bounds(cx, "history-delete-selection").is_some(),
-        "the checked rows stay checked"
-    );
-    assert_eq!(delete_selected(&browser, cx), pages(&[1, 2], &urls));
 }
 
 #[gpui::test]

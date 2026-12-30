@@ -108,14 +108,9 @@ fn the_selected_row_or_escape_gives_focus_back_to_the_page(cx: &mut TestAppConte
     );
 }
 
-#[gpui::test]
-fn a_double_click_rename_takes_the_typing(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let tab = browser.new_tab(cx, "https://rename.test/page");
-    browser.redraw(cx);
-    browser.settle_rows(cx);
+fn double_click_row(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     cx.executor().advance_clock(CLICK_REACH);
-    let row = browser.drawn(cx, row_selector(&tab));
+    let row = browser.drawn(cx, row_selector(tab));
     let mut visual = browser.visual(cx);
     for click_count in 1..=2 {
         visual.simulate_event(gpui::MouseDownEvent {
@@ -133,58 +128,34 @@ fn a_double_click_rename_takes_the_typing(cx: &mut TestAppContext) {
         });
         visual.run_until_parked();
     }
-    browser.typed(cx, "Reading");
-    browser.keys(cx, "enter");
-    let title = browser
-        .state()
-        .tab(tab.as_str())
-        .and_then(|t| t.custom_title.clone());
-    assert_eq!(
-        title.as_deref(),
-        Some("Reading"),
-        "the rename field keeps the keys after the press that opened it"
-    );
 }
 
 #[gpui::test]
-fn a_press_away_from_a_rename_commits_it(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let tab = browser.new_tab(cx, "https://rename.test/away");
-    browser.redraw(cx);
-    browser.settle_rows(cx);
-    cx.executor().advance_clock(CLICK_REACH);
-    let row = browser.drawn(cx, row_selector(&tab));
-    let mut visual = browser.visual(cx);
-    for click_count in 1..=2 {
-        visual.simulate_event(gpui::MouseDownEvent {
-            button: MouseButton::Left,
-            position: row.center(),
-            modifiers: Modifiers::none(),
-            click_count,
-            first_mouse: false,
-        });
-        visual.simulate_event(gpui::MouseUpEvent {
-            button: MouseButton::Left,
-            position: row.center(),
-            modifiers: Modifiers::none(),
-            click_count,
-        });
-        visual.run_until_parked();
+fn a_double_click_rename_takes_typing_and_commits_on_enter_or_press_away(cx: &mut TestAppContext) {
+    for (url, typed, press_away) in [
+        ("https://rename.test/page", "Reading", false),
+        ("https://rename.test/away", "Away", true),
+    ] {
+        let browser = Browser::open(cx);
+        let tab = browser.new_tab(cx, url);
+        browser.redraw(cx);
+        browser.settle_rows(cx);
+        double_click_row(&browser, cx, &tab);
+        browser.typed(cx, typed);
+        if press_away {
+            frames(&browser, cx, 2);
+            press(&browser, cx, "sidebar-empty", 12.0, MouseButton::Middle);
+            frames(&browser, cx, 2);
+            assert!(browser.bounds(cx, "rename-input").is_none());
+        } else {
+            browser.keys(cx, "enter");
+        }
+        let title = browser
+            .state()
+            .tab(tab.as_str())
+            .and_then(|t| t.custom_title.clone());
+        assert_eq!(title.as_deref(), Some(typed), "{url}");
     }
-    browser.typed(cx, "Away");
-    frames(&browser, cx, 2);
-    press(&browser, cx, "sidebar-empty", 12.0, MouseButton::Middle);
-    frames(&browser, cx, 2);
-    let title = browser
-        .state()
-        .tab(tab.as_str())
-        .and_then(|t| t.custom_title.clone());
-    assert_eq!(
-        title.as_deref(),
-        Some("Away"),
-        "a press outside the rename field commits it, as the old OutsidePressArea did"
-    );
-    assert!(browser.bounds(cx, "rename-input").is_none());
 }
 
 #[gpui::test]

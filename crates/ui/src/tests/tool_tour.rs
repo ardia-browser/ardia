@@ -124,41 +124,42 @@ fn on_a_site_the_command_bar_and_split_stops_are_left_out_like_the_old_tour(
 }
 
 #[gpui::test]
-fn horizontal_tabs_leave_out_the_sidebar_stops(cx: &mut TestAppContext) {
-    let (_clock, browser) = open(cx);
-    new_tab_page(&browser, cx);
-    settings(&browser, cx, SettingsPatch::new().set("tabLayout", "top"));
-    assert_eq!(take_tour(&browser, cx), ["commandBar", "split", "done"]);
-    end(&browser, cx);
-}
-
-#[gpui::test]
-fn a_floating_sidebar_leaves_out_the_tabs_stop_even_while_it_peeks(cx: &mut TestAppContext) {
-    let (_clock, browser) = open(cx);
-    new_tab_page(&browser, cx);
-    settings(&browser, cx, SettingsPatch::new().set("autoHideTabs", true));
-    browser.open_peek_fully(cx);
-    assert_eq!(
-        take_tour(&browser, cx),
-        ["commandBar", "sidebar", "split", "done"]
-    );
-    end(&browser, cx);
-}
-
-#[gpui::test]
-fn the_address_bar_in_the_sidebar_leaves_out_the_sidebar_button_stop(cx: &mut TestAppContext) {
-    let (_clock, browser) = open(cx);
-    new_tab_page(&browser, cx);
-    settings(
-        &browser,
-        cx,
-        SettingsPatch::new().set("addressBar", "sidebar"),
-    );
-    assert_eq!(
-        take_tour(&browser, cx),
-        ["commandBar", "tabs", "split", "done"]
-    );
-    end(&browser, cx);
+fn tour_stops_follow_layout_settings(cx: &mut TestAppContext) {
+    for (key, value, peek, want) in [
+        (
+            "tabLayout",
+            serde_json::json!("top"),
+            false,
+            &["commandBar", "split", "done"][..],
+        ),
+        (
+            "autoHideTabs",
+            serde_json::json!(true),
+            true,
+            &["commandBar", "sidebar", "split", "done"][..],
+        ),
+        (
+            "addressBar",
+            serde_json::json!("sidebar"),
+            false,
+            &["commandBar", "tabs", "split", "done"][..],
+        ),
+        (
+            "minimalismMode",
+            serde_json::json!(true),
+            false,
+            &["tabs", "done"][..],
+        ),
+    ] {
+        let (_clock, browser) = open(cx);
+        new_tab_page(&browser, cx);
+        settings(&browser, cx, SettingsPatch::new().set(key, value));
+        if peek {
+            browser.open_peek_fully(cx);
+        }
+        assert_eq!(take_tour(&browser, cx), want, "{key}");
+        end(&browser, cx);
+    }
 }
 
 #[gpui::test]
@@ -246,27 +247,7 @@ fn skip_and_back_work_like_the_old_coach_mark(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn tours_are_counted_when_started_finished_and_skipped(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("ardia-ui-tool-tour-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(
-        dir.join("telemetry.json"),
-        serde_json::json!({"version": 2, "sharing": true, "installId": "11111111-2222-4333-8444-555555555557", "decidedAt": 1, "askDoneAt": 1, "epoch": "tool-tour-on"}).to_string(),
-    )
-    .expect("doc");
-    let _telemetry = telemetry::scope::isolated();
-    let _ = telemetry::client::start(telemetry::Config {
-        data_dir: dir.clone(),
-        info: telemetry::AppInfo {
-            isolated: true,
-            ..telemetry::AppInfo::default()
-        },
-        url: None,
-        poster: None,
-        continuing: true,
-        launch_props: serde_json::Map::new(),
-    });
-    let on = telemetry::consent_now();
-    assert!(on.is_some(), "sharing is on for this test");
+    let t = super::support::start_telemetry("tool-tour-on", "11111111-2222-4333-8444-555555555557");
     let (_clock, browser) = open(cx);
     let stops = take_tour(&browser, cx);
     for _ in 0..stops.len() {
@@ -277,26 +258,13 @@ fn tours_are_counted_when_started_finished_and_skipped(cx: &mut TestAppContext) 
     take_tour(&browser, cx);
     browser.click(cx, "tour-skip");
     cx.update(tour::skip);
-    let fields = telemetry::counts::take(on.as_ref());
+    let fields = telemetry::counts::take(t.on.as_ref());
     telemetry::client::stop();
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&t.dir);
     let field = |name: &str| fields.get(name).and_then(|v| v.as_u64()).unwrap_or(0);
     assert_eq!(field("tool_tours_started_from_command"), 2, "{fields:?}");
     assert_eq!(field("tool_tours_finished"), 1, "{fields:?}");
     assert_eq!(field("tool_tours_skipped"), 1, "{fields:?}");
-}
-
-#[gpui::test]
-fn a_minimalism_blank_tab_is_an_empty_card_with_no_new_tab_stops(cx: &mut TestAppContext) {
-    let (_clock, browser) = open(cx);
-    new_tab_page(&browser, cx);
-    settings(
-        &browser,
-        cx,
-        SettingsPatch::new().set("minimalismMode", true),
-    );
-    assert_eq!(take_tour(&browser, cx), ["tabs", "done"]);
-    end(&browser, cx);
 }
 
 #[gpui::test]

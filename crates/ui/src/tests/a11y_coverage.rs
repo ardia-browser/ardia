@@ -102,750 +102,120 @@ const fn old(file: &'static str, expr: &'static str, scene: Scene, role: Role, s
 use Said::{Ending, Exactly, Starting};
 use Scene as S;
 
-const OLD: &[Old] = &[
-    old(
-        "bookmarks/BarItem.tsx",
-        "{title || tooltip}",
-        S::Bookmarks,
-        Role::Button,
-        Exactly("Alpha"),
-    ),
-    old(
-        "bookmarks/FolderMenu.tsx",
-        "{node.title || (node.kind === \"url\" ? node.url : \"\")}",
-        S::BookmarksFolder,
-        Role::MenuItem,
-        Exactly("Inside"),
-    ),
-    old(
-        "iconPicker/IconGrid.tsx",
-        "{label}",
-        S::IconPicker,
-        Role::Button,
-        Exactly("grinning face"),
-    ),
-    old(
-        "littleArdia/SmallChrome.tsx",
-        "{label}",
-        S::Peek,
-        Role::Group,
-        Exactly("Peek: peek.example"),
-    ),
-    old(
-        "media/SharePicker.tsx",
-        "{card.title}",
-        S::SharePicker,
-        Role::RadioButton,
-        Exactly("Entire Screen"),
-    ),
-    old(
-        "media/SidebarPlayer.tsx",
-        "\"Live\"",
-        S::PlayerLive,
-        Role::Group,
-        Exactly("Live"),
-    ),
-    old(
-        "media/SidebarPlayer.tsx",
-        "{`${left} left`}",
-        S::Player,
-        Role::Button,
-        Ending(" left"),
-    ),
-    old(
-        "ntp/CheckInBanner.tsx",
-        "{`${CHECK_IN_COPY.title} ${CHECK_IN_COPY.action}`}",
-        S::NtpExtras,
-        Role::Button,
-        Exactly("How are you liking Ardia? Leave us feedback"),
-    ),
-    old(
-        "ntp/Personalize.tsx",
-        "\"Close Personalize\"",
-        S::NtpPersonalize,
-        Role::Button,
-        Exactly("Close Personalize"),
-    ),
-    old(
-        "ntp/Personalize.tsx",
-        "\"Personalize\"",
-        S::Ntp,
-        Role::Button,
-        Exactly("Personalize"),
-    ),
-    old(
-        "ntp/Postcard.tsx",
-        "\"What's new in Ardia\"",
-        S::NtpExtras,
-        Role::Button,
-        Exactly("What's new in Ardia"),
-    ),
-    old(
-        "ntp/Postcard.tsx",
-        "{text}",
-        S::NtpExtras,
-        Role::Button,
-        Exactly("Latest Release Notes"),
-    ),
-    old(
-        "omnibox/GoButton.tsx",
-        "{label}",
-        S::Ntp,
-        Role::Button,
-        Exactly("Go"),
-    ),
-    old(
-        "onboarding/Personalize.tsx",
-        "\"Tab layout\"",
-        S::NtpPersonalize,
-        Role::RadioGroup,
-        Exactly("Tab layout"),
-    ),
-    old(
-        "peek/PeekMark.tsx",
-        "\"Has a Peek open\"",
-        S::Peek,
-        Role::Group,
-        Exactly("Has a Peek open"),
-    ),
-    old(
-        "peek/PeekOverlay.tsx",
-        "\"Close Peek\"",
-        S::Peek,
-        Role::Button,
-        Exactly("Close Peek"),
-    ),
-    old(
-        "report/AttachedRow.tsx",
-        "{`Attached: ${summary}. Preview`}",
-        S::Report,
-        Role::Button,
-        Starting("Attached: "),
-    ),
-    old(
-        "report/ReportSheet.tsx",
-        "{`${counter.count} of ${counter.max} characters`}",
-        S::Report,
-        Role::Label,
-        Exactly("0 of 67 characters"),
-    ),
-    old(
-        "settings/Form.tsx",
-        "{setting(anchor).title}",
-        S::ToolbarSettings,
-        Role::Switch,
-        Exactly("Show full address"),
-    ),
-    old(
-        "settings/PictureChoice.tsx",
-        "{accessibilityLabel ?? title}",
-        S::Tabs,
-        Role::RadioButton,
-        Exactly("Vertical sidebar"),
-    ),
-    old(
-        "settings/ShortcutField.tsx",
-        "{text ? `Shortcut ${text}` : \"No shortcut\"}",
-        S::Shortcuts,
-        Role::Button,
-        Exactly("New Tab, Shortcut ⌘T"),
-    ),
-    old(
-        "settings/ThemeControls.tsx",
-        "\"Direction\"",
-        S::Profiles,
-        Role::Slider,
-        Exactly("Direction"),
-    ),
-    old(
-        "settings/ThemeEditor.tsx",
-        "\"Theme color\"",
-        S::Profiles,
-        Role::RadioGroup,
-        Exactly("Theme color"),
-    ),
-    old(
-        "settings/ThemeEditor.tsx",
-        "{name}",
-        S::Profiles,
-        Role::RadioButton,
-        Exactly("Plum"),
-    ),
-    old(
-        "settings/panes/Advanced.tsx",
-        "\"Let programs control Ardia\"",
-        S::Advanced,
-        Role::Switch,
-        Exactly("Let programs control Ardia"),
-    ),
-    old(
-        "settings/panes/Appearance.tsx",
-        "\"Higher contrast sidebar text\"",
-        S::Appearance,
-        Role::Switch,
-        Exactly("Higher contrast sidebar text"),
-    ),
-    old(
-        "settings/panes/General.tsx",
-        "\"Separate folder for each profile\"",
-        S::General,
-        Role::Switch,
-        Exactly("Separate folder for each profile"),
-    ),
-    old(
-        "settings/panes/InterfaceSize.tsx",
-        "\"Interface size\"",
-        S::Appearance,
-        Role::Button,
-        Exactly("Interface size"),
-    ),
-    old(
-        "settings/panes/PreloadPagesRow.tsx",
-        "{setting(\"profiles.preloadPages\").title}",
-        S::Profiles,
-        Role::Switch,
-        Exactly("Preload pages"),
-    ),
-    old(
-        "settings/panes/ProfileSearch.tsx",
-        "{setting(\"profiles.searchEngine\").title}",
-        S::SearchSettings,
-        Role::Button,
-        Exactly("Search engine"),
-    ),
-    old(
-        "settings/panes/ProfileSwitcher.tsx",
-        "{profile.name}",
-        S::Profiles,
-        Role::Tab,
-        Exactly("Personal"),
-    ),
-    old(
-        "settings/panes/Profiles.tsx",
-        "{setting(\"profiles.defaultProfile\").title}",
-        S::Profiles,
-        Role::Button,
-        Exactly("Default profile"),
-    ),
-    old(
-        "settings/panes/ShareDiagnostics.tsx",
-        "{SHARING_COPY.toggle}",
-        S::General,
-        Role::Switch,
-        Exactly(crate::settings::data::SHARING_TOGGLE),
-    ),
-    old(
-        "settings/panes/SiteSettings.tsx",
-        "\"Block autoplay on every site\"",
-        S::Sites,
-        Role::Switch,
-        Exactly("Block autoplay on every site"),
-    ),
-    old(
-        "settings/panes/SiteSettings.tsx",
-        "\"Block requests to send notifications\"",
-        S::Sites,
-        Role::Switch,
-        Exactly("Block requests to send notifications"),
-    ),
-    old(
-        "settings/panes/SyncSheets.tsx",
-        "\"Recovery kit preview\"",
-        S::RecoveryKit,
-        Role::Group,
-        Exactly("Recovery kit preview"),
-    ),
-    old(
-        "settings/panes/Tabs.tsx",
-        "\"Badges\"",
-        S::Tabs,
-        Role::Switch,
-        Exactly("Unread badges"),
-    ),
-    old(
-        "settings/panes/WebKitLimitsSheet.tsx",
-        "{`${limit.label}. ${limit.detail}.`}",
-        S::WebkitLimits,
-        Role::Group,
-        Exactly("Passkeys. No passkeys or security keys."),
-    ),
-    old(
-        "sidebar/AwayTitle.tsx",
-        "{away.renamed ? `${away.page}, away from its pinned page` : `${away.pinned ?? \"Pinned tab\"}, now on ${away.page}`}",
-        S::Away,
-        Role::Group,
-        Exactly("Home Page, away from its pinned page"),
-    ),
-    old(
-        "sidebar/ClearDivider.tsx",
-        "{label}",
-        S::Away,
-        Role::Button,
-        Exactly("Collapse Pinned Tabs"),
-    ),
-    old(
-        "sidebar/ClearDivider.tsx",
-        "{label}",
-        S::Sidebar,
-        Role::Button,
-        Exactly("Clear unpinned tabs"),
-    ),
-    old(
-        "sidebar/LiveFolderBlock.tsx",
-        "{errorText(status.error.kind, status.error.source)}",
-        S::LiveFolders,
-        Role::Button,
-        Exactly("Sign back in to GitHub"),
-    ),
-    old(
-        "sidebar/LiveFolderRows.tsx",
-        "{collapsed ? \"Expand pull request stack\" : \"Collapse pull request stack\"}",
-        S::LiveFolders,
-        Role::Button,
-        Exactly("Collapse pull request stack"),
-    ),
-    old(
-        "sidebar/LiveItemRow.tsx",
-        "\"Back to Pinned URL\"",
-        S::LiveFolders,
-        Role::Button,
-        Exactly("Back to Pinned URL"),
-    ),
-    old(
-        "sidebar/RowCloseButton.tsx",
-        "{label}",
-        S::HoverCard,
-        Role::Button,
-        Starting("Close Tab"),
-    ),
-    old(
-        "sidebar/SharedFolderMark.tsx",
-        "{SPOKEN[mark]}",
-        S::SharedFolder,
-        Role::Image,
-        Exactly("Shared folder"),
-    ),
-    old(
-        "sidebar/TabCardSummary.tsx",
-        "\"Web content has been discarded\"",
-        S::HoverCard,
-        Role::Group,
-        Exactly("Web content has been discarded"),
-    ),
-    old(
-        "sidebar/TabIcon.tsx",
-        "{`Opens in ${ENGINE_NAMES[mark]}`}",
-        S::Engine,
-        Role::Group,
-        Exactly("Opens in WebKit"),
-    ),
-    old(
-        "sidebar/TabRow.tsx",
-        "\"Back to Pinned URL\"",
-        S::Away,
-        Role::Button,
-        Exactly("Back to Pinned URL"),
-    ),
-    old(
-        "sidebar/TabRow.tsx",
-        "{tooltip}",
-        S::Sidebar,
-        Role::Button,
-        Exactly("Mute Tab"),
-    ),
-    old(
-        "sidebar/TileFace.tsx",
-        "{title}",
-        S::Sidebar,
-        Role::Tab,
-        Exactly("Tile Page"),
-    ),
-    old(
-        "sidebar/TileLetters.tsx",
-        "\"Cancel\"",
-        S::TileLetters,
-        Role::Button,
-        Exactly("Cancel"),
-    ),
-    old(
-        "site/SiteControlsParts.tsx",
-        "{`${title}: ${value}`}",
-        S::SiteControls,
-        Role::Button,
-        Exactly("Camera: Allowed"),
-    ),
-    old(
-        "site/SiteControlsParts.tsx",
-        "{label ?? title}",
-        S::SiteControls,
-        Role::Button,
-        Exactly("Local Page"),
-    ),
-    old(
-        "site/SiteControlsParts.tsx",
-        "{label}",
-        S::SiteControls,
-        Role::Button,
-        Exactly("Copy Clean Link"),
-    ),
-    old(
-        "site/SiteControlsParts.tsx",
-        "{label}",
-        S::SiteControls,
-        Role::Button,
-        Exactly("Find on Page"),
-    ),
-    old(
-        "site/SiteControlsParts.tsx",
-        "{label}",
-        S::SiteControls,
-        Role::Button,
-        Exactly("More Site Controls"),
-    ),
-    old(
-        "site/SiteControlsParts.tsx",
-        "{name}",
-        S::SiteControls,
-        Role::Button,
-        Exactly("Add Extension"),
-    ),
-    old(
-        "tabstrip/StripOverflow.tsx",
-        "{`${hidden} tabs out of view`}",
-        S::Strip,
-        Role::Button,
-        Ending(" tabs out of view"),
-    ),
-    old(
-        "toolbar/DeveloperBar.tsx",
-        "\"Edit Address\"",
-        S::DeveloperBar,
-        Role::Button,
-        Exactly("Edit Address"),
-    ),
-    old(
-        "ui/Button.tsx",
-        "{tooltip}",
-        S::Sidebar,
-        Role::Button,
-        Exactly("Hide Tabs (⌘S)"),
-    ),
-    old(
-        "ui/Button.tsx",
-        "{tooltip}",
-        S::Sidebar,
-        Role::Button,
-        Exactly("Open and recently closed tabs"),
-    ),
-    old(
-        "ui/ButtonKinds.tsx",
-        "{label ?? tooltip}",
-        S::NtpPersonalize,
-        Role::Button,
-        Exactly("Dictate"),
-    ),
-    old(
-        "ui/ButtonKinds.tsx",
-        "{label ?? tooltip}",
-        S::Peek,
-        Role::Button,
-        Exactly("Open as Tab (⌘O)"),
-    ),
-    old(
-        "ui/ButtonKinds.tsx",
-        "{title}",
-        S::General,
-        Role::Button,
-        Exactly("Turn On"),
-    ),
-    old(
-        "ui/ButtonKinds.tsx",
-        "{title}",
-        S::General,
-        Role::Button,
-        Exactly("Redo Setup…"),
-    ),
-    old(
-        "ui/Switch.tsx",
-        "{accessibilityLabel}",
-        S::General,
-        Role::Switch,
-        Exactly("Ask where to save each file"),
-    ),
-    old(
-        "ui/Switch.tsx",
-        "{accessibilityLabel}",
-        S::Tabs,
-        Role::Switch,
-        Exactly("Show tab hover menu"),
-    ),
-    old(
-        "ui/Switch.tsx",
-        "{accessibilityLabel}",
-        S::Advanced,
-        Role::Switch,
-        Exactly("Zoom pages with ⌘-scroll"),
-    ),
-    old(
-        "window/ControlPill.tsx",
-        "{controlLineText(line)}",
-        S::ControlPill,
-        Role::Alert,
-        Exactly("A program is controlling Ardia"),
-    ),
-    old(
-        "window/NewTabNotice.tsx",
-        "\"New tab opened. Go to the new tab.\"",
-        S::NewTabNotice,
-        Role::Button,
-        Exactly("New tab opened. Go to the new tab."),
-    ),
-    old(
-        "ui/Field.tsx",
-        "{ accessibilityLabel, accessibilityValue",
-        S::Appearance,
-        Role::Button,
-        Exactly("Sidebar text size"),
-    ),
-    old(
-        "ui/Button.tsx",
-        "accessibilityLabel: label",
-        S::Advanced,
-        Role::Button,
-        Exactly("Open Chromium Settings"),
-    ),
-    old(
-        "onboarding/Buttons.tsx",
-        "{title}",
-        S::OnboardingButtons,
-        Role::Button,
-        Exactly("Continue"),
-    ),
-    old(
-        "onboarding/Intro.tsx",
-        "{WORDMARK}",
-        S::OnboardingIntro,
-        Role::Group,
-        Exactly("Ardia"),
-    ),
-    old(
-        "onboarding/OptionCard.tsx",
-        "{title}",
-        S::OnboardingChecks,
-        Role::CheckBox,
-        Exactly("⌘Z reopens closed tabs"),
-    ),
-    old(
-        "onboarding/OptionCard.tsx",
-        "{title}",
-        S::OnboardingChoices,
-        Role::RadioButton,
-        Exactly("Light"),
-    ),
-    old(
-        "onboarding/OptionCard.tsx",
-        "{title}",
-        S::OnboardingChoices,
-        Role::RadioButton,
-        Exactly("Framed"),
-    ),
-    old(
-        "onboarding/Parts.tsx",
-        "{title}",
-        S::OnboardingChoices,
-        Role::RadioGroup,
-        Exactly("Peek a link with"),
-    ),
-    old(
-        "onboarding/Parts.tsx",
-        "{title}",
-        S::OnboardingChoices,
-        Role::RadioButton,
-        Exactly("⌥-click"),
-    ),
-    old(
-        "onboarding/Parts.tsx",
-        "{title}",
-        S::OnboardingChoices,
-        Role::CheckBox,
-        Exactly("Gmail"),
-    ),
-    old(
-        "onboarding/PrivacyStep.tsx",
-        "\"Search engine\"",
-        S::OnboardingChoices,
-        Role::RadioGroup,
-        Exactly("Search engine"),
-    ),
-    old(
-        "onboarding/SetupCodeStep.tsx",
-        "\"Setup code\"",
-        S::OnboardingSetupCode,
-        Role::TextInput,
-        Exactly("Setup code"),
-    ),
-    old(
-        "media/SharePicker.tsx",
-        "\"Open System Settings\"",
-        S::SharePermission,
-        Role::Button,
-        Exactly("Open System Settings"),
-    ),
-    old(
-        "ntp/Postcard.tsx",
-        "\"Close release notes\"",
-        S::ReleaseNotes,
-        Role::Button,
-        Exactly("Close release notes"),
-    ),
-    old(
-        "profiles/ProfileDots.tsx",
-        "{name}",
-        S::ProfileDots,
-        Role::Button,
-        Exactly("Work"),
-    ),
-    old(
-        "settings/ShortcutField.tsx",
-        "{label}",
-        S::ShortcutsHovered,
-        Role::Button,
-        Exactly("Remove Shortcut"),
-    ),
-    old(
-        "settings/panes/AirTrafficSheet.tsx",
-        "\"Tab group\"",
-        S::AutomationsFull,
-        Role::Button,
-        Exactly("Tab group"),
-    ),
-    old(
-        "settings/panes/Appearance.tsx",
-        "{label}",
-        S::AppearanceFull,
-        Role::RadioButton,
-        Exactly("Midnight, painted"),
-    ),
-    old(
-        "settings/panes/Appearance.tsx",
-        "{setting(\"appearance.commandBarOnClick\").title}",
-        S::ToolbarSettings,
-        Role::Switch,
-        Exactly("Also center when clicking the address"),
-    ),
-    old(
-        "settings/panes/CalendarSection.tsx",
-        "\"Show calendar preview\"",
-        S::AutomationsFull,
-        Role::Switch,
-        Exactly("Show calendar preview"),
-    ),
-    old(
-        "settings/panes/CalendarSection.tsx",
-        "\"Countdown to next meeting\"",
-        S::AutomationsFull,
-        Role::Button,
-        Exactly("Countdown to next meeting"),
-    ),
-    old(
-        "settings/panes/CalendarSection.tsx",
-        "\"Group tabs for meetings\"",
-        S::AutomationsFull,
-        Role::Switch,
-        Exactly("Group tabs for meetings"),
-    ),
-    old(
-        "settings/panes/General.tsx",
-        "{`Open ${APP} at login`}",
-        S::GeneralFull,
-        Role::Switch,
-        Exactly("Open Ardia at login"),
-    ),
-    old(
-        "settings/panes/LinkRoutingSection.tsx",
-        "\"Use this rule\"",
-        S::AutomationsFull,
-        Role::Switch,
-        Exactly("Use this rule"),
-    ),
-    old(
-        "settings/panes/LiveFoldersSection.tsx",
-        "{title}",
-        S::AutomationsFull,
-        Role::Switch,
-        Exactly("Group stacked pull requests"),
-    ),
-    old(
-        "settings/panes/Plugins.tsx",
-        "{`Turn on ${m?.title ?? name}`}",
-        S::PluginsFull,
-        Role::Switch,
-        Exactly("Demo"),
-    ),
-    old(
-        "settings/panes/Plugins.tsx",
-        "{`Turn on ${m?.title ?? name}`}",
-        S::PluginDetail,
-        Role::Switch,
-        Exactly("Demo"),
-    ),
-    old(
-        "settings/panes/Profiles.tsx",
-        "\"Sync All Open Tabs\"",
-        S::ProfilesFull,
-        Role::Switch,
-        Exactly("Sync All Open Tabs"),
-    ),
-    old(
-        "settings/panes/Profiles.tsx",
-        "{`Share Top Apps in ${profile.name}`}",
-        S::ProfilesFull,
-        Role::Switch,
-        Exactly("Share Top Apps in Personal"),
-    ),
-    old(
-        "settings/panes/Profiles.tsx",
-        "{setting(\"profiles.syncThisProfile\").title}",
-        S::ProfilesFull,
-        Role::Switch,
-        Exactly("Sync this profile"),
-    ),
-    old(
-        "settings/panes/UpdatesSection.tsx",
-        "{setting(\"general.autoUpdate\").title}",
-        S::GeneralFull,
-        Role::Switch,
-        Exactly(crate::settings::rows::AUTO_UPDATE_TITLE),
-    ),
-    old(
-        "sidebar/SelectedRowPill.tsx",
-        "{side === \"below\" ? \"Scroll down to the selected tab\" : \"Scroll up to the selected tab\"}",
-        S::SelectedPill,
-        Role::Button,
-        Starting("Scroll "),
-    ),
-    old(
-        "ui/Segmented.tsx",
-        "{option.title}",
-        S::GeneralFull,
-        Role::RadioButton,
-        Exactly("Stable"),
-    ),
-    old(
-        "window/FrozenPage.tsx",
-        "\"Bring this tab to this window\"",
-        S::Frozen,
-        Role::Button,
-        Exactly("Bring this tab to this window"),
-    ),
-    old(
-        "window/LoadingPill.tsx",
-        "\"Loading page\"",
-        S::LoadingPill,
-        Role::ProgressIndicator,
-        Exactly("Loading page"),
-    ),
-];
+macro_rules! old_rows {
+    ($($file:literal, $expr:literal, $scene:ident, $role:ident, $said:expr;)+) => {
+        const OLD: &[Old] = &[$(old($file, $expr, S::$scene, Role::$role, $said)),+];
+    };
+}
+
+old_rows! {
+    "bookmarks/BarItem.tsx", "{title || tooltip}", Bookmarks, Button, Exactly("Alpha");
+    "bookmarks/FolderMenu.tsx", "{node.title || (node.kind === \"url\" ? node.url : \"\")}", BookmarksFolder, MenuItem, Exactly("Inside");
+    "iconPicker/IconGrid.tsx", "{label}", IconPicker, Button, Exactly("grinning face");
+    "littleArdia/SmallChrome.tsx", "{label}", Peek, Group, Exactly("Peek: peek.example");
+    "media/SharePicker.tsx", "{card.title}", SharePicker, RadioButton, Exactly("Entire Screen");
+    "media/SidebarPlayer.tsx", "\"Live\"", PlayerLive, Group, Exactly("Live");
+    "media/SidebarPlayer.tsx", "{`${left} left`}", Player, Button, Ending(" left");
+    "ntp/CheckInBanner.tsx", "{`${CHECK_IN_COPY.title} ${CHECK_IN_COPY.action}`}", NtpExtras, Button, Exactly("How are you liking Ardia? Leave us feedback");
+    "ntp/Personalize.tsx", "\"Close Personalize\"", NtpPersonalize, Button, Exactly("Close Personalize");
+    "ntp/Personalize.tsx", "\"Personalize\"", Ntp, Button, Exactly("Personalize");
+    "ntp/Postcard.tsx", "\"What's new in Ardia\"", NtpExtras, Button, Exactly("What's new in Ardia");
+    "ntp/Postcard.tsx", "{text}", NtpExtras, Button, Exactly("Latest Release Notes");
+    "omnibox/GoButton.tsx", "{label}", Ntp, Button, Exactly("Go");
+    "onboarding/Personalize.tsx", "\"Tab layout\"", NtpPersonalize, RadioGroup, Exactly("Tab layout");
+    "peek/PeekMark.tsx", "\"Has a Peek open\"", Peek, Group, Exactly("Has a Peek open");
+    "peek/PeekOverlay.tsx", "\"Close Peek\"", Peek, Button, Exactly("Close Peek");
+    "report/AttachedRow.tsx", "{`Attached: ${summary}. Preview`}", Report, Button, Starting("Attached: ");
+    "report/ReportSheet.tsx", "{`${counter.count} of ${counter.max} characters`}", Report, Label, Exactly("0 of 67 characters");
+    "settings/Form.tsx", "{setting(anchor).title}", ToolbarSettings, Switch, Exactly("Show full address");
+    "settings/PictureChoice.tsx", "{accessibilityLabel ?? title}", Tabs, RadioButton, Exactly("Vertical sidebar");
+    "settings/ShortcutField.tsx", "{text ? `Shortcut ${text}` : \"No shortcut\"}", Shortcuts, Button, Exactly("New Tab, Shortcut ⌘T");
+    "settings/ThemeControls.tsx", "\"Direction\"", Profiles, Slider, Exactly("Direction");
+    "settings/ThemeEditor.tsx", "\"Theme color\"", Profiles, RadioGroup, Exactly("Theme color");
+    "settings/ThemeEditor.tsx", "{name}", Profiles, RadioButton, Exactly("Plum");
+    "settings/panes/Advanced.tsx", "\"Let programs control Ardia\"", Advanced, Switch, Exactly("Let programs control Ardia");
+    "settings/panes/Appearance.tsx", "\"Higher contrast sidebar text\"", Appearance, Switch, Exactly("Higher contrast sidebar text");
+    "settings/panes/General.tsx", "\"Separate folder for each profile\"", General, Switch, Exactly("Separate folder for each profile");
+    "settings/panes/InterfaceSize.tsx", "\"Interface size\"", Appearance, Button, Exactly("Interface size");
+    "settings/panes/PreloadPagesRow.tsx", "{setting(\"profiles.preloadPages\").title}", Profiles, Switch, Exactly("Preload pages");
+    "settings/panes/ProfileSearch.tsx", "{setting(\"profiles.searchEngine\").title}", SearchSettings, Button, Exactly("Search engine");
+    "settings/panes/ProfileSwitcher.tsx", "{profile.name}", Profiles, Tab, Exactly("Personal");
+    "settings/panes/Profiles.tsx", "{setting(\"profiles.defaultProfile\").title}", Profiles, Button, Exactly("Default profile");
+    "settings/panes/ShareDiagnostics.tsx", "{SHARING_COPY.toggle}", General, Switch, Exactly(crate::settings::data::SHARING_TOGGLE);
+    "settings/panes/SiteSettings.tsx", "\"Block autoplay on every site\"", Sites, Switch, Exactly("Block autoplay on every site");
+    "settings/panes/SiteSettings.tsx", "\"Block requests to send notifications\"", Sites, Switch, Exactly("Block requests to send notifications");
+    "settings/panes/SyncSheets.tsx", "\"Recovery kit preview\"", RecoveryKit, Group, Exactly("Recovery kit preview");
+    "settings/panes/Tabs.tsx", "\"Badges\"", Tabs, Switch, Exactly("Unread badges");
+    "settings/panes/WebKitLimitsSheet.tsx", "{`${limit.label}. ${limit.detail}.`}", WebkitLimits, Group, Exactly("Passkeys. No passkeys or security keys.");
+    "sidebar/AwayTitle.tsx", "{away.renamed ? `${away.page}, away from its pinned page` : `${away.pinned ?? \"Pinned tab\"}, now on ${away.page}`}", Away, Group, Exactly("Home Page, away from its pinned page");
+    "sidebar/ClearDivider.tsx", "{label}", Away, Button, Exactly("Collapse Pinned Tabs");
+    "sidebar/ClearDivider.tsx", "{label}", Sidebar, Button, Exactly("Clear unpinned tabs");
+    "sidebar/LiveFolderBlock.tsx", "{errorText(status.error.kind, status.error.source)}", LiveFolders, Button, Exactly("Sign back in to GitHub");
+    "sidebar/LiveFolderRows.tsx", "{collapsed ? \"Expand pull request stack\" : \"Collapse pull request stack\"}", LiveFolders, Button, Exactly("Collapse pull request stack");
+    "sidebar/LiveItemRow.tsx", "\"Back to Pinned URL\"", LiveFolders, Button, Exactly("Back to Pinned URL");
+    "sidebar/RowCloseButton.tsx", "{label}", HoverCard, Button, Starting("Close Tab");
+    "sidebar/SharedFolderMark.tsx", "{SPOKEN[mark]}", SharedFolder, Image, Exactly("Shared folder");
+    "sidebar/TabCardSummary.tsx", "\"Web content has been discarded\"", HoverCard, Group, Exactly("Web content has been discarded");
+    "sidebar/TabIcon.tsx", "{`Opens in ${ENGINE_NAMES[mark]}`}", Engine, Group, Exactly("Opens in WebKit");
+    "sidebar/TabRow.tsx", "\"Back to Pinned URL\"", Away, Button, Exactly("Back to Pinned URL");
+    "sidebar/TabRow.tsx", "{tooltip}", Sidebar, Button, Exactly("Mute Tab");
+    "sidebar/TileFace.tsx", "{title}", Sidebar, Tab, Exactly("Tile Page");
+    "sidebar/TileLetters.tsx", "\"Cancel\"", TileLetters, Button, Exactly("Cancel");
+    "site/SiteControlsParts.tsx", "{`${title}: ${value}`}", SiteControls, Button, Exactly("Camera: Allowed");
+    "site/SiteControlsParts.tsx", "{label ?? title}", SiteControls, Button, Exactly("Local Page");
+    "site/SiteControlsParts.tsx", "{label}", SiteControls, Button, Exactly("Copy Clean Link");
+    "site/SiteControlsParts.tsx", "{label}", SiteControls, Button, Exactly("Find on Page");
+    "site/SiteControlsParts.tsx", "{label}", SiteControls, Button, Exactly("More Site Controls");
+    "site/SiteControlsParts.tsx", "{name}", SiteControls, Button, Exactly("Add Extension");
+    "tabstrip/StripOverflow.tsx", "{`${hidden} tabs out of view`}", Strip, Button, Ending(" tabs out of view");
+    "toolbar/DeveloperBar.tsx", "\"Edit Address\"", DeveloperBar, Button, Exactly("Edit Address");
+    "ui/Button.tsx", "{tooltip}", Sidebar, Button, Exactly("Hide Tabs (⌘S)");
+    "ui/Button.tsx", "{tooltip}", Sidebar, Button, Exactly("Open and recently closed tabs");
+    "ui/ButtonKinds.tsx", "{label ?? tooltip}", NtpPersonalize, Button, Exactly("Dictate");
+    "ui/ButtonKinds.tsx", "{label ?? tooltip}", Peek, Button, Exactly("Open as Tab (⌘O)");
+    "ui/ButtonKinds.tsx", "{title}", General, Button, Exactly("Turn On");
+    "ui/ButtonKinds.tsx", "{title}", General, Button, Exactly("Redo Setup…");
+    "ui/Switch.tsx", "{accessibilityLabel}", General, Switch, Exactly("Ask where to save each file");
+    "ui/Switch.tsx", "{accessibilityLabel}", Tabs, Switch, Exactly("Show tab hover menu");
+    "ui/Switch.tsx", "{accessibilityLabel}", Advanced, Switch, Exactly("Zoom pages with ⌘-scroll");
+    "window/ControlPill.tsx", "{controlLineText(line)}", ControlPill, Alert, Exactly("A program is controlling Ardia");
+    "window/NewTabNotice.tsx", "\"New tab opened. Go to the new tab.\"", NewTabNotice, Button, Exactly("New tab opened. Go to the new tab.");
+    "ui/Field.tsx", "{ accessibilityLabel, accessibilityValue", Appearance, Button, Exactly("Sidebar text size");
+    "ui/Button.tsx", "accessibilityLabel: label", Advanced, Button, Exactly("Open Chromium Settings");
+    "onboarding/Buttons.tsx", "{title}", OnboardingButtons, Button, Exactly("Continue");
+    "onboarding/Intro.tsx", "{WORDMARK}", OnboardingIntro, Group, Exactly("Ardia");
+    "onboarding/OptionCard.tsx", "{title}", OnboardingChecks, CheckBox, Exactly("⌘Z reopens closed tabs");
+    "onboarding/OptionCard.tsx", "{title}", OnboardingChoices, RadioButton, Exactly("Light");
+    "onboarding/OptionCard.tsx", "{title}", OnboardingChoices, RadioButton, Exactly("Framed");
+    "onboarding/Parts.tsx", "{title}", OnboardingChoices, RadioGroup, Exactly("Peek a link with");
+    "onboarding/Parts.tsx", "{title}", OnboardingChoices, RadioButton, Exactly("⌥-click");
+    "onboarding/Parts.tsx", "{title}", OnboardingChoices, CheckBox, Exactly("Gmail");
+    "onboarding/PrivacyStep.tsx", "\"Search engine\"", OnboardingChoices, RadioGroup, Exactly("Search engine");
+    "onboarding/SetupCodeStep.tsx", "\"Setup code\"", OnboardingSetupCode, TextInput, Exactly("Setup code");
+    "media/SharePicker.tsx", "\"Open System Settings\"", SharePermission, Button, Exactly("Open System Settings");
+    "ntp/Postcard.tsx", "\"Close release notes\"", ReleaseNotes, Button, Exactly("Close release notes");
+    "profiles/ProfileDots.tsx", "{name}", ProfileDots, Button, Exactly("Work");
+    "settings/ShortcutField.tsx", "{label}", ShortcutsHovered, Button, Exactly("Remove Shortcut");
+    "settings/panes/AirTrafficSheet.tsx", "\"Tab group\"", AutomationsFull, Button, Exactly("Tab group");
+    "settings/panes/Appearance.tsx", "{label}", AppearanceFull, RadioButton, Exactly("Midnight, painted");
+    "settings/panes/Appearance.tsx", "{setting(\"appearance.commandBarOnClick\").title}", ToolbarSettings, Switch, Exactly("Also center when clicking the address");
+    "settings/panes/CalendarSection.tsx", "\"Show calendar preview\"", AutomationsFull, Switch, Exactly("Show calendar preview");
+    "settings/panes/CalendarSection.tsx", "\"Countdown to next meeting\"", AutomationsFull, Button, Exactly("Countdown to next meeting");
+    "settings/panes/CalendarSection.tsx", "\"Group tabs for meetings\"", AutomationsFull, Switch, Exactly("Group tabs for meetings");
+    "settings/panes/General.tsx", "{`Open ${APP} at login`}", GeneralFull, Switch, Exactly("Open Ardia at login");
+    "settings/panes/LinkRoutingSection.tsx", "\"Use this rule\"", AutomationsFull, Switch, Exactly("Use this rule");
+    "settings/panes/LiveFoldersSection.tsx", "{title}", AutomationsFull, Switch, Exactly("Group stacked pull requests");
+    "settings/panes/Plugins.tsx", "{`Turn on ${m?.title ?? name}`}", PluginsFull, Switch, Exactly("Demo");
+    "settings/panes/Plugins.tsx", "{`Turn on ${m?.title ?? name}`}", PluginDetail, Switch, Exactly("Demo");
+    "settings/panes/Profiles.tsx", "\"Sync All Open Tabs\"", ProfilesFull, Switch, Exactly("Sync All Open Tabs");
+    "settings/panes/Profiles.tsx", "{`Share Top Apps in ${profile.name}`}", ProfilesFull, Switch, Exactly("Share Top Apps in Personal");
+    "settings/panes/Profiles.tsx", "{setting(\"profiles.syncThisProfile\").title}", ProfilesFull, Switch, Exactly("Sync this profile");
+    "settings/panes/UpdatesSection.tsx", "{setting(\"general.autoUpdate\").title}", GeneralFull, Switch, Exactly(crate::settings::rows::AUTO_UPDATE_TITLE);
+    "sidebar/SelectedRowPill.tsx", "{side === \"below\" ? \"Scroll down to the selected tab\" : \"Scroll up to the selected tab\"}", SelectedPill, Button, Starting("Scroll ");
+    "ui/Segmented.tsx", "{option.title}", GeneralFull, RadioButton, Exactly("Stable");
+    "window/FrozenPage.tsx", "\"Bring this tab to this window\"", Frozen, Button, Exactly("Bring this tab to this window");
+    "window/LoadingPill.tsx", "\"Loading page\"", LoadingPill, ProgressIndicator, Exactly("Loading page");
+}
 
 const EXTRA: &[(Scene, Role, &str)] = &[
     (S::TelemetryAsk, Role::Link, "What's Sent"),

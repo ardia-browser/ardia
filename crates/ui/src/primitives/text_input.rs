@@ -5830,13 +5830,28 @@ mod tests {
         assert_eq!(behind.get(), 3);
     }
 
-    #[gpui::test]
-    fn a_lost_mouse_up_ends_the_window_wide_drag(cx: &mut TestAppContext) {
+    fn long_field<'a>(
+        cx: &'a mut TestAppContext,
+        activate: bool,
+        text: &str,
+        to_start: bool,
+    ) -> (Entity<TextInput>, &'a mut VisualTestContext, Bounds<Pixels>) {
         let (input, cx) = field(cx, false);
-        cx.simulate_input(LONG_LINE);
-        input.update(cx, |i, cx| i.move_to(0, cx));
+        if activate {
+            cx.update(|window, _| window.activate_window());
+        }
+        cx.simulate_input(text);
+        if to_start {
+            input.update(cx, |i, cx| i.move_to(0, cx));
+        }
         cx.run_until_parked();
         let bounds = field_bounds(&input, cx);
+        (input, cx, bounds)
+    }
+
+    #[gpui::test]
+    fn a_lost_mouse_up_ends_the_window_wide_drag(cx: &mut TestAppContext) {
+        let (input, cx, bounds) = long_field(cx, false, LONG_LINE, true);
         let y = bounds.center().y;
         let none = gpui::Modifiers::none();
 
@@ -5855,11 +5870,7 @@ mod tests {
 
     #[gpui::test]
     fn a_new_press_elsewhere_ends_a_drag_whose_release_was_lost(cx: &mut TestAppContext) {
-        let (input, cx) = field(cx, false);
-        cx.simulate_input(LONG_LINE);
-        input.update(cx, |i, cx| i.move_to(0, cx));
-        cx.run_until_parked();
-        let bounds = field_bounds(&input, cx);
+        let (input, cx, bounds) = long_field(cx, false, LONG_LINE, true);
         let y = bounds.center().y;
         let none = gpui::Modifiers::none();
 
@@ -5878,11 +5889,7 @@ mod tests {
 
     #[gpui::test]
     fn releasing_a_drag_selects_up_to_where_the_button_came_up(cx: &mut TestAppContext) {
-        let (input, cx) = field(cx, false);
-        cx.simulate_input("abcdef");
-        input.update(cx, |i, cx| i.move_to(0, cx));
-        cx.run_until_parked();
-        let bounds = field_bounds(&input, cx);
+        let (input, cx, bounds) = long_field(cx, false, "abcdef", true);
         let y = bounds.center().y;
         let none = gpui::Modifiers::none();
 
@@ -5897,11 +5904,7 @@ mod tests {
     fn dragging_past_an_edge_the_text_cannot_scroll_toward_starts_no_timer(
         cx: &mut TestAppContext,
     ) {
-        let (input, cx) = field(cx, false);
-        cx.simulate_input(LONG_LINE);
-        input.update(cx, |i, cx| i.move_to(0, cx));
-        cx.run_until_parked();
-        let bounds = field_bounds(&input, cx);
+        let (input, cx, bounds) = long_field(cx, false, LONG_LINE, true);
         let y = bounds.center().y;
         let none = gpui::Modifiers::none();
 
@@ -5924,13 +5927,11 @@ mod tests {
 
     #[gpui::test]
     fn a_sideways_swipe_scrolls_a_long_line_without_moving_the_caret(cx: &mut TestAppContext) {
-        let (input, cx) = field(cx, false);
-        cx.simulate_input(LONG_LINE);
-        cx.run_until_parked();
+        let (input, cx, bounds) = long_field(cx, false, LONG_LINE, false);
         let end = LONG_LINE.len();
         let at_end = input.read_with(cx, |i, _| i.viewport.x);
         assert!(at_end > px(0.));
-        let center = field_bounds(&input, cx).center();
+        let center = bounds.center();
 
         swipe(cx, center, 30., 0.);
         assert_eq!(input.read_with(cx, |i, _| i.viewport.x), at_end - px(30.));
@@ -5947,12 +5948,7 @@ mod tests {
 
     #[gpui::test]
     fn holding_a_selection_drag_past_an_edge_keeps_scrolling(cx: &mut TestAppContext) {
-        let (input, cx) = field(cx, false);
-        cx.update(|window, _| window.activate_window());
-        cx.simulate_input(LONG_LINE);
-        input.update(cx, |i, cx| i.move_to(0, cx));
-        cx.run_until_parked();
-        let bounds = field_bounds(&input, cx);
+        let (input, cx, bounds) = long_field(cx, true, LONG_LINE, true);
         let y = bounds.center().y;
         let left = gpui::Modifiers::none();
 
@@ -5986,69 +5982,40 @@ mod tests {
     }
 
     #[gpui::test]
-    fn letting_go_outside_the_field_stops_the_edge_scroll(cx: &mut TestAppContext) {
-        let (input, cx) = field(cx, false);
-        cx.update(|window, _| window.activate_window());
-        cx.simulate_input(LONG_LINE);
-        input.update(cx, |i, cx| i.move_to(0, cx));
-        cx.run_until_parked();
-        let bounds = field_bounds(&input, cx);
-        let y = bounds.center().y;
-        let left = gpui::Modifiers::none();
-        let past_right = point(bounds.right() + px(8.), y);
-
-        cx.simulate_mouse_down(point(bounds.left() + px(1.), y), MouseButton::Left, left);
-        cx.simulate_mouse_move(past_right, MouseButton::Left, left);
-        hold_for_ticks(cx, 3);
-        cx.simulate_mouse_up(past_right, MouseButton::Left, left);
-        cx.run_until_parked();
-        let held = (
-            input.read_with(cx, |i, _| i.viewport.x),
-            input.read_with(cx, |i, _| i.selection()),
-        );
-        assert!(held.0 > px(0.));
-
-        hold_for_ticks(cx, 30);
-        assert_eq!(
-            (
+    fn stopping_a_drag_outside_or_switching_apps_stops_the_edge_scroll(cx: &mut TestAppContext) {
+        for deactivate in [false, true] {
+            let (input, cx, bounds) = long_field(cx, true, LONG_LINE, true);
+            let y = bounds.center().y;
+            let left = gpui::Modifiers::none();
+            let past_right = point(bounds.right() + px(8.), y);
+            cx.simulate_mouse_down(point(bounds.left() + px(1.), y), MouseButton::Left, left);
+            cx.simulate_mouse_move(past_right, MouseButton::Left, left);
+            hold_for_ticks(cx, 3);
+            if deactivate {
+                cx.deactivate_window();
+            } else {
+                cx.simulate_mouse_up(past_right, MouseButton::Left, left);
+                cx.run_until_parked();
+            }
+            let held = (
                 input.read_with(cx, |i, _| i.viewport.x),
                 input.read_with(cx, |i, _| i.selection()),
-            ),
-            held
-        );
-    }
-
-    #[gpui::test]
-    fn switching_apps_mid_drag_stops_the_edge_scroll(cx: &mut TestAppContext) {
-        let (input, cx) = field(cx, false);
-        cx.update(|window, _| window.activate_window());
-        cx.simulate_input(LONG_LINE);
-        input.update(cx, |i, cx| i.move_to(0, cx));
-        cx.run_until_parked();
-        let bounds = field_bounds(&input, cx);
-        let y = bounds.center().y;
-        let left = gpui::Modifiers::none();
-
-        cx.simulate_mouse_down(point(bounds.left() + px(1.), y), MouseButton::Left, left);
-        cx.simulate_mouse_move(point(bounds.right() + px(8.), y), MouseButton::Left, left);
-        hold_for_ticks(cx, 3);
-        cx.deactivate_window();
-        let held = (
-            input.read_with(cx, |i, _| i.viewport.x),
-            input.read_with(cx, |i, _| i.selection()),
-        );
-        assert!(held.0 > px(0.));
-
-        hold_for_ticks(cx, 30);
-        assert_eq!(
-            (
-                input.read_with(cx, |i, _| i.viewport.x),
-                input.read_with(cx, |i, _| i.selection()),
-            ),
-            held
-        );
-        assert!(!input.read_with(cx, |i, _| i.pointer.drag.selecting()));
-        assert!(!input.read_with(cx, |i, _| i.pointer.edge_timer_running));
+            );
+            assert!(held.0 > px(0.), "deactivate={deactivate}");
+            hold_for_ticks(cx, 30);
+            assert_eq!(
+                (
+                    input.read_with(cx, |i, _| i.viewport.x),
+                    input.read_with(cx, |i, _| i.selection()),
+                ),
+                held,
+                "deactivate={deactivate}"
+            );
+            if deactivate {
+                assert!(!input.read_with(cx, |i, _| i.pointer.drag.selecting()));
+                assert!(!input.read_with(cx, |i, _| i.pointer.edge_timer_running));
+            }
+        }
     }
 
     #[gpui::test]

@@ -240,38 +240,36 @@ fn a_side_panel_sliding_in_leaves_the_command_bar_the_user_opened_meanwhile(
 }
 
 #[gpui::test]
-fn a_side_panel_opened_while_ardia_is_in_the_background_leaves_the_keyboard_alone(
+fn a_side_panel_opened_while_inactive_or_under_close_confirmation_leaves_keyboard_alone(
     cx: &mut TestAppContext,
 ) {
-    let (browser, tab) = shown_page(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
-    cx.run_until_parked();
-
-    set_panel(&browser, cx, Some(panel(PANEL_VIEW, 1)));
-    settle(&browser, cx);
-
-    assert!(!panel_holds_focus(&browser, cx));
-    assert!(page_holds_focus(&browser, cx, &tab));
-    assert_eq!(engine_focus_asks_for(&browser, PANEL_VIEW), 0);
-}
-
-#[gpui::test]
-fn a_side_panel_sliding_in_leaves_the_keyboard_with_a_close_confirmation(cx: &mut TestAppContext) {
-    let (browser, tab) = shown_page(cx);
-    set_panel(&browser, cx, Some(panel(PANEL_VIEW, 1)));
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
-            cx.notify();
-        })
-        .expect("the window is open");
-
-    settle(&browser, cx);
-
-    assert!(!panel_holds_focus(&browser, cx));
-    assert!(page_holds_focus(&browser, cx, &tab));
-    assert_eq!(engine_focus_asks_for(&browser, PANEL_VIEW), 0);
+    for confirm_close in [false, true] {
+        let (browser, tab) = shown_page(cx);
+        if confirm_close {
+            set_panel(&browser, cx, Some(panel(PANEL_VIEW, 1)));
+            browser
+                .handle
+                .update(cx, |view, _, cx| {
+                    view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
+                    cx.notify();
+                })
+                .expect("the window is open");
+        } else {
+            VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+            cx.run_until_parked();
+            set_panel(&browser, cx, Some(panel(PANEL_VIEW, 1)));
+        }
+        settle(&browser, cx);
+        assert!(
+            !panel_holds_focus(&browser, cx),
+            "confirm_close={confirm_close}"
+        );
+        assert!(
+            page_holds_focus(&browser, cx, &tab),
+            "confirm_close={confirm_close}"
+        );
+        assert_eq!(engine_focus_asks_for(&browser, PANEL_VIEW), 0);
+    }
 }
 
 #[gpui::test]

@@ -87,15 +87,8 @@ fn assert_one_faded_layer(paint: &CardPaint, rest_fill: f32, phase: &str) {
     );
 }
 
-#[gpui::test]
-fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let first = browser.new_tab(cx, "https://example.org/");
-    browser.new_tab(cx, "https://example.net/");
-    browser.settle_rows(cx);
-    let row_selector: &'static str =
-        Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
-    let row = browser.drawn(cx, row_selector);
+fn show_card(browser: &Browser, cx: &mut TestAppContext, tab: &state::TabId) -> Bounds<Pixels> {
+    let row = browser.drawn(cx, super::support::tab_row_selector(tab));
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -105,15 +98,34 @@ fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
     let mut waited = 0;
-    let card = loop {
+    loop {
         visual.executor().advance_clock(Duration::from_millis(10));
         visual.run_until_parked();
         waited += 10;
         if let Some(card) = visual.debug_bounds("tab-hover-card") {
-            break card;
+            return card;
         }
         assert!(waited < 2000, "the card shows once the pointer rests");
-    };
+    }
+}
+
+fn leave_card(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) {
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(
+        point(card.right() + px(40.), card.bottom() + px(120.)),
+        None,
+        Modifiers::none(),
+    );
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.new_tab(cx, "https://example.org/");
+    browser.new_tab(cx, "https://example.net/");
+    browser.settle_rows(cx);
+    let card = show_card(&browser, cx, &first);
 
     step(cx, &browser, 30);
     let fading_in = card_paint(&browser, cx, card);
@@ -124,13 +136,7 @@ fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
     let rest_fill = rest.plate_fill.expect("the resting plate");
     assert_one_faded_layer(&fading_in, rest_fill, "fade in");
 
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(
-        point(card.right() + px(40.), card.bottom() + px(120.)),
-        None,
-        Modifiers::none(),
-    );
-    visual.run_until_parked();
+    leave_card(&browser, cx, card);
     let mut waited = 0;
     let fading_out = loop {
         step(cx, &browser, 10);
@@ -262,27 +268,7 @@ fn the_hover_card_is_one_native_glass_surface_above_the_page_through_the_whole_f
         },
     );
     browser.settle_rows(cx);
-    let row_selector: &'static str =
-        Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
-    let row = browser.drawn(cx, row_selector);
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(row.center(), None, Modifiers::none());
-    visual.run_until_parked();
-    visual.simulate_mouse_move(
-        row.center() + point(px(2.), px(0.)),
-        None,
-        Modifiers::none(),
-    );
-    let mut waited = 0;
-    let card = loop {
-        visual.executor().advance_clock(Duration::from_millis(10));
-        visual.run_until_parked();
-        waited += 10;
-        if let Some(card) = visual.debug_bounds("tab-hover-card") {
-            break card;
-        }
-        assert!(waited < 2000, "the card shows once the pointer rests");
-    };
+    let card = show_card(&browser, cx, &first);
     let mut fading_in = Vec::new();
     let mut waited = 0;
     loop {
@@ -332,13 +318,7 @@ fn the_hover_card_is_one_native_glass_surface_above_the_page_through_the_whole_f
         last_alpha = alpha;
     }
 
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(
-        point(card.right() + px(40.), card.bottom() + px(120.)),
-        None,
-        Modifiers::none(),
-    );
-    visual.run_until_parked();
+    leave_card(&browser, cx, card);
     let mut fading_out = Vec::new();
     let mut waited = 0;
     loop {

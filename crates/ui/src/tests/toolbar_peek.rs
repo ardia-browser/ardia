@@ -645,69 +645,31 @@ fn assert_peeked_hidden_strip_above_page(
     crate::sidebar::tab_strip::reset_peek(&browser.window);
 }
 
-#[gpui::test]
-fn peeked_hidden_strip_stays_above_page_with_collapsed_toolbar_zero_frame(cx: &mut TestAppContext) {
-    assert_peeked_hidden_strip_above_page(
-        cx,
-        SettingsPatch::new()
-            .set("autoHideTabs", true)
-            .set("pageFrameZeroWhenTabsHidden", true)
-            .set("hideToolbarWhileScrolling", true),
-        true,
-        false,
-    );
+macro_rules! peek_cases {
+    ($($name:ident => ($zero:expr, $key:literal, $scroll:expr, $slots:expr),)+) => {
+        $(
+            #[gpui::test]
+            fn $name(cx: &mut TestAppContext) {
+                assert_peeked_hidden_strip_above_page(
+                    cx,
+                    SettingsPatch::new()
+                        .set("autoHideTabs", true)
+                        .set("pageFrameZeroWhenTabsHidden", $zero)
+                        .set($key, true),
+                    $scroll,
+                    $slots,
+                );
+            }
+        )+
+    };
 }
 
-#[gpui::test]
-fn peeked_hidden_strip_stays_above_page_with_collapsed_toolbar_framed(cx: &mut TestAppContext) {
-    assert_peeked_hidden_strip_above_page(
-        cx,
-        SettingsPatch::new()
-            .set("autoHideTabs", true)
-            .set("pageFrameZeroWhenTabsHidden", false)
-            .set("hideToolbarWhileScrolling", true),
-        true,
-        false,
-    );
-}
-
-#[gpui::test]
-fn peeked_hidden_strip_stays_above_page_in_minimalism_zero_frame(cx: &mut TestAppContext) {
-    assert_peeked_hidden_strip_above_page(
-        cx,
-        SettingsPatch::new()
-            .set("autoHideTabs", true)
-            .set("pageFrameZeroWhenTabsHidden", true)
-            .set("minimalismMode", true),
-        false,
-        false,
-    );
-}
-
-#[gpui::test]
-fn peeked_hidden_strip_stays_above_page_in_minimalism_framed(cx: &mut TestAppContext) {
-    assert_peeked_hidden_strip_above_page(
-        cx,
-        SettingsPatch::new()
-            .set("autoHideTabs", true)
-            .set("pageFrameZeroWhenTabsHidden", false)
-            .set("minimalismMode", true),
-        false,
-        false,
-    );
-}
-
-#[gpui::test]
-fn peeked_hidden_strip_stays_above_page_with_compact_toolbar_zero_frame(cx: &mut TestAppContext) {
-    assert_peeked_hidden_strip_above_page(
-        cx,
-        SettingsPatch::new()
-            .set("autoHideTabs", true)
-            .set("pageFrameZeroWhenTabsHidden", true)
-            .set("compactToolbar", true),
-        false,
-        true,
-    );
+peek_cases! {
+    peeked_hidden_strip_stays_above_page_with_collapsed_toolbar_zero_frame => (true, "hideToolbarWhileScrolling", true, false),
+    peeked_hidden_strip_stays_above_page_with_collapsed_toolbar_framed => (false, "hideToolbarWhileScrolling", true, false),
+    peeked_hidden_strip_stays_above_page_in_minimalism_zero_frame => (true, "minimalismMode", false, false),
+    peeked_hidden_strip_stays_above_page_in_minimalism_framed => (false, "minimalismMode", false, false),
+    peeked_hidden_strip_stays_above_page_with_compact_toolbar_zero_frame => (true, "compactToolbar", false, true),
 }
 
 #[gpui::test]

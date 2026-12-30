@@ -501,38 +501,68 @@ fn a_page_moved_into_a_folder_goes_along_when_that_folder_was_moved_elsewhere() 
     );
 }
 
+const SECOND: &str = "https://second.example/";
+
+fn two_with_second() -> ([Mac; 2], tempfile::TempDir) {
+    let ([stays, rejoins], folder) = two_computers();
+    let tab = open(&stays, SECOND);
+    edit(
+        &stays,
+        Action::SetPin {
+            tab,
+            pin: Some(TabPin::Row),
+        },
+    );
+    ([stays, rejoins], folder)
+}
+
+fn drop_into(m: &Mac, url: &str, name: &str) {
+    edit(
+        m,
+        Action::DropIntoGroup {
+            group: folder(m, name),
+            tabs: vec![tab_at(m, url)],
+        },
+    );
+}
+
+fn ungroup_and_advance(stays: &Mac, rejoins: &Mac, name: &str, now: i64) {
+    change_next(stays, rejoins, now);
+    edit(
+        stays,
+        Action::Ungroup {
+            group: folder(stays, name),
+        },
+    );
+    stays.cycles(1);
+    change_next(rejoins, stays, now);
+}
+
+fn move_before(m: &Mac, url: &str, before: &str) {
+    edit(
+        m,
+        Action::MoveTabs {
+            tabs: vec![tab_at(m, url)],
+            window: window(m),
+            before: Some(tab_at(m, before)),
+        },
+    );
+}
+
 #[test]
 fn of_two_pins_only_the_one_moved_after_the_ungrouping_brings_the_folder_back() {
-    const SECOND: &str = "https://second.example/";
     let now = state::store::now_ms();
     for older in [MAIL, SECOND] {
         for newer_is_first in [false, true] {
             let newer = if older == MAIL { SECOND } else { MAIL };
-            let ([stays, rejoins], folder) = two_computers();
-            let tab = open(&stays, SECOND);
-            let pin = Some(TabPin::Row);
-            edit(&stays, Action::SetPin { tab, pin });
+            let ([stays, rejoins], folder) = two_with_second();
             settle(&[&stays, &rejoins]);
-            let into_work = |url: &str| {
-                let tabs = vec![tab_at(&rejoins, url)];
-                let group = self::folder(&rejoins, "Work");
-                edit(&rejoins, Action::DropIntoGroup { group, tabs });
-            };
             rejoins.engine.stop(false);
-            into_work(older);
-            change_next(&stays, &rejoins, now);
-            let group = self::folder(&stays, "Work");
-            edit(&stays, Action::Ungroup { group });
-            stays.cycles(1);
-            change_next(&rejoins, &stays, now);
-            into_work(newer);
+            drop_into(&rejoins, older, "Work");
+            ungroup_and_advance(&stays, &rejoins, "Work", now);
+            drop_into(&rejoins, newer, "Work");
             if newer_is_first {
-                let order = Action::MoveTabs {
-                    tabs: vec![tab_at(&rejoins, newer)],
-                    window: window(&rejoins),
-                    before: Some(tab_at(&rejoins, older)),
-                };
-                edit(&rejoins, order);
+                move_before(&rejoins, newer, older);
             }
             let case = format!("{older} is older, newer first {newer_is_first}");
             let own = pins(&rejoins.store.snapshot());
@@ -550,38 +580,20 @@ fn of_two_pins_only_the_one_moved_after_the_ungrouping_brings_the_folder_back() 
 
 #[test]
 fn a_folder_comes_back_without_the_one_around_it_that_was_ungrouped_later() {
-    const SECOND: &str = "https://second.example/";
     let now = state::store::now_ms();
     for second_is_first in [false, true] {
-        let ([stays, rejoins], folder) = two_computers();
-        let tab = open(&stays, SECOND);
-        let pin = Some(TabPin::Row);
-        edit(&stays, Action::SetPin { tab, pin });
+        let ([stays, rejoins], folder) = two_with_second();
         let page = open(&stays, PLAN);
         group(&stays, "Inner", vec![page]);
         nest(&stays, "Inner", "Work");
         settle(&[&stays, &rejoins]);
         rejoins.engine.stop(false);
-        let ungroup = |name: &str| {
-            change_next(&stays, &rejoins, now);
-            let group = self::folder(&stays, name);
-            edit(&stays, Action::Ungroup { group });
-            stays.cycles(1);
-            change_next(&rejoins, &stays, now);
-        };
-        ungroup("Inner");
+        ungroup_and_advance(&stays, &rejoins, "Inner", now);
         mail_in(&rejoins, "Inner");
-        ungroup("Work");
-        let tabs = vec![tab_at(&rejoins, SECOND)];
-        let group = self::folder(&rejoins, "Work");
-        edit(&rejoins, Action::DropIntoGroup { group, tabs });
+        ungroup_and_advance(&stays, &rejoins, "Work", now);
+        drop_into(&rejoins, SECOND, "Work");
         if second_is_first {
-            let order = Action::MoveTabs {
-                tabs: vec![tab_at(&rejoins, SECOND)],
-                window: window(&rejoins),
-                before: Some(tab_at(&rejoins, DOCS)),
-            };
-            edit(&rejoins, order);
+            move_before(&rejoins, SECOND, DOCS);
         }
         let own = pins(&rejoins.store.snapshot());
         assert!(own.contains(&format!("Work/Inner {MAIL}")), "{own:?}");
@@ -600,14 +612,17 @@ fn a_folder_comes_back_without_the_one_around_it_that_was_ungrouped_later() {
 
 #[test]
 fn a_folder_and_the_one_around_it_come_back_together_for_a_newer_move() {
-    let ungroup_both = |m: &Mac| {
-        for name in ["Inner", "Work"] {
-            let group = folder(m, name);
-            edit(m, Action::Ungroup { group });
-        }
-    };
     in_both_orders(
-        ungroup_both,
+        |m| {
+            for name in ["Inner", "Work"] {
+                edit(
+                    m,
+                    Action::Ungroup {
+                        group: folder(m, name),
+                    },
+                );
+            }
+        },
         |m| mail_in(m, "Inner"),
         |own_is_later, found, _| {
             let want = if own_is_later { "Work/Inner" } else { "" };
@@ -622,15 +637,11 @@ fn a_folder_and_the_one_around_it_come_back_together_for_a_newer_move() {
 
 #[test]
 fn a_new_folder_keeps_its_pages_and_stays_out_of_the_one_that_was_ungrouped_later() {
-    const SECOND: &str = "https://second.example/";
     let now = state::store::now_ms();
     for case in 0..8 {
         let [brings_it_back, second_is_first, has_a_new_page] =
             [1, 2, 4].map(|bit| case & bit != 0);
-        let ([stays, rejoins], folder) = two_computers();
-        let tab = open(&stays, SECOND);
-        let pin = Some(TabPin::Row);
-        edit(&stays, Action::SetPin { tab, pin });
+        let ([stays, rejoins], folder) = two_with_second();
         settle(&[&stays, &rejoins]);
         rejoins.engine.stop(false);
         let mut inside = vec![tab_at(&rejoins, MAIL)];
@@ -639,23 +650,12 @@ fn a_new_folder_keeps_its_pages_and_stays_out_of_the_one_that_was_ungrouped_late
         }
         group(&rejoins, "New", inside);
         nest(&rejoins, "New", "Work");
-        change_next(&stays, &rejoins, now);
-        let work = self::folder(&stays, "Work");
-        edit(&stays, Action::Ungroup { group: work });
-        stays.cycles(1);
-        change_next(&rejoins, &stays, now);
+        ungroup_and_advance(&stays, &rejoins, "Work", now);
         if brings_it_back {
-            let tabs = vec![tab_at(&rejoins, SECOND)];
-            let group = self::folder(&rejoins, "Work");
-            edit(&rejoins, Action::DropIntoGroup { group, tabs });
+            drop_into(&rejoins, SECOND, "Work");
         }
         if second_is_first {
-            let order = Action::MoveTabs {
-                tabs: vec![tab_at(&rejoins, SECOND)],
-                window: window(&rejoins),
-                before: Some(tab_at(&rejoins, DOCS)),
-            };
-            edit(&rejoins, order);
+            move_before(&rejoins, SECOND, DOCS);
         }
         let own = pins(&rejoins.store.snapshot());
         assert!(own.contains(&format!("Work/New {MAIL}")), "{own:?}");
@@ -689,19 +689,19 @@ fn a_new_page_brings_its_folder_back_only_if_it_was_put_there_after_the_ungroupi
                 group(&rejoins, "New", vec![page.clone()]);
                 nest(&rejoins, "New", "Work");
             } else {
-                let group = self::folder(&rejoins, "Work");
-                let tabs = vec![page.clone()];
-                edit(&rejoins, Action::DropIntoGroup { group, tabs });
+                edit(
+                    &rejoins,
+                    Action::DropIntoGroup {
+                        group: self::folder(&rejoins, "Work"),
+                        tabs: vec![page.clone()],
+                    },
+                );
             }
         };
         if !own_is_later {
             put_it_there();
         }
-        change_next(&stays, &rejoins, now);
-        let work = self::folder(&stays, "Work");
-        edit(&stays, Action::Ungroup { group: work });
-        stays.cycles(1);
-        change_next(&rejoins, &stays, now);
+        ungroup_and_advance(&stays, &rejoins, "Work", now);
         if own_is_later {
             put_it_there();
         }
@@ -728,40 +728,36 @@ fn a_new_page_brings_its_folder_back_only_if_it_was_put_there_after_the_ungroupi
 
 #[test]
 fn a_page_opened_in_a_new_folder_stays_in_it_when_the_outer_one_was_ungrouped() {
-    const SECOND: &str = "https://second.example/";
     let now = state::store::now_ms();
     for outer_comes_back in [false, true] {
-        let ([stays, rejoins], folder) = two_computers();
-        let tab = open(&stays, SECOND);
-        let pin = Some(TabPin::Row);
-        edit(&stays, Action::SetPin { tab, pin });
+        let ([stays, rejoins], folder) = two_with_second();
         settle(&[&stays, &rejoins]);
         rejoins.engine.stop(false);
         group(&rejoins, "New", vec![tab_at(&rejoins, MAIL)]);
         nest(&rejoins, "New", "Work");
-        let tab = NewTab {
-            url: Some(PLAN.into()),
-            group: Some(self::folder(&rejoins, "New")),
-            ..NewTab::default()
-        };
-        let window = window(&rejoins);
-        edit(&rejoins, Action::NewTab { window, tab });
+        edit(
+            &rejoins,
+            Action::NewTab {
+                window: window(&rejoins),
+                tab: NewTab {
+                    url: Some(PLAN.into()),
+                    group: Some(self::folder(&rejoins, "New")),
+                    ..NewTab::default()
+                },
+            },
+        );
         let own = pins(&rejoins.store.snapshot());
         assert!(own.contains(&format!("Work/New {PLAN}")), "{own:?}");
-        change_next(&stays, &rejoins, now);
-        let work = self::folder(&stays, "Work");
-        edit(&stays, Action::Ungroup { group: work });
-        stays.cycles(1);
-        change_next(&rejoins, &stays, now);
+        ungroup_and_advance(&stays, &rejoins, "Work", now);
         if outer_comes_back {
-            let tabs = vec![tab_at(&rejoins, SECOND)];
-            let group = self::folder(&rejoins, "Work");
-            edit(&rejoins, Action::DropIntoGroup { group, tabs });
+            drop_into(&rejoins, SECOND, "Work");
         }
         let found = meet(&rejoins, &stays, &folder);
         for page in [MAIL, PLAN] {
-            let is_there = found.contains(&format!("New {page}"));
-            assert!(is_there, "{outer_comes_back}: {found:?}");
+            assert!(
+                found.contains(&format!("New {page}")),
+                "{outer_comes_back}: {found:?}"
+            );
         }
     }
 }

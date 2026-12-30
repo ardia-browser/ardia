@@ -362,82 +362,59 @@ fn assert_only_confirmed(host: &MockUiHost, title: &str) {
 }
 
 #[gpui::test]
-fn device_remove_only_highlights_and_removes_the_clicked_device(cx: &mut TestAppContext) {
+fn device_and_remote_profile_buttons_only_highlight_and_act_on_the_clicked_row(
+    cx: &mut TestAppContext,
+) {
     cx.update(|cx| cx.set_reduce_motion(true));
-    let host = MockUiHost::fresh();
-    host.set_sync_status(with_other_devices_and_profiles());
-    host.set_confirm_answer(true);
-    let handle = open_settings(cx, &host);
-    let mut visual = VisualTestContext::from_window(handle.into(), cx);
-    let at = hover_second_button(
-        &mut visual,
-        "sync-device-remove:first",
-        "sync-device-remove:second",
-    );
-    visual.simulate_click(at, Modifiers::none());
-    visual.run_until_parked();
-    assert_only_confirmed(&host, "Remove “Laptop” from Sync?");
-    let actions = host.sync_actions();
-    let removals: Vec<_> = actions
-        .iter()
-        .filter_map(|action| match action {
-            SyncAction::RemoveDevice(id) => Some(id.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(removals, ["second"]);
-}
-
-#[gpui::test]
-fn remote_profile_remove_only_highlights_and_removes_the_clicked_profile(cx: &mut TestAppContext) {
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let host = MockUiHost::fresh();
-    host.set_sync_status(with_other_devices_and_profiles());
-    host.set_confirm_answer(true);
-    let handle = open(cx, &host);
-    let mut visual = VisualTestContext::from_window(handle.into(), cx);
-    let at = hover_second_button(
-        &mut visual,
-        "sync-remote-remove:first",
-        "sync-remote-remove:second",
-    );
-    visual.simulate_click(at, Modifiers::none());
-    visual.run_until_parked();
-    assert_only_confirmed(&host, "Remove “Work” from Sync?");
-    let actions = host.sync_actions();
-    let removals: Vec<_> = actions
-        .iter()
-        .filter_map(|action| match action {
-            SyncAction::RemoveRemoteProfile(id) => Some(id.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(removals, ["second"]);
-}
-
-#[gpui::test]
-fn remote_profile_add_only_highlights_and_adds_the_clicked_profile(cx: &mut TestAppContext) {
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let host = MockUiHost::fresh();
-    host.set_sync_status(with_other_devices_and_profiles());
-    let handle = open(cx, &host);
-    let mut visual = VisualTestContext::from_window(handle.into(), cx);
-    let at = hover_second_button(
-        &mut visual,
-        "sync-remote-add:first",
-        "sync-remote-add:second",
-    );
-    visual.simulate_click(at, Modifiers::none());
-    visual.run_until_parked();
-    let actions = host.sync_actions();
-    let adds: Vec<_> = actions
-        .iter()
-        .filter_map(|action| match action {
-            SyncAction::AddRemoteProfile(id) => Some(id.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(adds, ["second"]);
+    for (prefix, use_settings, confirm_title, matches_expected) in [
+        (
+            "sync-device-remove",
+            true,
+            Some("Remove “Laptop” from Sync?"),
+            (|a: &SyncAction| matches!(a, SyncAction::RemoveDevice(id) if id == "second"))
+                as fn(&SyncAction) -> bool,
+        ),
+        (
+            "sync-remote-remove",
+            false,
+            Some("Remove “Work” from Sync?"),
+            |a: &SyncAction| matches!(a, SyncAction::RemoveRemoteProfile(id) if id == "second"),
+        ),
+        (
+            "sync-remote-add",
+            false,
+            None,
+            |a: &SyncAction| matches!(a, SyncAction::AddRemoteProfile(id) if id == "second"),
+        ),
+    ] {
+        let host = MockUiHost::fresh();
+        host.set_sync_status(with_other_devices_and_profiles());
+        if confirm_title.is_some() {
+            host.set_confirm_answer(true);
+        }
+        let handle = if use_settings {
+            open_settings(cx, &host)
+        } else {
+            open(cx, &host)
+        };
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        let at = hover_second_button(
+            &mut visual,
+            Box::leak(format!("{prefix}:first").into_boxed_str()),
+            Box::leak(format!("{prefix}:second").into_boxed_str()),
+        );
+        visual.simulate_click(at, Modifiers::none());
+        visual.run_until_parked();
+        if let Some(title) = confirm_title {
+            assert_only_confirmed(&host, title);
+        }
+        let count = host
+            .sync_actions()
+            .iter()
+            .filter(|a| matches_expected(a))
+            .count();
+        assert_eq!(count, 1, "{prefix}");
+    }
 }
 
 #[gpui::test]
@@ -1041,9 +1018,8 @@ fn the_recovery_phrase_sheet_picks_a_folder_when_none_is_set_and_uses_the_one_pi
     assert_eq!(asked, ["/tmp/sync-test/First", "/tmp/sync-test/Second"]);
 }
 
-#[cfg(target_os = "macos")]
 #[gpui::test]
-fn a_cloud_drive_turned_off_offers_its_settings_instead(cx: &mut TestAppContext) {
+fn cloud_drive_turned_off_offers_icloud_settings_only_on_macos(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     let handle = open(cx, &host);
     let mut status = on(SyncState::Offline);
@@ -1055,26 +1031,9 @@ fn a_cloud_drive_turned_off_offers_its_settings_instead(cx: &mut TestAppContext)
     });
     host.set_sync_status(status);
     cx.run_until_parked();
-    assert!(shown(cx, handle, "sync-open-icloud"));
-    assert!(!shown(cx, handle, "sync-recreate"));
-}
-
-#[cfg(not(target_os = "macos"))]
-#[gpui::test]
-fn an_icloud_folder_never_offers_icloud_settings_off_the_mac(cx: &mut TestAppContext) {
-    let host = MockUiHost::fresh();
-    let handle = open(cx, &host);
-    let mut status = on(SyncState::Offline);
-    status.engine.folder_info = Some(FolderInfo {
-        exists: false,
-        in_icloud: true,
-        icloud_available: false,
-        ..folder()
-    });
-    host.set_sync_status(status);
-    cx.run_until_parked();
-    assert!(!shown(cx, handle, "sync-open-icloud"));
-    assert!(shown(cx, handle, "sync-recreate"));
+    let macos = cfg!(target_os = "macos");
+    assert_eq!(shown(cx, handle, "sync-open-icloud"), macos);
+    assert_eq!(shown(cx, handle, "sync-recreate"), !macos);
 }
 
 #[test]

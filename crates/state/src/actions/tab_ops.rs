@@ -65,6 +65,7 @@ impl Tx<'_> {
         match spec.snapshot {
             Some(snapshot) => {
                 tab.apply_snapshot(*snapshot, self.now);
+                tab.title = clean_title(&tab.title);
                 tab.profile_id = profile.clone();
                 tab.page = TabPage::IDLE;
             }

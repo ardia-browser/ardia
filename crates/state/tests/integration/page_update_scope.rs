@@ -1,5 +1,5 @@
 use crate::common::World;
-use state::actions::{Action, PageUpdate};
+use state::actions::{Action, NewTab, PageUpdate};
 use state::{TabId, Topics};
 
 fn update(w: &mut World, tab: &TabId, update: PageUpdate) -> state::ChangeSet {
@@ -189,6 +189,26 @@ fn a_page_title_is_cleaned_wherever_it_is_kept() {
         ],
         [SHOWN; 4]
     );
+}
+
+#[test]
+fn a_page_title_brought_from_another_browser_is_cleaned() {
+    let mut w = World::new();
+    let window = w.open();
+    let snapshot = serde_json::from_value(serde_json::json!({
+        "url": "https://page.test/",
+        "title": SENT,
+        "profileId": w.default_profile().as_str(),
+    }))
+    .expect("a tab snapshot");
+    let tab = w
+        .act(Action::NewTab {
+            window,
+            tab: NewTab::restoring(snapshot),
+        })
+        .tab
+        .expect("a tab");
+    assert_eq!(w.state.tab(tab.as_str()).expect("the tab").title, SHOWN);
 }
 
 #[test]

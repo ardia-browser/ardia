@@ -4467,11 +4467,12 @@
     {
       "id": "desktop-state:pageTitle",
       "source": "page",
-      "guard": "A title a page sends goes through clean_title where desktop state applies it (the tab, history and typed redirects) and again when history loads from the engine's database. Control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks stay, and the length is capped",
+      "guard": "A title a page sends, or one a tab imported from another browser brings, goes through clean_title where desktop state applies it (the tab, history and typed redirects) and again when history loads from the engine's database. Control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks stay, and the length is capped",
       "checks": [
         "crates/omnibox/src/safety.rs#pub fn clean_title",
         "crates/state/tests/integration/page_update_scope.rs#fn a_page_title_is_cleaned_wherever_it_is_kept(",
         "crates/state/tests/integration/page_update_scope.rs#fn a_page_title_keeps_the_marks_hebrew_needs(",
+        "crates/state/tests/integration/page_update_scope.rs#fn a_page_title_brought_from_another_browser_is_cleaned(",
         "crates/app/src/history_sync.rs#fn a_title_kept_by_the_engine_is_cleaned_when_history_loads("
       ],
       "detected": false

@@ -53,6 +53,15 @@ test("CLI builds cover all native targets without compiling the desktop", () => 
   assert.deepEqual(lanes(files), []);
 });
 
+test("cargo-deny runs for every manifest, the lockfile and its own files, and for nothing else", () => {
+  for (const file of ["Cargo.lock", "Cargo.toml", "crates/ui/Cargo.toml", "third_party/gpui/gpui/Cargo.toml", ".config/deny.toml", ".github/actions/cargo-deny/action.yml"]) {
+    assert.equal(plan([file]).deny, true, file);
+    assert.equal(plan([file], { draft: true }).deny, true, file);
+  }
+  for (const file of ["crates/ui/src/lib.rs", "README.md", "plugins/pdf-viewer/engine/Cargo.lock"]) assert.equal(plan([file]).deny, false, file);
+  assert.equal(plan([], { full: true }).deny, true);
+});
+
 test("phone apps select one native build and shared mobile code selects both", () => {
   for (const files of [[], ["apps/ios/a"], ["apps/android/a"], ["apps/ios/a", "apps/android/a"], ["crates/mobile-store/a"]]) {
     const { ios, android, mobile } = plan(files);

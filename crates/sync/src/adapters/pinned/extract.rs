@@ -368,6 +368,77 @@ fn has_news(cx: &ExtractContext, key: &str) -> bool {
         || (own_address && changed("u"))
 }
 
+fn keep_folder_paths(
+    cx: &ExtractContext,
+    values: &IndexMap<String, Value>,
+    republished: &mut HashSet<String>,
+    ignored: &mut HashSet<String>,
+) {
+    for (key, pin) in values {
+        let Some(tab) = key.strip_prefix(PIN_TAB) else {
+            continue;
+        };
+        let Some(root) = pin.get("g").and_then(Value::as_str) else {
+            continue;
+        };
+        let top = format!("{PIN_GROUP}{root}");
+        let waiting = !values.contains_key(&top);
+        let removed_before_pin =
+            |k: &str| cx.remote(k).is_some_and(Value::is_null) && cx.stamp(k) < cx.stamp(key);
+        if !waiting {
+            if !cx.has_pulled()
+                || !removed_before_pin(&top)
+                || cx.remote(key).and_then(|v| v.get("g")) != pin.get("g")
+                || cx
+                    .remote(&format!("{PIN_NEST_GROUP}{root}"))
+                    .is_some_and(|v| !v.is_null())
+            {
+                continue;
+            }
+            republished.insert(top);
+        }
+        let mut link = format!("{PIN_NEST_TAB}{tab}");
+        for depth in 0..=groups::MAX_GROUP_DEPTH {
+            let field = if depth == 0 { "g" } else { "p" };
+            let value = if waiting {
+                cx.base(&link)
+            } else {
+                values.get(&link).cloned()
+            };
+            let Some(parent) = value
+                .as_ref()
+                .and_then(|v| v.get(field))
+                .and_then(Value::as_str)
+            else {
+                break;
+            };
+            if waiting {
+                ignored.insert(link);
+            } else if removed_before_pin(&link) {
+                if let Some(folder) = link.strip_prefix(PIN_NEST_GROUP)
+                    && cx
+                        .remote(&format!("{PIN_GROUP}{folder}"))
+                        .is_some_and(|v| !v.is_null())
+                {
+                    break;
+                }
+                republished.insert(link);
+            } else if cx
+                .remote(&link)
+                .and_then(|v| v.get(field))
+                .and_then(Value::as_str)
+                != Some(parent)
+            {
+                break;
+            }
+            if parent == root {
+                break;
+            }
+            link = format!("{PIN_NEST_GROUP}{parent}");
+        }
+    }
+}
+
 pub fn extract_pinned(
     cycle: &CycleContext,
     profile: &ProfileId,
@@ -389,7 +460,7 @@ pub fn extract_pinned(
     let chosen = choices(&s, profile);
     let shared = cx.state().records_with("pin:");
     let shared = || shared.iter().map(|(key, _)| *key);
-    let republished: HashSet<String> = shared()
+    let mut republished: HashSet<String> = shared()
         .chain(values.keys())
         .filter(|k| k.starts_with("pin:") && !cx.queued(k))
         .filter(|k| choice_of(k).is_some_and(|c| choice_still_out(&chosen, &c, cx.stamp(k))))
@@ -402,7 +473,7 @@ pub fn extract_pinned(
         .cloned()
         .collect();
     let local_depths = super::local_group_depths(&s, profile, true);
-    let folded: HashSet<String> = cx
+    let mut ignored: HashSet<String> = cx
         .state()
         .records_with(PIN_NEST_GROUP)
         .into_iter()
@@ -416,11 +487,12 @@ pub fn extract_pinned(
             .map(|_| k.clone())
         })
         .collect();
+    keep_folder_paths(cx, &values, &mut republished, &mut ignored);
     let settle = chosen;
     let cycle = cycle.clone();
     let profile = profile.clone();
     let extraction = Extraction::of(values)
-        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k))
+        .ignoring(move |k| k.starts_with(PIN_ROW) || ignored.contains(k))
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
         .on_published(move |keys| {

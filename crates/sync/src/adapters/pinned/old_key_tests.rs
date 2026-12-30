@@ -3231,6 +3231,69 @@ fn put_files(folder: &std::path::Path, files: &Files) {
     }
 }
 
+fn sync_in_own_copy(m: &Mac, folder: &std::path::Path, before: &Files, cycles: usize) {
+    let mut both = files_in(folder);
+    put_files(folder, before);
+    m.cycles(cycles);
+    for (path, bytes) in files_in(folder) {
+        if before.get(&path) != Some(&bytes) {
+            both.insert(path, bytes);
+        }
+    }
+    put_files(folder, &both);
+}
+
+#[test]
+fn the_last_pin_keeps_its_folder_when_its_offline_edit_wins() {
+    for order in ["aabbcc", "aaccbb", "bbaacc", "bbccaa", "ccaabb", "ccbbaa"] {
+        for (inside, nest, writes) in [
+            (false, true, false),
+            (false, true, true),
+            (false, false, true),
+            (true, false, true),
+            (false, false, false),
+        ] {
+            let case = format!("{order}, inside {inside}, nest {nest}, wrote offline {writes}");
+            let (macs, folder) = three_with_a_folder(false, false);
+            let [a, b, c] = &macs;
+            put_into(a, "New");
+            if inside {
+                put_into(a, "Newer");
+            }
+            settle(&[a, b, c]);
+            assert_eq!(own_addresses(&macs), [[MAIL]; 3], "{case}");
+            let before = files_in(folder.path());
+            unpin_by_hand(c);
+            settle(&[c, b]);
+            assert!(!is_in_folder(c, "New"));
+            super::unsent_move_tests::change_next(a, c, state::store::now_ms());
+            let tab = pinned_tab(a, MAIL);
+            if nest {
+                put_into(a, "Newer");
+            } else {
+                go_on(a, &tab, CHANGED, true);
+            }
+            if writes {
+                sync_in_own_copy(a, folder.path(), &before, 3);
+            }
+            sync_in_order(&macs, order);
+            settle(&[a, b, c]);
+            if !nest {
+                assert_eq!(a.store.snapshot().tabs[&tab].url, CHANGED, "{case}");
+            }
+            let mut want = vec![format!("Work {DOCS}")];
+            if nest || writes {
+                let path = if nest || inside { "New/Newer" } else { "New" };
+                want.insert(0, format!("{path} {MAIL}"));
+            }
+            for m in &macs {
+                let found = super::unsent_move_tests::pins(&m.store.snapshot());
+                assert_eq!(found, want, "{case}, {}", m.name);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_pin_browsed_on_in_a_copy_of_the_folder_that_was_not_uploaded_keeps_its_address() {
     for case in 0..6 {
@@ -3243,19 +3306,10 @@ fn a_pin_browsed_on_in_a_copy_of_the_folder_that_was_not_uploaded_keeps_its_addr
         let before = files_in(folder.path());
         unpin_by_hand(c);
         settle(&[c, b]);
-        let uploaded = files_in(folder.path());
         wait_for_later_time(&macs);
         let tab = pinned_tab(a, MAIL);
         go_on(a, &tab, CHANGED, true);
-        put_files(folder.path(), &before);
-        a.cycles(syncs_offline);
-        let mut both = uploaded;
-        for (path, bytes) in files_in(folder.path()) {
-            if before.get(&path) != Some(&bytes) {
-                both.insert(path, bytes);
-            }
-        }
-        put_files(folder.path(), &both);
+        sync_in_own_copy(a, folder.path(), &before, syncs_offline);
         sync_in_order(&macs, order);
         sync_in_order(&macs, "bbc");
         settle(&[a, b, c]);

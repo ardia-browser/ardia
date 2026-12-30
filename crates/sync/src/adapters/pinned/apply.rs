@@ -468,10 +468,13 @@ pub fn pinned_state(
             || visible.contains_key(&format!("{PIN_NEST_GROUP}{g}"))
     };
     let unresolved = |k: &str, g: &str| {
-        !listed(g)
-            && !had_group.contains(g)
-            && !records.known(&format!("{PIN_GROUP}{g}"))
-            && !expired(k, g)
+        if listed(g) || expired(k, g) {
+            return false;
+        }
+        match records.record(&format!("{PIN_GROUP}{g}")) {
+            None => !had_group.contains(g),
+            Some(gone) => gone.v.is_null() && records.record(k).is_some_and(|pin| pin.h > gone.h),
+        }
     };
     let contained = |s: &BrowserState, id: &str| {
         s.tabs

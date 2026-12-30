@@ -56,9 +56,10 @@ impl AppCoordinator {
         ) {
             engine::macos::platform::prepare_little_link_window(native);
         }
-        if crate::little_handoff::joins_full_screen_spaces(window, switch_to_space) {
-            crate::acted_full_screen::join_full_screen_spaces(native.handle());
-        }
+        crate::acted_full_screen::join_full_screen_spaces(
+            native.handle(),
+            crate::little_handoff::joins_full_screen_spaces(window, switch_to_space),
+        );
     }
 
     pub(crate) fn cancel_scroll_for_engine_tab(&self, engine_tab: EngineTabId) {

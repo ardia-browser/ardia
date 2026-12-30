@@ -73,14 +73,22 @@ impl<Frame, Token> WindowBook<Frame, Token> {
     }
 }
 
-pub fn joined_behavior(behavior: usize) -> usize {
+pub fn full_screen_behavior(behavior: usize, move_to_active_space: bool) -> usize {
     const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
     const FULL_SCREEN_PRIMARY: usize = 1 << 7;
     const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
     const FULL_SCREEN_NONE: usize = 1 << 9;
-    (behavior & !(FULL_SCREEN_PRIMARY | FULL_SCREEN_NONE))
-        | MOVE_TO_ACTIVE_SPACE
-        | FULL_SCREEN_AUXILIARY
+    let base = (behavior & !(MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_PRIMARY | FULL_SCREEN_NONE))
+        | FULL_SCREEN_AUXILIARY;
+    if move_to_active_space {
+        base | MOVE_TO_ACTIVE_SPACE
+    } else {
+        base
+    }
+}
+
+pub fn joined_behavior(behavior: usize) -> usize {
+    full_screen_behavior(behavior, true)
 }
 
 #[cfg(any(test, kani))]
@@ -187,7 +195,8 @@ mod tests {
         assert!(!plausible_object(fake(0x1008)));
         assert!(plausible_object(fake(0x6000_1234_5670)));
         for address in [0, (1 << 4) | 0x2, (9 << 4) | 0x2] {
-            join_full_screen_spaces(fake(address));
+            join_full_screen_spaces(fake(address), true);
+            join_full_screen_spaces(fake(address), false);
             act(fake(address), true);
             move_to_display(fake(address), "UUID".into());
             assert_eq!(transitions(fake(address)), 0);
@@ -268,6 +277,10 @@ mod tests {
         assert_eq!(
             joined_behavior((1 << 7) | (1 << 9) | 1),
             1 | (1 << 1) | (1 << 8)
+        );
+        assert_eq!(
+            full_screen_behavior((1 << 1) | (1 << 7) | (1 << 9) | 1, false),
+            1 | (1 << 8)
         );
     }
 }

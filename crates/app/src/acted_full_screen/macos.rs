@@ -40,7 +40,7 @@ unsafe extern "C" {
 enum Placement {
     Act(bool),
     Display(String),
-    JoinSpaces,
+    JoinSpaces(bool),
 }
 
 fn on_main_thread() -> bool {
@@ -153,15 +153,17 @@ pub fn transitions(handle: NativeWindowHandle) -> u64 {
     watch(handle.0.cast::<AnyObject>()).get()
 }
 
-pub fn join_full_screen_spaces(handle: NativeWindowHandle) {
-    later(handle, Placement::JoinSpaces);
+pub fn join_full_screen_spaces(handle: NativeWindowHandle, move_to_active_space: bool) {
+    later(handle, Placement::JoinSpaces(move_to_active_space));
 }
 
-unsafe fn join_spaces(window: *mut AnyObject) {
+unsafe fn join_spaces(window: *mut AnyObject, move_to_active_space: bool) {
     unsafe {
         let behavior: usize = msg_send![window, collectionBehavior];
-        let _: () =
-            msg_send![window, setCollectionBehavior: acted_full_screen::joined_behavior(behavior)];
+        let _: () = msg_send![
+            window,
+            setCollectionBehavior: acted_full_screen::full_screen_behavior(behavior, move_to_active_space)
+        ];
     }
 }
 
@@ -215,7 +217,9 @@ extern "C" fn run(context: *mut c_void) {
                 count.set(count.get() + 1);
             }
             Placement::Display(display) => onto_display(window, display),
-            Placement::JoinSpaces => join_spaces(window),
+            Placement::JoinSpaces(move_to_active_space) => {
+                join_spaces(window, *move_to_active_space)
+            }
         }
         let _: () = msg_send![window, release];
     }

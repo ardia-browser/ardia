@@ -32,7 +32,7 @@ impl AppCoordinator {
     pub(crate) const SUPPORTS_WEBKIT: bool = false;
 
     pub(crate) fn prepare_little_window(&self, _: &WindowId, native: &NativeWindow) {
-        crate::acted_full_screen::join_full_screen_spaces(native.handle());
+        crate::acted_full_screen::join_full_screen_spaces(native.handle(), true);
     }
 
     pub(crate) fn cancel_scroll_for_engine_tab(&self, _: EngineTabId) {}

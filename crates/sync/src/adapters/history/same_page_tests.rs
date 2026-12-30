@@ -608,3 +608,20 @@ fn the_deletion_of_an_address_unused_for_long_is_kept_as_long_as_any_other() {
         assert_eq!(hlc_wall(&deletion.h) < at, is_dated_back, "{days} days");
     }
 }
+
+#[test]
+fn synced_page_titles_are_clean_in_history_and_engine_writes() {
+    let url = PAGES[0];
+    let key = format!("{}{url}", super::HISTORY);
+    let changed = IndexSet::from_iter([key.clone()]);
+    for turn in ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}') {
+        let value = json!({"t":format!("Invoice{turn}\u{2029}1234"),"n":1,"vt":[START]});
+        let visible = IndexMap::from_iter([(key.clone(), value.clone())]);
+        let plan = plan_apply(&History::default(), &visible, &changed, START).unwrap();
+        let entry = plan.updates[url].as_ref().unwrap();
+        assert_eq!(entry.title, "Invoice 1234");
+        assert_eq!(plan.add[0].1, "Invoice 1234");
+        let next = super::visit_of(entry, super::history_value(Some(&value)));
+        assert_eq!(next.to_value(), value);
+    }
+}

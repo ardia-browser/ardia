@@ -35,7 +35,10 @@ enum Next {
 
 impl Told {
     fn next(told: Option<&Told>, (copy, here): &Sent, shared: &Page, now: i64) -> Next {
-        if here == shared {
+        if here.url == shared.url
+            && (here.title == shared.title
+                || here.title == state::omnibox::safety::clean_title(&shared.title))
+        {
             return Next::Agreed;
         }
         let Some(told) = told.filter(|told| {
@@ -170,6 +173,9 @@ pub(super) fn hold_told_pages(
             let home_set = prefix == PIN_TAB && group.is_none() && here.1.url != shared.url;
             match Told::look(told.get_mut(key), &here, &shared, now) {
                 Next::Agreed => {
+                    if here.1.title != shared.title && same_but_for(title, value, &was) {
+                        value[title] = Value::String(shared.title);
+                    }
                     let agreed = Told::after(told.get(key), here, None);
                     told.insert(key.clone(), agreed);
                 }

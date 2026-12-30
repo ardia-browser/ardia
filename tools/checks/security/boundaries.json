@@ -2506,6 +2506,19 @@
       ]
     },
     {
+      "id": "desktop-sync:page-titles",
+      "source": "sync",
+      "detected": false,
+      "guard": "Page titles from other devices pass through the shared title cleaner before reaching desktop pins, open tabs, history, the device tab list or a sent tab notification. Direction overrides, embeddings and isolates are removed and line breaks are flattened. A cleaned local copy alone does not cause a sync write.",
+      "checks": [
+        "crates/omnibox/src/safety.rs#pub fn clean_title",
+        "crates/sync/src/adapters/pinned/told_pages_tests.rs#fn synced_page_titles_land_clean_without_echoing_the_cleanup",
+        "crates/sync/src/adapters/history/same_page_tests.rs#fn synced_page_titles_are_clean_in_history_and_engine_writes",
+        "crates/sync/src/adapters/tabs.rs#fn synced_page_titles_are_clean_in_sent_tab_notifications",
+        "crates/sync/src/phone_interop_tests.rs#fn the_macs_rust_sync_applies_what_the_phone_wrote"
+      ]
+    },
+    {
       "id": "rust-sync-adapter:sync/src/adapters/history.rs#HistoryAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter: http and https entries only (is_web_url), recorded and never opened on receipt; file: entries are neither published nor applied",

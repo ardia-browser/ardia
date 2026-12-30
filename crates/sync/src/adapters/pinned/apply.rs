@@ -60,7 +60,11 @@ fn pin_value(v: &Value) -> PinValue {
         u: state::tabs::app_new_tab_address(text(v, "u").unwrap_or_default()),
         t: text(v, "t"),
         i: text(v, "i"),
-        ti: text(v, "ti").unwrap_or_default(),
+        ti: v
+            .get("ti")
+            .and_then(Value::as_str)
+            .map(state::omnibox::safety::clean_title)
+            .unwrap_or_default(),
         pos: text(v, "pos").unwrap_or_default(),
     }
 }

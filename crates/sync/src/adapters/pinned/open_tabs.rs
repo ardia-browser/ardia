@@ -911,7 +911,8 @@ pub fn open_tabs_state(
     let mut group_values: IndexMap<String, OpenGroupValue> = IndexMap::new();
     for (k, v) in visible {
         if let Some(key) = k.strip_prefix(OPEN_TAB) {
-            if let Some(value) = open_tab_value(Some(v)) {
+            if let Some(mut value) = open_tab_value(Some(v)) {
+                value.t = state::omnibox::safety::clean_title(&value.t);
                 tab_values.insert(key.to_owned(), value);
             }
         } else if let Some(key) = k.strip_prefix(OPEN_GROUP)

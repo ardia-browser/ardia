@@ -348,7 +348,7 @@ fn summarize(
                     .map(|t| {
                         Some(RemoteTab {
                             url: t.get("u")?.as_str()?.to_owned(),
-                            title: t.get("t")?.as_str()?.to_owned(),
+                            title: state::omnibox::safety::clean_title(t.get("t")?.as_str()?),
                         })
                     })
                     .collect();

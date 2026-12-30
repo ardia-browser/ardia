@@ -210,7 +210,10 @@ impl PluginsStep {
         }
     }
 
-    pub fn note_skipped(&self, plugins: &[OfficialPlugin], installed_too: bool) {
+    pub fn note_skipped(&mut self, plugins: &[OfficialPlugin], installed_too: bool) {
+        if std::mem::replace(&mut self.skip_counted, true) {
+            return;
+        }
         for plugin in plugins {
             if plugin.state == OfficialPluginState::Available
                 && (installed_too || !self.installed.contains(&plugin.name))
@@ -286,12 +289,10 @@ impl OnboardingWindowView {
         }
     }
 
-    pub(crate) fn plugins_key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn move_past_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.plugins_step.phase == Phase::Offer && !self.plugins_settled() {
-            if !std::mem::replace(&mut self.plugins_step.skip_counted, true) {
-                self.plugins_step
-                    .note_skipped(&self.official_plugins(), true);
-            }
+            let plugins = self.official_plugins();
+            self.plugins_step.note_skipped(&plugins, true);
             self.skip(false, window, cx);
         } else {
             self.plugins_forward(window, cx);

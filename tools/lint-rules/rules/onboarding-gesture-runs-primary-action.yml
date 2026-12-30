@@ -1,30 +1,20 @@
 id: onboarding-gesture-runs-primary-action
 language: rust
 severity: error
-message: "[ardia onboarding] a scroll, swipe, key or next-question click runs a question's primary action, which can install, pin or change a system setting nobody asked for"
-note: "Move on through key_forward, and name each QuestionId in its match so a new question has to say what a gesture does."
+message: "[ardia onboarding] a scroll, swipe or next-question click runs a question's primary action, which installs ticked plugins nobody asked for"
+note: "Move on through scroll_forward or click_next_question, which pass the plugin step without running its button."
 files:
   - crates/ui/src/onboarding/**
 rule:
-  pattern: self.forward($WINDOW, $CX)
   any:
-    - inside:
-        stopBy: end
-        kind: function_item
-        has:
-          field: name
-          regex: '^(go_to_section|counted_move|on_wheel|on_key)$'
-    - all:
-        - inside:
-            stopBy: end
-            kind: function_item
-            has:
-              field: name
-              regex: '^key_forward$'
-        - not:
-            inside:
-              stopBy: end
-              kind: match_arm
-              has:
-                field: pattern
-                regex: 'QuestionId::'
+    - pattern: self.forward($$$ARGS)
+    - pattern: self.key_forward($$$ARGS)
+    - pattern: self.plugins_forward($$$ARGS)
+    - kind: scoped_identifier
+      regex: '^Self::(forward|key_forward|plugins_forward)$'
+  inside:
+    stopBy: end
+    kind: function_item
+    has:
+      field: name
+      regex: '^(go_to_section|on_wheel|counted_move)$'

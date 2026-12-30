@@ -1,49 +1,39 @@
 id: onboarding-gesture-runs-primary-action
 valid:
   - |
-    fn key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match id {
-            QuestionId::Plugins => self.plugins_key_forward(window, cx),
-            QuestionId::Tabs | QuestionId::Links => self.forward(window, cx),
-        }
+    fn go_to_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.click_next_question(window, cx);
+    }
+  - |
+    fn on_wheel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.counted_move(field, Self::scroll_forward, window, cx);
+    }
+  - |
+    fn on_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.counted_move(field, Self::key_forward, window, cx);
+    }
+  - |
+    fn click_next_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forward(window, cx);
+    }
+invalid:
+  - |
+    fn go_to_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forward(window, cx);
     }
   - |
     fn go_to_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.key_forward(window, cx);
     }
   - |
-    fn run_own(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.forward(window, cx);
-        true
-    }
-invalid:
-  - |
-    fn key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.flow.current(&fcx) {
-            Some(_) => self.forward(window, cx),
-        }
+    fn counted_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.key_forward(window, cx);
     }
   - |
-    fn key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match id {
-            _ => self.forward(window, cx),
-        }
+    fn on_wheel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.counted_move(field, Self::key_forward, window, cx);
     }
   - |
-    fn key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.forward(window, cx);
-    }
-  - |
-    fn key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match id {
-            other => self.forward(window, cx),
-        }
-    }
-  - |
-    fn go_to_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.flow.step == Step::Source {
-            self.key_forward(window, cx);
-        } else {
-            self.forward(window, cx);
-        }
+    fn on_wheel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.plugins_forward(window, cx);
     }

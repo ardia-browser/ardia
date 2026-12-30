@@ -587,13 +587,12 @@ type Gesture = fn(&mut Onboarding);
 #[gpui::test]
 fn scrolling_past_the_plugins_step_leaves_command_line_uninstalled(cx: &mut TestAppContext) {
     let mut onboarding = Onboarding::offering_command_line(cx);
-    let gestures: [(&str, Gesture); 4] = [
+    let gestures: [(&str, Gesture); 3] = [
         ("a trackpad swipe", |o| {
             o.swipe(&[-3., -8., -16., -24., -28.]);
             o.scroll(0., 0., ScrollPhase::Ended);
         }),
         ("a wheel notch", Onboarding::wheel_notch),
-        ("the down key", |o| o.visual.simulate_keystrokes("down")),
         ("a click on the next question", |o| {
             o.click("onboarding-peek-after")
         }),
@@ -696,32 +695,59 @@ fn scrolling_past_the_plugins_step_again_counts_one_offer_and_one_skip(cx: &mut 
 }
 
 #[gpui::test]
-fn a_click_on_the_next_question_runs_no_primary_action(cx: &mut TestAppContext) {
-    let mut onboarding = Onboarding::on_layout(cx);
-    let profile = onboarding.host.store().snapshot().last_active_profile();
-    for _ in 0..3 {
-        onboarding
-            .host
-            .store()
-            .dispatch(state::Action::RecordVisit {
-                profile: profile.clone(),
-                url: "https://github.com/".into(),
-                title: "GitHub".into(),
-                favicon: None,
-            })
-            .unwrap();
+fn leaving_the_plugins_step_by_button_after_scrolling_past_counts_one_skip(
+    cx: &mut TestAppContext,
+) {
+    let sharing = super::sharing::on("onboarding-plugin-skip-then-button");
+    let exits: [(&str, &[&'static str]); 2] = [
+        ("Skip", &["onboarding-skip"]),
+        (
+            "Continue with nothing ticked",
+            &["onboarding-plugin-cli", "onboarding-next"],
+        ),
+    ];
+    for (name, clicks) in exits {
+        let mut onboarding = Onboarding::offering_command_line(cx);
+        onboarding.open_step(Step::Plugins);
+        onboarding.wheel_notch();
+        onboarding.settle();
+        onboarding.visual.simulate_keystrokes("up");
+        onboarding.settle();
+        for selector in clicks {
+            onboarding.click(selector);
+            onboarding.settle();
+        }
+        assert_eq!(onboarding.question(), Some(QuestionId::Outro), "{name}");
+        let counts = telemetry::counts::take(sharing.on.as_ref());
+        let skipped = counts
+            .get("official_plugin_onboarding_skipped_cli")
+            .and_then(serde_json::Value::as_u64);
+        assert_eq!(skipped, Some(1), "{name}");
     }
+}
 
-    onboarding.open_step(Step::Pins);
-    onboarding.click("onboarding-peek-after");
-    onboarding.settle();
-    assert_eq!(onboarding.question(), Some(QuestionId::Default));
-    let state = onboarding.host.store().snapshot();
-    assert!(
-        state.tabs.values().all(|tab| tab.pin.is_none()),
-        "the next question pins no app the person didn't choose"
-    );
+#[gpui::test]
+fn down_and_page_down_still_run_the_plugins_step_button(cx: &mut TestAppContext) {
+    for key in ["down", "pagedown"] {
+        let mut onboarding = Onboarding::offering_command_line(cx);
+        onboarding.open_step(Step::Plugins);
+        onboarding.visual.simulate_keystrokes(key);
+        onboarding.settle();
+        assert_eq!(
+            onboarding.plugins_offer(),
+            (
+                Step::Plugins,
+                Phase::Installed,
+                OfficialPluginState::Installed
+            ),
+            "{key} does what it did before"
+        );
+    }
+}
 
+#[gpui::test]
+fn a_click_on_the_next_question_still_applies_the_system_screen(cx: &mut TestAppContext) {
+    let mut onboarding = Onboarding::on_layout(cx);
     onboarding.open_step(Step::Home);
     onboarding.host.take_calls();
     onboarding.click("onboarding-peek-after");
@@ -732,5 +758,5 @@ fn a_click_on_the_next_question_runs_no_primary_action(cx: &mut TestAppContext) 
         .take_calls()
         .into_iter()
         .any(|call| matches!(call, HostCall::OnboardingSystem(_)));
-    assert!(!applied, "the next question changes no system setting");
+    assert!(applied, "a choice made on that screen is not dropped");
 }

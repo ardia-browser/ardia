@@ -3081,7 +3081,7 @@ fn menu_keys_for_a_minimized_window_use_the_shell_when_native_geometry_is_missin
 }
 
 #[test]
-fn menu_keys_for_a_minimized_window_show_it_before_they_act() {
+fn menu_keys_for_a_window_on_another_space_show_it_before_they_act() {
     use ::platform::{LogicalRect, WindowStateFlag};
 
     use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
@@ -3124,32 +3124,30 @@ fn menu_keys_for_a_minimized_window_show_it_before_they_act() {
     );
     assert_eq!(tabs(), open - 1);
 
-    for flag in [
-        WindowStateFlag::Miniaturized,
-        WindowStateFlag::OnAnotherSpace,
-    ] {
-        let mut unseen = shown.clone();
-        unseen.geometry.flags = unseen.geometry.flags.with(flag, true);
-        bridge.set_window(window.clone(), unseen);
-        let open = tabs();
-        assert!(brought_back("closeTab"), "{flag:?}");
-        assert_eq!(tabs(), open, "closeTab closed a tab nobody could see");
-        assert!(brought_back("newTab"), "{flag:?}");
-        assert_eq!(
-            tabs(),
-            open + 1,
-            "newTab didn't run in the window it showed"
-        );
-        assert!(
-            app.store()
-                .snapshot()
-                .window(window.as_str())
-                .unwrap()
-                .chrome
-                .command_bar
-                .open
-        );
-    }
+    let mut unseen = shown.clone();
+    unseen.geometry.flags = unseen
+        .geometry
+        .flags
+        .with(WindowStateFlag::OnAnotherSpace, true);
+    bridge.set_window(window.clone(), unseen);
+    let open = tabs();
+    assert!(brought_back("closeTab"));
+    assert_eq!(tabs(), open, "closeTab closed a tab nobody could see");
+    assert!(brought_back("newTab"));
+    assert_eq!(
+        tabs(),
+        open + 1,
+        "newTab didn't run in the window it showed"
+    );
+    assert!(
+        app.store()
+            .snapshot()
+            .window(window.as_str())
+            .unwrap()
+            .chrome
+            .command_bar
+            .open
+    );
     for command in [
         "reload",
         "focusCommandBar",

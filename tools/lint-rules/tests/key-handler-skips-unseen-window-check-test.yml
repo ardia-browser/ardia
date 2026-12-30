@@ -1,0 +1,28 @@
+id: key-handler-skips-unseen-window-check
+valid:
+  - |
+    fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_key_command(&action.id, action.shortcut_modifiers, window, cx);
+    }
+  - |
+    fn run_key_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !key_only_shows_the_window(&*self.host, &self.window_id, window, id) {
+            self.run_command(id, window, cx);
+        }
+    }
+  - |
+    fn on_menu_item(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_command(id, window, cx);
+    }
+invalid:
+  - |
+    fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_command_with_modifiers(&action.id, action.shortcut_modifiers, window, cx);
+    }
+  - |
+    fn on_reserved_command(&mut self, action: &RunReservedCommand, window: &mut Window, cx: &mut Context<Self>) {
+        match action.id.as_ref() {
+            keybindings::PAGE_ESCAPE_COMMAND => {}
+            _ => return self.run_command(&action.id, window, cx),
+        }
+    }

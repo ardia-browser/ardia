@@ -7,6 +7,9 @@ use ui::window::command_home::{CommandHome, UnseenWindowAction, home, unseen_win
 use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::menu_bridge::{CommandOutcome, focused_window};
 
+#[cfg(test)]
+mod unseen_tests;
+
 fn joined(command: &str, arg: Option<&str>) -> String {
     match arg {
         Some(arg) => format!("{command}:{arg}"),

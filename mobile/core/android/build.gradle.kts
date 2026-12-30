@@ -7,6 +7,11 @@ plugins {
 val coreProperties = Properties().apply { file("core.properties").inputStream().use(::load) }
 val repoRoot: File = projectDir.resolve("../../..").canonicalFile
 val coreScript: File = repoRoot.resolve("scripts/mobile/build-android-core.sh")
+val coreScriptPath: String = coreScript.path.replace(File.separatorChar, '/')
+val bashCommand: String = listOf(
+    "C:/Program Files/Git/bin/bash.exe",
+    "C:/Program Files (x86)/Git/bin/bash.exe",
+).firstOrNull { File(it).isFile } ?: "bash"
 val coreDir: File = projectDir.resolve("core")
 val coreAbis: List<String> = ((findProperty("ardia.core.abis") as String?) ?: coreProperties.getProperty("abis"))
     .split(',')
@@ -51,11 +56,13 @@ val buildArdiaCore = tasks.register<Exec>("buildArdiaCore") {
     group = "build"
     description = "Builds libardia_mobile.so and the Kotlin bindings from crates/mobile."
     workingDir = repoRoot
-    commandLine(
-        listOf("bash", coreScript.path, "--abi", coreAbis.joinToString(",")) +
-            if (corePrebuilt) listOf("--check") else emptyList(),
-    )
-    argumentProviders.add(CommandLineArgumentProvider { listOf("--ndk", ndkDirectory.get().asFile.path) })
+    doFirst {
+        val ndkPath = ndkDirectory.get().asFile.path.replace(File.separatorChar, '/')
+        commandLine(
+            listOf(bashCommand, coreScriptPath, "--abi", coreAbis.joinToString(","), "--ndk", ndkPath) +
+                if (corePrebuilt) listOf("--check") else emptyList(),
+        )
+    }
 }
 
 val buildArdiaHostCore = tasks.register<Exec>("buildArdiaHostCore") {
@@ -63,7 +70,7 @@ val buildArdiaHostCore = tasks.register<Exec>("buildArdiaHostCore") {
     description = "Builds the core for this machine so JVM unit tests can load it."
     workingDir = repoRoot
     commandLine(
-        listOf("bash", coreScript.path, "--host-only") +
+        listOf(bashCommand, coreScriptPath, "--host-only") +
             if (corePrebuilt) listOf("--check") else emptyList(),
     )
 }

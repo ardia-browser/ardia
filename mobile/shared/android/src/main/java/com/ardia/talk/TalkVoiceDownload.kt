@@ -7,6 +7,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
@@ -318,7 +319,10 @@ class TalkVoiceDownload(
 
         private fun syncDirectory(dir: File) {
             if (isRealDirectory(dir)) {
-                FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+                try {
+                    FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+                } catch (_: AccessDeniedException) {
+                }
             }
         }
     }

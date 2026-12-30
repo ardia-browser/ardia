@@ -191,7 +191,7 @@
       "windows": "implemented",
       "linux": "tracked:#8567",
       "iphone": "implemented",
-      "android": "tracked:#13902"
+      "android": "implemented"
     },
     "plugin-host-contract": {
       "title": "Platform-agnostic plugin host capabilities and command contract",
@@ -374,7 +374,7 @@
       "windows": "implemented",
       "linux": "tracked:#8567",
       "iphone": "implemented",
-      "android": "tracked:#13902",
+      "android": "implemented",
       "mobileKey": "media.autoPictureInPicture"
     },
     "balancedTopApps": {
@@ -1397,7 +1397,7 @@
       "windows": "not-applicable:force-touch-trackpads-are-mac-hardware",
       "linux": "not-applicable:force-touch-trackpads-are-mac-hardware",
       "iphone": "implemented",
-      "android": "tracked:#11987",
+      "android": "implemented",
       "mobileBasis": "built-in-iphone-haptics",
       "needs": [
         "stub:app.native_ui#haptic_alignment"

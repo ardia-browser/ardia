@@ -27,12 +27,12 @@ class PicturePublicationTest {
 
     @Test
     fun aSwipeUpThatIsNotFinishedWritesNoPictureToTheDisk() {
-        val browser = File("src/main/kotlin/com/ardia/android/browse/Browser.kt").readText()
+        val browser = File("src/main/kotlin/com/ardia/android/browse/Browser.kt").readText().replace("\r\n", "\n")
         val pulled = browser.substringAfter("internal fun pictureShownPage(").substringBefore("\n    }\n")
         assertTrue("pictures.show(" in pulled)
         assertFalse("capture(page)" in pulled || "pictures.save(" in pulled || "::capture" in pulled)
         assertEquals("one place saves pictures", 1, browser.split("pictures.save(").size - 1)
-        val shown = File("src/main/kotlin/com/ardia/android/browse/TabPictures.kt").readText().substringAfter("internal fun show(").substringBefore("suspend fun save(")
+        val shown = File("src/main/kotlin/com/ardia/android/browse/TabPictures.kt").readText().replace("\r\n", "\n").substringAfter("internal fun show(").substringBefore("suspend fun save(")
         assertFalse("write(" in shown || "File(" in shown)
     }
 

@@ -85,6 +85,23 @@ class IncomingLinksTest {
     }
 
     @Test
+    fun downloadsLinksOpenDownloadsUnlessIncognitoIsShownToAnUntrustedSender() {
+        assertEquals(LinkAction.Tray(""), IncomingLinks.actionFor(SystemLink.Downloads, LinkSource.System, state))
+        assertEquals(LinkAction.None, IncomingLinks.actionFor(SystemLink.Downloads, LinkSource.System, state.copy(incognitoShown = true)))
+        assertEquals(LinkAction.Downloads, IncomingLinks.actionFor(SystemLink.Downloads, LinkSource.Extension, state.copy(incognitoShown = true)))
+        assertEquals(LinkAction.Downloads, IncomingLinks.actionFor(SystemLink.Downloads, LinkSource.Shortcut, state.copy(incognitoShown = true)))
+    }
+
+    @Test
+    fun spaceLinksNeedACleanIdAndTrustWhenIncognitoIsShown() {
+        assertEquals(LinkAction.Tray(""), IncomingLinks.actionFor(SystemLink.Space("space-1"), LinkSource.System, state))
+        assertEquals(LinkAction.OpenSpace("space-1"), IncomingLinks.actionFor(SystemLink.Space("space-1"), LinkSource.Extension, state))
+        assertEquals(LinkAction.None, IncomingLinks.actionFor(SystemLink.Space("../evil"), LinkSource.System, state))
+        assertEquals(LinkAction.None, IncomingLinks.actionFor(SystemLink.Space("space-1"), LinkSource.System, state.copy(incognitoShown = true)))
+        assertEquals(LinkAction.OpenSpace("space-1"), IncomingLinks.actionFor(SystemLink.Space("space-1"), LinkSource.Shortcut, state.copy(incognitoShown = true)))
+    }
+
+    @Test
     fun tabLinksNeverRevealTabsFromIncognitoUnlessArdiaSentThem() {
         assertEquals(LinkAction.ShowTab("tab-1"), IncomingLinks.actionFor(SystemLink.Tab("tab-1"), LinkSource.System, state))
         assertEquals(LinkAction.None, IncomingLinks.actionFor(SystemLink.Tab("tab-1"), LinkSource.System, state.copy(incognitoShown = true)))

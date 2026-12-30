@@ -28,12 +28,14 @@ class DownloadCenter internal constructor(
     private val system: SystemDownloads,
     private val remove: suspend (String) -> Unit = {},
     private val save: suspend (DownloadRecord) -> Unit,
+    private val notifications: DownloadNotifications? = null,
 ) {
     constructor(context: Context, store: CoreStore, engine: () -> PageEngine?, scope: CoroutineScope) :
-        this(scope, SystemDownloads(context, engine), { store.downloads.remove(listOf(it)) }, { store.downloads.put(it) })
+        this(scope, SystemDownloads(context, engine), { store.downloads.remove(listOf(it)) }, { store.downloads.put(it) }, DownloadNotifications(context))
 
     private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val records = ConcurrentHashMap<Long, DownloadRecord>()
+    private val privateIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     private val replacing = ConcurrentHashMap<String, String>()
     private val countWindows = ConcurrentHashMap<Long, Long>()
     private val finishedFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -57,6 +59,8 @@ class DownloadCenter internal constructor(
         scope.launch {
             system.cancellations.collect { cancelled ->
                 val record = records.remove(cancelled.id) ?: return@collect
+                privateIds.remove(cancelled.id)
+                notifications?.cancelled(cancelled.id, cancelled.isPrivate)
                 if (!cancelled.isPrivate) put(record.copy(state = DownloadState.CANCELLED, finishedMs = System.currentTimeMillis()))
                 NativeTelemetry.countIn(Counted.DownloadsCancelled, countWindows.remove(cancelled.id))
             }
@@ -64,12 +68,14 @@ class DownloadCenter internal constructor(
         scope.launch {
             system.identifiedOutcomes.collect { identified ->
                 val record = records.remove(identified.id) ?: return@collect
+                privateIds.remove(identified.id)
                 val outcome = identified.outcome
                 val done = when (outcome) {
                     is DownloadOutcome.Finished -> record.copy(fileName = outcome.fileName, state = DownloadState.FINISHED, finishedMs = System.currentTimeMillis(), receivedBytes = outcome.bytes ?: maxOf(record.receivedBytes, record.expectedBytes ?: 0L), expectedBytes = outcome.bytes ?: record.expectedBytes)
                     is DownloadOutcome.Failed -> record.copy(state = DownloadState.FAILED, failure = outcome.reason.name, finishedMs = System.currentTimeMillis())
                 }
                 if (!outcome.isPrivate) put(done)
+                notifications?.finished(identified.id, done.fileName, outcome.isPrivate, failed = outcome is DownloadOutcome.Failed)
                 val opened = countWindows.remove(identified.id)
                 if (!outcome.isPrivate) NativeTelemetry.countIn(if (outcome is DownloadOutcome.Finished) Counted.DownloadsSaved else Counted.DownloadsFailed, opened)
                 if (outcome is DownloadOutcome.Finished) finishedFlow.tryEmit(outcome.fileName)
@@ -80,6 +86,7 @@ class DownloadCenter internal constructor(
                 list.forEach { progress ->
                     val record = records[progress.id] ?: return@forEach
                     records[progress.id] = record.copy(receivedBytes = progress.bytes, expectedBytes = progress.total ?: record.expectedBytes)
+                    notifications?.progress(progress.id, record.fileName, progress.bytes, progress.total ?: record.expectedBytes, progress.id in privateIds)
                 }
             }
         }
@@ -101,6 +108,8 @@ class DownloadCenter internal constructor(
             finishedMs = null,
         )
         records[started.id] = record
+        if (download.isPrivate) privateIds.add(started.id)
+        notifications?.started(started.id, record.fileName, record.expectedBytes, download.isPrivate)
         if (!download.isPrivate) NativeTelemetry.window()?.let { countWindows[started.id] = it }
         download.retryOf?.let { replacing[record.id] = it }
         if (!download.isPrivate) put(record)
@@ -108,6 +117,13 @@ class DownloadCenter internal constructor(
     }
 
     fun cancel(id: Long) = system.cancel(id)
+
+    fun refreshNotifications() {
+        records.entries.forEach { (id, record) ->
+            notifications?.progressNow(id, record.fileName, record.receivedBytes, record.expectedBytes, id in privateIds)
+        }
+        notifications?.repostCompleted()
+    }
 
     internal fun isTracking(id: Long): Boolean = records.containsKey(id)
 

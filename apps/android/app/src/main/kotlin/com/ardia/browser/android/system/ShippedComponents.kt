@@ -14,6 +14,8 @@ class VoiceSearchTileService : ArdiaTileService(SystemLink.VoiceSearch, Counted.
 
 class IncognitoTileService : ArdiaTileService(SystemLink.Incognito, Counted.IncognitoTileTaps, 43)
 
+class DownloadsTileService : ArdiaTileService(SystemLink.Downloads, Counted.DownloadsTileTaps, 44)
+
 class SearchWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = SearchWidget()
 }

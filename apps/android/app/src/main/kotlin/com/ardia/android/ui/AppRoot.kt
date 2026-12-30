@@ -67,6 +67,7 @@ import com.ardia.android.browse.Browser
 import com.ardia.android.browse.selected
 import com.ardia.android.browse.Surface
 import com.ardia.android.browse.parseTone
+import com.ardia.android.media.FloatRules
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
@@ -368,6 +369,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit, on
                 }
             }
             MiniPlayerHost(browser, miniPlayer, surface)
+            FloatingVideoOverlay(browser, FloatRules.pageId(surface, selected?.id))
             PeekLayer(browser, browsing)
             LeavesWithItsKeyboard(search?.let { OpenSearch(it, incognito) }) { open, leaving -> SearchSheet(browser, open, searchProgress, startVoiceSearch, leaving) }
             val tab = selected

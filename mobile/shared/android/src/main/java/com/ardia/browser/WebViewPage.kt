@@ -1745,6 +1745,11 @@ internal class WebViewPage(
         web.evaluateJavascript(script) { continuation.resume(it) }
     }
 
+    override suspend fun evaluate(script: String): String? {
+        val web = webView ?: return null
+        return evaluate(web, script)
+    }
+
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else engine.mainHandler.post(block)
     }

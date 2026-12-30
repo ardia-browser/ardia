@@ -89,6 +89,7 @@ enum class Counted(val wire: String) {
     SearchTileTaps("search_tile_taps"),
     VoiceTileTaps("voice_tile_taps"),
     IncognitoTileTaps("incognito_tile_taps"),
+    DownloadsTileTaps("downloads_tile_taps"),
     MiniPlayerShown("mini_player_shown"),
     MiniPlayerReturned("mini_player_returned"),
     MiniPlayerClosed("mini_player_closed"),

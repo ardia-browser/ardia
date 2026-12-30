@@ -7,7 +7,7 @@ import org.junit.Test
 
 class StartupCoverTest {
     private val ui = File("src/main/kotlin/com/ardia/android/ui")
-    private val root = ui.resolve("AppRoot.kt").readText()
+    private val root = ui.resolve("AppRoot.kt").readText().replace("\r\n", "\n")
 
     @Test
     fun firstDrawIsReleasedOnReadyFailureOrTimeout() {

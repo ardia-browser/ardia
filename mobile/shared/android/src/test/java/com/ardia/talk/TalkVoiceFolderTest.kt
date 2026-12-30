@@ -14,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class TalkVoiceFolderTest {
@@ -514,6 +515,8 @@ class TalkVoiceFolderTest {
 
     @Test
     fun aStagedVoiceIsHashedOncePerProcessUntilAFileChanges() {
+        val probe = File(Files.createTempDirectory("talk-ctime").toFile(), "probe").apply { writeText("x") }
+        assumeTrue(runCatching { Files.getAttribute(probe.toPath(), "unix:ctime") }.isSuccess)
         val root = Files.createTempDirectory("talk-verify-once").toFile()
         val store = File(root, "store")
         val hashed = Collections.synchronizedList(mutableListOf<File>())

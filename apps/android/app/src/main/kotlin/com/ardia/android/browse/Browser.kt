@@ -7,11 +7,16 @@ import android.graphics.Color
 import android.util.Log
 import com.ardia.android.core.CoreStore
 import com.ardia.android.filtering.AndroidBlocking
+import com.ardia.android.media.FloatRules
 import com.ardia.android.media.NowPlaying
 import com.ardia.android.media.carryEngineMediaSettings
+import com.ardia.android.media.holds
 import com.ardia.android.media.isSplit
 import com.ardia.android.media.mediaSettingsOf
 import com.ardia.android.reading.Reading
+import com.ardia.android.system.SpaceShortcutPlanner
+import com.ardia.android.system.SpaceShortcuts
+import com.ardia.android.system.SystemSearchIndexer
 import com.ardia.android.telemetry.Counted
 import com.ardia.android.telemetry.CountedOutcomes
 import com.ardia.android.telemetry.NativeTelemetry
@@ -35,6 +40,7 @@ import com.ardia.mobile.InputKind
 import com.ardia.mobile.NavigationCommit
 import com.ardia.mobile.OpenRequest
 import com.ardia.mobile.SettingKey
+import com.ardia.mobile.SettingValue
 import com.ardia.mobile.Tab
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabOrigin
@@ -118,6 +124,9 @@ class Browser(
     private val peekState = MutableStateFlow<Peek?>(null)
     val peek: StateFlow<Peek?> = peekState.asStateFlow()
 
+    private val floatingState = MutableStateFlow<String?>(null)
+    val floatingPageId: StateFlow<String?> = floatingState.asStateFlow()
+
     internal var startShowsOwnScreen = false
 
     val hasSomethingOpen: Boolean
@@ -131,6 +140,10 @@ class Browser(
     val externalLinks = externalFlow.asSharedFlow()
 
     val reading: Reading = Reading.live(context, engine, store, scope) { url, isPrivate -> openTab(url, TabOrigin.LINK, isPrivate) }
+
+    private val searchIndexer = SystemSearchIndexer(context, scope)
+
+    private val spaceShortcuts = SpaceShortcuts(context)
 
     init {
         blocking.attach(engine)
@@ -262,7 +275,7 @@ class Browser(
     fun start() {
         blocking.startPreparing()
         NativePictureInPicture.bind({ engine }, { hostActivity?.get() }, ::handlePictureInPictureEvent, ::handleVideoAssistantUsage)
-        engine.shownPage.visible = { setOfNotNull(shownPageState.value?.id, peekState.value?.id) }
+        engine.shownPage.visible = { setOfNotNull(shownPageState.value?.id, peekState.value?.id, floatingState.value) }
         engine.onPrivateBrowsingEnded = {
             blocking.endPrivateBrowsing()
             clearPrivateSession()
@@ -273,11 +286,41 @@ class Browser(
         scope.launch { store.settingValues.map(::mediaSettingsOf).distinctUntilChanged().collect(::setMediaSettings) }
         scope.launch {
             combine(store.snapshot, surfaceState) { snapshot, surface -> snapshot to surface }.collect { (snapshot, surface) ->
+                searchIndexer.scheduleTabs(snapshot.open + snapshot.privates)
                 val peek = peekState.value ?: return@collect
                 val ids = buildSet { snapshot.open.forEach { add(it.id) }; snapshot.privates.forEach { add(it.id) } }
                 if (!LinkPeek.keepsOpen(peek.sourceTabId, snapshot.selectedId, ids, surface == Surface.Browsing)) endPeek(lingers = false)
             }
         }
+        scope.launch {
+            store.bookmarkRevision.collect {
+                runCatching { store.bookmarks.search("", 1000u, null) }.getOrNull()?.let { searchIndexer.scheduleBookmarks(it) }
+            }
+        }
+        scope.launch {
+            var previousBrowsing: String? = null
+            combine(selectedTab.map { it?.id }, surfaceState) { id, surface -> FloatRules.pageId(surface, id) }
+                .distinctUntilChanged()
+                .collect { current ->
+                    val departed = FloatRules.departure(previousBrowsing, current)
+                    if (current != null) previousBrowsing = current
+                    if (departed != null) maybeFloat(departed, current)
+                    revalidateFloat()
+                }
+        }
+        scope.launch {
+            var lastSignature: String? = null
+            store.spaces.collect { spaces ->
+                val signature = SpaceShortcutPlanner.signature(spaces)
+                if (signature != lastSignature && spaceShortcuts.publish(spaces)) {
+                    lastSignature = signature
+                }
+            }
+        }
+        scope.launch { incognito.collect { revalidateFloat() } }
+        scope.launch { nowPlaying.shelf.collect { revalidateFloat() } }
+        scope.launch { store.settingValues.collect { revalidateFloat() } }
+        scope.launch { store.snapshot.collect { revalidateFloat() } }
         val selected = store.snapshot.value.selected()
         if (selected != null) {
             showTab(selected.id)
@@ -292,7 +335,11 @@ class Browser(
         store.apply(TabAction.RunAutoArchive(interval, tabsInUse()))?.endedPageIds?.forEach(::forgetPage)
     }
 
-    fun tabsInUse(): List<String> = (nowPlaying.shelf.value.filterValues { it.playing }.keys + engine.inUse.ids).toList()
+    fun tabsInUse(): List<String> = buildSet {
+        addAll(nowPlaying.shelf.value.filterValues { it.playing }.keys)
+        addAll(engine.inUse.ids)
+        floatingState.value?.let { add(it) }
+    }.toList()
 
     fun archiveInterval(): AutoArchiveInterval = when (store.text(SettingKey.AUTO_ARCHIVE_INTERVAL)) {
         "oneHour" -> AutoArchiveInterval.ONE_HOUR
@@ -533,6 +580,14 @@ class Browser(
         openTab(failed.sourceUrl, TabOrigin.TYPED, isPrivate = false, select = false)?.let { retries.opened(it, failed.id) }
     }
 
+    fun openSpace(id: String): Boolean {
+        if (!enterSpace(id)) return false
+        cancelSearch()
+        setIncognito(false)
+        showStart()
+        return true
+    }
+
     fun openFromApp(url: String) {
         val route = airTraffic.route(url)
         val spaceId = (route as? AirTrafficRoute.Space)?.spaceId?.takeIf(::enterSpace)
@@ -544,7 +599,8 @@ class Browser(
         val spaces = store.spaces.value
         if (spaces.none { it.id == id }) return false
         val fallback = spaces.firstOrNull { it.isDefault } ?: spaces.first()
-        runCatching { store.tabs.setSpaces(TabSpaces(current = id, defaultId = fallback.id, known = spaces.map { it.id })) }
+        val saved = runCatching { store.tabs.setSpaces(TabSpaces(current = id, defaultId = fallback.id, known = spaces.map { it.id })) }.isSuccess
+        if (!saved) return false
         store.refreshTabs()
         return true
     }
@@ -851,7 +907,8 @@ class Browser(
         archiveState.value = false
         val picturesGone = pictures.clear()
         val dataGone = clearBrowsingData(null, history = true, cookies = true, cache = true, stillWanted)
-        return tabsGone && picturesGone && dataGone
+        val indexGone = searchIndexer.forgetTabs()
+        return tabsGone && picturesGone && dataGone && indexGone
     }
 
     fun persistShown() {
@@ -892,7 +949,84 @@ class Browser(
         }
     }
 
+    internal fun closeFloat() {
+        val id = floatingState.value ?: return
+        floatingState.value = null
+        nowPlaying.shelf.value[id]?.takeIf { it.playing }?.let { nowPlaying.togglePlayback(it) }
+    }
+
+    internal fun returnFromFloat() {
+        val id = floatingState.value ?: return
+        floatingState.value = null
+        showTab(id)
+    }
+
+    private fun floatSettings(): Pair<Boolean, Boolean> {
+        val values = store.settingValues.value
+        return ((values[SettingKey.MINI_PLAYER] as? SettingValue.Bool)?.v1 ?: true) to
+            ((values[SettingKey.AUTO_PICTURE_IN_PICTURE] as? SettingValue.Bool)?.v1 ?: true)
+    }
+
+    private fun floatViewingPrivate(): Boolean =
+        if (surfaceState.value == Surface.Browsing) selectedTab.value?.isPrivate ?: false else incognito.value
+
+    private fun floatAdmits(id: String): Boolean {
+        val everySpace = (store.settingValues.value[SettingKey.MINI_PLAYER_EVERY_SPACE] as? SettingValue.Bool)?.v1 ?: false
+        val owner = tab(id) ?: return false
+        return FloatRules.admits(owner.isPrivate, everySpace, store.snapshot.value.spaces.holds(owner.spaceId))
+    }
+
+    private fun floatDismissed(id: String, media: com.ardia.browser.PageMediaSessionItem?): Boolean =
+        media != null && nowPlaying.dismissed.value[id] == media.startedAtWallMs
+
+    private fun maybeFloat(previousId: String, currentId: String?) {
+        val media = nowPlaying.shelf.value[previousId] ?: return
+        val owner = tab(previousId) ?: return
+        val (miniPlayer, automatic) = floatSettings()
+        if (
+            FloatRules.shouldFloat(
+                previousId = previousId,
+                currentId = currentId,
+                media = media,
+                miniPlayer = miniPlayer,
+                automatic = automatic,
+                previousIsPrivate = owner.isPrivate,
+                viewingPrivate = floatViewingPrivate(),
+                dismissed = floatDismissed(previousId, media),
+                admits = floatAdmits(previousId),
+            )
+        ) {
+            floatingState.value = previousId
+        }
+    }
+
+    private fun revalidateFloat() {
+        val id = floatingState.value ?: return
+        val media = nowPlaying.shelf.value[id]
+        val owner = tab(id)
+        val (miniPlayer, automatic) = floatSettings()
+        val fullscreen = engine.existing(id)?.fullscreen?.value != null
+        if (
+            owner == null ||
+            !FloatRules.stillFloats(
+                floatingId = id,
+                currentId = FloatRules.pageId(surfaceState.value, selectedTab.value?.id),
+                media = media,
+                miniPlayer = miniPlayer,
+                automatic = automatic,
+                floatingIsPrivate = owner.isPrivate,
+                viewingPrivate = floatViewingPrivate(),
+                dismissed = floatDismissed(id, media),
+                admits = floatAdmits(id),
+                fullscreen = fullscreen,
+            )
+        ) {
+            floatingState.value = null
+        }
+    }
+
     internal fun forgetPage(id: String) {
+        if (floatingState.value == id) floatingState.value = null
         reading.pageClosed(id)
         nowPlaying.forget(id)
         engine.existing(id)?.let { NativePictureInPicture.endFullscreen(it.fullscreen.value, "its page closed") }

@@ -118,7 +118,14 @@ export CARGO_NET_RETRY="${CARGO_NET_RETRY:-5}"
 export CARGO_HTTP_TIMEOUT="${CARGO_HTTP_TIMEOUT:-30}"
 export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1000}"
 export GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-30}"
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+rustflags=()
+if [[ -n "${RUSTFLAGS:-}" ]]; then
+  read -r -a rustflags <<<"${RUSTFLAGS}"
+fi
+rustflags+=("--remap-path-prefix=$root=/ardia" "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo")
+encoded_rustflags=$(printf '%s\x1f' "${rustflags[@]}")
+export CARGO_ENCODED_RUSTFLAGS="${encoded_rustflags%$'\x1f'}"
+unset RUSTFLAGS
 
 cd "$root"
 set -m

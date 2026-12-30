@@ -71,6 +71,8 @@ interface Page : AutoCloseable {
 
     suspend fun readableContent(): ReadableContent
 
+    suspend fun evaluate(script: String): String? = null
+
     suspend fun snapshot(maxWidth: Int = SNAPSHOT_WIDTH, windowCopy: Boolean = true): Capture?
 
     suspend fun sampleTone(topInset: Int, bottomInset: Int): PageTone?

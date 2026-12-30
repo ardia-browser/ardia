@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.PrivateScreen
 import com.ardia.android.browse.SearchOrigin
 import com.ardia.android.share.PhoneSpaces
@@ -166,7 +167,7 @@ class MainActivity : ComponentActivity() {
         IncomingLinks.counted(intent, signed)?.let(NativeTelemetry::count)
         when (intent.action) {
             Intent.ACTION_PROCESS_TEXT -> {
-                val query = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim().orEmpty()
+                val query = IncomingLinks.sharedSearch(intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()).query.orEmpty().trim()
                 if (query.isNotEmpty()) {
                     dismissCovers(ready)
                     ready.newRegularTab()
@@ -175,7 +176,7 @@ class MainActivity : ComponentActivity() {
             }
             Intent.ACTION_VIEW -> view(ready, intent, signed)
             Intent.ACTION_WEB_SEARCH -> {
-                val query = intent.getStringExtra("query")?.takeIf { it.isNotBlank() } ?: return
+                val query = IncomingLinks.sharedSearch(intent.getStringExtra("query").orEmpty()).query?.takeIf { it.isNotBlank() } ?: return
                 dismissCovers(ready)
                 ready.setIncognito(false)
                 ready.submit(query)
@@ -260,6 +261,16 @@ class MainActivity : ComponentActivity() {
                 ready.closeLibrary()
                 ready.closeArchive()
                 ready.openSettings()
+            }
+            LinkAction.Downloads -> {
+                dismissCovers(ready)
+                ready.cancelSearch()
+                ready.setIncognito(false)
+                ready.openLibrary(LibrarySection.Downloads)
+            }
+            is LinkAction.OpenSpace -> {
+                dismissCovers(ready)
+                ready.openSpace(action.id)
             }
             LinkAction.None -> Unit
         }

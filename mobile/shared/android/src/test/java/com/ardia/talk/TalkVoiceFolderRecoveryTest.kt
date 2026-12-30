@@ -13,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class TalkVoiceFolderRecoveryTest {
@@ -63,6 +64,8 @@ class TalkVoiceFolderRecoveryTest {
 
     @Test
     fun aCopiedFileChangedBeforeCommitFailsTheInstall() {
+        val probe = File(Files.createTempDirectory("talk-ctime").toFile(), "probe").apply { writeText("x") }
+        assumeTrue(runCatching { Files.getAttribute(probe.toPath(), "unix:ctime") }.isSuccess)
         val failure = runCatching {
             TalkVoiceFolder.install(store, pinned) { pin ->
                 if (pin.path == "voices/Harper.safetensors") {
@@ -85,7 +88,7 @@ class TalkVoiceFolderRecoveryTest {
         val installed = install()
         TalkVoiceFolder.resetLeasesForTests(store)
         val model = File(installed, "model.q8.gguf")
-        assertTrue(model.setReadable(false, false))
+        model.setReadable(false, false)
         try {
             assumeFalse("the runner can read any file", model.canRead())
             val failure = runCatching { TalkVoiceFolder.staged(store, pinned) }.exceptionOrNull()
@@ -150,6 +153,8 @@ class TalkVoiceFolderRecoveryTest {
 
     @Test
     fun aSecurityFailureReadingMetadataAfterHashingKeepsTheInstalledCopy() {
+        val probe = File(Files.createTempDirectory("talk-ctime").toFile(), "probe").apply { writeText("x") }
+        assumeTrue(runCatching { Files.getAttribute(probe.toPath(), "unix:ctime") }.isSuccess)
         val installed = install()
         TalkVoiceFolder.resetLeasesForTests(store)
         var hashed = false

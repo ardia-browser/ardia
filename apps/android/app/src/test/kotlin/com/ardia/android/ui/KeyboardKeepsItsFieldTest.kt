@@ -223,7 +223,7 @@ class KeyboardKeepsItsFieldTest {
 
     @Test
     fun theWholeAppIsInsideIt() {
-        val activity = File("src/main/kotlin/com/ardia/android/MainActivity.kt").readText()
+        val activity = File("src/main/kotlin/com/ardia/android/MainActivity.kt").readText().replace("\r\n", "\n")
         assertTrue("setContent {\n            KeyboardKeepsItsField {" in activity)
     }
 }

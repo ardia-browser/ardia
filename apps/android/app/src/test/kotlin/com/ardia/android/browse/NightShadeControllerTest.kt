@@ -160,7 +160,8 @@ class NightShadeControllerTest {
         }
     }
 
-    private fun cssIn(source: String): String {
+    private fun cssIn(raw: String): String {
+        val source = raw.replace("\r\n", "\n")
         val start = source.indexOf("const CSS = ") + "const CSS = ".length
         val end = source.indexOf(";\n", start)
         return source.substring(start, end).replace(Regex("\"\\s*\\+\\s*\""), "").trim().removeSurrounding("\"").replace("\\\"", "\"")

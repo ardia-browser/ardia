@@ -64,4 +64,20 @@
                 android:value="shortcut" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="downloads"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_downloads"
+        android:shortcutShortLabel="@string/shortcut_downloads"
+        android:shortcutLongLabel="@string/shortcut_downloads">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="ardia://downloads"
+            android:targetClass="com.ardia.browser.android.system.ShortcutActivity"
+            android:targetPackage="com.ardia.browser.android">
+            <extra
+                android:name="com.ardia.SOURCE"
+                android:value="shortcut" />
+        </intent>
+    </shortcut>
 </shortcuts>

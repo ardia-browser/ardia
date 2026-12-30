@@ -54,3 +54,102 @@ object DeckPhysics {
     fun settleSpec(reduceMotion: Boolean): AnimationSpec<Float> =
         if (reduceMotion) tween(REDUCED_SETTLE_MILLIS, easing = SwiftEasing.easeOut) else settleSpring.spec(visibilityThreshold = 0.0005f)
 }
+
+data class DeckMove(val id: String, val before: String?)
+
+object DeckReorder {
+    fun move(id: String, over: String, order: List<String>): DeckMove? {
+        if (id == over) return null
+        val from = order.indexOf(id)
+        val to = order.indexOf(over)
+        if (from < 0 || to < 0) return null
+        return if (to > from) {
+            DeckMove(id, order.getOrNull(to + 1))
+        } else {
+            DeckMove(id, over)
+        }
+    }
+
+    fun groupedMove(
+        id: String,
+        over: String,
+        display: List<String>,
+        backing: List<String>,
+        groupOf: (String) -> String?,
+    ): DeckMove? {
+        if (id == over) return null
+        val from = display.indexOf(id)
+        val to = display.indexOf(over)
+        if (from < 0 || to < 0) return null
+        val desired = display.filter { it != id }.toMutableList().apply { add(to, id) }
+        if (display.toSet() != backing.toSet()) {
+            return DeckMove(id, desired.getOrNull(desired.indexOf(id) + 1))
+        }
+        if (project(backing, groupOf) == desired) return null
+        val without = backing.filter { it != id }
+        val current = backing.indexOf(id)
+        val candidates = (0..without.size).sortedBy { kotlin.math.abs(it - current) }
+        for (k in candidates) {
+            val candidate = without.toMutableList().apply { add(k, id) }
+            if (project(candidate, groupOf) == desired) return DeckMove(id, without.getOrNull(k))
+        }
+        val desiredIndex = desired.indexOf(id)
+        var best: Int? = null
+        var bestScore: Triple<Int, Int, Int>? = null
+        for (k in candidates) {
+            val projected = project(without.toMutableList().apply { add(k, id) }, groupOf)
+            val afterTarget = if (projected.indexOf(id) == projected.indexOf(over) + 1) 0 else 1
+            val score = Triple(afterTarget, kotlin.math.abs(projected.indexOf(id) - desiredIndex), kotlin.math.abs(k - current))
+            val incumbent = bestScore
+            if (incumbent == null || score.first < incumbent.first ||
+                (score.first == incumbent.first && (score.second < incumbent.second ||
+                    (score.second == incumbent.second && score.third < incumbent.third)))
+            ) {
+                best = k
+                bestScore = score
+            }
+        }
+        return DeckMove(id, without.getOrNull(best ?: return null))
+    }
+
+    private fun project(order: List<String>, groupOf: (String) -> String?): List<String> {
+        val out = ArrayList<String>(order.size)
+        val seen = HashSet<String>()
+        for (tabId in order) {
+            val group = groupOf(tabId)
+            if (group == null) {
+                out.add(tabId)
+            } else if (seen.add(group)) {
+                for (member in order) {
+                    if (groupOf(member) == group) out.add(member)
+                }
+            }
+        }
+        return out
+    }
+
+    fun restore(id: String, order: List<String>, original: List<String>): DeckMove? {
+        val at = original.indexOf(id)
+        if (at < 0 || id !in order) return null
+        val later = original.subList(at + 1, original.size).firstOrNull { it != id && it in order }
+        val current = order.indexOf(id)
+        val currentNext = order.getOrNull(current + 1)
+        if (later == currentNext) return null
+        return DeckMove(id, later)
+    }
+}
+
+class SelectionHapticGate(private val nowMs: () -> Long) {
+    private var lastFiredAt = Long.MIN_VALUE
+
+    fun tryFire(): Boolean {
+        val now = nowMs()
+        if (lastFiredAt != Long.MIN_VALUE && now - lastFiredAt < SELECTION_MIN_INTERVAL_MS) return false
+        lastFiredAt = now
+        return true
+    }
+
+    companion object {
+        const val SELECTION_MIN_INTERVAL_MS = 35L
+    }
+}

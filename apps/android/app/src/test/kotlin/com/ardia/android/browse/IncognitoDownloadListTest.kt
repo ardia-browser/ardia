@@ -67,7 +67,7 @@ class IncognitoDownloadListTest {
     init {
         Robolectric.buildContentProvider(Media::class.java).create("media")
         val system = SystemDownloads(RuntimeEnvironment.getApplication(), { null })
-        downloads = DownloadCenter(CoroutineScope(job + Dispatchers.IO), system) { record -> saved.update { it + record } }
+        downloads = DownloadCenter(CoroutineScope(job + Dispatchers.IO), system, save = { record -> saved.update { it + record } })
     }
 
     private fun download(name: String, isPrivate: Boolean) = runBlocking {

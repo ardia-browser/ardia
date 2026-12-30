@@ -87,11 +87,12 @@ class DownloadRecordsTest {
                 failIf(removalFails)
                 removed += id to saved.map { it.state }
             },
-        ) { record ->
-            failIf(storeIsFull)
-            if (record.state == DownloadState.RUNNING) delay(100)
-            saved += record
-        }
+            save = { record ->
+                failIf(storeIsFull)
+                if (record.state == DownloadState.RUNNING) delay(100)
+                saved += record
+            },
+        )
     }
 
     @After

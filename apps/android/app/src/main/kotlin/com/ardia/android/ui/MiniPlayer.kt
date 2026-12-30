@@ -121,7 +121,8 @@ fun rememberMiniPlayer(browser: Browser, covered: Boolean): MiniPlayerView {
     val skipSeconds = (values[SettingKey.MEDIA_SKIP_SECONDS] as? SettingValue.Text)?.v1?.toIntOrNull() ?: 15
     val tabOf = { id: String -> snapshot.open.firstOrNull { it.id == id } ?: snapshot.privates.firstOrNull { it.id == id } }
     val shelf = NowPlaying.withPending(confirmed, pending)
-    val media = if (!enabled) null else MiniPlayerRules.front(shelf.values) { one ->
+    val floating by browser.floatingPageId.collectAsState()
+    val media = if (!enabled) null else MiniPlayerRules.front(shelf.values.filter { it.pageId != floating }) { one ->
         val tab = tabOf(one.pageId)
         one.isPrivate == incognito && tab != null && (everySpace || tab.isPrivate || snapshot.spaces.holds(tab.spaceId))
     }

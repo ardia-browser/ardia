@@ -8,6 +8,15 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) root="$(cygpath -m "$root")" ;;
+esac
+if ! command -v shasum >/dev/null 2>&1; then
+  shasum() {
+    if [[ "$1" == "-a" ]]; then shift 2; fi
+    sha256sum "$@"
+  }
+fi
 module="$root/mobile/core/android"
 out="$module/core"
 properties="$module/core.properties"
@@ -98,10 +107,13 @@ if [[ -z "$ndk" ]]; then
   ndk="$sdk/ndk/$ndk_version"
 fi
 
+exe_suffix=""
+ar_suffix=""
 case "$(uname -s)" in
   Darwin) host_tag=darwin-x86_64 ;;
   Linux) host_tag=linux-x86_64 ;;
-  *) echo "error: building the Android core needs macOS or Linux" >&2; exit 1 ;;
+  MINGW*|MSYS*|CYGWIN*) host_tag=windows-x86_64; exe_suffix=".cmd"; ar_suffix=".exe" ;;
+  *) echo "error: building the Android core needs macOS, Linux or Windows (Git Bash or MSYS2)" >&2; exit 1 ;;
 esac
 toolchain="$ndk/toolchains/llvm/prebuilt/$host_tag"
 
@@ -110,7 +122,7 @@ if [[ -f "$ndk/source.properties" ]]; then
   ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")"
 fi
 if [[ $check -eq 0 && $print_hash -eq 0 && ${#abis[@]} -gt 0 ]]; then
-  if [[ ! -x "$toolchain/bin/clang" ]]; then
+  if ! test -x "$toolchain/bin/clang$ar_suffix" && ! { [[ "$exe_suffix" == ".cmd" ]] && test -f "$toolchain/bin/clang$ar_suffix"; }; then
     echo "error: no Android NDK at $ndk. Install it with: sdkmanager \"ndk;$ndk_version\"" >&2
     exit 1
   fi
@@ -123,6 +135,7 @@ target_dir="${CARGO_TARGET_DIR:-$root/target}"
 work="${TMPDIR:-/tmp}/ardia-android-core.$$"
 case "$(uname -s)" in
   Darwin) host_lib=libardia_mobile.dylib ;;
+  MINGW*|MSYS*|CYGWIN*) host_lib=ardia_mobile.dll ;;
   *) host_lib=libardia_mobile.so ;;
 esac
 cleanup() {
@@ -184,7 +197,7 @@ source_hash() {
   cd "$root"
   local crates rustc_version
   crates="$(cargo tree --locked -p mobile -p uniffi-bindgen --target all -e normal,build --prefix none \
-    --format '{p}' | FROM="($root/" LC_ALL=C awk '
+    --format '{p}' | tr '\\' '/' | FROM="($root/" LC_ALL=C awk '
       { at = index($0, ENVIRON["FROM"]) }
       at { path = substr($0, at + length(ENVIRON["FROM"])); sub(/\).*/, "", path); print path }
     ' | LC_ALL=C sort -u)"
@@ -297,7 +310,14 @@ fi
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 export SOURCE_DATE_EPOCH=0
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=$cargo_home=/cargo"
+rustflags=()
+if [[ -n "${RUSTFLAGS:-}" ]]; then
+  read -r -a rustflags <<<"${RUSTFLAGS}"
+fi
+rustflags+=("--remap-path-prefix=$root=/ardia" "--remap-path-prefix=$cargo_home=/cargo")
+encoded_rustflags=$(printf '%s\x1f' "${rustflags[@]}")
+export CARGO_ENCODED_RUSTFLAGS="${encoded_rustflags%$'\x1f'}"
+unset RUSTFLAGS
 mkdir -p "$work" "$out/stamps"
 cd "$root"
 depfiles=()
@@ -308,15 +328,16 @@ for abi in ${todo[@]+"${todo[@]}"}; do
   if ! rustup target list --installed 2>/dev/null | grep -Fx "$triple" >/dev/null; then
     scripts/ci/rustup.sh target add "$triple" 9<&-
   fi
-  cc="$toolchain/bin/$(clang_for "$triple")"
+  cc_base="$toolchain/bin/$(clang_for "$triple")"
+  cc="$cc_base$exe_suffix"
   upper="$(tr 'a-z-' 'A-Z_' <<<"$triple")"
   lower="${triple//-/_}"
   env \
     "CARGO_TARGET_${upper}_LINKER=$cc" \
     "CC_${lower}=$cc" \
-    "CXX_${lower}=$cc++" \
-    "AR_${lower}=$toolchain/bin/llvm-ar" \
-    "RANLIB_${lower}=$toolchain/bin/llvm-ranlib" \
+    "CXX_${lower}=$cc_base++$exe_suffix" \
+    "AR_${lower}=$toolchain/bin/llvm-ar$ar_suffix" \
+    "RANLIB_${lower}=$toolchain/bin/llvm-ranlib$ar_suffix" \
     "CFLAGS_${lower}=-ffile-prefix-map=$ndk=/ndk -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$target_dir=/target -ffile-prefix-map=$root=/ardia" \
     cargo rustc --locked --profile "$profile" --target "$triple" -p mobile --lib --crate-type cdylib -- \
       -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libardia_mobile.so 9<&-

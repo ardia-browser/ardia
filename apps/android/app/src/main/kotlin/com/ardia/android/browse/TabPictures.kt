@@ -16,6 +16,8 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -39,6 +41,15 @@ class TabPictures(context: Context) {
 
     private val publication = PicturePublication(images)
     val revision = publication.revision
+
+    private val revisions = ConcurrentHashMap<String, MutableStateFlow<Long>>()
+
+    fun revisionOf(id: String): StateFlow<Long> = revisions.getOrPut(id) { MutableStateFlow(0L) }
+
+    private fun bumpRevision(id: String) {
+        val flow = revisions.getOrPut(id) { MutableStateFlow(0L) }
+        flow.value = flow.value + 1
+    }
 
     fun cached(id: String): ImageBitmap? = memory.get(id)
 
@@ -74,10 +85,12 @@ class TabPictures(context: Context) {
         return Showing(images.generation, generations[id], turn)
     }
 
-    internal fun show(id: String, bitmap: Bitmap, showing: Showing) =
+    internal fun show(id: String, bitmap: Bitmap, showing: Showing) {
         publication.show(showing.started, isNewest = { turns[id] == showing.turn && generations[id] == showing.saves }) {
             memory.put(id, bitmap.asImageBitmap())
         }
+        bumpRevision(id)
+    }
 
     fun clears(): Long = shelf.clears()
 
@@ -95,12 +108,14 @@ class TabPictures(context: Context) {
                 shelf.keep(id, isPrivate, clears, { generations[id] == gen }) { out -> bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, QUALITY, out) }
             }
         }
+        bumpRevision(id)
         return name.takeUnless { isPrivate }
     }
 
     suspend fun clear(): Boolean {
         generations.clear()
         turns.clear()
+        revisions.values.forEach { it.value += 1 }
         publication.publish { trimImages(ComponentCallbacks2.TRIM_MEMORY_COMPLETE) }
         return withContext(Dispatchers.IO) { shelf.clear() }
     }
@@ -111,6 +126,7 @@ class TabPictures(context: Context) {
         turns.remove(id)
         privateIds.remove(id)
         shelf.forgetHeld(id)
+        revisions.remove(id)
         publication.publish { memory.remove(id) }
         ioScope.launch {
             if (generations[id] == gen) shelf.deleteFile(id)

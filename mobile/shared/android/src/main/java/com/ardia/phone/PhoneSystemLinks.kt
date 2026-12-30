@@ -180,5 +180,7 @@ object PhoneSystemLinks {
         is SystemLink.Open -> mapOf("kind" to "open", "url" to link.url, "source" to source)
         is SystemLink.Tab -> mapOf("kind" to "tab", "id" to link.id, "source" to source)
         SystemLink.MacTabs -> mapOf("kind" to "macTabs", "source" to source)
+        SystemLink.Downloads -> mapOf("kind" to "downloads", "source" to source)
+        is SystemLink.Space -> mapOf("kind" to "space", "id" to link.id, "source" to source)
     }
 }

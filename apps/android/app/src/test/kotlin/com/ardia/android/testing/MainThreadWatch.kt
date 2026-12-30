@@ -30,8 +30,8 @@ class MainThreadWatch private constructor(private val main: Thread, private val 
 
     private fun note(what: String, file: String) {
         if (Thread.currentThread() !== main || isOver) return
-        val path = File(file).absolutePath
-        val folder = ownFolders.firstOrNull { path.startsWith(it) } ?: return
+        val path = File(file).absolutePath.replace('\\', '/')
+        val folder = ownFolders.firstOrNull { path.startsWith(it.replace('\\', '/')) }?.replace('\\', '/') ?: return
         caller()?.let { found += "$it $what ${path.removePrefix(folder).trimStart('/').ifEmpty { "its data folder" }}" }
     }
 

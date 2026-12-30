@@ -180,7 +180,7 @@ pub fn usable_session(bytes: &[u8]) -> Result<u64, &'static str> {
 }
 
 fn read_session(dir: &DataDir, name: &str) -> Result<Option<ReadSession>, &'static str> {
-    let bytes = match dir.read(name, Limits::SESSION.max_bytes) {
+    let bytes = match dir.read_session_bytes(name, Limits::SESSION.max_bytes) {
         Ok(None) => return Ok(None),
         Ok(Some(bytes)) => bytes,
         Err(PersistError::Json(problem)) => return Err(problem.code()),

@@ -88,6 +88,7 @@ impl Computer {
         data.locks = LockWait {
             held: HELD,
             pause: Arc::new(|_| {}),
+            ..LockWait::default()
         };
         BrowserStore::open(data, LoadOptions::default()).unwrap().0
     }

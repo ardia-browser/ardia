@@ -275,6 +275,13 @@ fn publish<T>(
     Ok(placed)
 }
 
+fn within(found: Option<Vec<u8>>, max_bytes: usize) -> Result<Option<Vec<u8>>, PersistError> {
+    match found {
+        Some(bytes) if bytes.len() > max_bytes => Err(PersistError::Json(JsonProblem::TooLarge)),
+        found => Ok(found),
+    }
+}
+
 impl DataDir {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         DataDir {
@@ -315,13 +322,20 @@ impl DataDir {
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn read(&self, name: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, PersistError> {
         profile::strict::blocking(profile::strict::Blocking::File);
-        let Some(bytes) = self.locks.read(&self.path(name)?, max_bytes as u64 + 1)? else {
-            return Ok(None);
-        };
-        if bytes.len() > max_bytes {
-            return Err(PersistError::Json(JsonProblem::TooLarge));
-        }
-        Ok(Some(bytes))
+        let found = self.locks.read(&self.path(name)?, max_bytes as u64 + 1)?;
+        within(found, max_bytes)
+    }
+
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn read_session_bytes(
+        &self,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, PersistError> {
+        profile::strict::blocking(profile::strict::Blocking::File);
+        let path = self.path(name)?;
+        let found = self.locks.read_session(&path, max_bytes as u64 + 1)?;
+        within(found, max_bytes)
     }
 
     #[cfg_attr(debug_assertions, track_caller)]

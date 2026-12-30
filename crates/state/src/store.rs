@@ -210,12 +210,8 @@ pub fn load_state(
                         .collect()
                 })
                 .ok();
-            let loaded = session::load(dir, options, now, |mut data| {
-                let chosen = data.settings.restore_tabs_unloaded;
-                data.settings.restore_tabs_unloaded |= options.leave_tabs_unloaded;
-                let (mut state, repaired) = BrowserState::hydrate(data, now);
-                Arc::make_mut(&mut state.settings).restore_tabs_unloaded = chosen;
-                (state, repaired)
+            let loaded = session::load(dir, options, now, |data| {
+                BrowserState::hydrate_for_launch(data, now, options.leave_tabs_unloaded)
             });
             let downloads = match downloads {
                 Some(handle) => handle

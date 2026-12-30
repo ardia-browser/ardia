@@ -193,27 +193,53 @@ fn a_rescued_session_keeps_the_tab_choice_of_the_backup_it_opened() {
         doc["session"]["settings"]["restoreTabsUnloaded"] = unloaded.into();
         doc.to_string()
     };
-    let (older, newer) = (backup("older", true), backup("newer", false));
-    let files = [(BACKUP, older.as_str()), (NEWER_BACKUP, newer.as_str())];
+    let stamp = "20261222-081500";
+    let tried = json!({"setAside": stamp, "known": [stamp]}).to_string();
     let note = GuardNote {
-        set_aside: true,
+        set_aside: false,
         settled_before: false,
     };
-    for lock in LOCKS {
-        let locked = locked(&files, NEWER_BACKUP, lock, PAUSES + 1);
-        let aside = locked.data.root().join(RECOVERY_FOLDER);
-        let aside = aside.join("20261222-081500");
-        fs::create_dir_all(&aside).unwrap();
-        fs::write(aside.join(SESSION), "{ cut").unwrap();
-        let opened =
-            launch_rescue::open(locked.data.clone(), LoadOptions::default(), Some(note)).unwrap();
-        assert!(opened.tabs_unloaded);
-        assert!(
-            matches!(&opened.report.source, SessionSource::Backup { name, .. } if name == BACKUP)
-        );
-        assert!(opened.store.snapshot().settings.restore_tabs_unloaded);
-        assert_eq!(locked.pauses.lock().len(), PAUSES);
-        locked.release.lock().take().unwrap()();
+    for older_choice in [true, false] {
+        let older = backup("older", older_choice);
+        let newer = backup("newer", !older_choice);
+        let files = [
+            (SESSION, "{ cut"),
+            (launch_rescue::TRIED, tried.as_str()),
+            (BACKUP, older.as_str()),
+            (NEWER_BACKUP, newer.as_str()),
+        ];
+        for lock in LOCKS {
+            for configured in [None, Some(false), Some(true)] {
+                let locked = locked(&files, NEWER_BACKUP, lock, PAUSES + 1);
+                let aside = locked.data.root().join(RECOVERY_FOLDER).join(stamp);
+                fs::create_dir_all(&aside).unwrap();
+                fs::write(aside.join(SESSION), "{ cut").unwrap();
+                let options = LoadOptions {
+                    restore_tabs_unloaded: configured,
+                    ..LoadOptions::default()
+                };
+                let opened = launch_rescue::open(locked.data.clone(), options, Some(note)).unwrap();
+                assert!(opened.tabs_unloaded);
+                let SessionSource::Backup { name, .. } = &opened.report.source else {
+                    panic!("{:?}", opened.report);
+                };
+                let state = opened.store.snapshot();
+                let saved = if name == BACKUP {
+                    older_choice
+                } else {
+                    !older_choice
+                };
+                assert_eq!(
+                    state.settings.restore_tabs_unloaded,
+                    configured.unwrap_or(saved),
+                    "{name}"
+                );
+                assert_eq!(name, BACKUP);
+                assert!(state.tabs.values().all(|tab| !tab.page.has_page()));
+                assert_eq!(locked.pauses.lock().len(), PAUSES);
+                locked.release.lock().take().unwrap()();
+            }
+        }
     }
 }
 

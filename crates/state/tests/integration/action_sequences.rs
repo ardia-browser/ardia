@@ -1774,7 +1774,7 @@ classify_actions! {
         SetZoom SetEngine MarkPageMade RequestAgain SetPrompts ForgetPages ReturnToPinnedUrl
         ToggleReopenAtPinnedUrl SetSyncMark RememberFolderLooks ForgetFolderLooks
         ForgetSyncRetired UpdateProfile ShareProfileData CreateContainer UpdateContainer
-        DeleteContainer ApplySyncedSettings InferSettings SetShortcut ResetShortcut SetFind
+        DeleteContainer ApplyConfigSettings ApplySyncedSettings InferSettings SetShortcut ResetShortcut SetFind
         SetPopover SetCommandBar PushToast DismissToast RemoveDownload RemoveDownloads
         NoteEngineDownloadsListed ClearDownloadAddresses KeepDownloadAddresses SettleDownloadAddresses ForgetEngineRemovals RecordVisit UpdateVisit RemoveHistory RemoveHistoryPages
         DropHistoryPages DropHistoryRanges ClearHistory RecordTypedRedirect ReplaceHistory AddBookmark RemoveBookmark MoveBookmark
@@ -3214,5 +3214,35 @@ fn moving_a_shared_tab_behind_keeps_the_destination_page() {
         Reopen(None),
         OpenWindow(0, true),
         MoveBehind(105, 160, None),
+    ]);
+}
+
+#[test]
+fn replay_background_move_19488() {
+    use Op::*;
+    replay(&[
+        PinTabs(vec![0], 1),
+        NewTab(0, false, None, false),
+        Group(vec![29]),
+        PinGroup(0, false),
+        SplitPane(0, 0),
+        Close(vec![44], false),
+        Settings(53),
+        RestoreClosed(0, None),
+        Duplicate(20),
+        OpenWindow(0, false),
+        PinTabs(vec![14, 189], 1),
+        CloseWindow(1),
+        Peek(52),
+        Undo(0),
+        Reopen(None),
+        Reopen(None),
+        NewTab(0, false, None, false),
+        RestoreLayout(0, 0, true),
+        Reopen(None),
+        Close(vec![18], false),
+        OpenWindow(0, true),
+        RestoreLayout(14, 43, true),
+        MoveBehind(67, 20, None),
     ]);
 }

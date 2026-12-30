@@ -35,6 +35,7 @@ namespace {
 struct SettingType {
   const char* name;
   ContentSettingsType type;
+  bool top_level = false;
 };
 
 constexpr SettingType kTypes[] = {
@@ -51,6 +52,7 @@ constexpr SettingType kTypes[] = {
     {"clipboard", ContentSettingsType::CLIPBOARD_READ_WRITE},
     {"automaticDownloads", ContentSettingsType::AUTOMATIC_DOWNLOADS},
     {"cookies", ContentSettingsType::COOKIES},
+    {"thirdPartyCookies", ContentSettingsType::COOKIES, true},
     {"midi", ContentSettingsType::MIDI_SYSEX},
     {"sensors", ContentSettingsType::SENSORS},
     {"windowManagement", ContentSettingsType::WINDOW_MANAGEMENT},
@@ -72,9 +74,9 @@ const SettingType* TypeNamed(std::string_view name) {
   return nullptr;
 }
 
-const char* NameOf(ContentSettingsType type) {
+const char* NameOf(ContentSettingsType type, bool top_level) {
   for (const SettingType& entry : kTypes) {
-    if (entry.type == type) {
+    if (entry.type == type && entry.top_level == top_level) {
       return entry.name;
     }
   }
@@ -133,24 +135,58 @@ HostContentSettingsMap* MapFor(Profile* profile) {
   return HostContentSettingsMapFactory::GetForProfile(profile);
 }
 
+std::string ExceptionOrigin(HostContentSettingsMap* map,
+                            const SettingType& type,
+                            const ContentSettingPatternSource& rule) {
+  if (rule.source != content_settings::mojom::ProviderType::kPrefProvider ||
+      (rule.incognito && !map->IsOffTheRecord())) {
+    return {};
+  }
+  if (!type.top_level) {
+    return OriginOfPattern(rule.primary_pattern);
+  }
+  if (rule.IsExpired() ||
+      rule.primary_pattern != ContentSettingsPattern::Wildcard() ||
+      rule.GetContentSetting() != CONTENT_SETTING_ALLOW) {
+    return {};
+  }
+  return OriginOfPattern(rule.secondary_pattern);
+}
+
 std::set<std::string> ExceptionOrigins(HostContentSettingsMap* map,
-                                       ContentSettingsType type) {
+                                       const SettingType& type) {
   std::set<std::string> origins;
-  if (!Registered(type)) {
+  if (!Registered(type.type)) {
     return origins;
   }
   for (const ContentSettingPatternSource& rule :
-       map->GetSettingsForOneType(type)) {
-    if (rule.source != content_settings::mojom::ProviderType::kPrefProvider ||
-        (rule.incognito && !map->IsOffTheRecord())) {
-      continue;
-    }
-    std::string origin = OriginOfPattern(rule.primary_pattern);
+       map->GetSettingsForOneType(type.type)) {
+    std::string origin = ExceptionOrigin(map, type, rule);
     if (!origin.empty()) {
       origins.insert(std::move(origin));
     }
   }
   return origins;
+}
+
+void SetThirdPartyCookies(HostContentSettingsMap* map,
+                          const GURL& site,
+                          const SettingType& type,
+                          ContentSetting value) {
+  if (value == CONTENT_SETTING_ALLOW) {
+    map->SetContentSettingCustomScope(
+        ContentSettingsPattern::Wildcard(),
+        ContentSettingsPattern::FromURLNoWildcard(site), type.type, value);
+    return;
+  }
+  const std::string origin = Serialize(site);
+  for (const auto& rule : map->GetSettingsForOneType(type.type)) {
+    if (ExceptionOrigin(map, type, rule) == origin) {
+      map->SetContentSettingCustomScope(rule.primary_pattern,
+                                        rule.secondary_pattern, type.type,
+                                        CONTENT_SETTING_DEFAULT);
+    }
+  }
 }
 
 class SiteSettingsState : public ProfileState,
@@ -171,14 +207,19 @@ class SiteSettingsState : public ProfileState,
       const ContentSettingsPattern& secondary_pattern,
       ContentSettingsTypeSet content_type_set) override {
     base::Value type;
+    bool top_level = false;
     if (!content_type_set.ContainsAllTypes()) {
-      const char* name = NameOf(content_type_set.GetType());
+      top_level = content_type_set.GetType() == ContentSettingsType::COOKIES &&
+                  primary_pattern == ContentSettingsPattern::Wildcard() &&
+                  secondary_pattern != ContentSettingsPattern::Wildcard();
+      const char* name = NameOf(content_type_set.GetType(), top_level);
       if (!name) {
         return;
       }
       type = base::Value(name);
     }
-    const std::string origin = OriginOfPattern(primary_pattern);
+    const std::string origin =
+        OriginOfPattern(top_level ? secondary_pattern : primary_pattern);
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(
@@ -246,12 +287,18 @@ AC_PROFILE_CALL(ac_site_settings_get, ardia::OffTheRecord::kAllow) {
     if (!ardia::Registered(type.type)) {
       continue;
     }
-    const ContentSetting value = map->GetContentSetting(site, site, type.type);
-    base::DictValue setting =
-        base::DictValue()
-            .Set("value", ardia::ValueName(value))
-            .Set("isDefault",
-                 !ardia::ExceptionOrigins(map, type.type).contains(origin));
+    const bool custom = ardia::ExceptionOrigins(map, type).contains(origin);
+    ContentSetting value;
+    if (type.top_level) {
+      value = custom ? CONTENT_SETTING_ALLOW : CONTENT_SETTING_DEFAULT;
+    } else if (type.type == ContentSettingsType::COOKIES) {
+      value = map->GetContentSetting(site, GURL(), type.type);
+    } else {
+      value = map->GetContentSetting(site, site, type.type);
+    }
+    base::DictValue setting = base::DictValue()
+                                  .Set("value", ardia::ValueName(value))
+                                  .Set("isDefault", !custom);
     if (value == CONTENT_SETTING_ASK &&
         ardia::IsEmbargoed(call.profile(), site, type.type)) {
       setting.Set("autoBlocked", true);
@@ -286,6 +333,14 @@ AC_PROFILE_CALL(ac_site_settings_set, ardia::OffTheRecord::kAllow) {
   if (*value != CONTENT_SETTING_DEFAULT && !info->IsSettingValid(*value)) {
     return call.TakeReply().Error("value not valid for type");
   }
+  if (type->top_level) {
+    if (*value != CONTENT_SETTING_DEFAULT && *value != CONTENT_SETTING_ALLOW) {
+      return call.TakeReply().Error("thirdPartyCookies takes allow or default");
+    }
+    ardia::SetThirdPartyCookies(ardia::MapFor(call.profile()), site, *type,
+                                *value);
+    return call.TakeReply().Ok();
+  }
   ardia::MapFor(call.profile())
       ->SetContentSettingDefaultScope(site, site, type->type, *value);
   if (*value == CONTENT_SETTING_DEFAULT || *value == CONTENT_SETTING_ASK ||
@@ -304,6 +359,10 @@ AC_PROFILE_CALL(ac_site_settings_reset, ardia::OffTheRecord::kAllow) {
   HostContentSettingsMap* map = ardia::MapFor(call.profile());
   for (const ardia::SettingType& type : ardia::kTypes) {
     if (ardia::Registered(type.type)) {
+      if (type.top_level) {
+        ardia::SetThirdPartyCookies(map, site, type, CONTENT_SETTING_DEFAULT);
+        continue;
+      }
       map->SetContentSettingDefaultScope(site, site, type.type,
                                          CONTENT_SETTING_DEFAULT);
       ardia::ClearEmbargo(call.profile(), site, type.type);
@@ -317,7 +376,7 @@ AC_PROFILE_CALL(ac_site_settings_origins, ardia::OffTheRecord::kAllow) {
   HostContentSettingsMap* map = ardia::MapFor(call.profile());
   std::set<std::string> origins;
   for (const ardia::SettingType& type : ardia::kTypes) {
-    origins.merge(ardia::ExceptionOrigins(map, type.type));
+    origins.merge(ardia::ExceptionOrigins(map, type));
   }
   base::ListValue list;
   for (const std::string& origin : origins) {

@@ -55,11 +55,11 @@ class FakeSiteEngine {
     const std::string origin = Text(request.args, "origin");
     if (request.service == "ac_site_settings_get") {
       base::DictValue settings;
-      for (const char* type : {"camera", "location", "notifications"}) {
+      for (const char* type : {"camera", "location", "notifications", "thirdPartyCookies"}) {
         auto found = exceptions_.find({origin, type});
         const bool custom = found != exceptions_.end();
         settings.Set(type, base::DictValue()
-                               .Set("value", custom ? found->second : std::string(type == std::string("notifications") ? "ask" : "ask"))
+                               .Set("value", custom ? found->second : std::string(type == std::string("thirdPartyCookies") ? "default" : "ask"))
                                .Set("isDefault", base::Value(!custom)));
       }
       settings.Set("futureType", base::DictValue().Set("value", "allow").Set("isDefault", base::Value(true)));
@@ -204,9 +204,13 @@ void SitePermissionRoundTrip() {
   const base::DictValue& before = initial.GetDict();
   assert(Text(*before.FindDict("camera"), "value") == "ask" && BoolOf(*before.FindDict("camera"), "isDefault"));
   assert(!before.Find("futureType"));
+  assert(before.FindDict("thirdPartyCookies") && Text(*before.FindDict("thirdPartyCookies"), "value") == "default");
+  assert(RoundTrip(engine, "sites.setSetting", base::DictValue().Set("origin", origin)
+                                                 .Set("type", "thirdPartyCookies").Set("value", "allow")).is_none());
   assert(RoundTrip(engine, "sites.setSetting", base::DictValue().Set("origin", origin).Set("type", "camera").Set("value", "allow").Set("engine", "chromium")).is_none());
   assert(RoundTrip(engine, "sites.setSetting", base::DictValue().Set("origin", origin).Set("type", "location").Set("value", "block")).is_none());
   base::Value granted = RoundTrip(engine, "sites.settings", base::DictValue().Set("origin", origin));
+  assert(granted.GetDict().FindDict("thirdPartyCookies") && Text(*granted.GetDict().FindDict("thirdPartyCookies"), "value") == "allow");
   assert(Text(*granted.GetDict().FindDict("camera"), "value") == "allow");
   assert(!BoolOf(*granted.GetDict().FindDict("camera"), "isDefault"));
   assert(Text(*granted.GetDict().FindDict("location"), "value") == "block");
@@ -218,11 +222,17 @@ void SitePermissionRoundTrip() {
   assert(!BoolOf(*revoked.GetDict().FindDict("location"), "isDefault"));
   assert(RoundTrip(engine, "sites.reset", base::DictValue().Set("origin", origin)).is_none());
   base::Value reset = RoundTrip(engine, "sites.settings", base::DictValue().Set("origin", origin));
+  assert(reset.GetDict().FindDict("thirdPartyCookies") && BoolOf(*reset.GetDict().FindDict("thirdPartyCookies"), "isDefault"));
   assert(BoolOf(*reset.GetDict().FindDict("location"), "isDefault"));
   assert(RoundTrip(engine, "sites.origins", base::DictValue()).GetList().size() == 0);
 }
 
 void ServiceValidation() {
+  for (const std::string value : {"allow", "default", "ask", "block"}) {
+    auto result = PrepareServiceCall("sites.setSetting", base::DictValue().Set("origin", "https://a.test")
+                                                          .Set("type", "thirdPartyCookies").Set("value", value));
+    assert(Code(result) == (value == "allow" || value == "default" ? "" : "ERR_SITE_REQUEST"));
+  }
   auto settings = PrepareServiceCall("sites.settings", base::DictValue().Set("origin", "https://a.test"));
   assert(std::get<ServiceRequest>(settings).service == "ac_site_settings_get");
   assert(std::get<ServiceRequest>(settings).args.size() == 1);

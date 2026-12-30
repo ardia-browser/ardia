@@ -267,6 +267,15 @@
       "linux": "shared",
       "iphone": "shared",
       "android": "shared"
+    },
+    "third-party-cookie-exceptions": {
+      "title": "Allow third-party cookies on one top-level Chromium origin",
+      "core": "engine",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
     }
   },
   "settings": {

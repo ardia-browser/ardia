@@ -18,5 +18,8 @@ struct ContentSettingPatternSource {
   ContentSettingsPattern secondary_pattern;
   content_settings::mojom::ProviderType source = content_settings::mojom::ProviderType::kPrefProvider;
   bool incognito = false;
+  bool expired = false;
+  bool IsExpired() const { return expired; }
+  ContentSetting GetContentSetting() const { return setting; }
   ContentSetting setting = CONTENT_SETTING_DEFAULT;
 };

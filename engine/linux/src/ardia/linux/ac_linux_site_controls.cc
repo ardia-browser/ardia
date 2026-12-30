@@ -14,7 +14,7 @@ namespace {
 
 constexpr std::string_view kSettingTypes[] = {
     "popups", "camera", "microphone", "location", "notifications", "sound", "autoplay", "javascript",
-    "images", "clipboard", "automaticDownloads", "cookies", "midi", "sensors", "windowManagement",
+    "images", "clipboard", "automaticDownloads", "cookies", "thirdPartyCookies", "midi", "sensors", "windowManagement",
     "localFonts", "idleDetection", "storageAccess", "fileSystem", "keyboardLock", "pointerLock",
     "cameraPanTiltZoom",
 };
@@ -350,6 +350,8 @@ std::variant<ServiceRequest, Failure> PrepareServiceCall(std::string_view name,
     const std::string* value = String(args, "value");
     if (!type || !Contains(kSettingTypes, *type)) return Invalid("unknown site setting type");
     if (!value || !Contains(kSettingValues, *value)) return Invalid("unknown site setting value");
+    if (*type == "thirdPartyCookies" && *value != "allow" && *value != "default")
+      return Invalid("thirdPartyCookies takes allow or default");
     return ServiceRequest{"ac_site_settings_set", base::DictValue()
                                                       .Set("origin", *String(args, "origin"))
                                                       .Set("type", *type)

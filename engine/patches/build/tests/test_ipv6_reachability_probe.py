@@ -242,18 +242,39 @@ int main() {
   network.routed = false;
   expect(check() == OK && !manager.last_ipv6_probe_result_, "no IPv6 route was reported reachable");
 
-  later();
-  network.routed = true;
-  network.slow = true;
-  network.source = link_local;
-  manager.last_ipv6_probe_result_ = true;
-  expect(check() == ERR_IO_PENDING && check() == ERR_IO_PENDING && network.connecting.size() == 1,
-         "requests did not wait on one probe");
-  std::move(network.connecting[0]).Run(OK);
-  expect(answered == 2 && !manager.last_ipv6_probe_result_, "waiting requests did not get the probe's answer");
+  for (bool usable : {false, true}) {
+    for (bool routed : {false, true}) {
+      for (int requests : {1, 2, 3}) {
+        later();
+        network = Network{};
+        network.slow = true;
+        network.routed = routed;
+        network.source = usable ? global : link_local;
+        const bool reachable = usable && routed;
+        manager.last_ipv6_probe_result_ = !reachable;
+        answered = 0;
+        for (int i = 0; i < requests; ++i) {
+          expect(check() == ERR_IO_PENDING, "a request did not wait for the pending probe");
+        }
+        expect(answered == 0 && network.connecting.size() == 1, "requests did not share one probe");
+        later();
+        std::move(network.connecting.front()).Run(OK);
+        expect(answered == requests && manager.last_ipv6_probe_result_ == reachable,
+               "waiting requests did not get the probe's answer");
+        clock_now.now.ms += 1000;
+        expect(check() == OK && network.probes == 1 && manager.last_ipv6_probe_result_ == reachable,
+               "the cache expired within one second of completion");
+        ++clock_now.now.ms;
+        network.slow = false;
+        network.routed = true;
+        network.source = reachable ? link_local : global;
+        expect(check() == OK && network.probes == 2 && manager.last_ipv6_probe_result_ != reachable,
+               "a network change after cache expiry did not update reachability");
+      }
+    }
+  }
 
   later();
-  network.slow = false;
   network.source = global;
   features::kSetIpv6ProbeFalse.enabled = true;
   const int before = network.probes;

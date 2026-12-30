@@ -14,15 +14,17 @@ rule:
         has:
           field: name
           regex: '^(go_to_section|counted_move|on_wheel|on_key)$'
-    - inside:
-        stopBy: end
-        kind: match_arm
-        has:
-          field: pattern
-          regex: '^(Some\(_\)|_)$'
-        inside:
-          stopBy: end
-          kind: function_item
-          has:
-            field: name
-            regex: '^key_forward$'
+    - all:
+        - inside:
+            stopBy: end
+            kind: function_item
+            has:
+              field: name
+              regex: '^key_forward$'
+        - not:
+            inside:
+              stopBy: end
+              kind: match_arm
+              has:
+                field: pattern
+                regex: 'QuestionId::'

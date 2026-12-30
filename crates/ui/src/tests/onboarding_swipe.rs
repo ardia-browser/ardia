@@ -10,6 +10,7 @@ use state::windows::WindowKind;
 use super::support::OpenWindow;
 use crate::host::{OfficialPlugin, OfficialPluginState};
 use crate::mock::{HostCall, MockUiHost};
+use crate::onboarding::flow::QuestionId;
 use crate::onboarding::plugins_step::Phase;
 use crate::onboarding::{OnboardingWindowView, Step};
 use crate::{UiHost, bind_global_keybindings, open_onboarding_window};
@@ -542,6 +543,11 @@ impl Onboarding {
         self.settle();
     }
 
+    fn question(&mut self) -> Option<QuestionId> {
+        self.handle
+            .with_view(&mut self.visual, |view, _, _| view.current())
+    }
+
     fn ticked_plugins(&mut self) -> (Step, Vec<String>) {
         self.handle.with_view(&mut self.visual, |view, _, _| {
             let ticked = view.plugins_step.picked(&view.official_plugins());
@@ -672,6 +678,27 @@ fn scrolling_past_the_plugins_step_keeps_command_line_unticked(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn scrolling_past_the_plugins_step_again_counts_no_skip_that_was_never_shown(
+    cx: &mut TestAppContext,
+) {
+    let sharing = super::sharing::on("onboarding-plugin-skips");
+    let mut onboarding = Onboarding::offering_command_line(cx);
+    onboarding.open_step(Step::Plugins);
+    onboarding.wheel_notch();
+    onboarding.settle();
+    onboarding.visual.simulate_keystrokes("up");
+    onboarding.settle();
+    onboarding.wheel_notch();
+    onboarding.settle();
+    let counts = telemetry::counts::take(sharing.on.as_ref());
+    let counted = |field: &str| counts.get(field).and_then(serde_json::Value::as_u64);
+    let shown = counted("official_plugin_onboarding_shown_cli");
+    let skipped = counted("official_plugin_onboarding_skipped_cli");
+    assert_eq!(skipped, Some(2), "each pass counts one skip");
+    assert!(shown >= skipped, "shown {shown:?}, skipped {skipped:?}");
+}
+
+#[gpui::test]
 fn a_click_on_the_next_question_runs_no_primary_action(cx: &mut TestAppContext) {
     let mut onboarding = Onboarding::on_layout(cx);
     let profile = onboarding.host.store().snapshot().last_active_profile();
@@ -691,6 +718,7 @@ fn a_click_on_the_next_question_runs_no_primary_action(cx: &mut TestAppContext) 
     onboarding.open_step(Step::Pins);
     onboarding.click("onboarding-peek-after");
     onboarding.settle();
+    assert_eq!(onboarding.question(), Some(QuestionId::Default));
     let state = onboarding.host.store().snapshot();
     assert!(
         state.tabs.values().all(|tab| tab.pin.is_none()),
@@ -701,6 +729,7 @@ fn a_click_on_the_next_question_runs_no_primary_action(cx: &mut TestAppContext) 
     onboarding.host.take_calls();
     onboarding.click("onboarding-peek-after");
     onboarding.settle();
+    assert_eq!(onboarding.question(), Some(QuestionId::Links));
     let applied = onboarding
         .host
         .take_calls()

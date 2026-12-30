@@ -289,6 +289,7 @@ impl OnboardingWindowView {
         if self.plugins_step.phase == Phase::Offer && !self.plugins_settled() {
             self.plugins_step
                 .note_skipped(&self.official_plugins(), true);
+            self.plugins_step.shown.clear();
             self.skip(false, window, cx);
         } else {
             self.plugins_forward(window, cx);

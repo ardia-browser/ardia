@@ -543,9 +543,28 @@ fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppC
         assert!(on_screen(cx, handle, control).is_none(), "{control}");
     }
 
+    search(cx, handle, "ctrl+alt+shift+v");
+    assert_eq!(listed(cx, handle), ["std:pasteAndMatchStyle:"]);
+    let paste = handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view).remove(0)
+    });
+    assert_eq!(paste.shown, "Ctrl+Shift+V");
+    assert_eq!(paste.also, Vec::<String>::new(), "a chord that does nothing");
+
     search(cx, handle, "f11");
     assert_eq!(listed(cx, handle), ["std:toggleFullScreen:"]);
     assert!(on_screen(cx, handle, "shortcut:std:toggleFullScreen:").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_key_only_an_alternate_menu_item_holds_can_still_be_rebound(cx: &mut TestAppContext) {
+    let handle = settings(cx);
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+    search(cx, handle, "minimize all");
+    assert!(on_screen(cx, handle, "shortcut:std:miniaturizeAll:").is_some());
+    assert!(on_screen(cx, handle, "shortcut-fixed:std:miniaturizeAll:").is_none());
 }
 
 #[cfg(not(target_os = "macos"))]

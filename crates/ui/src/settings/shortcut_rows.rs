@@ -18,7 +18,7 @@ pub(crate) fn menu_anchor(id: &str) -> &str {
 }
 
 pub(super) fn left_to_the_platform(id: &str) -> bool {
-    crate::keybindings::handled_by_platform(id) && !menu_paths().contains_key(menu_anchor(id))
+    menu_paths().is_empty() && crate::keybindings::handled_by_platform(id)
 }
 
 pub(super) fn keys_in_settings<'a>(map: &'a ShortcutMap, id: &str) -> &'a [Shortcut] {

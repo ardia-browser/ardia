@@ -597,9 +597,7 @@ export function timeLeft(deadline, cap, now = Date.now()) {
   return ms;
 }
 
-export async function driveBrowsing({ browser, port, base, plan, deadline = Infinity, open = openTab, clock = Date.now, strict = false }) {
-  const started = Date.now();
-  const tabs = [];
+async function runBrowsingPlan({ browser, port, base, plan, deadline = Infinity, open = openTab, clock = Date.now, strict = false }, tabs) {
   let steps = 0;
   const within = async (cap, work) => {
     try {
@@ -609,40 +607,48 @@ export async function driveBrowsing({ browser, port, base, plan, deadline = Infi
       throw e;
     }
   };
-  try {
-    for (let t = 0; t < plan.length; t++) tabs.push(await within(60000, () => open(browser, port)));
-    for (let i = 0; i < Math.max(...plan.map((tab) => tab.length)); i++) {
-      for (const [t, { page, targetId }] of tabs.entries()) {
-        const step = plan[t][i];
-        if (!step) continue;
-        await browser.send("Target.activateTarget", { targetId }).catch((error) => { if (strict) throw error; });
-        await within(60000, (ms) => navigate(page, base + step.path, `document.readyState === 'complete' && location.pathname === ${JSON.stringify(step.path)} && typeof __pgoExercise === 'function'`, ms));
-        const done = await within(120000, (ms) => page.evaluate(`__pgoExercise(${step.seed})`, ms));
-        if (!(done?.nodes > 0)) throw new Error(`browsing: ${step.path} ran no exercise`);
-        for (let w = 0; w < 6; w++) {
-          const delivered = await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 400, y: 300, deltaX: 0, deltaY: w < 4 ? 480 : -720 }, 2000).then(() => true, () => false);
-          if (!delivered && strict) throw new Error("browsing: wheel input failed");
-          if (!delivered) break;
-          await sleep(30);
-        }
-        if (step.type) {
-          await within(15000, (ms) => page.evaluate("(document.querySelector('input,textarea') || document.body).focus()", ms));
-          await page.send("Input.insertText", { text: `pgo ${step.seed % 1000} ${step.kind}` }, 2000).catch(() => {});
-        }
-        if (step.back) {
-          await within(15000, (ms) => page.evaluate("history.back()", ms));
-          await sleep(300);
-          await within(15000, (ms) => page.evaluate("history.forward()", ms));
-          await sleep(300);
-        }
-        steps++;
+  for (let t = 0; t < plan.length; t++) tabs.push(await within(60000, () => open(browser, port)));
+  for (let i = 0; i < Math.max(...plan.map((tab) => tab.length)); i++) {
+    for (const [t, { page, targetId }] of tabs.entries()) {
+      const step = plan[t][i];
+      if (!step) continue;
+      await browser.send("Target.activateTarget", { targetId }).catch((error) => { if (strict) throw error; });
+      await within(60000, (ms) => navigate(page, base + step.path, `document.readyState === 'complete' && location.pathname === ${JSON.stringify(step.path)} && typeof __pgoExercise === 'function'`, ms));
+      const done = await within(120000, (ms) => page.evaluate(`__pgoExercise(${step.seed})`, ms));
+      if (!(done?.nodes > 0)) throw new Error(`browsing: ${step.path} ran no exercise`);
+      for (let w = 0; w < 6; w++) {
+        const delivered = await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 400, y: 300, deltaX: 0, deltaY: w < 4 ? 480 : -720 }, 2000).then(() => true, () => false);
+        if (!delivered && strict) throw new Error("browsing: wheel input failed");
+        if (!delivered) break;
+        await sleep(30);
       }
+      if (step.type) {
+        await within(15000, (ms) => page.evaluate("(document.querySelector('input,textarea') || document.body).focus()", ms));
+        await page.send("Input.insertText", { text: `pgo ${step.seed % 1000} ${step.kind}` }, 2000).catch(() => {});
+      }
+      if (step.back) {
+        await within(15000, (ms) => page.evaluate("history.back()", ms));
+        await sleep(300);
+        await within(15000, (ms) => page.evaluate("history.forward()", ms));
+        await sleep(300);
+      }
+      steps++;
     }
+  }
+  return steps;
+}
+
+export async function driveBrowsing(options) {
+  const started = Date.now();
+  const tabs = [];
+  let steps;
+  try {
+    steps = await runBrowsingPlan(options, tabs);
   } finally {
     for (const { page } of tabs) page.close();
   }
   for (const { targetId } of tabs) {
-    await browser.send("Target.closeTarget", { targetId }).catch(() => {});
+    await options.browser.send("Target.closeTarget", { targetId }).catch(() => {});
   }
   return { seconds: (Date.now() - started) / 1000, steps };
 }

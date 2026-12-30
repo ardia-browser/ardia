@@ -442,6 +442,11 @@ function startServer() {
   });
 }
 
+function checkConnection(connection) {
+  if (stopping.signal.aborted) connection.close();
+  stopping.signal.throwIfAborted();
+}
+
 class Cdp {
   constructor(port) {
     this.port = port;
@@ -457,6 +462,7 @@ class Cdp {
     }
   }
   async socket(target) {
+    stopping.signal.throwIfAborted();
     let s = this.sockets.get(target.id);
     if (s && s.readyState === 1) return s;
     s = new WebSocket(target.webSocketDebuggerUrl);
@@ -475,6 +481,7 @@ class Cdp {
       s.onopen = () => (clearTimeout(timer), ok());
       s.onerror = (error) => (clearTimeout(timer), fail(error));
     });
+    checkConnection(s);
     this.sockets.set(target.id, s);
     return s;
   }
@@ -583,6 +590,11 @@ class Instance {
     this.track();
     if (!this.tracked.has(this.pid)) throw new Error(`pid ${this.pid} isn't running ${realpathSync(this.app)}`);
   }
+  async openControl() {
+    const ctl = await GpuiControl.open(this.dataDir, { alive: () => !stopping.signal.aborted && this.alive() });
+    checkConnection(ctl);
+    this.ctl = ctl;
+  }
   async launch(onPid) {
     const exe = join(realpathSync(this.app), "Contents/MacOS", execFileSync("defaults", ["read", join(this.app, "Contents/Info.plist"), "CFBundleExecutable"], { encoding: "utf8" }).trim());
     const main = `^${exe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`;
@@ -609,7 +621,7 @@ class Instance {
     const w = acperf("waitwindow", String(this.pid), "60");
     this.windowAt = w.code === 0 ? +w.out : NaN;
     if (this.gpui) {
-      this.ctl = await GpuiControl.open(this.dataDir, { alive: () => this.alive() });
+      await this.openControl();
       this.jsStart = NaN;
       this.uiAt = this.ctl.answeredAt;
     } else {
@@ -735,7 +747,7 @@ const ops = {
     app.ctl.close();
   },
   resume: async (app) => {
-    if (app.gpui && !app.ctl?.s) app.ctl = await GpuiControl.open(app.dataDir, { alive: () => app.alive() });
+    if (app.gpui && !app.ctl?.s) await app.openControl();
   },
   afterIdle: async (app) => {
     if (!app.gpui) {
@@ -744,7 +756,7 @@ const ops = {
       return { commandMs: Date.now() - asked, timerLateMs: late };
     }
     const asked = Date.now();
-    app.ctl = await GpuiControl.open(app.dataDir, { alive: () => app.alive() });
+    await app.openControl();
     await app.ctl.must("status");
     return { commandMs: Date.now() - asked, timerLateMs: NaN };
   },
@@ -783,7 +795,7 @@ function writeBigSeed(side) {
   log(`seeded the big session (${side.label}): ${session.tabs.length} tabs, ${files["history.json"].history.default.length} history entries`);
 }
 
-async function makeTemplate(side, only) {
+async function makeTemplate(side) {
   const dir = side.template;
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -835,7 +847,7 @@ async function makeTemplate(side, only) {
 
 const cachedChecks = () => ({ maxAgeHours: +opt["template-max-age"], componentsOf: (dir) => componentsState(dir).components });
 
-function templateCache(side, only) {
+function templateCache(side) {
   if (!(+opt["template-max-age"] > 0) || only.has("profiles") || only.has(COLD_PROFILES_PHASE) || opt.seed) return null;
   if (opt.env.length || opt["control-env"].length) {
     log(`${side.label}: not caching its template (--env or --control-env changes what the template's launch ran with)`);
@@ -860,8 +872,8 @@ function useTemplateRecord(side, record, how) {
   log(`${side.label}'s template (${how}): uBO ${record.uboVersion ?? "version unknown"}, store ${uboStoreMB.toFixed(1)} MB, blobs ${uboBlobsMB.toFixed(1)} MB; components ${Object.entries(record.components).map(([k, c]) => `${k} ${c.version}`).join(", ")}`);
 }
 
-async function makeTemplates(sides, only) {
-  for (const side of sides) side.cache = templateCache(side, only);
+async function makeTemplates(sides) {
+  for (const side of sides) side.cache = templateCache(side);
   const found = sides.map((side) => side.cache && lookupTemplate(side.cache.dir, side.cache.key, cachedChecks()));
   const pairs = new Set(found.map((f) => f?.entry?.pair ?? null));
   const cachedJoint = found.every((f) => f?.hit) ? jointProblems(found.map((f) => f.entry.record)) : [];
@@ -877,7 +889,7 @@ async function makeTemplates(sides, only) {
     if (opt["stored-templates"]) throw new Error(`the stored templates can't be used (${found.map((f, i) => `${sides[i].label}: ${!f ? "not cached" : !f.hit ? f.problems.join("; ") : "stored"}`).join("; ")}), and --stored-templates never makes new ones: prepare again`);
     if (sides.some((s) => s.cache)) log(`making ${sides.length > 1 ? "both sides' templates together" : "the template"} (${found.map((f, i) => `${sides[i].label}: ${!f ? "not cached" : !f.hit ? f.problems.join("; ") : "cached, but not made with the other side's"}`).join("; ")})`);
     for (let attempt = 0; attempt < 2; attempt++) {
-      for (const side of sides) await withNewCopies(() => makeTemplate(side, only), { log: (text) => log(`${side.label}: ${text}`) });
+      for (const side of sides) await withNewCopies(() => makeTemplate(side), { log: (text) => log(`${side.label}: ${text}`) });
       if (!componentsMismatch(sides.map((s) => s.templateRecord).filter(Boolean)).length) break;
       log(`the sides' startup components differ (${componentsMismatch(sides.map((s) => s.templateRecord)).join("; ")}): making both again`);
     }
@@ -1768,6 +1780,24 @@ async function cleanup() {
   for (const app of [...live]) await app.quit().catch(() => {});
 }
 
+const JOURNEY_PHASES = ["newtabkey", "navigate"];
+const FRAME_PHASES = ["frames", "framecounts"];
+const PHASES = ["energy", "quick", "launch", "session", ...SESSION_PARTS, ...JOURNEY_PHASES, ...FRAME_PHASES, "profiles", COLD_PROFILES_PHASE, "windows", "throttle", "churn", "loading", "sample", "prepare"];
+if (opt.quick) {
+  if (!process.argv.some((a) => a === "--only" || a.startsWith("--only="))) opt.only = "launch,quick,energy";
+  if (!process.argv.some((a) => a === "--launch-runs" || a.startsWith("--launch-runs="))) opt["launch-runs"] = "4";
+  if (!process.argv.some((a) => a === "--runs" || a.startsWith("--runs="))) opt.runs = "1";
+}
+const only = new Set(opt.only.split(",").map((p) => p.trim()).filter(Boolean));
+
+const labelOf = (app) => basename(dirname(dirname(resolve(app))));
+function makeSide(app, label, role) {
+  const dir = join(opt.out, label);
+  mkdirSync(dir, { recursive: true });
+  return { role, label, tag: "", src: resolve(app), gpui: isGpuiApp(resolve(app)), dir, template: join(dir, "template"), app: null, bundle: null,
+    results: { meta: {}, profiles: [], coldprofiles: [], launch: [], session: [], quick: [], energy: [], windows: [], journeys: [], frames: [], throttle: [], loading: [], sample: [] } };
+}
+
 async function main() {
   if (opt.help) {
     const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
@@ -1784,15 +1814,6 @@ async function main() {
     throw new UsageError(message);
   };
   if (!opt.app) fail("usage: native-bench.mjs --app <Ardia.app> [--control <app>] [--out dir] [--only phases] … (--help)");
-  const JOURNEY_PHASES = ["newtabkey", "navigate"];
-  const FRAME_PHASES = ["frames", "framecounts"];
-  const PHASES = ["energy", "quick", "launch", "session", ...SESSION_PARTS, ...JOURNEY_PHASES, ...FRAME_PHASES, "profiles", COLD_PROFILES_PHASE, "windows", "throttle", "churn", "loading", "sample", "prepare"];
-  if (opt.quick) {
-    if (!process.argv.some((a) => a === "--only" || a.startsWith("--only="))) opt.only = "launch,quick,energy";
-    if (!process.argv.some((a) => a === "--launch-runs" || a.startsWith("--launch-runs="))) opt["launch-runs"] = "4";
-    if (!process.argv.some((a) => a === "--runs" || a.startsWith("--runs="))) opt.runs = "1";
-  }
-  const only = new Set(opt.only.split(",").map((p) => p.trim()).filter(Boolean));
   for (const p of only) if (!PHASES.includes(p)) fail(`--only: no phase "${p}"; phases: ${PHASES.join(", ")}`);
   if (only.has("frames") || only.has("framecounts")) opt.seed ??= "big";
   if (opt.seed && opt.seed !== "big") fail(`--seed: only "big" exists, got "${opt.seed}"`);
@@ -1817,14 +1838,6 @@ async function main() {
     fail(error.message);
   }
   if (opt.control && opt.compare) log("--compare is ignored with --control: the control is the before column");
-
-  const labelOf = (app) => basename(dirname(dirname(resolve(app))));
-  function makeSide(app, label, role) {
-    const dir = join(opt.out, label);
-    mkdirSync(dir, { recursive: true });
-    return { role, label, tag: "", src: resolve(app), gpui: isGpuiApp(resolve(app)), dir, template: join(dir, "template"), app: null, bundle: null,
-      results: { meta: {}, profiles: [], coldprofiles: [], launch: [], session: [], quick: [], energy: [], windows: [], journeys: [], frames: [], throttle: [], loading: [], sample: [] } };
-  }
   const candidate = makeSide(opt.app, opt.label ?? labelOf(opt.app), "candidate");
   let control = null;
   if (opt.control) {
@@ -1888,7 +1901,7 @@ async function main() {
     Object.assign(side.results.meta, { app: side.src, bundle: side.bundle, label: side.label, date: new Date().toISOString(),
       runs: +opt.runs, launchRuns: +opt["launch-runs"], quick: !!opt.quick, idleSecs: +opt.idle, launchSettleSecs: +opt["launch-settle"], closeSettleSecs: +opt["close-settle"], only: [...only], env: opt.env, seed: opt.seed ?? null, freshCopy: !!opt["fresh-copy"], ...(other ? { role: side.role, interleavedWith: other.label } : {}) });
   }
-  await makeTemplates(sides, only);
+  await makeTemplates(sides);
   if (only.has("prepare")) {
     for (const side of sides) console.log(`prepared ${side.app} (rerun with --app ${side.app} --prepared)`);
     return;

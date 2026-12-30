@@ -343,9 +343,10 @@ pub fn delete_range(
     Ok((removed, deleted.without_visits_left(tx)?))
 }
 
-pub fn delete_space(tx: &Transaction<'_>, space: &str) -> StoreResult<()> {
-    tx.execute("DELETE FROM visits WHERE space_id = ?1", params![space])?;
-    Ok(())
+pub(crate) fn delete_space(tx: &Transaction<'_>, space: &str) -> StoreResult<GonePages> {
+    let mut deleted = Deleted::default();
+    deleted.delete(tx, "space_id = ?1", params![space])?;
+    deleted.without_visits_left(tx)
 }
 
 pub fn delete_all(tx: &Transaction<'_>) -> StoreResult<u64> {

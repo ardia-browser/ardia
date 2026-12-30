@@ -1,7 +1,7 @@
 use super::cycle::APP;
 use super::view::{default_profile_id, live_profiles, visible};
 use crate::js;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use sync_merge::{IndexMap, ScopeState, pull_settled};
 use sync_protocol::spaces::{
@@ -62,20 +62,49 @@ fn is_held(said: &ScopeState, space: &str) -> bool {
         .any(|held| held.contains(&space))
 }
 
-fn deletions(said: &ScopeState) -> BTreeMap<&str, String> {
-    let mut computers: Vec<_> = visible(said, COMPUTER_SPACES).collect();
-    computers.sort_by_key(|(key, _)| *key);
-    let mut deletions: BTreeMap<&str, String> = BTreeMap::new();
-    for (key, record) in computers {
+type Reports<'a> = BTreeMap<&'a str, i64>;
+
+fn deletions(said: &ScopeState) -> BTreeMap<&str, Reports<'_>> {
+    let mut deletions = BTreeMap::<&str, Reports<'_>>::new();
+    for (key, record) in visible(said, COMPUTER_SPACES) {
         let deleted = js::field(record, DELETED).and_then(Value::as_object);
         for (space, at) in deleted.into_iter().flatten() {
-            let record = deletions.entry(space).or_default();
-            for part in [key, "=", &at.to_string(), ";"] {
-                record.push_str(part);
+            if let Some(at) = at.as_i64() {
+                deletions.entry(space).or_default().insert(key, at);
             }
         }
     }
     deletions
+}
+
+fn deletion_entry(known: Option<&Value>, reports: Reports<'_>) -> Value {
+    let mut entry = known
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut seen = match entry.remove("seen") {
+        Some(Value::Object(seen)) => seen,
+        _ => Map::new(),
+    };
+    let mut newer = false;
+    let mut record = String::new();
+    for (computer, at) in reports {
+        let previous = seen.get(computer).and_then(Value::as_i64);
+        newer |= previous.is_some_and(|last| at > last);
+        seen.insert(
+            computer.to_owned(),
+            Value::from(previous.map_or(at, |last| last.max(at))),
+        );
+        for part in [computer, "=", &at.to_string(), ";"] {
+            record.push_str(part);
+        }
+    }
+    if newer || !entry.contains_key("h") {
+        entry.remove("done");
+        entry.insert("h".to_owned(), Value::String(record));
+    }
+    entry.insert("seen".to_owned(), Value::Object(seen));
+    Value::Object(entry)
 }
 
 pub(super) fn computers_say_what_they_have(scopes: &IndexMap<String, ScopeState>) -> bool {
@@ -91,11 +120,13 @@ pub(super) fn note_deleted_spaces(scopes: &mut IndexMap<String, ScopeState>) {
     };
     let certain = every_computer_said(app, said);
     let mut next = Map::new();
-    for (space, record) in deletions(said) {
+    for (space, reports) in deletions(said) {
+        if is_held(said, space) {
+            continue;
+        }
         let known = accepted(app).and_then(|before| before.get(space));
-        let done = known.is_some_and(|known| js::field(known, "done").is_some());
-        if (certain || done) && !is_held(said, space) {
-            let entry = known.cloned().unwrap_or(json!({ "h": record }));
+        let entry = deletion_entry(known, reports);
+        if certain || js::field(&entry, "done").is_some() {
             next.insert(space.to_owned(), entry);
         }
     }
@@ -138,9 +169,9 @@ pub(super) fn spaces_to_clear(app: Option<&ScopeState>) -> Vec<DeletedSpace> {
 
 pub(super) fn cleared(app: &mut ScopeState, space: &DeletedSpace) {
     if let Some(Value::Object(accepted)) = app.other.get_mut(ACCEPTED)
-        && let Some(entry) = accepted.get_mut(&space.space_id)
-        && js::as_str(js::field(entry, "h")) == Some(space.record.as_str())
+        && let Some(Value::Object(entry)) = accepted.get_mut(&space.space_id)
+        && js::as_str(entry.get("h")) == Some(space.record.as_str())
     {
-        *entry = json!({ "h": space.record, "done": true });
+        entry.insert("done".to_owned(), Value::Bool(true));
     }
 }

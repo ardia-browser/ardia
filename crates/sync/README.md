@@ -146,8 +146,10 @@ with their data, and the other computers it knows.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
 - **Once.** The phone keeps which deletions it acted on in the same transaction, so a crash repeats it and a tab restored
-  from Archive later stays open. Another computer naming the same deletion later changes nothing. Until that is done, the Space's tabs and visits are left out of sync, since those of an
-  unknown Space go to the default one. After that only a computer that has the Space again and says so (one on an older version can't) brings it back.
+  from Archive later stays open. Another computer reporting the deletion later changes nothing. A newer deletion time
+  from the same computer counts again even if the phone missed the Space's return. Until the clear succeeds, the phone
+  keeps the Space's tabs and visits out of sync because those of an unknown Space go to the default one. Only a computer
+  that reports having the Space again can bring it back.
 - **Known limits.** A computer that added the Space while offline isn't known until it syncs. Two kinds of computer on an
   older version can't be seen at all: one that turned sync off before any computer had this version, and longer ago than
   its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two

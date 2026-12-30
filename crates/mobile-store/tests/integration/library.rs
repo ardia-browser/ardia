@@ -846,6 +846,9 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
     assert_eq!(shown.spaces.known, ["home"]);
     assert_eq!(shown.selected_id.as_ref(), Some(&loose));
     assert_eq!(spaces_visited(&store), [Some("home".to_owned()), None]);
+    let gone = store.take_gone_pages().unwrap();
+    assert!(gone.covers("https://seen.example/", Some("work")));
+    assert!(!gone.covers("https://seen.example/", Some("home")));
     assert_eq!(
         archived(&store),
         ["https://work.example/", "https://closed.example/"]

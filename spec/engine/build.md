@@ -557,9 +557,9 @@ it is for: `all` (the default) or one or more of `mac`, `linux` and `win` joined
 on Windows, so each patch says in one place where it applies.
 A new patch also gets a row in the [table above](#building-the-engine-from-source) (a `series-win` line, in
 [spec/engine/build-windows.md](build-windows.md#windows-only-patches)), with what it does and when it can be
-removed. `engine/patches/build/tests/test_patch_docs.py` fails when a patch has no row, a row has an empty Removable
-when, or a row names a patch the series no longer has. It sits outside the engine key, and the rows live in `docs/`,
-so writing them moves no key.
+removed. Every Chromium patch in `engine/patches/series` also needs a row in [Our series on Windows](build-windows.md#our-series-on-windows),
+even when Windows skips it. Run `python3 engine/patches/build/tests/test_patch_docs.py` to check all three tables
+for missing or stale rows and each patch's removal criteria. Neither the tests nor the tables change the engine key.
 
 `engine/patches/series.py` does everything with it:
 

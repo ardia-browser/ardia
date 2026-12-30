@@ -506,6 +506,7 @@ a Windows build needs.
 | `chromium-linux-floating-windows.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-hosted-browser-windows.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-wayland-hosted-pages.patch` | left out (`linux`) | OS-neutral | Linux only |
+| `chromium-linux-page-menu.patch` | left out (`linux`) | OS-neutral | Windows uses its own hosted page menu |
 | `chromium-linux-paused-page-capture.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-wayland-tab-drag.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-wayland-scroll-without-focus.patch` | left out (`linux`) | OS-neutral | Linux only |

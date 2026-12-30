@@ -85,6 +85,15 @@
 
  MenuConfig::MenuConfig() {
    InitCommon();
+--- a/ui/views/controls/menu/menu_controller.cc
++++ b/ui/views/controls/menu/menu_controller.cc
+@@ -3502,5 +3502,5 @@
+   int y = 0;
+   const gfx::Rect& monitor_bounds = state_.monitor_bounds;
+-  const MenuConfig& menu_config = MenuConfig::instance();
++  const MenuConfig& menu_config = MenuConfig::ForMenu(item);
+
+   if (!is_child_menu) {
 --- a/ui/views/controls/menu/menu_item_view.cc
 +++ b/ui/views/controls/menu/menu_item_view.cc
 @@ -1115,7 +1115,7 @@

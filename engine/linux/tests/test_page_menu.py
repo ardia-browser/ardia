@@ -20,10 +20,15 @@ class PageMenuTests(unittest.TestCase):
                  for name, diff in re.findall(r'^\+\+\+ b/(.*?)\n(.*?)(?=^--- a/|\Z)', patch, re.M | re.S)}
         self.assertIn('MenuConfig::UsePageStyle(menu_view.get())', files['toolkit_delegate_views.cc'])
         self.assertIn('MenuConfig::ForMenu(this).item_highlight_inset', files['menu_item_view.cc'])
+        self.assertIn('+  const auto& config = MenuConfig::ForMenu(this);\n'
+                      '   if (type_ == Type::kHighlighted || is_alerted_ ||', patch)
         for field in ['item_horizontal_border_padding', 'minimum_text_item_height', 'item_vertical_margin']:
             self.assertRegex(patch, rf'\+  const MenuConfig& config = MenuConfig::ForMenu\(this\);[^@]*config\.{field}')
-        self.assertIn('MenuConfig::ForMenu(content_view_->GetMenuItem()).CornerRadiusForMenu',
-                      files['menu_scroll_view_container.cc'])
+        container = files['menu_scroll_view_container.cc']
+        lookup = 'MenuConfig::ForMenu(content_view_->GetMenuItem())'
+        self.assertIn(f'{lookup}.CornerRadiusForMenu', container)
+        self.assertEqual(container.count(lookup), 3)
+        self.assertIn('const MenuConfig& menu_config = MenuConfig::ForMenu(item);', files['menu_controller.cc'])
         self.assertEqual(files['menu_separator.cc'].count('MenuConfig::ForMenu(menu_item)'), 2)
         self.assertNotRegex(patch, r'(?m)^[+-].*(?:ExecuteCommand|RunMenuAt|GetAccelerator|IsCommandEnabled)')
         panel = (REPO / 'crates/theme/src/layout.rs').read_text().split('pub mod panel {')[1].split('\n}')[0]

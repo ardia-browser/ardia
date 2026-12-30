@@ -19,6 +19,7 @@ pub(crate) mod draw_state;
 pub(crate) mod drop_target_helper;
 pub(crate) mod dynamic_textures;
 pub(crate) mod early_devices;
+pub(crate) mod font_faces;
 pub(crate) mod font_fallback;
 pub(crate) mod frame;
 pub(crate) mod frame_blur;
@@ -39,5 +40,7 @@ pub(crate) mod rounded_clip;
 pub(crate) mod synthetic_italic;
 pub(crate) mod teardown;
 pub(crate) mod text_format_cache;
+#[cfg(test)]
+mod title_bar_pointer_tests;
 pub(crate) mod unfocused_open;
 pub(crate) mod winrt_factory;

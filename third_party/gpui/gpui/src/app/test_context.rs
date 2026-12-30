@@ -409,8 +409,20 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn defer_next_clipboard_write(&self) -> impl FnOnce(bool) + use<> {
+        let (send, mut receive) = oneshot::channel();
+        self.test_platform.next_copy.set(Some(send));
+        move |ok| receive.try_recv().unwrap().expect("no clipboard write")(ok)
+    }
+
+    #[allow(missing_docs)]
     pub fn simulate_clipboard_refusing_writes(&self, refuses: bool) {
         self.test_platform.clipboard_refuses.set(refuses);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_refused_windows(&self, count: usize) {
+        self.test_platform.windows_to_refuse.set(count);
     }
 
     /// Simulates reading from the platform clipboard.
@@ -1193,7 +1205,13 @@ impl VisualTestContext {
 
     #[allow(missing_docs)]
     pub fn window_control_under_mouse(&self) -> Option<crate::WindowControlArea> {
-        self.cx.test_window(self.window).hit_test_window_control()
+        let position = self
+            .cx
+            .update(|cx| cx.update_window(self.window, |_, window, _| window.mouse_position()))
+            .unwrap();
+        self.cx
+            .test_window(self.window)
+            .hit_test_window_control(position)
     }
 
     #[allow(missing_docs)]

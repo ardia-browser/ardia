@@ -33,7 +33,9 @@ pub(crate) struct TestPlatform {
 
     pub(crate) active_window: RefCell<Option<TestWindow>>,
     displays: RefCell<Vec<TestDisplay>>,
+    pub(crate) next_copy: Cell<Option<oneshot::Sender<Box<dyn FnOnce(bool)>>>>,
     pub(crate) clipboard_refuses: Cell<bool>,
+    pub(crate) windows_to_refuse: Cell<usize>,
     pub(crate) pointer_position: Cell<Option<(crate::DisplayId, crate::Point<crate::Pixels>)>>,
     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
     pub(crate) active_cursor: Mutex<CursorStyle>,
@@ -265,7 +267,9 @@ impl TestPlatform {
             screen_capture_sources: Default::default(),
             active_cursor: Default::default(),
             displays: RefCell::new(vec![TestDisplay::new()]),
+            next_copy: Cell::default(),
             clipboard_refuses: Cell::new(false),
+            windows_to_refuse: Cell::new(0),
             pointer_position: Cell::new(None),
             displays_changed_callback: Default::default(),
             active_window: Default::default(),
@@ -647,6 +651,10 @@ impl Platform for TestPlatform {
         handle: AnyWindowHandle,
         params: WindowParams,
     ) -> anyhow::Result<Box<dyn crate::PlatformWindow>> {
+        if let Some(left) = self.windows_to_refuse.get().checked_sub(1) {
+            self.windows_to_refuse.set(left);
+            anyhow::bail!("the platform refused the window");
+        }
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut renderer = match self.headless_renderer_factory.as_ref() {
             Some(factory) => factory()?,
@@ -847,6 +855,25 @@ impl Platform for TestPlatform {
         }
         *self.current_clipboard_item.lock() = Some(item);
         true
+    }
+
+    fn write_to_clipboard_with_result(&self, item: ClipboardItem, done: Box<dyn FnOnce(bool)>) {
+        if let Some(next) = self.next_copy.take() {
+            let platform = self.weak.clone();
+            let _ = next.send(Box::new(move |ok| {
+                done(
+                    ok && platform
+                        .upgrade()
+                        .is_some_and(|p| p.write_to_clipboard(item)),
+                );
+            }));
+        } else {
+            done(self.write_to_clipboard(item));
+        }
+    }
+
+    fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        copied(self.write_to_clipboard(ClipboardItem::new_string(text)))
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

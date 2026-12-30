@@ -2393,7 +2393,7 @@ impl App {
         self.power_mode = power_mode;
     }
 
-    /// Writes data to the platform clipboard. Returns whether it is there now.
+    #[allow(missing_docs)]
     pub fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
         match &self.private_clipboard {
             Some(private) => {
@@ -2401,6 +2401,28 @@ impl App {
                 true
             }
             None => self.platform.write_to_clipboard(item),
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        match &self.private_clipboard {
+            Some(private) => {
+                private.copy(ClipboardItem::new_string(text));
+                copied(true)
+            }
+            None => self.platform.write_concealed_to_clipboard(text, copied),
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn write_to_clipboard_with_result(&self, item: ClipboardItem, done: Box<dyn FnOnce(bool)>) {
+        match &self.private_clipboard {
+            Some(private) => {
+                private.copy(item);
+                done(true);
+            }
+            None => self.platform.write_to_clipboard_with_result(item, done),
         }
     }
 
@@ -3499,6 +3521,11 @@ impl App {
         self.platform.on_session_end(Box::new(callback));
     }
 
+    #[expect(missing_docs)]
+    pub fn on_screen_lock(&self, callback: impl FnMut() + 'static) {
+        self.platform.on_screen_lock(Box::new(callback));
+    }
+
     /// Register a callback to be invoked when the application is about to restart.
     ///
     /// These callbacks are called before any `on_app_quit` callbacks.
@@ -3724,6 +3751,13 @@ impl App {
         };
         self.active_drag = Some(drag);
         true
+    }
+
+    pub(crate) fn restored_platform_drag(&self, source_window: WindowId) -> bool {
+        self.platform_owned_drag.as_ref().is_some_and(|drag| {
+            drag.source_window == source_window
+                && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
+        })
     }
 
     pub(crate) fn hand_restored_drag_to_platform(&mut self, source_window: WindowId) -> bool {
@@ -4667,6 +4701,32 @@ mod test {
         let read = cx.update(|cx| cx.read_from_clipboard_async());
         assert_eq!(
             cx.foreground_executor().block_test(read).ok().flatten(),
+            Some(item("private"))
+        );
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+    }
+
+    #[gpui::test]
+    fn an_isolated_clipboard_keeps_a_concealed_copy_from_the_platform(cx: &mut TestAppContext) {
+        let item = |text: &str| ClipboardItem::new_string(text.into());
+        let conceal = |text: &str, cx: &crate::App| {
+            let (copied, answer) = std::sync::mpsc::channel();
+            cx.write_concealed_to_clipboard(
+                text.into(),
+                Box::new(move |succeeded| copied.send(succeeded).unwrap()),
+            );
+            answer.try_recv() == Ok(true)
+        };
+        assert!(cx.update(|cx| conceal("shared", cx)));
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+
+        let handed_over = Rc::new(RefCell::new(Vec::new()));
+        let record = handed_over.clone();
+        cx.update(|cx| cx.isolate_clipboard(move |item| record.borrow_mut().push(item.clone())));
+        assert!(cx.update(|cx| conceal("private", cx)));
+        assert_eq!(*handed_over.borrow(), [item("private")]);
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard()),
             Some(item("private"))
         );
         assert_eq!(cx.read_from_clipboard(), Some(item("shared")));

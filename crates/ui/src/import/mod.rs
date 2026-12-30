@@ -1,6 +1,7 @@
 pub mod engine_offer;
 mod quiet;
 mod request;
+mod selection;
 mod shortcuts;
 mod shortfall;
 pub mod steps;
@@ -242,6 +243,7 @@ impl ImportWindowView {
         if fresh == self.browsers {
             return;
         }
+        self.reconcile_selection(fresh.as_deref().unwrap_or_default());
         self.browsers = fresh;
         if self.stage == Stage::Access
             && let Some(updated) = self.chosen().cloned()
@@ -288,26 +290,11 @@ impl ImportWindowView {
         self.kinds = browser.kinds.clone();
     }
 
-    fn selected_profiles(&self, browser: &ImportBrowser) -> Vec<ImportBrowserProfile> {
-        browser
-            .profiles
-            .iter()
-            .filter(|profile| {
-                if browser.by_spaces() && !profile.spaces.is_empty() {
-                    profile.spaces.iter().any(|s| self.spaces.contains(&s.id))
-                } else {
-                    self.source_profiles.contains(&profile.id)
-                }
-            })
-            .cloned()
-            .collect()
-    }
-
     fn tabs_locked(&self, browser: &ImportBrowser) -> bool {
         let sidebar_kinds = ["tabs", "pinnedTabs", "favorites"]
             .iter()
             .any(|k| self.kinds.iter().any(|picked| picked == k));
-        self.selected_profiles(browser).iter().any(|p| {
+        self.selected_profiles(browser).any(|p| {
             p.tabs_need_key
                 && (self.kinds.iter().any(|k| k == "tabs") || (p.dia_sidebar && sidebar_kinds))
         })
@@ -427,6 +414,7 @@ impl ImportWindowView {
             let outcome = answer.await.unwrap_or_else(|_| Err("cancelled".into()));
             let _ = view.update(cx, |view, cx| {
                 view.unlocking = false;
+                view.take_browsers();
                 let asked = view.unlock_asked.take();
                 cx.notify();
                 if !matches!(view.stage, Stage::Unlock { .. })
@@ -469,6 +457,10 @@ impl ImportWindowView {
 
     fn plan(&self) -> Option<ImportPlan> {
         let browser = self.chosen()?;
+        let profiles: Vec<_> = self.selected_profiles(browser).cloned().collect();
+        if profiles.is_empty() {
+            return None;
+        }
         let by_spaces = browser.by_spaces();
         let mut wanted = self.kinds.clone();
         if by_spaces {
@@ -480,7 +472,7 @@ impl ImportWindowView {
         Some(ImportPlan {
             source_id: browser.id.clone(),
             source_name: browser.name.clone(),
-            profiles: self.selected_profiles(browser),
+            profiles,
             kinds: KIND_ORDER
                 .iter()
                 .filter(|kind| wanted.iter().any(|picked| picked == *kind))
@@ -511,8 +503,10 @@ impl ImportWindowView {
             self.stage = Stage::Safari { error: None };
             return;
         }
-        if self.stage == Stage::Choosing
-            && (browser.profiles.len() > 1 || (browser.by_spaces() && browser.spaces().len() > 1))
+        if !self.profiles_ready()
+            || (self.stage == Stage::Choosing
+                && (browser.profiles.len() > 1
+                    || (browser.by_spaces() && browser.spaces().len() > 1)))
         {
             self.stage = Stage::Profiles;
             return;
@@ -525,20 +519,6 @@ impl ImportWindowView {
         if let Some(plan) = self.plan() {
             self.start(plan);
         }
-    }
-
-    pub fn profiles_ready(&self) -> bool {
-        let Some(browser) = self.chosen() else {
-            return false;
-        };
-        if !browser.picks_spaces() {
-            return !self.source_profiles.is_empty();
-        }
-        !self.spaces.is_empty()
-            || browser
-                .profiles
-                .iter()
-                .any(|p| p.spaces.is_empty() && self.source_profiles.contains(&p.id))
     }
 
     fn skip_encrypted(&mut self) {
@@ -675,6 +655,15 @@ impl ImportWindowView {
             return;
         };
         if let Msg::Command(id) = msg {
+            if matches!(id.as_ref(), "import:start" | "import:skipEncrypted") {
+                let stage = self.stage.clone();
+                let source = self.source.clone();
+                self.take_browsers();
+                if self.stage != stage || self.source != source {
+                    cx.notify();
+                    return;
+                }
+            }
             match id.as_ref() {
                 "import:start" => {
                     if matches!(self.stage, Stage::Unlock { .. }) {
@@ -1880,7 +1869,7 @@ impl Render for ImportWindowView {
                 error.as_deref(),
             ),
             Stage::Unlock { error } => {
-                let (id, service, name, many) = self
+                let (id, service, name) = self
                     .chosen()
                     .map(|b| {
                         (
@@ -1889,11 +1878,10 @@ impl Render for ImportWindowView {
                                 .clone()
                                 .unwrap_or_else(|| steps::keychain_service(&b.id, &b.name)),
                             b.name.clone(),
-                            self.selected_profiles(b).len() > 1,
                         )
                     })
                     .unwrap_or_default();
-                steps::unlock_body(self, &id, &service, &name, many, error.as_deref())
+                steps::unlock_body(self, &id, &service, &name, error.as_deref())
             }
         };
         div()

@@ -328,12 +328,11 @@ pub fn unlock_body(
     browser_id: &str,
     service: &str,
     browser_name: &str,
-    many: bool,
     error: Option<&str>,
 ) -> gpui::AnyElement {
     let p = view.look.p;
     let (lead, detail) =
-        crate::platform_copy::current_import_unlock_copy(APP, service, browser_name, many);
+        crate::platform_copy::current_import_unlock_copy(APP, service, browser_name);
     div()
         .debug_selector(|| "import-unlock".into())
         .child(title_block(

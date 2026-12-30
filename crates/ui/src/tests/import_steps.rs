@@ -465,6 +465,84 @@ fn picking_only_a_profile_without_spaces_leaves_the_default_one_out(cx: &mut Tes
 }
 
 #[gpui::test]
+fn refreshed_spaces_keep_only_the_rows_still_checked(cx: &mut TestAppContext) {
+    for keep_home in [false, true] {
+        let mut browser = arc();
+        let (host, handle) = open(cx, browser.clone());
+        click(cx, handle, "import-start");
+        if !keep_home {
+            click(cx, handle, "import-space:home");
+        }
+        browser.profiles[0].spaces[1].id = "clients".into();
+        host.set_import_browsers(Some(vec![browser]));
+        cx.run_until_parked();
+        assert_eq!(
+            handle.read_view(cx, |view, _| view.profiles_ready()),
+            keep_home
+        );
+        send(cx, handle, "import:start");
+        if !keep_home {
+            assert_eq!(stage(cx, handle), Stage::Profiles);
+            assert!(
+                !host
+                    .calls()
+                    .iter()
+                    .any(|c| matches!(c, HostCall::RunImport(_)))
+            );
+            click(cx, handle, "import-space:home");
+            click(cx, handle, "import-start");
+        }
+        assert_eq!(last_plan(&host).spaces, ["home"]);
+        handle.with_view(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_refresh_cannot_turn_unticked_spaces_into_a_checked_profile(cx: &mut TestAppContext) {
+    let mut browser = arc();
+    let (host, handle) = open(cx, browser.clone());
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-space:home");
+    click(cx, handle, "import-space:work");
+    browser.profiles[0].spaces.clear();
+    host.set_import_browsers(Some(vec![browser]));
+    cx.run_until_parked();
+    assert!(!handle.read_view(cx, |view, _| view.profiles_ready()));
+    click(cx, handle, "import-profile:Default");
+    click(cx, handle, "import-start");
+    assert_eq!(planned_profiles(&host), ["Default"]);
+    assert!(last_plan(&host).spaces.is_empty());
+}
+
+#[gpui::test]
+fn a_refresh_during_unlock_cannot_import_a_replacement_profile(cx: &mut TestAppContext) {
+    let mut browser = chrome();
+    let (host, handle) = open(cx, browser.clone());
+    click(cx, handle, "import-start");
+    browser.profiles[0].id = "Work".into();
+    handle.with_view(cx, |view, window, cx| {
+        view.handle_command("import:start", window, cx);
+        assert!(view.unlocking);
+        host.set_import_browsers(Some(vec![browser]));
+    });
+    cx.run_until_parked();
+    assert_eq!(stage(cx, handle), Stage::Profiles);
+    assert!(!handle.read_view(cx, |view, _| view.profiles_ready()));
+    assert!(
+        !host
+            .calls()
+            .iter()
+            .any(|c| matches!(c, HostCall::RunImport(_)))
+    );
+    assert!(host.calls().contains(&HostCall::ForgetImportKeys));
+    click(cx, handle, "import-profile:Work");
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-unlock");
+    assert_eq!(planned_profiles(&host), ["Work"]);
+}
+
+#[gpui::test]
 fn closing_the_window_mid_import_cancels_it_and_forgets_the_key(cx: &mut TestAppContext) {
     let (host, handle) = open(cx, chrome());
     click(cx, handle, "import-start");

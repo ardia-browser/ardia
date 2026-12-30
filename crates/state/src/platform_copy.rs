@@ -141,7 +141,6 @@ pub fn import_unlock_copy(
     app: &str,
     service: &str,
     browser_name: &str,
-    many: bool,
 ) -> (String, String) {
     match platform {
         Platform::Linux => (
@@ -160,20 +159,14 @@ pub fn import_unlock_copy(
                 "{app} reads the key {browser_name} keeps in its Local State, sealed to your Windows account. Your data stays on this PC."
             ),
         ),
-        Platform::Mac => {
-            let lead = if many {
-                "Some data is encrypted, so macOS will ask for your computer password once for each selected profile."
-                    .to_owned()
-            } else {
-                format!(
-                    "Some data is encrypted, so macOS will ask for your computer password to bring it securely into {app}."
-                )
-            };
-            let detail = format!(
+        Platform::Mac => (
+            format!(
+                "Some data is encrypted, so macOS may ask for your computer password to bring it securely into {app}."
+            ),
+            format!(
                 "macOS may ask whether {app} can use “{service}” from your keychain: it's the key {browser_name} encrypts passwords, cookies, cards and open tabs with. Click Allow. Your data stays on this Mac."
-            );
-            (lead, detail)
-        }
+            ),
+        ),
     }
 }
 
@@ -521,9 +514,8 @@ pub fn current_import_unlock_copy(
     app: &str,
     service: &str,
     browser_name: &str,
-    many: bool,
 ) -> (String, String) {
-    import_unlock_copy(PLATFORM, app, service, browser_name, many)
+    import_unlock_copy(PLATFORM, app, service, browser_name)
 }
 
 pub const fn current_password_app_pairing_steps(in_applications: bool) -> &'static str {
@@ -654,7 +646,7 @@ mod tests {
     fn windows_and_linux_copy_never_names_mac_only_things() {
         for platform in OTHERS {
             let (unlock_lead, unlock_detail) =
-                import_unlock_copy(platform, "Ardia", "Chrome Safe Storage", "Chrome", true);
+                import_unlock_copy(platform, "Ardia", "Chrome Safe Storage", "Chrome");
             for text in [
                 computer(platform),
                 computer_title(platform),
@@ -1087,32 +1079,19 @@ mod tests {
             "Some data is encrypted, so your keyring may ask you to unlock it to bring the data securely into Ardia.",
             "Ardia reads Chrome's Safe Storage key from your keyring (GNOME Keyring, KWallet or another Secret Service): it's the key Chrome encrypts passwords, cookies, cards and open tabs with. Your data stays on this computer.",
         );
-        for (platform, many, (lead, detail)) in [
-            (
-                Platform::Mac,
-                false,
-                (
-                    "Some data is encrypted, so macOS will ask for your computer password to bring it securely into Ardia.",
-                    mac_detail,
-                ),
-            ),
-            (
-                Platform::Mac,
-                true,
-                (
-                    "Some data is encrypted, so macOS will ask for your computer password once for each selected profile.",
-                    mac_detail,
-                ),
-            ),
-            (Platform::Windows, false, windows),
-            (Platform::Windows, true, windows),
-            (Platform::Linux, false, linux),
-            (Platform::Linux, true, linux),
+        let mac = (
+            "Some data is encrypted, so macOS may ask for your computer password to bring it securely into Ardia.",
+            mac_detail,
+        );
+        for (platform, (lead, detail)) in [
+            (Platform::Mac, mac),
+            (Platform::Windows, windows),
+            (Platform::Linux, linux),
         ] {
             assert_eq!(
-                import_unlock_copy(platform, "Ardia", "Chrome Safe Storage", "Chrome", many),
+                import_unlock_copy(platform, "Ardia", "Chrome Safe Storage", "Chrome"),
                 (lead.to_owned(), detail.to_owned()),
-                "{platform:?} {many}"
+                "{platform:?}"
             );
         }
     }
@@ -1135,12 +1114,10 @@ mod tests {
         ] {
             assert_eq!(current, expected);
         }
-        for many in [true, false] {
-            assert_eq!(
-                current_import_unlock_copy("Ardia", "Chrome Safe Storage", "Chrome", many),
-                import_unlock_copy(platform, "Ardia", "Chrome Safe Storage", "Chrome", many)
-            );
-        }
+        assert_eq!(
+            current_import_unlock_copy("Ardia", "Chrome Safe Storage", "Chrome"),
+            import_unlock_copy(platform, "Ardia", "Chrome Safe Storage", "Chrome")
+        );
         for in_applications in [true, false] {
             assert_eq!(
                 current_password_manager_apps_note(in_applications),

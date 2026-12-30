@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import "../lib/scratch-git.mjs";
 import { REPO, scope, triggered } from "./linux-fixture-scope.mjs";
+import { workflows } from "./workflows.mjs";
 
 const fake = new Map([
   ["engine/linux/tests/test_keys.py", "(REPO / 'crates/ui/src/keybindings.rs').read_text()"],
@@ -164,7 +165,7 @@ test("linux-fixtures.sh --only never runs more modules at once than --jobs allow
   assertOverlap(together.stdout.match(/^(?:start|end) \w+$/gm), names);
 });
 
-function fullRunner(t) {
+function fullRunner(t, command) {
   const root = mkdtempSync(join(tmpdir(), "linux-fixtures-full-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "engine/scripts"), { recursive: true });
@@ -184,13 +185,17 @@ function fullRunner(t) {
 echo "xargs $1 $2" >&2
 PATH="$ORIGINAL_PATH" exec xargs "$@"
 `, { mode: 0o755 });
+  if (command) writeFileSync(join(root, "nproc"), '#!/bin/sh\necho "$FIXTURE_CPUS"\n', { mode: 0o755 });
   let runs = 0;
   return (jobs, env = {}) => {
     const log = join(root, `probe-${++runs}.log`);
-    const run = spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), "--jobs", String(jobs), "--logs", join(root, `logs-${runs}`)], {
+    const args = command ? ["-ec", command] : ["engine/scripts/linux-fixtures.sh", "--jobs", String(jobs), "--logs", `logs-${runs}`];
+    const run = spawnSync("bash", args, {
+      cwd: root,
       encoding: "utf8",
       env: {
         ...process.env,
+        RUNNER_TEMP: root,
         ORIGINAL_PATH: process.env.PATH,
         PATH: `${root}:${process.env.PATH}`,
         FIXTURE_PROBE: log,
@@ -202,6 +207,22 @@ PATH="$ORIGINAL_PATH" exec xargs "$@"
     return { ...run, events };
   };
 }
+
+test("Linux CI runs the full engine fixture pool with one worker per available CPU", (t) => {
+  const steps = workflows["_os-linux"].jobs.test.steps;
+  const step = steps.find(({ run }) => run?.includes("engine/scripts/linux-fixtures.sh"));
+  assert.equal(step.if, "inputs.mode == 'ci' && matrix.cpu == 'x64'");
+  const run = fullRunner(t, step.run);
+  for (const cpus of [4, 1]) {
+    const result = run(1, { FIXTURE_CPUS: String(cpus) });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stderr, new RegExp(`^xargs -P ${cpus}$`, "m"));
+    assert.match(result.stdout, /^all Linux engine fixtures passed \(shard 1 of 1\)$/m);
+  }
+  const broken = run(1, { FIXTURE_CPUS: "4", FIXTURE_BREAK: "1" });
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+  assert.match(broken.stdout, /^failed: ardiacore-linux-test_broken$/m);
+});
 
 test("linux-fixtures.sh runs the Chromium suite and the ardiacore-linux modules in one --jobs pool: serial at 1, overlapping at 2", (t) => {
   const run = fullRunner(t);

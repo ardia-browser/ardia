@@ -213,7 +213,7 @@ jobs:
           python3 -m unittest discover -s scripts/build/linux -p "test_*.py"
       - name: Run Linux engine fixtures
         if: inputs.mode == 'ci' && matrix.cpu == 'x64'
-        run: engine/scripts/linux-fixtures.sh --logs "$RUNNER_TEMP/fixtures" --jobs 2
+        run: engine/scripts/linux-fixtures.sh --logs "$RUNNER_TEMP/fixtures"
       - id: ubo
         if: inputs.mode == 'ci' && matrix.cpu == 'x64'
         uses: ./.github/actions/ubo

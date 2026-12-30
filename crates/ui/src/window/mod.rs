@@ -27,6 +27,7 @@ pub mod fresh_tab;
 pub mod frozen_page;
 pub mod full_screen_restore;
 pub mod hover_hold;
+#[cfg_attr(not(target_os = "linux"), path = "hyprland/platform.rs")]
 mod hyprland;
 pub(crate) mod keyboard_claim;
 pub mod layout;

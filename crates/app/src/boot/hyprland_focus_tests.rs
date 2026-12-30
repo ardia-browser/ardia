@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -51,17 +51,29 @@ struct Opened {
 }
 
 fn open_every_window(hyprland: Option<Hyprland>, background: bool, reload: bool) -> Opened {
+    open_in_session(hyprland, background, reload, None)
+}
+
+fn open_in_session(
+    hyprland: Option<Hyprland>,
+    background: bool,
+    reload: bool,
+    flatpak_desktop: Option<&str>,
+) -> Opened {
     let runtime = tempfile::tempdir().unwrap();
     let folder = runtime.path().join("hypr").join(SIGNATURE);
     std::fs::create_dir_all(&folder).unwrap();
     let requests = UnixListener::bind(folder.join(".socket.sock")).unwrap();
     let events = UnixListener::bind(folder.join(".socket2.sock")).unwrap();
     let (heard, asked) = mpsc::channel();
-    std::thread::spawn(move || {
+    let server = std::thread::spawn(move || {
         for connection in requests.incoming() {
             let mut connection = connection.unwrap();
             let mut buffer = [0; 4096];
             let length = connection.read(&mut buffer).unwrap();
+            if length == 0 {
+                break;
+            }
             let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
             let takes = hyprland.is_some_and(|hyprland| hyprland.takes(&request));
             heard.send((request, takes)).unwrap();
@@ -83,6 +95,11 @@ fn open_every_window(hyprland: Option<Hyprland>, background: bool, reload: bool)
     if hyprland.is_some() {
         opener.env("HYPRLAND_INSTANCE_SIGNATURE", SIGNATURE);
     }
+    if let Some(desktop) = flatpak_desktop {
+        opener
+            .env("FLATPAK_ID", "dev.ardia.Ardia")
+            .env("XDG_CURRENT_DESKTOP", desktop);
+    }
     let mut child = opener.spawn().unwrap();
     let classes: Vec<String> = BufReader::new(child.stdout.as_mut().unwrap())
         .lines()
@@ -101,6 +118,8 @@ fn open_every_window(hyprland: Option<Hyprland>, background: bool, reload: bool)
     }
     drop(child.stdin.take());
     let output = child.wait_with_output().unwrap();
+    drop(UnixStream::connect(folder.join(".socket.sock")).unwrap());
+    server.join().unwrap();
     assert!(output.status.success(), "{output:?}");
     all.extend(asked.try_iter());
     Opened {
@@ -197,4 +216,25 @@ fn a_background_instance_outside_hyprland_keeps_the_packaged_window_classes() {
     let opened = open_every_window(None, true, false);
     assert_eq!(opened.classes, normal_classes());
     assert!(opened.asked.is_empty(), "{:?}", opened.asked);
+}
+
+#[test]
+fn flatpak_uses_the_host_rule_even_without_a_signature_and_preserves_normal_ids() {
+    for signature in [None, Some(Hyprland::Lua)] {
+        for background in [false, true] {
+            for desktop in ["GNOME", "custom:Hyprland"] {
+                let opened = open_in_session(signature, background, false, Some(desktop));
+                assert!(opened.asked.is_empty());
+                let host_rule = background && (signature.is_some() || desktop == "custom:Hyprland");
+                let expected = WindowClass::ALL.map(|class| {
+                    if host_rule {
+                        "ardia-background".to_owned()
+                    } else {
+                        class.app_id_in(Some("dev.ardia.Ardia"))
+                    }
+                });
+                assert_eq!(opened.classes, expected);
+            }
+        }
+    }
 }

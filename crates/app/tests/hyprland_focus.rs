@@ -37,15 +37,13 @@ fn a_background_launch_tells_hyprland_not_to_focus_it() {
     let requests = UnixListener::bind(folder.join(".socket.sock")).unwrap();
     let _events = UnixListener::bind(folder.join(".socket2.sock")).unwrap();
     let (heard, asked) = mpsc::channel();
-    std::thread::spawn(move || {
-        for connection in requests.incoming() {
-            let mut connection = connection.unwrap();
-            let mut buffer = [0; 4096];
-            let length = connection.read(&mut buffer).unwrap();
-            let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
-            connection.write_all(b"ok").unwrap();
-            heard.send(request).unwrap();
-        }
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = requests.accept().unwrap();
+        let mut buffer = [0; 4096];
+        let length = connection.read(&mut buffer).unwrap();
+        let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
+        connection.write_all(b"ok").unwrap();
+        heard.send(request).unwrap();
     });
     let mut ardia = Command::new(std::env::current_exe().unwrap())
         .args(["the_background_launch", "--exact"])
@@ -76,6 +74,7 @@ fn a_background_launch_tells_hyprland_not_to_focus_it() {
     let _ = ardia.kill();
     ardia.wait().unwrap();
     let rule = rule.expect("Hyprland was never told to keep a --background launch unfocused");
+    server.join().unwrap();
     assert!(
         rule.contains("^ardia-background$") && rule.contains("no_initial_focus"),
         "{rule}"

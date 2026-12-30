@@ -92,6 +92,8 @@ or calls a script other than its reviewed entry point.
 - `land`: the author's opt-in. Without it the Land gate fails and the shepherd leaves the PR alone (no stall note,
   no JSON merge, no flake re-run). `scripts/dev/agent/land <pr>` adds it. A verified engine tables PR gets it from CI:
   see [Engine tables PRs](#engine-tables-prs).
+  Adding it starts `ci.yml` only on a draft, where it turns on the native jobs. A ready PR's run already covers them, so
+  it starts nothing there (#19811). If the gate says `CI hasn't started on this head`, push, or close and reopen the PR.
 - `hold`: overrides `land`. The Land gate fails while it's on. Take it off and the PR lands as soon as it's green.
 - `ai-review-waived` (or legacy `codex-waived`): land without a passing AI review of the head. Use it in one of two cases:
   - CodeRabbit skipped the head, failed to run or is down, and no maintainer chose another review;

@@ -513,7 +513,7 @@ settings! {
     little_ardia_opens_new_tab_links: "littleArdiaOpensNewTabLinks" => bool = true, any, true;
     little_ardia_shortcut_from_any_app: "littleArdiaShortcutFromAnyApp" => bool = false, any, false;
     little_ardia_stays_on_top: "littleArdiaStaysOnTop" => bool = true, any, false;
-    switch_to_little_ardia_space: "switchToLittleArdiaSpace" => bool = false, any, false;
+    little_ardia_opens_in_ardia_space: "littleArdiaOpensInArdiaSpace" => bool = false, any, false;
     little_ardia_size: "littleArdiaSize" => [f64; 2] = [900.0, 640.0], little_size, false;
     engine_mode: "engineMode" => EngineMode = EngineMode::Automatic, any, false;
     page_engine: "pageEngine" => PageEngine = PageEngine::Chromium, any, false;

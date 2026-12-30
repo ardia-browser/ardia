@@ -457,21 +457,24 @@ impl AppCoordinator {
                 }
             }
             LinkPlan::NewWindow { kind, profile } => {
-                let outcome =
-                    self.dispatch_quietly(if origin.activation == LinkActivation::Background {
-                        Action::OpenBackgroundWindow {
-                            kind,
-                            profile: profile.clone(),
-                            url,
-                        }
-                    } else {
-                        Action::OpenWindow {
-                            kind,
-                            profile: Some(profile.clone()),
-                            url: Some(url),
-                            frame: None,
-                        }
-                    });
+                let background_link = matches!(
+                    origin.activation,
+                    LinkActivation::Background | LinkActivation::Behind
+                );
+                let outcome = self.dispatch_quietly(if background_link {
+                    Action::OpenBackgroundWindow {
+                        kind,
+                        profile: profile.clone(),
+                        url,
+                    }
+                } else {
+                    Action::OpenWindow {
+                        kind,
+                        profile: Some(profile.clone()),
+                        url: Some(url),
+                        frame: None,
+                    }
+                });
                 if let Some(outcome) = outcome {
                     if kind == WindowKind::Main
                         && let Some(window) = outcome.window.as_ref()
@@ -502,6 +505,7 @@ impl AppCoordinator {
                                 &window,
                                 origin.return_to,
                                 origin.pointer,
+                                background_link,
                             );
                         }
                         self.focus_link_window(window, origin.activation, true);
@@ -542,7 +546,7 @@ impl AppCoordinator {
             return false;
         }
         let state = self.store.snapshot();
-        state.settings.switch_to_little_ardia_space
+        state.settings.little_ardia_opens_in_ardia_space
             && state
                 .window(window.as_str())
                 .is_some_and(|w| w.kind == WindowKind::LittleArdia)

@@ -1811,3 +1811,41 @@ fn a_quit_question_that_cannot_show_keeps_an_open_window_and_its_download(
         assert_eq!(app.quit_attempt_is_live(attempt), !window_is_open);
     }
 }
+
+#[test]
+fn open_presentation_switches_space_regardless_of_pending_focus_order() {
+    use crate::window_present::{OpenPresentation, open_presentation};
+
+    for has_pending_focus in [false, true] {
+        for present_if_unfocused in [false, true] {
+            assert_eq!(
+                open_presentation(false, true, has_pending_focus, present_if_unfocused),
+                OpenPresentation::SwitchSpace
+            );
+        }
+    }
+    assert_eq!(
+        open_presentation(true, true, true, true),
+        OpenPresentation::Present
+    );
+    assert_eq!(
+        open_presentation(true, true, true, false),
+        OpenPresentation::None
+    );
+    assert_eq!(
+        open_presentation(true, true, false, true),
+        OpenPresentation::Present
+    );
+    assert_eq!(
+        open_presentation(false, false, true, true),
+        OpenPresentation::FocusPending
+    );
+    assert_eq!(
+        open_presentation(false, false, false, true),
+        OpenPresentation::Present
+    );
+    assert_eq!(
+        open_presentation(false, false, false, false),
+        OpenPresentation::None
+    );
+}

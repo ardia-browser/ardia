@@ -8,6 +8,48 @@ use super::{
 };
 
 impl Shell {
+    pub(super) fn finish_browser_presentation(
+        &mut self,
+        window: &state::WindowId,
+        handle: gpui::AnyWindowHandle,
+        background: bool,
+        present_if_unfocused: bool,
+        opening: Option<&crate::little_handoff::Opening>,
+        cx: &mut App,
+    ) {
+        let pending = self.pending_focus.take_if(|(id, _)| id == window);
+        let switches_space = opening.is_some_and(|o| {
+            o.switches_space(
+                self.coordinator
+                    .store()
+                    .snapshot()
+                    .settings
+                    .little_ardia_opens_in_ardia_space,
+            )
+        });
+        match crate::window_present::open_presentation(
+            background,
+            switches_space,
+            pending.is_some(),
+            present_if_unfocused,
+        ) {
+            crate::window_present::OpenPresentation::SwitchSpace => {
+                let token = pending.and_then(|(_, token)| token);
+                if !self.switch_to_window_space(window, handle, cx) {
+                    Self::focus_window(handle, token.as_deref(), cx);
+                }
+            }
+            crate::window_present::OpenPresentation::FocusPending => {
+                let token = pending.and_then(|(_, token)| token);
+                Self::focus_window(handle, token.as_deref(), cx);
+            }
+            crate::window_present::OpenPresentation::Present => {
+                self.present(window, handle, opening, cx);
+            }
+            crate::window_present::OpenPresentation::None => {}
+        }
+    }
+
     fn request_focus(&mut self, window: state::WindowId, token: Option<String>, cx: &mut App) {
         let pending = self.pending_focus.take().filter(|(id, _)| id == &window);
         let token = token.or_else(|| pending.and_then(|(_, token)| token));
@@ -15,7 +57,7 @@ impl Shell {
         if let Some(handle) = self.coordinator.gpui_window(&window) {
             if background {
                 let _ = handle.update(cx, |_, window, _| Self::restore_minimized(window));
-            } else {
+            } else if !Self::space_switch_pending(handle, cx) {
                 Self::focus_window(handle, token.as_deref(), cx);
             }
         } else if !background

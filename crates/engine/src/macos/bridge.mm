@@ -10,6 +10,7 @@
 #import "dialog_keys.h"
 #import "keyboard_holder.h"
 #import "link_event.h"
+#import "skylight_front.h"
 #import "bridge.h"
 #import "pip/ACPiPHost.h"
 #import "capture/ACCapture.h"
@@ -5182,6 +5183,11 @@ extern "C" bool ardia_bridge_test_lost_panel_sessions(char **out_error) {
     if (problem && out_error) *out_error = strdup(problem);
     return !problem;
   }
+}
+
+extern "C" bool ardia_bridge_bring_window_forward(void *window) {
+  if (!window || !NSThread.isMainThread || ardia_host::Background()) return false;
+  return ardia_skylight::BringWindowForward((__bridge NSWindow *)window) == kCGErrorSuccess;
 }
 
 extern "C" void ardia_bridge_show_in_front_with_keyboard(void *window) {

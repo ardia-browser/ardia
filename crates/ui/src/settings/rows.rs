@@ -935,6 +935,7 @@ pub const ROWS: &[Row] = &[
         .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
         .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
     little_ardia::OPEN_LINKS,
+    little_ardia::SWITCH_TO_SPACE,
     row("tabs.appLinksFirst", Tabs, "Links", "Put external links first when they open as tabs", Toggle("appLinksFirst"))
         .says("They go to the top, just below your pinned tabs.")
         .keys("external links other apps default browser top first left position"),
@@ -945,7 +946,6 @@ pub const ROWS: &[Row] = &[
     little_ardia::OPENS_NEW_TAB_LINKS,
     little_ardia::SHORTCUT_FROM_ANY_APP,
     little_ardia::STAYS_ON_TOP,
-    little_ardia::SWITCH_TO_SPACE,
     row("tabs.peekLinksToOtherSites", Tabs, "Links", "Links to other sites open in", Control::Custom(C::PeekOtherSites))
         .explains("From Top Apps and pinned tabs.")
         .keys("peek preview external links other sites pinned pinned tabs top apps favorites glance arc zen gmail target blank"),
@@ -1910,7 +1910,7 @@ mod tests {
         assert!(!PlatformCapabilities::for_os(Platform::Linux).switches_to_little_ardia_space());
 
         let settings = Settings::default();
-        let r = row("tabs.switchToLittleArdiaSpace");
+        let r = row("tabs.littleArdiaOpensInArdiaSpace");
         let offered = PlatformProfile::current()
             .capabilities
             .switches_to_little_ardia_space();

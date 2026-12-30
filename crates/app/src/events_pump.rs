@@ -1881,6 +1881,7 @@ impl AppCoordinator {
                     display: None,
                     little_size: self.store.snapshot().settings.little_ardia_size,
                     pointer: None,
+                    target_window: None,
                     first_opening,
                 },
             );

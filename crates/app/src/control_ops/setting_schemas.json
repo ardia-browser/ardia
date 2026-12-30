@@ -1748,7 +1748,7 @@
   "synced": false
  },
  {
-  "key": "switchToLittleArdiaSpace",
+  "key": "littleArdiaOpensInArdiaSpace",
   "schema": {
    "type": "boolean"
   },

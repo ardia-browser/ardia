@@ -22,6 +22,13 @@ pub(crate) trait ShellBackend {
     fn observe_utility(&self, kind: UtilityWindowKind, handle: AnyWindowHandle, cx: &mut App);
     fn restore_minimized(window: &mut Window);
     fn activate_app(cx: &mut App);
+    fn switch_to_window_space(
+        &self,
+        window: &WindowId,
+        handle: AnyWindowHandle,
+        cx: &mut App,
+    ) -> bool;
+    fn space_switch_pending(handle: AnyWindowHandle, cx: &mut App) -> bool;
     fn dismiss_quit_question(attempt: u64);
     fn utility_placement(
         kind: UtilityWindowKind,

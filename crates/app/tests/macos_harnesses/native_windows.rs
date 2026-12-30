@@ -61,6 +61,7 @@ mod macos {
             display: None,
             little_size: [900.0, 640.0],
             pointer: None,
+            target_window: None,
             first_opening: false,
         }
     }

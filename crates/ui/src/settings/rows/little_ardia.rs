@@ -25,12 +25,12 @@ pub(super) const STAYS_ON_TOP: Row = row("tabs.littleArdiaStaysOnTop", Pane::Tab
 .when(When::KeepOnTop, "");
 
 pub(super) const SWITCH_TO_SPACE: Row = row(
-    "tabs.switchToLittleArdiaSpace",
+    "tabs.littleArdiaOpensInArdiaSpace",
     Pane::Tabs,
     "Links",
-    "Switch to Ardia's space when opening links in Little Ardia",
-    Control::Toggle("switchToLittleArdiaSpace"),
+    "Switch to Ardia's Space for external links",
+    Control::Toggle("littleArdiaOpensInArdiaSpace"),
 )
-.says("Opens Little Ardia in Ardia's space and switches to it instead of floating over the current app.")
+.says("Little Ardia opens alongside your browser windows. Closing it returns you to the previous app.")
 .keys("space spaces workspace mission control switch focus full screen fullscreen little ardia little arc external links other apps")
 .when(super::super::platform_rows::LITTLE_ARDIA_SPACE, "");

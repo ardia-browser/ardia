@@ -929,16 +929,21 @@ fn external_activation_follows_the_routed_window_unless_focus_is_suppressed() {
 #[test]
 fn switch_to_little_ardia_space_asks_shell_to_focus_new_link_windows() {
     use engine::LinkActivation;
+    use state::air_traffic::{AirTrafficConfig, LinkCondition, OpenAs, Rule, Target};
+    use state::ids::RuleId;
     use state::settings::SettingsPatch;
 
     let supported = state::platform::PlatformProfile::current()
         .capabilities
         .switches_to_little_ardia_space();
-    for (switch_to_space, background, hidden) in [
-        (false, false, false),
-        (true, false, false),
-        (true, true, false),
-        (true, false, true),
+    for (switch_to_space, activation, hidden, via_air_traffic) in [
+        (false, LinkActivation::Normal, false, false),
+        (true, LinkActivation::Normal, false, false),
+        (true, LinkActivation::Background, false, false),
+        (true, LinkActivation::Behind, false, false),
+        (true, LinkActivation::Normal, true, false),
+        (true, LinkActivation::Normal, false, true),
+        (true, LinkActivation::Behind, false, true),
     ] {
         let _scope = crate::control_scope::ControlScope::isolated();
         let (app, mock) = unstarted_app_with(
@@ -952,21 +957,41 @@ fn switch_to_little_ardia_space_asks_shell_to_focus_new_link_windows() {
         app.pump();
         app.dispatch_action(Action::UpdateSettings {
             patch: SettingsPatch::new()
-                .set("openLinksInLittleArdia", true)
-                .set("switchToLittleArdiaSpace", switch_to_space),
+                .set("openLinksInLittleArdia", !via_air_traffic)
+                .set("littleArdiaOpensInArdiaSpace", switch_to_space),
             from_sync: false,
         })
         .unwrap();
+        if via_air_traffic {
+            app.dispatch_action(Action::SetAirTraffic {
+                config: AirTrafficConfig {
+                    rules: vec![Rule {
+                        id: RuleId::new("r1"),
+                        enabled: true,
+                        from: None,
+                        when: LinkCondition::Site("space.example".into()),
+                        target: Target {
+                            profile_id: None,
+                            open: OpenAs::LittleArdia,
+                            group_key: None,
+                        },
+                    }],
+                    fallback: None,
+                    fallback_chosen: false,
+                },
+            })
+            .unwrap();
+        }
         app.take_effects();
         let url = "https://space.example/";
+        let is_bg = matches!(
+            activation,
+            LinkActivation::Background | LinkActivation::Behind
+        );
         mock.emit(EngineEvent::OpenUrls {
             urls: vec![url.into()],
             sender: None,
-            activation: if background {
-                LinkActivation::Background
-            } else {
-                LinkActivation::Normal
-            },
+            activation: activation.clone(),
             pointer: None,
         });
         app.pump();
@@ -980,15 +1005,26 @@ fn switch_to_little_ardia_space_asks_shell_to_focus_new_link_windows() {
                 _ => None,
             })
             .collect();
-        let expected = if switch_to_space && !background && !hidden && supported {
+        let expected = if switch_to_space && !is_bg && !hidden && supported {
             vec![tab.window_id.clone()]
         } else {
             Vec::new()
         };
         assert_eq!(
             focused, expected,
-            "switch={switch_to_space} background={background} hidden={hidden}"
+            "switch={switch_to_space} activation={activation:?} hidden={hidden} air={via_air_traffic}"
         );
+        if is_bg {
+            assert_eq!(
+                app.window_presentation(&tab.window_id),
+                crate::Presentation::ShowInactive,
+                "background/behind Little Ardia opens inactive: activation={activation:?}"
+            );
+            assert_eq!(
+                crate::little_handoff::little_space_behavior(&tab.window_id, switch_to_space),
+                crate::acted_full_screen::SpaceBehavior::StayOnDesktop
+            );
+        }
         crate::little_handoff::forget_opening(&tab.window_id);
     }
 }

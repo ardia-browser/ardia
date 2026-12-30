@@ -25,6 +25,31 @@ impl AppCoordinator {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenPresentation {
+    SwitchSpace,
+    FocusPending,
+    Present,
+    None,
+}
+
+pub(crate) fn open_presentation(
+    background: bool,
+    switches_space: bool,
+    has_pending_focus: bool,
+    present_if_unfocused: bool,
+) -> OpenPresentation {
+    if !background && switches_space {
+        OpenPresentation::SwitchSpace
+    } else if !background && has_pending_focus {
+        OpenPresentation::FocusPending
+    } else if present_if_unfocused {
+        OpenPresentation::Present
+    } else {
+        OpenPresentation::None
+    }
+}
+
 pub(crate) fn asked_from_another_app(
     background: bool,
     opening: Option<&crate::little_handoff::Opening>,
@@ -91,6 +116,7 @@ mod tests {
             from_link,
             summoned,
             return_to: None,
+            background_link: false,
         };
         for background in [false, true] {
             assert!(!asked_from_another_app(background, None));

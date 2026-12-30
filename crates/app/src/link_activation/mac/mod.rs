@@ -103,7 +103,7 @@ fn links_open_in_little_ardia() -> bool {
         let settings = &c.store().snapshot().settings;
         holds_windows_for_little_links(
             settings.open_links_in_little_ardia,
-            settings.switch_to_little_ardia_space,
+            settings.little_ardia_opens_in_ardia_space,
         )
     })
 }
@@ -111,7 +111,17 @@ fn links_open_in_little_ardia() -> bool {
 fn little_links_possible() -> bool {
     coordinator().is_some_and(|c| {
         let state = c.store().snapshot();
-        !state.settings.switch_to_little_ardia_space
+        crate::link_activation::little_links_possible(
+            state.settings.open_links_in_little_ardia,
+            &state.air_traffic,
+        )
+    })
+}
+
+fn holds_little_links_possible() -> bool {
+    coordinator().is_some_and(|c| {
+        let state = c.store().snapshot();
+        !state.settings.little_ardia_opens_in_ardia_space
             && crate::link_activation::little_links_possible(
                 state.settings.open_links_in_little_ardia,
                 &state.air_traffic,
@@ -198,7 +208,7 @@ pub fn little_opened(coordinator: &AppCoordinator, window: &state::WindowId, sum
             .store()
             .snapshot()
             .settings
-            .switch_to_little_ardia_space,
+            .little_ardia_opens_in_ardia_space,
         summoned,
     ) {
         return;
@@ -311,7 +321,7 @@ pub(crate) fn little_ardia_just_opened() -> Option<Retained<AnyObject>> {
 fn will_become_active() {
     release(false, true);
     let expected = little_ardia_expected();
-    let on_screen = listed_for_activation(expected, little_links_possible, on_screen_windows);
+    let on_screen = listed_for_activation(expected, holds_little_links_possible, on_screen_windows);
     let placements = on_screen.as_deref().map(placements).unwrap_or_default();
     let may_carry = with(|order| {
         order.activation += 1;

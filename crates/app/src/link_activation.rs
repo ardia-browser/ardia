@@ -158,16 +158,13 @@ pub fn pick_key(has_key: bool, front_to_back: &[KeyCandidate]) -> Option<usize> 
 
 pub fn holds_windows_for_little_links(
     links_open_in_little_ardia: bool,
-    switch_to_little_ardia_space: bool,
+    opens_in_ardia_space: bool,
 ) -> bool {
-    links_open_in_little_ardia && !switch_to_little_ardia_space
+    links_open_in_little_ardia && !opens_in_ardia_space
 }
 
-pub fn little_link_stays_on_caller_space(
-    switch_to_little_ardia_space: bool,
-    summoned: bool,
-) -> bool {
-    summoned || !switch_to_little_ardia_space
+pub fn little_link_stays_on_caller_space(opens_in_ardia_space: bool, summoned: bool) -> bool {
+    summoned || !opens_in_ardia_space
 }
 
 pub fn little_links_possible(

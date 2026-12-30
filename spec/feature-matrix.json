@@ -742,6 +742,13 @@
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
+    "littleArdiaOpensInArdiaSpace": {
+      "macos": "implemented",
+      "windows": "not-applicable:spaces-exist-only-on-macos",
+      "linux": "not-applicable:spaces-exist-only-on-macos",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
     "littleArdiaOpensNewTabLinks": {
       "macos": "implemented",
       "windows": "implemented",
@@ -1369,13 +1376,6 @@
       "linux": "implemented",
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
-    },
-    "switchToLittleArdiaSpace": {
-      "macos": "implemented",
-      "windows": "not-applicable:spaces-exist-only-on-macos",
-      "linux": "not-applicable:spaces-exist-only-on-macos",
-      "iphone": "desktop-only:desktop-little-ardia",
-      "android": "desktop-only:desktop-little-ardia"
     },
     "tabCornerRadius": {
       "macos": "implemented",

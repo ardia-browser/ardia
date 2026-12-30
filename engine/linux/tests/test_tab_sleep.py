@@ -209,6 +209,70 @@ class TabSleepTests(unittest.TestCase):
             ], extra_includes=[include, mac_source])
         self.assertIn('mac discard veto scenarios passed', output)
 
+    def test_the_markers_a_closed_connection_leaves_are_not_live(self):
+        patch = (ROOT.parent / 'patches/chromium-freeze-spares-live-connections.patch').read_text()
+        files = {
+            'content/common/content_export.h': '#define CONTENT_EXPORT\n',
+            'third_party/blink/public/common/scheduler/web_scheduler_tracked_feature.h': r'''
+#pragma once
+namespace blink::scheduler {
+enum class WebSchedulerTrackedFeature {
+  kWebSocket, kWebSocketSticky, kWebTransport, kWebTransportSticky,
+  kWebRTC, kWebRTCSticky, kOutstandingNetworkRequestDirectSocket,
+};
+}
+''',
+            'content/browser/renderer_host/render_frame_host_impl.h': r'''
+#pragma once
+#include <set>
+#include "third_party/blink/public/common/scheduler/web_scheduler_tracked_feature.h"
+namespace content {
+class RenderFrameHost {};
+class RenderFrameHostImpl : public RenderFrameHost {
+ public:
+  struct Features {
+    std::set<blink::scheduler::WebSchedulerTrackedFeature> values;
+    bool Has(blink::scheduler::WebSchedulerTrackedFeature feature) const { return values.contains(feature); }
+  };
+  Features features;
+  Features GetBackForwardCacheDisablingFeatures() const { return features; }
+};
+}
+''',
+            'scenarios.cc': r'''
+#include <cstdio>
+#include "content/browser/renderer_host/ardia_live_connection.cc"
+int main() {
+  using Feature = blink::scheduler::WebSchedulerTrackedFeature;
+  content::RenderFrameHostImpl frame;
+  int failures = 0;
+  for (Feature left : {Feature::kWebSocketSticky, Feature::kWebTransportSticky, Feature::kWebRTCSticky}) {
+    frame.features.values = {left};
+    if (content::ArdiaFrameHasLiveConnection(&frame)) {
+      std::printf("a closed connection still counts as live: marker %d\n", static_cast<int>(left));
+      ++failures;
+    }
+  }
+  frame.features.values = {Feature::kOutstandingNetworkRequestDirectSocket};
+  if (!content::ArdiaFrameHasLiveConnection(&frame)) {
+    std::puts("an open connection does not count as live");
+    ++failures;
+  }
+  return failures;
+}
+''',
+        }
+        for name in ('content/public/browser/ardia_live_connection.h',
+                     'content/browser/renderer_host/ardia_live_connection.cc'):
+            added = patch.split('+++ b/' + name + '\n')[1].split('--- /dev/null')[0].split('diff --git ')[0]
+            files[name] = ''.join(line[1:] + '\n' for line in added.splitlines() if line.startswith('+'))
+        with tempfile.TemporaryDirectory(prefix='ardia-live-connection-') as directory:
+            include = pathlib.Path(directory)
+            for name, text in files.items():
+                (include / name).parent.mkdir(parents=True, exist_ok=True)
+                (include / name).write_text(text)
+            compile_and_run(self, 'live-connection', [include / 'scenarios.cc'], extra_includes=[include])
+
     def test_the_mac_checks_and_sleeps_an_unused_tab_in_one_call(self):
         mac = (ROOT.parent / 'core/src/ardia/core/ardiacore_tab.mm').read_text()
         body = mac[mac.index('- (NSArray<NSNumber*>*)sleepIfUnusedFor:(NSTimeInterval)seconds {'):]

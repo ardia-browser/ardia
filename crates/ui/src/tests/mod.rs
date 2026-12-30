@@ -184,6 +184,7 @@ mod shortcut_keywords;
 mod shortcut_rebinds;
 mod shortcuts_in_every_window;
 mod sidebar_drop_motion;
+mod sidebar_edge_counts;
 mod sidebar_edges;
 mod sidebar_field_corners;
 mod sidebar_holds;

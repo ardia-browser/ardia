@@ -11,6 +11,7 @@ use state::platform::EdgeStripOverPages;
 use theme::layout::{PEEK_EDGE_STRIP, TAB_DRAG_EDGE_STRIP};
 
 use crate::msg::{Emit, Msg};
+use crate::window::edge_reach::{self, EdgeStep, NearEdge};
 
 pub use crate::sidebar::tab_strip::PEEK_CLOSE_DEBOUNCE;
 
@@ -526,13 +527,14 @@ impl EdgePeek {
     }
 }
 
-pub fn edge_watch(
+pub(crate) fn edge_watch(
     emit: &Emit,
     watch: PointerWatch,
     reported: bool,
     rearm: bool,
     over_page: EdgeStripOverPages,
     press_away: bool,
+    near: Option<NearEdge>,
 ) -> AnyElement {
     use crate::scale::px;
     let emit = emit.clone();
@@ -547,6 +549,9 @@ pub fn edge_watch(
             }
         },
         move |_, _, window, _| {
+            if let Some(near) = near {
+                near.listen(window);
+            }
             let last = Rc::new(Cell::new((reported, rearm)));
             let moved = (emit.clone(), Rc::clone(&last));
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
@@ -562,6 +567,12 @@ pub fn edge_watch(
                     return;
                 }
                 let (was, rearm) = moved.1.get();
+                if over && !watch.holding {
+                    edge_reach::note(EdgeStep::Heard, cx);
+                    if was && reported {
+                        edge_reach::note(EdgeStep::BelievedOn, cx);
+                    }
+                }
                 if over != was || (rearm && !over) {
                     moved.1.set((over, false));
                     moved.0.send(Msg::EdgeHover(over), window, cx);

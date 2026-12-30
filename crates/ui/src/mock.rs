@@ -360,6 +360,7 @@ struct Recorded {
     page_presses: std::collections::HashSet<WindowId>,
     swipe_lists: Vec<(WindowId, crate::window::swipe_overlay::SwipeList)>,
     agent_tabs: std::collections::HashSet<TabId>,
+    pointer_held_tabs: std::collections::HashSet<TabId>,
     inert_pages: std::collections::HashSet<WindowId>,
     tab_pictures: HashMap<TabId, Arc<gpui::RenderImage>>,
     retired_tab_pictures: Vec<Arc<gpui::RenderImage>>,
@@ -987,6 +988,10 @@ impl MockUiHost {
         self.signal.emit(HostTopics::PAGE);
     }
 
+    pub fn hold_pointer(&self, tab: TabId) {
+        self.recorded.lock().pointer_held_tabs.insert(tab);
+    }
+
     pub fn refuse_page_focus(&self, tab: TabId) {
         self.recorded.lock().page_focus_refused.insert(tab);
     }
@@ -1253,6 +1258,10 @@ impl MockUiHost {
 }
 
 impl UiHost for MockUiHost {
+    fn page_holds_pointer(&self, tab_id: &TabId) -> bool {
+        self.recorded.lock().pointer_held_tabs.contains(tab_id)
+    }
+
     fn watch_sidebar_edge(
         &self,
         _window: &gpui::Window,

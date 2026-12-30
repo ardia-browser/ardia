@@ -222,7 +222,8 @@ position (`pinn:t:`) and home (`pgh:`) out of new changes. Earlier records stay 
 pin away on other computers. A web pin showing a file still sends its web address and leaves out the file's page title.
 
 A group with only local files stays local too. Otherwise a second computer could see an empty group and remove it on the
-next sync. If someone removes a shared group elsewhere, its local file stays pinned on its own.
+next sync. A local file follows its shared group when someone moves that group elsewhere. If they remove the group, the
+file stays in its original outer group if that still exists. Otherwise it stays pinned on its own.
 
 ## One visit from another device
 

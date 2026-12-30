@@ -119,7 +119,29 @@ pub fn claim_unsynced<'v>(
             merged.insert(k, v);
         }
     }
+    for page in files
+        .tabs
+        .iter()
+        .filter_map(|k| k.strip_prefix(PIN_NEST_TAB))
+    {
+        update_root(merged, page);
+    }
     view
+}
+
+fn update_root(view: &mut IndexMap<String, Value>, page: &str) {
+    let inner = view.get(&format!("{PIN_NEST_TAB}{page}"));
+    let Some(folder) = inner.and_then(|inner| text(inner, "g")) else {
+        return;
+    };
+    if !records_of(folder).iter().any(|key| view.contains_key(key)) {
+        return;
+    }
+    let root = root_in(view, folder);
+    let placed = view.get_mut(&format!("{PIN_TAB}{page}"));
+    if let Some(placed) = placed.and_then(Value::as_object_mut) {
+        placed.insert("g".into(), Value::String(root));
+    }
 }
 
 fn joining_view<'v>(
@@ -149,14 +171,7 @@ fn joining_view<'v>(
     let mut view = view.into_owned();
     view.extend(kept);
     for page in pages {
-        let inner = view.get(&format!("{PIN_NEST_TAB}{page}"));
-        let root = inner
-            .and_then(|inner| text(inner, "g"))
-            .map(|folder| root_in(&view, folder));
-        let placed = view.get_mut(&format!("{PIN_TAB}{page}"));
-        if let Some((placed, root)) = placed.and_then(Value::as_object_mut).zip(root) {
-            placed.insert("g".into(), Value::String(root));
-        }
+        update_root(&mut view, &page);
     }
     Cow::Owned(view)
 }

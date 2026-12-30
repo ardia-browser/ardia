@@ -16,10 +16,13 @@ struct TabInterface {
 }
 
 struct BrowserWindowInterface {
-  static auto* From(BrowserWindowInterface* browser) { return browser; }
+  static auto* From(BrowserWindowInterface* browser) {
+    return browser->has_tab_list ? browser : nullptr;
+  }
   int session;
   std::optional<int> parent;
   std::vector<tabs::TabInterface*> tabs;
+  bool has_tab_list = true;
   struct Session {
     int value;
     int id() const { return value; }
@@ -191,6 +194,9 @@ int main() {
   tabs::TabInterface other{1, 30}, member{2, 10}, pending{2, std::nullopt};
   BrowserWindowInterface hosted{99, 30, {&other, &pending, &member}};
   owner = &hosted;
+  hosted.has_tab_list = false;
+  assert(GetWindowIdOfGroup(2) == 30);
+  hosted.has_tab_list = true;
   assert(GetWindowIdOfGroup(2) == 10);
   assert(GetWindowIdOfGroup(1) == 30);
   Query query{10};

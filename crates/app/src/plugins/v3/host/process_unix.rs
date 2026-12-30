@@ -616,10 +616,33 @@ pub(crate) mod tests {
     #[test]
     fn login_path_waiters_share_a_failed_attempt_even_after_a_retry() {
         let path = LoginPath::new("/bin".into());
-        let waiter = path.attempt();
-        assert_eq!(path.resolve(|| None), "/bin");
-        assert_eq!(path.resolve(|| Some("/tools".into())), "/tools:/bin");
-        assert_eq!(waiter.get(), Some(&None));
+        let attempt = Arc::downgrade(&path.attempt.lock());
+        let (entered, started) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let limit = Duration::from_secs(10);
+        std::thread::scope(|scope| {
+            let path = &path;
+            let first = scope.spawn(move || {
+                path.resolve(|| {
+                    assert!(path.attempt.try_lock().is_some());
+                    entered.send(()).unwrap();
+                    held.recv_timeout(limit).unwrap();
+                    None
+                })
+            });
+            started.recv_timeout(limit).unwrap();
+            let waiter = scope.spawn(move || path.resolve(|| panic!("second shell lookup")));
+            let deadline = Instant::now() + limit;
+            while attempt.strong_count() < 3 {
+                assert!(Instant::now() < deadline, "waiter never joined the lookup");
+                std::thread::yield_now();
+            }
+            release.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), "/bin");
+            assert_eq!(path.resolve(|| Some("/tools".into())), "/tools:/bin");
+            assert_eq!(waiter.join().unwrap(), "/bin");
+            assert_eq!(path.resolve(|| panic!("success not cached")), "/tools:/bin");
+        });
     }
 
     fn pid_gone(pid: i32) -> bool {

@@ -36,21 +36,21 @@ test("extra actionlint runner labels are explicit, current and reserved for thei
   assert.deepEqual([...found].sort(), allowed.sort());
 });
 
-test("Android Chromium trees separate revisions, architectures and writable refs", () => {
-  const { inputs, chromium } = workflows["engine-android"].jobs;
-  const disks = chromium.steps.filter((step) => step.uses?.startsWith("useblacksmith/stickydisk@"));
-  assert.deepEqual(disks.map((step) => [step.if, step.with.commit]), [
-    ["github.event_name == 'pull_request'", "false"],
-    ["github.event_name == 'workflow_dispatch'", "true"],
-  ]);
-  for (const { with: mount } of disks) {
-    assert.equal(mount.path, "${{ env.ARDIA_ANDROID_TREE }}");
-    assert.equal(mount.key, "engine-android-${{ env.CPU }}-${{ needs.inputs.outputs.tree }}");
-  }
-  const pin = inputs.steps.find((step) => step.id === "pin");
-  assert.match(pin.run, /pin=\$\(python3 engine\/patches\/build\/chromium-pin\.py commit\)/);
-  assert.match(pin.run, /ref=\$GITHUB_REF\s+if \[\[ \$GITHUB_EVENT_NAME == pull_request \]\]; then ref=refs\/heads\/main; fi/);
-  assert.match(pin.run, /"\$pin" "\$ref" \| sha256sum/);
+test("Android Chromium reuses only exact native outputs in the same CPU and branch scope", () => {
+  const { chromium } = workflows["engine-android"].jobs;
+  const restore = chromium.steps.find((step) => step.uses?.startsWith("actions/cache/restore@"));
+  const save = chromium.steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
+  const build = chromium.steps.find((step) => step.id === "build");
+  assert.deepEqual(restore.with, save.with);
+  assert.equal(restore.with["restore-keys"], undefined);
+  assert.equal(restore.with.key, "engine-android-${{ env.SCOPE }}-${{ env.CPU }}-${{ steps.native.outputs.key }}");
+  assert.match(chromium.env.SCOPE, /github.event.pull_request.number.*github.ref/);
+  assert.equal(build.env.NATIVE_HIT, "${{ steps.cache.outputs.cache-hit }}");
+  assert.equal(save.if, "steps.cache.outputs.cache-hit != 'true'");
+  const smoke = chromium.steps.find((step) => step.run?.includes("android/smoke.sh"));
+  assert.equal(smoke.if, "env.CPU == 'x64'");
+  assert.ok(chromium.steps.indexOf(build) < chromium.steps.indexOf(save));
+  assert.ok(chromium.steps.indexOf(save) < chromium.steps.indexOf(smoke));
 });
 
 test("CI only starts paid jobs and reusable workflows after a trusted free vouch check", () => {

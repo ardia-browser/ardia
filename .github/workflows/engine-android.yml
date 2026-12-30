@@ -61,8 +61,6 @@ jobs:
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs:
-      tree: ${{ steps.pin.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -72,13 +70,8 @@ jobs:
             engine/scripts/android
             apps/android/engine/chromium
       - name: Verify the Chromium revision and shared patch list
-        id: pin
         run: |
-          pin=$(python3 engine/patches/build/chromium-pin.py commit)
-          ref=$GITHUB_REF
-          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then ref=refs/heads/main; fi
-          tree=$(printf '%s\n' "$pin" "$ref" | sha256sum)
-          echo "tree=${tree%% *}" >> "$GITHUB_OUTPUT"
+          python3 engine/patches/build/chromium-pin.py commit
           python3 -m unittest discover -s engine/scripts/android
 
   chromium:
@@ -88,7 +81,7 @@ jobs:
     timeout-minutes: 350
     env:
       CPU: ${{ inputs.cpu || 'x64' }}
-      ARDIA_ANDROID_TREE: /home/runner/ardia-android
+      SCOPE: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('ref-{0}', github.ref) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -97,23 +90,35 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
-        if: github.event_name == 'pull_request'
+      - id: native
+        name: Identify the pinned Chromium build inputs
+        shell: bash
+        run: |
+          key=$(git ls-tree -r HEAD -- .github/workflows/engine-android.yml engine/patches engine/scripts/android apps/android/engine/chromium scripts/dev/agent/python-worker-cap | sha256sum)
+          echo "key=${key%% *}" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          key: engine-android-${{ env.CPU }}-${{ needs.inputs.outputs.tree }}
-          path: ${{ env.ARDIA_ANDROID_TREE }}
-          commit: 'false'
-      - uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
-        if: github.event_name == 'workflow_dispatch'
-        with:
-          key: engine-android-${{ env.CPU }}-${{ needs.inputs.outputs.tree }}
-          path: ${{ env.ARDIA_ANDROID_TREE }}
-          commit: 'true'
+          key: engine-android-${{ env.SCOPE }}-${{ env.CPU }}-${{ steps.native.outputs.key }}
+          path: ${{ runner.temp }}/ardia-native
       - name: Allow emulator acceleration
         if: env.CPU == 'x64'
         run: sudo chown "$(id -u)" /dev/kvm
-      - name: Build Chromium with Android navigation
-        run: scripts/dev/agent/locked chromium -- engine/scripts/android/build.sh "$CPU"
+      - name: Build and validate both Android APKs
+        id: build
+        env:
+          NATIVE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: scripts/dev/agent/locked chromium -- engine/scripts/android/build.sh "$CPU" --defer-smoke
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          key: engine-android-${{ env.SCOPE }}-${{ env.CPU }}-${{ steps.native.outputs.key }}
+          path: ${{ runner.temp }}/ardia-native
+      - name: Exercise Chromium navigation on Android 14
+        if: env.CPU == 'x64'
+        env:
+          TREE: ${{ steps.build.outputs.tree }}
+        run: scripts/dev/agent/locked chromium -- engine/scripts/android/smoke.sh "$TREE"
       - name: Save Android comparison files
         if: ${{ !cancelled() && env.CPU == 'arm64' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

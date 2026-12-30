@@ -36,7 +36,7 @@ pub(crate) type ReadyOf<D> = <<D as DesktopUpdateDriver>::Backend as SessionBack
 pub(crate) type InstallOf<D> = <<D as DesktopUpdateDriver>::Backend as SessionBackend>::Install;
 
 pub(crate) trait DesktopUpdateDriver: 'static {
-    type Backend: SessionBackend + crate::windows_updates::TellsClickFailure;
+    type Backend: SessionBackend + TellsClickFailure;
 
     const AUTOMATIC_DOWNLOADS_PREF: &'static str;
     const LABELS: DesktopLabels;
@@ -348,7 +348,6 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
             ready_to_install = wanted.then_some(ready);
         }
         Session::Failed(failure) => {
-            let clicked_on = updater::pending_update().filter(|_| wanted);
             note_desktop_failed(
                 D::LABELS,
                 failure.downloading(),
@@ -368,10 +367,12 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
                     ready_to_install = Some(ready);
                 }
             } else {
-                if updater::pending_update().is_some_and(|pending| pending.downloaded) {
-                    drop_offer::<D>();
-                } else if let Some(offer) = clicked_on.filter(PendingUpdate::in_progress) {
-                    set_pending(Some(PendingUpdate::available(offer.version)));
+                if let Some(offer) = updater::pending_update() {
+                    if offer.downloaded {
+                        drop_offer::<D>();
+                    } else if offer.in_progress() {
+                        set_pending(wanted.then(|| PendingUpdate::available(offer.version)));
+                    }
                 }
                 if wanted {
                     backend.tell_click_failed(&failure, updater::pending_update().is_some());
@@ -751,18 +752,14 @@ pub(super) mod tests {
         after_launch_notices: usize,
     }
 
-    thread_local! {
-        static TOLD: std::cell::RefCell<Vec<(crate::windows_updates::Failure, bool)>> =
-            const { std::cell::RefCell::new(Vec::new()) };
-    }
-
-    impl crate::windows_updates::TellsClickFailure for FakeBackend {
-        fn tell_click_failed(&self, failure: &crate::windows_updates::Failure, offered: bool) {
+    impl TellsClickFailure for FakeBackend {
+        fn tell_click_failed(&self, failure: &Failure, offered: bool) {
             TOLD.with_borrow_mut(|told| told.push((failure.clone(), offered)));
         }
     }
 
     thread_local! {
+        static TOLD: RefCell<Vec<(Failure, bool)>> = const { RefCell::new(Vec::new()) };
         static FAKE_LINUX: RefCell<FakeState> = RefCell::new(FakeState::default());
         static FAKE_WINDOWS: RefCell<FakeState> = RefCell::new(FakeState::default());
         static DEFERRED_JOBS: RefCell<Vec<Box<dyn FnOnce() + Send>>> = const { RefCell::new(Vec::new()) };
@@ -788,6 +785,7 @@ pub(super) mod tests {
     fn reset_fake_env() {
         ATTACHED.with(|attached| *attached.borrow_mut() = None);
         PREFS.with(|prefs| *prefs.borrow_mut() = None);
+        TOLD.take();
         FAKE_LINUX.with(|state| *state.borrow_mut() = FakeState::default());
         FAKE_WINDOWS.with(|state| *state.borrow_mut() = FakeState::default());
         DEFERRED_JOBS.with(|jobs| jobs.borrow_mut().clear());
@@ -1788,13 +1786,11 @@ pub(super) mod tests {
 
     #[test]
     fn a_clicked_download_that_fails_with_nothing_held_keeps_the_offer_and_is_told_once() {
-        use crate::windows_updates::Failure;
         let _guard = ResetGuard;
         fn run<D>(backend: &FakeBackend, click: bool)
         where
             D: DesktopUpdateDriver<Backend = FakeBackend>,
         {
-            use crate::windows_updates::Failure;
             let sparkle = DesktopSparkle::<D>::from_backend(backend.clone());
             sparkle.begin(false);
             backend.complete_next(Session::Found(FakeOffer {

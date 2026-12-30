@@ -877,11 +877,14 @@ mod tests {
             let downloads = breaks == appimage.name();
             let broken = Arc::new(AtomicBool::new(false));
             let breaking = broken.clone();
+            let served = Arc::new(AtomicBool::new(false));
+            let replied = served.clone();
             let answering: Arc<parking_lot::Mutex<()>> = Arc::default();
             let held = answering.clone();
             let run = Running::start(None, move |url| {
                 if breaking.load(Ordering::SeqCst) && url.ends_with(&breaks) {
                     let _arrives = held.lock();
+                    replied.store(true, Ordering::SeqCst);
                     return crate::net::Reply {
                         status,
                         body: body.to_vec(),
@@ -895,7 +898,12 @@ mod tests {
                     updater.sparkle.as_ref().unwrap().check_in_background()
                 })
             };
-            let over = || run.backend.active_session().is_none() && !run.backend.undelivered();
+            let delivered = || {
+                served.load(Ordering::SeqCst)
+                    && run.backend.active_session().is_none()
+                    && !run.backend.undelivered()
+                    && !run.backend.lost()
+            };
             super::super::set_default_bool(AUTOMATIC_DOWNLOADS_KEY, false);
             check();
             assert!(run.reaches(|| pending_downloaded() == Some(false)));
@@ -907,7 +915,7 @@ mod tests {
             let downloading = || updater::pending_update().is_some_and(|it| it.in_progress());
             assert!(!downloads || run.reaches(downloading), "{reason}");
             drop(arrives);
-            assert!(run.reaches(over), "{reason}");
+            assert!(run.reaches(delivered), "{reason}");
             assert_eq!(updater::pending_update(), offered, "{reason}");
             assert!(!updater::install_when_ready(), "{reason}");
             assert_eq!(run.installed(), None, "{reason}");
@@ -916,9 +924,10 @@ mod tests {
             assert!(told[0].starts_with(reason), "{told:?}");
             assert!(told[0].contains("Choose Update to try again"), "{told:?}");
 
+            served.store(false, Ordering::SeqCst);
             super::super::set_default_bool(AUTOMATIC_DOWNLOADS_KEY, true);
             check();
-            assert!(run.reaches(over), "{reason}");
+            assert!(run.reaches(delivered), "{reason}");
             assert!(run.notices().is_empty(), "a background failure is quiet");
         }
     }

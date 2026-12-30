@@ -5,9 +5,15 @@ impl AppCoordinator {
     pub(crate) fn tell_update_notice(&self, message: String) {
         if !self.show_update_notice(message.clone()) {
             log::info!("[updater] the failed update is told in the next browser window");
-            let offered = crate::updater::pending_update();
+            let channel = crate::updater::current_channel();
+            let offered = crate::updater::pending_update().map(|offer| offer.version);
             IN_NEXT_BROWSER_WINDOW.set(Some(Box::new(move |app| {
-                if offered == crate::updater::pending_update() {
+                let current = match (offered, crate::updater::pending_update()) {
+                    (Some(version), Some(offer)) => !offer.downloaded && offer.version == version,
+                    (None, None) => true,
+                    _ => false,
+                };
+                if current && channel == crate::updater::current_channel() {
                     app.tell_update_notice(message);
                 }
             })));

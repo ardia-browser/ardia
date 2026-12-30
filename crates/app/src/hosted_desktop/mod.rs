@@ -944,8 +944,18 @@ mod tests {
     #[test]
     fn a_failed_update_with_no_browser_window_is_told_in_the_next_one_while_it_still_holds() {
         use ui::host::PendingUpdate;
-        let message = crate::windows_updates::install_failure_notice();
-        for newer_offer in [false, true] {
+        let message = crate::windows_updates::fetch_failure_notice(
+            &crate::windows_updates::Failure::Checksum,
+            true,
+        );
+        for (next, expected) in [
+            (Some(PendingUpdate::available("9.9.9")), 1),
+            (Some(PendingUpdate::downloading("9.9.9", 5, Some(10))), 1),
+            (Some(PendingUpdate::extracting("9.9.9", Some(0.5))), 1),
+            (Some(PendingUpdate::ready("9.9.9")), 0),
+            (Some(PendingUpdate::available("10.0.0")), 0),
+            (None, 0),
+        ] {
             let app = held_update_app();
             let windows: Vec<_> = app
                 .store()
@@ -960,9 +970,7 @@ mod tests {
             crate::updater::set_pending(Some(PendingUpdate::available("9.9.9")));
             app.tell_update_notice(message.clone());
             app.release_window_notices();
-            if newer_offer {
-                crate::updater::set_pending(Some(PendingUpdate::ready("9.9.9")));
-            }
+            crate::updater::set_pending(next);
             app.open_home_window_now(None);
             app.release_window_notices();
             app.release_window_notices();
@@ -970,7 +978,7 @@ mod tests {
             let window = crate::approval_notices::notice_window(&state).unwrap();
             let toasts = &state.window(window.as_str()).unwrap().chrome.toasts;
             let shown = toasts.iter().filter(|toast| toast.message == message);
-            assert_eq!(shown.count(), usize::from(!newer_offer));
+            assert_eq!(shown.count(), expected);
         }
         crate::updater::set_pending(None);
     }

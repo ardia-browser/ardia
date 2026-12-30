@@ -105,7 +105,7 @@ impl Harness {
         win
     }
 
-    fn execute_action(
+    fn send_execute_action(
         &self,
         tab: &TabId,
         extension_id: &str,
@@ -116,6 +116,15 @@ impl Harness {
             extension_id: extension_id.into(),
             anchor,
         });
+    }
+
+    fn execute_action(
+        &self,
+        tab: &TabId,
+        extension_id: &str,
+        anchor: Option<ui::window::layout::Rect>,
+    ) {
+        self.send_execute_action(tab, extension_id, anchor);
         self.app.pump();
     }
 
@@ -483,7 +492,7 @@ fn an_extension_run_over_a_peek_gets_the_peek_and_not_the_page_underneath() {
         let peek_engine = h.app.engine_tab(&peek).expect("the peek's page");
         h.engine.take_calls();
         let click = |tab: &state::TabId| {
-            h.execute_action(tab, "alpha", None);
+            h.send_execute_action(tab, "alpha", None);
         };
         match way {
             Way::Click => click(&underneath),

@@ -90,13 +90,17 @@ impl Pins {
         crate::common::pump_parked(&self.app);
     }
 
+    fn pick_copy(&self, in_view: bool) -> String {
+        if in_view {
+            self.copy_in_view()
+        } else {
+            self.copy_out_of_view()
+        }
+    }
+
     fn open_copy(in_view: bool) -> (Self, String) {
         let pins = Self::open(true);
-        let copy = if in_view {
-            pins.copy_in_view()
-        } else {
-            pins.copy_out_of_view()
-        };
+        let copy = pins.pick_copy(in_view);
         (pins, copy)
     }
 
@@ -657,8 +661,10 @@ fn the_sent_id_means_the_copy_again_once_the_tab_with_the_page_is_closed() {
 #[test]
 fn the_sent_id_stays_with_the_copy_after_the_page_was_away_and_came_back() {
     for in_view in [true, false] {
-        let (pins, copy) = Pins::open_held(in_view);
+        let pins = Pins::open(true);
         let first = pins.window_of("pin-a");
+        let copy = pins.pick_copy(in_view);
+        pins.hold_the_page();
         let answer = pins.apply(json!([
             { "op": "tab.activate", "tab": copy },
             { "op": "tab.unpin", "tabs": ["$0"] },

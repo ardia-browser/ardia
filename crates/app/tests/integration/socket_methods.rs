@@ -2263,9 +2263,24 @@ fn wait_pumping(r: &Running, done: impl Fn() -> bool, limit: Duration) -> bool {
 fn offscreen_idle_rig(
     engine: Option<MockBrowserEngine>,
     live: Option<Arc<std::sync::atomic::AtomicU64>>,
+    control_before_start: bool,
 ) -> (Running, engine::EngineTabId) {
     let engine = engine.unwrap_or_else(MockBrowserEngine::started);
-    let r = running_on(engine);
+    let install_control =
+        |target: &MockBrowserEngine, live: Option<Arc<std::sync::atomic::AtomicU64>>| {
+            target.set_service_handler("ac_cli_control", move |_, _| {
+                let count = live
+                    .as_ref()
+                    .map_or(0, |n| n.load(std::sync::atomic::Ordering::SeqCst));
+                Ok(json!({ "state": "on", "connections": count }))
+            });
+        };
+    let r = if control_before_start {
+        install_control(&engine, live.clone());
+        running_on(engine)
+    } else {
+        running_on(engine)
+    };
     let window = r.main_window();
     r.open(&window, "https://shown.example");
     let hidden = open_background(&r, &window, "https://hidden.example");
@@ -2273,12 +2288,9 @@ fn offscreen_idle_rig(
     r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
         Ok(json!({ "owned": true, "shown": false }))
     });
-    r.engine.set_service_handler("ac_cli_control", move |_, _| {
-        let count = live
-            .as_ref()
-            .map_or(0, |n| n.load(std::sync::atomic::Ordering::SeqCst));
-        Ok(json!({ "state": "on", "connections": count }))
-    });
+    if !control_before_start {
+        install_control(&r.engine, live);
+    }
     let hidden_id = hidden.to_string();
     let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
     assert_eq!(reply["result"]["ok"], true, "{reply}");
@@ -2288,7 +2300,7 @@ fn offscreen_idle_rig(
 #[test]
 fn off_screen_tabs_close_5_s_after_the_last_devtools_connection_unless_one_comes_back() {
     let live = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (r, page) = offscreen_idle_rig(None, Some(live.clone()));
+    let (r, page) = offscreen_idle_rig(None, Some(live.clone()), false);
     control_status(&r, 1);
     control_status(&r, 0);
     live.store(1, std::sync::atomic::Ordering::SeqCst);
@@ -2312,7 +2324,7 @@ fn off_screen_tabs_close_5_s_after_the_last_devtools_connection_unless_one_comes
 
 #[test]
 fn off_screen_tabs_still_close_when_the_last_disconnect_was_lost() {
-    let (r, page) = offscreen_idle_rig(Some(small_queue()), None);
+    let (r, page) = offscreen_idle_rig(Some(small_queue()), None, false);
     control_status(&r, 1);
     r.engine.emit(service(
         "cliControl",
@@ -2327,7 +2339,7 @@ fn off_screen_tabs_still_close_when_the_last_disconnect_was_lost() {
 
 #[test]
 fn off_screen_tabs_close_when_a_whole_connection_was_lost() {
-    let (r, page) = offscreen_idle_rig(Some(small_queue()), None);
+    let (r, page) = offscreen_idle_rig(Some(small_queue()), None, true);
     r.engine.emit(service(
         "cliControl",
         json!({ "state": "on", "connections": 1 }),
@@ -2346,7 +2358,7 @@ fn off_screen_tabs_close_when_a_whole_connection_was_lost() {
 #[test]
 fn off_screen_tabs_close_after_a_lost_connect_and_the_real_disconnect() {
     let live = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (r, page) = offscreen_idle_rig(Some(small_queue()), Some(live.clone()));
+    let (r, page) = offscreen_idle_rig(Some(small_queue()), Some(live.clone()), true);
     live.store(1, Ordering::SeqCst);
     r.engine.emit(service(
         "cliControl",
@@ -2374,7 +2386,7 @@ fn off_screen_tabs_close_after_a_lost_connect_and_the_real_disconnect() {
 
 #[test]
 fn a_cleanup_armed_before_a_reconnect_never_cancels_the_one_armed_after_it() {
-    let (r, page) = offscreen_idle_rig(None, None);
+    let (r, page) = offscreen_idle_rig(None, None, false);
     control_status(&r, 1);
     control_status(&r, 0);
     r.idle_tick(Duration::from_millis(2_500));
@@ -2405,7 +2417,7 @@ fn queue_control_status(r: &Running, connections: u64) {
 
 #[test]
 fn an_old_timer_firing_before_a_queued_reconnect_is_drained_waits_out_5_s_of_idle() {
-    let (r, page) = offscreen_idle_rig(None, None);
+    let (r, page) = offscreen_idle_rig(None, None, false);
     control_status(&r, 1);
     control_status(&r, 0);
     r.idle_tick(Duration::from_millis(3_000));

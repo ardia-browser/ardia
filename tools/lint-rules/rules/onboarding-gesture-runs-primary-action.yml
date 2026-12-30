@@ -1,0 +1,28 @@
+id: onboarding-gesture-runs-primary-action
+language: rust
+severity: error
+message: "[ardia onboarding] a scroll, swipe, key or next-question click runs a question's primary action, which can install, pin or change a system setting nobody asked for"
+note: "Move on through key_forward, and name each QuestionId in its match so a new question has to say what a gesture does."
+files:
+  - crates/ui/src/onboarding/**
+rule:
+  pattern: self.forward($WINDOW, $CX)
+  any:
+    - inside:
+        stopBy: end
+        kind: function_item
+        has:
+          field: name
+          regex: '^(go_to_section|counted_move|on_wheel|on_key)$'
+    - inside:
+        stopBy: end
+        kind: match_arm
+        has:
+          field: pattern
+          regex: '^(Some\(_\)|_)$'
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: '^key_forward$'

@@ -3,6 +3,7 @@ mod chosen_engine;
 pub mod copy;
 mod entry;
 pub mod flow;
+mod gestures;
 pub mod intro_window;
 pub mod mock;
 pub mod overlay_motion;
@@ -708,11 +709,7 @@ impl OnboardingWindowView {
         let flow_cx = self.context();
         let before = self.flow.section_index(&flow_cx);
         if index == before + 1 {
-            if matches!(self.flow.step, Step::Source | Step::Plugins) {
-                self.key_forward(window, cx);
-            } else {
-                self.forward(window, cx);
-            }
+            self.key_forward(window, cx);
             if self.flow.section_index(&self.context()) != before {
                 telemetry::counts::count("onboarding_click_moves");
             }

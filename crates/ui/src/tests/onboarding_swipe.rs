@@ -9,7 +9,7 @@ use state::windows::WindowKind;
 
 use super::support::OpenWindow;
 use crate::host::{OfficialPlugin, OfficialPluginState};
-use crate::mock::MockUiHost;
+use crate::mock::{HostCall, MockUiHost};
 use crate::onboarding::plugins_step::Phase;
 use crate::onboarding::{OnboardingWindowView, Step};
 use crate::{UiHost, bind_global_keybindings, open_onboarding_window};
@@ -528,6 +528,27 @@ fn the_pin_button_pins_the_chosen_apps_in_the_open_window(cx: &mut TestAppContex
 }
 
 impl Onboarding {
+    fn click(&mut self, selector: &'static str) {
+        let at = self.bounds(selector).center();
+        self.visual.simulate_click(at, gpui::Modifiers::none());
+        self.visual.run_until_parked();
+    }
+
+    fn open_step(&mut self, step: Step) {
+        self.handle.with_view(&mut self.visual, |view, _, cx| {
+            view.flow.go_to(step, 0);
+            cx.notify();
+        });
+        self.settle();
+    }
+
+    fn ticked_plugins(&mut self) -> (Step, Vec<String>) {
+        self.handle.with_view(&mut self.visual, |view, _, _| {
+            let ticked = view.plugins_step.picked(&view.official_plugins());
+            (view.flow.step, ticked)
+        })
+    }
+
     fn wheel_notch(&mut self) {
         self.stamp += Duration::from_millis(8);
         let at = self.bounds("onboarding-active").center();
@@ -539,14 +560,6 @@ impl Onboarding {
         };
         self.visual.simulate_event(event);
         self.visual.run_until_parked();
-    }
-
-    fn open_plugins_step(&mut self) {
-        self.handle.with_view(&mut self.visual, |view, _, cx| {
-            view.flow.go_to(Step::Plugins, 0);
-            cx.notify();
-        });
-        self.settle();
     }
 
     fn plugins_offer(&mut self) -> (Step, Phase, OfficialPluginState) {
@@ -576,13 +589,11 @@ fn scrolling_past_the_plugins_step_leaves_command_line_uninstalled(cx: &mut Test
         ("a wheel notch", Onboarding::wheel_notch),
         ("the down key", |o| o.visual.simulate_keystrokes("down")),
         ("a click on the next question", |o| {
-            let at = o.bounds("onboarding-peek-after").center();
-            o.visual.simulate_click(at, gpui::Modifiers::none());
-            o.visual.run_until_parked();
+            o.click("onboarding-peek-after")
         }),
     ];
     for (name, gesture) in gestures {
-        onboarding.open_plugins_step();
+        onboarding.open_step(Step::Plugins);
         assert_eq!(
             onboarding.plugins_offer(),
             (Step::Plugins, Phase::Offer, OfficialPluginState::Available),
@@ -601,7 +612,7 @@ fn scrolling_past_the_plugins_step_leaves_command_line_uninstalled(cx: &mut Test
 #[gpui::test]
 fn a_gesture_waits_while_the_plugins_step_installs(cx: &mut TestAppContext) {
     let mut onboarding = Onboarding::offering_command_line(cx);
-    onboarding.open_plugins_step();
+    onboarding.open_step(Step::Plugins);
     onboarding
         .handle
         .with_view(&mut onboarding.visual, |view, _, _| {
@@ -622,12 +633,8 @@ fn a_gesture_waits_while_the_plugins_step_installs(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_gesture_moves_on_once_the_plugins_step_has_installed(cx: &mut TestAppContext) {
     let mut onboarding = Onboarding::offering_command_line(cx);
-    onboarding.open_plugins_step();
-    let at = onboarding.bounds("onboarding-next").center();
-    onboarding
-        .visual
-        .simulate_click(at, gpui::Modifiers::none());
-    onboarding.visual.run_until_parked();
+    onboarding.open_step(Step::Plugins);
+    onboarding.click("onboarding-next");
     onboarding.settle();
     assert_eq!(
         onboarding.plugins_offer(),
@@ -645,4 +652,59 @@ fn a_gesture_moves_on_once_the_plugins_step_has_installed(cx: &mut TestAppContex
         (Step::Outro, Phase::Offer, OfficialPluginState::Installed),
         "a gesture continues past the finished step"
     );
+}
+
+#[gpui::test]
+fn scrolling_past_the_plugins_step_keeps_command_line_unticked(cx: &mut TestAppContext) {
+    let mut onboarding = Onboarding::offering_command_line(cx);
+    onboarding.open_step(Step::Plugins);
+    onboarding.click("onboarding-plugin-cli");
+    assert_eq!(onboarding.ticked_plugins(), (Step::Plugins, vec![]));
+    onboarding.wheel_notch();
+    onboarding.settle();
+    onboarding.visual.simulate_keystrokes("up");
+    onboarding.settle();
+    assert_eq!(
+        onboarding.ticked_plugins(),
+        (Step::Plugins, vec![]),
+        "scrolling past and back keeps Command Line unticked"
+    );
+}
+
+#[gpui::test]
+fn a_click_on_the_next_question_runs_no_primary_action(cx: &mut TestAppContext) {
+    let mut onboarding = Onboarding::on_layout(cx);
+    let profile = onboarding.host.store().snapshot().last_active_profile();
+    for _ in 0..3 {
+        onboarding
+            .host
+            .store()
+            .dispatch(state::Action::RecordVisit {
+                profile: profile.clone(),
+                url: "https://github.com/".into(),
+                title: "GitHub".into(),
+                favicon: None,
+            })
+            .unwrap();
+    }
+
+    onboarding.open_step(Step::Pins);
+    onboarding.click("onboarding-peek-after");
+    onboarding.settle();
+    let state = onboarding.host.store().snapshot();
+    assert!(
+        state.tabs.values().all(|tab| tab.pin.is_none()),
+        "the next question pins no app the person didn't choose"
+    );
+
+    onboarding.open_step(Step::Home);
+    onboarding.host.take_calls();
+    onboarding.click("onboarding-peek-after");
+    onboarding.settle();
+    let applied = onboarding
+        .host
+        .take_calls()
+        .into_iter()
+        .any(|call| matches!(call, HostCall::OnboardingSystem(_)));
+    assert!(!applied, "the next question changes no system setting");
 }

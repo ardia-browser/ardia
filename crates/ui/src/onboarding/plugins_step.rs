@@ -287,7 +287,9 @@ impl OnboardingWindowView {
 
     pub(crate) fn plugins_key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.plugins_step.phase == Phase::Offer && !self.plugins_settled() {
-            self.skip_plugins(window, cx);
+            self.plugins_step
+                .note_skipped(&self.official_plugins(), true);
+            self.skip(false, window, cx);
         } else {
             self.plugins_forward(window, cx);
         }

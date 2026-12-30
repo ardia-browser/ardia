@@ -4493,7 +4493,7 @@
     {
       "id": "native:linux-web-app-launchers",
       "source": "native",
-      "guard": "Linux reads at most 1 MiB per legacy desktop entry without running it. Every copy in the applications, desktop and autostart directories must name an Ardia executable and the same data folder. Only the default folder accepts an omitted data directory. Creation and deletion recheck ownership.",
+      "guard": "Linux reads at most 1 MiB per legacy desktop entry without running it. Every copy in the applications, desktop and autostart directories must name an Ardia executable, or the AppImage this Ardia runs from, and the same data folder. Any other data folder argument refuses it. Only the default folder accepts an omitted data directory. Creation and deletion recheck ownership.",
       "checks": [
         "engine/linux/src/ardia/linux/ac_linux_web_app_launchers.h#LauncherRunsInDataFolder",
         "engine/linux/src/ardia/linux/ac_linux_web_app_launchers.h#OwnerOfWebAppLauncher",

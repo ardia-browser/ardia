@@ -43,7 +43,7 @@ launcher, keep Chromium's class, since people's window rules match it.
  #include "chrome/common/buildflags.h"
  #include "chrome/common/channel_info.h"
  #include "chrome/common/chrome_constants.h"
-@@ -257,6 +259,38 @@
+@@ -257,6 +259,49 @@
  }
  #endif
 
@@ -67,11 +67,6 @@ launcher, keep Chromium's class, since people's window rules match it.
 +          AutoStart::GetAutostartDirectory(env.get())};
 +}
 +
-+std::string DataFolderExecArgument(const base::FilePath& user_data_dir) {
-+  return QuoteArgForDesktopFileExec(base::StrCat(
-+      {"--", switches::kUserDataDir, "=", user_data_dir.value()}));
-+}
-+
 +bool IsDefaultDataFolder(const base::FilePath& user_data_dir) {
 +  base::FilePath default_user_data_dir;
 +  return chrome::GetDefaultUserDataDirectory(&default_user_data_dir) &&
@@ -79,10 +74,26 @@ launcher, keep Chromium's class, since people's window rules match it.
 +          user_data_dir == base::MakeAbsoluteFilePath(default_user_data_dir));
 +}
 +
++ardiacore::WebAppLauncherRunner LauncherRunnerFor(
++    const base::FilePath& user_data_dir) {
++  std::unique_ptr<base::Environment> env = base::Environment::Create();
++  const std::optional<std::string> app_image = env->GetVar("APPIMAGE");
++  const std::optional<std::string> app_dir = env->GetVar("APPDIR");
++  const bool from_app_image =
++      app_image && app_dir &&
++      base::FilePath(*app_dir).IsParent(
++          base::PathService::CheckedGet(base::DIR_EXE));
++  return {QuoteArgForDesktopFileExec(base::StrCat(
++              {"--", switches::kUserDataDir, "=", user_data_dir.value()})),
++          from_app_image ? QuoteArgForDesktopFileExec(*app_image)
++                         : std::string(),
++          IsDefaultDataFolder(user_data_dir)};
++}
++
  #if defined(USE_GLIB)
  const char kDesktopEntry[] = "Desktop Entry";
 
-@@ -401,12 +435,11 @@
+@@ -401,12 +446,11 @@
    CHECK(!app_name.empty());
    CHECK(!profile_path.empty());
    auto remainder = base::RemovePrefix(app_name, web_app::kCrxAppPrefix);
@@ -100,7 +111,7 @@ launcher, keep Chromium's class, since people's window rules match it.
 
    std::unique_ptr<base::Environment> env = base::Environment::Create();
    std::optional<std::string> desktop_id_prefix =
-@@ -730,32 +763,49 @@
+@@ -730,32 +774,46 @@
        base::GetUniquePathWithSuffixFormat(filepath, "_%d"));
  }
 
@@ -118,10 +129,9 @@ launcher, keep Chromium's class, since people's window rules match it.
 +void ClaimWebAppLaunchers(const base::FilePath& user_data_dir) {
 +  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
 +                                                base::BlockingType::MAY_BLOCK);
-+  ardiacore::KeepOwnWebAppLaunchers(
-+      chrome::kBrowserProcessExecutableName, WebAppLauncherFolders(),
-+      DataFolderExecArgument(user_data_dir),
-+      IsDefaultDataFolder(user_data_dir));
++  ardiacore::KeepOwnWebAppLaunchers(chrome::kBrowserProcessExecutableName,
++                                    WebAppLauncherFolders(),
++                                    LauncherRunnerFor(user_data_dir));
 +}
 +
 +void DropTakenWebAppLauncher(const base::FilePath& profile_path,
@@ -130,8 +140,7 @@ launcher, keep Chromium's class, since people's window rules match it.
 +                                                base::BlockingType::MAY_BLOCK);
 +  ardiacore::DropWebAppLauncherIfTaken(
 +      SharedWebAppLauncherName(profile_path, app_id), WebAppLauncherFolders(),
-+      DataFolderExecArgument(profile_path.DirName()),
-+      IsDefaultDataFolder(profile_path.DirName()));
++      LauncherRunnerFor(profile_path.DirName()));
 +}
 +
  std::vector<base::FilePath> GetExistingProfileShortcutFilenames(
@@ -163,12 +172,11 @@ launcher, keep Chromium's class, since people's window rules match it.
 +  return ardiacore::ExistingWebAppLaunchers(
 +      directory, ardiacore::WebAppLauncherPrefix(profile_path.DirName()),
 +      chrome::kBrowserProcessExecutableName, SanitizeWebAppLauncherName(suffix),
-+      WebAppLauncherFolders(), DataFolderExecArgument(profile_path.DirName()),
-+      IsDefaultDataFolder(profile_path.DirName()));
++      WebAppLauncherFolders(), LauncherRunnerFor(profile_path.DirName()));
  }
 
  std::string GetDesktopFileContents(
-@@ -1015,16 +1065,7 @@
+@@ -1015,16 +1073,7 @@
      const webapps::AppId& app_id) {
    CHECK(!profile_path.empty() && !app_id.empty(), base::NotFatalUntil::M162);
 

@@ -21,7 +21,7 @@ SHORTCUTS = 'chrome/browser/web_applications/os_integration/web_app_shortcut_lin
 STARTUP = 'chrome/browser/chrome_browser_main.cc'
 SHELL_FUNCTIONS = (
     'GetDesktopBaseName', 'QuoteArgForDesktopFileExec', 'SanitizeWebAppLauncherName', 'SharedWebAppLauncherName',
-    'WebAppLauncherFolders', 'DataFolderExecArgument', 'IsDefaultDataFolder', 'GetXdgAppIdForWebApp',
+    'WebAppLauncherFolders', 'IsDefaultDataFolder', 'LauncherRunnerFor', 'GetXdgAppIdForWebApp',
     'GetWebAppLauncherName', 'ClaimWebAppLaunchers', 'DropTakenWebAppLauncher',
     'GetExistingProfileShortcutFilenames', 'GetMimeTypesRegistrationFilename',
 )
@@ -63,6 +63,7 @@ class FilePath {
   const std::string& value() const { return path_; }
   std::string AsUTF8Unsafe() const { return path_; }
   bool empty() const { return path_.empty(); }
+  bool IsParent(const FilePath& child) const { return child.path_.starts_with(path_ + "/"); }
   FilePath BaseName() const { return std::filesystem::path(path_).filename().string(); }
   FilePath DirName() const { return std::filesystem::path(path_).parent_path().string(); }
   FilePath Append(std::string_view leaf) const { return (std::filesystem::path(path_) / leaf).string(); }
@@ -161,7 +162,14 @@ inline void ReplaceIllegalCharactersInPath(std::string* name, char with) {
 class Environment {
  public:
   static std::unique_ptr<Environment> Create() { return std::make_unique<Environment>(); }
-  std::optional<std::string> GetVar(const char*) { return std::nullopt; }
+  std::optional<std::string> GetVar(const char* name) {
+    const char* value = std::getenv(name);
+    return value ? std::optional<std::string>(value) : std::nullopt;
+  }
+};
+inline constexpr int DIR_EXE = 1;
+struct PathService {
+  static FilePath CheckedGet(int) { return std::string(std::getenv("HOME")) + "/.mount_Ardia/lib/ardia"; }
 };
 enum class BlockingType { MAY_BLOCK };
 struct ScopedBlockingCall {
@@ -230,8 +238,8 @@ std::string DataFolder(const std::string& name) {
 
 base::FilePath Profile(const std::string& data_folder) { return data_folder + "/Default"; }
 
-std::string Launcher(const std::string& data_folder) {
-  return web_app::GetAppDesktopShortcutFilename(Profile(data_folder), kApp).value();
+std::string Launcher(const std::string& data_folder, const std::string& app = kApp) {
+  return web_app::GetAppDesktopShortcutFilename(Profile(data_folder), app).value();
 }
 
 std::string AsGKeyFileStoresIt(std::string value) {
@@ -397,6 +405,50 @@ void AnotherProgramWithoutADataFolder() {
   Expect(Launcher(folder) != kShared, "installing replaces Chrome's launcher: " + Launcher(folder));
 }
 
+void ADataFolderChosenAnotherWay() {
+  const std::string folder = DataFolder(".config/ardia");
+  const std::string commands[] = {
+      "/usr/bin/ardia -user-data-dir=/other",
+      ArdiaCommand(folder) + " -user-data-dir=/other",
+      "/usr/bin/ardia \" --user-data-dir=/other\"",
+      "/usr/bin/ardia --data-dir=/other",
+      "/usr/bin/ardia -data-dir=/other",
+  };
+  for (size_t i = 0; i < std::size(commands); ++i) {
+    const std::string app = kApp + std::to_string(i);
+    Write(Applications(), "chrome-" + app + "-Default.desktop", commands[i], app);
+  }
+  Start(folder);
+  for (size_t i = 0; i < std::size(commands); ++i) {
+    const std::string app = kApp + std::to_string(i);
+    Expect(Launcher(folder, app) != "chrome-" + app + "-Default.desktop",
+           "claimed a launcher that runs another data folder: " + commands[i]);
+  }
+}
+
+void AnAppImageLauncher() {
+  const std::string folder = DataFolder("qa/Chromium");
+  const std::string image = Home() + "/My Apps/Ardia.AppImage";
+  setenv("APPIMAGE", image.c_str(), 1);
+  setenv("APPDIR", (Home() + "/.mount_Ardia").c_str(), 1);
+  const std::string data = " " + shell_integration_linux::QuoteArgForDesktopFileExec("--user-data-dir=" + folder);
+  const std::string other = kApp + "other";
+  Write(Applications(), kShared, shell_integration_linux::QuoteArgForDesktopFileExec(image) + data);
+  Write(Applications(), "chrome-" + other + "-Default.desktop", "/opt/Other.AppImage" + data, other);
+  Start(folder);
+  Expect(Launcher(folder) == kShared, "an app opened through this AppImage lost its launcher: " + Launcher(folder));
+  Expect(Launcher(folder, other) != "chrome-" + other + "-Default.desktop", "claimed another AppImage's launcher");
+}
+
+void AnotherAppImagesEnvironment() {
+  const std::string folder = DataFolder(".config/ardia");
+  setenv("APPIMAGE", "/opt/Other.AppImage", 1);
+  setenv("APPDIR", "/tmp/.mount_Other", 1);
+  Write(Applications(), kShared, "/opt/Other.AppImage");
+  Start(folder);
+  Expect(Launcher(folder) != kShared, "an inherited APPIMAGE claimed another program's launcher");
+}
+
 void AUrlWindow() {
   const std::string folder = DataFolder("qa/Chromium");
   Start(folder);
@@ -419,6 +471,9 @@ int main(int, char** argv) {
   else if (scenario == "quoted-folder") QuotedDataFolder();
   else if (scenario == "ambiguous-folder") AmbiguousDataFolder();
   else if (scenario == "another-program") AnotherProgramWithoutADataFolder();
+  else if (scenario == "data-folder-switches") ADataFolderChosenAnotherWay();
+  else if (scenario == "app-image") AnAppImageLauncher();
+  else if (scenario == "another-app-image") AnotherAppImagesEnvironment();
   else if (scenario == "url-window") AUrlWindow();
   else return 2;
   return failures ? 1 : 0;
@@ -560,6 +615,15 @@ class WebAppLauncherTests(unittest.TestCase):
 
     def test_the_default_folder_leaves_other_programs_alone(self):
         self.run_scenario('another-program')
+
+    def test_a_data_folder_chosen_another_way_is_left_alone(self):
+        self.run_scenario('data-folder-switches')
+
+    def test_an_appimage_keeps_the_launcher_that_opens_it(self):
+        self.run_scenario('app-image')
+
+    def test_another_appimages_environment_claims_nothing(self):
+        self.run_scenario('another-app-image')
 
     def test_a_url_window_keeps_chromiums_class(self):
         self.run_scenario('url-window')

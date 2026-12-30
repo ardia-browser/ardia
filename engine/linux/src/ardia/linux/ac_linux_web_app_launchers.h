@@ -59,9 +59,25 @@ inline std::string_view TakeLauncherArgument(std::string_view& command) {
   return {};
 }
 
+struct WebAppLauncherRunner {
+  std::string data_folder_argument;
+  std::string app_image_argument;
+  bool default_folder = false;
+};
+
+inline std::string AsLauncherToken(std::string_view argument) {
+  if (argument.starts_with('"') && argument.size() >= 2) {
+    argument = argument.substr(1, argument.size() - 2);
+  }
+  std::string token;
+  for (const char c : argument) {
+    token.append(c == '\\' ? 2 : 1, c);
+  }
+  return token;
+}
+
 inline bool LauncherRunsInDataFolder(std::string_view contents,
-                                     std::string_view exec_argument,
-                                     bool default_folder) {
+                                     const WebAppLauncherRunner& runner) {
   bool in_entry = false;
   while (!contents.empty()) {
     const size_t end = contents.find('\n');
@@ -79,30 +95,26 @@ inline bool LauncherRunsInDataFolder(std::string_view contents,
     const auto program = TakeLauncherArgument(command);
     if (program != "ardia" && !program.ends_with("/ardia") &&
         !program.ends_with("/ardia-launch") &&
-        !program.ends_with("/lib/ardia/chrome")) {
+        !program.ends_with("/lib/ardia/chrome") &&
+        (runner.app_image_argument.empty() ||
+         program != AsLauncherToken(runner.app_image_argument))) {
       return false;
     }
-    if (exec_argument.starts_with('"') && exec_argument.size() >= 2) {
-      exec_argument = exec_argument.substr(1, exec_argument.size() - 2);
-    }
-    std::string expected;
-    for (const char c : exec_argument) {
-      expected.append(c == '\\' ? 2 : 1, c);
-    }
+    const std::string expected = AsLauncherToken(runner.data_folder_argument);
     bool matched = false;
     while (command.find_first_not_of(" \t") != std::string_view::npos) {
       const auto arg = TakeLauncherArgument(command);
-      if (arg.empty() || arg == "--" || arg == "--user-data-dir") {
+      if (arg.empty() || arg == "--") {
         return false;
       }
-      if (arg.starts_with("--user-data-dir=")) {
+      if (arg.find("data-dir") != std::string_view::npos) {
         if (matched || arg != expected) {
           return false;
         }
         matched = true;
       }
     }
-    return matched || default_folder;
+    return matched || runner.default_folder;
   }
   return false;
 }
@@ -112,8 +124,7 @@ enum class WebAppLauncherOwner { kNobody, kThisDataFolder, kSomeoneElse };
 inline WebAppLauncherOwner OwnerOfWebAppLauncher(
     const std::string& name,
     const std::vector<base::FilePath>& launcher_folders,
-    std::string_view exec_argument,
-    bool default_folder) {
+    const WebAppLauncherRunner& runner) {
   WebAppLauncherOwner owner = WebAppLauncherOwner::kNobody;
   for (const base::FilePath& folder : launcher_folders) {
     const base::FilePath path = folder.Append(name + ".desktop");
@@ -122,7 +133,7 @@ inline WebAppLauncherOwner OwnerOfWebAppLauncher(
     }
     std::string contents;
     if (!base::ReadFileToStringWithMaxSize(path, &contents, 1 << 20) ||
-        !LauncherRunsInDataFolder(contents, exec_argument, default_folder)) {
+        !LauncherRunsInDataFolder(contents, runner)) {
       return WebAppLauncherOwner::kSomeoneElse;
     }
     owner = WebAppLauncherOwner::kThisDataFolder;
@@ -148,8 +159,7 @@ inline bool KeepsWebAppLauncher(const std::string& name) {
 inline void KeepOwnWebAppLaunchers(
     const std::string& shared_prefix,
     const std::vector<base::FilePath>& launcher_folders,
-    std::string_view exec_argument,
-    bool default_folder) {
+    const WebAppLauncherRunner& runner) {
   for (const base::FilePath& folder : launcher_folders) {
     if (folder.empty()) {
       continue;
@@ -159,8 +169,7 @@ inline void KeepOwnWebAppLaunchers(
     for (base::FilePath file = files.Next(); !file.empty();
          file = files.Next()) {
       const std::string name = file.BaseName().RemoveExtension().value();
-      if (OwnerOfWebAppLauncher(name, launcher_folders, exec_argument,
-                                default_folder) ==
+      if (OwnerOfWebAppLauncher(name, launcher_folders, runner) ==
           WebAppLauncherOwner::kThisDataFolder) {
         base::AutoLock hold(KeptWebAppLaunchersLock());
         KeptWebAppLaunchers().insert(name);
@@ -172,10 +181,8 @@ inline void KeepOwnWebAppLaunchers(
 inline void DropWebAppLauncherIfTaken(
     const std::string& name,
     const std::vector<base::FilePath>& launcher_folders,
-    std::string_view exec_argument,
-    bool default_folder) {
-  if (OwnerOfWebAppLauncher(name, launcher_folders, exec_argument,
-                            default_folder) ==
+    const WebAppLauncherRunner& runner) {
+  if (OwnerOfWebAppLauncher(name, launcher_folders, runner) ==
       WebAppLauncherOwner::kSomeoneElse) {
     base::AutoLock hold(KeptWebAppLaunchersLock());
     KeptWebAppLaunchers().erase(name);
@@ -188,8 +195,7 @@ inline std::vector<base::FilePath> ExistingWebAppLaunchers(
     const std::string& shared_prefix,
     const std::string& profile_suffix,
     const std::vector<base::FilePath>& launcher_folders,
-    std::string_view exec_argument,
-    bool default_folder) {
+    const WebAppLauncherRunner& runner) {
   std::vector<base::FilePath> launchers;
   for (const std::string& prefix : {own_prefix, shared_prefix}) {
     base::FileEnumerator files(directory, false, base::FileEnumerator::FILES,
@@ -198,8 +204,7 @@ inline std::vector<base::FilePath> ExistingWebAppLaunchers(
          file = files.Next()) {
       if (prefix == own_prefix ||
           OwnerOfWebAppLauncher(file.BaseName().RemoveExtension().value(),
-                                launcher_folders, exec_argument,
-                                default_folder) ==
+                                launcher_folders, runner) ==
               WebAppLauncherOwner::kThisDataFolder) {
         launchers.push_back(file.BaseName());
       }

@@ -479,6 +479,20 @@ pub fn plural(count: usize, noun: &str) -> String {
     }
 }
 
+fn sent_tab_site(address: &str) -> Option<String> {
+    let parsed = url::Url::parse(address).ok()?;
+    let host = parsed.host_str()?;
+    let host = host
+        .strip_prefix("www.")
+        .filter(|h| !h.is_empty())
+        .unwrap_or(host);
+    let site = state::omnibox::url::display_host(host);
+    Some(match parsed.port() {
+        Some(port) => format!("{site}:{port}"),
+        None => site,
+    })
+}
+
 pub fn received_toast_text(
     senders: &[(DeviceKind, String)],
     last: &SendRecord,
@@ -500,13 +514,11 @@ pub fn received_toast_text(
     } else {
         format!("{} from {from}", plural(count, "Tab"))
     };
-    let message = (count == 1).then(|| {
-        if last.t.is_empty() {
-            ardia_state::omnibox::url::breadcrumb_host(&last.u)
-        } else {
-            last.t.clone()
-        }
-    });
+    let message = match count {
+        1 if last.t.is_empty() => sent_tab_site(&last.u),
+        1 => Some(last.t.clone()),
+        _ => None,
+    };
     let icon = match (labels.len(), senders.last()) {
         (1, Some((kind, name))) => device_symbol(*kind, name),
         _ => "macbook.and.iphone",
@@ -514,7 +526,7 @@ pub fn received_toast_text(
     (title, message, icon)
 }
 
-type Opened = (WindowId, TabId, SendRecord, DeviceKind, String);
+type Opened<'a> = (WindowId, TabId, &'a SendRecord, DeviceKind, String);
 
 #[derive(Clone, Default)]
 struct SentTabAnchors {
@@ -564,10 +576,9 @@ pub fn deliver_sent_tabs(
     };
     let mut blocked_at: Option<usize> = None;
     for (idx, (key, send)) in arrived.iter().enumerate() {
-        let send = SendRecord {
-            u: url::Url::parse(&send.u).map_or_else(|_| send.u.clone(), String::from),
-            ..send.clone()
-        };
+        let end = send.u.find(['?', '#']).unwrap_or(send.u.len());
+        let mut address = send.u[..end].replace('\\', "/");
+        address.push_str(&send.u[end..]);
         let state = cx.host.state();
         let sender = devices.get(&send.from);
         let name = sender
@@ -597,7 +608,7 @@ pub fn deliver_sent_tabs(
                     .dispatch(Action::NewTab {
                         window: window.clone(),
                         tab: NewTab {
-                            url: Some(send.u.clone()),
+                            url: Some(address),
                             profile: Some(profile.clone()),
                             background: true,
                             after,
@@ -611,7 +622,7 @@ pub fn deliver_sent_tabs(
                 .dispatch(Action::OpenWindow {
                     kind: WindowKind::Main,
                     profile: Some(profile.clone()),
-                    url: Some(send.u.clone()),
+                    url: Some(address),
                     frame: None,
                 })
                 .map(|o| {
@@ -663,7 +674,7 @@ pub fn deliver_sent_tabs(
     for (window, tabs) in by_window {
         let Some(last) = tabs.last() else { continue };
         let senders: Vec<(DeviceKind, String)> = tabs.iter().map(|t| (t.3, t.4.clone())).collect();
-        let (title, message, icon) = received_toast_text(&senders, &last.2, tabs.len());
+        let (title, message, icon) = received_toast_text(&senders, last.2, tabs.len());
         let text = match message {
             Some(message) => format!("{title}\n{message}"),
             None => title,
@@ -1030,20 +1041,37 @@ mod tests {
 
     #[test]
     fn an_untitled_sent_tab_names_the_site_it_opens() {
-        for (url, address) in [
-            ("https://evil.example/", "https://evil.example/"),
+        let pdf = format!("https://e.example/{}.pdf", "é".repeat(4000));
+        for (url, site, address) in [
+            (
+                "https://evil.example/",
+                "evil.example",
+                "https://evil.example/",
+            ),
             (
                 "https://github.com:x@evil.example/",
+                "evil.example",
                 "https://github.com:x@evil.example/",
             ),
             (
                 "https://github.com@evil.example/",
+                "evil.example",
                 "https://github.com@evil.example/",
             ),
             (
                 r"https://evil.example\@github.com/",
+                "evil.example",
                 "https://evil.example/@github.com/",
             ),
+            (
+                r"https://www.example.com\a?x=\y#\z",
+                "example.com",
+                r"https://www.example.com/a?x=\y#\z",
+            ),
+            ("https://www./", "www.", "https://www./"),
+            ("https://www.:3000/", "www.:3000", "https://www.:3000/"),
+            ("https://[::1]:8080/", "[::1]:8080", "https://[::1]:8080/"),
+            (&pdf, "e.example", &pdf),
         ] {
             let (cx, profile, win) = mac_window(None, "https://existing.example/");
             let key = format!("{SEND}untitled");
@@ -1054,7 +1082,7 @@ mod tests {
             let toasts = &cx.host.state().windows[&win].chrome.toasts;
             assert_eq!(
                 toasts.back().and_then(|toast| toast.message.lines().nth(1)),
-                Some("evil.example"),
+                Some(site),
                 "{url}"
             );
             assert_eq!(

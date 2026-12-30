@@ -3246,6 +3246,50 @@ fn sync_in_own_copy(m: &Mac, folder: &std::path::Path, before: &Files, cycles: u
 const RECONNECT_ORDERS: [&str; 6] = ["aabbcc", "aaccbb", "bbaacc", "bbccaa", "ccaabb", "ccbbaa"];
 
 #[test]
+fn only_a_newer_pin_waits_for_a_removed_folder_and_only_until_the_deadline() {
+    let m = mac("pc-wait");
+    let profile = default_profile();
+    open_win(&m.store, &profile, Some(OTHER));
+    let key = format!("{PIN_TAB}page");
+    let pin = json!({"u": CHANGED, "g": "gone", "pos": "a0"});
+    let mut scope = scope_of(&[
+        (key.clone(), pin.clone()),
+        (format!("{PIN_GROUP}gone"), Value::Null),
+        (format!("{PIN_HOME}page"), json!(MAIL)),
+    ]);
+    scope.base.insert(key.clone(), pin.to_string());
+    let changed = IndexSet::from([key.clone()]);
+    let left = super::removed_pins::LeftOver::default();
+    let held = super::told_pages::HeldPages::default();
+    for stamp in 1..=3 {
+        scope.records.get_mut(&key).unwrap().h = format!("{stamp:013}-0000-other");
+        let records = ApplyRecords::new(&scope, 10, 5, true, &|| false);
+        let after = pinned_state(
+            &m.store.snapshot(),
+            &profile,
+            &scope.visible("pin"),
+            &changed,
+            &records,
+            (&left, &held),
+        )
+        .unwrap()
+        .state;
+        assert_eq!(after.tabs[&TabId::new("page")].pin_home(), MAIL);
+        for now in [14, 15, 16] {
+            let values = super::extract::pinned_values(
+                &after,
+                &profile,
+                &|k| records.base(k),
+                &Default::default(),
+                now,
+            );
+            let expected = (stamp > 2 && now < 15).then_some("gone");
+            assert_eq!(values[&key]["g"].as_str(), expected, "{stamp}, {now}");
+        }
+    }
+}
+
+#[test]
 fn a_returning_pin_keeps_its_subfolder_when_the_outer_folder_survives() {
     for order in RECONNECT_ORDERS {
         let (macs, folder) = three_with_a_folder(false, false);

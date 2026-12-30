@@ -53,8 +53,12 @@ test("CLI builds cover all native targets without compiling the desktop", () => 
   assert.deepEqual(lanes(files), []);
 });
 
-test("cargo-deny runs for every manifest, the lockfile and its own files, and for nothing else", () => {
-  for (const file of ["Cargo.lock", "Cargo.toml", "crates/ui/Cargo.toml", "third_party/gpui/gpui/Cargo.toml", ".config/deny.toml", ".github/actions/cargo-deny/action.yml"]) {
+test("cargo-deny covers dependency inputs and its own workflows, including on drafts", () => {
+  for (const file of [
+    "Cargo.lock", "Cargo.toml", "crates/ui/Cargo.toml", "third_party/gpui/gpui/Cargo.toml", ".config/deny.toml",
+    ".github/actions/cargo-deny/action.yml", ".github/workflows/ci.yml", ".github/workflows/maintenance.yml", "scripts/ci/plan.mjs",
+    ".cargo/config", ".cargo/config.toml", "rust-toolchain.toml",
+  ]) {
     assert.equal(plan([file]).deny, true, file);
     assert.equal(plan([file], { draft: true }).deny, true, file);
   }

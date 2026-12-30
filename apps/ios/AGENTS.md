@@ -80,7 +80,8 @@ Rust and packaging
   `--force` rebuilds, `--device-only` skips the simulator slice, and `--check` builds nothing and fails when the
   framework is stale.
 - `.github/workflows/ci.yml`: fmt, clippy and tests on Linux in `checks`, and a checksum-pinned cargo-deny in `deny`
-  when a manifest or `Cargo.lock` changes.
+  when a manifest, the workspace lockfile, the Rust toolchain, Cargo configuration or the check itself changes.
+  `.github/workflows/maintenance.yml` also checks workspace advisories daily.
 - `.github/workflows/_mobile.yml`: the xcframework build and the `ArdiaMobileCore` simulator tests on macOS.
 
 ## Build and test

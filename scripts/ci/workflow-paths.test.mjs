@@ -245,13 +245,17 @@ test("cargo-deny checks every crate for advisories on dependency changes and onc
   const uses = "./.github/actions/cargo-deny";
   const { steps } = readYaml("../actions/cargo-deny/action.yml").runs;
   const [install, advisories, ...rest] = steps;
+  assert.match(install.env.DENY_SHA256, /^[a-f0-9]{64}$/);
   assert.match(install.run, /--retry 5 --retry-all-errors --max-time 60/);
   assert.match(install.run, /sha256sum --check --strict/);
   assert.equal(advisories.if, undefined);
   assert.match(advisories.run, /^cargo deny --locked --workspace --all-features --config \.config\/deny\.toml check advisories$/);
   for (const step of rest) assert.equal(step.if, "inputs.advisories-only != 'true'");
   for (const check of ["sources", "bans licenses"]) assert.ok(rest.some(({ run }) => run.includes("check " + check)), check);
-  for (const step of steps) assert.doesNotMatch(step.run, /\|\| true|continue-on-error/);
+  for (const step of steps) {
+    assert.equal(step["continue-on-error"], undefined);
+    assert.doesNotMatch(step.run, /\|\| true/);
+  }
   assert.ok(existsSync(path(".config/deny.toml")));
 
   const { deny } = ci.jobs;
@@ -260,6 +264,7 @@ test("cargo-deny checks every crate for advisories on dependency changes and onc
   assert.deepEqual(deny.steps.at(-1), { uses });
 
   const daily = workflows.maintenance.jobs.advisories;
+  for (const job of [deny, daily]) assert.equal(job["continue-on-error"], undefined);
   assert.deepEqual(daily.steps.at(-1), { uses, with: { "advisories-only": "true" } });
   const crons = workflows.maintenance.on.schedule.map(({ cron }) => cron).filter((cron) => daily.if.includes(cron));
   assert.equal(crons.length, 1);

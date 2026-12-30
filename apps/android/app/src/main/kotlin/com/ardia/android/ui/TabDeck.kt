@@ -724,7 +724,7 @@ private fun GridTile(
                         IncognitoMark(12.dp, scheme.onSurface, glances = true)
                     }
                 } else {
-                    Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate)
+                    Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate, tabId = tab.id)
                 }
                 Text(title, modifier = Modifier.weight(1f), style = MaterialType.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -936,7 +936,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
                     IncognitoMark(12.dp, scheme.onSurface, glances = true)
                 }
             } else {
-                Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate)
+                Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate, tabId = tab.id)
             }
             Text(
                 title,
@@ -975,7 +975,7 @@ fun TabFace(tab: Tab, title: String, tone: Color?, glances: Boolean = false) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
-            if (tab.isPrivate) IncognitoMark(48.dp, scheme.onSurface, glances) else Favicon(tab.faviconUrl, tab.url, 40.dp)
+            if (tab.isPrivate) IncognitoMark(48.dp, scheme.onSurface, glances) else Favicon(tab.faviconUrl, tab.url, 40.dp, tabId = tab.id)
             Text(title, style = MaterialType.titleSmall, color = scheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Text(shownHost(tab.url), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
         }

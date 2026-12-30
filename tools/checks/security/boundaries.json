@@ -1139,6 +1139,21 @@
       "detected": false
     },
     {
+      "id": "native:windows-shell-open",
+      "source": "native",
+      "guard": "Windows sends absolute file paths and validated external links to the desktop Explorer process. Empty targets and embedded NULs are refused. The target is one UTF-16 string with the open verb and no arguments. A failed handoff never retries the handler inside Ardia.",
+      "checks": [
+        "crates/app/src/native_ui/shell.rs#pub fn open_file_path(",
+        "crates/app/src/native_ui/shell/links.rs#fn external_link(",
+        "crates/app/src/native_ui/shell/windows.rs#fn desktop_shell(",
+        "crates/app/src/native_ui/shell/windows.rs#fn shell_open(",
+        "crates/app/src/native_ui/shell/desktop_tests.rs#fn a_windows_download_hands_explorer_one_literal_path_and_returns_its_answer",
+        "crates/app/src/native_ui/shell/desktop_tests.rs#fn a_windows_download_never_opens_a_truncated_filename",
+        "tools/checks/invariants/windows-shell-open.mjs"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:desktop-relaunch",
       "source": "native",
       "guard": "Only a committed restart or update can start a waiter. The running executable selects an absolute app bundle, Linux executable or package launcher, or Windows executable. APPIMAGE must name an executable and APPDIR must match the running package. The Unix waiter receives separate arguments and waits for pipe closure. Windows waits on an inherited process handle and reads literal paths from its environment. Explicit data folders stay explicit and default profiles keep their native layout. Restart forwards only effective IPC suppression, safe mode and the explicit engine selector as literal arguments.",
@@ -3930,6 +3945,19 @@
       "detected": false
     },
     {
+      "id": "programmable-plugin:windows-program-launchers",
+      "source": "plugin",
+      "guard": "A Windows program publishes in the checked account bin folder. Only a companion matching its recorded digest is managed. The native launcher requires the exact batch template, a plain version and an executable path under Programs or ProgramsV3, and passes arguments directly to the executable. Confined instances never change the account PATH. The registry transaction records which entry Ardia added and withdrawal leaves manual entries alone.",
+      "checks": [
+        "crates/app/src/plugins/programs/os/account.rs#fn edit(",
+        "crates/app/src/plugins/programs/os/account.rs#places.confined.is_some()",
+        "crates/app/src/plugins/programs/os/companion.rs#fn matches(",
+        "crates/app/src/plugins/programs/os/dispatch.rs#cmd::is_version",
+        "crates/app/src/plugins/programs/tests.rs#windows_native_launcher_preserves_arguments_and_follows_the_active_copy"
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:programs-module",
       "source": "plugin",
       "guard": "ardia/programs is only handed to a plugin that declares capabilities.programs and at least one program, and its status and relink calls take no arguments: both act on ctx.id, the calling plugin's own id, so a plugin can only read or relink the programs its own approved manifest declared, and relink is refused once the plugin is off",
@@ -4344,6 +4372,18 @@
         "crates/mobile-store/src/legacy.rs#pub const EXPO_SCHEMA_VERSION",
         "crates/mobile-store/src/legacy/read.rs#fn decode_state(",
         "crates/mobile-store/tests/integration/store.rs#fn a_corrupt_or_newer_or_missing_expo_database_is_left_alone("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:customSiteSearches",
+      "source": "phone-legacy",
+      "guard": "Imported site searches must fit a 256 KiB array. Only the first 100 readable searches with distinct IDs and shortcuts and valid HTTP(S) templates can become active. Configured engines keep their shortcuts. Editing the list preserves unreadable entries.",
+      "checks": [
+        "crates/browsing/src/settings/site_searches.rs#pub fn read(",
+        "crates/omnibox/src/site_search.rs#pub fn readable_site_searches",
+        "crates/mobile-store/tests/integration/sites.rs#fn an_unreadable_site_search_hides_only_itself_and_survives_every_save(",
+        "crates/mobile/src/browsing_tests.rs#fn recovered_site_searches_leave_configured_engine_shortcuts_alone("
       ],
       "detected": false
     },

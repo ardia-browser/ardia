@@ -216,11 +216,13 @@ test("a Windows window the app dropped reports no hover, exit, popup input or hi
 
 test("every app update asks again for a frame a window still owes, so scrolls and pinches wake a window whose request was lost (#12020)", () => {
   const app = "third_party/gpui/gpui/src/app.rs";
-  const flush = rustFns(withoutComments(read(app))).find((fn) => fn.name === "flush_effects")?.body ?? "";
+  const fns = rustFns(withoutComments(read(app)));
+  const body = (name) => fns.find((fn) => fn.name === name)?.body ?? "";
+  assert.match(body("flush_effects"), /\.run_effects\(\);/, `${app}: flush_effects runs run_effects`);
   assert.match(
-    flush,
+    body("run_effects"),
     /if window\.invalidator\.is_dirty\(\)\s*\|\| window\.needs_present\.get\(\)\s*\|\| !window\.next_frame_callbacks\.borrow\(\)\.is_empty\(\)\s*\{\s*window\.platform_window\.schedule_frame\(\);/,
-    `${app}: flush_effects schedules a frame for every window that is dirty, holds an unshown frame or has next-frame callbacks`,
+    `${app}: run_effects schedules a frame for every window that is dirty, holds an unshown frame or has next-frame callbacks`,
   );
 });
 
@@ -705,6 +707,7 @@ test("engine callbacks never give up on a busy bridge: no try_lock, and the read
   const deferring = tryLocks.find(({ key }) => key === `${app}/policy.rs:escape_closes_little_ardia`).body;
   assert.match(deferring, /let Some\(bridge\) = self\.bridge\.try_lock\(\) else \{\s*self\.post\(/, "a busy bridge must defer Little Ardia's Escape to the pump, never drop or block on it");
   assert.match(deferring, /little_ardia_ask_waits\(&bridge, /, "Little Ardia's Escape reads the ask from the guard its probe holds, so nothing between the probe and the read can block it");
+  assert.match(deferring, /\} else \{[^}]*crate::bridge_busy::little_ardia_escape_skipped\(&window, /, "an Escape taken on a busy bridge that then does nothing must be counted and logged as 'engine callback skipped: bridge busy'");
   const askWaits = block(policy, /(fn little_ardia_ask_waits\([\s\S]*?\n\}\n)/, "little_ardia_ask_waits");
   for (const body of [deferring.replace(/self\.post\(move \|coordinator\| \{[\s\S]*?\n            \}\);/, ""), askWaits]) {
     assert.doesNotMatch(body, /\.lock\(\)|prompt_waits_on_screen|site_page\(/, "the Escape callback takes no blocking bridge read; only the job it posts to the pump may");
@@ -5555,10 +5558,18 @@ test("a Windows launcher update checks and writes the same file inside one trans
   const publish = rustFns(code).filter(({ name }) => name === "replace_launcher");
   assert.ok(publish.some(({ body }) => /\breplace_checked\s*\(/.test(body)));
   const checked = functionBody(code, "replace_checked");
-  assert.match(checked, /file\.read_exact\b[\s\S]*\brewrite\s*\([^)]*\bis_expected\b/);
-  const rewrite = functionBody(maskLiterals(production(read(`${app}/plugins/os_fs/windows/in_place.rs`))), "rewrite");
-  assert.match(rewrite, /CreateFileTransactedW\b[\s\S]*is_expected\(&mut file\)[\s\S]*file\.write_all\b[\s\S]*functions\.commit\)\s*\(/);
-  for (const body of [checked, rewrite]) assert.doesNotMatch(body, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
+  assert.match(functionBody(code, "file_matches"), /file\.read_exact\b[\s\S]*actual == expected/);
+  assert.match(checked, /file_matches\(file, expected\)[\s\S]*\brewrite\s*\([^)]*\bis_expected\b/);
+  const io = maskLiterals(production(read(`${app}/plugins/os_fs/windows/in_place.rs`)));
+  const rewrite = functionBody(io, "rewrite");
+  const stage = functionBody(io, "stage_rewrite");
+  const commit = functionBody(io, "transaction");
+  assert.match(rewrite, /transaction\(\|tx\|[\s\S]*!stage_rewrite\(tx, folder, name, replacement, is_expected\)\?/);
+  assert.match(stage, /CreateFileTransactedW\b[\s\S]*transaction\.0\.as_raw_handle\(\)[\s\S]*is_expected\(&mut file\)[\s\S]*file\.write_all\b/);
+  assert.match(commit, /!stage\(&transaction\)\?\s*\{\s*return Ok\(false\);[\s\S]*functions\.commit\)\(transaction\.0\.as_raw_handle\(\)/);
+  for (const body of [checked, rewrite, stage, commit]) assert.doesNotMatch(body, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
+  const companion = maskLiterals(production(read(`${app}/plugins/programs/os/companion.rs`)));
+  assert.match(functionBody(companion, "publish"), /transaction\(\|tx\|[\s\S]*!stage_rewrite\(tx, folder, &receipt,[\s\S]*stage_rewrite\(tx, folder, &file, IMAGE,/);
 });
 
 test("Unix pointer creation is exclusive and rollback verifies the displaced link before cleanup", () => {

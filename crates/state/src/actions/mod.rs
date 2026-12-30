@@ -456,26 +456,24 @@ impl<'a> Tx<'a> {
             .collect();
         for window in touched {
             let w = self.s.windows[&window].clone();
-            if w.active_tab().is_some_and(|t| {
-                self.s
-                    .tabs
-                    .get(t)
-                    .is_some_and(|t| t.window_id == window && t.profile_id == w.profile_id)
-            }) {
+            if let Some(active) = w.active_tab()
+                && let Some(tab) = self.s.tabs.get(active)
+                && tab.window_id == window
+                && tab.profile_id == w.profile_id
+            {
+                if tab.page.is_asleep() {
+                    self.activate_in_place(active);
+                }
                 continue;
             }
-            let shown = w
-                .tab_ids
-                .iter()
-                .find(|t| {
-                    self.s
-                        .tabs
-                        .get(*t)
-                        .is_some_and(|t| t.profile_id == w.profile_id)
-                })
-                .cloned();
+            let shown = w.tab_ids.iter().find(|t| {
+                self.s
+                    .tabs
+                    .get(*t)
+                    .is_some_and(|t| t.profile_id == w.profile_id)
+            });
             match shown {
-                Some(tab) => self.activate(&tab),
+                Some(tab) => self.activate(tab),
                 None if w.tab_ids.is_empty() => {
                     self.close_window(&window, false);
                 }
@@ -1073,8 +1071,7 @@ impl BrowserState {
         self
     }
 
-    pub(crate) fn settled_at_load(mut self, now: Millis) -> BrowserState {
-        let empty = BrowserState::default();
+    pub(crate) fn settled_at_load(mut self, now: Millis, leave_tabs_unloaded: bool) -> Self {
         let ids = IdGen::with_launch(format!("{}s", crate::ids::to_base36(now.max(0) as u64)));
         let active_windows: Vec<(WindowId, ProfileId)> = self
             .window_order
@@ -1090,9 +1087,10 @@ impl BrowserState {
             }
         }
         tx.window_restore = Some(WindowRestore::Session);
-        tx.settle_pins_at_load(&empty);
+        tx.settle_pins_at_load(&BrowserState::default());
         match tx.s.settings.on_launch() {
             OnLaunch::KeepTabsUnloaded => tx.show_fresh_tabs_at_load(),
+            OnLaunch::KeepWindowsAndTabs if leave_tabs_unloaded => tx.show_fresh_tabs_at_load(),
             OnLaunch::KeepWindowsAndTabs | OnLaunch::StartFresh => tx.activate_shown_at_load(),
         }
         self.refresh_frozen_count();

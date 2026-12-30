@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn narrow_tiled_captions_clear_navigation_at_every_card_width() {
         use crate::window::caption_buttons::{
-            CORNER_GAP, corner_controls_in, corner_first, draw_as,
+            CORNER_GAP, corner_controls_in, corner_first, corner_room, draw_as, panel_corner_room,
         };
         use crate::window::layout::{LayoutInput, chrome_layout};
         use state::model::EffectiveLayout;
@@ -155,6 +155,10 @@ mod tests {
                         layout.reserve_caption_row(compact, toggle);
                         let count =
                             corner_controls_in(&layout, platform, false, layout.window_frame).len();
+                        assert_eq!(panel_corner_room(&layout, platform), corner_room(count));
+                        if layout.caption_row > 0.0 {
+                            assert_eq!(toolbar_corner_room(&layout, platform, layout.card.w), 0.0);
+                        }
                         if count == 0 {
                             assert_eq!(layout.toolbar, row.height);
                             continue;

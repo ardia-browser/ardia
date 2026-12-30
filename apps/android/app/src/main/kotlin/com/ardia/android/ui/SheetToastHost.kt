@@ -42,13 +42,13 @@ internal fun SheetToastHost() {
             if (center.sheetOwner === owner) center.sheetOwner = null
         }
     }
-    val toast = center.current ?: return
-    val generation = center.generation
+    val visibility = rememberToastVisibility(center)
+    if (visibility.isIdle && !visibility.currentState && !visibility.targetState) return
     val density = LocalDensity.current
     val bottom = maxOf(WindowInsets.navigationBars.getBottom(density), WindowInsets.ime.getBottom(density))
     val inset = bottom + with(density) { ToastTokens.barGap.roundToPx() }
     Popup(popupPositionProvider = remember(inset) { SheetToastPosition(inset) }) {
-        HostedToast(center, toast, generation, Modifier.widthIn(max = 640.dp))
+        AnimatedToast(center, visibility, placeAtTop = false, modifier = Modifier.widthIn(max = 640.dp))
     }
 }
 

@@ -2,6 +2,7 @@ package com.ardia.android.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -346,7 +347,6 @@ fun ArdiaToastHost(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val reduceMotion = LocalReduceMotion.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused || center.sheetOwner != null
     val imeBottomPx = WindowInsets.ime.getBottom(density)
@@ -356,13 +356,7 @@ fun ArdiaToastHost(
     val statusTopDp = with(density) { statusTopPx.toDp() }
     val navBottomDp = with(density) { navBottomPx.toDp() }
     var keyboardWasUpOnArrival by remember { mutableStateOf(false) }
-    var displayed by remember { mutableStateOf<Pair<ArdiaToast, Int>?>(null) }
-
-    val current = center.current
-    val generation = center.generation
-    if (current != null) displayed = current to generation
-
-    LaunchedEffect(generation) {
+    LaunchedEffect(center.generation) {
         keyboardWasUpOnArrival = keyboardHeightDp > 0.dp
     }
 
@@ -399,6 +393,42 @@ fun ArdiaToastHost(
         navBottomDp + bottomAnchor
     }
 
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = if (placeAtTop) Alignment.TopCenter else Alignment.BottomCenter,
+    ) {
+        AnimatedToast(
+            center = center,
+            visibility = rememberToastVisibility(center),
+            placeAtTop = placeAtTop,
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .padding(horizontal = Bar.edge)
+                .padding(
+                    top = if (placeAtTop) statusTopDp + ToastTokens.keyboardTopGap else 0.dp,
+                    bottom = if (placeAtTop) 0.dp else bottomPadding,
+                ),
+        )
+    }
+}
+
+@Composable
+internal fun rememberToastVisibility(center: ToastCenter): MutableTransitionState<Boolean> =
+    remember(center) { MutableTransitionState(false) }.apply { targetState = center.current != null }
+
+@Composable
+internal fun AnimatedToast(
+    center: ToastCenter,
+    visibility: MutableTransitionState<Boolean>,
+    placeAtTop: Boolean,
+    modifier: Modifier,
+) {
+    val density = LocalDensity.current
+    val reduceMotion = LocalReduceMotion.current
+    var displayed by remember(center) { mutableStateOf<Pair<ArdiaToast, Int>?>(null) }
+    val current = center.current
+    if (current != null) displayed = current to center.generation
     val enterOffsetPx = with(density) { ToastTokens.enterOffset.toPx().roundToInt() }
     val exitDropPx = with(density) { ToastTokens.exitDrop.toPx().roundToInt() }
     val enterTransition = if (reduceMotion) {
@@ -419,28 +449,13 @@ fun ArdiaToastHost(
             fadeOut(tween(140, easing = SwiftEasing.easeOut))
     }
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = if (placeAtTop) Alignment.TopCenter else Alignment.BottomCenter,
+    AnimatedVisibility(
+        visibleState = visibility,
+        enter = enterTransition,
+        exit = exitTransition,
+        modifier = modifier,
     ) {
-        AnimatedVisibility(
-            visible = current != null,
-            enter = enterTransition,
-            exit = exitTransition,
-            modifier = Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxWidth()
-                .padding(horizontal = Bar.edge)
-                .padding(
-                    top = if (placeAtTop) statusTopDp + ToastTokens.keyboardTopGap else 0.dp,
-                    bottom = if (placeAtTop) 0.dp else bottomPadding,
-                ),
-        ) {
-            val shown = if (current != null) current to generation else displayed
-            if (shown != null) {
-                HostedToast(center, shown.first, shown.second)
-            }
-        }
+        displayed?.let { (toast, generation) -> HostedToast(center, toast, generation) }
     }
 }
 

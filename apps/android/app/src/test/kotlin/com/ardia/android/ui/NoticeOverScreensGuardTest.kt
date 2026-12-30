@@ -28,4 +28,14 @@ class NoticeOverScreensGuardTest {
             assertTrue(sheet.substringAfter(") {").trimStart().startsWith("SheetToastHost()"))
         }
     }
+
+    @Test
+    fun sheetKeepsThePopupUntilTheSharedToastExitFinishes() {
+        val ui = File("src/main/kotlin/com/ardia/android/ui")
+        val sheet = ui.resolve("SheetToastHost.kt").readText().substringBefore("fun HostedToast(")
+        assertTrue("center.current ?: return" !in sheet)
+        assertTrue("visibility.isIdle && !visibility.currentState && !visibility.targetState" in sheet.substringBefore("Popup("))
+        assertTrue("AnimatedToast(center, visibility" in sheet.substringAfter("Popup(", ""))
+        assertTrue("visibility = rememberToastVisibility(center)" in ui.resolve("ArdiaToast.kt").readText())
+    }
 }

@@ -2846,6 +2846,10 @@ fn merge_back(doc: &mut SyncDoc, mut meta: SyncDoc) {
     if let Some(closes) = doc.extra.get("tabCloses").cloned() {
         meta.extra.insert("tabCloses".into(), closes);
     }
+    if let Some(removals) = doc.extra.get(adapters::bookmarks::REMOVALS).cloned() {
+        meta.extra
+            .insert(adapters::bookmarks::REMOVALS.into(), removals);
+    }
     *doc = meta;
 }
 

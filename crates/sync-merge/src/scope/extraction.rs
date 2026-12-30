@@ -13,6 +13,7 @@ impl Extraction {
             published: None,
             json: None,
             only_remove: None,
+            restore: Vec::new(),
             replaced: None,
         }
     }

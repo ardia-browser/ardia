@@ -783,6 +783,12 @@ impl BrowserWindowView {
             self.host.finish_pin_switch(&window_id);
             self.sync_store(window, cx);
         }
+        if command == Command::TabSwitcher
+            && !crate::sidebar::tab_switcher::is_open(window_id.as_str())
+            && !Arc::ptr_eq(&self.state.windows, &self.host.store().snapshot().windows)
+        {
+            self.on_store(state::Topics::ALL, window, cx);
+        }
         let active = self.command_page(command);
         let tab = active.as_ref().map(|t| t.id.clone());
         let send = |this: &mut Self, msg: Msg, window: &mut Window, cx: &mut Context<Self>| {

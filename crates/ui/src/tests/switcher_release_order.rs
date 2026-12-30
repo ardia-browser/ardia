@@ -1,6 +1,7 @@
 use gpui::TestAppContext;
 
 use super::support::Browser;
+use crate::UiHost;
 use crate::sidebar::tab_switcher;
 
 fn browser_with_tabs(cx: &mut TestAppContext) -> Browser {
@@ -62,6 +63,48 @@ fn slot(browser: &Browser) -> usize {
         .iter()
         .position(|tab| tab.id == active)
         .expect("the active tab is in the strip")
+}
+
+#[gpui::test]
+fn ctrl_tab_includes_a_background_link_before_the_window_receives_the_store_batch(
+    cx: &mut TestAppContext,
+) {
+    for platform in state::platform::Platform::ALL {
+        for held in [false, true] {
+            let browser = Browser::open_on(cx, platform);
+            let source = browser.new_tab(cx, "https://source.example/");
+            browser.host.hold_switcher_keys(held);
+            let link = browser.update(cx, |view, window, cx| {
+                let link = browser
+                    .host
+                    .store()
+                    .dispatch(state::Action::NewTab {
+                        window: browser.window.clone(),
+                        tab: state::NewTab {
+                            url: Some("https://link.example/".into()),
+                            opener: Some(source.clone()),
+                            background: true,
+                            by_page: true,
+                            ..Default::default()
+                        },
+                    })
+                    .expect("a background link")
+                    .tab
+                    .expect("the linked tab");
+                assert_eq!(browser.active(), source);
+                assert!(view.state.tab(link.as_str()).is_none());
+                view.sync_store(window, cx);
+                view.run_command(state::ctrl_tab_keys::SWITCHER_FORWARD, window, cx);
+                link
+            });
+            assert_eq!(is_open(&browser), held);
+            if held {
+                let_go(&browser, cx);
+            }
+            assert_eq!(browser.active(), link, "{platform:?}, held={held}");
+            browser.remove_window(cx);
+        }
+    }
 }
 
 #[gpui::test]

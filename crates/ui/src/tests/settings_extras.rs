@@ -809,14 +809,20 @@ fn a_removal_problem_stays_on_the_page_when_another_copy_remains(cx: &mut TestAp
     click(cx, handle.into(), "plugin:demo");
     let finish = host.hold_plugin_removal();
     send(cx, handle, "settings:extras:remove:demo");
+    let (tell, left) = futures::channel::oneshot::channel();
     finish
         .send(PluginRemoval {
             removed: true,
             reason: Some("Its approval is still there.".into()),
-            secrets: None,
+            secrets: Some(SecretsLeft {
+                meanwhile: "They may still be there.".into(),
+                left,
+            }),
         })
         .unwrap();
     cx.run_until_parked();
+    assert!(shown(cx, handle.into(), "plugin-removal-note"));
+    answer_secrets(cx, tell, None);
     assert!(shown(cx, handle.into(), "plugin-removal-note"));
 }
 

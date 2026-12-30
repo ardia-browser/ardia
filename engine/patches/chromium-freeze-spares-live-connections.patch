@@ -77,17 +77,19 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
      if (is_periodic_unfreezing_active &&
          page_freezing_state.IsInUnfreezePeriod(now)) {
        is_in_periodic_unfreeze = true;
-@@ -501,7 +542,9 @@ void FreezingPolicy::UpdateFrozenState(
+@@ -501,8 +542,10 @@ void FreezingPolicy::UpdateFrozenState(
    } else if (is_freezing_enabled_by_user_ &&
               can_freeze_per_type_tracker.CanFreeze(
                   FreezingType::kInfiniteTabs) &&
 -             !is_in_periodic_unfreeze &&
 +             !is_in_periodic_unfreeze && !has_live_connection &&
-+             std::ranges::none_of(connected_pages,
-+                                  ArdiaPageHasUnmutedAudioPlayback) &&
               infinite_tab_freezing_status_ !=
-                  InfiniteTabFreezingStatus::kInactive) {
+-                 InfiniteTabFreezingStatus::kInactive) {
++                 InfiniteTabFreezingStatus::kInactive &&
++             std::ranges::none_of(connected_pages,
++                                  ArdiaPageHasUnmutedAudioPlayback)) {
      should_be_frozen = true;
+   }
 --- a/content/browser/BUILD.gn
 +++ b/content/browser/BUILD.gn
 @@ -1634,6 +1634,7 @@ source_set("browser") {

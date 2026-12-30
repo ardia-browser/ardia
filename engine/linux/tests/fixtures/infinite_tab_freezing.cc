@@ -42,8 +42,12 @@ struct WebContents {
 
 struct MediaSession {
   media_session::mojom::MediaSessionInfo* info;
+  int reads = 0;
   static MediaSession* GetIfExists(WebContents* tab) { return tab->session; }
-  auto* GetMediaSessionInfoSync() const { return info; }
+  auto* GetMediaSessionInfoSync() {
+    ++reads;
+    return info;
+  }
 };
 }
 
@@ -56,8 +60,12 @@ struct PageNode {
 
 #include "page.inc"
 
+enum class InfiniteTabFreezingStatus { kInactive, kActiveWithPeriodicUnfreezing };
+
 bool CanFreeze(const std::array<const PageNode*, 2>& connected_pages,
-               bool is_in_periodic_unfreeze = false) {
+               bool is_in_periodic_unfreeze = false,
+               InfiniteTabFreezingStatus infinite_tab_freezing_status_ =
+                   InfiniteTabFreezingStatus::kActiveWithPeriodicUnfreezing) {
   bool has_live_connection = false;
   for (const PageNode* visited_page : connected_pages) {
     has_live_connection =
@@ -78,6 +86,9 @@ int main() {
   PageNode page{&tab}, other{&sibling}, gone{nullptr};
   info.audio_video_states = {{Tracks::kAudioOnly}};
   assert(!CanFreeze({&other, &page}));
+  session.reads = 0;
+  assert(!CanFreeze({&page, &other}, false, InfiniteTabFreezingStatus::kInactive));
+  assert(session.reads == 0);
   info.playback_state = Playback::kPaused;
   assert(CanFreeze({&other, &page}));
   for (auto state : {State::kActive, State::kDucking, State::kInactive,

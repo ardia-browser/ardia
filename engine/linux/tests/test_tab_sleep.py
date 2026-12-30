@@ -142,7 +142,8 @@ class TabSleepTests(unittest.TestCase):
         policy = patch.split('--- a/content/browser/BUILD.gn')[0]
         added = '\n'.join(line[1:] for line in policy.splitlines() if line.startswith('+'))
         helpers = added[added.index('bool ArdiaPage'):added.index('  bool has_live_connection')]
-        condition = added[added.index('!is_in_periodic_unfreeze'):].removesuffix(' &&')
+        decision = '\n'.join(line[1:] for line in policy.splitlines() if line.startswith((' ', '+')))
+        condition = decision.split('FreezingType::kInfiniteTabs) &&', 1)[1].split(') {', 1)[0]
         with tempfile.TemporaryDirectory(prefix='ardia-freeze-') as directory:
             include = pathlib.Path(directory)
             weak = 'base/memory/weak_ptr.h'

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use state::BrowserState;
 use state::store::now_ms;
 use state::sync::SyncDoc;
 use state::sync_engine::scope::TransportError;
+use state::{BrowserState, ProfileId};
 use sync_protocol::spaces::SPACES_SCOPE;
 
 use crate::adapters::{self, CycleView};
@@ -11,6 +11,10 @@ use crate::sync_folder::SyncFolder;
 use crate::{Inner, SyncEngine};
 
 impl SyncEngine {
+    pub fn was_synced(&self, profile: &ProfileId) -> bool {
+        adapters::spaces::was_synced(&self.doc.lock(), profile)
+    }
+
     pub(crate) fn copied_from_elsewhere(&self) -> bool {
         let inner = self.inner.lock();
         let doc = inner.doc.lock();

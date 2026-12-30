@@ -103,6 +103,11 @@ pub fn computer_id(doc: &SyncDoc) -> String {
     Ledger::of(doc).id
 }
 
+pub fn was_synced(doc: &SyncDoc, profile: &ProfileId) -> bool {
+    let id = profile.as_str();
+    doc.profiles.contains_key(id) || Ledger::of(doc).has.contains_key(id)
+}
+
 pub fn copied_from_elsewhere(doc: &SyncDoc, machine: &Option<String>) -> bool {
     let made_on = Ledger::of(doc).machine;
     made_on.is_some() && machine.is_some() && made_on != *machine

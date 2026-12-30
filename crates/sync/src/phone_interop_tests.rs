@@ -472,10 +472,13 @@ fn a_mac_that_stopped_syncing_with_the_space_still_counts_until_it_deletes_it() 
     for renamed in [false, true] {
         let mut home = household();
         home.laptop.engine.stop(false);
+        let on_laptop = named(&home.laptop, "Work");
+        assert!(home.laptop.engine.published().profiles.is_empty());
+        assert!(home.laptop.engine.was_synced(&on_laptop));
+        assert!(!home.laptop.engine.was_synced(&ProfileId::new("never")));
         settle(&[&home.desk]);
         home.delete_on(&home.desk);
         home.keeps_everything();
-        let on_laptop = named(&home.laptop, "Work");
         let rename = |name: &str| {
             home.laptop
                 .store

@@ -121,7 +121,8 @@ with their data, and the other computers it knows.
   again at the next launch and says so then. When the data stays on the computer (it is shared, or
   in Chromium's `Default` folder), the Space stays in `h`. While a computer is joining, `h` is left out.
 - **What the person is told.** The delete question on a computer says that the history goes from synced phones too, for a
-  profile that was synced and whose data is deleted with it (`crates/ui/src/settings/delete_profile.rs`).
+  profile that was ever synced and whose data is deleted with it, also while sync is off: joining the same setup again
+  tells phones then (`crates/ui/src/settings/delete_profile.rs`).
 - **Only in its own setup.** A computer remembers which sync setup each Space was synced in, and tells its deletion only there.
   Another setup, made with a new recovery phrase or joined later, may not know every computer that still has the Space.
   Going back to the first setup tells it again.

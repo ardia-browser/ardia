@@ -207,7 +207,7 @@ pub fn placement(bounds: WindowBounds) -> Option<(Frame, bool)> {
         bounds.size.width.into(),
         bounds.size.height.into(),
     );
-    Some((frame, maximized))
+    frame.is_valid().then_some((frame, maximized))
 }
 
 fn observed_placement(
@@ -569,6 +569,37 @@ mod tests {
                     x11
                 );
             });
+        }
+    }
+
+    #[gpui::test]
+    fn an_empty_report_cannot_displace_a_queued_restore_frame(cx: &mut TestAppContext) {
+        let browser = crate::tests::support::Browser::open(cx);
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        let empty = Bounds::new(bounds().origin, size(px(0.), px(700.)));
+        for x11 in [false, true] {
+            for valid in [
+                WindowBounds::Windowed(bounds()),
+                WindowBounds::Maximized(bounds()),
+            ] {
+                let last = Cell::new(None);
+                assert!(note_change(&host, &browser.window, &last, valid, x11));
+                for bad in [
+                    WindowBounds::Windowed(empty),
+                    WindowBounds::Maximized(empty),
+                    WindowBounds::Fullscreen(empty),
+                ] {
+                    assert!(!note_change(&host, &browser.window, &last, bad, x11));
+                    assert_eq!(last.get(), placement(valid));
+                }
+                assert!(flush(&browser.window));
+                let state = browser.state();
+                let saved = &state.windows[&browser.window];
+                assert_eq!(
+                    saved.frame.map(|frame| (frame, saved.maximized)),
+                    placement(valid)
+                );
+            }
         }
     }
 

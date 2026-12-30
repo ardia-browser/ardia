@@ -1,6 +1,6 @@
-# Out-of-process engine: `ardia-shell` and `ardia-engine` as two processes
+# Out-of-process engine: `shell` and `engine` as two processes
 
-Status: RFC, phase 1 landed (`crates/ardia-engine-ipc`), phase 2 in progress (the engine serves a shell with
+Status: RFC, phase 1 landed (`crates/engine-ipc`), phase 2 in progress (the engine serves a shell with
 `--ardia-out-of-process-engine`; the shell side is not wired yet). Issue: #12430. Ardia 2.0 points #1, #2, #30, #31.
 
 ## Why
@@ -35,7 +35,7 @@ iPhone and Android apps (they already keep UI and WebKit/WebView in their own OS
 ## Process topology
 
 ```
-ardia (shell process, Rust, GPUI)                   ardia-engine (Chromium browser process, headless)
+ardia (shell process, Rust, GPUI)                   engine (Chromium browser process, headless)
  ├─ UI thread: GPUI, EngineClient                     ├─ UI thread: Chromium, engine endpoint
  ├─ supervisor thread: Supervisor state machine       ├─ IO thread: frame reader/writer
  ├─ engine writer thread  ── socketpair / pipe ──────▶├─ GPU process, renderers, utilities (Chromium's own)
@@ -64,7 +64,7 @@ The same sequence runs on all three OSes; only the spawn adapter and surface ada
 
 ## Transport
 
-Phase 1 ships the transport in `crates/ardia-engine-ipc`:
+Phase 1 ships the transport in `crates/engine-ipc`:
 
 | OS | Channel | Why |
 |---|---|---|
@@ -114,7 +114,7 @@ Messages (`message.rs`):
 | engine → shell | `Ready`, `HeartbeatAck`, `CommandAck`, `NavigationCommitted`, `Surface` | per kind |
 
 The engine's C++ half of this format is `engine/chromium/src/chrome/browser/ardia/ac_ipc_frame.{h,cc}`, compiled into
-the macOS, Linux and Windows engines. `crates/ardia-engine-ipc/tests/fixtures/wire-v1.tsv` holds the exact bytes of every
+the macOS, Linux and Windows engines. `crates/engine-ipc/tests/fixtures/wire-v1.tsv` holds the exact bytes of every
 message, plus headers and messages both sides must refuse; `wire_fixture.rs` and `test_ipc_frame.py` each check their
 codec against it. A new message adds its row there first.
 
@@ -135,9 +135,12 @@ or `Resize` until its `Close`. It is a bare hidden `WebContents`: it refuses dow
 Chrome's tab helpers yet, so extensions, passwords and permission prompts don't work in it. An address over the frame cap
 is logged and not reported. `Shutdown`, a closed channel, a broken frame, a failed write, a missing epoch or more than
 4 MiB of replies the shell hasn't read quits the engine.
-`engine/ardiacore-linux/tests/out_of_process_engine.py` drives a built engine through all of this in Engine CI.
-`crates/ardia-engine-ipc/tests/real_engine.rs` starts a built engine from the real Rust host; Engine CI runs it on Windows
-for every branch dispatch, so the two ends of the pipes can't drift apart. On Windows the engine needs `ArdiaApp.dll` beside
+`engine/linux/tests/out_of_process_engine.py` drives a built engine through all of this in Engine CI.
+`crates/engine-ipc/tests/real_engine.rs` starts a built engine from the real Rust host; Engine CI runs it on Windows
+for every branch dispatch, so the two ends of the pipes can't drift apart. `GPUI engine smoke` in `gpui.yml` runs it on
+Linux and Windows for pull requests that change either end, against the published engine (on Linux the nearest one), so
+it tests the shell's change and not an engine change that isn't published yet. macOS isn't covered: its published engine
+is a framework with no app around it to start. On Windows the engine needs `ArdiaApp.dll` beside
 it, as every package has: without that file a launch is taken for the WebUI shell before this switch is read. It is never
 loaded in this mode, so the test uses an empty one.
 
@@ -163,7 +166,8 @@ fn current_epoch(&self) -> EngineEpoch;
 There is no `send_and_wait`, no future to block on and no lock. `submit_command` is a `try_send` into a bounded
 queue; a full queue returns `BackpressureError::Full(command)` at once, with the command handed back, and the UI
 decides (coalesce a resize, show a busy state, retry next frame). A command whose encoding can't fit in one frame
-returns `BackpressureError::TooLarge(command)` before it is queued, instead of being dropped on the host's thread. `poll_events` drains at most `budget` events with
+returns `BackpressureError::TooLarge(command)` before it is queued, instead of being dropped on the host's thread. One
+meant for an engine that was already replaced returns `BackpressureError::EngineReplaced(command)`. `poll_events` drains at most `budget` events with
 `try_recv`, lifecycle events (`Started`, `Lost`) first and then engine events. Replies are correlated by `CommandSeq`,
 never awaited.
 
@@ -174,16 +178,19 @@ whose `Started` it hasn't delivered yet, re-checking the lifecycle channel at on
 order themselves, so this hold is what guarantees `Started` reaches the UI before that epoch's `Ready` or any other
 event. An event whose `Started` never arrives is dropped as stale once a newer engine is announced.
 
-The supervisor only takes commands off the client's queue while an engine is `Starting` or `Running`. During a
-restart backoff they stay queued and go to the replacement once it is spawned. A backoff long enough to fill the queue
-makes `submit_command` return `Full` at once, so a command is never accepted and then dropped for lack of an engine.
+Every command is stamped with the epoch it is meant for: the engine whose `Started` the UI last polled, or the next one
+once it has polled that engine's `Lost`. The first engine is meant until then. The supervisor only takes commands off the
+queue while an engine is `Starting` or `Running`, and forwards only those stamped with that engine's epoch. So a command
+queued for an engine that died never reaches its replacement, and one submitted after the UI saw the loss waits out the
+backoff and does. `PollSummary::refused_commands` counts the queued commands refused since the last poll. A backoff long
+enough to fill the queue makes `submit_command` return `Full` at once.
 
 Submitting `Close { tab }` fences that tab's surfaces. The client remembers the close's `CommandSeq` and drops any
 surface for the tab that is still in flight, until the engine acknowledges that seq or a new epoch begins. A frame the
 engine painted before it saw the close can't bring the tab back.
 
 The ast-grep rule `engine-ipc-client-blocking` rejects `recv`, `recv_timeout`, `send`, `lock`, `join`, `wait`,
-`read_exact`, `write_all` and `sleep` anywhere in `crates/ardia-engine-ipc/src/client*`; `engine-ipc-panic-allowance`
+`read_exact`, `write_all` and `sleep` anywhere in `crates/engine-ipc/src/client*`; `engine-ipc-panic-allowance`
 rejects any `allow`/`expect` of `clippy::unwrap_used`, `expect_used` or `panic` in the crate, which denies all three.
 
 Every place that may wait lives on the host's threads. The supervisor never blocks on the command queue; it drains
@@ -228,7 +235,24 @@ drives that host. It repeats the epoch and sequence fence at the compositor, det
 advances, and stays empty for good once closed. A surface the host refuses leaves the one on screen in place.
 `every_four_step_sequence_shows_only_the_newest_surface_of_the_newest_generation` walks every four-step sequence of
 frames, epoch advances and closes against a reference model. A platform without a host answers with an error (#17722
-lists what is left). `crates/ardia-app/src/external_surface.rs` turns a fenced `SurfaceFrame` into GPUI's type.
+lists what is left). `crates/app/src/external_surface.rs` turns a fenced `SurfaceFrame` into GPUI's type.
+
+`crates/app/src/page_surfaces.rs` is the shell's half, one `PageSurfaces` per window. After the engine is polled,
+the window hands `sync` its pages, each hidden or shown at a size:
+
+- A shown page is sized in device pixels at the window's scale, then its newest surface goes into its slot. A new size
+  keeps the old surface up until the engine paints the new one.
+- A hidden page keeps its view and surface, so it is on screen again at once. It isn't sized and takes no new surface.
+- A page with no current surface (its engine was replaced or stopped, or its tab closed) loses the old one at once, also
+  while hidden. `native_view` is then `None`, so the shell can draw its snapshot there.
+- A page that leaves the window loses its view. A window reporting `UnsupportedExternalSurface` is asked once per engine.
+  A transient creation or presentation failure retries the newest showable frame on the window executor, even if the
+  page is idle. The delay doubles from 16 ms to 1024 ms. Hiding the page or retiring the engine cancels the retry.
+  The slot rejects sequences below the newest offered, but only a successful presentation suppresses duplicates.
+- Only a `CAContext` is shown. A Windows handle or DMA-BUF is refused until it is passed into this process: until then
+  its number means nothing here, or names something else.
+
+The app doesn't call `sync` yet, since it doesn't start the engine process.
 
 Two parts of this API are `unsafe`. A host vouches that `native_view` is a live view its platform can attach, in no other
 hierarchy, for as long as the host lives. A caller of `present` or `show` keeps the frame's file descriptor or handle open
@@ -241,8 +265,9 @@ and scale. A new context id adds its layer before the old one leaves, in one tra
 On Wayland the host is `gpui_linux/src/linux/wayland/external_surface.rs`: a `wl_surface` of its own that the native view
 hosting makes a subsurface. It binds `zwp_linux_dmabuf_v1` only when the first surface is made. The format, modifier and
 layout are checked first, since the compositor may end the whole connection over a bad one, and the import uses `create`
-instead of `create_immed`, so a failed import is an event. An import that finishes after its engine was replaced is
-destroyed, and a replaced buffer is destroyed once the compositor releases it.
+instead of `create_immed`, so a failed import is an event. The host retains a duplicate descriptor for the newest
+pending import and retries a rejection with the same backoff while its serial is current. An import that finishes
+after its engine was replaced is destroyed, and a replaced buffer is destroyed once the compositor releases it.
 
 On Windows the host is `gpui_windows/src/external_surface.rs`: a child window with its own DirectComposition device, so it
 never touches the renderer's. The handle has to be a composition surface. A shared texture (`CreateSharedHandle` and
@@ -269,28 +294,30 @@ any live ─Shutdown─▶ Stopping ─Exited or Tick(grace)─▶ Kill ─▶ S
   only while the UI queue is full, so a UI that starts polling drains the backlog at once instead of one event per
   engine heartbeat.
   Events that don't fit in the backlog are dropped and counted, and the supervisor reports the count as
-  `Overflowed { dropped }` on the lifecycle channel, so the UI knows to resync that engine's state. Killing the
-  engine's process group ends its intake with EOF, and teardown sets a cancel flag that ends its delivery even when
-  the UI never polls again.
+  `Overflowed { dropped }` on the lifecycle channel. The intake then puts one `Resynced { acked, pages }` in the event
+  stream before anything else it delivers: the newest acknowledged command and every tab's last committed page. It
+  retries on each engine frame, so a heartbeat is enough. An event after a gap never reaches the UI ahead of it. Killing the
+  engine's process group ends its intake with EOF. Teardown sets a cancel flag and then wakes the delivery, so delivery
+  ends even when the UI never polls again, or when a silent engine survives the kill and keeps its channel open.
 - Backoff doubles from `backoff_base_ms` up to `backoff_max_ms` (shift capped at 16, saturating multiply). After
   `stable_after_ms` of uninterrupted life the consecutive count resets; after `max_consecutive_restarts` crashes in a
   row the supervisor stops in `Failed` and the UI shows the engine error page instead of a restart storm.
 - Epochs never wrap: `EngineEpoch::next` is checked, and exhaustion is `Failed`.
-- Every loss is counted in `usage_counts` when sharing is on (`health.rs`, `crates/ardia-telemetry/src/engine_process.rs`):
+- Every loss is counted in `usage_counts` when sharing is on (`health.rs`, `crates/telemetry/src/engine_process.rs`):
   `engine_process_crashes`, `_hangs`, `_startup_timeouts` or `_spawn_failures` for the cause, and
   `engine_process_restarts` or `_restarts_given_up` for what the supervisor did next. A requested shutdown counts
-  nothing. They are counts only, with no URL, title or free text.
+  nothing. `engine_process_teardown_failures` counts engines whose processes couldn't be confirmed gone. They are counts only, with no URL, title or free text.
 - `Stopped` and `Failed` are terminal: no input spawns again.
 
 The OS adapters (`process/unix.rs`, `process/windows.rs`) make teardown total:
 
 | OS | Teardown | Engine exit | Shell death |
 |---|---|---|---|
-| macOS | the engine is its own process group (`process_group(0)`); `kill(-pgid, SIGKILL)` then `waitpid` | `kqueue` with `EVFILT_PROC` and `NOTE_EXIT` | the engine watches its parent pid the same way from a thread of its own (`end_with_the_parent`) and kills its process group |
+| macOS | the engine is its own process group (`process_group(0)`); `kill(-pgid, SIGKILL)`, `waitpid`, then wait for the group to be empty | `kqueue` with `EVFILT_PROC` and `NOTE_EXIT` | the engine watches its parent pid the same way from a thread of its own (`end_with_the_parent`) and kills its process group |
 | Linux | same process group teardown | `pidfd_open` and `poll` | `PR_SET_PDEATHSIG(SIGKILL)`, set in the child before `exec` (`spawn_ending_with_this_process`) |
-| Windows | `TerminateJobObject` then `WaitForSingleObject` | `WaitForSingleObject` on a duplicate of the process handle | the shell holds the only handle to a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so its death closes the job and kills the tree |
+| Windows | `TerminateJobObject`, then wait for the process and for the job to have no active process | `WaitForSingleObject` on a duplicate of the process handle | the shell holds the only handle to a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so its death closes the job and kills the tree |
 
-The exit watch and the parent-death calls live in `ardia_platform::process`. One thread per engine waits for that engine's exit and unparks the thread that spawned it, so the supervisor learns of a
+The exit watch and the parent-death calls live in `platform::process`. One thread per engine waits for that engine's exit and unparks the thread that spawned it, so the supervisor learns of a
 crash at once and makes no system call per tick. It doesn't reap: the pid stays reserved until teardown has signalled
 the group, so the signal can't reach a process that took the pid over. If the native watch can't be opened (a Linux
 kernel before 5.3 has no `pidfd_open`), the thread blocks in `waitid` with `WNOWAIT` instead, which doesn't reap either.
@@ -299,9 +326,27 @@ Linux sends the parent-death signal when the *thread* that started the engine en
 the supervisor thread itself calls `EngineProcess::spawn` and outlives every engine it starts; never spawn an engine
 from a short-lived thread.
 
-`EngineProcess` reaps its child in `kill_tree` and again in `Drop`, so no engine outlives an `EngineHost`, and no
-zombie survives a restart. The engine also exits on EOF from the shell's channel, which covers a shell crash while
+`kill_tree` succeeds only when the engine is reaped and nothing is left of its tree: no process in the group
+(`kill(-pgid, 0)` gives `ESRCH`), or no active process in the Windows job. It gives up after 5 s with a `TeardownError`.
+The host then starts no replacement until the old tree is gone; each blocked start counts as a failed spawn, so it can
+end in `Failed`. `EngineHost::shutdown` returns the outcome as a `Teardown`, also for an engine that failed on its own. A
+process that moved itself to another process group isn't seen. On Unix a dead descendant that its new parent never
+reaps still counts as running.
+
+`EngineProcess` tears its tree down again in `Drop` if nothing did before. The engine also exits on EOF from the shell's channel, which covers a shell crash while
 the engine is still responsive.
+
+## Each tab's last page
+
+`Ledger` (`host/ledger.rs`) keeps the last URL each tab committed, apart from the event stream, so a dropped event or one
+the client fences off as stale can't lose it. The intake writes it, even when the backlog is full or already cancelled.
+After a loss the supervisor waits up to 250 ms for the dead engine's intake to read what that engine had already sent.
+`Started { replacing, pages }` then hands the pages to the UI. They stay in the ledger until the next engine commits its
+own, so a replacement that also dies early loses nothing. The ledger takes nothing from an engine that was already
+replaced, and only holds tabs the shell opened and hasn't closed, so an engine can't grow it.
+
+Each page carries `acked`, the newest command its engine had acknowledged when the page committed. The shell takes the
+page only if its own newest load for that tab is no newer than that. Otherwise the load the user asked for wins.
 
 ## Recovery without a dropped frame
 
@@ -311,20 +356,25 @@ The UI never learns about a hang by blocking on it. The sequence on a hang:
    microseconds.
 2. After `hang_timeout_ms` with no frame, the supervisor thread kills the engine's process group, reaps it, emits
    `Lost { Hung }` and enters `Restarting`.
-3. After the backoff it publishes epoch N+1 and spawns a fresh engine. `Started { replacing: Some(Hung) }` arrives
+3. After the backoff it publishes epoch N+1 and spawns a fresh engine. `Started { replacing: Some(Hung), pages }` arrives
    stamped N+1; the client's fence ratchets and drops everything from N still queued.
 4. The shell replays the visible tabs' state (URL, size, scroll restore token) as ordinary commands. The page area keeps
    showing the last surface (or the cached snapshot) until the new engine's first surface lands.
 
-The live test `crates/ardia-engine-ipc/tests/sigstop_engine_freeze_immunity.rs` proves this on a real child process:
+The live test `crates/engine-ipc/tests/sigstop_engine_freeze_immunity.rs` proves this on a real child process:
 it runs a 120 Hz loop (8.33 ms cadence) that submits two commands and polls events every tick, `SIGSTOP`s the engine
-for over 300 ms, and requires p99 tick work under 1 ms, zero ticks over 8.33 ms, backpressure observed, the frozen
-process and its group gone with no zombie, epoch 2 current with a fresh pid, and no event delivered out of epoch order.
+for at least 300 ms, and requires every tick's client calls to finish in under 75 ms, the client calls made during the
+freeze to add up to less than a fifth of it, backpressure observed, the frozen process and its group gone with no
+zombie, epoch 2 current with a fresh pid, and no event delivered out of epoch order. During the freeze each tick submits
+64 navigations instead of one, more than the queues and socket can hold, so a single tick is enough to see `Full`. Fewer
+than 64 may be accepted over the whole freeze, because a host that dropped commands instead of stalling would also
+return `Full`. The test measures time inside client calls, not how many ticks ran, because sleep wake-ups on CI Macs are
+late even when nothing holds the UI (#15505).
 
 ## Formal verification
 
-Kani harnesses (`crates/ardia-engine-ipc/src/proofs.rs`, run with
-`RUSTC_WRAPPER='' cargo kani -p ardia-engine-ipc --target-dir target/kani-engine-ipc`):
+Kani harnesses (`crates/engine-ipc/src/proofs.rs`, run with
+`RUSTC_WRAPPER='' cargo kani -p engine-ipc --target-dir target/kani-engine-ipc`):
 
 | Harness | Proves |
 |---|---|
@@ -342,24 +392,33 @@ Kani harnesses (`crates/ardia-engine-ipc/src/proofs.rs`, run with
 (3 epochs, 2 tabs, 3 frame sequences), fence advances and forgets against a reference model in `cargo test`. CBMC's
 model of the slot's `Vec` passed 6 GB at two steps, so a bounded harness for it would not finish on a shared Mac.
 
+Tab recovery holds a map of strings, so it is walked exhaustively in `cargo test` too:
+
+| Test | Walks |
+|---|---|
+| `every_five_step_sequence_hands_over_only_the_last_page_of_an_open_tab` (`host/ledger.rs`) | loads, closes, refusals, acknowledgements, commits from two epochs and replacements, against a reference model |
+| `every_order_of_commits_and_reads_announces_a_gap_before_anything_after_it` (`host/intake.rs`) | every order of ten commits and reads, with room for one, two or three events |
+| `every_six_turn_sequence_ends_on_the_page_the_user_was_last_on` (`engine`'s `pages_tests.rs`) | loads, followed links, engine progress, overflows, crashes and polls, each ending in one more crash |
+
 ## Rollout: four strangler-fig PRs
 
-1. **Foundation (this PR).** This RFC; `crates/ardia-engine-ipc` with framing, typed messages, `SurfaceHandle`,
+1. **Foundation (this PR).** This RFC; `crates/engine-ipc` with framing, typed messages, `SurfaceHandle`,
    epoch fencing, the supervisor, the OS process adapter, the non-blocking `EngineClient`, a reference engine
    (`ardia-engine-stub`) and the proofs. Nothing in the app depends on it yet.
 2. **Headless engine host behind a flag.** An `ArdiaCore` entry point that runs Chromium's browser main without
-   top-level windows and speaks the protocol on its stdio channel (`engine/ardiacore`, Engine CI). The shell gains
-   `ARDIA_ENGINE_OUT_OF_PROCESS=1`, which starts `EngineHost` and routes the existing `crates/ardia-engine` command
+   top-level windows and speaks the protocol on its stdio channel (`engine/core`, Engine CI). The shell gains
+   `ARDIA_ENGINE_OUT_OF_PROCESS=1`, which starts `EngineHost` and routes the existing `crates/engine` command
    table through `EngineClient` for navigation, tab lifecycle and resize. In-process stays the default.
 
-   The shell half is `crates/ardia-engine/src/out_of_process.rs`. It assigns the tab ids; a tab's first `Navigate`
+   The shell half is `crates/engine/src/out_of_process.rs`. It assigns the tab ids; a tab's first `Navigate`
    creates its page in the engine. It keeps each open tab's newest URL and size, so a full queue delays a change
-   instead of losing it, and it replays every open tab when a replacement engine starts. `poll` runs once per frame.
+   instead of losing it. When a replacement engine starts, it takes the pages handed over and replays every open tab once.
+   `poll` runs once per frame.
    A thread made before the engine starts holds `EngineHost` and runs its blocking teardown. A quitting app must join the
    handle `stop` returns, or a hung engine can outlive it on macOS and Linux. The app doesn't start it yet.
 3. **Surfaces and OS-native supervision.** `CALayerHost`, DXGI shared handles and dmabuf import in GPUI's native view
    layer; `SCM_RIGHTS` and named-pipe handle passing; `kqueue`, `pidfd` and Job-Object-close exit watching; parent-death
-   handling in the engine; consent-gated restart and hang counts in `ardia-telemetry`.
+   handling in the engine; consent-gated restart and hang counts in `telemetry`.
 4. **Flip and delete.** Out-of-process becomes the default on all three desktop OSes after a nightly cycle with the
    perf gate green; the in-process `ArdiaAppStart` path, `attached_*_application` and the engine-owned message pump
    integration are deleted, with the patches that only served them

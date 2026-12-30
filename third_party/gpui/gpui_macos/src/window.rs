@@ -92,6 +92,7 @@ pub(crate) mod gesture_forwarding;
 mod gesture_present;
 pub(crate) mod hosted;
 pub(crate) mod key_appearance;
+pub(crate) mod keyboard_holder;
 pub(crate) mod layout_writes;
 use layout_writes::Writer;
 mod debug_stall;
@@ -641,6 +642,7 @@ struct TrafficLightFrames {
     close: NSRect,
     minimize: NSRect,
     zoom: NSRect,
+    alpha: [f64; 3],
 }
 
 struct TrafficLightButtons {
@@ -732,7 +734,7 @@ unsafe fn apply_simple_fullscreen_plan(
         // Changing the style mask makes AppKit resign the window's key status and
         // first responder, so keyboard input stops reaching the editor. Re-make the
         // window key and restore the GPUI view as first responder.
-        let _: () = msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+        keyboard_holder::show_in_front_with_keyboard(&*native_window.cast::<NSWindow>());
         let _: Bool = msg_send![native_window, makeFirstResponder: native_view];
     }
 }
@@ -804,6 +806,7 @@ pub(crate) struct MacWindowState {
     pub(crate) synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     traffic_light_alpha: f64,
+    traffic_light_fade: traffic_lights::TrafficLightFade,
     sharing_indicator_hidden_by_us: bool,
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
@@ -876,7 +879,6 @@ pub(crate) struct MacWindowState {
     link_frames_deferred_for_groups: u64,
     stall_recoveries: u64,
     silent_links: silent_links::SilentLinks,
-    renewed_layer_unseen: bool,
     stalled_with: gpui::StallFlags,
     debug_stall: debug_stall::DebugStall,
     deferred_presents:
@@ -1060,13 +1062,45 @@ impl MacWindowState {
 
     fn fade_traffic_lights(&mut self) {
         self.sync_sharing_indicator();
+        if (self.traffic_light_frames.is_none() || self.traffic_light_alpha == 0.0)
+            && self.holds_traffic_lights_for_sheet()
+        {
+            return;
+        }
         let Some(buttons) = self.traffic_light_buttons() else {
             return;
         };
-        for button in [&buttons.close, &buttons.minimize, &buttons.zoom] {
-            if button.alphaValue() != self.traffic_light_alpha {
-                button.setAlphaValue(self.traffic_light_alpha);
-            }
+        let moving = matches!(
+            &self.frame_source,
+            FrameSource::Metal(frames) if frames.is_in_gesture_mode()
+        );
+        self.traffic_light_fade.apply(
+            [&buttons.close, &buttons.minimize, &buttons.zoom],
+            self.traffic_light_alpha,
+            moving,
+        );
+    }
+
+    fn finish_traffic_light_fade(&mut self) {
+        if !self.traffic_light_fade.is_active()
+            || self.closed.load(Ordering::Acquire)
+            || self.is_entering_fullscreen
+            || self.traffic_light_position.is_none()
+        {
+            return;
+        }
+        if layout_writes::in_layout_or_display_callback() {
+            let state = self.state_handle.clone();
+            self.foreground_executor
+                .spawn(async move {
+                    layout_writes::after_callbacks().await;
+                    if let Some(state) = state.upgrade() {
+                        state.lock().finish_traffic_light_fade();
+                    }
+                })
+                .detach();
+        } else {
+            self.fade_traffic_lights();
         }
     }
 
@@ -1100,6 +1134,13 @@ impl MacWindowState {
     }
 
     pub(super) fn move_traffic_light(&mut self) {
+        if self.traffic_light_frames.is_none()
+            && self.traffic_light_position.is_some()
+            && (!self.is_fullscreen() || self.is_exiting_fullscreen)
+            && !self.holds_traffic_lights_for_sheet()
+        {
+            self.traffic_light_frames = self.capture_traffic_light_frames();
+        }
         self.fade_traffic_lights();
         if self.traffic_light_position.is_none()
             && self.traffic_light_frames.is_none()
@@ -1119,10 +1160,6 @@ impl MacWindowState {
             if self.is_fullscreen() && !self.is_exiting_fullscreen {
                 self.restore_traffic_light();
                 return;
-            }
-
-            if self.traffic_light_frames.is_none() {
-                self.traffic_light_frames = self.capture_traffic_light_frames();
             }
 
             let window_height = Pixels::from(self.native_window().frame().size.height);
@@ -1283,6 +1320,11 @@ impl MacWindowState {
             close: buttons.close.frame(),
             minimize: buttons.minimize.frame(),
             zoom: buttons.zoom.frame(),
+            alpha: [
+                buttons.close.alphaValue(),
+                buttons.minimize.alphaValue(),
+                buttons.zoom.alphaValue(),
+            ],
         };
         (finite_rect(frames.titlebar)
             && finite_rect(frames.close)
@@ -1318,17 +1360,22 @@ impl MacWindowState {
         }
     }
 
+    fn take_traffic_light_frames(&mut self) -> Option<TrafficLightFrames> {
+        self.traffic_light_fade
+            .take_for_restore(&mut self.traffic_light_frames)
+    }
+
     fn restore_traffic_light(&mut self) {
         if self.holds_traffic_lights_for_sheet() {
             return;
         }
-        if let Some(frames) = self.traffic_light_frames.take() {
+        if let Some(frames) = self.take_traffic_light_frames() {
             Self::restore_traffic_light_frames(self.native_window(), frames);
         }
     }
 
     fn schedule_host_button_restore(&mut self) {
-        let Some(frames) = self.traffic_light_frames.take() else {
+        let Some(frames) = self.take_traffic_light_frames() else {
             return;
         };
         let window = self.native_window().retain();
@@ -1364,6 +1411,10 @@ impl MacWindowState {
             return;
         };
 
+        traffic_lights::restore_alphas(
+            [&buttons.close, &buttons.minimize, &buttons.zoom],
+            frames.alpha,
+        );
         if buttons.close.frame() != frames.close {
             layout_writes::record_in_window(Writer::TrafficLights, window);
             buttons.close.setFrame(frames.close);
@@ -1412,7 +1463,7 @@ impl MacWindowState {
     }
 
     fn escalate_to_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
-        if self.renewed_layer_unseen {
+        if self.renderer.renewed_layer_unseen() {
             self.request_direct_frame(window_state);
             return;
         }
@@ -1428,7 +1479,7 @@ impl MacWindowState {
 
     fn attach_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
         if self.closed.load(Ordering::Acquire)
-            || self.renewed_layer_unseen
+            || self.renderer.renewed_layer_unseen()
             || !self.is_occlusion_visible()
         {
             return;
@@ -1461,6 +1512,7 @@ impl MacWindowState {
                     self.renderer.set_presents_with_transaction(false);
                     metal_frames.replace(Some(source));
                     self.renderer.set_display_link_attached(true);
+                    self.finish_traffic_light_fade();
                 }
             }
             FrameSource::DisplayLink(frame_source) => {
@@ -1615,6 +1667,7 @@ impl MacWindowState {
             metal_frames.abandon_gesture_mode();
             self.renderer.set_presents_with_transaction(false);
         }
+        self.finish_traffic_light_fade();
     }
 
     fn cancel_pending_material_motion(&mut self) {
@@ -1651,7 +1704,6 @@ impl MacWindowState {
             && self.renderer.renew_layer()
         {
             self.drawable_acquisition.forget_layer();
-            self.renewed_layer_unseen = true;
         }
     }
 
@@ -1761,13 +1813,10 @@ pub(crate) struct MacWindow(pub(crate) Rc<Mutex<MacWindowState>>, MainThreadMark
 fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) -> bool {
     let (view, renewed) = {
         let mut lock = window_state.lock();
-        if !std::mem::take(&mut lock.renewed_layer_unseen) {
-            return false;
-        }
-        let Some(layer) = lock.renderer.layer() else {
+        let Some(layer) = lock.renderer.take_presented_layer() else {
             return false;
         };
-        (lock.native_view, layer.retain())
+        (lock.native_view, layer)
     };
     liquid_glass::with_disabled_actions(|| unsafe {
         let shown: Option<Retained<objc2_quartz_core::CALayer>> = msg_send![view.as_ref(), layer];
@@ -2087,6 +2136,7 @@ impl MacWindow {
                 delivered_appearance: None,
                 pending_traffic_light_layout: false,
                 traffic_light_alpha: 1.0,
+                traffic_light_fade: traffic_lights::TrafficLightFade::default(),
                 sharing_indicator_hidden_by_us: false,
                 title_generation: 0,
                 edited_generation: 0,
@@ -2125,7 +2175,6 @@ impl MacWindow {
                 link_frames_deferred_for_groups: 0,
                 stall_recoveries: 0,
                 silent_links: silent_links::SilentLinks::default(),
-                renewed_layer_unseen: false,
                 stalled_with: gpui::StallFlags::default(),
                 debug_stall: debug_stall::DebugStall::from_env(),
                 deferred_presents: Default::default(),
@@ -2162,6 +2211,7 @@ impl MacWindow {
                 lock.host = Some(host);
                 if let Some(frames) = take_host_restore(native_window as usize, None) {
                     lock.traffic_light_frames = Some(frames);
+                    lock.traffic_light_fade.adopt();
                 }
                 drop(lock);
                 let () = msg_send![
@@ -2329,8 +2379,7 @@ impl MacWindow {
             }
 
             if focus && show && host_window.is_none() {
-                let _: () =
-                    msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+                keyboard_holder::show_in_front_with_keyboard(&*native_window.cast::<NSWindow>());
             } else if show && host_window.is_none() {
                 let _: () = msg_send![native_window, orderFront: ptr::null_mut::<AnyObject>()];
             }
@@ -2392,7 +2441,7 @@ impl MacWindow {
             this.sync_sharing_indicator();
         }
         let material_changes = needs_full_layout
-            || this.renewed_layer_unseen
+            || this.renderer.renewed_layer_unseen()
             || native_view_layout.changes_shown_materials(&this)
             || this.native_window().inLiveResize();
         let metal_frames = match &this.frame_source {
@@ -2650,7 +2699,7 @@ impl MacWindow {
             if let Some(present) = this.renderer.take_deferred_present() {
                 this.last_present_deferred = true;
                 if let FrameSource::Metal(frames) = &this.frame_source {
-                    if this.in_frame_callback {
+                    if this.in_frame_callback && present.observable_drawable().is_some() {
                         native_view_layout.deferred_gesture = frames.deferred_gesture();
                     }
                     if let Some(log) = &*frames.latency_log() {
@@ -3000,8 +3049,7 @@ impl PlatformWindow for MacWindow {
                 if_window_not_closed(closed, || unsafe {
                     let _: () = msg_send![window, moveTabToNewWindow: ptr::null_mut::<AnyObject>()];
                     if !check.load(Ordering::Acquire) {
-                        let _: () =
-                            msg_send![window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+                        keyboard_holder::show_in_front_with_keyboard(&*window.cast::<NSWindow>());
                     }
                 });
             })
@@ -3308,20 +3356,23 @@ impl PlatformWindow for MacWindow {
                         unsafe { msg_send![class!(NSApplication), sharedApplication] };
                     let app_active: Bool = unsafe { msg_send![app, isActive] };
                     let ordered_index: NSInteger = unsafe { msg_send![window, orderedIndex] };
-                    if activation_is_redundant(
-                        app_active.as_bool(),
-                        window.isKeyWindow(),
-                        window.isVisible(),
-                        window.isMiniaturized(),
-                        ordered_index,
-                    ) {
+                    let blocked = keyboard_holder::a_question_blocks_the_app(window);
+                    if !blocked
+                        && activation_is_redundant(
+                            app_active.as_bool(),
+                            window.isKeyWindow(),
+                            window.isVisible(),
+                            window.isMiniaturized(),
+                            ordered_index,
+                        )
+                    {
                         return;
                     }
                     if !window.isVisible() {
                         let view = unsafe { &*view.cast::<NSView>() };
                         view.setNeedsDisplay(true);
                     }
-                    window.makeKeyAndOrderFront(None);
+                    keyboard_holder::show_in_front_with_keyboard(window);
                 }
             })
             .detach();
@@ -3763,7 +3814,6 @@ impl PlatformWindow for MacWindow {
     }
 
     fn recover_frame_source(&self) -> bool {
-        show_renewed_layer(&self.0);
         let mut lock = self.0.lock();
         if !renderer_health::may_recover(&lock) {
             return false;
@@ -3805,6 +3855,14 @@ impl PlatformWindow for MacWindow {
 
     fn liquid_glass_available(&self) -> bool {
         liquid_glass::liquid_glass_available()
+    }
+
+    fn prepare_liquid_glass(&self, size: Size<Pixels>, corner_radius: Pixels) {
+        if self.liquid_glass_available() {
+            after_window_callbacks(&self.0, move |state| {
+                liquid_glass::prepare_control(state, size, corner_radius);
+            });
+        }
     }
 
     fn composites_liquid_glass(&self) -> bool {
@@ -5298,6 +5356,14 @@ fn dispatch_key_event(
     key_equivalent: bool,
 ) -> Bool {
     let window_state = unsafe { get_window_state(this) };
+    let interrupt = || {
+        native_views::pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+    };
+    if let Some(answer) =
+        unsafe { crate::fast::input_mode_key::answer(native_event, key_equivalent, interrupt) }
+    {
+        return answer.to_objc();
+    }
     let mut lock = window_state.as_ref().lock();
 
     let view_frame = lock.view_frame();
@@ -7288,7 +7354,7 @@ extern "C" fn dragging_updated(
 
 extern "C" fn dragging_exited(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    send_file_drop_event(window_state, FileDropEvent::Exited);
+    let _ = send_file_drop_event(window_state, FileDropEvent::Exited);
 }
 
 extern "C" fn perform_drag_operation(
@@ -7303,7 +7369,7 @@ extern "C" fn perform_drag_operation(
 
 extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    send_file_drop_event(window_state, FileDropEvent::Exited);
+    let _ = send_file_drop_event(window_state, FileDropEvent::Exited);
 }
 
 fn text_drag_writer(text: &str) -> Retained<ProtocolObject<dyn NSPasteboardWriting>> {
@@ -7379,6 +7445,7 @@ async fn synthetic_drag(
 
 /// Sends the specified FileDropEvent using `PlatformInput::FileDrop` to the window
 /// state and updates the window state according to the event passed.
+#[must_use]
 fn send_file_drop_event(
     window_state: Rc<Mutex<MacWindowState>>,
     file_drop_event: FileDropEvent,
@@ -7392,13 +7459,13 @@ fn send_file_drop_event(
     let mut lock = window_state.lock();
     if let Some(mut callback) = lock.event_callback.take() {
         drop(lock);
-        callback(PlatformInput::FileDrop(file_drop_event));
+        let result = callback(PlatformInput::FileDrop(file_drop_event));
         let mut lock = window_state.lock();
         lock.event_callback = Some(callback);
         if let Some(external_files_dragged) = external_files_dragged {
             lock.external_files_dragged = external_files_dragged;
         }
-        true
+        !result.propagate
     } else {
         false
     }

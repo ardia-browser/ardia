@@ -1143,6 +1143,7 @@ impl WaylandNativeViews {
             .into_iter()
             .map(|(id, placement, _)| (id, placement))
             .collect();
+        let arriving = self.size_arriving_pages(&placements);
         let mapped = self.map_arriving_pages(&placements);
         let mut to_report = Vec::new();
         for attached in self.views.borrow_mut().iter_mut() {
@@ -1200,13 +1201,13 @@ impl WaylandNativeViews {
                 attached.placements_sent,
                 redrawn.then(|| attached.surface.clone()),
                 placement,
-                shown_now,
+                shown_now && !arriving.contains(&attached.id),
             ));
         }
         if let Some(host) = &self.host {
             let window = self.window_handle();
-            for (key, generation, sent, surface, placement, shown_now) in to_report {
-                if shown_now {
+            for (key, generation, sent, surface, placement, untold) in to_report {
+                if untold {
                     host.place_native_view(window, key as u64, placement, sent, true);
                 }
                 let Some(surface) = surface else {
@@ -1248,6 +1249,38 @@ impl WaylandNativeViews {
             self.apply_stacking(&shown_order);
         }
         shown_order
+    }
+
+    fn size_arriving_pages(
+        &self,
+        placements: &[(NativeViewId, NativeViewFrame)],
+    ) -> Vec<NativeViewId> {
+        let (Some(host), Some(_)) = (&self.host, &self.subcompositor) else {
+            return Vec::new();
+        };
+        let mut arriving = Vec::new();
+        for attached in self.views.borrow_mut().iter_mut() {
+            if attached.subsurface.is_none()
+                && let Some((id, placement)) = placements.iter().find(|(id, _)| *id == attached.id)
+            {
+                attached.placements_sent = self.next_seq();
+                attached.sent = Some(*placement);
+                arriving.push((
+                    *id,
+                    attached.key as u64,
+                    *placement,
+                    attached.placements_sent,
+                ));
+            }
+        }
+        let window = self.window_handle();
+        arriving
+            .into_iter()
+            .map(|(id, view, placement, seq)| {
+                host.place_native_view(window, view, placement, seq, true);
+                id
+            })
+            .collect()
     }
 
     fn map_arriving_pages(
@@ -2486,6 +2519,45 @@ mod tests {
     }
 
     #[test]
+    fn shrinking_a_wayland_window_sends_whole_pixel_page_sizes_to_chromium() {
+        let host = Rc::new(RecordingHost::default());
+        let (views, id, _server) = views_with_one_page(host.clone());
+        let scale = 1.25;
+        views.set_scale(scale);
+
+        let draw = |width, height, resizing| {
+            views.set_synchronized(resizing);
+            views.set_window_area(rect(0, 0, width, height));
+            let slot = rect(5, 110, width - 10, height - 115);
+            let frame = slot.map(|n| ScaledPixels(n as f32 * scale));
+            let mut scene = Scene::default();
+            scene.insert_primitive(PaintNativeView::new(
+                id,
+                gpui::HitboxId::placeholder(),
+                frame,
+                gpui::ContentMask { bounds: frame },
+                Hsla::default(),
+            ));
+            scene.finish();
+            views.place_pages(views.page_placements(&scene));
+            views.after_commit();
+
+            host.placed.borrow().last().unwrap().1
+        };
+
+        draw(1280, 820, false);
+        for resizing in [true, false] {
+            let sent = draw(841, 812, resizing);
+            assert_eq!(sent.frame, rect(5, 110, 832, 700));
+            assert_eq!(sent.visible, sent.frame);
+            assert_eq!(
+                sent.frame.size.map(|n| n as f32 * sent.scale),
+                size(1040., 875.)
+            );
+        }
+    }
+
+    #[test]
     fn the_engine_hears_which_sizes_the_window_shows_without_waiting_for_the_page() {
         let host = Rc::new(RecordingHost::default());
         let (views, id, _server) = views_with_one_page(host.clone());
@@ -3334,6 +3406,36 @@ mod tests {
             ],
             "the cut waits for the window's commit, then the page draws on its own again"
         );
+    }
+
+    #[test]
+    fn a_page_takes_the_windows_size_before_the_window_shows_it() {
+        let host = Rc::new(RecordingHost::default());
+        let mut window = RecordedWindow::with_host(1, Some(host.clone()));
+        let (id, page) = window.pages[0];
+        let surface = window.views.views.borrow()[0].surface.clone();
+        *host.cuts.borrow_mut() = Some(surface);
+        let (page_sized, window_commit) = ((page, 6), (window.parent, 6));
+        for (width, arrives) in [(800, "from another window"), (500, "after it was hidden")] {
+            window.views.place_pages(placed_at(id, width));
+            window.connection.flush().unwrap();
+            let order: Vec<(u32, u32)> = requests_sent(&mut window.server)
+                .into_iter()
+                .map(|(object, opcode, _)| (object, opcode))
+                .filter(|request| [page_sized, window_commit].contains(request))
+                .collect();
+            assert_eq!(
+                order,
+                [page_sized, window_commit],
+                "a page that arrives {arrives} is cut before it is shown, and told once"
+            );
+            assert_eq!(host.shown_now.take(), [true]);
+            window.parent_surface.commit();
+            window.views.after_commit();
+            window.views.place_pages(Vec::new());
+            window.connection.flush().unwrap();
+            requests_sent(&mut window.server);
+        }
     }
 
     #[test]

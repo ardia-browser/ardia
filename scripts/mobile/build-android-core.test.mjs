@@ -9,7 +9,7 @@ import { endGroup } from "../lib/end-group.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = "scripts/mobile/build-android-core.sh";
-const COPIED = [SCRIPT, "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "packages/mobile-core/android/core.properties", "packages/mobile-core/android/uniffi.toml"];
+const COPIED = [SCRIPT, "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "mobile/core/android/core.properties", "mobile/core/android/uniffi.toml"];
 const HOST_RUST_ENV = new Set(["CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC", "RUSTC_WRAPPER", "CARGO", "HOMEBREW_PREFIX"]);
 const onUnix = { skip: process.platform === "win32" && "the Android core builds only on macOS and Linux" };
 
@@ -23,13 +23,13 @@ if [[ "$HOLD_AT" == "$step" ]]; then
   done
 fi
 case "$step" in
-  tree) echo "ardia-mobile v0.1.0 ($PWD/crates/ardia-mobile)" ;;
+  tree) echo "mobile v0.1.0 ($PWD/crates/mobile)" ;;
   rustc)
     case "$(uname -s)" in Darwin) name=libardia_mobile.dylib ;; *) name=libardia_mobile.so ;; esac
     lib="$CARGO_TARGET_DIR/debug/$name"
     mkdir -p "$CARGO_TARGET_DIR/debug"
     echo "$BUILD_LABEL" >"$lib"
-    : >"$CARGO_TARGET_DIR/debug/libardia_mobile.d"
+    echo "$lib:$INPUTS" >"$CARGO_TARGET_DIR/debug/libardia_mobile.d"
     printf '{"reason":"compiler-artifact","target":{"name":"ardia_mobile"},"filenames":["%s"]}\n' "$lib"
     ;;
   run)
@@ -65,16 +65,16 @@ function alive(pid) {
   }
 }
 
-function sandbox(t, { script } = {}) {
+function sandbox(t, { script, folder = "checkout", target, inputs = [] } = {}) {
   const work = realpathSync(mkdtempSync(join(tmpdir(), "android-core-lock-")));
-  const checkout = join(work, "checkout");
+  const checkout = join(work, folder);
   for (const file of COPIED) {
     mkdirSync(dirname(join(checkout, file)), { recursive: true });
     copyFileSync(join(repo, file), join(checkout, file));
   }
   if (script) writeFileSync(join(checkout, SCRIPT), script);
   chmodSync(join(checkout, SCRIPT), 0o755);
-  for (const file of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/ardia-mobile/src/lib.rs"]) {
+  for (const file of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/mobile/src/lib.rs"]) {
     mkdirSync(dirname(join(checkout, file)), { recursive: true });
     writeFileSync(join(checkout, file), "");
   }
@@ -87,9 +87,10 @@ function sandbox(t, { script } = {}) {
   const home = join(work, "home");
   for (const dir of [markers, scratch, home]) mkdirSync(dir, { recursive: true });
   const hostEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !HOST_RUST_ENV.has(name)));
-  const module = join(checkout, "packages/mobile-core/android");
+  const module = join(checkout, "mobile/core/android");
   const builds = [];
   const box = {
+    checkout,
     module,
     work,
     lock: join(module, ".core.lockf"),
@@ -102,7 +103,8 @@ function sandbox(t, { script } = {}) {
           ...hostEnv,
           HOME: home,
           PATH: `${bin}:${process.env.PATH}`,
-          CARGO_TARGET_DIR: join(work, "target"),
+          CARGO_TARGET_DIR: target ? join(checkout, target) : join(work, "target"),
+          INPUTS: inputs.map((path) => ` ${join(checkout, path)}`).join(""),
           TMPDIR: scratch,
           MARKERS: markers,
           BUILD_LABEL: label,
@@ -247,6 +249,23 @@ test("parallel builds of one checkout never overlap (#12208)", onUnix, async (t)
   const builds = labels.map((label) => box.build(label));
   for (const handle of builds) await finishes(handle, 30000);
   assert.deepEqual(contiguous(box.labels()).sort(), labels);
+});
+
+test("a checkout path is plain text, so any change to a crate or another input still rebuilds (#17937)", onUnix, async (t) => {
+  for (const folder of ["checkout", "a|b", "a.b[c]*+^$d", "a(b)&c"]) {
+    const box = sandbox(t, { folder, target: "out.d", inputs: ["out-d/words.txt", "out.d/debug/made.rs"] });
+    const words = join(box.checkout, "out-d/words.txt");
+    mkdirSync(dirname(words), { recursive: true });
+    writeFileSync(words, "one");
+    await finishes(box.build("a"));
+    assert.equal(readFileSync(join(box.module, "core/stamps/inputs"), "utf8"), "out-d/words.txt\n", folder);
+    assert.match((await finishes(box.build("b"))).stdout, /up to date/, folder);
+    for (const [label, file] of [["c", join(box.checkout, "crates/mobile/src/lib.rs")], ["d", words]]) {
+      writeFileSync(file, `changed for ${label}`);
+      assert.doesNotMatch((await finishes(box.build(label))).stdout, /up to date/, `${folder}: ${file} changed`);
+      assert.match((await finishes(box.build(`${label}2`))).stdout, /up to date/, folder);
+    }
+  }
 });
 
 test("every long cargo or rustup step closes the lock fd so an orphan never holds the lock", () => {

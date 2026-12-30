@@ -7,11 +7,17 @@ from collections import Counter, defaultdict
 HASHED = re.compile(r"((?:lib)?[A-Za-z0-9_]+)-([0-9a-f]{16})(\..+)?")
 UNIT = re.compile(r"[0-9a-f]{16}")
 KINDS = {f".{kind}": f"deps/*.{kind}" for kind in ("exe", "rlib", "rmeta", "lib", "dll", "pdb")}
-BUILD, FINGERPRINT, OTHER = "build/", ".fingerprint/", "other"
+SESSION = re.compile(r"s-[0-9a-z]+-[0-9a-z]+-[0-9a-z]+")
+BUILD, FINGERPRINT, INCREMENTAL, OTHER = "build/", ".fingerprint/", "incremental", "other"
+OTHER_DETAIL_BYTES = 50 * 2**20
 
 
 def megabytes(size):
     return f"{size / 2**20:.1f}MB"
+
+
+def largest(sizes, count):
+    return ", ".join(f"{name}={size / 2**20:.0f}MB" for name, size in sizes.most_common(count) if size)
 
 
 def is_folder(entry):
@@ -27,6 +33,9 @@ class Stats:
         self.deadline = deadline
         self.unreadable = 0
         self.sizes = Counter()
+        self.others = Counter()
+        self.crates = Counter()
+        self.sessions = 0
         self.live = defaultdict(set)
         self.hashed = defaultdict(list)
 
@@ -64,13 +73,25 @@ class Stats:
     def size(self, entry):
         return self.folder_size(entry.path) if is_folder(entry) else self.file_size(entry)
 
-    def outputs(self, folder, profile, package, nested):
+    def add_other(self, name, size):
+        self.sizes[OTHER] += size
+        self.others[name] += size
+
+    def outputs(self, folder, profile, package):
         for entry in self.entries(folder):
             if is_folder(entry):
-                self.sizes[nested] += self.folder_size(entry.path)
+                size = self.folder_size(entry.path)
+                if package:
+                    self.sizes[BUILD] += size
+                else:
+                    self.add_other("deps/*/", size)
                 continue
             size = self.file_size(entry)
-            self.sizes[KINDS.get(os.path.splitext(entry.name)[1].lower(), OTHER)] += size
+            extension = os.path.splitext(entry.name)[1].lower()
+            if extension in KINDS:
+                self.sizes[KINDS[extension]] += size
+            else:
+                self.add_other(f"deps/*{extension}", size)
             match = HASHED.fullmatch(entry.name)
             if match:
                 stem, digest, extension = match.groups()
@@ -87,7 +108,7 @@ class Stats:
                 script = script or entry.name.startswith("run-build-script-")
         for name, entry in parts.items():
             if name == "out" and is_folder(entry) and not script:
-                self.outputs(entry.path, profile, package, BUILD)
+                self.outputs(entry.path, profile, package)
             else:
                 self.sizes[BUILD] += self.size(entry)
 
@@ -102,12 +123,26 @@ class Stats:
                 else:
                     self.sizes[BUILD] += self.size(entry)
 
-    def target(self, folder):
+    def incremental(self, folder):
+        for unit in self.entries(folder):
+            crate = unit.name.rpartition("-")[0] or unit.name
+            for entry in self.entries(unit.path) if is_folder(unit) else [unit]:
+                size = self.size(entry)
+                self.sizes[INCREMENTAL] += size
+                self.crates[crate] += size
+                if is_folder(entry) and SESSION.fullmatch(entry.name):
+                    self.sessions += 1
+
+    def target(self, folder, parents=()):
         for entry in self.entries(folder):
+            path = (*parents, entry.name)
             if not is_folder(entry):
-                self.sizes[OTHER] += self.file_size(entry)
+                depth = 3 if path[0].count("-") > 1 else 2
+                self.add_other("/".join(path[:depth]), self.file_size(entry))
+            elif path == ("windows-incremental",):
+                self.incremental(entry.path)
             elif entry.name == "deps":
-                self.outputs(entry.path, folder, "", OTHER)
+                self.outputs(entry.path, folder, "")
             elif entry.name == "build":
                 self.build(entry.path, folder)
             elif entry.name == ".fingerprint":
@@ -116,7 +151,7 @@ class Stats:
                     if is_folder(unit):
                         self.live[folder].add(unit.name.rpartition("-")[2])
             else:
-                self.target(entry.path)
+                self.target(entry.path, path)
 
     def orphans(self):
         return [size for (profile, *_), copies in self.hashed.items() for size, digest in copies if digest not in self.live[profile]]
@@ -132,11 +167,15 @@ def report(stage, archive, seconds):
     if os.path.isdir(target):
         stats.target(target)
     cargo_size = stats.folder_size(cargo) if os.path.isdir(cargo) else 0
+    crates = largest(stats.crates, 4)
     fields = [
         f"archive={megabytes(os.path.getsize(archive))}",
         f"target={megabytes(sum(stats.sizes.values()))}",
         f".cargo={megabytes(cargo_size)}",
-        *(f"{kind}={megabytes(stats.sizes[kind])}" for kind in (*KINDS.values(), BUILD, FINGERPRINT, OTHER)),
+        *(f"{kind}={megabytes(stats.sizes[kind])}" for kind in (*KINDS.values(), BUILD, FINGERPRINT)),
+        f"{INCREMENTAL}={megabytes(stats.sizes[INCREMENTAL])}({stats.sessions}s{f': {crates}' if crates else ''})",
+        f"{OTHER}={megabytes(stats.sizes[OTHER])}",
+        *([f"other_top=[{largest(stats.others, 3)}]"] if stats.sizes[OTHER] > OTHER_DETAIL_BYTES else []),
         *(f"{name}={len(sizes)} files/{megabytes(sum(sizes))}" for name, sizes in (("orphaned", stats.orphans()), ("duplicate", stats.duplicates()))),
     ]
     if stats.unreadable:

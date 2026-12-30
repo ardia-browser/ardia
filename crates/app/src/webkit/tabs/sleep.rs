@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
-use state::model::PageKind;
+use state::model::{PageEngine, PageKind};
 use state::tabs::Tab;
 use state::{Action, TabId};
 
 use crate::coordinator::AppCoordinator;
-use crate::tab_lifecycle::KeptAwake;
+use crate::tab_lifecycle::{KeptAwake, SleepVeto};
 use crate::webkit::page;
 
 fn kept_by_page(capturing: bool, typed_in: bool) -> Option<KeptAwake> {
@@ -17,6 +17,51 @@ fn kept_by_page(capturing: bool, typed_in: bool) -> Option<KeptAwake> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn sleep_hidden_webkit(&self, tab: &TabId) -> Result<(), SleepVeto> {
+        let state = self.store().snapshot();
+        let listed = state.tab(tab.as_str()).ok_or(SleepVeto::NotSleepable)?;
+        if !self.on_main_thread()
+            || !listed.page.has_page()
+            || listed.is_incognito()
+            || state::engines::page_engine_of(&state, listed) != PageEngine::Webkit
+            || self.webkit_store_changed(&state, listed)
+            || crate::busy_tabs::kept_active(&listed.url, &state.settings.keep_active_sites)
+        {
+            return Err(SleepVeto::NotSleepable);
+        }
+        let shown = self.shown_family(&state);
+        if shown.contains(tab) || crate::reader::shown_tabs(&state).contains(tab) {
+            return Err(SleepVeto::Shown);
+        }
+        if let Some(kept) = self.webkit_kept_by(listed) {
+            return Err(match kept {
+                KeptAwake::Capturing => SleepVeto::Call,
+                KeptAwake::TypedInput => SleepVeto::TypedInput,
+                KeptAwake::PictureInPicture => SleepVeto::PictureInPicture,
+                _ => SleepVeto::Other,
+            });
+        }
+        self.dispatch_quietly(Action::SleepTabs {
+            tabs: vec![tab.clone()],
+        });
+        let state = self.store().snapshot();
+        let sleeping = state.tab(tab.as_str()).filter(|t| t.page.is_asleep());
+        if sleeping.is_some_and(|t| self.close_webkit_page_to_sleep(t, &shown)) {
+            Ok(())
+        } else {
+            Err(SleepVeto::Other)
+        }
+    }
+
+    pub(super) fn close_webkit_page_to_sleep(&self, listed: &Tab, shown: &HashSet<TabId>) -> bool {
+        if !self.webkit_page_rests(listed, shown) {
+            return false;
+        }
+        ::telemetry::counts::count("webkit_pages_closed_to_sleep");
+        self.close_webkit_page(&listed.id);
+        true
+    }
+
     pub(crate) fn webkit_typed_in(&self, tab: &TabId) {
         self.bridge.lock().webkit.typed_in.insert(tab.clone());
     }

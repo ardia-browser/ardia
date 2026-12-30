@@ -6,7 +6,22 @@ use state::{BrowserState, TabId};
 
 use crate::coordinator::AppCoordinator;
 
-use super::{TabSleepFacts, is_web_page};
+use super::{TabSleepFacts, is_awake_engine_tab, is_web_page};
+
+pub(super) fn awake_pages<'a>(
+    bridge: &'a crate::coordinator::Bridge,
+    state: &'a BrowserState,
+) -> impl Iterator<Item = &'a TabId> {
+    let chromium = bridge.tabs.iter().map(|(id, _)| id);
+    let webkit = bridge
+        .webkit
+        .stores
+        .keys()
+        .filter(|id| bridge.tabs.by_left(id).is_none());
+    chromium
+        .chain(webkit)
+        .filter(|id| is_awake_engine_tab(bridge, state, id))
+}
 
 impl AppCoordinator {
     pub(super) fn sleep_facts_locked(

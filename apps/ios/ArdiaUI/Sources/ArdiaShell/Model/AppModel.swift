@@ -209,10 +209,14 @@ public final class AppModel {
   }
 
   public func followMode(of tab: CoreTab) {
+    followMode(incognito: tab.isPrivate)
+  }
+
+  public func followMode(incognito: Bool) {
     if modeBeforeDetour == nil {
-      isIncognito = tab.isPrivate
+      isIncognito = incognito
     } else {
-      modeBeforeDetour = tab.isPrivate
+      modeBeforeDetour = incognito
     }
   }
 
@@ -231,7 +235,7 @@ public final class AppModel {
 
   public func send(_ event: ShellEvent, by mover: Mover = .person) {
     if mover == .person { personActed() }
-    if event == .dismissAll || event.opensSearch { launchHasDestination = true }
+    if event == .dismissAll || event == .dismissForNavigation || event.opensSearch { launchHasDestination = true }
     if isSearchClosing, case .openSearch(let requested) = event, resumesFold(requested) {
       isSearchClosing = false
       if requested != shell.search { shell.handle(event) }
@@ -399,7 +403,7 @@ public final class AppModel {
     case .incognito:
       openSearch(SearchSession(anchor: nil, incognito: true))
     case .open(let url):
-      send(.dismissAll)
+      send(.dismissForNavigation)
       openRouted(url)
     case .tab(let id):
       if hydrationPending { refreshTabs() }
@@ -464,8 +468,7 @@ public final class AppModel {
     guard let omnibox = core.omnibox else { return false }
     let resolved = omnibox.resolve("?" + query)
     guard !resolved.isEmpty, let url = try? core.validateExternalUrl(resolved, source: .deepLinkSigned), url.kind == .web else { return false }
-    isIncognito = false
-    send(.dismissAll)
+    send(.dismissForNavigation)
     openPage(url)
     return true
   }
@@ -476,9 +479,8 @@ public final class AppModel {
         lastRefusal = .badParameter
         return
       }
-      isIncognito = open.isPrivate
-      send(.dismissAll)
-      selectTab(id: open.id)
+      send(.dismissForNavigation)
+      if selectTab(id: open.id) { isIncognito = open.isPrivate }
       return
     }
     guard origin.actsForThePerson else {
@@ -502,8 +504,8 @@ public final class AppModel {
     }
     guard let stored, restoreArchivedTab(stored, stillHere) else { return }
     guard stillHere else { return refreshTabs() }
-    isIncognito = false
     send(.dismissAll)
+    isIncognito = false
     refreshTabs()
     followSpace(tabs.selectedId, false)
     send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
@@ -553,9 +555,9 @@ public final class AppModel {
 
   public func forgetSession() {
     tabs = core.tabsSnapshot()
-    isIncognito = false
     restoredSurface = nil
     send(.dismissAll)
+    isIncognito = false
     send(.showSelectedTab(hasPage: false))
   }
 

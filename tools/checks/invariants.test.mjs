@@ -6325,7 +6325,13 @@ test("history changes coalesce before publication and queries decode on workers"
   assert.ok(Number(watcher.match(/constexpr size_t kBatchMax = (\d+)/)?.[1]) <= 256);
   assert.match(watcher, /pending_rows_ \+ count > kBatchMax/);
   assert.match(watcher, /batch\.size\(\) < kBatchMax/);
-  assert.match(watcher, /AddRows\(info\.deleted_rows\(\),/);
+  const deletions = block(watcher, /void OnHistoryDeletions\([^{]+\{([\s\S]*?)\n  \}/, "history deletion scope");
+  assert.match(deletions, /info\.restrict_urls\(\)[\s\S]*AddRows\(info\.deleted_rows\(\),/);
+  assert.match(deletions, /if \(info\.IsAllHistory\(\)\) \{\s*Add\([^;]+Set\("all", true\)/);
+  for (const bound of ["since", "before"]) {
+    assert.ok(deletions.includes(`Set("${bound}",`), bound);
+    assert.ok(changes.includes(`get("${bound}")`), bound);
+  }
   assert.match(watcher, /AddRows\(changed,/);
 });
 
@@ -7381,7 +7387,7 @@ test("nothing between the engine and the first window waits for the control pipe
 
 test("the content blocker's state read asks uBlock for its version and never opens a file", () => {
   const blocker = "crates/app/src/content_blocker";
-  for (const [path, name] of [["mod.rs", "read_content_blocker"], ["launch.rs", "read_content_blocker_at_launch"], ["launch.rs", "publish_launch_read_timed_out"]]) {
+  for (const [path, name] of [["refresh.rs", "read_content_blocker"], ["refresh.rs", "finish_read"], ["launch.rs", "read_content_blocker_at_launch"], ["launch.rs", "publish_launch_read_timed_out"]]) {
     assert.doesNotMatch(functionBody(read(`${blocker}/${path}`), name), /\bfs::|File::open|manifest\.json|bundled_version/, `${name} runs on the main thread`);
   }
   assert.match(read(`${blocker}/scripts.rs`), /pub const STATE: &str = [\s\S]*?chrome\.runtime\.getManifest\(\)[\s\S]*?version: versionName \|\| version/);

@@ -13,7 +13,7 @@ reading the source and hasn't been reproduced.
 --- a/ui/gfx/hdr_metadata.cc
 +++ b/ui/gfx/hdr_metadata.cc
 @@ -236,10 +236,12 @@
- 
+
    if (color_space.GetTransferID() == ColorSpace::TransferID::PQ ||
        color_space.GetTransferID() == ColorSpace::TransferID::HLG) {
 -    auto sk_color_space = color_space.ToSkColorSpace();
@@ -27,5 +27,5 @@ reading the source and hasn't been reproduced.
 +      return transfer_fn.a;
 +    }
    }
- 
+
    return ColorSpace::kDefaultSDRWhiteLevel;

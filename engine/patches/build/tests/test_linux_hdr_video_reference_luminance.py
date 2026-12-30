@@ -49,9 +49,10 @@ float GetWaylandReferenceLuminance(const ColorSpace& color_space) {
 
 int main() {
   using enum ColorSpace::TransferID;
-  for (const bool full_range_rgb : {true, false}) {
+  for (const bool full_range_rgb : {false, true}) {
     for (const auto transfer : {PQ, HLG}) {
-      assert(GetWaylandReferenceLuminance({transfer, full_range_rgb}) == 400.f);
+      const float white = transfer == PQ ? 400.f : 250.f;
+      assert(GetWaylandReferenceLuminance({transfer, full_range_rgb, true, white}) == white);
       assert(GetWaylandReferenceLuminance({transfer, full_range_rgb, false}) == 203.f);
     }
     assert(GetWaylandReferenceLuminance({BT709, full_range_rgb}) == 203.f);

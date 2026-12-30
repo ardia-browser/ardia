@@ -4461,12 +4461,13 @@
     {
       "id": "linux-launcher:web-app-entries",
       "source": "other-app",
-      "guard": "ardia-launch reads user-dirs.dirs only for XDG_DESKTOP_DIR, decoding its backslash escapes without running anything. It rewrites only chrome-*.desktop files in the applications, autostart and desktop folders that are regular files, not links, owned and writable by the user, and only an Exec line whose program is this engine (under its name or the pre-rename chrome), a gone lib/ardia AppImage mount or an Ardia engine or wrapper in the Nix store. Nothing from an entry is run, every other line is written back as it was, and a single exclusive write creates the draft inside a private directory beside the entry. Before renaming it, the launcher rechecks eligibility and compares the entry with its original contents. Root skips the repair.",
+      "guard": "ardia-launch reads user-dirs.dirs only for XDG_DESKTOP_DIR, decoding its backslash escapes without running anything. It rewrites only chrome-*.desktop files in the applications, autostart and desktop folders that are regular files, not links, owned and writable by the user, and only an Exec line whose program is this engine (under its name or the pre-rename chrome), a gone lib/ardia AppImage mount or an Ardia engine or wrapper in the Nix store. Nothing from an entry is run, every other line is written back as it was, and a single exclusive write creates the draft inside a private directory beside the entry. It holds the entry's folder open, and through that handle rechecks eligibility, compares the entry with its original contents and renames the draft, so a parent swapped for a link can't redirect the write. Root skips the repair.",
       "checks": [
         "scripts/build/linux/ardia-launch#repair_web_app_entries",
         "scripts/build/linux/ardia-launch.test.mjs#Chrome's, Helium's and another Ardia install's entries of the same name are left alone",
         "scripts/build/linux/ardia-launch.test.mjs#repairing an entry keeps its permissions, leaves links alone and no draft behind",
         "scripts/build/linux/ardia-launch.test.mjs#repair uses a private directory and yields to concurrent desktop entry changes",
+        "scripts/build/linux/ardia-launch.test.mjs#a folder swapped for a link just before the rename never redirects the repaired entry",
         "scripts/build/linux/ardia-launch.test.mjs#only missing AppImage engines are repaired after decoding the desktop executable",
         "scripts/build/linux/ardia-launch.test.mjs#desktop settings preserve backslashes before ordinary characters",
         "scripts/build/linux/ardia-launch.test.mjs#a link planted under a guessable draft name is never written through"

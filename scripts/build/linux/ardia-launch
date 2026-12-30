@@ -401,18 +401,20 @@ repairable_entry() {
 }
 
 replace_web_app_entry() (
-  local entry=$1 draft=$2 original=$3 current
+  local entry=$1 draft=$2 original=$3 current folder pinned
   shift 3
+  exec {folder}< "${entry%/*}" || return 1
+  pinned=/proc/$BASHPID/fd/$folder/${entry##*/}
   cd -P -- "$draft" || return 1
   [[ -O . && "$(stat -c %a .)" == 700 && ! -e entry && ! -L entry ]] || return 1
   set -C
   umask 077
   printf '%s' "$@" > entry &&
-    chmod --reference="$entry" entry &&
-    repairable_entry "$entry" &&
-    ! IFS= read -r -d '' current < "$entry" &&
+    chmod --reference="$pinned" entry &&
+    repairable_entry "$pinned" &&
+    ! IFS= read -r -d '' current < "$pinned" &&
     [[ "$current" == "$original" ]] &&
-    mv -fT -- entry "$entry" || rm -f -- entry
+    mv -fT -- entry "$pinned" || rm -f -- entry
 )
 
 repair_web_app_entries() {

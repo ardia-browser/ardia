@@ -751,6 +751,23 @@ esac`);
   }
 });
 
+test("a folder swapped for a link just before the rename never redirects the repaired entry", REPAIRS, (t) => {
+  const path = "home/Desktop/chrome-abc-Default.desktop";
+  const setup = (root) => {
+    entries(root, { [path]: webApp("ROOT/lib/ardia/ardia") });
+    mkdirSync(join(root, "private"));
+    executable(join(root, "bin/mv"), `/usr/bin/mv "${root}/home/Desktop" "${root}/home/moved" && ln -s "${root}/private" "${root}/home/Desktop" || exit 1
+exec /usr/bin/mv "$@"`);
+  };
+  launch(t, [], {
+    setup,
+    inspect: (root) => {
+      assert.deepEqual(readdirSync(join(root, "private")), []);
+      assert.equal(readFileSync(join(root, "home/moved/chrome-abc-Default.desktop"), "utf8"), webApp(join(root, "lib/ardia/ardia-launch")));
+    },
+  });
+});
+
 test("a link planted under a guessable draft name is never written through", REPAIRS, (t) => {
   const path = "home/Desktop/chrome-abc-Default.desktop";
   const setup = (root) => {

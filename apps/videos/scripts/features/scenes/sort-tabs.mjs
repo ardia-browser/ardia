@@ -5,6 +5,7 @@ export default {
   spaces: [music, kitchen, travel],
   chrome: CHROME_PRESETS.rightSidebar,
   tileCheck: "skip",
+  minMotion: 1.0,
   poster: 3.8,
   clipAlt: "Sort Tabs by Title moves Live Sessions above Synth Patchbook and Vinyl Index while the pins stay put.",
   async act({ call, input, move, sleep, window, width, sidebar }) {

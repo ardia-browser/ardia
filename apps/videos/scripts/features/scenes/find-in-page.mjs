@@ -5,6 +5,7 @@ import { commandScene } from "./command-bar.mjs";
 export default commandScene({
   spaces: [engineering, studio, product],
   chrome: CHROME_PRESETS.softGlow,
+  minMotion: 1.0,
   poster: 2.7,
   clipAlt: "Find on Page highlights events in the API reference and moves forward and backward through the matches.",
   async setup({ page }) {

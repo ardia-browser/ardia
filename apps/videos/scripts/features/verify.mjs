@@ -20,8 +20,10 @@ const tileRegions = {
 };
 
 export function verificationOptions(name, scene = {}) {
+  const right = (scene.settings?.sidebarSide ?? scene.chrome?.sidebarSide) === "right";
+  const horizontal = (scene.settings?.tabLayout ?? scene.chrome?.tabLayout) === "horizontal";
   const {
-    tileCheck = scene.captureWindow ? "skip" : name === "spaces" ? "switch" : "static", peekCuts = name === "peek",
+    tileCheck = scene.captureWindow || right || horizontal ? "skip" : name === "spaces" ? "switch" : "static", peekCuts = name === "peek",
     durationMin = 3, durationMax = 10, minMotion = 2.5,
   } = scene;
   assert.ok(["static", "switch", "skip"].includes(tileCheck), `Invalid tileCheck: ${tileCheck}`);

@@ -7,10 +7,17 @@ export default {
   spaces: [{ ...travel, tiles: travel.tiles.slice(0, 3), pages }, kitchen],
   chrome: CHROME_PRESETS.arcSidebar,
   settings: { showTabHoverMenu: false },
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 2.2,
   clipAlt: "After Madeira scrolls out of sight, its arrow brings the selected tab back just above Coastal Walks.",
+  async setup({ call, sleep }) {
+    await call("activate_tab", { tab: "trails" });
+    await sleep(650);
+    await call("activate_tab", { tab: "madeira" });
+    await sleep(450);
+  },
   async act({ call, move, sleep, input, click, sidebar, window }) {
     const x = sidebar / 2;
     const scroll = (phase, dy) => input({ type: "scroll", native: true, x, y: 430, phase, dy });

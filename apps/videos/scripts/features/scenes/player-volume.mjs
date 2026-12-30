@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { CHROME_PRESETS, travel, music, kitchen } from "../workspaces.mjs";
 import { media, revealPlayer, startAudio } from "./mini-player.mjs";
+import { waitForPage } from "./enter-destination.mjs";
 
 export default {
   spaces: [{ ...travel, pages: [travel.pages[1], travel.pages[0], ...travel.pages.slice(2)] }, music, kitchen],
@@ -10,6 +11,10 @@ export default {
   poster: 4.6,
   clipAlt: "The sidebar speaker expands into a slider. Dragging it left lowers the volume while the Madeira guide stays open.",
   async setup(ctx) {
+    await ctx.call("activate_tab", { tab: "madeira" });
+    await waitForPage(ctx, "madeira");
+    await ctx.call("activate_tab", { tab: "trails" });
+    await waitForPage(ctx, "trails");
     return startAudio(ctx, "Coastal walks", "Waypoint Audio");
   },
   async act(ctx) {

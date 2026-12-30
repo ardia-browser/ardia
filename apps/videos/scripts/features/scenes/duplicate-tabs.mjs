@@ -10,6 +10,7 @@ export default {
     id: key + "-copy", profileId: product.id, url: url(key), title, favicon: favicon(icon),
   })),
   tileCheck: "skip",
+  minMotion: 1.0,
   poster: 3.9,
   clipAlt: "Close Duplicate Tabs removes extra copies of Launch Notes and Metrics Board.",
   async act({ call, window, input, move, sleep, sidebar }) {

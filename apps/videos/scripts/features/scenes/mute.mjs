@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { CHROME_PRESETS, editorial, travel, studio } from "../workspaces.mjs";
 import { media, revealPlayer, startAudio } from "./mini-player.mjs";
+import { waitForPage } from "./enter-destination.mjs";
 
 export default {
   spaces: [{ ...editorial, pages: [editorial.pages[1], editorial.pages[0], ...editorial.pages.slice(2)] }, travel, studio],
@@ -10,6 +11,10 @@ export default {
   poster: 3.8,
   clipAlt: "The speaker in Playing now mutes the Print Archive tab, then restores its sound without interrupting playback.",
   async setup(ctx) {
+    await ctx.call("activate_tab", { tab: "kyoto" });
+    await waitForPage(ctx, "kyoto");
+    await ctx.call("activate_tab", { tab: "print" });
+    await waitForPage(ctx, "print");
     return startAudio(ctx, "Print Archive", "Editorial Radio");
   },
   async act(ctx) {

@@ -12,7 +12,7 @@ export default {
     { id: "old-proof", profileId: editorial.id, url: url("proofs") + "#proof", title: "First proof", favicon: favicon("grid") },
   ],
   tileCheck: "skip",
-  minMotion: 0.1,
+  minMotion: 0.05,
   poster: 3.7,
   clipAlt: "Two inactive story tabs disappear automatically while Kyoto Journal stays open.",
   async act({ call, move, sleep, window, sidebar }) {

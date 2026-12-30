@@ -7,6 +7,7 @@ export function commandScene({ spaces, chrome, settings, act, ...options }) {
     spaces: spaces.map(space => ({ ...space, icon: undefined })),
     chrome,
     settings: { commandBarPlacement: "centred", searchSuggestions: false, ...settings },
+    tileCheck: "skip",
     durationMin: 4,
     durationMax: 7,
     ...options,

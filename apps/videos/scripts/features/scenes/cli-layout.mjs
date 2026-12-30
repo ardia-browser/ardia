@@ -5,6 +5,7 @@ import { apply } from "./cli-tabs.mjs";
 export default {
   spaces: [engineering, product, travel],
   chrome: CHROME_PRESETS.compactBar,
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 4.05,

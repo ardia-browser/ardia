@@ -8,6 +8,7 @@ export default settingsScene({
   spaces: [{ ...research, theme: mossOchre }, travel, editorial],
   chrome: CHROME_PRESETS.compactBar,
   pane: "webEngine",
+  minMotion: 0.3,
   poster: 4,
   clipAlt: "How engines differ opens in Advanced settings, showing the Mac’s passkey access status.",
   async act({ call, input, width, height, move, click, sleep }) {

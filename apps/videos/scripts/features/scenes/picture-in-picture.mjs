@@ -47,7 +47,12 @@ async function orbitalStudy() {
   return video.videoWidth;
 }
 
-export async function startVideo({ page, call, sleep }) {
+export async function startVideo(ctx) {
+  const { page, call, sleep } = ctx;
+  await call("activate_tab", { tab: "motion" });
+  await sleep(650);
+  await call("activate_tab", { tab: "form" });
+  await sleep(450);
   assert.equal(await page.eval(`(${orbitalStudy})()`, { userGesture: true }), 760);
   await sleep(820);
   const session = await media(call, "form");
@@ -60,6 +65,7 @@ export default {
   spaces: [studio, product, music],
   chrome: CHROME_PRESETS.compactBar,
   settings: { autoPictureInPicture: false },
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 3.6,

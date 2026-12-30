@@ -14,6 +14,7 @@ export default {
   settings: { showTabHoverMenu: false },
   extraTabs: [recipe("bread", "Sourdough Timing"), recipe("coffee", "Coffee Roasters")],
   tileCheck: "skip",
+  minMotion: 1.0,
   poster: 3.9,
   clipAlt: "Tidy Pins gathers three recipe pins into a single folder in the Kitchen sidebar.",
   async act({ call, window, input, move, sleep, sidebar }) {

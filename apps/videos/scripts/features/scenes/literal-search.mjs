@@ -7,7 +7,7 @@ const reference = url("core");
 const query = "api.core.example";
 
 export default commandScene({
-  spaces: [{ ...engineering, pages: [engineering.pages[1], ...engineering.pages.slice(2)] }, research, kitchen],
+  spaces: [engineering, research, kitchen],
   chrome: CHROME_PRESETS.compactBar,
   settings: { searchEngine: "custom", customSearchUrl: reference + "#search=%s:~:text=%s" },
   poster: 2.95,
@@ -18,6 +18,7 @@ export default commandScene({
     await sleep(1020);
     await key("cmd-shift-enter", 1420);
     const result = await active();
+    assert.equal(result.id, "core");
     assert.ok(result.url.startsWith(reference + "#search=" + query), result.url);
     assert.equal(result.title, "Core API Docs");
   },

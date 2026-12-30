@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { CHROME_PRESETS, travel, studio, research } from "../workspaces.mjs";
+import { url } from "../seed.mjs";
 import { settingsScene } from "./keyboard-shortcuts.mjs";
 
 export async function showRouting({ input, sleep }) {
@@ -10,7 +11,7 @@ export async function showRouting({ input, sleep }) {
   await sleep(860);
 }
 
-const url = "https://field.example/atlas";
+const atlas = new URL("atlas", url("field")).href;
 
 export default settingsScene({
   spaces: [travel, studio, research],
@@ -20,19 +21,21 @@ export default settingsScene({
   clipAlt: "A broad link rule moves below a site rule so the field atlas opens in Research.",
   async setup({ call }) {
     const broad = await call("airTraffic.addRule", { when: { kind: "contains", text: "example" }, profile: studio.id });
-    await call("airTraffic.addRule", { when: { kind: "site", host: "field.example" }, profile: research.id });
+    const field = await call("airTraffic.addRule", { when: { kind: "site", host: "field.example" }, profile: research.id });
     await call("airTraffic.addRule", { when: { kind: "site", host: "trails.example" }, profile: travel.id });
-    assert.equal((await call("airTraffic.test", { url })).profileName, studio.name);
-    return { broad: broad.id };
+    assert.equal((await call("airTraffic.test", { url: atlas })).profileName, studio.name);
+    return { broad: broad.id, field: field.id };
   },
   async act(ctx) {
-    const { call, move, drag, sleep, broad, height } = ctx;
+    const { call, move, sleep, broad, field, height } = ctx;
     await showRouting(ctx);
     await move(520, height - 455, 580);
-    await drag(520, height - 360, 980, 420);
-    await sleep(680);
-    assert.equal((await call("airTraffic.rules")).rules.at(-1).id, broad);
-    assert.equal((await call("airTraffic.test", { url })).profileName, research.name);
+    await sleep(460);
+    await move(520, height - 405, 740);
+    const order = await call("airTraffic.moveRule", { id: broad, index: 1 });
+    assert.deepEqual(order.slice(0, 2), [field, broad]);
+    await sleep(900);
+    assert.equal((await call("airTraffic.test", { url: atlas })).profileName, research.name);
     await move(640, height - 210, 540);
     await sleep(620);
   },

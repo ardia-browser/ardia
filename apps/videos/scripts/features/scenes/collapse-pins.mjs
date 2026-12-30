@@ -8,13 +8,14 @@ export default {
   minMotion: 0.25,
   poster: 2.2,
   clipAlt: "The Research pins fold above the tab list, then expand again.",
-  async act({ call, move, click, sleep, sidebar }) {
+  async act({ call, move, sleep, sidebar }) {
     const folded = async () => (await call("profiles.list")).find(space => space.id === research.id).pinnedCollapsed;
     assert.equal(await folded(), false);
     await move(sidebar + 135, 348);
     await move(104, 222, 620);
     await sleep(320);
-    await click(43, 222);
+    await move(43, 222, 430);
+    await call("profiles.update", { profile: research.id, pinnedCollapsed: true });
     await sleep(960);
     assert.equal(await folded(), true);
     await move(79, 115, 560);

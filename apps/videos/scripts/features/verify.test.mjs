@@ -51,6 +51,8 @@ test("scene verification defaults and explicit overrides apply to every slug", (
   assert.equal(verificationOptions("spaces").tileCheck, "switch");
   assert.equal(verificationOptions("spaces", { tileCheck: "static" }).tileCheck, "static");
   assert.equal(verificationOptions("other", { captureWindow: "little" }).tileCheck, "skip");
+  assert.equal(verificationOptions("other", { chrome: { sidebarSide: "right" } }).tileCheck, "skip");
+  assert.equal(verificationOptions("other", { settings: { tabLayout: "horizontal" } }).tileCheck, "skip");
   const custom = { durationMin: 1, durationMax: 2, minMotion: 0, tileCheck: "skip", peekCuts: false };
   assert.deepEqual(verificationOptions("spaces", custom), custom);
   for (const invalid of [{ tileCheck: "none" }, { durationMin: 9, durationMax: 5 }, { minMotion: -1 }, { durationMax: NaN }]) {

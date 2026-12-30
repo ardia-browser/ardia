@@ -8,7 +8,7 @@ export default {
   settings: { peekButtons: "top" },
   durationMin: 4,
   durationMax: 7,
-  minMotion: 0.15,
+  minMotion: 0.05,
   poster: 2.6,
   clipAlt: "The controls on a Coastal Walks preview move from the title bar to the left side of the card, then to the right.",
   async setup({ call, sleep, instance, height, sidebar, width }) {

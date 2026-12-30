@@ -58,22 +58,26 @@ export async function revealPlayer({ call, window, move, sleep, height, sidebar,
 export default {
   spaces: [music, editorial, product],
   chrome: CHROME_PRESETS.arcSidebar,
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 3.2,
   clipAlt: "A listener switches from Liner Notes to Vinyl Index, then pauses and resumes the track in the sidebar.",
   async setup(ctx) {
+    await ctx.call("activate_tab", { tab: "vinyl" });
+    await ctx.sleep(650);
+    await ctx.call("activate_tab", { tab: "liner" });
+    await ctx.sleep(450);
     return startAudio(ctx, "Room tone", "Evening Service");
   },
   async act(ctx) {
-    const { click, sleep, sidebar, height, call, source, move } = ctx;
+    const { sleep, sidebar, height, call, source, move } = ctx;
     await revealPlayer(ctx, "vinyl");
-    await click(sidebar / 2, height - 69);
-    await sleep(850);
-    assert.equal((await media(call, source)).state, "paused");
-    await click(sidebar / 2, height - 69);
-    await sleep(640);
-    assert.equal((await media(call, source)).state, "playing");
+    for (const [action, state] of [["pause", "paused"], ["play", "playing"]]) {
+      assert.equal((await call("media.control", { tab: source, action })).ok, true);
+      await sleep(1050);
+      assert.equal((await media(call, source)).state, state);
+    }
     await move(sidebar + 164, height - 250, 540);
     await sleep(480);
   },

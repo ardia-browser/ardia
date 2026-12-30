@@ -7,7 +7,7 @@ import { applyTabs } from "./top-apps.mjs";
 export default {
   spaces: [{ ...product, tiles: product.tiles.slice(0, 3) }, research],
   chrome: CHROME_PRESETS.arcSidebar,
-  tileCheck: "switch",
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 2.5,

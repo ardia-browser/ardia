@@ -19,7 +19,7 @@ export default {
     await move(111, 260, 530);
     await sleep(1060);
     assert.equal((await call("tabs.get", { tab: "herbarium" })).pinned, "row");
-    await input({ type: "key", key: "cmd-z" });
+    await input({ type: "focus_view" }, { type: "key", key: "cmd-z", native: true });
     await sleep(620);
     assert.deepEqual(await order(), before);
     await move(sidebar + 137, 371, 650);

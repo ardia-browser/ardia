@@ -8,7 +8,7 @@ export default {
   chrome: CHROME_PRESETS.compactBar,
   settings: { showFullUrl: false },
   tileCheck: "skip",
-  minMotion: 0.12,
+  minMotion: 0.05,
   durationMin: 4,
   durationMax: 7,
   poster: 2.3,

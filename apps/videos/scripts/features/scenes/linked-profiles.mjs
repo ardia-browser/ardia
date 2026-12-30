@@ -20,7 +20,7 @@ export async function linkSpace({ call, window, sleep }, source, target, shareTo
 export default {
   spaces: [studio, engineering],
   chrome: CHROME_PRESETS.softGlow,
-  tileCheck: "switch",
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 2.8,

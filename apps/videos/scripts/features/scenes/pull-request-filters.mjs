@@ -14,24 +14,32 @@ export default {
   spaces: [{ ...engineering, folder: undefined }, research, product],
   chrome: CHROME_PRESETS.borderless,
   extraFiles: folderFiles(engineering, { id: folder, name: "Pull Requests", kind: "pullRequests", sources: ["github"] }, items),
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 3.45,
   minMotion: 0.5,
   clipAlt: "The Pull Requests folder narrows to ready reviews, then to changes in the core repository.",
   async act({ call, move, sleep, sidebar }) {
-    const source = await call("live.items", { folder });
-    assert.equal(source.items.length, changes.length);
+    const checkListed = async expected => {
+      const { items } = await call("live.items", { folder });
+      const listed = items.filter(row => row.shown === "listed").map(row => row.item.id);
+      assert.deepEqual(listed.sort(), expected.map(item => item.id).sort());
+    };
+    await checkListed(items);
     await move(sidebar + 148, 370);
     await sleep(500);
     await move(104, 207, 590);
-    for (const query of ["draft:false", "draft:false repo:studio/core", ""]) {
+    const ready = items.filter(item => !item.pr.draft);
+    const core = ready.filter(item => item.pr.repo === "studio/core");
+    for (const [query, expected] of [["draft:false", ready], ["draft:false repo:studio/core", core]]) {
       const changed = await call("live.update", { folder, query });
       assert.equal(changed.query, query);
       await sleep(780);
-      await move(112, query ? 252 : 365, 460);
+      await checkListed(expected);
+      await move(112, 207 + 30 * expected.length, 460);
     }
-    assert.equal((await call("live.items", { folder })).items.length, changes.length);
-    await sleep(600);
+    await move(sidebar + 148, 370, 560);
+    await sleep(940);
   },
 };

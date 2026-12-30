@@ -7,8 +7,8 @@ export default littleScene({
   chrome: CHROME_PRESETS.borderless,
   page: "liner",
   poster: 1.8,
-  clipAlt: "Liner Notes shrinks under a short pinch and springs back. A deeper pinch dismisses the Little Ardia window.",
-  async act({ call, input, move, sleep, width, height, window }) {
+  clipAlt: "Liner Notes shrinks under a pinch, expands under a spread, and settles back into the same Little Ardia window.",
+  async act({ call, input, move, sleep, width, height, window, tab }) {
     const x = Math.round(width / 2);
     const y = Math.round(height / 2);
     const pinch = async delta => {
@@ -26,8 +26,10 @@ export default littleScene({
     await pinch(-0.18);
     await sleep(1190);
     assert.equal((await call("windows.get", { window })).kind, "little");
-    await pinch(-0.32);
-    await sleep(480);
-    assert.ok(!(await call("windows")).some(w => w.id === window));
+    await pinch(0.24);
+    await sleep(950);
+    const after = await call("windows.get", { window });
+    assert.equal(after.kind, "little");
+    assert.equal(after.activeTab, tab);
   },
 });

@@ -11,11 +11,10 @@ export default {
   durationMin: 4,
   durationMax: 7,
   poster: 4.15,
-  clipAlt: "Coastal Walks leaves Research and opens in the Travel sidebar alongside the Madeira guide.",
+  clipAlt: "Coastal Walks moves from Research to the Travel sidebar while the Madeira guide stays selected in Travel.",
   async setup(ctx) {
     await warmProfiles(ctx, travel, research);
-    await ctx.call("activate_tab", { tab: "trails" });
-    await ctx.sleep(700);
+    assert.equal((await ctx.call("windows.get", { window: ctx.window })).activeTab, "herbarium");
   },
   async act({ call, window, move, click, sleep, sidebar, height }) {
     const tab = "trails";
@@ -29,10 +28,12 @@ export default {
     await click(sidebar / 2, height - 22);
     await move(sidebar / 2, height - 126, 410);
     await sleep(770);
-    assert.equal((await call("windows.get", { window })).profile, travel.id);
-    await call("activate_tab", { tab });
+    const shown = await call("windows.get", { window });
+    assert.equal(shown.profile, travel.id);
+    assert.equal(shown.activeTab, "madeira");
     await move(sidebar + 180, 410, 610);
     await sleep(1050);
-    assert.equal((await call("windows.get", { window })).activeTab, tab);
+    const rows = await call("tabs.list", { window, profile: travel.id });
+    assert.ok(rows.some(row => row.id === tab && !row.active));
   },
 };

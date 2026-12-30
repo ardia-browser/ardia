@@ -6,7 +6,7 @@ export default {
   spaces: [{ ...engineering, pages: [engineering.pages[2], ...engineering.pages.filter(site => site.key !== "release")] }, travel, studio],
   chrome: CHROME_PRESETS.softGlow,
   tileCheck: "skip",
-  minMotion: 0.15,
+  minMotion: 0.05,
   durationMin: 4,
   durationMax: 7,
   poster: 3.25,

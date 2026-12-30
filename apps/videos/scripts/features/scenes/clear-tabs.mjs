@@ -13,7 +13,7 @@ export default {
     await call("activate_tab", { tab: "feedback" });
     await sleep(850);
   },
-  async act({ call, window, move, sleep, click, sidebar }) {
+  async act({ call, window, move, sleep, input, sidebar }) {
     const rows = () => call("tabs.list", { window, profile: product.id });
     const before = await rows();
     assert.equal(before.filter(tab => !tab.pinned).length, product.pages.length);
@@ -21,9 +21,11 @@ export default {
     await sleep(520);
     await move(95, 184, 720);
     await sleep(480);
-    await click(sidebar - 36, 184);
+    assert.equal(before.find(tab => tab.active)?.id, "feedback");
+    await input({ type: "key", key: "cmd-shift-k" });
     await sleep(1070);
     const after = await rows();
+    assert.equal(after.find(tab => tab.active)?.id, "feedback");
     assert.deepEqual(after.map(tab => tab.id).sort(), before.filter(tab => tab.pinned).map(tab => tab.id).sort());
     await move(sidebar + 126, 340, 660);
     await sleep(910);

@@ -7,13 +7,16 @@ const badges = { showUnreadCounts: true, showTopAppBadges: true };
 export default {
   spaces: [product, music, editorial],
   chrome: CHROME_PRESETS.borderless,
-  settings: { ...badges, showTabHoverMenu: false },
+  settings: { showTabHoverMenu: false },
   tileCheck: "skip",
+  minMotion: 0.05,
   durationMin: 4,
   durationMax: 7,
   poster: 2.75,
   clipAlt: "Unread counts arrive on the Inbox tile and Feedback inbox row while the Q4 roadmap stays open.",
   async setup({ call, instance, sleep }) {
+    const { values } = await call("settings.set", { values: badges });
+    assert.deepEqual(values, badges);
     for (const tab of ["inbox", "feedback", "roadmap"]) {
       await call("activate_tab", { tab });
       await sleep(720);

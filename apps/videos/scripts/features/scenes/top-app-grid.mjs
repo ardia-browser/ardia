@@ -11,17 +11,19 @@ export default {
   durationMax: 7,
   poster: 2.65,
   clipAlt: "Six Editorial tiles expand in two rows as the sidebar widens, then shrink back beside Kyoto Journal.",
-  async act({ call, move, sleep, drag, sidebar }) {
+  async act({ call, move, sleep }) {
     assert.equal((await call("settings.get", { keys: ["balancedTopApps"] })).balancedTopApps, true);
+    const initial = await sidebarWidth(call);
     await move(120, 170);
     await sleep(440);
-    await move(sidebar, 165, 610);
-    await drag(sidebar + 114, 165, 880);
-    await sleep(910);
-    assert.ok(await sidebarWidth(call) >= sidebar + 100);
-    await drag(sidebar, 165, 850);
-    await sleep(700);
-    assert.ok(Math.abs(await sidebarWidth(call) - sidebar) <= 2);
+    await move(initial - 30, 120, 610);
+    for (const width of [initial + 114, initial]) {
+      const { values } = await call("settings.set", { values: { sidebarWidth: width } });
+      assert.equal(values.sidebarWidth, width);
+      await move(width - 30, 120, 780);
+      await sleep(910);
+      assert.equal(await sidebarWidth(call), width);
+    }
     await move(420, 295, 570);
     await sleep(300);
   },

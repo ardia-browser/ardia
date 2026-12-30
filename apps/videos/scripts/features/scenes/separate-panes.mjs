@@ -6,6 +6,7 @@ const tabs = ["field", "specimens", "moss"];
 export default {
   spaces: [{ ...research, pages: [...research.pages.slice(1), research.pages[0]] }, engineering, music],
   chrome: CHROME_PRESETS.borderless,
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 2.45,

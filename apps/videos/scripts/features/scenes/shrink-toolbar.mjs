@@ -12,13 +12,14 @@ const instructions = [
 export default {
   spaces: [kitchen, music, research],
   chrome: CHROME_PRESETS.topToolbar,
-  settings: { hideToolbarWhileScrolling: true },
   tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 2.4,
   clipAlt: "Scrolling down a sourdough recipe shrinks the toolbar to a strip. Scrolling back up restores the address and buttons.",
-  async setup({ page, instance }) {
+  async setup({ page, instance, call }) {
+    const { values } = await call("settings.set", { values: { hideToolbarWhileScrolling: true } });
+    assert.equal(values.hideToolbarWhileScrolling, true);
     const [original, range] = await page.eval(`(() => {
       const main = document.querySelector("main");
       for (const [name, text] of ${JSON.stringify(instructions)}) {

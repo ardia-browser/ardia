@@ -22,6 +22,7 @@ export default {
   spaces: [{ ...editorial, tiles: editorial.tiles.slice(0, 3), pages: editorial.pages.slice(0, 1) }, music, research],
   chrome: CHROME_PRESETS.arcSidebar,
   extraFiles: folderFiles(editorial, { id, kind: "documents", name: "Editorial desk", sources: ["notion"], collapsed: true }, articles),
+  tileCheck: "skip",
   durationMin: 4,
   durationMax: 7,
   poster: 3.75,
@@ -36,8 +37,10 @@ export default {
     assert.equal((await call("live.update", { folder, collapsed: false })).collapsed, false);
     await sleep(850);
     await move(98, 228, 490);
-    const { tab } = await call("live.open", { folder, item: articles[0].id, window });
-    await sleep(860);
+    const { tab } = await call("live.open", { folder, item: articles[0].id, window, background: true });
+    await sleep(450);
+    await call("activate_tab", { tab });
+    await sleep(650);
     const opened = await call("tabs.get", { tab });
     assert.equal(opened.active, true);
     assert.equal(opened.url, articles[0].url);

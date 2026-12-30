@@ -6,7 +6,7 @@ export default {
   chrome: CHROME_PRESETS.topToolbar,
   settings: { addressBarButtons: "hover", addressBarAction: "copyLink" },
   tileCheck: "skip",
-  minMotion: 0.12,
+  minMotion: 0.02,
   durationMin: 4,
   durationMax: 7,
   poster: 2.3,

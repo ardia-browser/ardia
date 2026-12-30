@@ -231,7 +231,7 @@ public final class AppModel {
 
   public func send(_ event: ShellEvent, by mover: Mover = .person) {
     if mover == .person { personActed() }
-    if event == .dismissAll || event.opensSearch { launchHasDestination = true }
+    if event == .dismissAll || event == .dismissForNavigation || event.opensSearch { launchHasDestination = true }
     if isSearchClosing, case .openSearch(let requested) = event, resumesFold(requested) {
       isSearchClosing = false
       if requested != shell.search { shell.handle(event) }
@@ -399,7 +399,7 @@ public final class AppModel {
     case .incognito:
       openSearch(SearchSession(anchor: nil, incognito: true))
     case .open(let url):
-      send(.dismissAll)
+      send(.dismissForNavigation)
       openRouted(url)
     case .tab(let id):
       if hydrationPending { refreshTabs() }
@@ -464,7 +464,7 @@ public final class AppModel {
     guard let omnibox = core.omnibox else { return false }
     let resolved = omnibox.resolve("?" + query)
     guard !resolved.isEmpty, let url = try? core.validateExternalUrl(resolved, source: .deepLinkSigned), url.kind == .web else { return false }
-    send(.dismissAll)
+    send(.dismissForNavigation)
     openPage(url)
     return true
   }
@@ -475,7 +475,7 @@ public final class AppModel {
         lastRefusal = .badParameter
         return
       }
-      send(.dismissAll)
+      send(.dismissForNavigation)
       if selectTab(id: open.id) { isIncognito = open.isPrivate }
       return
     }

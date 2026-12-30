@@ -27,10 +27,10 @@ extension SystemIntegration {
     return selected.id
   }
 
-  func bring(tabID: String) {
-    guard let model else { return }
-    model.send(.dismissAll)
-    guard model.selectedTab?.id == tabID || model.selectTab(id: tabID) else { return }
+  func bring(tabID: String) throws(IntentFailure) {
+    guard let model else { throw .pageNotLoaded }
+    model.send(.dismissForNavigation)
+    guard model.selectedTab?.id == tabID || model.selectTab(id: tabID) else { throw .pageNotLoaded }
     model.isIncognito = false
   }
 
@@ -41,14 +41,14 @@ extension SystemIntegration {
       return
     }
     guard let id = openTabIDs(for: [tab]).first else { throw .tabGone }
-    bring(tabID: id)
+    try bring(tabID: id)
     model.loadInSelectedTab(page)
   }
 
   func find(_ phrase: String, in tab: TabEntity?) async throws(IntentFailure) {
     guard let clean = IntentInput.findPhrase(phrase) else { throw .emptyPhrase }
     let id = try pageTarget(tab)
-    bring(tabID: id)
+    try bring(tabID: id)
     guard await findOnPage?(id, clean) == true else { throw .pageNotLoaded }
   }
 

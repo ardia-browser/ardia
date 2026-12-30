@@ -159,6 +159,7 @@ mod offered_page;
 mod omnibox_cache;
 pub mod onboarding_doc;
 pub mod onboarding_launch;
+mod opener_container;
 pub use import_readers::opened_file;
 mod mac_switcher_keys;
 pub use platform::os_secrets;

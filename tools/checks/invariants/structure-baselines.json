@@ -842,7 +842,7 @@
     "productionLines": 1185
   },
   "crates/ui/src/settings/rows.rs": {
-    "productionLines": 1445,
+    "productionLines": 1443,
     "structBools": {
       "System": 11
     }

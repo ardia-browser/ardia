@@ -15,6 +15,41 @@ fn container_icon(icon: Option<String>) -> Option<String> {
 }
 
 impl Tx<'_> {
+    pub(super) fn run_container(&mut self, action: Action) -> Result<(), ActionError> {
+        match action {
+            Action::CreateContainer {
+                profile,
+                name,
+                color,
+                icon,
+            } => self.create_container(&profile, &name, color, icon),
+            Action::UpdateContainer {
+                profile,
+                container,
+                name,
+                color,
+                icon,
+            } => self.update_container(&profile, &container, &name, color, icon),
+            Action::DeleteContainer { profile, container } => {
+                self.delete_container(&profile, &container)
+            }
+            Action::SetDefaultContainer { profile, container } => {
+                self.set_default_container(&profile, container)
+            }
+            Action::OpenInContainer {
+                profile,
+                container,
+                window,
+                url,
+                new_window,
+            } => self.open_in_container(&profile, container, window, url, new_window),
+            Action::MoveTabToContainer { tab, container } => {
+                self.move_tab_to_container(&tab, container)
+            }
+            _ => unreachable!(),
+        }
+    }
+
     pub(super) fn owned_container(
         &self,
         profile: &ProfileId,
@@ -25,6 +60,27 @@ impl Tx<'_> {
                 .profiles
                 .get(profile)
                 .is_some_and(|owner| owner.container(container).is_some())
+        })
+    }
+
+    pub(super) fn new_tab_container(
+        &self,
+        spec: &NewTab,
+        profile: &ProfileId,
+    ) -> Option<Option<ContainerId>> {
+        let opener = spec
+            .opener
+            .as_ref()
+            .and_then(|opener| self.s.tabs.get(opener))
+            .filter(|opener| opener.profile_id == *profile)
+            .map(|opener| opener.container_id.clone())
+            .filter(|container| container.is_some() || spec.snapshot.is_none());
+        let fresh = spec.snapshot.is_none();
+        spec.container.clone().or(opener).or_else(|| {
+            fresh.then(|| {
+                let space = self.s.profiles.get(profile)?;
+                space.default_container().map(|c| c.id.clone())
+            })
         })
     }
 
@@ -115,6 +171,9 @@ impl Tx<'_> {
         let owner = self.container_profile_mut(profile)?;
         let note = note.ok_or_else(|| ActionError::NoContainer(container.to_string()))?;
         owner.containers.retain(|c| c.id != *container);
+        if owner.default_container_id.as_ref() == Some(container) {
+            owner.default_container_id = None;
+        }
         self.s.note_deletion(note);
         let stranded: Vec<TabId> = self
             .s
@@ -155,6 +214,20 @@ impl Tx<'_> {
             }
             self.out.changes.note(Topics::PINS, false);
         }
+        self.note_containers(profile);
+        Ok(())
+    }
+
+    pub(super) fn set_default_container(
+        &mut self,
+        profile: &ProfileId,
+        container: Option<ContainerId>,
+    ) -> Result<(), ActionError> {
+        let owner = self.container_profile_mut(profile)?;
+        if let Some(missing) = container.as_ref().filter(|c| owner.container(c).is_none()) {
+            return Err(ActionError::NoContainer(missing.to_string()));
+        }
+        owner.default_container_id = container;
         self.note_containers(profile);
         Ok(())
     }
@@ -202,7 +275,7 @@ impl Tx<'_> {
             NewTab {
                 url,
                 profile: Some(profile.clone()),
-                container,
+                container: Some(container),
                 ..opened
             },
         )?;

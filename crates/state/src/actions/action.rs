@@ -9,18 +9,14 @@ pub use group_place::GroupPlace;
 mod page_update;
 pub use page_update::PageUpdate;
 
+mod profile_lane;
+pub use profile_lane::ProfileLane;
+
 mod profile_patch;
 pub use profile_patch::ProfilePatch;
 
 mod new_tab;
 pub use new_tab::NewTab;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProfileLane {
-    List(Option<GroupId>),
-    Row,
-    Tile,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -484,6 +480,10 @@ pub enum Action {
     DeleteContainer {
         profile: ProfileId,
         container: ContainerId,
+    },
+    SetDefaultContainer {
+        profile: ProfileId,
+        container: Option<ContainerId>,
     },
     OpenInContainer {
         profile: ProfileId,

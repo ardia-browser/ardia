@@ -1,9 +1,8 @@
-use std::time::Duration;
-
 use gpui::{Modifiers, TestAppContext, point, px};
 use state::{Action, TabId};
 
-use super::support::{Browser, leak};
+use super::nested_fold::set_folded;
+use super::support::{Browser, SteppedClock, leak};
 use crate::sidebar::scroll_edge;
 
 #[gpui::test]
@@ -167,76 +166,6 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
     folders::close_folder_panel();
 }
 
-fn open_collapsed_group_panel(
-    cx: &mut TestAppContext,
-    count: usize,
-    scale: f64,
-    window_size: Option<(f32, f32)>,
-) -> (Browser, state::GroupId, Vec<TabId>) {
-    use state::GroupPatch;
-    use state::settings::SettingsPatch;
-
-    let browser = Browser::open(cx);
-    if (scale - 1.0).abs() > f64::EPSILON {
-        browser.patch(
-            cx,
-            SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
-        );
-    }
-    if let Some((w, h)) = window_size {
-        cx.simulate_window_resize(browser.handle.into(), gpui::size(px(w), px(h)));
-        cx.run_until_parked();
-    }
-    let tabs: Vec<TabId> = (0..count)
-        .map(|i| browser.new_tab(cx, &format!("https://group-tab-{i}.test/")))
-        .collect();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs,
-            name: "Many".into(),
-        },
-    );
-    let group = browser
-        .state()
-        .groups
-        .keys()
-        .next()
-        .cloned()
-        .expect("a group");
-    let other = browser.new_tab(cx, "https://outside.test/");
-    browser.activate_tab(cx, &other);
-    browser.update_group(
-        cx,
-        &group,
-        GroupPatch {
-            collapsed: Some(true),
-            ..GroupPatch::default()
-        },
-    );
-    let mut visual = browser.visual(cx);
-    std::thread::sleep(Duration::from_millis(
-        crate::sidebar::list_motion::SLIDE_MS + 60,
-    ));
-    visual.update(|window, _| window.refresh());
-    visual.run_until_parked();
-    let header = browser.drawn(cx, "group-header");
-    visual.simulate_mouse_move(header.center(), None, Modifiers::none());
-    visual.executor().advance_clock(Duration::from_millis(
-        theme::motion::HOVER_CARD_DELAY_MS + 100,
-    ));
-    visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("group-panel").is_some(),
-        "the group panel opened"
-    );
-    let ordered = crate::sidebar::group_list::panel::panel_rows(&browser.state(), group.as_str())
-        .into_iter()
-        .map(|row| row.id)
-        .collect();
-    (browser, group, ordered)
-}
-
 struct ScaleReset;
 
 impl Drop for ScaleReset {
@@ -250,7 +179,27 @@ fn group_panel_at_150_percent_scale_in_400pt_window_reaches_the_last_row(cx: &mu
     use state::settings::SettingsPatch;
 
     let _reset = ScaleReset;
-    let (browser, _, ordered) = open_collapsed_group_panel(cx, 7, 1.5, Some((1000.0, 400.0)));
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.patch(cx, SettingsPatch::new().set("interfaceScale", 1.5));
+    cx.simulate_window_resize(browser.handle.into(), gpui::size(px(1000.), px(400.)));
+    cx.run_until_parked();
+    let tabs: Vec<TabId> = (0..7)
+        .map(|i| browser.new_tab(cx, &format!("https://group-tab-{i}.test/")))
+        .collect();
+    browser.create_group(cx, tabs, "Many");
+    let group = browser
+        .state()
+        .groups
+        .keys()
+        .next()
+        .cloned()
+        .expect("a group");
+    let other = browser.new_tab(cx, "https://outside.test/");
+    browser.activate_tab(cx, &other);
+    set_folded(&browser, cx, &group, true);
+    browser.hover_folded_group(cx);
+    let ordered = crate::sidebar::group_list::panel::panel_rows(&browser.state(), group.as_str());
     let mut visual = browser.visual(cx);
     let panel = visual
         .debug_bounds("group-panel")
@@ -276,7 +225,7 @@ fn group_panel_at_150_percent_scale_in_400pt_window_reaches_the_last_row(cx: &mu
     visual.run_until_parked();
     let last_selector = leak(format!(
         "group-panel-row:{}",
-        ordered.last().expect("last row")
+        ordered.last().expect("last row").id
     ));
     let last = visual
         .debug_bounds(last_selector)

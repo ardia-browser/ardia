@@ -4,61 +4,16 @@ use gpui::{Modifiers, TestAppContext, point, px};
 use state::Action;
 use state::platform::Platform;
 
-use super::support::{Browser, Telemetry, split_enter, start_telemetry};
-
-pub(crate) struct Sharing {
-    dir: std::path::PathBuf,
-    pub(crate) on: Option<telemetry::consent::Consent>,
-    _scope: telemetry::scope::Entered,
-}
-
-impl Drop for Sharing {
-    fn drop(&mut self) {
-        telemetry::client::stop();
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-impl Sharing {
-    pub(crate) fn events(&self, name: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
-        let client = telemetry::client::client().expect("telemetry is running");
-        assert!(
-            client.persist_now(Duration::from_secs(5)),
-            "the local log was written"
-        );
-        let Ok(days) = std::fs::read_dir(self.dir.join("Telemetry").join("local")) else {
-            return Vec::new();
-        };
-        let mut paths: Vec<_> = days.filter_map(Result::ok).map(|d| d.path()).collect();
-        paths.sort();
-        paths
-            .iter()
-            .filter_map(|path| std::fs::read_to_string(path).ok())
-            .flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>())
-            .filter_map(|line| serde_json::from_str::<serde_json::Value>(&line).ok())
-            .filter(|line| line["event"] == name)
-            .filter_map(|line| line["properties"].as_object().cloned())
-            .collect()
-    }
-}
+use super::support::{Browser, SteppedClock, split_enter};
+pub(crate) use super::usage_sharing::Sharing;
+use crate::sidebar::motion_clock;
 
 pub(crate) fn sharing_on(tag: &str) -> Sharing {
-    let Telemetry { dir, on, scope } = start_telemetry(tag, "11111111-2222-4333-8444-55555555555a");
-    Sharing {
-        dir,
-        on,
-        _scope: scope,
-    }
+    Sharing::start(tag, "11111111-2222-4333-8444-55555555555a")
 }
 
 pub(crate) fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
-    let counts = telemetry::counts::take(sharing.on.as_ref());
-    move |field: &str| {
-        counts
-            .get(field)
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0)
-    }
+    sharing.take_counts()
 }
 
 fn use_address_bar(browser: &Browser, cx: &mut TestAppContext, place: &str) {
@@ -195,6 +150,7 @@ fn a_bar_split_with_room_counts_an_open_and_no_full_tab(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn a_lasting_load_counts_one_loading_field_show(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let sharing = sharing_on("loading-field");
     let browser = Browser::open(cx);
     use_address_bar(&browser, cx, "sidebar");
@@ -212,14 +168,14 @@ fn a_lasting_load_counts_one_loading_field_show(cx: &mut TestAppContext) {
     );
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-field-load").is_some());
-    std::thread::sleep(crate::content::load_fill::LASTING_AFTER + Duration::from_millis(20));
+    motion_clock::advance(crate::content::load_fill::LASTING_AFTER + Duration::from_millis(20));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(
         taken(&sharing)("loading_field_shows") >= 1,
         "the lasting load shows the field fill"
     );
-    std::thread::sleep(Duration::from_millis(40));
+    motion_clock::advance(Duration::from_millis(40));
     browser.redraw(cx);
     assert_eq!(taken(&sharing)("loading_field_shows"), 0, "once per load");
     browser.act(
@@ -253,7 +209,7 @@ fn a_lasting_load_glows_over_the_page_when_minimalism_hides_the_sidebar_field(
     browser.redraw(cx);
     let tab = browser.new_tab(cx, "https://slow-minimal.test/");
     browser.redraw(cx);
-    crate::sidebar::motion_clock::step_by_hand();
+    let _clock = SteppedClock::start();
     browser.act(
         cx,
         Action::UpdatePage {
@@ -270,14 +226,11 @@ fn a_lasting_load_glows_over_the_page_when_minimalism_hides_the_sidebar_field(
         browser.bounds(cx, "sidebar-field-load").is_none(),
         "minimalism drops the sidebar field"
     );
-    crate::sidebar::motion_clock::advance(
-        crate::content::load_fill::LASTING_AFTER + Duration::from_millis(20),
-    );
+    motion_clock::advance(crate::content::load_fill::LASTING_AFTER + Duration::from_millis(20));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "loading-glow").is_some(),
         "the page glow carries the load when no field can"
     );
-    crate::sidebar::motion_clock::run_freely();
 }

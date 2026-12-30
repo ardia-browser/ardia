@@ -530,6 +530,17 @@ impl Browser {
         cx.run_until_parked();
     }
 
+    pub fn show_switcher(&self, cx: &mut TestAppContext) {
+        assert!(crate::sidebar::motion_clock::stepped());
+        self.keys(cx, "ctrl-tab");
+        crate::sidebar::motion_clock::advance(crate::sidebar::tab_switcher::SHOW_AFTER);
+        self.redraw(cx);
+        assert!(
+            self.bounds(cx, "tab-switcher").is_some(),
+            "the switcher shows"
+        );
+    }
+
     pub fn run(&self, cx: &mut TestAppContext, command: &'static str) {
         self.handle
             .update(cx, |_, window, cx| {
@@ -591,6 +602,22 @@ impl Browser {
                 .expect("open");
             self.bounds(cx, "peek-overlay");
         }
+    }
+
+    pub fn hover_folded_group(&self, cx: &mut TestAppContext) {
+        assert!(crate::sidebar::motion_clock::stepped());
+        self.settle_rows(cx);
+        let header = self.drawn(cx, "group-header");
+        let mut visual = self.visual(cx);
+        visual.simulate_mouse_move(header.center(), None, Modifiers::none());
+        visual.executor().advance_clock(Duration::from_millis(
+            theme::motion::HOVER_CARD_DELAY_MS + 100,
+        ));
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds("group-panel").is_some(),
+            "the group panel opened"
+        );
     }
 
     pub fn settle_rows(&self, cx: &mut TestAppContext) {
@@ -1001,7 +1028,7 @@ pub fn settings_window(
 pub struct Telemetry {
     pub dir: std::path::PathBuf,
     pub on: Option<telemetry::consent::Consent>,
-    pub scope: telemetry::scope::Entered,
+    _scope: telemetry::scope::Entered,
 }
 
 pub fn start_telemetry(tag: &str, install_id: &str) -> Telemetry {
@@ -1026,7 +1053,11 @@ pub fn start_telemetry(tag: &str, install_id: &str) -> Telemetry {
     });
     let on = telemetry::consent_now();
     assert!(on.is_some(), "sharing is on for this test");
-    Telemetry { dir, on, scope }
+    Telemetry {
+        dir,
+        on,
+        _scope: scope,
+    }
 }
 
 pub fn order(browser: &Browser) -> Vec<TabId> {

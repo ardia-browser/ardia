@@ -4,7 +4,8 @@ use gpui::TestAppContext;
 use state::{Action, GroupId, TabId};
 
 use super::motion_check::{self, GROUP_FOLD, Stage, shoot};
-use super::support::{Browser, InWindow, Telemetry, start_telemetry};
+use super::support::{Browser, InWindow};
+use super::usage_sharing::Sharing;
 use crate::sidebar::motion_clock;
 use crate::sidebar::paint_log;
 
@@ -482,39 +483,18 @@ fn hiding_the_tab_a_folded_group_still_shows_folds_it_away_over_the_fold_time(
     );
 }
 
-struct Sharing {
-    dir: std::path::PathBuf,
-    on: Option<telemetry::consent::Consent>,
-    _scope: telemetry::scope::Entered,
-}
-
-fn sharing_on(tag: &str) -> Sharing {
-    let Telemetry { dir, on, scope } = start_telemetry(tag, "11111111-2222-4333-8444-555555555557");
-    Sharing {
-        dir,
-        on,
-        _scope: scope,
-    }
-}
-
-fn sharing_off(sharing: Sharing) -> serde_json::Map<String, serde_json::Value> {
-    let fields = telemetry::counts::take(sharing.on.as_ref());
-    telemetry::client::stop();
-    let _ = std::fs::remove_dir_all(&sharing.dir);
-    fields
-}
-
 #[gpui::test]
 fn nested_capped_and_dock_moving_folds_are_counted(cx: &mut TestAppContext) {
-    let sharing = sharing_on("nested-folds");
+    let sharing = Sharing::start("nested-folds", "11111111-2222-4333-8444-555555555557");
     let world = nested(cx, 30, Active::Inner);
     nested_film(cx, "nested count", world, Folds::Outer, true);
     let world = nested(cx, 400, Active::Outside);
     nested_film(cx, "capped count", world, Folds::Outer, false);
     let world = nested(cx, 20, Active::Outside);
     nested_film(cx, "dock count", world, Folds::Outer, true);
-    let fields = sharing_off(sharing);
-    let field = |name: &str| fields.get(name).and_then(|v| v.as_u64()).unwrap_or(0);
+    let fields = sharing.taken();
+    drop(sharing);
+    let field = |name| Sharing::count_of(&fields, name);
     assert!(
         field("sidebar_folds") >= 3,
         "every fold was counted: {fields:?}"

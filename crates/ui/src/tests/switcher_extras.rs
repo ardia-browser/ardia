@@ -3,19 +3,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, SteppedClock};
 use super::usage_sharing::sharing_on;
 use crate::UiHost as _;
 use crate::sidebar::tab_switcher;
 
 fn setting(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
-    browser.act(
-        cx,
-        state::Action::UpdateSettings {
-            patch: state::settings::SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, state::settings::SettingsPatch::new().set(key, value));
 }
 
 fn tabs(browser: &Browser, cx: &mut TestAppContext, count: usize) -> Vec<state::TabId> {
@@ -24,16 +18,6 @@ fn tabs(browser: &Browser, cx: &mut TestAppContext, count: usize) -> Vec<state::
     (0..count)
         .map(|i| browser.new_tab(cx, &format!("https://site{i}.example/")))
         .collect()
-}
-
-fn show(browser: &Browser, cx: &mut TestAppContext) {
-    browser.keys(cx, "ctrl-tab");
-    std::thread::sleep(tab_switcher::SHOW_AFTER + Duration::from_millis(20));
-    browser.redraw(cx);
-    assert!(
-        browser.bounds(cx, "tab-switcher").is_some(),
-        "the switcher shows"
-    );
 }
 
 fn open_now(browser: &Browser) -> Option<tab_switcher::Switcher> {
@@ -247,7 +231,8 @@ fn the_wheel_scrolls_an_overflowing_row_and_counts_once(cx: &mut TestAppContext)
     let sharing = sharing_on("switcher-wheel");
     let browser = Browser::open_on(cx, state::platform::Platform::Mac);
     tabs(&browser, cx, 14);
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     let before = open_now(&browser).expect("open").offset;
     let _ = sharing.taken();
     wheel(&browser, cx, -120.0, 0.0);
@@ -273,7 +258,8 @@ fn a_switcher_that_fits_does_not_scroll(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-wheel-fits");
     let browser = Browser::open_on(cx, state::platform::Platform::Mac);
     tabs(&browser, cx, 2);
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     let _ = sharing.taken();
     wheel(&browser, cx, -120.0, 0.0);
     assert_eq!(open_now(&browser).expect("open").offset, 0.0);
@@ -286,7 +272,8 @@ fn the_close_key_closes_the_focused_row_not_the_active_tab(cx: &mut TestAppConte
     let browser = Browser::open_on(cx, state::platform::Platform::Mac);
     tabs(&browser, cx, 3);
     let active = browser.active();
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     let focused = {
         let open = open_now(&browser).expect("open");
         open.ids[open.index].clone()
@@ -335,7 +322,8 @@ fn letting_go_of_the_keys_under_a_menu_commits_when_the_menu_closes(cx: &mut Tes
     let browser = Browser::open_on(cx, state::platform::Platform::Mac);
     tabs(&browser, cx, 2);
     let active = browser.active();
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     let _ = sharing.taken();
     browser.host.close_menu(false);
     cx.run_until_parked();
@@ -376,7 +364,8 @@ fn cards_show_page_pictures_and_count_ones_that_come_late(cx: &mut TestAppContex
     let opened = tabs(&browser, cx, 3);
     browser.host.set_tab_picture(&opened[0], picture());
     cx.run_until_parked();
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     assert!(
         browser
             .host
@@ -413,7 +402,8 @@ fn a_replaced_or_closed_cards_picture_leaves_the_atlas(cx: &mut TestAppContext) 
     let first = picture();
     browser.host.set_tab_picture(&opened[0], Arc::clone(&first));
     cx.run_until_parked();
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     assert!(
         in_atlas(&browser, cx, &first),
         "the card painted its picture"
@@ -456,7 +446,8 @@ fn a_picture_retired_after_the_switcher_closes_still_leaves_the_atlas(cx: &mut T
         .host
         .set_tab_picture(&opened[0], Arc::clone(&painted));
     cx.run_until_parked();
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     assert!(in_atlas(&browser, cx, &painted));
     browser.keys(cx, "escape");
     cx.run_until_parked();
@@ -475,7 +466,8 @@ fn only_the_shown_cards_and_a_few_beside_them_ask_for_pictures(cx: &mut TestAppC
     cx.update(|cx| crate::platform::set(state::platform::Platform::Mac, cx));
     let browser = Browser::open(cx);
     tabs(&browser, cx, 15);
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     let open = tab_switcher::peek(browser.window.as_str()).expect("the switcher is open");
     assert!(open.ids.len() > tab_switcher::MAX_CARDS + 2 * tab_switcher::PICTURE_LOOK_AHEAD);
     let wanted: std::collections::HashSet<_> = browser.host.wanted_pictures().into_iter().collect();
@@ -556,7 +548,8 @@ fn the_arrow_keys_move_the_focus_like_the_old_switcher(cx: &mut TestAppContext) 
     cx.update(|cx| crate::platform::set(state::platform::Platform::Mac, cx));
     let browser = Browser::open(cx);
     tabs(&browser, cx, 3);
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     let start = open_now(&browser).expect("open").index;
     let count = open_now(&browser).expect("open").ids.len();
     browser.keys(cx, "right");
@@ -1082,7 +1075,8 @@ fn close_a_pinned_pane(
         clock.focus(&browser, cx, tab);
     }
     if from_switcher {
-        show(&browser, cx);
+        let _clock = SteppedClock::start();
+        browser.show_switcher(cx);
         let open = open_now(&browser).expect("the switcher is open");
         assert_eq!(open.ids[open.index], first, "the split's entry is picked");
         browser.keys(cx, "cmd-w");
@@ -1177,7 +1171,8 @@ fn a_split_draws_as_one_switcher_entry_showing_every_pane(cx: &mut TestAppContex
                 clock.focus(&browser, cx, tab);
                 browser.host.set_tab_picture(tab, picture());
             }
-            show(&browser, cx);
+            let _clock = SteppedClock::start();
+            browser.show_switcher(cx);
             let open = open_now(&browser).expect("the switcher is open");
             let entry = panes.last().expect("a pane");
             assert_eq!(open.ids, [outside.clone(), entry.clone()], "{mode}");
@@ -1277,7 +1272,8 @@ fn deck_names_the_profile_of_each_card_once_tabs_come_from_every_profile(cx: &mu
         earlier,
         work,
     } = across_profiles(cx, "thumbnails");
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     for tab in [&home, &earlier] {
         assert!(drawn(&browser, cx, "switcher-profile-badge", tab).is_none());
     }
@@ -1285,7 +1281,7 @@ fn deck_names_the_profile_of_each_card_once_tabs_come_from_every_profile(cx: &mu
     browser.keys(cx, "escape");
 
     setting(&browser, cx, "tabSwitcherProfiles", "all");
-    show(&browser, cx);
+    browser.show_switcher(cx);
     assert_eq!(open_now(&browser).expect("open").chosen(), Some(&work));
     assert!(
         drawn(&browser, cx, "switcher-profile-badge", &work).is_none(),
@@ -1335,7 +1331,8 @@ fn compact_list_rows_end_with_their_profile_in_one_lane(cx: &mut TestAppContext)
         work,
     } = across_profiles(cx, "compactList");
     setting(&browser, cx, "tabSwitcherProfiles", "all");
-    show(&browser, cx);
+    let _clock = SteppedClock::start();
+    browser.show_switcher(cx);
     let lanes: Vec<_> = [&home, &work, &earlier]
         .into_iter()
         .map(|tab| {
@@ -1357,7 +1354,7 @@ fn compact_list_rows_end_with_their_profile_in_one_lane(cx: &mut TestAppContext)
             last_closes_window: false,
         },
     );
-    show(&browser, cx);
+    browser.show_switcher(cx);
     assert!(
         drawn(&browser, cx, "switcher-row-profile", &earlier).is_none(),
         "one profile's tabs need no names"

@@ -1,43 +1,13 @@
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use state::shortcuts::{Platform, Shortcut};
 
-use super::support::OpenWindow;
 use super::support::open_settings as settings;
+use super::support::{OpenWindow, Telemetry, start_telemetry};
 use crate::UiHost;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 
-struct Sharing {
-    on: Option<telemetry::consent::Consent>,
-    _scope: telemetry::scope::Entered,
-}
-
-fn sharing_on(tag: &str) -> Sharing {
-    let scope = telemetry::scope::isolated();
-    let dir = std::env::temp_dir().join(format!("ardia-ui-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(
-        dir.join("telemetry.json"),
-        serde_json::json!({"version": 2, "sharing": true, "installId": "11111111-2222-4333-8444-555555555559", "decidedAt": 1, "askDoneAt": 1, "epoch": tag}).to_string(),
-    )
-    .expect("doc");
-    let _ = telemetry::client::start(telemetry::Config {
-        data_dir: dir,
-        info: telemetry::AppInfo {
-            isolated: true,
-            ..telemetry::AppInfo::default()
-        },
-        url: None,
-        poster: None,
-        continuing: true,
-        launch_props: serde_json::Map::new(),
-    });
-    let on = telemetry::consent_now();
-    assert!(on.is_some(), "sharing is on for this test");
-    Sharing { on, _scope: scope }
-}
-
-fn taken(sharing: &Sharing) -> (u64, u64) {
+fn taken(sharing: &Telemetry) -> (u64, u64) {
     let counts = telemetry::counts::take(sharing.on.as_ref());
     let field = |name: &str| {
         counts
@@ -102,7 +72,7 @@ fn recording(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) 
 
 #[gpui::test]
 fn the_hide_tabs_field_in_tabs_records_clears_and_counts_like_the_old_row(cx: &mut TestAppContext) {
-    let sharing = sharing_on("hide-tabs-keys");
+    let sharing = start_telemetry("hide-tabs-keys", "11111111-2222-4333-8444-555555555559");
     let (host, handle) = settings(cx);
     click(cx, handle, "settings-pane:Tabs");
     taken(&sharing);

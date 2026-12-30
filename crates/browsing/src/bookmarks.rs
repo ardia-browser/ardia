@@ -1,6 +1,9 @@
 use std::fmt;
 
-use omnibox::safety::{LONGEST_TITLE, LONGEST_URL, clamp_text, is_clean_id};
+use omnibox::safety::{
+    LONGEST_URL, clean_title, flat_text, is_clean_id, is_control, is_line_separator,
+    is_text_reordering,
+};
 
 use crate::url::is_syncable_url;
 
@@ -131,6 +134,18 @@ fn keeps_bookmark_url(raw: &str) -> bool {
         })
 }
 
+#[must_use]
+pub fn single_line_title(title: String) -> String {
+    if title
+        .chars()
+        .any(|c| is_control(c) || is_line_separator(c) || is_text_reordering(c))
+    {
+        flat_text(&title, usize::MAX)
+    } else {
+        title
+    }
+}
+
 pub fn clean_bookmark(bookmark: &Bookmark) -> Result<Bookmark, BookmarkError> {
     if !is_clean_id(&bookmark.id) {
         return Err(BookmarkError::InvalidId);
@@ -154,7 +169,7 @@ pub fn clean_bookmark(bookmark: &Bookmark) -> Result<Bookmark, BookmarkError> {
         }
     };
     Ok(Bookmark {
-        title: clamp_text(bookmark.title.trim(), LONGEST_TITLE),
+        title: clean_title(&bookmark.title),
         url,
         position: if bookmark.position.is_finite() {
             bookmark.position
@@ -168,6 +183,7 @@ pub fn clean_bookmark(bookmark: &Bookmark) -> Result<Bookmark, BookmarkError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use omnibox::safety::LONGEST_TITLE;
 
     fn sample_bookmark() -> Bookmark {
         Bookmark {
@@ -228,6 +244,25 @@ mod tests {
             clean_bookmark(&inf_item).unwrap().position.to_bits(),
             0.0_f64.to_bits()
         );
+    }
+
+    #[test]
+    fn bookmark_titles_keep_visible_text_and_flatten_line_breaks_before_clamping() {
+        for kind in [BookmarkKind::Bookmark, BookmarkKind::Folder] {
+            let mut item = sample_bookmark();
+            item.kind = kind;
+            for control in ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}') {
+                for separator in ['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'] {
+                    item.title = format!("  ملف{separator}{control}{separator}1234  ");
+                    let cleaned = clean_bookmark(&item).unwrap();
+                    assert_eq!(cleaned.title, "ملف 1234");
+                    assert_eq!(clean_bookmark(&cleaned).unwrap(), cleaned);
+                }
+            }
+            let prefix = "x".repeat(LONGEST_TITLE - 2);
+            item.title = format!("{prefix}\u{202e}🌐x");
+            assert_eq!(clean_bookmark(&item).unwrap().title, format!("{prefix}🌐"));
+        }
     }
 
     #[test]

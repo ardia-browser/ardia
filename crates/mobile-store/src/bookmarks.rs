@@ -1,7 +1,7 @@
 use rusqlite::{Connection, Row, Transaction, params};
 
 pub use browsing::bookmarks::{Bookmark, BookmarkError, BookmarkKind};
-use browsing::bookmarks::{MOST_BOOKMARKS_PER_SPACE, clean_bookmark};
+use browsing::bookmarks::{MOST_BOOKMARKS_PER_SPACE, clean_bookmark, single_line_title};
 
 use crate::error::{StoreError, StoreResult};
 use crate::rows::like_pattern;
@@ -18,7 +18,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Bookmark> {
         } else {
             BookmarkKind::Bookmark
         },
-        title: row.get(4)?,
+        title: single_line_title(row.get(4)?),
         url: row.get(5)?,
         position: if position.is_finite() { position } else { 0.0 },
         updated_ms: row.get(7)?,
@@ -108,6 +108,34 @@ pub fn all_urls(conn: &Connection, limit: u32) -> StoreResult<Vec<(String, Strin
     let mut statement = conn.prepare_cached(
         "SELECT url, title FROM bookmarks WHERE kind = 'bookmark' AND url IS NOT NULL ORDER BY updated_ms DESC LIMIT ?1",
     )?;
-    let rows = statement.query_map(params![limit], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let rows = statement.query_map(params![limit], |row| {
+        Ok((row.get(0)?, single_line_title(row.get(1)?)))
+    })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_bookmark_rows_are_clean_in_lists_search_and_suggestions() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::migrate(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO bookmarks (id, kind, title, url, position, updated_ms)
+             VALUES ('b', 'bookmark', ?1, 'https://example.org/', 0, 1)",
+            ["Invoice\u{2028}\u{202e}1234"],
+        )
+        .unwrap();
+        assert_eq!(
+            children(&conn, None, None).unwrap()[0].title,
+            "Invoice 1234"
+        );
+        assert_eq!(
+            search(&conn, "example", 1).unwrap()[0].title,
+            "Invoice 1234"
+        );
+        assert_eq!(all_urls(&conn, 1).unwrap()[0].1, "Invoice 1234");
+    }
 }

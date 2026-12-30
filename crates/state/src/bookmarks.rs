@@ -2,6 +2,7 @@ use crate::ids::{BookmarkId, IdGen};
 use crate::json;
 use crate::model::Millis;
 use crate::omnibox::suggest::PageRow;
+use browsing::bookmarks::single_line_title;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -55,6 +56,12 @@ pub enum BookmarkNode {
 }
 
 impl BookmarkNode {
+    fn with_clean_title(mut self) -> Self {
+        let (Self::Url { title, .. } | Self::Folder { title, .. }) = &mut self;
+        *title = single_line_title(std::mem::take(title));
+        self
+    }
+
     pub fn id(&self) -> &BookmarkId {
         match self {
             BookmarkNode::Url { id, .. } | BookmarkNode::Folder { id, .. } => id,
@@ -152,16 +159,7 @@ impl BookmarkTree {
     }
 
     pub fn from_nodes(engine_profile: &str, nodes: Vec<BookmarkNode>, now: Millis) -> Self {
-        let mut tree = BookmarkTree {
-            engine_profile: engine_profile.to_owned(),
-            nodes: std::sync::Arc::new(nodes.into_iter().map(|n| (n.id().clone(), n)).collect()),
-            url_index: std::sync::Arc::new(std::sync::OnceLock::new()),
-            pending_engine: std::collections::HashSet::new(),
-            pending_engine_keys: std::collections::HashSet::new(),
-        };
-        tree.ensure_roots(now);
-        tree.repair();
-        tree
+        Self::from_nodes_with_pending(engine_profile, nodes, Default::default(), now)
     }
 
     pub fn from_nodes_with_pending(
@@ -172,7 +170,12 @@ impl BookmarkTree {
     ) -> Self {
         let mut tree = BookmarkTree {
             engine_profile: engine_profile.to_owned(),
-            nodes: std::sync::Arc::new(nodes.into_iter().map(|n| (n.id().clone(), n)).collect()),
+            nodes: std::sync::Arc::new(
+                nodes
+                    .into_iter()
+                    .map(|n| (n.id().clone(), n.with_clean_title()))
+                    .collect(),
+            ),
             url_index: std::sync::Arc::new(std::sync::OnceLock::new()),
             pending_engine,
             pending_engine_keys: std::collections::HashSet::new(),
@@ -409,7 +412,7 @@ impl BookmarkTree {
             let at = index.unwrap_or(children.len()).min(children.len());
             children.insert(at, id.clone());
         }
-        nodes.insert(id.clone(), node);
+        nodes.insert(id.clone(), node.with_clean_title());
         self.pending_engine.insert(id.clone());
         Ok(id)
     }
@@ -478,7 +481,7 @@ impl BookmarkTree {
         let nodes = self.nodes_mut();
         match nodes.get_mut(id) {
             Some(BookmarkNode::Url { title, .. } | BookmarkNode::Folder { title, .. }) => {
-                *title = new_title.to_owned();
+                *title = single_line_title(new_title.to_owned());
                 Ok(())
             }
             None => Err(BookmarkError::Missing),
@@ -899,6 +902,50 @@ mod tests {
         assert!(t.find_url("javascript:alert(1)").is_none());
         t.rename("a", "Renamed").unwrap();
         assert_eq!(t.get("a").unwrap().title(), "Renamed");
+    }
+
+    #[test]
+    fn bookmark_titles_are_single_line_on_add_and_rename() {
+        let mut tree = BookmarkTree::new("", 1);
+        let ids = IdGen::with_launch("titles");
+        let bar = tree.bar();
+        let title = "עברית\u{2028}\u{202e}1234";
+        let folder = tree.add_folder(&ids, &bar, None, title, 1).unwrap();
+        let url = "https://example.org/";
+        let link = tree.add_url(&ids, &folder, None, title, url, 1).unwrap();
+        for id in [&folder, &link] {
+            assert_eq!(tree.get(id.as_str()).unwrap().title(), "עברית 1234");
+            tree.rename(id.as_str(), "A\u{2066}\r\nB\u{2069}").unwrap();
+            assert_eq!(tree.get(id.as_str()).unwrap().title(), "A B");
+        }
+        assert_eq!(tree.rows().next().unwrap().title, "A B");
+        assert!(tree.find_url(url).is_some());
+        let long = "🌐".repeat(1025);
+        tree.rename(link.as_str(), &format!("{long}\u{202e}"))
+            .unwrap();
+        assert_eq!(tree.get(link.as_str()).unwrap().title(), long);
+    }
+
+    #[test]
+    fn bookmark_titles_are_clean_when_loading_a_tree_with_or_without_pending_edits() {
+        let mut rows = tree().to_value();
+        rows[1]["title"] = json!("A\u{202e}1234");
+        rows[2]["title"] = json!("B\u{2029}C");
+        let nodes: Vec<BookmarkNode> = serde_json::from_value(rows).unwrap();
+        let mut restored = tree();
+        let mut removed = restored.removal_of(&[BookmarkId::new("a")]);
+        removed.nodes = vec![nodes[1].clone()];
+        restored.remove("a").unwrap();
+        assert_eq!(restored.restore_removed(&removed), 1);
+        assert_eq!(restored.get("a").unwrap().title(), "A1234");
+        let pending = [BookmarkId::new("a")].into_iter().collect();
+        let plain = BookmarkTree::from_nodes("", nodes.clone(), 0);
+        let edited = BookmarkTree::from_nodes_with_pending("", nodes, pending, 0);
+        assert!(edited.is_pending_engine("a"));
+        for t in [plain, edited] {
+            assert_eq!(t.get("a").unwrap().title(), "A1234");
+            assert_eq!(t.get("b").unwrap().title(), "B C");
+        }
     }
 
     #[test]

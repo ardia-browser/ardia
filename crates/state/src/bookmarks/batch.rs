@@ -58,7 +58,7 @@ impl BookmarkTree {
                 if let BookmarkNode::Folder { children, .. } = node {
                     stack.extend(children.iter().cloned());
                 }
-                nodes.insert(id.clone(), node.clone());
+                nodes.insert(id.clone(), node.clone().with_clean_title());
                 self.pending_engine.insert(id);
                 restored += 1;
             }

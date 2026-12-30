@@ -103,6 +103,12 @@ fn every_mix_of_files_opens_the_session_it_should() {
             "{case}"
         );
         let from_a_copy = matches!(expected, Some("newer" | "older"));
+        let recovery_with_unreadable_primary = expected == Some("recovery") && session == Damaged;
+        assert_eq!(
+            loaded.value.deletions_wait,
+            from_a_copy || recovery_with_unreadable_primary,
+            "{case}"
+        );
         let closed = usize::from(expected.is_some() && !(from_a_copy && session == No));
         assert_eq!(loaded.value.closed.tabs.len(), closed, "{case}");
         assert_eq!(

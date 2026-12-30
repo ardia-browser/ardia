@@ -549,10 +549,10 @@ pub fn load<T>(
         newer_build: false,
         windows_realigned_to_auto_hide_tabs: 0,
     };
-    let prepared = |doc: Map<String, Value>, noted: Result<Option<Fields>, PersistError>| {
+    let prepared = |doc: Map<String, Value>, deletions_wait: bool, noted: Option<Fields>| {
         let (mut data, dropped) = session_from_doc(doc, options);
-        data.deletions_wait = noted.is_err();
-        if let Ok(Some(noted)) = noted {
+        data.deletions_wait = deletions_wait;
+        if let Some(noted) = noted {
             data.list_used_again(noted, dir);
         }
         options.apply_launch_choice(&mut data);
@@ -599,7 +599,7 @@ pub fn load<T>(
             _ => Ok(None),
         };
         files.unlisted.on_disk = matches!(noted, Ok(Some(_)));
-        let (value, lost, realigned) = prepared(doc, noted);
+        let (value, lost, realigned) = prepared(doc, noted.is_err(), noted.ok().flatten());
         report.source = source;
         report.from_version = Some(from);
         report.dropped_rows = lost;
@@ -619,7 +619,7 @@ pub fn load<T>(
         if (files.target_unusable || (!report.newer_build && report.problem.is_none()))
             && let Found::Usable(doc, _, _) = find(dir, RECOVERY_SESSION)
         {
-            let (value, lost, realigned) = prepared(doc, Ok(None));
+            let (value, lost, realigned) = prepared(doc, files.target_unusable, None);
             let source = SessionSource::Backup {
                 name: RECOVERY_SESSION.to_owned(),
                 age_days: 0,
@@ -645,7 +645,7 @@ pub fn load<T>(
                 if missing {
                     doc.retain(|key, _| !LISTS_OF_CLOSED_PAGES.contains(&key.as_str()));
                 }
-                let (value, lost, realigned) = prepared(doc, Ok(None));
+                let (value, lost, realigned) = prepared(doc, true, None);
                 let source = SessionSource::Backup {
                     name: backup.name,
                     age_days: ((now - backup.at) / BACKUP_EVERY_MS).max(0),

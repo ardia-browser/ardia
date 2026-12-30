@@ -172,13 +172,18 @@ fn a_lock_that_outlasts_the_wait_opens_the_backup_and_keeps_the_session_aside() 
 fn backups_and_the_recovery_file_wait_out_a_lock_too() {
     let (recovery, older) = (session("recovery"), backup("older"));
     for lock in LOCKS {
-        for (name, text) in [(RECOVERY, &recovery), (BACKUP, &older)] {
+        for (name, text) in [
+            (BACKUP, &older),
+            ("session-premigration-1.json", &older),
+            (RECOVERY, &recovery),
+        ] {
             let files = [(SESSION, "{ cut"), (name, text.as_str())];
             let locked = locked(&files, name, lock, 2);
             let (_, loaded) = open(&locked.data);
             assert!(
                 matches!(&loaded.report.source, SessionSource::Backup { name: opened, .. } if opened == name)
             );
+            assert!(loaded.value.deletions_wait, "{name}");
             assert_eq!(locked.pauses.lock().len(), 2);
         }
     }

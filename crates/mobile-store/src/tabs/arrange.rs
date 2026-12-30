@@ -81,18 +81,13 @@ impl TabsData {
         &mut self,
         space: &str,
         fallback: Option<&str>,
-        with_unassigned: bool,
         now: i64,
         delta: &mut Delta,
     ) {
         let ids: Vec<String> = self
             .open
             .iter()
-            .filter(|tab| {
-                tab.space_id
-                    .as_deref()
-                    .map_or(with_unassigned, |id| id == space)
-            })
+            .filter(|tab| tab.space_id.as_deref() == Some(space))
             .map(|tab| tab.id.clone())
             .collect();
         self.archive_tabs(&ids, false, now, delta);

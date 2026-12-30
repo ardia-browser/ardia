@@ -201,7 +201,6 @@ pub(super) fn scopes_run(
     let ghosts: Vec<String> = c.ghosts.iter().map(|g| g.id.clone()).collect();
     let device = run.device.clone();
     let now = float(run.now);
-    let default_before = default_profile_id(&live_profiles(c.scopes.get(APP)));
     run.scope(
         c,
         APP,
@@ -215,7 +214,7 @@ pub(super) fn scopes_run(
     )?;
     if computers_say_what_they_have(&c.scopes) {
         run.scope(c, SPACES_SCOPE, Vec::new(), false)?;
-        note_deleted_spaces(&mut c.scopes, default_before.as_ref(), run.now);
+        note_deleted_spaces(&mut c.scopes);
     }
     prune_queued_logins(c, work, now);
     if run.retiring {

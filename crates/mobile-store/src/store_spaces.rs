@@ -10,7 +10,6 @@ impl Store {
         space: &str,
         record: &str,
         fallback: Option<&str>,
-        unassigned_before: Option<i64>,
         now: i64,
     ) -> StoreResult<()> {
         check_id(space)?;
@@ -19,13 +18,7 @@ impl Store {
             let mut data = self.tabs.write();
             let mut next = data.clone();
             let mut delta = Delta::default();
-            next.close_space(
-                space,
-                fallback,
-                unassigned_before.is_some(),
-                now,
-                &mut delta,
-            );
+            next.close_space(space, fallback, now, &mut delta);
             let (space, record) = (space.to_owned(), record.to_owned());
             let cleared = self.db.writer().run_after_flush(move |tx| {
                 if settings::read_meta(tx, &receipt)?.as_ref() == Some(&record) {
@@ -34,7 +27,7 @@ impl Store {
                 for tab in &delta.put {
                     rows::put_tab(tx, tab)?;
                 }
-                let gone = history::delete_space(tx, &space, unassigned_before)?;
+                let gone = history::delete_space(tx, &space)?;
                 settings::write_meta(tx, &receipt, &record)?;
                 Ok(Some((delta, gone)))
             })?;
@@ -100,7 +93,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let before = store.snapshot();
-        let clear = || store.clear_deleted_space("work", "first", Some("home"), None, 3);
+        let clear = || store.clear_deleted_space("work", "first", Some("home"), 3);
         assert_eq!(clear(), Err(StoreError::Busy));
         assert_eq!(store.snapshot(), before);
         blocked.store(false, Ordering::Release);

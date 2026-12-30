@@ -146,8 +146,8 @@ with their data, and the other computers it knows.
   record has its `h`, every device in `dev:` and `o` is accounted for, no file is downloading, unreadable, refused for its
   clock or missing from a sequence, and another Space is left. Anything else keeps everything. If every Space was deleted,
   the phone keeps the last one it lists.
-- **Tabs and visits without a Space** belong to the phone's default Space. When that one is deleted, they go with it if
-  they are from before the phone accepted the deletion.
+- **Only what is marked with the Space goes.** Tabs and visits without a Space stay on the phone and follow whichever Space is
+  the default, even when the default one is deleted.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
 - **Once.** The phone waits for writes already queued, then keeps which deletions it acted on in the same transaction as the
@@ -160,7 +160,10 @@ with their data, and the other computers it knows.
   its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two
   running copies that also have the same machine id (a cloned virtual machine) look like one until both have changed the
   record. A computer that never comes back, was erased without turning sync off, never updated, was restored from a
-  backup made before its Spaces changed, or left sync before it updated keeps its Spaces on the phones for good.
+  backup made before its Spaces changed, or left sync before it updated keeps its Spaces on the phones for good. Visits
+  made without a Space while the deleted one was the default show in the next default Space. That is on purpose: which
+  Space they belonged to is a guess, because the default can change as files arrive, and a wrong guess would delete history
+  for good (#14677).
 
 ## One visit from another device
 
@@ -184,6 +187,10 @@ The history lists `docs`, `docs/` and `docs#part` as one entry, but each address
 - An address that was deleted doesn't remove the entry while another one is live. The browser engine keeps its visits, too: when
   the engine reports a deleted address, the app drops the whole entry. Once the last address goes, the engine deletes all of them.
   That includes the one with or without the last slash, for which there may be no record any more.
+- Different entries can share a Chromium address (#19320). For example, a phone can send `https://a.example?x=1` and
+  Chromium stores `https://a.example/?x=1`. Before deleting engine rows, sync, the history window and the CLI keep
+  addresses used by a surviving entry, including one arriving in the same sync. Otherwise Chromium's deletion report
+  would remove that entry and send another deletion on the next sync.
 - All addresses of a page go to the engine in one delete call, even if that makes the call longer than usual. When a call fails,
   the next sync only asks for pages that are still in history (#18739). For the same reason, Recently Closed and typed redirects are cleaned after the
   calls even if one failed.

@@ -86,7 +86,8 @@ document. The Incognito rules below are the same.
   redirect and all later responses in the same fetch out of its disk cache. Incognito icons stay in memory.
 - After the last computer deletes a Space, the phone clears its local history for that Space and moves its open tabs to
   Archive only when it can account for every known computer, has read all the sync records it needs and has another
-  Space left. Otherwise it keeps the history and tabs. The encrypted sync files stay in the sync folder and on the phone.
+  Space left. Otherwise it keeps the history and tabs. History and tabs without a Space always stay. The encrypted sync
+  files stay in the sync folder and on the phone.
   See [Deleted Spaces](../crates/sync/README.md#deleted-spaces).
 - When history is deleted on the phone, by sync or by age, and at each launch, both apps delete the stored icons of sites
   they no longer show: no remaining visit, open regular or archived tab, bookmark, Reading List item, synced pin or tab.

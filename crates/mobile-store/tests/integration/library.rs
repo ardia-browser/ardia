@@ -830,7 +830,7 @@ fn a_deleted_space_waits_for_queued_writes_before_saving_its_receipt() {
         })
         .unwrap();
     let id = open_in(&store, "https://work.example/", Some("work"), 2);
-    let clear = || store.clear_deleted_space("work", "first", Some("home"), None, 3);
+    let clear = || store.clear_deleted_space("work", "first", Some("home"), 3);
     assert_eq!(clear(), Err(StoreError::Busy));
     assert_eq!(store.snapshot().open[0].id, id);
     ready.store(true, Ordering::Release);
@@ -865,7 +865,7 @@ fn a_deleted_space_invalidates_a_previous_archive_of_the_same_tab() {
         )
         .unwrap();
     store
-        .clear_deleted_space("work", "first", Some("home"), None, 5)
+        .clear_deleted_space("work", "first", Some("home"), 5)
         .unwrap();
     let restore = || TabAction::RestoreArchived {
         id: id.clone(),
@@ -901,7 +901,7 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
     }
     let clear = |store: &Store, record: &str| {
         store
-            .clear_deleted_space("work", record, Some("home"), None, 10)
+            .clear_deleted_space("work", record, Some("home"), 10)
             .unwrap();
     };
     let spaces_visited = |store: &Store| -> Vec<Option<String>> {
@@ -952,29 +952,6 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
 }
 
 #[test]
-fn a_deleted_default_space_takes_what_had_no_space_before_the_deletion() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, _) = watched_store(dir.path());
-    let home = open_in(&store, "https://home.example/", Some("home"), 1);
-    open_in(&store, "https://loose.example/", None, 2);
-    for at in [9, 10] {
-        store
-            .record_visit(&visit("https://loose.example/", at))
-            .unwrap();
-    }
-    store
-        .clear_deleted_space("work", "first", Some("home"), Some(10), 11)
-        .unwrap();
-    let shown = store.snapshot();
-    let open: Vec<&String> = shown.open.iter().map(|tab| &tab.id).collect();
-    assert_eq!(open, [&home]);
-    assert_eq!(shown.archived_count, 1);
-    let left = store.history_page(None, "", 10).unwrap();
-    let left: Vec<i64> = left.iter().map(|visit| visit.visited_ms).collect();
-    assert_eq!(left, [10]);
-}
-
-#[test]
 fn a_page_committed_just_before_its_space_is_cleared_leaves_no_visit() {
     let dir = tempfile::tempdir().unwrap();
     let clears = Arc::new(Mutex::new(Weak::<Store>::new()));
@@ -986,7 +963,7 @@ fn a_page_committed_just_before_its_space_is_cleared_leaves_no_visit() {
         let store = std::mem::take(&mut *next.lock()).upgrade();
         if let Some(store) = store {
             store
-                .clear_deleted_space("work", "first", Some("home"), None, 3)
+                .clear_deleted_space("work", "first", Some("home"), 3)
                 .unwrap();
         }
     });

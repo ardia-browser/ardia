@@ -657,15 +657,8 @@ async fn a_legacy_share_routed_but_never_sent_goes_out_under_its_wire_key() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_space_deleted_on_the_mac_leaves_the_phone_in_the_same_sync() {
-    for is_default in [false, true] {
-        a_deleted_space_leaves_the_phone("workaaaaaaaaaaaaaaaaaaaaaa", is_default).await;
-    }
-}
-
-async fn a_deleted_space_leaves_the_phone(work: &str, is_default: bool) {
     let rig = Rig::new().await;
-    let space = (!is_default).then_some(work);
-    let is_first = !is_default;
+    let work = "workaaaaaaaaaaaaaaaaaaaaaa";
     let shared = rig.dir.path().join("Shared");
     let say = |scope: &str, seq: u32, id: &str, ops: String| {
         mac_log(&shared, &rig.entropy, scope, seq, id, &ops);
@@ -675,7 +668,7 @@ async fn a_deleted_space_leaves_the_phone(work: &str, is_default: bool) {
         2,
         "maaaaaaaaaaaaaaaaaaaaaaaad",
         format!(
-            r#"[{{"k":"prof:{work}","h":"0muorpc10.0000.{MAC}","v":{{"n":"Work","d":{is_default}}}}},{{"k":"prof:personalaaaaaaaaaaaaaaaa","h":"0muorpc10.0002.{MAC}","v":{{"n":"Personal","d":{is_first}}}}},{{"k":"dev:{MAC}","h":"0muorpc10.0001.{MAC}","v":{{"n":"MacBook","k":"mac","c":"one"}}}}]"#
+            r#"[{{"k":"prof:{work}","h":"0muorpc10.0000.{MAC}","v":{{"n":"Work"}}}},{{"k":"dev:{MAC}","h":"0muorpc10.0001.{MAC}","v":{{"n":"MacBook","k":"mac","c":"one"}}}}]"#
         ),
     );
     say(
@@ -688,7 +681,7 @@ async fn a_deleted_space_leaves_the_phone(work: &str, is_default: bool) {
     );
     let (tabs, history) = (rig.core.tabs(), rig.core.history());
     let request = mobile_store::OpenRequest {
-        space_id: space.map(str::to_owned),
+        space_id: Some(work.to_owned()),
         ..mobile_store::OpenRequest::new("https://work.example/", mobile_store::TabOrigin::Typed)
     };
     let open = mobile_store::TabAction::Open { request };
@@ -697,7 +690,7 @@ async fn a_deleted_space_leaves_the_phone(work: &str, is_default: bool) {
         url: "https://work.example/".to_owned(),
         title: "Work".to_owned(),
         transition: mobile_store::history::Transition::Link,
-        space_id: space.map(str::to_owned),
+        space_id: Some(work.to_owned()),
         visited_ms: now_ms(),
         is_private: false,
     };
@@ -708,7 +701,7 @@ async fn a_deleted_space_leaves_the_phone(work: &str, is_default: bool) {
             url: "https://work.example/".to_owned(),
             title: "Work".to_owned(),
             visited_at_ms: vec![1_790_812_700_000],
-            profile_sync_id: space.map(str::to_owned),
+            profile_sync_id: Some(work.to_owned()),
         }]);
         local
     };
@@ -747,4 +740,65 @@ async fn a_deleted_space_leaves_the_phone(work: &str, is_default: bool) {
     tabs.apply(restore, 2).unwrap();
     session.cycle(local(), false, None).await.unwrap();
     assert_eq!(tabs.snapshot().open[0].id, tab);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_has_no_space_stays_when_the_default_space_is_deleted() {
+    let rig = Rig::new().await;
+    let (work, home) = ("workaaaaaaaaaaaaaaaaaaaaaa", "personalaaaaaaaaaaaaaaaa");
+    let shared = rig.dir.path().join("Shared");
+    let say = |scope: &str, seq: u32, id: &str, ops: String| {
+        mac_log(&shared, &rig.entropy, scope, seq, id, &ops);
+    };
+    say(
+        "app",
+        2,
+        "maaaaaaaaaaaaaaaaaaaaaaaad",
+        format!(
+            r#"[{{"k":"prof:{work}","h":"0muorpc10.0000.{MAC}","v":{{"n":"Work","d":true}}}},{{"k":"prof:{home}","h":"0muorpc10.0001.{MAC}","v":{{"n":"Personal"}}}},{{"k":"dev:{MAC}","h":"0muorpc10.0002.{MAC}","v":{{"n":"MacBook","k":"mac","c":"one"}}}}]"#
+        ),
+    );
+    say(
+        "spaces",
+        1,
+        "maaaaaaaaaaaaaaaaaaaaaaaaf",
+        format!(
+            r#"[{{"k":"spaces:one","h":"0muorpc10.0003.{MAC}","v":{{"h":["{home}","{work}"],"g":{{}},"o":[]}}}}]"#
+        ),
+    );
+    let (tabs, history) = (rig.core.tabs(), rig.core.history());
+    let url = "https://phone.example/";
+    let request = mobile_store::OpenRequest::new(url, mobile_store::TabOrigin::Typed);
+    let open = mobile_store::TabAction::Open { request };
+    let tab = tabs.apply(open, 1).unwrap().opened.unwrap().id;
+    let visit = mobile_store::history::VisitInput {
+        url: url.to_owned(),
+        title: "Phone".to_owned(),
+        transition: mobile_store::history::Transition::Link,
+        space_id: None,
+        visited_ms: 1,
+        is_private: false,
+    };
+    history.record_visit(visit).await.unwrap();
+    let session = rig.start().await;
+    session.cycle(phone_browsing(), false, None).await.unwrap();
+    let default = |id: &str| tabs.spaces().iter().any(|s| s.id == id && s.is_default);
+    assert!(default(work));
+
+    say(
+        "spaces",
+        2,
+        "maaaaaaaaaaaaaaaaaaaaaaaae",
+        format!(
+            r#"[{{"k":"spaces:one","h":"0muorpc20.0000.{MAC}","v":{{"h":["{home}"],"g":{{"{work}":20}},"o":[]}}}}]"#
+        ),
+    );
+    session.cycle(phone_browsing(), false, None).await.unwrap();
+    assert_eq!(tabs.spaces().len(), 1);
+    assert_eq!(tabs.spaces()[0].id, home);
+    assert_eq!(tabs.snapshot().open[0].id, tab);
+    assert_eq!(tabs.snapshot().archived_count, 0);
+    let left = history.page(None, String::new(), 10, None).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(format!("{:?}", rig.published(home)).contains(url));
 }

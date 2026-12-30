@@ -1645,6 +1645,51 @@ class Extend(unittest.TestCase):
                 mock.patch("urllib.request.urlopen", side_effect=sources) as download:
             yield download
 
+    def test_pinned_helium_replay_requires_one_applied_patch_and_its_exact_result(self):
+        manifest, archive = self.base_archive()
+        parent = series_base.sha256_file(archive)
+        path = "components/store/new.cc"
+        name = "core/one.patch"
+        patches = pathlib.Path(self.helium, "patches")
+        patch = f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-store\n+patched\n"
+        (patches / name).write_text(patch)
+        pins = pathlib.Path(self.dir, "pins.tsv")
+        digest = hashlib.sha256(b"store\n").hexdigest()
+        result = hashlib.sha256(b"patched\n").hexdigest()
+        row = f"{parent}\t{packer.git_head(self.src)}\t644\t{digest}\t{path}\t{name}\t"
+        for series, extra, expected in [("other.patch", "", result), (name, "", digest),
+                                        (name, patch, result), (name, "", result)]:
+            (patches / "series").write_text(series + "\n")
+            (patches / "other.patch").write_text(extra)
+            self.checkouts = [(self.helium, self.commit_all(self.helium))]
+            pins.write_text(row + expected + "\n")
+            with self.subTest(series=series, extra=extra, expected=expected), self.extension_sources(b"store\n"):
+                if series != name or extra or expected != result:
+                    with self.assertRaises(series_base.Problem):
+                        checker.stage_extensions({"sha256": parent}, manifest, self.dir, self.dir, pins)
+                    self.assertNotIn(path, manifest["files"])
+                    self.assertFalse(pathlib.Path(self.dir, path).exists())
+                else:
+                    checker.stage_extensions({"sha256": parent}, manifest, self.dir, self.dir, pins)
+                    self.assertEqual(pathlib.Path(self.dir, path).read_bytes(), b"patched\n")
+                    self.assertEqual(manifest["files"][path]["sha256"], result)
+                    self.assertNotIn("domsub", manifest["extensions"][-1])
+
+    def test_replay_rejects_platform_skips_and_patches_with_other_targets(self):
+        path = "components/store/new.cc"
+        skipped = "helium/macos/updater/sparkle-sources.patch"
+        patches = pathlib.Path(self.helium, "patches")
+        (patches / skipped).parent.mkdir(parents=True)
+        (patches / "series").write_text(f"{skipped}\ncore/both.patch\n")
+        patch = f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-store\n+patched\n"
+        (patches / skipped).write_text(patch)
+        (patches / "core/both.patch").write_text(patch + patch.replace("new.cc", "other.cc"))
+        checkout = (self.helium, self.commit_all(self.helium))
+        for name, reason in [(skipped, "does not apply"), ("core/both.patch", "must edit only")]:
+            with self.subTest(name=name), self.assertRaisesRegex(series_base.Problem, reason):
+                checker.replay_helium_patch(checkout, "mac", path, b"store\n", name,
+                                            hashlib.sha256(b"patched\n").hexdigest())
+
     def test_pinned_extensions_match_the_packed_files_only_for_their_parent(self):
         _, archive = self.base_archive()
         path = "components/store/new.cc"

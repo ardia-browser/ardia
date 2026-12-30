@@ -727,6 +727,13 @@ the packer's step 3 exclusions against the pinned Helium repositories. It checks
 against the Chromium tag on Gitiles, even for cached files. Missing files come from Chromium's GitHub mirror. A row for
 a file of a DEPS checkout looks the same, with the Chromium commit: the checker follows the tag's link to the checkout's
 revision and takes the file from there.
+For a file changed by exactly one Helium Chromium patch, two extra fields pin its name from Helium's
+`patches/series` and the SHA-256 after that patch. The checker reads the patch from the pinned commit, verifies that
+step 3 applies it once on this platform and that it edits this file alone, then runs step 3's patch command in a
+scratch tree. An offset, another step 3 edit, or a different result fails the check. This lets the FedCM series patch
+apply to the same suppressed prompt that the builders see (#14278). The archive builder's `extend` still requires
+a full pack for files changed by Helium patches.
+
 A file Helium's `domain_substitution.list` names is then substituted by the same `domsub` pass `extend` runs.
 Extensions cannot replace existing files or paths recorded as absent. Local `--base` and `--tarball` checks use only
 the input supplied. When publishing the extended archives, remove the rows for the superseded archives.

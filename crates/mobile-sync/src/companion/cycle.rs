@@ -2,7 +2,7 @@ mod mutations;
 mod run;
 
 use super::adapters::{LocalTab, LocalVisit, Shared, Work, is_web_url};
-use super::spaces::{DeletedSpace, cleared, spaces_to_clear};
+use super::spaces::{DeletedSpace, cleared, deleted_spaces, spaces_to_clear};
 use super::state::{Ack, Companion, CompanionError, CompanionState, Num};
 use super::view::{View, build_view, default_profile_id, live_profiles, visible};
 use crate::clock;
@@ -258,6 +258,7 @@ impl Companion {
         c.ghosts.retain(|g| float(now) - g.since.0 < GHOST_MS);
         let scopes_before = c.scopes.len();
         let seen_before = seen_by_device(c);
+        let deleted_before = deleted_spaces(c.scopes.get(APP));
         let work = take_work(c);
         let outcome = scopes_run(c, &work, input, &mut run);
         put_work(c, &work);
@@ -265,7 +266,9 @@ impl Companion {
             self.clear_view();
             return Err(err.into());
         }
-        let scopes_changed = c.scopes.len() != scopes_before || seen_by_device(c) != seen_before;
+        let scopes_changed = c.scopes.len() != scopes_before
+            || seen_by_device(c) != seen_before
+            || deleted_spaces(c.scopes.get(APP)) != deleted_before;
         c.clock = Some(run.clock.last());
         forget_old_sends(c, float(now));
         let received = if input.retiring {

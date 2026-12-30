@@ -141,15 +141,18 @@ with their data, and the other computers it knows.
   `hold-` id. It empties that list once every file is read and the record
   it wrote last, or a newer one, is there.
 - **When a phone acts** (`crates/mobile-sync/src/companion/spaces.rs`). Some `g` names the Space, no `h` does, every
-  record has its `h`, every device in `dev:` and `o` is accounted for, no file is downloading, unreadable or missing from a
-  sequence, and another Space is left. Anything else keeps everything.
+  record has its `h`, every device in `dev:` and `o` is accounted for, no file is downloading, unreadable, refused for its
+  clock or missing from a sequence, and another Space is left. Anything else keeps everything. If every Space was deleted,
+  the phone keeps the last one it lists.
+- **Tabs and visits without a Space** belong to the phone's default Space. When that one is deleted, they go with it if
+  they are from before the phone accepted the deletion.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
-- **Once per deletion.** The phone waits for queued writes, then saves the receipt, removes history and archives tabs in
-  one transaction. A retry leaves restored tabs open. A late report from another computer does not repeat the clear.
-  A newer deletion time from the same computer counts even if the phone missed the Space's return (#14678).
-  Until the clear succeeds, sync leaves out the Space's tabs and visits to keep them out of the default Space.
-  The phone lists the Space again when a computer reports that it has it.
+- **Once.** The phone waits for writes already queued, then keeps which deletions it acted on in the same transaction as the
+  clear, so a crash repeats it and a tab restored from Archive later stays open. Another computer reporting the deletion
+  later changes nothing. A newer deletion time from the same computer counts again even if the phone missed the Space's
+  return. Until the clear succeeds, the phone keeps the Space's tabs and visits out of sync because those of an unknown
+  Space go to the default one. Only a computer that reports having the Space again can bring it back.
 - **Known limits.** A computer that added the Space while offline isn't known until it syncs. Two kinds of computer on an
   older version can't be seen at all: one that turned sync off before any computer had this version, and longer ago than
   its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two

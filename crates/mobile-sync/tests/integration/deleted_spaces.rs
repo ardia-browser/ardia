@@ -175,6 +175,7 @@ fn wanted(deletions: &[(&str, u32)]) -> Vec<DeletedSpace> {
         space_id: WORK.to_owned(),
         record,
         fallback: Some(HOME.to_owned()),
+        unassigned_before: None,
     }]
 }
 
@@ -252,6 +253,7 @@ enum Arrived {
     Everything,
     OneFileUnreadable(&'static str),
     OneFileMissing(&'static str),
+    OneFileRefused(&'static str),
     OneComputerMissing,
 }
 
@@ -267,6 +269,8 @@ fn a_space_is_deleted_only_when_a_computer_said_so_and_every_other_one_surely_la
                     Arrived::OneFileUnreadable("spaces"),
                     Arrived::OneFileMissing("app"),
                     Arrived::OneFileMissing("spaces"),
+                    Arrived::OneFileRefused("app"),
+                    Arrived::OneFileRefused("spaces"),
                     Arrived::OneComputerMissing,
                 ] {
                     let mut phone = Phone::new();
@@ -287,6 +291,11 @@ fn a_space_is_deleted_only_when_a_computer_said_so_and_every_other_one_surely_la
                         Arrived::OneFileUnreadable(scope) => phone.receive_damaged(scope),
                         Arrived::OneFileMissing(scope) => {
                             phone.receive(&log(scope, DESK, 3, 12, &[]));
+                        }
+                        Arrived::OneFileRefused(scope) => {
+                            let update = [current(DESK), has(DESK, &[HOME, WORK])];
+                            let (scope, file) = log(scope, DESK, 2, 12, &update);
+                            phone.receive(&(scope, file.replace(&stamp(12, DESK), "invalid")));
                         }
                         Arrived::Everything | Arrived::OneComputerMissing => {}
                     }
@@ -464,26 +473,97 @@ fn a_space_that_comes_back_is_listed_again_and_can_be_deleted_again() {
 }
 
 #[test]
-fn a_new_deletion_from_the_same_computer_counts_even_if_the_phone_missed_the_restore() {
-    for second in [9, 10, 11] {
+fn a_newer_deletion_by_a_known_computer_counts_even_if_the_phone_missed_the_return() {
+    for computer in [DESK, LAPTOP] {
+        let last = if computer == DESK { 10 } else { 20 };
+        for at in [last - 1, last, last + 1] {
+            let mut phone = phone_told_of_the_deletion();
+            let first = phone.cycle().deleted_spaces;
+            phone.companion.space_cleared(&first[0]);
+            phone.receive_all(
+                LAPTOP,
+                1,
+                20,
+                &[current(LAPTOP), said(LAPTOP, &[HOME], Some(20), &[])],
+            );
+            assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+            phone.restart();
+            phone.receive_all(computer, 2, 30, &[said(computer, &[HOME], Some(at), &[])]);
+            let again = phone.cycle().deleted_spaces;
+            if at <= last {
+                assert_eq!(again, Vec::new());
+                continue;
+            }
+            let expected = if computer == DESK {
+                [(DESK, at), (LAPTOP, 20)]
+            } else {
+                [(DESK, 10), (LAPTOP, at)]
+            };
+            assert_eq!(again, wanted(&expected));
+            phone.companion.space_cleared(&first[0]);
+            assert_eq!(phone.cycle().deleted_spaces, again);
+            phone.companion.space_cleared(&again[0]);
+            assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+        }
+    }
+}
+
+#[test]
+fn a_newer_deletion_waits_for_missing_files_before_repeating_the_clear() {
+    let mut phone = phone_told_of_the_deletion();
+    let first = phone.cycle().deleted_spaces;
+    phone.companion.space_cleared(&first[0]);
+    phone.receive_all(DESK, 3, 30, &[said(DESK, &[HOME], Some(30), &[])]);
+    assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+    assert!(!phone.told_home_about_work());
+    phone.restart();
+    phone.receive_all(DESK, 2, 20, &[]);
+    assert_eq!(phone.cycle().deleted_spaces, wanted(&[(DESK, 30)]));
+}
+
+#[test]
+fn a_deletion_accepted_when_an_older_file_arrives_late_updates_the_view_in_that_cycle() {
+    let mut phone = Phone::new();
+    let values = [
+        space(HOME, true),
+        space(WORK, false),
+        current(DESK),
+        has(DESK, &[HOME, WORK]),
+    ];
+    phone.receive_all(DESK, 1, 10, &values);
+    phone.cycle();
+    phone.receive_all(DESK, 3, 30, &[said(DESK, &[HOME], Some(30), &[])]);
+    phone.cycle();
+    assert!(phone.lists_work());
+    phone.receive_all(DESK, 2, 20, &[has(DESK, &[HOME, WORK])]);
+    let out = phone.cycle();
+    assert_eq!(out.deleted_spaces, wanted(&[(DESK, 30)]));
+    let shown = out.view.expect("the Space leaves the list").profiles;
+    assert!(shown.iter().all(|profile| profile.sync_id != WORK));
+}
+
+#[test]
+fn deleting_the_last_space_too_keeps_only_that_one() {
+    for together in [false, true] {
         let mut phone = phone_told_of_the_deletion();
-        let first = phone.cycle().deleted_spaces;
-        phone.companion.space_cleared(&first[0]);
-        phone.receive_all(
-            LAPTOP,
-            1,
-            20,
-            &[current(LAPTOP), said(LAPTOP, &[HOME], Some(20), &[])],
-        );
-        assert_eq!(phone.cycle().deleted_spaces, Vec::new());
-        phone.restart();
-        phone.receive_all(DESK, 2, 30, &[said(DESK, &[HOME], Some(second), &[])]);
-        let expected = if second > 10 {
-            wanted(&[(DESK, second), (LAPTOP, 20)])
-        } else {
-            Vec::new()
-        };
-        assert_eq!(phone.cycle().deleted_spaces, expected);
+        if !together {
+            let first = phone.cycle().deleted_spaces;
+            phone.companion.space_cleared(&first[0]);
+        }
+        let deleted = json!({ "h": [], "g": { HOME: 20, WORK: 10 }, "o": [] });
+        phone.receive_all(DESK, 2, 20, &[(format!("spaces:{DESK}"), deleted)]);
+        for _ in 0..2 {
+            let expected = if together {
+                wanted(&[(DESK, 10)])
+            } else {
+                Vec::new()
+            };
+            assert_eq!(phone.cycle().deleted_spaces, expected);
+            let shown = phone.companion.view().unwrap().profiles;
+            let shown: Vec<&str> = shown.iter().map(|p| p.sync_id.as_str()).collect();
+            assert_eq!(shown, [HOME]);
+            phone.restart();
+        }
     }
 }
 

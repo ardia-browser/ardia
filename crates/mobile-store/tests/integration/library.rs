@@ -1,9 +1,10 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use mobile_store::bookmarks::{Bookmark, BookmarkKind};
 use mobile_store::downloads::{DownloadCursor, DownloadRecord, DownloadState, DownloadsChange};
 use mobile_store::history::{HistoryChange, Transition, VisitCursor, VisitInput, day_start};
+use mobile_store::navigation::NavigationCommit;
 use mobile_store::{
     AutoArchiveInterval, OpenRequest, Store, StoreEvent, TabAction, TabOrigin, TabPatch, TabSpaces,
 };
@@ -829,7 +830,7 @@ fn a_deleted_space_waits_for_queued_writes_before_saving_its_receipt() {
         })
         .unwrap();
     let id = open_in(&store, "https://work.example/", Some("work"), 2);
-    let clear = || store.clear_deleted_space("work", "first", Some("home"), 3);
+    let clear = || store.clear_deleted_space("work", "first", Some("home"), None, 3);
     assert_eq!(clear(), Err(StoreError::Busy));
     assert_eq!(store.snapshot().open[0].id, id);
     ready.store(true, Ordering::Release);
@@ -864,7 +865,7 @@ fn a_deleted_space_invalidates_a_previous_archive_of_the_same_tab() {
         )
         .unwrap();
     store
-        .clear_deleted_space("work", "first", Some("home"), 5)
+        .clear_deleted_space("work", "first", Some("home"), None, 5)
         .unwrap();
     let restore = || TabAction::RestoreArchived {
         id: id.clone(),
@@ -900,7 +901,7 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
     }
     let clear = |store: &Store, record: &str| {
         store
-            .clear_deleted_space("work", record, Some("home"), 10)
+            .clear_deleted_space("work", record, Some("home"), None, 10)
             .unwrap();
     };
     let spaces_visited = |store: &Store| -> Vec<Option<String>> {
@@ -920,6 +921,9 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
     assert_eq!(shown.spaces.known, ["home"]);
     assert_eq!(shown.selected_id.as_ref(), Some(&loose));
     assert_eq!(spaces_visited(&store), [Some("home".to_owned()), None]);
+    let gone = store.take_gone_pages().unwrap();
+    assert!(gone.covers("https://seen.example/", Some("work")));
+    assert!(!gone.covers("https://seen.example/", Some("home")));
     assert_eq!(
         archived(&store),
         ["https://work.example/", "https://closed.example/"]
@@ -945,6 +949,65 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
     clear(&store, "second");
     assert!(!store.snapshot().open.iter().any(|tab| tab.id == work));
     assert_eq!(spaces_visited(&store).len(), 2);
+}
+
+#[test]
+fn a_deleted_default_space_takes_what_had_no_space_before_the_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = watched_store(dir.path());
+    let home = open_in(&store, "https://home.example/", Some("home"), 1);
+    open_in(&store, "https://loose.example/", None, 2);
+    for at in [9, 10] {
+        store
+            .record_visit(&visit("https://loose.example/", at))
+            .unwrap();
+    }
+    store
+        .clear_deleted_space("work", "first", Some("home"), Some(10), 11)
+        .unwrap();
+    let shown = store.snapshot();
+    let open: Vec<&String> = shown.open.iter().map(|tab| &tab.id).collect();
+    assert_eq!(open, [&home]);
+    assert_eq!(shown.archived_count, 1);
+    let left = store.history_page(None, "", 10).unwrap();
+    let left: Vec<i64> = left.iter().map(|visit| visit.visited_ms).collect();
+    assert_eq!(left, [10]);
+}
+
+#[test]
+fn a_page_committed_just_before_its_space_is_cleared_leaves_no_visit() {
+    let dir = tempfile::tempdir().unwrap();
+    let clears = Arc::new(Mutex::new(Weak::<Store>::new()));
+    let next = Arc::clone(&clears);
+    let listener = Arc::new(move |event| {
+        if !matches!(event, StoreEvent::TabsChanged { .. }) {
+            return;
+        }
+        let store = std::mem::take(&mut *next.lock()).upgrade();
+        if let Some(store) = store {
+            store
+                .clear_deleted_space("work", "first", Some("home"), None, 3)
+                .unwrap();
+        }
+    });
+    let store = Arc::new(Store::open(dir.path(), false, listener).unwrap());
+    let tab_id = open_in(&store, "https://work.example/", Some("work"), 1);
+    *clears.lock() = Arc::downgrade(&store);
+    store
+        .commit_navigation(NavigationCommit {
+            tab_id,
+            navigation_id: 1,
+            url: "https://work.example/next".to_owned(),
+            title: String::new(),
+            favicon_url: None,
+            transition: Transition::Link,
+            can_go_back: true,
+            can_go_forward: false,
+            committed_ms: 2,
+        })
+        .unwrap();
+    assert_eq!(store.snapshot().open, Vec::new());
+    assert_eq!(store.history_page(None, "", 10).unwrap(), Vec::new());
 }
 
 #[test]

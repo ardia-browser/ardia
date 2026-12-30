@@ -298,7 +298,11 @@ class Browser(
     private fun leaveClosedPage(id: String) {
         val wasShown = shownPageState.value?.id == id
         forgetPage(id)
-        if (!wasShown || surfaceState.value != Surface.Browsing) return
+        if (wasShown) showWhatIsLeft()
+    }
+
+    private fun showWhatIsLeft() {
+        if (surfaceState.value != Surface.Browsing) return
         val next = store.snapshot.value.selected()
         if (next != null) showTab(next.id) else showDeck()
     }
@@ -330,7 +334,7 @@ class Browser(
 
     fun pageOf(id: String): Page? = engine.existing(id)
 
-    private suspend fun livePage(tab: Tab): Page {
+    private suspend fun livePage(tab: Tab): Page? {
         engine.existing(tab.id)?.let { page ->
             watch(page)
             return page
@@ -340,6 +344,7 @@ class Browser(
             watch(page)
             return page
         }
+        if (tab(tab.id) == null) return null
         val page = engine.open(tab.id, PageSetup(url = tab.url, title = tab.title, isPrivate = tab.isPrivate, savedState = saved, firstVisit = VisitKind.Restored))
         watch(page)
         return page
@@ -370,6 +375,10 @@ class Browser(
         shownPageState.value = null
         scope.launch {
             val page = livePage(tab)
+            if (page == null) {
+                if (shownPageState.value == null) showWhatIsLeft()
+                return@launch
+            }
             if (store.snapshot.value.selectedId == id && surfaceState.value == Surface.Browsing) present(page)
         }
     }

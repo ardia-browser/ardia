@@ -676,9 +676,12 @@ void Host::Start() {
     using Input = blink::WebInputEvent;
     const int modifiers = event.GetModifiers();
     const int key = event.windows_key_code;
+    const bool plain_escape =
+        key == ui::VKEY_ESCAPE && !(modifiers & Input::kShiftKey);
     if (!contents || event.GetType() != Input::Type::kRawKeyDown ||
         (modifiers & Input::kAltGrKey) || key == ui::VKEY_PROCESSKEY ||
-        (!(modifiers & (Input::kControlKey | Input::kAltKey | Input::kMetaKey)) &&
+        (!plain_escape &&
+         !(modifiers & (Input::kControlKey | Input::kAltKey | Input::kMetaKey)) &&
          (key < ui::VKEY_F1 || key > ui::VKEY_F24))) {
       return false;
     }

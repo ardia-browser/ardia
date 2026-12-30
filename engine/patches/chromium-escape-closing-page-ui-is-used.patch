@@ -1,0 +1,61 @@
+An Escape that closes a page's own dialog, popover or close watcher, or takes away an element's interest, now counts as
+used by the page. Chromium closes them as the key's default action but leaves the key event unhandled, so the browser
+heard of it as a key the page left alone, and Ardia closed its Peek, find bar or Little Ardia window on the same press.
+A dialog with closedby=none has its watcher off and closes nothing, so that Escape still goes on.
+
+--- a/third_party/blink/renderer/core/html/closewatcher/close_watcher.cc
++++ b/third_party/blink/renderer/core/html/closewatcher/close_watcher.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/html/closewatcher/close_watcher.h"
+ 
++#include <algorithm>
+ #include <ranges>
+ 
+ #include "base/auto_reset.h"
+@@ -159,6 +160,11 @@ bool CloseWatcher::WatcherStack::CancelEventCanBeCancelable() const {
+ void CloseWatcher::WatcherStack::EscapeKeyHandler(KeyboardEvent* event) {
+   if (AnyEnabledWatchers() && !event->DefaultHandled() && event->isTrusted() &&
+       event->keyCode() == VKEY_ESCAPE) {
++    if (std::ranges::any_of(watcher_groups_.back(), [](const auto& watcher) {
++          return watcher->enabled_;
++        })) {
++      event->SetDefaultHandled();
++    }
+     Signal();
+   }
+ }
+--- a/third_party/blink/renderer/core/input/keyboard_event_manager.cc
++++ b/third_party/blink/renderer/core/input/keyboard_event_manager.cc
+@@ -617,27 +617,31 @@ bool KeyboardEventManager::DefaultTabEventHandler(KeyboardEvent* event) {
+ }
+ 
+ void KeyboardEventManager::DefaultEscapeEventHandler(KeyboardEvent* event) {
+   Page* page = frame_->GetPage();
+   if (!page)
+     return;
+ 
+   Document& document = *frame_->GetDocument();
+   if (IsSpatialNavigationEnabled(frame_) && !document.InDesignMode()) {
+     page->GetSpatialNavigationController().HandleEscapeKeyboardEvent(event);
+   }
+ 
++  const bool loses_interest = !document.ElementsWithInterest().empty();
+   Element::LoseInterestInAllElements(document);
+ 
+   frame_->DomWindow()->closewatcher_stack()->EscapeKeyHandler(event);
++  if (loses_interest) {
++    event->SetDefaultHandled();
++  }
+ }
+ 
+ void KeyboardEventManager::DefaultEnterEventHandler(KeyboardEvent* event) {
+   Page* page = frame_->GetPage();
+   if (!page)
+     return;
+ 
+   if (IsSpatialNavigationEnabled(frame_) &&
+       !frame_->GetDocument()->InDesignMode()) {
+     page->GetSpatialNavigationController().HandleEnterKeyboardEvent(event);
+   }
+ }

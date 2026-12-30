@@ -6922,6 +6922,66 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_page_escape_closes_one_thing_a_press_and_nothing_while_held() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Windows, false);
+        h.slots(Vec::new());
+        h.app
+            .engine()
+            .unwrap()
+            .set_policy(Arc::new(crate::policy::AppPolicy::new(
+                h.app.weak(),
+                Vec::new(),
+            )));
+        let questions = h.transport.questions.lock().clone().expect("installed");
+        let window = (std::ptr::dangling_mut::<std::ffi::c_void>() as usize).to_string();
+        let tab = h.calls_of("tab.create")[0]["key"].clone();
+        h.app
+            .dispatch_action(Action::SetFind {
+                tab: h.tab.clone(),
+                find: state::tabs::FindState {
+                    open: true,
+                    ..state::tabs::FindState::default()
+                },
+            })
+            .unwrap();
+        h.app
+            .dispatch_action(Action::OpenPeek {
+                window: h.window.clone(),
+                url: "https://peek.example/".into(),
+                source: Some(h.tab.clone()),
+            })
+            .unwrap();
+        h.pump_all();
+        let press = |is_repeat: bool| {
+            let taken = questions(&json!({
+                "question": "handleKey",
+                "window": window,
+                "tab": tab,
+                "event": { "kind": "down", "keyCode": 0x1B, "modifiers": 0, "isRepeat": is_repeat }
+            }))
+            .and_then(|response| response.as_bool());
+            h.pump_all();
+            taken
+        };
+        let shown = || {
+            let state = h.app.store().snapshot();
+            (
+                state.shown_peek(h.window.as_str()).is_some(),
+                state.tab(h.tab.as_str()).unwrap().live.find.open,
+            )
+        };
+        assert_eq!(shown(), (true, true));
+        assert_eq!(press(false), Some(true));
+        assert_eq!(shown(), (false, true));
+        assert_eq!(press(true), Some(false));
+        assert_eq!(shown(), (false, true));
+        assert_eq!(press(false), Some(true));
+        assert_eq!(shown(), (false, false));
+        assert_eq!(press(false), Some(false));
+    }
+
+    #[test]
     fn chrome_extensions_opened_from_chrome_settings_joins_ardias_tabs_on_windows() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let _telemetry = crate::telemetry::test_client::start_isolated(true);

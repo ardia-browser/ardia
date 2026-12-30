@@ -1370,6 +1370,13 @@
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
+    "switchToLittleArdiaSpace": {
+      "macos": "implemented",
+      "windows": "not-applicable:spaces-exist-only-on-macos",
+      "linux": "not-applicable:spaces-exist-only-on-macos",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
     "tabCornerRadius": {
       "macos": "implemented",
       "windows": "tracked:#8144",

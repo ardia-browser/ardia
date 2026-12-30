@@ -44,10 +44,21 @@ impl AppCoordinator {
     pub(crate) const SUPPORTS_WEBKIT: bool = true;
 
     pub(crate) fn prepare_little_window(&self, window: &WindowId, native: &NativeWindow) {
-        if crate::little_handoff::opens_link_over_other_spaces(window, self.config.background) {
+        let switch_to_space = self
+            .store()
+            .snapshot()
+            .settings
+            .switch_to_little_ardia_space;
+        if crate::little_handoff::opens_link_over_other_spaces(
+            window,
+            self.config.background,
+            switch_to_space,
+        ) {
             engine::macos::platform::prepare_little_link_window(native);
         }
-        crate::acted_full_screen::join_full_screen_spaces(native.handle());
+        if crate::little_handoff::joins_full_screen_spaces(window, switch_to_space) {
+            crate::acted_full_screen::join_full_screen_spaces(native.handle());
+        }
     }
 
     pub(crate) fn cancel_scroll_for_engine_tab(&self, engine_tab: EngineTabId) {

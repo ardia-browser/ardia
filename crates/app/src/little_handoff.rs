@@ -186,8 +186,16 @@ pub fn opened_by_link(window: &WindowId) -> bool {
     PENDING.with(|p| p.borrow().link_opens.contains_key(window))
 }
 
-pub fn opens_link_over_other_spaces(window: &WindowId, background: bool) -> bool {
-    !background && opened_by_link(window)
+pub fn opens_link_over_other_spaces(
+    window: &WindowId,
+    background: bool,
+    switch_to_space: bool,
+) -> bool {
+    !background && !switch_to_space && opened_by_link(window)
+}
+
+pub fn joins_full_screen_spaces(window: &WindowId, switch_to_space: bool) -> bool {
+    !(switch_to_space && opened_by_link(window))
 }
 
 pub fn take_opening(window: &WindowId) -> Opening {
@@ -406,9 +414,13 @@ mod tests {
         link_opened(&id("link"), None, Some([-640.0, 200.0]));
         link_opened(&id("handed"), None, None);
         summon_opened(&id("shortcut"));
-        assert!(opens_link_over_other_spaces(&id("link"), false));
-        assert!(!opens_link_over_other_spaces(&id("link"), true));
-        assert!(!opens_link_over_other_spaces(&id("shortcut"), false));
+        assert!(opens_link_over_other_spaces(&id("link"), false, false));
+        assert!(!opens_link_over_other_spaces(&id("link"), true, false));
+        assert!(!opens_link_over_other_spaces(&id("link"), false, true));
+        assert!(!opens_link_over_other_spaces(&id("shortcut"), false, false));
+        assert!(joins_full_screen_spaces(&id("link"), false));
+        assert!(!joins_full_screen_spaces(&id("link"), true));
+        assert!(joins_full_screen_spaces(&id("shortcut"), true));
         assert!(opened_by_link(&id("link")) && !opened_by_link(&id("shortcut")));
         assert_eq!(link_pointer(&id("link")), Some([-640.0, 200.0]));
         for other in ["shortcut", "handed"] {
@@ -417,7 +429,8 @@ mod tests {
         assert!(take_opening(&id("link")).from_link);
         assert_eq!(link_pointer(&id("link")), None);
         forget_opening(&id("handed"));
-        assert!(!opens_link_over_other_spaces(&id("link"), false));
+        assert!(!opens_link_over_other_spaces(&id("link"), false, false));
+        assert!(joins_full_screen_spaces(&id("link"), true));
         assert!(take_opening(&id("shortcut")).summoned);
     }
 

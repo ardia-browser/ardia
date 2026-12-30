@@ -156,6 +156,20 @@ pub fn pick_key(has_key: bool, front_to_back: &[KeyCandidate]) -> Option<usize> 
     })
 }
 
+pub fn holds_windows_for_little_links(
+    links_open_in_little_ardia: bool,
+    switch_to_little_ardia_space: bool,
+) -> bool {
+    links_open_in_little_ardia && !switch_to_little_ardia_space
+}
+
+pub fn little_link_stays_on_caller_space(
+    switch_to_little_ardia_space: bool,
+    summoned: bool,
+) -> bool {
+    summoned || !switch_to_little_ardia_space
+}
+
 pub fn little_links_possible(
     links_open_in_little_ardia: bool,
     air_traffic: &state::air_traffic::AirTrafficConfig,
@@ -708,5 +722,18 @@ mod tests {
         assert!(little_links_possible(true, &none));
         assert!(!little_links_possible(false, &routed(OpenAs::Tab)));
         assert!(little_links_possible(false, &routed(OpenAs::LittleArdia)));
+    }
+
+    #[test]
+    fn switching_to_ardias_space_stops_holding_windows_for_links_but_keeps_shortcut_summons() {
+        assert!(holds_windows_for_little_links(true, false));
+        assert!(!holds_windows_for_little_links(true, true));
+        assert!(!holds_windows_for_little_links(false, false));
+        assert!(!holds_windows_for_little_links(false, true));
+
+        assert!(little_link_stays_on_caller_space(false, false));
+        assert!(little_link_stays_on_caller_space(false, true));
+        assert!(!little_link_stays_on_caller_space(true, false));
+        assert!(little_link_stays_on_caller_space(true, true));
     }
 }

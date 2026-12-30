@@ -950,6 +950,7 @@
   "suggestCleanUp": true,
   "swipeBetweenTabs": true,
   "switchToExistingTab": "off",
+  "switchToLittleArdiaSpace": false,
   "tabCornerRadius": 9,
   "tabHold": "group",
   "tabLayout": "sidebar",

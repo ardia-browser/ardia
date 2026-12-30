@@ -945,6 +945,7 @@ pub const ROWS: &[Row] = &[
     little_ardia::OPENS_NEW_TAB_LINKS,
     little_ardia::SHORTCUT_FROM_ANY_APP,
     little_ardia::STAYS_ON_TOP,
+    little_ardia::SWITCH_TO_SPACE,
     row("tabs.peekLinksToOtherSites", Tabs, "Links", "Links to other sites open in", Control::Custom(C::PeekOtherSites))
         .explains("From Top Apps and pinned tabs.")
         .keys("peek preview external links other sites pinned pinned tabs top apps favorites glance arc zen gmail target blank"),
@@ -1898,6 +1899,24 @@ mod tests {
             assert_eq!(r.shown_in(&settings, &system), offered);
             assert_eq!(found_by_title(r, &settings, &system), offered);
         }
+    }
+
+    #[test]
+    fn switch_to_little_ardia_space_is_offered_only_on_mac() {
+        use state::platform::{Platform, PlatformCapabilities, PlatformProfile};
+
+        assert!(PlatformCapabilities::for_os(Platform::Mac).switches_to_little_ardia_space());
+        assert!(!PlatformCapabilities::for_os(Platform::Windows).switches_to_little_ardia_space());
+        assert!(!PlatformCapabilities::for_os(Platform::Linux).switches_to_little_ardia_space());
+
+        let settings = Settings::default();
+        let r = row("tabs.switchToLittleArdiaSpace");
+        let offered = PlatformProfile::current()
+            .capabilities
+            .switches_to_little_ardia_space();
+        let system = mac_system();
+        assert_eq!(r.shown_in(&settings, &system), offered);
+        assert_eq!(found_by_title(r, &settings, &system), offered);
     }
 
     #[test]

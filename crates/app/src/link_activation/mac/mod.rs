@@ -99,16 +99,23 @@ fn coordinator() -> Option<Arc<AppCoordinator>> {
 }
 
 fn links_open_in_little_ardia() -> bool {
-    coordinator().is_some_and(|c| c.store().snapshot().settings.open_links_in_little_ardia)
+    coordinator().is_some_and(|c| {
+        let settings = &c.store().snapshot().settings;
+        holds_windows_for_little_links(
+            settings.open_links_in_little_ardia,
+            settings.switch_to_little_ardia_space,
+        )
+    })
 }
 
 fn little_links_possible() -> bool {
     coordinator().is_some_and(|c| {
         let state = c.store().snapshot();
-        crate::link_activation::little_links_possible(
-            state.settings.open_links_in_little_ardia,
-            &state.air_traffic,
-        )
+        !state.settings.switch_to_little_ardia_space
+            && crate::link_activation::little_links_possible(
+                state.settings.open_links_in_little_ardia,
+                &state.air_traffic,
+            )
     })
 }
 
@@ -186,6 +193,16 @@ pub fn reopened() {
 }
 
 pub fn little_opened(coordinator: &AppCoordinator, window: &state::WindowId, summoned: bool) {
+    if !little_link_stays_on_caller_space(
+        coordinator
+            .store()
+            .snapshot()
+            .settings
+            .switch_to_little_ardia_space,
+        summoned,
+    ) {
+        return;
+    }
     let Some(native) = coordinator.native_of_window(window) else {
         return;
     };

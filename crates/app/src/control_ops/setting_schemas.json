@@ -1748,6 +1748,15 @@
   "synced": false
  },
  {
+  "key": "switchToLittleArdiaSpace",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "littleArdiaSize",
   "schema": {
    "type": "array",

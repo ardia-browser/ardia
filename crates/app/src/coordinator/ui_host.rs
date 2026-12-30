@@ -1422,6 +1422,13 @@ impl UiHost for AppCoordinator {
         }
         let little = kind == Some(state::windows::WindowKind::LittleArdia);
         if little
+            && crate::little_handoff::joins_full_screen_spaces(
+                &window_id,
+                self.store()
+                    .snapshot()
+                    .settings
+                    .switch_to_little_ardia_space,
+            )
             && let Some(native) = self
                 .engine_window(&window_id)
                 .and_then(|engine_window| self.hosted_native_window(engine_window))

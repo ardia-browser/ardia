@@ -525,11 +525,27 @@ impl AppCoordinator {
             LinkActivation::Token(token) => {
                 self.effect(ShellEffect::FocusWindowWithToken { window, token })
             }
-            LinkActivation::Normal if !new_window => {
+            LinkActivation::Normal
+                if !new_window || self.switches_to_new_little_ardia_space(&window) =>
+            {
                 self.effect(ShellEffect::FocusWindow { window })
             }
             _ => {}
         }
+    }
+
+    fn switches_to_new_little_ardia_space(&self, window: &state::WindowId) -> bool {
+        if !state::platform::PlatformProfile::current()
+            .capabilities
+            .switches_to_little_ardia_space()
+        {
+            return false;
+        }
+        let state = self.store.snapshot();
+        state.settings.switch_to_little_ardia_space
+            && state
+                .window(window.as_str())
+                .is_some_and(|w| w.kind == WindowKind::LittleArdia)
     }
 
     pub(super) fn note_leaving_new_tab(&self, tab: &TabId) {

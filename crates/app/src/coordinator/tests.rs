@@ -927,6 +927,73 @@ fn external_activation_follows_the_routed_window_unless_focus_is_suppressed() {
 }
 
 #[test]
+fn switch_to_little_ardia_space_asks_shell_to_focus_new_link_windows() {
+    use engine::LinkActivation;
+    use state::settings::SettingsPatch;
+
+    let supported = state::platform::PlatformProfile::current()
+        .capabilities
+        .switches_to_little_ardia_space();
+    for (switch_to_space, background, hidden) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = unstarted_app_with(
+            "switch-little-space",
+            CoordinatorConfig {
+                background: hidden,
+                ..Default::default()
+            },
+        );
+        app.start();
+        app.pump();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("openLinksInLittleArdia", true)
+                .set("switchToLittleArdiaSpace", switch_to_space),
+            from_sync: false,
+        })
+        .unwrap();
+        app.take_effects();
+        let url = "https://space.example/";
+        mock.emit(EngineEvent::OpenUrls {
+            urls: vec![url.into()],
+            sender: None,
+            activation: if background {
+                LinkActivation::Background
+            } else {
+                LinkActivation::Normal
+            },
+            pointer: None,
+        });
+        app.pump();
+        let state = app.store.snapshot();
+        let tab = state.tabs.values().find(|t| t.url == url).unwrap();
+        let focused: Vec<_> = app
+            .take_effects()
+            .into_iter()
+            .filter_map(|e| match e {
+                ShellEffect::FocusWindow { window } => Some(window),
+                _ => None,
+            })
+            .collect();
+        let expected = if switch_to_space && !background && !hidden && supported {
+            vec![tab.window_id.clone()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(
+            focused, expected,
+            "switch={switch_to_space} background={background} hidden={hidden}"
+        );
+        crate::little_handoff::forget_opening(&tab.window_id);
+    }
+}
+
+#[test]
 fn a_background_launch_with_no_windows_shows_the_first_main_window_inactive() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let (app, _) = unstarted_app("background-launch");

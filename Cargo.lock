@@ -309,6 +309,7 @@ dependencies = [
  "sha2",
  "shell",
  "shell-migration",
+ "socket2",
  "state",
  "sync",
  "telemetry",

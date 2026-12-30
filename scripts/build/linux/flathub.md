@@ -6,6 +6,23 @@ remote, so `flatpak update` and software centres never see a newer release (#364
 it onto Flathub: what goes into the submission, the text reviewers need, how releases reach Flathub afterwards, and
 what changes in the app once it is there.
 
+## Background launches on Hyprland
+
+The Flatpak cannot register a focus rule itself. Access to Hyprland's command socket would also let the
+sandbox run arbitrary host commands. To keep the keyboard in your current window when you run
+`flatpak run dev.ardia.Ardia --background`, add this rule once to the host's `hyprland.lua` and reload Hyprland.
+
+```lua
+hl.window_rule({ name = "ardia-background", match = { class = "^ardia-background$" }, no_initial_focus = true })
+```
+
+For a Hyprlang configuration, use `windowrule = match:class ^ardia-background$, no_initial_focus on`
+in `hyprland.conf`. Before 0.53, use `windowrulev2 = noinitialfocus, class:^ardia-background$`.
+
+The rule matches only background instances. Normal launches keep their packaged app IDs. If your launcher
+strips both the instance signature and desktop name, pass `--env=XDG_CURRENT_DESKTOP=Hyprland` before
+`dev.ardia.Ardia`. Without the host rule, Hyprland may still focus a background window.
+
 ## The files
 
 `scripts/build/linux/linux_formats.py` is the one generator for both the release bundle and Flathub, so the two can't drift.

@@ -116,6 +116,12 @@ pub fn frame_bounds(frame: Option<&Frame>, fallback: [f32; 2], cx: &App) -> Boun
     }
 }
 
+static BACKGROUND_APP_ID: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+
+pub fn use_background_app_id(app_id: &'static str) {
+    BACKGROUND_APP_ID.get_or_init(|| app_id);
+}
+
 pub const FLATPAK_ID_ENV: &str = "FLATPAK_ID";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +157,10 @@ impl WindowClass {
     }
 
     pub fn app_id(self) -> String {
-        self.app_id_in(std::env::var(FLATPAK_ID_ENV).ok().as_deref())
+        match BACKGROUND_APP_ID.get() {
+            Some(app_id) => (*app_id).to_owned(),
+            None => self.app_id_in(std::env::var(FLATPAK_ID_ENV).ok().as_deref()),
+        }
     }
 }
 

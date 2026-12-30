@@ -1,6 +1,7 @@
 {
   "source": "crates/app/src/platform/windows.rs",
   "stubs": {
+    "keep_background_windows_unfocused": "desktop-only:only-hyprland-on-linux-needs-a-rule",
     "observe_contrast": "tracked:#13149"
   }
 }

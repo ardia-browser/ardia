@@ -116,7 +116,7 @@ prepare_tools() {
     rm -f /etc/apt/apt.conf.d/docker-clean
     echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
     apt-get update -qq
-    apt-get -o APT::Keep-Downloaded-Packages=true -o DPkg::Options::=--force-unsafe-io install -y -qq --no-install-recommends flatpak dbus libglib2.0-bin procps xvfb ca-certificates
+    apt-get -o APT::Keep-Downloaded-Packages=true -o DPkg::Options::=--force-unsafe-io install -y -qq --no-install-recommends flatpak dbus libglib2.0-bin procps xvfb x11-utils ca-certificates
   elif command -v zypper >/dev/null; then
     printf '%s\n' '[main]' 'download.max_concurrent_connections = 10' 'download.connect_timeout = 10' \
       'download.transfer_timeout = 20' 'download.max_silent_tries = 1' > /etc/zypp/zypp.conf
@@ -127,7 +127,7 @@ prepare_tools() {
   else
     printf '%s\n' retries=5 zchunk=False >> /etc/dnf/dnf.conf
     if [ "$1" = flatpak ]; then
-      install flatpak dbus-daemon glib2 procps-ng util-linux shadow-utils xorg-x11-server-Xvfb
+      install flatpak dbus-daemon glib2 procps-ng util-linux shadow-utils xorg-x11-server-Xvfb xwininfo
     elif command -v dnf5 >/dev/null; then
       install --setopt=optional_metadata_types=filelists findutils diffutils desktop-file-utils which dnf5-plugins
     else

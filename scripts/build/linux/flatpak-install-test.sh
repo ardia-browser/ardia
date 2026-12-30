@@ -255,10 +255,13 @@ except Exception as error:
     report("failed", repr(error))
     sys.exit(1)
 PY
-flatpak run --env=ARDIA_BACKGROUND=1 --env=ARDIA_DATA_DIR="$data" --command=sh "$app" -c "ardia --ozone-platform=x11 --use-angle=swiftshader >\"\$0/run.log\" 2>&1 & ardia=\$!; python3 \"\$0/control.py\" \"\$0\" \"\$1\" >\"\$0/control.log\" 2>&1; wait \$ardia; echo \$? >\"\$0/exited\"" "$box" "$socket" >/tmp/run.log 2>&1 &
+flatpak run --env=XDG_CURRENT_DESKTOP=Hyprland --env=ARDIA_BACKGROUND=1 --env=ARDIA_DATA_DIR="$data" --command=sh "$app" -c "ardia --ozone-platform=x11 --use-angle=swiftshader >\"\$0/run.log\" 2>&1 & ardia=\$!; python3 \"\$0/control.py\" \"\$0\" \"\$1\" >\"\$0/control.log\" 2>&1; wait \$ardia; echo \$? >\"\$0/exited\"" "$box" "$socket" >/tmp/run.log 2>&1 &
 for _ in $(seq 1 300); do { [ -e "$box/loaded" ] || [ -e "$box/failed" ]; } && break; sleep 1; done
 [ -e "$box/loaded" ] || { cat "$box/failed" "$box/control.log" 2>/dev/null || true; tail -n 40 "$box/run.log" /tmp/run.log 2>/dev/null || true; fail "Ardia did not load a page over its control socket on Xvfb in the Flatpak"; }
 loaded=$(cat "$box/loaded")
+windows=$(xwininfo -root -tree)
+grep -Fq "\"ardia-background\" \"ardia-background\"" <<<"$windows" || fail "the Flatpak window does not match the host Hyprland background rule: $windows"
+echo "ok   the sandboxed background window matches the Hyprland rule without compositor socket permissions"
 processes=$(ps -eo args)
 renderers=$(grep -c "^/app/lib/ardia/ardia --type=renderer" <<<"$processes" || true)
 [ "$renderers" -gt 0 ] || { tail -40 "$box/run.log" || true; fail "no renderer process"; }

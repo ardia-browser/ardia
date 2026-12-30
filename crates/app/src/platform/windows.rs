@@ -83,6 +83,8 @@ pub(crate) const DESKTOP_OS: Option<::platform::OsKind> = Some(::platform::OsKin
 
 pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
 
+pub(crate) fn keep_background_windows_unfocused() {}
+
 pub(crate) use no_update_flags::{UpdateFlags, update_flags};
 pub(crate) use update_relaunch::take_update;
 

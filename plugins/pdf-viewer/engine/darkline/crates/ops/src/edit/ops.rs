@@ -16,7 +16,7 @@ pub struct ReplaceImage {
     pub data: Data,
 }
 
-/// Serializable, so a recovery journal can keep the edits not yet saved (`super::journal`).
+/// Serializable representation of one edit operation.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Op {
     /// Rotate pages (0-based) by a multiple of 90 degrees, or set their rotation.

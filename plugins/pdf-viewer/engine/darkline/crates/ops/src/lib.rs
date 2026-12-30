@@ -8,8 +8,6 @@
 //!   one or more files, rotate, crop, set metadata, stamp text, redact, replace images, with undo
 //!   and redo; saved as an incremental update or a streaming rewrite (compressed or encrypted).
 //! - [`pdf`]: the engine under `edit`: lazy sources, the owned object model, the writer.
-//! - [`print`]: the print-ready PDF a print job sends (pages, annotations by their Print flag,
-//!   form values, layers in their print state, layout on the paper, pages as images).
 //!
 //! Reports are serialisable as they are: page numbers in reports are 1-based and coordinates
 //! are page space (points, origin top-left of the displayed page, y down), rounded to 0.01.

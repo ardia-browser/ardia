@@ -6,8 +6,8 @@
 //!   actions and the open action across.
 //! - Object operations (rotate, crop, metadata, stamp, redact, replace images) change a few
 //!   objects; an incremental save appends just those.
-//! - Authoring ([`Op::InsertBlank`], [`Op::Draw`], [`Op::AddText`], [`Op::AddImage`]): blank
-//!   pages ([`blank`]), shapes ([`draw`]), text in a standard or embedded font ([`fonts`]) and
+//! - Authoring ([`Op::InsertBlank`], [`Op::AddText`], [`Op::AddImage`]): blank
+//!   pages ([`blank`]), text in a standard or embedded font ([`fonts`]) and
 //!   images ([`picture`]) drawn into a page's content, in page space.
 //! - Compression and encryption are save options: they rewrite every object, one at a time.
 //!

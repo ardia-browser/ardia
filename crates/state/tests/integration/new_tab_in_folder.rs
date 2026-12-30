@@ -372,40 +372,87 @@ fn closing_two_blank_tabs_in_either_order_leaves_no_pinned_rows() {
 
 #[test]
 fn closing_the_last_blank_tab_does_not_park_it_with_the_folder() {
-    let mut w = World::new();
-    let win = w.open();
-    let page = w.active(&win);
-    w.act(Action::Navigate {
-        tab: page.clone(),
-        input: "https://page.example/".into(),
-    });
-    folder(&mut w, &[&page], true);
-    w.set_setting("newTabPosition", NewTabPosition::NextToCurrent);
-    let blank = w
-        .act(Action::NewTab {
-            window: win.clone(),
-            tab: NewTab::by_command(),
-        })
-        .tab
-        .unwrap();
-    w.close(&[&page]);
-    assert_eq!(w.active(&win), blank);
-    w.act(Action::CloseTabs {
-        tabs: vec![blank],
-        last_closes_window: true,
-    });
-    assert!(!w.state.windows.contains_key(&win));
-    let reopened = w.open();
-    let restored = w
-        .state
-        .groups
-        .values()
-        .find(|g| g.window_id == reopened && g.pinned)
-        .unwrap();
-    assert_eq!(restored.tab_ids.len(), 1);
-    assert_eq!(
-        w.state.tabs[&restored.tab_ids[0]].url,
-        "https://page.example/"
-    );
-    check_invariants(&w.state);
+    for two_windows in [false, true] {
+        let mut w = World::new();
+        let win = w.open();
+        let page = w.active(&win);
+        w.act(Action::Navigate {
+            tab: page.clone(),
+            input: "https://page.example/".into(),
+        });
+        folder(&mut w, &[&page], true);
+        let other = two_windows.then(|| {
+            let id = w.open();
+            let before = w.order(&id);
+            (id, before)
+        });
+        w.set_setting("newTabPosition", NewTabPosition::NextToCurrent);
+        let blank = w
+            .act(Action::NewTab {
+                window: win.clone(),
+                tab: NewTab::by_command(),
+            })
+            .tab
+            .unwrap();
+        w.close(&[&page]);
+        assert_eq!(w.active(&win), blank);
+        w.act(Action::CloseTabs {
+            tabs: vec![blank],
+            last_closes_window: true,
+        });
+        assert!(!w.state.windows.contains_key(&win));
+        if let Some((window, before)) = other {
+            assert_eq!(w.order(&window), before);
+            check_invariants(&w.state);
+            w.act(Action::CloseWindow { window });
+        }
+        let reopened = w.open();
+        let restored = w
+            .state
+            .groups
+            .values()
+            .find(|g| g.window_id == reopened && g.pinned)
+            .unwrap();
+        assert_eq!(restored.tab_ids.len(), 1);
+        assert_eq!(
+            w.state.tabs[&restored.tab_ids[0]].url,
+            "https://page.example/"
+        );
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn closing_either_side_of_a_mirrored_blank_keeps_the_other_windows_open_page() {
+    for close_copy in [true, false] {
+        let mut s = scene(
+            Place::PinnedFolder,
+            NewTabPosition::NextToCurrent,
+            WindowKind::Main,
+        );
+        let other = s.w.open();
+        let before = s.w.order(&other);
+        let blank = open(&mut s, NewTab::by_command());
+        let copy =
+            s.w.order(&other)
+                .into_iter()
+                .find(|id| !before.contains(id))
+                .unwrap();
+        if close_copy {
+            s.w.close(&[&copy]);
+            assert_eq!(s.w.order(&other), before);
+            assert_eq!(s.w.active(&s.win), blank);
+        } else {
+            s.w.act(Action::ActivateTab { tab: copy.clone() });
+            s.w.act(Action::Navigate {
+                tab: copy.clone(),
+                input: "https://copy.example/".into(),
+            });
+            s.w.act(Action::CloseWindow { window: s.win });
+            assert_eq!(s.w.active(&other), copy);
+            assert_eq!(s.w.state.tabs[&copy].url, "https://copy.example/");
+            assert!(s.w.state.in_pinned_container(copy.as_str()));
+        }
+        check_invariants(&s.w.state);
+    }
 }

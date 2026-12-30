@@ -1,6 +1,7 @@
-use crate::ids::GroupId;
+use crate::ids::{GroupId, TabId};
 use crate::state::BrowserState;
 use crate::tabs::Tab;
+use crate::windows::BrowserWindow;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,11 +13,45 @@ pub struct FolderOpening {
 
 impl BrowserState {
     pub(crate) fn keeps_pin_on_close(&self, tab: &Tab) -> bool {
-        self.in_pinned_container(tab.id.as_str()) && !self.untouched_blank_tab(tab)
+        self.in_pinned_container(tab.id.as_str())
+            && !self.untouched_blank_tab(tab)
+            && self.blank_folder_source(tab).is_none()
+    }
+
+    fn blank_folder_source(&self, copy: &Tab) -> Option<&Tab> {
+        let key = copy.pin_key.as_deref()?;
+        if !self.blank_page(copy) || !self.in_pinned_container(copy.id.as_str()) {
+            return None;
+        }
+        let source = self.tabs.get(key)?;
+        (source.window_id != copy.window_id
+            && source.profile_id == copy.profile_id
+            && source.pin_key() == key
+            && self.in_pinned_container(key)
+            && self.untouched_blank_tab(source))
+        .then_some(source)
+    }
+
+    pub(crate) fn unopened_folder_copies(&self, window: &BrowserWindow) -> Vec<TabId> {
+        if window.chrome.folder_openings.is_empty() || self.windows.len() < 2 {
+            return Vec::new();
+        }
+        self.tabs
+            .values()
+            .filter(|t| t.window_id != window.id && t.is_unloaded() && t.page.wake.is_none())
+            .filter(|t| {
+                self.blank_folder_source(t)
+                    .is_some_and(|s| s.window_id == window.id)
+            })
+            .map(|t| t.id.clone())
+            .collect()
     }
 
     pub(crate) fn untouched_blank_tab(&self, found: &Tab) -> bool {
-        let tab = found.id.as_str();
+        self.blank_page(found) && self.still_where_it_opened(found.id.as_str())
+    }
+
+    fn blank_page(&self, found: &Tab) -> bool {
         found.url.is_empty()
             && found.pinned_url.is_none()
             && found.pin.is_none()
@@ -25,8 +60,7 @@ impl BrowserState {
             && !found.live.can_go_back
             && !found.live.can_go_forward
             && !found.live.peek
-            && self.split_of(tab).is_none()
-            && self.still_where_it_opened(tab)
+            && self.split_of(found.id.as_str()).is_none()
     }
 
     fn still_where_it_opened(&self, tab: &str) -> bool {

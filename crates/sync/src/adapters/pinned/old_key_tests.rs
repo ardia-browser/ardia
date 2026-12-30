@@ -607,6 +607,40 @@ fn a_page_counts_for_the_folder_it_is_shown_in_not_for_one_its_nested_record_lea
 }
 
 #[test]
+fn a_local_file_showing_a_web_page_does_not_claim_the_web_pin_on_join() {
+    let m = mac("pc-file-join");
+    open_win(&m.store, &default_profile(), Some(OTHER));
+    let group = (
+        format!("{PIN_GROUP}work"),
+        json!({"n": "Work", "pos": "a0"}),
+    );
+    let page = json!({"u": MAIL, "g": "work", "pos": "a0"});
+    let mine = [group.clone(), (format!("{PIN_TAB}local"), page.clone())];
+    let mut local = synced(&m.store.snapshot(), &mine, std::slice::from_ref(&mine[1].0));
+    let file = "file:///C:/Users/Ann/Taxes.pdf";
+    super::tab_mut(&mut local, "local").unwrap().pinned_url = Some(file.into());
+    let mut scope = scope_of(&[group, (format!("{PIN_TAB}remote"), page)]);
+    scope.await_remote = Some(true);
+    scope.joined = false;
+    let records = ApplyRecords::new(&scope, 2, 0, false, &|| false);
+    let (cx, _engine) = crate::adapters::data_engine::fake::context(local, "AAAA");
+    let mut adapter = super::PinnedAdapter {
+        cx,
+        profile: default_profile(),
+    };
+    let changes = scope.records.keys().cloned().collect();
+    assert!(adapter.apply(&scope.visible("pin"), &changes, &records));
+    let state = adapter.cx.host.state();
+    let members = &state.groups["work"].tab_ids;
+    let pins: BTreeMap<_, _> = members
+        .iter()
+        .map(|id| &state.tabs[id])
+        .map(|tab| (tab.pin_key(), tab.pin_home()))
+        .collect();
+    assert_eq!(pins, BTreeMap::from([("local", file), ("remote", MAIL)]));
+}
+
+#[test]
 fn local_file_pins_follow_every_move_of_their_nested_group() {
     const FILE: &str = "file:///private/Taxes.pdf";
     let m = mac("pc-files");
@@ -653,6 +687,14 @@ fn local_file_pins_follow_every_move_of_their_nested_group() {
     let tab = super::tab_mut(&mut local, "page").unwrap();
     tab.url = FILE.into();
     tab.pinned_url = Some(FILE.into());
+    let mut direct = local.clone();
+    let groups = Arc::make_mut(&mut direct.groups);
+    let folder = Arc::make_mut(groups.get_mut("inner").unwrap());
+    folder.tab_ids.retain(|id| id.as_str() != "page");
+    let after = synced(&direct, &before, &[format!("{PIN_TAB}web")]);
+    let id = &after.tabs["page"].id;
+    assert!(after.groups["work"].tab_ids.contains(id));
+    assert!(!after.groups["inner"].tab_ids.contains(id));
     for (root, keep_outer, expected) in [
         (Some("work"), true, "inner"),
         (Some("other"), true, "inner"),

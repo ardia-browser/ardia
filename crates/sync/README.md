@@ -220,6 +220,7 @@ with their data, and the other computers it knows.
 A pin whose saved address starts with `file:` stays on its own computer (#16578). Sync leaves its page (`pin:t:`), nested
 position (`pinn:t:`) and home (`pgh:`) out of new changes. Earlier records stay in place because deleting them would take the
 pin away on other computers. A web pin showing a file still sends its web address and leaves out the file's page title.
+When a computer joins, a file pin showing a web page stays separate from a shared pin for that same page.
 
 A group with only local files stays local too. Otherwise a second computer could see an empty group and remove it on the
 next sync. A local file follows its shared group when someone moves that group elsewhere. If they remove the group, the

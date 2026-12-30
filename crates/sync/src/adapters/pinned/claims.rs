@@ -470,8 +470,8 @@ fn claim_pins(
     locals.dedup_by(|a, b| a.key == b.key);
     let same = |local: &LocalPin, remote: &RemotePin| {
         let pages: &[&String] = match local.group {
-            None => &[&local.home],
-            Some(_) => &[&local.home, &local.url],
+            Some(_) if !super::homes::is_local_file(&local.home) => &[&local.home, &local.url],
+            _ => &[&local.home],
         };
         local.group.as_deref() == remote.group
             && pages

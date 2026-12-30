@@ -141,8 +141,11 @@ with their data, and the other computers it knows.
   `hold-` id. It empties that list once every file is read and the record
   it wrote last, or a newer one, is there.
 - **When a phone acts** (`crates/mobile-sync/src/companion/spaces.rs`). Some `g` names the Space, no `h` does, every
-  record has its `h`, every device in `dev:` and `o` is accounted for, no file is downloading, unreadable or missing from a
-  sequence, and another Space is left. Anything else keeps everything.
+  record has its `h`, every device in `dev:` and `o` is accounted for, no file is downloading, unreadable, refused for its
+  clock or missing from a sequence, and another Space is left. Anything else keeps everything. If every Space was deleted,
+  the phone keeps the last one it lists.
+- **Tabs and visits without a Space** belong to the phone's default Space. When that one is deleted, they go with it if
+  they are from before the phone accepted the deletion.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
 - **Once.** The phone keeps which deletions it acted on in the same transaction, so a crash repeats it and a tab restored

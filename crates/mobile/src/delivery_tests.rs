@@ -657,8 +657,15 @@ async fn a_legacy_share_routed_but_never_sent_goes_out_under_its_wire_key() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_space_deleted_on_the_mac_leaves_the_phone_in_the_same_sync() {
+    for is_default in [false, true] {
+        a_deleted_space_leaves_the_phone("workaaaaaaaaaaaaaaaaaaaaaa", is_default).await;
+    }
+}
+
+async fn a_deleted_space_leaves_the_phone(work: &str, is_default: bool) {
     let rig = Rig::new().await;
-    let work = "workaaaaaaaaaaaaaaaaaaaaaa";
+    let space = (!is_default).then_some(work);
+    let is_first = !is_default;
     let shared = rig.dir.path().join("Shared");
     let say = |scope: &str, seq: u32, id: &str, ops: String| {
         mac_log(&shared, &rig.entropy, scope, seq, id, &ops);
@@ -668,7 +675,7 @@ async fn a_space_deleted_on_the_mac_leaves_the_phone_in_the_same_sync() {
         2,
         "maaaaaaaaaaaaaaaaaaaaaaaad",
         format!(
-            r#"[{{"k":"prof:{work}","h":"0muorpc10.0000.{MAC}","v":{{"n":"Work"}}}},{{"k":"dev:{MAC}","h":"0muorpc10.0001.{MAC}","v":{{"n":"MacBook","k":"mac","c":"one"}}}}]"#
+            r#"[{{"k":"prof:{work}","h":"0muorpc10.0000.{MAC}","v":{{"n":"Work","d":{is_default}}}}},{{"k":"prof:personalaaaaaaaaaaaaaaaa","h":"0muorpc10.0002.{MAC}","v":{{"n":"Personal","d":{is_first}}}}},{{"k":"dev:{MAC}","h":"0muorpc10.0001.{MAC}","v":{{"n":"MacBook","k":"mac","c":"one"}}}}]"#
         ),
     );
     say(
@@ -681,7 +688,7 @@ async fn a_space_deleted_on_the_mac_leaves_the_phone_in_the_same_sync() {
     );
     let (tabs, history) = (rig.core.tabs(), rig.core.history());
     let request = mobile_store::OpenRequest {
-        space_id: Some(work.to_owned()),
+        space_id: space.map(str::to_owned),
         ..mobile_store::OpenRequest::new("https://work.example/", mobile_store::TabOrigin::Typed)
     };
     let open = mobile_store::TabAction::Open { request };
@@ -690,7 +697,7 @@ async fn a_space_deleted_on_the_mac_leaves_the_phone_in_the_same_sync() {
         url: "https://work.example/".to_owned(),
         title: "Work".to_owned(),
         transition: mobile_store::history::Transition::Link,
-        space_id: Some(work.to_owned()),
+        space_id: space.map(str::to_owned),
         visited_ms: now_ms(),
         is_private: false,
     };
@@ -701,7 +708,7 @@ async fn a_space_deleted_on_the_mac_leaves_the_phone_in_the_same_sync() {
             url: "https://work.example/".to_owned(),
             title: "Work".to_owned(),
             visited_at_ms: vec![1_790_812_700_000],
-            profile_sync_id: Some(work.to_owned()),
+            profile_sync_id: space.map(str::to_owned),
         }]);
         local
     };

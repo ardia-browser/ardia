@@ -343,9 +343,16 @@ pub fn delete_range(
     Ok((removed, deleted.without_visits_left(tx)?))
 }
 
-pub(crate) fn delete_space(tx: &Transaction<'_>, space: &str) -> StoreResult<GonePages> {
+pub(crate) fn delete_space(
+    tx: &Transaction<'_>,
+    space: &str,
+    unassigned_before: Option<i64>,
+) -> StoreResult<GonePages> {
     let mut deleted = Deleted::default();
     deleted.delete(tx, "space_id = ?1", params![space])?;
+    if let Some(at) = unassigned_before {
+        deleted.delete(tx, "space_id IS NULL AND visited_ms < ?1", params![at])?;
+    }
     deleted.without_visits_left(tx)
 }
 

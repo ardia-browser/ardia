@@ -3,18 +3,20 @@ use super::view::{default_profile_id, live_profiles, visible};
 use crate::js;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use sync_merge::{IndexMap, ScopeState, pull_settled};
+use sync_merge::{IndexMap, Millis, ScopeState, has_refused_files, pull_settled};
 use sync_protocol::spaces::{
     COMPUTER, COMPUTER_SPACES, DELETED, HELD, OTHER_COMPUTERS, SPACES_SCOPE,
 };
 
 const ACCEPTED: &str = "deletedSpaces";
+const UNASSIGNED_BEFORE: &str = "unassignedBefore";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletedSpace {
     pub space_id: String,
     pub record: String,
     pub fallback: Option<String>,
+    pub unassigned_before: Option<Millis>,
 }
 
 fn accepted(app: &ScopeState) -> Option<&Map<String, Value>> {
@@ -32,7 +34,10 @@ fn accounted_for(said: &ScopeState, id: &str) -> bool {
 }
 
 fn all_arrived(state: &ScopeState) -> bool {
-    state.joined && pull_settled(state) && state.extra.values().all(Vec::is_empty)
+    state.joined
+        && pull_settled(state)
+        && !has_refused_files(state)
+        && state.extra.values().all(Vec::is_empty)
 }
 
 fn every_computer_said(app: &ScopeState, said: &ScopeState) -> bool {
@@ -77,7 +82,11 @@ fn deletions(said: &ScopeState) -> BTreeMap<&str, Reports<'_>> {
     deletions
 }
 
-fn deletion_entry(known: Option<&Value>, reports: Reports<'_>) -> Value {
+fn deletion_entry(
+    known: Option<&Value>,
+    reports: Reports<'_>,
+    unassigned_before: Option<Millis>,
+) -> Value {
     let mut entry = known
         .and_then(Value::as_object)
         .cloned()
@@ -100,7 +109,12 @@ fn deletion_entry(known: Option<&Value>, reports: Reports<'_>) -> Value {
         }
     }
     if newer || !entry.contains_key("h") {
-        entry.remove("done");
+        if entry.remove("done").is_some() {
+            entry.remove(UNASSIGNED_BEFORE);
+        }
+        if let Some(at) = unassigned_before {
+            entry.insert(UNASSIGNED_BEFORE.to_owned(), Value::from(at));
+        }
         entry.insert("h".to_owned(), Value::String(record));
     }
     entry.insert("seen".to_owned(), Value::Object(seen));
@@ -114,7 +128,34 @@ pub(super) fn computers_say_what_they_have(scopes: &IndexMap<String, ScopeState>
         })
 }
 
-pub(super) fn note_deleted_spaces(scopes: &mut IndexMap<String, ScopeState>) {
+pub(super) fn deleted_spaces(app: Option<&ScopeState>) -> Vec<String> {
+    let accepted = app.and_then(accepted).into_iter().flatten();
+    accepted.map(|(space, _)| space.clone()).collect()
+}
+
+fn last_space(
+    shown: &IndexMap<String, Value>,
+    all: &IndexMap<String, Value>,
+    next: &Map<String, Value>,
+) -> Option<String> {
+    if all.keys().any(|space| !next.contains_key(space)) {
+        return None;
+    }
+    [shown, all].into_iter().find_map(|spaces| {
+        let mut left = spaces.clone();
+        left.retain(|space, _| {
+            let entry = next.get(space);
+            entry.is_some_and(|entry| js::field(entry, "done").is_none())
+        });
+        default_profile_id(&left)
+    })
+}
+
+pub(super) fn note_deleted_spaces(
+    scopes: &mut IndexMap<String, ScopeState>,
+    default_before: Option<&String>,
+    now: Millis,
+) {
     let (Some(app), Some(said)) = (scopes.get(APP), scopes.get(SPACES_SCOPE)) else {
         return;
     };
@@ -125,7 +166,8 @@ pub(super) fn note_deleted_spaces(scopes: &mut IndexMap<String, ScopeState>) {
             continue;
         }
         let known = accepted(app).and_then(|before| before.get(space));
-        let entry = deletion_entry(known, reports);
+        let was_default = default_before.is_some_and(|id| id == space);
+        let entry = deletion_entry(known, reports, was_default.then_some(now));
         if certain || js::field(&entry, "done").is_some() {
             next.insert(space.to_owned(), entry);
         }
@@ -133,12 +175,12 @@ pub(super) fn note_deleted_spaces(scopes: &mut IndexMap<String, ScopeState>) {
     let Some(app) = scopes.get_mut(APP) else {
         return;
     };
+    let shown = live_profiles(Some(app));
     app.other.remove(ACCEPTED);
-    if live_profiles(Some(app))
-        .keys()
-        .any(|space| !next.contains_key(space))
-        && !next.is_empty()
-    {
+    if let Some(last) = last_space(&shown, &live_profiles(Some(app)), &next) {
+        next.remove(&last);
+    }
+    if !next.is_empty() {
         app.other.insert(ACCEPTED.to_owned(), Value::Object(next));
     }
 }
@@ -148,10 +190,15 @@ pub(super) fn is_deleted(app: &ScopeState, space: &str) -> bool {
 }
 
 pub(super) fn waits_to_be_cleared(app: Option<&ScopeState>, space: Option<&String>) -> bool {
-    let entry = app
-        .and_then(accepted)
-        .and_then(|accepted| accepted.get(space?));
-    entry.is_some_and(|entry| js::field(entry, "done").is_none())
+    let mut accepted = app.and_then(accepted).into_iter().flatten();
+    let space = space.filter(|space| !space.is_empty());
+    accepted.any(|(id, entry)| {
+        let named = space.map_or_else(
+            || js::field(entry, UNASSIGNED_BEFORE).is_some(),
+            |space| space == id,
+        );
+        named && js::field(entry, "done").is_none()
+    })
 }
 
 pub(super) fn spaces_to_clear(app: Option<&ScopeState>) -> Vec<DeletedSpace> {
@@ -163,6 +210,7 @@ pub(super) fn spaces_to_clear(app: Option<&ScopeState>) -> Vec<DeletedSpace> {
             space_id: space.clone(),
             record: js::str_or(js::field(entry, "h"), "").to_owned(),
             fallback: fallback.clone(),
+            unassigned_before: js::field(entry, UNASSIGNED_BEFORE).and_then(Value::as_i64),
         })
         .collect()
 }

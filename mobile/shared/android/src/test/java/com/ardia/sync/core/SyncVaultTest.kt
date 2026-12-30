@@ -2,7 +2,6 @@ package com.ardia.sync.core
 
 import java.io.File
 import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermissions
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +16,6 @@ class SyncVaultTest {
 
     @After
     fun cleanUp() {
-        folder.walkTopDown().forEach { it.setWritable(true); it.setReadable(true); it.setExecutable(true) }
         folder.deleteRecursively()
     }
 
@@ -57,9 +55,9 @@ class SyncVaultTest {
         assertTrue(vault.read("app", emptySet()).present.isEmpty())
         vault.write("app", "mine".toByteArray())
         val scope = File(File(folder, vault.chain), vault.keys.scopeTag("app"))
-        Files.setPosixFilePermissions(scope.toPath(), PosixFilePermissions.fromString("---------"))
+        assertTrue(scope.deleteRecursively())
+        scope.writeBytes(byteArrayOf())
         assertThrows(Exception::class.java) { vault.read("app", emptySet()) }
-        Files.setPosixFilePermissions(scope.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
     }
 
     @Test
@@ -70,10 +68,11 @@ class SyncVaultTest {
         assertTrue(vault.read("app", emptySet()).present.isEmpty())
         val kept = vault.write("app", "kept".toByteArray())
         val scope = File(File(folder, vault.chain), vault.keys.scopeTag("app"))
-        Files.setPosixFilePermissions(scope.toPath(), PosixFilePermissions.fromString("r-xr-xr-x"))
+        val target = File(scope, "$kept.nns")
+        assertTrue(target.delete())
+        assertTrue(File(target, "entry").apply { parentFile!!.mkdirs() }.createNewFile())
         val failure = assertThrows(SyncVault.RemoveFailed::class.java) { vault.remove("app", listOf(kept)) }
         assertEquals(listOf(kept), failure.ids)
-        Files.setPosixFilePermissions(scope.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
     }
 
     @Test

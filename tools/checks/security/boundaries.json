@@ -3872,7 +3872,8 @@
       "checks": [
         "mobile/shared/android/src/main/java/com/ardia/sync/GoogleDriveClient.kt#fun download",
         "apps/android/app/src/main/kotlin/com/ardia/android/sync/DriveSyncFolder.kt#override fun read",
-        "mobile/shared/android/src/main/java/com/ardia/sync/core/SyncVault.kt#storage.readOpened"
+        "mobile/shared/android/src/main/java/com/ardia/sync/core/SyncVault.kt#storage.readOpened",
+        "crates/mobile-sync/src/vault.rs#self.keys.open(&sealed, &scope_tag, &id)"
       ],
       "detected": false
     },
@@ -4869,7 +4870,8 @@
       "guard": "App Intent parameters from Siri and Shortcuts: OpenURLInArdiaIntent refuses a non http(s) URL, SearchWithArdiaIntent's query is trimmed and then cut to 2,048 UTF-16 units with control characters flattened by linkRules. On Android, MainActivity handles ACTION_WEB_SEARCH and ACTION_PROCESS_TEXT directly without a length limit after removing the uncompiled legacy PhoneSystemLinks.kt copy",
       "checks": [
         "apps/ios/ArdiaUI/Sources/ArdiaSystem/Intents/IntentInput.swift#public static func webURL",
-        "apps/ios/ArdiaUI/Sources/ArdiaSystem/Intents/IntentInput.swift#public static func searchQuery"
+        "apps/ios/ArdiaUI/Sources/ArdiaSystem/Intents/IntentInput.swift#public static func searchQuery",
+        "apps/android/app/src/main/kotlin/com/ardia/android/MainActivity.kt#private fun handle(intent: Intent)"
       ]
     },
     {
@@ -4886,10 +4888,12 @@
       "id": "phone-page:title",
       "source": "page",
       "detected": false,
-      "guard": "the page title in iOS page dialogs is cleaned and cut to 300 characters by PageRequestCopy.pageTitle. Legacy uncompiled Android PagePayloads.kt was removed; native Android ShareActivity clamps EXTRA_SUBJECT/EXTRA_TITLE to 1,024 UTF-16 units and MiniPlayerRules clamps media titles to 200 units",
+      "guard": "Page titles in tab and history storage pass through clean_title and stored_title (clamped to LONGEST_TITLE) in crates/mobile-store before SQLite stores them, and iOS page dialogs clean and cut titles to 300 characters in PageRequestCopy.pageTitle. On Android, Browser.commit forwards page titles to store.tabs.commitNavigation, backed by crates/mobile-store/src/store_tabs.rs. The legacy uncompiled Android PagePayloads.kt copy was removed",
       "checks": [
-        "apps/ios/ArdiaUI/Sources/ArdiaWeb/Page/PageRequest.swift#static func pageTitle",
-        "apps/android/app/src/main/kotlin/com/ardia/android/share/ShareActivity.kt#SUBJECT_LIMIT"
+        "apps/android/app/src/main/kotlin/com/ardia/android/browse/Browser.kt#store.tabs.commitNavigation(commit)",
+        "crates/mobile-store/src/store_tabs.rs#clean_title",
+        "crates/mobile-store/src/history.rs#stored_title",
+        "apps/ios/ArdiaUI/Sources/ArdiaWeb/Page/PageRequest.swift#static func pageTitle"
       ]
     },
     {

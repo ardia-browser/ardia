@@ -1403,3 +1403,58 @@ fn reordering_again_leaves_splits_on_two_groups_where_they_are() {
         assert_eq!(w.order(&win), arranged);
     }
 }
+
+#[test]
+fn moving_a_restored_shared_tab_behind_keeps_the_selected_copy() {
+    for source in 0..2 {
+        let mut w = World::new();
+        let windows = [w.open(), w.open()];
+        let from = &windows[source];
+        let to = &windows[1 - source];
+        let blank = w.active(to);
+        w.set_setting("shareTabsAcrossWindows", true);
+        let layout = SavedLayout {
+            tabs: vec![page("one.example"), page("two.example")],
+            ..SavedLayout::default()
+        };
+        restore(&mut w, from, layout, true);
+        let tabs = w.order(from);
+        let copies: Vec<_> = w.order(to).into_iter().filter(|id| *id != blank).collect();
+        w.act(Action::MoveTabs {
+            tabs: vec![copies[0].clone(), blank, copies[1].clone()],
+            window: to.clone(),
+            before: None,
+        });
+        let keys = |w: &World| {
+            w.order(to)
+                .iter()
+                .map(|id| w.state.tabs[id].pin_key().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let start = w.state.clone();
+        for selected in w.order(to) {
+            for (moving, copy) in tabs.iter().zip(&copies) {
+                let mut rest = start.windows[to].tab_ids.clone();
+                rest.retain(|id| id != copy);
+                for at in 0..=rest.len() {
+                    w.state = start.clone();
+                    w.act(Action::ActivateTab {
+                        tab: selected.clone(),
+                    });
+                    let mut expected = keys(&w);
+                    let key = w.state.tabs[moving].pin_key().to_owned();
+                    expected.retain(|k| k != &key);
+                    expected.insert(at, key);
+                    w.act(Action::MoveTabsBehind {
+                        tabs: vec![moving.clone()],
+                        window: to.clone(),
+                        before: rest.get(at).cloned(),
+                    });
+                    assert_eq!(w.active(to), selected);
+                    assert_eq!(keys(&w), expected);
+                    check_invariants(&w.state);
+                }
+            }
+        }
+    }
+}

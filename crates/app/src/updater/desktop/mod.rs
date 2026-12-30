@@ -1348,6 +1348,7 @@ pub(super) mod tests {
         assert!(sparkle.install());
         backend.complete_next(Session::Ready(ready_7400.clone()));
         drain_deferred();
+        assert!(sparkle.installing(), "a held install is under way");
         assert!(sparkle.install());
         assert!(
             !sparkle.session_in_progress(),
@@ -1405,6 +1406,7 @@ pub(super) mod tests {
         updater::on_pending_change(move || counter.set(counter.get() + 1));
         held_update_dropped_with::<FakeWindowsDriver>();
         assert_eq!(told.get(), 1, "the end of a held install is announced");
+        assert!(!sparkle.installing(), "a dropped update isn't installing");
         assert!(!FAKE_WINDOWS.with(|state| state.borrow().installing));
         assert_eq!(
             FAKE_WINDOWS.with(|state| state.borrow().held_for_quit),

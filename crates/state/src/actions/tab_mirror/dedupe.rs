@@ -107,12 +107,10 @@ fn keep_arrivals(mut x: Section, prev: &BrowserState, window: &WindowId) -> (Sec
 }
 
 impl Tx<'_> {
-    fn show_page_holder(&mut self, window: &WindowId, profile: &ProfileId, x: &Section) {
-        let shown = self
-            .s
-            .windows
-            .get(window)
-            .and_then(|w| w.active_tab_ids.get(profile))
+    fn show_page_holder(&mut self, window: &BrowserWindow, profile: &ProfileId, x: &Section) {
+        let shown = window
+            .active_tab_ids
+            .get(profile)
             .and_then(|id| x.items.iter().find(|i| i.tab.id == *id))
             .filter(|i| !i.tab.page.has_page());
         let holder = shown.and_then(|shown| {
@@ -120,8 +118,14 @@ impl Tx<'_> {
                 .iter()
                 .find(|i| i.tab.pin_key() == shown.tab.pin_key() && i.tab.page.has_page())
         });
-        if let Some(holder) = holder {
+        let Some(holder) = holder else {
+            return;
+        };
+        if window.profile_id == *profile {
             self.activate_in_place(&holder.tab.id);
+        } else if let Some(w) = self.window_mut(&window.id) {
+            w.active_tab_ids
+                .insert(profile.clone(), holder.tab.id.clone());
         }
     }
 
@@ -141,7 +145,7 @@ impl Tx<'_> {
                 if !has_duplicates(&x) {
                     continue;
                 }
-                self.show_page_holder(id, profile, &x);
+                self.show_page_holder(&w, profile, &x);
                 let (x, received) = keep_arrivals(x, prev, id);
                 let list = (profile.clone(), id.clone());
                 if received {

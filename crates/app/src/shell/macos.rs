@@ -83,6 +83,35 @@ impl ShellBackend for Shell {
         cx.activate(true);
     }
 
+    fn switch_to_window_space(
+        &self,
+        window: &WindowId,
+        handle: AnyWindowHandle,
+        cx: &mut App,
+    ) -> bool {
+        let destination =
+            crate::little_space::target_for(&self.coordinator, window).switch_destination();
+        let background = self.coordinator.config().background;
+        handle
+            .update(cx, |_, native_window, _| {
+                Self::restore_minimized(native_window);
+                let Some(native) = crate::window_frames::utility_native(native_window) else {
+                    return false;
+                };
+                crate::little_space::switch_to_space(native, destination, background)
+            })
+            .unwrap_or(false)
+    }
+
+    fn space_switch_pending(handle: AnyWindowHandle, cx: &mut App) -> bool {
+        handle
+            .update(cx, |_, native_window, _| {
+                crate::window_frames::utility_native(native_window)
+                    .is_some_and(crate::little_space::is_pending)
+            })
+            .unwrap_or(false)
+    }
+
     fn restore_minimized(window: &mut gpui::Window) {
         if let Some(native) = crate::window_frames::utility_native(window) {
             crate::window_frames::restore_minimized(native);

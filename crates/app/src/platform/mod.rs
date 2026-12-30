@@ -83,6 +83,8 @@ pub(crate) mod layout_write_counts_fields;
 pub(crate) mod link_activation;
 #[path = "../link_sources/platform.rs"]
 pub(crate) mod link_sources;
+#[path = "../little_space/platform.rs"]
+pub(crate) mod little_space;
 #[path = "../main_thread.rs"]
 pub mod main_thread;
 #[path = "../meadow/mod.rs"]

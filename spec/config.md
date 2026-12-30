@@ -123,6 +123,10 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
   windows, shown on the Mac, Windows and Linux with X11. Set it to `false` to open new Little Ardia windows at the
   normal level, so they go behind the app you click. Windows already open keep their level, and the pin in Little
   Ardia's bar changes one window. Wayland has no way to keep a window on top, so there the key does nothing.
+- `littleArdiaOpensInArdiaSpace` (`false`, not synced) is Settings › Tabs › Links › Switch to Ardia's Space for
+  external links, shown on the Mac. Set it to `true` to open link-triggered Little Ardia windows alongside your
+  browser windows in Ardia's Space and switch your screen to that Space instead of opening over the Space you're in.
+  Closing Little Ardia still returns to the calling app.
 - `appIconTintWithTheme` (`true`; this Mac only, not synced) is Settings › Appearance › Look › Tint the Default icon
   with the profile color, shown on the Mac under App Icon. On, the Winter (default) Dock icon takes the active profile's
   theme color and follows profile switches, once the sidebar has stopped sliding or after about a second. Off, it stays

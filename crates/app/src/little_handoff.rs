@@ -136,6 +136,7 @@ impl<A> Returns<A> {
 struct LinkOpen {
     return_to: Option<LinkReturn>,
     pointer: Option<[f64; 2]>,
+    background: bool,
 }
 
 #[derive(Default)]
@@ -153,16 +154,35 @@ pub struct Opening {
     pub from_link: bool,
     pub summoned: bool,
     pub return_to: Option<LinkReturn>,
+    pub background_link: bool,
 }
 
 impl Opening {
     pub fn from_another_app(&self) -> bool {
         self.from_link || self.summoned
     }
+
+    pub fn switches_space(&self, opens_in_ardia_space: bool) -> bool {
+        self.from_link
+            && !self.background_link
+            && opens_in_ardia_space
+            && state::platform::PlatformProfile::current()
+                .capabilities
+                .switches_to_little_ardia_space()
+    }
 }
 
-pub fn link_opened(window: &WindowId, return_to: Option<LinkReturn>, pointer: Option<[f64; 2]>) {
-    let open = LinkOpen { return_to, pointer };
+pub fn link_opened(
+    window: &WindowId,
+    return_to: Option<LinkReturn>,
+    pointer: Option<[f64; 2]>,
+    background: bool,
+) {
+    let open = LinkOpen {
+        return_to,
+        pointer,
+        background,
+    };
     PENDING.with(|p| p.borrow_mut().link_opens.insert(window.clone(), open));
 }
 
@@ -186,8 +206,27 @@ pub fn opened_by_link(window: &WindowId) -> bool {
     PENDING.with(|p| p.borrow().link_opens.contains_key(window))
 }
 
-pub fn opens_link_over_other_spaces(window: &WindowId, background: bool) -> bool {
-    !background && opened_by_link(window)
+pub fn opens_link_over_other_spaces(
+    window: &WindowId,
+    background: bool,
+    switch_to_space: bool,
+) -> bool {
+    !background && !switch_to_space && opened_by_link(window)
+}
+
+pub fn little_space_behavior(
+    window: &WindowId,
+    opens_in_ardia_space: bool,
+) -> crate::acted_full_screen::SpaceBehavior {
+    use crate::acted_full_screen::SpaceBehavior;
+    if !opens_in_ardia_space {
+        return SpaceBehavior::JoinAndFollow;
+    }
+    PENDING.with(|p| match p.borrow().link_opens.get(window) {
+        Some(open) if open.background => SpaceBehavior::StayOnDesktop,
+        Some(_) => SpaceBehavior::AuxiliaryOnly,
+        None => SpaceBehavior::JoinAndFollow,
+    })
 }
 
 pub fn take_opening(window: &WindowId) -> Opening {
@@ -198,6 +237,7 @@ pub fn take_opening(window: &WindowId) -> Opening {
         Opening {
             from_link: link.is_some(),
             summoned,
+            background_link: link.as_ref().is_some_and(|link| link.background),
             return_to: link.and_then(|link| link.return_to),
         }
     })
@@ -403,34 +443,60 @@ mod tests {
 
     #[test]
     fn preparing_a_link_window_never_consumes_the_handoff_or_marks_a_shortcut() {
-        link_opened(&id("link"), None, Some([-640.0, 200.0]));
-        link_opened(&id("handed"), None, None);
+        use crate::acted_full_screen::SpaceBehavior;
+
+        link_opened(&id("link"), None, Some([-640.0, 200.0]), false);
+        link_opened(&id("bg"), None, None, true);
+        link_opened(&id("handed"), None, None, false);
         summon_opened(&id("shortcut"));
-        assert!(opens_link_over_other_spaces(&id("link"), false));
-        assert!(!opens_link_over_other_spaces(&id("link"), true));
-        assert!(!opens_link_over_other_spaces(&id("shortcut"), false));
+        assert!(opens_link_over_other_spaces(&id("link"), false, false));
+        assert!(!opens_link_over_other_spaces(&id("link"), true, false));
+        assert!(!opens_link_over_other_spaces(&id("link"), false, true));
+        assert!(!opens_link_over_other_spaces(&id("shortcut"), false, false));
+        assert_eq!(
+            little_space_behavior(&id("link"), false),
+            SpaceBehavior::JoinAndFollow
+        );
+        assert_eq!(
+            little_space_behavior(&id("link"), true),
+            SpaceBehavior::AuxiliaryOnly
+        );
+        assert_eq!(
+            little_space_behavior(&id("bg"), true),
+            SpaceBehavior::StayOnDesktop
+        );
+        assert_eq!(
+            little_space_behavior(&id("shortcut"), true),
+            SpaceBehavior::JoinAndFollow
+        );
         assert!(opened_by_link(&id("link")) && !opened_by_link(&id("shortcut")));
         assert_eq!(link_pointer(&id("link")), Some([-640.0, 200.0]));
         for other in ["shortcut", "handed"] {
             assert_eq!(link_pointer(&id(other)), None, "{other}");
         }
         assert!(take_opening(&id("link")).from_link);
+        assert!(take_opening(&id("bg")).background_link);
         assert_eq!(link_pointer(&id("link")), None);
         forget_opening(&id("handed"));
-        assert!(!opens_link_over_other_spaces(&id("link"), false));
+        assert!(!opens_link_over_other_spaces(&id("link"), false, false));
+        assert_eq!(
+            little_space_behavior(&id("link"), true),
+            SpaceBehavior::JoinAndFollow
+        );
         assert!(take_opening(&id("shortcut")).summoned);
     }
 
     #[test]
     fn a_link_or_shortcut_opening_is_taken_only_by_its_window() {
         let mail = LinkReturn::new("com.apple.mail".into());
-        link_opened(&id("w1"), Some(mail.clone()), None);
+        link_opened(&id("w1"), Some(mail.clone()), None, false);
         assert_eq!(
             take_opening(&id("w1")),
             Opening {
                 from_link: true,
                 summoned: false,
-                return_to: Some(mail)
+                return_to: Some(mail),
+                background_link: false,
             }
         );
         assert!(!take_opening(&id("w1")).from_link);

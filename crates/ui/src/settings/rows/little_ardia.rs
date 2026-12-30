@@ -23,3 +23,14 @@ pub(super) const STAYS_ON_TOP: Row = row("tabs.littleArdiaStaysOnTop", Pane::Tab
 .says("Off, new Little Ardia windows go behind the app you click.")
 .keys("always on top float floating in front stays on top keep window on top behind little arc little ardia normal window focus")
 .when(When::KeepOnTop, "");
+
+pub(super) const SWITCH_TO_SPACE: Row = row(
+    "tabs.littleArdiaOpensInArdiaSpace",
+    Pane::Tabs,
+    "Links",
+    "Switch to Ardia's Space for external links",
+    Control::Toggle("littleArdiaOpensInArdiaSpace"),
+)
+.says("Little Ardia opens alongside your browser windows. Closing it returns you to the previous app.")
+.keys("space spaces workspace mission control switch focus full screen fullscreen little ardia little arc external links other apps")
+.when(super::super::platform_rows::LITTLE_ARDIA_SPACE, "");

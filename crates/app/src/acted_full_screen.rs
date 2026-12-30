@@ -73,14 +73,29 @@ impl<Frame, Token> WindowBook<Frame, Token> {
     }
 }
 
-pub fn joined_behavior(behavior: usize) -> usize {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpaceBehavior {
+    JoinAndFollow,
+    AuxiliaryOnly,
+    StayOnDesktop,
+}
+
+pub fn full_screen_behavior(behavior: usize, mode: SpaceBehavior) -> usize {
     const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
     const FULL_SCREEN_PRIMARY: usize = 1 << 7;
     const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
     const FULL_SCREEN_NONE: usize = 1 << 9;
-    (behavior & !(FULL_SCREEN_PRIMARY | FULL_SCREEN_NONE))
-        | MOVE_TO_ACTIVE_SPACE
-        | FULL_SCREEN_AUXILIARY
+    let cleared = behavior
+        & !(MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_PRIMARY | FULL_SCREEN_AUXILIARY | FULL_SCREEN_NONE);
+    match mode {
+        SpaceBehavior::JoinAndFollow => cleared | FULL_SCREEN_AUXILIARY | MOVE_TO_ACTIVE_SPACE,
+        SpaceBehavior::AuxiliaryOnly => cleared | FULL_SCREEN_AUXILIARY,
+        SpaceBehavior::StayOnDesktop => cleared,
+    }
+}
+
+pub fn joined_behavior(behavior: usize) -> usize {
+    full_screen_behavior(behavior, SpaceBehavior::JoinAndFollow)
 }
 
 #[cfg(any(test, kani))]
@@ -187,7 +202,9 @@ mod tests {
         assert!(!plausible_object(fake(0x1008)));
         assert!(plausible_object(fake(0x6000_1234_5670)));
         for address in [0, (1 << 4) | 0x2, (9 << 4) | 0x2] {
-            join_full_screen_spaces(fake(address));
+            join_full_screen_spaces(fake(address), SpaceBehavior::JoinAndFollow);
+            join_full_screen_spaces(fake(address), SpaceBehavior::AuxiliaryOnly);
+            join_full_screen_spaces(fake(address), SpaceBehavior::StayOnDesktop);
             act(fake(address), true);
             move_to_display(fake(address), "UUID".into());
             assert_eq!(transitions(fake(address)), 0);
@@ -268,6 +285,20 @@ mod tests {
         assert_eq!(
             joined_behavior((1 << 7) | (1 << 9) | 1),
             1 | (1 << 1) | (1 << 8)
+        );
+        assert_eq!(
+            full_screen_behavior(
+                (1 << 1) | (1 << 7) | (1 << 9) | 1,
+                SpaceBehavior::AuxiliaryOnly
+            ),
+            1 | (1 << 8)
+        );
+        assert_eq!(
+            full_screen_behavior(
+                (1 << 1) | (1 << 7) | (1 << 8) | (1 << 9) | 1,
+                SpaceBehavior::StayOnDesktop
+            ),
+            1
         );
     }
 }

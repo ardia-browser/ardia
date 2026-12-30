@@ -99,7 +99,13 @@ fn coordinator() -> Option<Arc<AppCoordinator>> {
 }
 
 fn links_open_in_little_ardia() -> bool {
-    coordinator().is_some_and(|c| c.store().snapshot().settings.open_links_in_little_ardia)
+    coordinator().is_some_and(|c| {
+        let settings = &c.store().snapshot().settings;
+        holds_windows_for_little_links(
+            settings.open_links_in_little_ardia,
+            settings.little_ardia_opens_in_ardia_space,
+        )
+    })
 }
 
 fn little_links_possible() -> bool {
@@ -109,6 +115,17 @@ fn little_links_possible() -> bool {
             state.settings.open_links_in_little_ardia,
             &state.air_traffic,
         )
+    })
+}
+
+fn holds_little_links_possible() -> bool {
+    coordinator().is_some_and(|c| {
+        let state = c.store().snapshot();
+        !state.settings.little_ardia_opens_in_ardia_space
+            && crate::link_activation::little_links_possible(
+                state.settings.open_links_in_little_ardia,
+                &state.air_traffic,
+            )
     })
 }
 
@@ -186,6 +203,16 @@ pub fn reopened() {
 }
 
 pub fn little_opened(coordinator: &AppCoordinator, window: &state::WindowId, summoned: bool) {
+    if !little_link_stays_on_caller_space(
+        coordinator
+            .store()
+            .snapshot()
+            .settings
+            .little_ardia_opens_in_ardia_space,
+        summoned,
+    ) {
+        return;
+    }
     let Some(native) = coordinator.native_of_window(window) else {
         return;
     };
@@ -294,7 +321,7 @@ pub(crate) fn little_ardia_just_opened() -> Option<Retained<AnyObject>> {
 fn will_become_active() {
     release(false, true);
     let expected = little_ardia_expected();
-    let on_screen = listed_for_activation(expected, little_links_possible, on_screen_windows);
+    let on_screen = listed_for_activation(expected, holds_little_links_possible, on_screen_windows);
     let placements = on_screen.as_deref().map(placements).unwrap_or_default();
     let may_carry = with(|order| {
         order.activation += 1;

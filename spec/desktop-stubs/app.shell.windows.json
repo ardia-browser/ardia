@@ -8,6 +8,8 @@
     "Shell::install_controls": "desktop-only:windows-prompts-are-native-dialogs",
     "Shell::new_windows_take_the_keyboard": "desktop-only:windows-opens-a-new-window-without-focus-when-asked",
     "Shell::observe_utility": "desktop-only:macos-key-window",
-    "Shell::restore_minimized": "desktop-only:gpui-activation-restores-the-window"
+    "Shell::restore_minimized": "desktop-only:gpui-activation-restores-the-window",
+    "Shell::space_switch_pending": "desktop-only:mission-control-spaces",
+    "Shell::switch_to_window_space": "desktop-only:mission-control-spaces"
   }
 }

@@ -1377,6 +1377,42 @@ fn settings_slash_leaves_both_shortcut_capture_modes_in_charge(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn recording_a_shortcut_ends_search_by_keys(cx: &mut TestAppContext) {
+    for (keys, expected) in [("escape", "⌘T"), ("cmd-shift-y", "⇧⌘Y")] {
+        let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");
+        s.replace_field("shortcuts-search", "new tab");
+        s.click("shortcuts-key-search");
+        assert!(s.read(|v| v.key_searching));
+
+        s.click("shortcut:newTab");
+        assert!(s.read(|v| v.recording().is_some() && !v.key_searching));
+
+        s.keys(keys);
+        assert!(s.read(|v| v.recording().is_none() && !v.key_searching));
+        assert_eq!(
+            s.primary_shortcut("newTab"),
+            Shortcut::parse_glyphs(expected)
+        );
+        s.replace_field("shortcuts-search", "new window");
+        assert!(s.read(|v| v.shortcut_query == "new window"));
+    }
+}
+
+#[gpui::test]
+fn closing_the_shortcut_filter_ends_search_by_keys(cx: &mut TestAppContext) {
+    let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");
+    s.click("shortcuts-key-search");
+    s.click("popup:shortcutFilter");
+    assert!(s.read(|v| v.key_searching));
+
+    s.click("popup-item:shortcutFilter:0");
+    assert!(!s.has("popup-menu:shortcutFilter"));
+    assert!(s.read(|v| !v.key_searching));
+    s.replace_field("shortcuts-search", "new tab");
+    assert!(s.read(|v| v.shortcut_query == "new tab"));
+}
+
+#[gpui::test]
 fn settings_sidebar_empty_space_drags_and_double_clicks_like_the_titlebar(cx: &mut TestAppContext) {
     let sharing = super::usage_sharing::sharing_on("settings-sidebar-drag");
     let mut s = Win::settings(cx);
@@ -2494,6 +2530,42 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
 
 fn opened_kind<V: 'static>(w: &mut Win<'_, V>) -> gpui::WindowKind {
     VisualTestContext::from_window(w.handle.into(), w.cx).window_kind()
+}
+
+#[test]
+fn little_ardia_only_needs_a_wayland_parent_for_tiling_or_a_child_popup() {
+    use crate::window::{client_frame::run_on_desktop, little_ardia_kind_on};
+    use gpui::WindowKind::{Floating, Normal};
+    use state::shortcuts::Platform::Linux;
+
+    for (desktop, expected) in [
+        ("GNOME", Normal),
+        ("ubuntu:GNOME", Normal),
+        ("KDE", Normal),
+        ("Hyprland", Floating),
+        ("sway:wlroots", Floating),
+        ("Regolith:GNOME", Floating),
+        ("", Normal),
+    ] {
+        run_on_desktop(desktop);
+        assert_eq!(
+            little_ardia_kind_on(Linux, true, false),
+            expected,
+            "{desktop}"
+        );
+        assert_eq!(
+            little_ardia_kind_on(Linux, false, false),
+            Normal,
+            "{desktop}"
+        );
+        for wayland in [false, true] {
+            assert_eq!(
+                little_ardia_kind_on(Linux, wayland, true),
+                Floating,
+                "{desktop}"
+            );
+        }
+    }
 }
 
 #[gpui::test]

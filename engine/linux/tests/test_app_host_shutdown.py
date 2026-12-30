@@ -209,6 +209,8 @@ struct LinuxAppHost {
   Stoppable wanted_keyboard_pages_;
   std::optional<uint64_t> pending_terminate_attempt_ = 7;
   std::unique_ptr<int> page_watch_ = std::make_unique<int>(1);
+  std::unique_ptr<int> drag_watch_ = std::make_unique<int>(1);
+  Stoppable drag_notices_;
   std::vector<int> app_attached_pages_ = {1};
   void (*stop_fn_)() = &AppStop;
   void* event_sink_ = this;

@@ -758,6 +758,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       hooks.page_gone = &LinuxAppHost::OnWaylandPageGone;
       hooks.page_committed = &LinuxAppHost::OnWaylandPageCommitted;
       hooks.pointer_lock = &LinuxAppHost::OnWaylandPointerLock;
+      hooks.app_drag = &LinuxAppHost::OnWaylandAppDrag;
       InstallWaylandHooks(hooks);
     }
 
@@ -817,6 +818,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     InstallWaylandHooks(WaylandHooks());
     page_watch_.reset();
     page_notices_.Clear();
+    drag_watch_.reset();
+    drag_notices_.Clear();
     app_attached_pages_.clear();
     wanted_keyboard_pages_.Clear();
     ardia::desktop::UninstallDesktopExtensionInstallPrompt();
@@ -914,6 +917,98 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   static void OnWaylandPointerLock(void* page_surface, bool locked) {
     TheHost().NotePagePointerLock(page_surface, locked);
+  }
+
+  static void OnWaylandAppDrag(uint32_t drag,
+                               const char* event,
+                               uint64_t surface,
+                               double x,
+                               double y,
+                               const std::vector<std::string>& mime_types) {
+    TheHost().NoteAppDrag({drag, event, surface, x, y, mime_types});
+  }
+
+  void NoteAppDrag(linux_app::DragNotice notice) {
+    if (!TheLifecycle().OnUiThread() || library_stopped_) {
+      return;
+    }
+    drag_notices_.Push(std::move(notice));
+    DeliverDragNotice();
+  }
+
+  void DeliverDragNotice() {
+    if (!drag_watch_) {
+      return;
+    }
+    std::optional<linux_app::DragNotice> notice = drag_notices_.Pop();
+    if (!notice) {
+      return;
+    }
+    base::ListValue mime_types;
+    for (const std::string& mime_type : notice->mime_types) {
+      if (base::IsStringUTF8AllowingNoncharacters(mime_type)) {
+        mime_types.Append(mime_type);
+      }
+    }
+    base::DictValue result;
+    result.Set("drag", static_cast<int>(notice->drag));
+    result.Set("event", notice->event);
+    result.Set("surface", FormatDecimalUint64(notice->surface));
+    result.Set("x", notice->x);
+    result.Set("y", notice->y);
+    result.Set("mimeTypes", std::move(mime_types));
+    AppReply reply = std::move(*drag_watch_);
+    drag_watch_.reset();
+    reply.SendDict(std::move(result));
+  }
+
+  void HandleDragCall(const std::string& verb,
+                      const base::DictValue& args,
+                      AppReply reply) {
+    if (!IsRunningOnWayland()) {
+      reply.SendError("drags are only shared on Wayland");
+      return;
+    }
+    if (verb == "wayland.watchDrags") {
+      drag_watch_.emplace(std::move(reply));
+      DeliverDragNotice();
+      return;
+    }
+    if (verb == "wayland.dragFiles") {
+      const auto origin = ParseDecimalUint64(StringArg(args, "origin"));
+      uint32_t serial = 0;
+      if (!origin || !base::StringToUint(StringArg(args, "serial"), &serial)) {
+        reply.SendError("invalid file drag origin or serial");
+        return;
+      }
+      linux_app::WaylandFileDrag(
+          *origin, serial, StringArg(args, "uriList"),
+          base::BindOnce([](AppReply reply) { reply.SendDict(OkDict()); },
+                         std::move(reply)));
+      return;
+    }
+    const std::optional<int> drag = args.FindInt("drag");
+    if (!drag) {
+      reply.SendError("no such drag");
+      return;
+    }
+    if (verb == "wayland.answerDrag") {
+      linux_app::AnswerWaylandDrag(*drag, StringArg(args, "mime"));
+      reply.SendDict(OkDict());
+    } else if (verb == "wayland.receiveDrag") {
+      const int fd =
+          linux_app::ReceiveWaylandDrag(*drag, StringArg(args, "mime"));
+      if (fd < 0) {
+        reply.SendError("the drag's data can't be read");
+        return;
+      }
+      base::DictValue result = OkDict();
+      result.Set("fd", fd);
+      reply.SendDict(std::move(result));
+    } else {
+      linux_app::EndWaylandDrag(*drag, args.FindBool("finish").value_or(false));
+      reply.SendDict(OkDict());
+    }
   }
 
   void NotePagePointerLock(void* page_surface, bool locked) {
@@ -3780,6 +3875,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
       WatchPages(std::move(reply));
       return;
     }
+    if (verb == "wayland.watchDrags" || verb == "wayland.answerDrag" ||
+        verb == "wayland.receiveDrag" || verb == "wayland.endDrag" ||
+        verb == "wayland.dragFiles") {
+      HandleDragCall(verb, args, std::move(reply));
+      return;
+    }
     if (verb == "page.attached") {
       NoteAppAttachedPage(args, window_handle);
       reply.SendDict(OkDict());
@@ -4067,6 +4168,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
   bool page_shortcuts_watched_ = false;
   std::optional<AppReply> page_watch_;
   linux_app::PageNotices page_notices_;
+  std::optional<AppReply> drag_watch_;
+  linux_app::DragNotices drag_notices_;
   struct AppAttachment {
     uint64_t window = 0;
     uint64_t generation = 0;

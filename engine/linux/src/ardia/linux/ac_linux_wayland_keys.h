@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace ardiacore::linux_app {
 
@@ -213,6 +214,47 @@ class PageNotices {
   }
 
   std::deque<PageNotice> notices_;
+};
+
+struct DragNotice {
+  uint32_t drag = 0;
+  std::string event;
+  uint64_t surface = 0;
+  double x = 0;
+  double y = 0;
+  std::vector<std::string> mime_types;
+};
+
+class DragNotices {
+ public:
+  static constexpr size_t kKept = 64;
+
+  void Push(DragNotice notice) {
+    if (notice.event == "motion" && !notices_.empty() &&
+        notices_.back().event == "motion" &&
+        notices_.back().drag == notice.drag) {
+      notices_.back() = std::move(notice);
+      return;
+    }
+    notices_.push_back(std::move(notice));
+    if (notices_.size() > kKept) {
+      notices_.pop_front();
+    }
+  }
+
+  std::optional<DragNotice> Pop() {
+    if (notices_.empty()) {
+      return std::nullopt;
+    }
+    DragNotice notice = std::move(notices_.front());
+    notices_.pop_front();
+    return notice;
+  }
+
+  void Clear() { notices_.clear(); }
+
+ private:
+  std::deque<DragNotice> notices_;
 };
 
 inline std::string PageNoticeJson(const PageNotice& notice) {

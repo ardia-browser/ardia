@@ -39,6 +39,13 @@ extern void (*g_ardia_wayland_hosted_page_committed)(void* page_surface,
 extern void (*g_ardia_wayland_hosted_pointer_lock)(void* page_surface,
                                                    bool locked);
 extern bool (*g_ardia_wayland_hosted_key_claimed)(uint32_t time, uint32_t key);
+extern void (*g_ardia_wayland_app_drag)(
+    uint32_t drag,
+    const char* event,
+    uint64_t surface,
+    double x,
+    double y,
+    const std::vector<std::string>& mime_types);
 
 namespace ui {
 void* ArdiaWaylandDisplay();
@@ -46,6 +53,13 @@ void ArdiaWaylandTabDrag(void* host,
                          uint64_t origin,
                          uint32_t serial,
                          base::OnceCallback<void(uint64_t, float, float)> done);
+void ArdiaWaylandAcceptDrag(uint32_t drag, const std::string& mime_type);
+int ArdiaWaylandReceiveDrag(uint32_t drag, const std::string& mime_type);
+void ArdiaWaylandEndDrag(uint32_t drag, bool finish);
+void ArdiaWaylandFileDrag(uint64_t origin,
+                          uint32_t serial,
+                          std::string uri_list,
+                          base::OnceClosure done);
 void* ArdiaWaylandHostedSurface(gfx::AcceleratedWidget widget);
 void* ArdiaWaylandHostedHostSurface(gfx::AcceleratedWidget widget);
 bool ArdiaWaylandHostedAttach(gfx::AcceleratedWidget widget,
@@ -192,6 +206,36 @@ void WaylandTabDrag(uint64_t handle,
   if (auto host = WaylandHostOf(handle)) {
     ui::ArdiaWaylandTabDrag(host->surface, origin, serial, std::move(done));
   }
+#endif
+}
+
+void AnswerWaylandDrag(uint32_t drag, const std::string& mime_type) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  ui::ArdiaWaylandAcceptDrag(drag, mime_type);
+#endif
+}
+
+int ReceiveWaylandDrag(uint32_t drag, const std::string& mime_type) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  return ui::ArdiaWaylandReceiveDrag(drag, mime_type);
+#else
+  return -1;
+#endif
+}
+
+void EndWaylandDrag(uint32_t drag, bool finish) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  ui::ArdiaWaylandEndDrag(drag, finish);
+#endif
+}
+
+void WaylandFileDrag(uint64_t origin,
+                     uint32_t serial,
+                     std::string uri_list,
+                     base::OnceClosure done) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  ui::ArdiaWaylandFileDrag(origin, serial, std::move(uri_list),
+                           std::move(done));
 #endif
 }
 
@@ -459,6 +503,7 @@ void InstallWaylandHooks(const WaylandHooks& hooks) {
   g_ardia_wayland_hosted_pointer_lock = hooks.pointer_lock;
   g_ardia_wayland_hosted_key_claimed =
       hooks.after_dispatch ? &KeyClaimedByApp : nullptr;
+  g_ardia_wayland_app_drag = hooks.app_drag;
 #endif
 }
 

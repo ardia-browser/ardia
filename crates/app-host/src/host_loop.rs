@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::offset_of;
-use std::os::fd::RawFd;
+use std::os::fd::{OwnedFd, RawFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
@@ -16,8 +16,8 @@ use engine::engine_api::{
     DetachWindowFn, HostCallFn, PostTaskFn, SetDisplayDispatchFn, UnwatchFdFn, WatchFdFn,
 };
 use gpui_platform::{
-    ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch, HostWaylandDisplay, NativeViewFrame,
-    NativeViewNotice,
+    ATTACHED_NEEDS_X11, FdInterest, HostDragEvent, HostLoop, HostWatch, HostWaylandDisplay,
+    NativeViewFrame, NativeViewNotice,
 };
 use serde_json::{Value, json};
 
@@ -28,6 +28,8 @@ use super::page_placement::place_args;
 mod clipboard;
 #[path = "clipboard_image.rs"]
 mod clipboard_image;
+#[path = "host_loop/drags.rs"]
+mod drags;
 
 use clipboard::{
     Copied, clipboard_write_args, clipboard_written, concealed_clipboard_write_args,
@@ -54,6 +56,7 @@ struct Registry {
     images: HashMap<u64, Copied>,
     watches: HashMap<u64, Watch>,
     tab_drag: Option<TabDrag>,
+    file_drags: HashMap<u64, Task>,
     copies: HashMap<u64, Copied>,
 }
 
@@ -157,29 +160,6 @@ unsafe extern "C" fn host_described(_context: *mut c_void, json: *const c_char) 
     if !json.is_null() {
         let info = unsafe { CStr::from_ptr(json) }.to_string_lossy();
         PAGE_CORNERS.set(Some(rounds_pages(&info)));
-    }
-}
-
-fn parse_tab_drop(json: &str) -> Option<(u64, f32, f32)> {
-    let value: Value = serde_json::from_str(json).ok()?;
-    if value.get("error").is_some() {
-        return None;
-    }
-    let surface = value.get("surface")?.as_str()?.parse().ok()?;
-    let x = value.get("x")?.as_f64()? as f32;
-    let y = value.get("y")?.as_f64()? as f32;
-    (x.is_finite() && y.is_finite()).then_some((surface, x, y))
-}
-
-unsafe extern "C" fn tab_dropped(_context: *mut c_void, json: *const c_char) {
-    let drag = REGISTRY.with_borrow_mut(|registry| registry.tab_drag.take());
-    let Some(drag) = drag else { return };
-    if !json.is_null()
-        && let Ok(json) = unsafe { CStr::from_ptr(json) }.to_str()
-        && let Some((surface, x, y)) = parse_tab_drop(json)
-        && catch_unwind(AssertUnwindSafe(|| (drag.drop)(surface, x, y))).is_err()
-    {
-        log::error!("a GPUI tab drop panicked on the engine's loop");
     }
 }
 
@@ -381,6 +361,7 @@ impl TableLoop {
         native_notices::stop_listening();
         NOTICE_TABLE.take();
         REGISTRY.with_borrow_mut(|registry| registry.tab_drag.take());
+        drags::stop();
         drop(REGISTRY.with_borrow_mut(|registry| std::mem::take(&mut registry.copies)));
         clipboard_image::cancel_pending();
         let (watches, tasks) = REGISTRY.with_borrow_mut(|registry| {
@@ -505,7 +486,7 @@ impl HostLoop for TableLoop {
             "wayland.dragTab",
             &json!({"origin": origin.to_string(), "serial": serial.to_string()}).to_string(),
             window,
-            tab_dropped,
+            drags::tab_dropped,
         );
         REGISTRY.with_borrow(|registry| registry.tab_drag.is_some())
     }
@@ -518,6 +499,32 @@ impl HostLoop for TableLoop {
         };
         self.call_host("wayland.cancelTabDrag", "{}", window, ignore_reply);
         true
+    }
+
+    fn watch_drags(&self, listen: Box<dyn Fn(HostDragEvent)>) {
+        self.watch_shared_drags(listen);
+    }
+
+    fn answer_drag(&self, drag: u32, mime: Option<&str>) {
+        self.answer_shared_drag(drag, mime);
+    }
+
+    fn receive_drag(&self, drag: u32, mime: &str) -> Option<OwnedFd> {
+        self.receive_shared_drag(drag, mime)
+    }
+
+    fn end_drag(&self, drag: u32, finished: bool) {
+        self.end_shared_drag(drag, finished);
+    }
+
+    fn start_file_drag(
+        &self,
+        origin: u64,
+        serial: u32,
+        uri_list: &str,
+        ended: Box<dyn FnOnce()>,
+    ) -> bool {
+        self.start_shared_file_drag(origin, serial, uri_list, ended)
     }
 
     fn set_native_keyboard(&self, window: u64, view: Option<u64>) {
@@ -652,27 +659,6 @@ mod tests {
     use super::clipboard::clipboard_write_refusal;
     use super::clipboard_image::MAX_CLIPBOARD_BYTES;
     use super::*;
-
-    #[test]
-    fn a_cancelled_or_invalid_drag_is_never_a_desktop_drop() {
-        for reply in [
-            r#"{"error":"no reply"}"#,
-            r#"{"surface":"0","x":0,"y":0,"error":"cancelled"}"#,
-            r#"{"surface":"0","x":1e100,"y":0}"#,
-            r#"{"surface":"0"}"#,
-            r#"{"x":1,"y":2}"#,
-        ] {
-            assert_eq!(parse_tab_drop(reply), None);
-        }
-        assert_eq!(
-            parse_tab_drop(r#"{"surface":"0","x":0,"y":0}"#),
-            Some((0, 0., 0.))
-        );
-        assert_eq!(
-            parse_tab_drop(r#"{"surface":"9999999999999999","x":-0.25,"y":123.5}"#),
-            Some((9999999999999999, -0.25, 123.5))
-        );
-    }
 
     #[test]
     fn a_copy_on_a_shared_display_asks_the_engine_to_write_its_clipboard() {

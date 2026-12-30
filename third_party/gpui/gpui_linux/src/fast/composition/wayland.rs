@@ -46,6 +46,13 @@ pub(crate) struct InputSurfaces {
     surfaces: HashMap<ObjectId, InputSurface>,
     pub(crate) focused: Option<ObjectId>,
 }
+
+impl InputSurfaces {
+    pub(crate) fn id_at(&self, key: usize) -> Option<ObjectId> {
+        let mut ids = self.surfaces.keys();
+        ids.find(|id| id.as_ptr() as usize == key).cloned()
+    }
+}
 struct InputSurface {
     window: WaylandWindowStatePtr,
     native: Option<Weak<RefCell<WaylandNativeSurfaceState>>>,

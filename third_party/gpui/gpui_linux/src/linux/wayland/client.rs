@@ -89,9 +89,13 @@ use super::{
     window::{ImeInput, WaylandWindowStatePtr},
 };
 
+mod host_drag;
+
+use host_drag::DragOffer;
+
 use crate::fast::click_count::ClickCount;
 use crate::fast::held_pointer::{Enter, Entered, HeldPointer};
-use crate::linux::external_drop::{DroppedPayload, TEXT_MIME_TYPES, URI_LIST};
+use crate::linux::external_drop::{DropReader, DroppedPayload, TEXT_MIME_TYPES, URI_LIST};
 use crate::linux::{
     LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES, capslock_from_xkb,
     compose::Compose,
@@ -439,6 +443,7 @@ pub(crate) struct WaylandClientState {
     cursor_hidden_window: Option<WaylandWindowStatePtr>,
     clipboard: Clipboard,
     data_offers: Vec<DataOffer<WlDataOffer>>,
+    host_drag: Option<(u32, Point<Pixels>)>,
     primary_data_offer: Option<DataOffer<ZwpPrimarySelectionOfferV1>>,
     cursor: Cursor,
     startup_activation_token: Option<String>,
@@ -663,7 +668,7 @@ pub(crate) enum WaylandSourceKind {
     ),
 }
 
-struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowStatePtr> {
+struct DragState<DataOffer = DragOffer, Window = WaylandWindowStatePtr> {
     data_offer: Option<DataOffer>,
     window: Option<Window>,
     position: Point<Pixels>,
@@ -1432,7 +1437,8 @@ impl WaylandClientStatePtr {
     pub fn can_start_external_drag(&self) -> bool {
         self.0.upgrade().is_some_and(|client| {
             let state = client.borrow();
-            state.globals.data_device_manager.is_some() && state.data_device.is_some()
+            state.host.is_some()
+                || (state.globals.data_device_manager.is_some() && state.data_device.is_some())
         })
     }
 
@@ -1448,13 +1454,6 @@ impl WaylandClientStatePtr {
             return false;
         };
 
-        let (Some(data_device_manager), Some(data_device)) = (
-            state.globals.data_device_manager.as_ref(),
-            state.data_device.as_ref(),
-        ) else {
-            return false;
-        };
-
         let ExternalDragPayload::Files(paths) = payload else {
             return false;
         };
@@ -1462,6 +1461,16 @@ impl WaylandClientStatePtr {
         if uri_list.is_empty() {
             return false;
         }
+        if state.host.is_some() {
+            return host_drag::start_file_drag(state, window, &uri_list);
+        }
+
+        let (Some(data_device_manager), Some(data_device)) = (
+            state.globals.data_device_manager.as_ref(),
+            state.data_device.as_ref(),
+        ) else {
+            return false;
+        };
 
         let serial = state.serial_tracker.get(SerialKind::MousePress);
         let source =
@@ -2519,6 +2528,7 @@ impl WaylandConnection {
             cursor_hidden_window: None,
             clipboard: Clipboard::new(conn.clone(), handle.clone()),
             data_offers: Vec::new(),
+            host_drag: None,
             primary_data_offer: None,
             cursor,
             startup_activation_token: activation_token,
@@ -2642,11 +2652,12 @@ impl WaylandConnection {
             })));
             super::set_attached_host(Some(host.clone()));
             client.0.borrow_mut().host = Some(HostDisplay {
-                host,
+                host: host.clone(),
                 connection: conn,
                 queue,
                 flush_retry,
             });
+            host.watch_drags(pointer.host_drag_listener());
             return Ok(client);
         }
 
@@ -4671,6 +4682,76 @@ fn receive_drop(
     Ok(pipe.read)
 }
 
+fn enter_file_drag(
+    this: &WaylandClientStatePtr,
+    mut state: RefMut<WaylandClientState>,
+    data_offer: DragOffer,
+    mut reader: DropReader,
+    drag_window: WaylandWindowStatePtr,
+    position: Point<Pixels>,
+    serial: u32,
+) {
+    let (uri_read_generation, left) = state.drag.handle_enter(position, data_offer.clone());
+    state.drag.wants(serial, reader.wanted());
+
+    let this = this.clone();
+    let common = state.common.borrow();
+    let background = common.background_executor.clone();
+    common
+        .foreground_executor
+        .clone()
+        .spawn(async move {
+            let still_here = || {
+                this.0.upgrade().is_some_and(|client| {
+                    client
+                        .borrow()
+                        .drag
+                        .is_uri_read_current(uri_read_generation)
+                })
+            };
+            let end = Instant::now() + PIPE_READ_TIMEOUT;
+            while still_here()
+                && let Some(kind) = reader.start_next()
+            {
+                let until = end - reader.time_kept_for_the_rest(DROP_TYPE_TIME);
+                let bytes = match data_offer.receive(kind) {
+                    Ok(fd) => {
+                        let read =
+                            async move { read_fd_up_to(fd, gpui::ExternalItems::MAX_BYTES, until) };
+                        background.spawn(read).await
+                    }
+                    Err(problem) => Err(problem),
+                };
+                reader.received(bytes.log_err().as_deref());
+            }
+            let Some(client) = this.0.upgrade() else {
+                data_offer.destroy();
+                return;
+            };
+            if !still_here() {
+                return;
+            }
+            let payload = reader.payload();
+            if payload.is_none() {
+                data_offer.accept(serial, None);
+            }
+            let inputs = client.borrow_mut().drag.complete_uri_read(
+                uri_read_generation,
+                drag_window,
+                payload,
+            );
+            for (drag_window, input) in inputs {
+                ask_drag_window(&client, &drag_window, input);
+            }
+        })
+        .detach();
+    drop(common);
+    drop(state);
+    if let Some((left_window, input)) = left {
+        left_window.handle_input(input);
+    }
+}
+
 impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,
@@ -4722,78 +4803,18 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         return;
                     };
                     let position = Point::new(x.into(), y.into());
-                    let (uri_read_generation, left) =
-                        state.drag.handle_enter(position, data_offer.clone());
 
                     const ACTIONS: DndAction = DndAction::Copy;
                     data_offer.set_actions(ACTIONS, ACTIONS);
 
-                    let mut reader = state
+                    let reader = state
                         .data_offers
                         .iter()
                         .find(|offer| offer.inner.id() == data_offer.id())
                         .map(DataOffer::drop_reader)
                         .unwrap_or_default();
-                    state.drag.wants(serial, reader.wanted());
-
-                    let this = this.clone();
-                    let connection = connection.clone();
-                    let common = state.common.borrow();
-                    let background = common.background_executor.clone();
-                    common
-                        .foreground_executor
-                        .clone()
-                        .spawn(async move {
-                            let still_here = || {
-                                this.0.upgrade().is_some_and(|client| {
-                                    client
-                                        .borrow()
-                                        .drag
-                                        .is_uri_read_current(uri_read_generation)
-                                })
-                            };
-                            let end = Instant::now() + PIPE_READ_TIMEOUT;
-                            while still_here()
-                                && let Some(kind) = reader.start_next()
-                            {
-                                let until = end - reader.time_kept_for_the_rest(DROP_TYPE_TIME);
-                                let bytes = match receive_drop(&data_offer, kind, &connection) {
-                                    Ok(fd) => {
-                                        let read = async move {
-                                            read_fd_up_to(fd, gpui::ExternalItems::MAX_BYTES, until)
-                                        };
-                                        background.spawn(read).await
-                                    }
-                                    Err(problem) => Err(problem),
-                                };
-                                reader.received(bytes.log_err().as_deref());
-                            }
-                            let Some(client) = this.0.upgrade() else {
-                                data_offer.destroy();
-                                return;
-                            };
-                            if !still_here() {
-                                return;
-                            }
-                            let payload = reader.payload();
-                            if payload.is_none() {
-                                data_offer.accept(serial, None);
-                            }
-                            let inputs = client.borrow_mut().drag.complete_uri_read(
-                                uri_read_generation,
-                                drag_window,
-                                payload,
-                            );
-                            for (drag_window, input) in inputs {
-                                ask_drag_window(&client, &drag_window, input);
-                            }
-                        })
-                        .detach();
-                    drop(common);
-                    drop(state);
-                    if let Some((left_window, input)) = left {
-                        left_window.handle_input(input);
-                    }
+                    let offer = DragOffer::Wayland(data_offer, connection.clone());
+                    enter_file_drag(this, state, offer, reader, drag_window, position, serial);
                 }
             }
             wl_data_device::Event::Motion { x, y, .. } => {
@@ -5906,6 +5927,119 @@ mod tests {
                 drag.settle(taken);
                 assert_eq!(data_offer.finished.get(), taken && over[1]);
                 assert!(data_offer.destroyed.get());
+            }
+        }
+    }
+
+    #[test]
+    fn no_order_of_drag_events_leaks_an_offer_or_finishes_one_no_view_took() {
+        #[derive(Clone, Copy, Debug)]
+        enum Step {
+            Enter,
+            Read(bool),
+            ReadFailed,
+            StaleRead,
+            Motion(bool),
+            Leave,
+            Drop(bool),
+        }
+        use Step::*;
+        const STEPS: [Step; 10] = [
+            Enter,
+            Read(true),
+            Read(false),
+            ReadFailed,
+            StaleRead,
+            Motion(true),
+            Motion(false),
+            Leave,
+            Drop(true),
+            Drop(false),
+        ];
+
+        fn ask(
+            drag: &mut DragState<FakeDataOffer, &'static str>,
+            inputs: impl IntoIterator<Item = (&'static str, PlatformInput)>,
+            taken: bool,
+        ) {
+            for (_, input) in inputs {
+                match input {
+                    PlatformInput::FileDrop(FileDropEvent::Submit { .. }) => drag.settle(taken),
+                    _ => drag.answer(1, taken),
+                }
+            }
+        }
+
+        for order in 0..STEPS.len().pow(6) {
+            let steps: [Step; 6] =
+                std::array::from_fn(|at| STEPS[order / STEPS.len().pow(at as u32) % STEPS.len()]);
+            let mut drag = drag_state();
+            let mut offers: Vec<FakeDataOffer> = Vec::new();
+            for step in steps {
+                let before: Vec<_> = offers
+                    .iter()
+                    .map(|offer| {
+                        (
+                            offer.finished.get(),
+                            offer.destroyed.get(),
+                            offer.told.borrow().len(),
+                        )
+                    })
+                    .collect();
+                let current = drag.uri_read_generation;
+                let taken = matches!(step, Read(true) | Motion(true) | Drop(true));
+                match step {
+                    Enter => {
+                        let offer = FakeDataOffer::new("A");
+                        offers.push(offer.clone());
+                        drag.handle_enter(Point::default(), offer);
+                        drag.wants(1, Some(URI_LIST));
+                    }
+                    Read(_) if drag.reading => {
+                        let inputs = complete_drag_uri_read(&mut drag, current, "window A");
+                        ask(&mut drag, inputs, taken);
+                    }
+                    ReadFailed if drag.reading => {
+                        drag.complete_uri_read(current, "window A", None);
+                    }
+                    StaleRead => {
+                        let stale = current.wrapping_sub(1);
+                        assert!(complete_drag_uri_read(&mut drag, stale, "window B").is_empty());
+                    }
+                    Motion(_) => {
+                        let inputs = drag.handle_motion(Point::default());
+                        ask(&mut drag, inputs, taken);
+                    }
+                    Leave => {
+                        drag.handle_leave();
+                    }
+                    Drop(_) => {
+                        let inputs = drag.handle_drop();
+                        ask(&mut drag, inputs, taken);
+                    }
+                    Read(_) | ReadFailed => {}
+                }
+                for (offer, (finished, destroyed, told)) in offers.iter().zip(before) {
+                    if destroyed {
+                        assert_eq!(offer.finished.get(), finished, "{steps:?}");
+                        assert_eq!(offer.told.borrow().len(), told, "{steps:?}");
+                    }
+                    if offer.finished.get() && !finished {
+                        assert!(taken, "{steps:?}");
+                        assert_eq!(offer.told.borrow().last(), Some(&true), "{steps:?}");
+                    }
+                }
+                let held = drag
+                    .data_offer
+                    .as_ref()
+                    .map(|offer| offer.destroyed.clone());
+                for offer in &offers {
+                    let is_held = held
+                        .as_ref()
+                        .is_some_and(|held| Rc::ptr_eq(held, &offer.destroyed));
+                    assert_eq!(offer.destroyed.get(), !is_held, "{steps:?}");
+                }
+                assert!(drag.settling.is_none(), "{steps:?}");
             }
         }
     }

@@ -1,4 +1,7 @@
-use std::{os::fd::RawFd, time::Duration};
+use std::{
+    os::fd::{OwnedFd, RawFd},
+    time::Duration,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FdInterest {
@@ -47,6 +50,26 @@ pub trait HostLoop {
     }
 
     fn cancel_tab_drag(&self) -> bool {
+        false
+    }
+
+    fn watch_drags(&self, _event: Box<dyn Fn(HostDragEvent)>) {}
+
+    fn answer_drag(&self, _drag: u32, _mime: Option<&str>) {}
+
+    fn receive_drag(&self, _drag: u32, _mime: &str) -> Option<OwnedFd> {
+        None
+    }
+
+    fn end_drag(&self, _drag: u32, _finished: bool) {}
+
+    fn start_file_drag(
+        &self,
+        _origin: u64,
+        _serial: u32,
+        _uri_list: &str,
+        _ended: Box<dyn FnOnce()>,
+    ) -> bool {
         false
     }
 
@@ -116,6 +139,28 @@ pub struct NativeViewFrame {
     pub visible: gpui::Bounds<i32>,
     pub scale: f32,
     pub radii: gpui::Corners<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum HostDragEvent {
+    Entered {
+        drag: u32,
+        surface: u64,
+        x: f32,
+        y: f32,
+        mime_types: Vec<String>,
+    },
+    Moved {
+        drag: u32,
+        x: f32,
+        y: f32,
+    },
+    Left {
+        drag: u32,
+    },
+    Dropped {
+        drag: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

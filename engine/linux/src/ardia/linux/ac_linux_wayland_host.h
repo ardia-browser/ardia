@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "ardia/linux/ac_linux_wayland_keys.h"
 #include "ardia/linux/public/ardia_engine_api.h"
@@ -27,6 +29,12 @@ struct WaylandHooks {
   void (*page_gone)(void* page_surface) = nullptr;
   void (*page_committed)(void* page_surface, uint64_t seq) = nullptr;
   void (*pointer_lock)(void* page_surface, bool locked) = nullptr;
+  void (*app_drag)(uint32_t drag,
+                   const char* event,
+                   uint64_t surface,
+                   double x,
+                   double y,
+                   const std::vector<std::string>& mime_types) = nullptr;
 };
 
 bool IsRunningOnWayland();
@@ -39,6 +47,13 @@ void WaylandTabDrag(uint64_t handle,
                     uint64_t origin,
                     uint32_t serial,
                     base::OnceCallback<void(uint64_t, float, float)> done);
+void AnswerWaylandDrag(uint32_t drag, const std::string& mime_type);
+int ReceiveWaylandDrag(uint32_t drag, const std::string& mime_type);
+void EndWaylandDrag(uint32_t drag, bool finish);
+void WaylandFileDrag(uint64_t origin,
+                     uint32_t serial,
+                     std::string uri_list,
+                     base::OnceClosure done);
 void ForgetWaylandHost(uint64_t handle);
 std::optional<WaylandHostWindow> WaylandHostOf(uint64_t handle);
 void* WaylandPageSurfaceOf(BrowserWindowInterface* browser);

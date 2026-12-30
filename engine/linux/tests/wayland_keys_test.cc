@@ -4,6 +4,8 @@
 #include "ardia/linux/ac_linux_wayland_keys.h"
 
 using ardiacore::linux_app::ClaimedKeys;
+using ardiacore::linux_app::DragNotice;
+using ardiacore::linux_app::DragNotices;
 using ardiacore::linux_app::KeyboardPageState;
 using ardiacore::linux_app::KeyboardRequest;
 using ardiacore::linux_app::PageNotice;
@@ -274,6 +276,32 @@ void TestPointerLockNoticesCoalescePerPageAndSerialize() {
   assert(!notices.Pop().has_value());
 }
 
+DragNotice Notice(uint32_t drag, const char* event, double x = 0) {
+  DragNotice notice;
+  notice.drag = drag;
+  notice.event = event;
+  notice.x = x;
+  return notice;
+}
+
+void TestDragNoticesKeepOrderAndOnlyTheNewestMotion() {
+  DragNotices notices;
+  notices.Push(Notice(1, "enter"));
+  notices.Push(Notice(1, "motion", 1));
+  notices.Push(Notice(1, "motion", 2));
+  notices.Push(Notice(1, "drop"));
+  assert(notices.Pop()->event == "enter");
+  assert(notices.Pop()->x == 2);
+  assert(notices.Pop()->event == "drop");
+  assert(!notices.Pop());
+  for (uint32_t drag = 1; drag <= DragNotices::kKept + 3; ++drag) {
+    notices.Push(Notice(drag, "enter"));
+  }
+  assert(notices.Pop()->drag == 4);
+  notices.Clear();
+  assert(!notices.Pop());
+}
+
 int main() {
   TestClaimedKeysAreTakenOnce();
   TestLiveClaimsAreNeverEvictedByCount();
@@ -289,6 +317,7 @@ int main() {
   TestANewPageGetsTheKeyboardItWasPromisedOnceShown();
   TestFocusMovingToAPendingPageTakesTheKeyboardFromTheShownOne();
   TestPointerLockNoticesCoalescePerPageAndSerialize();
+  TestDragNoticesKeepOrderAndOnlyTheNewestMotion();
   std::puts("ok");
   return 0;
 }

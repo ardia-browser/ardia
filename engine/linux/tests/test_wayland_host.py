@@ -48,6 +48,113 @@ def patched_function(patch_text, path, signature):
     return body[:body.index('\n}\n') + 2]
 
 
+APP_SURFACE_DRAG = r'''#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+[[maybe_unused]] constexpr uint32_t WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY = 1;
+[[maybe_unused]] constexpr uint32_t WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE = 2;
+
+using wl_fixed_t = int;
+double wl_fixed_to_double(wl_fixed_t value) {
+  return value / 256.0;
+}
+
+struct wl_surface {
+  bool chromium = false;
+};
+
+struct WaylandWindow {};
+
+namespace wl {
+bool IsChromiumProxy(wl_surface* surface) {
+  return surface->chromium;
+}
+WaylandWindow page;
+WaylandWindow* RootWindowFromWlSurface(wl_surface* surface) {
+  return surface && surface->chromium ? &page : nullptr;
+}
+}  // namespace wl
+
+namespace gfx {
+struct PointF {
+  PointF() = default;
+  PointF(double, double) {}
+};
+}  // namespace gfx
+
+bool Contains(const std::vector<std::string>& values, const char* value) {
+  return std::find(values.begin(), values.end(), value) != values.end();
+}
+
+bool destroyed = false;
+
+struct Offer {
+  ~Offer() { destroyed = true; }
+  std::vector<std::string> mime_types() const { return {"text/uri-list"}; }
+  void SetDndActions(uint32_t) {}
+  void Accept(uint32_t, const std::string&) {}
+};
+
+struct Connection {
+  void Flush() {}
+};
+
+struct TabDrag {
+  static constexpr char kMime[] = "application/x-ardia-tab";
+  std::unique_ptr<Offer> offer;
+  uint64_t surface = 0;
+  gfx::PointF position;
+};
+
+struct AppDrag {
+  uint32_t serial = 0;
+  std::unique_ptr<Offer> offer;
+};
+
+struct WaylandDataDevice {
+  Connection* connection() { return &link; }
+  Connection link;
+  std::unique_ptr<Offer> new_offer_;
+  std::unique_ptr<TabDrag> tab_drag_;
+  std::map<uint32_t, AppDrag> app_drags_;
+  uint32_t app_drag_ = 0;
+  uint32_t last_app_drag_ = 0;
+};
+
+void TellApp(uint32_t,
+             const char*,
+             uint64_t = 0,
+             wl_fixed_t = 0,
+             wl_fixed_t = 0,
+             const std::vector<std::string>& = {}) {}
+
+void OnEnter(void* data,
+             uint32_t serial,
+             wl_surface* surface,
+             wl_fixed_t x,
+             wl_fixed_t y) {
+PATCHED_ON_ENTER
+  if (!window) {
+    self->new_offer_.reset();
+  }
+}
+
+int main() {
+  WaylandDataDevice device;
+  device.new_offer_ = std::make_unique<Offer>();
+  wl_surface sidebar;
+  OnEnter(&device, 7, &sidebar, 256, 512);
+  std::puts(destroyed ? "offer destroyed" : "offer kept");
+}
+'''
+
+
 class WaylandHostTests(unittest.TestCase):
     def test_the_page_compositor_never_draws_the_empty_hidden_widget_during_a_switch(self):
         source = (LINUX / 'ac_linux_app_host.cc').read_text()
@@ -74,9 +181,25 @@ class WaylandHostTests(unittest.TestCase):
 
     def test_the_engine_answers_every_call_the_app_makes_on_wayland(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
-        for verb in ('keyboard.claim', 'wayland.watchPages', 'wayland.dragTab', 'wayland.cancelTabDrag',
-                     'page.place', 'page.attached', 'keyboard.native'):
+        verbs = {'keyboard.claim', 'page.place', 'page.attached', 'keyboard.native'}
+        for source in (REPO / 'crates/app-host/src').rglob('*.rs'):
+            verbs.update(re.findall(r'"(wayland\.\w+)"', source.read_text()))
+        for verb in sorted(verbs):
             self.assertIn(f'verb == "{verb}"', host, verb)
+
+    def test_a_file_drag_over_ardias_own_sidebar_keeps_its_offer(self):
+        patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()
+        lines = file_sections(patch)['ui/ozone/platform/wayland/host/wayland_data_device.cc']
+        device = '\n'.join(line[1:] for line in lines if line[:1] in (' ', '+'))
+        start = device.index('  auto* self = static_cast<WaylandDataDevice*>(data);\n'
+                             '  if (auto* drag = self->tab_drag_.get()) {\n'
+                             '    if (!surface')
+        enter = device[start:device.index("// During Chrome's tab dragging", start)]
+        source = APP_SURFACE_DRAG.replace('PATCHED_ON_ENTER', enter.replace('std::ranges::contains(', 'Contains('))
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'app_surface_drag.cc'
+            path.write_text(source)
+            self.assertEqual(compile_and_run(self, 'app-surface-drag', [path]), 'offer kept\n')
 
     def test_internal_tab_drags_use_the_shared_device_and_keep_selection_separate(self):
         patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()

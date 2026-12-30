@@ -1,31 +1,6 @@
---- a/ui/ozone/platform/wayland/host/wayland_data_device.h
-+++ b/ui/ozone/platform/wayland/host/wayland_data_device.h
-@@ -62,6 +62,12 @@
-                  wl_surface* icon_surface,
-                  DragDelegate* delegate);
- 
-+  void StartTabDrag(wl_surface* host,
-+                    wl_surface* origin,
-+                    uint32_t serial,
-+                    base::OnceCallback<void(uint64_t, float, float)> done);
-+  void CancelTabDrag(wl_surface* host);
-+
-   // Resets the drag delegate, assuming there is one set. Any wl_data_device
-   // event received after this will be ignored until a new delegate is set.
-   void ResetDragDelegate();
-@@ -123,6 +129,9 @@
-   // The wl_data_device wrapped by this WaylandDataDevice.
-   wl::Object<wl_data_device> data_device_;
- 
-+  struct TabDrag;
-+  std::unique_ptr<TabDrag> tab_drag_;
-+
-   raw_ptr<DragDelegate> drag_delegate_ = nullptr;
- 
-   // There are two separate data offers at a time, the drag offer and the
 --- a/ui/ozone/platform/wayland/host/wayland_data_device.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_data_device.cc
-@@ -4,18 +4,21 @@
+@@ -4,26 +4,198 @@
  
  #include "ui/ozone/platform/wayland/host/wayland_data_device.h"
  
@@ -33,6 +8,7 @@
  #include <memory>
  #include <string>
  #include <utility>
++#include <vector>
  
  #include "base/files/scoped_file.h"
  #include "base/functional/bind.h"
@@ -47,10 +23,54 @@
  #include "ui/ozone/platform/wayland/host/wayland_data_drag_controller.h"
  #include "ui/ozone/platform/wayland/host/wayland_data_offer.h"
  #include "ui/ozone/platform/wayland/host/wayland_data_source.h"
-@@ -23,6 +26,70 @@
+ #include "ui/ozone/platform/wayland/host/wayland_exchange_data_provider.h"
  #include "ui/ozone/platform/wayland/host/wayland_window.h"
  
++void (*g_ardia_wayland_app_drag)(
++    uint32_t drag,
++    const char* event,
++    uint64_t surface,
++    double x,
++    double y,
++    const std::vector<std::string>& mime_types) = nullptr;
++
  namespace ui {
+ 
++namespace {
++
++void TellApp(uint32_t drag,
++             const char* event,
++             uint64_t surface = 0,
++             wl_fixed_t x = 0,
++             wl_fixed_t y = 0,
++             const std::vector<std::string>& mime_types = {}) {
++  if (g_ardia_wayland_app_drag) {
++    g_ardia_wayland_app_drag(drag, event, surface, wl_fixed_to_double(x),
++                             wl_fixed_to_double(y), mime_types);
++  }
++}
++
++}  // namespace
++
++struct WaylandDataDevice::FileDrag final : WaylandDataSource::Delegate {
++  void OnDataSourceSend(WaylandDataSource*,
++                        const std::string&,
++                        ContentCallback send) override {
++    std::move(send).Run(uri_list);
++  }
++
++  void OnDataSourceFinish(WaylandDataSource*,
++                          base::TimeTicks,
++                          bool) override {
++    auto drag = std::move(device->file_drag_);
++    std::move(done).Run();
++  }
++
++  raw_ptr<WaylandDataDevice> device = nullptr;
++  std::string uri_list;
++  base::OnceClosure done;
++  std::unique_ptr<WaylandDataSource> source;
++};
 +
 +struct WaylandDataDevice::TabDrag final : WaylandDataSource::Delegate {
 +  static constexpr char kMime[] = "application/x-ardia-tab";
@@ -115,10 +135,71 @@
 +    connection()->Flush();
 +  }
 +}
- 
++
++void WaylandDataDevice::AcceptAppDrag(uint32_t drag,
++                                      const std::string& mime_type) {
++  auto found = app_drags_.find(drag);
++  if (found == app_drags_.end()) {
++    return;
++  }
++  if (mime_type.empty()) {
++    found->second.offer->Reject(found->second.serial);
++  } else {
++    found->second.offer->Accept(found->second.serial, mime_type);
++  }
++  connection()->Flush();
++}
++
++int WaylandDataDevice::ReceiveAppDrag(uint32_t drag,
++                                      const std::string& mime_type) {
++  auto found = app_drags_.find(drag);
++  if (found == app_drags_.end()) {
++    return -1;
++  }
++  base::ScopedFD data = found->second.offer->Receive(mime_type);
++  connection()->Flush();
++  return data.release();
++}
++
++void WaylandDataDevice::EndAppDrag(uint32_t drag, bool finish) {
++  auto found = app_drags_.find(drag);
++  if (drag == app_drag_ || found == app_drags_.end()) {
++    return;
++  }
++  if (finish) {
++    found->second.offer->FinishOffer();
++  }
++  app_drags_.erase(found);
++  connection()->Flush();
++}
++
++void WaylandDataDevice::StartFileDrag(wl_surface* origin,
++                                      uint32_t serial,
++                                      std::string uri_list,
++                                      base::OnceClosure done) {
++  if (IsDragInProgress() ||
++      wl::get_version_of_object(data_device_.get()) < 3) {
++    return;
++  }
++  file_drag_ = std::make_unique<FileDrag>();
++  file_drag_->device = this;
++  file_drag_->uri_list = std::move(uri_list);
++  file_drag_->done = std::move(done);
++  file_drag_->source =
++      connection()->data_device_manager()->CreateSource(file_drag_.get());
++  file_drag_->source->Offer({"text/uri-list"});
++  file_drag_->source->SetDndActions(WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY |
++                                    WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
++  wl_data_device_start_drag(data_device_.get(),
++                            file_drag_->source->data_source(), origin, nullptr,
++                            serial);
++  connection()->Flush();
++}
++
  WaylandDataDevice::WaylandDataDevice(WaylandConnection* connection,
                                       wl_data_device* data_device)
-@@ -79,7 +146,7 @@
+     : WaylandDataDeviceBase(connection), data_device_(data_device) {
+@@ -79,7 +251,7 @@ bool WaylandDataDevice::IsDragInProgress() const {
    // Starting wayland drag sessions require clients to provide a drag delegate.
    // The delegate is explicitly reset by the client when the wayland drag
    // session has ended.
@@ -127,7 +208,7 @@
  }
  
  // static
-@@ -100,6 +167,20 @@
+@@ -100,7 +272,35 @@ void WaylandDataDevice::OnEnter(void* data,
                                  wl_fixed_t y,
                                  wl_data_offer* offer) {
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -146,9 +227,24 @@
 +    return;
 +  }
    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
++  if (surface && !wl::IsChromiumProxy(surface) && self->new_offer_) {
++    const uint32_t drag = ++self->last_app_drag_;
++    const std::vector<std::string> mime_types = self->new_offer_->mime_types();
++    self->new_offer_->SetDndActions(WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
++    self->app_drags_[drag] = {serial, std::move(self->new_offer_)};
++    self->app_drag_ = drag;
++    if (self->app_drags_.size() > 4) {
++      self->app_drags_.erase(self->app_drags_.begin());
++    }
++    self->connection()->Flush();
++    TellApp(drag, "enter", reinterpret_cast<uintptr_t>(surface), x, y,
++            mime_types);
++    return;
++  }
  
    // During Chrome's tab dragging, when a browser window is quickly snapped in
-@@ -136,6 +217,10 @@
+   // and out, it might get destroyed before the wl_data_device::enter event is
+@@ -136,6 +336,14 @@ void WaylandDataDevice::OnMotion(void* data,
                                   wl_fixed_t x,
                                   wl_fixed_t y) {
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -156,10 +252,14 @@
 +    drag->position = gfx::PointF(wl_fixed_to_double(x), wl_fixed_to_double(y));
 +    return;
 +  }
++  if (self->app_drag_) {
++    TellApp(self->app_drag_, "motion", 0, x, y);
++    return;
++  }
    if (self->drag_delegate_) {
      self->drag_delegate_->OnDragMotion(
          gfx::PointF(wl_fixed_to_double(x), wl_fixed_to_double(y)),
-@@ -147,6 +232,15 @@
+@@ -147,6 +355,19 @@ void WaylandDataDevice::OnDrop(void* data, wl_data_device* data_device) {
    // drop event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -172,10 +272,14 @@
 +    }
 +    return;
 +  }
++  if (const uint32_t drag = std::exchange(self->app_drag_, 0)) {
++    TellApp(drag, "drop");
++    return;
++  }
    if (self->drag_delegate_) {
      self->drag_delegate_->OnDragDrop(timestamp);
      self->connection()->Flush();
-@@ -157,6 +251,13 @@
+@@ -157,6 +378,19 @@ void WaylandDataDevice::OnLeave(void* data, wl_data_device* data_device) {
    // leave event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -186,9 +290,66 @@
 +    }
 +    return;
 +  }
++  if (const uint32_t drag = std::exchange(self->app_drag_, 0)) {
++    self->app_drags_.erase(drag);
++    self->connection()->Flush();
++    TellApp(drag, "leave");
++    return;
++  }
    if (self->drag_delegate_) {
      self->drag_delegate_->OnDragLeave(timestamp);
      self->connection()->Flush();
+--- a/ui/ozone/platform/wayland/host/wayland_data_device.h
++++ b/ui/ozone/platform/wayland/host/wayland_data_device.h
+@@ -6,6 +6,7 @@
+ #define UI_OZONE_PLATFORM_WAYLAND_HOST_WAYLAND_DATA_DEVICE_H_
+ 
+ #include <cstdint>
++#include <map>
+ #include <memory>
+ #include <string>
+ 
+@@ -62,6 +63,20 @@ class WaylandDataDevice : public WaylandDataDeviceBase {
+                  wl_surface* icon_surface,
+                  DragDelegate* delegate);
+ 
++  void StartTabDrag(wl_surface* host,
++                    wl_surface* origin,
++                    uint32_t serial,
++                    base::OnceCallback<void(uint64_t, float, float)> done);
++  void CancelTabDrag(wl_surface* host);
++
++  void AcceptAppDrag(uint32_t drag, const std::string& mime_type);
++  int ReceiveAppDrag(uint32_t drag, const std::string& mime_type);
++  void EndAppDrag(uint32_t drag, bool finish);
++  void StartFileDrag(wl_surface* origin,
++                     uint32_t serial,
++                     std::string uri_list,
++                     base::OnceClosure done);
++
+   // Resets the drag delegate, assuming there is one set. Any wl_data_device
+   // event received after this will be ignored until a new delegate is set.
+   void ResetDragDelegate();
+@@ -123,6 +138,19 @@ class WaylandDataDevice : public WaylandDataDeviceBase {
+   // The wl_data_device wrapped by this WaylandDataDevice.
+   wl::Object<wl_data_device> data_device_;
+ 
++  struct TabDrag;
++  std::unique_ptr<TabDrag> tab_drag_;
++  struct FileDrag;
++  std::unique_ptr<FileDrag> file_drag_;
++
++  struct AppDrag {
++    uint32_t serial = 0;
++    std::unique_ptr<WaylandDataOffer> offer;
++  };
++  std::map<uint32_t, AppDrag> app_drags_;
++  uint32_t app_drag_ = 0;
++  uint32_t last_app_drag_ = 0;
++
+   raw_ptr<DragDelegate> drag_delegate_ = nullptr;
+ 
+   // There are two separate data offers at a time, the drag offer and the
 --- a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 @@ -25,6 +25,10 @@
@@ -202,7 +363,7 @@
  #include "ui/ozone/platform/wayland/host/wayland_surface.h"
  #include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
  #include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
-@@ -622,6 +626,29 @@
+@@ -622,6 +626,67 @@ void SetArdiaWaylandConnection(WaylandConnection* connection) {
        connection ? &WaylandHostedWindow::RunAfterAppDispatch : nullptr;
  }
  
@@ -229,30 +390,50 @@
 +  }
 +}
 +
++static WaylandDataDevice* ArdiaDataDevice() {
++  if (!g_connection || !g_connection->seat() ||
++      !g_connection->data_device_manager()) {
++    return nullptr;
++  }
++  return g_connection->data_device_manager()->GetDevice();
++}
++
++void ArdiaWaylandAcceptDrag(uint32_t drag, const std::string& mime_type) {
++  if (auto* device = ArdiaDataDevice()) {
++    device->AcceptAppDrag(drag, mime_type);
++  }
++}
++
++int ArdiaWaylandReceiveDrag(uint32_t drag, const std::string& mime_type) {
++  auto* device = ArdiaDataDevice();
++  return device ? device->ReceiveAppDrag(drag, mime_type) : -1;
++}
++
++void ArdiaWaylandEndDrag(uint32_t drag, bool finish) {
++  if (auto* device = ArdiaDataDevice()) {
++    device->EndAppDrag(drag, finish);
++  }
++}
++
++void ArdiaWaylandFileDrag(uint64_t origin,
++                          uint32_t serial,
++                          std::string uri_list,
++                          base::OnceClosure done) {
++  auto* device = ArdiaDataDevice();
++  auto* pointer = device ? g_connection->seat()->pointer() : nullptr;
++  if (origin && pointer &&
++      reinterpret_cast<uintptr_t>(pointer->entered_surface()) == origin) {
++    device->StartFileDrag(pointer->entered_surface(), serial,
++                          std::move(uri_list), std::move(done));
++  }
++}
++
  void* ArdiaWaylandDisplay() {
    if (!g_connection || !g_connection->compositor()) {
      return nullptr;
---- a/ui/ozone/platform/wayland/host/wayland_pointer.h
-+++ b/ui/ozone/platform/wayland/host/wayland_pointer.h
-@@ -48,6 +48,7 @@
- 
-   uint32_t id() const { return obj_.id(); }
-   wl_pointer* wl_object() const { return obj_.get(); }
-+  wl_surface* entered_surface() const { return entered_surface_; }
- 
-  private:
-   // wl_pointer_listener callbacks:
-@@ -103,6 +104,7 @@
-                                       uint32_t direction);
- 
-   wl::Object<wl_pointer> obj_;
-+  raw_ptr<wl_surface> entered_surface_ = nullptr;
-   const raw_ptr<WaylandConnection> connection_;
-   const raw_ptr<Delegate> delegate_;
- 
 --- a/ui/ozone/platform/wayland/host/wayland_pointer.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_pointer.cc
-@@ -78,6 +78,7 @@
+@@ -78,6 +78,7 @@ void WaylandPointer::OnEnter(void* data,
    // enter event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
@@ -260,7 +441,7 @@
  
    self->connection_->serial_tracker().UpdateSerial(wl::SerialType::kMouseEnter,
                                                     serial);
-@@ -102,6 +103,7 @@
+@@ -102,6 +103,7 @@ void WaylandPointer::OnLeave(void* data,
    // leave event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
@@ -268,3 +449,21 @@
  
    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
    TRACE_EVENT_INSTANT("wayland.debug", "WaylandPointer::OnLeave", "window",
+--- a/ui/ozone/platform/wayland/host/wayland_pointer.h
++++ b/ui/ozone/platform/wayland/host/wayland_pointer.h
+@@ -48,6 +48,7 @@ class WaylandPointer {
+ 
+   uint32_t id() const { return obj_.id(); }
+   wl_pointer* wl_object() const { return obj_.get(); }
++  wl_surface* entered_surface() const { return entered_surface_; }
+ 
+  private:
+   // wl_pointer_listener callbacks:
+@@ -103,6 +104,7 @@ class WaylandPointer {
+                                       uint32_t direction);
+ 
+   wl::Object<wl_pointer> obj_;
++  raw_ptr<wl_surface> entered_surface_ = nullptr;
+   const raw_ptr<WaylandConnection> connection_;
+   const raw_ptr<Delegate> delegate_;
+ 

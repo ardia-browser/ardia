@@ -5,7 +5,7 @@ use mobile_store::{SettingKey, SettingValue};
 use mobile_sync::companion::view::{CustomEngine, ViewSearch};
 
 use super::*;
-use crate::tests::{MAC, PHONE, config, mac_folder, path_text, phone_browsing, sync_entropy};
+use crate::tests::{MAC, config, mac_folder, path_text, phone_browsing, sync_entropy};
 
 fn text(value: &str) -> SettingValue {
     SettingValue::Text(value.to_owned())
@@ -109,9 +109,10 @@ async fn a_synced_phone_keeps_the_macs_engine_after_relaunch_and_then_its_own() 
     publish(&shared, &entropy, 2, "c1");
     let folder = sync_folder_at(path_text(&shared)).unwrap();
     let store = sync_store_at(path_text(&local)).unwrap();
-    sync_prepare_fresh(Arc::clone(&store), PHONE.to_owned(), Vec::new()).unwrap();
+    let device = sync_new_device_id().unwrap();
+    sync_prepare_fresh(Arc::clone(&store), device.clone(), Vec::new()).unwrap();
     let start = |takes_mac_engine| SyncStart {
-        device_id: PHONE.to_owned(),
+        device_id: device.clone(),
         secret: entropy.clone(),
         folder_identity: "file:///shared/".to_owned(),
         chain_seen: true,

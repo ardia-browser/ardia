@@ -2158,8 +2158,8 @@ mod tests {
             };
             assert_eq!(utility_row_right([20., 10.], Platform::Windows, frame), 0.);
             for spot in [
-                Spot::ArcSidebar,
-                Spot::DiaSidebar,
+                Spot::FieldSidebar,
+                Spot::ToolbarSidebar,
                 Spot::Strip,
                 Spot::Bare,
                 Spot::BareToolbar,

@@ -128,24 +128,26 @@ fn shown_anywhere(s: &BrowserState, profile: &ProfileId) -> bool {
         .any(|w| w.kind == WindowKind::Main && profiles_of(s, w).contains(profile))
 }
 
-fn parked_entries(old: &[ParkedTab], tiles: &[Item], profile: &ProfileId) -> Vec<ParkedTab> {
+fn parked_entries(
+    old: &[ParkedTab],
+    tiles: &[Item],
+    profile: &ProfileId,
+    settings: &crate::settings::Settings,
+) -> Vec<ParkedTab> {
     tiles
         .iter()
         .map(|item| {
             let tab = &item.tab;
             let id = tab.pin_key().to_owned();
-            let home = super::pin_mirror::pin_home(tab).to_owned();
-            let was = old.iter().find(|p| p.id == id && is_parked_tile(p));
-            match was {
-                Some(was)
-                    if crate::tabs::pins::pin_home_address(
-                        was.snapshot.pinned_url.as_deref(),
-                        &was.snapshot.url,
-                    )
-                    .unwrap_or_default()
-                        == home =>
-                {
+            let home = tab.pin_home();
+            match old.iter().find(|p| p.id == id && is_parked_tile(p)) {
+                Some(was) => {
                     let mut kept = was.clone();
+                    if set_aside::moves_to_home(was, tab, settings) {
+                        home.clone_into(&mut kept.snapshot.url);
+                        kept.snapshot.opening_link = Default::default();
+                        kept.restore_from = None;
+                    }
                     kept.snapshot.pin = tab.pin.clone();
                     kept.snapshot.custom_title = tab.custom_title.clone();
                     kept.snapshot.custom_icon = tab.custom_icon.clone();
@@ -155,9 +157,9 @@ fn parked_entries(old: &[ParkedTab], tiles: &[Item], profile: &ProfileId) -> Vec
                     kept.snapshot.pinned_favicon = tab.pinned_favicon.clone();
                     kept
                 }
-                _ => {
+                None => {
                     let mut snapshot = tab.snapshot();
-                    snapshot.url = home;
+                    snapshot.url = home.to_owned();
                     snapshot.profile_id = profile.clone();
                     ParkedTab {
                         snapshot,
@@ -249,7 +251,7 @@ impl Tx<'_> {
                 groups: Vec::new(),
                 splits: None,
             });
-        let entries = parked_entries(&park.tabs, tiles, profile);
+        let entries = parked_entries(&park.tabs, tiles, profile, &self.s.settings);
         let ids: HashSet<String> = entries.iter().map(|p| p.id.clone()).collect();
         let rest: Vec<ParkedTab> = park
             .tabs

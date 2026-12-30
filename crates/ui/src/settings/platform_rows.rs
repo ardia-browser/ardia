@@ -42,6 +42,15 @@ pub(super) const MIDDLE_CLICK: When = if CAPABILITIES.offers_middle_click_autosc
     When::Unavailable
 };
 
+pub(super) const MIDDLE_CLICK_EXPLAINS: &str = if matches!(
+    state::platform::Platform::current(),
+    state::platform::Platform::Linux
+) {
+    "Press the middle button on a page, then move the pointer to scroll. Click to stop. On Linux this replaces middle-click paste in pages. Takes effect after you quit and reopen Ardia."
+} else {
+    "Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia."
+};
+
 pub(super) const PIP_CAPTIONS: When = if CAPABILITIES.pip_captions() {
     When::Always
 } else {

@@ -135,6 +135,13 @@ source_set("page_messages") {
   ]
 }
 
+source_set("config_core") {
+  sources = [
+    "ac_linux_config_core.cc",
+    "ac_linux_config_core.h",
+  ]
+}
+
 source_set("linux") {
   sources = [
     "ac_linux_app_call.h",
@@ -171,8 +178,6 @@ source_set("linux") {
     "ac_linux_cli.h",
     "ac_linux_config.cc",
     "ac_linux_config.h",
-    "ac_linux_config_core.cc",
-    "ac_linux_config_core.h",
     "ac_linux_control_core.cc",
     "ac_linux_control_core.h",
     "ac_linux_calendar_eds.cc",
@@ -406,6 +411,7 @@ source_set("linux") {
   deps = [
     ":bootstrap",
     ":close_hooks",
+    ":config_core",
     ":devtools_authority",
     ":open_urls",
     ":page_messages",

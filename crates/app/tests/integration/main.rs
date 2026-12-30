@@ -22,6 +22,7 @@ mod history_downloads;
 mod host_data;
 mod last_tab_policy;
 mod lifecycle_invariants;
+mod link_tab_first_paint;
 mod menu_find;
 mod menu_marks;
 mod menu_targets;

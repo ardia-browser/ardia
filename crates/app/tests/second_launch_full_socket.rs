@@ -200,14 +200,18 @@ fn a_link_an_ardia_read_before_it_hung_up_is_never_sent_again() {
         BufReader::new(stream)
             .read_line(&mut request)
             .expect("a request");
-        listener.set_nonblocking(true).expect("nonblocking");
-        std::thread::sleep(Duration::from_millis(500));
-        listener.accept().is_ok()
+        assert!(request.ends_with('\n'));
+        listener
     });
     let opened = forward(&socket, &[LINK.into()], Duration::from_secs(2));
     assert_eq!(opened.expect("nothing was refused"), 0);
-    assert!(
-        !server.join().expect("the server"),
-        "the link was sent again"
+    let listener = server.join().expect("the server");
+    listener.set_nonblocking(true).expect("nonblocking");
+    assert_eq!(
+        listener
+            .accept()
+            .expect_err("the link was sent again")
+            .kind(),
+        std::io::ErrorKind::WouldBlock
     );
 }

@@ -9,6 +9,9 @@ use super::{LaunchConfig, Reply, RunningArdia};
 use crate::instance::{LinkAttempt, LinkDelivery, every_connection_in_use, forward_lines_before};
 use crate::launch_open::{LAUNCH_URLS, LaunchWindow};
 
+#[cfg(test)]
+mod retry_tests;
+
 impl RunningArdia {
     fn reconnect(socket: &Path, deadline: Instant) -> io::Result<Option<Self>> {
         let left = || deadline.saturating_duration_since(Instant::now());
@@ -28,7 +31,22 @@ pub(in crate::instance) fn forward_recording(
     activation: engine::LinkActivation,
 ) -> io::Result<()> {
     let deadline = Instant::now() + wait;
-    let mut app = RunningArdia::connect(socket, wait)?;
+    forward_links(
+        urls,
+        deliveries,
+        activation,
+        RunningArdia::connect(socket, wait)?,
+        || RunningArdia::reconnect(socket, deadline),
+    )
+}
+
+fn forward_links<R: io::BufRead, W: io::Write>(
+    urls: &[String],
+    deliveries: &mut [LinkDelivery],
+    activation: engine::LinkActivation,
+    mut app: RunningArdia<R, W>,
+    mut reconnect: impl FnMut() -> io::Result<Option<RunningArdia<R, W>>>,
+) -> io::Result<()> {
     let mut full = false;
     loop {
         let attempt = forward_lines_before(
@@ -45,7 +63,7 @@ pub(in crate::instance) fn forward_recording(
             LinkAttempt::Full => full = true,
             LinkAttempt::Unsent => {}
         }
-        match RunningArdia::reconnect(socket, deadline) {
+        match reconnect() {
             Ok(Some(next)) => app = next,
             Ok(None) => break,
             Err(problem) if deliveries.iter().all(|sent| *sent == LinkDelivery::Pending) => {

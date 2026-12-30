@@ -525,9 +525,9 @@ fn connect_patiently(socket: &Path, wait: Duration) -> io::Result<UnixStream> {
     }
 }
 
-struct RunningArdia {
-    reader: io::BufReader<UnixStream>,
-    writer: UnixStream,
+struct RunningArdia<R = io::BufReader<UnixStream>, W = UnixStream> {
+    reader: R,
+    writer: W,
 }
 
 impl RunningArdia {

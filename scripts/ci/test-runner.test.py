@@ -6043,7 +6043,6 @@ class ScopeTest(unittest.TestCase):
         for path in (
             "version.env",
             ".github/actions/linux-setup/action.yml",
-            ".github/actions/linux-update-verify/action.yml",
             "scripts/ci/plan.py",
             "crates/mobile/src/lib.rs",
             "crates/uniffi-bindgen/src/main.rs",

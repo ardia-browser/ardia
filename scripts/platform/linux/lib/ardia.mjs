@@ -168,11 +168,6 @@ export class ArdiaApp {
     return fetchJson(`http://127.0.0.1:${this.port}/json/list`, budget);
   }
 
-  async browserTargets() {
-    const { targetInfos } = await this.browser.send("Target.getTargets");
-    return targetInfos;
-  }
-
   async connect(target, { deadline, handshakeLimit = CDP_CONNECT_TIMEOUT } = {}) {
     const existing = this.connections.get(target.id);
     if (existing && !existing.closed) return existing;
@@ -217,13 +212,6 @@ export class ArdiaApp {
     return shells;
   }
 
-  async shell(windowId, { timeout = 20000 } = {}) {
-    const cached = this.shellCache.get(windowId);
-    if (cached && !cached.session.closed) return cached;
-    const found = await until(async ({ deadline }) => (await this.shells({ deadline })).find((s) => s.ready && !s.session.closed && (windowId === undefined || s.windowId === windowId)), { timeout, label: `shell renderer ${windowId ?? "(any)"}`, abort: () => this.exitReason() });
-    return this.cacheShell(found);
-  }
-
   cacheShell(found) {
     const cached = this.shellCache.get(found.windowId);
     if (cached && !cached.session.closed) return cached;
@@ -244,10 +232,6 @@ export class ArdiaApp {
     return this.cacheShell(chosen);
   }
 
-  async pageTarget(predicate, { timeout = 15000, label = "page target" } = {}) {
-    return until(async () => (await this.targets()).find((t) => !t.url.startsWith(SHELL_PREFIX) && predicate(t)), { timeout, label, abort: () => this.exitReason() });
-  }
-
   async pageLoaded(url, { timeout = 20000, prefix = false } = {}) {
     const matches = (candidate) => (prefix ? candidate.startsWith(url) : candidate === url);
     return until(async ({ deadline }) => {
@@ -264,16 +248,6 @@ export class ArdiaApp {
         await session.close().catch(() => {});
       }
     }, { timeout, label: `page ${url} to load`, abort: () => this.exitReason() });
-  }
-
-  async screenshot(session, file) {
-    try {
-      const { data } = await session.send("Page.captureScreenshot", { format: "png" }, { timeout: 8000 });
-      await writeFile(file, Buffer.from(data, "base64"));
-      return file;
-    } catch {
-      return null;
-    }
   }
 
   async close({ graceful = true, timeout = 10000 } = {}) {
@@ -310,24 +284,12 @@ export class Shell {
     this.privateWindow = privateWindow;
   }
 
-  get problems() {
-    return this.session.problems ?? [];
-  }
-
   eval(expression, options) {
     return evaluate(this.session, expression, options);
   }
 
   state(body, options) {
     return this.eval(`(() => { const s = ardiaLinux.store.getState(); const windowId = ${js(this.windowId)}; ${body} })()`, options);
-  }
-
-  async waitFor(expression, { timeout = 15000, label = expression } = {}) {
-    return until(() => this.eval(expression, { timeout: Math.min(timeout, 5000) }), { timeout, label, abort: () => this.app.exitReason() });
-  }
-
-  async waitState(body, options = {}) {
-    return until(() => this.state(body, { timeout: 5000 }), { timeout: options.timeout ?? 15000, label: options.label ?? body, abort: () => this.app.exitReason() });
   }
 
   command(command, arg) {
@@ -342,22 +304,10 @@ export class Shell {
     return this.eval(`__ardiaHost.call(${js(name)}, ${js(profile)}, ${js(JSON.stringify(args))}).then(value => ({ ok: true, value: JSON.parse(value) }), error => ({ ok: false, code: error?.code ?? null, message: String(error?.message ?? error) }))`);
   }
 
-  windowIds() {
-    return this.eval("__ardiaHost.invoke('ArdiaShell.windowIds', { args: [] })");
-  }
-
-  activeTabId() {
-    return this.state("const w = s.windows[windowId]; return w ? (w.activeTabIds?.[w.profileId] ?? null) : null;");
-  }
-
   async newTab(url) {
     const id = await this.state(`return s.newTab(windowId, { url: ${js(url)} });`);
     if (typeof id !== "string") throw new Error(`newTab returned ${JSON.stringify(id)}`);
     return id;
-  }
-
-  navigate(tabId, url) {
-    return this.state(`s.navigate(${js(tabId)}, ${js(url)}); return true;`);
   }
 
   tab(tabId) {
@@ -369,57 +319,5 @@ export class Shell {
       const tab = await this.tab(tabId);
       return tab && test(tab.url ?? "", tab) ? tab : false;
     }, { timeout, label: label ?? `tab ${tabId} URL`, abort: () => this.app.exitReason() });
-  }
-
-  async rectByText(text, { exact = true } = {}) {
-    return this.eval(`(() => {
-      const want = ${js(text)};
-      const exact = ${js(exact)};
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
-      let best = null;
-      while (walker.nextNode()) {
-        const n = walker.currentNode;
-        const t = (n.innerText ?? '').trim();
-        if (!(exact ? t === want : t.includes(want))) continue;
-        const r = n.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
-        if (!best || r.width * r.height <= best.width * best.height) best = { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
-      }
-      return best;
-    })()`);
-  }
-
-  async mouse(x, y, { button = "left", clickCount = 1, hold = 0 } = {}) {
-    await this.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-    await this.session.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, clickCount, buttons: button === "right" ? 2 : 1 });
-    if (hold) await pause(hold);
-    await this.session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, clickCount, buttons: 0 });
-  }
-
-  async clickText(text, options) {
-    const r = await until(() => this.rectByText(text, options), { timeout: options?.timeout ?? 8000, label: `visible text ${text}` });
-    await this.mouse(r.x, r.y, options);
-    return r;
-  }
-
-  text() {
-    return this.eval("document.body?.innerText ?? ''");
-  }
-
-  labels() {
-    return this.eval("[...document.querySelectorAll('[aria-label],[title]')].filter(n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).map(n => n.getAttribute('aria-label') ?? n.getAttribute('title'))");
-  }
-
-  async key(key, { code = key, keyCode = 0, modifiers = 0, text } = {}) {
-    await this.session.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers, ...(text ? { text } : {}) });
-    await this.session.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers });
-  }
-
-  insertText(text) {
-    return this.session.send("Input.insertText", { text });
-  }
-
-  screenshot(file) {
-    return this.app.screenshot(this.session, file);
   }
 }

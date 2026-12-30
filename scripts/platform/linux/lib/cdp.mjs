@@ -106,24 +106,6 @@ export async function connectCdp(url, { timeout = CDP_CONNECT_TIMEOUT, commandTi
       });
     },
     on,
-    waitFor(method, predicate = () => true, limit = commandTimeout, signal = null) {
-      if (signal?.aborted) return Promise.reject(signal.reason);
-      return new Promise((resolve, reject) => {
-        let off = () => {};
-        let forget = () => {};
-        const timer = setTimeout(() => { off(); forget(); reject(new Error(`Timed out after ${limit} ms waiting for ${method}`)); }, limit);
-        forget = whenCancelled(signal, (reason) => { clearTimeout(timer); off(); reject(reason); });
-        off = on(method, (params, sessionId) => {
-          let matched = false;
-          try { matched = predicate(params, sessionId); } catch {}
-          if (!matched) return;
-          clearTimeout(timer);
-          off();
-          forget();
-          resolve(params);
-        }, (reason) => { clearTimeout(timer); off(); forget(); reject(new Error(`CDP connection closed while waiting for ${method}: ${reason}`)); });
-      });
-    },
     async close() {
       if (closed) return;
       try { socket.close(); } catch {}

@@ -436,10 +436,10 @@ test("--tag goes straight to one app release", () => {
 test("the app's symbol names come from the version, with or without the tag's v", () => {
   const names = execFileSync(
     "bash",
-    ["-c", `. "${join(scripts, "lib/releases.sh")}"; app_symbols_name 0.2.47-nightly.5; app_uuids_name v0.2.47; release_symbols_name v0.2.47; release_uuids_name engine-4f3a9c0d1e2b`],
+    ["-c", `. "${join(scripts, "lib/releases.sh")}"; app_symbols_name 0.2.47-nightly.5; app_uuids_name v0.2.47`],
     { encoding: "utf8" },
   ).trimEnd().split("\n");
-  assert.deepEqual(names, ["Ardia-0.2.47-nightly.5-symbols.tar.xz", "Ardia-0.2.47-uuids.txt", "Ardia-0.2.47-symbols.tar.xz", "ArdiaCore-4f3a9c0d1e2b-uuids.txt"]);
+  assert.deepEqual(names, ["Ardia-0.2.47-nightly.5-symbols.tar.xz", "Ardia-0.2.47-uuids.txt"]);
 });
 
 test("release.sh packs the archive's dSYM from the exported app after verify.sh and before packaging", () => {

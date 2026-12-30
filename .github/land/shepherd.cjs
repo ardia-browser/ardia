@@ -37,7 +37,6 @@ const LAND_WORKFLOW = "pr-gate.yml";
 const ACTIVE_RUN_STATUSES = ["in_progress", "queued", "pending"];
 const LAND_RUN_STALE_MS = 90 * 60 * 1000;
 const LAND_RUN_LIST_PER_PAGE = 100;
-const LAND_SINGLE_PR_EVENT = "pull_request_target";
 const CONTEXT_CONCURRENCY = 5;
 const MAX_WAKE_NUMBERS = 20;
 const CACHES_WORKFLOW = "maintenance.yml";

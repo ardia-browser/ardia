@@ -4,6 +4,13 @@ use crate::events::EngineEvent;
 use crate::types::{EngineProfileId, EngineTabId, EngineWindowId, ExtensionViewKind, TabOffer};
 
 impl MockBrowserEngine {
+    pub fn set_extension_icon(&self, extension_id: &str, uri: &str) {
+        self.state
+            .lock()
+            .extension_icons
+            .insert(extension_id.to_owned(), uri.to_owned());
+    }
+
     pub fn set_presents_extension_windows(&self, presents: bool) {
         self.presents_extension_windows
             .store(presents, std::sync::atomic::Ordering::Relaxed);

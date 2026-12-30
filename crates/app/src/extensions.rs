@@ -20,7 +20,7 @@ pub(crate) mod popup_height;
 mod popup_lost;
 mod side_panel_close;
 
-pub(crate) use icons::{ActionIconCache, TabActions};
+pub(crate) use icons::TabActions;
 mod staging;
 
 pub(crate) use actions::PendingExtension;
@@ -515,7 +515,17 @@ impl AppCoordinator {
         let Some((profile, private)) = self.extension_profile(window) else {
             return ExtensionList::default();
         };
-        let cached = self.bridge.lock().extension_lists.get(&profile).cloned();
+        let (cached, previous) = {
+            let bridge = self.bridge.lock();
+            let previous = bridge
+                .toolbar_snapshots
+                .get(window)
+                .filter(|(tab, list)| {
+                    tab.as_ref() == shown && list.profile.as_ref() == Some(&profile)
+                })
+                .map(|(_, list)| list.items.clone());
+            (bridge.extension_lists.get(&profile).cloned(), previous)
+        };
         let Some(items) = cached else {
             self.fetch_extensions(&profile);
             return ExtensionList {
@@ -535,7 +545,7 @@ impl AppCoordinator {
         ExtensionList {
             profile: Some(profile),
             loaded: true,
-            items: Arc::new(states.merge(&visible)),
+            items: Arc::new(states.merge(&visible, previous.as_deref().map_or(&[], Vec::as_slice))),
         }
     }
 

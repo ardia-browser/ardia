@@ -653,13 +653,6 @@ impl MockBrowserEngine {
             .collect()
     }
 
-    pub fn set_extension_icon(&self, extension_id: &str, uri: &str) {
-        self.state
-            .lock()
-            .extension_icons
-            .insert(extension_id.to_owned(), uri.to_owned());
-    }
-
     pub fn set_extension_popup(&self, extension_id: &str, url: Option<&str>) {
         let mut state = self.state.lock();
         match url {

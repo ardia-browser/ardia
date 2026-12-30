@@ -1,10 +1,4 @@
-pub(super) fn reap_later(name: &str, child: std::process::Child) {
-    reap_with(name, child, |job| {
-        crate::counted::thread_under(name, crate::counted::token(), job)
-    });
-}
-
-fn reap_with(
+pub(super) fn reap_with(
     name: &str,
     child: std::process::Child,
     watch: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,

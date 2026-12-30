@@ -126,13 +126,14 @@ fn tool(name: &str) -> Option<PathBuf> {
     tool_in(name, std::env::var_os("PATH").as_deref(), Path::new("/"))
 }
 
+fn safe_path_env() -> std::ffi::OsString {
+    safe_path_env_under(std::env::var_os("PATH").as_deref(), Path::new("/"))
+}
+
 fn quiet(program: &Path) -> Command {
     let mut command = Command::new(program);
     command
-        .env(
-            "PATH",
-            safe_path_env_under(std::env::var_os("PATH").as_deref(), Path::new("/")),
-        )
+        .env("PATH", safe_path_env())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -233,10 +234,10 @@ pub(super) fn trash_with(
     }
 }
 
-pub(super) fn start_opener(
+pub(super) fn start_opener<T>(
     mut expired: impl FnMut() -> bool,
-    mut start: impl FnMut() -> std::io::Result<Child>,
-) -> std::io::Result<Child> {
+    mut start: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
     crate::spawn::retry_busy(
         || {
             if expired() {
@@ -248,13 +249,18 @@ pub(super) fn start_opener(
     )
 }
 
-fn xdg_open(path: &Path, expires: Option<Instant>) -> Option<Child> {
+fn xdg_open(path: &Path, expires: Option<Instant>) -> Option<async_process::Child> {
     let Some(opener) = tool("xdg-open") else {
         log::info!("xdg-open isn't installed, so a file couldn't be opened");
         return None;
     };
-    let mut command = quiet(&opener);
-    command.arg(path);
+    let mut command = async_process::Command::new(opener);
+    command
+        .env("PATH", safe_path_env())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .arg(path);
     start_opener(
         || expires.is_some_and(|end| Instant::now() >= end),
         || command.spawn(),
@@ -264,20 +270,19 @@ fn xdg_open(path: &Path, expires: Option<Instant>) -> Option<Child> {
 }
 
 pub fn open_file(path: &Path) -> super::Opening {
-    Box::pin(std::future::ready(open(path)))
+    immediate(open(path))
+}
+
+pub(super) fn immediate(shown: bool) -> super::Opening {
+    Box::pin(std::future::ready(shown))
 }
 
 pub(super) fn open(path: &Path) -> bool {
-    let Some(child) = xdg_open(path, None) else {
-        return false;
-    };
-    super::helpers::reap_later("open-file", child);
-    true
+    xdg_open(path, None).is_some()
 }
 
 pub fn reveal(path: &Path) -> super::Opening {
-    let expires = Instant::now() + REVEAL_TIMEOUT;
-    reveal_with(path, zbus::Address::session(), move |folder| {
+    reveal_with(path, zbus::Address::session(), |folder, expires| {
         open_folder_with(
             folder,
             gio_open,
@@ -291,8 +296,13 @@ pub fn reveal(path: &Path) -> super::Opening {
 pub(super) fn reveal_with(
     path: &Path,
     bus: zbus::Result<zbus::Address>,
-    open_folder: impl FnOnce(&Path) -> bool + Send + 'static,
+    open_folder: impl FnOnce(&Path, Instant) -> super::Opening + Send + 'static,
 ) -> super::Opening {
+    let expires = Instant::now() + REVEAL_TIMEOUT;
+    let timeout = async move {
+        let left = expires.saturating_duration_since(Instant::now());
+        let _ = crate::counted::sleep_under("reveal-timeout", left).await;
+    };
     let path = path.to_path_buf();
     let (answer, reply) = futures::channel::oneshot::channel();
     if let Err(error) =
@@ -300,22 +310,37 @@ pub(super) fn reveal_with(
             let shown = std::fs::symlink_metadata(&path)
                 .ok()
                 .and_then(|meta| reveal_on_bus(&path, meta.is_file(), bus))
-                .unwrap_or_else(|| open_parent(&path, open_folder));
-            if !shown {
-                log::warn!("the desktop couldn't show a file or its folder");
-            }
+                .map_or_else(
+                    || open_parent(&path, |folder| open_folder(folder, expires)),
+                    immediate,
+                );
             let _ = answer.send(shown);
         })
     {
         log::warn!("couldn't start the reveal worker: {error}");
     }
-    Box::pin(futures_lite::future::or(
-        async move { reply.await.unwrap_or(false) },
-        async {
-            let _ = crate::counted::sleep_under("reveal-timeout", REVEAL_TIMEOUT).await;
-            false
-        },
-    ))
+    Box::pin(reveal_result(reply, timeout))
+}
+
+pub(super) async fn reveal_result(
+    reply: futures::channel::oneshot::Receiver<super::Opening>,
+    timeout: impl Future,
+) -> bool {
+    let result = async move {
+        match reply.await {
+            Ok(opening) => opening.await,
+            Err(_) => false,
+        }
+    };
+    let shown = futures_lite::future::or(result, async {
+        timeout.await;
+        false
+    })
+    .await;
+    if !shown {
+        log::warn!("the desktop couldn't show a file or its folder");
+    }
+    shown
 }
 
 async fn portal_reveal(path: &Path, connection: &zbus::Connection) -> Option<bool> {
@@ -430,22 +455,23 @@ fn gio_open(folder: &Path, expires: Instant) -> Option<Child> {
 pub(super) fn open_folder_with(
     folder: &Path,
     gio: impl FnOnce(&Path, Instant) -> Option<Child>,
-    xdg: impl FnOnce(&Path) -> Option<Child>,
+    xdg: impl FnOnce(&Path) -> Option<async_process::Child>,
     gio_timeout: Duration,
     expires: Instant,
-) -> bool {
+) -> super::Opening {
     let deadline = expires.min(Instant::now() + gio_timeout);
     if Instant::now() < expires
         && let Some(mut child) = gio(folder, deadline)
     {
         loop {
             match child.try_wait() {
-                Ok(Some(status)) if status.success() => return true,
+                Ok(Some(status)) if status.success() => return immediate(true),
                 Ok(Some(_)) => break,
                 Ok(None) if Instant::now() < deadline => {
                     let _ = async_io::block_on(crate::counted::sleep_under(
                         "gio-open",
-                        Duration::from_millis(20),
+                        Duration::from_millis(20)
+                            .min(deadline.saturating_duration_since(Instant::now())),
                     ));
                 }
                 _ => {
@@ -456,12 +482,16 @@ pub(super) fn open_folder_with(
             }
         }
     }
-    Instant::now() < expires
-        && xdg(folder).is_some_and(|mut child| child.wait().is_ok_and(|status| status.success()))
+    if Instant::now() < expires
+        && let Some(mut child) = xdg(folder)
+    {
+        return Box::pin(async move { child.status().await.is_ok_and(|status| status.success()) });
+    }
+    immediate(false)
 }
 
-fn open_parent(path: &Path, open_folder: impl FnOnce(&Path) -> bool) -> bool {
+fn open_parent(path: &Path, open_folder: impl FnOnce(&Path) -> super::Opening) -> super::Opening {
     path.parent()
         .filter(|folder| folder.is_dir())
-        .is_some_and(open_folder)
+        .map_or_else(|| immediate(false), open_folder)
 }

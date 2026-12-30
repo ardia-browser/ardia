@@ -3,6 +3,7 @@ use crate::native_ui::{Opening, Trashed};
 #[cfg(any(test, unix))]
 #[path = "freedesktop.rs"]
 pub(crate) mod freedesktop;
+#[cfg(any(test, windows))]
 #[path = "helpers.rs"]
 mod helpers;
 #[path = "links.rs"]

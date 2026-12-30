@@ -1,5 +1,6 @@
 {
   "sources": {
+    "ci-apt": "Ubuntu package archives on shared CI disks",
     "page": "the top frame's page: any site the user visits",
     "frame": "any frame, including cross-origin and sandboxed iframes",
     "main-world": "a value returned from script evaluated in the page's main world, which the page can rewrite (Chromium evaluates there; WebKit uses an isolated world)",
@@ -44,6 +45,16 @@
     "ardia:notification": "WebKit's page-world Notification shim posts it to the isolated world. Any page script can send the same; native ignores the claimed origin and requires the main frame, frameInfo.securityOrigin equal to the top origin and the site's permission set to allow (WebKitTab+Site.swift)"
   },
   "rows": [
+    {
+      "id": "ci-apt:agent-check",
+      "source": "ci-apt",
+      "guard": "Agent check installs from fresh runner directories. Only regular files requested by the runner's APT plan and matching its SHA-256 digests can seed those directories.",
+      "checks": [
+        "scripts/build/linux/test_apt_install.py#test_agent_apt_seed_only_reuses_archives_matching_the_runners_plan",
+        "scripts/ci/agent-check-cache.test.mjs#only main publishes the runtime archives"
+      ],
+      "detected": false
+    },
     {
       "id": "engine-ipc:shell-frame",
       "source": "shell-ipc",

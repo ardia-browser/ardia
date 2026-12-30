@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { readYaml, workflows } from "./workflows.mjs";
+import { workflows } from "./workflows.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const read = (path) => readFileSync(join(REPO, path), "utf8").replace(/\r\n/g, "\n");
@@ -97,13 +97,15 @@ test("agent-check restores workspace Cargo caches for macOS and Ubuntu, plus leg
 });
 
 test("only main publishes the runtime archives that Blacksmith Agent checks read", (t) => {
-  const checks = workflows.ci.jobs.checks.steps;
+  const build = workflows.ci.jobs["rust-build"];
+  const checks = build.steps;
   const agent = workflows["agent-check"].jobs.run.steps;
   const writer = checks.find((step) => step.id === "runtime_apt");
   const reader = agent.find((step) => step.id === "runtime_apt");
   assert.ok(writer && reader, "the runtime disk needs a main writer and an Agent check reader");
   assert.match(writer.uses, /^useblacksmith\/stickydisk@/);
-  assert.equal(writer.if, "needs.gate.outputs.rust == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.match(build["runs-on"], /^blacksmith-\d+vcpu-ubuntu-2404$/);
+  assert.equal(writer.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
   assert.equal(writer.with.commit, "true");
   assert.equal(reader.uses, writer.uses);
   assert.equal(reader.if, "inputs.runner == 'ubuntu'");
@@ -117,12 +119,11 @@ test("only main publishes the runtime archives that Blacksmith Agent checks read
   const wait = agent.findIndex((step) => step.wait === reader.id);
   assert.ok(agent.indexOf(reader) < restore && restore < wait && wait < agent.indexOf(install));
   assert.equal(install.if, "runner.os == 'Linux'");
-  assert.match(install.run, /\.agent-check-tools\/scripts\/ci\/linux-dev-packages\.sh --runtime "\$RUNNER_TEMP\/desktop-apt\/runtime"/);
+  assert.match(install.run, /ARDIA_APT_SEED="\$RUNNER_TEMP\/desktop-apt\/runtime" \.agent-check-tools\/scripts\/ci\/linux-dev-packages\.sh --runtime "\$RUNNER_TEMP\/runtime-apt"/);
+  assert.match(install.run, /ARDIA_APT_SEED="\$AGENT_APT_CACHE" \.agent-check-tools\/scripts\/ci\/linux-dev-packages\.sh "\$RUNNER_TEMP\/dev-apt"/);
 
-  const source = readYaml("../actions/checks/action.yml").runs.steps.find((step) => step.run?.includes("linux-dev-packages.sh --runtime"));
-  assert.match(source.run, /--runtime "\$RUNNER_TEMP\/apt"/);
-  const build = checks.findIndex((step) => step.uses === "./.github/actions/checks");
-  assert.ok(build >= 0 && build < checks.indexOf(writer));
+  const source = checks.findIndex((step) => step.run?.includes('linux-dev-packages.sh --runtime "$RUNNER_TEMP/apt"'));
+  assert.ok(source >= 0 && source < checks.indexOf(writer));
   const publish = checks.find((step) => step.if === "steps.runtime_apt.outcome == 'success'");
   assert.ok(checks.indexOf(writer) < checks.indexOf(publish));
   const dir = mkdtempSync(join(tmpdir(), "runtime-apt-"));
@@ -137,7 +138,7 @@ test("only main publishes the runtime archives that Blacksmith Agent checks read
     encoding: "utf8",
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(readdirSync(runtime).sort(), [".packages", "tool.deb"]);
+  assert.deepEqual(readdirSync(runtime), ["tool.deb"]);
 });
 
 test("agent-check restores the exact Cargo paths rust-env saves", () => {

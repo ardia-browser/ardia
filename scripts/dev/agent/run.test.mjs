@@ -1583,9 +1583,13 @@ test("on windows-arm the Agent check workflow closes Windows' setup screen befor
 test("windows and both pinned Ubuntus skip Blacksmith caches and agent-check never writes a cache or commits a sticky disk", () => {
   assert.doesNotMatch(workflowText, /id: windows-cache\b|gpui-windows-v4-rust-|gpui-linux-v3|gpui-ubuntu-2404-dev-packages/, "agent-check skips dead and cross-provider caches");
   assert.doesNotMatch(workflowText, /actions\/cache\/save@|rust-cache-save/, "the Agent check workflow never writes a cache");
-  const sticky = stepWith(/useblacksmith\/stickydisk@/);
-  assert.match(sticky, /if: inputs\.runner == 'ubuntu' && steps\.layout\.outputs\.legacy == 'true'/);
-  assert.match(sticky, /commit: 'false'/);
+  const disks = workflowSteps.filter((step) => /useblacksmith\/stickydisk@/.test(step));
+  const legacy = stepWith(/^      - id: sticky_reader\n/);
+  const runtime = stepWith(/^      - id: runtime_apt\n/);
+  assert.deepEqual(new Set(disks), new Set([legacy, runtime]));
+  assert.match(legacy, /if: inputs\.runner == 'ubuntu' && steps\.layout\.outputs\.legacy == 'true'$/m);
+  assert.match(runtime, /if: inputs\.runner == 'ubuntu'$/m);
+  for (const disk of disks) assert.match(disk, /^ +commit: 'false'$/m);
   const restores = workflowSteps.filter((step) => /actions\/cache\/restore@/.test(step));
   assert.equal(restores.length, 3);
   for (const step of restores) assert.match(step, /if: inputs\.runner == '(?:ubuntu|macos)' && /);

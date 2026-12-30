@@ -11,7 +11,7 @@ use gpui::{AnyElement, App, Context, Image, Window};
 use serde::Serialize;
 use state::tabs::Tab;
 use state::windows::Popover;
-use state::{Action, TabId};
+use state::{TabId, Topics};
 
 use crate::msg::{MenuTarget, Msg};
 use crate::site::SiteUi;
@@ -102,6 +102,7 @@ const LOAD_POLLS: usize = 30;
 #[derive(Default)]
 pub struct NativePopovers {
     shown: Option<Shown>,
+    store_generation: u64,
     waiting: Option<Waiting>,
     built_in: Option<Popover>,
     generation: u64,
@@ -155,14 +156,6 @@ impl NativePopovers {
             return false;
         };
         waiting.over = true;
-        true
-    }
-
-    pub fn closed_by_user(&mut self, generation: u64, now: Instant) -> bool {
-        let Some(shown) = self.shown.take_if(|shown| shown.generation == generation) else {
-            return false;
-        };
-        self.dismissed = Some((shown.popover, shown.tab, now));
         true
     }
 
@@ -410,6 +403,14 @@ pub(crate) fn present<'a>(
     window: &mut Window,
     cx: &mut App,
 ) -> Presentation<'a> {
+    if state.store_generation != c.window.chrome.popover_generation {
+        state.store_generation = c.window.chrome.popover_generation;
+        state.waiting = None;
+        state.built_in = None;
+        if state.shown.take().is_some() {
+            c.host.close_popover();
+        }
+    }
     let was_native = state
         .shown
         .as_ref()
@@ -466,17 +467,21 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let now = crate::sidebar::motion_clock::now();
-        if self.native_popovers.closed_by_user(generation, now) {
-            self.dispatch(
-                Action::SetPopover {
-                    window: self.window_id.clone(),
-                    popover: None,
-                },
-                window,
-                cx,
-            );
+        let Some(shown) = self
+            .native_popovers
+            .shown
+            .take_if(|shown| shown.generation == generation)
+        else {
+            return;
+        };
+        if self.close_popover_still_shown(&shown.popover, self.native_popovers.store_generation) {
+            self.native_popovers.dismissed = Some((
+                shown.popover,
+                shown.tab,
+                crate::sidebar::motion_clock::now(),
+            ));
         }
+        self.on_store(Topics::ALL, window, cx);
     }
 }
 

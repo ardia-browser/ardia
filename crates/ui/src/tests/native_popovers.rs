@@ -2,6 +2,7 @@ use gpui::TestAppContext;
 use state::windows::Popover;
 
 use super::support::{Browser, SteppedClock, apply_settings_and_redraw, popover, send_and_park};
+use crate::UiHost;
 use crate::mock::HostCall;
 use crate::msg::Msg;
 use crate::native_popover::PopoverEvent;
@@ -112,6 +113,60 @@ fn dismissing_the_native_popover_closes_it_and_ignores_the_button_click_that_did
     toggle_site_controls(&browser, cx);
     assert_eq!(popover(&browser), Some(Popover::SiteControls));
     assert_eq!(shown(&browser).len(), 2);
+}
+
+fn replace_before_redraw(browser: &Browser, next: Popover) {
+    let panel = |popover| state::Action::SetPopover {
+        window: browser.window.clone(),
+        popover,
+    };
+    browser
+        .host
+        .store()
+        .dispatch_batch(vec![panel(None), panel(Some(next))])
+        .unwrap();
+}
+
+#[gpui::test]
+fn an_old_native_close_cannot_dismiss_a_replacement(cx: &mut TestAppContext) {
+    for redraw in [false, true] {
+        for next in [Popover::SiteControls, Popover::Downloads] {
+            let browser = open_site_controls(cx);
+            replace_before_redraw(&browser, next.clone());
+            if redraw {
+                cx.run_until_parked();
+                browser.redraw(cx);
+            }
+            browser.update(cx, |view, window, cx| {
+                view.handle(Msg::NativePopoverClosed(1), window, cx);
+                assert_eq!(view.native_popovers.is_open(), redraw);
+            });
+            cx.run_until_parked();
+            browser.redraw(cx);
+            assert_eq!(popover(&browser), Some(next));
+            assert_eq!(shown(&browser).len(), 2);
+            browser.host.popover_event(PopoverEvent::Closed);
+            cx.run_until_parked();
+            assert_eq!(popover(&browser), None);
+            browser.remove_window(cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn reopening_between_frames_starts_a_fresh_native_wait(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for (kind, selector) in PANELS {
+        let browser = open_while_loading(&kind, cx);
+        wait_ms(&browser, cx, 200);
+        replace_before_redraw(&browser, kind);
+        cx.run_until_parked();
+        browser.redraw(cx);
+        wait_ms(&browser, cx, 200);
+        assert!(browser.bounds(cx, selector).is_none());
+        wait_ms(&browser, cx, 100);
+        assert!(browser.bounds(cx, selector).is_some());
+    }
 }
 
 #[gpui::test]

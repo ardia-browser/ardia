@@ -1,5 +1,6 @@
 use gpui::TestAppContext;
 use state::model::TabPin;
+use state::platform::Platform;
 use state::settings::SettingsPatch;
 use state::windows::Popover;
 use state::{Action, ProfileId};
@@ -120,6 +121,55 @@ fn a_panel_opened_after_the_window_lost_key_is_neither_closed_nor_counted(cx: &m
     cx.run_until_parked();
     assert_eq!(popover(&browser), Some(Popover::Downloads));
     assert_eq!(sharing.take_one("popover_closes_on_deactivate"), 0);
+}
+
+#[gpui::test]
+fn a_queued_blur_only_dismisses_the_same_opening(cx: &mut TestAppContext) {
+    for platform in Platform::ALL {
+        let browser = Browser::open_on(cx, platform);
+        check_queued_blur(&browser, cx);
+        browser.remove_window(cx);
+    }
+}
+
+fn check_queued_blur(browser: &Browser, cx: &mut TestAppContext) {
+    let sharing = sharing_on("popover-blur-reopen");
+    leave(browser, cx);
+    let panels = [None, Some(Popover::Downloads), Some(Popover::Zoom)];
+    for shown in &panels[1..] {
+        for first in &panels {
+            for last in &panels {
+                browser.set_popover(cx, shown.clone());
+                browser.redraw(cx);
+                let _ = sharing.taken();
+                browser.update(cx, |view, window, cx| {
+                    for panel in [first, last] {
+                        browser
+                            .host
+                            .store()
+                            .dispatch(Action::SetPopover {
+                                window: browser.window.clone(),
+                                popover: panel.clone(),
+                            })
+                            .unwrap();
+                    }
+                    view.window_left_key(window, cx);
+                });
+                cx.run_until_parked();
+                let same = first == shown && last == shown;
+                let expected = if same { None } else { last.clone() };
+                assert_eq!(
+                    popover(browser),
+                    expected,
+                    "{shown:?} -> {first:?} -> {last:?}"
+                );
+                assert_eq!(
+                    sharing.take_one("popover_closes_on_deactivate"),
+                    u64::from(same)
+                );
+            }
+        }
+    }
 }
 
 #[gpui::test]

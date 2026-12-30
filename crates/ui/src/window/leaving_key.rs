@@ -17,12 +17,12 @@ impl BrowserWindowView {
         if self.removed || window.is_window_active() || self.native_popovers.is_open() {
             return;
         }
-        let shown = self
-            .state
-            .window(self.window_id.as_str())
-            .and_then(|w| w.chrome.popover.clone())
-            .filter(closes_on_leaving_key);
-        let popover = shown.is_some_and(|shown| self.close_popover_still_shown(&shown));
+        let popover = self.state.window(self.window_id.as_str()).is_some_and(|w| {
+            w.chrome.popover.as_ref().is_some_and(|shown| {
+                closes_on_leaving_key(shown)
+                    && self.close_popover_still_shown(shown, w.chrome.popover_generation)
+            })
+        });
         let menus = self.close_menus_left_open(cx);
         if !popover && !menus {
             return;
@@ -34,17 +34,17 @@ impl BrowserWindowView {
         cx.notify();
     }
 
-    fn close_popover_still_shown(&self, shown: &Popover) -> bool {
+    pub(crate) fn close_popover_still_shown(&self, shown: &Popover, generation: u64) -> bool {
         let id = self.window_id.clone();
         let action = Action::SetPopover {
             window: id.clone(),
             popover: None,
         };
         let outcome = self.host.store().dispatch_if(action, |state| {
-            state
-                .window(id.as_str())
-                .and_then(|w| w.chrome.popover.as_ref())
-                == Some(shown)
+            state.window(id.as_str()).is_some_and(|w| {
+                w.chrome.popover_generation == generation
+                    && w.chrome.popover.as_ref() == Some(shown)
+            })
         });
         matches!(outcome, Ok(Some(outcome)) if !outcome.changes.is_empty())
     }

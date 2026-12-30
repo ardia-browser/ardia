@@ -396,7 +396,7 @@ test("desktop CI lints first-party crates without vendored GPUI, Linux runs the 
     assert.ok(commands.includes(`cargo clippy ${clippyScope} --no-deps --all-targets -- -D warnings`), name);
     if (name === "macos") {
       assert.ok(commands.includes("cargo test --locked -p gpui_platform --no-run"), name);
-      assert.ok(commands.some((command) => command.startsWith("python3 -I scripts/ci/test-runner.py macos ")), name);
+      assert.ok(commands.some((command) => command.startsWith("scripts/ci/ramdisk-tmpdir.sh --tests-only python3 -I scripts/ci/test-runner.py macos ")), name);
       assert.ok(!commands.some((command) => /\bcargo test\b.*--workspace/.test(command)), "macOS runs the portable tests Linux already runs");
       const macTest = workflows["_os-macos"].jobs.test;
       assert.equal(macTest["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");

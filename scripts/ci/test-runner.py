@@ -2186,8 +2186,7 @@ def linux_harnesses(packages, *, run_harnesses=False, run_visual=False):
 
 
 def run_harness_binary(exe, manifest_dir, selector=None, *, xvfb_display=None, capture_output=False, env_extra=None, cancelled=None):
-    env = os.environ.copy()
-    env["CARGO_MANIFEST_DIR"] = str(manifest_dir)
+    env = libtest_env(manifest_dir)
     env.update(env_extra or {})
     command = [str(exe)]
     if selector is not None:
@@ -2989,6 +2988,8 @@ def shard_linux_libtest_jobs(jobs, index, count, harnesses):
 
 def libtest_env(manifest_dir):
     env = os.environ.copy()
+    if "ARDIA_TEST_TMPDIR" in env:
+        env["TMPDIR"] = env.pop("ARDIA_TEST_TMPDIR")
     env["CARGO_MANIFEST_DIR"] = str(manifest_dir)
     return env
 

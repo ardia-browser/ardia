@@ -55,6 +55,28 @@ test("Intel release smoke runs under Rosetta 2 on Blacksmith macOS 27 while arm6
   assert.ok(jobs.ux.steps.some((step) => step.name === "Navigation and UI invariants" && step.if === undefined));
 });
 
+test("publish waits for the newest published Mac build to update to the signed release (#19919)", () => {
+  const { steps } = jobs.test;
+  const download = steps.findIndex((step) => step.uses?.startsWith("actions/download-artifact@") && step.with.name === "macos-${{ matrix.cpu }}");
+  const timeout = steps.findIndex((step) => step.run === "scripts/ci/ensure-timeout.sh");
+  const update = steps.findIndex((step) => step.run === 'scripts/release/macos-smoke.sh "$PWD/assets" "$VERSION"');
+  assert.ok(download >= 0 && download < timeout && timeout < update);
+  for (const step of [steps[timeout], steps[update]]) assert.equal(step.if, "inputs.mode == 'release' && matrix.cpu == 'arm64'");
+  assert.deepEqual(steps[update].env, { GPUI_SMOKE_SCOPE: "updates", SMOKE_REAL_IDENTITY: "1", SMOKE_ADHOC_FALLBACK: "1" });
+  assert.equal(jobs.test["continue-on-error"] ?? steps[update]["continue-on-error"], undefined);
+  assert.ok(publish.needs.includes("macos"));
+  const runs = (result, { dry_run = false, skip_perf = false } = {}) => {
+    const passed = { result: "success", outputs: {} };
+    const needs = { "generalized-tests": passed, macos: { result }, linux: passed, windows: passed, "perf-gate": { result: skip_perf ? "skipped" : "success" } };
+    const condition = publish.if.replace(/^\$\{\{|\}\}$/g, "").replaceAll("needs.generalized-tests", 'needs["generalized-tests"]').replaceAll("needs.perf-gate", 'needs["perf-gate"]');
+    return Boolean(new Function("needs", "inputs", "cancelled", `return (${condition});`)(needs, { from_run: "", dry_run, skip_perf }, () => false));
+  };
+  for (const inputs of [{}, { dry_run: true }, { skip_perf: true }]) {
+    assert.equal(runs("success", inputs), true);
+    for (const result of ["failure", "cancelled", "skipped"]) assert.equal(runs(result, inputs), false, result);
+  }
+});
+
 test("only the protected signing job imports credentials and cleanup precedes upload", () => {
   for (const job of [jobs.build, jobs.test, jobs.ux]) assert.doesNotMatch(JSON.stringify(job), /secrets\.|signing\.sh/);
   for (const gate of ["inputs.mode == 'release'", "github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'", "github.actor == 'mantrakp04'", "github.triggering_actor == 'mantrakp04'"]) assert.ok(jobs.sign.if.includes(gate));

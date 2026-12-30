@@ -166,7 +166,8 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
   to Copy Link on pages with no site origin, and `share` also off the Mac, which has the only share sheet.
   Copy Link, Share and Find on Page act on an open Peek, as their commands do. Both layouts (toolbar and
   sidebar address bar) follow it. When the sidebar address bar shows its buttons on hover, this button and
-  Site Controls come last, after the pinned extensions.
+  Site Controls come last, after the pinned extensions. On a page that isn't secure, Site Controls is the lock at
+  the left instead.
 - `copyUrlHintsShown` counts how many times the Copy URL shortcut hint has shown after copying the address from the bar. The
   hint shows 3 times, then copying only says "Copied URL". This Mac only, not synced; set it to 3 or more to turn the hint
   off, or 0 to see it again.

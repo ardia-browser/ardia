@@ -36,7 +36,7 @@ struct PointF {
 int live_offers = 0;
 bool source_cancelled = false;
 int pages_given_the_drop = 0;
-wl_surface page, ardia_sidebar;
+wl_surface page, ardia_sidebar, closed_page;
 
 namespace ui {
 base::TimeTicks EventTimeForNow() { return {}; }
@@ -131,7 +131,7 @@ ui::WaylandWindow* RootWindowFromWlSurface(wl_surface* surface) {
   static ui::WaylandWindow window;
   return surface == &page ? &window : nullptr;
 }
-bool IsChromiumProxy(void* proxy) { return proxy == &page; }
+bool IsChromiumProxy(void* proxy) { return proxy == &page || proxy == &closed_page; }
 base::TimeTicks EventMillisecondsToTimeTicks(uint32_t) { return {}; }
 }
 
@@ -208,10 +208,10 @@ int main() {
     drag.Release();
     Expect(pages_given_the_drop == 0 && live_offers == 0, "a release over the sidebar was taken or kept its offer");
   }
-  Reset();
-  {
+  for (wl_surface* gone : {static_cast<wl_surface*>(nullptr), &closed_page}) {
+    Reset();
     Compositor drag;
-    drag.Enter(nullptr);
+    drag.Enter(gone);
     Expect(live_offers == 0, "a window closed under the drag must give its offer back at once");
   }
   Reset();

@@ -324,7 +324,10 @@ mod tests {
             ("passwd: compat\ngroup: compat\n", false),
             ("passwd: files\n", false),
             ("passwd: files\ngroup: files\ninitgroups: files\n", true),
-            ("passwd: files\ngroup: files\ninitgroups: files sss\n", false),
+            (
+                "passwd: files\ngroup: files\ninitgroups: files sss\n",
+                false,
+            ),
             ("passwd: files\ngroup: files\ngroup: files sss\n", false),
         ] {
             assert_eq!(local_accounts_only(switch), local, "{switch}");

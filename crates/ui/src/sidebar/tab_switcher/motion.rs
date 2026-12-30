@@ -58,13 +58,8 @@ impl Spring {
     }
 
     fn trail_within(&mut self, target: f64, limit: f64) {
-        let onward = (target - self.target) * (self.target - self.value) > 0.0;
-        if !onward || self.is_settled() {
-            return;
-        }
-        let direction = (target - self.target).signum();
-        if (target - self.value) * direction > limit {
-            self.value = target - direction * limit;
+        if target != self.target && !self.is_settled() {
+            self.value = self.value.clamp(target - limit, target + limit);
         }
     }
 
@@ -487,6 +482,30 @@ mod tests {
         }
         assert!(worst <= 1.0, "the deck trailed the pick by {worst} cards");
         assert_eq!(track.focus.value, 12.0);
+    }
+
+    #[test]
+    fn no_press_sequence_leaves_a_gliding_deck_more_than_a_card_behind() {
+        const COUNT: usize = 5;
+        const MOVES: [usize; 4] = [0, 1, COUNT - 1, 2];
+        let now = motion_clock::now();
+        for sequence in 0..MOVES.len().pow(7) {
+            let mut track = MotionTrack::start(now, 0, false);
+            let (mut index, mut rest) = (0, sequence);
+            for frame in 1..=7u64 {
+                let next = (index + MOVES[rest % MOVES.len()]) % COUNT;
+                rest /= MOVES.len();
+                let mid_glide = next != index && !track.focus.is_settled();
+                index = next;
+                pick(&mut track, now, frame * 16, index);
+                let trail = (index as f64 - track.focus.value).abs();
+                assert!(
+                    !mid_glide || trail <= 1.0,
+                    "sequence {sequence} left the deck {trail} cards behind"
+                );
+                assert!((0.0..=(COUNT - 1) as f64).contains(&track.focus.value));
+            }
+        }
     }
 
     #[test]

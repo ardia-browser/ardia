@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID } from "./ubo-cache.mjs";
+import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, waitForUboEngine, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID } from "./ubo-cache.mjs";
 
 test("the engine counts as saved only when all three selfies are in both storage.local and uBO's IndexedDB", () => {
   assert.equal(engineSaved(), false);
@@ -55,4 +55,29 @@ test("warm template validation enumerates keys without loading the compiled filt
     assert.deepEqual([...wanted], UBO_ENGINE_KEY_SETS.flat());
     return Object.fromEntries(UBO_ENGINE_KEYS.map((key) => [key, true]));
   } })));
+});
+
+test("an engine lost while the storage settles is waited for again, and never accepted from the earlier read", async (t) => {
+  const whole = { local: UBO_ENGINE_KEYS, indexedDB: UBO_ENGINE_KEYS };
+  const lost = { local: [], indexedDB: [] };
+  let left = [];
+  t.mock.method(globalThis, "fetch", async () => ({ json: async () => [{ url: `chrome-extension://${UBO_ID}/background.html`, webSocketDebuggerUrl: "ws://bench" }] }));
+  const { WebSocket } = globalThis;
+  t.after(() => { globalThis.WebSocket = WebSocket; });
+  globalThis.WebSocket = class {
+    constructor() { setImmediate(() => this.onopen()); }
+    send() {
+      const value = left.length > 1 ? left.shift() : left[0];
+      setImmediate(() => this.onmessage({ data: JSON.stringify({ result: { result: { value } } }) }));
+    }
+    close() {}
+  };
+  const wait = (replies, deadlineMs) => {
+    left = [...replies];
+    return waitForUboEngine({ port: 1, dataDir: "/nowhere", deadlineMs, quietMs: 0, pollMs: 1 });
+  };
+  assert.deepEqual((await wait([whole], 5000)).selfies, whole);
+  const again = await wait([whole, lost, null, { ...whole, indexedDB: [] }, whole], 5000);
+  assert.deepEqual([again.selfies, left.length], [whole, 1]);
+  await assert.rejects(wait([whole, lost], 50), /didn't save its compiled engine/);
 });

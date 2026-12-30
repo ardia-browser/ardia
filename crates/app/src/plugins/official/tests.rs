@@ -466,25 +466,30 @@ fn a_reqwest_timeout_is_a_timeout_and_a_refused_connection_is_network() {
         .build()
         .expect("runtime");
     let _inside = runtime.enter();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
     let silent = listener.local_addr().expect("address");
-    let closed = {
-        let spare = std::net::TcpListener::bind("127.0.0.1:0").expect("spare");
-        spare.local_addr().expect("address")
-    };
+    let bound = tokio::net::TcpSocket::new_v4().expect("socket");
+    bound.bind(([127, 0, 0, 1], 0).into()).expect("bind");
+    let closed = bound.local_addr().expect("address");
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(200))
+        .no_proxy()
         .build()
         .expect("client");
     let timed_out = runtime
-        .block_on(client.get(format!("http://{silent}/")).send())
+        .block_on(
+            client
+                .get(format!("http://{silent}/"))
+                .timeout(Duration::ZERO)
+                .send(),
+        )
         .expect_err("nothing answers");
+    assert!(timed_out.is_timeout());
     assert_eq!(FetchCause::of_transfer(&timed_out), FetchCause::Timeout);
     let refused = runtime
         .block_on(client.get(format!("http://{closed}/")).send())
         .expect_err("nothing listens");
+    assert!(refused.is_connect());
     assert_eq!(FetchCause::of_transfer(&refused), FetchCause::Network);
-    drop(listener);
 }
 
 #[test]

@@ -8,6 +8,7 @@ use crate::host::UiHost as _;
 use crate::omnibox::frame::Variant;
 use crate::omnibox::row_actions::{RowAction, RowActionsMsg};
 use crate::omnibox::{PanelKey, PanelMsg};
+use crate::primitives::text_input::PasteboardLater;
 
 fn rebind(browser: &Browser, cx: &mut TestAppContext, id: &str, glyphs: Option<&str>) {
     browser.act(
@@ -218,6 +219,39 @@ fn only_hovering_lets_a_late_copy_close_the_bar(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let open = browser.view(cx, |view| view.panel.is_open());
         assert_eq!(open, !closes, "{msg:?}");
+    }
+}
+
+#[gpui::test]
+fn a_late_paste_reaches_the_bar_whichever_answer_comes_first(cx: &mut TestAppContext) {
+    for paste_first in [false, true] {
+        let browser = bar_with_results(cx);
+        let (send_text, text) = futures::channel::oneshot::channel::<Option<String>>();
+        let text = std::sync::Mutex::new(Some(text));
+        cx.update(|cx| {
+            cx.set_global(PasteboardLater(std::sync::Arc::new(move || {
+                let text = text.lock().unwrap().take()?;
+                Some(Box::pin(async move { text.await.ok().flatten() }))
+            })))
+        });
+        press_until(&browser, cx, RowAction::CopyUrl);
+        let answer = cx.defer_next_clipboard_write();
+        browser.keys(cx, "enter");
+        browser.keys(cx, "cmd-v");
+        if paste_first {
+            send_text.send(Some("late".into())).expect("still reading");
+            cx.run_until_parked();
+            answer(true);
+        } else {
+            answer(true);
+            cx.run_until_parked();
+            send_text.send(Some("late".into())).expect("still reading");
+        }
+        cx.run_until_parked();
+        let (open, typed) = browser.view(cx, |view| {
+            (view.panel.is_open(), view.panel.typed().to_owned())
+        });
+        assert!(open && typed.ends_with("late"), "{paste_first} {typed}");
     }
 }
 

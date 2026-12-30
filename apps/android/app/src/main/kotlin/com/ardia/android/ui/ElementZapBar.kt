@@ -110,11 +110,12 @@ fun ElementZapOverlay(controller: ElementZapController) {
     DisposableEffect(controller) {
         onDispose { controller.noteOverlayHeight(0) }
     }
-    Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+    BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
         val visible = remember { MutableTransitionState(reduceMotion).apply { targetState = true } }
         AnimatedVisibility(
             visibleState = visible,
             modifier = Modifier
+                .heightIn(max = maxHeight * 0.8f)
                 .onSizeChanged { controller.noteOverlayHeight(it.height) }
                 .padding(Spacing.tight),
             enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(160)),
@@ -229,7 +230,7 @@ internal fun browsingHint(state: ZapState): String = when {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
+private fun ColumnScope.BrowsingCard(state: ZapState, controller: ElementZapController) {
     val scheme = MaterialTheme.colorScheme
     val reviewing = state.reviewing
     val reduced = LocalReduceMotion.current
@@ -244,6 +245,7 @@ private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
     Text(browsingHint(state), Modifier.padding(start = Spacing.hairline), style = ArdiaType.footnote, color = scheme.onSurfaceVariant)
     AnimatedVisibility(
         visible = reviewing && state.hidden.isNotEmpty(),
+        modifier = Modifier.weight(1f, fill = false),
         enter = if (reduced) fadeIn(tween(0)) else fadeIn(tween(180)) + expandVertically(tween(220, easing = FastOutSlowInEasing)),
         exit = if (reduced) fadeOut(tween(0)) else fadeOut(tween(120)) + shrinkVertically(tween(180, easing = FastOutSlowInEasing)),
     ) {

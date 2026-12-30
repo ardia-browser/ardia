@@ -494,6 +494,21 @@ class ElementZapTest {
     }
 
     @Test
+    fun privateCompensationInvalidatesPendingReadsAndPreservesRegularUndo() = runBlocking {
+        val writes = ZapWrites()
+        val host = "a.example"
+        val before = writes.version(host)
+        writes.offer(InterruptedRestore(host, listOf("#other"), before))
+        assertTrue(writes.begin(host))
+        writes.endPrivateSession()
+        writes.compensate(host, listOf("#item"))
+        writes.finish(host)
+        assertFalse(writes.canApplyRead(host, before))
+        assertEquals(writes.version(host), writes.interruptedRestore.value?.sequence)
+        assertEquals(listOf("#item"), writes.readRules(host) { error("offline") })
+    }
+
+    @Test
     fun passiveSnapshotsCannotOverwriteActiveOrCommittedWrites() {
         val writes = ZapWrites()
         val host = "a.example"

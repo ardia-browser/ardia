@@ -254,6 +254,15 @@ internal class ZapWrites {
 
     fun commit(host: String, affected: List<String>, clearedMode: Boolean? = null): Long {
         if (clearedMode == null && affected.isEmpty()) return version(host)
+        return advanceVersion(host, affected, clearedMode)
+    }
+
+    fun compensate(host: String, selectors: List<String>) {
+        advanceVersion(host, emptyList(), null)
+        rememberRules(host, selectors)
+    }
+
+    private fun advanceVersion(host: String, affected: List<String>, clearedMode: Boolean?): Long {
         val next = version(host) + 1
         versions[host] = next
         val conflicts = affected.toSet()
@@ -384,6 +393,10 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     fun start(target: Page, host: String, review: Boolean = false) {
         if (!showing(target, host)) return
+        if (target.view.value !is WebView) {
+            browser.notice("Hide distractions isn’t available on this page.")
+            return
+        }
         done()
         cleanup.begin(target, target.state.value.visibleCommits)(false)
         page = target
@@ -538,7 +551,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                 if (generation != writes.generation(target.isPrivate)) {
                     if (target.isPrivate && exitGeneration == writes.generation(false) && saved.removed.isNotEmpty()) {
                         val restored = elements.restoreForHost(host, saved.removed)
-                        if (exitGeneration == writes.generation(false)) writes.rememberRules(host, restored.selectors)
+                        if (exitGeneration == writes.generation(false)) writes.compensate(host, restored.selectors)
                     }
                     return@launch
                 }

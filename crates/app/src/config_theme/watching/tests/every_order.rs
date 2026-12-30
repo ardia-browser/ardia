@@ -173,7 +173,7 @@ fn walk(start: Start, plan: &Plan) -> usize {
     let theme = &opened.0;
     let watcher = Arc::new(FolderWatcher::new(Box::new(|_| {})));
     let open_watches = watcher.open_watches();
-    *theme.watch.lock() = Watch::Live(watcher);
+    *theme.watch.lock() = Watch::Live(Arc::clone(&watcher));
     let world = Arc::new(Mutex::new(World::new(&root, start, plan.clone())));
     let inside = Arc::clone(&world);
     *theme.at_each_step.lock() = Some(Box::new(move |theme, step| {
@@ -202,6 +202,7 @@ fn walk(start: Start, plan: &Plan) -> usize {
             break;
         }
     }
+    watcher.flush();
     assert_eq!(open_watches.load(std::sync::atomic::Ordering::Acquire), 0);
     let world = world.lock();
     let most = 3 + 3 * plan.len();

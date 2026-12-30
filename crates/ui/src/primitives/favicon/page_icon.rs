@@ -9,6 +9,13 @@ use super::{
 };
 
 pub trait SiteIcons {
+    fn extension_favicon(
+        &self,
+        profile: &ProfileId,
+        id: &str,
+        icon: Option<&str>,
+    ) -> Option<Favicon>;
+
     fn page_favicon_at(
         &self,
         profile: &ProfileId,
@@ -120,11 +127,37 @@ pub fn resolve_history_favicon(
     host.page_favicon(profile, page).map_or(own, Favicon::Image)
 }
 
+pub(crate) fn resolve_extension_favicon(
+    favicon: &Favicon,
+    page: &str,
+    icon: Option<&str>,
+    host: &dyn UiHost,
+    profile: &ProfileId,
+) -> Option<Favicon> {
+    let id = state::new_tab_extensions::extension_address_id(page)?;
+    let shown = resolve_favicon(favicon.clone(), host, profile);
+    if shows_page_icon(&shown)
+        && let Some(image) = host.extension_favicon(profile, id, icon)
+    {
+        return Some(image);
+    }
+    Some(shown)
+}
+
 pub fn resolve_listed_favicon(
     tab: &state::tabs::Tab,
     favicon: Favicon,
     host: &dyn UiHost,
 ) -> Favicon {
+    if let Some(shown) = resolve_extension_favicon(
+        &favicon,
+        &tab.url,
+        tab.favicon.as_deref(),
+        host,
+        &tab.profile_id,
+    ) {
+        return shown;
+    }
     if tab.favicon_cleared() {
         return favicon;
     }

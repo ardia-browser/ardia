@@ -47,6 +47,7 @@ impl AppCoordinator {
             .icons
             .revision()
             .wrapping_add(bridge.page_icons_revision)
+            .wrapping_add(bridge.extension_lists_revision)
     }
 
     pub fn favicon_inker(&self, url: &str) -> Option<ui::primitives::favicon::FaviconInker> {
@@ -118,9 +119,6 @@ impl AppCoordinator {
         if let Some(theme) = self.custom_icon_theme(tab) {
             return Some(theme);
         }
-        if face.map_or_else(|| tab.favicon_cleared(), |face| face.icon.is_none()) {
-            return None;
-        }
         let (favicon, icon, page, live) = match face {
             Some(face) => (
                 face.favicon.clone(),
@@ -135,6 +133,20 @@ impl AppCoordinator {
                 tab.has_live_favicon(),
             ),
         };
+        if let Some(id) = state::new_tab_extensions::extension_address_id(page)
+            && !matches!(favicon, Favicon::Image(_))
+        {
+            if let Favicon::Remote { url, .. } = &favicon
+                && let Some(theme) = self.cached_icon_theme(url)
+            {
+                return Some(theme);
+            }
+            let key = self.extension_icon_key(&tab.profile_id, id, icon)?;
+            return self.cached_icon_theme(&key);
+        }
+        if face.map_or_else(|| tab.favicon_cleared(), |face| face.icon.is_none()) {
+            return None;
+        }
         match favicon {
             Favicon::Symbol(_) | Favicon::Emoji(_) | Favicon::NewTab | Favicon::Template { .. } => {
                 None
@@ -335,9 +347,13 @@ impl AppCoordinator {
         {
             self.refresh_icon(&profile, url);
         }
+        self.notify_icon_readers(changed.then_some(url));
+    }
+
+    pub(crate) fn notify_icon_readers(&self, changed: Option<&str>) {
         let mut changes = readers::retry_deferred(|key| matches!(key, IconKey::Remote(_)));
-        if changed {
-            changes.push(IconKey::Remote(url.to_owned().into()));
+        if let Some(key) = changed {
+            changes.push(IconKey::Remote(key.to_owned().into()));
         }
         self.icons_changed(changes);
     }

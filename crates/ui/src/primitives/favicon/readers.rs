@@ -10,6 +10,7 @@ pub enum IconKey {
     Remote(gpui::SharedString),
     Page(Arc<str>),
     Profile(ProfileId),
+    ExtensionList(ProfileId),
     Inline(u64),
     DecoderSpace,
     Backdrop(u64),
@@ -102,6 +103,10 @@ pub fn track(key: IconKey) {
     if let Some(view) = CURRENT.get().or_else(crate::window::panes::drawing_pane) {
         READERS.with_borrow_mut(|readers| readers.read(view, key));
     }
+}
+
+pub fn is_tracked(key: &IconKey) -> bool {
+    READERS.with_borrow(|readers| readers.views.contains_key(key))
 }
 
 pub fn defer(key: IconKey) {

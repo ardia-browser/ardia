@@ -1,10 +1,12 @@
 ((report, initial = false) => {
-  if (window !== window.top || !/^(https?|file):$/.test(location.protocol)) return;
+  const extension = location.protocol === "chrome-extension:";
+  if (window !== window.top || (!extension && !/^(https?|file):$/.test(location.protocol))) return;
   const Observer = window.MutationObserver;
   const schedule = window.setTimeout;
   const iconRel = (rel) => /(^|\s)icon(\s|$)/i.test(rel || "");
   const touchRel = (rel) => /(^|\s)apple-touch-icon(\s|$)/i.test(rel || "");
-  const usable = (link) => link.getAttribute("href")?.trim() && /^(https?:\/\/|data:image\/)/i.test(link.href);
+  const usable = (link) => link.getAttribute("href")?.trim() &&
+    (/^(https?:\/\/|data:image\/)/i.test(link.href) || (extension && link.href.startsWith(location.origin + "/")));
   const start = () => {
     const head = document.head;
     if (!head) return;
@@ -24,7 +26,7 @@
     let previous = current(initial);
     const watchedRel = (rel) => iconRel(rel) || (previous.fallback && touchRel(rel));
     const icon = (node) => node.nodeName === "LINK" && watchedRel(node.getAttribute("rel"));
-    if (initial) {
+    if (initial && !extension) {
       report(previous.url);
       window.addEventListener("pageshow", (event) => {
         if (!event.persisted) return;
@@ -52,7 +54,9 @@
       schedule(() => {
         pending = false;
         const next = current(previous.fallback);
-        if (initial || removed || !next.url || !previous.url || next.url === previous.url ||
+        if (extension) {
+          if (removed && !next.url) report("");
+        } else if (initial || removed || !next.url || !previous.url || next.url === previous.url ||
             next.url.startsWith("data:") || previous.url.startsWith("data:")) report(next.url);
         previous = next;
         removed = false;

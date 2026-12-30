@@ -145,7 +145,10 @@ class WinPageAgent : public content::RenderFrameObserver,
   void RunAtDocumentStart() {
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
     if (!frame || !frame->IsOutermostMainFrame()) return;
-    if (!IsInstalledForCurrentContext() && Scriptable()) Install(true);
+    if (!IsInstalledForCurrentContext() &&
+        (Scriptable() || frame->GetDocument().Url().ProtocolIs("chrome-extension"))) {
+      Install(true);
+    }
   }
 
   void Configure(const std::string& json) override {
@@ -260,9 +263,15 @@ class WinPageAgent : public content::RenderFrameObserver,
     auto alive = weak_factory_.GetWeakPtr();
     static const base::NoDestructor<blink::WebString> links_script(
         blink::WebString::FromUtf8(kLinkScript));
+    static const base::NoDestructor<blink::WebString> extension_script(
+        blink::WebString::FromUtf8(base::StrCat({
+            ardia::kFaviconLinks, "(() => globalThis.ardiaPeekSend('",
+            links::kExtensionIconClear, "'));"})));
+    const bool extension = frame->GetDocument().Url().ProtocolIs("chrome-extension");
     static const base::NoDestructor<blink::WebURL> links_url(GURL("ardia://page-links"));
     std::ignore = frame->ExecuteScriptInIsolatedWorldAndReturnValue(
-        ISOLATED_WORLD_ID_ARDIA_PAGE, blink::WebScriptSource(*links_script, *links_url),
+        ISOLATED_WORLD_ID_ARDIA_PAGE,
+        blink::WebScriptSource(extension ? *extension_script : *links_script, *links_url),
         blink::BackForwardCacheAware::kAllow);
     if (!alive) return;
     v8::Local<v8::Context> context =
@@ -278,6 +287,7 @@ class WinPageAgent : public content::RenderFrameObserver,
              .FromMaybe(false)) {
       return;
     }
+    if (extension) return;
     if (frame->IsOutermostMainFrame()) {
       static const base::NoDestructor<blink::WebString> theme_script(
           blink::WebString::FromUtf8(base::StrCat({

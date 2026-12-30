@@ -1,4 +1,4 @@
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use ::fs::beneath::Folder;
 use base64::Engine as _;
@@ -236,11 +236,70 @@ fn host_pattern(text: &str) -> bool {
     text == "<all_urls>" || text.contains("://")
 }
 
-pub fn new_tab_page(folder: &Path) -> Option<String> {
-    let folder = Folder::open_chosen(folder).ok()?;
+#[derive(Clone)]
+pub(crate) struct TabIcons {
+    folder: PathBuf,
+    manifest_icon: Option<String>,
+}
+
+impl TabIcons {
+    pub(crate) fn load(&self, linked: Option<&str>) -> Option<crate::favicons::IconEntry> {
+        let folder = Folder::open_read_only(&self.folder).ok()?;
+        let read = |relative: &str| {
+            let bytes = folder
+                .read_path_bounded(relative, crate::favicons::MAX_ICON_BYTES)
+                .ok()??;
+            crate::favicons::prepare(&bytes)
+        };
+        if let Some(entry) = linked.and_then(read) {
+            telemetry::counts::count("extension_tab_linked_icons");
+            return Some(entry);
+        }
+        let entry = self.manifest_icon.as_deref().and_then(read);
+        if entry.is_some() {
+            telemetry::counts::count("extension_tab_manifest_icons");
+        } else {
+            telemetry::counts::count("extension_tab_icon_misses");
+        }
+        entry
+    }
+}
+
+pub(crate) fn linked_icon_path(id: &str, icon: &str) -> Option<String> {
+    if icon.len() > crate::favicons::MAX_ICON_URL
+        || state::new_tab_extensions::extension_address_id(icon)? != id
+    {
+        return None;
+    }
+    let path = icon
+        .split(['?', '#'])
+        .next()?
+        .strip_prefix("chrome-extension://")?
+        .strip_prefix(id)?
+        .strip_prefix('/')?;
+    let path = String::from_utf8(ui::primitives::favicon::percent_decode(path)).ok()?;
+    (!path.contains(['\\', '\0']) && path.split('/').all(|part| !matches!(part, "" | "." | "..")))
+        .then_some(path)
+}
+
+pub(crate) fn tab_manifest(path: PathBuf) -> Option<(Option<String>, TabIcons)> {
+    let folder = Folder::open_chosen(&path).ok()?;
     let manifest = load_object(&folder, "manifest.json")?;
     messages(&folder, &manifest).ok()?;
-    state::new_tab_extensions::manifest_new_tab_page(&Value::Object(manifest))
+    let manifest_icon = icon_path(
+        manifest.get("icons"),
+        crate::page_icons::PAGE_ICON_SIZE.into(),
+    )
+    .filter(|path| path.len() <= crate::favicons::MAX_ICON_URL)
+    .and_then(|path| icon_relative(&path));
+    let page = state::new_tab_extensions::manifest_new_tab_page(&Value::Object(manifest));
+    Some((
+        page,
+        TabIcons {
+            folder: path,
+            manifest_icon,
+        },
+    ))
 }
 
 pub fn inspect_unpacked(path: &Path) -> Value {
@@ -403,6 +462,54 @@ mod tests {
             r#"{ "name": "__MSG_extName__", "description": "__MSG_extShortDesc__", "default_locale": "en", "version": "1.60.0" }"#,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn linked_tab_icons_stay_in_their_own_extension_and_obey_the_image_limit() {
+        let id = "abcdefghijklmnopabcdefghijklmnop";
+        let origin = format!("chrome-extension://{id}");
+        let path = |relative: &str| linked_icon_path(id, &format!("{origin}/{relative}"));
+        assert_eq!(
+            path("icons/a%20b.png?q=a#s").as_deref(),
+            Some("icons/a b.png")
+        );
+        for relative in [
+            "../x.png",
+            "%2e%2e/x.png",
+            "a%2F..%2Fx",
+            "%5Csecret",
+            "/absolute",
+            "bad%00",
+        ] {
+            assert_eq!(path(relative), None, "{relative}");
+        }
+        assert!(
+            linked_icon_path(
+                id,
+                "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x.png"
+            )
+            .is_none()
+        );
+        assert!(linked_icon_path(id, "https://example.org/icon.png").is_none());
+        assert!(path(&"x".repeat(crate::favicons::MAX_ICON_URL)).is_none());
+        let dir = crate::test_folders::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("manifest.json"),
+            r#"{"action":{"default_icon":"action.png"}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("action.png"), png_of(16, 16)).unwrap();
+        let (_, icons) = tab_manifest(dir.path().to_owned()).unwrap();
+        assert!(icons.load(None).is_none());
+        let mut large = png_of(32, 32);
+        large.resize(crate::favicons::MAX_ICON_BYTES + 1, 0);
+        std::fs::write(dir.path().join("large.png"), large).unwrap();
+        assert!(icons.load(Some("large.png")).is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("action.png", dir.path().join("alias.png")).unwrap();
+            assert!(icons.load(Some("alias.png")).is_none());
+        }
     }
 
     #[test]

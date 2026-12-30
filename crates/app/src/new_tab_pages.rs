@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use futures::channel::oneshot;
 use serde_json::Value;
 use state::actions::{Action, PageUpdate};
 use state::new_tab_extensions::{
@@ -18,6 +17,7 @@ use state::{ContainerId, ProfileId, SplitId, TabId, WindowId};
 
 use crate::coordinator::{AppCoordinator, HomeDocument, HomeOverNewTab};
 use crate::counted::Token;
+use crate::extension_package::TabIcons;
 
 mod waiters;
 
@@ -99,6 +99,7 @@ struct LateHome {
 #[derive(Default)]
 pub struct NewTabPages {
     book: NewTabExtensions<LateHome>,
+    pub(crate) icons: HashMap<ProfileId, HashMap<String, TabIcons>>,
     override_tabs: HashMap<TabId, String>,
     wait_expiry_due: Option<std::time::Instant>,
     auto_home_cancels: HashMap<TabId, Arc<AtomicBool>>,
@@ -144,6 +145,7 @@ impl NewTabPages {
     }
 
     pub fn forget_profile(&mut self, profile: &ProfileId) -> Vec<TabId> {
+        self.icons.remove(profile);
         self.book
             .forget_profile(profile)
             .into_iter()
@@ -152,6 +154,7 @@ impl NewTabPages {
     }
 
     pub(crate) fn forget_extension_list(&mut self, profile: &ProfileId) {
+        self.icons.remove(profile);
         self.book.forget_list(profile);
     }
 
@@ -189,13 +192,18 @@ fn preferences(profile_dir: &Path) -> Value {
     .unwrap_or(Value::Null)
 }
 
-pub fn new_tab_candidates(reply: &Value, profile_dir: Option<&Path>) -> Vec<NewTabCandidate> {
+struct ExtensionManifests {
+    candidates: Vec<NewTabCandidate>,
+    icons: HashMap<String, TabIcons>,
+}
+
+fn extension_manifests(reply: &Value, profile_dir: Option<&Path>) -> ExtensionManifests {
+    let mut icons = HashMap::new();
     let rows = reply
         .get("extensions")
-        .or(Some(reply))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(reply)
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     let ranks = profile_dir
         .map(|dir| new_tab_override_ranks(&preferences(dir)))
         .unwrap_or_default();
@@ -213,9 +221,15 @@ pub fn new_tab_candidates(reply: &Value, profile_dir: Option<&Path>) -> Vec<NewT
                         store_folder(dir, &id, row.get("version").and_then(Value::as_str))
                     })
                 });
+            let enabled = row.get("enabled").and_then(Value::as_bool) == Some(true);
             let new_tab_page = folder
-                .as_deref()
-                .and_then(crate::extension_package::new_tab_page);
+                .and_then(crate::extension_package::tab_manifest)
+                .and_then(|(page, resources)| {
+                    if enabled && is_extension_id(&id) {
+                        icons.insert(id.clone(), resources);
+                    }
+                    page
+                });
             let new_tab_rank = new_tab_page.as_ref().and_then(|_| ranks.get(&id).copied());
             let name = row
                 .get("name")
@@ -225,7 +239,7 @@ pub fn new_tab_candidates(reply: &Value, profile_dir: Option<&Path>) -> Vec<NewT
             Some((
                 name,
                 NewTabCandidate {
-                    enabled: row.get("enabled").and_then(Value::as_bool) == Some(true),
+                    enabled,
                     id,
                     new_tab_page,
                     new_tab_rank,
@@ -234,28 +248,13 @@ pub fn new_tab_candidates(reply: &Value, profile_dir: Option<&Path>) -> Vec<NewT
         })
         .collect();
     named.sort_by(|a, b| a.0.cmp(&b.0));
-    named.into_iter().map(|(_, candidate)| candidate).collect()
+    let candidates = named.into_iter().map(|(_, candidate)| candidate).collect();
+    ExtensionManifests { candidates, icons }
 }
 
-pub async fn read_new_tab_candidates(
-    reply: Option<Value>,
-    profile_dir: String,
-) -> Option<Vec<NewTabCandidate>> {
-    let reply = reply?;
-    let (found, read) = oneshot::channel();
-    let carried = crate::counted::carried();
-    let spawned = std::thread::Builder::new()
-        .name("new-tab-extensions".into())
-        .spawn(move || {
-            let _counting = carried.enter();
-            let dir = Some(PathBuf::from(profile_dir)).filter(|dir| !dir.as_os_str().is_empty());
-            let _ = found.send(new_tab_candidates(&reply, dir.as_deref()));
-        });
-    if let Err(problem) = spawned {
-        log::warn!("the New Tab extensions weren't read: {problem}");
-        return None;
-    }
-    read.await.ok()
+#[cfg(test)]
+fn new_tab_candidates(reply: &Value, profile_dir: Option<&Path>) -> Vec<NewTabCandidate> {
+    extension_manifests(reply, profile_dir).candidates
 }
 
 pub(crate) fn shows_bare_new_tab(tab: &Tab) -> bool {

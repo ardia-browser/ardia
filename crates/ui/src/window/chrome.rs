@@ -204,6 +204,15 @@ impl<'a> Chrome<'a> {
         let Some(face) = crate::primitives::favicon::pinned_tile_face(tab) else {
             return self.favicon(tab);
         };
+        if let Some(shown) = crate::primitives::favicon::resolve_extension_favicon(
+            &face.favicon,
+            &face.page,
+            face.icon.as_deref(),
+            self.host.as_ref(),
+            &tab.profile_id,
+        ) {
+            return self.classic_dark(shown);
+        }
         if face.icon.is_none() {
             return face.favicon;
         }

@@ -144,6 +144,10 @@ class LinuxPageAgent : public content::RenderFrameObserver,
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
     if (!frame) return;
     const GURL url = frame->GetDocument().Url();
+    if (frame->IsOutermostMainFrame() && url.SchemeIs("chrome-extension")) {
+      Install();
+      return;
+    }
     if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) return;
     if (!frame->IsOutermostMainFrame()) {
       LinuxPageAgent* top_agent = LocalTopAgent(frame);
@@ -327,6 +331,7 @@ class LinuxPageAgent : public content::RenderFrameObserver,
     const bool ran = frame->CallFunctionEvenIfScriptDisabled(install.As<v8::Function>(), v8::Undefined(isolate), 1, &post)
                          .ToLocal(&receive);
     if (!alive || !ran || !receive->IsFunction() ||
+        frame->GetDocument().Url().ProtocolIs("chrome-extension") ||
         frame->GetScriptContextFromWorldId(isolate, ISOLATED_WORLD_ID_ARDIA_PAGE) != context) {
       return;
     }

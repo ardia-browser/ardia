@@ -290,6 +290,44 @@ fn a_loaded_top_app_follows_badge_swaps_and_an_explicit_clear(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_pinned_extension_uses_its_link_then_its_manifest_even_on_a_redirect(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let id = "abcdefghijklmnopabcdefghijklmnop";
+    let page = format!("chrome-extension://{id}/newtab.html");
+    let link = format!("chrome-extension://{id}/linked.png");
+    let linked = flat_icon([30, 160, 90]);
+    let manifest = flat_icon([243, 100, 20]);
+    browser.host.set_favicon_image(id, manifest.clone());
+    browser.host.set_favicon_image(&link, linked.clone());
+    browser.host.set_page_favicon(&page, linked.clone());
+    let tile = browser.new_tab(cx, &page);
+    pin_tile(&browser, cx, &tile);
+    browser.activate_tab(cx, &tile);
+    icon_arrives(&browser, cx, &tile, &link);
+    assert_eq!(selected_tile_face(&browser, cx), Favicon::Image(linked));
+    let navigation = browser
+        .state()
+        .tab(tile.as_str())
+        .unwrap()
+        .page
+        .navigation_seq();
+    browser.update_page(
+        cx,
+        &tile,
+        PageUpdate {
+            favicon: Some(None),
+            favicon_navigation: navigation,
+            ..Default::default()
+        },
+    );
+    let fallback = Favicon::Image(manifest);
+    assert_eq!(selected_tile_face(&browser, cx), fallback);
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    assert_eq!(selected_tile_face(&browser, cx), fallback);
+}
+
+#[gpui::test]
 fn a_cleared_top_app_keeps_its_home_mark_during_sign_in(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let badge = flat_icon([217, 48, 37]);

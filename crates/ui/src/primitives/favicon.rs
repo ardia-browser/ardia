@@ -37,6 +37,7 @@ pub use encoded::{
 };
 mod page_icon;
 use page_icon::page_icon;
+pub(crate) use page_icon::resolve_extension_favicon;
 pub use page_icon::{
     PageKind, SiteIcons, resolve_history_favicon, resolve_listed_favicon, resolve_tab_favicon,
 };
@@ -1308,6 +1309,31 @@ mod tests {
             resolve_page_favicon(bare, page, host.as_ref(), &profile),
             Favicon::Image(stored)
         );
+    }
+
+    #[test]
+    fn a_cleared_tab_never_restores_an_old_icon_from_page_history() {
+        let host = crate::mock::MockUiHost::fresh();
+        for page in [
+            "https://example.com/",
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/newtab.html",
+        ] {
+            let mut tab = state::tabs::Tab::new(
+                state::TabId::from("cleared-tab"),
+                state::WindowId::from("window"),
+                ProfileId::default_profile(),
+                page,
+                0,
+            );
+            tab.live.favicon_navigation = tab.page.navigation_seq();
+            assert!(tab.favicon_cleared());
+            host.set_page_favicon(page, decode_data_uri(DOT).unwrap());
+            let plain = tab_favicon_of(&tab);
+            assert_eq!(
+                resolve_listed_favicon(&tab, plain.clone(), host.as_ref()),
+                plain
+            );
+        }
     }
 
     #[test]

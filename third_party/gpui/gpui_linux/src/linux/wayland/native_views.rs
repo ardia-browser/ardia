@@ -468,7 +468,7 @@ struct AttachedView {
     generation: u64,
     key: usize,
     unplaced: bool,
-    attach_reported: bool,
+    reported_catchers: Option<Vec<[f32; 4]>>,
     subsurface: Option<wl_subsurface::WlSubsurface>,
     surface: wl_surface::WlSurface,
     placement: Option<NativeViewFrame>,
@@ -478,6 +478,38 @@ struct AttachedView {
     niri_watch: Option<NiriPageWatch>,
     resize: ResizeWait,
     positioned_by_next_parent_commit: bool,
+}
+
+impl AttachedView {
+    fn changed_click_catchers(&mut self, bounds: &[Bounds<gpui::Pixels>]) -> Option<Vec<[f32; 4]>> {
+        let visible = self
+            .placement
+            .map(|page| page.visible.map(|n| gpui::px(n as f32)));
+        let local = bounds.iter().filter_map(|bounds| {
+            let visible = visible?;
+            let area = bounds.intersect(&visible);
+            if area.is_empty() {
+                return None;
+            }
+            let offset = area.origin - visible.origin;
+            Some([
+                offset.x.into(),
+                offset.y.into(),
+                area.size.width.into(),
+                area.size.height.into(),
+            ])
+        });
+        if self
+            .reported_catchers
+            .as_ref()
+            .is_some_and(|old| old.iter().copied().eq(local.clone()))
+        {
+            return None;
+        }
+        let catchers: Vec<_> = local.collect();
+        self.reported_catchers = Some(catchers.clone());
+        Some(catchers)
+    }
 }
 
 pub(crate) const RESIZE_WAIT_CAP: std::time::Duration = std::time::Duration::from_millis(100);
@@ -648,6 +680,7 @@ pub(crate) struct WaylandNativeViews {
     backdrop: RefCell<Option<Backdrop>>,
     input_stop: RefCell<Option<InputStop>>,
     views: RefCell<Vec<AttachedView>>,
+    click_catchers: RefCell<Vec<Bounds<gpui::Pixels>>>,
     stacked: RefCell<Vec<NativeViewId>>,
     pointer_locked: Cell<Option<NativeViewId>>,
     pointer_lock_changed: RefCell<Option<PointerLockChanged>>,
@@ -697,6 +730,7 @@ impl WaylandNativeViews {
             backdrop: RefCell::default(),
             input_stop: RefCell::default(),
             views: RefCell::default(),
+            click_catchers: RefCell::default(),
             stacked: RefCell::default(),
             pointer_locked: Cell::new(None),
             pointer_lock_changed: RefCell::new(None),
@@ -900,7 +934,7 @@ impl WaylandNativeViews {
             generation,
             key,
             unplaced: true,
-            attach_reported: false,
+            reported_catchers: None,
             subsurface: None,
             surface,
             placement: None,
@@ -977,14 +1011,14 @@ impl WaylandNativeViews {
         if removed.resize.held.is_some() {
             self.report_page_committed();
         }
-        if removed.attach_reported
+        if removed.reported_catchers.is_some()
             && let Some(host) = &self.host
         {
-            host.native_view_attached(
+            host.native_view_attachment(
                 self.window_handle(),
                 removed.key as u64,
                 removed.generation,
-                false,
+                None,
             );
         }
         self.connection.flush().log_err();
@@ -1541,6 +1575,15 @@ impl WaylandNativeViews {
         self.parent_geometry_pending.set(true);
     }
 
+    pub(crate) fn set_click_catchers(&self, steps: &[gpui::NativeViewInputStep]) {
+        let mut catchers = self.click_catchers.borrow_mut();
+        catchers.clear();
+        catchers.extend(steps.iter().filter_map(|step| match step {
+            gpui::NativeViewInputStep::ScrollThrough(bounds) => Some(*bounds),
+            _ => None,
+        }));
+    }
+
     pub(crate) fn after_commit(&self) {
         self.parent_geometry_pending.set(false);
         if let Ok(mut views) = self.views.try_borrow_mut() {
@@ -1559,21 +1602,22 @@ impl WaylandNativeViews {
         let Some(host) = &self.host else {
             return;
         };
-        let unreported: Vec<(u64, u64)> = {
+        let unreported: Vec<_> = {
+            let catchers = self.click_catchers.borrow();
             let Ok(mut views) = self.views.try_borrow_mut() else {
                 return;
             };
             views
                 .iter_mut()
-                .filter(|attached| !attached.attach_reported && !attached.unplaced)
-                .map(|attached| {
-                    attached.attach_reported = true;
-                    (attached.key as u64, attached.generation)
+                .filter(|attached| !attached.unplaced)
+                .filter_map(|attached| {
+                    let catchers = attached.changed_click_catchers(&catchers)?;
+                    Some((attached.key as u64, attached.generation, catchers))
                 })
                 .collect()
         };
-        for (view, generation) in unreported {
-            host.native_view_attached(self.window_handle(), view, generation, true);
+        for (view, generation, catchers) in unreported {
+            host.native_view_attachment(self.window_handle(), view, generation, Some(&catchers));
         }
     }
 
@@ -2422,6 +2466,8 @@ mod tests {
         );
     }
 
+    type ClickCatchers = (u64, Option<Vec<[f32; 4]>>);
+
     #[derive(Default)]
     struct RecordingHost {
         tasks: RefCell<Vec<Box<dyn FnOnce()>>>,
@@ -2429,6 +2475,7 @@ mod tests {
         shown_now: RefCell<Vec<bool>>,
         cuts: RefCell<Option<wl_surface::WlSurface>>,
         gone: RefCell<Vec<u64>>,
+        catchers: RefCell<Vec<ClickCatchers>>,
     }
 
     impl HostLoop for RecordingHost {
@@ -2454,6 +2501,18 @@ mod tests {
         }
 
         fn request_quit(&self) {}
+
+        fn native_view_attachment(
+            &self,
+            _window: u64,
+            view: u64,
+            _generation: u64,
+            click_catchers: Option<&[[f32; 4]]>,
+        ) {
+            self.catchers
+                .borrow_mut()
+                .push((view, click_catchers.map(<[_]>::to_vec)));
+        }
 
         fn place_native_view(
             &self,
@@ -2496,7 +2555,7 @@ mod tests {
             generation: 1,
             key: 77,
             unplaced: true,
-            attach_reported: false,
+            reported_catchers: None,
             subsurface: None,
             surface: inert(),
             placement: None,
@@ -3525,6 +3584,41 @@ mod tests {
         assert!(requests_sent(&mut window.server).is_empty());
         assert_eq!(window.views.frame_shown(id), Some(false));
         assert!(host.tasks.borrow().is_empty());
+    }
+
+    #[test]
+    fn click_catchers_follow_the_committed_surface_even_without_a_resize() {
+        use gpui::NativeViewInputStep::{ScrollThrough, ToWindow};
+        let host = Rc::new(RecordingHost::default());
+        let (views, id, _server) = views_with_one_page(host.clone());
+        let bounds = rect(10, 20, 80, 40).map(|n| gpui::px(n as f32));
+        let frame = rect(0, 0, 800, 600);
+        for x in [0, 25, 90] {
+            for open in [false, true, true, false] {
+                let visible = rect(x, 5, 800 - x, 595);
+                views.place_pages(vec![(id, page(frame, visible), Hsla::default())]);
+                let step = if open {
+                    ScrollThrough(bounds)
+                } else {
+                    ToWindow(bounds)
+                };
+                views.set_click_catchers(&[step]);
+                let before = host.catchers.borrow().len();
+                views.after_commit();
+                let expected = if open && x < 90 {
+                    vec![[(10 - x).max(0) as f32, 15., (90 - x.max(10)) as f32, 40.]]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(host.catchers.borrow().last(), Some(&(77, Some(expected))));
+                let after = host.catchers.borrow().len();
+                assert!(after <= before + 1);
+                views.after_commit();
+                assert_eq!(host.catchers.borrow().len(), after);
+            }
+        }
+        views.detach(id);
+        assert_eq!(host.catchers.borrow().last(), Some(&(77, None)));
     }
 
     #[test]

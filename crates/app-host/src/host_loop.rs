@@ -581,14 +581,21 @@ impl HostLoop for TableLoop {
         native_notices::settle_for_drawing(|| self.watch_for_due_notices());
     }
 
-    fn native_view_attached(&self, window: u64, view: u64, generation: u64, attached: bool) {
+    fn native_view_attachment(
+        &self,
+        window: u64,
+        view: u64,
+        generation: u64,
+        click_catchers: Option<&[[f32; 4]]>,
+    ) {
         if window == 0 || view == 0 || self.wayland_display.is_none() {
             return;
         }
         let args = json!({
             "view": view.to_string(),
             "generation": generation.to_string(),
-            "attached": attached,
+            "attached": click_catchers.is_some(),
+            "clickCatchers": click_catchers,
         });
         self.call_host("page.attached", &args.to_string(), window, ignore_reply);
     }

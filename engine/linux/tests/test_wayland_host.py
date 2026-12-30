@@ -44,7 +44,7 @@ def patched_function(patch_text, path, signature):
     sections = file_sections(patch_text)
     assert path in sections, f'{path} is not in the patch'
     patched = '\n'.join(line[1:] for line in sections[path] if line[:1] in (' ', '+'))
-    body = patched[patched.index(signature):]
+    body = patched[patched.index(signature):] + '\n'
     return body[:body.index('\n}\n') + 2]
 
 
@@ -77,6 +77,23 @@ class WaylandHostTests(unittest.TestCase):
         for verb in ('keyboard.claim', 'wayland.watchPages', 'wayland.dragTab', 'wayland.cancelTabDrag',
                      'page.place', 'page.attached', 'keyboard.native'):
             self.assertIn(f'verb == "{verb}"', host, verb)
+
+    def test_only_uncovered_presses_and_their_releases_reach_the_page(self):
+        patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()
+        button = patched_function(patch, 'ui/ozone/platform/wayland/host/wayland_pointer.cc',
+                                  '  EventType type = state == WL_POINTER_BUTTON_STATE_PRESSED')
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        self.assertIn('"clickCatchers": click_catchers', (REPO / 'crates/app-host/src/host_loop.rs').read_text())
+        self.assertIn('PageHoleCutsOf(args.FindList("clickCatchers"))', inline_body(host, 'void NoteAppAttachedPage('))
+        self.assertIn('hooks.catches_click = &LinuxAppHost::CatchesWaylandClick;', host)
+        self.assertIn('g_ardia_wayland_page_catches_click = hooks.catches_click;', (LINUX / 'ac_linux_wayland_host.cc').read_text())
+        catches = inline_body(host, 'static bool CatchesWaylandClick(') + '\n  }'
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, 'pointer_button.inc').write_text(button)
+            pathlib.Path(directory, 'catches_click.inc').write_text(catches)
+            output = compile_and_run(self, 'wayland-page-click', [ROOT / 'tests/fixtures/wayland_page_click.cc'],
+                                     extra_includes=[directory])
+        self.assertEqual(output, 'ok\n')
 
     def test_internal_tab_drags_use_the_shared_device_and_keep_selection_separate(self):
         patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()

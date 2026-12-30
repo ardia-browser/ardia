@@ -171,7 +171,9 @@ impl Shell {
             Some((handle, prompt, drawn)) => {
                 let asking = question.quitting.then(|| self.quit_asks_in(shown));
                 cx.spawn(async move |cx| {
-                    let choice = match select(withdrawn, prompt).await {
+                    let settled = select(withdrawn, prompt).await;
+                    let _counting = carried.enter();
+                    let choice = match settled {
                         Either::Left(_) => {
                             if let Some(drawn) = drawn {
                                 let _ = handle
@@ -185,7 +187,6 @@ impl Shell {
                         Either::Right((Err(_), _)) => DownloadsChoice::unchosen(false),
                     };
                     drop(asking);
-                    let _counting = carried.enter();
                     answer(choice)
                 })
                 .detach()

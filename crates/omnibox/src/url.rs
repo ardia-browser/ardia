@@ -515,7 +515,7 @@ pub fn encode_uri_component(text: &str) -> String {
 
 pub fn search_url_for(template: &str, query: &str) -> String {
     let q = encode_uri_component(query.trim());
-    crate::engines::declare_utf8_to_google(if template.contains("%s") {
+    crate::engines::declare_utf8(if template.contains("%s") {
         template.replace("%s", &q)
     } else {
         format!("{template}{q}")

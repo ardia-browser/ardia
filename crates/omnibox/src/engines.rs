@@ -248,19 +248,33 @@ pub fn is_google_host(host: &str) -> bool {
     }
 }
 
-pub fn declare_utf8_to_google(mut address: String) -> String {
+fn encoding_parameter(host: &str) -> Option<&'static str> {
+    if is_google_host(host) {
+        Some("ie")
+    } else if host == "search.yahoo.co.jp"
+        || host == "search.yahoo.com"
+        || host.ends_with(".search.yahoo.com")
+    {
+        Some("ei")
+    } else {
+        None
+    }
+}
+
+pub fn declare_utf8(mut address: String) -> String {
     let sent = address.trim_end().split('#').next().unwrap_or_default();
     let end = sent.len();
-    let web_search = url::Url::parse(sent).is_ok_and(|url| {
-        url.host_str().is_some_and(is_google_host)
-            && url.path().eq_ignore_ascii_case("/search")
+    let undeclared = url::Url::parse(sent).ok().and_then(|url| {
+        let parameter = url.host_str().and_then(encoding_parameter)?;
+        let web_search = url.path().eq_ignore_ascii_case("/search")
             && url.query().is_some()
             && !url
                 .query_pairs()
-                .any(|(name, _)| name.eq_ignore_ascii_case("ie"))
+                .any(|(name, _)| name.eq_ignore_ascii_case(parameter));
+        web_search.then_some(parameter)
     });
-    if web_search {
-        address.insert_str(end, "&ie=UTF-8");
+    if let Some(parameter) = undeclared {
+        address.insert_str(end, &format!("&{parameter}=UTF-8"));
     }
     address
 }

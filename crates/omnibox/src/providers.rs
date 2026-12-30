@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::engines::declare_utf8_to_google;
+use super::engines::declare_utf8;
 use super::suggest::{CommandAction, Suggestion, match_actions, page_key};
 use super::url::{encode_uri_component, host_of};
 
@@ -591,7 +591,7 @@ pub fn fill_provider_template(template: &str, query: &str) -> Option<String> {
     if q.is_empty() {
         return None;
     }
-    provider_url(Some(&declare_utf8_to_google(
+    provider_url(Some(&declare_utf8(
         template.replace(QUERY_SLOT, &encode_uri_component(q)),
     )))
 }

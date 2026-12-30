@@ -85,6 +85,20 @@ fn a_google_address_with_a_port_says_its_words_are_utf8() {
 }
 
 #[test]
+fn a_yahoo_search_says_its_words_are_utf8() {
+    let yahoo = engine_by_id(&built_in_engines(), "yahoo");
+    let expected = format!("https://search.yahoo.com/search?p={SENT}&ei=UTF-8");
+    assert_eq!(return_in_the_command_bar(&yahoo), expected);
+    let japan = Bangs::bundled()
+        .find(&format!("{TYPED} !yj"))
+        .expect("the Yahoo Japan bang");
+    assert_eq!(
+        japan.url,
+        format!("https://search.yahoo.co.jp/search?p={SENT}&ei=UTF-8")
+    );
+}
+
+#[test]
 fn a_google_provider_row_says_its_words_are_utf8() {
     let rows = parse_provider_reply(
         &serde_json::json!(["NLP", [TYPED]]),
@@ -120,10 +134,13 @@ fn every_built_in_google_search_says_its_words_are_utf8() {
 }
 
 #[test]
-fn a_search_that_names_its_encoding_or_is_not_googles_stays_as_written() {
+fn a_search_that_names_its_encoding_or_needs_none_stays_as_written() {
     for template in [
         "https://www.google.com/search?ie=UTF-8&q=%s",
         "https://www.google.com/search?q=%s&IE=utf-8",
+        "https://search.yahoo.com/search?ei=UTF-8&p=%s",
+        "https://images.search.yahoo.com/search/images?p=%s",
+        "https://notsearch.yahoo.com/search?p=%s",
         "https://www.google.com/maps/search/%s",
         "https://www.bing.com/search?q=%s",
         "https://google.example.com/search?q=%s",

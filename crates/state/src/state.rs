@@ -62,6 +62,7 @@ pub struct BrowserState {
     pub closed: Arc<ClosedLists>,
     pub settings: Arc<Settings>,
     pub settings_meta: Arc<SettingsMeta>,
+    pub settings_edits: crate::settings::SettingsEdits,
     pub last_profile_id: Option<ProfileId>,
     pub downloads: Arc<DownloadList>,
     pub history: Arc<HistoryMap>,
@@ -221,7 +222,15 @@ impl BrowserState {
         Self::hydrate(data, now).0
     }
 
-    pub fn hydrate(mut data: SessionData, now: Millis) -> (BrowserState, usize) {
+    pub fn hydrate(data: SessionData, now: Millis) -> (BrowserState, usize) {
+        Self::hydrate_for_launch(data, now, false)
+    }
+
+    pub(crate) fn hydrate_for_launch(
+        mut data: SessionData,
+        now: Millis,
+        leave_tabs_unloaded: bool,
+    ) -> (BrowserState, usize) {
         let mut discarded = relisted::relist(&mut data, now);
         let mut profiles: ProfileMap = data
             .profiles
@@ -415,7 +424,7 @@ impl BrowserState {
             OnLaunch::KeepWindowsAndTabs | OnLaunch::KeepTabsUnloaded => state,
             OnLaunch::StartFresh => state.closed_for_launch(now),
         };
-        let mut state = state.settled_at_load(now);
+        let mut state = state.settled_at_load(now, leave_tabs_unloaded);
         crate::closed::settle_closed_tabs(&mut state, &saved);
         (state, discarded)
     }

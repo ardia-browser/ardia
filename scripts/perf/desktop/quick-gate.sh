@@ -5,8 +5,6 @@
 #   scripts/perf/desktop/quick-gate.sh <candidate: Ardia.app, .dmg or .zip> [options]
 #     --previous <version>   the control nightly (default: the newest published nightly that isn't the candidate)
 #     --control <app>        use this app as the control instead of downloading one
-#     --out <dir>            work folder (default: $HOME/ardia-scratch/qg-<candidate version, -nightly. as n>); its
-#                            deepest control socket path must fit macOS's 103-byte Unix socket limit
 #     --port <n>             DevTools port for the instances (default 9387)
 #
 # Rows: launch → window shown with its content, tab switch → shown, idle wakeups/s at 1 tab (browser process),
@@ -23,7 +21,12 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(git -C "$here" rev-parse --show-toplevel)"
-usage() { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-64}"; }
+usage() {
+  sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'
+  printf '\n%s\n' '--out <dir> sets the work folder. The default is $HOME/ardia-scratch/qg-<version> with -nightly. shortened to n.'
+  echo "If the socket path exceeds Ardia's limit, the default drops -0. from the folder name."
+  exit "${1:-64}"
+}
 candidate="" previous="" control="" out="" port=9387
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -74,14 +77,8 @@ unpack() {
 version=""
 [[ "$candidate" == *.app ]] && [ -d "$candidate" ] && version="$(info "$candidate" CFBundleShortVersionString || true)"
 work_name="${version:-$(basename "$candidate" | sed -E 's/\.(app|dmg|zip)$//; s/^[Aa][Rr][Dd][Ii][Aa]-//')}"
-out="${out:-$HOME/ardia-scratch/qg-${work_name//-nightly./n}}"
-[[ "$out" = /* ]] || out="$PWD/$out"
-mkdir -p "$out" || code=64 die "couldn't create --out $out"
-out="$(cd -P "$out" && printf '%s/' "$PWD")" || code=64 die "couldn't resolve --out"
-out="${out%/}"
-deepest_socket="$out/round2/candidate/data/launch-9/ArdiaControl.sock"
-[ "$(printf %s "$deepest_socket" | LC_ALL=C wc -c)" -le 103 ] ||
-  code=64 die "--out $out is too deep: $deepest_socket would pass macOS's 103-byte Unix socket path limit, so the bench could never reach the app; pass a shorter --out"
+source "$here/gate-output.sh" || exit 64
+gate_output qg "${work_name//-nightly./n}" "round2/candidate/data/launch-9/ArdiaControl.sock"
 sweep_refusal="$(node --input-type=module -e 'const { pathToFileURL } = await import("node:url"); const { markerProblem } = await import(pathToFileURL(process.argv[2])); process.stdout.write(markerProblem(process.argv[1]) ?? "")' "$out" "$here/bench-sweep.mjs")" ||
   code=64 die "couldn't check --out $out against bench-sweep.mjs"
 [ -z "$sweep_refusal" ] ||

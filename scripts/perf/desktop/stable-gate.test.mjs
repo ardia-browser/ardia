@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GATE_ROWS } from "./gate-verdict.mjs";
-import { GPUI_PHASES } from "./driver.mjs";
+import { GPUI_PHASES, SOCKET, socketPathLimit } from "./driver.mjs";
 import { findPreviousStable, githubPages, PAGE_SIZE, previousStable } from "./stable-gate-previous.mjs";
 import "../../lib/scratch-git.mjs";
 
@@ -63,6 +63,7 @@ function withGate({ candidate = ["0.2.51", true], control = ["0.2.50", false], a
     const script = join(repo, "scripts/perf/desktop/stable-gate.sh");
     mkdirSync(dirname(script), { recursive: true });
     copyFileSync(join(here, "stable-gate.sh"), script);
+    copyFileSync(join(here, "gate-output.sh"), join(dirname(script), "gate-output.sh"));
     copyFileSync(join(here, "stable-gate-previous.mjs"), join(dirname(script), "stable-gate-previous.mjs"));
     executable(join(repo, "scripts/dev/agent/unregister-builds"), "#!/bin/sh\nexit 0\n");
     executable(join(repo, "scripts/dev/agent/locked"), `#!/bin/sh\nprintf '%s\\n' "$*" > "${join(scratch, "locked.args")}"\nexit 75\n`);
@@ -191,10 +192,17 @@ test("the rounds run the full launch, session and windows phases, interleaved, a
   });
 });
 
-test("an --out too deep for the control socket is refused before anything is prepared", macOnly, () => {
-  withGate({ args: (c) => [c.candidate, "--control", c.control, "--control-bundle", c.bundle, "--out", join(c.scratch, "x".repeat(60))] }, ({ run, calls, log }) => {
+test("the stable gate rejects a socket one byte over Ardia's limit before preparing", { skip: process.platform === "win32" }, () => {
+  const limit = socketPathLimit("darwin");
+  const args = (c) => {
+    const suffix = "round2/candidate/data/session-9";
+    const bytes = Buffer.byteLength(join(realpathSync(c.scratch), "é", suffix, SOCKET));
+    const out = join(c.scratch, "é" + "x".repeat(limit + 1 - bytes));
+    return [c.candidate, "--control", c.control, "--out", out];
+  };
+  withGate({ args }, ({ run, calls, log }) => {
     assert.equal(run.status, 64, log);
-    assert.match(run.stderr, /too deep: .*round2\/candidate\/data\/session-9\/ArdiaControl\.sock/);
+    assert.ok(run.stderr.includes(`session-9/${SOCKET} would pass Ardia's ${limit}-byte Unix socket path limit`), log);
     assert.deepEqual(calls, []);
   });
 });
@@ -272,6 +280,7 @@ test("INT or TERM from the lock stops the running bench's whole group, sweeps it
       const script = join(repo, "scripts/perf/desktop/stable-gate.sh");
       mkdirSync(dirname(script), { recursive: true });
       copyFileSync(join(here, "stable-gate.sh"), script);
+      copyFileSync(join(here, "gate-output.sh"), join(dirname(script), "gate-output.sh"));
       copyFileSync(join(here, "stable-gate-previous.mjs"), join(dirname(script), "stable-gate-previous.mjs"));
       executable(join(repo, "scripts/dev/agent/unregister-builds"), "#!/bin/sh\nexit 0\n");
       execFileSync("git", ["init", "-q", repo]);

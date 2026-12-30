@@ -126,6 +126,7 @@ function withGate({ version = "0.2.51-nightly.2", archive = null, args = () => [
     const script = join(repo, "scripts/perf/desktop/quick-gate.sh");
     mkdirSync(dirname(script), { recursive: true });
     copyFileSync(join(here, "quick-gate.sh"), script);
+    copyFileSync(join(here, "gate-output.sh"), join(dirname(script), "gate-output.sh"));
     copySweep(repo);
     executable(join(repo, "scripts/dev/agent/unregister-builds"), "#!/bin/sh\nexit 0\n");
     execFileSync("git", ["init", "-q", repo]);
@@ -165,6 +166,24 @@ function assertSocketsFit(out, label) {
   }
 }
 
+test("the gate shortens only a default name whose socket would exceed Ardia's limit", { skip: process.platform === "win32" }, () => {
+  const scratch = mkdtempSync("/tmp/qg-");
+  try {
+    const suffix = "round2/candidate/data/launch-9/ArdiaControl.sock";
+    const version = "0.2.51n12";
+    const bytes = Buffer.byteLength(join(realpathSync(scratch), "u", "ardia-scratch", `qg-${version}`, suffix));
+    for (const extra of [0, 1, 3]) {
+      const home = join(scratch, "u".repeat(MAC_SOCKET_LIMIT - bytes + 1 + extra));
+      const script = 'source "$1"; die() { exit 64; }; out=""; gate_output qg "$2" "$3"; printf %s "$out"';
+      const out = execFileSync("bash", ["-c", script, "bash", join(here, "gate-output.sh"), version, suffix], { env: { ...process.env, HOME: home }, encoding: "utf8" });
+      assert.equal(out, join(realpathSync(home), "ardia-scratch", extra ? "qg2.51n12" : "qg-0.2.51n12"));
+      assertSocketsFit(out, version);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("the default --out keeps every control socket the quick gate binds inside the Unix socket path limit on a typical macOS home", macOnly, () => {
   for (const version of ["0.2.51-nightly.2", "0.2.51-nightly.12", "0.2.51"]) {
     withGate({ version }, ({ run, prep, log }) => {
@@ -177,7 +196,7 @@ test("the default --out keeps every control socket the quick gate binds inside t
 });
 
 test("a release .zip or .dmg names the default --out from its file name, without the Ardia- prefix, and still fits the socket limit", macOnly, () => {
-  for (const [archive, name] of [["Ardia-0.2.51-nightly.2.zip", "qg-0.2.51n2"], ["ardia-0.2.51-nightly.12.zip", "qg-0.2.51n12"]]) {
+  for (const [archive, name] of [["Ardia-0.2.51-nightly.2.zip", "qg2.51n2"], ["ardia-0.2.51-nightly.12.zip", "qg2.51n12"]]) {
     withGate({ archive }, ({ run, prep, log }) => {
       assert.equal(run.status, 12, `${archive}: ${log}`);
       assert.ok(prep, `${archive}: the prepare never started: ${log}`);
@@ -188,7 +207,7 @@ test("a release .zip or .dmg names the default --out from its file name, without
   withGate({ archive: "Ardia-0.2.51-nightly.2.dmg" }, ({ run, scratchOuts, log }) => {
     assert.equal(run.status, 10, log);
     assert.match(run.stderr, /couldn't mount/);
-    assert.deepEqual(scratchOuts, ["qg-0.2.51n2"]);
+    assert.deepEqual(scratchOuts, ["qg2.51n2"]);
   });
 });
 
@@ -212,10 +231,17 @@ test("an --out bench-sweep.mjs refuses to sweep (home, a shared temporary folder
   }
 });
 
-test("an --out too deep for the control socket is refused before anything is prepared", macOnly, () => {
-  withGate({ args: ({ scratch }) => ["--out", join(scratch, "x".repeat(MAC_SOCKET_LIMIT - 40))] }, ({ run, prep, log }) => {
+test("the quick gate rejects a socket one byte over Ardia's limit before preparing", { skip: process.platform === "win32" }, () => {
+  const limit = socketPathLimit("darwin");
+  const args = (c) => {
+    const suffix = "round2/candidate/data/launch-9";
+    const bytes = Buffer.byteLength(join(realpathSync(c.scratch), "é", suffix, SOCKET));
+    const out = join(c.scratch, "é" + "x".repeat(limit + 1 - bytes));
+    return ["--out", out];
+  };
+  withGate({ args }, ({ run, prep, log }) => {
     assert.equal(run.status, 64, log);
-    assert.match(run.stderr, /too deep: .*ArdiaControl\.sock would pass macOS's 103-byte Unix socket path limit/);
+    assert.ok(run.stderr.includes(`launch-9/${SOCKET} would pass Ardia's ${limit}-byte Unix socket path limit`), log);
     assert.equal(prep, null);
   });
 });
@@ -303,6 +329,7 @@ async function withCancellableGate({ prefix, underLock = false, realSweep = fals
     const script = join(repo, "scripts/perf/desktop/quick-gate.sh");
     mkdirSync(dirname(script), { recursive: true });
     copyFileSync(join(here, "quick-gate.sh"), script);
+    copyFileSync(join(here, "gate-output.sh"), join(dirname(script), "gate-output.sh"));
     executable(join(repo, "scripts/dev/agent/unregister-builds"), "#!/bin/sh\nexit 0\n");
     const locked = join(repo, "scripts/dev/agent/locked");
     if (underLock) executable(locked, readFileSync(join(here, "../../dev/agent/locked"), "utf8"));

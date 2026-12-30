@@ -79,6 +79,66 @@ for (const [signal, code, message] of [["SIGINT", 130, "interrupted"], ["SIGTERM
   });
 }
 
+for (const owner of [123, 456, null]) {
+  test(`native-bench interrupted during PID discovery quits only its own browser (late listener: ${owner})`, () => {
+    const root = testFolder("bench-discovery-");
+    const app = join(root, "Fake.app");
+    mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+    mkdirSync(join(app, "Contents/Resources"));
+    writeFileSync(join(app, "Contents/MacOS/Fake"), "");
+    writeFileSync(join(app, "Contents/Resources/main.jsbundle"), "");
+    writeFileSync(join(app, "Contents/Info.plist"), "");
+    const setup = `
+      import commands from "node:child_process";
+      import { realpathSync } from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      import timers from "node:timers/promises";
+      const app = realpathSync(${JSON.stringify(app)});
+      let now = 0, probes = 0, running = false;
+      Date.now = () => now;
+      timers.setTimeout = async (ms, value, options) => {
+        options?.signal?.throwIfAborted();
+        now += ms;
+      };
+      process.kill = (pid, signal) => {
+        if (signal !== 0) console.log("kill", pid, signal);
+        return true;
+      };
+      commands.execFileSync = command => {
+        if (command === "defaults" || command === "plutil") return "Fake";
+        if (command === "open") running = true;
+        else if (!["clang", "swiftc", "codesign"].includes(command)) throw new Error(command);
+      };
+      commands.spawnSync = (command, args) => {
+        if (command === "codesign") return { stdout: "<key>com.apple.security.cs.allow-dyld-environment-variables</key>" };
+        if (command === "pgrep") {
+          if (!running) return { status: 1 };
+          if (!probes++) {
+            queueMicrotask(() => process.emit("SIGTERM"));
+            return { status: 1 };
+          }
+          return { status: 0, stdout: "123" };
+        }
+        if (command === "lsof") {
+          if (process.exitCode === 143) console.log("exit scheduled before cleanup");
+          return { stdout: now < 6000 ? "" : "${owner ?? ""}" };
+        }
+        if (command === "ps") return { stdout: running ? "123 1 Wed Dec 30 09:00:00 2026 " + app + "/Contents/MacOS/Fake" : "" };
+        if (command.endsWith("acperf")) {
+          console.log(...args);
+          if (args[0] === "quit") running = false;
+          return { status: 0, stdout: "" };
+        }
+        throw new Error(command);
+      };
+      syncBuiltinESMExports();`;
+    const args = ["--app", app, "--out", root, "--label", "test", "--prepared", "--only", "prepare", "--template-max-age", "0", "--page-port", "0"];
+    const result = run("native-bench", args, 143, setup);
+    assert.match(result.stderr, /terminated: quitting the instance/);
+    assert.equal(result.stdout, owner === 123 ? "quit 123\n" : "", result.stderr);
+  });
+}
+
 test("PGO forwards a stop to its Speedometer child and keeps 130 when it fails", () => {
   const root = testFolder("pgo-signal-");
   const app = join(root, "Fake.app");

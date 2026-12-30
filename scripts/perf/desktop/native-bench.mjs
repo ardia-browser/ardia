@@ -560,9 +560,24 @@ class Instance {
     if (!this.pid || !this.confirmed) return;
     for (const p of launchedTree(this.pid, realpathSync(this.app))) this.tracked.set(p.pid, p);
   }
-  async confirmOwnBrowser(timeoutMs = 30_000) {
-    let owner = null;
-    for (const end = Date.now() + timeoutMs; !owner && Date.now() < end; ) (owner = listenerPid(this.port)) || (await sleep(100));
+  async discoverPid(main) {
+    for (let i = 0; i < 400 && !this.pid; i++) {
+      const r = spawnSync("pgrep", ["-f", main], { encoding: "utf8" });
+      if (r.status === 0) this.pid = +r.stdout.trim().split("\n")[0];
+      else await delay(5);
+    }
+  }
+  async browserOwner(wait) {
+    const end = Date.now() + 30_000;
+    let owner = listenerPid(this.port);
+    while (!owner && this.alive() && Date.now() < end) {
+      await wait(100);
+      owner = listenerPid(this.port);
+    }
+    return owner;
+  }
+  async confirmOwnBrowser() {
+    const owner = await this.browserOwner(sleep);
     if (owner !== this.pid) throw new Error(`pid ${this.pid} isn't this instance's browser: port ${this.port} is held by ${owner ?? "nobody"}`);
     this.confirmed = true;
     this.track();
@@ -585,13 +600,10 @@ class Instance {
     stopping.signal.throwIfAborted();
     execFileSync("open", ["-g", "-n", "--stdout", this.appLog, "--stderr", this.appLog, ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), this.app,
       "--args", "--mute-audio", ...this.traceArgs, ...(process.env.BENCH_ALLOW_APP_NAP ? [] : ["-NSAppSleepDisabled", "YES"])]);
-    for (let i = 0; i < 400 && !this.pid; i++) {
-      const r = spawnSync("pgrep", ["-f", main], { encoding: "utf8" });
-      if (r.status === 0) this.pid = +r.stdout.trim().split("\n")[0];
-      else await delay(5);
-    }
-    if (!this.pid) throw new Error("the app didn't start");
+    this.discovery = this.discoverPid(main);
     live.add(this);
+    await this.discovery;
+    if (!this.pid) throw new Error("the app didn't start");
     stopping.signal.throwIfAborted();
     onPid?.(this.pid);
     const w = acperf("waitwindow", String(this.pid), "60");
@@ -682,9 +694,13 @@ class Instance {
   async stop() {
     this.cdp.close();
     this.ctl?.close();
+    await this.discovery;
     if (!this.pid) return;
     const app = realpathSync(this.app);
-    if (!this.confirmed && listenerPid(this.port) === this.pid) this.confirmed = true;
+    if (!this.confirmed) {
+      const owner = stopping.signal.aborted ? await this.browserOwner(delay) : listenerPid(this.port);
+      this.confirmed = owner === this.pid;
+    }
     if (!this.confirmed) log(`not stopping pid ${this.pid}: it never proved to be this instance's browser (port ${this.port})`);
     this.track();
     const browser = this.tracked.get(this.pid);

@@ -1,43 +1,39 @@
-On Linux, a page's process that asks the browser for the installed font names, or for a font that has a given
-character, no longer ends the whole browser. FontDataService answered both with the browser's font manager, which on
-Linux is Skia's fontconfig one: countFamilies, getFamilyName and matchFamilyStyleCharacter abort there with
-"Not implemented.". The list is now empty and the character has no match, the answer the mojom gives for none.
+On Linux, Skia's fontconfig manager aborts when FontDataService calls countFamilies,
+getFamilyName or matchFamilyStyleCharacter. Reply with an empty family list or no
+matching typeface so either request can complete without crashing the browser.
 
 --- a/components/services/font_data/font_data_service_impl.cc
 +++ b/components/services/font_data/font_data_service_impl.cc
-@@ -330,6 +330,9 @@
-   base::UmaHistogramEnumeration("Chrome.FontDataService.InvokedIPC",
+@@ -331,2 +331,6 @@
                                  FontDataServiceIPC::kMatchFamilyNameCharacter);
- 
++
 +#if BUILDFLAG(IS_LINUX)
 +  std::move(callback).Run(nullptr);
 +#else
-   // Call the font manager of the browser process to process the proxied match
-   // family request.
-   SkFontStyle sk_font_style(style->weight, style->width,
-@@ -350,6 +353,7 @@
- 
+
+@@ -350,6 +354,7 @@
+
    std::move(callback).Run(
        CreateMatchFamilyNameResult(typeface, family_name, sk_font_style));
 +#endif
  }
- 
+
  void FontDataServiceImpl::GetAllFamilyNames(
-@@ -359,6 +363,9 @@
+@@ -359,6 +364,9 @@
    base::UmaHistogramEnumeration("Chrome.FontDataService.InvokedIPC",
                                  FontDataServiceIPC::kGetAllFamilyNames);
- 
+
 +#if BUILDFLAG(IS_LINUX)
 +  std::move(callback).Run(std::vector<std::string>());
 +#else
    int family_count = font_manager_->countFamilies();
    std::vector<std::string> result;
    result.reserve(family_count);
-@@ -370,6 +377,7 @@
+@@ -370,6 +378,7 @@
    }
- 
+
    std::move(callback).Run(std::move(result));
 +#endif
  }
- 
+
  void FontDataServiceImpl::LegacyMakeTypeface(

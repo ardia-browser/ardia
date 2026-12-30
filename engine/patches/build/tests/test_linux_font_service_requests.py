@@ -24,15 +24,9 @@ PINNED_HANDLERS = r"""void FontDataServiceImpl::MatchFamilyNameCharacter(
   base::UmaHistogramEnumeration("Chrome.FontDataService.InvokedIPC",
                                 FontDataServiceIPC::kMatchFamilyNameCharacter);
 
-  // Call the font manager of the browser process to process the proxied match
-  // family request.
   SkFontStyle sk_font_style(style->weight, style->width,
                             ConvertToFontStyle(style->slant));
 
-  // Skia passes the language tags as an array of null-terminated c-strings with
-  // a count. We transform that to an std::vector<std::string> to pass it over
-  // mojo, but have to recreate the same structure before passing it to skia
-  // functions again.
   std::vector<const char*> bcp47s_array;
   for (const auto& bcp47 : bcp47s) {
     bcp47s_array.push_back(bcp47.c_str());
@@ -123,7 +117,7 @@ using MatchFamilyNameResultPtr = std::unique_ptr<MatchFamilyNameResult>;
 }
 
 enum class FontDataServiceIPC { kMatchFamilyNameCharacter, kGetAllFamilyNames };
-static int ConvertToFontStyle(int slant) { return slant; }
+inline int ConvertToFontStyle(int slant) { return slant; }
 
 template <class Argument>
 struct OnceCallback {
@@ -177,7 +171,8 @@ def linux_sections():
 
 
 def original(hunk):
-    return ''.join(line[1:] for line in hunk.splitlines(True)[1:] if line.startswith((' ', '-')))
+    return ''.join(line if line == '\n' else line[1:]
+                   for line in hunk.splitlines(True)[1:] if line.startswith((' ', '-', '\n')))
 
 
 def build(folder):
@@ -188,10 +183,11 @@ def build(folder):
         header, *hunks = re.split(r'(?m)^(?=@@ )', section)
         copied = [hunk for hunk in hunks if original(hunk) in source.read_text()]
         if copied:
-            subprocess.run(['patch', '-p1', '--fuzz=0', '-s'], cwd=folder, check=True, text=True,
+            subprocess.run(['git', 'apply', '-'], cwd=folder, check=True, text=True,
                            input=header + ''.join(copied))
     (folder / 'driver.cc').write_text(STAND_INS + source.read_text().split(NEXT_HANDLER)[0] + DRIVER)
-    subprocess.run([COMPILER, '-std=c++20', '-w', '-o', str(folder / 'driver'), str(folder / 'driver.cc')], check=True)
+    subprocess.run([COMPILER, '-std=c++20', '-Wall', '-Werror', '-o', 'driver', 'driver.cc'],
+                   cwd=folder, check=True)
     return folder / 'driver'
 
 

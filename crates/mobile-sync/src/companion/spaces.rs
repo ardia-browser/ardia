@@ -138,9 +138,6 @@ fn last_space(
     all: &IndexMap<String, Value>,
     next: &Map<String, Value>,
 ) -> Option<String> {
-    if all.keys().any(|space| !next.contains_key(space)) {
-        return None;
-    }
     [shown, all].into_iter().find_map(|spaces| {
         let mut left = spaces.clone();
         left.retain(|space, _| {
@@ -177,8 +174,13 @@ pub(super) fn note_deleted_spaces(
     };
     let shown = live_profiles(Some(app));
     app.other.remove(ACCEPTED);
-    if let Some(last) = last_space(&shown, &live_profiles(Some(app)), &next) {
-        next.remove(&last);
+    let all = live_profiles(Some(app));
+    if all.keys().all(|space| next.contains_key(space)) {
+        if let Some(last) = last_space(&shown, &all, &next) {
+            next.remove(&last);
+        } else {
+            next.retain(|_, entry| js::field(entry, "done").is_some());
+        }
     }
     if !next.is_empty() {
         app.other.insert(ACCEPTED.to_owned(), Value::Object(next));

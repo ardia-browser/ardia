@@ -459,12 +459,13 @@ fn a_command_without_a_menu_item_stays_listed_once_its_key_is_cleared(cx: &mut T
 fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppContext) {
     use state::Action;
     use state::settings::SettingsPatch;
-    use state::shortcuts::Shortcut;
+    use state::shortcuts::{Platform, Shortcut};
     let (host, handle) = open_settings(cx);
+    let synced = Shortcut::parse_glyphs("⌃⌥Y").expect("a Mac chord");
     host.store()
         .dispatch(Action::SetShortcut {
             id: "std:copy:".into(),
-            shortcut: Shortcut::parse_glyphs("⌃⌥Y"),
+            shortcut: Some(synced),
         })
         .expect("a key synced from a Mac");
     let back = gpui::MouseButton::Navigate(gpui::NavigationDirection::Back);
@@ -485,7 +486,6 @@ fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppC
     search(cx, handle, "ctrl+c");
     assert_eq!(listed(cx, handle), ["std:copy:"]);
     assert_eq!(key_hit_ids(cx, handle, "ctrl+c"), ["std:copy:"]);
-    assert!(key_hit_ids(cx, handle, "ctrl+alt+y").is_empty());
     let copy = handle.with_view(cx, |view, _, _| {
         crate::settings::panes::shortcut_entries(view).remove(0)
     });
@@ -496,6 +496,12 @@ fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppC
     for control in ["shortcut:std:copy:", "shortcut-mouse:std:copy:"] {
         assert!(on_screen(cx, handle, control).is_none(), "{control}");
     }
+
+    let synced = synced.format(Platform::current());
+    search(cx, handle, &synced);
+    assert!(listed(cx, handle).is_empty(), "{synced} in Shortcuts");
+    let hits = key_hit_ids(cx, handle, &synced);
+    assert!(hits.is_empty(), "{synced} in Settings search: {hits:?}");
 
     search(cx, handle, "ctrl+alt+shift+v");
     assert!(listed(cx, handle).is_empty());

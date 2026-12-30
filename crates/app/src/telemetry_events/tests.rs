@@ -61,19 +61,32 @@ fn a_page_that_crashed_while_sharing_was_off_stays_uncounted_when_sharing_turns_
 }
 
 #[test]
+fn control_scopes_cannot_close_each_others_renderer_hangs() {
+    let _sharing = crate::telemetry::test_client::share_without_a_client();
+    let _outer = crate::control_scope::ControlScope::isolated();
+    let (app, _) = crate::coordinator::tests::unstarted_app("hang");
+    let tab = ::engine::EngineTabId::from_raw(909).unwrap();
+    let consent = ::telemetry::consent_now();
+    app.note_telemetry_event(&::engine::EngineEvent::Unresponsive { tab });
+    {
+        let _inner = crate::control_scope::ControlScope::isolated();
+        close_hang(&tab.to_string(), false, consent.as_ref());
+        assert!(take_hangs(consent.as_ref()).is_empty());
+    }
+    close_hang(&tab.to_string(), false, consent.as_ref());
+    assert_eq!(take_hangs(consent.as_ref())["renderer_unresponsive"], 1);
+}
+
+#[test]
 fn renderer_hangs_counted_before_a_period_change_never_go_out_under_the_next_one() {
     let started = crate::telemetry::test_client::start(true);
     let client = &started.client;
     let first = ::telemetry::consent_now();
-    let epoch = first
-        .as_ref()
-        .map(|c| c.epoch().to_owned())
-        .unwrap_or_default();
-    HANGS
-        .lock()
-        .open
-        .get_or_insert_with(HashMap::new)
-        .insert("hang-test-tab".into(), (now_ms(), epoch));
+    HANGS.with(|hangs| {
+        hangs
+            .open
+            .insert("hang-test-tab".into(), (now_ms(), first.clone().unwrap()));
+    });
     close_hang("hang-test-tab", false, first.as_ref());
     client.replace_install_id();
     let next = ::telemetry::consent_now();

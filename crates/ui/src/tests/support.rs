@@ -231,7 +231,7 @@ impl Browser {
         kind: WindowKind,
         prepare: impl FnOnce(&MockUiHost),
     ) -> Browser {
-        Self::open_from(
+        Self::open_seeded(
             cx,
             kind,
             |_| {},
@@ -241,15 +241,6 @@ impl Browser {
     }
 
     pub fn open_seeded(
-        cx: &mut TestAppContext,
-        before: impl FnOnce(&MockUiHost),
-        url: Option<&str>,
-        prepare: impl FnOnce(&MockUiHost),
-    ) -> Browser {
-        Self::open_from(cx, WindowKind::Main, before, url, prepare)
-    }
-
-    fn open_from(
         cx: &mut TestAppContext,
         kind: WindowKind,
         before: impl FnOnce(&MockUiHost),

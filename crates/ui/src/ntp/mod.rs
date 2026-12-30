@@ -26,7 +26,7 @@ use theme::{ProfileColor, RgbaColor};
 
 use crate::primitives::icons::{Icon, icon};
 use crate::window::chrome::Chrome;
-use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::layout::{ChromeLayout, PageUnderPeek, Rect};
 use extras::PeekOverlaps;
 
 pub const MARK_SIZE: f32 = 100.0;
@@ -175,7 +175,10 @@ pub fn hero_geometry(c: &Chrome, page: Rect, has_results: bool) -> NtpGeometry {
 }
 
 pub fn room_for_peek(layout: &ChromeLayout) -> PeekOverlaps {
-    let Some(peek) = layout.peek.filter(|_| layout.page_clears_peek) else {
+    let Some(peek) = layout
+        .peek
+        .filter(|_| layout.page_under_peek == PageUnderPeek::MakesRoom)
+    else {
         return PeekOverlaps::default();
     };
     let page = layout.page();

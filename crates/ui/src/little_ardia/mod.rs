@@ -1258,7 +1258,7 @@ impl LittleArdiaWindowView {
             address: crate::window::layout::AddressChrome::Field,
             window_radius,
             window_edge_radius: window_corner.current,
-            page_clears_peek: false,
+            page_under_peek: crate::window::layout::PageUnderPeek::Covered,
         });
         let layout = ChromeLayout {
             card,

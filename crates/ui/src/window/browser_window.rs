@@ -4289,7 +4289,7 @@ impl BrowserWindowView {
             peek: self.float_peek.value(now),
         };
         let peek = self.peek.value(now);
-        let page_clears_peek = self.sidebar_edge.empty.clears_page(peek > 0.0);
+        let page_under_peek = self.sidebar_edge.empty.new_tab_room(peek > 0.0);
         let mut computed = chrome_layout_morphing(
             LayoutInput {
                 width,
@@ -4318,7 +4318,7 @@ impl BrowserWindowView {
                 ),
                 window_radius: corner.windowed,
                 window_edge_radius: corner.current,
-                page_clears_peek,
+                page_under_peek,
             },
             morph,
         );

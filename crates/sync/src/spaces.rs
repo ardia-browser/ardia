@@ -28,6 +28,19 @@ pub(super) fn seen_revision(doc: &SyncDoc) -> u64 {
         .unwrap_or_default()
 }
 
+#[derive(Debug, Default, PartialEq)]
+struct Conversion {
+    revision: u64,
+    id: String,
+    retained: Value,
+}
+
+pub(super) fn retains(doc: &SyncDoc, key: &str, id: &str) -> bool {
+    doc.extra
+        .get(SEEN)
+        .is_some_and(|mark| mark["retained"][key] == id)
+}
+
 fn incomplete() -> TransportError {
     TransportError::Failed("Sync paused. Ardia couldn’t verify the Spaces conversion. Check that all devices are up to date and the folder has finished syncing.".into())
 }
@@ -52,10 +65,10 @@ impl SyncFolder {
         Ok(listing.files)
     }
 
-    fn spaces_mode(&self) -> Result<(u64, Value), TransportError> {
-        let mut latest = (0, Value::Null);
-        for (_, data) in self.complete_files(MODE)? {
-            let row: Value = serde_json::from_str(&data).map_err(|_| incomplete())?;
+    fn spaces_mode(&self) -> Result<Conversion, TransportError> {
+        let mut latest = Conversion::default();
+        for (file, data) in self.complete_files(MODE)? {
+            let mut row: Value = serde_json::from_str(&data).map_err(|_| incomplete())?;
             let revision = row["revision"]
                 .as_u64()
                 .filter(|n| *n > 0)
@@ -67,17 +80,22 @@ impl SyncFolder {
             {
                 return Err(incomplete());
             }
-            if revision > latest.0 {
-                latest = (revision, row["retained"].clone());
+            let id = row["id"].as_str().unwrap_or(&file);
+            if (revision, id) > (latest.revision, latest.id.as_str()) {
+                latest = Conversion {
+                    revision,
+                    id: id.into(),
+                    retained: row["retained"].take(),
+                };
             }
         }
         Ok(latest)
     }
 
-    fn publish_mode(&self, revision: u64, retained: &Value) -> Result<(), TransportError> {
+    fn publish_mode(&self, mode: &Conversion) -> Result<(), TransportError> {
         let row = serde_json::json!({
-            "version": 1, "revision": revision, "enabled": revision % 2 == 1,
-            "complete": true, "retained": retained
+            "version": 1, "revision": mode.revision, "enabled": mode.revision % 2 == 1,
+            "complete": true, "id": mode.id, "retained": mode.retained
         });
         self.write(MODE, &row.to_string()).map(|_| ())
     }
@@ -225,24 +243,29 @@ impl SyncEngine {
         retiring: bool,
         force_passwords: bool,
     ) -> Result<u64, TransportError> {
-        let (seen, last_choice, rebuilding) = {
+        let (seen, saved, rebuilding) = {
             let doc = inner.doc.lock();
             (
                 seen_revision(&doc),
-                doc.extra
-                    .get(SEEN)
-                    .and_then(|v| v["choice"].as_u64())
-                    .unwrap_or_default(),
+                doc.extra.get(SEEN).cloned().unwrap_or_default(),
                 reseeding(&doc),
             )
         };
-        let (mut remote, mut retained) = vault.spaces_mode()?;
-        if remote == 0 && rebuilding && seen > 0 {
-            vault.publish_mode(seen, &retained)?;
-            remote = seen;
+        let last_choice = saved["choice"].as_u64().unwrap_or_default();
+        let last_id = saved["id"].as_str().unwrap_or_default();
+        let mut mode = vault.spaces_mode()?;
+        if mode.revision == 0 && rebuilding && seen > 0 {
+            mode = Conversion {
+                revision: seen,
+                id: last_id.into(),
+                retained: saved["retained"].clone(),
+            };
+            vault.publish_mode(&mode)?;
         }
-        if remote < seen
-            || (remote > seen && vault.complete_files(&scope(remote, APP_SCOPE))?.is_empty())
+        let remote = mode.revision;
+        let order = (remote, mode.id.as_str()).cmp(&(seen, last_id));
+        if order.is_lt()
+            || (order.is_gt() && vault.complete_files(&scope(remote, APP_SCOPE))?.is_empty())
         {
             return Err(incomplete());
         }
@@ -252,7 +275,7 @@ impl SyncEngine {
         let mut links = LegacyLinks::Unchanged;
         let mut target = vault.clone();
         target.revision = remote;
-        if remote > seen || (seen > 0 && choice <= last_choice) {
+        if order.is_gt() || (seen > 0 && choice <= last_choice) {
             if enabled != (remote % 2 == 1) {
                 self.host
                     .dispatch_started_by_sync(Action::UpdateSettings {
@@ -278,16 +301,21 @@ impl SyncEngine {
             };
             target.revision = remote.checked_add(1).ok_or_else(incomplete)?;
             vault.convert_scopes(target.revision, &inner.scopes)?;
-            retained = Value::Null;
+            mode = Conversion {
+                revision: target.revision,
+                id: uuid::Uuid::new_v4().simple().to_string(),
+                retained: Value::Null,
+            };
             if let Some(groups) = groups {
-                retained = serde_json::json!({});
-                let targets = vault.restore_profiles(remote, groups, &mut retained)?;
+                mode.retained = serde_json::json!({});
+                let targets = vault.restore_profiles(remote, groups, &mut mode.retained)?;
                 let doc = inner.doc.lock().clone();
                 let pairs = targets
                     .iter()
                     .map(|(id, owner)| (id.as_str(), owner.as_str()));
-                if !apply_legacy_links(&self.host, &doc, pairs, &retained, || self.host.quitting())
-                {
+                if !apply_legacy_links(&self.host, &doc, pairs, &mode.retained, || {
+                    self.host.quitting()
+                }) {
                     return Err(incomplete());
                 }
                 links = LegacyLinks::Publish(targets);
@@ -297,7 +325,7 @@ impl SyncEngine {
         if revision != seen && revision % 2 == 1 {
             inner.scopes.shift_remove(SCOPE);
         }
-        let adopting = remote > seen && remote % 2 == 0;
+        let adopting = order.is_gt() && remote % 2 == 0;
         if adopting {
             if let Some(app) = inner.scopes.get_mut(APP_SCOPE) {
                 let doc = inner.doc.lock();
@@ -308,7 +336,7 @@ impl SyncEngine {
                         .map(|link| format!("{}{}", adapters::SHARE, link.sync_id)),
                 );
             }
-            links = LegacyLinks::Adopt(retained.take());
+            links = LegacyLinks::Adopt(mode.retained.clone());
         }
         let pending =
             self.cycle_scopes_of(inner, &target, device, retiring, force_passwords, links)?;
@@ -321,19 +349,23 @@ impl SyncEngine {
             return Err(incomplete());
         }
         if revision > remote {
+            let latest = vault.spaces_mode()?;
             if pending > 0
-                || vault.spaces_mode()?.0 != remote
+                || latest.revision != remote
+                || latest.id != last_id
                 || self.host.state().settings.spaces_enabled != enabled
             {
                 return Err(incomplete());
             }
-            vault.publish_mode(revision, &retained)?;
+            vault.publish_mode(&mode)?;
         }
         if revision != seen && revision.is_multiple_of(2) {
             inner.scopes.shift_remove(SCOPE);
         }
-        if revision != seen || (revision > 0 && choice != last_choice) {
-            let mark = serde_json::json!({"revision":revision,"choice":choice});
+        if revision > 0 && (revision != seen || mode.id != last_id || choice != last_choice) {
+            let mark = serde_json::json!({
+                "revision": revision, "choice": choice, "id": mode.id, "retained": mode.retained
+            });
             inner.doc.lock().extra.insert(SEEN.into(), mark);
             inner
                 .writer
@@ -341,6 +373,49 @@ impl SyncEngine {
                 .map_err(|e| TransportError::Failed(e.to_string()))?;
         }
         Ok(pending)
+    }
+}
+
+#[test]
+fn recreating_the_folder_keeps_the_converted_owner() {
+    use state::{profile_circles::Destination, sync_api::FolderRecreateResult};
+    let (root, a) = (tests::tmp(), tests::mac("recreate"));
+    let folder = root.path().join("sync");
+    let path = a.turn_on_dir(&folder);
+    let home = a.store.snapshot().profile_order[0].clone();
+    let toggle = |enabled: bool| {
+        a.store
+            .dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("spacesEnabled", enabled),
+                from_sync: false,
+            })
+            .unwrap();
+        a.cycles(2);
+    };
+    toggle(true);
+    a.store
+        .dispatch(Action::MoveSpace(
+            home.clone(),
+            Destination::New("School".into()),
+        ))
+        .unwrap();
+    let school = a.store.snapshot().engine_profile(&home);
+    a.cycles(2);
+    toggle(false);
+    let mode = || a.engine.vault(&path).unwrap().spaces_mode().unwrap();
+    let before = mode();
+    assert!(before.retained[&school].is_string());
+    let b = tests::mac("adopter");
+    b.engine.enter_phrase(&path, &a.words()).unwrap();
+    b.cycles(2);
+    for device in [&a, &b] {
+        std::fs::rename(&folder, root.path().join(device.dev_id())).unwrap();
+        device.cycles(1);
+        assert_eq!(
+            device.engine.recreate_folder(),
+            FolderRecreateResult::Recreated
+        );
+        assert_eq!(mode(), before);
     }
 }
 

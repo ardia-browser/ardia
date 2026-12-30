@@ -1096,24 +1096,49 @@ fn retrying_a_conversion_keeps_a_move_made_just_before_disabling() {
     assert_eq!(b.store.snapshot().engine_profile(&imported), "");
 }
 
+fn exchange(from: &Path, to: &Path) {
+    for file in super::tests::folder_files(from) {
+        let target = to.join(file.strip_prefix(from).unwrap());
+        if !target.exists() {
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::copy(file, target).unwrap();
+        }
+    }
+}
+
+fn shared_school(
+    a: &Mac,
+    b: &Mac,
+    left: &Path,
+    right: &Path,
+) -> (String, [ProfileId; 2], [ProfileId; 2]) {
+    use state::profile_circles::Destination::{Existing, New};
+    let (work, side, ws, ss) = shared_import(a, left);
+    update_settings(a, SettingsPatch::new().set("spacesEnabled", true));
+    act(a, Action::MoveSpace(work.clone(), New("School".into())));
+    let school = a.store.snapshot().engine_profile(&work);
+    act(
+        a,
+        Action::MoveSpace(side.clone(), Existing(ProfileId::new(&school))),
+    );
+    a.cycles(3);
+    if left != right {
+        exchange(left, right);
+    }
+    join(b, right.to_str().unwrap(), &a.words());
+    let original = b.engine.add_remote_profile(&ws).unwrap();
+    let imported = b.engine.add_remote_profile(&ss).unwrap();
+    b.cycles(2);
+    (school, [work, side], [original, imported])
+}
+
 #[test]
 fn offline_split_keeps_the_independent_profile_with_its_remaining_space() {
-    use state::profile_circles::Destination::{Existing, New};
+    use state::profile_circles::Destination::New;
     for move_owner in [false, true] {
         let (folder, a, b) = (tmp(), mac("owner"), mac("offline"));
-        let (work, side, ws, ss) = shared_import(&a, folder.path());
-        update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
-        act(&a, Action::MoveSpace(work.clone(), New("School".into())));
-        let school = a.store.snapshot().engine_profile(&work);
-        act(
-            &a,
-            Action::MoveSpace(side.clone(), Existing(ProfileId::new(&school))),
-        );
-        a.cycles(3);
-        join(&b, folder.path().to_str().unwrap(), &a.words());
-        let original = b.engine.add_remote_profile(&ws).unwrap();
-        let imported = b.engine.add_remote_profile(&ss).unwrap();
-        b.cycles(2);
+        let (school, [work, side], [original, imported]) =
+            shared_school(&a, &b, folder.path(), folder.path());
         for id in [&original, &imported] {
             assert_eq!(b.store.snapshot().engine_profile(id), school);
         }
@@ -1130,6 +1155,63 @@ fn offline_split_keeps_the_independent_profile_with_its_remaining_space() {
         assert!(!state.settings.spaces_enabled);
         assert_eq!(state.engine_profile(&kept), school);
         assert_ne!(state.engine_profile(&moved), school);
+    }
+}
+
+#[test]
+fn offline_move_keeps_the_displaced_profile_after_conversion() {
+    use state::profile_circles::Destination::New;
+    let (folder, a, b) = (tmp(), mac("owner"), mac("offline"));
+    let (imported, _, _) = move_projects_before_sync(&a, &b, folder.path());
+    act(
+        &b,
+        Action::MoveSpace(imported.clone(), New("Offline".into())),
+    );
+    let key = b.store.snapshot().engine_profile(&imported);
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
+    a.cycles(2);
+    b.cycles(3);
+    let state = b.store.snapshot();
+    assert_eq!(state.engine_profile(&imported), "");
+    assert_eq!(state.profiles[key.as_str()].name, "Offline");
+    assert_eq!(state.profiles[key.as_str()].data_key(), key);
+}
+
+#[test]
+fn offline_conversions_agree_on_the_owner_after_folder_exchange() {
+    use state::profile_circles::Destination::{Existing, New};
+    for target in [New("Other".into()), Existing(default_profile())] {
+        let (left, right, a, b) = (tmp(), tmp(), mac("owner"), mac("offline"));
+        let (school, [work, side], [original, imported]) =
+            shared_school(&a, &b, left.path(), right.path());
+        for (m, id) in [(&a, &work), (&b, &imported)] {
+            assert_eq!(m.store.snapshot().engine_profile(id), school);
+            act(m, Action::MoveSpace(id.clone(), target.clone()));
+            update_settings(m, SettingsPatch::new().set("spacesEnabled", false));
+            m.cycles(2);
+            assert_eq!(super::spaces::seen_revision(&m.engine.doc.lock()), 2);
+        }
+        exchange(left.path(), right.path());
+        exchange(right.path(), left.path());
+        let owner = |m: &Mac, first, second| {
+            m.cycles(3);
+            let state = m.store.snapshot();
+            let owners = [first, second].map(|id| state.engine_profile(&id) == school);
+            assert_ne!(owners[0], owners[1]);
+            owners
+        };
+        let owners = owner(&a, work.clone(), side.clone());
+        assert_eq!(owners, owner(&b, original, imported));
+        exchange(right.path(), left.path());
+        a.cycles(2);
+        let winner = if owners[0] { work } else { side };
+        let key = format!("share:{}", sync_id(&a, &winner).unwrap());
+        assert!(
+            a.engine.inner.lock().scopes[APP_SCOPE]
+                .records
+                .get(&key)
+                .is_none_or(|row| row.v.is_null())
+        );
     }
 }
 

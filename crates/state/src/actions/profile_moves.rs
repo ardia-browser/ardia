@@ -527,15 +527,22 @@ impl Tx<'_> {
         id: &ProfileId,
         with: &ProfileId,
     ) -> Result<(), ActionError> {
-        if id == with
-            && !self.s.settings.spaces_enabled
-            && crate::sync_writes::sharing_started_by_sync()
+        let converting =
+            !self.s.settings.spaces_enabled && crate::sync_writes::sharing_started_by_sync();
+        let owner = if converting && id == with {
+            id.to_string()
+        } else {
+            crate::profile_circles::data_of(self.s, with)
+                .ok_or_else(|| ActionError::NoProfile(with.to_string()))?
+                .to_owned()
+        };
+        if converting
+            && crate::profile_circles::data_of(self.s, id)
+                .is_some_and(|key| key != owner && crate::profile_circles::independent_id(key))
         {
-            return self.bind_profile(id, id.as_str());
+            self.keep_profile(id);
+            self.prepare_spaces();
         }
-        let owner = crate::profile_circles::data_of(self.s, with)
-            .ok_or_else(|| ActionError::NoProfile(with.to_string()))?
-            .to_owned();
         self.bind_profile(id, &owner)
     }
 

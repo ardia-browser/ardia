@@ -372,39 +372,65 @@ pub(crate) fn apply_legacy_links<'a>(
 ) -> bool {
     let state = host.state();
     let linked = |key| crate::links::linked_profile_id(doc, &state, key);
-    let mut local: Vec<_> = links
-        .filter_map(|(id, owner)| linked(id).zip(linked(owner)))
+    let owners: HashMap<_, _> = retained
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| independent_id(key))
+        .filter_map(|(key, sid)| Some((sid.as_str()?, key.as_str())))
         .collect();
-    local.sort_by_key(|(id, owner)| id != owner);
-    let matches = |state: &state::BrowserState, (profile, with): &(ProfileId, ProfileId)| {
+    let mut local: Vec<_> = links
+        .filter_map(|(id, owner)| {
+            let key = owners.get(id).copied();
+            let with = if key.is_some() { id } else { owner };
+            Some((
+                linked(id)?,
+                linked(with)?,
+                key.filter(|k| has_profile(&state, k)),
+            ))
+        })
+        .collect();
+    local.sort_by_key(|(id, owner, key)| (id != owner, key.is_none()));
+    type Link<'k> = (ProfileId, ProfileId, Option<&'k str>);
+    let matches = |state: &BrowserState, (profile, with, retained_key): &Link<'_>| {
         let Some(key) = data_of(state, profile) else {
             return false;
         };
         if profile != with {
             return Some(key) == data_of(state, with);
         }
+        if let Some(target) = retained_key {
+            return key == *target;
+        }
         if key == profile.as_str() {
             return true;
         }
-        if state.profiles.get(key).is_some_and(|p| p.data_id.is_none()) {
+        if state.profiles.get(key).is_some_and(|p| p.data_id.is_none())
+            || (independent_id(key) && !retained.is_null())
+        {
             return false;
         }
-        if independent_id(key) && !retained.is_null() {
-            return retained[key] == doc.profiles[profile.as_str()].sync_id;
-        }
-        !local.iter().any(|(other, owner)| {
+        !local.iter().any(|(other, owner, _)| {
             other == owner && other != profile && data_of(state, other) == Some(key)
         })
     };
-    for pair @ (profile, with) in &local {
+    for pair @ (profile, with, retained_key) in &local {
         let state = host.state();
         if held() || state.settings.spaces_enabled {
             return false;
         }
         if !matches(&state, pair) {
+            let target = if let Some(key) = retained_key {
+                let Some(id) = state::profile_circles::representative(&state, key) else {
+                    return false;
+                };
+                id
+            } else {
+                with.clone()
+            };
             let action = Action::ShareProfileData {
                 profile: profile.clone(),
-                with: with.clone(),
+                with: target,
             };
             if host.dispatch_started_by_sync(action).is_err() {
                 return false;
@@ -444,11 +470,10 @@ impl Adapter for SharedDataAdapter {
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
         let state = self.cx.view.state();
-        let all = self.cx.doc.lock().profiles.clone();
-        let mut values = IndexMap::new();
         if matches!(self.links, LegacyLinks::Adopt(_)) {
             return None;
         }
+        let mut values = IndexMap::new();
         let mut mine = HashSet::new();
         if let LegacyLinks::Publish(owners) = &self.links {
             for (id, rep) in owners {
@@ -461,7 +486,9 @@ impl Adapter for SharedDataAdapter {
             }
             return Some(app::profile_extraction(values, &self.cx, cx, mine));
         }
-        for (id, link) in &all {
+        let doc = self.cx.doc.lock();
+        let all = &doc.profiles;
+        for (id, link) in all {
             let space = ProfileId::new(id.as_str());
             if !active(link) || !state.profiles.contains_key(&space) {
                 continue;
@@ -473,7 +500,12 @@ impl Adapter for SharedDataAdapter {
             let Some(owner) = state.profiles[&space].data_id.as_ref() else {
                 continue;
             };
-            if let Some(target) = all.get(owner)
+            if independent_id(owner)
+                && cx.remote(&key).is_some_and(|v| !v.is_null())
+                && crate::spaces::retains(&doc, owner, &link.sync_id)
+            {
+                mine.insert(key);
+            } else if let Some(target) = all.get(owner)
                 && state
                     .profiles
                     .get(owner.as_str())

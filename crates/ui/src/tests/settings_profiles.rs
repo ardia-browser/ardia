@@ -1592,13 +1592,19 @@ fn manage_an_unused_profile_without_attaching_a_space(cx: &mut TestAppContext) {
     let state = browser.state();
     let owner = state.persisted.unassigned_profiles.keys().next().unwrap();
     click(&mut v, &format!("profile-pill:{owner}"));
-    for control in [
-        "popup:passwordManager",
-        "toggle:passwordsOffered",
-        "toggle:addressesAutofilled",
-        "toggle:cardsAutofilled",
+    let controls = super::a11y_scenes::tree(cx, handle.into());
+    for label in [
+        "Password manager",
+        "Save and fill passwords",
+        "Save and fill addresses",
+        "Save and fill cards",
     ] {
-        assert!(v.debug_bounds(control).is_none(), "{control}");
+        assert!(
+            controls
+                .iter()
+                .any(|node| node.label == label && node.disabled),
+            "{label}"
+        );
     }
     let home = &state.profile_order[0];
     send_settings_command(cx, handle, &format!("settings:extras:manager:{home}:none"));

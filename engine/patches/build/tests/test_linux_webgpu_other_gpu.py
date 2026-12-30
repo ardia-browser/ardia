@@ -19,7 +19,8 @@ FIXTURE = r"""
 
 namespace dawn::native::vulkan {
 struct AdapterPropertiesVulkanUUIDs {
-  std::array<uint8_t, 16> deviceUUID, driverUUID;
+  std::array<uint8_t, 16> deviceUUID{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  std::array<uint8_t, 16> driverUUID{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3};
 };
 }
 

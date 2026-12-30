@@ -131,6 +131,9 @@ Storage
   history data must be added to `LiveServices.forgetStoredBrowsing`.
 - Talk to Me's old `UserDefaults` copy stays until a later launch finds the Rust value saved, and follows changes until
   then, because store writes are queued and one can be lost (#14812).
+- A synced iPhone copies the Mac's search engine once (`crates/mobile/src/mac_engine.rs`), then keeps its own, so a later
+  change on the Mac does nothing on purpose (#14099). `search.engineSettled` marks the copy, or an engine picked on the
+  phone, as final. Android never copies.
 - Keychain items are `ThisDeviceOnly`, not synchronizable, and use the data-protection keychain. `KeychainItem.write`
   updates in place and falls back to add.
 - At launch, only a missing sync key (`KeychainProblem.missing`) asks people to connect sync again. Any other Keychain error
@@ -253,17 +256,32 @@ UI
 - After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.
-  Otherwise it saves the dropped load, and the tab reopens on it with that page one Back away (#15725).
+  If the page moved since then, the tab marks the new save and refuses the dropped request on restore. Once WebKit
+  finishes cancelling it, reading and reapplying `interactionState` opens the current item with both lists intact.
+  Going straight to the already-current item did not reopen the page (#15725, #16237, #16075).
 - After Back to a page that now needs its own process (COOP), WebKit commits it but keeps `isLoading` and the old `url`,
   and its history entry stays old too. `StoppedLoad` ends that load when the page finishes, and `pageURL` reads WebKit's
-  `_committedURL` (SPI) from the commit on (#15758).
+  `_committedURL` (SPI) from the commit on (#15758). The history entry can still point at the old page, so only a
+  stopped redirect gets the current-item marker on save (#16075).
 - After Stop ends a Back or Forward to another site, WebKit's history stays on the page never reached. `WebTab` asks for
   that page again and refuses it, which puts history back without a reload; until then it shows the page's own address
   and holds the next Back, Forward, Reload or typed address (#15800).
+- WebKit can lose a Back or Forward that asks the server and is now redirected to another site: the address returns to
+  the history page's and the load never ends. `HistoryStep` spots that and `WebTab` opens the redirect itself, once. A
+  healthy load can show the same sign, so it counts only when the page on screen is from the history page's site, the
+  redirect isn't, and the page answers a script before WebKit asks for another request. The policy callback in `WebTab`
+  isn't `async` for that reason: an async one ran after the answer. The redirect opens with `WKWebView.load`, which drops
+  Forward. `location.replace` from the page on screen would keep it, but shows that page the redirect's address, lets it
+  cancel the load and can open another app. After Stop the redirect is still reopened, and stopped as it starts, because
+  `stopLoading()` leaves WebKit loading on the history page. `HistoryStep` keeps that Stop: a link that starts first would
+  use up the one in `LoadStart`. A redirect that isn't a GET is never asked for again, so its load only ends in Ardia (#15546).
 - On every screen, `PageSideInsets` keeps the web view's scroll view on `.always` so UIKit folds both side safe
   areas (#4640) and software keyboard overlap into `adjustedContentInset` alongside `obscuredContentInsets`.
   `contentInset.top` subtracts `safeAreaInsets.top` from the wanted top clearance so the top clears the status bar
-  or Duo toolbar exactly once, and `contentInset.bottom` stays `0` so keyboard insets are never clipped or offset.
+  or Duo toolbar exactly once. `obscuredContentInsets` doesn't extend how far a page scrolls, so
+  `contentInset.bottom` adds the open bar's room (`endRoom`) less what UIKit already adds for the home indicator or
+  the keyboard. `endRoom` stays the same when the bar folds: the bar opens at the end of a page, and an end that
+  moved with it could fold it again.
   The exception is a page moving to or from Tabs, or during a bar swipe (`heldInsets`): its safe area shrinks as its
   top moves down the screen, and following it scrolls the page, so the insets stay fixed on `.never` until the page is
   at rest (#13310, #14014). In landscape nothing is held: there is no top band to lose, and the sides need `.always`.
@@ -271,9 +289,13 @@ UI
   doesn't. So `goBack()` and `goForward()` in `WebTab` stop that page first, and only then: stopping a page that has
   shown would cut off what it still loads. `hasAllowedPage` is there because `isLoading` is false while a link to another
   site waits to start. A stop during a redirect to another site goes through `StoppedLoad` too, or a step within the
-  page would show that site's address and load for good. Two gaps are left: WebKit can ignore the stop in the few
-  milliseconds around its policy answer or a redirect (#16221), and a swipe goes straight to WebKit, so it still loses
-  the history (#16068, #15927).
+  page would show that site's address and load for good. WebKit asks the navigation delegate `shouldGoTo` before it
+  moves the history cursor, including for a completed swipe within a page. It asks for a page's own `history.back()`
+  too, which must not stop what the person just opened, so `PastHistorySwipe` watches WebKit's edge recognizers and
+  `lastSwipe` marks the step that follows within a second. A cancelled swipe sets it too. Only stop a previously
+  allowed or provisional page there, outside history repair. The step itself can already look like a new load (#15927,
+  #16075). WebKit can still ignore a stop in the few milliseconds around its policy answer or a redirect (#16068,
+  #16221).
 - Stack puts the tab you used last on top, and bar swipes follow the same order, ignoring tab groups (`stack_order` in
   the shared core). `DeckModel` reads that order each time Tabs opens and keeps it until the next time, so picking a tab
   never reshuffles the cards on screen (#12910). Closing the current tab there makes the card under it current. Grid,

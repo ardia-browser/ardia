@@ -24,6 +24,7 @@ pub(crate) struct LittleDownload {
     private: bool,
     overdue: bool,
     removed: bool,
+    tab_prompts: HashSet<DownloadId>,
 }
 
 #[derive(Default)]
@@ -60,7 +61,7 @@ impl LittleDownload {
             && download.start_time.is_some_and(|at| at >= self.since)
     }
 
-    fn place(&self, state: &BrowserState) -> Place {
+    fn place(&mut self, state: &BrowserState) -> Place {
         let mut place = Place::Unlisted;
         for download in state.downloads.items() {
             let its_own = self.is(download);
@@ -68,9 +69,11 @@ impl LittleDownload {
                 && download.state == DownloadState::Downloading
                 && download.path.is_empty()
             {
-                return Place::Asking;
-            }
-            if its_own {
+                if its_own && names_a_tab(download) {
+                    self.tab_prompts.insert(download.id.clone());
+                }
+                place = Place::Asking;
+            } else if its_own && place != Place::Asking {
                 place = Place::Decided(Box::new(download.clone()));
             }
         }
@@ -197,6 +200,7 @@ impl AppCoordinator {
             private: page.profile_id.is_incognito(),
             overdue: false,
             removed: false,
+            tab_prompts: HashSet::new(),
         };
         bridge
             .little_downloads
@@ -253,11 +257,11 @@ impl AppCoordinator {
     fn settle_little_download(&self, engine_tab: EngineTabId) {
         let state = self.store().snapshot();
         let (place, closes_unlisted) = {
-            let bridge = self.bridge.lock();
-            let Some(waiting) = bridge.little_downloads.get(&engine_tab) else {
+            let mut bridge = self.bridge.lock();
+            let Some(waiting) = bridge.little_downloads.get_mut(&engine_tab) else {
                 return;
             };
-            let waiting = waiting.get();
+            let waiting = waiting.get_mut();
             (
                 waiting.place(&state),
                 waiting.removed || (waiting.overdue && !waiting.private),
@@ -287,12 +291,13 @@ impl AppCoordinator {
 
     pub(crate) fn little_download_removed(&self, id: &str) {
         let state = self.store().snapshot();
-        let Some(download) = state.downloads.get(id).filter(|row| names_a_tab(row)) else {
-            return;
-        };
+        let download = state.downloads.get(id);
         for waiting in self.bridge.lock().little_downloads.values_mut() {
             let waiting = waiting.get_mut();
-            waiting.removed |= waiting.is(download);
+            waiting.removed |= match download {
+                Some(row) => names_a_tab(row) && waiting.is(row),
+                None => waiting.tab_prompts.contains(id),
+            };
         }
     }
 
@@ -794,7 +799,21 @@ mod tests {
     #[test]
     fn no_time_limit_closes_a_private_page() {
         let _scope = crate::control_scope::ControlScope::isolated();
+        for listed_first in [false, true] {
+            for late_report in [false, true] {
+                for known_tab in [false, true] {
+                    private_page_removal(listed_first, late_report, known_tab);
+                }
+            }
+        }
+    }
+
+    fn private_page_removal(listed_first: bool, late_report: bool, known_tab: bool) {
         let s = scene();
+        let tab = s.tab_of(s.page).filter(|_| known_tab);
+        if listed_first {
+            s.downloading(tab, "d1", "");
+        }
         s.became_download();
         s.app
             .bridge
@@ -806,14 +825,20 @@ mod tests {
             .private = true;
         s.app.little_download_is_overdue(s.page);
         assert!(s.little_is_open());
-        let tab = s.tab_of(s.page);
-        s.downloading(tab, "d1", "");
+        if !listed_first {
+            s.downloading(tab, "d1", "");
+        }
         s.app
             .dispatch_quietly(Action::RemoveDownload { id: "d1".into() });
         s.app.settle_little_downloads();
         assert!(s.little_is_open(), "only the list let go of it");
-        s.downloading(tab, "d1", "");
+        if late_report {
+            s.downloading(tab, "d1", "");
+            assert!(s.app.store().snapshot().downloads.get("d1").is_none());
+        }
+        s.remove("unrelated");
+        assert!(s.little_is_open(), "another download was removed");
         s.remove("d1");
-        assert!(!s.little_is_open(), "the engine let go of it");
+        assert_eq!(s.little_is_open(), !known_tab, "only its own tab can close");
     }
 }

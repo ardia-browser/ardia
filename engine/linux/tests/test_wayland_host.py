@@ -3,7 +3,7 @@ import re
 import tempfile
 import unittest
 
-from support import compile_and_run, inline_body, ROOT, REPO, LINUX, DESKTOP
+from support import compile_and_run, inline_body, method, ROOT, REPO, LINUX, DESKTOP
 
 PATCH = REPO / 'engine/patches/chromium-linux-wayland-hosted-pages.patch'
 
@@ -672,6 +672,15 @@ int main() {
         for verb in ('keyboard.claim', 'wayland.watchPages', 'wayland.dragTab', 'wayland.cancelTabDrag',
                      'page.place', 'page.attached', 'keyboard.native'):
             self.assertIn(f'verb == "{verb}"', host, verb)
+
+    def test_the_engine_reads_every_value_the_app_sends_with_a_key_claim(self):
+        app = method((REPO / 'crates/app-host/src/host_loop.rs').read_text(), 'fn claim_native_key(')
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        start = host.index('verb == "keyboard.claim"')
+        engine = host[start:host.index('ClaimWaylandKey(', start)]
+        sent = re.findall(r'"(\w+)":', app)
+        self.assertTrue(sent)
+        self.assertEqual(sorted(re.findall(r'FindDouble\("(\w+)"\)', engine)), sorted(sent))
 
     def test_stationary_pointer_checks_the_host_before_a_press_or_scroll(self):
         patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()

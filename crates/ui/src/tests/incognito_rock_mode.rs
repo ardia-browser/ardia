@@ -7,7 +7,12 @@ use crate::ntp::incognito_eyes::REST;
 
 const EYES: &str = "ntp-incognito-eyes";
 const LOGO: &str = "ntp-mark";
-const ICON: &str = "ntp-incognito-icon";
+const BAR: &str = "command-panel";
+const HEADING: [&str; 3] = [
+    "ntp-incognito-icon",
+    "ntp-incognito-title",
+    "ntp-incognito-blurb",
+];
 
 fn page(cx: &mut TestAppContext, kind: WindowKind, rocks: bool) -> Browser {
     let browser = Browser::open_kind(cx, kind, |_| {});
@@ -18,31 +23,49 @@ fn page(cx: &mut TestAppContext, kind: WindowKind, rocks: bool) -> Browser {
 }
 
 #[gpui::test]
-fn rock_mode_swaps_the_incognito_logo_for_the_eyes_and_moves_nothing_else(cx: &mut TestAppContext) {
+fn rock_mode_leaves_only_the_eyes_and_a_centred_box(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = page(cx, WindowKind::Incognito, false);
     let logo = browser.bounds(cx, LOGO).expect("the logo");
-    let bar = browser.bounds(cx, "command-panel");
-    let title = browser
-        .bounds(cx, "ntp-incognito-title")
-        .expect("the title");
-    assert!(browser.bounds(cx, ICON).is_some());
+    let stock = browser.bounds(cx, BAR).expect("the box");
+    assert!(
+        HEADING
+            .iter()
+            .all(|part| browser.bounds(cx, part).is_some())
+    );
     assert!(browser.bounds(cx, EYES).is_none());
 
     setting(&browser, cx, "incognitoRockMode", true);
     browser.redraw(cx);
-    assert_eq!(browser.bounds(cx, EYES), Some(logo));
-    assert_eq!(browser.bounds(cx, "command-panel"), bar);
-    let rocked = browser
-        .bounds(cx, "ntp-incognito-title")
-        .expect("the title");
-    assert_eq!(rocked.top(), title.top());
+    let bar = browser.bounds(cx, BAR).expect("the box");
+    let eyes = browser.bounds(cx, EYES).expect("the eyes");
+    let whole = browser.bounds(cx, "new-tab-page").expect("the page");
+    assert!((bar.center().x - whole.center().x).abs() <= px(1.));
+    assert!((bar.center().y - whole.center().y).abs() <= px(1.));
+    assert_eq!(eyes.size, logo.size);
+    assert!((eyes.bottom() - bar.top()).abs() <= px(1.));
     assert!(browser.bounds(cx, LOGO).is_none());
-    assert!(browser.bounds(cx, ICON).is_none());
+    assert!(
+        HEADING
+            .iter()
+            .all(|part| browser.bounds(cx, part).is_none())
+    );
+
+    browser.typed(cx, "site");
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
+    browser.redraw(cx);
+    let typed = browser.bounds(cx, BAR).expect("the box");
+    let window = visual(&browser, cx).update(|window, _| window.viewport_size());
+    assert_eq!(typed.top(), bar.top());
+    assert!(browser.bounds(cx, "suggestion-0").is_some());
+    assert!(typed.bottom() <= window.height);
+    browser.keys(cx, "cmd-a backspace");
 
     setting(&browser, cx, "incognitoRockMode", false);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
     browser.redraw(cx);
     assert_eq!(browser.bounds(cx, LOGO), Some(logo));
+    assert_eq!(browser.bounds(cx, BAR), Some(stock));
     assert!(browser.bounds(cx, EYES).is_none());
 }
 
@@ -65,12 +88,10 @@ fn a_window_too_short_for_a_readable_brow_keeps_the_page_it_has_without_rock_mod
         visual(&browser, cx).simulate_resize(size(px(800.), px(height as f32)));
         browser.redraw(cx);
         let eyes = browser.bounds(cx, EYES).is_some();
-        assert_eq!(browser.bounds(cx, ICON).is_none(), eyes, "{height}");
+        for part in HEADING {
+            assert_eq!(browser.bounds(cx, part).is_none(), eyes, "{part}, {height}");
+        }
         assert!(!(eyes && browser.bounds(cx, LOGO).is_some()), "{height}");
-        assert!(
-            browser.bounds(cx, "ntp-incognito-title").is_some(),
-            "{height}"
-        );
         fitted.push(eyes);
     }
     assert!(!fitted[0] && fitted[fitted.len() - 1]);

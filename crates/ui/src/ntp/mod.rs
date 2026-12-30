@@ -127,10 +127,29 @@ pub fn geometry(page: Rect) -> NtpGeometry {
     geometry_with_heading(page, false, 0.0)
 }
 
+fn rock_bar_top(c: &Chrome, page: Rect) -> Option<f32> {
+    use crate::omnibox::Variant::Hero;
+    use crate::omnibox::view::{list_height, panel_height};
+
+    if c.window.kind != WindowKind::Incognito || !c.state.settings.incognito_rock_mode {
+        return None;
+    }
+    let panel = panel_height(c, Hero, 0.0);
+    let room = c.layout.height - page.y - panel - list_height(c, Hero, 1);
+    let top = ((page.h - panel) / 2.0).min(room);
+    incognito_eyes::fit(top).then_some(top)
+}
+
 pub fn hero_geometry(c: &Chrome, page: Rect, has_results: bool) -> NtpGeometry {
     use crate::omnibox::Variant::Hero;
     use crate::omnibox::view::{list_height, panel_height};
 
+    if let Some(top) = rock_bar_top(c, page) {
+        let mut geometry = geometry(page);
+        geometry.bar.y = page.y + top;
+        geometry.mark.y = geometry.bar.y - MARK_ABOVE_BAR;
+        return geometry;
+    }
     let incognito = c.window.kind == WindowKind::Incognito;
     let mut geometry = geometry_with_heading(page, incognito, missing_toolbar(c.layout));
     let room = if incognito {
@@ -403,7 +422,7 @@ fn eyes(c: &Chrome, tab: &Tab, at: Rect, page: Rect) -> AnyElement {
     .into_any_element()
 }
 
-fn incognito_heading(c: &Chrome, bar: Rect, icon_beside: bool) -> AnyElement {
+fn incognito_heading(c: &Chrome, bar: Rect) -> AnyElement {
     let height = bar.y.min(HEADING_HEIGHT);
     let compact = height < theme::tokens::DISPLAY_LINE_HEIGHT;
     let title_size = if compact {
@@ -430,20 +449,18 @@ fn incognito_heading(c: &Chrome, bar: Rect, icon_beside: bool) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(HEADING_ROW_GAP))
-                .when(icon_beside, |this| {
-                    this.child(
-                        div()
-                            .debug_selector(|| "ntp-incognito-icon".into())
-                            .h(px(HEADING_ICON_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .child(icon(
-                                Icon::Incognito,
-                                Icon::Incognito.beside(title_size),
-                                c.p.text,
-                            )),
-                    )
-                })
+                .child(
+                    div()
+                        .debug_selector(|| "ntp-incognito-icon".into())
+                        .h(px(HEADING_ICON_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .child(icon(
+                            Icon::Incognito,
+                            Icon::Incognito.beside(title_size),
+                            c.p.text,
+                        )),
+                )
                 .child(
                     TextRole::Hero
                         .apply(div())
@@ -499,13 +516,14 @@ fn stock_new_tab_page(
     let geometry = hero_geometry(c, page, hero.is_some_and(CommandPanel::list_shown));
     let bar = geometry.bar;
     let local = Rect::new(bar.x - page.x, bar.y - page.y, bar.w, bar.h);
-    let show_heading = incognito && local.y >= HEADING_ICON_HEIGHT;
-    let mark_room = if incognito {
+    let rocks = rock_bar_top(c, page).is_some();
+    let headed = incognito && !rocks;
+    let show_heading = headed && local.y >= HEADING_ICON_HEIGHT;
+    let mark_room = if headed {
         local.y - HEADING_HEIGHT - HEADING_GAP_ABOVE_MARK
     } else {
         local.y
     };
-    let rocks = incognito && c.state.settings.incognito_rock_mode && incognito_eyes::fit(mark_room);
     div()
         .id("new-tab-page")
         .debug_selector(|| "new-tab-page".into())
@@ -521,9 +539,7 @@ fn stock_new_tab_page(
         .when_some(power_up(c, tab, page, local), |this, layer| {
             this.child(layer)
         })
-        .when(show_heading, |this| {
-            this.child(incognito_heading(c, local, !rocks))
-        })
+        .when(show_heading, |this| this.child(incognito_heading(c, local)))
         .when(mark_room > 0.0, |this| {
             this.child(
                 div()

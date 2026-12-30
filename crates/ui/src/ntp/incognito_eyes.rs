@@ -5,6 +5,7 @@ use gpui::{
 
 use state::TabId;
 
+use crate::primitives::a11y::{Accessible, Role};
 use crate::scale::px;
 use crate::window::layout::Rect;
 
@@ -183,6 +184,7 @@ impl RenderOnce for IncognitoEyes {
         div()
             .id("ntp-incognito-eyes")
             .debug_selector(|| "ntp-incognito-eyes".into())
+            .a11y(Role::Heading, "Incognito")
             .absolute()
             .left(px(self.at.x))
             .top(px(self.at.y))

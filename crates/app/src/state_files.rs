@@ -208,7 +208,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("doc.json");
         for n in 8..=11 {
-            let name = ardia_state::persistence::aside_name("doc.json", 7, n);
+            let name = state::persistence::aside_name("doc.json", 7, n);
             std::fs::write(dir.path().join(name), format!("number {n}")).expect("copy");
         }
         assert_eq!(

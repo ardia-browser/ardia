@@ -341,6 +341,56 @@ fn site_controls_hold_the_peek_only_with_the_address_field_in_the_sidebar(cx: &m
 }
 
 #[gpui::test]
+fn restored_auto_hidden_tabs_wait_for_hover_on_a_blank_launch(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for (layout, side) in [("sidebar", "right"), ("sidebar", "left"), ("top", "left")] {
+        for per_window in [true, false] {
+            let browser = Browser::open(cx);
+            let page = browser.active();
+            browser.new_tab(cx, "");
+            browser.close_tabs(cx, vec![page]);
+            browser.patch(
+                cx,
+                state::settings::SettingsPatch::new()
+                    .set("tabLayout", layout)
+                    .set("sidebarSide", side)
+                    .set("addressBar", "sidebar")
+                    .set("bookmarksBar", "always")
+                    .set("autoHideTabs", !per_window),
+            );
+            if per_window {
+                browser.act(
+                    cx,
+                    Action::ToggleSidebar {
+                        window: browser.window.clone(),
+                    },
+                );
+            }
+            let browser = browser.reopened(cx);
+            settles(&browser, cx);
+            assert!(browser.state().auto_hides_tabs(browser.window.as_str()));
+            let frame = browser.view(cx, |view| view.chrome_layout().unwrap());
+            assert!(frame.sidebar.is_none() && frame.strip.is_none());
+            assert!(
+                !peeking(&browser),
+                "{layout} {side} per_window={per_window}"
+            );
+            assert!(frame.peek.is_none());
+            if layout == "sidebar" {
+                peek_then_leave(&browser, cx, |_, _| {});
+                assert!(!peeking(&browser));
+                let page = browser.new_tab(cx, "https://example.com/");
+                settles(&browser, cx);
+                browser.close_tabs(cx, vec![page]);
+                settles(&browser, cx);
+                assert!(peeking(&browser), "emptying the window still reveals tabs");
+            }
+            browser.remove_window(cx);
+        }
+    }
+}
+
+#[gpui::test]
 fn an_empty_window_floats_the_hidden_sidebar_out_and_holds_it(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = Browser::open(cx);

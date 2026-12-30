@@ -90,8 +90,7 @@ impl EmptyWindowPeek {
         }
         self.seen = Some(empty);
         if empty && enabled {
-            self.shown = true;
-            self.asked = true;
+            self.ask();
             return Some(EmptyWindowTurn::Show);
         }
         self.asked = false;
@@ -99,7 +98,7 @@ impl EmptyWindowPeek {
         was_shown.then_some(EmptyWindowTurn::Hide)
     }
 
-    fn ask_again(&mut self) {
+    fn ask(&mut self) {
         self.shown = true;
         self.asked = true;
     }
@@ -211,7 +210,12 @@ impl BrowserWindowView {
 
     fn sync_empty_window_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let empty = shows_empty_window(&self.state, self.window_id.as_str());
-        let enabled = self.empty_window_peek_enabled();
+        let restored = empty
+            && self.sidebar_edge.empty.seen.is_none()
+            && self
+                .active_tab()
+                .is_some_and(|tab| self.host.is_launch_card(&tab.id));
+        let enabled = !restored && self.empty_window_peek_enabled();
         let Some(turn) = self.sidebar_edge.empty.sync(empty, enabled) else {
             return;
         };
@@ -332,7 +336,7 @@ impl BrowserWindowView {
 
     fn sidebar_edge_focus_gained(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_edge.empty.shown && !self.sidebar_edge.peek.gate.is_out() {
-            self.sidebar_edge.empty.ask_again();
+            self.sidebar_edge.empty.ask();
             self.show_for_empty_window(window, cx);
             return;
         }

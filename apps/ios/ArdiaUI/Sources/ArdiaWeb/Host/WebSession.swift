@@ -53,6 +53,8 @@ public final class WebSession {
   @ObservationIgnored public internal(set) var neverSave = NeverSaveList()
   @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
   @ObservationIgnored public var background: any BackgroundWork = ImmediateBackgroundWork()
+  @ObservationIgnored private var sessionGeneration = 0
+  @ObservationIgnored private var visitedDuringRemoval: [String: Set<String>]?
   @ObservationIgnored private var keptTabIDs: Set<String>?
   @ObservationIgnored private var warmView: WKWebView?
   @ObservationIgnored private lazy var preferences: WKPreferences = {
@@ -239,7 +241,36 @@ public final class WebSession {
     isFloatingVideo || mediaTabs.contains { $0.state.media?.isVideo == true && $0.state.media?.state == .playing }
   }
 
+  public func forgetHistory(in snapshot: CoreTabsSnapshot, covers: (String, String?) -> Bool) async {
+    let generation = sessionGeneration
+    let open = snapshot.tabs.filter { !$0.isPrivate }
+    for core in open {
+      tabs[core.id]?.forgetHistory { covers($0, core.spaceId) }
+    }
+    visitedDuringRemoval = [:]
+    defer { visitedDuringRemoval = nil }
+    for core in open {
+      let id = core.id
+      func isRemoved(_ url: String) -> Bool {
+        covers(url, core.spaceId) && visitedDuringRemoval?[id]?.contains(url) != true
+      }
+      var isTrimmed = false
+      while !isTrimmed {
+        let version = sessions.version(of: id)
+        let saved = await sessions.load(id)
+        guard generation == sessionGeneration else { return }
+        if let keptTabIDs, !keptTabIDs.contains(id) { break }
+        let trimmed = saved.flatMap { SessionHistory.trimming($0) { isRemoved($1) } }
+        isTrimmed = trimmed == saved || sessions.replace(trimmed, for: id, ifStill: version)
+      }
+      await tabs[id]?.finishHistoryRemoval { isRemoved($0) }
+      guard generation == sessionGeneration else { return }
+    }
+    await sessions.flushed()
+  }
+
   public func closeAllPages() {
+    sessionGeneration &+= 1
     closePeek()
     for tab in tabs.values { tab.discard() }
     tabs.removeAll()
@@ -526,6 +557,7 @@ extension WebSession {
   }
 
   func commitNavigation(_ tab: WebTab, navigationId: UInt64, transition: CoreTransition) {
+    if let url = tab.lastCommittedURL { visitedDuringRemoval?[tab.id, default: []].insert(url.absoluteString) }
     guard !tab.isPeek, let model, let navigation = model.core.navigation, let url = tab.lastCommittedURL, NavigationPolicy.isWebPage(url) else { return }
     let commit = CoreNavigationCommit(
       tabId: tab.id,

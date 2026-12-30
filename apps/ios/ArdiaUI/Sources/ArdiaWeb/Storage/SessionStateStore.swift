@@ -12,6 +12,7 @@ nonisolated public final class SessionStateStore: Sendable {
 
   private struct Queue {
     var changes: [String: Change] = [:]
+    var versions: [String: Int] = [:]
     var order: [String] = []
     var draining = false
     var idle: [CheckedContinuation<Void, Never>] = []
@@ -41,6 +42,16 @@ nonisolated public final class SessionStateStore: Sendable {
   public func remove(_ tabID: String) {
     guard file(for: tabID) != nil else { return }
     enqueue(.remove, for: tabID)
+  }
+
+  func version(of tabID: String) -> Int {
+    queue.withLock { $0.versions[tabID, default: 0] }
+  }
+
+  func replace(_ data: Data?, for tabID: String, ifStill version: Int) -> Bool {
+    guard file(for: tabID) != nil else { return true }
+    guard let data, data.count <= Self.longest else { return enqueue(.remove, for: tabID, ifStill: version) }
+    return enqueue(.write(data), for: tabID, ifStill: version)
   }
 
   public func prune(keeping tabIDs: Set<String>) {
@@ -89,14 +100,19 @@ nonisolated public final class SessionStateStore: Sendable {
     return directory.appending(path: name)
   }
 
-  private func enqueue(_ change: Change, for key: String) {
-    let start = queue.withLock { queue in
+  @discardableResult
+  private func enqueue(_ change: Change, for key: String, ifStill version: Int? = nil) -> Bool {
+    let start: Bool? = queue.withLock { queue in
+      let current = queue.versions[key, default: 0]
+      guard version == nil || version == current else { return nil }
+      queue.versions[key] = current + 1
       if queue.changes.updateValue(change, forKey: key) == nil { queue.order.append(key) }
       guard !queue.draining else { return false }
       queue.draining = true
       return true
     }
-    if start { Task { await drain() } }
+    if start == true { Task { await drain() } }
+    return start != nil
   }
 
   @concurrent

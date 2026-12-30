@@ -214,8 +214,11 @@ public final class LiveServices {
 
   private func watchUnlistedIcons() {
     guard unlistedIconsWatch == nil else { return }
-    unlistedIconsWatch = Task { [runtime, sync] in
+    unlistedIconsWatch = Task { [runtime, sync, web] in
       for await event in runtime.events() where event == .iconsUnlisted || event == .resync {
+        if let gone = try? await runtime.client?.history.takeGonePages() {
+          await web.forgetHistory(in: runtime.tabsSnapshot()) { gone.covers(url: $0, spaceId: $1) }
+        }
         await FaviconLoader.shared.dropUnlisted {
           let listed = try? await runtime.client?.history.listedIcons(synced: sync.view?.profiles ?? [], otherPages: [])
           return listed.map { (sites: $0.sites, icons: $0.icons) }

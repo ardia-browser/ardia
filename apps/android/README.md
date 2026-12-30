@@ -167,6 +167,13 @@ page (#15935).
 https and the port make no difference, and other subdomains stay (`urls_of_site` in `crates/mobile-store`).
 `deleteUrls` takes exact addresses and is only for removals that come from sync (#16480).
 
+After a deletion both phones use `History.takeGonePages` to check each tab in its own Space. Keep the current entry.
+Android WebView cannot remove a single live entry, so Ardia skips it in both directions. `RemovedEntries` follows each one as
+Chromium drops old entries from a full list. If one tab can't be cleaned, the whole result goes back with `returnGonePages` and
+the next deletion tries again. When changing saved state,
+check `SavedHistory` against Chromium’s `android_webview/browser/state_serializer.cc` and run `SavedHistoryTest`.
+Versions from 20250213 store entries newest first and mark the current one. Older versions start with a count and index.
+
 ## System entry points
 
 The share sheet, Quick Settings tiles, the Search and Mac Tabs widgets and `ardia://` links match the Expo app.

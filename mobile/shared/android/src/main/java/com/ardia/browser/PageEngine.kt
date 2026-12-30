@@ -41,6 +41,8 @@ interface Page : AutoCloseable {
 
     fun stop()
 
+    fun forgetHistory(covers: (String) -> Boolean) = Unit
+
     fun goBack(): Boolean
 
     fun goForward(): Boolean

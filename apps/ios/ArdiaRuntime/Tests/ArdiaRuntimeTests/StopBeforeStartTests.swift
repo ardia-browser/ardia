@@ -1,3 +1,4 @@
+import ArdiaShell
 import Foundation
 import Network
 import Testing
@@ -75,6 +76,80 @@ struct StopBeforeStartTests {
     try window.show(tab)
     let port = try #require(server.listener.port).rawValue
     try await steps(server, tab, view, try #require(URL(string: "http://127.0.0.1:\(port)/")))
+  }
+
+  @Test("Deleting history skips the page in both directions after sleep too", arguments: [false, true], [false, true])
+  func deletedHistory(clear: Bool, sleep: Bool) async throws {
+    try await Self.browse { server, tab, _, first in
+      server.answers = true
+      let second = first.appending(path: "second")
+      let third = first.appending(path: "third")
+      for page in [first, second, third] {
+        tab.load(page)
+        try await Self.until("load") { tab.lastCommittedURL == page && !tab.state.isLoading }
+      }
+      if sleep { tab.unload() }
+      tab.forgetHistory { clear || $0 == second.absoluteString }
+      if sleep {
+        tab.makeLive()
+        let window = try PageWindow()
+        defer { window.close() }
+        try window.show(tab)
+        try await Self.until("restore") { tab.webView?.backForwardList.currentItem?.url == third && !tab.state.isLoading }
+        try await Self.checkSteps(tab, first, third, clear)
+      } else {
+        try await Self.checkSteps(tab, first, third, clear)
+      }
+    }
+  }
+
+  private static func checkSteps(_ tab: WebTab, _ first: URL, _ third: URL, _ clear: Bool) async throws {
+    #expect(tab.state.canGoBack == !clear)
+    tab.goBack()
+    if clear {
+      #expect(tab.webView?.isLoading == false)
+      #expect(tab.lastCommittedURL == third)
+    } else {
+      try await until("Back") { tab.lastCommittedURL != third && !tab.state.isLoading }
+      #expect(tab.lastCommittedURL == first)
+      tab.goForward()
+      try await until("Forward") { tab.lastCommittedURL == third && !tab.state.isLoading }
+    }
+  }
+
+  @Test("A tab reopened from disk skips removed visits in its own Space", arguments: [false, true])
+  func savedHistory(clear: Bool) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let server = try await SilentServer()
+    defer { server.stop() }
+    server.answers = true
+    let port = try #require(server.listener.port).rawValue
+    let first = try #require(URL(string: "http://127.0.0.1:\(port)/"))
+    let second = first.appending(path: "second")
+    let third = first.appending(path: "third")
+    let session = ClearOnLeavingTests.session(in: folder)
+    defer { session.closeAllPages() }
+    let window = try PageWindow()
+    defer { window.close() }
+    var core = CoreTab(id: "saved", url: first.absoluteString, title: "", isPrivate: false, spaceId: "work", lastActiveMs: 1)
+    let tab = session.show(core)
+    try window.show(tab)
+    for page in [first, second, third] {
+      if page != first { tab.load(page) }
+      try await Self.until("load") { tab.lastCommittedURL == page && !tab.state.isLoading }
+    }
+    try #require(tab.saveState() != nil)
+    await session.sessions.flushed()
+    session.closeAllPages()
+    core.url = third.absoluteString
+    await session.forgetHistory(in: CoreTabsSnapshot(revision: 1, tabs: [core], selectedId: core.id)) { url, space in
+      space == "work" && (clear || url == second.absoluteString)
+    }
+    let restored = session.show(core)
+    try window.show(restored)
+    try await Self.until("restore") { restored.webView?.backForwardList.currentItem?.url == third && !restored.state.isLoading }
+    try await Self.checkSteps(restored, first, third, clear)
   }
 
   @Test("Back after a Stop keeps Forward")

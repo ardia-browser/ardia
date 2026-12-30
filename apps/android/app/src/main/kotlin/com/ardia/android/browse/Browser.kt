@@ -25,9 +25,11 @@ import com.ardia.browser.PageMediaSettingsStore
 import com.ardia.browser.PageSetup
 import com.ardia.browser.PopupRequest
 import com.ardia.browser.PressTarget
+import com.ardia.browser.SavedHistory
 import com.ardia.browser.VisitKind
 import com.ardia.browser.WebsiteDataKind
 import com.ardia.browser.adopt
+import com.ardia.mobile.ArchiveCursor
 import com.ardia.mobile.AutoArchiveInterval
 import com.ardia.mobile.CoreException
 import com.ardia.mobile.DownloadRecord
@@ -65,6 +67,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Surface { Start, Browsing, Deck }
@@ -180,8 +184,16 @@ class Browser(
     @Volatile
     private var researchCountWindow: Long? = null
 
+    private val tabStates = Mutex()
+    private val pendingStates = mutableListOf<PendingState>()
+
+    private class PendingState(val id: String, val spaceId: String?, var bytes: ByteArray)
+
     init {
         reading.report = ::countReading
+        scope.launch {
+            store.unlistedIconsRevision.collect { runCatching { forgetHistory() } }
+        }
     }
 
     private fun countReading(name: String, fields: Map<String, Any?>) {
@@ -338,7 +350,7 @@ class Browser(
             watch(page)
             return page
         }
-        val saved = if (tab.isPrivate) null else runCatching { store.tabs.loadState(tab.id) }.getOrNull()
+        val saved = if (tab.isPrivate) null else runCatching { tabStates.withLock { store.tabs.loadState(tab.id) } }.getOrNull()
         engine.existing(tab.id)?.let { page ->
             watch(page)
             return page
@@ -665,7 +677,7 @@ class Browser(
         }
         scope.launch {
             try {
-                val saved = if (tab.isPrivate) null else runCatching { store.tabs.loadState(tab.id) }.getOrNull()
+                val saved = if (tab.isPrivate) null else runCatching { tabStates.withLock { store.tabs.loadState(tab.id) } }.getOrNull()
                 if (tab(id) == null) return@launch
                 val page = engine.open(
                     tab.id,
@@ -831,6 +843,7 @@ class Browser(
     suspend fun clearBrowsingData(fromMs: Long?, history: Boolean, cookies: Boolean, cache: Boolean, stillWanted: () -> Boolean = { true }): Boolean {
         val historyGone = !history || stillWanted() && runCatching {
             if (fromMs == null) store.history.clear() else store.history.deleteRange(fromMs, System.currentTimeMillis())
+            forgetHistory()
         }.isSuccess
         val kinds = buildSet {
             if (cookies) add(WebsiteDataKind.CookiesAndSiteData)
@@ -883,11 +896,44 @@ class Browser(
         shownPageState.value?.let(::saveState)
     }
 
+    private suspend fun forgetHistory() = tabStates.withLock {
+        val gone = store.history.takeGonePages() ?: return@withLock
+        val open = store.currentTabsSnapshot().open
+        for (tab in open) engine.existing(tab.id)?.forgetHistory { gone.covers(it, tab.spaceId) }
+        for (state in pendingStates) state.bytes = SavedHistory.removing(state.bytes) { gone.covers(it, state.spaceId) }
+        var failure: Throwable? = null
+        suspend fun clean(tab: Tab) {
+            val bytes = store.tabs.loadState(tab.id) ?: return
+            val kept = SavedHistory.removing(bytes) { gone.covers(it, tab.spaceId) }
+            if (kept !== bytes) store.tabs.saveState(tab.id, kept)
+        }
+        try {
+            for (tab in open) runCatching { clean(tab) }.onFailure { failure = it }
+            var cursor: ArchiveCursor? = null
+            do {
+                val page = store.tabs.archivePage(cursor, "", null, 100u)
+                for (tab in page) runCatching { clean(tab) }.onFailure { failure = it }
+                cursor = page.lastOrNull()?.let { ArchiveCursor(it.archivedAtMs ?: 0L, it.id) }
+            } while (cursor != null && page.size == 100)
+            failure?.let { throw it }
+        } catch (error: Exception) {
+            store.history.returnGonePages(gone)
+            Log.w(TAG, "Couldn't trim every tab's history", error)
+            throw error
+        }
+    }
+
     private fun saveState(page: Page) {
         if (page.isPrivate) return
-        val bytes = page.saveState() ?: return
-        val id = page.id
-        scope.launch { runCatching { store.tabs.saveState(id, bytes) } }
+        val state = PendingState(page.id, tab(page.id)?.spaceId, page.saveState() ?: return)
+        pendingStates += state
+        scope.launch {
+            try {
+                tabStates.withLock { runCatching { store.tabs.saveState(state.id, state.bytes) } }
+            } finally {
+                pendingStates -= state
+            }
+        }
     }
 
     internal fun pictureShownPage(ready: () -> Unit) {

@@ -283,6 +283,16 @@ internal class ChromiumPage(
         if (live == null) state.value = state.value.copy(url = url, title = "") else live.loadUrl(LoadUrlParams(url))
     }
 
+    override fun forgetHistory(covers: (String) -> Boolean) {
+        if (isPrivate) return
+        val controller = navigation ?: return
+        val entries = controller.navigationHistory ?: return
+        for (index in entries.entryCount - 1 downTo 0) {
+            if (index != entries.currentEntryIndex && covers(entries.getEntryAtIndex(index).url.spec)) controller.removeEntryAtIndex(index)
+        }
+        state.value = state.value.copy(canGoBack = controller.canGoBack(), canGoForward = controller.canGoForward())
+    }
+
     override fun goBack() = history(false)
 
     override fun goForward() = history(true)

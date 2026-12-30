@@ -708,8 +708,9 @@ impl OpenTabsAdapter {
             (&s, &self.profile),
             (OPEN_TAB, "t"),
             &mut values,
-            cx,
+            &|k| cx.base(k),
             &|_| false,
+            cx.now,
         );
         let mut referenced: HashSet<String> = HashSet::new();
         let reference = |group: Option<String>,

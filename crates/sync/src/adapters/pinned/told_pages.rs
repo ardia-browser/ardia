@@ -3,12 +3,11 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use state::actions::{away_from_home, same_address};
 use state::sync_engine::IndexMap;
-use state::sync_engine::scope::ExtractContext;
 use state::sync_engine::title_rest::TITLE_REST_MS;
 use state::tabs::Tab;
 use state::{BrowserState, ProfileId};
 
-use super::{PIN_GROUP, PIN_TAB, home_window, pinned_members, windows_home_first};
+use super::{PIN_TAB, home_window, pinned_members, windows_home_first};
 use crate::adapters::CycleContext;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -141,10 +140,10 @@ pub(super) fn hold_told_pages(
     (s, profile): (&BrowserState, &ProfileId),
     (prefix, title): (&'static str, &str),
     values: &mut IndexMap<String, Value>,
-    records: &ExtractContext,
+    base: &dyn Fn(&str) -> Option<Value>,
     may_be_old: &dyn Fn(&str) -> bool,
+    now: i64,
 ) -> Outgoing {
-    let now = records.now;
     let page_of = |v: &Value| {
         let text = |field: &str| v.get(field).and_then(Value::as_str).unwrap_or_default();
         Page {
@@ -160,7 +159,7 @@ pub(super) fn hold_told_pages(
         for (key, value) in values.iter_mut().filter(|(k, _)| k.starts_with(prefix)) {
             let copy = copies.get(key).map(|(copy, _)| copy.clone());
             let here = (copy.unwrap_or_default(), page_of(value));
-            let Some(was) = records.base(key) else {
+            let Some(was) = base(key) else {
                 pages.insert(key.clone(), here);
                 continue;
             };
@@ -173,18 +172,6 @@ pub(super) fn hold_told_pages(
                 Next::Agreed => {
                     let agreed = Told::after(told.get(key), here, None);
                     told.insert(key.clone(), agreed);
-                    if prefix == PIN_TAB
-                        && group.is_none()
-                        && let Some(folder) = was["g"].as_str()
-                        && value["t"] == was["t"]
-                        && value["i"] == was["i"]
-                        && records
-                            .remote(&format!("{PIN_GROUP}{folder}"))
-                            .is_some_and(Value::is_null)
-                        && may_be_old(key)
-                    {
-                        *value = was;
-                    }
                 }
                 Next::Held if !moved && !home_set => {
                     value["u"] = Value::String(shared.url);

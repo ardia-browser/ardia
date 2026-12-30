@@ -800,7 +800,15 @@ impl Adapter for HomesAdapter {
         for (key, home) in homes {
             let k = format!("{PIN_HOME}{key}");
             match home {
-                LocalHome::OwnRow => {}
+                LocalHome::OwnRow => {
+                    if cx.base_json(&k).is_some()
+                        && cx
+                            .base(&format!("{PIN_TAB}{key}"))
+                            .is_some_and(|was| super::extract::lost_folder(cx, &was))
+                    {
+                        held.insert(key);
+                    }
+                }
                 LocalHome::Blank => {
                     held.insert(key);
                 }

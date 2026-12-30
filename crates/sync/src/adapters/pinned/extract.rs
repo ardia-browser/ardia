@@ -9,7 +9,7 @@ use state::sync_engine::scope::{ExtractContext, Extraction};
 use state::{BrowserState, ProfileId};
 
 use super::{
-    PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
+    PIN_GROUP, PIN_HOME, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
     group_choice_key, home_window, is_row, legacy_color, pin_sync, place_choice_key,
     settle_choices, windows_home_first,
 };
@@ -361,8 +361,47 @@ fn has_news(cx: &ExtractContext, key: &str) -> bool {
     let (Some(theirs), Some(was)) = (cx.remote(key), cx.base(key)) else {
         return false;
     };
-    let mut fields = ["g", "pos", "t", "i"].iter();
-    theirs.is_null() || fields.any(|field| theirs.get(field) != was.get(field))
+    let changed = |field: &str| theirs.get(field) != was.get(field);
+    let own_address = theirs.get("g").is_none_or(Value::is_null);
+    theirs.is_null()
+        || ["g", "pos", "t", "i"].into_iter().any(changed)
+        || (own_address && changed("u"))
+}
+
+pub(super) fn lost_folder(cx: &ExtractContext, was: &Value) -> bool {
+    was["g"]
+        .as_str()
+        .and_then(|g| cx.remote(&format!("{PIN_GROUP}{g}")))
+        .is_some_and(Value::is_null)
+}
+
+fn defer_ungrouping(
+    cx: &ExtractContext,
+    values: &mut IndexMap<String, Value>,
+    kept: &HashSet<String>,
+) {
+    for (key, value) in values {
+        let Some(id) = key.strip_prefix(PIN_TAB) else {
+            continue;
+        };
+        if !value["g"].is_null() || kept.contains(key) {
+            continue;
+        }
+        let Some(was) = cx.base(key) else { continue };
+        if !lost_folder(cx, &was)
+            || value["t"] != was["t"]
+            || value["i"] != was["i"]
+            || (cx.has_pulled() && !has_news(cx, key))
+        {
+            continue;
+        }
+        let home = super::synced_home(cx.base(&format!("{PIN_HOME}{id}")).as_ref());
+        let address = home.as_deref().or_else(|| was["u"].as_str());
+        let incoming = cx.remote(key).filter(|v| v["g"].is_null());
+        if value["u"].as_str() == address || incoming.is_some_and(|v| v["u"] == value["u"]) {
+            *value = was;
+        }
+    }
 }
 
 pub fn extract_pinned(
@@ -378,8 +417,9 @@ pub fn extract_pinned(
         (&s, profile),
         (PIN_TAB, "ti"),
         &mut values,
-        cx,
+        &|k| cx.base(k),
         &|k| !cx.has_pulled() || has_news(cx, k),
+        cx.now,
     );
     super::removed_pins::note_left_over(cycle, profile, &s, cx.state(), &|k| cx.base(k));
     let chosen = choices(&s, profile);
@@ -401,6 +441,7 @@ pub fn extract_pinned(
         .filter(|k| choice_of(k).is_some_and(|c| choice_still_out(&chosen, &c, cx.stamp(k))))
         .cloned()
         .collect();
+    defer_ungrouping(cx, &mut values, &kept);
     let local_depths = super::local_group_depths(&s, profile, true);
     let folded: HashSet<String> = cx
         .state()
@@ -446,9 +487,49 @@ mod tests {
     use super::*;
     use state::closed::ParkedPins;
     use state::persistence::session::{LoadOptions, SessionData};
+    use state::sync_engine::scope::{ScopeState, SyncRecord};
     use std::sync::Arc;
 
     const HOME: &str = "https://chat.example/channels/@me";
+
+    #[test]
+    fn only_automatic_ungrouping_waits_for_the_other_computers() {
+        let key = format!("{PIN_TAB}mail");
+        let was = json!({"g": "gone", "pos": "a1", "u": "https://chat.example/thread"});
+        let mut scope = ScopeState::default();
+        scope.put_base(&key, was.to_string());
+        scope.put_base(&format!("{PIN_HOME}mail"), json!(HOME).to_string());
+        scope.put_record(
+            &format!("{PIN_GROUP}gone"),
+            SyncRecord {
+                h: "0000000000002-0000-other".into(),
+                v: Value::Null,
+                o: ("other".into(), 2),
+            },
+        );
+        let cx = ExtractContext::new(&scope, 0);
+        for edits in 0..32 {
+            let mut local = json!({"g": null, "pos": "a0", "u": HOME, "ti": "Chat"});
+            for (bit, field, text) in [
+                (1, "t", "Handbook"),
+                (2, "i", "star"),
+                (4, "g", "new"),
+                (8, "u", "https://chat.example/new"),
+            ] {
+                if edits & bit != 0 {
+                    local[field] = json!(text);
+                }
+            }
+            let mut kept = HashSet::new();
+            if edits & 16 != 0 {
+                kept.insert(key.clone());
+            }
+            let mut values = IndexMap::from([(key.clone(), local.clone())]);
+            defer_ungrouping(&cx, &mut values, &kept);
+            let expected = if edits == 0 { &was } else { &local };
+            assert_eq!(&values[&key], expected, "edits={edits}");
+        }
+    }
 
     #[test]
     fn a_parked_pin_in_a_folder_syncs_its_home_over_a_blank_address() {

@@ -488,7 +488,7 @@ export function startFixture() {
   });
 }
 
-const left = (deadline, cap = Infinity) => Math.max(1, Math.min(cap, deadline - Date.now()));
+const left = (deadline, cap = Infinity) => Math.max(1, Math.min(cap, Math.floor(deadline - Date.now())));
 
 async function cdpJson(cdpPort, path, deadline) {
   const response = await fetch(`http://127.0.0.1:${cdpPort}${path}`, { redirect: "manual", signal: AbortSignal.timeout(left(deadline, 5000)) });

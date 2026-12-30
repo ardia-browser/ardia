@@ -16,6 +16,32 @@ import org.junit.Test
 
 class ArdiaToastTest {
     @Test
+    fun queuedUpdateGainingUndoMovesAheadOfNoticesWithoutDuplicating() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val center = ToastCenter(scope)
+            center.hold(ToastHoldReason.Lifecycle)
+            val undo = ToastAction("Undo") {}
+            center.show(ArdiaToast("active", "Closed tab", action = undo))
+            center.show(ArdiaToast("first", "Closed duplicates", action = undo))
+            center.show(ArdiaToast("info", "Copied"))
+            center.show(ArdiaToast("tidy", "Nothing to tidy"))
+            center.show(ArdiaToast("tidy", "Grouped tabs", action = undo))
+            center.dismiss()
+            assertEquals("first", center.current?.key)
+            center.dismiss()
+            assertEquals(undo, center.current?.action)
+            assertEquals("tidy", center.current?.key)
+            center.dismiss()
+            assertEquals("info", center.current?.key)
+            center.dismiss()
+            assertNull(center.current)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun toastTokensMatchIosConcentricCornerMath() {
         assertEquals(24.dp, ToastTokens.corner(displayCorner = 62.dp, sideInset = 38.dp))
         assertEquals(16.dp, ToastTokens.corner(displayCorner = 0.dp, sideInset = 16.dp))

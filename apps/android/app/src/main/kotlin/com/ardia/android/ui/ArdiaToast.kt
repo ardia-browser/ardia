@@ -180,8 +180,13 @@ class ToastCenter(
         }
         val queuedIndex = queue.indexOfFirst { it.key == toast.key }
         if (queuedIndex >= 0) {
-            queue[queuedIndex] = toast
-        } else if (toast.action != null) {
+            if ((queue[queuedIndex].action == null) == (toast.action == null)) {
+                queue[queuedIndex] = toast
+                return
+            }
+            queue.removeAt(queuedIndex)
+        }
+        if (toast.action != null) {
             val insertAt = queue.indexOfFirst { it.action == null }
             if (insertAt >= 0) queue.add(insertAt, toast) else queue.addLast(toast)
         } else {

@@ -31,6 +31,9 @@ internal class SheetToastPosition(private val inset: Int) : PopupPositionProvide
     )
 }
 
+internal fun keepSheetToast(isIdle: Boolean, current: Boolean, target: Boolean): Boolean =
+    !isIdle || current || target
+
 @Composable
 internal fun SheetToastHost() {
     val center = LocalToastCenter.current ?: return
@@ -43,7 +46,7 @@ internal fun SheetToastHost() {
         }
     }
     val visibility = rememberToastVisibility(center)
-    if (visibility.isIdle && !visibility.currentState && !visibility.targetState) return
+    if (!keepSheetToast(visibility.isIdle, visibility.currentState, visibility.targetState)) return
     val density = LocalDensity.current
     val bottom = maxOf(WindowInsets.navigationBars.getBottom(density), WindowInsets.ime.getBottom(density))
     val inset = bottom + with(density) { ToastTokens.barGap.roundToPx() }

@@ -11,6 +11,7 @@ from support import SOURCE, DESKTOP_SOURCE, REPO, method
 
 SHARED = SOURCE.parents[1] / 'core/src'
 RUST_PARSERS = 'UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust'
+VIZ_DISCARD = 'VizBufferQueueDiscardOnVisibilityChange'
 MACOS_ONLY_LAUNCH_FEATURES = {
     'AsyncLiveResize': 'macOS NSWindow live resize only',
     'MacAppCodeSignClone': 'macOS code signature clone only',
@@ -123,9 +124,10 @@ enum WhitespaceHandling { KEEP_WHITESPACE, TRIM_WHITESPACE };
 enum SplitResult { SPLIT_WANT_ALL, SPLIT_WANT_NONEMPTY };
 enum TrimPositions { TRIM_ALL };
 inline std::string_view TrimWhitespaceASCII(std::string_view text, TrimPositions) {
-  const auto first = text.find_first_not_of(" \t\r\n");
+  constexpr std::string_view whitespace = " \t\n\v\f\r";
+  const auto first = text.find_first_not_of(whitespace);
   return first == std::string_view::npos ? std::string_view() :
-      text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+      text.substr(first, text.find_last_not_of(whitespace) - first + 1);
 }
 inline bool IsStringASCII(std::string_view text) {
   for (unsigned char c : text) if (c > 127) return false;
@@ -306,7 +308,7 @@ int main(int argc, char** argv) {
   for (int i = 4; i < argc; ++i) {
     const std::string argument = argv[i];
     if (raw_mode) {
-      parse_switches &= argument != "--";
+      parse_switches &= base::TrimWhitespaceASCII(argument, base::TRIM_ALL) != "--";
       if (parse_switches && argument.starts_with("--") && argument.size() > 2) {
         const std::string body = argument.substr(2);
         const auto equals = body.find('=');
@@ -423,14 +425,16 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+           "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
+           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug.A:V8ConcurrentSparkplugMaxThreads/2,"
            "*V8ConcurrentMaglevHighPriorityThreads,"
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+           "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
+           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -443,7 +447,8 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "Example,V8ConcurrentSparkplug<Trial,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
+           "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
+           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
            "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
            "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
@@ -858,6 +863,18 @@ fn main() {
         self.run_case('package', f'user-data-dir={self.user}', environment={'FIXTURE_EXE_DIR': str(real), 'ARDIA_PACKAGE_DIR': str(scratch), 'FIXTURE_PACKAGE_DIR': str(scratch), 'FIXTURE_VERSION': '0.0.1'})
         self.run_case('package', f'user-data-dir={self.user}', environment={'FIXTURE_EXE_DIR': str(real), 'ARDIA_PACKAGE_DIR': 'relative/dir', 'FIXTURE_PACKAGE_DIR': str(real), 'FIXTURE_VERSION': '1.0.0'})
 
+    def test_linux_discards_hidden_viz_buffers_unless_overridden(self):
+        for args, enabled, disabled in [
+            ([], [VIZ_DISCARD], []),
+            ([f'--enable-features={VIZ_DISCARD}<Trial'], [f'{VIZ_DISCARD}<Trial'], []),
+            ([f'--disable-features={VIZ_DISCARD}', '--disable-features=Other'], [], [VIZ_DISCARD]),
+        ]:
+            with self.subTest(args=args):
+                switches = self.run_case('memory', *args).stdout.splitlines()
+                for name, expected in [('enable', enabled), ('disable', disabled)]:
+                    values, = [s.split('=', 1)[1] for s in switches if s.startswith(f'--{name}-features=')]
+                    self.assertEqual([f for f in values.split(',') if f.startswith(VIZ_DISCARD)], expected)
+
     def test_canvas_deferred_flush_is_on_unless_explicitly_disabled(self):
         v8 = (
             'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
@@ -871,7 +888,7 @@ fn main() {
                     'Canvas2dDeferredFlush,DevToolsAcceptDebuggingConnections,'
                     'MemoryMeasurementInFreezingPolicy'
                 ),
-                'FIXTURE_ENABLED_FEATURES': f'{v8},{RUST_PARSERS}',
+                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS}',
             },
         )
         self.run_case(
@@ -879,14 +896,14 @@ fn main() {
             'enable-features=Example',
             environment={
                 'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{RUST_PARSERS}',
+                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}',
             },
         )
 
     def test_each_rust_parser_is_on_unless_explicitly_disabled(self):
         others = ('V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
                   'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
-                  'Canvas2dDeferredFlush').split(',')
+                  f'Canvas2dDeferredFlush,{VIZ_DISCARD}').split(',')
         parsers = RUST_PARSERS.split(',')
         for off in parsers:
             with self.subTest(off=off):
@@ -906,7 +923,7 @@ fn main() {
         v8 = (
             'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
             'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
-            f'Canvas2dDeferredFlush,{RUST_PARSERS}'
+            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}'
         )
         for enable_entry in (
             'MemoryMeasurementInFreezingPolicy',
@@ -1125,17 +1142,22 @@ fn main() {
                 'FIXTURE_LAUNCH_ARG': '/custom/path',
             },
         )
-        self.run_case(
-            'app-library-data-dir',
-            '--',
-            '--data-dir',
-            '/tmp/ardia-ignored',
-            environment={
-                'FIXTURE_EXE_DIR': str(bundle),
-                'ARDIA_DATA_DIR': '/tmp/ardia-env',
-                'FIXTURE_EXPECTED_DATA_DIR': '/tmp/ardia-env',
-            },
-        )
+        for args in (
+            ('--', '--data-dir', '/tmp/ardia-ignored'),
+            (' -- ', '--data-dir', '/tmp/ardia-ignored'),
+            ('\t--\n', '--data-dir=/tmp/ardia-ignored'),
+            ('--data-dir', '\v--\f\r', '--data-dir=/tmp/ardia-ignored'),
+        ):
+            with self.subTest(args=args):
+                self.run_case(
+                    'app-library-data-dir',
+                    *args,
+                    environment={
+                        'FIXTURE_EXE_DIR': str(bundle),
+                        'ARDIA_DATA_DIR': '/tmp/ardia-env',
+                        'FIXTURE_EXPECTED_DATA_DIR': '/tmp/ardia-env',
+                    },
+                )
         self.run_case(
             'app-library-data-dir',
             environment={

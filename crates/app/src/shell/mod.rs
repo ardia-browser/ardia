@@ -296,6 +296,17 @@ impl Shell {
         opened
     }
 
+    fn ready_for_onboarding(&self) -> bool {
+        use std::sync::atomic::Ordering;
+
+        let app = &self.coordinator;
+        if app.front_window_opens_last.load(Ordering::Acquire) {
+            app.first_window_tabs_shown.load(Ordering::Acquire)
+        } else {
+            self.presented_browser
+        }
+    }
+
     fn apply_effects(&mut self, cx: &mut App) -> bool {
         self.opened_browser = false;
         for effect in self.coordinator.take_effects() {
@@ -304,6 +315,12 @@ impl Shell {
                 continue;
             }
             self.apply(effect, cx);
+        }
+        if let Some(kind) = self.onboarding_waits
+            && self.ready_for_onboarding()
+        {
+            self.onboarding_waits = None;
+            self.open_utility(kind, cx);
         }
         std::mem::take(&mut self.opened_browser)
     }
@@ -417,9 +434,6 @@ impl Shell {
         }
         self.presented_browser = true;
         self.opened_browser = true;
-        if let Some(kind) = self.onboarding_waits.take() {
-            self.open_utility(kind, cx);
-        }
     }
 
     fn present(

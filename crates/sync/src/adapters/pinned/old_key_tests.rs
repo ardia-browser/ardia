@@ -3263,6 +3263,12 @@ fn the_last_pin_keeps_its_folder_when_its_offline_edit_wins() {
             settle(&[a, b, c]);
             assert_eq!(own_addresses(&macs), [[MAIL]; 3], "{case}");
             let before = files_in(folder.path());
+            if inside {
+                assert!(is_in_folder(c, "Newer"), "{case}");
+                let tabs = vec![pinned_tab(c, MAIL)];
+                edit(c, Action::RemoveFromGroups { tabs });
+                assert!(is_in_folder(c, "New"), "{case}");
+            }
             unpin_by_hand(c);
             settle(&[c, b]);
             assert!(!is_in_folder(c, "New"));

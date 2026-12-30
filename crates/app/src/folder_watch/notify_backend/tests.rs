@@ -169,6 +169,7 @@ fn state_after(steps: &[Step], folders: &[String; 2]) -> State {
 
 #[test]
 fn no_order_of_refusals_watches_and_drops_leaves_a_watcher_silent_or_running() {
+    let _guard = WATCH_REBUILD_STRESS.lock();
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let folders = [to_s(one.path()), to_s(two.path())];
     let mut seen = std::collections::HashSet::from([state_after(&[], &folders)]);

@@ -13,12 +13,13 @@
    // Resets the drag delegate, assuming there is one set. Any wl_data_device
    // event received after this will be ignored until a new delegate is set.
    void ResetDragDelegate();
-@@ -123,6 +129,9 @@
+@@ -123,6 +129,10 @@
    // The wl_data_device wrapped by this WaylandDataDevice.
    wl::Object<wl_data_device> data_device_;
  
 +  struct TabDrag;
 +  std::unique_ptr<TabDrag> tab_drag_;
++  std::unique_ptr<WaylandDataOffer> foreign_offer_;
 +
    raw_ptr<DragDelegate> drag_delegate_ = nullptr;
  
@@ -165,7 +166,17 @@
    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
  
    // During Chrome's tab dragging, when a browser window is quickly snapped in
-@@ -136,6 +223,10 @@
+@@ -108,6 +195,9 @@
+   // destroy |new_offer_| here, as some compositors assume it. Such behavior has
+   // been observed in Exosphere compositor, for example.
+   if (!window) {
++    if (surface && !wl::IsChromiumProxy(surface)) {
++      self->foreign_offer_ = std::move(self->new_offer_);
++    }
+     self->new_offer_.reset();
+     VLOG(1) << "Failed to get window.";
+     return;
+@@ -136,6 +226,10 @@
                                   wl_fixed_t x,
                                   wl_fixed_t y) {
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -176,7 +187,7 @@
    if (self->drag_delegate_) {
      self->drag_delegate_->OnDragMotion(
          gfx::PointF(wl_fixed_to_double(x), wl_fixed_to_double(y)),
-@@ -147,6 +238,15 @@
+@@ -147,6 +241,15 @@
    // drop event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -192,10 +203,11 @@
    if (self->drag_delegate_) {
      self->drag_delegate_->OnDragDrop(timestamp);
      self->connection()->Flush();
-@@ -157,6 +257,13 @@
+@@ -157,6 +260,14 @@
    // leave event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandDataDevice*>(data);
++  self->foreign_offer_.reset();
 +  if (auto* drag = self->tab_drag_.get()) {
 +    if (!drag->received_drop) {
 +      drag->surface = 0;

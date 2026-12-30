@@ -2285,7 +2285,7 @@ mod tests {
         let mut level = TargetLevel::default();
         assert_eq!(
             folder_removals(&state, &group, &level, &local).removed,
-            [id.clone()]
+            std::slice::from_ref(&id)
         );
         let (after, _) = with_folder(&state, &state, &group, &mut level, &local, &ids, 2).unwrap();
         assert!(after.windows[&window].tab_ids.contains(&id));

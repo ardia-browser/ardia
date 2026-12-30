@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use state::actions::{away_from_home, same_address};
 use state::sync_engine::IndexMap;
+use state::sync_engine::scope::ExtractContext;
 use state::sync_engine::title_rest::TITLE_REST_MS;
 use state::tabs::Tab;
 use state::{BrowserState, ProfileId};
@@ -181,10 +182,10 @@ pub(super) fn hold_told_pages(
     (s, profile): (&BrowserState, &ProfileId),
     (prefix, title): (&'static str, &str),
     values: &mut IndexMap<String, Value>,
-    base: &dyn Fn(&str) -> Option<Value>,
+    extract: &ExtractContext,
     may_be_old: &dyn Fn(&str) -> bool,
-    now: i64,
 ) -> Outgoing {
+    let now = extract.now;
     let page_of = |v: &Value| {
         let text = |field: &str| v.get(field).and_then(Value::as_str).unwrap_or_default();
         Page {
@@ -202,7 +203,7 @@ pub(super) fn hold_told_pages(
         for (key, value) in values.iter_mut().filter(|(k, _)| k.starts_with(prefix)) {
             let copy = copies.get(key).map(|(copy, _)| copy.clone());
             let here = (copy.unwrap_or_default(), page_of(value));
-            let Some(was) = base(key) else {
+            let Some(was) = extract.base(key) else {
                 pages.insert(key.clone(), here);
                 continue;
             };
@@ -233,6 +234,12 @@ pub(super) fn hold_told_pages(
                 Next::Held | Next::Rests | Next::Goes => {
                     pages.insert(key.clone(), here);
                 }
+            }
+            if prefix == super::open_tabs::OPEN_TAB
+                && extract.remote(key).is_some_and(Value::is_null)
+                && same_but_for("a", value, &was)
+            {
+                *value = was;
             }
         }
     });

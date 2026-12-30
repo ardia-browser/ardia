@@ -83,6 +83,18 @@ mod tests {
                     app.dispatch_action(action).unwrap();
                     settle();
                     assert_eq!(world.engine.leave_prompts(), [asking]);
+                    world.engine.emit(engine::EngineEvent::ActivationRequested {
+                        tab: asking,
+                        reason: "page".into(),
+                        from_other_app: false,
+                    });
+                    settle();
+                    let active = app.store().snapshot();
+                    let prompted = &active.tabs[&tabs[6]];
+                    assert_eq!(
+                        active.active_tab(prompted.window_id.as_str()).unwrap().id,
+                        prompted.id
+                    );
                     if edited_while_asking {
                         world.engine.set_soft_keeps(other, vec![7, 26]);
                     }

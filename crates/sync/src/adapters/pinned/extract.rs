@@ -381,9 +381,8 @@ pub fn extract_pinned(
         (&s, profile),
         (PIN_TAB, "ti"),
         &mut values,
-        &|k| cx.base(k),
+        cx,
         &|k| !cx.has_pulled() || has_news(cx, k),
-        cx.now,
     );
     super::removed_pins::note_left_over(cycle, profile, &s, cx.state(), &|k| cx.base(k));
     let chosen = choices(&s, profile);

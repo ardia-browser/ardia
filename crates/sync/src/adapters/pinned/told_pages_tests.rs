@@ -17,6 +17,33 @@ use crate::adapters::data_engine::fake;
 const DEVICES: usize = 3;
 const CHANGES: usize = 2;
 
+#[test]
+fn only_activity_can_change_without_reopening_a_retained_tab() {
+    let base = json!({"u": "https://a.test", "t": "A", "pos": "l", "g": null, "a": 60_000});
+    let edits = [
+        ("u", json!("https://b.test")),
+        ("t", json!("B")),
+        ("pos", json!("m")),
+        ("g", json!("work")),
+    ];
+    for mask in 0..1 << edits.len() {
+        for activity in [60_000, 180_000] {
+            let mut value = base.clone();
+            value["a"] = json!(activity);
+            for (index, (key, change)) in edits.iter().enumerate() {
+                if mask & (1 << index) != 0 {
+                    value[*key] = change.clone();
+                }
+            }
+            assert_eq!(
+                super::same_but_for("a", &value, &base),
+                mask == 0,
+                "{value}"
+            );
+        }
+    }
+}
+
 type Look = (u8, u8);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

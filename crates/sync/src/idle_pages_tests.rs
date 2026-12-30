@@ -161,9 +161,16 @@ fn a_tab_kept_here_after_a_remote_close_does_not_reopen_elsewhere_until_it_chang
     assert_eq!(closes.len(), 1);
     first.engine.record_open_tab_closes(&closes);
     here.engine.host().empty_outcome.store(1, Ordering::Release);
-    for _ in 0..4 {
+    for cycle in 0..6 {
         round(&macs);
         assert!(here.store.snapshot().tabs.contains_key(&kept));
+        if matches!(cycle, 0 | 3) {
+            let at = here.store.snapshot().tabs[&kept].last_active_at + 120_000;
+            here.store
+                .dispatch_at(Action::ActivateTab { tab: kept.clone() }, at)
+                .unwrap();
+            assert_eq!(here.store.snapshot().tabs[&kept].last_active_at, at);
+        }
         for mac in [first, other] {
             assert!(
                 mac.store

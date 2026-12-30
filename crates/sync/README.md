@@ -13,8 +13,8 @@ still land. The next start finds out whether it did, as for a write whose answer
 
 Before closing a tab for All Open Tabs or a shared folder, the desktop app checks the live page for typed text, a form
 response or a running download (#18291). If it stays open, the removed link leaves the shared folder. For All Open Tabs,
-sync keeps the last shared value as the local baseline. The next sync leaves the tab closed elsewhere until something
-about the local tab changes, such as its address.
+sync keeps the last shared value as the local baseline. Showing a leave prompt or viewing the tab later only changes
+its activity time, so the tab stays closed elsewhere. A change to its address, title, position or group can sync it again.
 
 ## A pin that arrives under an old key
 

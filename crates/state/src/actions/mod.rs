@@ -873,12 +873,7 @@ impl<'a> Tx<'a> {
                 Ok(())
             }
             Action::UpdateProfile { profile, patch } => self.update_profile(&profile, patch),
-            Action::CreateSpaceAs {
-                id,
-                name,
-                color,
-                owner,
-            } => {
+            Action::CreateSpaceAs(id, name, color, owner) => {
                 if !crate::profile_circles::available_profile(self.s, &owner) {
                     return Err(ActionError::Invalid("Profile is unavailable"));
                 }

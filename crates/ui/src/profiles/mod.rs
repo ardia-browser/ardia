@@ -86,12 +86,7 @@ pub(crate) fn create_profile(
 ) -> Option<ProfileId> {
     let id = host.store().ids().profile();
     host.dispatch(if let Some(owner) = owner {
-        Action::CreateSpaceAs {
-            id: id.clone(),
-            name,
-            color,
-            owner,
-        }
+        Action::CreateSpaceAs(id.clone(), name, color, owner)
     } else {
         Action::CreateProfileAs {
             id: id.clone(),

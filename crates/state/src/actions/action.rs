@@ -454,12 +454,7 @@ pub enum Action {
         profile: ProfileId,
         patch: ProfilePatch,
     },
-    CreateSpaceAs {
-        id: ProfileId,
-        name: String,
-        color: Option<ProfileColor>,
-        owner: String,
-    },
+    CreateSpaceAs(ProfileId, String, Option<ProfileColor>, String),
     CreateDataProfile(String),
     DeleteDataProfile(String),
     DeleteSpace(ProfileId),

@@ -1,0 +1,14 @@
+id: test-dials-real-network-in-test-file
+language: rust
+severity: error
+message: "A network test depends on the machine's routing or DNS"
+note: "Use loopback for local peers and inject the connector to simulate a stalled or failed connection."
+files:
+  - crates/**/tests/**/*.rs
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+rule:
+  all:
+    - matches: dials-real-network
+    - not:
+        matches: in-test-code

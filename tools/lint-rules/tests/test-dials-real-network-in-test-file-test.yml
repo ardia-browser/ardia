@@ -1,0 +1,10 @@
+id: test-dials-real-network-in-test-file
+valid:
+  - '#[test] fn remote() { connect("example.org:443"); }'
+  - '#[cfg(test)] mod tests { fn helper() { connect("example.org:443"); } }'
+  - 'fn local() { connect("127.0.0.1:80"); }'
+  - 'fn unix_sock() { UnixStream::connect("tmp/test.sock"); }'
+  - 'fn unix_url() { connect("unix:/tmp/a.sock"); }'
+invalid:
+  - 'fn helper() { connect("example.org:443"); }'
+  - 'fn helper() { connect_socket(&url::Url::parse("ws://example.org/chat").unwrap()); }'

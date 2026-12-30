@@ -35,6 +35,7 @@ pub struct PluginsStep {
     pub installed: Vec<String>,
     pub run: u64,
     pub shown: Vec<String>,
+    pub skip_counted: bool,
 }
 
 pub fn official_plugin_field(surface: &str, event: &str, name: &str) -> Option<&'static str> {
@@ -287,9 +288,10 @@ impl OnboardingWindowView {
 
     pub(crate) fn plugins_key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.plugins_step.phase == Phase::Offer && !self.plugins_settled() {
-            self.plugins_step
-                .note_skipped(&self.official_plugins(), true);
-            self.plugins_step.shown.clear();
+            if !std::mem::replace(&mut self.plugins_step.skip_counted, true) {
+                self.plugins_step
+                    .note_skipped(&self.official_plugins(), true);
+            }
             self.skip(false, window, cx);
         } else {
             self.plugins_forward(window, cx);

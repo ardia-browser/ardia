@@ -678,9 +678,7 @@ fn scrolling_past_the_plugins_step_keeps_command_line_unticked(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn scrolling_past_the_plugins_step_again_counts_no_skip_that_was_never_shown(
-    cx: &mut TestAppContext,
-) {
+fn scrolling_past_the_plugins_step_again_counts_one_offer_and_one_skip(cx: &mut TestAppContext) {
     let sharing = super::sharing::on("onboarding-plugin-skips");
     let mut onboarding = Onboarding::offering_command_line(cx);
     onboarding.open_step(Step::Plugins);
@@ -694,8 +692,7 @@ fn scrolling_past_the_plugins_step_again_counts_no_skip_that_was_never_shown(
     let counted = |field: &str| counts.get(field).and_then(serde_json::Value::as_u64);
     let shown = counted("official_plugin_onboarding_shown_cli");
     let skipped = counted("official_plugin_onboarding_skipped_cli");
-    assert_eq!(skipped, Some(2), "each pass counts one skip");
-    assert!(shown >= skipped, "shown {shown:?}, skipped {skipped:?}");
+    assert_eq!((shown, skipped), (Some(1), Some(1)));
 }
 
 #[gpui::test]

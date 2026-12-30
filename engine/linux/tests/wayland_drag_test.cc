@@ -62,6 +62,8 @@ class WaylandDataOffer {
 
 class DragController {
  public:
+  bool started_by_page = false;
+  bool IsDragSource() const { return started_by_page; }
   void OnDragOffer(std::unique_ptr<WaylandDataOffer> offer) {
     assert(!offer_);
     offer_ = std::move(offer);
@@ -110,7 +112,11 @@ class WaylandDataDevice {
   static void OnDrop(void*, wl_data_device*);
   static void OnLeave(void*, wl_data_device*);
   WaylandConnection* connection() { return &connection_; }
-  void ResetDragDelegateIfNotDragSource() { drag_delegate_ = nullptr; }
+  void ResetDragDelegateIfNotDragSource() {
+    if (drag_delegate_ && !drag_delegate_->IsDragSource()) {
+      drag_delegate_ = nullptr;
+    }
+  }
 
   WaylandConnection connection_;
   std::unique_ptr<TabDrag> tab_drag_;
@@ -206,6 +212,21 @@ int main() {
     Compositor drag;
     drag.Enter(nullptr);
     Expect(live_offers == 0, "a window closed under the drag must give its offer back at once");
+  }
+  Reset();
+  {
+    Compositor drag;
+    drag.device.connection_.controller.started_by_page = true;
+    drag.device.drag_delegate_ = &drag.device.connection_.controller;
+    drag.Enter(&page);
+    drag.Leave();
+    drag.Enter(&ardia_sidebar);
+    Expect(!source_cancelled, "a drag the page started was cancelled over Ardia's sidebar");
+    drag.Leave();
+    drag.Enter(&page);
+    drag.Release();
+    Expect(pages_given_the_drop == 1 && !source_cancelled && live_offers == 0,
+           "a drag the page started never dropped past the sidebar");
   }
   std::cout << "ok\n";
 }

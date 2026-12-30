@@ -63,7 +63,7 @@ const DELAY_LOADED: &[&str] = &[
     "wtsapi32.dll",
 ];
 
-pub(super) fn delay_loaded(written: &str) -> &'static str {
+pub(crate) fn delay_loaded(written: &str) -> &'static str {
     DELAY_LOADED
         .iter()
         .find(|name| name.eq_ignore_ascii_case(written))

@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::{MAX_FRAMES, MAX_IMAGES, NativeFrame, Report};
-use notes::{delay_loaded, fatal_place};
+pub(crate) use notes::delay_loaded;
+use notes::fatal_place;
 
 mod notes;
 

@@ -235,7 +235,7 @@ impl Crash {
     fn sent(&self) -> Value {
         let report = parse(&self.bytes(), 5.0).expect("a crash");
         let (props, raw) = properties(&report, 0);
-        json!([props, raw])
+        json!([crate::sanitize::clean_properties(&props), raw])
     }
 }
 

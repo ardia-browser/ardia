@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 use regex::{Captures, Regex};
 use serde_json::{Map, Value};
 
+use crate::native_crash::minidump::delay_loaded;
+
 const FILE_EXTENSIONS: &str = "json|jsonl|js|mjs|cjs|jsx|ts|tsx|map|bundle|jsbundle|hbc|html?|css|txt|md|rtf|csv|log|ips|plist|xml|ya?ml|pdf|docx?|xlsx?|pptx?|key|pages|numbers|png|jpe?g|gif|webp|heic|svg|ico|icns|mp[34]|m4[av]|mov|avi|mkv|webm|wav|aac|flac|zip|gz|tgz|tar|7z|rar|dmg|pkg|app|crx|xpi|db|sqlite|sqlite3|ldb|sst";
 
 struct Rules {
@@ -405,6 +407,10 @@ pub fn clean_properties(props: &Map<String, Value>) -> Map<String, Value> {
                 let kept = is_source_place(text).then(|| Value::String(text.clone()));
                 out.insert(key.clone(), kept.unwrap_or(Value::Null));
             }
+            Value::String(text) if key == "crash_delayload_module" => {
+                let kept = (delay_loaded(text) == text).then(|| Value::String(text.clone()));
+                out.insert(key.clone(), kept.unwrap_or(Value::Null));
+            }
             Value::String(text) => {
                 out.insert(key.clone(), Value::String(scrub_string(key, text)));
             }
@@ -516,6 +522,23 @@ mod tests {
             })
         );
         assert!(!valid_key(&"k".repeat(60)));
+    }
+
+    #[test]
+    fn a_delay_loaded_dll_keeps_a_listed_name_and_no_other_text() {
+        let cleaned = |written: &str| {
+            clean_properties(
+                json!({"crash_delayload_module": written})
+                    .as_object()
+                    .expect("map"),
+            )["crash_delayload_module"]
+                .clone()
+        };
+        assert_eq!(cleaned("dxgi.dll"), "dxgi.dll");
+        assert_eq!(cleaned("other"), "other");
+        for unlisted in ["example.com", "secret.dll", r"C:\Users\someone\dxgi.dll"] {
+            assert_eq!(cleaned(unlisted), Value::Null, "{unlisted}");
+        }
     }
 
     #[test]

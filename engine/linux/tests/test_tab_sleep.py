@@ -273,6 +273,138 @@ int main() {
                 (include / name).write_text(text)
             compile_and_run(self, 'live-connection', [include / 'scenarios.cc'], extra_includes=[include])
 
+    def test_an_open_connection_is_reported_in_every_reachable_state(self):
+        patch = (ROOT.parent / 'patches/chromium-freeze-spares-live-connections.patch').read_text()
+        tracker = patch.split('+++ b/third_party/blink/renderer/platform/scheduler/common/'
+                              'back_forward_cache_disabling_feature_tracker.cc\n')[1].split('diff --git ')[0]
+        patched = ''.join(line[1:] + '\n' for line in tracker.splitlines() if line.startswith((' ', '+')))
+        report = patched[patched.index('void BackForwardCacheDisablingFeatureTracker::ReportFeaturesToDelegate()'):]
+        report = report[:report.index(';', report.index('BlockingDetails details(')) + 1]
+        source = r'''
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <vector>
+
+struct SchedulingPolicy { enum class Feature { kOutstandingNetworkRequestDirectSocket, kOther }; };
+using Feature = SchedulingPolicy::Feature;
+
+struct FeatureAndJSLocationBlockingBFCache {
+  SchedulingPolicy::Feature feature;
+  int line;
+  FeatureAndJSLocationBlockingBFCache(SchedulingPolicy::Feature f, int l) : feature(f), line(l) {}
+  FeatureAndJSLocationBlockingBFCache(SchedulingPolicy::Feature f, std::nullptr_t) : feature(f), line(0) {}
+  SchedulingPolicy::Feature Feature() const { return feature; }
+  bool operator==(const FeatureAndJSLocationBlockingBFCache&) const = default;
+};
+
+struct BFCacheBlockingFeatureAndLocations {
+  std::vector<FeatureAndJSLocationBlockingBFCache> details_list;
+  void MaybeAdd(const FeatureAndJSLocationBlockingBFCache& details) {
+    if (std::ranges::find(details_list, details) == details_list.end() && details_list.size() < 2) {
+      details_list.push_back(details);
+    }
+  }
+  void Erase(const FeatureAndJSLocationBlockingBFCache& details) {
+    auto it = std::ranges::find(details_list, details);
+    if (it != details_list.end()) details_list.erase(it);
+  }
+  bool operator==(const BFCacheBlockingFeatureAndLocations&) const = default;
+};
+
+struct FrameOrWorkerScheduler {
+  struct Delegate {
+    struct BlockingDetails {
+      const BFCacheBlockingFeatureAndLocations& non_sticky;
+      const BFCacheBlockingFeatureAndLocations& sticky;
+    };
+  };
+};
+
+struct BackForwardCacheDisablingFeatureTracker {
+  bool feature_report_scheduled_ = false;
+  std::map<Feature, int> back_forward_cache_disabling_feature_counts_;
+  BFCacheBlockingFeatureAndLocations non_sticky_features_and_js_locations_;
+  BFCacheBlockingFeatureAndLocations sticky_features_and_js_locations_;
+  BFCacheBlockingFeatureAndLocations last_reported_non_sticky_;
+  BFCacheBlockingFeatureAndLocations last_reported_sticky_;
+  BFCacheBlockingFeatureAndLocations browser;
+  void ReportFeaturesToDelegate();
+};
+
+''' + report + r'''
+  browser = details.non_sticky;
+}
+
+struct State {
+  BackForwardCacheDisablingFeatureTracker tracker;
+  std::array<int, 4> holders{};
+};
+
+Feature FeatureOf(int holder) {
+  return holder < 2 ? Feature::kOutstandingNetworkRequestDirectSocket : Feature::kOther;
+}
+
+std::vector<int> Key(const State& state) {
+  std::vector<int> key(state.holders.begin(), state.holders.end());
+  for (const auto* list : {&state.tracker.non_sticky_features_and_js_locations_, &state.tracker.browser,
+                           &state.tracker.last_reported_non_sticky_}) {
+    key.push_back(-1);
+    for (const auto& entry : list->details_list) key.push_back(entry.line * 2 + static_cast<int>(entry.feature));
+  }
+  return key;
+}
+
+int main() {
+  std::set<std::vector<int>> seen;
+  std::vector<State> pending{State{}};
+  seen.insert(Key(pending.back()));
+  while (!pending.empty()) {
+    const State from = pending.back();
+    pending.pop_back();
+    for (int action = 0; action < 9; ++action) {
+      State state = from;
+      auto& tracker = state.tracker;
+      if (action == 8) {
+        tracker.ReportFeaturesToDelegate();
+        const bool open = state.holders[0] + state.holders[1] > 0;
+        const bool told = std::ranges::any_of(tracker.browser.details_list, [](const auto& entry) {
+          return entry.feature == Feature::kOutstandingNetworkRequestDirectSocket;
+        });
+        if (open != told) {
+          std::printf("holders %d %d %d %d: browser told open=%d\n", state.holders[0], state.holders[1],
+                      state.holders[2], state.holders[3], told);
+          return 1;
+        }
+      } else {
+        const int holder = action % 4;
+        const bool opens = action < 4;
+        if (opens ? state.holders[holder] == 2 : state.holders[holder] == 0) continue;
+        const FeatureAndJSLocationBlockingBFCache entry(FeatureOf(holder), holder + 1);
+        auto& counts = tracker.back_forward_cache_disabling_feature_counts_;
+        if (opens) {
+          ++state.holders[holder];
+          ++counts[entry.feature];
+          tracker.non_sticky_features_and_js_locations_.MaybeAdd(entry);
+        } else {
+          --state.holders[holder];
+          if (--counts[entry.feature] == 0) counts.erase(entry.feature);
+          tracker.non_sticky_features_and_js_locations_.Erase(entry);
+        }
+      }
+      if (seen.insert(Key(state)).second) pending.push_back(state);
+    }
+  }
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='ardia-connection-reports-') as directory:
+            scenarios = pathlib.Path(directory) / 'scenarios.cc'
+            scenarios.write_text(source)
+            compile_and_run(self, 'connection-reports', [scenarios])
+
     def test_the_mac_checks_and_sleeps_an_unused_tab_in_one_call(self):
         mac = (ROOT.parent / 'core/src/ardia/core/ardiacore_tab.mm').read_text()
         body = mac[mac.index('- (NSArray<NSNumber*>*)sleepIfUnusedFor:(NSTimeInterval)seconds {'):]

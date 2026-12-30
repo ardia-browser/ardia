@@ -366,26 +366,29 @@ fn device_and_remote_profile_buttons_only_highlight_and_act_on_the_clicked_row(
     cx: &mut TestAppContext,
 ) {
     cx.update(|cx| cx.set_reduce_motion(true));
-    for (prefix, use_settings, confirm_title, matches_expected) in [
+    for (prefix, use_settings, confirm_title, target_id) in [
         (
             "sync-device-remove",
             true,
             Some("Remove “Laptop” from Sync?"),
-            (|a: &SyncAction| matches!(a, SyncAction::RemoveDevice(id) if id == "second"))
-                as fn(&SyncAction) -> bool,
+            (|a: &SyncAction| match a {
+                SyncAction::RemoveDevice(id) => Some(id.as_str()),
+                _ => None,
+            }) as fn(&SyncAction) -> Option<&str>,
         ),
         (
             "sync-remote-remove",
             false,
             Some("Remove “Work” from Sync?"),
-            |a: &SyncAction| matches!(a, SyncAction::RemoveRemoteProfile(id) if id == "second"),
+            |a: &SyncAction| match a {
+                SyncAction::RemoveRemoteProfile(id) => Some(id.as_str()),
+                _ => None,
+            },
         ),
-        (
-            "sync-remote-add",
-            false,
-            None,
-            |a: &SyncAction| matches!(a, SyncAction::AddRemoteProfile(id) if id == "second"),
-        ),
+        ("sync-remote-add", false, None, |a: &SyncAction| match a {
+            SyncAction::AddRemoteProfile(id) => Some(id.as_str()),
+            _ => None,
+        }),
     ] {
         let host = MockUiHost::fresh();
         host.set_sync_status(with_other_devices_and_profiles());
@@ -408,12 +411,9 @@ fn device_and_remote_profile_buttons_only_highlight_and_act_on_the_clicked_row(
         if let Some(title) = confirm_title {
             assert_only_confirmed(&host, title);
         }
-        let count = host
-            .sync_actions()
-            .iter()
-            .filter(|a| matches_expected(a))
-            .count();
-        assert_eq!(count, 1, "{prefix}");
+        let actions = host.sync_actions();
+        let matched: Vec<_> = actions.iter().filter_map(target_id).collect();
+        assert_eq!(matched, ["second"], "{prefix}");
     }
 }
 

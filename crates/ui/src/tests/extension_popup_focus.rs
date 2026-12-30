@@ -277,16 +277,20 @@ fn a_popup_measuring_itself_leaves_edited_new_tab_box_alone(cx: &mut TestAppCont
         let browser = Browser::open(cx);
         activate(cx, browser.handle.into());
         browser.keys(cx, "cmd-t");
+        if !backspace {
+            assert!(browser.view(cx, |view| view.panel.is_hero()));
+        }
         assert!(bar_focused(&browser, cx));
         show_popup(&browser, cx, Some(popup(false)));
         browser.typed(cx, typed);
         if backspace {
             browser.keys(cx, "backspace");
+            assert_eq!(browser.view(cx, |view| view.panel.typed().to_owned()), want);
         }
-        assert_eq!(browser.view(cx, |view| view.panel.typed().to_owned()), want);
         show_popup(&browser, cx, Some(popup(true)));
         frames(&browser, cx, 6);
         assert!(bar_focused(&browser, cx));
+        assert_eq!(browser.view(cx, |view| view.panel.typed().to_owned()), want);
         assert!(!popup_holds_focus(&browser, cx));
         assert_eq!(engine_focus_asks(&browser), 0);
     }

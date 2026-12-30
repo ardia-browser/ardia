@@ -622,6 +622,7 @@ fn engine_suggestions_go_when_the_latest_reply_fails_or_is_empty(cx: &mut TestAp
     assert!(bar_rows(&browser, cx).is_empty());
     browser.keys(cx, "backspace");
     answer_engine(&browser, cx, r#"["githu",["github desktop"]]"#);
+    assert_eq!(bar_rows(&browser, cx), ["github desktop"]);
     hover_rows(&browser, cx, true);
     browser.typed(cx, "b");
     drop(last_engine_ask(&browser, cx));
@@ -630,6 +631,7 @@ fn engine_suggestions_go_when_the_latest_reply_fails_or_is_empty(cx: &mut TestAp
 
     let browser = open_bar(cx, "githu");
     answer_engine(&browser, cx, r#"["githu",["github desktop"]]"#);
+    assert_eq!(bar_rows(&browser, cx), ["github desktop"]);
     hover_rows(&browser, cx, true);
     browser.typed(cx, "b");
     answer_engine(&browser, cx, r#"["github",[]]"#);

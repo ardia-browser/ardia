@@ -223,8 +223,7 @@ fn assert_pinned_ahead(
 
 fn assert_split_outside(
     browser: &Browser,
-    a: &TabId,
-    b: &TabId,
+    panes: [&TabId; 2],
     split_id: &SplitId,
     folder: &GroupId,
     folder_tabs: &[TabId],
@@ -232,7 +231,7 @@ fn assert_split_outside(
     case: &str,
 ) {
     let state = browser.state();
-    for tab in [a, b] {
+    for tab in panes {
         assert_eq!(
             state.split_of(tab.as_str()).map(|s| s.id.clone()),
             Some(split_id.clone()),
@@ -589,8 +588,7 @@ fn dragging_an_unpinned_split_row_beside_a_collapsed_unpinned_folder_keeps_the_s
     let aimed_above = drag_to(&browser, cx, from, header_top(&browser, &folder));
     assert_split_outside(
         &browser,
-        &t[2],
-        &t[3],
+        [&t[2], &t[3]],
         &split_id,
         &folder,
         &[t[0].clone(), t[1].clone()],
@@ -608,8 +606,7 @@ fn dragging_an_unpinned_split_row_beside_a_collapsed_unpinned_folder_keeps_the_s
         drag_to_drawn_header_bottom(&browser, cx, from_below, header_bottom(&browser, &folder));
     assert_split_outside(
         &browser,
-        &t[2],
-        &t[3],
+        [&t[2], &t[3]],
         &split_id,
         &folder,
         &[t[0].clone(), t[1].clone()],
@@ -720,8 +717,7 @@ fn dragging_first_split_in_expanded_folder_to_folder_top_edge_places_it_above_fo
     assert_eq!(aimed, Some(DropSpot::BeforeRow(group_row_key(&folder))));
     assert_split_outside(
         &browser,
-        &t[0],
-        &t[1],
+        [&t[0], &t[1]],
         &split_id,
         &folder,
         &[t[2].clone()],

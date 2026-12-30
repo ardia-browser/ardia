@@ -540,25 +540,51 @@ fn swipes_over_the_tray_scroll_the_winning_axis_and_respect_gesture_pauses(
         WallStall,
         ClockGap,
     }
-    let cases: &[(&str, &[(f32, f32)], Pace, f32, f32)] = &[
-        (
-            "downward",
-            &[(-1., -8.), (-4., -3.), (-1., -8.)],
-            Pace::None,
-            19.,
-            0.,
-        ),
-        ("sideways", &MOSTLY_SIDEWAYS, Pace::None, 0., 19.),
-        (
-            "sideways wall stall",
-            &MOSTLY_SIDEWAYS,
-            Pace::WallStall,
-            0.,
-            19.,
-        ),
-        ("clock gap", &MOSTLY_SIDEWAYS, Pace::ClockGap, 6., 16.),
+    struct SwipeCase {
+        name: &'static str,
+        steps: &'static [(f32, f32)],
+        pace: Pace,
+        page_dy: f32,
+        pill_dx: f32,
+    }
+    let cases = [
+        SwipeCase {
+            name: "downward",
+            steps: &[(-1., -8.), (-4., -3.), (-1., -8.)],
+            pace: Pace::None,
+            page_dy: 19.,
+            pill_dx: 0.,
+        },
+        SwipeCase {
+            name: "sideways",
+            steps: &MOSTLY_SIDEWAYS,
+            pace: Pace::None,
+            page_dy: 0.,
+            pill_dx: 19.,
+        },
+        SwipeCase {
+            name: "sideways wall stall",
+            steps: &MOSTLY_SIDEWAYS,
+            pace: Pace::WallStall,
+            page_dy: 0.,
+            pill_dx: 19.,
+        },
+        SwipeCase {
+            name: "clock gap",
+            steps: &MOSTLY_SIDEWAYS,
+            pace: Pace::ClockGap,
+            page_dy: 6.,
+            pill_dx: 16.,
+        },
     ];
-    for &(name, steps, pace, page_dy, pill_dx) in cases {
+    for case in cases {
+        let SwipeCase {
+            name,
+            steps,
+            pace,
+            page_dy,
+            pill_dx,
+        } = case;
         let (host, handle, mut v) =
             settings(cx, |host| add_profiles(host, &MORE_THAN_THE_TRAY_FITS));
         let ids = host.store().snapshot().profile_order.clone();

@@ -198,12 +198,14 @@ impl AppCoordinator {
 
     pub(crate) fn data_deleted_with(&self, profile: &ProfileId) -> Receiver<DeletedData> {
         let folder = self.listed_folder_use(&self.store().snapshot(), profile);
+        let status = crate::sync_engine::ui_bridge::status(self);
+        let synced = status.profiles.iter().any(|p| p.profile_id == *profile);
         let (answer, reply) = futures::channel::oneshot::channel();
         let started = crate::counted::thread_under(
             "ardia-profile-folder",
             crate::counted::token(),
             move || {
-                let _ = answer.send(folder.compare_on_disk().deletes);
+                let _ = answer.send(folder.compare_on_disk().deletes.when_synced(synced));
             },
         );
         if let Err(problem) = started {

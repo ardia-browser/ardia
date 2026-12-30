@@ -671,8 +671,8 @@ impl AppCoordinator {
                 let tab = self.state_tab(event.tab()?)?;
                 let state = self.store.snapshot();
                 let listed = state.tab(tab.as_str())?;
-                let shown = batch.waiting_title(&tab).unwrap_or(&listed.title);
-                if clean_title(shown) == clean_title(title) {
+                let waiting = batch.waiting_title(&tab).map(clean_title);
+                if waiting.as_deref().unwrap_or(&listed.title) == clean_title(title) {
                     return None;
                 }
                 PageUpdate {

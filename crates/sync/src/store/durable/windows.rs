@@ -26,7 +26,3 @@ pub(super) fn flush_dir(dir: &Path) -> io::Result<()> {
         other => other,
     }
 }
-
-pub(super) fn open_to_flush(path: &Path) -> io::Result<std::fs::File> {
-    std::fs::OpenOptions::new().write(true).open(path)
-}

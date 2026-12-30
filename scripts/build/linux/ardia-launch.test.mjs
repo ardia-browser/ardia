@@ -691,6 +691,66 @@ test("an AppImage path is written into an entry the way Chromium writes it", REP
   assert.equal(written("My\nApps\r.AppImage\n"), webApp(String.raw`"ROOT/My\nApps\r.AppImage\n"`));
 });
 
+test("desktop settings preserve backslashes before ordinary characters", REPAIRS, (t) => {
+  const path = String.raw`home/a\q/chrome-abc-Default.desktop`;
+  const other = "home/aq/chrome-abc-Default.desktop";
+  const setup = (root) => entries(root, { "home/.config/user-dirs.dirs": String.raw`XDG_DESKTOP_DIR="$HOME/a\q"` });
+  const original = webApp("ROOT/lib/ardia/ardia");
+  const after = repaired(t, { [path]: original, [other]: original }, { setup });
+  assert.equal(after[path], webApp("ROOT/lib/ardia/ardia-launch"));
+  assert.equal(after[other], original);
+});
+
+test("only missing AppImage engines are repaired after decoding the desktop executable", REPAIRS, (t) => {
+  const path = "data/applications/chrome-abc-Default.desktop";
+  const env = { APPIMAGE: "ROOT/Ardia.AppImage", APPDIR: "ROOT" };
+  for (const engine of ["ardia", "chrome"]) {
+    for (const [folder, token] of [["a%b", "a%%b"], ["cash$desk", String.raw`cash\\$desk`], ['a" b', String.raw`a\\" b`], ["a\\n", String.raw`a\\\\n`]]) {
+      const suffix = `.mount_Ardia123/lib/ardia/${engine}`;
+      const program = `ROOT/${token}/${suffix}`;
+      const original = webApp(token.includes("%%") ? program : `"${program}"`);
+      const setup = (root) => entries(root, { [`${folder}/${suffix}`]: "live" });
+      assert.equal(repaired(t, { [path]: original }, { env, setup })[path], original, folder);
+      assert.equal(repaired(t, { [path]: original }, { env })[path], webApp(env.APPIMAGE), folder);
+    }
+  }
+});
+
+test("repair uses a private directory and yields to concurrent desktop entry changes", REPAIRS, (t) => {
+  const path = "home/Desktop/chrome-abc-Default.desktop";
+  for (const change of ["edited", "removed", "linked", "read-only", "unchanged"]) {
+    launch(t, [], {
+      setup: (root) => {
+        entries(root, { [path]: webApp("ROOT/lib/ardia/ardia"), other: "other\n" });
+        executable(join(root, "bin/mktemp"), `draft=$(/usr/bin/mktemp "$@") || exit 1
+[[ -d "$draft" && "$(stat -c %a "$draft")" == 700 ]] && touch "${root}/private"
+printf '%s\\n' "$draft"`);
+        for (const command of ["cp", "chmod"]) {
+          executable(join(root, "bin", command), `/usr/bin/${command} "$@" || exit 1
+entry="${root}/${path}"
+case "${change}" in
+  edited) printf 'new\\n' > "$entry" ;;
+  removed) rm "$entry" ;;
+  linked) ln -sf "${root}/other" "$entry" ;;
+  read-only) /usr/bin/chmod 400 "$entry" ;;
+esac`);
+        }
+      },
+      inspect: (root) => {
+        const entry = join(root, path);
+        if (change === "removed") assert.deepEqual(readdirSync(join(root, "home/Desktop")), []);
+        else {
+          assert.deepEqual(readdirSync(join(root, "home/Desktop")), ["chrome-abc-Default.desktop"]);
+          if (change === "linked") assert.ok(lstatSync(entry).isSymbolicLink());
+          else if (change === "edited") assert.equal(readFileSync(entry, "utf8"), "new\n");
+          else assert.equal(readFileSync(entry, "utf8"), webApp(join(root, "lib/ardia", change === "unchanged" ? "ardia-launch" : "ardia")));
+        }
+        assert.ok(statSync(join(root, "private")).isFile());
+      },
+    });
+  }
+});
+
 test("a link planted under a guessable draft name is never written through", REPAIRS, (t) => {
   const path = "home/Desktop/chrome-abc-Default.desktop";
   const setup = (root) => {

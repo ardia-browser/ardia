@@ -24,8 +24,14 @@ impl LeftOver {
     }
 
     pub fn is_untouched(&self, tab: &Tab) -> bool {
-        let page = self.pages.get(tab.pin_key()).cloned().flatten();
-        tab.page.is_asleep() && page.is_some_and(|page| same_address(&page, &tab.url))
+        tab.page.is_asleep() && self.shows_pin_home(tab)
+    }
+
+    pub(super) fn shows_pin_home(&self, tab: &Tab) -> bool {
+        self.pages
+            .get(tab.pin_key())
+            .and_then(Option::as_deref)
+            .is_some_and(|page| same_address(page, &tab.url))
     }
 
     pub(super) fn give_keys_back(&self, s: &mut BrowserState, profile: &ProfileId, ids: &Ids) {

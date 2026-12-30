@@ -12,6 +12,7 @@ pub mod pool;
 pub mod process;
 pub mod supervisor;
 pub mod surface;
+pub mod switches;
 mod teardown;
 mod wire;
 

@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -11,9 +11,8 @@ use telemetry::scope::Carried;
 
 use crate::client::{EngineClient, HostSide, OutboundCommand, connect};
 use crate::epoch::{EngineEpoch, Stamped};
-use crate::frame::FrameReader;
 use crate::health;
-use crate::message::{EngineEvent, EngineMessage, LossReason, ShellMessage};
+use crate::message::{EngineEvent, LossReason, ShellMessage};
 use crate::process::{EngineChannel, EngineLaunch, EngineProcess};
 use crate::supervisor::{
     KillReason, Supervisor, SupervisorAction, SupervisorConfig, SupervisorInput, SupervisorState,
@@ -22,11 +21,14 @@ use crate::teardown::{KillTree, Teardown, TeardownError};
 
 mod intake;
 mod ledger;
+mod swap;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use intake::{Intake, deliver_loop};
+use crate::client::swap::Request;
+use intake::{Intake, deliver_loop, read_loop, write_loop};
 use ledger::{Ledger, locked};
+use swap::Handover;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostConfig {
@@ -114,9 +116,21 @@ impl EngineHost {
         launch: EngineLaunch,
         config: HostConfig,
     ) -> io::Result<(EngineHost, EngineClient)> {
+        Self::launch(launch, config, false)
+    }
+
+    fn launch(
+        launch: EngineLaunch,
+        config: HostConfig,
+        stateless: bool,
+    ) -> io::Result<(EngineHost, EngineClient)> {
         let (mut client, side) =
             connect(config.command_capacity.max(1), config.event_capacity.max(1));
-        let host = Self::supervise(Driver::new(launch, config, side))?;
+        let mut driver = Driver::new(launch, config, side);
+        if stateless {
+            driver.requests = Some(client.enable_swaps());
+        }
+        let host = Self::supervise(driver)?;
         if let Some(driver) = host.driver.as_ref() {
             client.wake_with(driver.thread().clone());
         }
@@ -213,6 +227,8 @@ struct Driver {
     ledger: Arc<Mutex<Ledger>>,
     shared: Arc<Shared>,
     generation: Option<Generation>,
+    requests: Option<Receiver<Request>>,
+    handover: Option<Handover>,
     stalled: Option<Vec<u8>>,
     heartbeat_nonce: u64,
     shutdown_requested: bool,
@@ -239,6 +255,8 @@ impl Driver {
             ledger: Arc::default(),
             shared: Arc::default(),
             generation: None,
+            requests: None,
+            handover: None,
             stalled: None,
             heartbeat_nonce: 0,
             shutdown_requested: false,
@@ -255,15 +273,20 @@ impl Driver {
         while !self.supervisor.state().is_terminal() {
             if self.stop_is_due() {
                 self.shutdown_requested = true;
+                self.discard_other();
                 self.feed(SupervisorInput::Shutdown);
                 continue;
             }
             self.pump_commands();
             thread::park_timeout(self.rest_for());
             self.observe_generation();
+            if !self.shutdown_requested && self.requests.is_some() {
+                self.drive_swap();
+            }
             self.feed(SupervisorInput::Tick);
             self.flush_lifecycle();
         }
+        self.discard_other();
         if let Some(generation) = self.generation.take() {
             self.teardown(generation, false);
         }
@@ -281,7 +304,7 @@ impl Driver {
             return Duration::ZERO;
         }
         let rest = Duration::from_millis(self.supervisor.rest_ms(self.clock.now_ms()));
-        if self.stalled.is_some() {
+        if self.stalled.is_some() || self.handover.is_some() {
             rest.min(self.config.poll_interval)
         } else {
             rest
@@ -324,7 +347,13 @@ impl Driver {
             self.refused.fetch_add(1, Ordering::AcqRel);
             return;
         }
-        locked(&self.ledger).sent(&outbound.command);
+        {
+            let mut ledger = locked(&self.ledger);
+            ledger.sent(&outbound.command);
+            if self.requests.is_some() {
+                ledger.record_for_replay(outbound.seq.0, &outbound.command);
+            }
+        }
         match (ShellMessage::Command {
             seq: outbound.seq.0,
             command: outbound.command,
@@ -409,6 +438,9 @@ impl Driver {
                 self.send_control(epoch, &ShellMessage::Shutdown)
             }
             SupervisorAction::Kill { epoch, reason } => {
+                if self.handover.is_some() && self.replace_lost(epoch, reason) {
+                    return;
+                }
                 let ended = self
                     .generation
                     .take_if(|generation| generation.epoch == epoch);
@@ -450,7 +482,9 @@ impl Driver {
                 let replacing = self.last_loss.take();
                 let pages = locked(&self.ledger).hand_over_to(epoch);
                 self.emit(epoch, EngineEvent::Started { replacing, pages });
-                let generation = self.wire(epoch, process, channel);
+                let (generation, pending) =
+                    self.wire(epoch, process, channel, Arc::clone(&self.ledger));
+                self.deliver(&generation, pending);
                 self.generation = Some(generation);
             }
             Err(error) => {
@@ -469,7 +503,8 @@ impl Driver {
         epoch: EngineEpoch,
         process: EngineProcess,
         channel: EngineChannel,
-    ) -> Generation {
+        ledger: Arc<Mutex<Ledger>>,
+    ) -> (Generation, Receiver<Stamped<EngineEvent>>) {
         let (outbox, inbox) = sync_channel::<Vec<u8>>(self.config.writer_capacity.max(1));
         let last_frame_ms = Arc::new(AtomicU64::new(0));
         let EngineChannel { reader, writer } = channel;
@@ -497,7 +532,7 @@ impl Driver {
             last_frame_ms: Arc::clone(&last_frame_ms),
             dropped: Arc::clone(&dropped),
             clock: self.clock,
-            ledger: Arc::clone(&self.ledger),
+            ledger,
             resync_owed: false,
             delivering: true,
             supervisor: thread::current(),
@@ -516,8 +551,24 @@ impl Driver {
                 epoch.get()
             );
         }
+        let generation = Generation {
+            epoch,
+            process,
+            outbox,
+            last_frame_ms,
+            seen_frame_ms: 0,
+            dropped,
+            cancelled,
+            delivery,
+            reader: reader.ok(),
+        };
+        (generation, pending)
+    }
+
+    fn deliver(&self, generation: &Generation, pending: Receiver<Stamped<EngineEvent>>) {
+        let epoch = generation.epoch;
         let events = self.events.clone();
-        let stop = Arc::clone(&cancelled);
+        let stop = Arc::clone(&generation.cancelled);
         let delivery_name = format!("ardia-engine-delivery-{}", epoch.get());
         if let Err(error) = thread::Builder::new().name(delivery_name).spawn({
             let live = LiveThread::enter(&self.shared.io_threads);
@@ -531,17 +582,6 @@ impl Driver {
                 epoch.get()
             );
         }
-        Generation {
-            epoch,
-            process,
-            outbox,
-            last_frame_ms,
-            seen_frame_ms: 0,
-            dropped,
-            cancelled,
-            delivery,
-            reader: reader.ok(),
-        }
     }
 
     fn teardown(&mut self, generation: Generation, lost: bool) {
@@ -550,15 +590,23 @@ impl Driver {
             epoch: generation.epoch,
             value: EngineEvent::Ready,
         });
-        self.old_tree = Teardown::of(generation.process, &mut self.kill_tree);
-        if let Err(error) = self.old_tree.outcome() {
+        let before = self.clock.now_ms();
+        let tree = Teardown::of(generation.process, &mut self.kill_tree);
+        if self.generation.is_some() {
+            self.supervisor
+                .exclude_teardown(self.clock.now_ms().saturating_sub(before));
+        }
+        if let Err(error) = tree.outcome() {
             note_engine_process(EngineProcessEvent::TeardownFailed);
             log::warn!(
                 "engine ipc: tearing down engine epoch {} failed: {error}",
                 generation.epoch.get()
             );
         }
-        self.shared.engine_pid.store(0, Ordering::Release);
+        self.old_tree.include(tree);
+        if self.generation.is_none() {
+            self.shared.engine_pid.store(0, Ordering::Release);
+        }
         if lost {
             read_the_last_words(generation.reader.as_ref());
         }
@@ -598,54 +646,5 @@ fn loss_reason(reason: KillReason) -> Option<LossReason> {
         KillReason::Hung => Some(LossReason::Hung),
         KillReason::StartupTimeout => Some(LossReason::StartupTimeout),
         KillReason::Shutdown | KillReason::ShutdownTimeout => None,
-    }
-}
-
-fn write_loop(inbox: Receiver<Vec<u8>>, mut writer: Box<dyn Write + Send>) {
-    if writer.flush().is_err() {
-        return;
-    }
-    while let Ok(bytes) = inbox.recv() {
-        if writer
-            .write_all(&bytes)
-            .and_then(|()| writer.flush())
-            .is_err()
-        {
-            return;
-        }
-    }
-}
-
-fn read_loop(reader: Box<dyn io::Read + Send>, mut intake: Intake) {
-    let epoch = intake.epoch;
-    let mut frames = FrameReader::new(reader);
-    loop {
-        let (kind, payload) = match frames.next_frame() {
-            Ok(Some(frame)) => frame,
-            Ok(None) => return,
-            Err(error) => {
-                log::warn!(
-                    "engine ipc: closing the reader for epoch {}: {error}",
-                    epoch.get()
-                );
-                return;
-            }
-        };
-        let stamped = match EngineMessage::decode(kind, &payload) {
-            Ok(stamped) if stamped.epoch == epoch => stamped,
-            Ok(stamped) => {
-                log::warn!(
-                    "engine ipc: engine epoch {} sent a frame claiming epoch {}",
-                    epoch.get(),
-                    stamped.epoch.get()
-                );
-                continue;
-            }
-            Err(error) => {
-                log::warn!("engine ipc: dropping a malformed engine frame: {error}");
-                continue;
-            }
-        };
-        intake.accept(stamped.value);
     }
 }

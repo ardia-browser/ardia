@@ -38,12 +38,15 @@ impl std::error::Error for TeardownError {}
 #[derive(Default)]
 pub struct Teardown {
     error: Option<TeardownError>,
-    process: Option<EngineProcess>,
+    processes: Vec<EngineProcess>,
 }
 
 impl Teardown {
     pub(crate) fn new(error: Option<TeardownError>, process: Option<EngineProcess>) -> Self {
-        Self { error, process }
+        Self {
+            error,
+            processes: process.into_iter().collect(),
+        }
     }
 
     pub(crate) fn of(process: EngineProcess, kill: &mut KillTree) -> Self {
@@ -52,14 +55,23 @@ impl Teardown {
         teardown
     }
 
+    pub(crate) fn include(&mut self, mut other: Self) {
+        self.error = self.error.or(other.error);
+        self.processes.append(&mut other.processes);
+    }
+
     pub fn outcome(&self) -> Result<(), TeardownError> {
         self.error.map_or(Ok(()), Err)
     }
 
     pub(crate) fn attempt(&mut self, kill: &mut KillTree, patience: Duration) {
-        if let Some(mut process) = self.process.take() {
-            self.error = kill(&mut process, patience).err();
-            self.process = self.error.map(|_| process);
+        if !self.processes.is_empty() {
+            self.error = None;
+            self.processes.retain_mut(|process| {
+                let failed = kill(process, patience).err();
+                self.error = self.error.or(failed);
+                failed.is_some()
+            });
         }
     }
 
@@ -69,7 +81,7 @@ impl Teardown {
         wanted: impl Fn() -> bool,
     ) -> Result<(), TeardownError> {
         self.attempt(&mut kill, Duration::ZERO);
-        while self.process.is_some() && wanted() {
+        while !self.processes.is_empty() && wanted() {
             thread::sleep(RETRY_EVERY);
             self.attempt(&mut kill, Duration::ZERO);
         }

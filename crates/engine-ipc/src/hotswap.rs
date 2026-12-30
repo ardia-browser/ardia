@@ -169,13 +169,22 @@ impl HotSwap {
     }
 
     pub fn request(&mut self, now_ms: u64, tabs: TabSet) -> Result<HotSwapAction, HotSwapError> {
+        self.request_after(now_ms, tabs, self.last_issued)
+    }
+
+    pub(crate) fn request_after(
+        &mut self,
+        now_ms: u64,
+        tabs: TabSet,
+        floor: EngineEpoch,
+    ) -> Result<HotSwapAction, HotSwapError> {
         let HotSwapState::Steady { active } = self.state else {
             return Err(HotSwapError::AlreadyInProgress);
         };
         if self.active_lost {
             return Err(HotSwapError::NoActiveEngine);
         }
-        let issued = self.last_issued.next();
+        let issued = self.last_issued.max(floor).next();
         let standby = issued.ok_or(HotSwapError::EpochsExhausted)?;
         self.last_issued = standby;
         self.state = HotSwapState::WarmingStandby {

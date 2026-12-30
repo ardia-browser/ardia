@@ -223,3 +223,222 @@ fn a_burst_of_overflows_never_pushes_a_loss_out_of_the_waiting_notices() {
         .sum();
     assert_eq!(usize::try_from(dropped), Ok(bursts));
 }
+
+#[test]
+fn recovery_skips_the_epoch_of_an_aborted_standby() {
+    use crate::hotswap::{HotSwapInput, TabSet};
+    use crate::{EngineEpoch, Supervisor, SupervisorAction, SupervisorInput};
+    let mut supervisor = Supervisor::new(SupervisorConfig::default());
+    supervisor.step(0, SupervisorInput::Start);
+    let epoch = supervisor.epoch();
+    supervisor.step(1, SupervisorInput::Alive { epoch });
+    let Some((mut swap, _)) = supervisor.begin_swap(2, TabSet::EMPTY) else {
+        unreachable!("the running engine can swap")
+    };
+    swap.step(3, HotSwapInput::Cancel);
+    supervisor.step(4, SupervisorInput::Exited { epoch });
+    let SupervisorAction::Spawn { epoch: replacement } =
+        supervisor.step(100, SupervisorInput::Tick)
+    else {
+        unreachable!("the supervisor restarts")
+    };
+    assert!(
+        replacement > swap.last_issued(),
+        "reused standby epoch {replacement:?}"
+    );
+    assert_eq!(replacement, EngineEpoch(3));
+}
+
+#[test]
+fn every_sequence_of_aborts_promotions_and_losses_restarts_above_all_issued_epochs() {
+    use crate::hotswap::{HotSwapAction, HotSwapInput, TabSet};
+    use crate::{EngineEpoch, Supervisor, SupervisorAction, SupervisorInput};
+    for trace in 0..4u32.pow(7) {
+        let mut supervisor = Supervisor::new(SupervisorConfig::default());
+        supervisor.step(0, SupervisorInput::Start);
+        let mut epoch = EngineEpoch::FIRST;
+        let mut issued = 1;
+        for step in 0..7 {
+            let now = u64::from(step) * 10_000;
+            supervisor.step(now, SupervisorInput::Alive { epoch });
+            let Some((mut swap, standby)) = supervisor.begin_swap(now, TabSet::EMPTY) else {
+                unreachable!("active engine")
+            };
+            issued += 1;
+            assert_eq!(standby, EngineEpoch(issued));
+            match trace / 4u32.pow(step) % 4 {
+                0 => {
+                    swap.step(now, HotSwapInput::Cancel);
+                    continue;
+                }
+                1 => {
+                    assert_eq!(
+                        swap.step(now, HotSwapInput::Ready { epoch: standby }),
+                        HotSwapAction::CutOverTo(standby)
+                    );
+                    supervisor.promote(now, true);
+                    assert_eq!(
+                        supervisor.step(now, SupervisorInput::Exited { epoch }),
+                        SupervisorAction::None
+                    );
+                    epoch = standby;
+                    continue;
+                }
+                2 => {
+                    swap.step(now, HotSwapInput::Lost { epoch });
+                    supervisor.promote(now, false);
+                    epoch = standby;
+                }
+                _ => {
+                    swap.step(now, HotSwapInput::Lost { epoch: standby });
+                }
+            }
+            assert!(
+                matches!(supervisor.step(now, SupervisorInput::Exited { epoch }), SupervisorAction::Kill { epoch: killed, .. } if killed == epoch)
+            );
+            issued += 1;
+            epoch = EngineEpoch(issued);
+            assert_eq!(
+                supervisor.step(now + 5_000, SupervisorInput::Tick),
+                SupervisorAction::Spawn { epoch }
+            );
+        }
+    }
+}
+
+pub(super) fn swap_driver(refusals: usize) -> (Driver, EngineClient, Killed) {
+    use crate::{EngineEpoch, Supervisor, SupervisorInput};
+    let (mut driver, mut client, killed) = driver(4, refusals);
+    driver.supervisor = Supervisor::new(SupervisorConfig {
+        backoff_base_ms: 0,
+        ..SupervisorConfig::default()
+    });
+    driver.requests = Some(client.enable_swaps());
+    driver.feed(SupervisorInput::Start);
+    driver.feed(SupervisorInput::Alive {
+        epoch: EngineEpoch::FIRST,
+    });
+    client.poll_events(&mut Vec::new(), 8);
+    (driver, client, killed)
+}
+
+#[test]
+fn an_unreaped_standby_blocks_the_next_spawn_and_both_trees_survive_a_failed_shutdown() {
+    use crate::hotswap::TabSet;
+    use crate::{EngineEpoch, SupervisorInput};
+    let (mut driver, mut client, killed) = swap_driver(usize::MAX);
+    let active = driver.shared.engine_pid.load(Ordering::Acquire);
+    assert!(client.request_hot_swap(TabSet::EMPTY));
+    driver.drive_swap();
+    assert!(driver.handover.is_some());
+    assert!(!client.request_hot_swap(TabSet::EMPTY));
+    assert!(client.cancel_hot_swap());
+    driver.drive_swap();
+    assert_eq!(driver.old_tree.outcome(), Err(REFUSED));
+    assert_eq!(driver.shared.engine_pid.load(Ordering::Acquire), active);
+    assert!(client.request_hot_swap(TabSet::EMPTY));
+    driver.drive_swap();
+    assert!(driver.handover.is_none());
+    assert_eq!(pids(&killed).len(), 2);
+    driver.feed(SupervisorInput::Shutdown);
+    driver.feed(SupervisorInput::Exited {
+        epoch: EngineEpoch::FIRST,
+    });
+    let reaped = Killed::default();
+    let observed = Arc::clone(&reaped);
+    let mut kill: crate::teardown::KillTree = Box::new(move |process, patience| {
+        if let Ok(mut ids) = observed.lock() {
+            ids.push(process.id());
+        }
+        process.kill_tree_within(patience)
+    });
+    driver.old_tree.attempt(&mut kill, PATIENCE);
+    assert_eq!(pids(&reaped), [pids(&killed)[0], active]);
+    assert_eq!(driver.old_tree.outcome(), Ok(()));
+}
+
+#[test]
+fn a_command_cancels_warmup_and_the_client_addresses_recovery_after_the_skipped_epoch() {
+    use crate::hotswap::TabSet;
+    use crate::{Command, EngineEpoch, SupervisorInput};
+    let (mut driver, mut client, _) = swap_driver(0);
+    assert!(client.request_hot_swap(TabSet::EMPTY));
+    driver.drive_swap();
+    assert!(driver.handover.is_some());
+    assert!(client.submit_command(Command::Close { tab: 9 }).is_ok());
+    driver.drive_swap();
+    assert!(driver.handover.is_none());
+    assert_eq!(driver.published_epoch.load(Ordering::Acquire), 1);
+    driver.feed(SupervisorInput::Exited {
+        epoch: EngineEpoch::FIRST,
+    });
+    client.poll_events(&mut Vec::new(), 8);
+    assert!(
+        driver
+            .commands
+            .try_recv()
+            .is_ok_and(|sent| sent.epoch == EngineEpoch::FIRST)
+    );
+    assert!(client.submit_command(Command::Close { tab: 10 }).is_ok());
+    assert!(
+        driver
+            .commands
+            .try_recv()
+            .is_ok_and(|sent| sent.epoch == EngineEpoch(3))
+    );
+    driver.feed(SupervisorInput::Tick);
+    assert_eq!(driver.published_epoch.load(Ordering::Acquire), 3);
+    driver.feed(SupervisorInput::Shutdown);
+    driver.feed(SupervisorInput::Exited {
+        epoch: EngineEpoch(3),
+    });
+}
+
+#[test]
+fn the_promoted_standby_is_supervised_even_if_the_active_dies_before_ready() {
+    use crate::hotswap::TabSet;
+    use crate::{EngineEpoch, SupervisorInput};
+    let (mut driver, mut client, _) = swap_driver(0);
+    assert!(client.request_hot_swap(TabSet::EMPTY));
+    driver.drive_swap();
+    driver.feed(SupervisorInput::Exited {
+        epoch: EngineEpoch::FIRST,
+    });
+    assert_eq!(driver.published_epoch.load(Ordering::Acquire), 2);
+    driver.feed(SupervisorInput::Exited {
+        epoch: EngineEpoch(2),
+    });
+    driver.feed(SupervisorInput::Tick);
+    assert_eq!(driver.published_epoch.load(Ordering::Acquire), 3);
+    driver.feed(SupervisorInput::Shutdown);
+    driver.feed(SupervisorInput::Exited {
+        epoch: EngineEpoch(3),
+    });
+}
+
+#[test]
+fn waiting_for_the_other_tree_does_not_spend_the_active_engines_response_budget() {
+    use crate::{KillReason, Supervisor, SupervisorAction, SupervisorInput};
+    let config = SupervisorConfig::default();
+    for ready in [false, true] {
+        let mut supervisor = Supervisor::new(config);
+        supervisor.step(0, SupervisorInput::Start);
+        let epoch = supervisor.epoch();
+        let (limit, reason) = if ready {
+            supervisor.step(0, SupervisorInput::Alive { epoch });
+            (config.hang_timeout_ms, KillReason::Hung)
+        } else {
+            (config.startup_timeout_ms, KillReason::StartupTimeout)
+        };
+        let wait = 20_000;
+        supervisor.exclude_teardown(wait);
+        assert!(!matches!(
+            supervisor.step(wait + limit - 1, SupervisorInput::Tick),
+            SupervisorAction::Kill { .. }
+        ));
+        assert_eq!(
+            supervisor.step(wait + limit, SupervisorInput::Tick),
+            SupervisorAction::Kill { epoch, reason }
+        );
+    }
+}

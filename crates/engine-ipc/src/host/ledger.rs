@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::client::swap::Request;
 use crate::epoch::EngineEpoch;
 use crate::message::{Command, EngineEvent, EngineMessage, TabPage};
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Ledger {
     epoch: EngineEpoch,
     acked: u64,
+    sizes: BTreeMap<u64, Command>,
+    navigated: BTreeMap<u64, u64>,
     tabs: BTreeMap<u64, Option<TabPage>>,
 }
 
@@ -22,13 +25,51 @@ impl Ledger {
         self.pages()
     }
 
+    pub(super) fn prepare_standby(&mut self, epoch: EngineEpoch) {
+        self.epoch = epoch;
+    }
+
+    pub(super) fn record_for_replay(&mut self, seq: u64, command: &Command) {
+        match command {
+            Command::Navigate { tab, .. } => {
+                self.navigated.insert(*tab, seq);
+            }
+            Command::Resize { tab, .. } => {
+                self.sizes.insert(*tab, command.clone());
+            }
+            Command::Close { .. } => {}
+        }
+    }
+
+    pub(super) fn replay(&self, request: &Request) -> Option<Vec<Command>> {
+        if request.epoch != self.epoch
+            || self.acked != request.last_command
+            || self.tabs.len() != request.visible.iter().count()
+        {
+            return None;
+        }
+        let mut commands = Vec::new();
+        for (&tab, page) in &self.tabs {
+            let page = page.as_ref()?;
+            if !request.visible.contains(tab) || page.acked < *self.navigated.get(&tab)? {
+                return None;
+            }
+            commands.push(Command::Navigate {
+                tab,
+                url: page.url.to_string(),
+            });
+            commands.push(self.sizes.get(&tab)?.clone());
+        }
+        Some(commands)
+    }
+
     pub(super) fn sent(&mut self, command: &Command) {
         match command {
             Command::Navigate { tab, .. } | Command::Resize { tab, .. } => {
                 self.tabs.entry(*tab).or_default();
             }
-            Command::Close { tab } => {
-                self.tabs.remove(tab);
+            Command::Close { .. } => {
+                self.refused(command);
             }
         }
     }
@@ -36,6 +77,8 @@ impl Ledger {
     pub(super) fn refused(&mut self, command: &Command) {
         if let Command::Close { tab } = command {
             self.tabs.remove(tab);
+            self.sizes.remove(tab);
+            self.navigated.remove(tab);
         }
     }
 
@@ -67,7 +110,7 @@ impl Ledger {
         }
     }
 
-    fn pages(&self) -> Vec<TabPage> {
+    pub(super) fn pages(&self) -> Vec<TabPage> {
         self.tabs.values().flatten().cloned().collect()
     }
 }

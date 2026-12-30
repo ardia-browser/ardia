@@ -1,4 +1,5 @@
 use crate::epoch::EngineEpoch;
+use crate::hotswap::{HotSwap, HotSwapAction, HotSwapConfig, TabSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SupervisorConfig {
@@ -109,6 +110,7 @@ pub struct Supervisor {
     config: SupervisorConfig,
     state: SupervisorState,
     epoch: EngineEpoch,
+    last_issued: EngineEpoch,
     consecutive_restarts: u32,
     total_restarts: u64,
 }
@@ -119,6 +121,7 @@ impl Supervisor {
             config,
             state: SupervisorState::Idle,
             epoch: EngineEpoch::NONE,
+            last_issued: EngineEpoch::NONE,
             consecutive_restarts: 0,
             total_restarts: 0,
         }
@@ -300,9 +303,57 @@ impl Supervisor {
         }
     }
 
+    pub(crate) fn begin_swap(
+        &mut self,
+        now_ms: u64,
+        visible: TabSet,
+    ) -> Option<(HotSwap, EngineEpoch)> {
+        if !matches!(self.state, SupervisorState::Running { .. }) {
+            return None;
+        }
+        let config = HotSwapConfig {
+            ready_timeout_ms: self.config.startup_timeout_ms,
+            surface_timeout_ms: self.config.startup_timeout_ms,
+            drain_timeout_ms: self.config.shutdown_grace_ms,
+        };
+        let mut swap = HotSwap::new(config, self.epoch);
+        let HotSwapAction::SpawnStandby(epoch) =
+            swap.request_after(now_ms, visible, self.last_issued).ok()?
+        else {
+            return None;
+        };
+        self.last_issued = epoch;
+        Some((swap, epoch))
+    }
+
+    pub(crate) fn promote(&mut self, now_ms: u64, ready: bool) {
+        let epoch = self.last_issued;
+        self.epoch = epoch;
+        self.state = SupervisorState::Starting {
+            epoch,
+            since_ms: now_ms,
+        };
+        if ready {
+            self.step(now_ms, SupervisorInput::Alive { epoch });
+        }
+    }
+
+    pub(crate) fn exclude_teardown(&mut self, elapsed_ms: u64) {
+        match &mut self.state {
+            SupervisorState::Running { last_alive_ms, .. } => {
+                *last_alive_ms = last_alive_ms.saturating_add(elapsed_ms);
+            }
+            SupervisorState::Starting { since_ms, .. } => {
+                *since_ms = since_ms.saturating_add(elapsed_ms);
+            }
+            _ => {}
+        }
+    }
+
     fn spawn_next(&mut self, now_ms: u64) -> SupervisorAction {
-        match self.epoch.next() {
+        match self.last_issued.next() {
             Some(epoch) => {
+                self.last_issued = epoch;
                 self.epoch = epoch;
                 self.state = SupervisorState::Starting {
                     epoch,

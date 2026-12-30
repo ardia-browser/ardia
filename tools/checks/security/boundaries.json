@@ -4677,6 +4677,16 @@
       "detected": false
     },
     {
+      "id": "engine-process:standby",
+      "source": "engine-process",
+      "guard": "The host checks the standby epoch on its own channel. Its bounded backlog, ledger and surfaces stay private until promotion. Normal cutover requires a matching replay commit and nonempty surface for each visible tab. A cancellation or failed replay leaves the active fence in place.",
+      "checks": [
+        "crates/engine-ipc/src/host/swap/tests.rs#a_surface_before_the_replay_commit_cannot_advance_the_client_fence",
+        "crates/engine-ipc/tests/engine_host_on_every_os.rs#stateless_swap_presents_both_replayed_tabs_and_keeps_taking_commands"
+      ],
+      "detected": false
+    },
+    {
       "id": "engine-process:windows-pipes",
       "source": "engine-process",
       "guard": "The engine's Windows pipes have a random name that must not exist yet, open only to the current user, refuse remote clients and serve one client at a time. The shell checks the process ID of every client, disconnects any that isn't the engine it started, and reads and writes nothing until the engine connects. Frames then go through the bounded decoder like on every other OS.",

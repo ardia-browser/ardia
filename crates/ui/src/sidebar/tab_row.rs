@@ -1334,7 +1334,10 @@ fn attach_split_drag(
         let row_width = split_drag_width(&window, &id, row_width);
         let mut ghost = Ghost::new(&c, &lead, DragKind::Row, row_width, 0.0);
         ghost.count = ids.len();
-        ghost.art = Some(crate::sidebar::split_rules::ghost_panes(&c, &ids));
+        let pane_width = split_pane_width(row_width, ids.len());
+        ghost.art = Some(drag::GhostArt::Panes(
+            crate::sidebar::split_rules::ghost_panes(&c, &ids, pane_width),
+        ));
         drag::begin(&window, &id, DragKind::Row, &begin_drops, grab, &ghost);
         hover_card::dismiss(&window, window_ref, cx);
         window_ref.refresh();
@@ -1426,6 +1429,29 @@ pub fn pane_leads(pane_width: f32, icon: f32, speaker: bool, shape: PaneShape) -
 
 pub fn pane_icon_gives_way(pane_width: f32, icon: f32, shape: PaneShape) -> bool {
     !pane_leads(pane_width, icon, false, shape).favicon
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PaneFit {
+    pub shape: PaneShape,
+    pub leading: f32,
+    pub leads: PaneLeads,
+}
+
+pub fn fit_pane(pane_width: f32, icon: f32, speaker: bool) -> PaneFit {
+    let mut shape = split_pane_shape();
+    let room = (pane_width - 2.0 * PANE_CLOSE_INSET).max(0.0);
+    shape.close_box = shape.close_box.min(room);
+    PaneFit {
+        shape,
+        leading: PANE_LEADING.min(room - shape.close_box),
+        leads: pane_leads(pane_width, icon, speaker, shape),
+    }
+}
+
+pub fn pane_speaker_muted(c: &Chrome, tab: &Tab) -> Option<bool> {
+    let muted = state::mute::mute_state(c.state, tab).is_some();
+    (tab.live.audible || muted).then_some(muted)
 }
 
 pub fn split_pane_hover_key(window: &str) -> String {
@@ -1522,13 +1548,18 @@ fn attach_pane_drag(
         let mut picked = if drag.dragged() == &grip.key {
             let mut whole = Ghost::new(&c, &grip.first, DragKind::Row, row_width, 0.0);
             whole.count = grip.panes.len();
-            whole.art = Some(crate::sidebar::split_rules::ghost_panes(&c, &grip.panes));
+            whole.art = Some(drag::GhostArt::Panes(
+                crate::sidebar::split_rules::ghost_panes(&c, &grip.panes, pane_width),
+            ));
             whole.lead = (-offset, -PANE_INSET);
             drag::begin(&window, &grip.key, DragKind::Row, &grip.drops, grab, &whole);
             whole
         } else {
             let mut ghost = Ghost::new(&c, &dragged, DragKind::Row, drag::row_ghost_width(&c), 0.0);
             ghost.chip = Some((pane_width, offset));
+            ghost.art = Some(drag::GhostArt::Pane(
+                crate::sidebar::split_rules::ghost_panes(&c, std::slice::from_ref(&id), pane_width),
+            ));
             drag::begin(&window, &id, DragKind::Row, &grip.drops, grab, &ghost);
             drag::begin_pane(
                 &window,
@@ -1617,25 +1648,25 @@ fn split_pane(
     grip: PaneGrip,
 ) -> AnyElement {
     let current = c.is_active(&tab.id);
-    let mut shape = split_pane_shape();
     let hover_key = split_pane_hover_key(c.window.id.as_str());
     let redraw = crate::window::panes::redraw_part();
     let item = tab.id.as_str().to_owned();
     let hovered = row_look::is_hovered(&hover_key, &item);
     let closes = hovered && !c.renaming_tab(&tab.id);
-    let room = (pane_width - 2.0 * PANE_CLOSE_INSET).max(0.0);
-    shape.close_box = shape.close_box.min(room);
-    let leading = PANE_LEADING.min(room - shape.close_box);
     let icon_size = c.look.icon_points(PANE_ICON);
-    let mute = state::mute::mute_state(c.state, tab);
-    let speaker_shown = tab.live.audible || mute.is_some();
+    let speaker_muted = pane_speaker_muted(c, tab);
+    let speaker_shown = speaker_muted.is_some();
     let speaker_frame = crate::sidebar::tab_badge_motion::speaker(
         c.window.id.as_str(),
         &tab.id,
         speaker_shown,
-        mute.is_some(),
+        speaker_muted == Some(true),
     );
-    let leads = pane_leads(pane_width, icon_size, speaker_frame.visible(), shape);
+    let PaneFit {
+        shape,
+        leading,
+        leads,
+    } = fit_pane(pane_width, icon_size, speaker_frame.visible());
     let fill = split_pane_fill(tones, row_active, current);
     let shown = fill.hover.filter(|_| hovered).or(fill.rest);
     let ink = if current {

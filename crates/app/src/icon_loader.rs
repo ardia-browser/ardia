@@ -22,7 +22,13 @@ impl AppCoordinator {
             if let Some(entry) = bridge.icons.get(url) {
                 return Some(Arc::clone(&entry.image));
             }
-            if profile.is_incognito() || bridge.icons.status(url, Instant::now()).is_some() {
+            if profile.is_incognito() {
+                return None;
+            }
+            if bridge.profiles.engine_of(profile).is_none() {
+                readers::track(IconKey::Profile(profile.clone()));
+            }
+            if bridge.icons.status(url, Instant::now()).is_some() {
                 return None;
             }
         }
@@ -500,6 +506,46 @@ pub(crate) mod tests {
             matches!(app.icon_theme_for(tab), Some(IconTheme::Blur { .. })),
             "the tile draws the pinned site's icon, so its ring keeps that icon's theme"
         );
+    }
+
+    #[gpui::test]
+    fn remote_bookmark_favicon_retries_when_its_profile_opens(cx: &mut gpui::TestAppContext) {
+        use futures::{FutureExt as _, StreamExt as _};
+        use gpui::AppContext as _;
+
+        let page = "https://news.example/";
+        let icon = "https://news.example/icon.png";
+        let profile = ProfileId::default_profile();
+        let view = cx.new(|_| ());
+        for ready in [false, true] {
+            let (app, _) = coordinator_with_tab(page);
+            if ready {
+                app.bridge.lock().profiles.insert(
+                    profile.clone(),
+                    engine::EngineProfileId::from_raw(1).unwrap(),
+                );
+            }
+            for pending in [false, true] {
+                if pending {
+                    app.bridge.lock().icons.begin(icon, Instant::now());
+                }
+                view.update(cx, |_, cx| {
+                    let _reading = readers::begin(cx);
+                    ui::bookmarks_bar::bookmark_favicon(
+                        app.as_ref(),
+                        &profile,
+                        page,
+                        Some(icon),
+                        "News",
+                    );
+                });
+                let mut updates = cx.notifications(&view);
+                cx.update(|cx| readers::notify(&[IconKey::Profile(ProfileId::new("other"))], cx));
+                assert_eq!(updates.next().now_or_never(), None);
+                cx.update(|cx| readers::notify(&[IconKey::Profile(profile.clone())], cx));
+                assert_eq!(updates.next().now_or_never(), (!ready).then_some(Some(())));
+            }
+        }
     }
 
     #[gpui::test]

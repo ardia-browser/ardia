@@ -5,9 +5,9 @@ AMD and NVIDIA laptop vkAllocateMemory fails with VK_ERROR_OUT_OF_DEVICE_MEMORY,
 small, and the page loses its device. On mains power that is every page that states no powerPreference, because the
 decoder then picks the high-performance adapter.
 
-The decoder already copies shared images through Skia for SwiftShader, which can't import them either. It now does the
-same for a Vulkan adapter that isn't the compositor's GPU, compared by vendor and device ID. A page on the compositor's
-own GPU still shares the image without a copy, and so does WebGPU on OpenGL ES, which takes a GL texture.
+The decoder already copies shared images through Skia for SwiftShader. It now compares the device and driver UUIDs
+once per Vulkan device and uses the same copy path if either differs or Dawn cannot supply them. This also covers
+two cards of the same model. On the compositor's GPU, sharing stays direct. OpenGL ES still takes a GL texture.
 
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
@@ -19,28 +19,22 @@ own GPU still shares the image without a copy, and so does WebGPU on OpenGL ES, 
  #include "gpu/webgpu/callback.h"
  #include "third_party/blink/public/common/tokens/tokens.h"
  #include "third_party/dawn/include/dawn/native/DawnNative.h"
-@@ -78,6 +79,11 @@
+@@ -76,6 +77,14 @@
+ #include <dawn/native/D3D12Backend.h>
+
  #include "gpu/config/gpu_info_collector.h"
- #endif
- 
-+#if BUILDFLAG(IS_LINUX) && BUILDFLAG(ENABLE_VULKAN)
-+#include "gpu/command_buffer/service/vulkan_context_provider.h"
-+#include "gpu/vulkan/vulkan_device_queue.h"
 +#endif
 +
- namespace gpu {
- namespace webgpu {
- 
-@@ -369,6 +375,8 @@
-                                        wgpu::FeatureLevel feature_level,
-                                        bool webgpu_on_vk_gl_interop) const;
- 
-+  bool CopiesSharedImages(const wgpu::AdapterInfo& info) const;
++#if BUILDFLAG(IS_LINUX) && BUILDFLAG(ENABLE_VULKAN)
++#include <dawn/native/VulkanBackend.h>
 +
-   // Decide if a device feature is exposed to render process.
-   bool IsFeatureExposed(wgpu::FeatureName feature) const;
- 
-@@ -1042,7 +1050,7 @@
++#include "gpu/command_buffer/service/vulkan_context_provider.h"
++#include "gpu/vulkan/vulkan_device_queue.h"
++#include "gpu/vulkan/vulkan_function_pointers.h"
+ #endif
+
+ namespace gpu {
+@@ -1042,9 +1051,10 @@
    // metadata. Not all of them may be valid, so it gets pruned when
    // iterating through it in PerformPollingWork.
    struct DeviceMetadata {
@@ -48,41 +42,61 @@ own GPU still shares the image without a copy, and so does WebGPU on OpenGL ES, 
 +    bool copies_shared_images;
      wgpu::BackendType backendType;
    };
++  DeviceMetadata GetDeviceMetadata(const wgpu::Adapter& adapter) const;
    struct DeviceHash {
-@@ -1661,7 +1669,7 @@
-           adapter_obj.GetInfo(&info);
-           known_device_metadata_.emplace(
-               std::move(device_copy),
+     size_t operator()(const wgpu::Device& device) const {
+       return std::hash<WGPUDevice>()(device.Get());
+@@ -1657,11 +1667,8 @@
+         if (device_copy) {
+           // Intercept the response so we can add a device ref to the list of
+           // known devices on.
+-          wgpu::AdapterInfo info;
+-          adapter_obj.GetInfo(&info);
+-          known_device_metadata_.emplace(
+-              std::move(device_copy),
 -              DeviceMetadata{info.adapterType, info.backendType});
-+              DeviceMetadata{CopiesSharedImages(info), info.backendType});
++          known_device_metadata_.emplace(std::move(device_copy),
++                                         GetDeviceMetadata(adapter_obj));
          }
        });
    // The callback must have been called synchronously. We could allow async
-@@ -1678,6 +1686,23 @@
+@@ -1676,6 +1683,35 @@
+   return !(
+       safety_level() == webgpu::SafetyLevel::kUnsafe ||
        std::ranges::contains(require_disabled_toggles_, "adapter_blocklist"));
- }
- 
-+bool WebGPUDecoderImpl::CopiesSharedImages(
-+    const wgpu::AdapterInfo& info) const {
-+  if (info.adapterType == wgpu::AdapterType::CPU) {
-+    return true;
-+  }
-+#if BUILDFLAG(IS_LINUX) && BUILDFLAG(ENABLE_VULKAN)
-+  auto* provider = shared_context_state_->vk_context_provider();
-+  if (provider && info.backendType == wgpu::BackendType::Vulkan) {
-+    const VkPhysicalDeviceProperties& compositor =
-+        provider->GetDeviceQueue()->vk_physical_device_properties();
-+    return info.vendorID != compositor.vendorID ||
-+           info.deviceID != compositor.deviceID;
-+  }
-+#endif
-+  return false;
 +}
 +
++WebGPUDecoderImpl::DeviceMetadata WebGPUDecoderImpl::GetDeviceMetadata(
++    const wgpu::Adapter& adapter) const {
++  wgpu::AdapterInfo info;
++#if BUILDFLAG(IS_LINUX) && BUILDFLAG(ENABLE_VULKAN)
++  dawn::native::vulkan::AdapterPropertiesVulkanUUIDs ids;
++  if (adapter.HasFeature(wgpu::FeatureName::AdapterPropertiesVk)) {
++    ChainStruct(info, &ids);
++  }
++#endif
++  adapter.GetInfo(&info);
++  bool copy = info.adapterType == wgpu::AdapterType::CPU;
++#if BUILDFLAG(IS_LINUX) && BUILDFLAG(ENABLE_VULKAN)
++  auto* provider = shared_context_state_->vk_context_provider();
++  if (!copy && provider && info.backendType == wgpu::BackendType::Vulkan) {
++    VkPhysicalDeviceIDProperties compositor = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
++    VkPhysicalDeviceProperties2 properties = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
++        .pNext = &compositor};
++    vkGetPhysicalDeviceProperties2(
++        provider->GetDeviceQueue()->GetVulkanPhysicalDevice(), &properties);
++    copy = !info.nextInChain ||
++           !std::ranges::equal(ids.deviceUUID, compositor.deviceUUID) ||
++           !std::ranges::equal(ids.driverUUID, compositor.driverUUID);
++  }
++#endif
++  return {copy, info.backendType};
+ }
+
  wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
-     wgpu::PowerPreference power_preference,
-     bool force_fallback,
-@@ -2269,7 +2294,7 @@
+@@ -2269,7 +2305,7 @@
    std::unique_ptr<SharedImageRepresentationAndAccess> representation_and_access;
    auto it = known_device_metadata_.find(device);
    CHECK(it != known_device_metadata_.end());

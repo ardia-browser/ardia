@@ -111,7 +111,7 @@ impl crate::SyncEngine {
 
 struct ProfileConfig(CycleContext);
 
-pub(super) fn active(link: &state::sync::ProfileLink) -> bool {
+pub(crate) fn active(link: &state::sync::ProfileLink) -> bool {
     link.enabled && link.extra.get("retire") != Some(&Value::Bool(true))
 }
 
@@ -367,6 +367,7 @@ pub(crate) fn apply_legacy_links<'a>(
     host: &SyncHost,
     doc: &SyncDoc,
     links: impl Iterator<Item = (&'a str, &'a str)>,
+    retained: &Value,
     held: impl Fn() -> bool,
 ) -> bool {
     let state = host.state();
@@ -379,11 +380,21 @@ pub(crate) fn apply_legacy_links<'a>(
         let Some(key) = data_of(state, profile) else {
             return false;
         };
-        if profile == with {
-            key == profile.as_str() || state.profiles.get(key).is_none_or(|p| p.data_id.is_some())
-        } else {
-            Some(key) == data_of(state, with)
+        if profile != with {
+            return Some(key) == data_of(state, with);
         }
+        if key == profile.as_str() {
+            return true;
+        }
+        if state.profiles.get(key).is_some_and(|p| p.data_id.is_none()) {
+            return false;
+        }
+        if independent_id(key) && !retained.is_null() {
+            return retained[key] == doc.profiles[profile.as_str()].sync_id;
+        }
+        !local.iter().any(|(other, owner)| {
+            other == owner && other != profile && data_of(state, other) == Some(key)
+        })
     };
     for pair @ (profile, with) in &local {
         let state = host.state();
@@ -435,7 +446,7 @@ impl Adapter for SharedDataAdapter {
         let state = self.cx.view.state();
         let all = self.cx.doc.lock().profiles.clone();
         let mut values = IndexMap::new();
-        if matches!(self.links, LegacyLinks::Adopt) {
+        if matches!(self.links, LegacyLinks::Adopt(_)) {
             return None;
         }
         let mut mine = HashSet::new();
@@ -482,9 +493,9 @@ impl Adapter for SharedDataAdapter {
         changed: &IndexSet<String>,
         records: &ApplyRecords,
     ) -> bool {
-        if !matches!(self.links, LegacyLinks::Adopt) {
+        let LegacyLinks::Adopt(retained) = &self.links else {
             return true;
-        }
+        };
         let doc = self.cx.doc.lock().clone();
         let links = changed.iter().filter_map(|key| {
             let id = record_id(SHARE, key);
@@ -494,6 +505,6 @@ impl Adapter for SharedDataAdapter {
             };
             Some((id, owner))
         });
-        apply_legacy_links(&self.cx.host, &doc, links, || records.held())
+        apply_legacy_links(&self.cx.host, &doc, links, retained, || records.held())
     }
 }

@@ -1073,6 +1073,67 @@ fn materialized_profiles_can_receive_and_move_spaces() {
 }
 
 #[test]
+fn retrying_a_conversion_keeps_a_move_made_just_before_disabling() {
+    let (folder, a, b) = (tmp(), mac("owner"), mac("offline"));
+    let (imported, _, _) = move_projects_before_sync(&a, &b, folder.path());
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
+    let store = a.store.clone();
+    a.engine.hooks.lock().snapshot_taken = Some(Arc::new(move || {
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("spacesEnabled", true),
+                from_sync: true,
+            })
+            .unwrap();
+    }));
+    a.cycles(1);
+    a.engine.hooks.lock().snapshot_taken = None;
+    assert!(a.store.snapshot().settings.spaces_enabled);
+    update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
+    a.cycles(2);
+    b.cycles(2);
+    assert!(!b.store.snapshot().settings.spaces_enabled);
+    assert_eq!(b.store.snapshot().engine_profile(&imported), "");
+}
+
+#[test]
+fn offline_split_keeps_the_independent_profile_with_its_remaining_space() {
+    use state::profile_circles::Destination::{Existing, New};
+    for move_owner in [false, true] {
+        let (folder, a, b) = (tmp(), mac("owner"), mac("offline"));
+        let (work, side, ws, ss) = shared_import(&a, folder.path());
+        update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
+        act(&a, Action::MoveSpace(work.clone(), New("School".into())));
+        let school = a.store.snapshot().engine_profile(&work);
+        act(
+            &a,
+            Action::MoveSpace(side.clone(), Existing(ProfileId::new(&school))),
+        );
+        a.cycles(3);
+        join(&b, folder.path().to_str().unwrap(), &a.words());
+        let original = b.engine.add_remote_profile(&ws).unwrap();
+        let imported = b.engine.add_remote_profile(&ss).unwrap();
+        b.cycles(2);
+        for id in [&original, &imported] {
+            assert_eq!(b.store.snapshot().engine_profile(id), school);
+        }
+        let (moving, moved, kept) = if move_owner {
+            (work, original, imported)
+        } else {
+            (side, imported, original)
+        };
+        act(&a, Action::MoveSpace(moving, New("Other".into())));
+        update_settings(&a, SettingsPatch::new().set("spacesEnabled", false));
+        a.cycles(3);
+        b.cycles(3);
+        let state = b.store.snapshot();
+        assert!(!state.settings.spaces_enabled);
+        assert_eq!(state.engine_profile(&kept), school);
+        assert_ne!(state.engine_profile(&moved), school);
+    }
+}
+
+#[test]
 fn disabling_spaces_preserves_a_move_just_pulled_from_another_device() {
     let (folder, a, b) = (tmp(), mac("owner"), mac("offline"));
     let (imported, ss, home) = move_projects_before_sync(&a, &b, folder.path());

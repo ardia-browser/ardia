@@ -528,7 +528,7 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         "profiles.spacesFollowAppearance" if view.state.settings.spaces_enabled => Some("Applies to every Space.".to_owned()),
         "profiles.syncThisProfile" if view.state.settings.spaces_enabled => Some("Sync tabs for this Space.".to_owned()),
         "profiles.passwordManager" => {
-            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
+            let profile = selected_profile(view)?;
             return crate::settings::extras::password_manager_description(view, &profile)
                 .map(SharedString::from);
         }
@@ -2647,13 +2647,24 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         Custom::Version => div().into_any_element(),
         Custom::OfficialPlugins => div().into_any_element(),
         Custom::PasswordManager => {
-            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
+            let Some(profile) = selected_profile(view) else {
+                return PopUp::new("popup:passwordManager", row.title, "None", &view.look.p)
+                    .disabled(true)
+                    .into_any_element();
+            };
             crate::settings::extras::password_manager_popup(view, &profile)
         }
         Custom::AutoUpdate => crate::settings::updates::auto_update(view),
         Custom::UpdateChannel => crate::settings::updates::channel_picker(view),
         Custom::ProfileFlag(flag) => {
-            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
+            let Some(profile) = selected_profile(view) else {
+                let key = flag_key(flag);
+                let id = SharedString::from(format!("toggle:{key}"));
+                return Toggle::new(id, false, &view.look.p)
+                    .label(toggle_label(key))
+                    .disabled(true)
+                    .into_any_element();
+            };
             let flags = view.host.profile_flags(&profile).unwrap_or_default();
             let on = match flag {
                 crate::host::ProfileFlagKind::PasswordsOffered => flags.passwords_offered,

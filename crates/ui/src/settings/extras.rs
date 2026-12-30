@@ -1732,6 +1732,7 @@ pub fn run(
         "manager" => {
             if let Some((profile, choice)) = argument.split_once(':')
                 && is_choice(choice)
+                && panes::selected_profile(view).is_some_and(|id| id.as_str() == profile)
             {
                 telemetry::counts::count(match choice {
                     "ardia" => "password_manager_chose_ardia",

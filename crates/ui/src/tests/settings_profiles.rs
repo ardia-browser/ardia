@@ -1592,6 +1592,17 @@ fn manage_an_unused_profile_without_attaching_a_space(cx: &mut TestAppContext) {
     let state = browser.state();
     let owner = state.persisted.unassigned_profiles.keys().next().unwrap();
     click(&mut v, &format!("profile-pill:{owner}"));
+    for control in [
+        "popup:passwordManager",
+        "toggle:passwordsOffered",
+        "toggle:addressesAutofilled",
+        "toggle:cardsAutofilled",
+    ] {
+        assert!(v.debug_bounds(control).is_none(), "{control}");
+    }
+    let home = &state.profile_order[0];
+    send_settings_command(cx, handle, &format!("settings:extras:manager:{home}:none"));
+    assert_eq!(browser.state().profiles, before);
     send_settings_command(cx, handle, "clearBrowsingData");
     assert!(
         !browser

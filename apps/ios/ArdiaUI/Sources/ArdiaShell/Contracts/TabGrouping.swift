@@ -98,6 +98,16 @@ public protocol TabGrouping: AnyObject, Observable {
 }
 
 nonisolated public enum TabGroupCopy {
+  public static let incognitoTitle = "Incognito"
+
+  public static func normalTabTitle(_ count: Int) -> String {
+    switch count {
+    case 0: "Tabs"
+    case 1: "1 Tab"
+    default: "\(count) Tabs"
+    }
+  }
+
   public static let tidyTabs = String(localized: "Tidy Tabs")
   public static let newGroup = String(localized: "New Group…")
   public static let newGroupTitle = String(localized: "New Group")

@@ -790,12 +790,16 @@ public final class DeckModel {
     refresh()
   }
 
+  private func showRestoredTabs() {
+    if side.isIncognito || showingGroups { selectSegment(.normal, reduceMotion: true) }
+  }
+
   public func undoClose(refocus: String?) {
     let before = Set(snapshot.tabs.map(\.id))
     guard source.perform(.reopenLastClosed) else { return }
     let shown = app.shell.surface == .deck && !side.isIncognito
     if app.shell.surface != .deck { app.send(.openDeck) }
-    if side.isIncognito { switchSide(to: .normal, animated: false) }
+    showRestoredTabs()
     reload(holding: shown)
     let fresh = tabs.map(\.id).filter { !before.contains($0) }
     let resolved = refocus.map(source.currentID(for:))
@@ -812,7 +816,7 @@ public final class DeckModel {
   public func reopenClosed(_ tab: DeckTab) {
     guard source.reopenClosed(ids: [tab.id], selecting: nil) else { return }
     app.haptics.play(.commit)
-    if side.isIncognito { switchSide(to: .normal, animated: false) }
+    showRestoredTabs()
     let target = source.currentID(for: tab.id)
     let restoredSpace = source.snapshot.tabs.first { $0.id == target }?.spaceId
     if let space = snapshot.spaces.first(where: { $0.id == restoredSpace }) { selectSpace(space) }
@@ -838,7 +842,7 @@ public final class DeckModel {
 
   public func undoCloseDuplicates(_ ids: [String], selecting selected: String?) {
     guard source.reopenClosed(ids: ids, selecting: selected) else { return }
-    if side.isIncognito { switchSide(to: .normal, animated: false) }
+    showRestoredTabs()
     refresh()
   }
 
@@ -857,6 +861,7 @@ public final class DeckModel {
 
   public func undoMove(tabID: String, back spaceId: String) {
     guard source.perform(.moveToSpace(id: tabID, spaceId: spaceId)) else { return }
+    showRestoredTabs()
     refresh()
     if let index = tabs.firstIndex(where: { $0.id == tabID }) {
       scroll.animate(to: Double(index), token: Motion.layout)

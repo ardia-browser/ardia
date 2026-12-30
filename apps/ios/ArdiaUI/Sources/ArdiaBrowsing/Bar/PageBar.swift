@@ -37,6 +37,8 @@ struct PageBar: View {
   let pillShift: CGFloat
   let tabCount: Int
   var tabGroupName: String? = nil
+  let normalCount: Int
+  let hasGroups: Bool
   let recentTabs: [RecentTab]
   let tint: RGBA?
   let lineColor: RGB
@@ -217,7 +219,11 @@ struct PageBar: View {
         .frame(width: address.width, height: geometry.control)
         .opacity(1 - fold)
         .modifier(PullGlyphs())
-        .overlay { PullGhost(fold: fold) { _ in PullSearchGhost() } }
+        .overlay {
+          PullGhost(fold: fold) { _ in
+            PullSearchGhost(count: normalCount, hasGroups: hasGroups, incognito: incognito, grouped: tabGroupName != nil)
+          }
+        }
         .allowsHitTesting(fold == 0)
         .accessibilityHidden(fold > 0)
       pillContent
@@ -433,20 +439,30 @@ struct DeckRaisedStandIn: View {
 }
 
 private struct PullSearchGhost: View {
+  let count: Int
+  let hasGroups: Bool
+  let incognito: Bool
+  let grouped: Bool
+
   var body: some View {
-    HStack(spacing: Spacing.medium) {
-      Image(systemName: "eyes")
-        .font(.system(size: BarGlyph.deckGhost, weight: .medium))
-        .foregroundStyle(SemanticColor.supporting.scheme.style)
-      Image(systemName: "square.on.square")
-        .font(.system(size: BarGlyph.deckGhost, weight: .medium))
-        .foregroundStyle(SemanticColor.text.scheme.style)
-      Image(systemName: "rectangle.stack")
-        .font(.system(size: BarGlyph.deckGhost, weight: .medium))
-        .foregroundStyle(SemanticColor.supporting.scheme.style)
+    let selected = incognito ? 0 : (grouped ? 2 : 1)
+    let symbols = ["eyes", "square.on.square", "rectangle.stack"]
+    HStack(spacing: 0) {
+      ForEach(0 ..< (hasGroups ? 3 : 2), id: \.self) { index in
+        Group {
+          if hasGroups {
+            Image(systemName: symbols[index])
+              .font(.system(size: BarGlyph.deckGhost, weight: .medium))
+          } else {
+            Text(index == 0 ? TabGroupCopy.incognitoTitle : TabGroupCopy.normalTabTitle(count))
+              .font(.subheadline.weight(.medium))
+          }
+        }
+        .foregroundStyle((index == selected ? SemanticColor.text : SemanticColor.supporting).scheme.style)
+        .frame(maxWidth: .infinity)
+      }
     }
-    .padding(.horizontal, Spacing.page)
-    .frame(maxWidth: .infinity, alignment: .center)
+    .frame(width: hasGroups ? 176 : 216)
   }
 }
 

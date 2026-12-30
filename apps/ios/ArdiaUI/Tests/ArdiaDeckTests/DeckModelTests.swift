@@ -1398,6 +1398,15 @@ struct DeckModelTests {
     }
   }
 
+  @Test func `undo close reveals an ungrouped tab outside the open group`() throws {
+    deck.close("t3")
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    deck.openGroup(try #require(deck.normalGroups.first).id)
+    deck.undoClose(refocus: nil)
+    #expect(deck.activeSegment == .normal)
+    #expect(deck.tabs.contains { $0.title == "Tab 3" })
+  }
+
   @Test func `selecting groups segment lists groups, opening one filters tabs, and ungrouping falls back`() throws {
     deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
     let group = try #require(deck.normalGroups.first)

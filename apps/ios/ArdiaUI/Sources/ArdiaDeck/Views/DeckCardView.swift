@@ -74,7 +74,10 @@ struct DeckCardView: View {
           ),
           drag: .link,
           actions: actions,
-          face: { DeckCardBody(tab: tab, size: size, corner: corner, thumbnails: thumbnails) }
+          face: {
+            DeckCardBody(tab: tab, size: size, corner: corner, thumbnails: thumbnails)
+              .frame(width: size.width, height: size.height)
+          }
         )
         .frame(width: size.width, height: size.height)
       }

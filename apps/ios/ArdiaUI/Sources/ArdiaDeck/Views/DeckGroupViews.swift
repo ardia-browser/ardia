@@ -107,13 +107,13 @@ struct DeckGroupsView: View {
     } else {
       let tabsByID = Dictionary(deck.snapshot.tabs(on: .normal).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
       let grid = DeckGridLayout(geometry: geometry)
-      let rows = stride(from: 0, to: groups.count, by: 2).map { start in
-        Array(groups[start ..< min(start + 2, groups.count)])
+      let rows = stride(from: 0, to: groups.count, by: grid.columns).map { start in
+        Array(groups[start ..< min(start + grid.columns, groups.count)])
       }
       ScrollView {
         VStack(alignment: .leading, spacing: Spacing.medium) {
           ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-            HStack(alignment: .top, spacing: Spacing.small) {
+            HStack(alignment: .top, spacing: DeckGridLayout.columnSpacing) {
               ForEach(row) { group in
                 let members = group.tabIDs.compactMap { tabsByID[$0] }
                 DeckGroupCard(
@@ -142,7 +142,7 @@ struct DeckGroupsView: View {
                   }
                 )
               }
-              if row.count == 1 {
+              ForEach(row.count ..< grid.columns, id: \.self) { _ in
                 Color.clear
                   .frame(width: grid.columnWidth, height: 1)
                   .accessibilityHidden(true)
@@ -150,7 +150,7 @@ struct DeckGroupsView: View {
             }
           }
         }
-        .padding(.horizontal, side)
+        .padding(.horizontal, grid.side)
         .padding(.top, top)
         .padding(.bottom, bottom)
       }

@@ -268,6 +268,7 @@ fn the_updates_destination_scrolls_to_the_updates_section(cx: &mut TestAppContex
         automatic_downloads: true,
         can_check: true,
         session_in_progress: false,
+        install: crate::host::UpdaterInstall::Idle,
         last_check_ms: None,
         version: "0.2.52-nightly.5".into(),
         display_version: "0.2.52 Nightly 5".into(),

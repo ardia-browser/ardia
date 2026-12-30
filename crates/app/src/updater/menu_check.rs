@@ -109,6 +109,7 @@ mod tests {
             automatic_downloads: true,
             can_check: true,
             session_in_progress: false,
+            install: Default::default(),
             last_check_ms: None,
             version: "0.2.52-nightly.5".into(),
             display_version: "0.2.52 Nightly 5".into(),

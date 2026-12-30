@@ -37,6 +37,7 @@ fn updater(configured: bool) -> UpdaterState {
         automatic_downloads: true,
         can_check: true,
         session_in_progress: false,
+        install: Default::default(),
         last_check_ms: None,
         version: "0.3.0-nightly.2".into(),
         display_version: "0.3.0 Nightly 2".into(),
@@ -294,6 +295,60 @@ fn check_now_turns_into_the_update_button_while_an_update_waits(cx: &mut TestApp
     );
     host.set_pending_update(None);
     assert!(shown(cx, handle.into(), "updates-check-now:check"));
+}
+
+#[gpui::test]
+fn a_scheduled_check_beside_a_waiting_update_is_not_drawn_as_an_install(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let mut checking = updater(true);
+    checking.can_check = false;
+    checking.session_in_progress = true;
+    host.set_updater(Some(checking));
+    host.set_pending_update(Some(PendingUpdate::ready("0.3.0 Nightly 3")));
+    let handle = settings(cx, host);
+    let drawn = handle.read_view(cx, |view, _| {
+        let (state, pending) = (view.host.updater(), view.host.pending_update());
+        (
+            crate::settings::updates::check_now(state.as_ref(), pending.as_ref()).title,
+            crate::settings::updates::status_line(state.as_ref(), pending.as_ref()),
+        )
+    });
+    assert_eq!(
+        drawn,
+        (
+            "Checking…",
+            Some("Ardia 0.3.0 Nightly 3 is ready. Restart to finish updating.".to_owned())
+        )
+    );
+    assert!(shown(
+        cx,
+        handle.into(),
+        "updates-status:Ardia 0.3.0 Nightly 3 is ready. Restart to finish updating."
+    ));
+}
+
+#[gpui::test]
+fn settings_redraws_as_an_install_starts_and_ends_beside_it(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.set_updater(Some(updater(true)));
+    host.set_pending_update(Some(PendingUpdate::ready("0.3.0 Nightly 3")));
+    let window = settings(cx, host.clone()).into();
+    assert!(shown(cx, window, "updates-check-now:install"));
+    host.set_updater(Some(UpdaterState {
+        install: crate::host::UpdaterInstall::UnderWay,
+        ..updater(true)
+    }));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Installing Ardia 0.3.0 Nightly 3…"
+    ));
+    host.set_updater(Some(updater(true)));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Ardia 0.3.0 Nightly 3 is ready. Restart to finish updating."
+    ));
 }
 
 #[gpui::test]

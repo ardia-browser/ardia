@@ -474,6 +474,10 @@ impl Sparkle {
         None
     }
 
+    pub fn installing(&self) -> bool {
+        super::staging::staged_install_under_way()
+    }
+
     pub fn last_check_ms(&self) -> Option<f64> {
         let date: Option<Retained<AnyObject>> =
             unsafe { msg_send![&*self.updater, lastUpdateCheckDate] };

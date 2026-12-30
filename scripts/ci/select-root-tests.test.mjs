@@ -207,6 +207,16 @@ test("a pull request that changes a file any root test names runs that test", ()
   assert.deepEqual(gaps, []);
 });
 
+test("a pull request that changes only a root test runs that test, wherever it sits", () => {
+  const expand = (globs) => globSync(globs);
+  for (const testFile of globSync(allGlobs)) {
+    const changedFiles = [testFile];
+    const { globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles });
+    const files = scopedTestFiles({ globs, allGlobs, changedFiles, expand, namedPathsOf: () => new Set() });
+    assert.ok(files.includes(testFile), testFile);
+  }
+});
+
 test("a pull request that changes a root test or one of its checks runs this contract", () => {
   const checks = globSync("tools/checks/invariants/*.mjs").map((file) => file.replace(/\\/g, "/"));
   assert.ok(checks.includes("tools/checks/invariants/plugin-watch-short-reads.mjs"));

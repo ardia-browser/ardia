@@ -487,7 +487,7 @@ export function scopedTestFiles({ globs, allGlobs, changedFiles, expand, namedPa
   const selected = expand([...globs, ...ALWAYS_RUN_TESTS]);
   const all = expand(allGlobs);
   if (!selected || !all) return null;
-  const files = new Set(selected);
+  const files = new Set([...selected, ...all.filter((testFile) => changedFiles.includes(testFile))]);
   for (const testFile of all) {
     if (files.has(testFile)) continue;
     const named = namedPathsOf(testFile);

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -u
-here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+launcher=$(readlink -f -- "${BASH_SOURCE[0]}") || exit 1
+here=${launcher%/*}
 browser="$here/ardia"
 helper="$here/chrome-sandbox"
 why=""
@@ -56,12 +57,10 @@ if [[ $EUID -ne 0 && -f "$ardia_command" && -x "$ardia_command" ]] && names_a_co
   exec "$ardia_command" "$@"
 fi
 
-if [[ -n "${APPIMAGE:-}" ]]; then
-  export CHROME_WRAPPER="$APPIMAGE"
-elif [[ ! -f /.flatpak-info ]]; then
-  export CHROME_WRAPPER="$(readlink -f -- "$0")"
-else
+if [[ -f /.flatpak-info ]]; then
   unset CHROME_WRAPPER
+else
+  export CHROME_WRAPPER="${APPIMAGE:-$launcher}"
 fi
 
 number() {

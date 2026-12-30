@@ -614,26 +614,26 @@ test("the tarball launcher points to the installer at the package root when the 
 });
 
 function printsWrapper(root, program = "lib/ardia/ardia") {
-  executable(join(root, program), 'printf "wrapper=%s\\n" "${CHROME_WRAPPER:-unset}"');
+  executable(join(root, program), 'printf "wrapper=%s\\n" "${CHROME_WRAPPER-unset}"');
 }
 
 test("the browser gets CHROME_WRAPPER pointing at the launcher", (t) => {
-  const lines = launch(t, ["https://example.com"], { setup: (root) => printsWrapper(root) });
+  const lines = launch(t, ["https://example.com"], { setup: printsWrapper });
   assert.deepEqual(lines, ["wrapper=ROOT/lib/ardia/ardia-launch"]);
 });
 
-test("an AppImage points CHROME_WRAPPER at the AppImage file, an inherited value included", (t) => {
+test("an AppImage always sets CHROME_WRAPPER to the persistent AppImage file", (t) => {
   for (const inherited of [{}, { CHROME_WRAPPER: "/opt/google/chrome/google-chrome" }]) {
     const lines = launch(t, ["https://example.com"], {
       env: { APPDIR: "ROOT", APPIMAGE: "ROOT/Ardia.AppImage", ...inherited },
-      setup: (root) => printsWrapper(root),
+      setup: printsWrapper,
     });
     assert.deepEqual(lines, ["wrapper=ROOT/Ardia.AppImage"], JSON.stringify(inherited));
   }
 });
 
-test("Flatpak leaves CHROME_WRAPPER unset, an inherited value included", (t) => {
-  for (const inherited of [{}, { CHROME_WRAPPER: "/opt/google/chrome/google-chrome" }]) {
+test("Flatpak clears CHROME_WRAPPER even when inherited", (t) => {
+  for (const inherited of [{}, { CHROME_WRAPPER: "/opt/google/chrome/google-chrome" }, { APPDIR: "ROOT", APPIMAGE: "ROOT/Ardia.AppImage" }]) {
     const lines = launch(t, ["https://example.com"], {
       flatpak: true,
       env: { FLATPAK_ID: "dev.ardia.Ardia", ...inherited },
@@ -643,10 +643,27 @@ test("Flatpak leaves CHROME_WRAPPER unset, an inherited value included", (t) => 
   }
 });
 
-test("an inherited CHROME_WRAPPER, as from Chrome's launcher, is replaced by Ardia's", (t) => {
+test("a native install replaces CHROME_WRAPPER inherited from another browser", (t) => {
+  for (const inherited of [{}, { APPDIR: "ROOT/other", APPIMAGE: "ROOT/Other.AppImage" }]) {
+    const lines = launch(t, ["https://example.com"], {
+      env: { CHROME_WRAPPER: "/opt/google/chrome/google-chrome", ...inherited },
+      setup: printsWrapper,
+    });
+    assert.deepEqual(lines, ["wrapper=ROOT/lib/ardia/ardia-launch"], JSON.stringify(inherited));
+  }
+});
+
+test("launching a web app through CHROME_WRAPPER restores the shared Wayland display", (t) => {
   const lines = launch(t, ["https://example.com"], {
-    env: { CHROME_WRAPPER: "/opt/google/chrome/google-chrome" },
-    setup: (root) => printsWrapper(root),
+    appLibrary: true,
+    sharedWayland: true,
+    env: WAYLAND_SESSION,
+    setup: (root) => executable(join(root, "lib/ardia/ardia"), [
+      'if [[ "${!#}" == https://example.com ]]; then',
+      '  exec "${CHROME_WRAPPER:?}" --profile-directory=Default --app-id=example',
+      'fi',
+      'printf "browser %s\\n" "$@"',
+    ].join("\n")),
   });
-  assert.deepEqual(lines, ["wrapper=ROOT/lib/ardia/ardia-launch"]);
+  assert.deepEqual(lines, [...SHARED, "browser --profile-directory=Default", "browser --app-id=example"]);
 });

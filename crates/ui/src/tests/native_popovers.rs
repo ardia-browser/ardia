@@ -1,6 +1,7 @@
 use gpui::TestAppContext;
 use state::windows::Popover;
 
+use super::root_frames::settle;
 use super::support::{Browser, SteppedClock, apply_settings_and_redraw, popover, send_and_park};
 use crate::mock::HostCall;
 use crate::msg::Msg;
@@ -480,11 +481,6 @@ fn last_anchor(browser: &Browser) -> gpui::Bounds<gpui::Pixels> {
 #[gpui::test]
 fn an_open_native_popover_follows_its_toolbar_button_when_it_moves(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let settle = |browser: &Browser, cx: &mut TestAppContext| {
-        for _ in 0..30 {
-            super::ambient_frames::step(browser, cx, super::support::FRAME);
-        }
-    };
     let browser = open_with_visible_buttons(cx, "toolbar", 1.0);
     browser.click(cx, "url-site-controls");
     settle(&browser, cx);

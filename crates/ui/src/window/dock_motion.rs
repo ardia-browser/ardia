@@ -40,6 +40,36 @@ impl StripLanding {
 }
 
 impl BrowserWindowView {
+    pub(super) fn cancel_sidebar_resize(&mut self, window: &gpui::Window, cx: &gpui::App) {
+        let Some(dragged) = self.ui.sidebar_drag.take() else {
+            return;
+        };
+        if self.reduce_motion(cx) {
+            return;
+        }
+        let width = crate::scale::points(window.viewport_size().width);
+        let saved = self.state.sidebar_width(Some(width));
+        let drawn = self.layout.map_or(dragged, |layout| layout.sidebar_width);
+        self.sidebar_return.snap(drawn);
+        let (duration, curve) = PEEK_MOVE;
+        self.sidebar_return
+            .go(saved, duration, curve, crate::sidebar::motion_clock::now());
+    }
+
+    pub(super) fn sidebar_width_at(&mut self, width: f32, now: Instant) -> f32 {
+        if let Some(dragged) = self.ui.sidebar_drag {
+            return dragged;
+        }
+        let saved = self.state.sidebar_width(Some(width));
+        if !self.sidebar_return.running(now) {
+            return saved;
+        }
+        if crate::sidebar::motion_clock::still() || self.sidebar_return.target() != saved {
+            self.sidebar_return.snap(saved);
+        }
+        self.sidebar_return.value(now)
+    }
+
     pub(super) fn refresh_dock_resize_ack(&mut self, now: Instant) {
         if self.dock.running(now) {
             let ack = self.single_page_resize_ack();

@@ -8,6 +8,9 @@ const RATIO_FLOOR: usize = 4 << 20;
 const UNIX_HOST: u16 = 3;
 const FILE_TYPE_MASK: u32 = 0o170000;
 const SYMBOLIC_LINK: u32 = 0o120000;
+const EOCD: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
+const MIN_EOCD: usize = 22;
+const ZIP64_LOCATOR: [u8; 4] = [0x50, 0x4B, 0x06, 0x07];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -65,24 +68,50 @@ fn local_data_offset(data: &[u8], local: usize) -> Result<usize, String> {
     Ok(local + 30 + name + extra)
 }
 
+fn end_record(data: &[u8]) -> Result<usize, String> {
+    let not_zip = || "Not a zip file".to_owned();
+    if data.len() < MIN_EOCD {
+        return Err(not_zip());
+    }
+    let floor = data.len().saturating_sub(MIN_EOCD + 0xFFFF);
+    let mut tails = (floor..=data.len() - MIN_EOCD).rev().filter(|&i| {
+        data[i..i + 4] == EOCD
+            && u16_at(data, i + 20).is_some_and(|len| usize::from(len) == data.len() - i - MIN_EOCD)
+    });
+    let last = tails.next().ok_or_else(not_zip)?;
+    Ok(std::iter::once(last)
+        .chain(tails)
+        .find(|&i| has_directory(data, i))
+        .unwrap_or(last))
+}
+
+fn is_only_reading(data: &[u8], eocd: usize) -> bool {
+    let last = data.windows(EOCD.len()).rposition(|bytes| bytes == EOCD);
+    let directory_end = u32_at(data, eocd + 12)
+        .zip(u32_at(data, eocd + 16))
+        .and_then(|(size, offset)| (size as usize).checked_add(offset as usize));
+    last == Some(eocd) && directory_end == Some(eocd)
+}
+
 impl<'a> Archive<'a> {
     pub fn open(data: &'a [u8]) -> Result<Archive<'a>, String> {
-        const MIN_EOCD: usize = 22;
-        let not_zip = || "Not a zip file".to_owned();
-        if data.len() < MIN_EOCD {
-            return Err(not_zip());
+        Self::read(data, end_record(data)?)
+    }
+
+    pub fn open_unambiguous(file: &'a [u8], start: usize) -> Result<Archive<'a>, String> {
+        let data = file.get(start..).ok_or("Not a zip file")?;
+        let eocd = end_record(data)?;
+        let tail = &file[file.len().saturating_sub(MIN_EOCD + 0xFFFF)..];
+        let zip64 = tail
+            .windows(ZIP64_LOCATOR.len())
+            .any(|bytes| bytes == ZIP64_LOCATOR);
+        if zip64 || !is_only_reading(data, eocd) {
+            return Err("The zip file can be read in more than one way".into());
         }
-        let floor = data.len().saturating_sub(MIN_EOCD + 0xFFFF);
-        let mut tails = (floor..=data.len() - MIN_EOCD).rev().filter(|&i| {
-            data[i..i + 4] == [0x50, 0x4B, 0x05, 0x06]
-                && u16_at(data, i + 20)
-                    .is_some_and(|len| usize::from(len) == data.len() - i - MIN_EOCD)
-        });
-        let last = tails.next().ok_or_else(not_zip)?;
-        let eocd = std::iter::once(last)
-            .chain(tails)
-            .find(|&i| has_directory(data, i))
-            .unwrap_or(last);
+        Self::read(data, eocd)
+    }
+
+    fn read(data: &'a [u8], eocd: usize) -> Result<Archive<'a>, String> {
         let count = u16_at(data, eocd + 10).ok_or("Damaged zip file")?;
         let dir_offset = u32_at(data, eocd + 16).ok_or("Damaged zip file")?;
         if count == 0xFFFF || dir_offset == 0xFFFF_FFFF {
@@ -300,10 +329,11 @@ mod tests {
             put32(&mut out, claim.local);
             out.extend(claim.name.as_bytes());
         }
+        let size = out.len() - directory;
         put32(&mut out, 0x0605_4B50);
         out.extend([0; 6]);
         put16(&mut out, claims.len());
-        put32(&mut out, 0);
+        put32(&mut out, size);
         put32(&mut out, directory);
         put16(&mut out, 0);
         out
@@ -470,6 +500,57 @@ mod tests {
             refusal(&trailing_garbage).as_deref(),
             Some("Not a zip file")
         );
+    }
+
+    #[test]
+    fn an_archive_with_a_second_directory_is_refused_when_opened_unambiguously() {
+        let stored = |out: &mut Vec<u8>, body: &[u8]| {
+            let mut crc = flate2::Crc::new();
+            crc.update(body);
+            Claim {
+                local: local_entry(out, body),
+                method: 0,
+                crc: crc.sum(),
+                ..claim("manifest.json", body.len(), body.len())
+            }
+        };
+        let ambiguous = Some("The zip file can be read in more than one way");
+        let strict = |data: &[u8]| Archive::open_unambiguous(data, 0).err();
+        let outer = br#"{"permissions":[]}"#;
+        let inner = br#"{"permissions":["tabs"]}"#;
+
+        let mut out = Vec::new();
+        let shown = stored(&mut out, outer);
+        let plain = with_directory(out, &[shown]);
+        let archive = Archive::open_unambiguous(&plain, 0).unwrap();
+        assert_eq!(archive.extract(&archive.entries[0]), Ok(outer.to_vec()));
+
+        let mut two = plain.clone();
+        let hidden = stored(&mut two, inner);
+        two = with_directory(two, &[hidden]);
+        let end = two.len();
+        two[end - 2..].copy_from_slice(&1u16.to_le_bytes());
+        let comment = u16::try_from(end - plain.len()).unwrap();
+        two[plain.len() - 2..plain.len()].copy_from_slice(&comment.to_le_bytes());
+        let archive = Archive::open(&two).unwrap();
+        assert_eq!(archive.extract(&archive.entries[0]), Ok(outer.to_vec()));
+        assert_eq!(strict(&two).as_deref(), ambiguous);
+
+        let eocd = plain.len() - MIN_EOCD;
+        let mut shifted = plain.clone();
+        shifted[eocd + 12] -= 1;
+        assert!(Archive::open(&shifted).is_ok());
+        assert_eq!(strict(&shifted).as_deref(), ambiguous);
+
+        for (header, expected) in [(b"Cr24", None), (&ZIP64_LOCATOR, ambiguous)] {
+            let file = [header.as_slice(), &plain].concat();
+            assert_eq!(
+                Archive::open_unambiguous(&file, header.len())
+                    .err()
+                    .as_deref(),
+                expected
+            );
+        }
     }
 
     #[test]

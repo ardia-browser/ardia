@@ -27,7 +27,7 @@ pub fn permissions(path: &Path, crx: bool) -> Result<Vec<String>, String> {
         }
         super::crx::id_from_bytes(&bytes)?;
         let length = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        let archive = crate::import_readers::zip::Archive::open(&bytes[12 + length..])?;
+        let archive = crate::import_readers::zip::Archive::open_unambiguous(&bytes, 12 + length)?;
         let entries: Vec<_> = archive
             .entries
             .iter()

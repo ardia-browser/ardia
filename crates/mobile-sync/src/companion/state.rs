@@ -438,15 +438,7 @@ impl Companion {
         host: &dyn Host,
         now: Millis,
     ) -> Result<Saved, CompanionError> {
-        let had_pull_first: Vec<String> = self
-            .loaded
-            .as_ref()
-            .into_iter()
-            .flat_map(|s| s.scopes.iter())
-            .filter(|(_, sc)| sc.needs_pull_first())
-            .map(|(name, _)| name.clone())
-            .collect();
-        let mut previous = self.loaded.clone().ok_or(CompanionError::NotLoaded)?;
+        let previous = self.loaded.as_ref().ok_or(CompanionError::NotLoaded)?;
         let mut clock = clock::clock(&previous.device, previous.clock.as_deref(), now);
         let mut scopes = IndexMap::new();
         for (name, old) in &previous.scopes {
@@ -504,15 +496,10 @@ impl Companion {
         next.visited.clear();
         next.due.clear();
         next.removals.clear();
-        self.loaded = Some(next);
+        let previous = self.loaded.replace(next);
         let saved = self.save(true, host);
         if !saved {
-            for name in had_pull_first {
-                if let Some(scope) = previous.scopes.get_mut(&name) {
-                    scope.require_pull_first();
-                }
-            }
-            self.loaded = Some(previous);
+            self.loaded = previous;
             self.saved_json = saved_json;
             self.saved_print = saved_print;
             self.view_json = view_json;

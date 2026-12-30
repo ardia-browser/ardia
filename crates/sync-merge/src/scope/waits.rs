@@ -194,7 +194,7 @@ pub fn note_file_health(
     }
 }
 
-pub fn pending_hold(state: &ScopeState, now: Millis, window: Millis) -> bool {
+fn pending_hold(state: &ScopeState, now: Millis, window: Millis) -> bool {
     state
         .pending_since
         .as_ref()

@@ -25,9 +25,7 @@ pub use drops::drop_keys;
 pub use parts::{Outline, Overview, PART_BYTES};
 pub use turns::put_back;
 use waits::PULL_FIRST_WAIT;
-pub use waits::{
-    holds_back, note_file_health, note_saved_waits, pending_hold, pull_settled, restore_saved,
-};
+pub use waits::{holds_back, note_file_health, note_saved_waits, pull_settled, restore_saved};
 
 pub type Origin = (String, u64);
 
@@ -451,7 +449,7 @@ impl ScopeState {
         self.runtime.pull_first = self.runtime.pull_first.or(waits::PullFirst::Armed);
     }
 
-    pub fn needs_pull_first(&self) -> bool {
+    fn needs_pull_first(&self) -> bool {
         !matches!(self.runtime.pull_first, waits::PullFirst::Done)
     }
 
@@ -1169,17 +1167,14 @@ pub fn ingest_snapshot(
         state.see(device, *at);
     }
     state.see(&file.device, file.at);
-    let me = clock.device();
-    if let Some(&seq) = file.vv.get(me) {
+    if let Some(&seq) = file.vv.get(clock.device()) {
         state.seq = state.seq.max(seq);
-    }
-    for record in file.records.values() {
-        if record.o.0 == me {
-            state.seq = state.seq.max(record.o.1);
-        }
     }
     let mut held_below: BTreeMap<String, u64> = BTreeMap::new();
     for (key, record) in &file.records {
+        if record.o.0 == clock.device() {
+            state.seq = state.seq.max(record.o.1);
+        }
         if is_applied(state, (&record.o.0, record.o.1)) {
             continue;
         }
@@ -2062,7 +2057,6 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
     }
     let changed = pull(state, transport, scope, clock, now(), &options)?;
     state.runtime.has_pulled = true;
-    state.seq = state.seq.max(highest_applied(state, device));
     let held = holds_back(state, waits_now(), options.damaged_give_up);
     let pull_waits = state.pull_first_waits(
         waits_now(),

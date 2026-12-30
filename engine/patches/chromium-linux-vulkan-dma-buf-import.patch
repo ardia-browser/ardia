@@ -1,0 +1,15 @@
+--- a/gpu/vulkan/vulkan_image_linux.cc
++++ b/gpu/vulkan/vulkan_image_linux.cc
+@@ -104,7 +104,9 @@
+       &external_memory_properties);
+   if (vk_result == VK_SUCCESS) {
+     export_memory_info.handleTypes =
+-        external_memory_properties.compatibleHandleTypes;
+-
+-    import_memory_fd_info.pNext = &export_memory_info;
++        external_memory_properties.compatibleHandleTypes &
++        ~VkExternalMemoryHandleTypeFlags{import_memory_fd_info.handleType};
++    if (export_memory_info.handleTypes != 0) {
++      import_memory_fd_info.pNext = &export_memory_info;
++    }
+   }

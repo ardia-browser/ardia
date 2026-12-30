@@ -619,6 +619,7 @@ impl AppCoordinator {
                 coordinator.dispatch_quietly(Action::SetWindowFrame {
                     window,
                     frame: Some(frame),
+                    position_known: None,
                     maximized: false,
                     fitted,
                 });

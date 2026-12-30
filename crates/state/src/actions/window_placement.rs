@@ -1,4 +1,4 @@
-use super::Tx;
+use super::{ActionError, Topics, Tx};
 use crate::ids::WindowId;
 use crate::model::Frame;
 use crate::state::BrowserState;
@@ -16,6 +16,45 @@ impl BrowserState {
 }
 
 impl Tx<'_> {
+    pub(super) fn set_window_frame(
+        &mut self,
+        window: &WindowId,
+        frame: Option<Frame>,
+        position_known: Option<bool>,
+        maximized: bool,
+        fitted: bool,
+    ) -> Result<(), ActionError> {
+        let frame = frame.filter(Frame::is_valid);
+        let current = self.require_window(window)?;
+        let resized = match (current.frame, frame) {
+            (Some(was), Some(now)) => was.width != now.width || was.height != now.height,
+            (None, Some(_)) => true,
+            (_, None) => false,
+        };
+        let little = current.kind == WindowKind::LittleArdia;
+        self.edit_window(window, Topics::WINDOWS, |w| {
+            if maximized && !w.maximized {
+                w.restored_frame = w.frame;
+            }
+            w.frame = frame;
+            w.position_known = frame.and(position_known);
+            w.maximized = maximized;
+        })?;
+        if let Some(frame) = frame.filter(|_| little && resized && !fitted) {
+            self.remember_little_ardia_size(frame);
+        }
+        Ok(())
+    }
+
+    fn remember_little_ardia_size(&mut self, frame: Frame) {
+        let size = [frame.width.round(), frame.height.round()];
+        if self.s.settings.little_ardia_size == size {
+            return;
+        }
+        Arc::make_mut(&mut self.s.settings).little_ardia_size = size;
+        self.out.changes.note(Topics::SETTINGS, false);
+    }
+
     pub(super) fn is_last_main_window(&self, window: &WindowId) -> bool {
         self.s
             .windows
@@ -34,6 +73,7 @@ impl Tx<'_> {
         };
         let placement = WindowPlacement {
             frame,
+            position_known: w.position_known,
             maximized: w.maximized,
         };
         if let Ok(saved) = serde_json::to_value(placement) {

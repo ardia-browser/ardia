@@ -1298,6 +1298,7 @@ mod macos {
                 let _ = app.dispatch_action(Action::SetWindowFrame {
                     window,
                     frame: Some(frame),
+                    position_known: None,
                     maximized: false,
                     fitted,
                 });

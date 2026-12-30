@@ -16,7 +16,7 @@ python3 scripts/ci/audit.py
 ```
 
 Key modes:
-- Default: exact 7-day UTC run counts across all paid workflows including `engine-seed.yml` (avoids GitHub's 2,500 `total_count` cap), all job attempts (`filter=all`, paginated), PR vs `main` per-run Blacksmith cost and median duration, cancelled-run waste, and GitHub's 30 GB repository cache usage (pruned to at most 7.5 GB by `.github/workflows/caches.yml`, with room for the largest observed save under the free 10 GB tier). Pass `--exclude-branch-prefix ci/` to exclude CI-workflow branches from both volume and sampled cost.
+- Default: exact 7-day UTC run counts across all paid workflows including `engine-seed.yml` (splits days that reach GitHub's 2,500 `total_count` cap), averaged over a workflow's own age when it is younger than the window, costs sampled from runs at least 6 hours old spread across those days (`?` when a workflow has paid runners and no sampled run of a kind used one), all job attempts (`filter=all`, paginated), PR vs `main` per-run Blacksmith cost and median duration, cancelled-run waste, and GitHub's 30 GB repository cache usage (pruned to at most 7.5 GB by `.github/workflows/caches.yml`, with room for the largest observed save under the free 10 GB tier). Pass `--exclude-branch-prefix ci/` to exclude CI-workflow branches from both volume and sampled cost.
 - Step drilldown for an exact PR commit, run ID, or recent runs:
   ```bash
   python3 scripts/ci/audit.py --steps gpui.yml --sha "$(git rev-parse HEAD)"

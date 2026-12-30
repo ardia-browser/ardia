@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 import json
 import math
 from pathlib import Path
+import random
+import re
 import subprocess
 import sys
 import time
@@ -25,6 +27,11 @@ REPO_CACHE_LIMIT_GB = 30.0
 CACHE_PRUNE_TARGET_GB = 7.5
 GH_API_ATTEMPTS = 3
 GH_API_BACKOFF_SECONDS = 1.0
+RUN_COUNT_CAP = 2500
+SAMPLE_MIN_AGE = timedelta(hours=6)
+SAMPLE_PAGES = 10
+LISTING_LIMIT = 1000
+WORKFLOWS_DIR = Path(__file__).resolve().parents[2] / ".github/workflows"
 PAID_WORKFLOWS = (
     "ci.yml",
     "release.yml",
@@ -99,6 +106,20 @@ def fetch_all_run_jobs(run_id):
     return jobs
 
 
+def created_between(first, after):
+    return "..".join(t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for t in (first, after - timedelta(seconds=1)))
+
+
+def count_runs(wf, query_suffix, first, after):
+    created = created_between(first, after)
+    total = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=1&created={created}{query_suffix}")["total_count"]
+    seconds = int((after - first).total_seconds())
+    if total < RUN_COUNT_CAP or seconds < 60:
+        return total
+    middle = first + timedelta(seconds=seconds // 2)
+    return count_runs(wf, query_suffix, first, middle) + count_runs(wf, query_suffix, middle, after)
+
+
 def daily_run_counts(days):
     now = datetime.now(timezone.utc)
     dates = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(1, days + 1)]
@@ -110,8 +131,8 @@ def daily_run_counts(days):
 
     def count_one(arg):
         wf, day, kind, suffix = arg
-        data = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=1&created={day}{suffix}")
-        return wf, day, kind, data["total_count"]
+        start = datetime.fromisoformat(f"{day}T00:00:00+00:00")
+        return wf, day, kind, count_runs(wf, suffix, start, start + timedelta(days=1))
 
     tasks = [(wf, d, kind, suffix) for wf in PAID_WORKFLOWS for d in dates for kind, suffix in queries]
     rows = interruptible.at_once(count_one, tasks, 20)
@@ -134,26 +155,54 @@ def run_kind(run):
     return "other"
 
 
-def fetch_kind_runs(wf, query_suffix, kind, limit, exclude_prefix=""):
-    all_completed = []
-    eligible = []
-    for page in range(1, 4):
-        runs = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=100&page={page}{query_suffix}").get("workflow_runs") or []
-        if not runs:
-            break
-        completed = [r for r in runs if r["status"] == "completed" and run_kind(r) == kind]
-        all_completed.extend(completed)
-        if exclude_prefix:
-            eligible.extend(r for r in completed if not (r.get("head_branch") or "").startswith(exclude_prefix))
-        else:
-            eligible.extend(completed)
-        if len(eligible) >= limit or len(runs) < 100:
-            break
-    fraction = (len(eligible) / len(all_completed)) if all_completed else 1.0
-    return eligible[:limit], fraction, bool(all_completed)
+def counted_window(wf, dates):
+    end = datetime.fromisoformat(f"{dates[0]}T00:00:00+00:00") + timedelta(days=1)
+    start = end - timedelta(days=len(dates))
+    born = parse_ts(gh_api(f"repos/{REPO}/actions/workflows/{wf}").get("created_at"))
+    return born if born and start < born < end else start, end
 
 
-def sample_workflow(wf, sample_pr, sample_main, exclude_prefix="", need_kinds=None):
+def uses_paid_runners(wf):
+    text = (WORKFLOWS_DIR / wf).read_text(encoding="utf-8")
+    called = re.findall(r"uses:\s*\./\.github/workflows/([\w.-]+)", text)
+    return "blacksmith-" in text or any(uses_paid_runners(name) for name in called)
+
+
+def spread(size, count):
+    jitter = random.Random(0)
+    count = min(size, count)
+    return [int((i + jitter.random()) * size / count) for i in range(count)]
+
+
+def fetch_kind_runs(wf, query_suffix, kind, limit, window, exclude_prefix=""):
+    def list_pages(first, after):
+        url = f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=100&created={created_between(first, after)}{query_suffix}"
+        data = gh_api(url)
+        runs = data.get("workflow_runs") or []
+        total = data.get("total_count", len(runs))
+        seconds = int((after - first).total_seconds())
+        if total > LISTING_LIMIT and seconds >= 60:
+            middle = first + timedelta(seconds=seconds // 2)
+            return list_pages(first, middle) + list_pages(middle, after)
+        return [(url, page, runs) for page in range(1, math.ceil(min(total, LISTING_LIMIT) / 100) + 1)]
+
+    start, end = window
+    end = min(end, datetime.now(timezone.utc) - SAMPLE_MIN_AGE)
+    if start >= end:
+        return [], 1.0, False
+    pages = list_pages(start, end)
+    found = []
+    for index in spread(len(pages), SAMPLE_PAGES):
+        url, page, first_page = pages[index]
+        found.extend(first_page if page == 1 else gh_api(f"{url}&page={page}").get("workflow_runs") or [])
+
+    completed = [r for r in found if r["status"] == "completed" and run_kind(r) == kind]
+    eligible = [r for r in completed if not (exclude_prefix and (r.get("head_branch") or "").startswith(exclude_prefix))]
+    fraction = len(eligible) / len(completed) if completed else 1.0
+    return [eligible[i] for i in spread(len(eligible), limit)], fraction, bool(completed)
+
+
+def sample_workflow(wf, sample_pr, sample_main, window, exclude_prefix="", need_kinds=None):
     want = set(("pull_request", "main", "other") if need_kinds is None else need_kinds)
     kind_specs = (
         ("pull_request", "&event=pull_request", sample_pr),
@@ -169,7 +218,7 @@ def sample_workflow(wf, sample_pr, sample_main, exclude_prefix="", need_kinds=No
             eligible_fractions[kind] = 1.0
             had_completed[kind] = False
             continue
-        subset, fraction, saw_any = fetch_kind_runs(wf, suffix, kind, limit, exclude_prefix)
+        subset, fraction, saw_any = fetch_kind_runs(wf, suffix, kind, limit, window, exclude_prefix)
         selected_by_kind[kind] = subset
         eligible_fractions[kind] = fraction
         had_completed[kind] = saw_any
@@ -352,10 +401,15 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
             kind for kind in ("pull_request", "main", "other")
             if sum(counts[wf][d].get(kind, 0) for d in dates) > 0
         }
+    windows = dict(zip(
+        PAID_WORKFLOWS,
+        interruptible.at_once(lambda wf: counted_window(wf, dates), PAID_WORKFLOWS, len(PAID_WORKFLOWS)),
+    ))
     sampled = dict(zip(
         PAID_WORKFLOWS,
         interruptible.at_once(
-            lambda wf: sample_workflow(wf, sample_pr, sample_main, exclude_prefix, need_by_wf[wf]), PAID_WORKFLOWS, len(PAID_WORKFLOWS),
+            lambda wf: sample_workflow(wf, sample_pr, sample_main, windows[wf], exclude_prefix, need_by_wf[wf]),
+            PAID_WORKFLOWS, len(PAID_WORKFLOWS),
         ),
     ))
     usage, _ = fetch_caches()
@@ -367,13 +421,16 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
     })
     runner_monthly = defaultdict(float)
     insufficient = []
+    unpriced = {}
 
     for wf in PAID_WORKFLOWS:
-        raw_avg_day = sum(counts[wf][d].get("total", 0) for d in dates) / max(len(dates), 1)
+        first, end = windows[wf]
+        counted_days = (end - first) / timedelta(days=1)
+        raw_avg_day = sum(counts[wf][d].get("total", 0) for d in dates) / counted_days
         info_wf = sampled[wf]
         by_kind = info_wf["by_kind"]
         eligible_fractions = info_wf.get("eligible_fractions") or {k: info_wf["eligible_fraction"] for k in ("pull_request", "main", "other")}
-        if info_wf["insufficient_sample"] and raw_avg_day > 0:
+        if info_wf["insufficient_sample"] and raw_avg_day > 0 and uses_paid_runners(wf):
             insufficient.append(wf)
             wf_monthly[wf] = {
                 "avg_runs_day": round(raw_avg_day, 1),
@@ -400,10 +457,12 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
         wf_main = 0.0
         avg_day = 0.0
         for kind in ("pull_request", "main", "other"):
-            kind_raw_day = sum(counts[wf][d].get(kind, 0) for d in dates) / max(len(dates), 1)
+            kind_raw_day = sum(counts[wf][d].get(kind, 0) for d in dates) / counted_days
             runs_day = kind_raw_day * eligible_fractions[kind]
             avg_day += runs_day
             info = by_kind[kind]
+            if runs_day and not info["jobs"] and uses_paid_runners(wf):
+                unpriced.setdefault(wf, []).append(kind)
             k_cost = runs_day * info["cost_per_run"] * 30.0
             k_canc = runs_day * info["cancelled_cost_per_run"] * 30.0
             wf_cost += k_cost
@@ -435,11 +494,20 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
             "cancelled_monthly_usd": round(wf_canc, 2),
             "insufficient_sample": False,
         }
+        if wf in unpriced:
+            row = wf_monthly[wf]
+            row["unpriced_kinds"] = unpriced[wf]
+            row["monthly_usd"] = row["monthly_usd"] or None
+            for kind, field in (("pull_request", "pr_monthly_usd"), ("main", "main_monthly_usd")):
+                if kind in unpriced[wf]:
+                    row[field] = None
 
     known_total_mo = sum(v["monthly_usd"] or 0.0 for v in wf_monthly.values())
     known_total_canc = sum(v["cancelled_monthly_usd"] or 0.0 for v in wf_monthly.values())
-    total_mo = None if insufficient else known_total_mo
-    total_canc = None if insufficient else known_total_canc
+    incomplete = [f"insufficient sample for: {', '.join(insufficient)}"] if insufficient else []
+    incomplete += [f"unknown cost for: {', '.join(unpriced)}"] if unpriced else []
+    total_mo = None if incomplete else known_total_mo
+    total_canc = None if incomplete else known_total_canc
     cache_gb = usage.get("active_caches_size_in_bytes", 0) / 1e9
 
     def combined_median(secs):
@@ -488,7 +556,7 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
     if total_mo is None:
         print(
             f"  Known-workflow subtotal: ${known_total_mo:,.2f}/mo (${known_total_mo / 30:,.2f}/day) "
-            f"(incomplete; insufficient sample for: {', '.join(insufficient)})"
+            f"(incomplete; {'; '.join(incomplete)})"
         )
         print(f"  Known cancelled waste:   ${known_total_canc:,.2f}/mo")
     else:
@@ -503,10 +571,16 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
         if v["insufficient_sample"]:
             print(f"  {wf:20s} insufficient sample | {v['avg_runs_day']:5.1f} runs/d")
             continue
-        print(
-            f"  {wf:20s} ${v['monthly_usd']:8.2f}/mo | {v['avg_runs_day']:5.1f} runs/d | "
-            f"PR=${v['pr_monthly_usd']:7.2f} main=${v['main_monthly_usd']:7.2f} canc=${v['cancelled_monthly_usd']:6.2f}"
+        monthly, pr, main_cost = (
+            f"{'?':>{width}}" if v[field] is None else f"{v[field]:{width}.2f}"
+            for field, width in (("monthly_usd", 8), ("pr_monthly_usd", 7), ("main_monthly_usd", 7))
         )
+        print(
+            f"  {wf:20s} ${monthly}/mo | {v['avg_runs_day']:5.1f} runs/d | "
+            f"PR=${pr} main=${main_cost} canc=${v['cancelled_monthly_usd']:6.2f}"
+        )
+        for kind in v.get("unpriced_kinds", ()):
+            print(f"  WARNING: {wf}: no sampled {kind} run used a paid runner, so that cost is unknown, not $0")
     print("\n=== BY RUNNER ===")
     for label, cost in sorted(runner_monthly.items(), key=lambda x: -x[1]):
         print(f"  {label:34s} ${cost:8.2f}/mo | rate=${RATES.get(label, 0.032):.3f}/min")

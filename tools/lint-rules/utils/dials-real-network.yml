@@ -39,7 +39,7 @@ utils:
                   regex: '^\.$'
                   follows:
                     stopBy:
-                      regex: '^(?:[;{},=]|&&|\|\||[&|<>^!+\-*/%])$'
+                      regex: '^(?:==|!=|<=|>=|=>|<<|>>|&&|\|\||[;{},]|[&|<>^!+\-*/%=])$'
                     kind: identifier
                     regex: '^UnixDatagram$'
 rule:
@@ -124,11 +124,22 @@ rule:
                 precedes:
                   kind: identifier
                   regex: '^to_socket_addrs$'
+            - kind: token_tree
+              inside:
+                kind: token_tree
+              has:
+                kind: identifier
+                regex: '^format$'
+              precedes:
+                regex: '^\.$'
+                precedes:
+                  kind: identifier
+                  regex: '^to_socket_addrs$'
         - regex: '(?i)^\(?\s*&?\s*(?:(?:::\s*)?(?:url::)?Url::parse\s*\(\s*&?\s*)?\(?\s*&?\s*(?:format!\s*\(\s*)?(r#*)?"([a-z][\w+.-]*://)?([^"/?#\\@]*@)?[\w.:\[\]-]+([/?#\\{][^"]*)?"'
         - not:
-            regex: '(?i)^\(?\s*&?\s*(?:(?:::\s*)?(?:url::)?Url::parse\s*\(\s*&?\s*)?\(?\s*&?\s*(?:format!\s*\(\s*)?(r#*)?"([a-z][\w+.-]*://)?([^"/?#\\@]*@)?(127(\.\d{1,3}){3}|localhost\.?|::1|\[::1\]|0\.0\.0\.0)(:(\d+|\{[^}"]*\}))?([/?#][^"]*)?"'
+            regex: '(?i)^\(?\s*&?\s*(?:(?:::\s*)?(?:url::)?Url::parse\s*\(\s*&?\s*)?\(?\s*&?\s*(?:format!\s*\(\s*)?(r#*)?"([a-z][\w+.-]*://)?([^"/?#\\@]*@)?(127(\.\d{1,3}){3}|localhost\.?|::1|\[::1\]|0\.0\.0\.0)(?::(?:\d+|\{[^}"]*\})(?:\{[^}"]*\})*)?([/?#][^"]*)?"'
         - not:
-            regex: '(?i)^\(?\s*&?\s*(?:(?:::\s*)?(?:url::)?Url::parse\s*\(\s*&?\s*)?\(?\s*&?\s*(?:format!\s*\(\s*)?(r#*)?"unix:(/([^/]|//)|//")'
+            regex: '(?i)^\(?\s*&?\s*(?:(?:::\s*)?(?:url::)?Url::parse\s*\(\s*&?\s*)?\(?\s*&?\s*(?:format!\s*\(\s*)?(r#*)?"unix:(/([^/]|//)|//(\{[^}"]*\})?"|\{[^}"]*\})'
         - any:
             - regex: 'format!\s*\('
             - kind: token_tree
@@ -147,6 +158,24 @@ rule:
                 has:
                   field: field
                   regex: '^to_socket_addrs$'
+            - kind: token_tree
+              inside:
+                kind: token_tree
+              precedes:
+                regex: '^\.$'
+                precedes:
+                  kind: identifier
+                  regex: '^to_socket_addrs$'
+            - kind: token_tree
+              inside:
+                kind: macro_invocation
+              all:
+                - has:
+                    kind: identifier
+                    regex: '^SocketAddr$'
+                - has:
+                    kind: identifier
+                    regex: '^to_socket_addrs$'
         - regex: '^\(?\s*&?\s*\(?\s*((::)?(std|core)::)?(net::)?SocketAddr::from\s*\(\s*\(\s*\[\s*(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*,\s*(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*,\s*(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*,\s*(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*,?\s*\]'
         - not:
             regex: '^\(?\s*&?\s*\(?\s*((::)?(std|core)::)?(net::)?SocketAddr::from\s*\(\s*\(\s*\[\s*(?:(?:127|0[xX]7[fF])(?:_?u8)?\s*,\s*(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*,\s*(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*,\s*(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?|(?:0|0[xX]0{1,2})(?:_?u8)?\s*,\s*(?:0|0[xX]0{1,2})(?:_?u8)?\s*,\s*(?:0|0[xX]0{1,2})(?:_?u8)?\s*,\s*(?:0|0[xX]0{1,2})(?:_?u8)?)\s*,?\s*\]'

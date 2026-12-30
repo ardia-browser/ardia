@@ -141,7 +141,19 @@ impl Shell {
         window: Option<WindowId>,
         question: DownloadsQuestion,
         unanswerable: bool,
+        cx: &mut App,
+        answer: impl FnOnce(DownloadsChoice) + 'static,
+    ) {
+        let kept = futures::future::pending();
+        self.ask_about_downloads_until(kept, window, question, unanswerable, cx, answer);
+    }
+
+    pub(super) fn ask_about_downloads_until(
+        &mut self,
         withdrawn: impl Future<Output = ()> + Unpin + 'static,
+        window: Option<WindowId>,
+        question: DownloadsQuestion,
+        unanswerable: bool,
         cx: &mut App,
         answer: impl FnOnce(DownloadsChoice) + 'static,
     ) {

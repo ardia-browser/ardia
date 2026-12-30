@@ -175,7 +175,6 @@ impl Shell {
                     window,
                     DownloadsQuestion::new(count, quitting),
                     false,
-                    futures::future::pending(),
                     cx,
                     move |choice: DownloadsChoice| {
                         coordinator.answer_downloads_question(request, choice.leave, choice.chosen);

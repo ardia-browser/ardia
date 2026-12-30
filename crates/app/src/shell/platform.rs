@@ -123,11 +123,11 @@ impl Shell {
         let coordinator = self.coordinator.clone();
         let no_window_is_open = coordinator.focused_window().is_none();
         let tag = crate::close_warnings::quit_question_tag(attempt);
-        self.ask_about_downloads(
+        self.ask_about_downloads_until(
+            crate::platform::close_warnings::withdrawable(Some(&tag)),
             None,
             DownloadsQuestion::new(count, true),
             no_window_is_open,
-            crate::platform::close_warnings::withdrawable(Some(&tag)),
             cx,
             move |choice: DownloadsChoice| {
                 if choice.leave {

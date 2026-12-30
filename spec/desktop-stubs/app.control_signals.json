@@ -1,0 +1,6 @@
+{
+  "source": "crates/app/src/control_signals/platform.rs",
+  "stubs": {
+    "seconds_since_input": "tracked:#12425"
+  }
+}

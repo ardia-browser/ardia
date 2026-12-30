@@ -4,14 +4,14 @@ import Foundation
 nonisolated protocol SecretItems: Sendable {
   func read(_ item: KeychainItem) throws(KeychainProblem) -> Data
   func write(_ data: Data, to item: KeychainItem) throws(KeychainProblem)
-  func delete(_ item: KeychainItem)
+  @discardableResult func delete(_ item: KeychainItem) -> Bool
   func accounts(in service: String) throws(KeychainProblem) -> [String]
 }
 
 nonisolated struct KeychainSecretItems: SecretItems {
   func read(_ item: KeychainItem) throws(KeychainProblem) -> Data { try item.read() }
   func write(_ data: Data, to item: KeychainItem) throws(KeychainProblem) { try item.write(data) }
-  func delete(_ item: KeychainItem) { item.delete() }
+  func delete(_ item: KeychainItem) -> Bool { item.delete() }
   func accounts(in service: String) throws(KeychainProblem) -> [String] { try KeychainItem.accounts(in: service) }
 }
 
@@ -138,10 +138,29 @@ nonisolated public struct SyncSecrets: Sendable {
     }
   }
 
-  func removeMatchingExpo(deviceId: String) {
-    guard let secret = (try? items.read(.syncMaterial(deviceId: deviceId))) ?? (try? items.read(.syncEntropy(deviceId: deviceId)))
-    else { return }
-    try? deleteMatchingExpo { $0 == secret || (try? materialOf($0)) == secret }
+  private func readIfPresent(_ item: KeychainItem) throws(KeychainProblem) -> Data? {
+    do {
+      return try items.read(item)
+    } catch .missing {
+      return nil
+    }
+  }
+
+  func removeMatchingExpo(deviceId: String) throws(KeychainProblem) {
+    let item = KeychainItem.syncMaterial(deviceId: deviceId)
+    if let material = try readIfPresent(item) {
+      try deleteMatchingExpo { (try? materialOf($0)) == material }
+      return
+    }
+    if let entropy = try readIfPresent(.syncEntropy(deviceId: deviceId)) {
+      try deleteMatchingExpo { $0 == entropy }
+      return
+    }
+    guard let expo = try readIfPresent(.expoSyncEntropy(deviceId: deviceId)) else { return }
+    guard let material = try? materialOf(expo) else { throw .failed(errSecDecode) }
+    try items.write(material, to: item)
+    guard try items.read(item) == material else { throw .failed(errSecDecode) }
+    try deleteMatchingExpo { $0 == expo }
   }
 
   private func deleteMatchingExpo(excluding excluded: String? = nil, matching predicate: (Data) -> Bool) throws(KeychainProblem) {
@@ -149,22 +168,12 @@ nonisolated public struct SyncSecrets: Sendable {
     var toDelete: [KeychainItem] = []
     for account in accounts where account != excluded && KeychainItem.isExpoSyncAccount(account) {
       let item = KeychainItem.expoSyncEntropy(deviceId: account)
-      let candidate: Data
-      do {
-        candidate = try items.read(item)
-      } catch .missing {
-        continue
-      } catch .unavailable {
-        throw .unavailable
-      } catch {
-        continue
-      }
-      if predicate(candidate) {
+      if let candidate = try readIfPresent(item), predicate(candidate) {
         toDelete.append(item)
       }
     }
     for item in toDelete {
-      items.delete(item)
+      guard items.delete(item) else { throw .unavailable }
     }
   }
 

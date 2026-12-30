@@ -163,8 +163,10 @@ public final class SyncCoordinator {
   }
 
   private func readPairing() throws -> SyncPairing? {
-    guard let pairing = try pairingStore.load() else { return try migrateExpo() }
-    if SyncStopping.load(directory: paths.sync)?.pending?.deviceId == pairing.deviceId {
+    let stopping = SyncStopping.read(directory: paths.sync)
+    try stopping.finishExpoCleanup(using: secrets)
+    guard let pairing = try pairingStore.load() else { return try migrateExpo(canImport: stopping.problem == nil) }
+    if stopping.list?.pending?.deviceId == pairing.deviceId {
       pairingStore.remove()
       health = .off
       return nil
@@ -173,16 +175,17 @@ public final class SyncCoordinator {
     return adoptExpo(replacing: pairing)
   }
 
-  private func migrateLegacy() throws -> LegacySyncPairing.Outcome {
+  private func migrateLegacy(canImport: Bool = true) throws -> LegacySyncPairing.Outcome {
     let outcome = try LegacySyncPairing.migrate(directory: paths.sync, defaultDeviceName: defaultDeviceName) { deviceId throws(KeychainProblem) in
-      try secrets.items.read(.expoSyncEntropy(deviceId: deviceId))
+      guard canImport else { throw .unavailable }
+      return try secrets.items.read(.expoSyncEntropy(deviceId: deviceId))
     }
     if case .lost(let deviceIds) = outcome { lostExpoDeviceIds = deviceIds }
     return outcome
   }
 
-  private func migrateExpo() throws -> SyncPairing? {
-    switch try migrateLegacy() {
+  private func migrateExpo(canImport: Bool) throws -> SyncPairing? {
+    switch try migrateLegacy(canImport: canImport) {
     case .migrated(let pairing):
       return pairing
     case .later:
@@ -276,7 +279,8 @@ public final class SyncCoordinator {
 
   private func retireAfterLegacyInbox() async {
     guard await legacyInboxAllowsSync() else { return }
-    guard pairing == nil, let stopped = SyncStopping.load(directory: paths.sync)?.pending else { return }
+    let stopping = SyncStopping.read(directory: paths.sync)
+    guard pairing == nil, let stopped = stopping.list?.pending, (try? stopping.finishExpoCleanup(using: secrets)) != nil else { return }
     await retire(stopped)
   }
 
@@ -827,6 +831,7 @@ public final class SyncCoordinator {
       return false
     }
     do {
+      try SyncStopping.read(directory: paths.sync).finishExpoCleanup(using: secrets)
       let deviceId = try syncNewDeviceId()
       var installed = false
       defer { if Task.isCancelled, !installed { secrets.remove(deviceId: deviceId) } }
@@ -966,11 +971,14 @@ public final class SyncCoordinator {
 
   public func stop() async -> Bool {
     guard !isStopping else { return false }
+    var cleaned = false
     if let current = pairing {
-      let settled = stamped(current)
+      var settled = stamped(current)
       updatePairing(of: current.deviceId) { $0 = settled }
+      settled.needsExpoCleanup = true
       do { try SyncStopping.record(settled, directory: paths.sync) } catch { return false }
-      secrets.removeMatchingExpo(deviceId: settled.deviceId)
+      let stopping = SyncStopping.read(directory: paths.sync)
+      cleaned = stopping.list?.pending?.deviceId == settled.deviceId && (try? stopping.finishExpoCleanup(using: secrets)) != nil
       try? LegacySyncPairing.markRecovered(directory: paths.sync)
     }
     stopGeneration += 1
@@ -984,7 +992,7 @@ public final class SyncCoordinator {
     let running = session ?? replacedSession
     replacedSession = nil
     if let session = running, let client = runtime.client {
-      if await legacyInboxAllowsSync() {
+      if cleaned, await legacyInboxAllowsSync() {
         let local = await LocalBrowsingBuilder.build(client: client, deviceName: deviceName, fetchedDue: [])
         landed = (try? await session.stop(local)) == true
       }

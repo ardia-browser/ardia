@@ -15,6 +15,9 @@ struct SyncSecretsTests {
       var failing: Set<KeychainItem> = []
       var readProblem: KeychainProblem?
       var locked = false
+      var failAccounts = false
+      var failDelete: KeychainItem?
+      var failRead: KeychainItem?
       var reads: Set<KeychainItem> = []
     }
 
@@ -24,6 +27,7 @@ struct SyncSecretsTests {
       let result: Result<Data, KeychainProblem> = state.withLock { stored in
         stored.reads.insert(item)
         if stored.locked { return .failure(.unavailable) }
+        if stored.failRead == item { return .failure(.failed(errSecIO)) }
         if let problem = stored.readProblem { return .failure(problem) }
         guard let data = stored.items[item] else { return .failure(.missing) }
         return .success(data)
@@ -41,13 +45,18 @@ struct SyncSecretsTests {
       if let problem { throw problem }
     }
 
-    func delete(_ item: KeychainItem) {
-      state.withLock { _ = $0.items.removeValue(forKey: item) }
+    @discardableResult
+    func delete(_ item: KeychainItem) -> Bool {
+      state.withLock { stored in
+        guard stored.failDelete != item else { return false }
+        stored.items.removeValue(forKey: item)
+        return true
+      }
     }
 
     func accounts(in service: String) throws(KeychainProblem) -> [String] {
       let result: Result<[String], KeychainProblem> = state.withLock { stored in
-        if stored.locked { return .failure(.unavailable) }
+        if stored.locked || stored.failAccounts { return .failure(.unavailable) }
         return .success(Array(Set(stored.items.keys.filter { $0.service == service }.map(\.account))).sorted())
       }
       return try result.get()
@@ -120,7 +129,7 @@ struct SyncSecretsTests {
     try items.write(entropy, to: legacy)
     #expect(await secrets.migrate(deviceId: device) == .moved)
     #expect(items[legacy] == nil)
-    #expect(items[material] == (try derived(entropy)))
+    #expect(try items[material] == derived(entropy))
     #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
     #expect(try await secrets.entropy(deviceId: device, reason: "Fill") == entropy)
     #expect(await secrets.migrate(deviceId: device) == .nothing)
@@ -761,6 +770,89 @@ struct SyncSecretsTests {
     #expect(second.pairing == nil)
     #expect(second.session == nil)
     await reopened.close()
+  }
+
+  @Test(
+    "A stopped device keeps its retirement key and retries Expo cleanup before importing again",
+    arguments: ["sealed", "readable", "expo"], ["none", "read", "accounts", "candidate", "delete", "interrupted", "record"])
+  func stoppedExpoCleanup(source: String, failure: String) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let directory = scratch.paths.sync
+    let other = KeychainItem.expoSyncEntropy(deviceId: "other")
+    let matching = KeychainItem.expoSyncEntropy(deviceId: "old-" + device)
+    let unrelated = Data(repeating: 7, count: 32)
+    try items.write(unrelated, to: other)
+    _ = try writeExpo(scratch, deviceId: matching.account)
+    if source == "sealed" {
+      try await secrets.save(entropy: entropy, deviceId: device)
+    } else {
+      try items.write(entropy, to: source == "expo" ? .expoSyncEntropy(deviceId: device) : legacy)
+    }
+    var pairing = try pair(scratch)
+    pairing.folderBookmark = Data()
+    try SyncPairingStore(directory: directory).save(pairing)
+    try setReadable(false, LegacySyncPairing.expoFile, scratch)
+    let (runtime, _) = await scratch.openRuntime()
+    let first = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await first.start()
+    #expect(first.pairing?.deviceId == device)
+    #expect(first.session == nil)
+    items.state.withLock {
+      if failure == "read" { $0.failRead = material }
+      if failure == "accounts" || failure == "record" { $0.failAccounts = true }
+      if failure == "candidate" { $0.failRead = matching }
+      if failure == "delete" { $0.failDelete = matching }
+    }
+    if failure == "interrupted" {
+      pairing.needsExpoCleanup = true
+      try SyncStopping.record(pairing, directory: directory)
+    } else {
+      #expect(await first.stop())
+    }
+    try setReadable(true, LegacySyncPairing.expoFile, scratch)
+    if failure != "none" {
+      #expect(items[matching] == entropy)
+      #expect(SyncStopping.load(directory: directory)?.pending?.needsExpoCleanup == true)
+      if failure == "record" {
+        try setReadable(false, SyncStopping.file, scratch)
+        items.state.withLock { $0.failAccounts = false }
+      }
+      let blocked = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+      await blocked.start()
+      #expect(blocked.pairing == nil)
+      if failure == "record" { try setReadable(true, SyncStopping.file, scratch) }
+      items.state.withLock {
+        $0.failRead = nil
+        $0.failAccounts = false
+        $0.failDelete = nil
+      }
+    }
+    let retry = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await retry.start()
+    #expect(retry.pairing == nil)
+    #expect(retry.session == nil)
+    #expect(items[matching] == nil)
+    #expect(items[.expoSyncEntropy(deviceId: device)] == nil)
+    #expect(items[other] == unrelated)
+    let stopped = try #require(SyncStopping.load(directory: directory)?.pending)
+    #expect(stopped.needsExpoCleanup == nil)
+    let expected = source == "readable" ? entropy : (try derived(entropy))
+    #expect(try secrets.startSecret(deviceId: stopped.deviceId) == expected)
+    await runtime.close()
+  }
+
+  @Test("A failed write of retirement material leaves the only Expo key intact")
+  func failedRetirementCopy() throws {
+    let expo = KeychainItem.expoSyncEntropy(deviceId: device)
+    try items.write(entropy, to: expo)
+    items.state.withLock { $0.failing = [material] }
+    #expect(throws: KeychainProblem.failed(errSecIO)) { try secrets.removeMatchingExpo(deviceId: device) }
+    #expect(items[expo] == entropy)
+    items.state.withLock { $0.failing = [] }
+    try secrets.removeMatchingExpo(deviceId: device)
+    #expect(items[expo] == nil)
+    #expect(try items[material] == derived(entropy))
   }
 
   @Test("Connecting with a code deletes the matching Expo phrase only once the new pairing is saved")

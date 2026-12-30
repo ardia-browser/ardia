@@ -101,6 +101,8 @@
 #include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/ardia/ac_sensitive_args.h"
 #include "chrome/browser/ardia/public/ac_engine.h"
+#include "chrome/browser/badging/badge_manager_delegate.h"
+#include "chrome/browser/badging/badge_manager_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
@@ -133,6 +135,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/unload_controller.h"
+#include "chrome/browser/ui/web_applications/app_browser_controller.h"
+#include "chrome/browser/web_applications/os_integration/web_app_shortcut_linux.h"
 #include "chrome/common/pref_names.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
 #include "components/blocked_content/url_list_manager.h"
@@ -798,6 +802,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
     ardia::SetCliVisibleHoldObserver(&LinuxAppHost::OnCliHoldChanged);
     TheLifecycle().FinishStart(true);
+    GlobalBrowserCollection::GetInstance()->ForEach(
+        [this](BrowserWindowInterface* browser) {
+          ReportAppBadge(browser);
+          return true;
+        });
     WatchPageShortcuts(true);
     if (event_sink_ && ardia::LinuxOpenUrlsPending() && ui_task_runner_) {
       ui_task_runner_->PostTask(
@@ -3988,11 +3997,65 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
+  void ReportAppBadge(BrowserWindowInterface* browser) {
+    if (!event_sink_ || !browser ||
+        browser->GetType() != BrowserWindowInterface::TYPE_APP ||
+        browser->GetProfile()->IsOffTheRecord()) {
+      return;
+    }
+    auto* app = web_app::AppBrowserController::From(browser);
+    auto* profile = browser->GetProfile();
+    auto* manager = badging::BadgeManagerFactory::GetForProfile(profile);
+    base::DictValue event;
+    event.Set("window", browser->GetSessionID().id());
+    if (app && manager && app->IsInstalled() && !app->app_id().empty()) {
+      const auto file = web_app::GetAppDesktopShortcutFilename(
+          profile->GetPath(), app->app_id());
+      event.Set("desktop", web_app::ShouldUseDynamicLauncherPortal()
+                               ? web_app::internals::GetPortalDesktopFileId(nullptr, file)
+                               : file.value());
+      event.Set("origin", app->GetAppStartUrl().GetWithEmptyPath().spec());
+      const auto badge = manager->GetBadgeValue(app->app_id());
+      const uint64_t count = badge ? badge->value_or(1) : 0;
+      event.Set("count", static_cast<int>(
+                             std::min(count, badging::kMaxBadgeContent)));
+      auto* contents = browser->GetTabStripModel()->GetActiveWebContents();
+      if (!badge && contents &&
+          app->IsUrlInAppScope(contents->GetLastCommittedURL())) {
+        event.Set("title", base::UTF16ToUTF8(
+                               std::u16string_view(contents->GetTitle()).substr(0, 1024)));
+      }
+    }
+    Emit("webApp.badge", std::move(event));
+  }
+
+  class LauncherDelegate final : public badging::BadgeManagerDelegate {
+   public:
+    using BadgeManagerDelegate::BadgeManagerDelegate;
+
+    void OnAppBadgeUpdated(const webapps::AppId& id) override {
+      GlobalBrowserCollection::GetInstance()->ForEach([this, &id](BrowserWindowInterface* browser) {
+        if (browser->GetProfile() == profile() &&
+            web_app::AppBrowserController::IsForWebApp(browser, id)) {
+          TheHost().ReportAppBadge(browser);
+        }
+        return true;
+      });
+    }
+  };
+
+  void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType change) override {
+    if (change == TabChangeType::kAll) {
+      ReportAppBadge(tab->GetBrowserWindowInterface());
+    }
+  }
+
   void OnTabStripModelChanged(TabStripModel* tab_strip_model,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override {
     Browser* browser = OwnerOf(tab_strip_model);
     if (!browser) {
+      ReportAppBadge(BrowserOf(selection.new_contents));
       if (change.type() == TabStripModelChange::kInserted) {
         ReleaseTabsInApp(tab_strip_model);
       }
@@ -4040,6 +4103,14 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void OnBrowserCreated(BrowserWindowInterface* browser) override {
+    if (browser->GetType() == BrowserWindowInterface::TYPE_APP &&
+        !browser->GetProfile()->IsOffTheRecord()) {
+      auto* profile = browser->GetProfile();
+      if (auto* manager = badging::BadgeManagerFactory::GetForProfile(profile)) {
+        manager->SetDelegate(std::make_unique<LauncherDelegate>(profile, manager));
+        ReportAppBadge(browser);
+      }
+    }
     if (core_.HandleBrowserCreated(browser, this)) {
       ParkBrowser(static_cast<Browser*>(browser));
     } else {
@@ -4048,6 +4119,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
+    if (browser->GetType() == BrowserWindowInterface::TYPE_APP) {
+      Emit("webApp.badge",
+           base::DictValue().Set("window", browser->GetSessionID().id()));
+    }
     Browser* closed = static_cast<Browser*>(browser);
     std::erase_if(extension_view_browsers_, [closed](const auto& entry) {
       return entry.second == closed;

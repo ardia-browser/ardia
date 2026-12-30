@@ -136,6 +136,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "installed-web-app-badges": {
+      "title": "Installed web app icon badges from the Badging API",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
     "link-peek": {
       "title": "Link Peek overlay",
       "core": "platform-native",

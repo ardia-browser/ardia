@@ -340,6 +340,7 @@ impl AppCoordinator {
                     .media
                     .autoplay
                     .set_default(everywhere);
+                coordinator.launcher_badges.update(coordinator, None);
                 coordinator.note_lifecycle_settings();
             });
             let hides = update.state.settings.hide_toolbar_while_scrolling;

@@ -4052,6 +4052,7 @@ fn stage_native_views(
     let staged = staged_input.take();
     if staged.is_some() || page_input.taken != taken {
         if let Some(steps) = staged {
+            native_views.set_click_catchers(steps.as_deref().unwrap_or_default());
             *applied_input = steps;
         }
         page_input.taken = taken;

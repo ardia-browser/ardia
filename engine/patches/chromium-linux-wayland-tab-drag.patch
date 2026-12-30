@@ -252,7 +252,17 @@
  
 --- a/ui/ozone/platform/wayland/host/wayland_pointer.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_pointer.cc
-@@ -78,6 +78,7 @@
+@@ -23,6 +23,9 @@
+ #include "ui/ozone/platform/wayland/host/wayland_window.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window_drag_controller.h"
+
++bool (*g_ardia_wayland_page_catches_click)(void* surface, float x, float y) =
++    nullptr;
++
+ namespace ui {
+
+ namespace {
+@@ -78,6 +81,7 @@
    // enter event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
@@ -260,7 +270,7 @@
  
    self->connection_->serial_tracker().UpdateSerial(wl::SerialType::kMouseEnter,
                                                     serial);
-@@ -102,6 +103,7 @@
+@@ -102,6 +106,7 @@
    // leave event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
@@ -268,3 +278,23 @@
  
    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
    TRACE_EVENT_INSTANT("wayland.debug", "WaylandPointer::OnLeave", "window",
+@@ -165,12 +170,19 @@
+   EventType type = state == WL_POINTER_BUTTON_STATE_PRESSED
+                        ? EventType::kMousePressed
+                        : EventType::kMouseReleased;
+   if (type == EventType::kMousePressed) {
++    if (self->entered_surface_ && g_ardia_wayland_page_catches_click) {
++      const auto& location = self->delegate_->GetPointerLocation();
++      if (g_ardia_wayland_page_catches_click(self->entered_surface_,
++                                             location.x(), location.y())) {
++        return;
++      }
++    }
+     self->connection_->serial_tracker().UpdateSerial(
+         wl::SerialType::kMousePress, serial);
+   }
+   self->delegate_->OnPointerButtonEvent(
+       type, changed_button, wl::EventMillisecondsToTimeTicks(time),
+       /*window=*/nullptr, GetEventDispatchPolicy(),
+       /*allow_release_of_unpressed_button=*/false, /*is_synthesized=*/false);
+ }

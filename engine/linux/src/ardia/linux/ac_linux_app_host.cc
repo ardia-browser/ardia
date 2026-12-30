@@ -757,6 +757,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       hooks.page_focused = &LinuxAppHost::OnWaylandPageFocused;
       hooks.page_gone = &LinuxAppHost::OnWaylandPageGone;
       hooks.page_committed = &LinuxAppHost::OnWaylandPageCommitted;
+      hooks.catches_click = &LinuxAppHost::CatchesWaylandClick;
       hooks.pointer_lock = &LinuxAppHost::OnWaylandPointerLock;
       InstallWaylandHooks(hooks);
     }
@@ -910,6 +911,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   static void OnWaylandPageCommitted(void* page_surface, uint64_t seq) {
     TheHost().NotePageCommitted(page_surface, seq);
+  }
+
+  static bool CatchesWaylandClick(void* surface, float x, float y) {
+    const auto& pages = TheHost().app_attached_pages_;
+    auto found = pages.find(reinterpret_cast<uintptr_t>(surface));
+    return found != pages.end() &&
+           std::ranges::any_of(found->second.click_catchers, [x, y](const auto& r) {
+             return x >= r.x && x < r.x + r.width && y >= r.y &&
+                    y < r.y + r.height;
+           });
   }
 
   static void OnWaylandPointerLock(void* page_surface, bool locked) {
@@ -2860,9 +2871,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     const std::optional<uint64_t> generation =
         ParseDecimalUint64(StringArg(args, "generation"));
-    const AppAttachment attachment{window_handle, generation.value_or(0)};
+    AppAttachment attachment{window_handle, generation.value_or(0),
+                             PageHoleCutsOf(args.FindList("clickCatchers"))};
     if (args.FindBool("attached").value_or(false)) {
-      app_attached_pages_[*view] = attachment;
+      app_attached_pages_[*view] = std::move(attachment);
       return;
     }
     auto found = app_attached_pages_.find(*view);
@@ -4074,6 +4086,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   struct AppAttachment {
     uint64_t window = 0;
     uint64_t generation = 0;
+    std::vector<PageHoleCut> click_catchers;
   };
   std::map<uint64_t, AppAttachment> app_attached_pages_;
   linux_app::WantedKeyboardPages wanted_keyboard_pages_;

@@ -74,7 +74,14 @@ pub trait HostLoop {
 
     fn window_closing(&self, _window: u64) {}
 
-    fn native_view_attached(&self, _window: u64, _view: u64, _generation: u64, _attached: bool) {}
+    fn native_view_attachment(
+        &self,
+        _window: u64,
+        _view: u64,
+        _generation: u64,
+        _click_catchers: Option<&[[f32; 4]]>,
+    ) {
+    }
 
     fn write_clipboard_image(
         &self,

@@ -4229,7 +4229,6 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         });
                         let modifiers = state.modifiers;
                         drop(state);
-                        page.views.notify_focused(page.id);
                         if let Some((window, position)) = caught {
                             window.handle_input(PlatformInput::MouseDown(MouseDownEvent {
                                 button,
@@ -4244,6 +4243,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                                 modifiers,
                                 click_count: 1,
                             }));
+                        } else {
+                            page.views.notify_focused(page.id);
                         }
                     }
                     return;

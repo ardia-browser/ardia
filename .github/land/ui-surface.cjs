@@ -307,19 +307,18 @@ function productionLines(source) {
 }
 
 function returnedListWrappers({ before, after }) {
-  const lists = new Set();
+  const boundaries = (lines) => lines.flatMap((line, i) => /[{}]|\b(?:fn|impl|mod)\s/.test(line) ? [i] : []);
+  const oldBlocks = boundaries(before), newBlocks = boundaries(after);
   let count = 0;
-  for (const lines of [before, after]) {
-    for (let i = 0, fn = ""; i < lines.length; i++) {
-      const line = lines[i].trim();
-      fn = /\bfn\s+(\w+)/.exec(line)?.[1] ?? fn;
-      if (lines === before && /^[a-z_]\w*$/.test(line) && lines[i + 1]?.trim() === "}") lists.add(fn + ":" + line);
-      if (lines !== after || line !== "div()") continue;
-      let k = i + 1;
-      while (LAYOUT.has(/^\.(\w+)\((?:px\([\w:]+\))?\)$/.exec(lines[k]?.trim())?.[1])) k++;
-      const name = /^\.children\((\w+)\)$/.exec(lines[k]?.trim())?.[1];
-      if (name && lines[k + 1]?.trim() === "}" && lists.delete(fn + ":" + name)) count++;
-    }
+  for (let i = 0; i < oldBlocks.length && i < newBlocks.length; i++) {
+    const oldEnd = oldBlocks[i], newEnd = newBlocks[i];
+    if (before[oldEnd] !== after[newEnd]) break;
+    if (before[oldEnd].trim() !== "}") continue;
+    const name = before[oldEnd - 1]?.trim();
+    if (!name || !/^[a-z_]\w*$/.test(name) || after[newEnd - 1]?.trim() !== ".children(" + name + ")") continue;
+    let k = newEnd - 2;
+    while (LAYOUT.has(/^\.(\w+)\((?:px\([\w:]+\))?\)$/.exec(after[k]?.trim())?.[1])) k--;
+    if (after[k]?.trim() === "div()") count++;
   }
   return count;
 }

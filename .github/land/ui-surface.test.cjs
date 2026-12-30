@@ -1031,6 +1031,31 @@ test("returned lists still match after inserted lines within their function", ()
   checkBothSources(old, wrapped.replace("fields", "other"), "needs_approval");
 });
 
+test("an unchanged list wrapper cannot cancel a new element", () => {
+  const before = [
+    "fn render() {", "    let fields = match ready {", "        true => {", "            fields", "        }", "        false => fallback,",
+    "    };", "    div()", "        .children(fields)", "}",
+  ].join("\n");
+  checkBothSources(before, before + "\nfn icon() { svg() }", "needs_approval");
+});
+
+test("returned lists cannot move between same-named methods", () => {
+  const render = (owner, body) => ["impl " + owner + " {", "    fn render(&self) {", ...body, "    }", "}"].join("\n");
+  const a = render("A", ['        let fields = div().child("Existing");', "        fields"]);
+  const b = render("B", ["        div()"]);
+  const wrapped = render("B", ['        let fields = ["New"];', "        div()", "            .children(fields)"]);
+  const before = a + "\n" + b;
+  const after = a.replace("Existing", "Updated") + "\n" + wrapped;
+  const patch = [
+    "@@ -1,11 +1,13 @@", " impl A {", "     fn render(&self) {",
+    '-        let fields = div().child("Existing");', '+        let fields = div().child("Updated");',
+    "         fields", "     }", " }", " impl B {", "     fn render(&self) {",
+    '+        let fields = ["New"];', "         div()", "+            .children(fields)", "     }", " }",
+  ].join("\n");
+  checkBothSources(before, after, "needs_approval", patch);
+  checkBothSources(render("A", ["        fields"]), wrapped, "needs_approval");
+});
+
 test("renaming a check declaration alone cannot offset the first rendered check", () => {
   const column = "let check_in_slot = self.checked && !self.check_column;";
   const trailing = "let trailing_check = self.check_slot == CheckSlot::Trailing;";

@@ -337,13 +337,13 @@ pub const fn recovery_kit_moving_text(platform: Platform) -> &'static str {
 pub const fn daily_count_short(platform: Platform) -> &'static str {
     match platform {
         Platform::Mac => {
-            "Either way, Ardia sends one anonymous “opened today” count a day, with its version and macOS version and no persistent ID."
+            "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version and macOS version and no persistent ID."
         }
         Platform::Windows => {
-            "Either way, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Windows, and no OS version or persistent ID."
+            "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Windows, and no OS version or persistent ID."
         }
         Platform::Linux => {
-            "Either way, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Linux, and no OS version or persistent ID."
+            "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Linux, and no OS version or persistent ID."
         }
     }
 }
@@ -887,7 +887,7 @@ mod tests {
             copy(Platform::Mac),
             [
                 "Kept on this Mac",
-                "Either way, Ardia sends one anonymous “opened today” count a day, with its version and macOS version and no persistent ID.",
+                "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version and macOS version and no persistent ID.",
                 "Sent to ardia.dev with a random ID made on this Mac, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync.",
                 "Saves the local copy to your Downloads folder and shows it in Finder.",
                 "Ardia makes a new random ID. Anything sent from now on can't be tied to what was sent before, and the copy kept on this Mac is deleted.",
@@ -897,7 +897,7 @@ mod tests {
             copy(Platform::Windows),
             [
                 "Kept on this PC",
-                "Either way, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Windows, and no OS version or persistent ID.",
+                "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Windows, and no OS version or persistent ID.",
                 "Sent to ardia.dev with a random ID made on this PC, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync.",
                 "Saves the local copy to your Downloads folder and shows it in File Explorer.",
                 "Ardia makes a new random ID. Anything sent from now on can't be tied to what was sent before, and the copy kept on this PC is deleted.",
@@ -907,7 +907,7 @@ mod tests {
             copy(Platform::Linux),
             [
                 "Kept on this computer",
-                "Either way, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Linux, and no OS version or persistent ID.",
+                "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Linux, and no OS version or persistent ID.",
                 "Sent to ardia.dev with a random ID made on this computer, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync.",
                 "Saves the local copy to your Downloads folder and shows it in Files.",
                 "Ardia makes a new random ID. Anything sent from now on can't be tied to what was sent before, and the copy kept on this computer is deleted.",

@@ -85,6 +85,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "daily-count-opt-out": {
+      "title": "Anonymous daily count opt-out",
+      "core": "telemetry",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-daily-active-ping",
+      "android": "desktop-only:desktop-daily-active-ping"
+    },
     "downloads": {
       "title": "Downloads manager",
       "core": "mobile-store",

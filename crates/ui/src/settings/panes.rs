@@ -36,10 +36,12 @@ mod app_icon;
 #[cfg_attr(target_os = "macos", path = "panes/macos.rs")]
 mod platform;
 mod shortcut_names;
+mod toggles;
 
 use crate::settings::subpages::{Preferences, search_engine};
 use shortcut_names::{PROFILE_ROW_KEYWORDS, fallback_path, menu_path_id, mouse_title};
 pub(crate) use shortcut_names::{conflict_names, profile_shortcut_rows};
+use toggles::toggle_in;
 
 pub const ROW_MIN_HEIGHT: f32 = row_metrics::MIN_HEIGHT;
 pub const ROW_PAD_X: f32 = space::L;
@@ -622,6 +624,12 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             .and_then(|profile| view.host.download_settings(&profile))
             .map(|current| downloads_line(&current)),
         "profiles.exportBookmarks" => view.sub.bookmarks_status.clone(),
+        "general.dailyCount" if view.daily_count_save == super::DailyCountSave::Failed => {
+            Some("Couldn't save the daily count setting. Try again.".to_owned())
+        }
+        "general.dailyCount" if view.host.daily_count_enabled().is_none() => {
+            Some("The daily count is off because Ardia couldn't read its settings.".to_owned())
+        }
         "general.shareDiagnostics" => Some(
             "Crashes and anonymous usage stats. Never sites, searches, or tabs.".to_owned(),
         ),
@@ -755,7 +763,8 @@ pub(super) fn invalid_tab_address(typed: &str) -> bool {
 }
 
 fn description_warns(view: &SettingsWindowView, row: &Row) -> bool {
-    (row.id == "tabs.autoHideTabs" && auto_hide_conflicts(view).is_some())
+    (row.id == "general.dailyCount" && view.daily_count_save == super::DailyCountSave::Failed)
+        || (row.id == "tabs.autoHideTabs" && auto_hide_conflicts(view).is_some())
         || (row.id == "tabs.newTabUrl" && invalid_tab_address(&view.new_tab_typed))
 }
 
@@ -1161,31 +1170,6 @@ pub fn toggle_label_on(platform: Platform, key: &str) -> String {
         _ => rows::toggle_title(key).unwrap_or_default(),
     };
     rows::keys_for(title, platform)
-}
-
-fn toggle_in(
-    view: &SettingsWindowView,
-    key: &'static str,
-    on: bool,
-    disabled: bool,
-    observed_control: Option<u16>,
-    msg: impl Fn(bool) -> Msg + 'static,
-) -> AnyElement {
-    let emit = view.emit.clone();
-    div()
-        .debug_selector(move || format!("toggle:{key}"))
-        .child(
-            Toggle::new(
-                SharedString::from(format!("toggle:{key}")),
-                on,
-                &view.look.p,
-            )
-            .label(toggle_label(key))
-            .observed_control(observed_control)
-            .disabled(disabled)
-            .on_toggle(move |value, window, cx| emit.send(msg(value), window, cx)),
-        )
-        .into_any_element()
 }
 
 pub(crate) fn setting_toggle(view: &SettingsWindowView, key: &'static str) -> AnyElement {
@@ -2633,6 +2617,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 "settings:keptSiteSheet",
             ))))
             .into_any_element(),
+        Custom::DailyCount => toggles::daily_count(view),
         Custom::ShareDiagnostics => {
             let on = view.host.sharing();
             toggle(view, "shareDiagnostics", on, |on| {

@@ -249,10 +249,18 @@ fn capture_top_apps_sharing(
     telemetry::capture(event, props);
 }
 
+impl crate::coordinator::AppCoordinator {
+    pub(crate) fn telemetry_client(&self) -> Option<Arc<telemetry::Client>> {
+        client_for(self.config.data_dir.as_deref()?)
+    }
+}
+
+fn client_for(dir: &Path) -> Option<Arc<telemetry::Client>> {
+    telemetry::client().filter(|client| client.data_dir() == dir)
+}
+
 pub fn shown(dir: &Path) -> Option<telemetry::choice::Shown> {
-    telemetry::client()
-        .filter(|client| client.data_dir() == dir)
-        .map(|client| client.shown())
+    client_for(dir).map(|client| client.shown())
 }
 
 pub fn set_sharing(
@@ -261,7 +269,7 @@ pub fn set_sharing(
     source: SharingSource,
     placement: Option<telemetry::AskPlacement>,
 ) -> bool {
-    match telemetry::client().filter(|client| client.data_dir() == dir) {
+    match client_for(dir) {
         Some(client) => {
             client.set_sharing(on, source, placement);
             true
@@ -271,7 +279,7 @@ pub fn set_sharing(
 }
 
 pub fn dismiss_ask(dir: &Path) -> bool {
-    match telemetry::client().filter(|client| client.data_dir() == dir) {
+    match client_for(dir) {
         Some(client) => {
             client.dismiss_ask();
             true
@@ -281,9 +289,7 @@ pub fn dismiss_ask(dir: &Path) -> bool {
 }
 
 pub fn replace_install_id(dir: &Path) -> Option<String> {
-    telemetry::client()
-        .filter(|client| client.data_dir() == dir)
-        .map(|client| telemetry::reset_anonymous_id(&client))
+    client_for(dir).map(|client| telemetry::reset_anonymous_id(&client))
 }
 
 pub fn session_ending_captures() {

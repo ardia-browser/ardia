@@ -36,6 +36,7 @@ mod new_tab;
 mod page_slots;
 mod plugins;
 mod profiles;
+mod settings;
 mod window_sight;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
@@ -445,12 +446,7 @@ struct Recorded {
     data_clears_to_fail: usize,
     sync_actions: Vec<crate::sync_api::SyncAction>,
     sync_answers: std::collections::VecDeque<crate::sync_api::SyncAnswer>,
-    settings_values: HashMap<crate::settings::data::SettingsQuery, serde_json::Value>,
-    settings_revisions: HashMap<crate::settings::data::SettingsQuery, u64>,
-    settings_revision: u64,
-    settings_replies: Vec<(String, Result<serde_json::Value, String>)>,
-    settings_held:
-        Option<Vec<futures::channel::oneshot::Sender<Result<serde_json::Value, String>>>>,
+    settings: settings::Settings,
     profile_flags: HashMap<ProfileId, crate::host::ProfileFlags>,
     menus: menus::Menus,
     popover_events:
@@ -621,44 +617,8 @@ impl MockUiHost {
         self.signal.emit(HostTopics::PAGE);
     }
 
-    pub fn set_settings_value(
-        &self,
-        query: crate::settings::data::SettingsQuery,
-        value: serde_json::Value,
-    ) {
-        let mut recorded = self.recorded.lock();
-        recorded.settings_revision += 1;
-        let revision = recorded.settings_revision;
-        recorded.settings_revisions.insert(query.clone(), revision);
-        recorded.settings_values.insert(query, value);
-    }
-
     pub fn set_profile_flags(&self, profile: ProfileId, flags: crate::host::ProfileFlags) {
         self.recorded.lock().profile_flags.insert(profile, flags);
-    }
-
-    pub fn reply_to_settings(&self, variant: &str, value: serde_json::Value) {
-        self.recorded
-            .lock()
-            .settings_replies
-            .push((variant.to_owned(), Ok(value)));
-    }
-
-    pub fn refuse_settings(&self, variant: &str, problem: &str) {
-        self.recorded
-            .lock()
-            .settings_replies
-            .push((variant.to_owned(), Err(problem.to_owned())));
-    }
-
-    pub fn hold_settings(&self) {
-        self.recorded.lock().settings_held = Some(Vec::new());
-    }
-
-    pub fn answer_held_settings(&self, at: usize, answer: Result<serde_json::Value, String>) {
-        if let Some(held) = &mut self.recorded.lock().settings_held {
-            let _ = held.remove(at).send(answer);
-        }
     }
 
     pub fn settings_calls(&self) -> Vec<crate::settings::data::SettingsCall> {
@@ -2537,7 +2497,7 @@ impl UiHost for MockUiHost {
         &self,
         query: &crate::settings::data::SettingsQuery,
     ) -> Option<serde_json::Value> {
-        self.recorded.lock().settings_values.get(query).cloned()
+        self.recorded.lock().settings.values.get(query).cloned()
     }
 
     fn profile_flags(&self, profile: &ProfileId) -> Option<crate::host::ProfileFlags> {
@@ -2545,7 +2505,7 @@ impl UiHost for MockUiHost {
     }
 
     fn settings_revision(&self, query: &crate::settings::data::SettingsQuery) -> Option<u64> {
-        self.recorded.lock().settings_revisions.get(query).copied()
+        self.recorded.lock().settings.revisions.get(query).copied()
     }
 
     fn settings_call(
@@ -2556,16 +2516,9 @@ impl UiHost for MockUiHost {
         let variant = variant.split(['(', ' ', '{']).next().unwrap_or_default();
         let can_wait = variant != "Recheck";
         self.record(HostCall::Settings(call));
-        let reply = {
-            let mut recorded = self.recorded.lock();
-            let at = recorded
-                .settings_replies
-                .iter()
-                .position(|(name, _)| *name == variant);
-            at.map(|at| recorded.settings_replies.remove(at).1)
-        };
+        let reply = self.take_settings_reply(variant);
         let (answer, receiver) = futures::channel::oneshot::channel();
-        if can_wait && let Some(held) = &mut self.recorded.lock().settings_held {
+        if can_wait && let Some(held) = &mut self.recorded.lock().settings.held {
             held.push(answer);
             return receiver;
         }
@@ -2888,6 +2841,18 @@ impl UiHost for MockUiHost {
 
     fn apply_onboarding_system(&self, choice: crate::host::OnboardingSystemChoice) {
         self.record(HostCall::OnboardingSystem(choice));
+    }
+
+    fn daily_count_enabled(&self) -> Option<bool> {
+        Some(!self.recorded.lock().settings.daily_count_disabled)
+    }
+
+    fn set_daily_count_enabled(&self, enabled: bool) -> bool {
+        if matches!(self.take_settings_reply("SetDailyCount"), Some(Err(_))) {
+            return false;
+        }
+        self.recorded.lock().settings.daily_count_disabled = !enabled;
+        true
     }
 
     fn set_sharing(

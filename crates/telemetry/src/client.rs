@@ -222,6 +222,8 @@ pub struct Client {
     dir: PathBuf,
     info: RwLock<AppInfo>,
     saved: Mutex<Saved>,
+    pub(crate) daily: Mutex<Option<crate::daily::DailyState>>,
+    pub(crate) daily_enabled: Option<AtomicBool>,
     revision: AtomicU64,
     published: Mutex<u64>,
     written: Mutex<u64>,
@@ -299,11 +301,14 @@ pub fn start(config: Config) -> (Arc<Client>, ClientSession) {
 fn build(config: Config) -> (Arc<Client>, Receiver<Msg>) {
     let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
     let saved = Saved::read(&config.data_dir);
+    let daily = crate::daily::read_state(&config.data_dir);
     let send = SendRule::new(&config.info, config.url.as_deref());
     let client = Arc::new(Client {
         dir: config.data_dir.clone(),
         info: RwLock::new(config.info),
         saved: Mutex::new(saved),
+        daily_enabled: daily.as_ref().map(|state| AtomicBool::new(state.enabled)),
+        daily: Mutex::new(daily),
         revision: AtomicU64::new(0),
         published: Mutex::new(0),
         written: Mutex::new(0),
@@ -1823,6 +1828,47 @@ pub(crate) mod tests {
         harness_doc(
             json!({"version": 2, "sharing": sharing, "installId": "11111111-2222-4333-8444-555555555555", "decidedAt": 1, "askDoneAt": 1, "epoch": "period-a"}),
         )
+    }
+
+    #[test]
+    fn daily_count_reads_do_not_wait_for_the_writer() {
+        let _scope = crate::scope::isolated();
+        let h = harness(true);
+        for enabled in [true, false, true] {
+            assert!(h.client.set_daily_count_enabled(enabled));
+            let writing = h.client.daily.lock();
+            let (sent, received) = mpsc::channel();
+            let client = h.client.clone();
+            let reader = std::thread::spawn(move || sent.send(client.daily_count_enabled()));
+            let observed = received.recv_timeout(Duration::from_secs(5));
+            drop(writing);
+            reader.join().unwrap().unwrap();
+            assert_eq!(observed, Ok(Some(enabled)));
+        }
+    }
+
+    #[test]
+    fn daily_count_only_publishes_committed_choices() {
+        for initial in [true, false] {
+            for requested in [true, false] {
+                for writable in [true, false] {
+                    let _scope = crate::scope::isolated();
+                    let h = harness(true);
+                    assert!(h.client.set_daily_count_enabled(initial));
+                    if !writable {
+                        assert!(h.client.seal_by(Instant::now() + Duration::from_secs(5)));
+                    }
+                    let accepted = writable || requested == initial;
+                    assert_eq!(h.client.set_daily_count_enabled(requested), accepted);
+                    let expected = if accepted { requested } else { initial };
+                    assert_eq!(h.client.daily_count_enabled(), Some(expected));
+                    assert_eq!(
+                        crate::daily::read_state(&h.client.dir).unwrap().enabled,
+                        expected
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -32,6 +32,7 @@ mod slots;
 pub mod strip_mode_previews;
 pub mod subpages;
 pub mod sync_sheets;
+mod telemetry_controls;
 pub mod theme_section;
 pub mod updates;
 
@@ -65,6 +66,7 @@ use crate::settings::rows::Pane;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 use crate::window::caption_buttons;
+use telemetry_controls::DailyCountSave;
 
 pub const TITLEBAR: f32 = 52.0;
 pub const NAV_WIDTH: f32 = 208.;
@@ -203,6 +205,7 @@ pub struct SettingsWindowView {
     pub(crate) menu_return: Option<FocusHandle>,
     pub(crate) system: rows::System,
     pub(crate) login: Option<crate::host::LoginItemState>,
+    daily_count_save: DailyCountSave,
     pub(crate) popup: Entity<fitted_menu::Popup>,
     pane_scroller: Entity<slots::PaneScroller>,
     pub(crate) menu: Option<SharedString>,
@@ -428,6 +431,7 @@ impl SettingsWindowView {
             menu_return: None,
             system: rows::System::default(),
             login: None,
+            daily_count_save: DailyCountSave::Idle,
             popup: cx.new(|_| fitted_menu::Popup::in_settings()),
             pane_scroller: slots::PaneScroller::new(cx),
             menu: None,
@@ -1915,14 +1919,10 @@ impl SettingsWindowView {
                     cx.notify();
                 }
             }
-            "settings:sharing:true" | "settings:sharing:false" => {
-                self.host.set_sharing(
-                    id.ends_with(":true"),
-                    telemetry::SharingSource::Settings,
-                    None,
-                );
-                cx.notify();
-            }
+            "settings:dailyCount:true" => self.set_daily_count(true, cx),
+            "settings:dailyCount:false" => self.set_daily_count(false, cx),
+            "settings:sharing:true" => self.set_usage_sharing(true, cx),
+            "settings:sharing:false" => self.set_usage_sharing(false, cx),
             other if other.starts_with(theme_section::STOP_COMMAND) => {
                 if let Ok(index) = other[theme_section::STOP_COMMAND.len()..].parse::<usize>() {
                     self.theme_stop = index;

@@ -22,6 +22,7 @@ const WORKSPACE_CRATE_DIRS = ["crates"];
 export const ALLOWED_DESKTOP_ONLY_REASONS = new Set([
   "control-socket",
   "desktop-cli-and-automation",
+  "desktop-daily-active-ping",
   "desktop-devtools-and-engine",
   "desktop-dual-engine",
   "desktop-extensions",

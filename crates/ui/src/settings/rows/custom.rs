@@ -12,6 +12,7 @@ pub enum Custom {
     UpdateChannel,
     SecureDns,
     ShareDiagnostics,
+    DailyCount,
     ProfileFlag(Flag),
     PluginList,
     ProfileName,

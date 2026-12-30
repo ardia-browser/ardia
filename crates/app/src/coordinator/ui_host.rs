@@ -12,6 +12,7 @@ use theme::IconTheme;
 use ui::host_data::{
     CastPanel, ExtensionList, ExtensionPopupView, HostSignal, ImportProgress, SyncStatus,
 };
+use ui::settings::data::{CallReply, SettingsCall, SettingsQuery};
 use ui::{Confirmation, HostCommand, HostTabView, UiHost, UtilityWindowKind};
 
 use super::{AppCoordinator, PAGE_DRAW_STATE_SCRIPT, ShellEffect, platform, top_app};
@@ -545,6 +546,15 @@ impl UiHost for AppCoordinator {
             .unwrap_or_default()
     }
 
+    fn daily_count_enabled(&self) -> Option<bool> {
+        self.telemetry_client()?.daily_count_enabled()
+    }
+
+    fn set_daily_count_enabled(&self, enabled: bool) -> bool {
+        self.telemetry_client()
+            .is_some_and(|client| client.set_daily_count_enabled(enabled))
+    }
+
     fn sharing(&self) -> bool {
         self.config
             .data_dir
@@ -611,21 +621,15 @@ impl UiHost for AppCoordinator {
         })
     }
 
-    fn settings_value(
-        &self,
-        query: &ui::settings::data::SettingsQuery,
-    ) -> Option<serde_json::Value> {
+    fn settings_value(&self, query: &SettingsQuery) -> Option<serde_json::Value> {
         self.settings_value_of(query)
     }
 
-    fn settings_revision(&self, query: &ui::settings::data::SettingsQuery) -> Option<u64> {
+    fn settings_revision(&self, query: &SettingsQuery) -> Option<u64> {
         self.settings_revision_of(query)
     }
 
-    fn settings_call(
-        &self,
-        call: ui::settings::data::SettingsCall,
-    ) -> ui::settings::data::CallReply {
+    fn settings_call(&self, call: SettingsCall) -> CallReply {
         self.run_settings_call(call)
     }
 

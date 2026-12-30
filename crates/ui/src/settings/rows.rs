@@ -3,13 +3,9 @@ mod link_options;
 mod little_ardia;
 mod page_frame;
 
-use crate::host::ProfileFlagKind as Flag;
-use crate::host::UtilityWindowKind;
+use crate::host::{ProfileFlagKind as Flag, UtilityWindowKind};
 use crate::primitives::icons::Icon;
 use state::settings::{OnLaunch, Settings};
-
-#[cfg(test)]
-use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pane {
@@ -739,6 +735,9 @@ pub const ROWS: &[Row] = &[
         .keys("dns over https doh custom dns provider encrypted cloudflare google quad9 nextdns"),
     row("general.shareDiagnostics", General, "Privacy", crate::settings::data::SHARING_TOGGLE, Control::Custom(C::ShareDiagnostics))
         .keys("telemetry analytics diagnostics crash share anonymous crash reports and usage stats"),
+    row("general.dailyCount", General, "Privacy", "Send an anonymous daily count", Control::Custom(C::DailyCount))
+        .says("Helps us count how many people use Ardia. Turning this off clears unsent counts and keeps update checks unchanged.")
+        .keys("telemetry analytics daily count opened today privacy"),
     row("general.crashDetails", General, "Privacy", "What's sent", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))
         .says("What's sent and what's kept on this computer.")
         .keys("telemetry data collection analytics usage data what's sent"),
@@ -1499,6 +1498,7 @@ pub fn search_in(query: &str, settings: &Settings, system: &System) -> Vec<&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     fn has_hit(query: &str, settings: &Settings, id: &str) -> bool {
         search(query, settings).iter().any(|row| row.id == id)

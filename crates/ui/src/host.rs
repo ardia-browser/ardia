@@ -1225,6 +1225,9 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         let _ = choice;
     }
 
+    fn daily_count_enabled(&self) -> Option<bool>;
+    fn set_daily_count_enabled(&self, enabled: bool) -> bool;
+
     fn sharing(&self) -> bool {
         false
     }
@@ -1234,9 +1237,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         on: bool,
         source: telemetry::SharingSource,
         placement: Option<telemetry::AskPlacement>,
-    ) {
-        let _ = (on, source, placement);
-    }
+    );
 
     fn default_browser(&self) -> Option<bool> {
         None

@@ -38,6 +38,7 @@ pub(super) fn source_of(history: &Arc<History>, day: i64) -> u64 {
 }
 
 fn entry_value(
+    history: &History,
     key: &str,
     entry: &HistoryEntry,
     cx: &ExtractContext,
@@ -55,12 +56,36 @@ fn entry_value(
         }
         return value;
     }
-    let known = history_value(serde_json::from_str(base).ok().as_ref());
+    let raw = serde_json::from_str(base).ok();
+    let known = history_value(raw.as_ref());
     if known.as_ref().is_some_and(|v| outside(v.last_visit())) && cx.state().base.contains_key(key)
     {
         ignored.insert(key.to_owned());
     }
-    merged_visit(local, known).to_value()
+    let previous = raw
+        .as_ref()
+        .and_then(|v| v.get("clearedThrough"))
+        .and_then(Value::as_i64);
+    let deleted = known.as_ref().map(|v| v.last_visit()).filter(|last| {
+        history
+            .removed_through(&entry.url)
+            .is_some_and(|through| *last <= through)
+            && local.vt.iter().all(|t| t > last)
+    });
+    let visit = if deleted.is_some() {
+        local
+    } else {
+        merged_visit(local, known)
+    };
+    let mut value = visit.to_value();
+    if let Some(at) = deleted.or(previous)
+        && at > 0
+        && at <= cx.now
+        && visit.vt.iter().all(|t| *t > at)
+    {
+        value["clearedThrough"] = at.into();
+    }
+    value
 }
 
 fn listed_elsewhere<'a>(
@@ -87,7 +112,7 @@ pub(super) fn extract_full(
     let outside = |last| last < since || floor.is_some_and(|f| last <= f);
     let mut ignored = HashSet::new();
     let (mut values, older) = extract_entries(history, now, |key, entry| {
-        entry_value(key, entry, cx, &outside, &mut ignored)
+        entry_value(history, key, entry, cx, &outside, &mut ignored)
     });
     let mut replaced = HashSet::new();
     let mut twice_live = HashSet::new();
@@ -168,7 +193,7 @@ fn try_incremental(
             older.insert(key);
             continue;
         }
-        let visit = entry_value(&key, entry, cx, &outside, &mut ignored);
+        let visit = entry_value(history, &key, entry, cx, &outside, &mut ignored);
         values.insert(key, visit);
     }
     let mut removed = Vec::with_capacity(delta.removed.len());

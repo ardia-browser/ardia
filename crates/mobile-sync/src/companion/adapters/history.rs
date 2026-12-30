@@ -35,6 +35,39 @@ fn floor_of(floors: &Stamps, url: &str) -> f64 {
     floors.get(url).map_or(f64::NEG_INFINITY, |n| n.0)
 }
 
+fn cleared_through(value: &Value, now: f64) -> Option<f64> {
+    let through = float(value.get("clearedThrough")?.as_i64()?);
+    let times = value.get("vt")?.as_array()?;
+    (through > 0.0
+        && through <= now
+        && !times.is_empty()
+        && times
+            .iter()
+            .all(|v| js::finite(v).is_some_and(|at| at > through)))
+    .then_some(through)
+}
+
+fn with_cutoff(mut value: Value, cutoff: Option<f64>) -> Value {
+    if let Some(cutoff) = cutoff
+        && let Some(fields) = value.as_object_mut()
+    {
+        fields.insert("clearedThrough".into(), js::number(cutoff));
+    }
+    value
+}
+
+fn known_visits(known: &Value) -> Vec<f64> {
+    let list: Vec<Value> = js::field(known, "vt")
+        .and_then(Value::as_array)
+        .map_or_default(|l| {
+            l.iter()
+                .filter(|t| js::finite(t).is_some())
+                .cloned()
+                .collect()
+        });
+    kept_times(&list)
+}
+
 pub struct ProfileVisit {
     pub visit: LocalVisit,
     pub profile: String,
@@ -123,7 +156,10 @@ impl Adapter for HistoryAdapter {
                     floors.insert(url.clone(), Num(deleted_at));
                 }
             }
-            let floor = floor_of(floors, &url);
+            let cutoff = known
+                .and_then(|value| cleared_through(value, now))
+                .filter(|at| entry.times.contains(at) || entry.times.iter().all(|time| time > at));
+            let floor = floor_of(floors, &url).max(cutoff.unwrap_or(f64::NEG_INFINITY));
             let fresh: Vec<f64> = entry.times.iter().copied().filter(|t| *t > floor).collect();
             let local = union_times(&[], &fresh);
             if local.is_empty() {
@@ -141,15 +177,7 @@ impl Adapter for HistoryAdapter {
                 );
                 continue;
             };
-            let known_list: Vec<Value> = js::field(known, "vt")
-                .and_then(Value::as_array)
-                .map_or_default(|l| {
-                    l.iter()
-                        .filter(|t| js::finite(t).is_some())
-                        .cloned()
-                        .collect()
-                });
-            let known_times = kept_times(&known_list);
+            let known_times = known_visits(known);
             let oldest = oldest_kept(&known_times);
             if !local
                 .iter()
@@ -168,10 +196,8 @@ impl Adapter for HistoryAdapter {
             let known_n = js::field(known, "n").and_then(Value::as_f64).unwrap_or(0.0);
             #[expect(clippy::cast_precision_loss, reason = "at most fifty visit times")]
             let n = known_n.max(local.len() as f64).max(vt.len() as f64);
-            values.insert(
-                key,
-                json!({ "t": title, "n": js::number(n), "vt": times_value(&vt) }),
-            );
+            let value = json!({ "t": title, "n": js::number(n), "vt": times_value(&vt) });
+            values.insert(key, with_cutoff(value, cutoff));
         }
         let kept: HashSet<String> = values.keys().cloned().collect();
         Some(Extraction::of(values).ignoring(move |k| !kept.contains(k)))
@@ -204,6 +230,17 @@ impl Adapter for HistoryAdapter {
                     .get(&self.scope)
                     .and_then(|m| m.get(&url))
                     .map(|n| n.0);
+                if let Some(cutoff) = cleared_through(value, now)
+                    && mine == Some(cutoff)
+                {
+                    let floors = work.floors.entry(self.scope.clone()).or_default();
+                    if cutoff > floor_of(floors, &url) {
+                        floors.insert(url.clone(), Num(cutoff));
+                        for profile in &self.profiles {
+                            work.removed(profile, &url);
+                        }
+                    }
+                }
                 let floor = work
                     .floors
                     .get(&self.scope)
@@ -244,6 +281,45 @@ impl Adapter for HistoryAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phone_publishing_a_later_visit_keeps_the_deletion() {
+        let url = "https://a.example/";
+        let key = format!("h:{url}");
+        let mut state = sync_merge::ScopeState::default();
+        state.put_record(
+            &key,
+            sync_merge::SyncRecord {
+                h: String::new(),
+                o: ("AAAA".into(), 1),
+                v: json!({"t":"A", "vt":[200], "n":1, "clearedThrough":100}),
+            },
+        );
+        let mut adapter = HistoryAdapter {
+            scope: "p:x".into(),
+            visits: vec![ProfileVisit {
+                profile: "x".into(),
+                visit: LocalVisit {
+                    u: url.into(),
+                    t: "A".into(),
+                    vt: vec![100.0, 300.0],
+                    p: None,
+                },
+            }],
+            profiles: vec!["x".into()],
+            work: Shared::default(),
+            has_visits: true,
+            pulled: true,
+            extracts: 0,
+        };
+        let values = adapter
+            .extract(&ExtractContext::new(&state, 400))
+            .map(|e| e.values);
+        assert_eq!(
+            values.as_ref().and_then(|v| v.get(&key)),
+            Some(&json!({"t":"A", "vt":[200,300], "n":2, "clearedThrough":100})),
+        );
+    }
 
     #[test]
     fn visit_times_merge_within_a_millisecond_and_keep_the_newest_fifty() {

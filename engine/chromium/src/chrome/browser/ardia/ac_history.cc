@@ -231,6 +231,47 @@ struct Page {
   std::vector<base::Time> visits;
 };
 
+class ClearVisitsTask : public history::HistoryDBTask {
+ public:
+  ClearVisitsTask(std::map<GURL, double> limits, Reply reply)
+      : limits_(std::move(limits)), reply_(std::move(reply)) {}
+
+  bool RunOnDBThread(history::HistoryBackend* backend,
+                     history::HistoryDatabase* db) override {
+    history::VisitVector removed;
+    for (const auto& [url, through] : limits_) {
+      const history::URLID id = db->GetRowForURL(url, nullptr);
+      if (!id) {
+        continue;
+      }
+      history::VisitVector existing;
+      if (!db->GetVisitsForURL(id, &existing)) {
+        return true;
+      }
+      for (const auto& visit : existing) {
+        if (Ms(visit.visit_time) <= through) {
+          removed.push_back(visit);
+        }
+      }
+    }
+    cleared_ = removed.empty() ||
+               backend->RemoveVisits(removed, history::DeletionInfo::Reason::kOther);
+    return true;
+  }
+
+  void DoneRunOnMainThread() override {
+    if (!cleared_) {
+      return reply_.Error("could not clear visits");
+    }
+    reply_.Send(base::DictValue().Set("cleared", true));
+  }
+
+ private:
+  std::map<GURL, double> limits_;
+  Reply reply_;
+  bool cleared_ = false;
+};
+
 class MissingVisitsTask : public history::HistoryDBTask {
  public:
   MissingVisitsTask(std::vector<Page> pages,
@@ -427,6 +468,29 @@ AC_PROFILE_CALL(ac_history_delete_urls) {
   history::HistoryService* service = ardia::HistoryFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no history");
+  }
+  if (const auto* through = call.args().FindList("through")) {
+    std::map<GURL, double> limits;
+    for (const auto& value : *through) {
+      const auto* pair = value.GetIfList();
+      if (!pair || pair->size() != 2 || !(*pair)[0].is_string() ||
+          !((*pair)[1].is_double() || (*pair)[1].is_int())) {
+        return call.TakeReply().Error("invalid visit cutoff");
+      }
+      GURL url((*pair)[0].GetString());
+      const double at = (*pair)[1].GetDouble();
+      if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || !std::isfinite(at) ||
+          at <= 0 || at > ardia::Ms(base::Time::Now())) {
+        return call.TakeReply().Error("invalid visit cutoff");
+      }
+      limits[url] = at;
+    }
+    service->ScheduleDBTask(
+        FROM_HERE,
+        std::make_unique<ardia::ClearVisitsTask>(std::move(limits),
+                                                 call.TakeReply()),
+        &ardia::Tracker());
+    return;
   }
   std::vector<GURL> urls;
   const base::ListValue* list = call.args().FindList("urls");

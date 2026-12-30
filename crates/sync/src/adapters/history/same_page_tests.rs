@@ -185,6 +185,48 @@ fn run(acts: &[Act], versions: [Version; 2]) -> End {
     end
 }
 
+#[test]
+fn revisiting_a_deleted_page_keeps_only_new_visits_between_syncs() {
+    for device in 0..2 {
+        for sync_between in [true, false] {
+            for visits in 1..=3 {
+                let mut acts = vec![
+                    Act::Visit(device, 1),
+                    Act::Sync(device),
+                    Act::Sync(1 - device),
+                    Act::Delete(device),
+                ];
+                if sync_between {
+                    acts.extend([Act::Sync(device), Act::Sync(1 - device)]);
+                }
+                acts.extend(std::iter::repeat_n(Act::Visit(device, 1), visits));
+                let end = run(&acts, [Version::Now; 2]);
+                assert!(end.lost.is_empty(), "{acts:?} lost {:?}", end.lost);
+                assert!(end.back.is_empty(), "{acts:?} restored {:?}", end.back);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_revisit_cannot_clear_an_earlier_visit_unknown_to_the_deleting_device() {
+    for page in 0..2 {
+        let acts = [
+            Act::Visit(0, page),
+            Act::Visit(1, 1),
+            Act::Sync(1),
+            Act::Delete(1),
+            Act::Visit(1, 1),
+        ];
+        let end = run(&acts, [Version::Now; 2]);
+        assert!(
+            !end.lost.iter().any(|(_, time)| *time == START + 5 * STEP),
+            "{acts:?} lost {:?}",
+            end.lost
+        );
+    }
+}
+
 fn orders(length: usize) -> Vec<Vec<Act>> {
     (0..length).fold(vec![Vec::new()], |orders, _| {
         orders
@@ -606,5 +648,50 @@ fn the_deletion_of_an_address_unused_for_long_is_kept_as_long_as_any_other() {
         let deletion = &device.scope.records[&format!("h:{}", PAGES[1])];
         assert!(deletion.v.is_null());
         assert_eq!(hlc_wall(&deletion.h) < at, is_dated_back, "{days} days");
+    }
+}
+
+#[test]
+fn a_revisit_retries_the_engine_cutoff_and_preserves_a_newer_local_visit() {
+    let (mut peer, engine) = with_closed_tabs(vec![docs_at(START)]);
+    let transport = MemoryTransport::default();
+    peer.sync(&transport, START + STEP);
+    let later = START + 2 * STEP;
+    let (key, mut value) = visits_of(PAGES[1], &[later]);
+    value["clearedThrough"] = json!(START);
+    transport.inject_at("p:x", "BBBB", later, vec![(&key, value)]);
+    engine.failing.lock().push("ac_history_delete_urls".into());
+    peer.sync(&transport, later + STEP);
+    assert_eq!(peer.visits(), Some(vec![START]));
+    engine.failing.lock().clear();
+    let newest = later + 2 * STEP;
+    let host = peer.cx.host.clone();
+    engine.answer(move |name, _| {
+        if name == "ac_history_delete_urls" {
+            host.update_state(|state| {
+                let mut next = state.clone();
+                let engine = state.engine_profile(&ProfileId::default_profile());
+                Arc::make_mut(&mut next.history).edit(engine, |h| {
+                    h.record_visit(PAGES[1], "Docs", None, newest);
+                });
+                (Some(next), ())
+            });
+            return Some(json!({"cleared":true}));
+        }
+        None
+    });
+    peer.sync(&transport, newest + STEP);
+    assert_eq!(peer.visits(), Some(vec![later, newest]));
+    assert!(peer.cx.host.state().closed.tabs.is_empty());
+    assert_eq!(redirects(&peer), unrelated_redirects());
+    let calls = engine.calls.lock();
+    let cuts: Vec<_> = calls
+        .iter()
+        .filter(|(name, _)| name == "ac_history_delete_urls")
+        .collect();
+    assert_eq!(cuts.len(), 2);
+    for (_, args) in cuts {
+        assert_eq!(args["through"], json!([[PAGES[1], START]]));
+        assert!(args.get("urls").is_none());
     }
 }

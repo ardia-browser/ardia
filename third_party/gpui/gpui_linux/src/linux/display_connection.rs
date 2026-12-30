@@ -1,8 +1,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyWindowHandle, ClipboardItem, CursorStyle, GraphicalEnvironment, PlatformDisplay,
-    PlatformKeyboardLayout, PlatformWindow, WindowParams, WindowingModes,
+    AnyWindowHandle, ClipboardItem, CursorStyle, DisplayId, GraphicalEnvironment, Pixels,
+    PlatformDisplay, PlatformKeyboardLayout, PlatformWindow, Point, WindowParams, WindowingModes,
 };
 
 #[cfg(feature = "wayland")]
@@ -134,6 +134,10 @@ impl DisplayConnection {
         )
     }
 
+    pub(crate) fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        dispatch!(self, connection => connection.pointer_position(), headless => None)
+    }
+
     pub(crate) fn open_window(
         &self,
         handle: AnyWindowHandle,
@@ -148,6 +152,10 @@ impl DisplayConnection {
 
     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {
         dispatch!(self, connection => connection.active_window(), headless => None)
+    }
+
+    pub(crate) fn trim_memory(&self) {
+        dispatch!(self, connection => connection.trim_memory(), headless => ())
     }
 
     pub(crate) fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
@@ -178,8 +186,12 @@ impl DisplayConnection {
         dispatch!(self, connection => connection.write_to_primary(item), headless => ())
     }
 
-    pub(crate) fn write_to_clipboard(&self, item: ClipboardItem) {
-        dispatch!(self, connection => connection.write_to_clipboard(item), headless => ())
+    pub(crate) fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
+        dispatch!(self, connection => connection.write_to_clipboard(item), headless => false)
+    }
+
+    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        dispatch!(self, connection => connection.write_concealed_to_clipboard(text, copied), headless => copied(false))
     }
 
     pub(crate) fn read_from_primary(&self) -> Option<ClipboardItem> {
@@ -191,14 +203,11 @@ impl DisplayConnection {
     }
 
     #[cfg(any(feature = "wayland", feature = "x11"))]
-    pub(crate) fn window_identifier(
+    pub(crate) fn open_picker(
         &self,
-    ) -> futures::future::BoxFuture<'static, Option<ashpd::WindowIdentifier>> {
-        dispatch!(
-            self,
-            connection => Box::pin(connection.window_identifier()),
-            headless => Box::pin(std::future::ready(None))
-        )
+        parent: Option<AnyWindowHandle>,
+    ) -> Result<super::open_pickers::Picker, super::open_pickers::PickerIsOpen> {
+        dispatch!(self, connection => connection.open_picker(parent), headless => Ok((Box::pin(std::future::ready(None)), None)))
     }
 
     #[cfg(feature = "screen-capture")]

@@ -105,7 +105,12 @@ data class SyncPairing(
         fun uniqueIds(ids: List<String>, excluding: String?): List<String> {
             val seen = LinkedHashSet<String>()
             for (id in ids) if (id != excluding && isDeviceId(id)) seen.add(id)
-            return seen.toList().takeLast(MOST_GHOSTS)
+            return seen.take(MOST_GHOSTS)
+        }
+
+        fun replacedIds(previous: SyncPairing?, stopped: SyncStopping?, excluding: String): List<String> {
+            val kept = listOfNotNull(previous?.deviceId, stopped?.pending?.deviceId)
+            return uniqueIds(kept + previous?.ghosts.orEmpty() + stopped?.ghosts.orEmpty(), excluding)
         }
 
         internal fun strings(array: JSONArray?): List<String> {
@@ -142,8 +147,17 @@ class SyncPairingStore(directory: File) {
         return SyncPairing.fromJson(json)?.let(SyncPairingRead::Found) ?: SyncPairingRead.None
     }
 
+    @Synchronized
     fun save(pairing: SyncPairing): Boolean = DurableFile.write(file, pairing.toJson().toString().toByteArray(Charsets.UTF_8))
 
+    @Synchronized
+    fun markChainSeen(seen: SyncPairing): Boolean {
+        val stored = load().pairing ?: return false
+        if (stored.deviceId != seen.deviceId || stored.folderIdentity != seen.folderIdentity) return false
+        return stored.chainSeen || save(stored.copy(chainSeen = true))
+    }
+
+    @Synchronized
     fun remove(): Boolean = DurableFile.remove(file)
 }
 
@@ -172,13 +186,13 @@ data class SyncStopping(val pending: SyncPairing?, val ghosts: List<String>) {
 
         fun record(pairing: SyncPairing, directory: File): Boolean {
             val previous = load(directory)
-            return of(pairing, (previous?.deviceIds ?: emptyList()) + pairing.ghosts).save(directory)
+            return of(pairing, listOfNotNull(previous?.pending?.deviceId) + pairing.ghosts + previous?.ghosts.orEmpty()).save(directory)
         }
 
         fun ghost(ids: List<String>, directory: File): Boolean {
             if (ids.isEmpty()) return true
             val previous = load(directory)
-            return of(previous?.pending, (previous?.ghosts ?: emptyList()) + ids).save(directory)
+            return of(previous?.pending, ids + (previous?.ghosts ?: emptyList())).save(directory)
         }
 
         fun landed(deviceId: String, directory: File): Boolean {

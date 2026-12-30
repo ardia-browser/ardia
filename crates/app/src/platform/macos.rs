@@ -359,6 +359,8 @@ pub(crate) fn set_address_length(addr: &mut libc::sockaddr_un, len: libc::sockle
     addr.sun_len = len as u8;
 }
 
+pub(crate) fn keep_background_windows_unfocused() {}
+
 pub(crate) fn question_poll(after: std::time::Duration) -> futures::channel::oneshot::Receiver<()> {
     let (done, wait) = futures::channel::oneshot::channel();
     crate::counted::main_queue::later_under(crate::counted::token(), after, move || {

@@ -50,11 +50,11 @@
       "source": "hyprland",
       "guard": "Background launches use an absolute runtime directory and one signature component. Both socket connects have a one-second timeout. Each of three fixed commands has a write timeout and a one-second reply deadline. Only a complete ok reply within 4096 bytes succeeds. No reply text is logged. The listener buffers at most one reload marker, skips longer lines and only reissues fixed rules for an exact configreloaded>> line. Flatpak uses a host rule without socket access.",
       "checks": [
-        "crates/ui/src/window/hyprland/linux_tests.rs#a_full_accept_queue_cannot_block_launch",
-        "crates/ui/src/window/hyprland/linux_tests.rs#only_a_complete_bounded_ok_reply_accepts_the_rule",
-        "crates/ui/src/window/hyprland/linux_tests.rs#only_complete_reload_events_trigger_a_request_across_every_buffer_split",
-        "crates/ui/src/window/hyprland/tests.rs#the_signature_names_one_runtime_subdirectory",
-        "crates/ui/src/window/hyprland/tests.rs#every_rule_sequence_stops_at_the_first_success_even_after_a_timeout",
+        "crates/app/src/hyprland/socket_tests.rs#a_full_accept_queue_cannot_block_launch",
+        "crates/app/src/hyprland/socket_tests.rs#only_a_complete_bounded_ok_reply_accepts_the_rule",
+        "crates/app/src/hyprland/socket_tests.rs#only_complete_reload_events_trigger_a_request_across_every_buffer_split",
+        "crates/app/src/hyprland/rule_tests.rs#the_signature_names_one_runtime_subdirectory",
+        "crates/app/src/hyprland/rule_tests.rs#every_rule_sequence_stops_at_the_first_success_even_after_a_timeout",
         "crates/app/src/boot/hyprland_focus_tests.rs#flatpak_uses_the_host_rule_even_without_a_signature_and_preserves_normal_ids"
       ],
       "detected": false

@@ -49,7 +49,6 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-socket2 = "0.6"
 
 [build-dependencies]
 serde.workspace = true

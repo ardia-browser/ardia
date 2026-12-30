@@ -86,6 +86,8 @@ pub(crate) const DESKTOP_OS: Option<::platform::OsKind> = None;
 
 pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
 
+pub(crate) fn keep_background_windows_unfocused() {}
+
 #[cfg(unix)]
 pub(crate) fn discard_staged(dir: std::os::fd::BorrowedFd<'_>, staged: &str) {
     let _ = ::fs::atomic::unlink_at(dir, staged);

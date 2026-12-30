@@ -85,5 +85,5 @@ pub(super) fn on_config_reload(signature: &OsStr, reloaded: fn(&OsStr)) -> std::
 }
 
 #[cfg(test)]
-#[path = "linux_tests.rs"]
+#[path = "socket_tests.rs"]
 mod tests;

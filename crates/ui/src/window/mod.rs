@@ -27,8 +27,6 @@ pub mod fresh_tab;
 pub mod frozen_page;
 pub mod full_screen_restore;
 pub mod hover_hold;
-#[cfg_attr(not(target_os = "linux"), path = "hyprland/platform.rs")]
-mod hyprland;
 pub(crate) mod keyboard_claim;
 pub mod layout;
 pub mod leaving_key;
@@ -118,7 +116,11 @@ pub fn frame_bounds(frame: Option<&Frame>, fallback: [f32; 2], cx: &App) -> Boun
     }
 }
 
-pub use hyprland::keep_background_windows_unfocused;
+static BACKGROUND_APP_ID: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+
+pub fn use_background_app_id(app_id: &'static str) {
+    BACKGROUND_APP_ID.get_or_init(|| app_id);
+}
 
 pub const FLATPAK_ID_ENV: &str = "FLATPAK_ID";
 
@@ -155,8 +157,8 @@ impl WindowClass {
     }
 
     pub fn app_id(self) -> String {
-        match hyprland::background_class() {
-            Some(class) => class.to_owned(),
+        match BACKGROUND_APP_ID.get() {
+            Some(app_id) => (*app_id).to_owned(),
             None => self.app_id_in(std::env::var(FLATPAK_ID_ENV).ok().as_deref()),
         }
     }

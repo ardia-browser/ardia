@@ -34,6 +34,8 @@ pub(crate) mod global_hotkey;
 mod host_window_tests;
 #[path = "../hosted_desktop/linux.rs"]
 pub(crate) mod hosted_desktop;
+#[path = "../hyprland/linux.rs"]
+mod hyprland;
 #[cfg(test)]
 #[path = "../boot/hyprland_focus_tests.rs"]
 mod hyprland_focus_tests;
@@ -136,6 +138,7 @@ pub(crate) mod launch {
 pub(crate) const DESKTOP_OS: Option<::platform::OsKind> = Some(::platform::OsKind::Linux);
 
 pub(crate) use contrast_portal::follow as observe_contrast;
+pub(crate) use hyprland::keep_background_windows_unfocused;
 pub(crate) use plugin_exchange::{discard_staged, publish_staged};
 
 pub(crate) use crate::linux_update_kind::take_relaunch as take_update;

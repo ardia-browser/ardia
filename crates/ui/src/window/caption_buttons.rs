@@ -844,6 +844,7 @@ pub fn toolbar_corner_room(
     if platform == Platform::Mac
         || layout.window_frame.full_screen
         || layout.page_full_screen
+        || layout.caption_row > 0.0
         || pane_right < layout.card.w - 0.5
     {
         return 0.0;

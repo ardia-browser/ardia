@@ -78,7 +78,6 @@ impl<'a> Archive<'a> {
                 && u16_at(data, i + 20)
                     .is_some_and(|len| usize::from(len) == data.len() - i - MIN_EOCD)
         });
-        // A comment can end in bytes that read as an empty zip, so prefer a record with a directory.
         let last = tails.next().ok_or_else(not_zip)?;
         let eocd = std::iter::once(last)
             .chain(tails)

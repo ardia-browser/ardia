@@ -134,6 +134,8 @@ fn live_layout() -> Vec<Option<String>> {
 }
 
 fn translated_layout(modifier_state: u32) -> Vec<Option<String>> {
+    #[cfg(test)]
+    tests::READ_HOST_LAYOUT.set(true);
     let (action, options) = if modifier_state == 0 {
         (KEY_ACTION_DISPLAY, 0)
     } else {
@@ -450,6 +452,7 @@ mod tests {
     use std::cell::Cell;
 
     thread_local! {
+        pub(super) static READ_HOST_LAYOUT: Cell<bool> = const { Cell::new(false) };
         pub(super) static MACOS_SAYS_ACTIVE: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -493,7 +496,9 @@ mod tests {
                 ),
             from_sync: false,
         });
-        let layout = live_layout();
+        let mut layout = vec![None; usize::from(LAYOUT_KEY_CODES)];
+        layout[0x01] = Some("s".to_owned());
+        layout[0x2D] = Some("n".to_owned());
         let state = app.store().snapshot();
         let while_away = HotKeys::wanted(&state, false, &mut LayoutCodes::new(|| layout.clone()));
         assert!(while_away.little.is_some() && while_away.search.is_some());
@@ -591,16 +596,13 @@ mod tests {
         let epoch = shift_layer_epoch();
         reset_input_source(None);
         assert_eq!(shift_layer_epoch(), epoch.wrapping_add(1));
-        assert_ne!(
-            live_shift_layer(),
-            held,
-            "a layout change must drop the cached layer"
-        );
+        assert_eq!(live_shift_layer(), ShiftLayer::us());
     }
 
     #[test]
     fn tests_see_a_us_shift_layer_whatever_the_macs_keyboard() {
         assert_eq!(live_shift_layer(), ShiftLayer::us());
+        assert!(!READ_HOST_LAYOUT.get());
     }
 
     #[test]

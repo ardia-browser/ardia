@@ -1,9 +1,18 @@
 Infinite tab freezing (Helium turns InfiniteTabsFreezing on) never freezes a page that holds a live connection: a
-WebSocket, WebTransport or WebRTC connection, or a direct socket with a request outstanding, sticky features
-included (content::ArdiaFrameHasLiveConnection, from the frame's back/forward cache features). Chrome's freeze drops
-a page's WebSocket (DisconnectWebSocketOnBFCache acts on any freeze), so a chat or mail tab left in the background
-would lose its connection at every freeze. An unmuted session playing audio also protects its connected pages
-through quiet passages after Chromium's recently audible protection expires.
+WebSocket, WebTransport or WebRTC connection, or a direct socket with a request outstanding
+(content::ArdiaFrameHasLiveConnection, from the frame's back/forward cache features). Chrome's freeze drops a page's
+WebSocket (DisconnectWebSocketOnBFCache acts on any freeze), so a chat or mail tab left in the background would lose
+its connection at every freeze. An unmuted session playing audio also protects its connected pages through quiet
+passages after Chromium's recently audible protection expires. Every other freezing rule, and the unfreeze interval, is
+Chrome's.
+
+Blink's own WebSocket, WebTransport and WebRTC markers can't say what is open: the sticky ones outlive the
+connection, and the others are missing (WebSocket, WebTransport) or left behind (WebRTC, registered again per ICE
+candidate). So each WebSocket and WebTransport, and each RTCPeerConnection that has ICE candidates, holds
+kOutstandingNetworkRequestDirectSocket until it closes, fails or goes with its document or worker. That feature never
+blocks the back/forward cache, so Back and Forward are unchanged. The scheduler reports it while any holder is left:
+upstream lists one entry for each script location, so one connection closing would hide another opened on the same
+line, and lists at most ten.
 
 diff --git a/components/performance_manager/freezing/freezing_policy.cc b/components/performance_manager/freezing/freezing_policy.cc
 --- a/components/performance_manager/freezing/freezing_policy.cc
@@ -110,9 +119,162 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
      "attribution_data_model.cc",
      "attribution_data_model.h",
      "auction_result.h",
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc
+@@ -2933,6 +2933,7 @@ void RTCPeerConnection::UnregisterPeerConnectionHandler() {
+   dispatch_scheduled_events_task_handle_.Cancel();
+   scheduled_events_.clear();
+   feature_handle_for_scheduler_.reset();
++  ardia_open_connection_.reset();
+ }
+ 
+ void RTCPeerConnection::ClosePeerConnection() {
+@@ -3176,6 +3177,7 @@ void RTCPeerConnection::CloseInternal() {
+   }
+ 
+   feature_handle_for_scheduler_.reset();
++  ardia_open_connection_.reset();
+ }
+ 
+ void RTCPeerConnection::MaybeDispatchEvent(Event* event) {
+@@ -3301,6 +3303,14 @@ void RTCPeerConnection::DisableBackForwardCache(ExecutionContext* context) {
+   window->GetFrame()->GetFrameScheduler()->RegisterStickyFeature(
+       SchedulingPolicy::Feature::kWebRTCSticky,
+       SchedulingPolicy{SchedulingPolicy::DisableBackForwardCache()});
++  if (!ardia_open_connection_ &&
++      signaling_state_ !=
++          webrtc::PeerConnectionInterface::SignalingState::kClosed) {
++    ardia_open_connection_ =
++        window->GetFrame()->GetFrameScheduler()->RegisterFeature(
++            SchedulingPolicy::Feature::kOutstandingNetworkRequestDirectSocket,
++            SchedulingPolicy{SchedulingPolicy::DisableBackForwardCache()});
++  }
+ }
+ 
+ void RTCPeerConnection::MaybeReportConnectionAllowlistViolation(
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.h b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.h
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.h
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.h
+@@ -548,6 +548,7 @@ class MODULES_EXPORT RTCPeerConnection final
+   // with a frame. Handle should be destroyed when connection is closed.
+   FrameScheduler::SchedulingAffectingFeatureHandle
+       feature_handle_for_scheduler_;
++  FrameScheduler::SchedulingAffectingFeatureHandle ardia_open_connection_;
+ 
+   // When the |peer_handler_| is unregistered, the native peer connection is
+   // closed and disappears from the chrome://webrtc-internals page. This happens
+diff --git a/third_party/blink/renderer/modules/websockets/websocket_channel_impl.cc b/third_party/blink/renderer/modules/websockets/websocket_channel_impl.cc
+--- a/third_party/blink/renderer/modules/websockets/websocket_channel_impl.cc
++++ b/third_party/blink/renderer/modules/websockets/websocket_channel_impl.cc
+@@ -314,6 +314,9 @@ bool WebSocketChannelImpl::Connect(
+     scheduler->RegisterStickyFeature(
+         SchedulingPolicy::Feature::kWebSocketSticky,
+         SchedulingPolicy{SchedulingPolicy::DisableBackForwardCache()});
++    ardia_open_connection_ = scheduler->RegisterFeature(
++        SchedulingPolicy::Feature::kOutstandingNetworkRequestDirectSocket,
++        SchedulingPolicy{SchedulingPolicy::DisableBackForwardCache()});
+   }
+ 
+   if (MixedContentChecker::IsMixedContent(
+@@ -1275,6 +1278,7 @@ void WebSocketChannelImpl::Dispose() {
+   message_chunks_->Reset();
+   has_initiated_opening_handshake_ = true;
+   feature_handle_for_scheduler_.reset();
++  ardia_open_connection_.reset();
+   handshake_throttle_.reset();
+   websocket_.reset();
+   readable_watcher_.Cancel();
+diff --git a/third_party/blink/renderer/modules/websockets/websocket_channel_impl.h b/third_party/blink/renderer/modules/websockets/websocket_channel_impl.h
+--- a/third_party/blink/renderer/modules/websockets/websocket_channel_impl.h
++++ b/third_party/blink/renderer/modules/websockets/websocket_channel_impl.h
+@@ -401,6 +401,7 @@ class MODULES_EXPORT WebSocketChannelImpl final
+   size_t sent_size_of_top_message_ = 0;
+   FrameScheduler::SchedulingAffectingFeatureHandle
+       feature_handle_for_scheduler_;
++  FrameScheduler::SchedulingAffectingFeatureHandle ardia_open_connection_;
+   String failure_message_;
+   size_t max_message_size_ = std::numeric_limits<wtf_size_t>::max();
+ 
+diff --git a/third_party/blink/renderer/modules/webtransport/web_transport.cc b/third_party/blink/renderer/modules/webtransport/web_transport.cc
+--- a/third_party/blink/renderer/modules/webtransport/web_transport.cc
++++ b/third_party/blink/renderer/modules/webtransport/web_transport.cc
+@@ -2382,6 +2382,11 @@ void WebTransport::Init(const String& url_for_diagnostics,
+   }
+ 
+   if (!is_url_blocked) {
++    if (auto* scheduler = execution_context->GetScheduler()) {
++      ardia_open_connection_ = scheduler->RegisterFeature(
++          SchedulingPolicy::Feature::kOutstandingNetworkRequestDirectSocket,
++          SchedulingPolicy{SchedulingPolicy::DisableBackForwardCache()});
++    }
+     execution_context->GetBrowserInterfaceBroker().GetInterface(
+         connector_.BindNewPipeAndPassReceiver(
+             execution_context->GetTaskRunner(TaskType::kNetworking)));
+@@ -2497,6 +2502,7 @@ void WebTransport::Dispose() {
+   client_receiver_.reset();
+   // Make the page back/forward cache-able.
+   feature_handle_for_scheduler_.reset();
++  ardia_open_connection_.reset();
+ }
+ 
+ // https://w3c.github.io/webtransport/#webtransport-cleanup
+diff --git a/third_party/blink/renderer/modules/webtransport/web_transport.h b/third_party/blink/renderer/modules/webtransport/web_transport.h
+--- a/third_party/blink/renderer/modules/webtransport/web_transport.h
++++ b/third_party/blink/renderer/modules/webtransport/web_transport.h
+@@ -495,6 +495,7 @@ class MODULES_EXPORT WebTransport final
+ 
+   FrameScheduler::SchedulingAffectingFeatureHandle
+       feature_handle_for_scheduler_;
++  FrameScheduler::SchedulingAffectingFeatureHandle ardia_open_connection_;
+ };
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/platform/scheduler/common/back_forward_cache_disabling_feature_tracker.cc b/third_party/blink/renderer/platform/scheduler/common/back_forward_cache_disabling_feature_tracker.cc
+--- a/third_party/blink/renderer/platform/scheduler/common/back_forward_cache_disabling_feature_tracker.cc
++++ b/third_party/blink/renderer/platform/scheduler/common/back_forward_cache_disabling_feature_tracker.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "third_party/blink/renderer/platform/scheduler/common/back_forward_cache_disabling_feature_tracker.h"
+ 
++#include <algorithm>
++
+ #include "third_party/blink/renderer/platform/scheduler/common/thread_scheduler_base.h"
+ #include "third_party/perfetto/include/perfetto/tracing/track.h"
+ 
+@@ -162,14 +164,26 @@ void BackForwardCacheDisablingFeatureTracker::
+ void BackForwardCacheDisablingFeatureTracker::ReportFeaturesToDelegate() {
+   feature_report_scheduled_ = false;
+ 
+-  if (non_sticky_features_and_js_locations_ == last_reported_non_sticky_ &&
++  BFCacheBlockingFeatureAndLocations non_sticky =
++      non_sticky_features_and_js_locations_;
++  constexpr auto kOpenConnection =
++      SchedulingPolicy::Feature::kOutstandingNetworkRequestDirectSocket;
++  if (back_forward_cache_disabling_feature_counts_.contains(kOpenConnection) &&
++      std::ranges::none_of(non_sticky.details_list, [](const auto& location) {
++        return location.Feature() == kOpenConnection;
++      })) {
++    non_sticky.details_list.push_back(
++        FeatureAndJSLocationBlockingBFCache(kOpenConnection, nullptr));
++  }
++
++  if (non_sticky == last_reported_non_sticky_ &&
+       sticky_features_and_js_locations_ == last_reported_sticky_) {
+     return;
+   }
+-  last_reported_non_sticky_ = non_sticky_features_and_js_locations_;
++  last_reported_non_sticky_ = non_sticky;
+   last_reported_sticky_ = sticky_features_and_js_locations_;
+   FrameOrWorkerScheduler::Delegate::BlockingDetails details(
+-      non_sticky_features_and_js_locations_, sticky_features_and_js_locations_);
++      non_sticky, sticky_features_and_js_locations_);
+ 
+   // Check if the delegate still exists. This check is necessary because
+   // `FrameOrWorkerScheduler::Delegate` might be destroyed and thus `delegate_`
 --- /dev/null
 +++ b/content/browser/renderer_host/ardia_live_connection.cc
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,19 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -124,28 +286,17 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
 +
 +namespace content {
 +
-+bool ArdiaFrameHasLiveConnection(RenderFrameHost* render_frame_host,
-+                                 ArdiaWebRTC webrtc) {
-+  using Feature = blink::scheduler::WebSchedulerTrackedFeature;
-+  const auto features =
-+      static_cast<RenderFrameHostImpl*>(render_frame_host)
-+          ->GetBackForwardCacheDisablingFeatures();
-+  for (Feature feature :
-+       {Feature::kWebSocket, Feature::kWebSocketSticky, Feature::kWebTransport,
-+        Feature::kWebTransportSticky,
-+        Feature::kOutstandingNetworkRequestDirectSocket}) {
-+    if (features.Has(feature)) {
-+      return true;
-+    }
-+  }
-+  return webrtc == ArdiaWebRTC::kInclude &&
-+         (features.Has(Feature::kWebRTC) || features.Has(Feature::kWebRTCSticky));
++bool ArdiaFrameHasLiveConnection(RenderFrameHost* render_frame_host) {
++  return static_cast<RenderFrameHostImpl*>(render_frame_host)
++      ->GetBackForwardCacheDisablingFeatures()
++      .Has(blink::scheduler::WebSchedulerTrackedFeature::
++               kOutstandingNetworkRequestDirectSocket);
 +}
 +
 +}
 --- /dev/null
 +++ b/content/public/browser/ardia_live_connection.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,19 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -159,11 +310,8 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
 +
 +class RenderFrameHost;
 +
-+enum class ArdiaWebRTC { kInclude, kExclude };
-+
 +CONTENT_EXPORT bool ArdiaFrameHasLiveConnection(
-+    RenderFrameHost* render_frame_host,
-+    ArdiaWebRTC webrtc = ArdiaWebRTC::kInclude);
++    RenderFrameHost* render_frame_host);
 +
 +}
 +

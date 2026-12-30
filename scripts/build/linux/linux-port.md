@@ -2130,9 +2130,9 @@ longer reached from the GPUI app.
 - **What keeps a tab awake.** `ac_linux_kept_awake.cc` adds what Chrome doesn't check: a page that came from sending a
   form (100), a leave warning on a page someone clicked or typed in (101), a running download (102), a live connection
   (106), a held web lock (107) and an IndexedDB lock another page waits for (108). The app host passes it as the `kept_awake` hook, so it covers
-  `sleepIfHidden` and `sleepIfUnused`. Sleep Tab from the menu still overrides these, except for a page with a WebRTC call, which it refuses. A live connection counts for as
-  long as the page stays open, also after it closed. Uploads, event streams and long fetches have no signal yet
-  (#2050), and a closed WebSocket still counts (#10084). Chrome's own discards ask the same check through
+  `sleepIfHidden` and `sleepIfUnused`. Sleep Tab from the menu still overrides these, except for a page with a WebRTC call, which it refuses. A connection counts while it
+  is open (`chromium-freeze-spares-live-connections.patch`), so a page whose connections all closed can sleep. Uploads,
+  event streams and long fetches have no signal yet (#2050). Chrome's own discards ask the same check through
   `chromium-embedder-discard-veto.patch` (`AskBeforeLinuxDiscards`), and Memory Saver's timer asks again within 10
   minutes. On Linux that timer is the only one that runs by itself: Chrome's low-memory signal is off by default, and
   the app turns off the memory check on frozen pages. An extension's `tabs.discard` never asks. Test: `engine/linux/tests/test_kept_awake.py`.

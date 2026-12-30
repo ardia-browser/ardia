@@ -200,8 +200,8 @@ std::vector<DiscardVeto> DiscardVetoesFor(
         }
         before_unload |= frame->GetSuddenTerminationDisablerState(
             blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler);
-        connection = connection || content::ArdiaFrameHasLiveConnection(
-                                       frame, content::ArdiaWebRTC::kExclude);
+        connection =
+            connection || content::ArdiaFrameHasLiveConnection(frame);
       });
   if (before_unload &&
       (!page || AgentUsed(contents) || PageHadUserActivation(page))) {

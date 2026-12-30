@@ -823,6 +823,10 @@ impl Command {
         &COMMANDS[self as usize]
     }
 
+    pub fn finishes_tab_switch(self) -> bool {
+        matches!(self, Self::CloseTab | Self::Reload | Self::ForceReload)
+    }
+
     pub fn id(self) -> &'static str {
         self.key()
     }

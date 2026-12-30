@@ -16,10 +16,10 @@ use crate::settings::rows::Pane;
 use crate::{UiHost, bind_global_keybindings};
 
 #[derive(Clone, Debug)]
-struct Spoken {
+pub(super) struct Spoken {
     node: NodeId,
     role: Role,
-    label: String,
+    pub(super) label: String,
     value: Option<String>,
     presses: bool,
     selected: Option<bool>,
@@ -29,7 +29,7 @@ struct Spoken {
     bounds: Option<gpui::accesskit::Rect>,
 }
 
-fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Spoken> {
+pub(super) fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Spoken> {
     window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
     window.with_view(cx, |_, window, cx| {

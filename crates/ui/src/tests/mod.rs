@@ -15,6 +15,7 @@ mod bookmarks_bar;
 mod bookmarks_menu_page_focus;
 mod bookmarks_page;
 mod browser;
+mod call_controls;
 mod capture;
 mod capture_blocks;
 mod chrome_geometry;

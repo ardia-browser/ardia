@@ -1203,8 +1203,7 @@ impl AppCoordinator {
                     }
                     drop(bridge);
                     if changed {
-                        self.publish_tab_uses();
-                        self.signal.emit(ui::host_data::HostTopics::PAGE);
+                        self.publish_media_access(&tab);
                     }
                 }
             }

@@ -465,7 +465,7 @@ fn leave_the_player(browser: &Browser, cx: &mut TestAppContext) {
     wait_past_collapse(browser, cx);
 }
 
-fn wait_past_collapse(browser: &Browser, cx: &mut TestAppContext) {
+pub(super) fn wait_past_collapse(browser: &Browser, cx: &mut TestAppContext) {
     for _ in 0..4 {
         crate::sidebar::motion_clock::advance(Duration::from_millis(200));
         browser.redraw(cx);

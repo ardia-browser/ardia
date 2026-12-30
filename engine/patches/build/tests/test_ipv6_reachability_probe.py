@@ -76,31 +76,6 @@ void HostResolverManager::SetLastIPv6ProbeResult(bool last_ipv6_probe_result) {
   last_ipv6_probe_time_ = tick_clock_->NowTicks();
 }
 
-int HostResolverManager::StartGloballyReachableCheck(
-    const IPAddress& dest,
-    handles::NetworkHandle target_network,
-    const NetLogWithSource& net_log,
-    ClientSocketFactory* client_socket_factory,
-    CompletionOnceCallback callback) {
-  std::unique_ptr<DatagramClientSocket> probing_socket =
-      client_socket_factory->CreateDatagramClientSocket(
-          DatagramSocket::DEFAULT_BIND, target_network, net_log.net_log(),
-          net_log.source());
-  DatagramClientSocket* probing_socket_ptr = probing_socket.get();
-  auto refcounted_socket = base::MakeRefCounted<
-      base::RefCountedData<std::unique_ptr<DatagramClientSocket>>>(
-      std::move(probing_socket));
-  int rv = probing_socket_ptr->ConnectAsync(
-      IPEndPoint(dest, GetPortForGloballyReachableCheck()),
-      base::BindOnce(&HostResolverManager::RunFinishGloballyReachableCheck,
-                     weak_ptr_factory_.GetWeakPtr(), refcounted_socket,
-                     std::move(callback)));
-  if (rv != ERR_IO_PENDING) {
-    rv = FinishGloballyReachableCheck(probing_socket_ptr, rv) ? OK : ERR_FAILED;
-  }
-  return rv;
-}
-
 bool HostResolverManager::FinishGloballyReachableCheck(
     DatagramClientSocket* socket,
     int rv) {
@@ -128,15 +103,6 @@ bool HostResolverManager::FinishGloballyReachableCheck(
 
   return true;
 }
-
-void HostResolverManager::RunFinishGloballyReachableCheck(
-    scoped_refptr<base::RefCountedData<std::unique_ptr<DatagramClientSocket>>>
-        socket,
-    CompletionOnceCallback callback,
-    int rv) {
-  bool is_reachable = FinishGloballyReachableCheck(socket->data.get(), rv);
-  std::move(callback).Run(is_reachable ? OK : ERR_FAILED);
-}
 """
 
 PROGRAM = r"""
@@ -146,7 +112,6 @@ PROGRAM = r"""
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -178,26 +143,16 @@ struct FieldTrialList { static std::string FindFullName(const char*) { return {}
 enum class CompareCase { INSENSITIVE_ASCII };
 bool StartsWith(std::string_view text, std::string_view prefix, CompareCase) { return text.starts_with(prefix); }
 struct DictValue { void Set(const char*, bool) {} };
-template <class T> struct RefCountedData {
-  T data;
-  explicit RefCountedData(T value) : data(std::move(value)) {}
-};
-template <class T, class U> std::shared_ptr<T> MakeRefCounted(U value) { return std::make_shared<T>(std::move(value)); }
 template <class M, class T, class... B> auto BindOnce(M method, T* self, B... bound) {
   return [=](auto... rest) mutable { (self->*method)(std::move(bound)..., rest...); };
 }
 }
-template <class T> using scoped_refptr = std::shared_ptr<T>;
 namespace features { base::Feature kSetIpv6ProbeFalse; }
-namespace handles {
-using NetworkHandle = int64_t;
-const NetworkHandle kInvalidNetworkHandle = -1;
-}
+namespace handles { using NetworkHandle = int64_t; const NetworkHandle kInvalidNetworkHandle = -1; }
 
 struct IPAddress {
   std::array<uint8_t, 16> bytes{};
   IPAddress() = default;
-  IPAddress(std::array<uint8_t, 16> value) : bytes(value) {}
   explicit IPAddress(const uint8_t (&value)[16]) { std::copy(value, value + 16, bytes.begin()); }
   bool IsIPv6() const { return true; }
   bool IsLinkLocal() const { return bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80; }
@@ -205,51 +160,23 @@ struct IPAddress {
 template <size_t N> bool IPAddressStartsWith(const IPAddress& address, const uint8_t (&prefix)[N]) {
   return std::equal(prefix, prefix + N, address.bytes.begin());
 }
-struct IPEndPoint {
-  IPAddress ip;
-  IPEndPoint() = default;
-  IPEndPoint(const IPAddress& address, int) : ip(address) {}
-  const IPAddress& address() const { return ip; }
-};
+struct IPEndPoint { IPAddress ip; const IPAddress& address() const { return ip; } };
 
 struct Network {
   IPAddress source;
   bool routed = true;
   bool slow = false;
-  int sockets = 0;
-  std::vector<std::function<void(int)>> connecting;
+  int probes = 0;
+  std::vector<CompletionOnceCallback> connecting;
 } network;
 
-struct DatagramSocket { enum BindType { DEFAULT_BIND }; };
 struct DatagramClientSocket {
-  int ConnectAsync(const IPEndPoint&, CompletionOnceCallback callback) {
-    if (network.slow) {
-      network.connecting.push_back(callback.run);
-      return ERR_IO_PENDING;
-    }
-    return network.routed ? OK : ERR_FAILED;
-  }
-  int GetLocalAddress(IPEndPoint* out) const {
-    out->ip = network.source;
-    return OK;
-  }
+  int GetLocalAddress(IPEndPoint* out) const { out->ip = network.source; return OK; }
 };
-struct ClientSocketFactory {
-  template <class... A> std::unique_ptr<DatagramClientSocket> CreateDatagramClientSocket(A&&...) {
-    ++network.sockets;
-    return std::make_unique<DatagramClientSocket>();
-  }
-};
+struct ClientSocketFactory {};
 enum class NetLogEventType { HOST_RESOLVER_MANAGER_IPV6_REACHABILITY_CHECK };
-struct NetLogWithSource {
-  template <class P> void AddEvent(NetLogEventType, P params) const { params(); }
-  int net_log() const { return 0; }
-  int source() const { return 0; }
-};
-struct TickClock {
-  base::TimeTicks now{5000};
-  base::TimeTicks NowTicks() const { return now; }
-} clock_now;
+struct NetLogWithSource { template <class P> void AddEvent(NetLogEventType, P params) const { params(); } };
+struct TickClock { base::TimeTicks now{5000}; base::TimeTicks NowTicks() const { return now; } } clock_now;
 
 struct HostResolverManager {
   handles::NetworkHandle target_network_ = handles::kInvalidNetworkHandle;
@@ -259,28 +186,34 @@ struct HostResolverManager {
   base::TimeTicks last_ipv6_probe_time_;
   std::vector<CompletionOnceCallback> ipv6_request_callbacks_;
   TickClock* tick_clock_ = &clock_now;
-  struct WeakPtrFactory {
-    HostResolverManager* self;
-    HostResolverManager* GetWeakPtr() { return self; }
-  } weak_ptr_factory_{this};
+  struct WeakPtrFactory { HostResolverManager* self; HostResolverManager* GetWeakPtr() { return self; } }
+      weak_ptr_factory_{this};
   bool RequestWillUseWiFi(handles::NetworkHandle) const { return false; }
-  int GetPortForGloballyReachableCheck() const { return 443; }
   void FinishIPv6ReachabilityCheck(CompletionOnceCallback, int);
   int StartIPv6ReachabilityCheck(handles::NetworkHandle, const NetLogWithSource&, ClientSocketFactory*, CompletionOnceCallback);
   void SetLastIPv6ProbeResult(bool);
   int StartGloballyReachableCheck(const IPAddress&, handles::NetworkHandle, const NetLogWithSource&, ClientSocketFactory*, CompletionOnceCallback);
   bool FinishGloballyReachableCheck(DatagramClientSocket*, int);
-  void RunFinishGloballyReachableCheck(scoped_refptr<base::RefCountedData<std::unique_ptr<DatagramClientSocket>>>, CompletionOnceCallback, int);
 };
 
 @NAMESPACE@
 @RESOLVER@
 
-void expect(bool holds, const char* failure) {
-  if (!holds) {
-    std::fprintf(stderr, "%s\n", failure);
-    std::exit(1);
+int HostResolverManager::StartGloballyReachableCheck(
+    const IPAddress&, handles::NetworkHandle, const NetLogWithSource&, ClientSocketFactory*,
+    CompletionOnceCallback callback) {
+  ++network.probes;
+  DatagramClientSocket socket;
+  const int rv = FinishGloballyReachableCheck(&socket, network.routed ? OK : ERR_FAILED) ? OK : ERR_FAILED;
+  if (!network.slow) {
+    return rv;
   }
+  network.connecting.push_back([callback, rv](int) mutable { std::move(callback).Run(rv); });
+  return ERR_IO_PENDING;
+}
+
+void expect(bool holds, const char* failure) {
+  if (!holds) { std::fprintf(stderr, "%s\n", failure); std::exit(1); }
 }
 
 int main() {
@@ -302,8 +235,8 @@ int main() {
   later();
   network.source = global;
   expect(check() == OK && manager.last_ipv6_probe_result_, "a global IPv6 source was reported unreachable");
-  const int probes = network.sockets;
-  expect(check() == OK && network.sockets == probes, "a result under a second old was probed again");
+  const int probes = network.probes;
+  expect(check() == OK && network.probes == probes, "a result under a second old was probed again");
 
   later();
   network.routed = false;
@@ -316,15 +249,15 @@ int main() {
   manager.last_ipv6_probe_result_ = true;
   expect(check() == ERR_IO_PENDING && check() == ERR_IO_PENDING && network.connecting.size() == 1,
          "requests did not wait on one probe");
-  network.connecting[0](OK);
+  std::move(network.connecting[0]).Run(OK);
   expect(answered == 2 && !manager.last_ipv6_probe_result_, "waiting requests did not get the probe's answer");
 
   later();
   network.slow = false;
   network.source = global;
   features::kSetIpv6ProbeFalse.enabled = true;
-  const int before = network.sockets;
-  expect(check() == OK && !manager.last_ipv6_probe_result_ && network.sockets == before,
+  const int before = network.probes;
+  expect(check() == OK && !manager.last_ipv6_probe_result_ && network.probes == before,
          "set-ipv6-probe-false did not turn IPv6 off");
 }
 """

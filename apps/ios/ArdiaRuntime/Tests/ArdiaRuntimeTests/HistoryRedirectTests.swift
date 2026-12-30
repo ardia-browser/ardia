@@ -9,18 +9,9 @@ import WebKit
 struct HistoryRedirectTests {
   enum Step: CaseIterable { case back, forward }
 
-  static func until(_ what: String, _ isTrue: () -> Bool) async throws {
-    let deadline = Date.now.addingTimeInterval(10)
-    while Date.now < deadline {
-      if isTrue() { return }
-      try await Task.sleep(for: .milliseconds(2))
-    }
-    try #require(isTrue(), "timed out waiting for \(what)")
-  }
-
   static func open(_ url: URL, in tab: WebTab) async throws {
     tab.load(url)
-    try await until("\(url) to open") { tab.lastCommittedURL == url && !tab.state.isLoading }
+    try await waitForPage("\(url) to open") { tab.lastCommittedURL == url && !tab.state.isLoading }
   }
 
   static func restored(_ site: MovedSite, at middle: URL? = nil, movedTo target: URL, _ steps: (WebTab) async throws -> Void) async throws {
@@ -28,11 +19,14 @@ struct HistoryRedirectTests {
     defer { scratch.remove() }
     let home = middle ?? site.page("/home")
     let session = ClearOnLeavingTests.session(in: scratch.root)
+    let window = try PageWindow()
+    defer { window.close() }
     let first = WebTab(id: "moved", isPrivate: false, url: nil, title: "", session: session)
     first.makeLive()
+    try window.show(first)
     for page in [site.page("/item"), home, site.page("/item2")] { try await open(page, in: first) }
     first.goBack()
-    try await until("the middle page") { first.lastCommittedURL == home && !first.state.isLoading }
+    try await waitForPage("the middle page") { first.lastCommittedURL == home && !first.state.isLoading }
     try #require(first.saveState() != nil)
     first.discard()
     await session.sessions.flushed()
@@ -40,7 +34,8 @@ struct HistoryRedirectTests {
     let tab = WebTab(id: "moved", isPrivate: false, url: home, title: "", session: session)
     tab.makeLive()
     defer { withExtendedLifetime(session) { tab.discard() } }
-    try await until("the restored page") { tab.lastCommittedURL == home && !tab.state.isLoading }
+    try window.show(tab)
+    try await waitForPage("the restored page") { tab.lastCommittedURL == home && !tab.state.isLoading }
     try #require(tab.state.canGoBack && tab.state.canGoForward)
     site.move(to: target)
     try await steps(tab)
@@ -51,9 +46,9 @@ struct HistoryRedirectTests {
     let site = try await MovedSite()
     try await Self.restored(site, movedTo: site.other) { tab in
       step == .back ? tab.goBack() : tab.goForward()
-      try await Self.until("the redirect") { tab.state.url == site.other }
+      try await waitForPage("the redirect") { tab.state.url == site.other }
       site.release()
-      try await Self.until("the other site") { tab.lastCommittedURL == site.other && tab.state.title == "/other" && !tab.state.isLoading }
+      try await waitForPage("the other site") { tab.lastCommittedURL == site.other && tab.state.title == "/other" && !tab.state.isLoading }
       #expect(tab.state.url == site.other)
       #expect(site.asked("/other") == 1)
       let first = site.page("/item"), home = site.page("/home"), last = site.page("/item2")
@@ -67,7 +62,7 @@ struct HistoryRedirectTests {
     let home = fromSite ? site.page("/home") : site.elsewhere("/home")
     try await Self.restored(site, at: home, movedTo: withinSite ? site.page("/once") : site.elsewhere("/once")) { tab in
       tab.goBack()
-      try await Self.until("the page") { tab.lastCommittedURL == site.page("/item") && tab.state.title == "/item" && !tab.state.isLoading }
+      try await waitForPage("the page") { tab.lastCommittedURL == site.page("/item") && tab.state.title == "/item" && !tab.state.isLoading }
       #expect(tab.state.url == site.page("/item"))
       #expect(site.asked("/once") == 1)
       #expect(tab.state.canGoForward)
@@ -79,7 +74,7 @@ struct HistoryRedirectTests {
     let site = try await MovedSite()
     try await Self.restored(site, movedTo: site.page("/coop")) { tab in
       tab.goBack()
-      try await Self.until("the page") { tab.state.title == "/coop" }
+      try await waitForPage("the page") { tab.state.title == "/coop" }
       #expect(site.asked("/coop") == 1)
       #expect(tab.state.canGoForward)
     }
@@ -90,13 +85,12 @@ struct HistoryRedirectTests {
     let site = try await MovedSite()
     try await Self.restored(site, movedTo: site.other) { tab in
       tab.goBack()
-      try await Self.until("the redirect") { tab.state.url == site.other }
+      try await waitForPage("the redirect") { tab.state.url == site.other }
       try await Task.sleep(for: .milliseconds(milliseconds))
       tab.stopLoading()
-      try await Self.until("the load to end") { !tab.state.isLoading && tab.state.url == site.page("/home") }
+      try await waitForPage("the load to end") { !tab.state.isLoading && tab.state.url == site.page("/home") }
       site.release()
-      let deadline = Date.now.addingTimeInterval(1)
-      while Date.now < deadline {
+      for _ in 0..<100 {
         try #require(tab.lastCommittedURL == site.page("/home") && tab.state.url == site.page("/home") && !tab.state.isLoading)
         try await Task.sleep(for: .milliseconds(10))
       }
@@ -105,9 +99,9 @@ struct HistoryRedirectTests {
       site.move(to: nil)
       site.hold("/item")
       tab.load(site.page("/item"))
-      try await Self.until("the next load to show") { tab.state.isLoading && tab.state.url == site.page("/item") }
+      try await waitForPage("the next load to show") { tab.state.isLoading && tab.state.url == site.page("/item") }
       site.release()
-      try await Self.until("the next page") { tab.lastCommittedURL == site.page("/item") && !tab.state.isLoading }
+      try await waitForPage("the next page") { tab.lastCommittedURL == site.page("/item") && !tab.state.isLoading }
       #expect(tab.state.url == site.page("/item"))
     }
   }

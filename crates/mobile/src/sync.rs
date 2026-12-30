@@ -92,14 +92,8 @@ fn checked_reason(reason: &str) -> CoreResult<()> {
 
 fn clear_deleted_spaces(store: &Store, engine: &mut SyncEngine, spaces: &[DeletedSpace]) {
     for space in spaces {
-        let cleared = store.clear_deleted_space(
-            &space.space_id,
-            &space.record,
-            space.fallback.as_deref(),
-            space.unassigned_before,
-            now_ms(),
-        );
-        match cleared {
+        let fallback = space.fallback.as_deref();
+        match store.clear_deleted_space(&space.space_id, &space.record, fallback, now_ms()) {
             Ok(()) => engine.space_cleared(space),
             Err(_) => log(LogLevel::Warn, "sync.deleted_space_kept", None),
         }

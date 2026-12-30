@@ -144,8 +144,8 @@ with their data, and the other computers it knows.
   record has its `h`, every device in `dev:` and `o` is accounted for, no file is downloading, unreadable, refused for its
   clock or missing from a sequence, and another Space is left. Anything else keeps everything. If every Space was deleted,
   the phone keeps the last one it lists.
-- **Tabs and visits without a Space** belong to the phone's default Space. When that one is deleted, they go with it if
-  they are from before the phone accepted the deletion.
+- **Only what is marked with the Space goes.** Tabs and visits without a Space stay on the phone and follow whichever Space is
+  the default, even when the default one is deleted.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
 - **Once.** The phone keeps which deletions it acted on in the same transaction, so a crash repeats it and a tab restored
@@ -158,7 +158,10 @@ with their data, and the other computers it knows.
   its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two
   running copies that also have the same machine id (a cloned virtual machine) look like one until both have changed the
   record. A computer that never comes back, was erased without turning sync off, never updated, was restored from a
-  backup made before its Spaces changed, or left sync before it updated keeps its Spaces on the phones for good.
+  backup made before its Spaces changed, or left sync before it updated keeps its Spaces on the phones for good. Visits
+  made without a Space while the deleted one was the default show in the next default Space. That is on purpose: which
+  Space they belonged to is a guess, because the default can change as files arrive, and a wrong guess would delete history
+  for good (#14677).
 
 ## One visit from another device
 

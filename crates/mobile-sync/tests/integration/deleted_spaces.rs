@@ -175,7 +175,6 @@ fn wanted(deletions: &[(&str, u32)]) -> Vec<DeletedSpace> {
         space_id: WORK.to_owned(),
         record,
         fallback: Some(HOME.to_owned()),
-        unassigned_before: None,
     }]
 }
 

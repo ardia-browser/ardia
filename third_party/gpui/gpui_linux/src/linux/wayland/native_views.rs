@@ -1363,7 +1363,11 @@ impl WaylandNativeViews {
             return false;
         };
         let area = if globals.rounds_subsurfaces && area.is_some() {
-            self.window_area.get().or(area)
+            self.window_shape
+                .get()
+                .map(|shape| shape.square_area)
+                .or_else(|| self.window_area.get())
+                .or(area)
         } else {
             area
         };
@@ -2793,6 +2797,11 @@ mod tests {
 
     #[test]
     fn hidden_pages_and_an_empty_backdrop_unmap_instead_of_parking_outside_the_window() {
+        check_backdrop_geometry(true);
+        check_backdrop_geometry(false);
+    }
+
+    fn check_backdrop_geometry(rounds_subsurfaces: bool) {
         let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
         let connection = Connection::from_socket(client).unwrap();
         let registry_queue = connection.new_event_queue::<RegistryOnly>();
@@ -2816,7 +2825,7 @@ mod tests {
             None,
             Some(BackdropGlobals {
                 compositor,
-                rounds_subsurfaces: true,
+                rounds_subsurfaces,
                 viewporter,
                 single_pixel_buffer: None,
                 shm,
@@ -2827,18 +2836,27 @@ mod tests {
             .attach(id, NonNull::new(page.id().as_ptr().cast()).unwrap())
             .unwrap();
         views.set_scale(1.25);
-        for width in [820, 1024] {
-            views.set_window_area(rect(0, 0, width, 640));
-            let bounds = rect(10, 56, 800, 574);
-            let placement = NativeViewFrame {
-                frame: bounds,
-                visible: bounds,
-                scale: 1.25,
-                radii: gpui::Corners::default(),
-            };
-            views.place_pages(vec![(id, placement, Hsla::default())]);
-            views.place_pages(Vec::new());
-        }
+        let bounds = rect(10, 56, 800, 574);
+        let placement = NativeViewFrame {
+            frame: bounds,
+            visible: bounds,
+            scale: 1.25,
+            radii: gpui::Corners::default(),
+        };
+        let show = || views.place_pages(vec![(id, placement, Hsla::default())]);
+        views.set_window_area(rect(0, 0, 820, 640));
+        show();
+        let area = rect(0, 0, 1024, 640);
+        views.set_window_area(area);
+        show();
+        views.place_pages(Vec::new());
+        views.set_window_shape(Some(WindowShape {
+            area,
+            square_area: rect(5, 5, 1014, 630),
+            radii: gpui::Corners::all(16.),
+        }));
+        show();
+        views.place_pages(Vec::new());
         connection.flush().unwrap();
         let requests = requests_sent(&mut server);
         drop(attachment);
@@ -2880,33 +2898,37 @@ mod tests {
                 "a page mapped again goes back under the window"
             );
         }
-        let &(backdrop_subsurface, backdrop) = created
+        let viewports = sent_to(viewporter_id, 1);
+        let [viewport, backdrop] = viewports[0].as_slice() else {
+            panic!("expected a viewport for the backdrop");
+        };
+        let &(backdrop_subsurface, _) = created
             .iter()
-            .find(|(_, surface)| *surface != page)
+            .find(|(_, surface)| surface == backdrop)
             .expect("a backdrop under the shown page");
-        assert_eq!(
-            sent_to(backdrop_subsurface, 1),
-            [&vec![0, 0], &vec![0, 0]],
-            "a compositor that rounds each surface must round the backdrop at the window origin"
-        );
-        let viewport = sent_to(viewporter_id, 1)
-            .into_iter()
-            .find(|args| args[1] == backdrop)
-            .expect("a viewport for the backdrop")[0];
-        assert_eq!(
-            sent_to(viewport, 2),
-            [&vec![820, 640], &vec![1024, 640]],
-            "the backdrop follows the window even when the page keeps its size"
-        );
-        let buffers: Vec<bool> = sent_to(backdrop, 1)
+        let positions = sent_to(backdrop_subsurface, 1);
+        let destinations = sent_to(*viewport, 2);
+        if rounds_subsurfaces {
+            assert_eq!(positions, [&vec![0, 0], &vec![0, 0], &vec![5, 5]]);
+            assert_eq!(
+                destinations,
+                [&vec![820, 640], &vec![1024, 640], &vec![1014, 630]],
+                "the backdrop follows the window but stays inside its rounded corners"
+            );
+        } else {
+            assert_eq!(positions, [&vec![10, 56], &vec![10, 56]]);
+            assert_eq!(destinations, [&vec![800, 574], &vec![800, 574]]);
+        }
+        let buffers: Vec<bool> = sent_to(*backdrop, 1)
             .iter()
             .map(|args| args[0] != 0)
             .collect();
-        assert_eq!(
-            buffers,
-            [true, false, true, false],
-            "the backdrop drops its pixel while no page shows and takes it back after"
-        );
+        let expected = if rounds_subsurfaces {
+            vec![true, true, false, true, false]
+        } else {
+            vec![true, false, true, false]
+        };
+        assert_eq!(buffers, expected, "the backdrop unmaps with the last page");
     }
 
     #[test]

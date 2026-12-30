@@ -843,6 +843,13 @@ fn releasing_a_split_folder_keeps_distinct_sleeping_pages() {
         for swap in [false, true] {
             for (kept_url, sleeping_url, keep_both) in [
                 (site("one"), site("one"), false),
+                (
+                    "https://one.example/path".into(),
+                    "https://one.example/path/".into(),
+                    false,
+                ),
+                (site("one"), format!("{}#", site("one")), false),
+                (site("one"), format!("{}#section", site("one")), true),
                 (site("one"), site("later"), true),
                 (site("later"), site("one"), true),
                 (site("one"), String::new(), false),

@@ -14,7 +14,7 @@ fn needs_own_key(t: &Tab, kept_url: &str) -> bool {
     owns_page(t)
         || (holder_of_page(Some(t)).is_none()
             && !crate::tabs::is_blank_address(&t.url)
-            && t.url != kept_url)
+            && !same_address(&t.url, kept_url))
 }
 
 fn rank(home: &WindowId, t: &Tab) -> u8 {

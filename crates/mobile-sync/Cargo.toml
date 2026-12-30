@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+omnibox.workspace = true
 sync-core = { workspace = true, features = ["rustcrypto"] }
 sync-merge.workspace = true
 sync-protocol.workspace = true

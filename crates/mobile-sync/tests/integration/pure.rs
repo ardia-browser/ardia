@@ -14,8 +14,8 @@ use mobile_sync::companion::adapters::{day_of, is_web_url};
 use mobile_sync::companion::legacy::from_legacy_url;
 use mobile_sync::companion::logins::{escaped_bytes, fillable_origin};
 use mobile_sync::companion::theme::theme_of;
-use mobile_sync::companion::view::data_owner;
-use serde_json::Value;
+use mobile_sync::companion::view::{ViewProfile, build_view, data_owner};
+use serde_json::{Value, json};
 use sync_merge::Clock;
 use sync_merge::scope::{SyncFile, parse_sync_file};
 use sync_merge::{ScopeState, SyncRecord, assign_positions, canonical, hlc_wall};
@@ -40,6 +40,93 @@ fn scope_of(records: &Value, value: impl Fn(&Value) -> Value) -> ScopeState {
         );
     }
     state
+}
+
+fn phone_profile(title: &str) -> ViewProfile {
+    let url = "https://example.org/";
+    let app = json!({"prof:home": {}, "dev:desktop": {"n": "Desktop"}});
+    let profile = json!({
+        "tabs:desktop": {"tabs": [{"u": url, "t": title}]},
+        "pin:t:page": {"u": url, "ti": title},
+        "h:https://example.org/": {"vt": [1], "t": title}
+    });
+    let scopes = [
+        ("app".into(), scope_of(&app, Value::clone)),
+        ("p:home".into(), scope_of(&profile, Value::clone)),
+    ]
+    .into_iter()
+    .collect();
+    build_view(&scopes, "phone").profiles.remove(0)
+}
+
+fn page_titles(profile: &ViewProfile) -> [&str; 3] {
+    [
+        &profile.device_tabs[0].tabs[0].title,
+        &profile.pinned.tiles[0].tab.title,
+        &profile.history[0].title,
+    ]
+}
+
+#[test]
+fn phone_sync_page_titles_are_single_line_and_keep_direction_marks() {
+    let reported = phone_profile("Phone\u{202e}\u{2028}tab");
+    assert_eq!(page_titles(&reported), ["Phone tab"; 3]);
+    let controls = ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}');
+    for control in controls {
+        for separator in ['\u{2028}', '\u{2029}', '\n', '\r', '\t'] {
+            let profile = phone_profile(&format!("Phone{control}{separator}tab\u{200f}שלום"));
+            assert_eq!(page_titles(&profile), ["Phone tab\u{200f}שלום"; 3]);
+        }
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn phone_sync_page_titles_stay_clean_after_caching(
+        prefix in proptest::prelude::any::<String>(),
+        suffix in proptest::prelude::any::<String>(),
+    ) {
+        let profile = phone_profile(&format!("{prefix}\u{202e}\u{2028}{suffix}"));
+        let encoded = serde_json::to_vec(&profile).unwrap();
+        let restored: ViewProfile = serde_json::from_slice(&encoded).unwrap();
+        proptest::prop_assert_eq!(page_titles(&restored), page_titles(&profile));
+        for title in page_titles(&profile) {
+            let unsafe_text = title.chars().any(|c| {
+                c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            });
+            proptest::prop_assert!(!unsafe_text);
+        }
+    }
+}
+
+#[test]
+fn phone_sync_page_titles_preserve_pin_names_and_folder_membership() {
+    let records = json!({
+        "pin:t:a": {"u": "https://a.test/", "t": "My\u{202e}\npage", "ti": "Original"},
+        "pin:t:b": {"u": "https://b.test/", "t": "", "ti": "Other\u{2029}page"},
+        "tilefold:a": {"f": "folder"},
+        "tilefold:b": {"f": "folder"},
+        "tilefold:n:folder": {"n": "My\u{202e}\nfolder"}
+    });
+    let scope = scope_of(&records, Value::clone);
+    let pinned = mobile_sync::companion::pinned::pinned_area(Some(&scope));
+    assert_eq!(pinned.tiles[0].tab.title, "My folder");
+    let tabs = pinned.tiles[0].folder.as_ref().unwrap();
+    assert_eq!(tabs[0].title, "My page");
+    assert_eq!(tabs[1].title, "Other page");
+    assert_eq!(scope.records["pin:t:a"].v, records["pin:t:a"]);
+}
+
+#[test]
+fn phone_sync_page_titles_from_old_snapshots_are_clean() {
+    let mut profile = phone_profile("Phone tab");
+    let old = "Phone\u{202e}\u{2028}tab";
+    profile.device_tabs[0].tabs[0].title = old.into();
+    profile.pinned.tiles[0].tab.title = old.into();
+    profile.history[0].title = old.into();
+    let encoded = serde_json::to_vec(&profile).unwrap();
+    let restored = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(page_titles(&restored), ["Phone tab"; 3]);
 }
 
 #[test]

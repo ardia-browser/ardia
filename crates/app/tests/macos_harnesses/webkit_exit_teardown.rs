@@ -440,12 +440,14 @@ mod macos {
             check_local_storage(&store, true);
             let id = unsafe { store.identifier() }.unwrap();
             drop(store);
+            page::close_main_pump();
             let count = replies.clone();
             page::prepare_for_exit(move || count.set(count.get() + 1));
             (held, id)
         });
         assert!(page::store_for(PROFILE, false).is_none());
         assert!(page::hold_worker_window(PROFILE).is_none());
+        assert!(pump_until(30, || page::pending_store_replies_for_test() == 1));
         assert_eq!(replies.get(), 0);
         drop(held);
         assert!(pump_until(30, || replies.get() == 1));

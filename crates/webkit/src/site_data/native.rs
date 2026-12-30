@@ -212,7 +212,7 @@ fn all_cookies(
     reply
 }
 
-pub(crate) fn after_each(count: usize, done: impl FnOnce() + 'static) -> Rc<dyn Fn()> {
+fn after_each(count: usize, done: impl FnOnce() + 'static) -> Rc<dyn Fn()> {
     let left = Rc::new(RefCell::new(count));
     let done = Rc::new(RefCell::new(Some(done)));
     if count == 0
@@ -1084,7 +1084,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn store_shutdown_completes_once_after_every_reply_in_any_order() {
+    fn after_each_completes_once_after_every_reply_in_any_order() {
         for stores in 0..=4usize {
             for mut order in 0..(1..=stores).product::<usize>() {
                 let calls = Rc::new(std::cell::Cell::new(0));

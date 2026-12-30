@@ -1,4 +1,11 @@
+use std::rc::Rc;
+
 use super::*;
+use crate::page::store_exit::StoreExit;
+
+thread_local! {
+    static STORE_EXIT: Rc<StoreExit> = Rc::default();
+}
 
 mod removal;
 pub use removal::*;
@@ -395,17 +402,27 @@ pub fn store_for(profile: &str, private: bool) -> Option<Retained<WKWebsiteDataS
     MainThreadMarker::new().map(|mtm| data_store(mtm, profile, private))
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn pending_store_replies_for_test() -> usize {
+    STORE_EXIT.with(|exit| exit.pending())
+}
+
 pub fn prepare_for_exit(ready: impl FnOnce() + 'static) {
-    stop_main_pump();
     if MainThreadMarker::new().is_none() {
+        stop_main_pump();
         ready();
         return;
     }
+    let exit = STORE_EXIT.with(Rc::clone);
+    if !exit.begin(ready) {
+        return;
+    }
+    stop_main_pump();
     crate::site_data::native::close_all();
     crate::downloads::release_resume_hosts();
     drop(PRIVATE.take());
     let stores = STORES.take();
-    let finished = crate::site_data::native::after_each(stores.len(), ready);
+    exit.wait_for(stores.len());
     for store in stores.into_values() {
         let supported: bool = unsafe {
             msg_send![&*store, respondsToSelector: sel!(_setCompletionHandlerForRemovalFromNetworkProcess:)]
@@ -413,8 +430,10 @@ pub fn prepare_for_exit(ready: impl FnOnce() + 'static) {
         if !supported {
             continue;
         }
-        let finished = finished.clone();
+        let finished = exit.clone().reply();
+        let carried = crate::counted::carried();
         let reply = RcBlock::new(move |error: *mut NSError| {
+            let _counting = carried.enter();
             if !error.is_null() {
                 log::warn!("WebKit could not confirm the store closed at quit");
             }

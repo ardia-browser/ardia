@@ -546,27 +546,27 @@ test("a queued save alarm at startup leaves a valid engine untouched", async (t)
   assert.deepEqual(writes, []);
 });
 
-test("a settings read that fails once is read again, so the chosen lists are never replaced by the default ones", async (t) => {
+test("a storage read that fails once is read again, so the chosen lists and the user's own filters are never taken for empty", async (t) => {
   const source = await sources(t);
   if (!source) return;
+  const kept = { selectedFilterLists: CHOSEN, "user-filters": "example.com##.ad" };
   const load = async (failures) => {
     const saved = [];
-    const local = {
-      get: async () => {
-        if (failures-- > 0) throw new Error("IO error");
-        return { selectedFilterLists: CHOSEN };
-      },
-      set: async (bin) => saved.push(bin),
+    const tries = {};
+    const get = async (key) => {
+      tries[key] = (tries[key] ?? 0) + 1;
+      if (tries[key] <= failures) throw new Error("IO error");
+      return { [key]: kept[key] };
     };
+    const webext = { storage: { local: { get } } };
     const µb = { selectedFilterLists: [], autoSelectRegionalFilterLists: () => ["easylist"], saveSelectedFilterLists: (lists) => saved.push(lists) };
-    const webext = { storage: { local } };
     const context = { Object, vAPI: {}, µb, webext, browser: webext, io: { metadata: async () => ({}) }, console: { log() {} } };
-    vm.runInNewContext(shippedFunction(source.vapi, "vAPI.storage = {") + shippedFunction(source.storage, "µb.loadSelectedFilterLists = "), context);
+    const shipped = [[source.vapi, "vAPI.storage = {"], [source.storage, "µb.loadSelectedFilterLists = "], [source.assets, "const readUserAsset = "]];
+    const readUserAsset = vm.runInNewContext(`${shipped.map(([file, from]) => shippedFunction(file, from)).join("")}readUserAsset`, context);
     await µb.loadSelectedFilterLists();
-    return { lists: µb.selectedFilterLists, saved, read: await context.vAPI.storage.get("version") };
+    return { lists: µb.selectedFilterLists, own: (await readUserAsset("user-filters")).content, saved };
   };
   for (const failures of [0, 1]) {
-    assert.deepEqual(plain(await load(failures)), { lists: CHOSEN, saved: [], read: { selectedFilterLists: CHOSEN } });
+    assert.deepEqual(await load(failures), { lists: CHOSEN, own: kept["user-filters"], saved: [] });
   }
-  assert.equal((await load(Infinity)).read, undefined);
 });

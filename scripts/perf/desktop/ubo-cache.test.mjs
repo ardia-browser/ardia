@@ -57,31 +57,41 @@ test("warm template validation enumerates keys without loading the compiled filt
   } })));
 });
 
-test("an engine lost while the storage settles is waited for again, and never accepted from the earlier read", async (t) => {
+test("an engine lost while the storage settles is waited for again, and no read starts or counts after the time limit", async (t) => {
   const whole = { local: UBO_ENGINE_KEYS, indexedDB: UBO_ENGINE_KEYS };
   const lost = { local: [], indexedDB: [] };
-  let left = [];
+  const lateError = /didn't save its compiled engine/;
+  let now = 0;
+  let replies = [];
+  let reads = 0;
+  t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async () => ({ json: async () => [{ url: `chrome-extension://${UBO_ID}/background.html`, webSocketDebuggerUrl: "ws://bench" }] }));
   const { WebSocket } = globalThis;
   t.after(() => { globalThis.WebSocket = WebSocket; });
   globalThis.WebSocket = class {
     constructor() { setImmediate(() => this.onopen()); }
     send() {
-      const value = left.length > 1 ? left.shift() : left[0];
+      const value = replies[reads++ % replies.length];
+      now += 10;
       setImmediate(() => this.onmessage({ data: JSON.stringify({ result: { result: { value } } }) }));
     }
     close() {}
   };
-  const wait = (replies, deadlineMs) => {
-    left = [...replies];
+  const wait = (answers, deadlineMs) => {
+    replies = answers;
+    reads = 0;
     return waitForUboEngine({ port: 1, dataDir: "/nowhere", deadlineMs, quietMs: 0, pollMs: 1 });
   };
-  assert.deepEqual((await wait([whole], 5000)).selfies, whole);
-  const again = await wait([whole, lost, null, { ...whole, indexedDB: [] }, whole], 5000);
-  assert.deepEqual([again.selfies, left.length], [whole, 1]);
-  await wait([whole, null, whole, whole, lost], 5000);
-  assert.equal(left.length, 1);
-  await assert.rejects(wait([whole, lost], 50), /didn't save its compiled engine/);
-  await assert.rejects(wait(Array.from({ length: 1e5 }, (_, i) => (i % 2 ? null : whole)), 50), /didn't save its compiled engine/);
-  await assert.rejects(wait([whole], -1), /didn't save its compiled engine/);
+  assert.deepEqual((await wait([whole], 1000)).selfies, whole);
+  assert.equal(reads, 2);
+  for (const missing of [lost, null, { ...whole, indexedDB: [] }]) {
+    assert.deepEqual((await wait([whole, missing, whole, whole], 1000)).selfies, whole);
+    assert.equal(reads, 4);
+    await assert.rejects(wait([whole, missing], 50), lateError);
+    assert.equal(reads, 6);
+  }
+  await assert.rejects(wait([whole], 15), lateError);
+  assert.equal(reads, 2);
+  await assert.rejects(wait([whole], -1), lateError);
+  assert.equal(reads, 0);
 });

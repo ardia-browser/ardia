@@ -34,6 +34,10 @@ impl ShellBackend for Shell {
     const SHOWN_ON_THIS_SPACE: Option<fn(&mut gpui::Window) -> bool> =
         Some(Self::shown_on_this_space);
 
+    fn new_windows_take_the_keyboard() -> bool {
+        false
+    }
+
     fn install_identity(_: &mut App) {}
 
     fn install_controls(cx: &mut App, mode: ShellMode, coordinator: &Arc<AppCoordinator>) {

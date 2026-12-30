@@ -10,6 +10,7 @@ pub(crate) trait ShellBackend {
     const QUIT_QUESTIONS_ARE_APP_WIDE: bool;
     const SHOWN_ON_THIS_SPACE: Option<fn(&mut Window) -> bool>;
 
+    fn new_windows_take_the_keyboard() -> bool;
     fn install_identity(cx: &mut App);
     fn install_controls(cx: &mut App, mode: ShellMode, coordinator: &Arc<AppCoordinator>);
     fn observe_browser(

@@ -44,6 +44,15 @@ pub fn is_safe_name(name: &str) -> bool {
         && !name.split('/').any(|part| part == "..")
 }
 
+fn has_directory(data: &[u8], eocd: usize) -> bool {
+    let Some((count, offset)) = u16_at(data, eocd + 10).zip(u32_at(data, eocd + 16)) else {
+        return false;
+    };
+    let zip64 = count == 0xFFFF || offset == 0xFFFF_FFFF;
+    let starts_before = (offset as usize) < eocd;
+    zip64 || count > 0 && starts_before && u32_at(data, offset as usize) == Some(0x0201_4B50)
+}
+
 fn local_data_offset(data: &[u8], local: usize) -> Result<usize, String> {
     let damaged = || "Damaged zip entry".to_owned();
     if local.checked_add(30).is_none_or(|end| end > data.len())
@@ -64,14 +73,17 @@ impl<'a> Archive<'a> {
             return Err(not_zip());
         }
         let floor = data.len().saturating_sub(MIN_EOCD + 0xFFFF);
-        let eocd = (floor..=data.len() - MIN_EOCD)
-            .rev()
-            .find(|&i| {
-                data[i..i + 4] == [0x50, 0x4B, 0x05, 0x06]
-                    && u16_at(data, i + 20)
-                        .is_some_and(|len| usize::from(len) == data.len() - i - MIN_EOCD)
-            })
-            .ok_or_else(not_zip)?;
+        let mut tails = (floor..=data.len() - MIN_EOCD).rev().filter(|&i| {
+            data[i..i + 4] == [0x50, 0x4B, 0x05, 0x06]
+                && u16_at(data, i + 20)
+                    .is_some_and(|len| usize::from(len) == data.len() - i - MIN_EOCD)
+        });
+        // A comment can end in bytes that read as an empty zip, so prefer a record with a directory.
+        let last = tails.next().ok_or_else(not_zip)?;
+        let eocd = std::iter::once(last)
+            .chain(tails)
+            .find(|&i| has_directory(data, i))
+            .unwrap_or(last);
         let count = u16_at(data, eocd + 10).ok_or("Damaged zip file")?;
         let dir_offset = u32_at(data, eocd + 16).ok_or("Damaged zip file")?;
         if count == 0xFFFF || dir_offset == 0xFFFF_FFFF {
@@ -434,10 +446,17 @@ mod tests {
         decoy_eocd.extend_from_slice(&[0; 16]);
         decoy_eocd.extend_from_slice(&99u16.to_le_bytes());
 
+        let empty_zip = with_directory(Vec::new(), &[]);
+        assert!(Archive::open(&empty_zip).unwrap().entries.is_empty());
+        let mut ends_in_empty_zip = b"comment ".to_vec();
+        ends_in_empty_zip.extend_from_slice(&empty_zip);
+
         for comment in [
             b"plain archive comment".as_slice(),
             b"prefix PK\x05\x06 suffix".as_slice(),
             decoy_eocd.as_slice(),
+            empty_zip.as_slice(),
+            ends_in_empty_zip.as_slice(),
         ] {
             let data = with_comment(comment);
             let archive = Archive::open(&data).unwrap();

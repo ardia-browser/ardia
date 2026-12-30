@@ -3,6 +3,7 @@ use super::view::{default_profile_id, live_profiles, visible};
 use crate::js;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::fmt::Write;
 use sync_merge::{IndexMap, ScopeState, pull_settled};
 use sync_protocol::spaces::{
     COMPUTER, COMPUTER_SPACES, DELETED, HELD, OTHER_COMPUTERS, SPACES_SCOPE,
@@ -62,20 +63,48 @@ fn is_held(said: &ScopeState, space: &str) -> bool {
         .any(|held| held.contains(&space))
 }
 
-fn deletions(said: &ScopeState) -> BTreeMap<&str, String> {
-    let mut computers: Vec<_> = visible(said, COMPUTER_SPACES).collect();
-    computers.sort_by_key(|(key, _)| *key);
-    let mut deletions: BTreeMap<&str, String> = BTreeMap::new();
-    for (key, record) in computers {
+fn deletions(said: &ScopeState) -> BTreeMap<&str, BTreeMap<&str, i64>> {
+    let mut deletions = BTreeMap::new();
+    for (key, record) in visible(said, COMPUTER_SPACES) {
         let deleted = js::field(record, DELETED).and_then(Value::as_object);
         for (space, at) in deleted.into_iter().flatten() {
-            let record = deletions.entry(space).or_default();
-            for part in [key, "=", &at.to_string(), ";"] {
-                record.push_str(part);
+            if let Some(at) = at.as_i64() {
+                deletions
+                    .entry(space.as_str())
+                    .or_insert_with(BTreeMap::new)
+                    .insert(key.as_str(), at);
             }
         }
     }
     deletions
+}
+
+fn deletion_entry(known: Option<&Value>, reports: &BTreeMap<&str, i64>) -> Value {
+    let mut entry = known
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut seen = match entry.remove("seen") {
+        Some(Value::Object(seen)) => seen,
+        _ => Map::new(),
+    };
+    let mut newer = false;
+    for (&computer, &at) in reports {
+        let last = seen.get(computer).and_then(Value::as_i64);
+        newer |= last.is_some_and(|last| at > last);
+        if last.is_none_or(|last| at > last) {
+            seen.insert(computer.to_owned(), json!(at));
+        }
+    }
+    if entry.contains_key("h") && !newer {
+        entry.insert("seen".into(), Value::Object(seen));
+        return Value::Object(entry);
+    }
+    let mut record = String::new();
+    for (computer, at) in reports {
+        let _ = write!(record, "{computer}={at};");
+    }
+    json!({ "h": record, "seen": seen })
 }
 
 pub(super) fn computers_say_what_they_have(scopes: &IndexMap<String, ScopeState>) -> bool {
@@ -91,12 +120,15 @@ pub(super) fn note_deleted_spaces(scopes: &mut IndexMap<String, ScopeState>) {
     };
     let certain = every_computer_said(app, said);
     let mut next = Map::new();
-    for (space, record) in deletions(said) {
+    for (space, reports) in deletions(said) {
         let known = accepted(app).and_then(|before| before.get(space));
-        let done = known.is_some_and(|known| js::field(known, "done").is_some());
-        if (certain || done) && !is_held(said, space) {
-            let entry = known.cloned().unwrap_or(json!({ "h": record }));
-            next.insert(space.to_owned(), entry);
+        if is_held(said, space) {
+            continue;
+        }
+        if certain {
+            next.insert(space.to_owned(), deletion_entry(known, &reports));
+        } else if let Some(done) = known.filter(|entry| js::field(entry, "done").is_some()) {
+            next.insert(space.to_owned(), done.clone());
         }
     }
     let Some(app) = scopes.get_mut(APP) else {
@@ -138,9 +170,9 @@ pub(super) fn spaces_to_clear(app: Option<&ScopeState>) -> Vec<DeletedSpace> {
 
 pub(super) fn cleared(app: &mut ScopeState, space: &DeletedSpace) {
     if let Some(Value::Object(accepted)) = app.other.get_mut(ACCEPTED)
-        && let Some(entry) = accepted.get_mut(&space.space_id)
-        && js::as_str(js::field(entry, "h")) == Some(space.record.as_str())
+        && let Some(Value::Object(entry)) = accepted.get_mut(&space.space_id)
+        && js::as_str(entry.get("h")) == Some(space.record.as_str())
     {
-        *entry = json!({ "h": space.record, "done": true });
+        entry.insert("done".into(), Value::Bool(true));
     }
 }

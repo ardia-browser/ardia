@@ -16,24 +16,27 @@ impl Store {
         let receipt = format!("{DELETED_SPACE_PREFIX}{space}");
         let revision = {
             let mut data = self.tabs.write();
+            let _commits = self.commits.lock();
+            self.db.writer().flush()?;
             let mut next = data.clone();
             let mut delta = Delta::default();
             next.close_space(space, fallback, now, &mut delta);
             let (space, record) = (space.to_owned(), record.to_owned());
-            let cleared = self.db.write(move |tx| {
+            let archived = self.db.write(move |tx| {
                 if settings::read_meta(tx, &receipt)?.as_ref() == Some(&record) {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 for tab in &delta.put {
                     rows::put_tab(tx, tab)?;
                 }
                 history::delete_space(tx, &space)?;
                 settings::write_meta(tx, &receipt, &record)?;
-                Ok(true)
+                Ok(Some(delta))
             })?;
-            if !cleared {
+            let Some(delta) = archived else {
                 return Ok(());
-            }
+            };
+            self.forget_fetched(&delta);
             *data = next;
             self.revision
                 .fetch_add(1, Ordering::AcqRel)

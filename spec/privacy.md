@@ -84,8 +84,9 @@ document. The Incognito rules below are the same.
 - Android (`apps/android/app/src/main/kotlin/com/ardia/android/ui/Pieces.kt`): the icon the page names, or
   `/favicon.ico` on its host, with no cookies. If an icon redirect says `Cache-Control: no-store`, Android keeps that
   redirect and all later responses in the same fetch out of its disk cache. Incognito icons stay in memory.
-- When a Space is deleted on the last computer that has it, the phone deletes the history it kept for that Space and moves
-  its tabs to Archive. The encrypted sync files, in the sync folder and in the phone's own copy, stay.
+- When the last computer with a Space deletes it and its data, the phone deletes that Space's local history and moves
+  its open tabs to Archive. The phone keeps both until it can account for every computer and another Space remains.
+  The encrypted sync files stay in the sync folder and on the phone. See [Deleted Spaces](../crates/sync/README.md#deleted-spaces).
 - When history is deleted on the phone, by sync or by age, and at each launch, both apps delete the stored icons of sites
   they no longer show: no remaining visit, open regular or archived tab, bookmark, Reading List item, synced pin or tab.
   Android also keeps them for sites with a saved permission (`crates/mobile/src/listed_icons.rs`).

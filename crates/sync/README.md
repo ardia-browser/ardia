@@ -145,9 +145,11 @@ with their data, and the other computers it knows.
   sequence, and another Space is left. Anything else keeps everything.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
-- **Once.** The phone keeps which deletions it acted on in the same transaction, so a crash repeats it and a tab restored
-  from Archive later stays open. Another computer naming the same deletion later changes nothing. Until that is done, the Space's tabs and visits are left out of sync, since those of an
-  unknown Space go to the default one. After that only a computer that has the Space again and says so (one on an older version can't) brings it back.
+- **Once per deletion.** The phone waits for queued writes, then saves the receipt, removes history and archives tabs in
+  one transaction. A retry leaves restored tabs open. A late report from another computer does not repeat the clear.
+  A newer deletion time from the same computer counts even if the phone missed the Space's return (#14678).
+  Until the clear succeeds, sync leaves out the Space's tabs and visits to keep them out of the default Space.
+  The phone lists the Space again when a computer reports that it has it.
 - **Known limits.** A computer that added the Space while offline isn't known until it syncs. Two kinds of computer on an
   older version can't be seen at all: one that turned sync off before any computer had this version, and longer ago than
   its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two

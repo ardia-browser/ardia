@@ -217,9 +217,9 @@ Sync
   `Ardia Sync` still allows the matching older folder (#19413).
 - `movePairing` puts back the `chainSeen` from before the folder check on purpose: a sync that ends during the check
   saw the old folder, not the new one (#15734).
-- Spaces belong to the Mac and are read-only on the phone. Deleting one there clears its history here
-  (`crates/sync/README.md` › Deleted Spaces). Bookmarks are add-only: the phone queues a SaveBookmark
-  outbox item and never edits, moves or deletes.
+- Spaces are read-only on the phone. It clears a deleted Space's history only once every computer is accounted
+  for, none still has the Space and another Space remains (`crates/sync/README.md` › Deleted Spaces).
+  The phone can add bookmarks through the SaveBookmark outbox. It never edits, moves or deletes them.
 - Not in this pass: Google Drive transport and compaction on the phone.
 
 UI

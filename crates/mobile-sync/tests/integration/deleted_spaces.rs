@@ -464,6 +464,30 @@ fn a_space_that_comes_back_is_listed_again_and_can_be_deleted_again() {
 }
 
 #[test]
+fn a_new_deletion_from_the_same_computer_counts_even_if_the_phone_missed_the_restore() {
+    for second in [9, 10, 11] {
+        let mut phone = phone_told_of_the_deletion();
+        let first = phone.cycle().deleted_spaces;
+        phone.companion.space_cleared(&first[0]);
+        phone.receive_all(
+            LAPTOP,
+            1,
+            20,
+            &[current(LAPTOP), said(LAPTOP, &[HOME], Some(20), &[])],
+        );
+        assert_eq!(phone.cycle().deleted_spaces, Vec::new());
+        phone.restart();
+        phone.receive_all(DESK, 2, 30, &[said(DESK, &[HOME], Some(second), &[])]);
+        let expected = if second > 10 {
+            wanted(&[(DESK, second), (LAPTOP, 20)])
+        } else {
+            Vec::new()
+        };
+        assert_eq!(phone.cycle().deleted_spaces, expected);
+    }
+}
+
+#[test]
 fn removing_a_space_from_sync_or_deleting_the_only_one_deletes_nothing() {
     let removed = [
         space(HOME, true),

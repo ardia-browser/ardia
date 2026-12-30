@@ -79,6 +79,7 @@ struct Phone {
     companion: Companion,
     now: i64,
     receipts: SpaceReceipts,
+    fails_to_keep: bool,
 }
 
 impl Phone {
@@ -93,6 +94,7 @@ impl Phone {
             companion: Companion::new(),
             now: START + 1000,
             receipts: SpaceReceipts::new(),
+            fails_to_keep: false,
         };
         let fresh = json!({ "device": PHONE, "fresh": true });
         phone.load(&fresh);
@@ -155,7 +157,8 @@ impl Phone {
         let host = self.host();
         self.companion.set_space_receipts(self.receipts.clone());
         let out = self.companion.cycle(&input, &host, self.now).unwrap();
-        for kept in &out.kept_receipts {
+        let fails = self.fails_to_keep;
+        for kept in out.kept_receipts.iter().filter(|_| !fails) {
             self.keep(kept);
         }
         out
@@ -353,6 +356,7 @@ fn a_space_is_deleted_only_when_a_computer_said_so_and_every_other_one_surely_la
     assert_eq!(accepted, 16);
 }
 
+const RUNS: u64 = 400;
 const LAPTOPS_NAME: usize = 3;
 
 fn orders(of: usize) -> Vec<Vec<usize>> {
@@ -574,8 +578,108 @@ fn a_finished_deletion_is_remembered_when_sync_starts_over() {
             phone.receive_all(returns_on, seq + 1, 50, &[deleted]);
             assert_eq!(phone.clears(), 1, "{start:?} {returns_on}");
             assert_eq!(phone.told_to_clear(), NOTHING);
+            assert!(!phone.told_home_about_work());
         }
     }
+}
+
+#[test]
+fn a_return_written_before_the_clear_but_delivered_after_it_counts() {
+    let both = [HOME, WORK];
+    for laptop_was_known in [true, false] {
+        let mut phone = Phone::new();
+        let first = [
+            space(HOME, true),
+            space(WORK, false),
+            current(DESK),
+            has(DESK, &both),
+        ];
+        phone.receive_all(DESK, 1, 10, &first);
+        let mut seq = 1;
+        if laptop_was_known {
+            let laptop = [current(LAPTOP), has(LAPTOP, &[HOME])];
+            phone.receive_all(LAPTOP, seq, 11, &laptop);
+            seq += 1;
+        }
+        phone.receive_all(DESK, 2, 20, &[said(DESK, &[HOME], Some(20), &[])]);
+        assert_eq!(phone.clears(), 1);
+
+        let late = [current(LAPTOP), has(LAPTOP, &both)];
+        phone.receive_all(LAPTOP, seq, 15, &late);
+        assert_eq!(phone.told_to_clear(), NOTHING);
+        assert!(phone.lists_work());
+        phone.restart();
+        let deleted = said(LAPTOP, &[HOME], Some(30), &[]);
+        phone.receive_all(LAPTOP, seq + 1, 30, &[deleted]);
+        assert_eq!(phone.clears(), 1, "laptop was known: {laptop_was_known}");
+        assert_eq!(phone.told_to_clear(), NOTHING);
+        assert!(!phone.lists_work());
+        assert!(!phone.told_home_about_work());
+    }
+}
+
+#[test]
+fn a_return_the_phone_missed_is_not_one_when_sync_starts_over() {
+    let mut phone = phone_told_of_the_deletion();
+    assert_eq!(phone.clears(), 1);
+    let returned = [current(TOWER), has(TOWER, &[HOME, WORK])];
+    let deleted = [said(TOWER, &[HOME], Some(40), &[])];
+    phone.receive_all(TOWER, 1, 30, &returned);
+    phone.receive_all(TOWER, 2, 40, &deleted);
+    assert_eq!(phone.told_to_clear(), NOTHING);
+
+    let mut again = phone_told_of_the_deletion();
+    again.receipts = phone.receipts;
+    again.receive_all(TOWER, 1, 30, &returned);
+    assert_eq!(again.told_to_clear(), NOTHING);
+    assert!(!again.lists_work());
+    again.receive_all(TOWER, 2, 40, &deleted);
+    assert_eq!(again.told_to_clear(), NOTHING);
+    assert!(!again.lists_work());
+    assert!(!again.told_home_about_work());
+}
+
+#[test]
+fn a_space_that_left_again_without_a_deletion_keeps_its_history() {
+    let mut phone = phone_told_of_the_deletion();
+    assert_eq!(phone.clears(), 1);
+    phone.receive_all(
+        LAPTOP,
+        1,
+        20,
+        &[current(LAPTOP), has(LAPTOP, &[HOME, WORK])],
+    );
+    assert_eq!(phone.told_to_clear(), NOTHING);
+    phone.receive_all(LAPTOP, 2, 30, &[has(LAPTOP, &[HOME])]);
+    phone.receive_all(
+        TOWER,
+        1,
+        31,
+        &[current(TOWER), said(TOWER, &[HOME], Some(10), &[])],
+    );
+    assert_eq!(phone.told_to_clear(), NOTHING);
+    assert!(phone.lists_work());
+}
+
+#[test]
+fn an_unreadable_receipt_never_clears_or_leaks_the_space() {
+    let mut phone = phone_told_of_the_deletion();
+    let receipt = format!("spaces:{DESK}=10;");
+    phone.receipts.insert(WORK.to_owned(), receipt);
+    assert_eq!(phone.told_to_clear(), NOTHING);
+    assert!(!phone.lists_work());
+    phone.receive_all(
+        LAPTOP,
+        1,
+        20,
+        &[current(LAPTOP), has(LAPTOP, &[HOME, WORK])],
+    );
+    assert_eq!(phone.told_to_clear(), NOTHING);
+    assert!(phone.lists_work());
+    phone.receive_all(LAPTOP, 2, 30, &[said(LAPTOP, &[HOME], Some(30), &[])]);
+    assert_eq!(phone.told_to_clear(), NOTHING);
+    assert!(!phone.lists_work());
+    assert!(!phone.told_home_about_work());
 }
 
 #[test]
@@ -598,6 +702,7 @@ fn an_old_file_read_first_when_sync_starts_over_is_not_a_return() {
     phone.receipts = receipts;
     phone.receive_all(DESK, 1, 10, &first);
     assert_eq!(phone.told_to_clear(), NOTHING);
+    assert!(!phone.lists_work());
     phone.receive_all(DESK, 2, 20, &deleted);
     phone.receive_all(
         LAPTOP,
@@ -670,4 +775,94 @@ fn removing_a_space_from_sync_or_deleting_the_only_one_deletes_nothing() {
         assert_eq!(phone.told_to_clear(), NOTHING);
         assert_eq!(phone.lists_work(), listed);
     }
+}
+
+#[test]
+fn no_history_clears_a_space_twice_or_publishes_it_elsewhere() {
+    const JOINING: Option<u32> = Some(1);
+    const IDS: [&str; 4] = [DESK, LAPTOP, TOWER, "movedaaaaaaaaaaaaaaaaaaaaa"];
+    let (mut clears, mut again) = (0, 0);
+    for seed in 0..RUNS {
+        let mut state = seed * 2 + 1;
+        let mut pick = |of: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            usize::try_from((state >> 33) % of as u64).unwrap()
+        };
+        let mut versions: [Vec<Option<u32>>; 4] = [vec![None], vec![], vec![], vec![]];
+        let mut files = vec![(0, 1, 10, None)];
+        for tick in 11..18 {
+            let id = pick(4);
+            let said = |of: &[Option<u32>]| of.iter().rfind(|said| **said != JOINING).copied();
+            let version = match said(&versions[id]) {
+                _ if pick(6) == 0 => JOINING,
+                None if id == 3 => said(&versions[pick(3)]).unwrap_or(None),
+                None => [None, Some(0)][pick(2)],
+                Some(None) => Some(tick),
+                Some(Some(_)) => None,
+            };
+            versions[id].push(version);
+            files.push((id, versions[id].len(), tick, version));
+        }
+        let mut phone = Phone::new();
+        let mut waiting = files.clone();
+        let mut cleared_at: Option<[usize; 4]> = None;
+        let (mut arrived, mut known) = ([0; 4], [0; 4]);
+        for _ in 0..30 {
+            if pick(12) == 0 {
+                let receipts = phone.receipts;
+                phone = Phone::new();
+                phone.receipts = receipts;
+                waiting.clone_from(&files);
+                arrived = [0; 4];
+            }
+            for _ in 0..=pick(3) {
+                if waiting.is_empty() {
+                    break;
+                }
+                let next = if pick(3) == 0 { pick(waiting.len()) } else { 0 };
+                let (id, seq, tick, version) = waiting.remove(next);
+                let name = IDS[id];
+                let record = match version {
+                    None => has(name, &[HOME, WORK]),
+                    JOINING => (format!("spaces:{name}"), json!({ "g": {}, "o": [] })),
+                    Some(0) => has(name, &[HOME]),
+                    Some(at) => said(name, &[HOME], Some(at), &[]),
+                };
+                let mut values = vec![current(name), record];
+                if files[0].0 == id && seq == 1 {
+                    values.extend([space(HOME, true), space(WORK, false)]);
+                }
+                phone.receive_all(name, seq, tick as usize, &values);
+                arrived[id] = arrived[id].max(seq);
+            }
+            phone.fails_to_keep = pick(6) == 0;
+            let clears_now = phone.clears() == 1;
+            if clears_now {
+                let before = cleared_at.unwrap_or([0; 4]);
+                let returned = (0..4).any(|id| {
+                    let since = versions[id]
+                        .get(before[id]..arrived[id])
+                        .unwrap_or_default();
+                    since.contains(&None)
+                });
+                assert!(returned, "seed {seed}: {files:?} {before:?} {arrived:?}");
+                let holds = (0..4).any(|id| {
+                    let newest = known[id].max(arrived[id]);
+                    let mut said = versions[id][..newest].iter().rev();
+                    said.find(|said| **said != JOINING) == Some(&None)
+                });
+                assert!(!holds, "seed {seed}: {files:?} {known:?} {arrived:?}");
+                clears += 1;
+                again += usize::from(cleared_at.is_some());
+                cleared_at = Some([0, 1, 2, 3].map(|id| before[id].max(arrived[id])));
+            }
+            if clears_now || cleared_at.is_some() && !phone.fails_to_keep {
+                known = [0, 1, 2, 3].map(|id| known[id].max(arrived[id]));
+            }
+            assert!(!phone.told_home_about_work(), "seed {seed}: {files:?}");
+        }
+    }
+    assert!(again > 0 && clears > again, "{clears} {again}");
 }

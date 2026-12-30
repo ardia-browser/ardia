@@ -6,7 +6,7 @@ use crate::companion::adapters::{
 };
 use crate::companion::logins::LOGIN_SAVE_LIFETIME_MS;
 use crate::companion::spaces::{
-    Deletions, SpaceReceipts, computers_say_what_they_have, is_held_back, note_deleted_spaces,
+    Deletions, SpaceReceipts, computers_say_what_they_have, is_deleted, note_deleted_spaces,
 };
 use crate::companion::state::{CompanionState, Num};
 use crate::companion::view::{data_owner, default_profile_id, live_profiles};
@@ -251,9 +251,13 @@ pub(super) fn scopes_run(
         .keys()
         .map(|id| (id.clone(), data_owner(app, id)))
         .collect();
+    let is_hidden = |space: &Option<String>| {
+        let space = app.zip(space.as_ref());
+        space.is_some_and(|(app, space)| is_deleted(app, space))
+    };
     let mut tabs_of: IndexMap<String, Vec<LocalTab>> = IndexMap::new();
     for t in input.tabs.iter().flatten() {
-        if is_held_back(app, t.p.as_ref()) {
+        if is_hidden(&t.p) {
             continue;
         }
         if let Some(p) = profile_of(&profiles, fallback.as_ref(), t.p.as_ref()) {
@@ -264,7 +268,7 @@ pub(super) fn scopes_run(
     {
         let mut w = work.lock();
         for v in input.visits.iter().flatten() {
-            if is_held_back(app, v.p.as_ref()) {
+            if is_hidden(&v.p) {
                 continue;
             }
             let Some(p) = profile_of(&profiles, fallback.as_ref(), v.p.as_ref()) else {

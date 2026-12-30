@@ -757,6 +757,7 @@ impl Tx<'_> {
             .get(&group)
             .cloned()
             .ok_or_else(|| ActionError::NoGroup(group.to_string()))?;
+        let mut joining_ids = HashSet::new();
         let joining: Vec<TabId> = tabs
             .into_iter()
             .filter(|t| {
@@ -767,6 +768,7 @@ impl Tx<'_> {
                             && tab.pin.is_none()
                     })
                     && !g.tab_ids.contains(t)
+                    && joining_ids.insert(t.clone())
             })
             .collect();
         if joining.is_empty() {
@@ -775,7 +777,7 @@ impl Tx<'_> {
         if g.pinned {
             self.home_pinned_members(&joining);
         }
-        let mut next = groups::leave_groups(&self.s.groups, &joining.iter().cloned().collect());
+        let mut next = groups::leave_groups(&self.s.groups, &joining_ids);
         let Some(target) = next.get_mut(&group) else {
             return Err(ActionError::NoGroup(group.to_string()));
         };

@@ -3124,7 +3124,7 @@ fn menu_keys_for_a_window_on_another_space_show_it_before_they_act() {
     );
     assert_eq!(tabs(), open - 1);
 
-    let mut unseen = shown.clone();
+    let mut unseen = shown;
     unseen.geometry.flags = unseen
         .geometry
         .flags

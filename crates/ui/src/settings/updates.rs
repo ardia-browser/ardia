@@ -160,7 +160,7 @@ fn activity<'a>(state: &UpdaterState, pending: Option<&'a PendingUpdate>) -> Act
                 Some(SwitchPhase::Downloading | SwitchPhase::Installing) => {
                     Activity::SwitchUpdating
                 }
-                Some(SwitchPhase::Ready) => Activity::SwitchReady,
+                Some(SwitchPhase::Ready) if !installing(state, pending) => Activity::SwitchReady,
                 _ => match pending {
                     Some(update) if installing(state, pending) => {
                         Activity::Installing(&update.version)
@@ -844,6 +844,7 @@ mod tests {
             Some(SwitchPhase::UpToDate),
             Some(SwitchPhase::NewerThanLatest),
             Some(SwitchPhase::Failed),
+            Some(SwitchPhase::Ready),
         ];
         let (available, downloaded) = (waiting_update(false), waiting_update(true));
         for phase in phases {
@@ -872,6 +873,12 @@ mod tests {
                     );
                     let (title, installs, expected) = if install == UpdaterInstall::UnderWay {
                         ("Updating…", false, "Installing Ardia 0.4.0…")
+                    } else if phase == Some(SwitchPhase::Ready) {
+                        (
+                            "Restart to Update",
+                            true,
+                            "Ardia 0.3.9 is ready. Restart to finish updating.",
+                        )
                     } else if !can_check && session_in_progress {
                         let line = if pending.downloaded {
                             "Ardia 0.4.0 is ready. Restart to finish updating."

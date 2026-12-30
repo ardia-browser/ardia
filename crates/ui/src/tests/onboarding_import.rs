@@ -334,6 +334,7 @@ fn an_engine_taken_from_an_import_leaves_the_first_one_on_offer(cx: &mut TestApp
             keyword: "wiki".into(),
             url: "https://wiki.example/?q=%s".into(),
         },
+        profile: state::ProfileId::default_profile(),
     });
     host.set_import_progress(Some(progress));
     finish(cx, &host, StageState::Done);

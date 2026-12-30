@@ -1,6 +1,7 @@
 use state::omnibox::engines::all_engines;
 use state::omnibox::site_search::same_shortcut;
 use state::settings::{Settings, SettingsPatch};
+use state::{BrowserState, ProfileId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineChoice {
@@ -18,6 +19,7 @@ pub struct EngineNotice {
     pub offered: bool,
     pub failure: Option<String>,
     pub choice: EngineChoice,
+    pub profile: ProfileId,
 }
 
 #[derive(Clone, Debug)]
@@ -27,30 +29,27 @@ pub struct OfferedEngine {
     pub renamed: bool,
 }
 
-pub fn offered_engine(settings: &Settings, choice: &EngineChoice) -> Result<OfferedEngine, String> {
-    if settings
-        .extension_search_engines
-        .iter()
-        .any(|e| e.is_default)
-    {
+pub fn offered_engine(
+    state: &BrowserState,
+    profile: &ProfileId,
+    choice: &EngineChoice,
+) -> Result<OfferedEngine, String> {
+    if state.controlling_search_extension(profile).is_some() {
         return Err("An extension controls search.".into());
     }
     match choice {
-        EngineChoice::Known(id) => all_engines(
-            &settings.custom_search_engines,
-            &settings.extension_search_engines,
-            &settings.custom_search_url,
-        )
-        .iter()
-        .any(|e| &e.id == id)
-        .then(|| OfferedEngine {
-            id: id.clone(),
-            added: None,
-            renamed: false,
-        })
-        .ok_or_else(|| "This search engine is no longer available.".to_owned()),
+        EngineChoice::Known(id) => state
+            .search_engines(profile)
+            .iter()
+            .any(|e| &e.id == id)
+            .then(|| OfferedEngine {
+                id: id.clone(),
+                added: None,
+                renamed: false,
+            })
+            .ok_or_else(|| "This search engine is no longer available.".to_owned()),
         EngineChoice::Custom { name, keyword, url } => {
-            offered_custom_engine(settings, name, keyword, url)
+            offered_custom_engine(&state.settings, name, keyword, url)
         }
     }
 }

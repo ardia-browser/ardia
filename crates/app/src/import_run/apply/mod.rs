@@ -110,7 +110,7 @@ impl AppCoordinator {
         let _ = self.take_lost_tabs(&plan);
         let _ = self.take_made_tabs(&plan);
         let mut batch = ImportBatch::default();
-        let mut engines: Vec<(bool, Option<ImportedSearchEngine>)> = Vec::new();
+        let mut engines: Vec<(bool, Option<ImportedSearchEngine>, ProfileId)> = Vec::new();
         let mut destinations = 0usize;
         let mut notes: Vec<String> = Vec::new();
         let mut arc_homes: std::collections::HashMap<String, ProfileId> =
@@ -147,12 +147,6 @@ impl AppCoordinator {
             }
             arc_cached += profile.arc_cached_icons;
             telemetry::counts::add("import_secrets_left", profile.secrets_left as u64);
-            if plan.file.is_none()
-                && definition(&plan.source_id).is_some_and(|d| d.is_chromium_based())
-                && !profile.dia.extra
-            {
-                engines.push((profile.default_profile, profile.search_engine.take()));
-            }
             let favicons = std::mem::take(&mut profile.favicons);
             let mut destination = None;
             let mut space_favorites: Option<Vec<Vec<ImportedTab>>> = None;
@@ -292,6 +286,16 @@ impl AppCoordinator {
                     made
                 }
             };
+            if plan.file.is_none()
+                && definition(&plan.source_id).is_some_and(|d| d.is_chromium_based())
+                && !profile.dia.extra
+            {
+                engines.push((
+                    profile.default_profile,
+                    profile.search_engine.take(),
+                    destination.clone().unwrap_or_else(|| target.clone()),
+                ));
+            }
             let Some(destination) = destination else {
                 let problem = format!("{}: the profile isn't open", profile.name);
                 for key in ["bookmarks", "history", "passwords", "cookies"] {

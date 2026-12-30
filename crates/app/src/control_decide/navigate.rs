@@ -1,8 +1,22 @@
-use state::TabId;
 use state::actions::Action;
+use state::tabs::Tab;
+use state::{BrowserState, ProfileId, TabId};
 
 use super::{Gated, Opening, OpeningAsk, passing_gate};
 use crate::coordinator::AppCoordinator;
+
+fn navigated_profile<'a>(state: &'a BrowserState, tab: &'a Tab) -> &'a ProfileId {
+    let shown = state
+        .windows
+        .get(&tab.window_id)
+        .and_then(|w| w.active_tab())
+        == Some(&tab.id);
+    if shown {
+        return &tab.profile_id;
+    }
+
+    state::pin_share::holder_of(state, &tab.id).map_or(&tab.profile_id, |holder| &holder.profile_id)
+}
 
 impl AppCoordinator {
     pub(super) fn gate_navigate(&self, tab: TabId, input: String) -> Gated {
@@ -12,7 +26,9 @@ impl AppCoordinator {
         };
         let url = state::omnibox::url::resolve_input(
             &input,
-            &state.default_search_engine(&listed.profile_id).url,
+            &state
+                .default_search_engine(navigated_profile(&state, listed))
+                .url,
         );
         let asked = url.clone();
         let ask = OpeningAsk {
@@ -33,7 +49,7 @@ impl AppCoordinator {
                 Some(Opening::Cancel) => return,
                 Some(Opening::Url(target)) => (target, true),
                 None => {
-                    let engine = state.default_search_engine(&listed.profile_id);
+                    let engine = state.default_search_engine(navigated_profile(&state, listed));
                     let url = state::omnibox::url::resolve_input(&later_input, &engine.url);
                     (later_input, url == asked)
                 }

@@ -4,6 +4,7 @@ use std::sync::{Arc, Weak};
 
 use parking_lot::Mutex;
 use serde_json::Value;
+use state::ProfileId;
 use theme::theme_file::{self, ThemeRoles};
 use ui::host_data::HostTopics;
 
@@ -514,20 +515,26 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
         }
     });
     let reader: Weak<AppCoordinator> = Arc::downgrade(coordinator);
-    let last_read_settings: Mutex<Option<Option<Value>>> = Mutex::new(None);
+    let last_read_settings: Mutex<Option<(Option<Value>, ProfileId)>> = Mutex::new(None);
     theme.on_settings(move |doc| {
         let Some(c) = reader.upgrade() else {
             return Vec::new();
         };
         let state = c.store().snapshot();
-        let read = crate::config_settings::read(doc, &state.settings, &state.profile_order);
         let file_settings = doc.get("settings").cloned();
-        let file_changed = {
+        let (file_changed, profile) = {
             let mut last = last_read_settings.lock();
-            let changed = last.as_ref() != Some(&file_settings);
-            *last = Some(file_settings);
-            changed
+            let changed = last.as_ref().is_none_or(|(read, _)| *read != file_settings);
+            let profile = last
+                .take()
+                .map(|(_, profile)| profile)
+                .filter(|profile| !changed && state.profiles.contains_key(profile))
+                .unwrap_or_else(|| state.last_active_profile());
+            *last = Some((file_settings, profile.clone()));
+            (changed, profile)
         };
+        let settings = state.settings_in(&profile);
+        let read = crate::config_settings::read(doc, &settings, &state.profile_order);
         let differs = !crate::config_settings::changed(&read.values, &state.settings).is_empty();
         if differs && !file_changed {
             let values = read.values.clone();

@@ -804,6 +804,7 @@ fn closing_a_shared_folder_tab_or_group_from_the_ardia_command_is_refused() {
 
 mod app_link_openings;
 mod home_openings;
+mod shared_top_app_search;
 
 #[test]
 fn a_blank_first_commit_keeps_a_link_tab_waiting_for_its_address() {

@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) struct EngineAdoption {
     pub(super) source: String,
-    pub(super) engines: Vec<(bool, Option<ImportedSearchEngine>)>,
+    pub(super) engines: Vec<(bool, Option<ImportedSearchEngine>, ProfileId)>,
     pub(super) first_setup: bool,
 }
 
@@ -17,15 +17,11 @@ impl AppCoordinator {
             engines,
             first_setup,
         } = adoption;
-        if engines.is_empty() {
-            return None;
-        }
-        let engine = engines
+        let (_, engine, profile) = engines
             .iter()
-            .find(|(default, _)| *default)
-            .or_else(|| engines.first())
-            .and_then(|(_, engine)| engine.clone());
-        let (outcome, notice, changed) = self.adopt_engine(engine, first_setup);
+            .find(|(default, ..)| *default)
+            .or_else(|| engines.first())?;
+        let (outcome, notice, changed) = self.adopt_engine(engine.clone(), profile, first_setup);
         let mut props = serde_json::Map::new();
         props.insert("source".into(), json!(source));
         props.insert("outcome".into(), json!(outcome));
@@ -46,20 +42,17 @@ impl AppCoordinator {
     fn adopt_engine(
         &self,
         engine: Option<ImportedSearchEngine>,
+        profile: &ProfileId,
         first_setup: bool,
     ) -> (&'static str, Option<ui::host_data::EngineNotice>, bool) {
-        use state::omnibox::engines::{all_engines, built_in_engines, engine_by_id};
+        use state::omnibox::engines::{built_in_engines, engine_by_id};
         use ui::host_data::{EngineChoice, EngineNotice};
         let Some(engine) = engine else {
             return ("source_default", None, false);
         };
         let state = self.store.snapshot();
         let settings = &state.settings;
-        let listed = all_engines(
-            &settings.custom_search_engines,
-            &settings.extension_search_engines,
-            &settings.custom_search_url,
-        );
+        let listed = state.search_engines(profile);
         let Some(found) =
             crate::import_readers::chromium_search_engine::match_engine(&engine, &listed)
         else {
@@ -69,11 +62,7 @@ impl AppCoordinator {
             EngineMatch::Known(id) if built_in_engines().iter().any(|e| &e.id == id) => "built_in",
             _ => "custom",
         };
-        if settings
-            .extension_search_engines
-            .iter()
-            .any(|e| e.is_default)
-        {
+        if state.controlling_search_extension(profile).is_some() {
             return (outcome, None, false);
         }
         let same = matches!(&found, EngineMatch::Known(id) if *id == settings.search_engine);
@@ -109,6 +98,7 @@ impl AppCoordinator {
                 offered: true,
                 failure: None,
                 choice,
+                profile: profile.clone(),
             });
             return (outcome, notice, false);
         }
@@ -116,21 +106,13 @@ impl AppCoordinator {
             return ("unusable", None, false);
         };
         self.infer_search_engine(&id);
-        let now = self.store.snapshot();
-        let name = engine_by_id(
-            &all_engines(
-                &now.settings.custom_search_engines,
-                &now.settings.extension_search_engines,
-                &now.settings.custom_search_url,
-            ),
-            &id,
-        )
-        .name;
+        let name = engine_by_id(&self.store.snapshot().search_engines(profile), &id).name;
         let notice = (!same).then_some(EngineNotice {
             name,
             offered: false,
             failure: None,
             choice: EngineChoice::Known(id),
+            profile: profile.clone(),
         });
         (outcome, notice, !same)
     }

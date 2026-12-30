@@ -749,9 +749,9 @@ impl ImportWindowView {
         let Some(notice) = progress.search_engine.as_mut().filter(|n| n.offered) else {
             return;
         };
-        let settings = self.host.store().snapshot().settings.clone();
+        let state = self.host.store().snapshot();
         notice.offered = false;
-        let offered = match offered_engine(&settings, &notice.choice) {
+        let offered = match offered_engine(&state, &notice.profile, &notice.choice) {
             Ok(offered) => offered,
             Err(reason) => {
                 notice.failure = Some(reason);
@@ -770,7 +770,7 @@ impl ImportWindowView {
             .collect();
         let id = offered.id;
         let renamed = offered.renamed;
-        if settings.search_engine == id {
+        if state.settings.search_engine == id {
             return;
         }
         actions.push(state::Action::UpdateSettings {
@@ -2019,6 +2019,7 @@ mod tests {
             offered: false,
             failure: None,
             choice: crate::host_data::EngineChoice::Known("duckduckgo".into()),
+            profile: ProfileId::default_profile(),
         });
         assert_eq!(
             engine_line(&progress).as_deref(),
@@ -2059,10 +2060,18 @@ mod tests {
         settings
     }
 
+    fn state_with(settings: state::settings::Settings) -> BrowserState {
+        use state::persistence::session::{LoadOptions, SessionData};
+        let mut session = SessionData::fresh(LoadOptions::default());
+        session.settings = settings;
+        BrowserState::from_session(session, 0)
+    }
+
     fn take_offer(name: &str, keyword: &str, url: &str) -> Option<(OfferedEngine, String)> {
         let mut settings = settings_with_taken_shortcuts();
         let offered = offered_engine(
-            &settings,
+            &state_with(settings.clone()),
+            &ProfileId::default_profile(),
             &crate::host_data::EngineChoice::Custom {
                 name: name.into(),
                 keyword: keyword.into(),
@@ -2103,19 +2112,29 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_taking_over_search_blocks_an_existing_offer() {
+    fn an_extension_taking_over_search_blocks_an_existing_offer_in_its_own_profile() {
+        let work = ProfileId::new("work");
         let settings = state::settings::Settings::from_value(Some(&serde_json::json!({
             "extensionSearchEngines": [{
-                "profile": "p", "extensionId": "ext", "extensionName": "Search",
+                "profile": "work", "extensionId": "ext", "extensionName": "Search",
                 "name": "Search", "keyword": "s", "url": "https://search.example/?q=%s",
                 "isDefault": true
             }]
         })));
+        let state = state_with(settings);
         let choice = crate::host_data::EngineChoice::Known("duckduckgo".into());
         assert_eq!(
-            offered_engine(&settings, &choice).unwrap_err(),
+            offered_engine(&state, &work, &choice).unwrap_err(),
             "An extension controls search."
         );
+        assert_eq!(
+            offered_engine(&state, &ProfileId::default_profile(), &choice)
+                .unwrap()
+                .id,
+            "duckduckgo"
+        );
+        let theirs = crate::host_data::EngineChoice::Known("extension:ext".into());
+        assert!(offered_engine(&state, &ProfileId::default_profile(), &theirs).is_err());
     }
 
     #[test]

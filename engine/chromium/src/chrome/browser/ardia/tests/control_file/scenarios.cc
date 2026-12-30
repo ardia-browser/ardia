@@ -150,10 +150,12 @@ void TestAnotherUsersFolderIsRefused() {
 }
 
 void TestAMissingFolderIsRefused() {
-  const ardia::ControlFileError missing = ardia::WriteControlFile(
-      base::FilePath("/nonexistent/ArdiaControl.json"), "token", kLive);
+  const Folder folder;
+  const base::FilePath absent = folder.File("missing");
+  const ardia::ControlFileError missing =
+      ardia::WriteControlFile(absent.Append(kName), "token", kLive);
   CHECK(missing.message ==
-        "Couldn't open /nonexistent: no such file or directory");
+        "Couldn't open " + absent.value() + ": no such file or directory");
   CHECK(missing.step == "openFolder");
   CHECK(missing.system_error == ENOENT);
   CHECK(ardia::WriteControlFile(base::FilePath(), "token", kLive).step ==

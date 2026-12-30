@@ -213,19 +213,21 @@ SCENARIOS = r"""#include <windows.h>
 
 namespace {
 
-template <typename Result>
-std::string Message(const Result& result) {
-  if constexpr (requires { result.message; }) {
-    return result.message;
-  } else {
-    return result;
-  }
-}
-
 void Check(bool passed, const std::string& what) {
   if (!passed) {
     std::cerr << "FAILED: " << what << " (error " << GetLastError() << ")\n";
     ExitProcess(1);
+  }
+}
+
+template <typename Result>
+std::string Message(const Result& result, const std::string& step, bool system_error) {
+  if constexpr (requires { result.message; }) {
+    Check(result.step == step, "unexpected publication step for " + result.message);
+    Check((result.system_error != 0) == system_error, "unexpected system error for " + result.message);
+    return result.message;
+  } else {
+    return result;
   }
 }
 
@@ -316,9 +318,9 @@ void OldHandlesDoNotOutliveTheAccessList(const std::wstring& folder, const std::
 }
 #endif
 
-std::string Refusal(const std::wstring& data) {
+std::string Refusal(const std::wstring& data, const std::string& step = {}, bool system_error = false) {
   ardia::SetLiveGeneration(1);
-  return Message(ardia::WriteControlFile(base::FilePath(data + L"\\ArdiaControl.json"), "{}", 1));
+  return Message(ardia::WriteControlFile(base::FilePath(data + L"\\ArdiaControl.json"), "{}", 1), step, system_error);
 }
 
 void Publish(const std::wstring& data) {
@@ -350,10 +352,15 @@ int main() {
   Check(Access(profile).find(L";;;WD)") == std::wstring::npos, "nobody else can write to what was already in it");
   Publish(data);
 
+  const std::wstring blocked = data + L"\\blocked";
+  Check(CreateDirectoryW(blocked.c_str(), nullptr), "make a private folder");
+  Check(CreateDirectoryW((blocked + L"\\ArdiaControl.json").c_str(), nullptr), "block the rename with a directory");
+  Check(!Refusal(blocked, "rename", true).empty(), "a refused rename reports its system error");
+
   const std::wstring held = std::wstring(here) + L"\\everyone may change permissions";
   Check(CreateDirectoryW(held.c_str(), nullptr), "make a held data folder");
   Give(held, L"D:P" + trusted + L"(A;OICI;FA;;;WD)");
-  Check(!Refusal(held).empty(), "a folder another account could take back is refused");
+  Check(!Refusal(held, "accessList").empty(), "a folder another account could take back is refused");
   Check(Access(held).find(L";;;WD)") != std::wstring::npos, "and its access list is left alone");
 #ifdef _MSC_VER
   OldHandlesDoNotOutliveTheAccessList(std::wstring(here) + L"\\held open", me);

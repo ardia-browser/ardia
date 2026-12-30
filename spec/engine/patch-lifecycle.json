@@ -48,6 +48,7 @@
     "chromium-drag-start-event-id.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Ties a drag to its press for the drag gate"},
     "chromium-embedder-discard-veto.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "The app can keep a page loaded"},
     "chromium-enterprise-context-info.patch": {"class": "upstream-candidate", "upstream": "helium", "why": "getContextInfo is empty without cloud content analysis"},
+    "chromium-escape-closing-page-ui-is-used.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "An Escape that closes a page's dialog is reported as unused, so the browser acts on it too"},
     "chromium-extension-app-windows.patch": {"class": "permanent-core", "area": "extensions", "why": "Extensions see Ardia's windows, not one per tab"},
     "chromium-extension-install-prompt-hook.patch": {"class": "permanent-core", "area": "extensions", "why": "Install prompt in Ardia's UI"},
     "chromium-extension-installed-bubble.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Anchors Chrome's install bubble in a hosted BrowserView", "gate": "The Linux and Windows hosts show the install event themselves"},

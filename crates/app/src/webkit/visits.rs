@@ -8,16 +8,35 @@ impl AppCoordinator {
         if nav.url != nav.committed_url {
             return;
         }
-        if let Some((profile, at)) = self.record_visit(tab, &nav.title, Some(&nav.url), None)
-            && let (Some(engine), Some(dir)) = (self.engine(), self.service_profile_dir(&profile))
-        {
-            let reply = engine::Services::new(engine.as_ref(), &dir)
-                .history()
-                .record_visit(&nav.url, &nav.title, at);
-            self.spawn(async move {
-                if let Err(problem) = reply.await {
-                    log::warn!("couldn't save a WebKit visit: {problem}");
+        if let Some((profile, at)) = self.record_visit(tab, &nav.title, Some(&nav.url), None) {
+            let folder = self.store().snapshot().engine_profile(&profile);
+            let owner = profile.clone();
+            let url = nav.url.clone();
+            let title = nav.title.clone();
+            self.with_service_profile(&profile, move |app, dir| {
+                let (Some(engine), Some(dir)) = (app.engine(), dir) else {
+                    return;
+                };
+                let state = app.store().snapshot();
+                if state.engine_profile(&owner) != folder
+                    || !state
+                        .history
+                        .get(&folder)
+                        .and_then(|history| history.get(&url))
+                        .is_some_and(|row| {
+                            row.visit_times.contains(&at) || row.earlier_visit == Some(at)
+                        })
+                {
+                    return;
                 }
+                let reply = engine::Services::new(engine.as_ref(), &dir)
+                    .history()
+                    .record_visit(&url, &title, at);
+                app.spawn(async move {
+                    if let Err(problem) = reply.await {
+                        log::warn!("couldn't save a WebKit visit: {problem}");
+                    }
+                });
             });
         }
         if settled {

@@ -115,3 +115,83 @@ fn only_new_public_committed_webkit_visits_reach_the_engine() {
     app.note_webkit_visit(&public, &navigation(next, "Next"), true);
     assert_eq!(*writes.lock(), [URL, next]);
 }
+
+#[test]
+fn webkit_visits_wait_for_their_unloaded_profile_without_reviving_cleared_history() {
+    use engine::{BrowserEngine, mock_gate::HeldKind};
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for clear in [false, true] {
+        let (app, engine) = plain_app();
+        let window = app.store().snapshot().window_order[0].clone();
+        let profile = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let tab = app
+            .dispatch_action(Action::NewTab {
+                window,
+                tab: state::NewTab {
+                    profile: Some(profile.clone()),
+                    background: true,
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        app.pump();
+        assert_eq!(app.store().snapshot().tabs[&tab].profile_id, profile);
+        let loaded = app.resolve_profile(&profile).unwrap();
+        let dir = app.service_profile_dir(&profile).unwrap();
+        let expected_dir = dir.clone();
+        engine.release_profile(loaded).unwrap();
+        app.forget_engine_profile(loaded);
+        assert!(app.service_profile_dir(&profile).is_none());
+        engine
+            .gate()
+            .hold(|kind| matches!(kind, HeldKind::LoadProfile { .. }));
+        let pages = Arc::new(Mutex::new(Vec::new()));
+        let written = pages.clone();
+        engine.set_service_handler("ac_history_add", move |path, args| {
+            assert_eq!(path, dir);
+            written.lock().push(args["pages"][0].clone());
+            Ok(json!({"added": 1}))
+        });
+        app.webkit_document_committed(&tab);
+        let nav = navigation(URL, "Live");
+        app.note_webkit_visit(&tab, &nav, false);
+        app.note_webkit_visit(&tab, &nav, true);
+        let at = app
+            .store()
+            .snapshot()
+            .history_of(&profile)
+            .unwrap()
+            .get(URL)
+            .unwrap()
+            .last_visit;
+        assert!(pages.lock().is_empty());
+        if clear {
+            app.dispatch_action(Action::ClearHistory {
+                profile: profile.clone(),
+                since: None,
+                until: at,
+            })
+            .unwrap();
+        }
+        engine.gate().stop_holding();
+        assert_eq!(engine.gate().release_all(), 1);
+        app.poll_parked();
+        assert_eq!(
+            app.service_profile_dir(&profile).as_deref(),
+            Some(expected_dir.as_str())
+        );
+        let expected = (!clear).then(|| json!({"u": URL, "t": "Live", "v": [at]}));
+        assert_eq!(pages.lock().as_slice(), expected.as_slice());
+    }
+}

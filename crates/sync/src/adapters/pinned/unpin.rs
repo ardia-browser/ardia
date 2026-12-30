@@ -31,6 +31,10 @@ pub(super) fn keeps_matched_key(
     mut pinned_homes: impl Iterator<Item = String>,
 ) -> bool {
     let is_picture = holder_of_page(Some(t)).is_some();
+    let window = s.windows.get(&t.window_id);
+    if is_picture && window.is_some_and(|w| w.profile_id != t.profile_id) {
+        return false;
+    }
     stays_open(s, t)
         || has_own_page
             && !is_picture

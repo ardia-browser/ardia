@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use state::actions::{Action, GroupPatch, NewTab, PageUpdate, ProfilePatch};
 use state::model::{Orientation, TabPin};
+use state::pin_share::holder_of_page;
 use state::settings::SettingsPatch;
 use state::tabs::Tab;
 use state::{ProfileId, TabId, WindowId};
@@ -553,6 +554,77 @@ fn a_page_asleep_in_a_second_window_stays_open_when_unpinned_elsewhere() {
             "{kind:?}"
         );
     }
+}
+
+fn a_hidden_picture_goes_with_its_pin(kind: Kind, shared: bool) {
+    for unpinner in [0, 1] {
+        for switch in [false, true] {
+            let case = format!("{kind:?}, shared {shared}, unpinned on {unpinner}, tabs {switch}");
+            let (macs, _folder) = joined(kind, &[true, true], shared);
+            if switch {
+                switch_open_tabs_on(&macs);
+            }
+            let b = &macs[1];
+            let (first, second) = second_window(b);
+            show(b, mail_in(b, &second).id);
+            show(b, mail_in(b, &first).id);
+            let work = ProfileId::new("work");
+            let action = Action::CreateProfileAs {
+                id: work.clone(),
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            };
+            act(b, action);
+            let action = Action::SwitchProfile {
+                window: second.clone(),
+                profile: work,
+            };
+            act(b, action);
+            sync(&macs, 0);
+            let hidden = mail_in(b, &second);
+            let s = b.store.snapshot();
+            assert!(
+                holder_of_page(Some(&s.tabs[&hidden.id])).is_some(),
+                "{case}"
+            );
+            assert!(hidden.shown && hidden.pinned, "{case}: {hidden:?}");
+            let kept = mail_in(b, &first).id;
+            unpin(&macs[unpinner], kind);
+            sync(&macs, unpinner);
+            sync(&macs, 0);
+            let s = b.store.snapshot();
+            let (stayed, others): (Vec<Mail>, Vec<Mail>) =
+                mail(b).into_iter().partition(|t| t.id == kept);
+            assert_eq!(stayed.len(), 1, "{case}: the open page is gone");
+            let tabs: Vec<&Mail> = others
+                .iter()
+                .filter(|t| !shared || holder_of_page(Some(&s.tabs[&t.id])) != Some(&kept))
+                .collect();
+            assert!(tabs.is_empty(), "{case}: {tabs:#?}");
+            assert_eq!(mail(&macs[0]).len(), 1, "{case}: {:#?}", mail(&macs[0]));
+        }
+    }
+}
+
+#[test]
+fn a_hidden_picture_of_an_unpinned_row_does_not_stay_as_a_second_tab() {
+    a_hidden_picture_goes_with_its_pin(Kind::Row, false);
+}
+
+#[test]
+fn a_hidden_picture_of_an_unpinned_folder_tab_does_not_stay_as_a_second_tab() {
+    a_hidden_picture_goes_with_its_pin(Kind::Folder, false);
+}
+
+#[test]
+fn a_hidden_picture_of_an_unpinned_row_in_shared_windows_does_not_stay() {
+    a_hidden_picture_goes_with_its_pin(Kind::Row, true);
+}
+
+#[test]
+fn a_hidden_picture_of_an_unpinned_folder_tab_in_shared_windows_does_not_stay() {
+    a_hidden_picture_goes_with_its_pin(Kind::Folder, true);
 }
 
 #[test]

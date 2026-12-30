@@ -14,7 +14,7 @@ const START_FAILURE: &str = "start-failure.json";
 fn start_failure_props(record: &Value) -> Option<Map<String, Value>> {
     let kind = record["kind"]
         .as_str()
-        .filter(|kind| ["library", "mismatch", "refused"].contains(kind))?;
+        .filter(|kind| ["library", "mismatch", "refused", "graphics"].contains(kind))?;
     Some(Map::from_iter([
         ("kind".to_owned(), json!(kind)),
         ("code".to_owned(), json!(record["code"].as_i64()?)),
@@ -146,6 +146,15 @@ mod start_failure_tests {
         assert_eq!(props["code"], 4551);
         assert_eq!(props["blocked_by_policy"], true);
         assert!(!sent[0].to_string().contains("Ann"));
+    }
+
+    #[test]
+    fn a_start_that_graphics_stopped_is_sent() {
+        let started = start_isolated(true);
+        let record = r#"{"kind":"graphics","code":0,"blockedByPolicy":false}"#;
+        let dir = leave(&started, record, SystemTime::now());
+        assert!(send_start_failure(&started.client, &dir).unwrap());
+        assert_eq!(sent(&started)[0]["properties"]["kind"], "graphics");
     }
 
     #[test]

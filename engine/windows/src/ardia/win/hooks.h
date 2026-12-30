@@ -66,6 +66,8 @@ extern std::unique_ptr<BrowserFrameView> (*g_ardia_win_frame_view)(
 
 extern void (*g_ardia_win_add_main_parts)(ChromeBrowserMainParts* main_parts);
 
+extern void (*g_ardia_win_graphics_unusable)();
+
 extern HWND (*g_ardia_win_prompt_window)();
 
 extern bool (*g_ardia_external_protocol_dialog)(

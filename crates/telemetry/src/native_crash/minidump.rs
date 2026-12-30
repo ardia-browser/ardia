@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::{MAX_FRAMES, MAX_IMAGES, NativeFrame, Report};
+use notes::{delay_loaded, fatal_place};
+
+mod notes;
 
 const SIGNATURE: u32 = 0x504d_444d;
 const THREAD_LIST: u32 = 3;
@@ -558,6 +561,13 @@ pub fn parse(bytes: &[u8], file_time: f64) -> Option<Report> {
         uptime_seconds: started
             .and_then(|started| written.checked_sub(started))
             .map(i64::from),
+        fatal_at: notes.get("LOG_FATAL").and_then(|note| fatal_place(note)),
+        delayload_module: notes
+            .get("DelayLoad-ModuleName")
+            .map(|name| delay_loaded(name)),
+        delayload_error: notes
+            .get("DelayLoad-LastError")
+            .and_then(|error| error.parse().ok()),
         ..Report::default()
     };
     if platform == LINUX {

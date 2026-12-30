@@ -98,6 +98,23 @@ void TestOnlyALibraryThatCannotBeUsedSuggestsInstallingAgain() {
          "a library of another version suggests installing again");
 }
 
+void TestGraphicsThatCannotStartSaysWhatToTry() {
+  Expect(DialogText(kGraphicsReason, Advice(Kind::kGraphics, 0),
+                    L"C:\\Logs\\launch.log") ==
+             L"Ardia couldn't start.\n\nWindows couldn't start the graphics "
+             L"Ardia needs to draw its window.\n\nRestart this PC. If that "
+             L"doesn't help, install Windows updates and update your graphics "
+             L"driver. The details are in C:\\Logs\\launch.log.",
+         "a start that graphics stopped reads as written");
+  Expect(DialogText(kGraphicsStopped, Advice(Kind::kGraphics, 0), L"",
+                    kHasToClose)
+                 .rfind(L"Ardia has to close.\n\nThe graphics", 0) == 0,
+         "a later failure never says Ardia couldn't start");
+  Expect(Record(Kind::kGraphics, 0) ==
+             "{\"kind\":\"graphics\",\"code\":0,\"blockedByPolicy\":false}\n",
+         "graphics that can't start are recorded as such");
+}
+
 void TestTheRecordHoldsOnlyTheKindTheCodeAndTheBlock() {
   Expect(Record(Kind::kLibrary, 4551) ==
              "{\"kind\":\"library\",\"code\":4551,\"blockedByPolicy\":true}\n",
@@ -121,6 +138,7 @@ int main() {
   TestAFileWindowsCannotVerifyCanBeDamagedOrBlocked();
   TestThePolicyTextIsWhole();
   TestOnlyALibraryThatCannotBeUsedSuggestsInstallingAgain();
+  TestGraphicsThatCannotStartSaysWhatToTry();
   TestTheRecordHoldsOnlyTheKindTheCodeAndTheBlock();
   if (failures) {
     return 1;

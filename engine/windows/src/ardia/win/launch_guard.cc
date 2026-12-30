@@ -9,6 +9,7 @@
 
 #include <cwctype>
 #include <string>
+#include <string_view>
 
 #include "ardia/win/start_settled.h"
 #include "base/command_line.h"
@@ -61,6 +62,7 @@ struct GuardState {
   HANDLE exiting = nullptr;
   std::wstring exiting_name;
   StartSettled<> start_settled;
+  int starts_without_this_one = -1;
   LaunchGuardFacts facts;
 };
 
@@ -118,26 +120,33 @@ std::wstring ProfileKey(const std::wstring& chromium_user_data_dir) {
   return text;
 }
 
-int ReadUnfinishedStarts(const std::wstring& path) {
+int ReadUnfinishedStarts(const std::wstring& path, bool* graphics_failed) {
   FILE* file = nullptr;
   if (_wfopen_s(&file, path.c_str(), L"rb") != 0 || !file) {
     return 0;
   }
   int value = 0;
-  if (fscanf_s(file, "%d", &value) != 1) {
+  char note[16] = {};
+  const int read = fscanf_s(file, "%d %15s", &value, note,
+                            static_cast<unsigned>(sizeof(note)));
+  if (read < 1) {
     value = 0;
   }
+  *graphics_failed = read == 2 && std::string_view(note) == "graphics";
   fclose(file);
   return value < 0 ? 0 : value;
 }
 
-bool WriteUnfinishedStarts(const std::wstring& path, int value) {
+bool WriteUnfinishedStarts(const std::wstring& path,
+                           int value,
+                           bool graphics_failed = false) {
   const std::wstring temp = path + L".tmp";
   FILE* file = nullptr;
   if (_wfopen_s(&file, temp.c_str(), L"wb") != 0 || !file) {
     return false;
   }
-  const bool printed = fprintf(file, "%d\n", value) > 0;
+  const bool printed =
+      fprintf(file, graphics_failed ? "%d graphics\n" : "%d\n", value) > 0;
   return fclose(file) == 0 && printed &&
          ::MoveFileExW(temp.c_str(), path.c_str(),
                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
@@ -472,10 +481,19 @@ void GuardBrowserLaunch(const std::wstring& chromium_user_data_dir,
   }
   ::CreateDirectoryW(data_dir.c_str(), nullptr);
   const std::wstring starts = Joined(data_dir, kStartsFile);
-  const int recorded = ReadUnfinishedStarts(starts);
+  bool graphics_failed = false;
+  const int recorded = ReadUnfinishedStarts(starts, &graphics_failed);
   state.facts.unfinished_starts_before = recorded;
   bool recover = false;
   const int next = NextUnfinishedStarts(recorded, &recover);
+  if (graphics_failed && !recover) {
+    const std::string line =
+        "launch guard: graphics couldn't start last time; " +
+        std::to_string(ClearGpuCaches(chromium_user_data_dir)) +
+        " graphics caches were cleared and the session is kept";
+    LOG(WARNING) << "Ardia " << line;
+    AppendLog(line);
+  }
   if (recover) {
     state.facts.recovered_to = SetRestoreStateAside(data_dir);
     const int gpu_caches = ClearGpuCaches(chromium_user_data_dir);
@@ -491,6 +509,7 @@ void GuardBrowserLaunch(const std::wstring& chromium_user_data_dir,
     AppendLog(line);
   }
   WriteUnfinishedStarts(starts, next);
+  state.starts_without_this_one = next - 1;
 }
 
 void MarkExiting() {
@@ -539,6 +558,18 @@ void MarkStartSettledOnWorker() {
       {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
        base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
       base::BindOnce(&SettleStart, AppDataDirectory()));
+}
+
+bool MarkStartStoppedByGraphics() {
+  const std::wstring data_dir = AppDataDirectory();
+  bool stopped = false;
+  State().start_settled.Finish([&] {
+    stopped = true;
+    const int starts = State().starts_without_this_one;
+    return starts < 0 || data_dir.empty() ||
+           WriteUnfinishedStarts(Joined(data_dir, kStartsFile), starts, true);
+  });
+  return stopped;
 }
 
 const LaunchGuardFacts& GuardFacts() {

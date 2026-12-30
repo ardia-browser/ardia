@@ -89,6 +89,7 @@ pub(crate) struct Crash {
     pc: u64,
     fp: u64,
     stack_base: u64,
+    notes: Vec<(&'static str, &'static str)>,
 }
 
 impl Crash {
@@ -119,6 +120,7 @@ impl Crash {
             pc: APP + 0x100,
             fp: STACK + 0x10,
             stack_base: STACK,
+            notes: Vec::new(),
         }
     }
 
@@ -217,6 +219,7 @@ impl Crash {
 
         let mut notes = vec![("page-url", SECRET), ("ver", "158.0.8127.88")];
         notes.extend(self.kind.map(|kind| ("ptype", kind)));
+        notes.extend_from_slice(&self.notes);
         let mut entries = words(&[u32::try_from(notes.len()).unwrap()]);
         for (key, value) in notes {
             let entry = [dump.sized(key.as_bytes()), dump.sized(value.as_bytes())];
@@ -365,6 +368,63 @@ fn a_bare_library_name_is_named_only_when_it_is_a_known_system_one() {
         "",
     ] {
         assert!(!shown(unknown), "{unknown}");
+    }
+}
+
+fn noted(notes: &[(&'static str, &'static str)]) -> Value {
+    let crash = Crash {
+        kind: Some("gpu-process"),
+        notes: notes.to_vec(),
+        ..Crash::windows()
+    };
+    crash.sent()[0].clone()
+}
+
+#[test]
+fn a_windows_crash_on_a_dll_that_did_not_load_names_it_and_the_error() {
+    for (written, sent) in [
+        ("dxgi.dll", "dxgi.dll"),
+        ("DXGI.dll", "dxgi.dll"),
+        ("d3d11.dll", "d3d11.dll"),
+        ("WINSPOOL.DRV", "winspool.drv"),
+        ("overlay.dll", "other"),
+        ("C:\\Users\\me\\private\\overlay.dll", "other"),
+        (SECRET, "other"),
+    ] {
+        let props = noted(&[
+            ("DelayLoad-ModuleName", written),
+            ("DelayLoad-LastError", "126"),
+        ]);
+        assert_eq!(props["crash_delayload_module"], sent, "{written}");
+        assert_eq!(props["crash_delayload_error"], 126, "{written}");
+    }
+    let props = noted(&[("DelayLoad-LastError", SECRET)]);
+    assert_eq!(props["crash_delayload_module"], Value::Null);
+    assert_eq!(props["crash_delayload_error"], Value::Null);
+}
+
+#[test]
+fn a_windows_crash_on_a_fatal_log_names_its_source_line_and_nothing_it_said() {
+    for (note, place) in [
+        (
+            "..\\..\\content\\browser\\gpu\\gpu_data_manager_impl_private.cc:387: GPU process isn't usable. Goodbye.",
+            json!("gpu_data_manager_impl_private.cc:387"),
+        ),
+        (
+            "../../content/browser/gpu/gpu_data_manager_impl_private.cc:387: x",
+            json!("gpu_data_manager_impl_private.cc:387"),
+        ),
+        (
+            "logging.cc:12: https://secret.example/typed-by-someone",
+            json!("logging.cc:12"),
+        ),
+        (SECRET, Value::Null),
+    ] {
+        assert_eq!(
+            noted(&[("LOG_FATAL", note)])["crash_fatal_at"],
+            place,
+            "{note}"
+        );
     }
 }
 

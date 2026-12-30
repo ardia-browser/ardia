@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -62,6 +63,7 @@
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/threading/hang_watcher.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
@@ -563,10 +565,7 @@ void ShowStartFailureAndQuit(const std::wstring& reason,
   QuitApp();
 }
 
-void FailStart(start_failure::Kind kind,
-               int64_t code,
-               const std::wstring& reason) {
-  MarkStartSettledBeforeQuit();
+void SaveStartFailure(start_failure::Kind kind, int64_t code) {
   const std::wstring data_dir = AppDataDirectory();
   if (!data_dir.empty()) {
     base::File record(
@@ -581,11 +580,43 @@ void FailStart(start_failure::Kind kind,
           "the file can't be written");
     }
   }
+}
+
+void FailStart(start_failure::Kind kind,
+               int64_t code,
+               const std::wstring& reason) {
+  MarkStartSettledBeforeQuit();
+  SaveStartFailure(kind, code);
   LOG(ERROR) << "Ardia: the app did not start: " << base::WideToUTF8(reason);
   WriteLaunchLog("app start failed: " + base::WideToUTF8(reason));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&ShowStartFailureAndQuit, reason,
                                 start_failure::Advice(kind, code)));
+}
+
+void TellGraphicsUnusable() {
+  using start_failure::Kind;
+  const bool starting = MarkStartStoppedByGraphics();
+  if (starting) {
+    SaveStartFailure(Kind::kGraphics, 0);
+  }
+  WriteLaunchLog(starting ? "app start failed: graphics couldn't start"
+                          : "graphics stopped working; Ardia is closing");
+  if (IsBackgroundLaunch() || IsQuitting()) {
+    return;
+  }
+  const std::wstring advice = start_failure::Advice(Kind::kGraphics, 0);
+  const std::wstring text =
+      starting ? start_failure::DialogText(start_failure::kGraphicsReason,
+                                           advice, LaunchLogPath())
+               : start_failure::DialogText(start_failure::kGraphicsStopped,
+                                           advice, LaunchLogPath(),
+                                           start_failure::kHasToClose);
+  base::HangWatcher::InvalidateActiveExpectations();
+  std::thread([&text] {
+    ::MessageBoxW(nullptr, text.c_str(), L"Ardia",
+                  MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+  }).join();
 }
 
 std::wstring AppRefusal(HMODULE module, int result) {
@@ -962,6 +993,7 @@ void InstallWinAgentHooks() {
   g_ardia_win_raise_low_threads = &RaiseLowThreadsForShutdown;
   g_ardia_win_keep_threads_raised = &KeepThreadsRaisedWhileQuitting;
   g_ardia_win_io_thread_ends = &RaiseHelpersIfTheIoThreadIsStuck;
+  g_ardia_win_graphics_unusable = &TellGraphicsUnusable;
   ardia::InstallCliTabInterceptors();
   ardia::InstallCliVisibleTabs();
   ardia::desktop::SkipAutomationTabsInTabRestore();

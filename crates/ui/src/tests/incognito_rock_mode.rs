@@ -103,7 +103,7 @@ fn drawing_asks_for_another_frame(browser: &Browser, cx: &mut TestAppContext) ->
     cx.update_window(browser.handle.into(), |_, window, cx| {
         let queued = window.pending_frame_demand().next_frame_callbacks;
         window.refresh();
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window.pending_frame_demand().next_frame_callbacks > queued
     })
     .expect("the window draws")

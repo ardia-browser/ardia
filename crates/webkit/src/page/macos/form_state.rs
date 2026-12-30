@@ -9,11 +9,11 @@ struct Pending {
     web: Retained<WKWebView>,
     item: Retained<WKBackForwardListItem>,
     save: HistorySave,
-    waiters: Vec<Waiter>,
+    waiters: Vec<crate::counted::Counted<Waiter>>,
 }
 
 thread_local! {
-    static PENDING: RefCell<HashMap<u64, Pending>> = RefCell::new(HashMap::new());
+    static PENDING: RefCell<HashMap<u64, crate::counted::Counted<Pending>>> = RefCell::new(HashMap::new());
 }
 
 fn start(web: Retained<WKWebView>, save: HistorySave) {
@@ -27,17 +27,22 @@ fn start(web: Retained<WKWebView>, save: HistorySave) {
         save,
         waiters: Vec::new(),
     };
-    PENDING.with(|all| all.borrow_mut().insert(id, pending));
+    PENDING.with(|all| {
+        all.borrow_mut()
+            .insert(id, crate::counted::Counted::new(pending))
+    });
     web.setHidden(true);
     on_main_after(1.0, move || finish(id));
     probe(id);
 }
 
 fn probe(id: u64) {
-    let Some(web) = PENDING.with(|all| all.borrow().get(&id).map(|p| p.web.clone())) else {
+    let Some(web) = PENDING.with(|all| all.borrow().get(&id).map(|p| p.get().web.clone())) else {
         return;
     };
+    let carried = crate::counted::carried();
     let reply = RcBlock::new(move |value: *mut AnyObject, _: *mut NSError| {
+        let _counting = carried.enter();
         let hidden = unsafe { value.as_ref() }
             .and_then(|v| v.downcast_ref::<NSNumber>())
             .is_some_and(|n| n.boolValue());
@@ -62,13 +67,15 @@ fn finish(id: u64) {
     let Some(pending) = PENDING.with(|all| all.borrow_mut().remove(&id)) else {
         return;
     };
+    let _counting = pending.enter();
+    let pending = pending.into_inner();
     let current = unsafe { pending.web.backForwardList().currentItem() };
     let fresh = current
         .filter(|item| Retained::as_ptr(item) == Retained::as_ptr(&pending.item))
         .and_then(|_| live_history(&pending.web))
         .and_then(|list| saved_lists::refresh(pending.save, list));
     for waiter in pending.waiters {
-        waiter(fresh.clone());
+        waiter.run(|run| run(fresh.clone()));
     }
 }
 
@@ -79,7 +86,10 @@ pub(super) fn after(id: Option<u64>, run: impl FnOnce(Option<SavedHistory>) + 's
             if let Some(pending) = all.borrow_mut().get_mut(&id)
                 && let Some(run) = run.take()
             {
-                pending.waiters.push(Box::new(run));
+                pending
+                    .get_mut()
+                    .waiters
+                    .push(crate::counted::Counted::new(Box::new(run)));
             }
         });
     }
@@ -108,7 +118,7 @@ pub(super) fn before_teardown(web: &WKWebView, run: impl FnOnce() + 'static) {
     let id = PENDING.with(|all| {
         all.borrow()
             .iter()
-            .find_map(|(&id, p)| std::ptr::eq(&*p.web, web).then_some(id))
+            .find_map(|(&id, p)| std::ptr::eq(&*p.get().web, web).then_some(id))
     });
     after(id, move |_| run());
 }
@@ -131,6 +141,7 @@ pub(super) fn pending_restore(spec: &PageSpec) -> Option<u64> {
     PENDING.with(|all| {
         all.borrow()
             .values()
+            .map(crate::counted::Counted::get)
             .filter(|p| {
                 p.save.file == file
                     && p.save.body["url"]

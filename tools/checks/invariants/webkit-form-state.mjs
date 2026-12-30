@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { functionBody, production, read } from "../../../scripts/lib/gpui-source.mjs";
+import { functionBody, maskLiterals, production, read } from "../../../scripts/lib/gpui-source.mjs";
 
 const body = (file, name) => functionBody(production(read(`crates/${file}.rs`)), name) ?? "";
 const mac = "webkit/src/page/macos";
@@ -16,7 +16,17 @@ test("closing and immediately reopening a WebKit tab wait for the hidden page's 
 
 test("both quit routes wait for WebKit before releasing the app or answering the system (#18226)", () => {
   const quit = "app/src/coordinator/quit";
-  assert.match(body(quit, "quit_now"), /after_form_state[^]*ShellEffect::Quit/);
-  assert.match(body(quit, "finish_quit_now"), /after_form_state[^]*is_saving_for[^]*saving::then_answer/);
+  const callback = /after_form_state\(move \|\|\s*\{/;
+  const completion = (code) => functionBody(code.replace(callback, "fn completion() {"), "completion") ?? "";
+  for (const [name, action] of [
+    ["quit_now", /app\.effect\(ShellEffect::Quit\)/],
+    ["finish_quit_now", /is_saving_for\(attempt\.id\)[^]*saving::then_answer\(&app, attempt\.id\)/],
+  ]) {
+    const code = maskLiterals(body(quit, name));
+    assert.match(completion(code), action, name);
+    const early = code.replace(callback, "after_form_state(move || {}); {");
+    assert.match(early, action);
+    assert.doesNotMatch(completion(early), action, name);
+  }
   assert.match(body(`${mac}/form_state`, "after_form_state"), /web_shown_in_window[^]*start\([^]*PENDING[^]*after\(/);
 });

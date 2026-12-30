@@ -298,6 +298,12 @@ impl Adapter for HistoryAdapter {
                 return false;
             }
         }
+        let incoming = plan
+            .updates
+            .values()
+            .flatten()
+            .map(|entry| entry.url.as_str());
+        plan.remove = state::history::engine_deletions(Some(&history), &plan.remove, incoming);
         let removed = whole_pages(&plan.remove).into_iter().all(|urls| {
             let args = json!({ "urls": urls });
             data_engine::call(&self.cx, &self.profile, "ac_history_delete_urls", args).is_some()
@@ -560,10 +566,10 @@ pub fn merged_state(
 mod tests {
     use super::*;
     use crate::adapters::data_engine::fake;
-    use crate::adapters::tests_support::{MemoryTransport, run_cycle};
+    use crate::adapters::tests_support::{MemoryTransport, joined, run_cycle};
     use state::sync_engine::scope::ScopeState;
 
-    fn entry(url: &str, title: &str, times: &[i64]) -> HistoryEntry {
+    pub(super) fn entry(url: &str, title: &str, times: &[i64]) -> HistoryEntry {
         HistoryEntry {
             url: url.into(),
             title: title.into(),
@@ -580,13 +586,6 @@ mod tests {
         let engine = state.engine_profile(&ProfileId::default_profile());
         Arc::make_mut(&mut state.history).insert(engine, Arc::new(History::from_entries(entries)));
         state
-    }
-
-    fn joined() -> ScopeState {
-        ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        }
     }
 
     fn cycle(transport: &MemoryTransport, cx: &CycleContext, scope: &mut ScopeState, device: &str) {

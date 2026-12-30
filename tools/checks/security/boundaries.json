@@ -1139,6 +1139,21 @@
       "detected": false
     },
     {
+      "id": "native:windows-shell-open",
+      "source": "native",
+      "guard": "Windows sends absolute file paths and validated external links to the desktop Explorer process. Empty targets and embedded NULs are refused. The target is one UTF-16 string with the open verb and no arguments. A failed handoff never retries the handler inside Ardia.",
+      "checks": [
+        "crates/app/src/native_ui/shell.rs#pub fn open_file_path(",
+        "crates/app/src/native_ui/shell/links.rs#fn external_link(",
+        "crates/app/src/native_ui/shell/windows.rs#fn desktop_shell(",
+        "crates/app/src/native_ui/shell/windows.rs#fn shell_open(",
+        "crates/app/src/native_ui/shell/desktop_tests.rs#fn a_windows_download_hands_explorer_one_literal_path_and_returns_its_answer",
+        "crates/app/src/native_ui/shell/desktop_tests.rs#fn a_windows_download_never_opens_a_truncated_filename",
+        "tools/checks/invariants/windows-shell-open.mjs"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:desktop-relaunch",
       "source": "native",
       "guard": "Only a committed restart or update can start a waiter. The running executable selects an absolute app bundle, Linux executable or package launcher, or Windows executable. APPIMAGE must name an executable and APPDIR must match the running package. The Unix waiter receives separate arguments and waits for pipe closure. Windows waits on an inherited process handle and reads literal paths from its environment. Explicit data folders stay explicit and default profiles keep their native layout. Restart forwards only effective IPC suppression, safe mode and the explicit engine selector as literal arguments.",
@@ -1676,6 +1691,20 @@
         "engine/windows/src/ardia/win/webui/webui_host_calls.cc#CopyText",
         "engine/windows/src/ardia/win/webui/webui_host_calls.cc#ReadText",
         "engine/windows/tests/webui_window_policy_test.cc#TestHostileSinks"
+      ],
+      "detected": false
+    },
+    {
+      "id": "windows-second-launch:openedBy",
+      "source": "other-app",
+      "guard": "Windows GPUI app: the Ardia.exe a link starts names its parent process (NoteLinkSender) by file name and file description and hands both to the running Ardia on its command line. Another program can claim any name there, so the name only picks an Air Traffic rule, fills the list of recent apps and reaches approved link.opening hooks as the source they document; the link itself passes admit_incoming_url like every other link. A parent that started after its child is a reused process id and names no app, and neither do Ardia itself and the programs that open links for others (AppThatSent). An empty name is no sender (url_sender).",
+      "checks": [
+        "engine/windows/src/ardia/win/link_sender.cc#NoteLinkSender",
+        "engine/windows/src/ardia/win/link_sender_policy.h#AppThatSent",
+        "engine/windows/tests/link_sender_policy_test.cc#AppThatSent",
+        "crates/engine/src/bridge_event.rs#fn url_sender(",
+        "crates/engine/src/desktop.rs#a_relaunch_names_the_app_its_links_came_from",
+        "crates/app/src/links.rs#pub fn admit_incoming_url("
       ],
       "detected": false
     },
@@ -3829,6 +3858,18 @@
       "detected": false
     },
     {
+      "id": "native:windows-child-process-arguments",
+      "source": "native",
+      "guard": "The Windows app reads the command line of the processes the Toolhelp snapshot lists as its own direct children, through NtQueryInformationProcess(ProcessCommandLineInformation) on a query-only handle: command_line_of refuses more than 128 KiB, a failed read and a length past the end of the buffer. arguments_of splits it with CommandLineToArgvW, so a quoted path that contains a switch stays one argument, and a failed split gives nothing. is_gpu_command and gpu_access::reading_of match whole switches after argv[0], and a GPU helper needs --type=gpu-process and a numeric --gpu-recent-crash-count; the result only shows a notice, counts numbers and picks the process whose end is watched",
+      "checks": [
+        "crates/app/src/child_cpu/windows.rs#fn command_line_of",
+        "crates/app/src/child_cpu/windows.rs#a_path_with_spaces_or_a_switch_in_it_stays_one_argument",
+        "crates/app/src/child_cpu/mod.rs#pub fn is_gpu_command",
+        "crates/app/src/gpu_access.rs#pub fn reading_of"
+      ],
+      "detected": false
+    },
+    {
       "id": "chrome-docks:session-state",
       "source": "plugin",
       "guard": "Persisted session files first pass guard::parse under Limits::SESSION (64 MiB and depth/node caps), session_from_doc deserializes window rows without cloning the raw window array, and DockRail/Docks streaming serde Visitors (BoundedPanelId, active_panel, rail_panels, removed_panels) validate panel ids (non-empty, no control or whitespace chars, at most MAX_PANEL_ID_LEN = 128 bytes), deduplicate entries, cap rail panels at MAX_DOCK_PANELS (64) and removed history at MAX_REMOVED_PANELS (256), drain excess elements with IgnoredAny, and clamp dock sizes to MIN_DOCK_SIZE..=MAX_DOCK_SIZE (120..=1600 px)",
@@ -3926,6 +3967,19 @@
         "crates/app/src/plugins/v3/programs.rs#SPOOFED_OFFICIAL",
         "crates/app/src/plugins/programs.rs#fn check_link(",
         "crates/app/src/plugins/v3/programs_tests.rs#reserved_names_official_and_claims_are_not_self_asserted"
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:windows-program-launchers",
+      "source": "plugin",
+      "guard": "A Windows program publishes in the checked account bin folder. Only a companion matching its recorded digest is managed. The native launcher requires the exact batch template, a plain version and an executable path under Programs or ProgramsV3, and passes arguments directly to the executable. Confined instances never change the account PATH. The registry transaction records which entry Ardia added and withdrawal leaves manual entries alone.",
+      "checks": [
+        "crates/app/src/plugins/programs/os/account.rs#fn edit(",
+        "crates/app/src/plugins/programs/os/account.rs#places.confined.is_some()",
+        "crates/app/src/plugins/programs/os/companion.rs#fn matches(",
+        "crates/app/src/plugins/programs/os/dispatch.rs#cmd::is_version",
+        "crates/app/src/plugins/programs/tests.rs#windows_native_launcher_preserves_arguments_and_follows_the_active_copy"
       ],
       "detected": false
     },

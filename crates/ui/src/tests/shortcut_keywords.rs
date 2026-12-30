@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
-use state::omnibox::bar_keywords::command_bar_keywords;
+use state::omnibox::bar_keywords::{FilterWords, command_bar_keywords};
 
 use super::support::{OpenWindow, open_settings};
 use crate::UiHost;
@@ -10,14 +10,13 @@ use crate::settings::panes::{ShortcutHit, shortcut_hit};
 
 fn auto_hide_tabs(query: &str) -> Option<ShortcutHit> {
     let query = query.trim().to_lowercase();
-    let words: Vec<&str> = query.split_whitespace().collect();
     let named = ["Auto-Hide Tabs", "View", "⌘S", ""]
         .join("\n")
         .to_lowercase();
     let keywords = command_bar_keywords("toggleSidebar")
         .join("\n")
         .to_lowercase();
-    shortcut_hit(&words, &named, &keywords)
+    shortcut_hit(&mut FilterWords::new(&query), &named, &keywords)
 }
 
 #[test]
@@ -41,9 +40,18 @@ fn a_commands_own_title_menu_and_keys_still_match_first_and_unrelated_words_dont
     assert_eq!(auto_hide_tabs("⌘S"), Some(ShortcutHit::Named));
     assert_eq!(auto_hide_tabs("view sidebar"), Some(ShortcutHit::Keyword));
     assert_eq!(auto_hide_tabs("bookmarks"), None);
+    assert_eq!(auto_hide_tabs("view tabs VIEW"), Some(ShortcutHit::Named));
+    assert_eq!(
+        auto_hide_tabs("sidebar view SIDEBAR"),
+        Some(ShortcutHit::Keyword)
+    );
+    assert_eq!(auto_hide_tabs("sidebar view sidebar missing"), None);
     let print = ["Print…", "File", "⌘P"].join("\n").to_lowercase();
     let print_words = command_bar_keywords("print").join("\n");
-    assert_eq!(shortcut_hit(&["sidebar"], &print, &print_words), None);
+    assert_eq!(
+        shortcut_hit(&mut FilterWords::new("sidebar"), &print, &print_words),
+        None
+    );
 }
 
 fn settings(cx: &mut TestAppContext) -> WindowHandle<SettingsWindowView> {

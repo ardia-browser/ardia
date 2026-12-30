@@ -91,7 +91,8 @@ impl Store {
 
     #[must_use]
     pub fn custom_site_searches(&self) -> Vec<CustomSiteSearch> {
-        StoredSiteSearches::read(text_of(&self.setting(SettingKey::CustomSiteSearches))).sites()
+        StoredSiteSearches::read(text_of(&self.setting(SettingKey::CustomSiteSearches)))
+            .map_or_default(|stored| stored.sites())
     }
 
     pub fn update_custom_site_searches<T>(
@@ -100,14 +101,14 @@ impl Store {
     ) -> StoreResult<T> {
         self.update_setting(SettingKey::CustomSiteSearches, |settings| {
             let stored =
-                StoredSiteSearches::read(text_of(&settings.get(SettingKey::CustomSiteSearches)));
+                StoredSiteSearches::read(text_of(&settings.get(SettingKey::CustomSiteSearches)))?;
             let before = stored.sites();
             let mut sites = before.clone();
             let out = change(&mut sites);
             if sites == before {
                 return Ok((None, out));
             }
-            Ok((Some(SettingValue::Text(stored.saving(sites)?)), out))
+            Ok((Some(SettingValue::Text(stored.saving(&sites)?)), out))
         })
     }
 

@@ -4,66 +4,69 @@ use serde_json::value::{RawValue, to_raw_value};
 use super::{LONGEST_SITE_SEARCHES, SettingError};
 
 pub struct StoredSiteSearches {
-    entries: Vec<(Box<RawValue>, Option<CustomSiteSearch>)>,
+    entries: Vec<Box<RawValue>>,
+    visible: Vec<(usize, CustomSiteSearch)>,
 }
 
 impl StoredSiteSearches {
-    #[must_use]
-    pub fn read(raw: &str) -> Self {
-        let listed: Option<Vec<Box<RawValue>>> = (raw.len() <= LONGEST_SITE_SEARCHES)
-            .then(|| serde_json::from_str(raw).ok())
-            .flatten();
-        let stored = listed.unwrap_or_else(|| to_raw_value(raw).into_iter().collect());
-        let parsed: Vec<Option<CustomSiteSearch>> = stored
-            .iter()
-            .map(|entry| serde_json::from_str(entry.get()).ok())
-            .collect();
-        let readable = readable_site_searches(parsed.iter().map(Option::as_ref));
-        Self {
-            entries: stored.into_iter().zip(readable).collect(),
+    pub fn read(raw: &str) -> Result<Self, SettingError> {
+        if raw.len() > LONGEST_SITE_SEARCHES {
+            return Err(SettingError::InvalidValue);
         }
+        let entries: Vec<Box<RawValue>> = match serde_json::from_str(raw) {
+            Ok(list) => list,
+            Err(_) => vec![to_raw_value(raw).map_err(|_| SettingError::InvalidValue)?],
+        };
+        let parsed = entries
+            .iter()
+            .map(|entry| serde_json::from_str::<CustomSiteSearch>(entry.get()).ok());
+        let visible = readable_site_searches(parsed).collect();
+        Ok(Self { entries, visible })
     }
 
     #[must_use]
     pub fn sites(&self) -> Vec<CustomSiteSearch> {
-        self.entries
-            .iter()
-            .filter_map(|(_, site)| site.clone())
-            .collect()
+        self.visible.iter().map(|(_, site)| site.clone()).collect()
     }
 
-    pub fn saving(self, mut sites: Vec<CustomSiteSearch>) -> Result<String, SettingError> {
-        if custom_site_searches_from(&sites) != sites {
+    pub fn saving(self, sites: &[CustomSiteSearch]) -> Result<String, SettingError> {
+        if custom_site_searches_from(sites) != sites {
             return Err(SettingError::InvalidValue);
         }
-        let wanted = sites.clone();
+        let mut wanted: Vec<_> = sites.iter().enumerate().collect();
+        let mut visible = self.visible.into_iter().peekable();
         let mut kept = Vec::with_capacity(self.entries.len() + sites.len());
-        for (stored, before) in self.entries {
-            let Some(before) = before else {
-                kept.push((false, stored));
+        for (index, stored) in self.entries.into_iter().enumerate() {
+            let Some((_, before)) = visible.next_if(|(at, _)| *at == index) else {
+                kept.push((usize::MAX, stored));
                 continue;
             };
-            let Some(at) = sites.iter().position(|site| site.id == before.id) else {
+            let Some(at) = wanted.iter().position(|(_, site)| site.id == before.id) else {
                 continue;
             };
-            let site = sites.remove(at);
-            let entry = if site == before {
+            let (order, site) = wanted.remove(at);
+            let entry = if *site == before {
                 stored
             } else {
-                written(&site)?
+                written(site)?
             };
-            kept.push((true, entry));
+            kept.push((order, entry));
         }
-        for site in &sites {
-            kept.push((true, written(site)?));
+        for (order, site) in wanted {
+            kept.push((order, written(site)?));
         }
         let in_place = listed(&kept)?;
-        let shown = Self::read(&in_place).sites();
-        if wanted.iter().all(|site| shown.contains(site)) {
+        let shown = Self::read(&in_place)?.sites();
+        let mut shown = shown.iter();
+        if sites.iter().all(|site| shown.any(|other| other == site)) {
             return Ok(in_place);
         }
-        kept.sort_by_key(|(readable, _)| !readable);
-        listed(&kept)
+        kept.sort_by_key(|(order, _)| *order);
+        let reordered = listed(&kept)?;
+        if !Self::read(&reordered)?.sites().starts_with(sites) {
+            return Err(SettingError::InvalidValue);
+        }
+        Ok(reordered)
     }
 }
 
@@ -71,7 +74,7 @@ fn written(site: &CustomSiteSearch) -> Result<Box<RawValue>, SettingError> {
     to_raw_value(site).map_err(|_| SettingError::InvalidValue)
 }
 
-fn listed(kept: &[(bool, Box<RawValue>)]) -> Result<String, SettingError> {
+fn listed(kept: &[(usize, Box<RawValue>)]) -> Result<String, SettingError> {
     let entries: Vec<&RawValue> = kept.iter().map(|(_, entry)| entry.as_ref()).collect();
     serde_json::to_string(&entries).map_err(|_| SettingError::InvalidValue)
 }

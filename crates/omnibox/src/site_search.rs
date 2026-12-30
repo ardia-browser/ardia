@@ -1,3 +1,5 @@
+use std::borrow::Borrow;
+
 use super::engines::{
     SearchEngine, normalize_brand_color, search_template_error, valid_search_template,
 };
@@ -217,20 +219,21 @@ fn shortcut_error(keyword: &str) -> Option<String> {
 
 pub fn custom_site_searches_from(sites: &[CustomSiteSearch]) -> Vec<CustomSiteSearch> {
     readable_site_searches(sites.iter().map(Some))
-        .into_iter()
-        .flatten()
+        .map(|(_, site)| site)
         .collect()
 }
 
-pub fn readable_site_searches<'a>(
-    entries: impl IntoIterator<Item = Option<&'a CustomSiteSearch>>,
-) -> Vec<Option<CustomSiteSearch>> {
+pub fn readable_site_searches<T: Borrow<CustomSiteSearch>>(
+    entries: impl IntoIterator<Item = Option<T>>,
+) -> impl Iterator<Item = (usize, CustomSiteSearch)> {
     let mut ids = std::collections::HashSet::new();
     let mut keywords = std::collections::HashSet::new();
     entries
         .into_iter()
-        .map(|entry| {
-            let s = entry.filter(|_| ids.len() < MAX_CUSTOM_SITE_SEARCHES)?;
+        .enumerate()
+        .filter_map(move |(index, entry)| {
+            let entry = entry?;
+            let s = entry.borrow();
             let id = s.id.trim();
             let name = s.name.trim();
             let keyword = s.keyword.trim().to_lowercase();
@@ -248,7 +251,7 @@ pub fn readable_site_searches<'a>(
             }
             ids.insert(id.to_owned());
             keywords.insert(key);
-            Some(CustomSiteSearch {
+            let site = CustomSiteSearch {
                 id: id.to_owned(),
                 name: name.to_owned(),
                 keyword,
@@ -258,9 +261,10 @@ pub fn readable_site_searches<'a>(
                     .as_deref()
                     .filter(|c| !too_long(c, MAX_BRAND_COLOR_INPUT))
                     .and_then(|c| normalize_brand_color(c).ok().flatten()),
-            })
+            };
+            Some((index, site))
         })
-        .collect()
+        .take(MAX_CUSTOM_SITE_SEARCHES)
 }
 
 pub fn without_engine_shortcuts<'a>(

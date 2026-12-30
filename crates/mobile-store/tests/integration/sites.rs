@@ -295,6 +295,29 @@ fn an_unreadable_site_search_hides_only_itself_and_survives_every_save() {
 }
 
 #[test]
+fn reordering_site_searches_preserves_raw_entries_and_hidden_order() {
+    for at in 0..=2 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries = vec![DOCS, WIKI];
+        entries.insert(at, "null");
+        entries.push("7");
+        let store = store_holding_site_searches(dir.path(), &format!("[{}]", entries.join(",")));
+        store
+            .update_custom_site_searches(|sites| sites.reverse())
+            .unwrap();
+        assert_eq!(
+            stored_site_searches(&store, dir.path()),
+            format!("[{WIKI},{DOCS},null,7]")
+        );
+        drop(store);
+        assert_eq!(
+            watched_store(dir.path()).0.custom_site_searches(),
+            [site_search(WIKI), site_search(DOCS)]
+        );
+    }
+}
+
+#[test]
 fn a_kept_site_search_never_takes_the_place_of_one_just_saved() {
     let hidden = DOCS.replace("s1", "s2");
     let dir = tempfile::tempdir().unwrap();

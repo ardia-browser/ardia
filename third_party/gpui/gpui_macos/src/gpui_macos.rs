@@ -28,6 +28,7 @@ pub mod metal_renderer {
 }
 
 mod platform;
+mod screen_rates;
 mod window;
 mod window_appearance;
 
@@ -58,7 +59,9 @@ pub use window::glass_controls::{GlassButton, GlassControls, GlassSwitch, Switch
 pub use window::layout_writes::{
     Writer as LayoutWriter, observe_layout_exceptions, observe_layout_write_bursts,
 };
-pub use window::native_views::{observe_native_view_hiding, observe_native_view_input};
+pub use window::native_views::{
+    fit_page_layers, observe_native_view_hiding, observe_native_view_input,
+};
 
 #[doc(hidden)]
 #[cfg(feature = "test-support")]
@@ -66,6 +69,63 @@ pub fn stall_gpu_queue(
     window: &dyn gpui::PlatformWindow,
 ) -> anyhow::Result<gpui_apple::metal_renderer::GpuQueueStall> {
     window::stall_gpu_queue(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub use window::DrawableFetchHold;
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn hold_drawable_fetches(
+    window: &dyn gpui::PlatformWindow,
+) -> anyhow::Result<DrawableFetchHold> {
+    window::hold_drawable_fetches(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn refuse_display_links(window: &dyn gpui::PlatformWindow) -> anyhow::Result<()> {
+    window::refuse_display_links(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn keep_link_drawables(window: &dyn gpui::PlatformWindow, count: usize) -> anyhow::Result<()> {
+    window::keep_link_drawables(window, count)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn kept_link_drawables(window: &dyn gpui::PlatformWindow) -> anyhow::Result<usize> {
+    window::kept_link_drawables(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn switch_off_frame_fallback(window: &dyn gpui::PlatformWindow) -> anyhow::Result<()> {
+    window::switch_off_frame_fallback(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn frame_fallback_served(window: &dyn gpui::PlatformWindow) -> anyhow::Result<u32> {
+    window::frame_fallback_served(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn wait_for_drawable(window: &dyn gpui::PlatformWindow) -> anyhow::Result<()> {
+    window::wait_for_drawable(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn wait_for_group_drawables(
+    window: &dyn gpui::PlatformWindow,
+    scene: &gpui::Scene,
+) -> anyhow::Result<()> {
+    window::wait_for_group_drawables(window, scene)
 }
 
 #[doc(hidden)]

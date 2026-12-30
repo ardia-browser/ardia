@@ -44,6 +44,7 @@ pub(crate) const TILE_SIZE: u32 = 512;
 /// The layer whose content is being prepainted or painted.
 pub(crate) struct Painting {
     pub(crate) rounded: bool,
+    pub(crate) replayed: bool,
     /// The scroll container.
     pub(crate) id: GlobalElementId,
     /// The container's clip rect, in window space.
@@ -72,13 +73,26 @@ pub(crate) struct Painting {
 /// What a container's prepaint decided, for its paint to carry out.
 pub(crate) enum Prepainted {
     /// The content was prepainted into the layer, and is painted into it.
-    Repaint(Painting),
+    Repaint {
+        painting: Painting,
+        splice_token: u64,
+    },
     /// The content was not prepainted; the layer's tiles are composited.
     #[allow(dead_code, reason = "the input stream reads the viewport")]
     Composite {
         viewport: Bounds<Pixels>,
         scroll_offset: Point<Pixels>,
+        splice_token: u64,
     },
+}
+
+impl Prepainted {
+    pub(crate) fn splice_token(&self) -> u64 {
+        match self {
+            Prepainted::Repaint { splice_token, .. }
+            | Prepainted::Composite { splice_token, .. } => *splice_token,
+        }
+    }
 }
 
 /// What a container decided for its children this frame, from
@@ -191,8 +205,15 @@ fn begin_scrolling_children(
         return bypass;
     }
     let viewport = window.content_mask().bounds;
-    let decision = policy::decide(window, cx, id, bounds, content_size, scroll_offset);
-    let mut decision = crate::fast::layers::input::decide(window, id, decision);
+    let mut decision = policy::decide(
+        window,
+        cx,
+        id,
+        bounds,
+        content_size,
+        scroll_offset,
+        policy::ContainerKind::Div,
+    );
     if decision == Decision::Composite
         && window.fast_layers.layers.get(id).is_none_or(|layer| {
             layer.record.as_ref().is_none_or(|record| {
@@ -210,9 +231,11 @@ fn begin_scrolling_children(
             };
         }
         Decision::Composite => {
+            let splice_token = window.retained_state.active_splice_token;
             layer_mut(window, id).prepainted = Some(Prepainted::Composite {
                 viewport,
                 scroll_offset,
+                splice_token,
             });
             crate::fast::layers::reuse::carry_prepaint(window, id, viewport, scroll_offset);
         }
@@ -237,6 +260,7 @@ fn begin_scrolling_children(
             let start = window.prepaint_index();
             window.fast_layers.painting = Some(Painting {
                 rounded: style.corner_radii.to_pixels(window.rem_size()).max() > Pixels::ZERO,
+                replayed: window.fast_layers.replay_scrolls,
                 id: id.clone(),
                 viewport,
                 painted_region,
@@ -310,7 +334,11 @@ fn end_repainted_children(window: &mut Window, cx: &mut App) {
         painting.dependencies = cx.finish_recording_dependencies(recording).all;
     }
     let id = painting.id.clone();
-    layer_mut(window, &id).prepainted = Some(Prepainted::Repaint(painting));
+    let splice_token = window.retained_state.active_splice_token;
+    layer_mut(window, &id).prepainted = Some(Prepainted::Repaint {
+        painting,
+        splice_token,
+    });
 }
 
 /// Paints a container's children as its prepaint decided: `f` is the
@@ -377,7 +405,7 @@ fn paint_prepainted_children(
         .and_then(|layer| layer.prepainted.take());
     match prepainted {
         None => paint_noting_effects(window, cx, id, f),
-        Some(Prepainted::Repaint(painting)) => repaint_children(window, cx, painting, f),
+        Some(Prepainted::Repaint { painting, .. }) => repaint_children(window, cx, painting, f),
         Some(Prepainted::Composite { scroll_offset, .. }) => {
             crate::fast::layers::reuse::carry_paint(window, id);
             composite(window, id, scroll_offset);
@@ -394,6 +422,9 @@ fn repaint_children(
     painting: Painting,
     f: impl FnOnce(&mut Window, &mut App),
 ) {
+    if painting.replayed {
+        return repaint(window, cx, painting, Rgba::default(), f);
+    }
     match bake_background(window) {
         Some(background) => repaint(window, cx, painting, background, f),
         None if painting.rounded || empty_opaque_backdrop(window) => {
@@ -1007,6 +1038,12 @@ fn repaint(
         handing: RenderDependencies::default(),
         has_paths,
         overlay,
+        max_view_depth: painting
+            .view_layouts
+            .keys()
+            .map(|id| id.len())
+            .max()
+            .unwrap_or(0),
         view_layouts: Rc::new(mem::take(&mut painting.view_layouts)),
         a11y: painting.a11y.take(),
     });
@@ -1037,11 +1074,13 @@ pub(crate) fn finish_frame(window: &mut Window) {
 
 /// The layer of the container `id`, made if it has none.
 pub(crate) fn layer_mut<'a>(window: &'a mut Window, id: &GlobalElementId) -> &'a mut Layer {
-    let layers = &mut window.fast_layers;
-    if !layers.layers.contains_key(id) {
-        let key = LayerKey(layers.next_key % crate::fast::layers::scene::LAYER_KEY_LIMIT);
-        layers.next_key = (layers.next_key + 1) % crate::fast::layers::scene::LAYER_KEY_LIMIT;
-        layers.layers.insert(
+    if !window.fast_layers.layers.contains_key(id) {
+        let prev_next_key = window.fast_layers.next_key;
+        let key = LayerKey(prev_next_key % crate::fast::layers::scene::LAYER_KEY_LIMIT);
+        let frame = window.fast_layers.frame;
+        window.fast_layers.next_key =
+            (prev_next_key + 1) % crate::fast::layers::scene::LAYER_KEY_LIMIT;
+        window.fast_layers.layers.insert(
             id.clone(),
             Layer {
                 key,
@@ -1050,12 +1089,17 @@ pub(crate) fn layer_mut<'a>(window: &'a mut Window, id: &GlobalElementId) -> &'a
                 policy: Default::default(),
                 input: Default::default(),
                 rows: Default::default(),
-                last_composited_frame: layers.frame,
+                last_composited_frame: frame,
                 prepainted: None,
             },
         );
+        if window.retained_state.retryable_splice {
+            window.retained_state.splice_layer_undo.push(
+                crate::fast::layers::reuse::UndoPrepaint::CreatedLayer { key, prev_next_key },
+            );
+        }
     }
-    layers.layers.get_mut(id).unwrap()
+    window.fast_layers.layers.get_mut(id).unwrap()
 }
 
 /// Whether `style` scrolls on some axis.

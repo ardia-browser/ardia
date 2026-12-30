@@ -584,3 +584,37 @@ fn only_an_implicit_command_in_the_destination_finishes_pin_capture() {
         world.page
     );
 }
+
+#[test]
+fn close_dismisses_an_open_bar_before_finishing_pin_capture() {
+    let world = World::before_switch();
+    let window = world.second.clone();
+    world.act(Action::SetCommandBar {
+        window: window.clone(),
+        state: state::windows::CommandBarState {
+            open: true,
+            ..Default::default()
+        },
+    });
+    let app = &world.app;
+    let (revision, before) = app.store.current();
+    assert!(before.windows[&window].chrome.command_bar.open);
+    let request = app
+        .bridge
+        .lock()
+        .pin_handoffs
+        .begin(&before, &TabId::new("pin-b"), revision)
+        .unwrap();
+    app.run_command_at("closeTab", None, Some(window.clone()), None)
+        .unwrap();
+    app.commit_handoff(request, before);
+    world.settle();
+    let after = app.store.snapshot();
+    assert!(!after.windows[&window].chrome.command_bar.open);
+    assert_eq!(after.active_tab(window.as_str()).unwrap().id, world.plain);
+    assert_eq!(
+        after.active_tab(world.first.as_str()).unwrap().id,
+        world.page
+    );
+    assert!(after.tabs[&world.page].page.has_page());
+}

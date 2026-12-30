@@ -772,6 +772,11 @@ impl BrowserWindowView {
         {
             return;
         }
+        let dismissible_panel = self.panel.is_open() && !self.panel.is_hero();
+        if command == Command::CloseTab && arg.is_none() && dismissible_panel {
+            self.close_panel(window, cx);
+            return;
+        }
         let window_id = self.window_id.clone();
         if command.finishes_tab_switch() {
             self.host.finish_pin_switch(&window_id);
@@ -822,9 +827,6 @@ impl BrowserWindowView {
                 if let Some(target) = target {
                     open(self, target, window, cx);
                 }
-            }
-            Command::CloseTab if arg.is_none() && self.panel.is_open() && !self.panel.is_hero() => {
-                self.close_panel(window, cx)
             }
             Command::CloseTab
                 if arg.is_none() && self.state.shown_peek(window_id.as_str()).is_some() =>

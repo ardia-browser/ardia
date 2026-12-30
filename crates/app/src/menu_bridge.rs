@@ -245,9 +245,21 @@ impl AppCoordinator {
     }
 
     pub(crate) fn finish_switch_before_command(&self, window: &WindowId, command: &str) {
-        if Command::from_key(command).is_some_and(Command::finishes_tab_switch) {
-            self.finish_pin_switch(window);
+        let Some(command) = Command::from_key(command).filter(|cmd| cmd.finishes_tab_switch())
+        else {
+            return;
+        };
+        if command == Command::CloseTab
+            && self
+                .store()
+                .snapshot()
+                .windows
+                .get(window)
+                .is_some_and(|w| w.chrome.command_bar.open)
+        {
+            return;
         }
+        self.finish_pin_switch(window);
     }
 
     pub(crate) fn for_ui(

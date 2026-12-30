@@ -190,6 +190,9 @@ impl AppCoordinator {
 
     pub(crate) fn finish_pin_switch(&self, window: &WindowId) {
         let now = self.store.snapshot();
+        if now.shown_peek(window.as_str()).is_some() {
+            return;
+        }
         let request = {
             let bridge = self.bridge.lock();
             bridge

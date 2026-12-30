@@ -265,4 +265,5 @@ blocks both Sync reads and writes when that feature is enabled.
 
 ## Flushing records on a Samba share
 
-Samba requires a writable file handle for a flush. On macOS, if the share refuses a full directory flush, the store keeps older copies even when a plain file flush succeeds (#18836).
+Samba requires a writable file handle for a flush. On macOS, a volume that refuses a full flush gets a plain `fsync`
+for files but not for folders, so the store still counts that folder flush as weak and keeps older copies (#18836).

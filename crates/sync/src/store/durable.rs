@@ -16,7 +16,7 @@ mod flush;
 mod flush;
 
 use crate::platform::sync::full_fsync;
-use flush::flush_dir;
+use flush::{flush_dir, open_to_flush};
 
 pub trait Durable: Send + Sync {
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>>;
@@ -283,8 +283,7 @@ impl Durable for RealFs {
     }
 
     fn fsync(&self, path: &Path) -> io::Result<()> {
-        let file = std::fs::OpenOptions::new().write(true).open(path)?;
-        full_fsync(&file)
+        full_fsync(&open_to_flush(path)?)
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {

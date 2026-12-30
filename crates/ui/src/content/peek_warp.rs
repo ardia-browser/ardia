@@ -118,13 +118,16 @@ pub fn peek_warp(
     let stage = warp_stage(area, page_top);
     let scrim = if dark { SCRIM_DARK } else { SCRIM_LIGHT };
     let underlay = shot.and_then(|shot| {
+        use crate::content::peek_card::SNAPSHOT_MARGIN;
+
         let image = shot.image.clone()?;
-        let over = Rect::new(
-            shot.bounds.x - area.x,
-            shot.bounds.y - area.y,
-            shot.bounds.w,
-            shot.bounds.h,
-        );
+        let margin = |current: f32, captured: f32| {
+            SNAPSHOT_MARGIN * (current / (captured - 2.0 * SNAPSHOT_MARGIN).max(1e-3))
+        };
+        let card = mesh.card;
+        let x = margin(card.w, shot.bounds.w);
+        let y = margin(card.h, shot.bounds.h);
+        let over = Rect::new(card.x - x, card.y - y, card.w + 2.0 * x, card.h + 2.0 * y);
         Some(gpui::NativeViewUnderlay {
             image,
             bounds: bounds(shot.bounds),
@@ -256,6 +259,58 @@ mod tests {
                 .underlay
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_closing_chrome_shot_tracks_the_card_after_a_window_resize() {
+        use crate::content::peek_card::{ChromeShot, SNAPSHOT_MARGIN, snapshot_crop};
+        use crate::content::peek_motion::{PeekMotion, WarpReach};
+
+        let geometry = |area: Rect| {
+            stage_geometry(stage_input(
+                area,
+                Rect::new(area.x, area.y + 40.0, area.w, area.h - 40.0),
+                PageFrame::default_window(9.0),
+                PeekButtons::Top,
+                Some([300.0, 180.0]),
+            ))
+        };
+        let initial = Rect::new(240.0, 52.0, 1200.0, 800.0);
+        let start = geometry(initial);
+        let shot = ChromeShot {
+            bounds: snapshot_crop(initial, start.card),
+            image: Some(std::sync::Arc::new(image::RgbaImage::new(4, 4))),
+            ..ChromeShot::default()
+        };
+        let mut motion = PeekMotion::default();
+        motion.warp.reach(WarpReach::Card);
+        motion.begin(0.0, false);
+        motion.set_geometry(start, 0.0);
+        motion.mark_ready(0.0);
+        assert!(motion.close(1.0));
+
+        let x = SNAPSHOT_MARGIN / start.card.w;
+        let y = SNAPSHOT_MARGIN / start.card.h;
+        for (now, area) in [
+            (1.01, Rect::new(90.0, 24.0, 850.0, 920.0)),
+            (1.07, Rect::new(115.0, 48.0, 1350.0, 640.0)),
+        ] {
+            let current = geometry(area);
+            motion.set_geometry(current, now);
+            motion.advance(now);
+            let frame = motion.frame(now);
+            let mesh = frame.mesh.expect("closing fold");
+            let warp = peek_warp(&frame, area, 40.0, false, Some(&shot)).expect("warp");
+            assert_eq!(warp.to, meshed(&mesh, area, current.rest));
+            let sheet = warp.underlay.expect("captured frame");
+            for (point, [u, v]) in [
+                (sheet.to[0], mesh.sample(-y, -x)),
+                (*sheet.to.last().unwrap(), mesh.sample(1.0 + y, 1.0 + x)),
+            ] {
+                assert!((point.x - px(area.x + u)).abs() < gpui::px(0.01));
+                assert!((point.y - px(area.y + v)).abs() < gpui::px(0.01));
+            }
+        }
     }
 
     #[test]

@@ -1133,14 +1133,8 @@ pub fn corner_captions(
             }
         }))
         .when(
-            corner_in_strip(c.layout) && c.layout.strip_cover(0.0) < top + m.height,
-            |group| {
-                div()
-                    .debug_selector(|| "caption-corner-clip".into())
-                    .place_at(c.layout.chrome_beside_card())
-                    .overflow_hidden()
-                    .child(group)
-            },
+            in_strip && c.layout.strip_cover(0.0) < top + m.height,
+            |group| crate::window::caption_fit::clip_strip_corner(c, group),
         )
         .into_any_element();
     plate.into_iter().chain([group]).collect()

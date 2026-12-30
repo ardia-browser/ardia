@@ -260,9 +260,10 @@ test("the browsing workload stops at its --timeout deadline instead of waiting o
   let now = Date.now() + 1e9;
   const clock = () => now;
   const waited = [];
+  let closed = 0;
   const page = {
     send: async () => ({}),
-    close() {},
+    close() { closed++; },
     evaluate: async (expression, ms = 15000) => {
       if (!expression.startsWith("__pgoExercise")) return true;
       waited.push(ms);
@@ -274,6 +275,7 @@ test("the browsing workload stops at its --timeout deadline instead of waiting o
   await assert.rejects(driveBrowsing({ browser, port: 1, base: "http://x", plan: browsingPlan({ tabs: 2, pages: 2, seed: 1 }),
     deadline: now + 300, clock, open: async () => ({ page, targetId: "t" }) }), /browsing: past its --timeout deadline/);
   assert.deepEqual(waited, [300]);
+  assert.equal(closed, 2);
   assert.throws(() => timeLeft(1000, 120000, 1000), /past its --timeout deadline/);
   assert.equal(timeLeft(1000, 120000, 400), 600);
   assert.equal(timeLeft(1e9, 120000, 0), 120000);

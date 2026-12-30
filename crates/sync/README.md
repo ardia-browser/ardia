@@ -150,24 +150,29 @@ with their data, and the other computers it knows.
   deleting the sync data, and a new recovery phrase.
 - **Once.** The phone's database keeps a receipt for each Space it cleared, written in the same transaction as the clear
   (`crates/mobile-store/src/store_spaces.rs`). A restart, another sync folder, turning sync off and on or a failed sync save
-  can't lose it. It has the deletion time each computer gave, the newest record at which nobody had the Space, and whether the
+  can't lose it. It has the deletion time each computer gave, the newest stamp seen of each `spaces:` record, and whether the
   Space came back since. Sync works out the rest again each time. "Certain" means every condition under "When a phone acts"
-  holds:
+  holds and no record is missing or older than its stamp in the receipt:
 
   | Receipt | Now | The Space is | Its tabs and visits | Clear |
   | --- | --- | --- | --- | --- |
-  | any | a computer has it | listed | synced as usual | no |
+  | none, or it came back | a computer has it | listed | synced as usual | no |
   | none | deleted, not certain | listed | synced as usual | no |
-  | none | deleted, certain | hidden | held back from sync, as an unknown Space's go to the default one | yes, and again until it succeeds |
-  | cleared | no new deletion | hidden | a restored tab goes to the default Space | no |
-  | cleared | new deletion, not certain | hidden | held back from sync | no |
+  | none | deleted, certain | hidden | kept out of sync | yes, and again until it succeeds |
+  | cleared | an older record has it | hidden | kept out of sync | no |
+  | cleared | no new deletion, or not certain | hidden | kept out of sync | no |
   | came back | no new deletion, or not certain | listed | synced as usual | no |
-  | cleared or came back | new deletion, certain | hidden | held back from sync | yes |
+  | cleared or came back | new deletion, certain | hidden | kept out of sync | yes |
+  | unreadable | a computer has it | listed | synced as usual | no |
+  | unreadable | anything else | hidden | kept out of sync | no |
 
-  A deletion is new when a computer in the receipt gives a later time. After the Space came back, it is also new when any other
-  computer gives a time later than all of those. Otherwise another computer reporting it is the same deletion: a computer
-  that got a new id repeats its old times. The Space came back when a record newer than the one in the receipt has it. An older
-  one doesn't count, since a phone that starts over can read an old file first.
+  A hidden Space's tabs and visits always stay out of sync, a tab restored from Archive too, because those of an unknown Space
+  go to the default one. Moving the tab to another Space syncs it again.
+
+  The Space came back when a computer has it in a record the receipt doesn't know, or in a newer one. When that record was
+  written doesn't matter: it can be older than the clear and arrive after it. A deletion is new when a computer in the receipt
+  gives a later time or, after the Space came back, when any other computer gives a time later than all of those. Otherwise it
+  is the same deletion, as when a computer that got a new id repeats its old times.
 - **Known limits.** A computer that added the Space while offline isn't known until it syncs. Two kinds of computer on an
   older version can't be seen at all: one that turned sync off before any computer had this version, and longer ago than
   its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two
@@ -176,8 +181,16 @@ with their data, and the other computers it knows.
   backup made before its Spaces changed, or left sync before it updated keeps its Spaces on the phones for good. Visits
   made without a Space while the deleted one was the default show in the next default Space. That is on purpose: which
   Space they belonged to is a guess, because the default can change as files arrive, and a wrong guess would delete history
-  for good (#14677). If a Space came back and was deleted again before the phone synced, only a computer already
-  in the receipt can tell it so. Otherwise the phone keeps what it has.
+  for good (#14677).
+- **When a phone clears too much.** A phone can't know of a computer that has the Space but hasn't told it: one that got the
+  Space while offline, one whose newest file hasn't arrived, or one of the two older kinds above. If the others deleted the
+  Space, the phone deletes its history for good, although that computer still has it. Only what the phone gets back through
+  sync returns. If the clear was already done, the record that arrives late brings the Space back, and nothing more is deleted.
+- **When a phone keeps too much.** After a clear, a Space that came back and was deleted again before the phone synced stays
+  hidden with what the phone still has, unless a computer already in the receipt deleted it. The same goes for a return whose
+  receipt couldn't be saved before the deletion arrived. A different computer whose clock is behind the earlier deletions leaves
+  the Space listed. If sync starts over in a folder that misses a record from the receipt, the phone never clears that Space
+  again.
 
 ## One visit from another device
 

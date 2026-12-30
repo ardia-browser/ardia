@@ -1012,8 +1012,9 @@ fn a_mac_that_joins_after_the_deletion_does_not_bring_the_space_back() {
     let mut home = household();
     home.delete_on(&home.desk);
     home.delete_on(&home.laptop);
-    let cleared = home.phone.cycle().deleted_spaces;
-    home.phone.engine.space_cleared(&cleared[0]);
+    let cleared = home.phone.cycle().deleted_spaces.into_iter();
+    let receipts = cleared.map(|space| (space.space_id, space.receipt));
+    home.phone.engine.set_space_receipts(receipts.collect());
     let third = node("Third");
     enable_all_types(&third.engine);
     let words = home.desk.engine.recovery_words().unwrap().join(" ");

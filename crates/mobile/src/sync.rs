@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mobile_sync::companion::DeletedSpace;
 use mobile_sync::companion::send_state::SendState;
 use mobile_sync::engine::{CachedSnapshot, FolderCheck};
 use mobile_sync::{
@@ -90,13 +89,16 @@ fn checked_reason(reason: &str) -> CoreResult<()> {
     }
 }
 
-fn clear_deleted_spaces(store: &Store, engine: &mut SyncEngine, spaces: &[DeletedSpace]) {
-    for space in spaces {
-        let fallback = space.fallback.as_deref();
-        match store.clear_deleted_space(&space.space_id, &space.record, fallback, now_ms()) {
-            Ok(()) => engine.space_cleared(space),
-            Err(_) => log(LogLevel::Warn, "sync.deleted_space_kept", None),
-        }
+fn settle_deleted_spaces(store: &Store, outcome: &CycleOutcome) {
+    let kept = outcome.kept_receipts.iter().map(|space| {
+        store.keep_space_receipt(&space.space_id, space.before.as_deref(), &space.receipt)
+    });
+    let cleared = outcome.deleted_spaces.iter().map(|space| {
+        let (before, fallback) = (space.before.as_deref(), space.fallback.as_deref());
+        store.clear_deleted_space(&space.space_id, before, &space.receipt, fallback, now_ms())
+    });
+    for _ in kept.chain(cleared).filter(Result::is_err) {
+        log(LogLevel::Warn, "sync.deleted_space_kept", None);
     }
 }
 
@@ -228,9 +230,12 @@ impl SyncSession {
         let outcome = self
             .with_engine(move |engine| {
                 desk.drain_quietly(engine, now_ms());
+                if let Ok(receipts) = store.space_receipts() {
+                    engine.set_space_receipts(receipts);
+                }
                 let outcome = engine.cycle_since(ticket, &local, retiring, Some(deadline));
                 if let Ok(outcome) = &outcome {
-                    clear_deleted_spaces(&store, engine, &outcome.deleted_spaces);
+                    settle_deleted_spaces(&store, outcome);
                 }
                 desk.drain_quietly(engine, now_ms());
                 Ok(outcome)

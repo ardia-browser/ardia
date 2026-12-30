@@ -5,7 +5,9 @@ use crate::companion::adapters::{
     history_expired,
 };
 use crate::companion::logins::LOGIN_SAVE_LIFETIME_MS;
-use crate::companion::spaces::{computers_say_what_they_have, is_held_back, note_deleted_spaces};
+use crate::companion::spaces::{
+    Deletions, SpaceReceipts, computers_say_what_they_have, is_held_back, note_deleted_spaces,
+};
 use crate::companion::state::{CompanionState, Num};
 use crate::companion::view::{data_owner, default_profile_id, live_profiles};
 use crate::host::{Host, HostTransport};
@@ -52,6 +54,7 @@ pub(super) struct Run<'a> {
     pub(super) changed: usize,
     pub(super) pending: u64,
     pub(super) recovered: bool,
+    pub(super) deletions: Deletions,
 }
 
 impl Run<'_> {
@@ -194,6 +197,7 @@ pub(super) fn scopes_run(
     c: &mut CompanionState,
     work: &Shared,
     input: &CycleInput,
+    receipts: &SpaceReceipts,
     run: &mut Run,
 ) -> Result<(), TransportError> {
     let ghosts: Vec<String> = c.ghosts.iter().map(|g| g.id.clone()).collect();
@@ -212,8 +216,8 @@ pub(super) fn scopes_run(
     )?;
     if computers_say_what_they_have(&c.scopes) {
         run.scope(c, SPACES_SCOPE, Vec::new(), false)?;
-        note_deleted_spaces(&mut c.scopes);
     }
+    run.deletions = note_deleted_spaces(&mut c.scopes, receipts);
     prune_queued_logins(c, work, now);
     if run.retiring {
         let profile_scopes: Vec<String> = c

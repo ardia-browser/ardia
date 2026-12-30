@@ -1,4 +1,5 @@
 use super::adapters::Titles;
+use super::spaces::SpaceReceipts;
 use crate::clock;
 use crate::host::Host;
 use crate::js;
@@ -318,6 +319,7 @@ pub struct Companion {
     saved_json: String,
     saved_print: String,
     view_json: String,
+    pub(crate) receipts: SpaceReceipts,
 }
 
 impl Companion {

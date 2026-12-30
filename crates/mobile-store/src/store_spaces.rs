@@ -1,34 +1,65 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
+
+use rusqlite::Transaction;
 
 use crate::{Delta, Store, StoreEvent, StoreResult, check_id, history, rows, settings};
 
 const DELETED_SPACE_PREFIX: &str = "space.deleted.";
 
+fn is_still(tx: &Transaction<'_>, key: &str, before: Option<&String>) -> StoreResult<bool> {
+    Ok(settings::read_meta(tx, key)?.as_ref() == before)
+}
+
 impl Store {
+    pub fn space_receipts(&self) -> StoreResult<BTreeMap<String, String>> {
+        self.db
+            .read(|conn| settings::read_metas(conn, DELETED_SPACE_PREFIX))
+    }
+
+    pub fn keep_space_receipt(
+        &self,
+        space: &str,
+        before: Option<&str>,
+        receipt: &str,
+    ) -> StoreResult<()> {
+        check_id(space)?;
+        let key = format!("{DELETED_SPACE_PREFIX}{space}");
+        let (before, receipt) = (before.map(str::to_owned), receipt.to_owned());
+        self.db.write(move |tx| {
+            if is_still(tx, &key, before.as_ref())? {
+                settings::write_meta(tx, &key, &receipt)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn clear_deleted_space(
         &self,
         space: &str,
-        record: &str,
+        before: Option<&str>,
+        receipt: &str,
         fallback: Option<&str>,
         now: i64,
     ) -> StoreResult<()> {
         check_id(space)?;
-        let receipt = format!("{DELETED_SPACE_PREFIX}{space}");
+        let key = format!("{DELETED_SPACE_PREFIX}{space}");
+        let (before, receipt) = (before.map(str::to_owned), receipt.to_owned());
         let revision = {
             let mut data = self.tabs.write();
             let mut next = data.clone();
             let mut delta = Delta::default();
             next.close_space(space, fallback, now, &mut delta);
-            let (space, record) = (space.to_owned(), record.to_owned());
+            let space = space.to_owned();
             let cleared = self.db.writer().run_after_flush(move |tx| {
-                if settings::read_meta(tx, &receipt)?.as_ref() == Some(&record) {
+                if !is_still(tx, &key, before.as_ref())? {
                     return Ok(None);
                 }
                 for tab in &delta.put {
                     rows::put_tab(tx, tab)?;
                 }
                 let gone = history::delete_space(tx, &space)?;
-                settings::write_meta(tx, &receipt, &record)?;
+                settings::write_meta(tx, &key, &receipt)?;
                 Ok(Some((delta, gone)))
             })?;
             let Some((delta, gone)) = cleared else {
@@ -93,7 +124,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let before = store.snapshot();
-        let clear = || store.clear_deleted_space("work", "first", Some("home"), 3);
+        let clear = || store.clear_deleted_space("work", None, "first", Some("home"), 3);
         assert_eq!(clear(), Err(StoreError::Busy));
         assert_eq!(store.snapshot(), before);
         blocked.store(false, Ordering::Release);

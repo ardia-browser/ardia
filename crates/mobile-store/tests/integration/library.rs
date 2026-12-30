@@ -830,7 +830,7 @@ fn a_deleted_space_waits_for_queued_writes_before_saving_its_receipt() {
         })
         .unwrap();
     let id = open_in(&store, "https://work.example/", Some("work"), 2);
-    let clear = || store.clear_deleted_space("work", "first", Some("home"), 3);
+    let clear = || store.clear_deleted_space("work", None, "first", Some("home"), 3);
     assert_eq!(clear(), Err(StoreError::Busy));
     assert_eq!(store.snapshot().open[0].id, id);
     ready.store(true, Ordering::Release);
@@ -865,7 +865,7 @@ fn a_deleted_space_invalidates_a_previous_archive_of_the_same_tab() {
         )
         .unwrap();
     store
-        .clear_deleted_space("work", "first", Some("home"), 5)
+        .clear_deleted_space("work", None, "first", Some("home"), 5)
         .unwrap();
     let restore = || TabAction::RestoreArchived {
         id: id.clone(),
@@ -899,9 +899,9 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
             })
             .unwrap();
     }
-    let clear = |store: &Store, record: &str| {
+    let clear = |store: &Store, before: Option<&str>, receipt: &str| {
         store
-            .clear_deleted_space("work", record, Some("home"), 10)
+            .clear_deleted_space("work", before, receipt, Some("home"), 10)
             .unwrap();
     };
     let spaces_visited = |store: &Store| -> Vec<Option<String>> {
@@ -913,7 +913,7 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
         page.into_iter().map(|tab| tab.url).collect()
     };
 
-    clear(&store, "first");
+    clear(&store, None, "first");
     let shown = store.snapshot();
     let open: Vec<&String> = shown.open.iter().map(|tab| &tab.id).collect();
     assert_eq!(open, [&home, &loose]);
@@ -943,10 +943,10 @@ fn a_deleted_space_loses_its_history_once_and_its_tabs_wait_in_the_archive() {
     store.record_visit(&later).unwrap();
     store.close().unwrap();
     let (store, _) = watched_store(dir.path());
-    clear(&store, "first");
+    clear(&store, None, "first");
     assert!(store.snapshot().open.iter().any(|tab| tab.id == work));
     assert_eq!(spaces_visited(&store).len(), 3);
-    clear(&store, "second");
+    clear(&store, Some("first"), "second");
     assert!(!store.snapshot().open.iter().any(|tab| tab.id == work));
     assert_eq!(spaces_visited(&store).len(), 2);
 }
@@ -963,7 +963,7 @@ fn a_page_committed_just_before_its_space_is_cleared_leaves_no_visit() {
         let store = std::mem::take(&mut *next.lock()).upgrade();
         if let Some(store) = store {
             store
-                .clear_deleted_space("work", "first", Some("home"), 3)
+                .clear_deleted_space("work", None, "first", Some("home"), 3)
                 .unwrap();
         }
     });

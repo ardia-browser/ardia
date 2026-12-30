@@ -5,7 +5,15 @@ A dialog with closedby=none has its watcher off and closes nothing, so that Esca
 
 --- a/third_party/blink/renderer/core/html/closewatcher/close_watcher.cc
 +++ b/third_party/blink/renderer/core/html/closewatcher/close_watcher.cc
-@@ -159,6 +159,11 @@ bool CloseWatcher::WatcherStack::CancelEventCanBeCancelable() const {
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/html/closewatcher/close_watcher.h"
+ 
++#include <algorithm>
+ #include <ranges>
+ 
+ #include "base/auto_reset.h"
+@@ -159,6 +160,11 @@ bool CloseWatcher::WatcherStack::CancelEventCanBeCancelable() const {
  void CloseWatcher::WatcherStack::EscapeKeyHandler(KeyboardEvent* event) {
    if (AnyEnabledWatchers() && !event->DefaultHandled() && event->isTrusted() &&
        event->keyCode() == VKEY_ESCAPE) {

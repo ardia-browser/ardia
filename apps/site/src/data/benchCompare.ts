@@ -68,7 +68,7 @@ function deltaLabel(ardia: number, rival: number, unit: string, lowerIsBetter: b
   return ardiaBetter ? `${pct}% less ${noun}` : `${pct}% more ${noun}`;
 }
 
-export function compareAgainst(rivalKey: "dia" | "helium" | "chrome"): {
+export function compareAgainst(rivalKey: "helium" | "chrome"): {
   date: string;
   machine: string;
   ardiaVersion: string;
@@ -149,8 +149,3 @@ export function agentBenchSummary() {
     };
   });
 }
-
-export const benchHeadlineRow = (id: string) => {
-  const rowsData = rawBench.rows as unknown as RawRow[];
-  return rowsData.find((r) => r.id === id);
-};

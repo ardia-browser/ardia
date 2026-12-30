@@ -19,6 +19,7 @@ import com.ardia.android.theme.ThemeChoice
 import com.ardia.design.Spacing
 import java.time.Duration
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -31,6 +32,9 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AppearancePictureTest {
+    @get:Rule
+    val frames = ComposeFrames()
+
     private data class BarColors(val bar: String, val field: String, val newTab: String?)
 
     private val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
@@ -50,7 +54,7 @@ class AppearancePictureTest {
         ArdiaRustTheme(choice, pageTone = page) {
             PageBarTheme {
                 Box(Modifier.background(Color(page))) {
-                    PageBar(PageBarModel("ardia.dev", null, null, false, false, 1, 0f, false), emptyList(), {}, {}, {}, {}, {}, {}, {}, {})
+                    PageBar(PageBarModel("ardia.dev", null, null, false, false, 1, 0f, false), emptyList(), {}, {}, {}, {}, {}, {}, {})
                 }
             }
         }

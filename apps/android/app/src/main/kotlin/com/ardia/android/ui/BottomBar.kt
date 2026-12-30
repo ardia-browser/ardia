@@ -174,7 +174,7 @@ data class PageBarModel(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PageBar(
+internal fun PageBar(
     model: PageBarModel,
     recentTabs: List<Pair<String, String>>,
     onTabs: () -> Unit,
@@ -184,7 +184,7 @@ fun PageBar(
     onAddress: () -> Unit,
     onMenu: () -> Unit,
     onStep: (Int) -> Unit,
-    onSwipeUp: () -> Unit,
+    pull: DeckPull? = null,
     pager: TabSwipeController? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -193,14 +193,13 @@ fun PageBar(
     val density = LocalDensity.current
     var tabsMenu by remember { mutableStateOf(false) }
     val swipeAt = with(density) { 72.dp.toPx() }
-    val upAt = with(density) { 36.dp.toPx() }
     BarSurface(
-        modifier = modifier.pointerInput(Unit) {
-            var travelled = 0f
+        modifier = modifier.pointerInput(pull) {
             detectVerticalDragGestures(
-                onDragStart = { travelled = 0f },
-                onVerticalDrag = { _, amount -> travelled += amount },
-                onDragEnd = { if (travelled < -upAt) onSwipeUp() },
+                onDragStart = { pull?.begin() },
+                onVerticalDrag = { _, amount -> pull?.by(-amount) },
+                onDragEnd = { pull?.end() },
+                onDragCancel = { pull?.cancel() },
             )
         },
     ) {
@@ -264,7 +263,7 @@ fun PageBar(
                 .background(barFieldFill())
                 .then(
                     if (pager != null) {
-                        Modifier.tabSwipeGesture(pager, onStep, onSwipeUp)
+                        Modifier.tabSwipeGesture(pager, onStep, pull)
                     } else {
                         Modifier.pointerInput(Unit) {
                             var travelled = 0f
@@ -355,7 +354,7 @@ private fun CenteredAddress(model: PageBarModel, onMenu: () -> Unit) {
 fun AddressGlyph(model: PageBarModel, size: androidx.compose.ui.unit.Dp = Bar.fieldIcon) {
     val scheme = MaterialTheme.colorScheme
     when {
-        model.isPrivate -> Symbol(ArdiaSymbols.eyes, size = size + 4.dp, tint = scheme.onSurfaceVariant)
+        model.isPrivate -> IncognitoMark(size + 4.dp, scheme.onSurfaceVariant)
         model.insecure -> Symbol(ArdiaSymbols.lockOpenFill, size = size, tint = scheme.error)
         model.pageUrl != null -> Favicon(model.iconUrl, model.pageUrl, size, isPrivate = model.isPrivate)
         else -> Symbol(ArdiaSymbols.magnifyingglass, tint = scheme.onSurfaceVariant)
@@ -507,7 +506,7 @@ fun DeckBar(
                     .semantics { contentDescription = "Incognito, ${if (incognito) "On" else "Off"}" },
                 contentAlignment = Alignment.Center,
             ) {
-                IncognitoMark(Bar.icon, if (incognito) scheme.primary else scheme.onSurfaceVariant, closed = incognito)
+                IncognitoMark(Bar.icon, if (incognito) scheme.primary else scheme.onSurfaceVariant)
             }
             ExpressiveMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }) {
                 menuItem(text = { Text("Close Incognito Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = {
@@ -530,17 +529,19 @@ fun DeckBar(
             Symbol(ArdiaSymbols.magnifyingglass, tint = scheme.onSurfaceVariant)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    singleLine = true,
-                    textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
-                    cursorBrush = SolidColor(scheme.secondary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { }),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = fieldLabel("Search Tabs"),
-                )
+                NoPersonalizedLearning(incognito) {
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQuery,
+                        singleLine = true,
+                        textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
+                        cursorBrush = SolidColor(scheme.secondary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { }),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = fieldLabel("Search Tabs"),
+                    )
+                }
             }
             if (query.isNotEmpty()) BarIconButton(ArdiaSymbols.xmark, "Clear Text", { onQuery("") }, width = 40.dp)
         }

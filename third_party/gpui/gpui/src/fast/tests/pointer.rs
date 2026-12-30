@@ -39,7 +39,7 @@ fn test_mouse_exited_on_window_edge_clears_hover(cx: &mut TestAppContext) {
 
     cx.update_window(window.into(), |_, window, cx| {
         window.hovered.set(true);
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window.dispatch_event(
             MouseMoveEvent {
                 position: edge,
@@ -48,7 +48,7 @@ fn test_mouse_exited_on_window_edge_clears_hover(cx: &mut TestAppContext) {
             .to_platform_input(),
             cx,
         );
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert_eq!(background(window), crate::red());
 
         window.dispatch_event(
@@ -61,7 +61,7 @@ fn test_mouse_exited_on_window_edge_clears_hover(cx: &mut TestAppContext) {
         );
         window.hovered.set(false);
         window.refresh();
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert_eq!(background(window), crate::black());
 
         // Re-entering hovers again.
@@ -74,7 +74,7 @@ fn test_mouse_exited_on_window_edge_clears_hover(cx: &mut TestAppContext) {
             .to_platform_input(),
             cx,
         );
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert_eq!(background(window), crate::red());
     })
     .expect("update window");
@@ -132,7 +132,7 @@ mod hover_style_after_overlay {
         let any_window = AnyWindowHandle::from(window);
 
         cx.update_window(any_window, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.simulate_mouse_move(point(px(5.), px(5.)), cx);
         })
         .unwrap();
@@ -145,11 +145,11 @@ mod hover_style_after_overlay {
                 cx.notify();
             })
             .unwrap();
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
         // Layout ran against the previous hit test; draw once more, as any later redraw would.
         window.update(cx, |_, window, _| window.refresh()).unwrap();
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
         assert_eq!(width.get(), px(20.));
 
@@ -245,7 +245,7 @@ mod hover_style_after_window_exit {
         // notified, like a platform frame would.
         cx.update_window(window, |_, window, cx| {
             window.hovered.set(true);
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         })
         .unwrap();
         assert_eq!(group_width.get(), px(10.));
@@ -278,9 +278,10 @@ mod hover_style_after_window_exit {
 
 mod hover_text_color_after_layout_moves {
     use crate::{
-        AnyWindowHandle, AppContext as _, Context, Entity, Hsla, InteractiveElement, IntoElement,
-        ParentElement, Render, Styled, TestAppContext, Window, blue, div,
-        fast::tests::oracle::GlyphBoxTextSystem, point, prelude::FluentBuilder as _, px, red,
+        AnyWindowHandle, AppContext as _, Context, Entity, Hsla, InputEvent as _,
+        InteractiveElement, IntoElement, KeyDownEvent, Keystroke, ParentElement, Render, Styled,
+        TestAppContext, Window, blue, div, fast::tests::oracle::GlyphBoxTextSystem, point,
+        prelude::FluentBuilder as _, px, red,
     };
     use std::sync::Arc;
 
@@ -329,7 +330,7 @@ mod hover_text_color_after_layout_moves {
         cx.update_window(window, |_, window, cx| {
             let mut frames = 0;
             while frames < SETTLE_LIMIT {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 frames += 1;
                 if window.retained_state.dirty_subtrees.is_empty() {
                     break;
@@ -440,6 +441,55 @@ mod hover_text_color_after_layout_moves {
             let (painted, frames) = settle(&mut cx, any);
             assert_eq!(painted, red(), "group: {group}");
             assert!(frames < SETTLE_LIMIT, "group: {group}");
+        }
+    }
+
+    #[test]
+    fn a_key_press_clears_hovered_text_in_one_frame_until_the_pointer_moves() {
+        for group in [false, true] {
+            let mut cx = TestAppContext::with_text_system(Arc::new(GlyphBoxTextSystem(
+                crate::NoopTextSystem,
+            )));
+            let window = cx.add_window(|_, cx| Root {
+                top: 0.,
+                label: cx.new(|_| Label {
+                    group,
+                    shrinks: false,
+                }),
+            });
+            let any = AnyWindowHandle::from(window);
+            settle(&mut cx, any);
+            cx.update_window(any, |_, window, cx| {
+                window.simulate_mouse_move(point(px(5.), px(5.)), cx);
+            })
+            .unwrap();
+            assert_eq!(settle(&mut cx, any).0, red(), "group: {group}");
+
+            cx.update_window(any, |_, window, cx| {
+                window.dispatch_event(
+                    KeyDownEvent {
+                        keystroke: Keystroke::parse("a").unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                let sprites = &window.rendered_frame.scene.monochrome_sprites;
+                assert_eq!(sprites[0].color, blue(), "group: {group}");
+                assert!(
+                    window.retained_state.dirty_subtrees.is_empty(),
+                    "group: {group}, no second frame is owed"
+                );
+            })
+            .unwrap();
+            assert_eq!(settle(&mut cx, any).0, blue(), "group: {group}");
+
+            cx.update_window(any, |_, window, cx| {
+                window.simulate_mouse_move(point(px(6.), px(5.)), cx);
+            })
+            .unwrap();
+            assert_eq!(settle(&mut cx, any).0, red(), "group: {group}");
         }
     }
 }

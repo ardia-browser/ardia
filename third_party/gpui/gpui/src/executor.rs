@@ -300,15 +300,6 @@ impl ForegroundExecutor {
         self.inner.spawn(future)
     }
 
-    /// The time remaining in the current idle slice, when called from a task
-    /// spawned via [`Self::spawn_when_idle`] on a platform that meters idle
-    /// time. `None` when idle time is unmetered (or the caller is not inside
-    /// an idle slice); work that must bound itself should then fall back to a
-    /// budget of its own.
-    pub fn idle_time_remaining(&self) -> Option<Duration> {
-        self.dispatcher.idle_time_remaining()
-    }
-
     /// Used by the test harness to run an async test in a synchronous fashion.
     #[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
     #[track_caller]

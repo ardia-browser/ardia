@@ -13985,6 +13985,73 @@ mod tests {
         assert_eq!(platform_window.frame_source_recoveries(), 0);
     }
 
+    #[gpui::test]
+    fn test_frame_demand_survives_throttling(cx: &mut TestAppContext) {
+        struct CountsRenders(Rc<Cell<usize>>);
+
+        impl Render for CountsRenders {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0.set(self.0.get() + 1);
+                div()
+            }
+        }
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        for (initially_dirty, schedule_callback) in [(true, false), (false, true)] {
+            let renders = Rc::new(Cell::new(0));
+            let window = cx
+                .app
+                .borrow_mut()
+                .open_window(
+                    WindowOptions {
+                        inactive_frame_interval: Some(Duration::from_secs(3600)),
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| CountsRenders(renders.clone())),
+                )
+                .expect("open inactive test window");
+            let platform_window = cx.test_window(window.into());
+            platform_window.simulate_active_status_change(false);
+            platform_window.simulate_frame_request(RequestFrameOptions::default());
+            let callback_ran = Rc::new(Cell::new(false));
+            window
+                .update(cx, |_, window, _| {
+                    if initially_dirty {
+                        window.refresh();
+                    }
+                    if schedule_callback {
+                        window.on_next_frame({
+                            let callback_ran = callback_ran.clone();
+                            move |window, _| {
+                                callback_ran.set(true);
+                                window.refresh();
+                            }
+                        });
+                    }
+                })
+                .expect("schedule throttled frame");
+            let renders_before = renders.get();
+            assert!(renders_before > 0, "the window drew its first frame");
+            platform_window.take_presents();
+            let wakes_before = platform_window.frame_wake_count();
+
+            assert!(platform_window.simulate_scheduled_frame());
+            assert_eq!(renders.get(), renders_before);
+            assert_eq!(platform_window.take_presents(), 0);
+            assert!(!callback_ran.get());
+            assert!(platform_window.frame_scheduled());
+            assert!(platform_window.frame_wake_count() > wakes_before);
+
+            platform_window.simulate_frame_request(RequestFrameOptions {
+                require_presentation: true,
+                ..Default::default()
+            });
+            assert_eq!(renders.get(), renders_before + 1);
+            assert_eq!(platform_window.take_presents(), 1);
+            assert_eq!(callback_ran.get(), schedule_callback);
+        }
+    }
+
     /// A stale cache is only visible if the snapshot reports GPUI's cached
     /// value separately from what the platform reports now.
     #[gpui::test]

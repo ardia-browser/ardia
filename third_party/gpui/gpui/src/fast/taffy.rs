@@ -1408,13 +1408,6 @@ impl TaffyLayoutEngine {
         )
     }
 
-    /// Upstream's keyed measure (zed#67223), served by gpui-fast's retained
-    /// measured leaves: the node is the one retained under `fast_key`, and a
-    /// reused node's new closure is replayed against the constraints Taffy
-    /// measured it under, dirtying it only when a size changes (see
-    /// [`crate::fast::layout::request_retained_measured_layout`]). That
-    /// already keeps an unchanged measurement without comparing keys, so
-    /// `reuse` is not consulted, and every measurement is treated as final.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn request_keyed_measure<K, F>(
         &mut self,

@@ -1408,11 +1408,6 @@ impl TaffyLayoutEngine {
         }
     }
 
-    /// Adds a self-measuring leaf to the layout tree as
-    /// [`request_retained_measured_layout`] does, but lets the element
-    /// take over the measurement of the node retained under `key`, rather
-    /// than have it taken again.
-    ///
     /// The element measuring the node last frame left what it measured from,
     /// `state`, there; `adopt` is given this element's and that one, and takes
     /// the measurement over if it still stands, in which case the node is not
@@ -2508,12 +2503,6 @@ where
     id
 }
 
-/// Measures, with the closures they were given this frame, the measured
-/// nodes [`request_retained_measured_layout`] left clean, under every
-/// constraint their [`MeasureLog`] holds, dirtying those whose size came out
-/// different under any of them. Called before a layout is computed, as the
-/// closures need the window to measure.
-///
 /// A node every one of whose sizes stands keeps what Taffy cached for it and
 /// for the nodes above it: a list row whose text is laid out again, as it is
 /// on every frame the row is built, is not laid out afresh. The measurements

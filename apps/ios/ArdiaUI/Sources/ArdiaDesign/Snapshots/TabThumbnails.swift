@@ -136,9 +136,8 @@ nonisolated public final class TabThumbnails: Sendable {
       }
       group.addTask {
         await self.waitForCapture()
-        guard !Task.isCancelled else { return nil }
         let waiter = self.arrivals.withLock { arrivals in
-          if arrivals.expected[id] == capture { arrivals.expected[id] = nil }
+          if !Task.isCancelled, arrivals.expected[id] == capture { arrivals.expected[id] = nil }
           return arrivals.waiters[id]?.removeValue(forKey: ticket)
         }
         waiter?.resume(returning: nil)

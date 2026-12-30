@@ -104,13 +104,13 @@ import UniformTypeIdentifiers
     let thumbnails = TabThumbnails(waitForCapture: { try? await Task.sleep(for: .seconds(3600)) }) { _ in nil }
     thumbnails.expect("a")
     async let one = thumbnails.load("a", maxPixel: 100)
-    while !thumbnails.isAwaited("a") { await Task.yield() }
+    while !thumbnails.isAwaited("a"), !Task.isCancelled { await Task.yield() }
     thumbnails.provide(first, for: "a")
     thumbnails.expect("a")
     #expect(await one?.width == 60)
     try #require(thumbnails.isExpected("a"))
     async let two = thumbnails.load("a", maxPixel: 100)
-    while !thumbnails.isAwaited("a") { await Task.yield() }
+    while !thumbnails.isAwaited("a"), !Task.isCancelled { await Task.yield() }
     thumbnails.provide(second, for: "a")
     #expect(await two?.width == 80)
   }
@@ -119,7 +119,7 @@ import UniformTypeIdentifiers
     let thumbnails = TabThumbnails(waitForCapture: { try? await Task.sleep(for: .seconds(3600)) }) { _ in nil }
     thumbnails.expect("a")
     let gone = Task { await thumbnails.load("a", maxPixel: 100) }
-    while !thumbnails.isAwaited("a") { await Task.yield() }
+    while !thumbnails.isAwaited("a"), !Task.isCancelled { await Task.yield() }
     gone.cancel()
     #expect(await gone.value == nil)
     #expect(!thumbnails.isAwaited("a"))

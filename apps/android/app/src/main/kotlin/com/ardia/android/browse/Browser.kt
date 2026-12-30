@@ -162,6 +162,7 @@ class Browser(
         .stateIn(scope, SharingStarted.Eagerly, store.snapshot.value.selected())
 
     private val watches = HashMap<String, Job>()
+    private val regularPages = HashSet<String>()
     private val navigations = HashMap<String, Long>()
     private val committed = HashMap<String, String>()
     private val retries = DownloadRetries(downloads::ask) { id ->
@@ -280,11 +281,9 @@ class Browser(
             }
         }
         scope.launch(Dispatchers.Main) {
-            var open = emptySet<String>()
             store.snapshot.collect { snapshot ->
-                val before = open
-                open = snapshot.open.mapTo(HashSet()) { it.id }
-                (before - open).filter { engine.existing(it) != null }.forEach(::leaveClosedPage)
+                val open = snapshot.open.mapTo(HashSet()) { it.id }
+                (regularPages - open).forEach(::leaveClosedPage)
             }
         }
         val selected = store.snapshot.value.selected()
@@ -924,6 +923,7 @@ class Browser(
         engine.existing(id)?.let { NativePictureInPicture.endFullscreen(it.fullscreen.value, "its page closed") }
         NativePictureInPicture.forget(id)
         watches.remove(id)?.cancel()
+        regularPages.remove(id)
         navigations.remove(id)
         committed.remove(id)
         retries.forget(id)
@@ -933,6 +933,7 @@ class Browser(
     }
 
     private fun watch(page: Page) {
+        if (!page.isPrivate) regularPages.add(page.id)
         if (watches[page.id]?.isActive == true) return
         val id = page.id
         watches[id] = scope.launch {

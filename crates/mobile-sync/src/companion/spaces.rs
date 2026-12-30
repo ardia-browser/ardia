@@ -2,13 +2,15 @@ use super::cycle::APP;
 use super::view::{default_profile_id, live_profiles, visible};
 use crate::js;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use sync_merge::{IndexMap, ScopeState, has_refused_files, pull_settled};
 use sync_protocol::spaces::{
     COMPUTER, COMPUTER_SPACES, DELETED, HELD, OTHER_COMPUTERS, SPACES_SCOPE,
 };
 
 const ACCEPTED: &str = "deletedSpaces";
+const DONE: &str = "done";
+const UNSETTLED: &str = "unsettled";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletedSpace {
@@ -80,7 +82,19 @@ fn deletions(said: &ScopeState) -> BTreeMap<&str, Reports<'_>> {
     deletions
 }
 
-fn deletion_entry(known: Option<&Value>, reports: Reports<'_>) -> Value {
+fn is_done(entry: &Value) -> bool {
+    js::field(entry, DONE).is_some()
+}
+
+fn is_unsettled(entry: &Value) -> bool {
+    js::field(entry, UNSETTLED).is_some()
+}
+
+fn is_hidden(entry: &Value) -> bool {
+    is_done(entry) || !is_unsettled(entry)
+}
+
+fn settled_entry(known: Option<&Value>, reports: Reports<'_>) -> Value {
     let mut entry = known
         .and_then(Value::as_object)
         .cloned()
@@ -103,11 +117,29 @@ fn deletion_entry(known: Option<&Value>, reports: Reports<'_>) -> Value {
         }
     }
     if newer || !entry.contains_key("h") {
-        entry.remove("done");
+        entry.remove(DONE);
         entry.insert("h".to_owned(), Value::String(record));
     }
+    entry.remove(UNSETTLED);
     entry.insert("seen".to_owned(), Value::Object(seen));
     Value::Object(entry)
+}
+
+fn unsettled_entry(known: &Value, reports: Reports<'_>) -> Value {
+    let mut entry = known.clone();
+    let mut newer = false;
+    if let Some(Value::Object(seen)) = entry.get_mut("seen") {
+        for (computer, at) in reports {
+            let last = seen.entry(computer).or_insert_with(|| Value::from(at));
+            newer |= last.as_i64().is_some_and(|last| at > last);
+        }
+    }
+    let waits = newer || !is_done(&entry);
+    if let Value::Object(entry) = &mut entry {
+        entry.remove(UNSETTLED);
+        entry.extend(waits.then(|| (UNSETTLED.to_owned(), Value::Bool(true))));
+    }
+    entry
 }
 
 pub(super) fn computers_say_what_they_have(scopes: &IndexMap<String, ScopeState>) -> bool {
@@ -119,7 +151,8 @@ pub(super) fn computers_say_what_they_have(scopes: &IndexMap<String, ScopeState>
 
 pub(super) fn deleted_spaces(app: Option<&ScopeState>) -> Vec<String> {
     let accepted = app.and_then(accepted).into_iter().flatten();
-    accepted.map(|(space, _)| space.clone()).collect()
+    let hidden = accepted.filter(|(_, entry)| is_hidden(entry));
+    hidden.map(|(space, _)| space.clone()).collect()
 }
 
 fn last_space(
@@ -129,10 +162,7 @@ fn last_space(
 ) -> Option<String> {
     [shown, all].into_iter().find_map(|spaces| {
         let mut left = spaces.clone();
-        left.retain(|space, _| {
-            let entry = next.get(space);
-            entry.is_some_and(|entry| js::field(entry, "done").is_none())
-        });
+        left.retain(|space, _| next.get(space).is_some_and(|entry| !is_done(entry)));
         default_profile_id(&left)
     })
 }
@@ -142,15 +172,21 @@ pub(super) fn note_deleted_spaces(scopes: &mut IndexMap<String, ScopeState>) {
         return;
     };
     let certain = every_computer_said(app, said);
+    let before = accepted(app).cloned().unwrap_or_default();
+    let mut deletions = deletions(said);
+    let known = before.keys().map(String::as_str);
+    let spaces: BTreeSet<&str> = known.chain(deletions.keys().copied()).collect();
     let mut next = Map::new();
-    for (space, reports) in deletions(said) {
+    for space in spaces {
         if is_held(said, space) {
             continue;
         }
-        let known = accepted(app).and_then(|before| before.get(space));
-        let entry = deletion_entry(known, reports);
-        if certain || js::field(&entry, "done").is_some() {
-            next.insert(space.to_owned(), entry);
+        let known = before.get(space);
+        let reports = deletions.remove(space).unwrap_or_default();
+        if certain && !reports.is_empty() {
+            next.insert(space.to_owned(), settled_entry(known, reports));
+        } else if let Some(known) = known {
+            next.insert(space.to_owned(), unsettled_entry(known, reports));
         }
     }
     let Some(app) = scopes.get_mut(APP) else {
@@ -159,11 +195,15 @@ pub(super) fn note_deleted_spaces(scopes: &mut IndexMap<String, ScopeState>) {
     let shown = live_profiles(Some(app));
     app.other.remove(ACCEPTED);
     let all = live_profiles(Some(app));
-    if all.keys().all(|space| next.contains_key(space)) {
-        if let Some(last) = last_space(&shown, &all, &next) {
-            next.remove(&last);
-        } else {
-            next.retain(|_, entry| js::field(entry, "done").is_some());
+    if all
+        .keys()
+        .all(|space| next.get(space).is_some_and(is_hidden))
+    {
+        let last = last_space(&shown, &all, &next);
+        for (space, entry) in &mut next {
+            if last.as_ref().is_none_or(|last| last == space) {
+                *entry = unsettled_entry(entry, Reports::new());
+            }
         }
     }
     if !next.is_empty() {
@@ -172,21 +212,22 @@ pub(super) fn note_deleted_spaces(scopes: &mut IndexMap<String, ScopeState>) {
 }
 
 pub(super) fn is_deleted(app: &ScopeState, space: &str) -> bool {
-    accepted(app).is_some_and(|accepted| accepted.contains_key(space))
+    let entry = accepted(app).and_then(|accepted| accepted.get(space));
+    entry.is_some_and(is_hidden)
 }
 
-pub(super) fn waits_to_be_cleared(app: Option<&ScopeState>, space: Option<&String>) -> bool {
+pub(super) fn is_held_back(app: Option<&ScopeState>, space: Option<&String>) -> bool {
     let entry = app
         .and_then(accepted)
         .and_then(|accepted| accepted.get(space?));
-    entry.is_some_and(|entry| js::field(entry, "done").is_none())
+    entry.is_some_and(|entry| is_done(entry) == is_unsettled(entry))
 }
 
 pub(super) fn spaces_to_clear(app: Option<&ScopeState>) -> Vec<DeletedSpace> {
     let fallback = default_profile_id(&live_profiles(app));
     let accepted = app.and_then(accepted).into_iter().flatten();
     accepted
-        .filter(|(space, _)| waits_to_be_cleared(app, Some(space)))
+        .filter(|(_, entry)| !is_done(entry) && !is_unsettled(entry))
         .map(|(space, entry)| DeletedSpace {
             space_id: space.clone(),
             record: js::str_or(js::field(entry, "h"), "").to_owned(),
@@ -200,6 +241,6 @@ pub(super) fn cleared(app: &mut ScopeState, space: &DeletedSpace) {
         && let Some(Value::Object(entry)) = accepted.get_mut(&space.space_id)
         && js::as_str(entry.get("h")) == Some(space.record.as_str())
     {
-        entry.insert("done".to_owned(), Value::Bool(true));
+        entry.insert(DONE.to_owned(), Value::Bool(true));
     }
 }

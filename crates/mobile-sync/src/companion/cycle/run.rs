@@ -5,9 +5,7 @@ use crate::companion::adapters::{
     history_expired,
 };
 use crate::companion::logins::LOGIN_SAVE_LIFETIME_MS;
-use crate::companion::spaces::{
-    computers_say_what_they_have, note_deleted_spaces, waits_to_be_cleared,
-};
+use crate::companion::spaces::{computers_say_what_they_have, is_held_back, note_deleted_spaces};
 use crate::companion::state::{CompanionState, Num};
 use crate::companion::view::{data_owner, default_profile_id, live_profiles};
 use crate::host::{Host, HostTransport};
@@ -251,7 +249,7 @@ pub(super) fn scopes_run(
         .collect();
     let mut tabs_of: IndexMap<String, Vec<LocalTab>> = IndexMap::new();
     for t in input.tabs.iter().flatten() {
-        if waits_to_be_cleared(app, t.p.as_ref()) {
+        if is_held_back(app, t.p.as_ref()) {
             continue;
         }
         if let Some(p) = profile_of(&profiles, fallback.as_ref(), t.p.as_ref()) {
@@ -262,7 +260,7 @@ pub(super) fn scopes_run(
     {
         let mut w = work.lock();
         for v in input.visits.iter().flatten() {
-            if waits_to_be_cleared(app, v.p.as_ref()) {
+            if is_held_back(app, v.p.as_ref()) {
                 continue;
             }
             let Some(p) = profile_of(&profiles, fallback.as_ref(), v.p.as_ref()) else {

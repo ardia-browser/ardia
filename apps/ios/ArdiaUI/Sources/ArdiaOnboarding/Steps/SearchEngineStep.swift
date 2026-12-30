@@ -12,6 +12,8 @@ struct SearchEngineStep: View {
   @Environment(\.onboardingAccent) private var accent
   @Environment(\.glassClarity) private var clarity
 
+  @State private var copied: EngineChoice?
+
   private struct EngineChoice: Identifiable {
     let id: String
     let name: String
@@ -28,7 +30,8 @@ struct SearchEngineStep: View {
 
   var body: some View {
     let selectedID = controller.settings.searchEngineID
-    let selectedName = Self.engines.first { $0.id == selectedID }?.name ?? "Google"
+    let engines = Self.engines + [copied].compactMap(\.self)
+    let selectedName = Self.engines.first { $0.id == selectedID }?.name ?? controller.settings.searchEngineName
 
     OnboardingPage(
       title: Text("Search your \(Text("way").foregroundStyle(RGBA(accent.ink).color))."),
@@ -58,7 +61,7 @@ struct SearchEngineStep: View {
         .frame(maxHeight: .infinity)
 
         LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.small), GridItem(.flexible(), spacing: Spacing.small)], spacing: Spacing.small) {
-          ForEach(Self.engines) { engine in
+          ForEach(engines) { engine in
             let selected = engine.id == selectedID
             let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
             Button {
@@ -97,6 +100,10 @@ struct SearchEngineStep: View {
       }
     } actions: {
       OnboardingPrimaryButton(title: "Continue", action: controller.advance)
+    }
+    .onChange(of: selectedID, initial: true) {
+      guard !Self.engines.contains(where: { $0.id == selectedID }) else { return }
+      copied = EngineChoice(id: selectedID, name: controller.settings.searchEngineName)
     }
   }
 

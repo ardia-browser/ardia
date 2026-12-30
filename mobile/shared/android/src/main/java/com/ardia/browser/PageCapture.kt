@@ -186,9 +186,10 @@ internal object ExternalLauncher {
             val permission = activity.permission ?: application.permission
             if (permission?.let { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED } == true) return null
             pm.getApplicationLabel(application).toString().trim().takeIf { label ->
-                label.length in 1..80 && label != target && label.none {
-                    it.isISOControl() || when (Character.getType(it)) {
-                        Character.FORMAT.toInt(), Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt() -> true
+                label.length in 1..80 && label != target && label.codePoints().noneMatch {
+                    when (Character.getType(it)) {
+                        Character.CONTROL.toInt(), Character.FORMAT.toInt(),
+                        Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt() -> true
                         else -> false
                     }
                 }

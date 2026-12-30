@@ -340,3 +340,73 @@ fn a_title_that_changes_here_while_sync_edits_a_pin_forgets_nothing() {
     assert!(with_told(&adapter.cx, &adapter.profile, PIN_TAB, |all| all
         .contains_key(&record)));
 }
+
+#[test]
+fn synced_page_titles_land_clean_without_echoing_the_cleanup() {
+    for (prefix, field) in [(PIN_TAB, "ti"), (OPEN_TAB, "t")] {
+        let (cx, _) = fake::context(
+            BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0),
+            "AAAA",
+        );
+        let profile = ProfileId::default_profile();
+        let store = cx.host.store().clone();
+        store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: None,
+                frame: None,
+            })
+            .unwrap();
+        let key = format!("{prefix}remote");
+        let changed = IndexSet::from_iter([key.clone()]);
+        let state = ScopeState::default();
+        let records = ApplyRecords::new(&state, 1, 1, true, &|| false);
+        let mut adapter = PinnedAdapter { cx, profile };
+        for turn in ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}') {
+            let mut value = json!({"u":"https://example.org/", "pos":"l", "g":null});
+            value[field] = format!("אב\u{200f}{turn}\u{2028}{}", turn as u32).into();
+            let visible = IndexMap::from_iter([(key.clone(), value.clone())]);
+            let (cx, profile) = (&adapter.cx, &adapter.profile);
+            if prefix == PIN_TAB {
+                assert!(adapter.apply(&visible, &changed, &records));
+            } else {
+                assert!(apply_open_tabs(
+                    cx,
+                    profile,
+                    &visible,
+                    &changed,
+                    &HashSet::new(),
+                    1
+                ));
+            }
+            let mut s = (*store.snapshot()).clone();
+            let tab = s.tabs.values().find(|t| t.pin_key() == "remote").unwrap();
+            let expected = format!("אב\u{200f} {}", turn as u32);
+            assert_eq!(tab.title, expected, "{prefix}");
+            let extract = |title: &str| {
+                let mut local = visible.clone();
+                local.get_mut(&key).unwrap()[field] = title.into();
+                super::hold_told_pages(
+                    &adapter.cx,
+                    (&s, &adapter.profile),
+                    (prefix, field),
+                    &mut local,
+                    &|_| Some(value.clone()),
+                    &|_| false,
+                    1,
+                );
+                local
+            };
+            assert_eq!(
+                extract(&expected),
+                visible,
+                "cleanup alone must not publish a change"
+            );
+            assert_eq!(extract("Changed")[&key][field], "Changed");
+            let id = tab.id.clone();
+            tab_mut(&mut s, id.as_str()).unwrap().page = TabPage::ASLEEP;
+            store.replace(s);
+        }
+    }
+}

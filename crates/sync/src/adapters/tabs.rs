@@ -522,10 +522,11 @@ pub fn received_toast_text(
         format!("{} from {from}", plural(count, "Tab"))
     };
     let message = (count == 1).then(|| {
-        if last.t.is_empty() {
+        let title = state::omnibox::safety::clean_title(&last.t);
+        if title.is_empty() {
             host_of(&last.u)
         } else {
-            last.t.clone()
+            title
         }
     });
     let icon = match (labels.len(), senders.last()) {
@@ -708,6 +709,17 @@ pub fn deliver_sent_tabs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synced_page_titles_are_clean_in_sent_tab_notifications() {
+        let value =
+            json!({"u":"https://example.org", "from":"A", "to":"B", "t":"One\u{202e}\u{2028}two"});
+        let send = send_record(Some(&value)).unwrap();
+        assert_eq!(
+            received_toast_text(&[], &send, 1).1.as_deref(),
+            Some("One two")
+        );
+    }
 
     #[test]
     fn sends_and_toasts_read_like_the_old_app() {

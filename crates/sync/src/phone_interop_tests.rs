@@ -84,7 +84,7 @@ fn phone_browsing() -> LocalBrowsing {
         device_name: "Bea's iPhone".into(),
         tabs: Some(vec![LocalTabRecord {
             url: PHONE_TAB.into(),
-            title: "Phone tab".into(),
+            title: "Phone\u{202e}\u{2028}tab".into(),
             last_active_ms: now - 2_000,
             profile_sync_id: None,
         }]),
@@ -292,9 +292,10 @@ fn the_macs_rust_sync_applies_what_the_phone_wrote() {
     );
     let remote = &published.view.remote_tabs[&ProfileId::default_profile()];
     assert!(
-        remote
-            .iter()
-            .any(|d| d.device_id == OTHER_PHONE && d.tabs.iter().any(|t| t.url == PHONE_TAB)),
+        remote.iter().any(|d| d.device_id == OTHER_PHONE
+            && d.tabs
+                .iter()
+                .any(|t| t.url == PHONE_TAB && t.title == "Phone tab")),
         "tabs: {remote:?}"
     );
     let state = mac.store.snapshot();

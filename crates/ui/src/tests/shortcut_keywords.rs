@@ -567,6 +567,13 @@ fn a_key_only_an_alternate_menu_item_holds_can_still_be_rebound(cx: &mut TestApp
     click(cx, handle, "settings-pane:Shortcuts");
     click(cx, handle, "shortcuts-search");
     search(cx, handle, "minimize all");
+    let menu = handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view)
+            .into_iter()
+            .find(|row| row.id == "std:miniaturizeAll:")
+            .map(|row| row.menu)
+    });
+    assert_eq!(menu.as_deref(), Some("Window"));
     assert!(on_screen(cx, handle, "shortcut:std:miniaturizeAll:").is_some());
     assert!(on_screen(cx, handle, "shortcut-fixed:std:miniaturizeAll:").is_none());
 }

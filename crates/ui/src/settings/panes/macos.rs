@@ -30,9 +30,7 @@ pub(super) fn build_menu_paths() -> MenuLayout {
                     let id = shortcut_id(&command.command, command.arg.as_deref());
                     out.entry(id).or_insert_with(|| path.clone());
                 }
-                MenuItem::Standard(standard)
-                    if !hidden && !standard.hidden && !standard.alternate =>
-                {
+                MenuItem::Standard(standard) if !hidden && !standard.hidden => {
                     out.entry(format!("std:{}", standard.action))
                         .or_insert_with(|| path.clone());
                 }

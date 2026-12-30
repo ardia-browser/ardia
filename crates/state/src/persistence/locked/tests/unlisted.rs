@@ -214,6 +214,36 @@ fn noted_profiles_that_cannot_be_removed_are_tried_again_without_a_new_session_w
 }
 
 #[test]
+fn a_recovery_save_keeps_old_deletions_on_hold_until_the_primary_can_be_read() {
+    let old = listing(&[("old", "old")])["profiles"]["old"].clone();
+    let noted = json!({"version": 1, "profiles": {"old": old}});
+    let computer = Computer::new(Some(&noted.to_string()));
+    computer.uses("old");
+    let session = fs::read_to_string(computer.path(SESSION)).unwrap();
+    let migration = computer.path("session-premigration-1.json");
+    fs::remove_file(computer.path(BACKUP)).unwrap();
+    let copy = format!("{{\"backupAt\":{NOW},\"session\":{session}}}");
+    fs::write(&migration, copy).unwrap();
+    let release = LONG_LOCK(&computer.path(SESSION));
+    let restored = computer.open().snapshot();
+    assert_eq!(restored.persisted.data_to_delete.len(), 2);
+    assert!(restored.persisted.deletions_wait);
+    fs::write(computer.path(RECOVERY), restored.session_json()).unwrap();
+    fs::remove_file(migration).unwrap();
+    for _ in 0..2 {
+        let state = computer.open().snapshot();
+        assert!(state.persisted.deletions_wait);
+        assert_eq!(state.persisted.data_to_delete.len(), 2);
+    }
+    release();
+    let state = computer.open().snapshot();
+    assert!(!state.persisted.deletions_wait);
+    assert!(state.profiles.contains_key("old"));
+    assert_eq!(state.persisted.data_to_delete.len(), 1);
+    assert_eq!(state.persisted.data_to_delete[0].data, "other");
+}
+
+#[test]
 fn earlier_deletions_wait_for_a_complete_list_of_reused_profiles() {
     let old = listing(&[("old", "old")])["profiles"]["old"].clone();
     let repaired = json!({"version": 1, "profiles": {"old": old}}).to_string();

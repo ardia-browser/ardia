@@ -118,7 +118,7 @@ impl SessionData {
 
 impl SessionFiles {
     pub(crate) fn note_profiles_at_launch(&mut self, listed: &ProfileMap, deletions_wait: bool) {
-        self.unlisted.additional = deletions_wait;
+        self.unlisted.additional = self.unlisted.on_disk && deletions_wait;
         self.unlisted.noting = self.target_unusable && self.dir.profile_folder("").is_some();
         if !self.unlisted.noting {
             return;

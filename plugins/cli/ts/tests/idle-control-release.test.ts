@@ -31,7 +31,7 @@ test("an idle daemon gives its control connection back and asks again when it re
 
     await daemon.idleTick(daemon.last + daemon.connectedIdle + 1);
     expect(daemon.state.browser).toBeNull();
-    expect(heldControlGrant(socketFile, null, DEVTOOLS_ENDPOINT_METHOD)).toBe(false);
+    expect(heldControlGrant(socketFile, null, DEVTOOLS_ENDPOINT_METHOD), "the idle daemon still holds its control connection").toBe(false);
     await until(() => ardia.sockets.size === 0);
 
     await fromControl(file, null);

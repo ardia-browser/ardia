@@ -719,7 +719,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     if let cached = state.withLock({ $0.rules }), cached.signature == signature { return cached.rules }
     let prefix = mobileRulesPrefix()
     if let manifest = rulesCache.load(signature: signature), await Self.storeHasAll(manifest.chunks) {
-      let rules = LiveContentRules(prefix: prefix, chunks: manifest.coreChunks, leftOut: manifest.leftOut, rules: nil)
+      let rules = LiveContentRules(prefix: prefix, manifest: manifest, rules: nil)
       state.withLock { $0.rules = (signature, rules) }
       return rules
     }
@@ -739,22 +739,16 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     } catch {
       throw CoreMapping.error(folding: error)
     }
-    let chunks = built.chunks()
-    let leftOut = built.leftOut()
-    let manifest =
-      ContentRulesManifest(
-        signature: signature, system: Self.system, refused: left.refused.sorted(), leftOut: leftOut,
-        chunks: chunks.map { .init(listId: $0.listId, identifier: $0.identifier, version: $0.version, ruleCount: $0.ruleCount) })
+    let manifest = ContentRulesManifest(
+      signature: signature, system: Self.system, refused: left.refused.sorted(), leftOut: built.leftOut(), exceptions: built.exceptions(),
+      chunks: built.chunks().map {
+        .init(listId: $0.listId, identifier: $0.identifier, version: $0.version, ruleCount: $0.ruleCount, ownRuleCount: $0.ownRuleCount)
+      })
     savingRules.withLock { _ in
       let newest = state.withLock { "\($0.listed)/\($0.refusedRules?.count ?? 0)" }
       if newest == signature { rulesCache.save(manifest) }
     }
-    let rules = LiveContentRules(
-      prefix: prefix,
-      chunks: chunks.map { CoreContentRuleChunk(listId: $0.listId, identifier: $0.identifier, version: $0.version, ruleCount: $0.ruleCount) },
-      leftOut: leftOut,
-      rules: built
-    )
+    let rules = LiveContentRules(prefix: prefix, manifest: manifest, rules: built)
     state.withLock { $0.rules = (signature, rules) }
     return rules
   }

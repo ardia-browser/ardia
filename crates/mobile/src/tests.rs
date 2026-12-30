@@ -839,7 +839,8 @@ async fn a_refused_content_rule_is_found_and_left_out_of_the_next_build() {
     let lists = vec![FilterListInput {
         id: "custom".to_owned(),
         source: FilterListSource::Filters {
-            text: "||ads.example^\n||bad.example^\n||tracker.example^\n".to_owned(),
+            text: "||ads.example^\n||bad.example^\n||tracker.example^\n@@||ok.example^\n"
+                .to_owned(),
         },
     }];
     let rules = core
@@ -862,6 +863,8 @@ async fn a_refused_content_rule_is_found_and_left_out_of_the_next_build() {
     let json = clean.json(clean.chunks()[0].identifier.clone()).unwrap();
     assert!(json.contains("ads") && json.contains("tracker") && !json.contains("bad"));
     assert_eq!(clean.left_out().get("custom"), Some(&1));
+    assert_eq!(clean.chunks()[0].own_rule_count, 2);
+    assert_eq!(clean.exceptions().get("custom"), Some(&1));
     core.close().await.unwrap();
 }
 

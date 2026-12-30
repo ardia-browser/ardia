@@ -81,7 +81,10 @@ public final class ContentBlocker {
       guard isCurrent() else { return }
       if failed[spec.storeIdentifier] == false {
         failed[spec.storeIdentifier] = true
-        if startsEmpty { install(lists, from: specs) }
+        if startsEmpty {
+          install(lists, from: specs)
+          activeSource.reportInstalled(Set(lists.keys))
+        }
         markReady()
         guard let found = await refusedRules(in: spec.identifier, of: activeSource, compiles: compiles), isCurrent() else { continue }
         activeSource.leaveOut(refused: found.refused, untested: found.untested, in: spec.identifier)

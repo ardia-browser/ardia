@@ -13,6 +13,7 @@ private final class RefusingRuleSource: ContentRuleSource {
   var others: [ContentRuleListSpec] = []
   var whileSearching: () async -> Void = {}
   private(set) var leftOut: [[String]] = []
+  private(set) var partial: [Set<String>] = []
   private(set) var installed: [Set<String>] = []
 
   init(rules: [String]) {
@@ -42,6 +43,10 @@ private final class RefusingRuleSource: ContentRuleSource {
     leftOut.append(refused)
     rules.removeAll { refused.contains($0) }
     version += 1
+  }
+
+  func reportInstalled(_ installed: Set<String>) {
+    partial.append(installed)
   }
 
   func finished(installed: Set<String>) {
@@ -89,9 +94,11 @@ private final class RefusingRuleSource: ContentRuleSource {
     let controller = WKUserContentController()
     blocker.prepare(controller, forHost: "example.test", isPrivate: false)
     var duringSearch: [String] = []
-    source.whileSearching = { [weak blocker] in
+    source.whileSearching = { [weak blocker, weak source] in
       await blocker?.waitUntilReady()
       #expect(blocker?.isReady == true)
+      #expect(source?.partial == [[healthy.storeIdentifier]])
+      #expect(source?.installed.isEmpty == true)
       duringSearch = blocker?.installedRuleIdentifiers(on: controller) ?? []
     }
 
@@ -100,6 +107,7 @@ private final class RefusingRuleSource: ContentRuleSource {
     let expected = await source.ruleLists(isPrivate: false).map(\.storeIdentifier)
     #expect(duringSearch == [healthy.storeIdentifier])
     #expect(expected.count == 2)
+    #expect(source.installed == [Set(expected)])
     #expect(blocker.installedRuleIdentifiers(on: controller) == expected)
     await source.removeStored()
   }

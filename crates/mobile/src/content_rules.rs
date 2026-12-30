@@ -55,6 +55,7 @@ pub struct ContentRuleChunk {
     pub identifier: String,
     pub version: String,
     pub rule_count: u64,
+    pub own_rule_count: u64,
 }
 
 #[derive(uniffi::Object)]
@@ -63,6 +64,7 @@ pub struct ContentRules {
     json: HashMap<String, String>,
     skipped: Vec<SkippedFilterList>,
     left_out: HashMap<String, u64>,
+    exceptions: HashMap<String, u64>,
 }
 
 #[derive(uniffi::Object)]
@@ -108,6 +110,11 @@ impl ContentRules {
     #[must_use]
     pub fn left_out(&self) -> HashMap<String, u64> {
         self.left_out.clone()
+    }
+
+    #[must_use]
+    pub fn exceptions(&self) -> HashMap<String, u64> {
+        self.exceptions.clone()
     }
 
     #[must_use]
@@ -160,6 +167,7 @@ fn collect(built: Built) -> ContentRules {
         chunks,
         skipped,
         left_out,
+        exceptions,
     } = built;
     let mut json = HashMap::with_capacity(chunks.len());
     let chunks = chunks
@@ -171,6 +179,7 @@ fn collect(built: Built) -> ContentRules {
                 identifier: chunk.identifier,
                 version: chunk.version,
                 rule_count: chunk.rule_count,
+                own_rule_count: chunk.own_rule_count,
             }
         })
         .collect();
@@ -178,6 +187,7 @@ fn collect(built: Built) -> ContentRules {
         chunks,
         json,
         left_out,
+        exceptions,
         skipped: skipped
             .into_iter()
             .map(|(id, problem)| SkippedFilterList {

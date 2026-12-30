@@ -17,6 +17,29 @@ struct RefusedRulesTests {
     try packed.write(to: folder.appending(path: id + ".rules"))
   }
 
+  @Test("Every partial installation counts a shared exception once for its owner")
+  func partialCounts() throws {
+    let manifest = ContentRulesManifest(
+      signature: "test", system: "test", refused: [], leftOut: ["ads": 1], exceptions: ["unbreak": 1],
+      chunks: [
+        .init(listId: "ads", identifier: "ads", version: "1", ruleCount: 4, ownRuleCount: 2),
+        .init(listId: "unbreak", identifier: "network", version: "1", ruleCount: 3, ownRuleCount: 1),
+        .init(listId: "unbreak", identifier: "cosmetic", version: "1", ruleCount: 1, ownRuleCount: 1),
+      ])
+    let cached = try JSONDecoder().decode(ContentRulesManifest.self, from: JSONEncoder().encode(manifest))
+    for mask in 0..<8 {
+      var installed: Set<String> = []
+      if mask & 1 != 0 { installed.insert("ads-1") }
+      if mask & 2 != 0 { installed.insert("network-1") }
+      if mask & 4 != 0 { installed.insert("cosmetic-1") }
+      let counts = cached.counts(installed: installed)
+      let ads: UInt64 = mask & 1 != 0 ? 2 : 0
+      let unbreak: UInt64 = (mask & 2 != 0 ? 1 : 0) + (mask & 4 != 0 ? 1 : 0) + (mask & 3 != 0 ? 1 : 0)
+      #expect(counts["ads"] == ContentRulesManifest.Counts(active: ads, skipped: 3 - ads))
+      #expect(counts["unbreak"] == ContentRulesManifest.Counts(active: unbreak, skipped: 3 - unbreak))
+    }
+  }
+
   @Test("A refused rule is left out alone, counted for its list and remembered at the next launch")
   func oneRefusedRule() async throws {
     let scratch = try Scratch()
@@ -36,9 +59,9 @@ struct RefusedRulesTests {
     await blocker.refresh(isPrivate: false)
     let installed = blocker.installedRuleIdentifiers(on: controller)
     #expect(installed.count == 2)
-    #expect(source.ruleCount(for: "ads") == 3)
+    #expect(source.ruleCount(for: "ads") == 2)
     #expect(source.leftOutCount(for: "ads") == 1)
-    #expect(source.ruleCount(for: "unbreak") == 2)
+    #expect(source.ruleCount(for: "unbreak") == 1)
     #expect(source.leftOutCount(for: "unbreak") == 1)
     await runtime.close()
 
@@ -47,11 +70,11 @@ struct RefusedRulesTests {
     let saved = try #require(try await relaunched.contentRules(bundledDir: path, lists: lists) as? LiveContentRules)
     #expect(saved.chunks().map { $0.identifier + "-" + $0.version } == installed)
     #expect(saved.chunks().allSatisfy { saved.json(identifier: $0.identifier) == nil })
-    #expect(saved.leftOut == ["ads": 1, "unbreak": 1])
+    #expect(saved.manifest.leftOut == ["ads": 1, "unbreak": 1])
 
     let more = lists + [CoreFilterList(id: "mine", source: .filters(text: "||ads.example^\n"))]
     let edited = try #require(try await relaunched.contentRules(bundledDir: path, lists: more) as? LiveContentRules)
-    #expect(edited.leftOut == ["ads": 1, "unbreak": 1])
+    #expect(edited.manifest.leftOut == ["ads": 1, "unbreak": 1])
     #expect(Set(installed).isSubset(of: edited.chunks().map { $0.identifier + "-" + $0.version }))
     await relaunched.close()
     for identifier in installed {

@@ -15,7 +15,7 @@ public final class LiveContentRuleSource: ContentRuleSource {
   private let lists: () async -> [CoreFilterList]
   private let exemptHosts: () -> [String]
   private var rules: LiveContentRules?
-  private var installed: Set<String>?
+  private var installedCounts: [String: ContentRulesManifest.Counts]?
   @ObservationIgnored private var newestCall: UInt64 = 0
 
   init(runtime: CoreRuntime, bundledDirectory: URL?, lists: @escaping () async -> [CoreFilterList], exemptHosts: @escaping () -> [String]) {
@@ -31,10 +31,11 @@ public final class LiveContentRuleSource: ContentRuleSource {
     newestCall &+= 1
     let call = newestCall
     guard await runtime.openedClient() != nil else {
-      rules = nil
+      if call == newestCall { rules = nil }
       return []
     }
     let wanted = await lists()
+    guard call == newestCall else { return [] }
     guard !wanted.isEmpty else {
       rules = nil
       return []
@@ -42,8 +43,9 @@ public final class LiveContentRuleSource: ContentRuleSource {
     do {
       let made = try await runtime.contentRules(bundledDir: bundledDirectory?.path(percentEncoded: false), lists: wanted) as? LiveContentRules
       guard call == newestCall else { return [] }
-      if made !== rules { (rules, installed) = (made, nil) }
+      if made !== rules { rules = made }
     } catch {
+      if call == newestCall { rules = nil }
       return []
     }
     return (rules?.chunks() ?? []).compactMap { ContentRuleListSpec(identifier: $0.identifier, version: $0.version, json: "") }
@@ -62,11 +64,15 @@ public final class LiveContentRuleSource: ContentRuleSource {
     runtime.leaveOut(refused: refused, untested: untested, of: chunk.listId)
   }
 
+  public func reportInstalled(_ installed: Set<String>) {
+    let counts = rules?.manifest.counts(installed: installed) ?? [:]
+    if installedCounts != counts { installedCounts = counts }
+  }
+
   public func finished(installed: Set<String>) {
-    if self.installed != installed { self.installed = installed }
-    guard let rules else { return }
-    for id in Set(rules.chunks().map(\.listId)).union(rules.leftOut.keys).sorted() where leftOutCount(for: id) > 0 {
-      Self.log.notice("\(self.leftOutCount(for: id), privacy: .public) rules of \(id, privacy: .public) are left out")
+    reportInstalled(installed)
+    for (id, counts) in installedCounts ?? [:] where counts.skipped > 0 {
+      Self.log.notice("\(counts.skipped, privacy: .public) rules of \(id, privacy: .public) are left out")
     }
   }
 
@@ -75,19 +81,16 @@ public final class LiveContentRuleSource: ContentRuleSource {
     return SiteBlockers(host: host, trustedHosts: exemptHosts()).enabled
   }
 
+  private var counts: [String: ContentRulesManifest.Counts] {
+    installedCounts ?? rules?.manifest.counts(installed: nil) ?? [:]
+  }
+
   func ruleCount(for listId: String) -> Int? {
-    let found = chunks(of: listId, installed: true)
-    guard !found.isEmpty else { return nil }
-    return Int(clamping: found.reduce(UInt64(0)) { $0 + $1.ruleCount })
+    guard let active = counts[listId]?.active, active > 0 else { return nil }
+    return Int(clamping: active)
   }
 
   func leftOutCount(for listId: String) -> Int {
-    Int(clamping: chunks(of: listId, installed: false).reduce(rules?.leftOut[listId] ?? 0) { $0 + $1.ruleCount })
-  }
-
-  private func chunks(of listId: String, installed wanted: Bool) -> [CoreContentRuleChunk] {
-    (rules?.chunks() ?? []).filter { chunk in
-      chunk.listId == listId && (installed?.contains(chunk.identifier + "-" + chunk.version) ?? true) == wanted
-    }
+    Int(clamping: counts[listId]?.skipped ?? 0)
   }
 }

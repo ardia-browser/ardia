@@ -5,14 +5,14 @@ import Foundation
 
 nonisolated final class LiveContentRules: CoreContentRules {
   let prefix: String
-  let leftOut: [String: UInt64]
+  let manifest: ContentRulesManifest
   private let ready: [CoreContentRuleChunk]
   private let rules: ContentRules?
 
-  init(prefix: String, chunks: [CoreContentRuleChunk], leftOut: [String: UInt64], rules: ContentRules?) {
+  init(prefix: String, manifest: ContentRulesManifest, rules: ContentRules?) {
     self.prefix = prefix
-    self.leftOut = leftOut
-    ready = chunks
+    self.manifest = manifest
+    ready = manifest.coreChunks
     self.rules = rules
   }
 
@@ -40,6 +40,7 @@ nonisolated struct ContentRulesManifest: Codable, Hashable, Sendable {
     var identifier: String
     var version: String
     var ruleCount: UInt64
+    var ownRuleCount: UInt64
   }
 
   static let largest = 1024 * 1024
@@ -48,7 +49,34 @@ nonisolated struct ContentRulesManifest: Codable, Hashable, Sendable {
   var system: String
   var refused: [String]
   var leftOut: [String: UInt64]
+  var exceptions: [String: UInt64]
   var chunks: [Chunk]
+
+  struct Counts: Equatable, Sendable {
+    var active: UInt64 = 0
+    var skipped: UInt64 = 0
+  }
+
+  func counts(installed: Set<String>?) -> [String: Counts] {
+    var result = leftOut.mapValues { Counts(skipped: $0) }
+    var hasNetworkRules = false
+    for chunk in chunks {
+      if installed?.contains(chunk.identifier + "-" + chunk.version) ?? true {
+        result[chunk.listId, default: Counts()].active += chunk.ownRuleCount
+        if chunk.ruleCount > chunk.ownRuleCount { hasNetworkRules = true }
+      } else {
+        result[chunk.listId, default: Counts()].skipped += chunk.ownRuleCount
+      }
+    }
+    for (id, count) in exceptions {
+      if hasNetworkRules {
+        result[id, default: Counts()].active += count
+      } else {
+        result[id, default: Counts()].skipped += count
+      }
+    }
+    return result
+  }
 
   var coreChunks: [CoreContentRuleChunk] {
     chunks.map { CoreContentRuleChunk(listId: $0.listId, identifier: $0.identifier, version: $0.version, ruleCount: $0.ruleCount) }

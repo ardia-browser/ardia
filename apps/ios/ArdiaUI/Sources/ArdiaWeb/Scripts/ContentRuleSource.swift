@@ -29,6 +29,7 @@ public protocol ContentRuleSource: AnyObject {
   func json(for identifier: String) async -> String?
   func refusedRules(in identifier: String, compiles: @MainActor (String) async -> Bool?) async -> (refused: [String], untested: [String])?
   func leaveOut(refused: [String], untested: [String], in identifier: String)
+  func reportInstalled(_ installed: Set<String>)
   func finished(installed: Set<String>)
   func blockersEnabled(forHost host: String?, isPrivate: Bool) -> Bool
 }
@@ -38,6 +39,7 @@ extension ContentRuleSource {
   public func json(for identifier: String) async -> String? { nil }
   public func refusedRules(in identifier: String, compiles: @MainActor (String) async -> Bool?) async -> (refused: [String], untested: [String])? { nil }
   public func leaveOut(refused: [String], untested: [String], in identifier: String) {}
+  public func reportInstalled(_ installed: Set<String>) {}
   public func finished(installed: Set<String>) {}
 }
 

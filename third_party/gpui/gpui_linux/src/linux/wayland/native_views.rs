@@ -160,7 +160,46 @@ pub(crate) struct PagePointer {
     local: gpui::Point<gpui::Pixels>,
 }
 
+pub fn wayland_pointer_target(surface: u64, x: f32, y: f32) -> Option<(u64, f32, f32)> {
+    let (views, id) = owner_of(surface as usize)?;
+    let pointer = PagePointer {
+        views,
+        id,
+        local: point(gpui::px(x), gpui::px(y)),
+    };
+    let (_, key, local) = pointer.target()?;
+    Some((key, local.x.into(), local.y.into()))
+}
+
 impl PagePointer {
+    pub(crate) fn target(&self) -> Option<(NativeViewId, u64, gpui::Point<gpui::Pixels>)> {
+        let position = self.window_position()?;
+        let views = self.views.views.try_borrow().ok()?;
+        if self.views.is_pointer_locked() {
+            let locked = views.iter().find(|view| view.id == self.id)?;
+            return Some((locked.id, locked.key as u64, self.local));
+        }
+        if let Some(window) = self.views.window.borrow().upgrade()
+            && !window.try_borrow().ok()?.page_takes_pointer(position)
+        {
+            return None;
+        }
+        let pixel = point(
+            f32::from(position.x).floor() as i32,
+            f32::from(position.y).floor() as i32,
+        );
+        let stack = self.views.stacked.try_borrow().ok()?;
+        stack.iter().rev().find_map(|id| {
+            let view = views.iter().find(|view| view.id == *id)?;
+            let visible = view.placement?.visible;
+            if !visible.contains(&pixel) {
+                return None;
+            }
+            let origin = visible.origin.map(|v| gpui::px(v as f32));
+            Some((view.id, view.key as u64, position - origin))
+        })
+    }
+
     pub(crate) fn entered(surface: &ObjectId, local: gpui::Point<gpui::Pixels>) -> Option<Self> {
         let (views, id) = native_view_of_surface(surface)?;
         Some(Self { views, id, local })
@@ -649,6 +688,7 @@ pub(crate) struct WaylandNativeViews {
     input_stop: RefCell<Option<InputStop>>,
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
+    pub(super) window: RefCell<Weak<RefCell<super::window::WaylandWindowState>>>,
     pointer_locked: Cell<Option<NativeViewId>>,
     pointer_lock_changed: RefCell<Option<PointerLockChanged>>,
     focused: Cell<Option<NativeViewId>>,
@@ -698,6 +738,7 @@ impl WaylandNativeViews {
             input_stop: RefCell::default(),
             views: RefCell::default(),
             stacked: RefCell::default(),
+            window: RefCell::default(),
             pointer_locked: Cell::new(None),
             pointer_lock_changed: RefCell::new(None),
             focused: Cell::new(None),
@@ -3486,6 +3527,61 @@ mod tests {
         assert!(requests_sent(&mut window.server).is_empty());
         assert_eq!(window.views.frame_shown(id), Some(false));
         assert!(host.tasks.borrow().is_empty());
+    }
+
+    #[test]
+    fn stationary_pointer_tracks_the_top_page_at_its_visible_origin() {
+        let window = RecordedWindow::with_pages(3);
+        let keys: Vec<_> = window
+            .views
+            .views
+            .borrow()
+            .iter()
+            .map(|v| v.key as u64)
+            .collect();
+        let [source, peek, popup] = [0, 1, 2].map(|i| window.pages[i].0);
+        let layer = |id, visible| (id, page(rect(0, 0, 1200, 900), visible), Hsla::default());
+        let back = layer(source, rect(40, 20, 1100, 850));
+        let card = layer(peek, rect(120, 80, 800, 600));
+        let menu = layer(popup, rect(750, 440, 100, 80));
+        let hit = || wayland_pointer_target(keys[0], 770.25, 451.5);
+        for stack in [
+            vec![back],
+            vec![back, card],
+            vec![back, card, menu],
+            vec![back, menu, card],
+            vec![back, card],
+            vec![back],
+        ] {
+            let top = stack.last().unwrap().0;
+            window.views.place_pages(stack);
+            let expected = if top == peek {
+                (keys[1], 690.25, 391.5)
+            } else if top == popup {
+                (keys[2], 60.25, 31.5)
+            } else {
+                (keys[0], 770.25, 451.5)
+            };
+            assert_eq!(hit(), Some(expected));
+            assert_eq!(hit(), Some(expected));
+        }
+        window.views.place_pages(vec![back, card]);
+        for x in [119.75, 120., 919.75, 920.] {
+            for y in [79.75, 80., 679.75, 680.] {
+                let target = wayland_pointer_target(keys[0], x - 40., y - 20.).unwrap();
+                assert_eq!(
+                    target.0 == keys[1],
+                    (120.0..920.).contains(&x) && (80.0..680.).contains(&y)
+                );
+            }
+        }
+        window.views.set_pointer_locked(source, true);
+        assert_eq!(hit(), Some((keys[0], 770.25, 451.5)));
+        window.views.set_pointer_locked(source, false);
+        window.views.detach(peek);
+        assert_eq!(hit(), Some((keys[0], 770.25, 451.5)));
+        window.views.place_pages(vec![]);
+        assert_eq!(hit(), None);
     }
 
     #[test]

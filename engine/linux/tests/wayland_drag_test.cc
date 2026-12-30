@@ -204,6 +204,7 @@ int main() {
   {
     Compositor drag;
     drag.Enter(&ardia_sidebar);
+    Expect(!drag.offer->accepted, "the sidebar accepted a drag it can't take");
     drag.Release();
     Expect(pages_given_the_drop == 0 && live_offers == 0, "a release over the sidebar was taken or kept its offer");
   }

@@ -398,6 +398,33 @@ void AmbiguousDataFolder() {
   Expect(Launcher(folder) != kShared, "conflicting data folders were accepted");
 }
 
+void ALaterExecLine() {
+  const std::string folder = DataFolder("qa/Chromium");
+  const std::string later[] = {
+      "\nExec=/usr/bin/google-chrome-stable",
+      "\nExec = /usr/bin/google-chrome-stable",
+      "\n  Exec=/usr/bin/google-chrome-stable",
+      "\n[Desktop Entry]\t\nExec=/usr/bin/google-chrome-stable",
+  };
+  for (size_t i = 0; i < std::size(later); ++i) {
+    const std::string app = kApp + std::to_string(i);
+    Write(Applications(), "chrome-" + app + "-Default.desktop", ArdiaCommand(folder) + later[i], app);
+  }
+  Start(folder);
+  for (size_t i = 0; i < std::size(later); ++i) {
+    const std::string app = kApp + std::to_string(i);
+    Expect(Launcher(folder, app) != "chrome-" + app + "-Default.desktop",
+           "claimed a launcher whose later Exec line runs another program: " + later[i]);
+  }
+}
+
+void ALauncherWithMenuActions() {
+  const std::string folder = DataFolder("qa/Chromium");
+  Write(Applications(), kShared, ArdiaCommand(folder) + "\n[Desktop Action compose]\nExec=" + ArdiaCommand(folder));
+  Start(folder);
+  Expect(Launcher(folder) == kShared, "an app with menu actions lost its launcher");
+}
+
 void AnotherProgramWithoutADataFolder() {
   const std::string folder = DataFolder(".config/ardia");
   Write(Applications(), kShared, "/opt/google/chrome/google-chrome");
@@ -475,6 +502,8 @@ int main(int, char** argv) {
   else if (scenario == "app-image") AnAppImageLauncher();
   else if (scenario == "another-app-image") AnotherAppImagesEnvironment();
   else if (scenario == "url-window") AUrlWindow();
+  else if (scenario == "later-exec") ALaterExecLine();
+  else if (scenario == "menu-actions") ALauncherWithMenuActions();
   else return 2;
   return failures ? 1 : 0;
 }
@@ -624,6 +653,12 @@ class WebAppLauncherTests(unittest.TestCase):
 
     def test_another_appimages_environment_claims_nothing(self):
         self.run_scenario('another-app-image')
+
+    def test_a_later_exec_line_decides_who_owns_a_launcher(self):
+        self.run_scenario('later-exec')
+
+    def test_menu_actions_leave_a_launcher_its_own(self):
+        self.run_scenario('menu-actions')
 
     def test_a_url_window_keeps_chromiums_class(self):
         self.run_scenario('url-window')

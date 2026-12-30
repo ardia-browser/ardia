@@ -1,6 +1,8 @@
 #ifndef ARDIA_LINUX_AC_LINUX_WEB_APP_LAUNCHERS_H_
 #define ARDIA_LINUX_AC_LINUX_WEB_APP_LAUNCHERS_H_
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,47 +78,68 @@ inline std::string AsLauncherToken(std::string_view argument) {
   return token;
 }
 
-inline bool LauncherRunsInDataFolder(std::string_view contents,
-                                     const WebAppLauncherRunner& runner) {
+inline std::optional<std::string_view> OnlyLauncherExec(
+    std::string_view contents) {
+  constexpr std::string_view kSpaces = " \t\r\f";
+  std::optional<std::string_view> exec;
   bool in_entry = false;
   while (!contents.empty()) {
     const size_t end = contents.find('\n');
-    const std::string_view line = contents.substr(0, end);
+    std::string_view line = contents.substr(0, end);
     contents.remove_prefix(end == std::string_view::npos ? contents.size()
                                                          : end + 1);
+    line.remove_prefix(std::min(line.find_first_not_of(kSpaces), line.size()));
     if (line.starts_with("[")) {
-      in_entry = line == "[Desktop Entry]";
+      in_entry = line.substr(0, line.find_last_not_of(kSpaces) + 1) ==
+                 "[Desktop Entry]";
       continue;
     }
-    if (!in_entry || !line.starts_with("Exec=")) {
+    const size_t equals = line.find('=');
+    if (!in_entry || equals == std::string_view::npos) {
       continue;
     }
-    std::string_view command = line.substr(5);
-    const auto program = TakeLauncherArgument(command);
-    if (program != "ardia" && !program.ends_with("/ardia") &&
-        !program.ends_with("/ardia-launch") &&
-        !program.ends_with("/lib/ardia/chrome") &&
-        (runner.app_image_argument.empty() ||
-         program != AsLauncherToken(runner.app_image_argument))) {
+    const std::string_view key = line.substr(0, equals);
+    if (key.substr(0, key.find_last_not_of(kSpaces) + 1) != "Exec") {
+      continue;
+    }
+    if (exec) {
+      return std::nullopt;
+    }
+    exec = line.substr(equals + 1);
+  }
+  return exec;
+}
+
+inline bool LauncherRunsInDataFolder(std::string_view contents,
+                                     const WebAppLauncherRunner& runner) {
+  const auto exec = OnlyLauncherExec(contents);
+  if (!exec) {
+    return false;
+  }
+  std::string_view command = *exec;
+  const auto program = TakeLauncherArgument(command);
+  if (program != "ardia" && !program.ends_with("/ardia") &&
+      !program.ends_with("/ardia-launch") &&
+      !program.ends_with("/lib/ardia/chrome") &&
+      (runner.app_image_argument.empty() ||
+       program != AsLauncherToken(runner.app_image_argument))) {
+    return false;
+  }
+  const std::string expected = AsLauncherToken(runner.data_folder_argument);
+  bool matched = false;
+  while (command.find_first_not_of(" \t") != std::string_view::npos) {
+    const auto arg = TakeLauncherArgument(command);
+    if (arg.empty() || arg == "--") {
       return false;
     }
-    const std::string expected = AsLauncherToken(runner.data_folder_argument);
-    bool matched = false;
-    while (command.find_first_not_of(" \t") != std::string_view::npos) {
-      const auto arg = TakeLauncherArgument(command);
-      if (arg.empty() || arg == "--") {
+    if (arg.find("data-dir") != std::string_view::npos) {
+      if (matched || arg != expected) {
         return false;
       }
-      if (arg.find("data-dir") != std::string_view::npos) {
-        if (matched || arg != expected) {
-          return false;
-        }
-        matched = true;
-      }
+      matched = true;
     }
-    return matched || runner.default_folder;
   }
-  return false;
+  return matched || runner.default_folder;
 }
 
 enum class WebAppLauncherOwner { kNobody, kThisDataFolder, kSomeoneElse };

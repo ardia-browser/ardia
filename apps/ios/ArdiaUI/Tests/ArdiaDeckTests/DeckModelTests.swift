@@ -1303,6 +1303,22 @@ struct DeckModelTests {
   }
 
   @Test(arguments: [("t3", false), ("p1", true)])
+  func `cancelling search after a fold returns to the side the deck now shows`(selected: String, incognito: Bool) {
+    let controller = DeckController(app: app, source: source)
+    app.selectTab(id: selected)
+    app.send(.openDeck)
+    controller.enter()
+    controller.deck.switchSide()
+    app.isIncognito = controller.deck.side.isIncognito
+    app.openSearch(SearchSession(anchor: .deckPlus, incognito: app.isIncognito))
+    controller.enter()
+    #expect(controller.deck.side.isIncognito == incognito)
+    #expect(app.isIncognito == !incognito)
+    app.send(.closeSearch)
+    #expect(app.isIncognito == incognito)
+  }
+
+  @Test(arguments: [("t3", false), ("p1", true)])
   func `with no search open the mode follows the deck's side`(selected: String, incognito: Bool) {
     let controller = DeckController(app: app, source: source)
     app.selectTab(id: selected)

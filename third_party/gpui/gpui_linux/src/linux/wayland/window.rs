@@ -783,7 +783,7 @@ impl WaylandWindowState {
         })
     }
 
-    pub(super) fn page_takes_pointer(&self, position: Point<Pixels>) -> bool {
+    fn page_takes_pointer(&self, position: Point<Pixels>) -> bool {
         !self.page_input.taken && input_goes_to_page(self.native_view_input.as_deref(), position)
     }
 
@@ -1505,7 +1505,16 @@ impl WaylandWindow {
             native_views,
             pickers: OpenPickers::default(),
         });
-        *this.0.native_views.window.borrow_mut() = Rc::downgrade(&this.0.state);
+        this.0.native_views.set_page_hit_test(Box::new({
+            let state = Rc::downgrade(&this.0.state);
+            move |position| {
+                state.upgrade().is_some_and(|state| {
+                    state
+                        .try_borrow()
+                        .is_ok_and(|state| state.page_takes_pointer(position))
+                })
+            }
+        }));
         this.0.native_views.set_page_committed(Box::new({
             let frame_loop = Rc::downgrade(&this.0.frame_loop);
             let frame_ping = this.0.frame_ping.clone();
@@ -4010,7 +4019,10 @@ fn input_rect(step: &NativeViewInputStep) -> Option<(bool, [i32; 4])> {
     }
 }
 
-fn input_goes_to_page(steps: Option<&[NativeViewInputStep]>, position: Point<Pixels>) -> bool {
+pub(super) fn input_goes_to_page(
+    steps: Option<&[NativeViewInputStep]>,
+    position: Point<Pixels>,
+) -> bool {
     let pixel = position.map(|v| f32::from(v).floor() as i32);
     steps
         .unwrap_or_default()

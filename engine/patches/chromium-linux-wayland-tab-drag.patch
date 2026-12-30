@@ -47,7 +47,10 @@
  #include "ui/ozone/platform/wayland/host/wayland_data_drag_controller.h"
  #include "ui/ozone/platform/wayland/host/wayland_data_offer.h"
  #include "ui/ozone/platform/wayland/host/wayland_data_source.h"
-@@ -23,6 +26,70 @@
+@@ -22,7 +25,73 @@
+ #include "ui/ozone/platform/wayland/host/wayland_exchange_data_provider.h"
++#include "ui/ozone/platform/wayland/host/wayland_pointer.h"
++#include "ui/ozone/platform/wayland/host/wayland_seat.h"
  #include "ui/ozone/platform/wayland/host/wayland_window.h"
  
  namespace ui {
@@ -118,7 +121,21 @@
  
  WaylandDataDevice::WaylandDataDevice(WaylandConnection* connection,
                                       wl_data_device* data_device)
-@@ -79,7 +146,7 @@
+@@ -48,7 +117,11 @@
+   CHECK(!drag_delegate_);
+   drag_delegate_ = delegate;
+
++  wl_surface* origin = origin_window.root_surface()->surface();
++  auto* pointer = connection()->seat() ? connection()->seat()->pointer() : nullptr;
++  if (pointer && pointer->RoutedPress(origin_window, serial)) {
++    origin = pointer->entered_surface();
++  }
+   wl_data_device_start_drag(data_device_.get(), data_source.data_source(),
+-                            origin_window.root_surface()->surface(),
+-                            icon_surface, serial);
++                            origin, icon_surface, serial);
+   drag_delegate_->DrawIcon();
+@@ -79,7 +152,7 @@
    // Starting wayland drag sessions require clients to provide a drag delegate.
    // The delegate is explicitly reset by the client when the wayland drag
    // session has ended.
@@ -127,7 +144,7 @@
  }
  
  // static
-@@ -100,6 +167,20 @@
+@@ -100,6 +173,20 @@
                                  wl_fixed_t y,
                                  wl_data_offer* offer) {
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -148,7 +165,7 @@
    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
  
    // During Chrome's tab dragging, when a browser window is quickly snapped in
-@@ -136,6 +217,10 @@
+@@ -136,6 +223,10 @@
                                   wl_fixed_t x,
                                   wl_fixed_t y) {
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -159,7 +176,7 @@
    if (self->drag_delegate_) {
      self->drag_delegate_->OnDragMotion(
          gfx::PointF(wl_fixed_to_double(x), wl_fixed_to_double(y)),
-@@ -147,6 +232,15 @@
+@@ -147,6 +238,15 @@
    // drop event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -175,7 +192,7 @@
    if (self->drag_delegate_) {
      self->drag_delegate_->OnDragDrop(timestamp);
      self->connection()->Flush();
-@@ -157,6 +251,13 @@
+@@ -157,6 +257,13 @@
    // leave event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandDataDevice*>(data);
@@ -242,17 +259,20 @@
 +#include "ui/gfx/geometry/vector2d_f.h"
  #include "ui/events/event_constants.h"
  #include "ui/events/types/event_type.h"
-@@ -49,4 +52,5 @@
+@@ -49,4 +52,6 @@
    uint32_t id() const { return obj_.id(); }
    wl_pointer* wl_object() const { return obj_.get(); }
 +  wl_surface* entered_surface() const { return entered_surface_; }
++  bool RoutedPress(const WaylandWindow& origin, uint32_t serial) const;
  
   private:
-@@ -103,5 +107,12 @@
+@@ -103,5 +108,14 @@
                                        uint32_t direction);
  
++  bool HasPressedButton() const;
 +  void RefreshHostedPointer();
 +
++  std::optional<uint32_t> press_serial_;
 +  base::WeakPtr<WaylandWindow> entered_page_;
 +  gfx::PointF entered_location_;
 +  gfx::Vector2dF page_offset_;
@@ -276,15 +296,25 @@
 +uint64_t (*g_ardia_wayland_pointer_target)(uint64_t, float*, float*) = nullptr;
 
  namespace ui {
-@@ -57,4 +62,65 @@
+@@ -57,4 +62,75 @@
  }
 
++bool WaylandPointer::HasPressedButton() const {
++  return delegate_->IsPointerButtonPressed(static_cast<EventFlags>(
++      EF_LEFT_MOUSE_BUTTON | EF_MIDDLE_MOUSE_BUTTON | EF_RIGHT_MOUSE_BUTTON |
++      EF_BACK_MOUSE_BUTTON | EF_FORWARD_MOUSE_BUTTON));
++}
++
++bool WaylandPointer::RoutedPress(const WaylandWindow& origin,
++                                 uint32_t serial) const {
++  return entered_page_ && entered_page_.get() != &origin &&
++         routed_page_.get() == &origin && press_serial_ == serial &&
++         HasPressedButton();
++}
++
 +void WaylandPointer::RefreshHostedPointer() {
 +  if (!entered_page_ || !g_ardia_wayland_pointer_target ||
-+      connection_->IsDragInProgress() ||
-+      delegate_->IsPointerButtonPressed(static_cast<EventFlags>(
-+          EF_LEFT_MOUSE_BUTTON | EF_MIDDLE_MOUSE_BUTTON | EF_RIGHT_MOUSE_BUTTON |
-+          EF_BACK_MOUSE_BUTTON | EF_FORWARD_MOUSE_BUTTON))) {
++      connection_->IsDragInProgress() || HasPressedButton()) {
 +    return;
 +  }
 +
@@ -342,16 +372,17 @@
 +
  WaylandPointer::~WaylandPointer() {
    // If a cursor already exists, we need to reset it first before
-@@ -79,4 +145,8 @@
+@@ -79,4 +155,9 @@
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
 +  self->entered_surface_ = surface;
 +  self->entered_page_.reset();
++  self->press_serial_.reset();
 +  self->page_offset_ = {};
 +  self->routed_page_.reset();
 
    self->connection_->serial_tracker().UpdateSerial(wl::SerialType::kMouseEnter,
-@@ -88,8 +158,12 @@
+@@ -88,8 +169,12 @@
      return;
    }
 -  self->delegate_->OnPointerFocusChanged(
@@ -369,16 +400,17 @@
 +  self->delegate_->OnPointerFocusChanged(window, self->entered_location_,
 +                                         timestamp, GetEventDispatchPolicy());
  }
-@@ -103,4 +177,8 @@
+@@ -103,4 +188,9 @@
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
 +  self->entered_surface_ = nullptr;
 +  self->entered_page_.reset();
++  self->press_serial_.reset();
 +  self->page_offset_ = {};
 +  self->routed_page_.reset();
 
    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
-@@ -124,6 +202,11 @@
+@@ -124,6 +214,11 @@
                        surface_x, "y", surface_y);
 
 +  self->entered_location_ =
@@ -391,19 +423,20 @@
 +      self->entered_location_ + self->page_offset_,
        wl::EventMillisecondsToTimeTicks(time), GetEventDispatchPolicy(),
        /*is_synthesized=*/false);
-@@ -167,4 +250,5 @@
+@@ -167,4 +262,6 @@
                         : EventType::kMouseReleased;
    if (type == EventType::kMousePressed) {
 +    self->RefreshHostedPointer();
++    self->press_serial_ = serial;
      self->connection_->serial_tracker().UpdateSerial(
          wl::SerialType::kMousePress, serial);
-@@ -214,4 +298,5 @@
+@@ -214,4 +311,5 @@
                                    uint32_t axis_source) {
    auto* self = static_cast<WaylandPointer*>(data);
 +  self->RefreshHostedPointer();
    self->axis_source_received_ = true;
    self->delegate_->OnPointerAxisSourceEvent(axis_source);
-@@ -262,3 +347,6 @@
+@@ -262,3 +360,6 @@
      return;
    }
 +  if (!axis_source_received_) {

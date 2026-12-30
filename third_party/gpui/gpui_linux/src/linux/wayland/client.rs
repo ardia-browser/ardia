@@ -4203,9 +4203,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     state.fast_move_press = None;
                 }
                 if state.mouse_focused_window.is_none() {
-                    if button_state == wl_pointer::ButtonState::Pressed
-                        && let Some(page) = state.page_pointer.clone()
+                    if let Some(page) = &mut state.page_pointer
+                        && page
+                            .starts_grab(button, button_state == wl_pointer::ButtonState::Pressed)
                     {
+                        let page = page.clone();
                         let target = page.target();
                         let caught = page.window_position().and_then(|position| {
                             let window = get_window(&mut state, &page.views.parent_surface())?;

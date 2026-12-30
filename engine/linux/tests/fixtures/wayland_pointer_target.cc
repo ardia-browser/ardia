@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace wl {
@@ -53,6 +54,7 @@ struct WaylandPointer {
   gfx::Vector2dF page_offset_;
   base::WeakPtr<WaylandWindow> routed_page_ = entered_page_;
   bool dragging = false;
+  std::optional<uint32_t> press_serial_;
   int buttons = 0;
   int changes = 0;
   bool IsDragInProgress() const { return dragging; }
@@ -67,6 +69,8 @@ struct WaylandPointer {
     location = at;
   }
   void OnPointerMotionEvent(gfx::PointF at, int, wl::EventDispatchPolicy, bool) { location = at; }
+  bool HasPressedButton() const;
+  bool RoutedPress(const WaylandWindow& origin, uint32_t serial) const;
   void RefreshHostedPointer();
 };
 
@@ -97,6 +101,15 @@ int main() {
         continue;
       }
       assert(p.current == p.peek.get() && p.location == gfx::PointF(690.25f, 391.5f));
+      p.buttons = EF_LEFT_MOUSE_BUTTON;
+      assert(!p.RoutedPress(*p.peek, 0));
+      p.press_serial_ = 42;
+      assert(p.RoutedPress(*p.peek, 42));
+      assert(!p.RoutedPress(*p.peek, 43));
+      assert(!p.RoutedPress(*p.entered_page_, 42));
+      assert(!p.RoutedPress(WaylandWindow(), 42));
+      p.buttons = 0;
+      assert(!p.RoutedPress(*p.peek, 42));
       p.RefreshHostedPointer();
       assert(p.changes == 2 && p.current == p.peek.get());
       p.current = p.entered_page_.get();

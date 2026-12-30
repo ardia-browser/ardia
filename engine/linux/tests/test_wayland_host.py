@@ -85,7 +85,16 @@ class WaylandHostTests(unittest.TestCase):
         self.assertRegex(code, r'if \(type == EventType::kMousePressed\) \{\s*self->RefreshHostedPointer\(\);')
         self.assertRegex(code, r'self->RefreshHostedPointer\(\);\s*self->axis_source_received_ = true;')
         self.assertRegex(code, r'if \(!axis_source_received_\) \{\s*RefreshHostedPointer\(\);\s*\}\s*delegate_->OnPointerAxisEvent')
-        method = patched_function(patch, source, 'void WaylandPointer::RefreshHostedPointer()')
+        device = added_lines(patch, 'ui/ozone/platform/wayland/host/wayland_data_device.cc')
+        self.assertIn('pointer->RoutedPress(origin_window, serial)', device)
+        self.assertIn('origin = pointer->entered_surface();', device)
+        self.assertRegex(code, r'self->RefreshHostedPointer\(\);\s*self->press_serial_ = serial;')
+        self.assertEqual(code.count('self->press_serial_.reset();'), 2)
+        method = '\n'.join(patched_function(patch, source, signature) for signature in (
+            'bool WaylandPointer::HasPressedButton()',
+            'bool WaylandPointer::RoutedPress(',
+            'void WaylandPointer::RefreshHostedPointer()',
+        ))
         with tempfile.TemporaryDirectory() as directory:
             pathlib.Path(directory, 'pointer_target.inc').write_text(method)
             output = compile_and_run(self, 'wayland-pointer', [ROOT / 'tests/fixtures/wayland_pointer_target.cc'],

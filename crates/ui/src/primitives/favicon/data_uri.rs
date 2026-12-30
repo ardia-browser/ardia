@@ -177,6 +177,52 @@ mod tests {
     use std::cell::Cell;
 
     #[gpui::test]
+    fn inline_icon_completion_redraws_its_plugin_view_without_a_browser_pane(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::shell_widgets::{WidgetPolicy, plugin_widgets};
+        use shell::{MemorySource, MountSpec, RuntimeConfig, ShellRuntime, ShellView};
+
+        let uri = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><circle cx='8' cy='8' r='6' fill='blue'/></svg>";
+        let source = MemorySource::new();
+        source.insert(
+            "icon.tsx",
+            r#"
+            import { Favicon } from "ardia/widgets";
+            export default function Icon(props: { icon: string }) {
+                return <Favicon url="https://plugin.example/" favicon={props.icon} />;
+            }
+        "#,
+        );
+        let widgets = plugin_widgets(&WidgetPolicy::default());
+        let runtime =
+            ShellRuntime::spawn(RuntimeConfig::memory(source).widgets(Arc::new(widgets))).unwrap();
+        let spec = MountSpec::new("icon.tsx").props(serde_json::json!({"icon": uri}));
+        let (view, visual) = cx.add_window_view(move |_, cx| ShellView::manual(runtime, spec, cx));
+        assert!(view.update(visual, |view, cx| {
+            view.flush(std::time::Duration::from_secs(30), cx)
+        }));
+        visual.run_until_parked();
+        assert!(view.read_with(visual, |view, _| view.snapshot().is_some()));
+        let before = view.read_with(visual, |view, _| view.metrics().gpui_renders);
+        let key = IconKey::Inline(data_key(uri));
+        prime_data_uri(uri);
+        assert!(cached_data_uri(uri).is_some());
+        cx.update(|cx| readers::notify(std::slice::from_ref(&key), cx));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| view.read(cx).metrics().gpui_renders),
+            before + 1
+        );
+        cx.update(|cx| readers::notify(&[key], cx));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| view.read(cx).metrics().gpui_renders),
+            before + 1
+        );
+    }
+
+    #[gpui::test]
     fn inline_icons_replace_the_first_frame_fallback_and_deduplicate(
         cx: &mut gpui::TestAppContext,
     ) {

@@ -66,7 +66,8 @@ thread_local! {
     static CURRENT: Cell<Option<EntityId>> = const { Cell::new(None) };
 }
 
-pub(crate) struct Reading(Option<EntityId>);
+#[must_use]
+pub struct Reading(Option<EntityId>);
 
 impl Drop for Reading {
     fn drop(&mut self) {
@@ -74,7 +75,7 @@ impl Drop for Reading {
     }
 }
 
-pub(crate) fn begin<T: 'static>(cx: &Context<T>) -> Reading {
+pub fn begin<T: 'static>(cx: &Context<T>) -> Reading {
     let view = cx.entity_id();
     READERS.with_borrow_mut(|readers| {
         if let std::collections::hash_map::Entry::Vacant(slot) = readers.keys.entry(view) {

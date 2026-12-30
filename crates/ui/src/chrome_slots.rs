@@ -302,8 +302,8 @@ impl SlotTable {
         }
     }
 
-    fn allows_private(&self, owner: &SharedString) -> bool {
-        self.private_owners.contains(owner)
+    fn allows_private(&self, owner: &str) -> bool {
+        self.private_owners.iter().any(|id| id.as_ref() == owner)
     }
 
     fn private_entries(&self, slot: SlotId) -> bool {
@@ -980,13 +980,7 @@ fn visible(slot: SlotId, window: &str, matches: impl Fn(&Entry) -> bool) -> bool
 }
 
 pub fn private_allowed(owner: &str) -> bool {
-    with_table(|table| {
-        table
-            .private_owners
-            .iter()
-            .any(|kept| kept.as_ref() == owner)
-    })
-    .unwrap_or(false)
+    with_table(|table| table.allows_private(owner)).unwrap_or(false)
 }
 
 pub fn replaced(slot: SlotId) -> bool {

@@ -29,7 +29,7 @@ fn web_page(url: &str) -> bool {
     lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("file:")
 }
 
-pub fn plugin_covers(window: &WindowId, tab: &TabId) -> bool {
+fn plugin_covers(window: &WindowId, tab: &TabId) -> bool {
     use crate::chrome_slots::{SlotId, replaced_for};
     replaced_for(SlotId::ContentRoot, window.as_str(), tab.as_str())
 }
@@ -97,6 +97,9 @@ impl NewTabLinger {
         let (Some(from), Some(to)) = (from, active) else {
             return None;
         };
+        if plugin_covers(window, to) {
+            return None;
+        }
         let leave = leaving_new_tab(state, window, &from, to, page_ready(to));
         if let Some(field) = leave.field() {
             telemetry::counts::count(field);
@@ -150,10 +153,8 @@ impl NewTabLinger {
             window,
             active,
             |tab| {
-                !plugin_covers(window, tab)
-                    && host
-                        .tab_native_views(tab.clone())
-                        .is_some_and(|views| views.page_view.is_some())
+                host.tab_native_views(tab.clone())
+                    .is_some_and(|views| views.page_view.is_some())
             },
             crate::sidebar::motion_clock::now(),
         );
@@ -291,6 +292,38 @@ mod tests {
         assert!(linger.expire(&started, started.due));
         assert_eq!(linger.over(Some(&s.page)), None);
         assert!(!linger.expire(&started, started.due), "it ends once");
+    }
+
+    #[gpui::test]
+    fn only_a_replacement_prevents_a_ready_page_from_lingering(cx: &mut gpui::TestAppContext) {
+        use crate::chrome_slots::{Composition, Contribution, SlotId, register};
+        use gpui::IntoElement;
+        let s = scene();
+        let now = Instant::now();
+        cx.update(|cx| {
+            for mode in [
+                Composition::Prepend,
+                Composition::Append,
+                Composition::Wrap,
+                Composition::Replace,
+            ] {
+                let viewer = Contribution::new("viewer", SlotId::ContentRoot, mode, |_, _| {
+                    gpui::div().into_any_element()
+                });
+                let mounted = register(viewer.for_key(s.page.as_str().to_owned()), cx);
+                for ready in [false, true] {
+                    let mut linger = NewTabLinger::default();
+                    linger.shown(&s.state, &s.window, Some(&s.empty), |_| true, now);
+                    let started = linger.shown(&s.state, &s.window, Some(&s.page), |_| ready, now);
+                    assert_eq!(
+                        started.is_some(),
+                        ready && mode != Composition::Replace,
+                        "{mode:?}, ready={ready}"
+                    );
+                }
+                assert!(mounted.dispose(cx));
+            }
+        });
     }
 
     #[gpui::test]

@@ -329,6 +329,13 @@
       "iphone": "desktop-only:desktop-cli-and-automation",
       "android": "desktop-only:desktop-cli-and-automation"
     },
+    "alwaysOfferTranslate": {
+      "macos": "implemented",
+      "windows": "tracked:#1520",
+      "linux": "tracked:#2082",
+      "iphone": "tracked:#11986",
+      "android": "tracked:#11986"
+    },
     "appIconTintWithTheme": {
       "macos": "implemented",
       "windows": "tracked:#13145",

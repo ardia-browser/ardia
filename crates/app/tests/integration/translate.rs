@@ -25,6 +25,7 @@ mod waits;
 #[derive(Default)]
 struct Model {
     opened: Mutex<Vec<String>>,
+    sources: Mutex<Vec<String>>,
     cancelled: Mutex<Vec<String>>,
     broken: bool,
     slow: bool,
@@ -60,6 +61,8 @@ impl Translator for FakeTranslator {
     fn detect(&self, text: &str) -> Option<String> {
         if text.contains("Bonjour") {
             Some("fr".to_owned())
+        } else if text.contains("Guten Tag") {
+            Some("de".to_owned())
         } else {
             text.contains("Hello").then(|| "en".to_owned())
         }
@@ -104,11 +107,12 @@ impl Translator for FakeTranslator {
 
     fn translate_blocks(
         &self,
-        _source: &str,
+        source: &str,
         target: &str,
         blocks: Vec<Vec<String>>,
         _owner: &str,
     ) -> Answer<Answered> {
+        self.0.sources.lock().push(source.to_owned());
         let problem = self.0.problem.lock().clone();
         let broken = self.0.broken;
         let slow = self.0.slow;
@@ -174,6 +178,7 @@ struct Page {
     active: bool,
     next_fails: bool,
     served: bool,
+    passages: Option<Value>,
     applied: Vec<(i64, Option<String>)>,
     reverted: usize,
     asked: Vec<Vec<Value>>,
@@ -261,7 +266,7 @@ impl Harness {
                     let first = !page.served;
                     page.served = true;
                     json!({
-                        "passages": if first { json!([[1, [[2, "Bonjour"], [3, " le monde"]], 0]]) } else { json!([]) },
+                        "passages": if first { page.passages.clone().unwrap_or_else(|| json!([[1, [[2, "Bonjour"], [3, " le monde"]], 0]])) } else { json!([]) },
                         "more": false, "gone": !page.active, "done": 1, "total": 1
                     })
                 }
@@ -1257,6 +1262,75 @@ fn a_page_that_never_finishes_loading_is_offered_once_it_is_the_new_page() {
     h.page.lock().born = Some(state::store::now_ms() as f64);
     pass(5000);
     assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+}
+
+#[test]
+fn always_offer_translates_foreign_passages_outside_the_sample_and_respects_exclusions() {
+    let h = Harness::new(false);
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH, ENGLISH, ENGLISH]);
+    h.page.lock().passages = Some(json!([
+        [1, [[2, ENGLISH]], 0],
+        [3, [[4, FRENCH]], 0],
+        [5, [[6, "Guten Tag"]], 0],
+        [7, [[8, "XYZ"]], 0]
+    ]));
+    h.loaded(&tab);
+    let engine_tab = h.app.engine_tab(&tab).unwrap();
+    let menu = || {
+        h.engine.simulate_context_menu(
+            engine_tab,
+            ContextMenuTarget::Page("https://lemonde.fr/".into()),
+        )
+    };
+    assert!(menu().is_empty());
+    let enable = |enabled: bool| {
+        h.app
+            .dispatch_action(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("alwaysOfferTranslate", enabled),
+                from_sync: false,
+            })
+            .unwrap();
+        h.pump();
+    };
+    enable(true);
+    assert_eq!(
+        menu().first().map(|item| item.id.as_str()),
+        Some("translatePage")
+    );
+    assert!(h.app.translate_view(&tab).source.is_some());
+    excludes(&h.app, &tab, true);
+    assert!(menu().is_empty());
+    excludes(&h.app, &tab, false);
+    h.engine.emit(EngineEvent::ContextMenuCommand {
+        tab: engine_tab,
+        item: "translatePage".into(),
+        text: String::new(),
+        modifiers: json!({}),
+    });
+    h.pump();
+    assert_eq!(menu()[0].id, "showOriginal");
+    let mut applied = h.page.lock().applied.clone();
+    applied.sort();
+    assert_eq!(
+        applied,
+        [
+            (4, Some(format!("[en]{FRENCH}"))),
+            (6, Some("[en]Guten Tag".into()))
+        ]
+    );
+    let mut sources = h.model.sources.lock().clone();
+    sources.sort();
+    assert_eq!(sources, ["de", "fr"]);
+    h.app.send(HostCommand::SiteAnswer(
+        tab.clone(),
+        SiteAnswer::ToggleTranslation,
+    ));
+    h.pump();
+    enable(false);
+    assert!(!h.app.translate_view(&tab).translated);
+    assert!(h.app.translate_view(&tab).source.is_none());
+    assert!(menu().is_empty());
 }
 
 #[test]

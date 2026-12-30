@@ -47,7 +47,10 @@ impl Preferences {
 
     pub fn offered_on(self, capabilities: PlatformCapabilities) -> bool {
         let system = System {
-            webkit: capabilities.webkit_engine_option(),
+            pages: crate::settings::rows::PageFeatures {
+                webkit: capabilities.webkit_engine_option(),
+                ..Default::default()
+            },
             ..System::default()
         };
         ROWS.iter()

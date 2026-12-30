@@ -1,6 +1,8 @@
 mod detection;
 pub mod drain;
+mod mixed;
 pub mod native;
+mod offer;
 pub mod page;
 mod requests;
 
@@ -18,7 +20,7 @@ use state::settings::SettingsPatch;
 use state::windows::{Toast, ToastKind};
 use state::{Action, ProfileId, TabId, WindowId};
 use ui::host_data::HostTopics;
-use ui::site::model::{TranslateLanguage, TranslateView};
+use ui::site::model::TranslateLanguage;
 
 use crate::coordinator::AppCoordinator;
 use drain::{DrainPort, DrainStage, PageBatch, Passage, Translated};
@@ -36,6 +38,7 @@ const NO_ANSWER: &str = "the Mac's translation model didn't answer";
 const PAGE_CALL_DEADLINE: Duration = Duration::from_secs(10);
 const TOAST_MS: i64 = 4000;
 pub const PROGRESS_TOAST_ID: u64 = u64::MAX - 0x7472;
+const MULTIPLE_LANGUAGES: &str = "mul";
 const TRANSLATE_ICON: &str = "translate";
 pub const PAGE_MENU_TRANSLATE: &str = "translatePage";
 pub const PAGE_MENU_SHOW_ORIGINAL: &str = "showOriginal";
@@ -94,7 +97,10 @@ impl TranslateState {
 
     fn idle(&self) -> TranslateState {
         TranslateState::Idle {
-            source: self.source().map(str::to_owned),
+            source: self
+                .source()
+                .filter(|s| *s != MULTIPLE_LANGUAGES)
+                .map(str::to_owned),
         }
     }
 }
@@ -563,6 +569,7 @@ pub async fn translate_pack(
     Ok((out, unlinked_count, failed))
 }
 
+#[derive(Clone)]
 struct PageDrain {
     app: Weak<AppCoordinator>,
     tab: TabId,
@@ -570,8 +577,9 @@ struct PageDrain {
     source: String,
     target: String,
     progress: Rc<RefCell<Progress>>,
-    on_progress: Option<Box<dyn Fn(usize, usize)>>,
+    on_progress: Option<Rc<dyn Fn(usize, usize)>>,
     screen: bool,
+    languages: Rc<RefCell<HashMap<String, bool>>>,
 }
 
 impl PageDrain {
@@ -601,9 +609,14 @@ impl DrainPort for PageDrain {
                 ],
             )
         });
+        let mixed = (self.source == MULTIPLE_LANGUAGES).then(|| self.clone());
         Box::pin(async move {
             let value = call?.await.ok()??;
-            PageBatch::parse(&value)
+            let mut batch = PageBatch::parse(&value)?;
+            if let Some(mixed) = mixed {
+                mixed.select_foreign_passages(&mut batch).await?;
+            }
+            Some(batch)
         })
     }
 
@@ -618,7 +631,11 @@ impl DrainPort for PageDrain {
         let model = Arc::clone(&app.bridge.lock().translate.translator);
         let weak = self.app.clone();
         let (tab, token) = (self.tab.clone(), self.token.clone());
-        let (source, target) = (self.source.clone(), self.target.clone());
+        let target = self.target.clone();
+        let source = pack
+            .first()
+            .and_then(|passage| passage.language.clone())
+            .unwrap_or_else(|| self.source.clone());
         let progress = Rc::clone(&self.progress);
         Box::pin(async move {
             let live = || {
@@ -894,49 +911,6 @@ impl AppCoordinator {
         excluded(&self.store.snapshot(), tab)
     }
 
-    pub(crate) fn translate_view_for(&self, tab: &TabId) -> TranslateView {
-        let translator = self.translator();
-        if !translator.available() {
-            return TranslateView::default();
-        }
-        let current = self.translate_state(tab);
-        let target = self.default_target();
-        TranslateView {
-            available: true,
-            source: current.source().map(str::to_owned),
-            translated: !current.is_idle(),
-            never: self.tab_never_translated(tab),
-            source_name: current
-                .source()
-                .map(|source| translator.language_name(source))
-                .unwrap_or_default(),
-            target_name: translator.language_name(&target),
-        }
-    }
-
-    pub(crate) fn translate_page_menu_item(&self, tab: &TabId) -> Option<(&'static str, String)> {
-        let translator = self.translator();
-        if !translator.available() {
-            return None;
-        }
-        let current = self.translate_state(tab);
-        if !current.is_idle() {
-            return Some((PAGE_MENU_SHOW_ORIGINAL, "Show Original".to_owned()));
-        }
-        current.source()?;
-        let target = translator.language_name(&self.default_target());
-        Some((PAGE_MENU_TRANSLATE, format!("Translate to {target}")))
-    }
-
-    pub(crate) fn translate_page_menu_command(self: &Arc<Self>, tab: TabId, item: &str) -> bool {
-        match item {
-            PAGE_MENU_TRANSLATE => self.translate_page_to(tab, None, TranslateOrigin::PageMenu),
-            PAGE_MENU_SHOW_ORIGINAL => self.show_original(tab),
-            _ => return false,
-        }
-        true
-    }
-
     pub(crate) fn translate_languages_for(&self, tab: &TabId) -> Vec<TranslateLanguage> {
         let (supported, loading) = {
             let book = &self.bridge.lock().translate;
@@ -1012,12 +986,16 @@ impl AppCoordinator {
         };
         self.revert_page(tab, true).await;
         let known = self.translate_state(tab).source().map(str::to_owned);
-        let source = self
-            .page_language(tab)
-            .await
-            .and_then(|page| page.language)
-            .or(known)
-            .or(last_known);
+        let mixed = self.mixed_translation(tab);
+        let source = if mixed {
+            Some(MULTIPLE_LANGUAGES.to_owned())
+        } else {
+            self.page_language(tab)
+                .await
+                .and_then(|page| page.language)
+                .or(known)
+                .or(last_known)
+        };
         if !self.still_asked(tab, request) {
             return;
         }
@@ -1040,7 +1018,11 @@ impl AppCoordinator {
         }
         let mut token: Option<String> = None;
         let watch = FirstPassWatch::default();
-        let ready = self.languages_ready(&source, &target).await;
+        let ready = if mixed {
+            Ok(true)
+        } else {
+            self.languages_ready(&source, &target).await
+        };
         if !self.still_asked(tab, request) {
             return;
         }
@@ -1089,7 +1071,12 @@ impl AppCoordinator {
                     );
                 }
                 let name = translator.language_name(&target);
-                self.translate_toast(tab, &format!("Translated to {name}"), None, false);
+                let message = if mixed {
+                    format!("Translating other languages to {name}")
+                } else {
+                    format!("Translated to {name}")
+                };
+                self.translate_toast(tab, &message, None, false);
                 self.spawn(Self::follow(self.weak(), tab.clone(), mine));
             }
             Ok(false) => {
@@ -1222,7 +1209,7 @@ impl AppCoordinator {
         let weak = self.weak();
         let progress_tab = tab.clone();
         let target_name = translator.language_name(target);
-        let reporter: Box<dyn Fn(usize, usize)> = Box::new(move |done, total| {
+        let reporter: Rc<dyn Fn(usize, usize)> = Rc::new(move |done, total| {
             if started_at.elapsed() < Duration::from_millis(PROGRESS_AFTER_MS) || total == 0 {
                 return;
             }
@@ -1245,6 +1232,7 @@ impl AppCoordinator {
             progress: watch.progress,
             on_progress: Some(reporter),
             screen: true,
+            languages: Rc::default(),
         });
         drain::drain_passages(port).await
     }
@@ -1300,6 +1288,7 @@ impl AppCoordinator {
             progress: Rc::new(RefCell::new(Progress::default())),
             on_progress: None,
             screen: false,
+            languages: Rc::default(),
         }))
     }
 
@@ -1319,8 +1308,15 @@ impl AppCoordinator {
         let token = before.token();
         let _ = self.page_call(tab, PageOp::Revert, &[json!(token)]).await;
         if !quiet && let Some(source) = token.and(before.source()) {
-            let name = self.language_name(source);
-            self.translate_toast(tab, &format!("Translated back to {name}"), None, false);
+            if source == MULTIPLE_LANGUAGES {
+                self.translate_toast(tab, "Showing original text", None, false);
+                if !loading {
+                    self.detect_page_language(tab.clone());
+                }
+            } else {
+                let name = self.language_name(source);
+                self.translate_toast(tab, &format!("Translated back to {name}"), None, false);
+            }
         }
     }
 

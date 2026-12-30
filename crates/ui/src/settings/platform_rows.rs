@@ -55,6 +55,12 @@ pub(super) const VIDEO_UPSCALING: When = if CAPABILITIES.video_upscaling() {
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageFeatures {
+    pub translation: bool,
+    pub webkit: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DesktopCapabilities {
     pub global_shortcut: bool,
     pub haptics: bool,

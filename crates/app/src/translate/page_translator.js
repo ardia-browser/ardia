@@ -318,8 +318,9 @@ if (!window[KEY]) {
       const left = screen ? this.onScreen() : this.queued.size;
       return { passages, more: left > 0, gone: false, done: this.done, total: this.done + left };
     },
-    apply(token, results) {
+    apply(token, results, skipped = []) {
       if (!this.active || this.token !== token) return false;
+      for (const id of skipped) this.byId.delete(id);
       for (const [id, text] of results) {
         const node = this.byId.get(id);
         this.byId.delete(id);

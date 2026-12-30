@@ -684,6 +684,15 @@
   "synced": true
  },
  {
+  "key": "alwaysOfferTranslate",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "neverTranslateSites",
   "schema": {
    "type": "object",

@@ -84,6 +84,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("closedTopAppTiles", "must be true or false"),
     ("topAppFolders", "must be true or false"),
     ("unreadHiddenSites", "must be a list of strings"),
+    ("alwaysOfferTranslate", "must be true or false"),
     ("neverTranslateSites", "must be an object"),
     ("developerModeSites", "must be an object"),
     ("pinnedTabsReopenAtPinnedUrl", "must be true or false"),

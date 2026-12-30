@@ -2394,6 +2394,8 @@
  "Use this rule": "启用这条规则",
  "Use vertical tabs to change this": "使用垂直标签页才能更改此项",
  "Used by the command bar and the New Tab page.": "在命令栏和新标签页中使用。",
+ "Always offer Translate": "始终提供翻译选项",
+ "Offer Translate on every website, even when only part of a page is in another language.": "在每个网站上提供翻译选项，即使只有部分内容使用其他语言。",
  "Used for Ardia's menus, settings and sidebar.": "Ardia 的菜单、设置和侧边栏使用此语言。",
  "Used for new windows.": "应用于新窗口。",
  "Username": "用户名",

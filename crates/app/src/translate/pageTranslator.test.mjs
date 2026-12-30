@@ -382,6 +382,22 @@ pageTest("inline links, flex rows, block spans and drop caps stay in their sente
   assert.equal(await page.eval(`document.getElementById("p7").innerHTML`), 'EN:Párrafo número 7 con <a href="#">EN:un enlace</a> EN: dentro.');
 });
 
+pageTest("skipped target text stays byte-for-byte unchanged and a later edit is eligible again", async (page) => {
+  const original = await page.eval("document.body.innerHTML");
+  await page.call("start", TOKEN);
+  const { passages } = await page.call("next", TOKEN, 24, 600);
+  const ids = passages.flatMap(([, pieces]) => pieces.map(([id]) => id));
+  assert.equal(ids.length, 1);
+  assert.equal(await page.call("apply", TOKEN, [], ids), true);
+  await page.call("apply", TOKEN, [[ids[0], "stale reply"]]);
+  assert.equal(await page.eval("document.body.innerHTML"), original);
+  assert.deepEqual(await page.drain(), []);
+  await page.eval('document.querySelector("p").firstChild.nodeValue = "Bonjour le monde"');
+  assert.deepEqual(await page.drain(), [["Bonjour le monde"]]);
+  await page.call("revert", TOKEN);
+  assert.equal(await page.eval("document.body.textContent"), "Bonjour le monde");
+}, "<!doctype html><body><p>  Hello    everyone!  </p></body>");
+
 pageTest("show original puts every block back, and text added while translating is translated too", async (page) => {
   const original = await page.eval("document.body.innerHTML");
   await page.call("start", TOKEN);

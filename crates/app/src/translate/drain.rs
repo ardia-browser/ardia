@@ -22,6 +22,7 @@ pub struct Passage {
     pub id: i64,
     pub pieces: Vec<(i64, String)>,
     pub attempt: u32,
+    pub language: Option<String>,
 }
 
 pub type Translated = (i64, Option<String>);
@@ -73,6 +74,7 @@ pub fn clean_passages(passages: &[Value]) -> Vec<Passage> {
                 id,
                 pieces,
                 attempt,
+                language: None,
             })
         })
         .collect()
@@ -103,7 +105,9 @@ pub fn packs_of(passages: Vec<Passage>) -> Vec<Vec<Passage>> {
             } else {
                 size + separator
             };
-            if !short.is_empty() && short_chars + added > PACK_CHARS {
+            if short.first().is_some_and(|first| {
+                first.language != passage.language || short_chars + added > PACK_CHARS
+            }) {
                 packs.push(std::mem::take(&mut short));
                 short.push(passage);
                 short_chars = size;
@@ -362,6 +366,25 @@ mod tests {
             id,
             pieces: vec![(id * 10, text.to_owned())],
             attempt: 0,
+            language: None,
+        }
+    }
+
+    #[test]
+    fn mixed_language_packs_preserve_order_and_never_share_a_source_model() {
+        for mut sequence in 0..3_usize.pow(6) {
+            let mut passages = Vec::new();
+            for id in 0..6 {
+                let mut item = passage(id, "text");
+                item.language = Some(["de", "fr", "it"][sequence % 3].into());
+                sequence /= 3;
+                passages.push(item);
+            }
+            let packs = packs_of(passages.clone());
+            for pack in &packs {
+                assert!(pack.iter().all(|item| item.language == pack[0].language));
+            }
+            assert_eq!(packs.into_iter().flatten().collect::<Vec<_>>(), passages);
         }
     }
 

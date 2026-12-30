@@ -180,6 +180,7 @@ pub enum When {
     WindowButtons,
     SyncOn,
     ExtensionSearch,
+    Translation,
     WebKitOffered,
     AutomaticEngine,
     WebKitInUse,
@@ -201,7 +202,7 @@ pub struct System {
     pub calendar: bool,
     pub app_icons: bool,
     pub sync_on: bool,
-    pub webkit: bool,
+    pub pages: PageFeatures,
     pub updater: bool,
     pub official_plugins: bool,
     pub official_cli: bool,
@@ -261,7 +262,8 @@ impl Row {
         match self.when {
             When::Unavailable => false,
             When::GlassAvailable | When::Glass => crate::look::liquid_glass_available(),
-            When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.webkit,
+            When::Translation => system.pages.translation,
+            When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.pages.webkit,
             When::NotDefaultBrowser => system.default_browser.is_some(),
             When::LoginItems => system.login_items,
             When::CalendarSource | When::Calendar => system.calendar_source,
@@ -324,6 +326,7 @@ impl Row {
             When::Always
             | When::Unavailable
             | When::GlassAvailable
+            | When::Translation
             | When::WebKitOffered
             | When::LoginItems
             | When::CalendarSource
@@ -383,7 +386,7 @@ use super::platform_rows::{
     VIDEO_UPSCALING,
 };
 pub use super::platform_rows::{
-    APP_ICON_PLACES, AUTO_UPDATE_TITLE, DesktopCapabilities, keys_for, shown_keys,
+    APP_ICON_PLACES, AUTO_UPDATE_TITLE, DesktopCapabilities, PageFeatures, keys_for, shown_keys,
 };
 use crate::platform_copy::{BATTERY_LOW_SAYS, SWITCH_TO_TAB_SAYS, SYNC_EXPLAINS, UNPLUGGED_SAYS};
 
@@ -660,6 +663,10 @@ pub const ROWS: &[Row] = &[
     row("general.language", General, "Language", "Language", Popup("language", LANGUAGES))
         .says("Used for Ardia's menus, settings and sidebar.")
         .keys("language locale interface translate translation chinese simplified english system 语言 中文 简体 英文"),
+    row("general.alwaysOfferTranslate", General, "Language", "Always offer Translate", Toggle("alwaysOfferTranslate"))
+        .says("Offer Translate on every website, even when only part of a page is in another language.")
+        .keys("language translate translation multilingual mixed languages")
+        .when(When::Translation, ""),
     row("general.openAtLogin", General, "Startup and quitting", "Open Ardia at login", Control::Custom(C::OpenAtLogin))
         .keys("startup launch login items boot")
         .when(When::LoginItems, ""),
@@ -1718,7 +1725,10 @@ mod tests {
             calendar: true,
             app_icons: true,
             sync_on: true,
-            webkit: true,
+            pages: PageFeatures {
+                translation: true,
+                webkit: true,
+            },
             updater: true,
             official_plugins: true,
             official_cli: true,
@@ -1762,6 +1772,19 @@ mod tests {
         search_in(row.title, settings, system)
             .iter()
             .any(|hit| hit.id == row.id)
+    }
+
+    #[test]
+    fn translation_settings_require_a_native_translator() {
+        let entry = row("general.alwaysOfferTranslate");
+        let settings = Settings::default();
+        assert!(!settings.always_offer_translate);
+        assert!(entry.shown_in(&settings, &mac_system()));
+        assert!(found_by_title(entry, &settings, &mac_system()));
+        for system in [linux_system(), windows_system()] {
+            assert!(!entry.shown_in(&settings, &system));
+            assert!(!entry.searchable_in(&settings, &system));
+        }
     }
 
     #[test]

@@ -419,6 +419,7 @@ settings! {
     top_app_folders: "topAppFolders" => bool = true, any, true;
     tab_hold: "tabHold" => TabHold = TabHold::Group, any, true;
     unread_hidden_sites: "unreadHiddenSites" => Vec<String> = Vec::new(), any, true;
+    always_offer_translate: "alwaysOfferTranslate" => bool = false, any, true;
     never_translate_sites: "neverTranslateSites" => IndexMap<String, Vec<String>> = IndexMap::new(), any, false;
     developer_mode_sites: "developerModeSites" => IndexMap<String, bool> = IndexMap::new(), any, true;
     auto_picture_in_picture: "autoPictureInPicture" => bool = true, any, true;

@@ -56,6 +56,7 @@ fn launch_stamped(doc: &Value, state: &state::state::BrowserState) -> Value {
     out["version"] = json!(WRITTEN_SESSION_VERSION);
     if let Some(settings) = out.get_mut("settings").and_then(Value::as_object_mut) {
         for (key, value) in [
+            ("alwaysOfferTranslate", json!(false)),
             ("pipCaptionSize", json!(100)),
             ("pipCaptionOpacity", json!(76)),
             ("pipCaptionWeight", json!("medium")),

@@ -17,7 +17,7 @@ const MAX_ARTWORK: usize = 1 << 20;
 const MAX_ACTION: usize = 64;
 const MAX_ACTIONS: usize = 32;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Playback {
     #[default]
     None,
@@ -28,6 +28,7 @@ pub enum Playback {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NowPlaying {
     pub(crate) frame: Arc<str>,
+    pub(crate) tab_playback: Playback,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -84,6 +85,7 @@ impl NowPlaying {
         let duration = finite(fields.get("duration")).filter(|d| *d >= 0.0);
         Some(NowPlaying {
             frame: Arc::default(),
+            tab_playback: playback,
             skips: Skips::of(fields.get("endless"), duration, &actions),
             title: clipped(fields.get("title"), MAX_TEXT).unwrap_or_default(),
             artist: clipped(fields.get("artist"), MAX_TEXT).unwrap_or_default(),
@@ -110,6 +112,10 @@ impl NowPlaying {
 
     pub fn is_playing(&self) -> bool {
         self.playback == Playback::Playing
+    }
+
+    pub fn any_frame_playing(&self) -> bool {
+        self.tab_playback == Playback::Playing
     }
 
     fn controllably_playing(&self) -> bool {
@@ -243,7 +249,10 @@ impl FrameReports {
             }
         }
         self.selected = best;
-        self.selected().cloned()
+        let playback = self.frames.values().map(|report| report.playback).max()?;
+        let selected = self.frames.get_mut(self.selected.as_ref()?)?;
+        selected.tab_playback = playback;
+        Some(selected.clone())
     }
 
     pub fn selected(&self) -> Option<&NowPlaying> {

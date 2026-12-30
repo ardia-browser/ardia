@@ -351,8 +351,12 @@ fn type_my_filters(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowV
     let input = handle
         .read_view(cx, |view, _| view.sub.filters_input.clone())
         .expect("the My filters editor");
-    let text = text.to_owned();
-    cx.update(|cx| input.update(cx, |input, cx| input.set_text(text, false, cx)));
+    cx.update(|cx| {
+        input.update(cx, |input, cx| {
+            input.select_all_text(cx);
+            input.insert_pasted(text, cx);
+        });
+    });
     cx.run_until_parked();
 }
 
@@ -485,18 +489,25 @@ fn my_filters_changed_elsewhere_are_not_saved_over(cx: &mut TestAppContext) {
     host.refuse_settings("SaveUserFilters", "the disk is full");
     send(cx, handle, "settings:sub:blocker:saveFilters");
     assert_eq!(saves(&host).len(), 2);
-    assert!(
-        handle
-            .read_with(cx, |view, _| view.sub.filters_conflict)
-            .expect("open")
+    assert_eq!(
+        my_filters(cx, handle).2,
+        Some((
+            "Couldn't save your filters: the disk is full".to_owned(),
+            true
+        ))
     );
     type_my_filters(cx, handle, "news.com##div.ad");
-    assert!(crate::settings::general_subpages::filters_revertable(
-        Some("news.com##div.ad"),
-        "news.com##div.ad",
-        false,
-        true
-    ));
+    let (loaded, typed, note) = my_filters(cx, handle);
+    assert_eq!(loaded.as_deref(), Some(typed.as_str()));
+    assert_eq!(note, None);
+    assert!(handle.read_view(cx, |view, _| {
+        crate::settings::general_subpages::filters_revertable(
+            loaded.as_deref(),
+            &typed,
+            view.sub.filters_busy,
+            view.sub.filters_conflict,
+        )
+    }));
     host.reply_to_settings("ReadUserFilters", json!("news.com##div.ad\nother.com##.x"));
     send(cx, handle, "settings:sub:blocker:revertFilters");
     assert!(

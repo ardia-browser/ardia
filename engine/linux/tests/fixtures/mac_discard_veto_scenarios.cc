@@ -102,46 +102,45 @@ void LiveWorkKeepsTheTabUntilItEnds() {
   using Feature = content::RenderFrameHost::Feature;
   Tab tab;
   for (auto* frame : {&tab.contents.main_frame, &tab.subframe}) {
-    for (Feature feature : {Feature::kWebSocket, Feature::kWebSocketSticky,
-                            Feature::kWebTransport, Feature::kWebTransportSticky,
-                            Feature::kOutstandingNetworkRequestDirectSocket}) {
-      for (unsigned mask = 0; mask < 128; ++mask) {
-        tab.LeavePage();
-        tab.nested.had_user_activation = mask & 32;
-        if (mask & 64) {
-          tab.HoldForCli();
-          ardiacore::SetCliHeldTabs({});
-        }
-        frame->before_unload = mask & 1;
-        tab.page.uses_web_rtc = mask & 2;
-        frame->features.values = {Feature::kWebRTCSticky};
-        if (mask & 4) {
-          frame->features.values.push_back(feature);
-        }
-        tab.page.web_lock = mask & 8;
-        tab.page.indexed_db_lock = mask & 16;
-        Vetoes expected;
-        if (frame->before_unload && (mask & (32 | 64))) {
-          expected.push_back(DiscardVeto::kBeforeUnload);
-        }
-        for (auto [bit, code] : {std::pair{2, 104}, {4, 106}, {8, 107}, {16, 108}}) {
-          if (mask & bit) {
-            expected.push_back(static_cast<DiscardVeto>(code));
-          }
-        }
-        CHECK(tab.Keeps() == expected);
-        CHECK(tab.AskedByChrome() == !expected.empty());
-        CHECK(tab.AskedByMemorySaver() == !expected.empty());
+    for (unsigned mask = 0; mask < 128; ++mask) {
+      tab.LeavePage();
+      tab.nested.had_user_activation = mask & 32;
+      if (mask & 64) {
+        tab.HoldForCli();
+        ardiacore::SetCliHeldTabs({});
       }
-      frame->live = false;
-      tab.page.uses_web_rtc = tab.page.web_lock = tab.page.indexed_db_lock = false;
-      CHECK(tab.Keeps().empty());
-      frame->live = true;
-      frame->before_unload = false;
-      frame->features.values.clear();
-      CHECK(!tab.AskedByChrome());
-      CHECK(!tab.AskedByMemorySaver());
+      frame->before_unload = mask & 1;
+      tab.page.uses_web_rtc = mask & 2;
+      frame->features.values = {Feature::kWebSocketSticky,
+                                Feature::kWebTransportSticky,
+                                Feature::kWebRTCSticky};
+      if (mask & 4) {
+        frame->features.values.push_back(
+            Feature::kOutstandingNetworkRequestDirectSocket);
+      }
+      tab.page.web_lock = mask & 8;
+      tab.page.indexed_db_lock = mask & 16;
+      Vetoes expected;
+      if (frame->before_unload && (mask & (32 | 64))) {
+        expected.push_back(DiscardVeto::kBeforeUnload);
+      }
+      for (auto [bit, code] : {std::pair{2, 104}, {4, 106}, {8, 107}, {16, 108}}) {
+        if (mask & bit) {
+          expected.push_back(static_cast<DiscardVeto>(code));
+        }
+      }
+      CHECK(tab.Keeps() == expected);
+      CHECK(tab.AskedByChrome() == !expected.empty());
+      CHECK(tab.AskedByMemorySaver() == !expected.empty());
     }
+    frame->live = false;
+    tab.page.uses_web_rtc = tab.page.web_lock = tab.page.indexed_db_lock = false;
+    CHECK(tab.Keeps().empty());
+    frame->live = true;
+    frame->before_unload = false;
+    frame->features.values.clear();
+    CHECK(!tab.AskedByChrome());
+    CHECK(!tab.AskedByMemorySaver());
   }
 }
 
@@ -185,7 +184,8 @@ void FrameVetoesSurviveMissingGraphData() {
   current_case = "live frames still report their own vetoes without graph data";
   Tab tab;
   tab.contents.main_frame.before_unload = true;
-  tab.subframe.features.values = {content::RenderFrameHost::Feature::kWebSocket};
+  tab.subframe.features.values = {
+      content::RenderFrameHost::Feature::kOutstandingNetworkRequestDirectSocket};
   CHECK((ardiacore::DiscardVetoesFor(&tab.contents, nullptr) ==
          Vetoes{DiscardVeto::kBeforeUnload, DiscardVeto::kLiveConnection}));
   {
@@ -196,15 +196,28 @@ void FrameVetoesSurviveMissingGraphData() {
   CHECK(tab.AskedByChrome());
 }
 
-void TheSharedConnectionCheckStillIncludesWebRTCByDefault() {
-  current_case = "freeze and the other desktop hosts keep their original WebRTC coverage";
+void TheMarkersAClosedConnectionLeavesKeepNothing() {
+  current_case = "the markers a closed WebSocket, WebTransport or WebRTC connection leaves keep nothing";
   using Feature = content::RenderFrameHost::Feature;
   Tab tab;
-  for (auto feature : {Feature::kWebRTC, Feature::kWebRTCSticky}) {
+  for (auto feature : {Feature::kWebSocketSticky, Feature::kWebTransportSticky,
+                       Feature::kWebRTCSticky, Feature::kWebRTC}) {
     tab.subframe.features.values = {feature};
-    CHECK(content::ArdiaFrameHasLiveConnection(&tab.subframe));
+    CHECK(!content::ArdiaFrameHasLiveConnection(&tab.subframe));
     CHECK(tab.Keeps().empty());
+    CHECK(!tab.AskedByChrome());
+    CHECK(!tab.AskedByMemorySaver());
   }
+}
+
+void TheOpenConnectionMarkerKeepsTheTabOnTheSharedCheck() {
+  current_case = "the open connection marker is live for freezing and for the Mac vetoes";
+  using Feature = content::RenderFrameHost::Feature;
+  Tab tab;
+  tab.subframe.features.values = {
+      Feature::kOutstandingNetworkRequestDirectSocket};
+  CHECK(content::ArdiaFrameHasLiveConnection(&tab.subframe));
+  CHECK((tab.Keeps() == Vetoes{DiscardVeto::kLiveConnection}));
 }
 
 void TheOtherKeepsDoNotDependOnUserActivation() {
@@ -325,7 +338,8 @@ int main() {
   AnyFrameOfThePageCanHoldTheHandlerOrTheActivation();
   AHandlerInAFrameThatIsNotLiveKeepsNothing();
   FrameVetoesSurviveMissingGraphData();
-  TheSharedConnectionCheckStillIncludesWebRTCByDefault();
+  TheMarkersAClosedConnectionLeavesKeepNothing();
+  TheOpenConnectionMarkerKeepsTheTabOnTheSharedCheck();
   TheOtherKeepsDoNotDependOnUserActivation();
   APageTheCliHeldCountsAsUsedAfterTheHoldRanOut();
   APageTheCliReleasedCountsAsUsed();

@@ -171,7 +171,7 @@ class TabSleepTests(unittest.TestCase):
         mac = (ROOT.parent / 'core/src/ardia/core/ac_discard_veto.mm').read_text()
         vetoes = mac[mac.index('std::vector<DiscardVeto> DiscardVetoesFor('):]
         vetoes = vetoes[:vetoes.index('\n}\n')]
-        self.assertIn('content::ArdiaWebRTC::kExclude', vetoes)
+        self.assertIn('content::ArdiaFrameHasLiveConnection(frame)', vetoes)
         self.assertIn('DiscardVeto::kLiveWebRTC', vetoes)
         self.assertIn('page->UsesWebRTC()', mac)
         mac_codes = (ROOT.parent / 'core/src/ardia/core/ac_discard_veto.h').read_text()

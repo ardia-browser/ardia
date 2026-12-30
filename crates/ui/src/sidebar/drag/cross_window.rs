@@ -1,9 +1,11 @@
 use super::*;
-use crate::sidebar::strip_drag::{self, Landing, Release};
+use crate::sidebar::strip_drag::{self, Landing, Release, ScreenRect};
 use state::WindowId;
 
-pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome) -> E {
+pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome, win: &Window) -> E {
     let source = c.window.id.clone();
+    strip_drag::note_window_order(c.state.focus_order.clone());
+    strip_drag::note_bounds(&source, ScreenRect::for_window(win));
     let store = c.host.store().clone();
     let emit = c.emit.clone();
     let release = {
@@ -12,7 +14,7 @@ pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome) -> E {
         let emit = emit.clone();
         move |event: &gpui::MouseUpEvent, win: &mut Window, cx: &mut App| {
             if event.button == gpui::MouseButton::Left {
-                land_cross(&window, &store, &emit, win, cx);
+                land_cross(&window, &store, &emit, event.position, win, cx);
             }
         }
     };
@@ -67,11 +69,7 @@ fn note_cross_move(
         .detach();
         return;
     }
-    let b = win.bounds();
-    let at = (
-        crate::scale::points(b.origin.x + event.event.position.x),
-        crate::scale::points(b.origin.y + event.event.position.y),
-    );
+    let at = ScreenRect::for_window(win).desktop(event.event.position);
     let tab = event.drag(cx).tab.clone();
     if strip_drag::moved(window, &tab, at) {
         cx.refresh_windows();
@@ -82,19 +80,40 @@ fn land_cross(
     window: &WindowId,
     store: &Arc<state::BrowserStore>,
     emit: &Emit,
+    position: Point<Pixels>,
     win: &mut Window,
     cx: &mut App,
 ) {
-    let Some(release) = strip_drag::release(window, &store.snapshot().focus_order) else {
+    let Some(at) = strip_drag::with(|drag| {
+        if drag.from.as_ref() != Some(window) {
+            return None;
+        }
+        let at = ScreenRect::for_window(win).desktop(position);
+        drag.set_point(at);
+        Some(at)
+    }) else {
         return;
     };
+    let state = store.snapshot();
+    let Some(mut release) = strip_drag::release(window, &state.focus_order) else {
+        return;
+    };
+    if let Release::Across(landing) = &mut release
+        && landing.index.is_none()
+        && !state.auto_hides_tabs(landing.window.as_str())
+        && let Some(rect) = strip_drag::with(|drag| drag.windows.get(&landing.window).copied())
+    {
+        landing.index = surface_index(&state, &landing.window, rect.local(at));
+    }
     let tab = match &release {
         Release::Across(landing) => &landing.tab,
         Release::Outside { tab, .. } => tab,
     };
     let tabs = carried_tabs(window.as_str(), tab);
     end(window.as_str());
-    emit.send(cross_message(&store.snapshot(), release, tabs), win, cx);
+    strip_drag::cancel_local(window);
+    cx.stop_active_drag(win);
+    emit.send(cross_message(&state, release, tabs), win, cx);
     cx.refresh_windows();
 }
 
@@ -209,6 +228,40 @@ fn strip_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn sidebar_release_across_a_display_gap_uses_the_mouse_up_position(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::tests::support::{Browser, SteppedClock, hover, release, tab_selector};
+        use state::windows::WindowKind;
+
+        let _clock = SteppedClock::start();
+        let source = Browser::open(cx);
+        let tab = source.new_tab(cx, "https://moved.test/");
+        let target = source
+            .host
+            .open_window(WindowKind::Main, Some("https://target.test/"))
+            .unwrap();
+        source.redraw(cx);
+        source.settle_rows(cx);
+        let from = source.drawn(cx, tab_selector("tab-row", &tab)).center();
+        let mut rect = strip_drag::with(|c| c.windows[&source.window]);
+        let offset = rect.w + 200.;
+        rect.x += offset;
+        strip_drag::note_bounds(&target, rect);
+        let mut visual = source.visual(cx);
+        visual.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+        hover(&mut visual, from + point(px(12.), px(0.)));
+        hover(&mut visual, point(px(offset - 1.), from.y));
+        assert!(strip_drag::has_cross_for(&source.window));
+        release(&mut visual, point(px(offset + 12.), from.y));
+        strip_drag::forget_window(&target);
+        let state = source.state();
+        assert_eq!(state.windows.len(), 2);
+        assert_eq!(state.tabs[&tab].window_id, target);
+        assert!(!strip_drag::has_cross_for(&source.window));
+    }
 
     #[gpui::test]
     fn returning_to_a_carried_tab_preserves_the_source_order(cx: &mut gpui::TestAppContext) {

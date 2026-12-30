@@ -412,6 +412,35 @@ class LinuxGpuiPackageTests(unittest.TestCase):
             package.pack_staged(staged, destination, cpu='arm64', fast=True)
             self.assertTrue(destination.is_file())
 
+    def test_x64_checks_linked_inputs_and_replaced_staged_helpers(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            app_lib = root / 'libardia_app_host.so'
+            app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.17'))
+            arm64 = root / 'arm64.so'
+            arm64.write_bytes(elf_fixture.elf_loading(machine=elf_fixture.EM_AARCH64))
+            library = engine / 'libEGL.so'
+            library.symlink_to(arm64)
+            error = r'libEGL\.so is not an ELF for x64'
+            with self.subTest(step='stage'):
+                with self.assertRaisesRegex(ValueError, error):
+                    package.stage_runtime(engine, app_lib, root / 'bad', cpu='x64')
+                self.assertFalse((root / 'bad').exists())
+            library.unlink()
+            library.symlink_to(app_lib)
+            staged = package.stage_runtime(engine, app_lib, root / 'ardia', cpu='x64')
+            (staged / 'lib/ardia/libEGL.so').write_bytes(arm64.read_bytes())
+            archive = root / 'ardia.tar.xz'
+            with self.subTest(step='repack'):
+                with self.assertRaisesRegex(ValueError, error):
+                    package.pack_staged(staged, archive, cpu='x64')
+                self.assertFalse(archive.exists())
+            with mock.patch.object(linux_formats, 'build_flatpak_from_dir') as flatpak:
+                with self.assertRaisesRegex(ValueError, error):
+                    linux_formats.from_dir(staged, '0.3.0', flatpak=root / 'bad.flatpak', cpu='x64')
+                flatpak.assert_not_called()
+
     def test_rejects_directory_symlinks_in_staged_packages(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)

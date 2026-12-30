@@ -53,8 +53,8 @@ impl Tx<'_> {
             return false;
         };
         let window = tab.window_id.clone();
+        let blank = tab.url.is_empty();
         let opening = FolderOpening {
-            tab: id.clone(),
             folder: group.id.clone(),
             pinned: group.pinned,
             moved: false,
@@ -68,7 +68,9 @@ impl Tx<'_> {
                 w.tab_ids.remove(from);
                 w.tab_ids.insert(at - usize::from(from < at), id.clone());
             }
-            w.chrome.folder_opening = Some(opening);
+            if blank {
+                w.chrome.folder_openings.insert(id.clone(), opening);
+            }
         }
         true
     }

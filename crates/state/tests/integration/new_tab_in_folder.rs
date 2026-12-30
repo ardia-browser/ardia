@@ -348,3 +348,24 @@ fn unpinning_the_folder_marks_the_new_tab_as_moved() {
         check_invariants(&s.w.state);
     }
 }
+
+#[test]
+fn closing_two_blank_tabs_in_either_order_leaves_no_pinned_rows() {
+    for newest_first in [true, false] {
+        let mut s = scene(
+            Place::PinnedFolder,
+            NewTabPosition::NextToCurrent,
+            WindowKind::Main,
+        );
+        let before = s.w.order(&s.win);
+        let a = open(&mut s, NewTab::by_command());
+        let b = open(&mut s, NewTab::by_command());
+        let order = if newest_first { [b, a] } else { [a, b] };
+        for tab in order {
+            s.w.close(&[&tab]);
+            assert!(!s.w.state.tabs.contains_key(&tab));
+            check_invariants(&s.w.state);
+        }
+        assert_eq!(s.w.order(&s.win), before);
+    }
+}

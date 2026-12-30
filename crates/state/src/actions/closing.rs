@@ -764,7 +764,7 @@ impl Tx<'_> {
             .partition(|id| {
                 record
                     && self.s.in_pinned_container(id.as_str())
-                    && !self.s.fresh_tab_untouched(id.as_str())
+                    && !self.s.untouched_blank_tab(&self.s.tabs[id])
             });
         let left_top_apps = self.pinned_panes(&pinned);
         self.forget_returns_to(&left_top_apps);

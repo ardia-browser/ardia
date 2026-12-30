@@ -5,7 +5,7 @@ fn a_bare_flag_repair_clears_only_the_flag_and_never_while_an_icon_file_exists()
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Bare.app");
     std::fs::create_dir_all(&bundle).unwrap();
-    set_custom_icon_flag(&bundle);
+    set_custom_icon_flag(&bundle).unwrap();
     std::fs::write(custom_icon_path(&bundle), []).unwrap();
     assert!(!clear_bare_custom_icon_flag(&bundle));
     assert!(has_custom_icon_flag(&bundle));
@@ -23,7 +23,7 @@ fn a_bare_flag_that_cant_be_read_is_never_reported_cleared() {
     let sealed = dir.path().join("Sealed");
     let bundle = sealed.join("Bare.app");
     std::fs::create_dir_all(&bundle).unwrap();
-    set_custom_icon_flag(&bundle);
+    set_custom_icon_flag(&bundle).unwrap();
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
     let cleared = clear_bare_custom_icon_flag(&bundle);
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -39,7 +39,7 @@ fn a_custom_icon_flag_without_its_icon_file_is_damaged() {
     let decodes = |_: &[u8]| true;
     assert_eq!(probe_icon(&bundle, decodes), IconProbe::None);
     assert!(!has_custom_icon_flag(&bundle));
-    set_custom_icon_flag(&bundle);
+    set_custom_icon_flag(&bundle).unwrap();
     assert!(has_custom_icon_flag(&bundle));
     assert_eq!(probe_icon(&bundle, decodes), IconProbe::BareFlag);
     assert_eq!(disk_of_probe(&IconProbe::BareFlag, &[]), Disk::Damaged);
@@ -128,4 +128,97 @@ fn the_probe_tells_damaged_forks_from_icons() {
     assert!(has_custom_icon(&linked));
     assert!(!has_regular_custom_icon(&linked));
     assert_eq!(probe_icon(&linked, decodes), IconProbe::Foreign);
+}
+
+fn with_icon(bundle: &std::path::Path, fork: &[u8]) {
+    std::fs::create_dir_all(bundle).unwrap();
+    let icon = custom_icon_path(bundle);
+    std::fs::write(&icon, []).unwrap();
+    let mut path = icon.into_os_string();
+    path.push("/..namedfork/rsrc");
+    std::fs::write(path, fork).unwrap();
+    set_custom_icon_flag(bundle).unwrap();
+}
+
+#[test]
+fn a_copied_icon_replaces_the_one_an_earlier_quit_left_on_the_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, update) = (dir.path().join("Ardia.app"), dir.path().join("Update.app"));
+    let mut large = b"....icnsNEW".to_vec();
+    large.resize(3 << 20, 7);
+    with_icon(&app, &large);
+    let decodes = |_: &[u8]| true;
+    std::fs::create_dir_all(&update).unwrap();
+    copy_custom_icon(&app, &update).unwrap();
+    assert!(has_custom_icon_flag(&update));
+    assert_eq!(probe_icon(&update, decodes), probe_icon(&app, decodes));
+
+    with_icon(&update, b"....icnsOLD");
+    assert_ne!(probe_icon(&update, decodes), probe_icon(&app, decodes));
+    copy_custom_icon(&app, &update).unwrap();
+    assert!(has_custom_icon_flag(&update));
+    assert_eq!(probe_icon(&update, decodes), probe_icon(&app, decodes));
+}
+
+#[test]
+fn a_copy_the_system_refuses_leaves_no_trace_on_the_update() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (app, update) = (dir.path().join("Ardia.app"), dir.path().join("Update.app"));
+    with_icon(&app, b"....icnsGOOD");
+    std::fs::create_dir_all(&update).unwrap();
+    std::fs::set_permissions(&update, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let refused = copy_custom_icon(&app, &update);
+    std::fs::set_permissions(&update, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(refused.is_err());
+    assert!(!has_custom_icon(&update));
+    assert!(!has_custom_icon_flag(&update));
+    assert!(copy_custom_icon(&app, &dir.path().join("Gone.app")).is_err());
+
+    let flagless = std::process::Command::new("/bin/chmod")
+        .args(["+a", "everyone deny writeextattr"])
+        .arg(&update)
+        .status()
+        .unwrap();
+    assert!(flagless.success());
+    assert!(copy_custom_icon(&app, &update).is_err());
+    assert!(!has_custom_icon(&update));
+    assert!(!has_custom_icon_flag(&update));
+    assert!(has_custom_icon_flag(&app));
+}
+
+#[test]
+fn the_icon_flag_keeps_the_rest_of_the_finder_info() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::ffi::CString::new(dir.path().as_os_str().as_bytes()).unwrap();
+    let name = std::ffi::CString::new(FINDER_INFO).unwrap();
+    let mut info = [0u8; 32];
+    info[9] = 0x0c;
+    info[16] = 0x21;
+    let set = unsafe {
+        libc::setxattr(
+            path.as_ptr(),
+            name.as_ptr(),
+            info.as_ptr().cast(),
+            info.len(),
+            0,
+            0,
+        )
+    };
+    assert_eq!(set, 0);
+    set_custom_icon_flag(dir.path()).unwrap();
+    info[HAS_CUSTOM_ICON_BYTE] = HAS_CUSTOM_ICON_BIT;
+    let mut read = [0u8; 32];
+    let len = unsafe {
+        libc::getxattr(
+            path.as_ptr(),
+            name.as_ptr(),
+            read.as_mut_ptr().cast(),
+            read.len(),
+            0,
+            0,
+        )
+    };
+    assert_eq!((len, read), (32, info));
 }

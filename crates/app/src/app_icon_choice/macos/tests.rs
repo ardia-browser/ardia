@@ -44,7 +44,7 @@ fn install_finder_icon(bundle: &Path) -> crate::bundle_icon::IconProbe {
     let mut resource = icon.into_os_string();
     resource.push("/..namedfork/rsrc");
     std::fs::write(resource, fork).unwrap();
-    set_custom_icon_flag(bundle);
+    set_custom_icon_flag(bundle).unwrap();
     let probe = bundle::probe(bundle);
     assert!(matches!(probe, IconProbe::Valid(_)), "{probe:?}");
     probe
@@ -237,7 +237,7 @@ fn a_repair_never_clears_a_finder_icon_set_after_the_probe() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Raced.app");
     std::fs::create_dir_all(&bundle).unwrap();
-    set_custom_icon_flag(&bundle);
+    set_custom_icon_flag(&bundle).unwrap();
     let planned = Planned {
         probe: bundle::probe(&bundle),
         identity: crate::bundle_icon::icon_identity(&bundle),
@@ -257,7 +257,7 @@ fn a_bare_flag_repair_refuses_once_finder_starts_an_icon_file() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Installing.app");
     std::fs::create_dir_all(&bundle).unwrap();
-    set_custom_icon_flag(&bundle);
+    set_custom_icon_flag(&bundle).unwrap();
     let planned = Planned {
         probe: bundle::probe(&bundle),
         identity: crate::bundle_icon::icon_identity(&bundle),
@@ -278,7 +278,7 @@ fn a_custom_icon_flag_left_without_its_icon_is_cleared_at_launch() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Flagged.app");
     std::fs::create_dir_all(&bundle).unwrap();
-    set_custom_icon_flag(&bundle);
+    set_custom_icon_flag(&bundle).unwrap();
     assert_eq!(bundle::probe(&bundle), IconProbe::BareFlag);
     let key = format!("ACAppIconWritten.TestFlagOnly.{}", std::process::id());
     let writer = bundle::test_writer(bundle.clone(), key.clone());
@@ -322,7 +322,7 @@ fn a_launch_on_default_leaves_the_users_finder_icon_and_takes_back_only_ardias()
 
     let flagged = dir.path().join("Flagged.app");
     std::fs::create_dir_all(&flagged).unwrap();
-    set_custom_icon_flag(&flagged);
+    set_custom_icon_flag(&flagged).unwrap();
     let bare_flag = DefaultDock::of_bundle(&flagged, &ours.written(), bundle::icns_decodes);
 
     let broken = dir.path().join("BrokenIcns.app");
@@ -436,4 +436,68 @@ fn concurrent_macos_bundle_icon_writes_serialize_without_crashing() {
 
     forget_defaults(&keys);
     forget_defaults(&damaged_keys);
+}
+
+#[test]
+fn an_update_wears_the_pick_and_the_new_version_leaves_it_alone() {
+    use crate::bundle_icon::{IconProbe, icon_identity, pick_key};
+    if ran_in_own_process() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("Ardia.app");
+    let update = dir.path().join("Update").join("Ardia.app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&update).unwrap();
+    let ours_key = format!("ACAppIconWritten.TestCarried.{}", std::process::id());
+    let keys = [ours_key.clone(), pick_key(&app), pick_key(&update)];
+    forget_defaults(&keys);
+
+    let old = bundle::test_writer(app.clone(), ours_key.clone());
+    old.sync("plum", Some("plum")).unwrap().join().unwrap();
+    let picked = old.state_now("plum");
+    let carried = old.carry_to(&update);
+    let icon = bundle::probe(&update);
+    let copied = icon == bundle::probe(&app) && matches!(icon, IconProbe::Valid(_));
+
+    let new = bundle::test_writer(update.clone(), ours_key.clone());
+    let at_launch = (new.state_now("plum"), icon_identity(&update));
+    new.sync("plum", None).unwrap().join().unwrap();
+    let opened = (new.state_now("plum"), icon_identity(&update));
+    let carried_again = new.carry_to(&app);
+    let back = bundle::test_writer(app.clone(), ours_key);
+    back.sync("default", None).unwrap().join().unwrap();
+    let cleared = bundle::probe(&app);
+    forget_defaults(&keys);
+
+    assert_eq!(picked, "picked");
+    assert_eq!(carried, Some(true));
+    assert!(copied, "{icon:?}");
+    assert_eq!(at_launch.0, "picked");
+    assert_eq!(opened, at_launch, "the same artwork isn't drawn twice");
+    assert_eq!(carried_again, Some(true));
+    assert_eq!(cleared, IconProbe::None);
+}
+
+#[test]
+fn a_stuck_icon_copy_never_holds_up_the_quit() {
+    use std::time::{Duration, Instant};
+    let wait = super::update::COPY_WAIT;
+    for (left, longest) in [(wait / 20, wait), (wait * 10, wait * 5)] {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let copying = super::update::started(move || {
+            let _ = held.recv();
+        });
+        assert!(copying.is_some());
+        let started = Instant::now();
+        let settled = super::update::waited_for(copying)(started + left);
+        assert!(started.elapsed() < longest);
+        assert_eq!(settled, state::settled::Settled::DONE);
+        drop(release);
+    }
+
+    let (finish, finished) = std::sync::mpsc::channel();
+    let copying = super::update::started(move || finish.send(()).unwrap());
+    super::update::waited_for(copying)(Instant::now() + Duration::from_secs(10));
+    assert!(finished.try_recv().is_ok(), "the quit waits for the copy");
 }

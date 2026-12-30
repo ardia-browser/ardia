@@ -1,18 +1,17 @@
+use std::ffi::{CStr, CString};
+use std::fs::File;
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use ::fs::atomic::{CopyMode, copy_file_at};
+
 use crate::bundle_icon::{
-    FINDER_INFO, HAS_CUSTOM_ICON_BIT, HAS_CUSTOM_ICON_BYTE, finder_info_has_custom_icon,
-    has_custom_icon,
+    CUSTOM_ICON_FILE, FINDER_INFO, HAS_CUSTOM_ICON_BIT, HAS_CUSTOM_ICON_BYTE, custom_icon_path,
+    finder_info_has_custom_icon, has_custom_icon,
 };
 
-pub fn has_custom_icon_flag(bundle: &Path) -> bool {
-    let (Ok(path), Ok(name)) = (
-        std::ffi::CString::new(bundle.as_os_str().as_bytes()),
-        std::ffi::CString::new(FINDER_INFO),
-    ) else {
-        return false;
-    };
+fn read_finder_info(path: &CStr, name: &CStr) -> ([u8; 32], isize) {
     let mut info = [0u8; 32];
     let read = unsafe {
         libc::getxattr(
@@ -24,27 +23,28 @@ pub fn has_custom_icon_flag(bundle: &Path) -> bool {
             libc::XATTR_NOFOLLOW,
         )
     };
+    (info, read)
+}
+
+pub fn has_custom_icon_flag(bundle: &Path) -> bool {
+    let (Ok(path), Ok(name)) = (
+        CString::new(bundle.as_os_str().as_bytes()),
+        CString::new(FINDER_INFO),
+    ) else {
+        return false;
+    };
+    let (info, read) = read_finder_info(&path, &name);
     read > 0 && finder_info_has_custom_icon(&info[..read as usize])
 }
 
 pub fn clear_bare_custom_icon_flag(bundle: &Path) -> bool {
     let (Ok(path), Ok(name)) = (
-        std::ffi::CString::new(bundle.as_os_str().as_bytes()),
-        std::ffi::CString::new(FINDER_INFO),
+        CString::new(bundle.as_os_str().as_bytes()),
+        CString::new(FINDER_INFO),
     ) else {
         return false;
     };
-    let mut info = [0u8; 32];
-    let read = unsafe {
-        libc::getxattr(
-            path.as_ptr(),
-            name.as_ptr(),
-            info.as_mut_ptr().cast(),
-            info.len(),
-            0,
-            libc::XATTR_NOFOLLOW,
-        )
-    };
+    let (mut info, read) = read_finder_info(&path, &name);
     if read < 0 {
         let absent = std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOATTR);
         return absent && !has_custom_icon(bundle);
@@ -68,12 +68,17 @@ pub fn clear_bare_custom_icon_flag(bundle: &Path) -> bool {
     }
 }
 
-#[cfg(test)]
-pub fn set_custom_icon_flag(bundle: &Path) {
-    let path = std::ffi::CString::new(bundle.as_os_str().as_bytes()).unwrap();
-    let name = std::ffi::CString::new(FINDER_INFO).unwrap();
-    let mut info = [0u8; 32];
-    info[HAS_CUSTOM_ICON_BYTE] = HAS_CUSTOM_ICON_BIT;
+pub fn set_custom_icon_flag(bundle: &Path) -> io::Result<()> {
+    let path = CString::new(bundle.as_os_str().as_bytes())?;
+    let name = CString::new(FINDER_INFO)?;
+    let (mut info, read) = read_finder_info(&path, &name);
+    if read < 0 {
+        let problem = io::Error::last_os_error();
+        if problem.raw_os_error() != Some(libc::ENOATTR) {
+            return Err(problem);
+        }
+    }
+    info[HAS_CUSTOM_ICON_BYTE] |= HAS_CUSTOM_ICON_BIT;
     let set = unsafe {
         libc::setxattr(
             path.as_ptr(),
@@ -81,10 +86,28 @@ pub fn set_custom_icon_flag(bundle: &Path) {
             info.as_ptr().cast(),
             info.len(),
             0,
-            0,
+            libc::XATTR_NOFOLLOW,
         )
     };
-    assert_eq!(set, 0);
+    if set == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+pub fn copy_custom_icon(from: &Path, to: &Path) -> io::Result<()> {
+    let icon = File::open(custom_icon_path(from))?;
+    let bundle = File::open(to)?;
+    let copy = custom_icon_path(to);
+    match std::fs::remove_file(&copy) {
+        Err(problem) if problem.kind() != io::ErrorKind::NotFound => return Err(problem),
+        _ => {}
+    }
+    copy_file_at(&icon, &bundle, CUSTOM_ICON_FILE, CopyMode::PreserveMetadata)?;
+    set_custom_icon_flag(to).inspect_err(|_| {
+        let _ = std::fs::remove_file(&copy);
+    })
 }
 
 #[cfg(test)]

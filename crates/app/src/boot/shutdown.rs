@@ -105,6 +105,7 @@ pub fn drain_profile_writers_by(
     coordinator.hold_for_quit();
     let (done, finished) = std::sync::mpsc::sync_channel(1);
     let writer = coordinator.clone();
+    let app_icon = crate::app_icon_choice::unfinished_saves();
     let blocker_rules = crate::webkit::content_rules::unfinished_saves();
     let carried = crate::counted::carried();
     let scope = crate::control_scope::ControlScope::current();
@@ -112,7 +113,9 @@ pub fn drain_profile_writers_by(
         .name("ardia-drain".into())
         .spawn(move || {
             let _counting = carried.enter();
-            scope.run(|| persist_and_stop_by(&writer, budget, deadline, blocker_rules, &done));
+            scope.run(|| {
+                persist_and_stop_by(&writer, budget, deadline, app_icon, blocker_rules, &done)
+            });
         });
     let drained = spawned.is_ok()
         && finished
@@ -181,6 +184,7 @@ fn persist_and_stop_by(
     coordinator: &Arc<AppCoordinator>,
     budget: DrainBudget,
     deadline: std::time::Instant,
+    app_icon_saved_by: impl FnOnce(std::time::Instant) -> state::settled::Settled,
     blocker_rules_saved_by: impl FnOnce(std::time::Instant) -> state::settled::Settled,
     done: &std::sync::mpsc::SyncSender<bool>,
 ) {
@@ -205,7 +209,7 @@ fn persist_and_stop_by(
     let history = during(Step::History, || {
         crate::webkit::page::history_saved_by(deadline)
     });
-    let app_icon = during(Step::AppIcon, || crate::app_icon_choice::saved_by(deadline));
+    let app_icon = during(Step::AppIcon, || app_icon_saved_by(deadline));
     let stored = if store_saving {
         stored_rx.recv_timeout(left()).unwrap_or(Settled::RUNNING)
     } else {

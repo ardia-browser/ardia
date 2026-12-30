@@ -61,7 +61,8 @@ pub(super) mod presentation {
     pub use super::{
         DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, any_web, current_url, drain_on_exit,
         hold_worker_window, load_worker_window, owner_of, page_frame, page_under_press,
-        set_host_zoom, show_unpainted, shown_address, still_loading, store_for, web_of,
+        prepare_for_exit, set_host_zoom, show_unpainted, shown_address, still_loading, store_for,
+        web_of,
     };
     #[cfg(any(test, feature = "test-hooks"))]
     pub use super::{

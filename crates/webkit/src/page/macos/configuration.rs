@@ -389,7 +389,42 @@ pub fn clear_browsing_data(
 }
 
 pub fn store_for(profile: &str, private: bool) -> Option<Retained<WKWebsiteDataStore>> {
+    if pump_closed() {
+        return None;
+    }
     MainThreadMarker::new().map(|mtm| data_store(mtm, profile, private))
+}
+
+pub fn prepare_for_exit(ready: impl FnOnce() + 'static) {
+    stop_main_pump();
+    if MainThreadMarker::new().is_none() {
+        ready();
+        return;
+    }
+    crate::site_data::native::close_all();
+    crate::downloads::release_resume_hosts();
+    drop(PRIVATE.take());
+    let stores = STORES.take();
+    let finished = crate::site_data::native::after_each(stores.len(), ready);
+    for store in stores.into_values() {
+        let supported: bool = unsafe {
+            msg_send![&*store, respondsToSelector: sel!(_setCompletionHandlerForRemovalFromNetworkProcess:)]
+        };
+        if !supported {
+            continue;
+        }
+        let finished = finished.clone();
+        let reply = RcBlock::new(move |error: *mut NSError| {
+            if !error.is_null() {
+                log::warn!("WebKit could not confirm the store closed at quit");
+            }
+            finished();
+        });
+        unsafe {
+            let _: () =
+                msg_send![&*store, _setCompletionHandlerForRemovalFromNetworkProcess: &*reply];
+        }
+    }
 }
 
 pub fn set_host_zoom(profile: &str, host: &str, zoom: f64) {

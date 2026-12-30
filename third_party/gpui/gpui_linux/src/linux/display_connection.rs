@@ -182,8 +182,12 @@ impl DisplayConnection {
         dispatch!(self, connection => connection.write_to_primary(item), headless => ())
     }
 
-    pub(crate) fn write_to_clipboard(&self, item: ClipboardItem) {
-        dispatch!(self, connection => connection.write_to_clipboard(item), headless => ())
+    pub(crate) fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
+        dispatch!(self, connection => connection.write_to_clipboard(item), headless => false)
+    }
+
+    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        dispatch!(self, connection => connection.write_concealed_to_clipboard(text, copied), headless => copied(false))
     }
 
     pub(crate) fn read_from_primary(&self) -> Option<ClipboardItem> {
@@ -203,6 +207,13 @@ impl DisplayConnection {
             connection => Box::pin(connection.window_identifier()),
             headless => Box::pin(std::future::ready(None))
         )
+    }
+
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    pub(crate) fn open_picker(
+        &self,
+    ) -> Result<Option<super::open_pickers::OpenPicker>, super::open_pickers::PickerIsOpen> {
+        dispatch!(self, connection => connection.open_picker(), headless => Ok(None))
     }
 
     #[cfg(feature = "screen-capture")]

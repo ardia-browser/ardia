@@ -2,7 +2,7 @@
 
 The owner picked the hybrid from a prototype of three motions (2026-11-16): a Peek opens with a Genie warp out of the link it
 came from, and everything after that (pinch, settle, close, Open as Tab) is Seamless, one uniform scale of the page.
-A resting Peek lays its page out at the card's own size and draws it 1:1, like Arc and Dia (#3150); Open as Tab lays it
+A resting Peek lays its page out at the card's own size and draws it 1:1 (#3150). Open as Tab lays it
 out once at the tab's size as it starts.
 
 ## GPUI (current desktop app)
@@ -10,7 +10,7 @@ out once at the tab's size as it starts.
 The GPUI port (d9a4275c29) carried over only the Windows and Linux zoom, so from 0.2.51 every Mac Peek grew and
 shrank as a plain zoom from the click (#12591). The Genie is back on the Mac with the same motion as before:
 
-- **Shared motion.** `crates/ardia-ui/src/content/peek_genie.rs` holds the Genie's math (36 rows, 4 columns, the rows'
+- **Shared motion.** `crates/ui/src/content/peek_genie.rs` holds the Genie's math (36 rows, 4 columns, the rows'
   staggered critically damped springs, the 12 % neck, rows held in order) and `peek_motion.rs` plays it: the entrance
   and every close (×, Esc, ⌘W, a click on the dim, a pinch-in) warp, a close during the entrance starts from the mesh
   on screen, and a pinch or Open as Tab during the entrance lands it at rest first. Each frame carries the card's mesh
@@ -97,8 +97,8 @@ shrank as a plain zoom from the click (#12591). The Genie is back on the Mac wit
 - **Pinch stays inside the window.** The spread follows the fingers up to 80 % of the way, then eases into exactly the
   tab's size with no overshoot; the card is clipped to the content area with its corner radius.
 - **Genie, both ways.** Each mesh row moves straight between its place on the card and its place in the link's
-  rectangle (28 × 18 pt around the click, widened to 12 % of the card) on its own critically damped spring, inspired
-  by [DiaTweaks](https://github.com/JaceThings/DiaTweaks)' Peek. The rows' responses are staggered by the link's height on the card: 0.2 s at the middle row (0.17 s closing), from
+  rectangle (28 × 18 pt around the click, widened to 12 % of the card) on its own critically damped spring.
+  The rows' responses are staggered by the link's height on the card: 0.2 s at the middle row (0.17 s closing), from
   0.5× to 1.5× toward the edges, the rows nearest the link slowest on the way out and fastest on the way back in, and the
   stagger fades to nothing as the link nears the card's middle (75 % strength below it). An edge link bends the card
   like the Dock's Genie, a centred one zooms straight out, and no row ever passes another (each row's height is held at or below the next row's, since staggered springs alone can cross by a few points for links inside the card), so nothing folds. The card is
@@ -144,7 +144,7 @@ shrank as a plain zoom from the click (#12591). The Genie is back on the Mac wit
 
 Written before the first implementation. Each names how it breaks and what a check has to see. The check names are from
 the old app's hybrid Peek test, which is gone with it: nothing runs them by these names now. The current app's Peek
-tests are in `crates/ardia-ui/src/content/peek_motion.rs` and `crates/ardia-ui/src/tests/peek_*.rs`.
+tests are in `crates/ui/src/content/peek_motion.rs` and `crates/ui/src/tests/peek_*.rs`.
 
 | # | Failure | How it shows | Check |
 | --- | --- | --- | --- |

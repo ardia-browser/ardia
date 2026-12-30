@@ -1,13 +1,14 @@
 use anyhow::{Context as _, anyhow};
 use x11rb::connection::RequestConnection;
 
-use crate::linux::X11ClientStatePtr;
+use crate::linux::{X11ClientStatePtr, open_pickers::OpenPickers};
 use gpui::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
-    Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, Size,
-    Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError, px,
+    AnyWindowHandle, Bounds, Decorations, DevicePixels, FileDropEvent, ForegroundExecutor,
+    GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    ResizeEdge, ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
+    popup::PopupNotSupportedError, px,
 };
 use gpui_wgpu::{CompositorGpuHint, DeviceRecovery, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
@@ -49,12 +50,13 @@ x11rb::atom_manager! {
         XdndTypeList,
         XdndActionCopy,
         TextUriList: b"text/uri-list",
+        MozUrl: b"text/x-moz-url",
+        INCR,
         UTF8_STRING,
         TEXT,
         STRING,
         TEXT_PLAIN_UTF8: b"text/plain;charset=utf-8",
         TEXT_PLAIN: b"text/plain",
-        XDND_DATA,
         WM_PROTOCOLS,
         WM_DELETE_WINDOW,
         WM_CHANGE_STATE,
@@ -369,6 +371,7 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) native_views: Rc<super::X11NativeViews>,
     pub(crate) frame_demand: Rc<super::frame_timer::FrameDemand>,
     pub(crate) popup_keyboard: Option<Rc<crate::fast::x11_popup_keyboard::PopupKeyboard>>,
+    pub(crate) pickers: OpenPickers,
 }
 
 impl rwh::HasWindowHandle for RawWindow {
@@ -701,7 +704,7 @@ impl X11WindowState {
                 }
             }
 
-            let parent = match parent_window {
+            let parent = match parent_window.clone() {
                 Some(parent) if role.modal => {
                     parent.add_child(x_window);
                     Some(parent)
@@ -942,6 +945,9 @@ impl X11WindowState {
         });
 
         if setup_result.is_err() {
+            if let Some(parent) = &parent_window {
+                parent.remove_child(x_window);
+            }
             check_reply(
                 || "X11 DestroyWindow failed while cleaning it up after setup failure.",
                 xcb.destroy_window(x_window),
@@ -968,9 +974,7 @@ impl Drop for X11Window {
         let mut state = self.0.state.borrow_mut();
 
         if let Some(parent) = state.parent.as_ref() {
-            let mut parent_state = parent.state.borrow_mut();
-            parent_state.children.remove(&self.0.x_window);
-            parent_state.transients.remove(&self.0.x_window);
+            parent.remove_child(self.0.x_window);
         }
 
         for transient in std::mem::take(&mut state.transients) {
@@ -1102,9 +1106,25 @@ impl X11Window {
             ),
             frame_demand: Rc::default(),
             popup_keyboard,
+            pickers: OpenPickers::default(),
         };
 
-        ptr.read_wm_properties(&mut ptr.state.borrow_mut())?;
+        let read = ptr.read_wm_properties(&mut ptr.state.borrow_mut());
+        if let Err(error) = read {
+            let mut state = ptr.state.borrow_mut();
+            if let Some(parent) = &state.parent {
+                parent.remove_child(x_window);
+            }
+            crate::fast::composition::x11::Composition::destroy(&state.fast_composition);
+            state.renderer.take();
+            check_reply(
+                || "X11 DestroyWindow failed while cleaning it up after setup failure.",
+                xcb.destroy_window(x_window),
+            )
+            .log_err();
+            xcb_flush(xcb);
+            return Err(error);
+        }
 
         Ok(Self(ptr))
     }
@@ -1341,6 +1361,12 @@ impl X11WindowStatePtr {
         state.children.insert(child);
     }
 
+    fn remove_child(&self, child: xproto::Window) {
+        let mut state = self.state.borrow_mut();
+        state.children.remove(&child);
+        state.transients.remove(&child);
+    }
+
     pub fn add_transient(&self, transient: xproto::Window) {
         self.state.borrow_mut().transients.insert(transient);
     }
@@ -1437,6 +1463,19 @@ impl X11WindowStatePtr {
             fun(request_frame_options);
             self.callbacks.borrow_mut().request_frame = Some(fun);
         }
+    }
+
+    #[must_use]
+    pub(crate) fn takes_file_drop(&self, event: FileDropEvent) -> bool {
+        if self.is_blocked() {
+            return false;
+        }
+        let Some(mut callback) = self.callbacks.borrow_mut().input.take() else {
+            return false;
+        };
+        let result = callback(PlatformInput::FileDrop(event));
+        self.callbacks.borrow_mut().input = Some(callback);
+        !result.propagate
     }
 
     pub fn handle_input(&self, input: PlatformInput) {
@@ -1598,6 +1637,7 @@ impl X11WindowStatePtr {
         if let Some(renderer) = &mut state.renderer {
             renderer.update_drawable_size(gpu_size);
         }
+        self.native_views.fit_square_window(gpu_size);
         if let Some(value) = state.last_sync_counter.take() {
             check_reply(
                 || "X11 sync SetCounter failed.",
@@ -1724,6 +1764,10 @@ impl X11Window {
 }
 
 impl PlatformWindow for X11Window {
+    fn has_native_dialog(&self) -> bool {
+        self.0.pickers.any()
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.0.state.borrow().bounds
     }
@@ -1842,6 +1886,18 @@ impl PlatformWindow for X11Window {
             .upgrade()
             .map(|ref_cell| ref_cell.borrow().modifiers)
             .unwrap_or_default()
+    }
+
+    fn live_modifiers(&self) -> Modifiers {
+        get_reply(
+            || "X11 QueryPointer failed.",
+            self.0.xcb.query_pointer(self.0.x_window),
+        )
+        .log_err()
+        .map_or_else(
+            || self.modifiers(),
+            |reply| super::event::modifiers_from_state(reply.mask),
+        )
     }
 
     fn capslock(&self) -> gpui::Capslock {
@@ -2242,6 +2298,10 @@ impl PlatformWindow for X11Window {
         view: NonNull<c_void>,
     ) -> Option<Box<dyn std::any::Any>> {
         self.0.native_views.attach(id, view)
+    }
+
+    fn native_view_frame_shown(&self, id: gpui::NativeViewId) -> Option<bool> {
+        self.0.native_views.frame_shown(id)
     }
 
     fn leave_keys_to_pointer(&self, leaves: bool) {

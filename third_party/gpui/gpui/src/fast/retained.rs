@@ -309,7 +309,10 @@ pub(crate) struct RetainedState {
     /// splice to the next. See [`crate::fast::splice`].
     pub(crate) splice_keys: FxHashSet<u64>,
     pub(crate) retryable_splice: bool,
+    pub(crate) splice_token: u64,
+    pub(crate) active_splice_token: u64,
     pub(crate) splice_layer_undo: Vec<crate::fast::layers::reuse::UndoPrepaint>,
+    pub(crate) splice_row_prepaints: Vec<(usize, Range<PrepaintStateIndex>)>,
     /// Where in the write generation each view rendered this frame began to
     /// render: what it writes from then on is part of building it, not a
     /// change of what it read. See [`note_rendering`].
@@ -352,7 +355,10 @@ impl RetainedState {
             view_retention: std::env::var("GPUI_VIEW_RETENTION").map_or(true, |value| value != "0"),
             splice_keys: FxHashSet::default(),
             retryable_splice: false,
+            splice_token: 0,
+            active_splice_token: 0,
             splice_layer_undo: Vec::new(),
+            splice_row_prepaints: Vec::new(),
             rendering_since: FxHashMap::default(),
             render_writes: FxHashMap::default(),
             installed_input_focus: None,
@@ -670,17 +676,7 @@ impl RetainedSubtrees {
 
     pub(crate) fn push(&mut self, record: RetainedSubtree) -> usize {
         let index = self.records.len();
-        // Two subtrees with one id can only both be drawn; neither can be
-        // found to be drawn again.
-        match self.by_id.entry(record.id.clone()) {
-            collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(index);
-            }
-            collections::hash_map::Entry::Occupied(entry) => {
-                let other = *entry.get();
-                self.records[other].paint = PaintStatus::Unpainted;
-            }
-        }
+        self.by_id.entry(record.id.clone()).or_insert(index);
         self.records.push(record);
         index
     }
@@ -711,6 +707,16 @@ impl RetainedSubtrees {
                     record.paint = PaintStatus::Painted { source: None };
                 }
                 None => record.paint = PaintStatus::Unpainted,
+            }
+        }
+        if self.by_id.len() < self.records.len() {
+            for index in 0..self.records.len() {
+                let other = self.by_id.get(&self.records[index].id).copied();
+                if let Some(other) = other
+                    && other != index
+                {
+                    self.records[other].paint = PaintStatus::Unpainted;
+                }
             }
         }
     }
@@ -747,6 +753,17 @@ impl Window {
         self.retained_state
             .stale_probes
             .insert(view, Rc::new(stale));
+    }
+
+    #[allow(missing_docs)]
+    pub fn splice_without_asking(&mut self, view: EntityId) {
+        self.retained_state.stale_probes.remove(&view);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(missing_docs)]
+    pub fn splice_probes(&self) -> usize {
+        self.retained_state.stale_probes.len()
     }
 
     /// Sets whether a view is drawn again from what it drew on the last frame

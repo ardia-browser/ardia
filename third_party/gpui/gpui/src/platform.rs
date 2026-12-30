@@ -500,9 +500,6 @@ pub trait Platform: 'static {
     fn unhide_other_apps(&self);
 
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>>;
-    /// Returns the display with the given ID as of the last display change
-    /// notification, so one unplugged since then may still be returned. Use
-    /// [`Self::displays`] to place a window.
     fn known_display(&self, id: DisplayId) -> Option<Rc<dyn PlatformDisplay>> {
         self.displays()
             .into_iter()
@@ -589,6 +586,7 @@ pub trait Platform: 'static {
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
     fn on_session_end(&self, _callback: Box<dyn FnMut(SessionEnd)>) {}
+    fn on_screen_lock(&self, _callback: Box<dyn FnMut()>) {}
     fn on_reopen(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the system is about to sleep.
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>);
@@ -725,7 +723,15 @@ pub trait Platform: 'static {
     fn should_auto_hide_scrollbars(&self) -> bool;
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
-    fn write_to_clipboard(&self, item: ClipboardItem);
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool;
+    fn write_concealed_to_clipboard(&self, _text: String, copied: Box<dyn FnOnce(bool)>) {
+        copied(false)
+    }
+
+    #[allow(missing_docs)]
+    fn write_to_clipboard_with_result(&self, item: ClipboardItem, done: Box<dyn FnOnce(bool)>) {
+        done(self.write_to_clipboard(item));
+    }
 
     /// Reads the clipboard, resolving once its contents are available.
     ///
@@ -1489,6 +1495,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>>;
     fn mouse_position(&self) -> Point<Pixels>;
     fn modifiers(&self) -> Modifiers;
+    fn live_modifiers(&self) -> Modifiers {
+        self.modifiers()
+    }
     fn capslock(&self) -> Capslock;
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler);
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler>;
@@ -1504,6 +1513,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
+    fn has_native_dialog(&self) -> bool {
+        false
+    }
     fn activate(&self);
     fn activate_with_token(&self, _token: &str) {
         self.activate();
@@ -1559,7 +1571,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// outside of any window update.
     fn on_display_changed(&self, callback: Box<dyn FnMut()>);
     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>);
-    fn on_hit_test_window_control(&self, _callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
+    fn on_hit_test_window_control(
+        &self,
+        _callback: Box<dyn FnMut(Point<Pixels>) -> Option<WindowControlArea>>,
+    ) {
     }
     fn on_close(&self, callback: Box<dyn FnOnce()>);
 
@@ -1588,6 +1603,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     ) -> Option<Box<dyn std::any::Any>> {
         None
     }
+
+    #[allow(missing_docs)]
+    fn new_external_surface(&self) -> Result<Rc<dyn crate::PlatformExternalSurface>> {
+        anyhow::bail!(crate::UnsupportedExternalSurface(
+            "this platform cannot show a surface from another process"
+        ))
+    }
+
     /// Gives keyboard input to the native view, or back to the window's own
     /// content for `None`.
     fn set_focused_native_view(&self, _id: Option<crate::NativeViewId>) {}
@@ -1625,6 +1648,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn liquid_glass_available(&self) -> bool {
         false
     }
+    #[doc(hidden)]
+    fn prepare_liquid_glass(&self, _size: Size<Pixels>, _corner_radius: Pixels) {}
     fn composites_liquid_glass(&self) -> bool {
         false
     }
@@ -1671,6 +1696,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     #[allow(missing_docs)]
     fn native_view_placements_shown(&self) -> bool {
         true
+    }
+    #[allow(missing_docs)]
+    fn frame_on_screen(&self) -> Option<bool> {
+        None
     }
     #[allow(missing_docs)]
     fn shades_foreign_windows(&self) -> bool {

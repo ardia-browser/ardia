@@ -681,7 +681,7 @@ test("concurrent setups on one new key build it once under the pod lock, and exc
   });
   fs.mkdirSync(path.join(dir, "home"));
   const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks") };
-  const cli = path.join(here, "..", "agent", "worktree-setup");
+  const cli = path.join(here, "..", "dev", "agent", "worktree-setup");
   const runs = worktrees.map(
     (worktree) =>
       new Promise((resolve) => {
@@ -729,7 +729,7 @@ test("worktree-setup gives a linked worktree same-name pushes and drops a main u
   git(linked, "checkout", "-q", "-B", "feat/test", "origin/main");
   assert.equal(git(linked, "config", "--get", "branch.feat/test.merge"), "refs/heads/main");
 
-  const cli = path.join(here, "..", "agent", "worktree-setup");
+  const cli = path.join(here, "..", "dev", "agent", "worktree-setup");
   const run = spawnSync(cli, [linked, "--cache", path.join(dir, "cache")], { encoding: "utf8", env });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /feat\/test tracked origin\/main, so a bare git push would land on main; unset its upstream/);
@@ -1034,13 +1034,13 @@ test("CR22: the pnpm guard is in place before the first dependency link appears"
   assert.equal(guarded, true);
 });
 
-test("CR23: --build-cache refuses to run outside scripts/agent/locked pod", () => {
+test("CR23: --build-cache refuses to run outside scripts/dev/agent/locked pod", () => {
   const worktree = makeWorktree();
   const env = { ...process.env, HOME: fresh("home") };
   delete env.AC_LOCKED_HELD;
   const run = spawnSync(process.execPath, [path.join(here, "worktree-deps.mjs"), "--build-cache", worktree, "--cache", fresh("cache")], { encoding: "utf8", env });
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /--build-cache runs only under scripts\/agent\/locked pod/);
+  assert.match(run.stderr, /--build-cache runs only under scripts\/dev\/agent\/locked pod/);
 });
 
 test("CR24/CR25: workspace forms setup can't read fail loudly instead of matching nothing", () => {
@@ -1237,7 +1237,7 @@ test("--if-missing --install builds the cached tree when nothing matches, only i
   const { main, worktree } = mainWithWorktree();
   const cacheRoot = fresh("installed-cache");
   const builds = [];
-  const options = { cacheRoot, runtime: RUNTIME, log: quiet, mainInstall: () => null, ownInstalls: [], home: fresh("home"), build: ({ worktree: from, cacheRoot: cache, runtime }) => builds.push(from) && buildCache({ worktree: from, cacheRoot: cache, runtime, install: fakeInstall }) };
+  const options = { env: {}, cacheRoot, runtime: RUNTIME, log: quiet, mainInstall: () => null, ownInstalls: [], home: fresh("home"), build: ({ worktree: from, cacheRoot: cache, runtime }) => builds.push(from) && buildCache({ worktree: from, cacheRoot: cache, runtime, install: fakeInstall }) };
   assert.match(linkIfMissing(worktree, options).reason, /no cached install/);
   fs.rmSync(path.join(main, "node_modules"), { recursive: true });
   assert.match(linkIfMissing(main, { ...options, install: true }).reason, /no cached install/);
@@ -1245,6 +1245,22 @@ test("--if-missing --install builds the cached tree when nothing matches, only i
   assert.equal(linkIfMissing(worktree, { ...options, install: true }).source, "install");
   assert.deepEqual(builds, [worktree]);
   assert.equal(fs.readFileSync(path.join(worktree, "node_modules", "react", "index.js"), "utf8"), "module.exports = 'react from the tree';\n");
+});
+
+test("--if-missing --install installs the root packages on an Agent check machine, and in no other main checkout", () => {
+  const { main } = mainWithWorktree();
+  fs.rmSync(path.join(main, "node_modules"), { recursive: true });
+  const installed = [];
+  const run = (env, install = true) => linkIfMissing(main, { cacheRoot: fresh("no-cache"), runtime: RUNTIME, log: quiet, install, env, installRoot: (at) => installed.push(at), build: () => assert.fail("built a cache") });
+  const machine = { GITHUB_ACTIONS: "true", AGENT_NONCE: "n" };
+  for (const env of [{}, { GITHUB_ACTIONS: "true" }, { AGENT_NONCE: "n" }, { ...machine, AGENT_NONCE: "" }]) assert.match(run(env).reason, /no cached install/, JSON.stringify(env));
+  assert.match(run(machine, false).reason, /no cached install/, "without --install");
+  assert.deepEqual(installed, []);
+  assert.equal(run(machine).source, "root install");
+  assert.deepEqual(installed, [fs.realpathSync(main)]);
+  fs.mkdirSync(path.join(main, "node_modules", "yaml"), { recursive: true });
+  assert.match(run(machine).reason, /already there/);
+  assert.equal(installed.length, 1);
 });
 
 test("--if-missing prefers the read-only cache, refuses a main install whose inputs differ, and plain setup moves a main-linked worktree onto the cache", () => {

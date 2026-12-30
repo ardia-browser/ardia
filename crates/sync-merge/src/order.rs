@@ -52,13 +52,15 @@ fn position_between(a: &[u8], b: Option<&[u8]>) -> Vec<u8> {
     }
 }
 
+pub fn valid_position(pos: &str) -> bool {
+    !pos.is_empty() && !pos.ends_with('0') && pos.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 pub fn assign_positions(existing: &[Option<&str>]) -> Vec<String> {
     let mut tails: Vec<usize> = Vec::new();
     let mut previous = vec![usize::MAX; existing.len()];
     for (i, p) in existing.iter().enumerate() {
-        let Some(p) = p.filter(|p| {
-            !p.is_empty() && !p.ends_with('0') && p.bytes().all(|b| b.is_ascii_alphanumeric())
-        }) else {
+        let Some(p) = p.filter(|p| valid_position(p)) else {
             continue;
         };
         let (mut lo, mut hi) = (0, tails.len());

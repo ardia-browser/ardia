@@ -2306,7 +2306,11 @@ fn onboarding_saves_no_engine_while_an_extension_controls_search_in_its_profile(
             v.flow.choose_source(Some(source));
             let patch = v.flow.source_patch(&v.context());
             assert!(patch.contains_key("searchEngine"));
+            v.flow
+                .draft
+                .insert("searchEngine".into(), json!("duckduckgo"));
             v.forward(w, cx);
+            assert!(!v.flow.draft.contains_key("searchEngine"), "{source:?}");
         });
         assert_eq!(o.state().settings.search_engine, from_browser);
 

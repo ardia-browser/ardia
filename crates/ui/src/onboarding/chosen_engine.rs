@@ -30,10 +30,11 @@ impl OnboardingWindowView {
             .is_some()
     }
 
-    pub(super) fn savable(&self, mut patch: Map<String, Value>) -> Map<String, Value> {
-        if self.extension_controls_search() {
-            patch.remove("searchEngine");
+    pub(super) fn savable(&mut self, mut patch: Map<String, Value>) -> Map<String, Value> {
+        if self.extension_controls_search() && patch.remove("searchEngine").is_some() {
+            self.flow.draft.remove("searchEngine");
         }
+
         patch
     }
 }

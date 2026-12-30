@@ -669,6 +669,7 @@ impl OnboardingWindowView {
         if question != QuestionId::Outro {
             telemetry::counts::count("onboarding_steps_completed");
         }
+        let patch = self.savable(patch);
         let effects = self.flow.confirm(question, patch, picked, &flow_cx);
         self.apply(effects);
         self.after_step(before, window, cx);

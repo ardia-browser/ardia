@@ -1394,7 +1394,7 @@ impl OnboardingWindowView {
                 return;
             }
         };
-        self.confirm(id, self.savable(patch), picked, window, cx);
+        self.confirm(id, patch, picked, window, cx);
     }
 
     pub(crate) fn actions(

@@ -810,27 +810,13 @@ impl WgpuContext {
 
 #[cfg(not(target_family = "wasm"))]
 fn presents_nothing(adapter: &wgpu::Adapter, surface: &wgpu::Surface<'_>) -> bool {
-    is_old_software_vulkan(&adapter.get_info())
+    let info = adapter.get_info();
+    info.backend == wgpu::Backend::Vulkan
+        && crate::fast::old_mesa::is_old_llvmpipe(&info.driver, &info.driver_info)
         && !surface
             .get_capabilities(adapter)
             .alpha_modes
             .contains(&wgpu::CompositeAlphaMode::Opaque)
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn is_old_software_vulkan(info: &wgpu::AdapterInfo) -> bool {
-    info.backend == wgpu::Backend::Vulkan
-        && info.driver == "llvmpipe"
-        && mesa_version(&info.driver_info).is_some_and(|version| version < [24, 0, 2])
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn mesa_version(driver_info: &str) -> Option<[u32; 3]> {
-    let version = driver_info.strip_prefix("Mesa ")?;
-    let end = version.find(|c: char| !c.is_ascii_digit() && c != '.');
-    let mut parts = version[..end.unwrap_or(version.len())].split('.');
-    let mut part = || parts.next()?.parse().ok();
-    Some([part()?, part()?, part()?])
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -852,33 +838,7 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DeviceErrorState, is_old_software_vulkan, mesa_version, parse_pci_id};
-
-    #[test]
-    fn only_old_mesa_software_vulkan_is_a_last_resort() {
-        let old = |backend, driver: &str, driver_info: &str| {
-            is_old_software_vulkan(&wgpu::AdapterInfo {
-                driver: driver.into(),
-                driver_info: driver_info.into(),
-                ..wgpu::AdapterInfo::new(wgpu::DeviceType::Cpu, backend)
-            })
-        };
-        let ubuntu_22_04 = "Mesa 23.2.1-1ubuntu3.1~22.04.4 (LLVM 15.0.7)";
-        assert!(old(wgpu::Backend::Vulkan, "llvmpipe", ubuntu_22_04));
-        assert!(old(wgpu::Backend::Vulkan, "llvmpipe", "Mesa 24.0.1"));
-        assert!(!old(wgpu::Backend::Vulkan, "llvmpipe", "Mesa 24.0.2"));
-        assert!(!old(wgpu::Backend::Vulkan, "radv", ubuntu_22_04));
-        assert!(!old(wgpu::Backend::Gl, "llvmpipe", ubuntu_22_04));
-    }
-
-    #[test]
-    fn mesa_versions_are_read_from_the_driver_info() {
-        assert_eq!(mesa_version("Mesa 22.3.6 (LLVM 15.0.6)"), Some([22, 3, 6]));
-        assert_eq!(mesa_version("Mesa 24.0.2"), Some([24, 0, 2]));
-        assert_eq!(mesa_version("Mesa 24.0.0-rc2 (git-1234)"), Some([24, 0, 0]));
-        assert_eq!(mesa_version("550.54.14"), None);
-        assert_eq!(mesa_version("Mesa"), None);
-    }
+    use super::{DeviceErrorState, parse_pci_id};
 
     #[test]
     fn device_errors_are_observed_independently() {

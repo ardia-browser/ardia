@@ -684,7 +684,13 @@ fn remove_your_own_with_a_slow_secret_store(cx: &mut TestAppContext, answer: Opt
     assert!(said(cx));
     assert!(shown(cx, handle.into(), "plugin-removed:demo"));
     answer_secrets(cx, tell, answer);
-    assert_eq!(said(cx), answer.is_some());
+    let note = handle.read_view(cx, |view, _| {
+        view.extras
+            .removal_notes
+            .get("demo")
+            .map(|note| note.secrets.clone())
+    });
+    assert_eq!(note.as_deref(), answer);
     assert_eq!(
         shown(cx, handle.into(), "plugin-removed:demo"),
         answer.is_some()

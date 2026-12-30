@@ -63,14 +63,6 @@ impl TestApp {
         Self::build(0, Some(text_system), Arc::new(()))
     }
 
-    /// Create a new test application with a custom text system and asset source.
-    pub fn with_text_system_and_assets(
-        text_system: Arc<dyn PlatformTextSystem>,
-        asset_source: Arc<dyn crate::AssetSource>,
-    ) -> Self {
-        Self::build(0, Some(text_system), asset_source)
-    }
-
     fn build(
         seed: u64,
         platform_text_system: Option<Arc<dyn PlatformTextSystem>>,
@@ -174,25 +166,6 @@ impl TestApp {
         }
     }
 
-    /// Open a test window with specific options.
-    pub fn open_window_with_options<V: Render + 'static>(
-        &mut self,
-        options: WindowOptions,
-        build_view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-    ) -> TestAppWindow<V> {
-        let handle = self.update(|cx| {
-            cx.open_window(options, |window, cx| cx.new(|cx| build_view(window, cx)))
-                .unwrap()
-        });
-
-        TestAppWindow {
-            handle,
-            app: self.app.clone(),
-            platform: self.platform.clone(),
-            background_executor: self.background_executor.clone(),
-        }
-    }
-
     /// Run pending tasks until there's nothing left to do.
     pub fn run_until_parked(&self) {
         self.background_executor.run_until_parked();
@@ -279,19 +252,6 @@ impl TestApp {
     /// Get URLs that have been opened via `cx.open_url()`.
     pub fn opened_url(&self) -> Option<String> {
         self.platform.opened_url.borrow().clone()
-    }
-
-    /// Check if a file path prompt is pending.
-    pub fn did_prompt_for_new_path(&self) -> bool {
-        self.platform.did_prompt_for_new_path()
-    }
-
-    /// Simulate answering a path selection dialog.
-    pub fn simulate_new_path_selection(
-        &self,
-        select: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>,
-    ) {
-        self.platform.simulate_new_path_selection(select);
     }
 
     /// Check if a prompt dialog is pending.
@@ -443,18 +403,6 @@ impl<V: 'static + Render> TestAppWindow<V> {
     pub fn simulate_click(&mut self, position: Point<Pixels>, button: MouseButton) {
         self.simulate_mouse_down(position, button);
         self.simulate_mouse_up(position, button);
-    }
-
-    /// Simulate a precise pointer scroll, as from a trackpad.
-    pub fn simulate_scroll(&mut self, position: Point<Pixels>, delta: Point<Pixels>) {
-        self.simulate_event(crate::ScrollEvent {
-            position,
-            delta: crate::ScrollDelta::Pixels(delta),
-            modifiers: Default::default(),
-            touch_phase: crate::TouchPhase::Moved,
-            source: crate::ScrollSource::Pointer,
-            ..Default::default()
-        });
     }
 
     /// Simulate an input event.

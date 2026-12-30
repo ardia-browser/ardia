@@ -127,11 +127,6 @@ impl VisualTestAppContext {
         self.open_offscreen_window(size(px(1280.0), px(800.0)), build_root)
     }
 
-    /// Returns whether screen capture is supported on this platform.
-    pub fn is_screen_capture_supported(&self) -> bool {
-        self.platform.is_screen_capture_supported()
-    }
-
     /// Returns the text system used by this context.
     pub fn text_system(&self) -> &Arc<TextSystem> {
         &self.text_system
@@ -385,14 +380,6 @@ impl VisualTestAppContext {
     #[cfg(any(test, feature = "test-support"))]
     pub fn capture_screenshot(&mut self, window: AnyWindowHandle) -> Result<RgbaImage> {
         self.update_window(window, |_, window, _cx| window.render_to_image(1.))?
-    }
-
-    /// Waits for animations to complete by waiting a couple of frames.
-    pub async fn wait_for_animations(&self) {
-        self.background_executor
-            .timer(Duration::from_millis(32))
-            .await;
-        self.run_until_parked();
     }
 }
 

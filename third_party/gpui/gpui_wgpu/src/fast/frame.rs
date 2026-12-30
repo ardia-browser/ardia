@@ -66,10 +66,7 @@ impl FrameState {
     }
 }
 
-#[cfg(all(
-    not(target_family = "wasm"),
-    any(test, feature = "bench-support", feature = "test-support")
-))]
+#[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
 pub(crate) fn check_headless_device(
     context: &crate::WgpuContext,
     state: &mut FrameState,

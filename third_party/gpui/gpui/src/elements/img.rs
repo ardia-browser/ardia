@@ -622,11 +622,6 @@ pub trait StyledImage: Sized {
         self.image_style().callbacks_mut().fallback = Some(Box::new(fallback));
         self
     }
-
-    fn with_loading(mut self, loading: impl Fn() -> AnyElement + 'static) -> Self {
-        self.image_style().callbacks_mut().loading = Some(Box::new(loading));
-        self
-    }
 }
 
 impl StyledImage for Img {

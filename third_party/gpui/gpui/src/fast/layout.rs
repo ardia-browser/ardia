@@ -867,8 +867,6 @@ static DIRECT_ASCII_SLOT_MAKERS: [[fn() -> Box<MeasureFn>; 16]; 64] = direct_asc
 fn make_direct_ascii_slot_context(slot: u16) -> crate::taffy::NodeContext {
     let idx = slot as usize;
     let boxed = DIRECT_ASCII_SLOT_MAKERS[idx >> 4][idx & 15]();
-    #[cfg(feature = "stacker")]
-    let boxed = crate::taffy::StackSafe::new(boxed);
     boxed
 }
 
@@ -1677,8 +1675,6 @@ impl TaffyLayoutEngine {
                 cell.log.record(known, available, size);
                 size
             });
-        #[cfg(feature = "stacker")]
-        let boxed = crate::taffy::StackSafe::new(boxed);
 
         self.retention.stats.measure_rebinds += 1;
         let default_style = Style::default();
@@ -2451,8 +2447,6 @@ where
             let KeyedMeasureCell { key, measure } = &mut *slot;
             measure(key, known, available, true, window, cx)
         });
-        #[cfg(feature = "stacker")]
-        let boxed = crate::taffy::StackSafe::new(boxed);
         let change = {
             let node = engine
                 .retention
@@ -2499,8 +2493,6 @@ where
         let KeyedMeasureCell { key, measure } = &mut *slot;
         measure(key, known, available, true, window, cx)
     });
-    #[cfg(feature = "stacker")]
-    let boxed = crate::taffy::StackSafe::new(boxed);
     let style_fingerprint = layout_fingerprint(style, rem_size, scale_factor);
     let (taffy_style, uses_rems) = converted_to_taffy(style, rem_size, scale_factor);
     engine.retention.stats.measure_rebinds += 1;
@@ -2513,107 +2505,6 @@ where
     {
         node.measurement = Some(memo);
     }
-    id
-}
-
-#[allow(dead_code)]
-#[inline]
-pub(crate) fn request_retained_measured_layout(
-    engine: &mut TaffyLayoutEngine,
-    key: Option<u64>,
-    style: &Style,
-    rem_size: Pixels,
-    scale_factor: f32,
-    measure: impl FnMut(
-        Size<Option<Pixels>>,
-        Size<AvailableSpace>,
-        &mut Window,
-        &mut App,
-    ) -> Size<Pixels>
-    + 'static,
-) -> LayoutId {
-    engine.requested_this_frame += 1;
-    request_measured_node(engine, key, style, rem_size, scale_factor, measure, true)
-}
-
-/// [`request_retained_measured_layout`], checking a reused node's new closure
-/// against its [`MeasureLog`] only when `replay`.
-fn request_measured_node(
-    engine: &mut TaffyLayoutEngine,
-    key: Option<u64>,
-    style: &Style,
-    rem_size: Pixels,
-    scale_factor: f32,
-    measure: impl FnMut(
-        Size<Option<Pixels>>,
-        Size<AvailableSpace>,
-        &mut Window,
-        &mut App,
-    ) -> Size<Pixels>
-    + 'static,
-    replay: bool,
-) -> LayoutId {
-    engine.retention.stats.measure_rebinds += 1;
-    // What the node measured since it was last dirtied, if it can vouch for
-    // it: the new closure is then checked against it before the node is laid
-    // out, rather than the node dirtied now.
-    let claim = engine.claim(key);
-    let vouching = match &claim {
-        Claim::Reused(_, node) if replay => node.measure_log.clone().filter(|log| log.vouches()),
-        _ => None,
-    };
-    let log = vouching.clone().unwrap_or_default();
-    let measure = MeasureLog::logged(&log, measure);
-    #[cfg(feature = "stacker")]
-    let measure = crate::taffy::StackSafe::new(measure);
-
-    let (id, change) = match claim {
-        Claim::Reused(_, node) => {
-            node.measured = true;
-            node.measurement = None;
-            node.measure_log = Some(log);
-            node.direct_ascii_slot = None;
-            (
-                node.id,
-                TaffyLayoutEngine::requested_style_change(node, style, rem_size, scale_factor),
-            )
-        }
-        claim => {
-            let key = match claim {
-                Claim::Vacant(key) => Some(key),
-                _ => None,
-            };
-            let style_fingerprint = layout_fingerprint(style, rem_size, scale_factor);
-            let (taffy_style, uses_rems) = converted_to_taffy(style, rem_size, scale_factor);
-            engine.retention.stats.nodes_created += 1;
-            engine.retention.layout_changes += 1;
-            let id: LayoutId = engine.taffy.new_leaf(taffy_style, Some(measure)).into();
-            engine.retain(key, id, Some(log), style_fingerprint, uses_rems);
-            return id;
-        }
-    };
-
-    engine.apply_requested_style(change, id, style, rem_size, scale_factor);
-    engine.apply_children(id, &[]);
-
-    // Nothing says whether the measurement still stands, and what it
-    // produces lives in state the element made afresh this frame, so it
-    // has to be taken again: before the node is laid out, against what it
-    // measured before, when that is known, or as Taffy lays it out.
-    engine.retention.remeasures += 1;
-    if let Some(context) = engine.taffy.get_node_context_mut(id.into()) {
-        *context = measure;
-    } else {
-        engine
-            .taffy
-            .set_node_context(id.into(), Some(measure))
-            .expect(EXPECT_MESSAGE);
-    }
-    match vouching {
-        Some(log) => engine.retention.pending_replays.push((id, log)),
-        None => engine.taffy.mark_dirty(id.into()).expect(EXPECT_MESSAGE),
-    }
-
     id
 }
 

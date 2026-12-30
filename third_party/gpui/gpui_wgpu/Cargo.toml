@@ -11,7 +11,6 @@ doctest = false
 
 [features]
 default = []
-bench-support = ["gpui/bench-support", "dep:image"]
 font-kit = ["dep:font-kit"]
 test-support = ["gpui/test-support", "dep:image"]
 
@@ -53,6 +52,6 @@ web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
 wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", default-features = false, features = ["webgl"] }
 
 [dev-dependencies]
-gpui = { path = "../gpui", default-features = false, features = ["bench-support"] }
+gpui = { path = "../gpui", default-features = false, features = ["test-support"] }
 image = { version = "0.25.1", default-features = false }
 naga = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", features = ["wgsl-in"] }

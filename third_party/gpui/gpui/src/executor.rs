@@ -1,8 +1,7 @@
-use crate::{ActivityGuard, App, PlatformDispatcher, PlatformScheduler};
+use crate::{ActivityGuard, PlatformDispatcher, PlatformScheduler};
 #[cfg(not(target_family = "wasm"))]
 use futures::channel::mpsc;
 use futures::{future::LocalBoxFuture, prelude::*};
-use gpui_util::{TryFutureExt, TryFutureExtBacktrace};
 use scheduler::Instant;
 use scheduler::Scheduler;
 use std::{future::Future, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
@@ -29,8 +28,6 @@ pub struct BackgroundExecutor {
 pub struct ForegroundExecutor {
     inner: scheduler::LocalExecutor,
     dispatcher: Arc<dyn PlatformDispatcher>,
-    #[cfg(feature = "profiler")]
-    foreground_runnables: Option<crate::profiler::journal::ForegroundRunnableCounter>,
     not_send: PhantomData<Rc<()>>,
 }
 
@@ -48,39 +45,6 @@ impl SendForegroundExecutor {
         R: Send + 'static,
     {
         self.inner.spawn(future)
-    }
-}
-
-/// Extension trait for `Task<Result<T, E>>` that adds `detach_and_log_err` with an `&App` context.
-///
-/// This trait is automatically implemented for all `Task<Result<T, E>>` types.
-pub trait TaskExt<T, E> {
-    /// Run the task to completion in the background and log any errors that occur.
-    fn detach_and_log_err(self, cx: &App);
-    /// Like [`Self::detach_and_log_err`], but uses `{:?}` formatting on failure so `anyhow::Error`
-    /// values emit their full backtrace. Prefer `detach_and_log_err` unless a backtrace is wanted.
-    fn detach_and_log_err_with_backtrace(self, cx: &App);
-}
-
-impl<T, E> TaskExt<T, E> for Task<Result<T, E>>
-where
-    T: 'static,
-    E: 'static + std::fmt::Display + std::fmt::Debug,
-{
-    #[track_caller]
-    fn detach_and_log_err(self, cx: &App) {
-        let location = core::panic::Location::caller();
-        cx.foreground_executor()
-            .spawn(self.log_tracked_err(*location))
-            .detach();
-    }
-
-    #[track_caller]
-    fn detach_and_log_err_with_backtrace(self, cx: &App) {
-        let location = *core::panic::Location::caller();
-        cx.foreground_executor()
-            .spawn(self.log_tracked_err_with_backtrace(location))
-            .detach();
     }
 }
 
@@ -166,27 +130,6 @@ impl BackgroundExecutor {
         }
     }
 
-    /// Runs prioritized background tasks that may borrow from their environment and waits for all
-    /// of them to complete.
-    ///
-    /// Dropping the returned future cancels its tasks and synchronously waits for their futures to
-    /// be destroyed before returning.
-    #[cfg(not(target_family = "wasm"))]
-    pub async fn scoped_priority<'scope, F>(&self, priority: Priority, scheduler: F)
-    where
-        F: FnOnce(&mut Scope<'scope>),
-    {
-        let mut scope = Scope::new(self.clone(), priority);
-        (scheduler)(&mut scope);
-        let spawned = mem::take(&mut scope.futures)
-            .into_iter()
-            .map(|f| self.spawn_with_priority(scope.priority, f))
-            .collect::<Vec<_>>();
-        for task in spawned {
-            task.await;
-        }
-    }
-
     /// Get the current time.
     ///
     /// Calling this instead of `std::time::Instant::now` allows the use
@@ -204,12 +147,6 @@ impl BackgroundExecutor {
             return Task::ready(());
         }
         self.spawn(self.inner.scheduler().timer(duration.min(MAX_DELAY)))
-    }
-
-    /// In tests, run an arbitrary number of tasks (determined by the SEED environment variable)
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn simulate_random_delay(&self) -> impl Future<Output = ()> + use<> {
-        self.dispatcher.as_test().unwrap().simulate_random_delay()
     }
 
     /// In tests, move time forward. This does not run any tasks, but does make `timer`s ready.
@@ -250,16 +187,6 @@ impl BackgroundExecutor {
         }
     }
 
-    /// Sets the range of ticks to run before timing out in block_on.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_block_on_ticks(&self, range: std::ops::RangeInclusive<usize>) {
-        self.dispatcher
-            .as_test()
-            .unwrap()
-            .scheduler()
-            .set_timeout_ticks(range);
-    }
-
     /// Undoes the effect of [`Self::allow_parking`].
     #[cfg(any(test, feature = "test-support"))]
     pub fn forbid_parking(&self) {
@@ -274,25 +201,6 @@ impl BackgroundExecutor {
     #[cfg(any(test, feature = "test-support"))]
     pub fn rng(&self) -> scheduler::SharedRng {
         self.dispatcher.as_test().unwrap().scheduler().rng()
-    }
-
-    /// How many CPUs are available to the dispatcher.
-    pub fn num_cpus(&self) -> usize {
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(test) = self.dispatcher.as_test() {
-            return test.num_cpus_override().unwrap_or(4);
-        }
-        num_cpus::get()
-    }
-
-    /// Override the number of CPUs reported by this executor in tests.
-    /// Panics if not called on a test executor.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_num_cpus(&self, count: usize) {
-        self.dispatcher
-            .as_test()
-            .expect("set_num_cpus can only be called on a test executor")
-            .set_num_cpus(count);
     }
 
     /// Whether we're on the main thread.
@@ -338,8 +246,6 @@ impl ForegroundExecutor {
                 return Self {
                     inner,
                     dispatcher,
-                    #[cfg(feature = "profiler")]
-                    foreground_runnables: Some(platform_scheduler.foreground_runnable_counter()),
                     not_send: PhantomData,
                 };
             };
@@ -348,8 +254,6 @@ impl ForegroundExecutor {
         let platform_scheduler = Arc::new(PlatformScheduler::new(dispatcher.clone()));
         #[cfg(not(any(test, feature = "test-support")))]
         let inner = platform_scheduler.foreground_executor();
-        #[cfg(all(not(any(test, feature = "test-support")), feature = "profiler"))]
-        let foreground_runnables = Some(platform_scheduler.foreground_runnable_counter());
 
         #[cfg(any(test, feature = "test-support"))]
         let inner = {
@@ -361,16 +265,9 @@ impl ForegroundExecutor {
             })
         };
 
-        #[cfg(all(any(test, feature = "test-support"), feature = "profiler"))]
-        // The deterministic test scheduler does not invoke GPUI's task profiler
-        // hooks, so an increment here would have no matching decrement.
-        let foreground_runnables = None;
-
         Self {
             inner,
             dispatcher,
-            #[cfg(feature = "profiler")]
-            foreground_runnables,
             not_send: PhantomData,
         }
     }
@@ -401,37 +298,6 @@ impl ForegroundExecutor {
     {
         // Priority is ignored for foreground tasks - they run in order on the main thread
         self.inner.spawn(future)
-    }
-
-    /// On platforms with dedicated support, enqueues the given future to run
-    /// on the main thread during platform idle time. Without a `timeout`,
-    /// polls may be deferred indefinitely while the platform stays busy;
-    /// with one, a poll still waiting after that long runs as ordinary main-thread work.
-    /// Each poll occupies part of one idle slice, so long synchronous stretches
-    /// should bound themselves against [`Self::idle_time_remaining`] and yield.
-    ///
-    /// On platforms without dedicated support, schedules the given future to run
-    /// with a low priority, ignoring `timeout`.
-    #[track_caller]
-    pub fn spawn_when_idle<R>(
-        &self,
-        timeout: Option<Duration>,
-        future: impl Future<Output = R> + 'static,
-    ) -> Task<R>
-    where
-        R: 'static,
-    {
-        let dispatcher = self.dispatcher.clone();
-        #[cfg(feature = "profiler")]
-        let foreground_runnables = self.foreground_runnables.clone();
-        self.inner
-            .spawn_with_dispatch(future.boxed_local(), move |runnable| {
-                #[cfg(feature = "profiler")]
-                if let Some(foreground_runnables) = &foreground_runnables {
-                    foreground_runnables.queued();
-                }
-                dispatcher.dispatch_on_main_thread_when_idle(runnable, timeout);
-            })
     }
 
     /// The time remaining in the current idle slice, when called from a task
@@ -517,11 +383,6 @@ impl<'a> Scope<'a> {
             futures: Default::default(),
             lifetime: PhantomData,
         }
-    }
-
-    /// How many CPUs are available to the dispatcher.
-    pub fn num_cpus(&self) -> usize {
-        self.executor.num_cpus()
     }
 
     /// Spawn a future into this scope.

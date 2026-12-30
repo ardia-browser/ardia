@@ -39,10 +39,7 @@ impl Clip {
     }
 }
 
-#[cfg(all(
-    not(target_family = "wasm"),
-    any(test, feature = "bench-support", feature = "test-support")
-))]
+#[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
 pub(crate) fn headless_instance() -> wgpu::Instance {
     if cfg!(target_os = "macos") {
         wgpu::Instance::new(wgpu::InstanceDescriptor {

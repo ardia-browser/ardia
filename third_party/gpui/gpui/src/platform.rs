@@ -11,31 +11,14 @@ pub mod layer_shell;
 /// Types for configuring parent-anchored popup windows such as menus, dropdowns and tooltips.
 pub mod popup;
 
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+#[cfg(any(test, feature = "test-support"))]
 mod threaded_dispatcher;
 
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+#[cfg(any(test, feature = "test-support"))]
 mod test;
 
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 mod visual_test;
-
-#[cfg(all(
-    feature = "screen-capture",
-    any(target_os = "windows", target_os = "linux", target_os = "freebsd",)
-))]
-pub mod scap_screen_capture;
-
-#[cfg(all(
-    any(target_os = "windows", target_os = "linux"),
-    feature = "screen-capture"
-))]
-pub(crate) type PlatformScreenCaptureFrame = scap::frame::Frame;
-#[cfg(not(feature = "screen-capture"))]
-pub(crate) type PlatformScreenCaptureFrame = ();
-#[cfg(all(target_os = "macos", feature = "screen-capture"))]
-pub(crate) type PlatformScreenCaptureFrame =
-    objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
 
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
@@ -245,13 +228,13 @@ pub enum ActivationPolicy {
     Accessory,
 }
 
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use test::*;
 
 #[cfg(any(test, feature = "test-support"))]
-pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
+pub use test::TestDispatcher;
 
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+#[cfg(any(test, feature = "test-support"))]
 pub use threaded_dispatcher::ThreadedDispatcher;
 
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
@@ -274,18 +257,6 @@ impl ActivityGuard {
     pub fn noop() -> Self {
         Self::new(|| {})
     }
-}
-
-// TODO(jk): return an enum instead of a string
-/// Return which compositor we're guessing we'll use.
-/// Does not attempt to connect to the given compositor.
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-#[inline]
-pub fn guess_compositor() -> &'static str {
-    if std::env::var_os("ZED_HEADLESS").is_some() {
-        return "headless";
-    }
-    GraphicalEnvironment::detect().guess_compositor()
 }
 
 /// The graphical session to connect to: the variables that locate its display server, as some
@@ -351,11 +322,6 @@ impl GraphicalEnvironment {
     /// Does nothing on this platform: programs inherit the session of the process that
     /// starts them.
     pub fn apply_to(&self, _command: &mut std::process::Command) {}
-
-    /// Returns `None`: this platform has no desktop environments to tell apart.
-    pub fn desktop_environment(&self) -> Option<String> {
-        None
-    }
 }
 
 /// The graphical session to connect to. Carries nothing yet on this platform.
@@ -372,11 +338,6 @@ impl GraphicalEnvironment {
 
     /// Does nothing on this platform.
     pub fn apply_to(&self, _command: &mut std::process::Command) {}
-
-    /// Returns `None`: this platform has no desktop environments to tell apart.
-    pub fn desktop_environment(&self) -> Option<String> {
-        None
-    }
 }
 
 /// A display mode for [`App::request_windowing`] to switch to.
@@ -419,33 +380,6 @@ impl GraphicalEnvironment {
             };
         }
     }
-
-    /// Returns the session's desktop environment, if `XDG_CURRENT_DESKTOP` names one.
-    ///
-    /// The value is a colon-separated list ordered from most to least specific,
-    /// such as `ubuntu:GNOME`.
-    pub fn desktop_environment(&self) -> Option<String> {
-        self.current_desktop
-            .as_ref()
-            .and_then(|desktop| desktop.to_str())
-            .filter(|desktop| !desktop.is_empty())
-            .map(str::to_owned)
-    }
-
-    /// Returns the compositor this environment selects: Wayland, then X11, then headless.
-    ///
-    /// Does not attempt to connect to the compositor.
-    pub fn guess_compositor(&self) -> &'static str {
-        let is_set =
-            |value: &Option<OsString>| value.as_ref().is_some_and(|value| !value.is_empty());
-        if cfg!(feature = "wayland") && is_set(&self.wayland_display) {
-            "Wayland"
-        } else if cfg!(feature = "x11") && is_set(&self.x11_display) {
-            "X11"
-        } else {
-            "headless"
-        }
-    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -482,11 +416,10 @@ pub trait Platform: 'static {
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>);
     fn quit(&self);
+    /// Sets the windowing mode the platform starts in. Called before `run`.
+    fn set_initial_windowing(&self, _request: WindowingRequest) {}
     /// Switches a capable platform between headless and windowed modes. See
     /// [`App::request_windowing`].
-    /// Sets the windowing mode the platform starts in. Called before `run`. See
-    /// [`Application::with_windowing`].
-    fn set_initial_windowing(&self, _request: WindowingRequest) {}
     fn request_windowing(&self, _request: WindowingRequest) -> Task<anyhow::Result<()>> {
         Task::ready(Err(anyhow::anyhow!(
             "this platform cannot switch between headless and windowed modes"
@@ -519,22 +452,6 @@ pub trait Platform: 'static {
     fn active_window(&self) -> Option<AnyWindowHandle>;
     fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
         None
-    }
-
-    fn is_screen_capture_supported(&self) -> bool {
-        false
-    }
-
-    fn screen_capture_sources(
-        &self,
-    ) -> oneshot::Receiver<anyhow::Result<Vec<Rc<dyn ScreenCaptureSource>>>> {
-        let (sources_tx, sources_rx) = oneshot::channel();
-        sources_tx
-            .send(Err(anyhow::anyhow!(
-                "gpui was compiled without the screen-capture feature"
-            )))
-            .ok();
-        sources_rx
     }
 
     fn open_window(
@@ -635,8 +552,6 @@ pub trait Platform: 'static {
     }
 
     fn set_dock_menu(&self, menu: Vec<MenuItem>, keymap: &Keymap);
-    fn perform_dock_menu_action(&self, _action: usize) {}
-    fn add_recent_document(&self, _path: &Path) {}
     fn update_jump_list(
         &self,
         _menus: Vec<MenuItem>,
@@ -767,27 +682,7 @@ pub trait Platform: 'static {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn write_to_primary(&self, item: ClipboardItem);
 
-    #[cfg(target_os = "macos")]
-    fn read_from_find_pasteboard(&self) -> Option<ClipboardItem>;
-    #[cfg(target_os = "macos")]
-    fn write_to_find_pasteboard(&self, item: ClipboardItem);
-
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>>;
-
-    /// Atomically writes credentials unless an item with this URL and username exists.
-    ///
-    /// Returns `true` if written, or `false` if the existing item was left unchanged.
-    #[cfg(target_os = "macos")]
-    fn write_credentials_if_not_exists(
-        &self,
-        _url: &str,
-        _username: &str,
-        _password: &[u8],
-    ) -> Task<Result<bool>> {
-        Task::ready(Err(anyhow::anyhow!(
-            "this platform does not support atomic credential writes"
-        )))
-    }
 
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>>;
     fn delete_credentials(&self, url: &str) -> Task<Result<()>>;
@@ -904,42 +799,6 @@ pub enum ThermalState {
     /// System is critically constrained, minimize all resource usage
     Critical,
 }
-
-/// Metadata for a given [ScreenCaptureSource]
-#[derive(Clone)]
-pub struct SourceMetadata {
-    /// Opaque identifier of this screen.
-    pub id: u64,
-    /// Human-readable label for this source.
-    pub label: Option<SharedString>,
-    /// Whether this source is the main display.
-    pub is_main: Option<bool>,
-    /// Video resolution of this source.
-    pub resolution: Size<DevicePixels>,
-}
-
-/// A source of on-screen video content that can be captured.
-pub trait ScreenCaptureSource {
-    /// Returns metadata for this source.
-    fn metadata(&self) -> Result<SourceMetadata>;
-
-    /// Start capture video from this source, invoking the given callback
-    /// with each frame.
-    fn stream(
-        &self,
-        foreground_executor: &ForegroundExecutor,
-        frame_callback: Box<dyn Fn(ScreenCaptureFrame) + Send>,
-    ) -> oneshot::Receiver<Result<Box<dyn ScreenCaptureStream>>>;
-}
-
-/// A video stream captured from a screen.
-pub trait ScreenCaptureStream {
-    /// Returns metadata for this source.
-    fn metadata(&self) -> Result<SourceMetadata>;
-}
-
-/// A frame of video captured from a screen.
-pub struct ScreenCaptureFrame(pub PlatformScreenCaptureFrame);
 
 /// An opaque identifier for a hardware display
 #[derive(PartialEq, Eq, Hash, Copy, Clone)]
@@ -1260,7 +1119,7 @@ pub struct RequestFrameOptions {
     ///
     /// `None` means the captured request time is unavailable.
     /// Coalesced requests carry their first request time, not their delivery time.
-    /// Built-in backends collect timestamps only with the `profiler` feature.
+    /// Built-in backends do not collect timestamps.
     pub signal_at: Option<Instant>,
     /// Distinguishes native callbacks from local scheduling requests.
     pub signal_source: FrameRequestSource,
@@ -1310,20 +1169,8 @@ impl InputLatencySample {
     }
 }
 
-/// Preserves the first platform frame request time across coalesced notifications.
-///
-/// Producers may record from a platform thread without waiting for the UI thread.
-/// The consumer drains the timestamp before dispatching the request on the UI thread.
-/// The timestamp offset and source share one atomic word so coalescing cannot
-/// mix a request's time with another request's source. The low bit encodes the
-/// source; the remaining bits encode nanoseconds from `origin`. `u64::MAX` is empty.
-/// Without the `profiler` feature, this accumulator has no timestamp storage.
-pub struct PlatformFrameSignal {
-    #[cfg(feature = "profiler")]
-    origin: Instant,
-    #[cfg(feature = "profiler")]
-    first_signal: std::sync::atomic::AtomicU64,
-}
+/// The platform's frame request signal. It keeps no timestamps.
+pub struct PlatformFrameSignal {}
 
 impl Default for PlatformFrameSignal {
     fn default() -> Self {
@@ -1334,67 +1181,23 @@ impl Default for PlatformFrameSignal {
 impl PlatformFrameSignal {
     /// Creates an empty signal accumulator.
     pub fn new() -> Self {
-        Self {
-            #[cfg(feature = "profiler")]
-            origin: Instant::now(),
-            #[cfg(feature = "profiler")]
-            first_signal: std::sync::atomic::AtomicU64::new(u64::MAX),
-        }
+        Self {}
     }
 
-    /// Captures a platform request timestamp only when profiling is enabled.
-    ///
-    /// The closure is not invoked in profiler-disabled builds.
+    /// Returns no timestamp and never invokes the closure.
     #[inline]
-    pub fn capture(capture: impl FnOnce() -> Instant) -> Option<Instant> {
-        if cfg!(feature = "profiler") {
-            Some(capture())
-        } else {
-            None
-        }
+    pub fn capture(_: impl FnOnce() -> Instant) -> Option<Instant> {
+        None
     }
 
-    /// Records a platform frame request, retaining the first undrained timestamp.
+    /// Accepts a platform frame request without storing it.
     #[inline]
-    #[cfg_attr(not(feature = "profiler"), expect(unused_variables))]
-    pub fn record(&self, at: Instant, source: FrameRequestSource) {
-        #[cfg(feature = "profiler")]
-        {
-            let nanoseconds = at
-                .saturating_duration_since(self.origin)
-                .as_nanos()
-                .min(u128::from((u64::MAX >> 1) - 1)) as u64;
-            let source_bit = match source {
-                FrameRequestSource::NativeCallback => 0,
-                FrameRequestSource::LocalSchedule => 1,
-            };
-            self.first_signal.fetch_min(
-                (nanoseconds << 1) | source_bit,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-        }
-    }
+    pub fn record(&self, _: Instant, _: FrameRequestSource) {}
 
-    /// Drains the first platform frame request time and source, leaving the accumulator empty.
+    /// Returns no frame request.
     #[inline]
     pub fn take(&self) -> Option<(Instant, FrameRequestSource)> {
-        #[cfg(feature = "profiler")]
-        {
-            let signal = self
-                .first_signal
-                .swap(u64::MAX, std::sync::atomic::Ordering::Relaxed);
-            (signal != u64::MAX).then(|| {
-                let source = match signal & 1 {
-                    0 => FrameRequestSource::NativeCallback,
-                    _ => FrameRequestSource::LocalSchedule,
-                };
-                (self.origin + Duration::from_nanos(signal >> 1), source)
-            })
-        }
-        #[cfg(not(feature = "profiler"))]
-        {
-            None
-        }
+        None
     }
 }
 
@@ -1541,8 +1344,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn activate_with_token(&self, _token: &str) {
         self.activate();
     }
-    /// Requests that the operating system draw attention to this window.
-    fn request_attention(&self) {}
     fn is_active(&self) -> bool;
     /// The current [`WindowVisibility`]. Read once when the window is created;
     /// afterwards changes arrive through [`Self::on_visibility_change`].
@@ -1707,8 +1508,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// while the application is inactive, if it was the key or main window.
     fn set_keeps_key_appearance(&self, _keeps: bool) {}
     fn set_traffic_light_origin(&self, _origin: Point<Pixels>) {}
-    #[allow(missing_docs)]
-    fn set_traffic_light_alpha(&self, _alpha: f32) {}
     fn set_native_view_corner_radius(&self, _id: crate::NativeViewId, _radii: Corners<Pixels>) {}
     #[allow(missing_docs)]
     fn native_view_frame_shown(&self, _id: crate::NativeViewId) -> Option<bool> {
@@ -1823,10 +1622,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn set_document_path(&self, _path: Option<&std::path::Path>) {}
-    fn toggle_simple_fullscreen(&self) {}
-    fn is_simple_fullscreen(&self) -> bool {
-        false
-    }
     #[cfg(target_os = "macos")]
     fn set_traffic_light_position(&self, _position: Point<Pixels>) {}
     #[cfg(target_os = "macos")]
@@ -1840,21 +1635,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_toggle_tab_bar(&self, _callback: Box<dyn FnMut()>) {}
     fn merge_all_windows(&self) {}
     fn move_tab_to_new_window(&self) {}
-    fn toggle_window_tab_overview(&self) {}
-    fn set_tabbing_identifier(&self, _identifier: Option<String>) {}
-
-    fn native_window_state(&self) -> Option<Vec<u8>> {
-        None
-    }
-    fn restore_native_window_state(&self, _state: &[u8]) {}
 
     #[cfg(target_os = "windows")]
     fn get_raw_handle(&self) -> windows::Win32::Foundation::HWND;
 
     // Linux specific methods
-    fn inner_window_bounds(&self) -> WindowBounds {
-        self.window_bounds()
-    }
     fn request_decorations(&self, _decorations: WindowDecorations) {}
     fn show_window_menu(&self, _position: Point<Pixels>) {}
     fn start_window_move(&self) {}
@@ -1943,14 +1728,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// the keyboard animation curve on frame ticks) and is exact at rest.
     fn on_insets_changed(&self, _callback: Box<dyn FnMut(WindowInsets)>) {}
 
-    /// Sets the handler for the system back action (Android back
-    /// button/gesture; no source on iOS or desktop).
-    fn set_back_handler(&self, _callback: Box<dyn FnMut()>) {}
-
-    /// Declares whether the application would currently handle the system
-    /// back action (e.g. navigation depth > 0).
-    fn set_back_enabled(&self, _enabled: bool) {}
-
     /// Requests that the soft keyboard be shown.
     fn show_soft_keyboard(&self) {}
 
@@ -1960,18 +1737,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Inform the operating system that the text input state has changed
     fn text_input_state_changed(&self, _change: TextInputStateChange) {}
 
-    fn play_system_bell(&self) {}
-
     /// Initialize the accessibility adapter with callbacks.
     fn a11y_init(&self, _callbacks: A11yCallbacks) {}
 
     /// Provide a TreeUpdate to the accessibility adapter.
     fn a11y_tree_update(&self, _tree_update: accesskit::TreeUpdate) {}
 
-    /// Inform the adapter of updated window bounds.
-    fn a11y_update_window_bounds(&self) {}
-
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+    #[cfg(any(test, feature = "test-support"))]
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         None
     }
@@ -1993,7 +1765,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 }
 
 /// A renderer for headless windows that can produce real rendered output.
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+#[cfg(any(test, feature = "test-support"))]
 pub trait PlatformHeadlessRenderer {
     /// Render a scene and return the result as an RGBA image.
     fn render_scene_to_image(
@@ -2035,12 +1807,6 @@ pub type RunnableVariant = Runnable<RunnableMeta>;
 #[doc(hidden)]
 pub type TimerResolutionGuard = gpui_util::Deferred<Box<dyn FnOnce() + Send>>;
 
-#[doc(hidden)]
-pub enum TasksIncluded {
-    OnlyCompleted,
-    CompletedAndRunning,
-}
-
 /// This type is public so that our test macro can generate and use it, but it should not
 /// be considered part of our public API.
 #[doc(hidden)]
@@ -2077,15 +1843,8 @@ pub trait PlatformDispatcher: Send + Sync {
         ActivityGuard::noop()
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+    #[cfg(any(test, feature = "test-support"))]
     fn as_test(&self) -> Option<&TestDispatcher> {
-        None
-    }
-
-    // This cfg must match the `threaded_dispatcher` module's, which implements
-    // this method whenever it compiles.
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-    fn as_threaded(&self) -> Option<&ThreadedDispatcher> {
         None
     }
 }
@@ -2373,7 +2132,7 @@ pub trait PlatformAtlas {
         self.eviction_generation()
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+    #[cfg(any(test, feature = "test-support"))]
     fn contains(&self, _key: &AtlasKey) -> bool {
         false
     }
@@ -2535,7 +2294,7 @@ impl PlatformAtlas for HeadlessAtlas {
         self.0.lock().full_clear_generation()
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+    #[cfg(any(test, feature = "test-support"))]
     fn contains(&self, key: &AtlasKey) -> bool {
         self.0.lock().contains(key)
     }
@@ -3868,16 +3627,6 @@ impl ClipboardItem {
     }
 
     /// Create a new ClipboardItem::String with the given text and associated metadata
-    pub fn new_string_with_metadata(text: String, metadata: String) -> Self {
-        Self {
-            entries: vec![ClipboardEntry::String(ClipboardString {
-                text,
-                metadata: Some(metadata),
-            })],
-        }
-    }
-
-    /// Create a new ClipboardItem::String with the given text and associated metadata
     pub fn new_string_with_json_metadata<T: Serialize>(text: String, metadata: T) -> Self {
         Self {
             entries: vec![ClipboardEntry::String(
@@ -3936,11 +3685,6 @@ impl ClipboardItem {
     /// Get the item's entries
     pub fn entries(&self) -> &[ClipboardEntry] {
         &self.entries
-    }
-
-    /// Get owned versions of the item's entries
-    pub fn into_entries(self) -> impl Iterator<Item = ClipboardEntry> {
-        self.entries.into_iter()
     }
 }
 
@@ -4338,16 +4082,6 @@ impl ClipboardString {
         self.text
     }
 
-    /// Get the metadata of the clipboard string, formatted as JSON
-    pub fn metadata_json<T>(&self) -> Option<T>
-    where
-        T: for<'a> Deserialize<'a>,
-    {
-        self.metadata
-            .as_ref()
-            .and_then(|m| serde_json::from_str(m).ok())
-    }
-
     #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
     /// Compute a hash of the given text for clipboard change detection.
     pub fn text_hash(text: &str) -> u64 {
@@ -4613,35 +4347,6 @@ mod atlas_tests {
 mod frame_signal_tests {
     use super::*;
 
-    #[cfg(feature = "profiler")]
-    #[test]
-    fn coalesced_signals_retain_the_earliest_until_drained() {
-        for (first_source, later_source) in [
-            (
-                FrameRequestSource::NativeCallback,
-                FrameRequestSource::LocalSchedule,
-            ),
-            (
-                FrameRequestSource::LocalSchedule,
-                FrameRequestSource::NativeCallback,
-            ),
-        ] {
-            let signal = PlatformFrameSignal::new();
-            let first =
-                PlatformFrameSignal::capture(Instant::now).expect("profiling captures requests");
-            assert_eq!(signal.take(), None);
-            signal.record(first + Duration::from_millis(16), later_source);
-            signal.record(first, first_source);
-            signal.record(first + Duration::from_millis(32), later_source);
-            assert_eq!(signal.take(), Some((first, first_source)));
-            assert_eq!(signal.take(), None);
-            let next = first + Duration::from_millis(48);
-            signal.record(next, later_source);
-            assert_eq!(signal.take(), Some((next, later_source)));
-        }
-    }
-
-    #[cfg(not(feature = "profiler"))]
     #[test]
     fn disabled_profiling_does_not_capture_or_store_timestamps() {
         let captured = PlatformFrameSignal::capture(|| {

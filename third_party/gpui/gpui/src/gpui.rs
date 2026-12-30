@@ -20,11 +20,10 @@ pub extern crate subsecond;
 
 extern crate self as gpui;
 
-pub mod colors;
 pub mod frame_tap;
 pub mod main_loop;
 pub mod prelude;
-pub mod profiler;
+mod profiler;
 
 #[macro_use]
 mod action;
@@ -67,11 +66,6 @@ mod util;
 mod view;
 mod window;
 
-#[cfg(feature = "profiler")]
-mod debug_overlay;
-#[cfg(feature = "profiler")]
-pub use debug_overlay::*;
-
 mod hot_patch;
 #[cfg(gpui_hot_reload)]
 mod hot_reload;
@@ -80,19 +74,16 @@ mod hot_reload;
     target_os = "windows",
     target_os = "linux",
     target_family = "wasm",
-    feature = "test-support",
-    feature = "bench-support"
+    feature = "test-support"
 ))]
 pub mod queue;
 
-#[cfg(any(test, feature = "bench-support"))]
+#[cfg(test)]
 pub mod randomized_element_tree;
 
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-mod bench;
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+#[cfg(any(test, feature = "test-support"))]
 mod seeds;
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+#[cfg(any(test, feature = "test-support"))]
 pub use seeds::calculate_seeds;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -102,8 +93,6 @@ pub use test::*;
 
 #[cfg(doc)]
 pub mod _accessibility;
-#[cfg(doc)]
-pub mod _ownership_and_data_flow;
 
 /// Do not touch, here be dragons for use by gpui_macros and such.
 #[doc(hidden)]
@@ -351,10 +340,6 @@ pub trait BorrowAppContext {
     fn update_global<G, R>(&mut self, f: impl FnOnce(&mut G, &mut Self) -> R) -> R
     where
         G: Global;
-    /// Updates the global state of the given type, creating a default if it didn't exist before.
-    fn update_default_global<G, R>(&mut self, f: impl FnOnce(&mut G, &mut Self) -> R) -> R
-    where
-        G: Global + Default;
 }
 
 impl<C> BorrowAppContext for C
@@ -374,14 +359,6 @@ where
         let result = f(&mut global, self);
         self.borrow_mut().end_global_lease(global);
         result
-    }
-
-    fn update_default_global<G, R>(&mut self, f: impl FnOnce(&mut G, &mut Self) -> R) -> R
-    where
-        G: Global + Default,
-    {
-        self.borrow_mut().default_global::<G>();
-        self.update_global(f)
     }
 }
 

@@ -1,7 +1,7 @@
 use crate::{
     AnyView, AnyWindowHandle, AppContext, AsyncApp, DispatchPhase, Effect, EntityId, EventEmitter,
-    FocusHandle, FocusOutEvent, Focusable, Global, Priority, Reservation, Subscription, Task,
-    WeakEntity, WeakFocusHandle, Window, WindowHandle, WindowVisibility,
+    FocusHandle, FocusOutEvent, Focusable, Global, Reservation, Subscription, Task, WeakEntity,
+    WeakFocusHandle, Window, WindowHandle, WindowVisibility,
 };
 use anyhow::Result;
 use futures::FutureExt;
@@ -124,21 +124,6 @@ impl<'a, T: 'static> Context<'a, T> {
         )
     }
 
-    /// Subscribe to an event type from ourself
-    pub fn subscribe_self<Evt>(
-        &mut self,
-        mut on_event: impl FnMut(&mut T, &Evt, &mut Context<T>) + 'static,
-    ) -> Subscription
-    where
-        T: 'static + EventEmitter<Evt>,
-        Evt: 'static,
-    {
-        let this = self.entity();
-        self.app.subscribe(&this, move |this, evt, cx| {
-            this.update(cx, |this, cx| on_event(this, evt, cx))
-        })
-    }
-
     /// Register a callback to be invoked when GPUI releases this entity.
     pub fn on_release(&self, on_release: impl FnOnce(&mut T, &mut App) + 'static) -> Subscription
     where
@@ -191,20 +176,6 @@ impl<'a, T: 'static> Context<'a, T> {
             Box::new(move |cx| handle.update(cx, |view, cx| f(view, cx)).is_ok()),
         );
         subscription
-    }
-
-    /// Register a callback to be invoked when the application is about to restart.
-    pub fn on_app_restart(
-        &self,
-        mut on_restart: impl FnMut(&mut T, &mut App) + 'static,
-    ) -> Subscription
-    where
-        T: 'static,
-    {
-        let handle = self.weak_entity();
-        self.app.on_app_restart(move |cx| {
-            handle.update(cx, |entity, cx| on_restart(entity, cx)).ok();
-        })
     }
 
     /// Arrange for the given function to be invoked whenever the application is quit.
@@ -326,28 +297,6 @@ impl<'a, T: 'static> Context<'a, T> {
         });
     }
 
-    /// Observe another entity for changes to its state, as tracked by [`Context::notify`].
-    pub fn observe_in<V2>(
-        &mut self,
-        observed: &Entity<V2>,
-        window: &mut Window,
-        mut on_notify: impl FnMut(&mut T, Entity<V2>, &mut Window, &mut Context<T>) + 'static,
-    ) -> Subscription
-    where
-        V2: 'static,
-        T: 'static,
-    {
-        let observed_id = observed.entity_id();
-        let observed = observed.downgrade();
-        let observer = self.weak_entity();
-        let observer_id = self.entity_id();
-        self.ensure_window(observer_id, window.handle.id);
-        self.new_observer(
-            observed_id,
-            Box::new(move |cx| invoke_observer_in(&observer, &observed, cx, &mut on_notify)),
-        )
-    }
-
     /// Subscribe to events emitted by another entity.
     /// The entity to which you're subscribing must implement the [`EventEmitter`] trait.
     /// The callback will be invoked with a reference to the current view, a handle to the emitting `Entity`, the event, a mutable reference to the `Window`, and the context for the entity.
@@ -374,41 +323,6 @@ impl<'a, T: 'static> Context<'a, T> {
                 }),
             ),
         )
-    }
-
-    /// Register a callback to be invoked when the view is released.
-    ///
-    /// The callback receives a handle to the view's window. This handle may be
-    /// invalid, if the window was closed before the view was released.
-    pub fn on_release_in(
-        &mut self,
-        window: &Window,
-        on_release: impl FnOnce(&mut T, &mut Window, &mut App) + 'static,
-    ) -> Subscription {
-        let entity = self.entity();
-        self.app.observe_release_in(&entity, window, on_release)
-    }
-
-    /// Register a callback to be invoked when the given Entity is released.
-    pub fn observe_release_in<T2>(
-        &self,
-        observed: &Entity<T2>,
-        window: &Window,
-        mut on_release: impl FnMut(&mut T, &mut T2, &mut Window, &mut Context<T>) + 'static,
-    ) -> Subscription
-    where
-        T: 'static,
-        T2: 'static,
-    {
-        let observer = self.weak_entity();
-        self.app
-            .observe_release_in(observed, window, move |observed, window, cx| {
-                observer
-                    .update(cx, |observer, cx| {
-                        on_release(observer, observed, window, cx)
-                    })
-                    .ok();
-            })
     }
 
     /// Register a callback to be invoked when the window is resized.
@@ -672,26 +586,6 @@ impl<'a, T: 'static> Context<'a, T> {
         window.spawn(self, async move |cx| f(view, cx).await)
     }
 
-    /// Schedule a future to be run asynchronously with the given priority.
-    /// The given callback is invoked with a [`WeakEntity<V>`] to avoid leaking the entity for a long-running process.
-    /// It's also given an [`AsyncWindowContext`], which can be used to access the state of the entity across await points.
-    /// The returned future will be polled on the main thread.
-    #[track_caller]
-    #[inline(always)]
-    pub fn spawn_in_with_priority<AsyncFn, R>(
-        &self,
-        priority: Priority,
-        window: &Window,
-        f: AsyncFn,
-    ) -> Task<R>
-    where
-        R: 'static,
-        AsyncFn: AsyncFnOnce(WeakEntity<T>, &mut AsyncWindowContext) -> R + 'static,
-    {
-        let view = self.weak_entity();
-        window.spawn_with_priority(priority, self, async move |cx| f(view, cx).await)
-    }
-
     /// Register a callback to be invoked when the given global state changes.
     pub fn observe_global_in<G: Global>(
         &mut self,
@@ -737,17 +631,6 @@ impl<'a, T: 'static> Context<'a, T> {
                 })
                 .ok();
         });
-    }
-
-    /// Move focus to the current view, assuming it implements [`Focusable`].
-    pub fn focus_self(&mut self, window: &mut Window)
-    where
-        T: Focusable,
-    {
-        let view = self.entity();
-        window.defer(self, move |window, cx| {
-            view.read(cx).focus_handle(cx).focus(window, cx)
-        })
     }
 }
 
@@ -910,24 +793,6 @@ fn invoke_subscriber<T: 'static, Emitter: 'static, Event: 'static>(
     };
     subscriber.update(cx, |subscriber, cx| {
         on_event(subscriber, emitter, event, cx)
-    });
-    true
-}
-
-#[inline(never)]
-fn invoke_observer_in<T: 'static, W: 'static>(
-    observer: &WeakEntity<T>,
-    observed: &WeakEntity<W>,
-    cx: &mut App,
-    on_notify: &mut dyn FnMut(&mut T, Entity<W>, &mut Window, &mut Context<T>),
-) -> bool {
-    let Some((observer, observed)) = observer.upgrade().zip(observed.upgrade()) else {
-        return false;
-    };
-    cx.with_window(observer.entity_id(), |window, cx| {
-        observer.update(cx, |observer, cx| {
-            on_notify(observer, observed, window, cx);
-        });
     });
     true
 }

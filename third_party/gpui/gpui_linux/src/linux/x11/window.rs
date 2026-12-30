@@ -1780,30 +1780,6 @@ impl PlatformWindow for X11Window {
         self.0.state.borrow_mut().confirm_normal_bounds();
     }
 
-    fn inner_window_bounds(&self) -> WindowBounds {
-        let placement = self.window_bounds();
-        if let WindowBounds::Windowed(mut bounds) = placement {
-            let state = self.0.state.borrow();
-            let [left, right, top, bottom] = state.last_insets;
-
-            let [left, right, top, bottom] = [
-                px((left as f32) / state.scale_factor),
-                px((right as f32) / state.scale_factor),
-                px((top as f32) / state.scale_factor),
-                px((bottom as f32) / state.scale_factor),
-            ];
-
-            bounds.origin.x += left;
-            bounds.origin.y += top;
-            bounds.size.width -= left + right;
-            bounds.size.height -= top + bottom;
-
-            WindowBounds::Windowed(bounds)
-        } else {
-            placement
-        }
-    }
-
     fn content_size(&self) -> Size<Pixels> {
         // After the wgpu migration, X11WindowState::content_size() returns logical pixels
         // (bounds.size is already divided by scale_factor in set_bounds), so no further
@@ -1938,14 +1914,6 @@ impl PlatformWindow for X11Window {
             )
             .log_err();
         xcb_flush(&self.0.xcb);
-    }
-
-    fn request_attention(&self) {
-        if self.is_active() {
-            return;
-        }
-
-        set_wm_hints_urgency(&self.0.xcb, self.0.x_window, true);
     }
 
     fn is_active(&self) -> bool {
@@ -2573,11 +2541,6 @@ impl PlatformWindow for X11Window {
         self.0.state.borrow().renderer.as_ref()?.gpu_specs()
     }
 
-    fn play_system_bell(&self) {
-        // Volume 0% means don't increase or decrease from system volume
-        let _ = self.0.xcb.bell(0);
-    }
-
     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
         let activation_handler = TrivialActivationHandler {
             callback: callbacks.activation,
@@ -2597,36 +2560,6 @@ impl PlatformWindow for X11Window {
         let mut state = self.0.state.borrow_mut();
         if let Some(adapter) = state.accesskit_adapter.as_mut() {
             adapter.update_if_active(|| crate::fast::a11y::for_at_spi(tree_update));
-        }
-    }
-
-    fn a11y_update_window_bounds(&self) {
-        let mut state = self.0.state.borrow_mut();
-        let scale = state.scale_factor;
-        let bounds = state.bounds;
-        let [left, right, top, bottom] = state.last_insets;
-
-        let x = f32::from(bounds.origin.x);
-        let y = f32::from(bounds.origin.y);
-        let width = f32::from(bounds.size.width);
-        let height = f32::from(bounds.size.height);
-
-        let outer = accesskit::Rect {
-            x0: (x * scale) as f64,
-            y0: (y * scale) as f64,
-            x1: ((x + width) * scale) as f64,
-            y1: ((y + height) * scale) as f64,
-        };
-
-        let inner = accesskit::Rect {
-            x0: (x * scale) as f64 + left as f64,
-            y0: (y * scale) as f64 + top as f64,
-            x1: ((x + width) * scale) as f64 - right as f64,
-            y1: ((y + height) * scale) as f64 - bottom as f64,
-        };
-
-        if let Some(adapter) = state.accesskit_adapter.as_mut() {
-            adapter.set_root_window_bounds(outer, inner);
         }
     }
 }

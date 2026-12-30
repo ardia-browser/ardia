@@ -311,18 +311,6 @@ impl Transformation {
         self.alpha
     }
 
-    /// Update the scaling factor of this transformation.
-    pub fn with_scaling(mut self, scale: Size<f32>) -> Self {
-        self.scale = scale;
-        self
-    }
-
-    /// Update the translation value of this transformation.
-    pub fn with_translation(mut self, translate: Point<Pixels>) -> Self {
-        self.translate = translate;
-        self
-    }
-
     /// Update the rotation angle of this transformation.
     pub fn with_rotation(mut self, rotate: impl Into<Radians>) -> Self {
         self.rotate = rotate.into();
@@ -448,24 +436,6 @@ impl TimedTransformation {
     /// Set the easing of the scale.
     pub fn with_scale_easing(mut self, easing: Easing) -> Self {
         self.scale_easing = easing;
-        self
-    }
-
-    /// Set the easing of the translation.
-    pub fn with_translation_easing(mut self, easing: Easing) -> Self {
-        self.translation_easing = easing;
-        self
-    }
-
-    /// Set the easing of the rotation.
-    pub fn with_rotation_easing(mut self, easing: Easing) -> Self {
-        self.rotation_easing = easing;
-        self
-    }
-
-    /// Set the easing of the alpha.
-    pub fn with_alpha_easing(mut self, easing: Easing) -> Self {
-        self.alpha_easing = easing;
         self
     }
 

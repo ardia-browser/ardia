@@ -1,8 +1,8 @@
 use objc2_core_foundation::{CFData, CFDictionary, CFRetained, CFString, CFType, kCFBooleanTrue};
 use objc2_security::{
-    SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate, errSecDuplicateItem,
-    errSecItemNotFound, errSecSuccess, errSecUserCanceled, kSecAttrAccount, kSecAttrServer,
-    kSecClass, kSecClassInternetPassword, kSecReturnAttributes, kSecReturnData, kSecValueData,
+    SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate, errSecItemNotFound,
+    errSecSuccess, errSecUserCanceled, kSecAttrAccount, kSecAttrServer, kSecClass,
+    kSecClassInternetPassword, kSecReturnAttributes, kSecReturnData, kSecValueData,
 };
 use std::ptr;
 
@@ -61,21 +61,6 @@ pub fn write_credentials(
         status = add_credentials(&server, &account, &password);
     }
     check_status(operation, status)
-}
-
-/// Atomically adds a Keychain item unless one with this server and account exists.
-///
-/// Returns `false` if the item exists, leaving its secret unchanged. Items for the
-/// same server under a different account are not conflicts.
-pub fn write_credentials_if_not_exists(
-    server: &str,
-    account: &str,
-    password: &[u8],
-) -> Result<bool, KeychainError> {
-    let server = CFString::from_str(server);
-    let account = CFString::from_str(account);
-    let password = CFData::from_bytes(password);
-    create_status(add_credentials(&server, &account, &password))
 }
 
 fn add_credentials(server: &CFString, account: &CFString, password: &CFData) -> i32 {
@@ -188,7 +173,10 @@ fn read_status(status: i32) -> Result<bool, KeychainError> {
     }
 }
 
+#[cfg(test)]
 fn create_status(status: i32) -> Result<bool, KeychainError> {
+    use objc2_security::errSecDuplicateItem;
+
     if status == errSecDuplicateItem {
         Ok(false)
     } else {
@@ -210,7 +198,7 @@ fn check_status(operation: KeychainOperation, status: i32) -> Result<(), Keychai
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2_security::errSecAuthFailed;
+    use objc2_security::{errSecAuthFailed, errSecDuplicateItem};
 
     #[test]
     fn read_distinguishes_absence_and_cancellation_from_errors() {

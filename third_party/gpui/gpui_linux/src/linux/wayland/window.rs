@@ -2951,19 +2951,6 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
-    fn inner_window_bounds(&self) -> WindowBounds {
-        let state = self.borrow();
-        if state.fullscreen {
-            WindowBounds::Fullscreen(state.window_bounds)
-        } else if state.maximized {
-            WindowBounds::Maximized(state.window_bounds)
-        } else {
-            let inset = state.inset();
-            drop(state);
-            WindowBounds::Windowed(self.bounds().inset(inset))
-        }
-    }
-
     fn content_size(&self) -> Size<Pixels> {
         self.borrow().bounds.size
     }
@@ -3112,8 +3099,6 @@ impl PlatformWindow for WaylandWindow {
             &state.surface,
         );
     }
-
-    fn request_attention(&self) {}
 
     fn is_active(&self) -> bool {
         self.borrow().active
@@ -3682,18 +3667,6 @@ impl PlatformWindow for WaylandWindow {
         self.borrow().renderer.as_ref()?.gpu_specs()
     }
 
-    fn play_system_bell(&self) {
-        let state = self.borrow();
-        let surface = if state.surface_state.toplevel().is_some() {
-            Some(&state.surface)
-        } else {
-            None
-        };
-        if let Some(bell) = state.globals.system_bell.as_ref() {
-            bell.ring(surface);
-        }
-    }
-
     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
         let activation_handler = TrivialActivationHandler {
             callback: callbacks.activation,
@@ -3714,10 +3687,6 @@ impl PlatformWindow for WaylandWindow {
         if let Some(adapter) = state.accesskit_adapter.as_mut() {
             adapter.update_if_active(|| crate::fast::a11y::for_at_spi(tree_update));
         }
-    }
-
-    fn a11y_update_window_bounds(&self) {
-        // Wayland doesn't expose window position, so this is a no-op
     }
 }
 

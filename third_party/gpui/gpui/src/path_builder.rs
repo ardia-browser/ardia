@@ -209,23 +209,6 @@ impl PathBuilder {
         );
     }
 
-    /// Equivalent to `arc_to` in relative coordinates.
-    pub fn relative_arc_to(
-        &mut self,
-        radii: Point<Pixels>,
-        x_rotation: Pixels,
-        large_arc: bool,
-        sweep: bool,
-        to: Point<Pixels>,
-    ) {
-        self.raw.relative_arc_to(
-            radii.into(),
-            Angle::degrees(x_rotation.into()),
-            ArcFlags { large_arc, sweep },
-            to.into(),
-        );
-    }
-
     /// Adds a polygon.
     pub fn add_polygon(&mut self, points: &[Point<Pixels>], closed: bool) {
         let points = points.iter().copied().map(|p| p.into()).collect::<Vec<_>>();

@@ -1,12 +1,8 @@
-use anyhow::{Context as _, Result};
-use collections::{HashMap, TypeIdHashMap};
+use anyhow::Result;
+use collections::HashSet;
 pub use gpui_macros::Action;
 pub use no_action::{NoAction, Unbind, is_no_action, is_unbind};
-use serde_json::json;
-use std::{
-    any::{Any, TypeId},
-    fmt::Display,
-};
+use std::any::{Any, TypeId};
 
 /// Defines and registers unit structs that can be used as actions. For more complex data types, derive `Action`.
 ///
@@ -187,79 +183,7 @@ impl dyn Action {
     }
 }
 
-/// Error type for `Keystroke::parse`. This is used instead of `anyhow::Error` so that Zed can use
-/// markdown to display it.
-#[derive(Debug)]
-pub enum ActionBuildError {
-    /// Indicates that an action with this name has not been registered.
-    NotFound {
-        /// Name of the action that was not found.
-        name: Box<str>,
-    },
-    /// Indicates that an error occurred while building the action, typically a JSON deserialization
-    /// error.
-    BuildError {
-        /// Name of the action that was attempting to be built.
-        name: Box<str>,
-        /// Error that occurred while building the action.
-        error: anyhow::Error,
-    },
-}
-
-impl std::error::Error for ActionBuildError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            ActionBuildError::NotFound { .. } => None,
-            ActionBuildError::BuildError { error, .. } => error.source(),
-        }
-    }
-}
-
-impl Display for ActionBuildError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ActionBuildError::NotFound { name } => {
-                write!(f, "Didn't find an action named \"{name}\"")
-            }
-            ActionBuildError::BuildError { name, error } => {
-                write!(f, "Error while building action \"{name}\": {error}")
-            }
-        }
-    }
-}
-
 type ActionBuilder = fn(json: serde_json::Value) -> anyhow::Result<Box<dyn Action>>;
-
-pub(crate) struct ActionRegistry {
-    by_name: HashMap<&'static str, ActionData>,
-    names_by_type_id: TypeIdHashMap<&'static str>,
-    all_names: Vec<&'static str>, // So we can return a static slice.
-    deprecated_aliases: HashMap<&'static str, &'static str>, // deprecated name -> preferred name
-    deprecation_messages: HashMap<&'static str, &'static str>, // action name -> deprecation message
-    documentation: HashMap<&'static str, &'static str>, // action name -> documentation
-}
-
-impl Default for ActionRegistry {
-    fn default() -> Self {
-        let mut this = ActionRegistry {
-            by_name: Default::default(),
-            names_by_type_id: Default::default(),
-            documentation: Default::default(),
-            all_names: Default::default(),
-            deprecated_aliases: Default::default(),
-            deprecation_messages: Default::default(),
-        };
-
-        this.load_actions();
-
-        this
-    }
-}
-
-struct ActionData {
-    pub build: ActionBuilder,
-    pub json_schema: fn(&mut schemars::SchemaGenerator) -> Option<schemars::Schema>,
-}
 
 /// This type must be public so that our macros can build it in other crates.
 /// But this is an implementation detail and should not be used directly.
@@ -281,143 +205,26 @@ pub struct MacroActionData {
 
 inventory::collect!(MacroActionBuilder);
 
-impl ActionRegistry {
-    /// Load all registered actions into the registry.
-    pub(crate) fn load_actions(&mut self) {
-        for builder in inventory::iter::<MacroActionBuilder> {
-            let action = builder.0();
-            self.insert_action(action);
-        }
-    }
-
-    fn insert_action(&mut self, action: MacroActionData) {
+pub(crate) fn assert_unique_action_names() {
+    let mut names = HashSet::default();
+    for builder in inventory::iter::<MacroActionBuilder> {
+        let action = builder.0();
         let name = action.name;
-        if self.by_name.contains_key(name) {
+        if !names.insert(name) {
             panic!(
                 "Action with name `{name}` already registered \
                 (might be registered in `#[action(deprecated_aliases = [...])]`."
             );
         }
-        self.by_name.insert(
-            name,
-            ActionData {
-                build: action.build,
-                json_schema: action.json_schema,
-            },
-        );
         for &alias in action.deprecated_aliases {
-            if self.by_name.contains_key(alias) {
+            if !names.insert(alias) {
                 panic!(
                     "Action with name `{alias}` already registered. \
                     `{alias}` is specified in `#[action(deprecated_aliases = [...])]` for action `{name}`."
                 );
             }
-            self.by_name.insert(
-                alias,
-                ActionData {
-                    build: action.build,
-                    json_schema: action.json_schema,
-                },
-            );
-            self.deprecated_aliases.insert(alias, name);
-            self.all_names.push(alias);
-        }
-        self.names_by_type_id.insert(action.type_id, name);
-        self.all_names.push(name);
-        if let Some(deprecation_msg) = action.deprecation_message {
-            self.deprecation_messages.insert(name, deprecation_msg);
-        }
-        if let Some(documentation) = action.documentation {
-            self.documentation.insert(name, documentation);
         }
     }
-
-    /// Construct an action based on its name and optional JSON parameters sourced from the keymap.
-    pub fn build_action_type(&self, type_id: &TypeId) -> Result<Box<dyn Action>> {
-        let name = self
-            .names_by_type_id
-            .get(type_id)
-            .with_context(|| format!("no action type registered for {type_id:?}"))?;
-
-        Ok(self.build_action(name, None)?)
-    }
-
-    #[cfg(feature = "profiler")]
-    pub(crate) fn try_resolve_action(&self, type_id: &TypeId) -> Option<&'static str> {
-        self.names_by_type_id.get(type_id).copied()
-    }
-
-    /// Construct an action based on its name and optional JSON parameters sourced from the keymap.
-    pub fn build_action(
-        &self,
-        name: &str,
-        params: Option<serde_json::Value>,
-    ) -> std::result::Result<Box<dyn Action>, ActionBuildError> {
-        let build_action = self
-            .by_name
-            .get(name)
-            .ok_or_else(|| ActionBuildError::NotFound { name: name.into() })?
-            .build;
-        (build_action)(params.unwrap_or_else(|| json!({}))).map_err(|e| {
-            ActionBuildError::BuildError {
-                name: name.into(),
-                error: e,
-            }
-        })
-    }
-
-    pub fn all_action_names(&self) -> &[&'static str] {
-        self.all_names.as_slice()
-    }
-
-    pub fn action_schemas(
-        &self,
-        generator: &mut schemars::SchemaGenerator,
-    ) -> Vec<(&'static str, Option<schemars::Schema>)> {
-        // Use the order from all_names so that the resulting schema has sensible order.
-        self.all_names
-            .iter()
-            .map(|name| {
-                let action_data = self
-                    .by_name
-                    .get(name)
-                    .expect("All actions in all_names should be registered");
-                (*name, (action_data.json_schema)(generator))
-            })
-            .collect::<Vec<_>>()
-    }
-
-    pub fn action_schema_by_name(
-        &self,
-        name: &str,
-        generator: &mut schemars::SchemaGenerator,
-    ) -> Option<Option<schemars::Schema>> {
-        self.by_name
-            .get(name)
-            .map(|action_data| (action_data.json_schema)(generator))
-    }
-
-    pub fn deprecated_aliases(&self) -> &HashMap<&'static str, &'static str> {
-        &self.deprecated_aliases
-    }
-
-    pub fn deprecation_messages(&self) -> &HashMap<&'static str, &'static str> {
-        &self.deprecation_messages
-    }
-
-    pub fn documentation(&self) -> &HashMap<&'static str, &'static str> {
-        &self.documentation
-    }
-}
-
-/// Generate a list of all the registered actions.
-/// Useful for transforming the list of available actions into a
-/// format suited for static analysis such as in validating keymaps, or
-/// generating documentation.
-pub fn generate_list_of_all_registered_actions() -> impl Iterator<Item = MacroActionData> {
-    inventory::iter::<MacroActionBuilder>
-        .into_iter()
-        .map(|builder| builder.0())
 }
 
 mod no_action {

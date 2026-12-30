@@ -11,7 +11,7 @@ doctest = false
 
 [features]
 default = []
-bench-support = ["gpui/bench-support"]
+bench-support = ["test-support"]
 test-support = ["gpui/test-support"]
 runtime_shaders = []
 font-kit = ["dep:font-kit", "dep:core-graphics", "dep:core-text", "dep:objc2-core-text", "dep:pathfinder_geometry"]

@@ -18,10 +18,7 @@ pub use fast::wgpu_context::wgpu_context;
 pub use wgpu;
 pub use wgpu_atlas::*;
 pub use wgpu_context::*;
-#[cfg(all(
-    not(target_family = "wasm"),
-    any(test, feature = "bench-support", feature = "test-support")
-))]
+#[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
 pub use wgpu_renderer::WgpuHeadlessRenderer;
 pub use wgpu_renderer::{
     AcquiredFrame, GpuContext, NativeViewHoles, WgpuRenderer, WgpuSurfaceConfig,

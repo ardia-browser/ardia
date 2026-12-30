@@ -858,9 +858,6 @@ pub(crate) fn start_window_move(
 ) {
     let window = {
         let state = state.lock();
-        if state.simple_fullscreen_state.is_some() {
-            return;
-        }
         state.native_window
     };
     clear_pointer_capture(state);

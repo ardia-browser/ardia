@@ -1,8 +1,8 @@
 use collections::FxHashMap;
 use gpui::{
-    Bounds, DevicePixels, Font, FontFeatures, FontId, FontMetrics, FontRun, FontStyle, FontWeight,
-    GlyphId, Hsla, LineLayout, MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams,
-    Result, SharedString, Size, TextRenderingMode,
+    Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, FontStyle, FontWeight, GlyphId, Hsla,
+    LineLayout, MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams, Result,
+    SharedString, Size, TextRenderingMode,
 };
 use parking_lot::RwLock;
 use std::{borrow::Cow, sync::Arc};
@@ -20,18 +20,6 @@ impl MacTextSystem {
             inner: gpui_apple::AppleTextSystem::new(),
             medium_weights: RwLock::default(),
         }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn prewarm_system_font(&self) {
-        let default_font = Font {
-            family: SharedString::new_static(".SystemUIFont"),
-            features: FontFeatures::default(),
-            fallbacks: None,
-            weight: FontWeight::NORMAL,
-            style: FontStyle::Normal,
-        };
-        let _ = self.inner.font_id(&default_font);
     }
 
     fn medium_weight(&self, font: &Font) -> Option<FontWeight> {

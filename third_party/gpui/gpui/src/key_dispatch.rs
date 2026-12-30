@@ -50,8 +50,8 @@
 //!  KeyBinding::new("cmd-k left", pane::SplitLeft, Some("Pane"))
 
 use crate::{
-    Action, ActionRegistry, App, DispatchPhase, EntityId, FocusId, KeyBinding, KeyContext, Keymap,
-    Keystroke, ModifiersChangedEvent, Window,
+    Action, App, DispatchPhase, EntityId, FocusId, KeyBinding, KeyContext, Keymap, Keystroke,
+    ModifiersChangedEvent, Window,
 };
 use collections::FxHashMap;
 use smallvec::SmallVec;
@@ -75,7 +75,6 @@ pub(crate) struct DispatchTree {
     pub(crate) focusable_node_ids: FxHashMap<FocusId, DispatchNodeId>,
     pub(crate) view_node_ids: FxHashMap<EntityId, SmallVec<[DispatchNodeId; 1]>>,
     keymap: Rc<RefCell<Keymap>>,
-    action_registry: Rc<ActionRegistry>,
     listener_log: Vec<(DispatchNodeId, ListenerKind)>,
 }
 
@@ -154,7 +153,7 @@ pub(crate) struct DispatchActionListener {
 }
 
 impl DispatchTree {
-    pub fn new(keymap: Rc<RefCell<Keymap>>, action_registry: Rc<ActionRegistry>) -> Self {
+    pub fn new(keymap: Rc<RefCell<Keymap>>) -> Self {
         Self {
             node_stack: Vec::new(),
             context_stack: Vec::new(),
@@ -163,7 +162,6 @@ impl DispatchTree {
             focusable_node_ids: FxHashMap::default(),
             view_node_ids: FxHashMap::default(),
             keymap,
-            action_registry,
             listener_log: Vec::new(),
         }
     }
@@ -406,25 +404,6 @@ impl DispatchTree {
         false
     }
 
-    pub fn available_actions(&self, target: DispatchNodeId) -> Vec<Box<dyn Action>> {
-        let mut actions = Vec::<Box<dyn Action>>::new();
-        for node_id in self.dispatch_path(target) {
-            let node = &self.nodes[node_id.0];
-            for DispatchActionListener { action_type, .. } in &node.action_listeners {
-                if let Err(ix) = actions.binary_search_by_key(action_type, |a| a.as_any().type_id())
-                {
-                    // Intentionally silence these errors without logging.
-                    // If an action cannot be built by default, it's not available.
-                    let action = self.action_registry.build_action_type(action_type).ok();
-                    if let Some(action) = action {
-                        actions.insert(ix, action);
-                    }
-                }
-            }
-        }
-        actions
-    }
-
     pub fn is_action_available(&self, action: &dyn Action, target: DispatchNodeId) -> bool {
         for node_id in self.dispatch_path(target) {
             let node = &self.nodes[node_id.0];
@@ -626,10 +605,6 @@ impl DispatchTree {
         focus_path
     }
 
-    pub fn contains_view(&self, view_id: EntityId) -> bool {
-        self.view_node_ids.contains_key(&view_id)
-    }
-
     pub fn view_path_reversed(&self, view_id: EntityId) -> impl Iterator<Item = EntityId> + '_ {
         self.view_node_ids
             .get(&view_id)
@@ -694,22 +669,17 @@ mod tests {
     };
 
     use crate::{
-        Action, ActionRegistry, App, Bounds, Context, DispatchEventResult, DispatchPhase,
-        DispatchTree, Entity, FocusHandle, InputHandler, InputPreference, IntoElement, KeyBinding,
-        KeyContext, KeyDownEvent, Keymap, Modifiers, Pixels, PlatformInput, PlatformWindow, Point,
-        Render, Subscription, TestAppContext, UTF16Selection, Unbind, VisualContext,
-        VisualTestContext, Window,
+        Action, App, Bounds, Context, DispatchEventResult, DispatchPhase, DispatchTree, Entity,
+        FocusHandle, InputHandler, InputPreference, IntoElement, KeyBinding, KeyContext,
+        KeyDownEvent, Keymap, Modifiers, Pixels, PlatformInput, PlatformWindow, Point, Render,
+        Subscription, TestAppContext, UTF16Selection, Unbind, VisualContext, VisualTestContext,
+        Window,
     };
 
     actions!(dispatch_test, [TestAction, SecondaryTestAction]);
 
     fn test_dispatch_tree(bindings: Vec<KeyBinding>) -> DispatchTree {
-        let registry = ActionRegistry::default();
-
-        DispatchTree::new(
-            Rc::new(RefCell::new(Keymap::new(bindings))),
-            Rc::new(registry),
-        )
+        DispatchTree::new(Rc::new(RefCell::new(Keymap::new(bindings))))
     }
 
     struct PendingInputTestView {

@@ -8,7 +8,7 @@ use std::{
 use parking_lot::{Condvar, Mutex};
 
 use crate::{
-    PlatformDispatcher, Priority, RunnableVariant, profiler,
+    PlatformDispatcher, Priority, RunnableVariant,
     queue::{PriorityQueueReceiver, PriorityQueueSender},
 };
 
@@ -137,11 +137,7 @@ impl ThreadedDispatcher {
                 .spawn(move || {
                     while let Ok(runnable) = receiver.pop() {
                         let _decrement = idle.decrement_on_drop();
-                        let location = runnable.metadata().location;
-                        let spawned = runnable.metadata().spawned;
-                        profiler::update_running_task(spawned, location);
                         runnable.run();
-                        profiler::save_task_timing();
                     }
                 })
                 .expect("failed to spawn threaded dispatcher worker");
@@ -185,11 +181,7 @@ impl ThreadedDispatcher {
 
                         {
                             let _decrement = idle.decrement_on_drop();
-                            let location = entry.runnable.metadata().location;
-                            let spawned = entry.runnable.metadata().spawned;
-                            profiler::update_running_task(spawned, location);
                             entry.runnable.run();
-                            profiler::save_task_timing();
                         }
 
                         state = timers.state.lock();
@@ -289,11 +281,7 @@ impl ThreadedDispatcher {
         let runnable = self.main_receiver.lock().try_pop();
         match runnable {
             Ok(Some(runnable)) => {
-                let location = runnable.metadata().location;
-                let spawned = runnable.metadata().spawned;
-                profiler::update_running_task(spawned, location);
                 runnable.run();
-                profiler::save_task_timing();
                 true
             }
             Ok(None) | Err(_) => false,
@@ -331,7 +319,7 @@ impl ThreadedDispatcher {
         ran_any
     }
 
-    #[cfg(any(test, feature = "bench-support"))]
+    #[cfg(test)]
     pub(crate) fn run_until_with_frames<R>(
         &self,
         mut ready: impl FnMut() -> Option<R>,
@@ -397,7 +385,7 @@ impl ThreadedDispatcher {
     /// Whether no main-thread work is queued, no background or timer
     /// runnables are queued or running, and no armed timer is due. Timers
     /// that aren't due yet are ignored, as in [`Self::run_until_idle`].
-    #[cfg(any(test, feature = "bench-support"))]
+    #[cfg(test)]
     pub(crate) fn is_idle(&self) -> bool {
         !self.main_queue_has_work() && !self.has_due_timer() && *self.idle.inflight.lock() == 0
     }
@@ -422,11 +410,7 @@ impl ThreadedDispatcher {
             let runnable = self.main_receiver.lock().try_pop();
             match runnable {
                 Ok(Some(runnable)) => {
-                    let location = runnable.metadata().location;
-                    let spawned = runnable.metadata().spawned;
-                    profiler::update_running_task(spawned, location);
                     runnable.run();
-                    profiler::save_task_timing();
                     ran_any = true;
                 }
                 Ok(None) | Err(_) => return ran_any,
@@ -479,10 +463,6 @@ impl PlatformDispatcher for ThreadedDispatcher {
             .name("ThreadedDispatcherRealtime".to_owned())
             .spawn(f)
             .expect("failed to spawn threaded dispatcher realtime thread");
-    }
-
-    fn as_threaded(&self) -> Option<&ThreadedDispatcher> {
-        Some(self)
     }
 }
 

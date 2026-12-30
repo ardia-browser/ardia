@@ -146,20 +146,6 @@ impl Keymap {
         })
     }
 
-    /// Returns all bindings that might match the input without checking context. The bindings
-    /// returned in precedence order (reverse of the order they were added to the keymap).
-    pub fn all_bindings_for_input(&self, input: &[Keystroke]) -> Vec<KeyBinding> {
-        self.bindings()
-            .rev()
-            .filter(|binding| {
-                binding
-                    .match_keystrokes(input)
-                    .is_some_and(|pending| !pending)
-            })
-            .cloned()
-            .collect()
-    }
-
     /// Returns a list of bindings that match the given input, and a boolean indicating whether or
     /// not more bindings might match if the input was longer. Bindings are returned in precedence
     /// order (higher precedence first, reverse of the order they were added to the keymap).

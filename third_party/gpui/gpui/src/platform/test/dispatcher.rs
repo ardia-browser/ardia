@@ -1,13 +1,7 @@
 use crate::{PlatformDispatcher, Priority, RunnableVariant};
 use scheduler::Instant;
-use scheduler::{Clock, Scheduler, SessionId, TestScheduler, TestSchedulerConfig, Yield};
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
-};
+use scheduler::{Clock, Scheduler, SessionId, TestScheduler, TestSchedulerConfig};
+use std::{sync::Arc, time::Duration};
 
 /// TestDispatcher provides deterministic async execution for tests.
 ///
@@ -17,7 +11,6 @@ use std::{
 pub struct TestDispatcher {
     session_id: SessionId,
     scheduler: Arc<TestScheduler>,
-    num_cpus_override: Arc<AtomicUsize>,
 }
 
 impl TestDispatcher {
@@ -37,7 +30,6 @@ impl TestDispatcher {
         TestDispatcher {
             session_id: scheduler.allocate_session_id(),
             scheduler,
-            num_cpus_override: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -61,10 +53,6 @@ impl TestDispatcher {
         self.scheduler.advance_clock_to_next_timer()
     }
 
-    pub fn simulate_random_delay(&self) -> Yield {
-        self.scheduler.yield_random()
-    }
-
     pub fn tick(&self, background_only: bool) -> bool {
         if background_only {
             self.scheduler.tick_background_only()
@@ -84,20 +72,6 @@ impl TestDispatcher {
     pub fn forbid_parking(&self) {
         self.scheduler.forbid_parking();
     }
-
-    /// Override the value returned by `BackgroundExecutor::num_cpus()` in tests.
-    /// A value of 0 means no override (the default of 4 is used).
-    pub fn set_num_cpus(&self, count: usize) {
-        self.num_cpus_override.store(count, Ordering::SeqCst);
-    }
-
-    /// Returns the overridden CPU count, or `None` if no override is set.
-    pub fn num_cpus_override(&self) -> Option<usize> {
-        match self.num_cpus_override.load(Ordering::SeqCst) {
-            0 => None,
-            n => Some(n),
-        }
-    }
 }
 
 impl Clone for TestDispatcher {
@@ -106,7 +80,6 @@ impl Clone for TestDispatcher {
         Self {
             session_id,
             scheduler: self.scheduler.clone(),
-            num_cpus_override: self.num_cpus_override.clone(),
         }
     }
 }

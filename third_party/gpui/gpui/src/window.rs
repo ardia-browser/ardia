@@ -1,9 +1,5 @@
-#[cfg(feature = "profiler")]
-use crate::DebugFrameOverlayMode;
 #[cfg(any(feature = "inspector", debug_assertions))]
 use crate::Inspector;
-#[cfg(feature = "profiler")]
-use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
@@ -115,19 +111,12 @@ use self::a11y::A11y;
 use self::a11y::ROOT_NODE_ID;
 use crate::util::{
     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
-    round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
+    round_stroke_to_device_pixel, round_to_device_pixel,
 };
 pub use prompts::*;
 
 /// Default window size used when no explicit size is provided.
 pub const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1536.), px(1095.));
-
-/// A 6:5 aspect ratio minimum window size to be used for functional,
-/// additional-to-main-Zed windows, like the settings and rules library windows.
-pub const DEFAULT_ADDITIONAL_WINDOW_SIZE: Size<Pixels> = Size {
-    width: Pixels(900.),
-    height: Pixels(750.),
-};
 
 /// Represents the two different phases when dispatching events.
 #[derive(Default, Copy, Clone, Debug, Eq, PartialEq)]
@@ -161,8 +150,6 @@ impl DispatchPhase {
 }
 
 pub(crate) struct WindowInvalidatorInner {
-    #[cfg(feature = "profiler")]
-    pub window_id: WindowId,
     pub dirty: bool,
     pub draw_phase: DrawPhase,
     pub dirty_views: FxHashSet<EntityId>,
@@ -170,21 +157,7 @@ pub(crate) struct WindowInvalidatorInner {
     pub next_frame_requests: usize,
     dispatch_input: Option<(&'static str, Instant)>,
     frame_input: Option<(&'static str, Instant)>,
-    #[cfg(feature = "profiler")]
-    pub frame_dirty: FrameDirtyAccumulator,
     pub platform_waker: Option<Rc<dyn Fn()>>,
-}
-
-/// Per-frame invalidation bookkeeping, drained at draw time and emitted to the
-/// frame profiler. Tracks when the current frame first became dirty and how
-/// many invalidations were coalesced into it, whenever the profiler is
-/// compiled in. Retention of the resulting per-frame records is what
-/// `profiler::trace_enabled()` controls, not this measurement.
-#[cfg(feature = "profiler")]
-#[derive(Default)]
-pub(crate) struct FrameDirtyAccumulator {
-    dirty_at: Option<Instant>,
-    invalidations: u64,
 }
 
 impl WindowInvalidatorInner {
@@ -204,8 +177,6 @@ impl WindowInvalidator {
     pub fn new(#[allow(unused_variables)] window_id: WindowId) -> Self {
         WindowInvalidator {
             inner: Rc::new(RefCell::new(WindowInvalidatorInner {
-                #[cfg(feature = "profiler")]
-                window_id,
                 dirty: true,
                 draw_phase: DrawPhase::None,
                 dirty_views: FxHashSet::default(),
@@ -213,8 +184,6 @@ impl WindowInvalidator {
                 next_frame_requests: 0,
                 dispatch_input: None,
                 frame_input: None,
-                #[cfg(feature = "profiler")]
-                frame_dirty: FrameDirtyAccumulator::default(),
                 platform_waker: None,
             })),
         }
@@ -226,18 +195,10 @@ impl WindowInvalidator {
         inner.attribute_frame_input();
         inner.dirty_views.insert(entity);
         if inner.draw_phase == DrawPhase::None {
-            #[cfg(feature = "profiler")]
-            let dirty_at = Self::record_frame_dirty(&mut inner);
             let became_dirty = !inner.dirty;
             inner.dirty = true;
             let waker = became_dirty.then(|| inner.platform_waker.clone()).flatten();
-            #[cfg(feature = "profiler")]
-            let window_id = inner.window_id;
             drop(inner);
-            #[cfg(feature = "profiler")]
-            if became_dirty {
-                profiler::journal::record_frame_pending(window_id, dirty_at);
-            }
             cx.push_effect(Effect::Notify { emitter: entity });
             if let Some(waker) = waker {
                 waker();
@@ -260,16 +221,8 @@ impl WindowInvalidator {
             inner.update_count += 1;
             inner.attribute_frame_input();
         }
-        #[cfg(feature = "profiler")]
-        let dirty_at = dirty.then(|| Self::record_frame_dirty(&mut inner));
         let waker = became_dirty.then(|| inner.platform_waker.clone()).flatten();
-        #[cfg(feature = "profiler")]
-        let window_id = inner.window_id;
         drop(inner);
-        #[cfg(feature = "profiler")]
-        if became_dirty && let Some(dirty_at) = dirty_at {
-            profiler::journal::record_frame_pending(window_id, dirty_at);
-        }
         if let Some(waker) = waker {
             waker();
         }
@@ -332,18 +285,6 @@ impl WindowInvalidator {
         Some(gpui_util::defer(move || {
             inner.borrow_mut().dispatch_input = previous
         }))
-    }
-
-    #[cfg(feature = "profiler")]
-    fn record_frame_dirty(inner: &mut WindowInvalidatorInner) -> Instant {
-        let dirty_at = *inner.frame_dirty.dirty_at.get_or_insert_with(Instant::now);
-        inner.frame_dirty.invalidations += 1;
-        dirty_at
-    }
-
-    #[cfg(feature = "profiler")]
-    fn take_frame_dirty(&self) -> FrameDirtyAccumulator {
-        mem::take(&mut self.inner.borrow_mut().frame_dirty)
     }
 
     pub fn take_views(&self) -> FxHashSet<EntityId> {
@@ -836,15 +777,6 @@ impl<V: Focusable> Focusable for Entity<V> {
         self.read(cx).focus_handle(cx)
     }
 }
-
-/// ManagedView is a view (like a Modal, Popover, Menu, etc.)
-/// where the lifecycle of the view is handled by another view.
-pub trait ManagedView: Focusable + EventEmitter<DismissEvent> + Render {}
-
-impl<M: Focusable + EventEmitter<DismissEvent> + Render> ManagedView for M {}
-
-/// Emitted by implementers of [`ManagedView`] to indicate the view should be dismissed, such as when a view is presented as a modal.
-pub struct DismissEvent;
 
 type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
 
@@ -2097,7 +2029,7 @@ impl Frame {
         self.hit_test_slow(position)
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+    #[cfg(test)]
     #[inline]
     pub(crate) fn hit_test_count(&self, position: Point<Pixels>) -> usize {
         let px = position.x.0;
@@ -2724,8 +2656,6 @@ pub struct Window {
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
-    #[cfg(feature = "profiler")]
-    pub(crate) window_profiler: profiler::WindowProfiler,
     pub(crate) last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
@@ -2755,8 +2685,6 @@ pub struct Window {
     pub(crate) captured_hitbox: Option<HitboxId>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector: Option<Entity<Inspector>>,
-    #[cfg(feature = "profiler")]
-    debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
     pub(crate) a11y: A11y,
     clean_frame: Option<CleanFrameSnapshot>,
 }
@@ -3303,8 +3231,6 @@ impl Window {
         let invalidator = WindowInvalidator::new(handle.window_id());
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let visibility = platform_window.visibility();
-        #[cfg(feature = "profiler")]
-        profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
@@ -3477,18 +3403,6 @@ impl Window {
             let mut deferred_force_render = false;
             let mut frame_pacer = FramePacer::default();
             move |request_frame_options| {
-                #[cfg(feature = "profiler")]
-                let (_foreground_turn, window_id) = {
-                    let foreground_turn = profiler::journal::foreground_turn();
-                    let window_id = handle.window_id();
-                    profiler::journal::record_platform_signal(profiler::journal::PlatformSignal {
-                        window_id,
-                        signal_at: request_frame_options.signal_at,
-                        handled_at: Instant::now(),
-                        source: request_frame_options.signal_source,
-                    });
-                    (foreground_turn, window_id)
-                };
                 // This must be checked before accessing App: if this request
                 // arrived re-entrantly while a draw is on this thread's stack
                 // (e.g. via a nested message pump in the Windows window
@@ -3507,8 +3421,6 @@ impl Window {
                 if crate::fast::misc::reentrant_window::defer_frame_request(handle, &cx) {
                     log::debug!("deferring re-entrant window draw request");
                     deferred_force_render |= request_frame_options.force_render;
-                    #[cfg(feature = "profiler")]
-                    profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
                     return;
                 }
                 // Take the deferred flag first: `||` short-circuits, and leaving
@@ -3573,12 +3485,6 @@ impl Window {
                         .update(&mut cx, |_, window, _| {
                             // Animation limits only apply without other demand,
                             // so no input or invalidation waits on them.
-                            #[cfg(feature = "profiler")]
-                            if animation_frame_interval.is_none()
-                                || animation_frame_interval != min_frame_interval
-                            {
-                                window.window_profiler.record_frame_throttled();
-                            }
                             window.platform_window.schedule_frame();
                         })
                         .with_context(|| {
@@ -3591,28 +3497,6 @@ impl Window {
                     // The demand is still unserved; platforms that stop
                     // requesting frames for idle windows need a wakeup to retry.
                     invalidator.wake_platform();
-                    #[cfg(feature = "profiler")]
-                    profiler::journal::record_frame_skipped(
-                        window_id,
-                        Instant::now(),
-                        if animation_frame_interval.is_some()
-                            && animation_frame_interval == min_frame_interval
-                        {
-                            profiler::journal::FrameSkipReason::AnimationFrameRateLimit
-                        } else if inactive_without_high_rate_input
-                            && !interactive_motion
-                            && inactive_frame_interval == min_frame_interval
-                        {
-                            profiler::journal::FrameSkipReason::InactiveFrameRateLimit
-                        } else if power_mode == crate::PowerMode::LowPower
-                            && !interactive_motion
-                            && low_power_frame_interval == min_frame_interval
-                        {
-                            profiler::journal::FrameSkipReason::LowPowerFrameRateLimit
-                        } else {
-                            profiler::journal::FrameSkipReason::ThermalFrameRateLimit
-                        },
-                    );
                     return;
                 }
 
@@ -3664,10 +3548,6 @@ impl Window {
                     measure("frame duration", || {
                         handle
                             .update(&mut cx, |_, window, cx| {
-                                #[cfg(feature = "profiler")]
-                                window
-                                    .window_profiler
-                                    .record_frame_signal(request_frame_options.signal_at);
                                 if force_render {
                                     // Bypass cached view reuse so we don't replay stale
                                     // atlas tile references after a GPU device recovery.
@@ -3735,14 +3615,6 @@ impl Window {
                     || needs_present.get()
                 {
                     invalidator.wake_platform();
-                }
-                #[cfg(feature = "profiler")]
-                if !should_draw {
-                    profiler::journal::record_frame_skipped(
-                        window_id,
-                        Instant::now(),
-                        profiler::journal::FrameSkipReason::NoRenderNeeded,
-                    );
                 }
             }
         }));
@@ -4085,8 +3957,8 @@ impl Window {
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
-            rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
-            next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+            rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone())),
+            next_frame: Frame::new(DispatchTree::new(cx.keymap.clone())),
             sliding_layers: FxHashMap::default(),
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
@@ -4139,8 +4011,6 @@ impl Window {
             present_hold: Default::default(),
             scene_animation_interval,
             input_rate_tracker,
-            #[cfg(feature = "profiler")]
-            window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
@@ -4171,8 +4041,6 @@ impl Window {
             captured_hitbox: None,
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
-            #[cfg(feature = "profiler")]
-            debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay::new(),
             a11y: A11y::new(
                 a11y_active_flag,
                 accessibility_force_disabled,
@@ -4239,15 +4107,9 @@ impl Window {
         if self.visibility != visibility {
             self.visibility = visibility;
             self.presentation_retry = None;
-            #[cfg(feature = "profiler")]
-            profiler::journal::record_window_visibility(self.handle.window_id(), visibility);
             self.visibility_observers
                 .clone()
                 .retain(|callback| callback(visibility, self, cx));
-        }
-        #[cfg(feature = "profiler")]
-        if self.invalidator.is_dirty() || self.needs_present.get() {
-            profiler::journal::record_frame_pending(self.handle.window_id(), Instant::now());
         }
     }
 
@@ -4347,8 +4209,7 @@ impl Window {
     /// draw (scene animations) aren't reported, and a draw replaced by another
     /// before it was presented is never reported.
     ///
-    /// Available without the `profiler` feature. While no callback is
-    /// registered, draws take no timestamps for it.
+    /// While no callback is registered, draws take no timestamps for it.
     pub fn on_frame_presented(
         &self,
         mut callback: impl FnMut(&WindowFrameTiming, &mut Window, &mut App) + 'static,
@@ -4416,7 +4277,7 @@ impl Window {
     }
 
     fn measures_frames(&self) -> bool {
-        cfg!(feature = "profiler") || !self.frame_presented_observers.is_empty()
+        !self.frame_presented_observers.is_empty()
     }
 
     fn report_frame_attempt(
@@ -4777,23 +4638,6 @@ impl Window {
 
     pub(crate) fn display_id(&self) -> Option<DisplayId> {
         self.display_id
-    }
-
-    /// Return the `WindowBounds` excluding insets (Wayland and X11)
-    pub fn inner_window_bounds(&self) -> WindowBounds {
-        self.platform_window.inner_window_bounds()
-    }
-
-    /// Encode the window's native restorable state into an opaque blob.
-    /// Returns `None` on platforms without native state restoration or if encoding fails.
-    pub fn native_window_state(&self) -> Option<Vec<u8>> {
-        self.platform_window.native_window_state()
-    }
-
-    /// Restore the window's native state from a blob previously produced
-    /// by [`Window::native_window_state`]. A no-op on platforms without native state restoration.
-    pub fn restore_native_window_state(&self, state: &[u8]) {
-        self.platform_window.restore_native_window_state(state);
     }
 
     /// Dispatch the given action on the currently focused element.
@@ -5348,15 +5192,9 @@ impl Window {
 
     /// Borrows the most recently rendered frame's scene, so benchmarks can validate their
     /// output and report batch counts without cloning it.
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn rendered_scene(&self) -> &Scene {
         &self.rendered_frame.scene
-    }
-
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-    #[allow(missing_docs)]
-    pub fn hit_test_point(&self, position: Point<Pixels>) -> usize {
-        self.rendered_frame.hit_test_count(position)
     }
 
     #[allow(missing_docs)]
@@ -5402,13 +5240,6 @@ impl Window {
 
     pub fn is_kept_on_top(&self) -> bool {
         self.platform_window.is_kept_on_top()
-    }
-
-    /// Returns whether the window is currently in simple (borderless) fullscreen,
-    /// where it covers the entire screen including the menu bar and notch area.
-    /// Always `false` on platforms other than macOS.
-    pub fn is_simple_fullscreen(&self) -> bool {
-        self.platform_window.is_simple_fullscreen()
     }
 
     pub(crate) fn appearance_changed(&mut self, cx: &mut App) {
@@ -5648,18 +5479,8 @@ impl Window {
     }
 
     #[allow(missing_docs)]
-    pub fn set_traffic_light_alpha(&self, alpha: f32) {
-        self.platform_window.set_traffic_light_alpha(alpha);
-    }
-
-    #[allow(missing_docs)]
     pub fn set_deep_color(&self, deep_color: bool) {
         self.platform_window.set_deep_color(deep_color);
-    }
-
-    /// Mark the window as dirty at the platform level.
-    pub fn set_window_edited(&mut self, edited: bool) {
-        self.platform_window.set_edited(edited);
     }
 
     /// Set the path of the file this window represents.
@@ -5776,19 +5597,6 @@ impl Window {
     #[inline]
     pub fn pixel_snap(&self, value: Pixels) -> Pixels {
         px(round_to_device_pixel(value.0, self.scale_factor()) / self.scale_factor())
-    }
-
-    /// f64 variant of [`Self::pixel_snap`].
-    #[inline]
-    pub fn pixel_snap_f64(&self, value: f64) -> f64 {
-        let scale_factor = f64::from(self.scale_factor());
-        round_half_toward_zero_f64(value * scale_factor) / scale_factor
-    }
-
-    /// Snaps a bounds' origin and size to the nearest device pixel.
-    #[inline]
-    pub fn pixel_snap_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-        bounds.map(|c| self.pixel_snap(c))
     }
 
     /// Snaps a point's coordinates to the nearest device pixel.
@@ -6085,11 +5893,6 @@ impl Window {
         self.long_press_capture = Some(entity.entity_id());
     }
 
-    /// Returns whether the given entity has captured the current long press.
-    pub fn has_long_press_capture<T: 'static>(&self, entity: &Entity<T>) -> bool {
-        self.long_press_capture == Some(entity.entity_id())
-    }
-
     /// The current state of the keyboard's modifiers
     pub fn modifiers(&self) -> Modifiers {
         crate::fast::dependencies::read_keys(self);
@@ -6146,13 +5949,6 @@ impl Window {
         let draw_start = self.measures_frames().then(Instant::now);
         self.draw_phases = None;
         cx.note_dropped_images();
-        // Drain every draw in profiler builds so a previous frame's
-        // first-invalidation timestamp can't be attributed to this one.
-        #[cfg(feature = "profiler")]
-        let frame_dirty = self.invalidator.take_frame_dirty();
-        #[cfg(feature = "profiler")]
-        self.window_profiler.begin_draw();
-
         if self.platform_window.prepare_frame() {
             self.refresh();
         }
@@ -6161,22 +5957,12 @@ impl Window {
             self.rendered_frame.invalidate_hit_index();
             self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame);
             self.reset_cursor_style(cx);
-            self.finish_draw(
-                cx,
-                draw_start,
-                #[cfg(feature = "profiler")]
-                frame_dirty,
-            );
+            self.finish_draw(cx, draw_start);
             return None;
         }
         if !cx.mode.skip_drawing() && self.try_reuse_clean_frame(cx) {
             self.reset_cursor_style(cx);
-            self.finish_draw(
-                cx,
-                draw_start,
-                #[cfg(feature = "profiler")]
-                frame_dirty,
-            );
+            self.finish_draw(cx, draw_start);
             return None;
         }
         self.clean_frame = None;
@@ -6214,16 +6000,6 @@ impl Window {
                 .unwrap()
                 .clear_if_scale_factor_changed(self.scale_factor);
             self.draw_roots(cx);
-            #[cfg(feature = "profiler")]
-            {
-                let viewport_size = self.viewport_size;
-                let scale_factor = self.scale_factor();
-                self.debug_frame_overlay.paint(
-                    &mut self.next_frame.scene,
-                    viewport_size,
-                    scale_factor,
-                );
-            }
         }
         self.dirty_views.clear();
         self.next_frame.window_active = self.active.get();
@@ -6328,12 +6104,7 @@ impl Window {
             self.request_redraw();
         }
         self.record_clean_frame(cx);
-        self.finish_draw(
-            cx,
-            draw_start,
-            #[cfg(feature = "profiler")]
-            frame_dirty,
-        );
+        self.finish_draw(cx, draw_start);
 
         arena_scope.stop_allocating();
         Some(arena_scope)
@@ -6368,13 +6139,6 @@ impl Window {
         }
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.inspector.is_some() {
-            return;
-        }
-        #[cfg(feature = "profiler")]
-        if !matches!(
-            self.debug_frame_overlay.mode(),
-            DebugFrameOverlayMode::Hidden
-        ) {
             return;
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -6532,13 +6296,6 @@ impl Window {
         if self.inspector.is_some() {
             return false;
         }
-        #[cfg(feature = "profiler")]
-        if !matches!(
-            self.debug_frame_overlay.mode(),
-            DebugFrameOverlayMode::Hidden
-        ) {
-            return false;
-        }
         #[cfg(any(test, feature = "test-support"))]
         if self.fast_layers.forced_decision.is_some() {
             return false;
@@ -6638,25 +6395,10 @@ impl Window {
         true
     }
 
-    fn finish_draw(
-        &mut self,
-        _cx: &App,
-        draw_start: Option<Instant>,
-        #[cfg(feature = "profiler")] frame_dirty: FrameDirtyAccumulator,
-    ) {
+    fn finish_draw(&mut self, _cx: &App, draw_start: Option<Instant>) {
         self.needs_present.set(true);
         self.owes_present = true;
         self.presentation_retry = None;
-
-        #[cfg(feature = "profiler")]
-        {
-            self.window_profiler
-                .set_refresh_interval(self.refresh_interval(_cx));
-            let draw_duration = self
-                .window_profiler
-                .end_draw(frame_dirty.dirty_at, frame_dirty.invalidations);
-            self.debug_frame_overlay.record_frame(draw_duration);
-        }
 
         if let Some(draw_start) = draw_start {
             let (layout_start, phases) = self
@@ -6700,10 +6442,6 @@ impl Window {
         if self.holds_present() {
             return false;
         }
-        #[cfg(feature = "profiler")]
-        let _foreground_turn = profiler::journal::foreground_turn();
-        #[cfg(feature = "profiler")]
-        let present_start = Instant::now();
         if self.platform_window.routes_native_view_input() {
             self.platform_window
                 .set_native_view_input(&self.native_view_input_steps());
@@ -6714,15 +6452,6 @@ impl Window {
         if submitted {
             self.note_submitted();
         }
-        #[cfg(feature = "profiler")]
-        self.window_profiler.record_present(
-            present_start,
-            Instant::now(),
-            self.active.get(),
-            !self.next_frame_callbacks.borrow().is_empty()
-                || self.scene_animation_interval.get().is_some(),
-            self.scene_animation_interval.get().is_some(),
-        );
         self.needs_present.set(
             (!submitted && self.platform_window.awaits_presentation())
                 || (submitted && self.platform_window.presented_stale_format()),
@@ -6762,54 +6491,6 @@ impl Window {
         self.defer(cx, move |window, cx| {
             window.report_frame_attempt(true, None, attempt, None, cx);
         });
-    }
-
-    /// Presents the most recently drawn frame if it hasn't been presented yet.
-    #[cfg(all(test, feature = "profiler"))]
-    pub fn present_if_needed(&mut self) {
-        if self.needs_present.get() {
-            self.present();
-        }
-    }
-
-    /// Returns a snapshot of the current input-latency histograms.
-    #[cfg(feature = "profiler")]
-    pub fn input_latency_snapshot(&self) -> profiler::InputLatencySnapshot {
-        self.window_profiler.input_latency_snapshot()
-    }
-
-    /// Returns a snapshot of the current frame-duration histograms.
-    #[cfg(feature = "profiler")]
-    pub fn frame_duration_snapshot(&self) -> profiler::FrameDurationSnapshot {
-        self.window_profiler.frame_duration_snapshot()
-    }
-
-    /// Returns the current mode of the debug frame overlay.
-    #[cfg(feature = "profiler")]
-    pub fn debug_frame_overlay_mode(&self) -> DebugFrameOverlayMode {
-        self.debug_frame_overlay.mode()
-    }
-
-    /// Sets the mode of the debug frame overlay and schedules a redraw.
-    #[cfg(feature = "profiler")]
-    pub fn set_debug_frame_overlay_mode(&mut self, mode: DebugFrameOverlayMode) {
-        self.debug_frame_overlay.set_mode(mode);
-        self.refresh();
-    }
-
-    /// Advances the debug frame overlay through its hidden, frame-time-only,
-    /// and detailed modes.
-    #[cfg(feature = "profiler")]
-    pub fn cycle_debug_frame_overlay_mode(&mut self) {
-        self.set_debug_frame_overlay_mode(self.debug_frame_overlay.mode().next());
-    }
-
-    /// Clears the debug frame overlay's frame-time statistics, except for the
-    /// total frame count, and schedules a redraw.
-    #[cfg(feature = "profiler")]
-    pub fn reset_debug_frame_overlay_stats(&mut self) {
-        self.debug_frame_overlay.reset_stats();
-        self.refresh();
     }
 
     fn draw_roots(&mut self, cx: &mut App) {
@@ -6942,8 +6623,6 @@ impl Window {
                 prepaint: paint_start.duration_since(prepaint_start),
                 paint: Instant::now().duration_since(paint_start),
             };
-            #[cfg(feature = "profiler")]
-            self.window_profiler.record_draw_phases(phases);
             self.draw_phases = Some((request_layout_start, phases));
         }
 
@@ -8246,19 +7925,6 @@ impl Window {
         result
     }
 
-    #[allow(missing_docs)]
-    pub fn local_content_mask_from_window_bounds(
-        &self,
-        bounds: Bounds<Pixels>,
-    ) -> ContentMask<Pixels> {
-        match self.next_frame.scene.paint_transform() {
-            Some(transform) => ContentMask {
-                bounds: transform.inverse_logical_bounds(bounds, self.scale_factor()),
-            },
-            None => ContentMask { bounds },
-        }
-    }
-
     fn window_content_mask(&self) -> ContentMask<Pixels> {
         let mask = self.content_mask();
         match self.next_frame.scene.paint_transform() {
@@ -8792,19 +8458,6 @@ impl Window {
             })
     }
 
-    /// Provide elements in the called function with a new namespace in which their identifiers must be unique.
-    /// This can be used within a custom element to distinguish multiple sets of child elements.
-    pub fn with_element_namespace<R>(
-        &mut self,
-        element_id: impl Into<ElementId>,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.element_id_stack.push(element_id.into());
-        let result = f(self);
-        self.element_id_stack.pop();
-        result
-    }
-
     /// Use a piece of state that exists as long this element is being rendered in consecutive frames.
     pub fn use_keyed_state<S: 'static>(
         &mut self,
@@ -8824,24 +8477,6 @@ impl Window {
                     .clone()
             })
         })
-    }
-
-    /// Use a piece of state that exists as long this element is being rendered in consecutive frames, without needing to specify a key
-    ///
-    /// NOTE: This method uses the location of the caller to generate an ID for this state.
-    ///       If this is not sufficient to identify your state (e.g. you're rendering a list item),
-    ///       you can provide a custom ElementID using the `use_keyed_state` method.
-    #[track_caller]
-    pub fn use_state<S: 'static>(
-        &mut self,
-        cx: &mut App,
-        init: impl FnOnce(&mut Self, &mut Context<S>) -> S,
-    ) -> Entity<S> {
-        self.use_keyed_state(
-            ElementId::CodeLocation(*core::panic::Location::caller()),
-            cx,
-            init,
-        )
     }
 
     /// Updates or initializes state for an element with the given id that lives across multiple
@@ -10622,21 +10257,6 @@ impl Window {
         false
     }
 
-    /// Return a key binding string for an action, to display in the UI. Uses the highest precedence
-    /// binding for the action (last binding added to the keymap).
-    pub fn keystroke_text_for(&self, action: &dyn Action, cx: &App) -> String {
-        self.highest_precedence_binding_for_action(action)
-            .map(|binding| {
-                binding
-                    .keystrokes()
-                    .iter()
-                    .map(|keystroke| keystroke.display(cx.platform_info().os).to_string())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .unwrap_or_else(|| action.name().to_string())
-    }
-
     /// Dispatch a mouse, keyboard, or touch event on the window.
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         let _input = self
@@ -10685,8 +10305,6 @@ impl Window {
         if let Some(result) = crate::fast::held_keys::drop_outlived(self, &event, cx) {
             return result;
         }
-        #[cfg(feature = "profiler")]
-        self.window_profiler.begin_input(event.kind_name());
         let frame_demand_before = self.invalidator.frame_demand();
         let interactive_input = drives_interactive_motion(&event)
             || (cx.active_drag.is_some() && matches!(event, PlatformInput::MouseMove(_)));
@@ -10922,8 +10540,6 @@ impl Window {
             tracker.record_input();
             tracker.hold_interactive_for(INTERACTIVE_INPUT_HOLD);
         }
-        #[cfg(feature = "profiler")]
-        self.window_profiler.end_input(caused_invalidation);
 
         if drop_moment == Some(drop_answer::DropMoment::Over) && !own_drag {
             self.ask_for_drop(cx);
@@ -11043,13 +10659,6 @@ impl Window {
     /// latency. Defaults to true.
     pub fn touch_prediction_enabled(&self) -> bool {
         self.touch_prediction_enabled
-    }
-
-    /// Sets whether recognized touch pans may use the platform's predicted
-    /// touch positions. Disabling drops [`TouchEvent::predicted_position`]
-    /// before gesture recognition, so pans track only raw touch positions.
-    pub fn set_touch_prediction_enabled(&mut self, enabled: bool) {
-        self.touch_prediction_enabled = enabled;
     }
 
     /// Runs the portable gesture recognizer over a raw touch event and
@@ -11819,11 +11428,7 @@ impl Window {
             .remove(&action.as_any().type_id())
         {
             for listener in &global_listeners {
-                #[cfg(feature = "profiler")]
-                self.window_profiler.begin_action_handler(action, cx);
                 listener(action.as_any(), DispatchPhase::Capture, cx);
-                #[cfg(feature = "profiler")]
-                self.window_profiler.end_action_handler();
                 if !cx.propagate_event {
                     break;
                 }
@@ -11853,11 +11458,7 @@ impl Window {
             {
                 let any_action = action.as_any();
                 if action_type == any_action.type_id() {
-                    #[cfg(feature = "profiler")]
-                    self.window_profiler.begin_action_handler(action, cx);
                     listener(any_action, DispatchPhase::Capture, self, cx);
-                    #[cfg(feature = "profiler")]
-                    self.window_profiler.end_action_handler();
 
                     if !cx.propagate_event {
                         return;
@@ -11877,11 +11478,7 @@ impl Window {
                 let any_action = action.as_any();
                 if action_type == any_action.type_id() {
                     cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
-                    #[cfg(feature = "profiler")]
-                    self.window_profiler.begin_action_handler(action, cx);
                     listener(any_action, DispatchPhase::Bubble, self, cx);
-                    #[cfg(feature = "profiler")]
-                    self.window_profiler.end_action_handler();
 
                     if !cx.propagate_event {
                         return;
@@ -11898,11 +11495,7 @@ impl Window {
             for listener in global_listeners.iter().rev() {
                 cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
 
-                #[cfg(feature = "profiler")]
-                self.window_profiler.begin_action_handler(action, cx);
                 listener(action.as_any(), DispatchPhase::Bubble, cx);
-                #[cfg(feature = "profiler")]
-                self.window_profiler.end_action_handler();
                 if !cx.propagate_event {
                     break;
                 }
@@ -11953,11 +11546,6 @@ impl Window {
         }
     }
 
-    /// Requests that the operating system draw attention to this window.
-    pub fn request_attention(&self) {
-        self.platform_window.request_attention();
-    }
-
     /// Minimize the current window at the platform level.
     pub fn minimize_window(&self) {
         self.platform_window.minimize();
@@ -11966,26 +11554,6 @@ impl Window {
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();
-    }
-
-    /// Toggle simple (borderless) fullscreen, where the window covers the entire
-    /// screen including the menu bar and, on notched displays, the area around the
-    /// notch. Unlike [`Window::toggle_fullscreen`], this does not move the window
-    /// into its own Mission Control space. Only has an effect on macOS.
-    pub fn toggle_simple_fullscreen(&self) {
-        self.platform_window.toggle_simple_fullscreen();
-    }
-
-    /// Updates the IME panel position suggestions for languages like japanese, chinese.
-    pub fn invalidate_character_coordinates(&self) {
-        self.on_next_frame(|window, cx| {
-            if let Some(mut input_handler) = window.platform_window.take_input_handler() {
-                if let Some(bounds) = input_handler.selected_bounds(window, cx) {
-                    window.platform_window.update_ime_position(bounds);
-                }
-                window.platform_window.set_input_handler(input_handler);
-            }
-        });
     }
 
     /// Present a platform dialog.
@@ -12100,21 +11668,6 @@ impl Window {
             .collect()
     }
 
-    /// Returns all available actions for the focused element.
-    pub fn available_actions(&self, cx: &App) -> Vec<Box<dyn Action>> {
-        let node_id = self.focus_node_id_in_rendered_frame(self.focus);
-        let mut actions = self.rendered_frame.dispatch_tree.available_actions(node_id);
-        for action_type in cx.global_action_listeners.keys() {
-            if let Err(ix) = actions.binary_search_by_key(action_type, |a| a.as_any().type_id()) {
-                let action = cx.actions.build_action_type(action_type).ok();
-                if let Some(action) = action {
-                    actions.insert(ix, action);
-                }
-            }
-        }
-        actions
-    }
-
     /// Returns key bindings that invoke an action on the currently focused element. Bindings are
     /// returned in the order they were added. For display, the last binding should take precedence.
     pub fn bindings_for_action(&self, action: &dyn Action) -> Vec<KeyBinding> {
@@ -12132,88 +11685,6 @@ impl Window {
                 action,
                 &self.rendered_frame.dispatch_tree.context_stack,
             )
-    }
-
-    /// Returns the key bindings for an action in a context.
-    pub fn bindings_for_action_in_context(
-        &self,
-        action: &dyn Action,
-        context: KeyContext,
-    ) -> Vec<KeyBinding> {
-        let dispatch_tree = &self.rendered_frame.dispatch_tree;
-        dispatch_tree.bindings_for_action(action, &[context])
-    }
-
-    /// Returns the highest precedence key binding for an action in a context. This is more
-    /// efficient than getting the last result of `bindings_for_action_in_context`.
-    pub fn highest_precedence_binding_for_action_in_context(
-        &self,
-        action: &dyn Action,
-        context: KeyContext,
-    ) -> Option<KeyBinding> {
-        let dispatch_tree = &self.rendered_frame.dispatch_tree;
-        dispatch_tree.highest_precedence_binding_for_action(action, &[context])
-    }
-
-    /// Returns any bindings that would invoke an action on the given focus handle if it were
-    /// focused. Bindings are returned in the order they were added. For display, the last binding
-    /// should take precedence.
-    pub fn bindings_for_action_in(
-        &self,
-        action: &dyn Action,
-        focus_handle: &FocusHandle,
-    ) -> Vec<KeyBinding> {
-        let dispatch_tree = &self.rendered_frame.dispatch_tree;
-        let Some(context_stack) = self.context_stack_for_focus_handle(focus_handle) else {
-            return vec![];
-        };
-        dispatch_tree.bindings_for_action(action, &context_stack)
-    }
-
-    /// Returns the highest precedence key binding that would invoke an action on the given focus
-    /// handle if it were focused. This is more efficient than getting the last result of
-    /// `bindings_for_action_in`.
-    pub fn highest_precedence_binding_for_action_in(
-        &self,
-        action: &dyn Action,
-        focus_handle: &FocusHandle,
-    ) -> Option<KeyBinding> {
-        let dispatch_tree = &self.rendered_frame.dispatch_tree;
-        let context_stack = self.context_stack_for_focus_handle(focus_handle)?;
-        dispatch_tree.highest_precedence_binding_for_action(action, &context_stack)
-    }
-
-    /// Find the bindings that can follow the current input sequence for the current context stack.
-    pub fn possible_bindings_for_input(&self, input: &[Keystroke]) -> Vec<KeyBinding> {
-        self.rendered_frame
-            .dispatch_tree
-            .possible_next_bindings_for_input(input, &self.context_stack())
-    }
-
-    fn context_stack_for_focus_handle(
-        &self,
-        focus_handle: &FocusHandle,
-    ) -> Option<Vec<KeyContext>> {
-        let dispatch_tree = &self.rendered_frame.dispatch_tree;
-        let node_id = dispatch_tree.focusable_node_id(focus_handle.id)?;
-        let context_stack: Vec<_> = dispatch_tree
-            .dispatch_path(node_id)
-            .into_iter()
-            .filter_map(|node_id| dispatch_tree.node(node_id).context.clone())
-            .collect();
-        Some(context_stack)
-    }
-
-    /// Returns a generic event listener that invokes the given listener with the view and context associated with the given view handle.
-    pub fn listener_for<T: 'static, E>(
-        &self,
-        view: &Entity<T>,
-        f: impl Fn(&mut T, &E, &mut Window, &mut Context<T>) + 'static,
-    ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
-        let view = view.downgrade();
-        move |e: &E, window: &mut Window, cx: &mut App| {
-            view.update(cx, |view, cx| f(view, e, window, cx)).ok();
-        }
     }
 
     /// Returns a generic handler that invokes the given handler with the view and context associated with the given view handle.
@@ -12261,29 +11732,6 @@ impl Window {
             .on_action(action_type, Rc::new(listener));
     }
 
-    /// Register a capturing action listener on this node for the next frame if the condition is true.
-    /// The type of action is determined by the first parameter of the given listener. When the next
-    /// frame is rendered the listener will be cleared.
-    ///
-    /// This is a fairly low-level method, so prefer using action handlers on elements unless you have
-    /// a specific need to register a listener yourself.
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    pub fn on_action_when(
-        &mut self,
-        condition: bool,
-        action_type: TypeId,
-        listener: impl Fn(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static,
-    ) {
-        self.invalidator.debug_assert_paint();
-
-        if condition {
-            self.next_frame
-                .dispatch_tree
-                .on_action(action_type, Rc::new(listener));
-        }
-    }
-
     /// Read information about the GPU backing this window.
     pub fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.platform_window.gpu_specs()
@@ -12324,35 +11772,6 @@ impl Window {
     /// This is macOS specific.
     pub fn move_tab_to_new_window(&self) {
         self.platform_window.move_tab_to_new_window()
-    }
-
-    /// Shows or hides the window tab overview.
-    /// This is macOS specific.
-    pub fn toggle_window_tab_overview(&self) {
-        self.platform_window.toggle_window_tab_overview()
-    }
-
-    /// Sets the tabbing identifier for the window.
-    /// This is macOS specific.
-    pub fn set_tabbing_identifier(&self, tabbing_identifier: Option<String>) {
-        self.platform_window
-            .set_tabbing_identifier(tabbing_identifier)
-    }
-
-    /// Request the OS to play an alert sound. On some platforms this is associated
-    /// with the window, for others it's just a simple global function call.
-    pub fn play_system_bell(&self) {
-        self.platform_window.play_system_bell()
-    }
-
-    /// Returns whether accessibility support is enabled for this window.
-    ///
-    /// This is false when the app was created with [`crate::Application::new_inaccessible`].
-    /// Unlike [`Self::is_a11y_active`], this does not depend on whether assistive
-    /// technology is currently connected, so it can be used to gate subscriptions
-    /// that are only needed for accessibility.
-    pub fn is_a11y_enabled(&self) -> bool {
-        self.a11y.is_enabled()
     }
 
     /// Returns whether accessibility features are active for this frame,
@@ -13035,13 +12454,6 @@ pub enum ElementId {
     OpaqueId([u8; 20]),
 }
 
-impl ElementId {
-    /// Constructs an `ElementId::NamedInteger` from a name and `usize`.
-    pub fn named_usize(name: impl Into<SharedString>, integer: usize) -> ElementId {
-        Self::NamedInteger(name.into(), integer as u64)
-    }
-}
-
 impl Display for ElementId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -13711,7 +13123,7 @@ mod tests {
         let subscription = window
             .update(cx, |_, window, _| {
                 assert!(
-                    cfg!(feature = "profiler") || window.unpresented_frame.is_none(),
+                    window.unpresented_frame.is_none(),
                     "draws take no timestamps for the hook until it is observed"
                 );
                 let frames = frames.clone();
@@ -13767,7 +13179,6 @@ mod tests {
             .expect("window");
         platform_window.simulate_frame_request(presenting);
         assert_eq!(frames.borrow().len(), 3);
-        #[cfg(not(feature = "profiler"))]
         window
             .update(cx, |_, window, _| {
                 assert!(window.unpresented_frame.is_none());
@@ -14247,62 +13658,6 @@ mod tests {
         assert_eq!(samples.borrow().len(), 2);
     }
 
-    #[cfg(feature = "profiler")]
-    #[gpui::test]
-    fn test_frame_requests_and_skips_are_journaled(cx: &mut TestAppContext) {
-        use crate::FrameRequestSource;
-        use crate::profiler::journal::{
-            self, ForegroundJournalEntry, FrameSkipReason, IntervalBoundary,
-        };
-        use scheduler::Instant;
-
-        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
-        let window = cx.add_window(|_, _| EmptyView);
-        let platform_window = cx.test_window(window.into());
-        platform_window.simulate_frame_request(RequestFrameOptions::default());
-        let (journal, _guard) = journal::install_test_foreground_journal(64, 4);
-        let mut collector = journal.collector();
-
-        for (signal_at, source) in [
-            (Some(Instant::now()), FrameRequestSource::NativeCallback),
-            (Some(Instant::now()), FrameRequestSource::LocalSchedule),
-            (None, FrameRequestSource::NativeCallback),
-        ] {
-            platform_window.simulate_frame_request(RequestFrameOptions {
-                signal_at,
-                signal_source: source,
-                require_presentation: true,
-                ..Default::default()
-            });
-            let entries = collector.collect_unseen().entries;
-            let signal_index = entries
-                .iter()
-                .position(|entry| {
-                    matches!(
-                        entry,
-                        ForegroundJournalEntry::PlatformSignal(signal)
-                            if signal.window_id == window.window_id()
-                                && signal.signal_at == signal_at
-                                && signal.source == source
-                                && signal_at.is_none_or(|at| signal.handled_at >= at)
-                    )
-                })
-                .expect("frame request metadata");
-            let skip_index = entries
-                .iter()
-                .position(|entry| {
-                    matches!(
-                        entry,
-                        ForegroundJournalEntry::Boundary(IntervalBoundary::FrameSkipped(skipped))
-                            if skipped.window_id == window.window_id()
-                                && skipped.reason == FrameSkipReason::NoRenderNeeded
-                    )
-                })
-                .expect("completed no-render boundary");
-            assert!(signal_index < skip_index);
-        }
-    }
-
     fn stall_test_window(
         cx: &mut TestAppContext,
     ) -> (AnyWindowHandle, crate::platform::TestWindow) {
@@ -14628,190 +13983,6 @@ mod tests {
             120,
         );
         assert_eq!(platform_window.frame_source_recoveries(), 0);
-    }
-
-    #[cfg(feature = "profiler")]
-    #[gpui::test]
-    fn test_frame_demand_survives_throttling(cx: &mut TestAppContext) {
-        use crate::profiler::journal::{
-            self, ForegroundJournalEntry, FrameSkipReason, IntervalBoundary,
-        };
-        use scheduler::Instant;
-
-        // Test mode draws during effect flushing, bypassing platform frame throttling.
-        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
-        let (journal, _guard) = journal::install_test_foreground_journal(256, 4);
-        let mut collector = journal.collector();
-        for (initially_dirty, schedule_callback) in [(true, false), (false, true)] {
-            // Keep the throttle closed without depending on short wall-clock deadlines.
-            let window = cx
-                .app
-                .borrow_mut()
-                .open_window(
-                    WindowOptions {
-                        inactive_frame_interval: Some(Duration::from_secs(3600)),
-                        ..Default::default()
-                    },
-                    |_, cx| cx.new(|_| EmptyView),
-                )
-                .expect("open inactive test window");
-            let platform_window = cx.test_window(window.into());
-            platform_window.simulate_active_status_change(false);
-            platform_window.simulate_frame_request(RequestFrameOptions::default());
-            let callback_ran = Rc::new(Cell::new(false));
-            let draws_before = window
-                .update(cx, |_, window, _| {
-                    let draws_before = window
-                        .frame_duration_snapshot()
-                        .draw_duration_histogram
-                        .len();
-                    if initially_dirty {
-                        window.refresh();
-                    }
-                    if schedule_callback {
-                        window.on_next_frame({
-                            let callback_ran = callback_ran.clone();
-                            move |window, _| {
-                                callback_ran.set(true);
-                                window.refresh();
-                            }
-                        });
-                    }
-                    draws_before
-                })
-                .expect("schedule throttled frame");
-            // Skips only seal retained work, so give the throttled skip some.
-            let input_at = Instant::now();
-            journal::record_input(journal::InputTiming {
-                kind: "test",
-                start: input_at,
-                end: input_at,
-                caused_invalidation: false,
-            });
-            collector.collect_unseen();
-            let wakes_before = platform_window.frame_wake_count();
-            platform_window.simulate_frame_request(RequestFrameOptions {
-                signal_at: Some(Instant::now()),
-                ..Default::default()
-            });
-            window
-                .update(cx, |_, window, _| {
-                    assert_eq!(
-                        window
-                            .frame_duration_snapshot()
-                            .draw_duration_histogram
-                            .len(),
-                        draws_before,
-                    );
-                })
-                .expect("inspect deferred frame");
-            assert!(!callback_ran.get());
-            assert!(platform_window.frame_scheduled());
-            assert!(platform_window.frame_wake_count() > wakes_before);
-            assert!(collector.collect_unseen().entries.iter().any(|entry| {
-                matches!(
-                    entry,
-                    ForegroundJournalEntry::Boundary(IntervalBoundary::FrameSkipped(skipped))
-                        if skipped.window_id == window.window_id()
-                            && skipped.reason == FrameSkipReason::InactiveFrameRateLimit
-                )
-            }));
-            platform_window.simulate_frame_request(RequestFrameOptions {
-                signal_at: Some(Instant::now()),
-                require_presentation: true,
-                ..Default::default()
-            });
-            window
-                .update(cx, |_, window, _| {
-                    assert_eq!(
-                        window
-                            .frame_duration_snapshot()
-                            .draw_duration_histogram
-                            .len(),
-                        draws_before + 1,
-                    );
-                })
-                .expect("inspect presented frame");
-            assert_eq!(callback_ran.get(), schedule_callback);
-        }
-    }
-
-    #[cfg(feature = "profiler")]
-    #[gpui::test]
-    fn test_throttled_input_records_no_input_latency(cx: &mut TestAppContext) {
-        struct NotifiesOnMouseMove;
-
-        impl Render for NotifiesOnMouseMove {
-            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .size_full()
-                    .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-            }
-        }
-
-        // Test mode draws during effect flushing, bypassing platform frame throttling.
-        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
-        let window = cx
-            .app
-            .borrow_mut()
-            .open_window(
-                WindowOptions {
-                    // Keep the throttle closed without depending on short
-                    // wall-clock deadlines.
-                    inactive_frame_interval: Some(Duration::from_secs(3600)),
-                    ..Default::default()
-                },
-                |_, cx| cx.new(|_| NotifiesOnMouseMove),
-            )
-            .expect("open test window");
-        let mut platform_window = cx.test_window(window.into());
-        let unthrottled_frame = RequestFrameOptions {
-            require_presentation: true,
-            ..Default::default()
-        };
-        let move_mouse = |platform_window: &mut crate::platform::TestWindow, x| {
-            platform_window.simulate_input(PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(x), px(10.)),
-                pressed_button: None,
-                modifiers: Default::default(),
-            }));
-        };
-        // Input latency, dirty-to-present and draw sample counts.
-        let samples = |cx: &mut TestAppContext| {
-            window
-                .update(cx, |_, window, _| {
-                    let frames = window.frame_duration_snapshot();
-                    (
-                        window.input_latency_snapshot().latency_histogram.len(),
-                        frames.dirty_to_present_histogram.len(),
-                        frames.draw_duration_histogram.len(),
-                    )
-                })
-                .expect("read window profiler")
-        };
-
-        platform_window.simulate_active_status_change(false);
-        platform_window.simulate_frame_request(unthrottled_frame);
-        let (_, dirty_before, draws_before) = samples(cx);
-
-        move_mouse(&mut platform_window, 10.);
-        platform_window.simulate_frame_request(RequestFrameOptions::default());
-        assert_eq!(
-            samples(cx),
-            (0, dirty_before, draws_before),
-            "the inactive window's frame should be throttled"
-        );
-        move_mouse(&mut platform_window, 20.);
-        platform_window.simulate_frame_request(unthrottled_frame);
-        assert_eq!(samples(cx), (0, dirty_before, draws_before + 1));
-
-        platform_window.simulate_active_status_change(true);
-        platform_window.simulate_frame_request(unthrottled_frame);
-        move_mouse(&mut platform_window, 30.);
-        platform_window.simulate_frame_request(RequestFrameOptions::default());
-        let (input_samples, dirty_samples, _) = samples(cx);
-        assert_eq!(input_samples, 1);
-        assert!(dirty_samples > dirty_before);
     }
 
     /// A stale cache is only visible if the snapshot reports GPUI's cached
@@ -18822,7 +17993,7 @@ mod pointer_exit_tests {
 
         let mut rng = StdRng::seed_from_u64(0x5eed_cafe);
         for &count in &[0usize, 5, 24, 180] {
-            let mut frame = Frame::new(DispatchTree::new(Default::default(), Default::default()));
+            let mut frame = Frame::new(DispatchTree::new(Default::default()));
             frame.viewport_size = size(px(1200.0), px(720.0));
             for i in 0..count {
                 let (x, y, w, h) = if i < 12 && count >= 24 {

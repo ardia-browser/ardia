@@ -334,14 +334,6 @@ pub trait PlatformSurfaceAttachment {
     fn compositor_recreated(&self, _platform_context: &dyn Any) -> Result<()> {
         Ok(())
     }
-    /// Registers a callback that reattaches native content when the platform
-    /// attachment object changes after compositor recovery.
-    fn set_compositor_recreated_callback(
-        &self,
-        _callback: Rc<dyn Fn(Box<dyn Any>) -> Result<()>>,
-    ) -> Result<()> {
-        bail!("compositor recreation callbacks are not supported")
-    }
     /// Updates whether the native surface participates in composition.
     fn set_visible(&self, visible: bool) -> Result<()>;
     /// Whether GPUI forwards pointer input to a windowless consumer.
@@ -562,13 +554,6 @@ impl Scene {
     /// its end. The scroll layers whose tiles the range composites come along.
     pub fn replay_balanced(&mut self, range: Range<usize>, previous_scene: &Scene) -> Result<()> {
         self.replay_from(range, previous_scene, &mut ReplayCursor::default())
-    }
-
-    #[cfg(target_os = "macos")]
-    #[doc(hidden)]
-    pub fn native_pointer_hitbox(&self) -> Option<(Point<Pixels>, Option<crate::NativeViewId>)> {
-        let (scene, position, view) = DRAW_POINTER.get()?;
-        std::ptr::eq(scene, self).then_some((position, view))
     }
 
     fn replay_from(
@@ -1032,14 +1017,6 @@ impl PlatformSurfaceAttachment for ManagedPlatformSurface {
         self.platform_surface.compositor_recreated(platform_context)
     }
 
-    fn set_compositor_recreated_callback(
-        &self,
-        callback: Rc<dyn Fn(Box<dyn Any>) -> Result<()>>,
-    ) -> Result<()> {
-        self.platform_surface
-            .set_compositor_recreated_callback(callback)
-    }
-
     fn set_visible(&self, visible: bool) -> Result<()> {
         if self.visible.get() == visible {
             return Ok(());
@@ -1143,18 +1120,6 @@ impl WindowComposition<'_> {
         self.register_platform_surface(CompositionSurfaceKind::Native, platform_surface)
     }
 
-    /// Registers an externally produced GPU surface as a root of the
-    /// composition tree, below the overlay surface.
-    ///
-    /// The producer owns the platform attachment and its synchronization. GPUI
-    /// owns its placement in the window composition tree.
-    pub fn create_external_gpu_surface(
-        &self,
-        platform_surface: Rc<dyn PlatformSurfaceAttachment>,
-    ) -> Result<WindowCompositionSurface> {
-        self.register_platform_surface(CompositionSurfaceKind::ExternalGpu, platform_surface)
-    }
-
     /// Creates another GPUI-rendered surface in the composition tree. Paint
     /// onto it with [`Window::with_composition_surface`].
     pub fn create_gpui_surface(
@@ -1212,54 +1177,6 @@ impl WindowComposition<'_> {
             "the GPUI base surface cannot be reparented"
         );
         self.change_tree(|tree| tree.reparent(surface, parent))
-    }
-
-    /// Removes a surface while preserving its children at the removed
-    /// surface's previous position.
-    pub fn remove_surface(&self, surface: CompositionSurfaceId) -> Result<()> {
-        let mut state = self.state.borrow_mut();
-        if surface == state.base_surface || surface == state.overlay_surface {
-            bail!("the default GPUI composition surfaces cannot be removed");
-        }
-        let previous_tree = state.tree.clone();
-        let platform_surface = state.platform_surfaces.get(&surface).cloned();
-        let was_visible = state
-            .visible
-            .get(&surface)
-            .is_none_or(|visible| visible.get());
-        if let Some(platform_surface) = &platform_surface {
-            platform_surface.set_visible(false)?;
-        }
-        state.tree.remove(surface)?;
-        state.platform_surfaces.remove(&surface);
-        drop(state);
-        if let Err(error) = self.synchronize_platform_order() {
-            let mut state = self.state.borrow_mut();
-            state.tree = previous_tree;
-            if let Some(platform_surface) = platform_surface {
-                platform_surface.set_visible(was_visible).log_err();
-                state.platform_surfaces.insert(surface, platform_surface);
-            }
-            drop(state);
-            self.synchronize_platform_order().log_err();
-            return Err(error);
-        }
-        let mut state = self.state.borrow_mut();
-        state.visible.remove(&surface);
-        state.input_handlers.remove(&surface);
-        if state.pointer_capture == Some(surface) {
-            state.pointer_capture = None;
-            state.pressed_buttons.clear();
-        }
-        if state.hovered_native == Some(surface) {
-            state.hovered_native = None;
-        }
-        Ok(())
-    }
-
-    /// Returns the renderer kind for a surface.
-    pub fn surface_kind(&self, surface: CompositionSurfaceId) -> Result<CompositionSurfaceKind> {
-        self.state.borrow().tree.kind(surface)
     }
 
     /// Returns a surface's parent.

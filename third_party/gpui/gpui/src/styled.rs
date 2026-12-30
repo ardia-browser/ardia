@@ -245,20 +245,6 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Disables flex item growth (flex-grow: 0).
-    /// [Docs](https://tailwindcss.com/docs/flex-grow#dont-grow)
-    fn flex_grow_0(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_FLEX).flex_grow = Some(0.);
-        self
-    }
-
-    /// Enables flex item growth (flex-grow: 1).
-    /// [Docs](https://tailwindcss.com/docs/flex-grow#grow-1)
-    fn flex_grow_1(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_FLEX).flex_grow = Some(1.);
-        self
-    }
-
     /// Sets the flex item's shrink factor.
     /// [Docs](https://tailwindcss.com/docs/flex-shrink)
     fn flex_shrink(mut self, shrink: f32) -> Self {
@@ -284,13 +270,6 @@ pub trait Styled: Sized {
     /// [Docs](https://tailwindcss.com/docs/flex-wrap#wrap-normally)
     fn flex_wrap(mut self) -> Self {
         self.style_with_mask(STYLE_BIT_FLEX).flex_wrap = Some(FlexWrap::Wrap);
-        self
-    }
-
-    /// Sets the element wrap flex items in the reverse direction.
-    /// [Docs](https://tailwindcss.com/docs/flex-wrap#wrap-reversed)
-    fn flex_wrap_reverse(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_FLEX).flex_wrap = Some(FlexWrap::WrapReverse);
         self
     }
 
@@ -350,31 +329,10 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Sets this element to align against the start of the container's cross axis.
-    /// [Docs](https://tailwindcss.com/docs/align-self#start)
-    fn self_flex_start(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::FlexStart);
-        self
-    }
-
-    /// Sets this element to align against the end of the container's cross axis.
-    /// [Docs](https://tailwindcss.com/docs/align-self#end)
-    fn self_flex_end(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::FlexEnd);
-        self
-    }
-
     /// Sets this element to align along the center of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-self#center)
     fn self_center(mut self) -> Self {
         self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::Center);
-        self
-    }
-
-    /// Sets this element to align along the baseline of the container's cross axis.
-    /// [Docs](https://tailwindcss.com/docs/align-self#baseline)
-    fn self_baseline(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::Baseline);
         self
     }
 
@@ -432,13 +390,6 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Sets the element to pack content items in their default position as if no align-content value was set.
-    /// [Docs](https://tailwindcss.com/docs/align-content#normal)
-    fn content_normal(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_ALIGN).align_content = None;
-        self
-    }
-
     /// Sets the element to pack content items in the center of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-content#center)
     fn content_center(mut self) -> Self {
@@ -465,29 +416,6 @@ pub trait Styled: Sized {
     /// [Docs](https://tailwindcss.com/docs/align-content#space-between)
     fn content_between(mut self) -> Self {
         self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::SpaceBetween);
-        self
-    }
-
-    /// Sets the element to pack content items along the container's cross axis
-    /// such that there is an equal amount of space on each side of each item.
-    /// [Docs](https://tailwindcss.com/docs/align-content#space-around)
-    fn content_around(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::SpaceAround);
-        self
-    }
-
-    /// Sets the element to pack content items along the container's cross axis
-    /// such that there is an equal amount of space between each item.
-    /// [Docs](https://tailwindcss.com/docs/align-content#space-evenly)
-    fn content_evenly(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::SpaceEvenly);
-        self
-    }
-
-    /// Sets the element to allow content items to fill the available space along the container's cross axis.
-    /// [Docs](https://tailwindcss.com/docs/align-content#stretch)
-    fn content_stretch(mut self) -> Self {
-        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::Stretch);
         self
     }
 
@@ -546,14 +474,6 @@ pub trait Styled: Sized {
     /// This value cascades to its child elements.
     fn font_weight(mut self, weight: FontWeight) -> Self {
         self.text_style().font_weight = Some(weight);
-        self
-    }
-
-    /// Sets the background color of this element.
-    ///
-    /// This value cascades to its child elements.
-    fn text_bg(mut self, bg: impl Into<Hsla>) -> Self {
-        self.text_style().background_color = Some(bg.into());
         self
     }
 
@@ -647,85 +567,6 @@ pub trait Styled: Sized {
             thickness: px(1.),
             ..Default::default()
         });
-        self
-    }
-
-    /// Removes the text decoration on this element.
-    ///
-    /// This value cascades to its child elements.
-    fn text_decoration_none(mut self) -> Self {
-        self.text_style().underline = None;
-        self
-    }
-
-    /// Sets the color for the underline on this element
-    fn text_decoration_color(mut self, color: impl Into<Hsla>) -> Self {
-        let style = self.text_style();
-        let underline = style.underline.get_or_insert_with(Default::default);
-        underline.color = Some(color.into());
-        self
-    }
-
-    /// Sets the text decoration style to a solid line.
-    /// [Docs](https://tailwindcss.com/docs/text-decoration-style)
-    fn text_decoration_solid(mut self) -> Self {
-        let style = self.text_style();
-        let underline = style.underline.get_or_insert_with(Default::default);
-        underline.wavy = false;
-        self
-    }
-
-    /// Sets the text decoration style to a wavy line.
-    /// [Docs](https://tailwindcss.com/docs/text-decoration-style)
-    fn text_decoration_wavy(mut self) -> Self {
-        let style = self.text_style();
-        let underline = style.underline.get_or_insert_with(Default::default);
-        underline.wavy = true;
-        self
-    }
-
-    /// Sets the text decoration to be 0px thick.
-    /// [Docs](https://tailwindcss.com/docs/text-decoration-thickness)
-    fn text_decoration_0(mut self) -> Self {
-        let style = self.text_style();
-        let underline = style.underline.get_or_insert_with(Default::default);
-        underline.thickness = px(0.);
-        self
-    }
-
-    /// Sets the text decoration to be 1px thick.
-    /// [Docs](https://tailwindcss.com/docs/text-decoration-thickness)
-    fn text_decoration_1(mut self) -> Self {
-        let style = self.text_style();
-        let underline = style.underline.get_or_insert_with(Default::default);
-        underline.thickness = px(1.);
-        self
-    }
-
-    /// Sets the text decoration to be 2px thick.
-    /// [Docs](https://tailwindcss.com/docs/text-decoration-thickness)
-    fn text_decoration_2(mut self) -> Self {
-        let style = self.text_style();
-        let underline = style.underline.get_or_insert_with(Default::default);
-        underline.thickness = px(2.);
-        self
-    }
-
-    /// Sets the text decoration to be 4px thick.
-    /// [Docs](https://tailwindcss.com/docs/text-decoration-thickness)
-    fn text_decoration_4(mut self) -> Self {
-        let style = self.text_style();
-        let underline = style.underline.get_or_insert_with(Default::default);
-        underline.thickness = px(4.);
-        self
-    }
-
-    /// Sets the text decoration to be 8px thick.
-    /// [Docs](https://tailwindcss.com/docs/text-decoration-thickness)
-    fn text_decoration_8(mut self) -> Self {
-        let style = self.text_style();
-        let underline = style.underline.get_or_insert_with(Default::default);
-        underline.thickness = px(8.);
         self
     }
 
@@ -832,16 +673,6 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Sets the grid columns with min-content minimum sizing.
-    /// Unlike grid_cols, it won't shrink to width 0 in AvailableSpace::MinContent constraints.
-    fn grid_cols_min_content(mut self, cols: u16) -> Self {
-        self.style_with_mask(STYLE_BIT_GRID).grid_cols = Some(GridTemplate {
-            repeat: cols,
-            min_size: GridTemplateMinSize::MinContent,
-        });
-        self
-    }
-
     /// Sets the grid columns with max-content maximum sizing for content-based column widths.
     fn grid_cols_max_content(mut self, cols: u16) -> Self {
         self.style_with_mask(STYLE_BIT_GRID).grid_cols = Some(GridTemplate {
@@ -860,50 +691,10 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Sets the grid rows with min-content minimum sizing.
-    /// Unlike grid_rows, it won't shrink to height 0 in AvailableSpace::MinContent constraints.
-    fn grid_rows_min_content(mut self, rows: u16) -> Self {
-        self.style_with_mask(STYLE_BIT_GRID).grid_rows = Some(GridTemplate {
-            repeat: rows,
-            min_size: GridTemplateMinSize::MinContent,
-        });
-        self
-    }
-
-    /// Sets the grid rows with max-content maximum sizing for content-based row heights.
-    fn grid_rows_max_content(mut self, rows: u16) -> Self {
-        self.style_with_mask(STYLE_BIT_GRID).grid_rows = Some(GridTemplate {
-            repeat: rows,
-            min_size: GridTemplateMinSize::MaxContent,
-        });
-        self
-    }
-
     /// Sets the column start of this element.
     fn col_start(mut self, start: i16) -> Self {
         let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.column.start = GridPlacement::Line(start);
-        self
-    }
-
-    /// Sets the column start of this element to auto.
-    fn col_start_auto(mut self) -> Self {
-        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
-        grid_location.column.start = GridPlacement::Auto;
-        self
-    }
-
-    /// Sets the column end of this element.
-    fn col_end(mut self, end: i16) -> Self {
-        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
-        grid_location.column.end = GridPlacement::Line(end);
-        self
-    }
-
-    /// Sets the column end of this element to auto.
-    fn col_end_auto(mut self) -> Self {
-        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
-        grid_location.column.end = GridPlacement::Auto;
         self
     }
 
@@ -914,24 +705,10 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Sets the row span of this element.
-    fn col_span_full(mut self) -> Self {
-        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
-        grid_location.column = GridPlacement::Line(1)..GridPlacement::Line(-1);
-        self
-    }
-
     /// Sets the row start of this element.
     fn row_start(mut self, start: i16) -> Self {
         let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.row.start = GridPlacement::Line(start);
-        self
-    }
-
-    /// Sets the row start of this element to "auto"
-    fn row_start_auto(mut self) -> Self {
-        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
-        grid_location.row.start = GridPlacement::Auto;
         self
     }
 
@@ -942,24 +719,10 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Sets the row end of this element to "auto"
-    fn row_end_auto(mut self) -> Self {
-        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
-        grid_location.row.end = GridPlacement::Auto;
-        self
-    }
-
     /// Sets the row span of this element.
     fn row_span(mut self, span: u16) -> Self {
         let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.row = GridPlacement::Span(span)..GridPlacement::Span(span);
-        self
-    }
-
-    /// Sets the row span of this element.
-    fn row_span_full(mut self) -> Self {
-        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
-        grid_location.row = GridPlacement::Line(1)..GridPlacement::Line(-1);
         self
     }
 

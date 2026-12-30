@@ -124,9 +124,7 @@ pub(crate) type A11yActionListener =
 /// Manages the AccessKit tree that is built each frame and the mappings
 /// needed to dispatch incoming action requests back to the right elements.
 pub(crate) struct A11y {
-    /// Whether accessibility has been [forcibly disabled] for this window.
-    ///
-    /// [forcibly disabled]: crate::Application::new_inaccessible
+    /// Whether accessibility has been forcibly disabled for this window.
     force_disabled: bool,
     /// Whether a11y features have been requested by the system.
     ///

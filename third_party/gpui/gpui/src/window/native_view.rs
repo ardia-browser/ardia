@@ -410,11 +410,6 @@ impl NativeView {
         self.0.warp.replace(warp);
     }
 
-    #[allow(missing_docs)]
-    pub fn is_warped(&self) -> bool {
-        self.0.warp.borrow().is_some()
-    }
-
     /// Makes key bindings for `A` apply before the view sees the key.
     ///
     /// The view otherwise sees every key first and can keep any of them, so

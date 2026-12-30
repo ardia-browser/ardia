@@ -70,7 +70,7 @@ pub fn current_platform(headless: bool) -> Rc<dyn gpui::Platform> {
 /// Returns a platform that may switch among `allowed_modes`.
 ///
 /// It starts windowed in the process's own environment, or headless if that names no allowed
-/// display server. Set another initial mode with [`gpui::Application::with_windowing`].
+/// display server.
 pub fn linux_platform(allowed_modes: WindowingModes) -> Rc<dyn gpui::Platform> {
     Rc::new(LinuxPlatform::new(allowed_modes))
 }

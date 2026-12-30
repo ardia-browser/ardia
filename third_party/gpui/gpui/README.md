@@ -44,7 +44,6 @@ The features on `gpui_platform` are platform-specific, so the list above is a sa
 
 ### Additional Topics
 
-- [Ownership and data flow](_ownership_and_data_flow)
 - [Accessibility](_accessibility)
 
 ### Dependencies

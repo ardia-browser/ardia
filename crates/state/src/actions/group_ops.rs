@@ -423,7 +423,8 @@ impl Tx<'_> {
         if !private && tabs.iter().any(|t| !t.url.is_empty()) {
             let descendants = groups::descendants(&self.s.groups, g.id.as_str());
             let subtree = std::iter::once(&g.id).chain(&descendants);
-            let mut extra = TabGroup::closed_ids(&self.s.groups, subtree);
+            let keyed = subtree.chain(&g.parent_id);
+            let mut extra = TabGroup::closed_ids(&self.s.groups, keyed);
             self.save_kept_pages(&g, &mut extra);
             let nested = descendants
                 .iter()
@@ -576,11 +577,7 @@ impl Tx<'_> {
         self.note_reopened(entry, &made);
         let mut groups = (*self.s.groups).clone();
         let mut restore_token = TabGroup::id_restorer(&groups, entry, self.ids);
-        let parent = entry.group.parent_id.clone().filter(|p| {
-            groups
-                .get(p)
-                .is_some_and(|g| g.window_id == window && g.profile_id == profile)
-        });
+        let parent = entry.open_parent(&groups, &window, &profile);
         let pinned = parent
             .as_ref()
             .and_then(|p| groups.get(p))

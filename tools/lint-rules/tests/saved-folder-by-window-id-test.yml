@@ -1,0 +1,25 @@
+id: saved-folder-by-window-id
+valid:
+  - |
+    fn restore() {
+        let parent = entry.open_parent(&groups, &window, &profile);
+        let existing = info.open_copy(&self.s.groups, &window, &profile);
+    }
+  - |
+    fn close() {
+        let keyed = subtree.chain(&g.parent_id);
+        let group = self.s.groups.get(&edited.id);
+    }
+invalid:
+  - |
+    fn restore() {
+        let parent = entry.group.parent_id.clone().filter(|p| groups.contains_key(p));
+    }
+  - |
+    fn restore() {
+        let existing = self
+            .s
+            .groups
+            .get(&info.id)
+            .filter(|g| g.window_id == window);
+    }

@@ -2,13 +2,21 @@ id: no-raw-color-literal
 language: rust
 severity: error
 message: "Raw color bypasses the shared palette"
-note: "Use semantic roles from Palette (p.text, p.panel, p.control, p.accent, etc.) so light/dark, High Contrast, and custom profile themes stay consistent."
+note: "Use semantic roles from Palette (p.text, p.panel, p.control, p.accent, etc.), or theme::tokens::roles(dark) in shell, so light/dark, High Contrast, and custom profile themes stay consistent."
 files:
-  - crates/ardia-ui/src/**
+  - crates/ui/src/**
+  - crates/shell/src/**
+  - crates/app/src/**
 ignores:
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs
+  - crates/app/src/capture/**
+  - crates/app/src/recorder.rs
+  - crates/app/src/synthetic_input/**
+  - crates/app/src/race_lab/**
+  - crates/app/src/menu_test.rs
+  - crates/app/src/test_fixtures.rs
   - third_party/**
 rule:
   all:
@@ -16,11 +24,29 @@ rule:
     - any:
         - has:
             field: function
-            regex: '^(gpui::(Hsla::|Rgba::)?|Hsla::|Rgba::)(white|black)$'
+            regex: '^(gpui::|<?(gpui::)?(Hsla|Rgba)>?::)(white|black)$'
         - all:
             - has:
                 field: function
-                regex: '^((gpui::)?(rgb|rgba|hsla)|(?:ardia_theme::)?RgbaColor::(hex|hexa|rgba8|rgb8|new|white|black)|(?:gpui::)?(Hsla|Rgba)::new)$'
+                regex: '^((gpui::)?(rgb|rgba)|<?(?:theme::)?RgbaColor>?::(hex|hexa))$'
+            - has:
+                field: arguments
+                has:
+                  stopBy: end
+                  kind: integer_literal
+                  not:
+                    inside:
+                      any:
+                        - kind: index_expression
+                        - all:
+                            - kind: binary_expression
+                            - has:
+                                field: operator
+                                regex: '^(&|\||\^|<<|>>)$'
+        - all:
+            - has:
+                field: function
+                regex: '^((gpui::)?(rgb|rgba|hsla)|<?(?:theme::)?RgbaColor>?::(hex|hexa|rgba8|rgb8|new|white|black)|<?(?:gpui::)?(Hsla|Rgba)>?::new)$'
             - has:
                 field: arguments
                 has:

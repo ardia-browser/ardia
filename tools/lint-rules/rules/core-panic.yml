@@ -1,0 +1,30 @@
+id: core-panic
+language: rust
+severity: error
+message: "Keep production core inputs panic-free. Use checked access and propagate errors."
+files:
+  - crates/omnibox/src/**/*.rs
+  - crates/browsing/src/**/*.rs
+  - crates/crypto/src/**/*.rs
+  - crates/import-core/src/**/*.rs
+ignores:
+  - "**/proofs.rs"
+  - "**/proofs/**"
+  - "**/tests.rs"
+  - "**/suggest/state_space.rs"
+rule:
+  any:
+    - all:
+        - any:
+            - kind: attribute_item
+            - kind: inner_attribute_item
+        - regex: '\b(allow|expect|warn)\s*\([^)]*\bclippy\s*::\s*(unwrap_used|expect_used|panic|indexing_slicing)\b'
+    - all:
+        - any:
+            - kind: index_expression
+            - pattern: $E.unwrap()
+            - pattern: $E.expect($M)
+            - kind: macro_invocation
+              regex: '^(?:\w+::)*panic!'
+        - not:
+            matches: in-test-code

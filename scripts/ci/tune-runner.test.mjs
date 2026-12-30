@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import YAML from "yaml";
+import { requirePackage } from "../lib/packages.cjs";
+import { STUCK } from "../lib/stuck.mjs";
+
+const YAML = requirePackage("yaml");
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SCRIPT = join(REPO, "scripts/ci/tune-runner.sh");
@@ -77,15 +80,16 @@ test("tune-runner.sh enables nodiscard, sysctl writeback and cache tuning, paral
 });
 
 test("tune-runner.sh exports CPU saturation env vars on macOS and never writes blocked NODE_OPTIONS", () => {
-  const makeMocks = (cpus, memBytes) => ({
+  const makeMocks = (cpus) => ({
     uname: 'echo "Darwin"',
     git: 'echo "git $*" >> "$CALLS_LOG"',
     sudo: 'echo "sudo $*" >> "$CALLS_LOG"',
-    sysctl: `case "$2" in hw.ncpu) echo "${cpus}" ;; hw.memsize) echo "${memBytes}" ;; esac`,
+    sysctl: `echo "sysctl $*" >> "$CALLS_LOG"; echo "${cpus}"`,
   });
 
-  const big = runWithMocks(makeMocks(16, 32 * 1024 * 1024 * 1024));
+  const big = runWithMocks(makeMocks(16));
   assert.equal(big.result.status, 0, big.result.stderr);
+  assert.deepEqual(big.calls.filter((line) => line.startsWith("sysctl")), ["sysctl -n hw.ncpu"]);
   assert.deepEqual(big.exported, {
     CARGO_HTTP_MULTIPLEXING: "true",
     CARGO_BUILD_PIPELINING: "true",
@@ -97,7 +101,7 @@ test("tune-runner.sh exports CPU saturation env vars on macOS and never writes b
   });
   assert.equal("NODE_OPTIONS" in big.exported, false);
 
-  const medium = runWithMocks(makeMocks(4, 16 * 1024 * 1024 * 1024));
+  const medium = runWithMocks(makeMocks(4));
   assert.equal(medium.result.status, 0, medium.result.stderr);
   assert.equal(medium.exported.MAKEFLAGS, "-j4");
   assert.equal("NODE_OPTIONS" in medium.exported, false);
@@ -153,58 +157,37 @@ test("tune-runner.sh applies Linux mount and VM sysctls and exports Linux CPU en
   );
 });
 
-test("tune-runner.sh detects Windows CPU fallback and skips Linux sysctls", () => {
-  const run = runWithMocks(
-    {
-      uname: 'echo "MINGW64_NT-10.0"',
-      nproc: "exit 1",
-      wmic: 'printf "TotalPhysicalMemory  \\r\\n17179869184          \\r\\n"',
-      git: 'echo "git $*" >> "$CALLS_LOG"',
-      sudo: 'echo "sudo $*" >> "$CALLS_LOG"',
-      mount: 'echo "mount $*" >> "$CALLS_LOG"',
-      sysctl: 'echo "sysctl $*" >> "$CALLS_LOG"',
-    },
-    { NUMBER_OF_PROCESSORS: "8" },
-  );
+test("Windows uses the runner CPU count and checkout settings without hardware probes", () => {
+  const probe = 'echo "${0##*/}" >> "$CALLS_LOG"';
+  const mocks = {
+    uname: 'echo "MINGW64_NT-10.0"',
+    nproc: probe + "; echo 4",
+    wmic: probe,
+    pwsh: probe,
+    powershell: probe,
+    "powershell.exe": probe,
+    git: probe,
+    sudo: probe,
+    mount: probe,
+    sysctl: probe,
+  };
+  const run = runWithMocks(mocks, {
+    NUMBER_OF_PROCESSORS: "8",
+    GIT_CONFIG_COUNT: "6",
+    GIT_CONFIG_KEY_5: "checkout.workers",
+    GIT_CONFIG_VALUE_5: "0",
+  });
   assert.equal(run.result.status, 0, run.result.stderr);
+  assert.deepEqual(run.calls, []);
+  assert.doesNotMatch(run.result.stdout, /ram_mb/);
   assert.equal(run.exported.MAKEFLAGS, "-j8");
   assert.equal(run.exported.CMAKE_BUILD_PARALLEL_LEVEL, "8");
   assert.equal(run.exported.RAYON_NUM_THREADS, "8");
-  assert.equal(
-    run.calls.some((line) => /^(?:sudo|mount|sysctl)\b/.test(line)),
-    false,
-    run.calls.join("\n"),
-  );
-});
-
-test("durability test, live smoke, release, and ASan jobs never enable eatmydata so LD_PRELOAD stays clean", () => {
-  const load = (name) => YAML.parse(readFileSync(join(REPO, ".github/workflows", name), "utf8"));
-  const eatmydataValues = (job) =>
-    (job.steps || [])
-      .filter((step) => step && step.uses === "./.github/actions/tune-runner")
-      .map((step) => String(step.with?.eatmydata ?? "false"));
-
-  const gpui = load("gpui.yml");
-  assert.ok(gpui.jobs["linux-test"], "gpui.yml defines linux-test");
-  for (const val of eatmydataValues(gpui.jobs["linux-test"])) {
-    assert.equal(val, "false", "gpui.yml linux-test must not preload eatmydata");
-  }
-
-  const linux = load("linux.yml");
-  for (const id of ["gpui-verify", "gpui-verify-arm64"]) {
-    assert.ok(linux.jobs[id], `linux.yml defines ${id}`);
-    assert.deepEqual(eatmydataValues(linux.jobs[id]), ["false"], `linux.yml ${id} must not preload eatmydata`);
-  }
-  for (const id of ["gpui-x64", "gpui-arm64"]) {
-    assert.ok(linux.jobs[id], `linux.yml defines ${id}`);
-    assert.deepEqual(eatmydataValues(linux.jobs[id]), ["${{ env.RELEASE_MODE != 'true' && 'true' || 'false' }}"], `linux.yml ${id} must disable eatmydata in release mode`);
-  }
-
-  const fixtures = load("linux-engine-fixtures.yml");
-  for (const [id, job] of Object.entries(fixtures.jobs || {})) {
-    for (const val of eatmydataValues(job)) {
-      assert.equal(val, "false", `linux-engine-fixtures.yml job ${id} must not preload eatmydata`);
-    }
+  for (const value of ["", "0", "bad"]) {
+    const fallback = runWithMocks(mocks, { NUMBER_OF_PROCESSORS: value });
+    assert.equal(fallback.result.status, 0, fallback.result.stderr);
+    assert.equal(fallback.exported.MAKEFLAGS, "-j4");
+    assert.deepEqual(fallback.calls, ["git", "nproc"]);
   }
 });
 
@@ -212,4 +195,44 @@ test("tune-runner composite action resolves the script from github.workspace so 
   const action = readFileSync(join(REPO, ".github/actions/tune-runner/action.yml"), "utf8");
   assert.match(action, /working-directory: \$\{\{ github\.workspace \}\}/);
   assert.match(action, /"\$GITHUB_WORKSPACE\/scripts\/ci\/tune-runner\.sh"/);
+});
+
+test("Linux setup joins apt after Node setup and propagates package failures before sandbox and workspace steps", (t) => {
+  const { steps } = YAML.parse(readFileSync(join(REPO, ".github/actions/linux-setup/action.yml"), "utf8")).runs;
+  const start = steps.findIndex((step) => step.id === "packages");
+  const wait = steps.findIndex((step) => step.name === "Wait for Ubuntu packages");
+  const overlap = steps.slice(start + 1, wait);
+  assert.deepEqual(overlap.map((step) => step.uses.split("@")[0]), ["pnpm/action-setup", "actions/setup-node"]);
+  assert.ok(overlap.every((step) => step.if === "inputs.install_node == 'true'"));
+  assert.ok(wait < steps.findIndex((step) => step.name === "Sandbox"));
+  assert.ok(wait < steps.findIndex((step) => step.name === "Workspace"));
+  assert.equal(steps[start].env.ARDIA_APT_EATMYDATA, "1");
+  assert.match(steps[start].env.ARDIA_APT_CACHE_READ_ONLY, /steps\.apt-cache\.outputs\.cache-hit == 'true' \|\| github\.event_name == 'pull_request'/);
+  const dir = mkdtempSync(join(tmpdir(), "linux-setup-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "scripts/build/linux"), { recursive: true });
+  writeFileSync(join(dir, "scripts/build/linux/apt-install.sh"), '#!/bin/bash\necho "$@"\nexit "$APT_RC"\n', { mode: 0o755 });
+  for (const installNode of ["true", "false"]) {
+    for (const rc of [0, 42]) {
+      const output = join(dir, "output");
+      writeFileSync(output, "");
+      const env = { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, PACKAGES: "clang curl", INSTALL_NODE: installNode, APT_RC: String(rc) };
+      const run = (script) => spawnSync("bash", ["-c", script], { cwd: dir, env, encoding: "utf8", timeout: STUCK });
+      let result = run(steps[start].run);
+      if (installNode === "true") {
+        assert.equal(result.status, 0, result.stderr);
+        env.DIR = readFileSync(output, "utf8").trim().slice("dir=".length);
+        result = run(steps[wait].run);
+      }
+      assert.equal(result.status, rc, result.stderr);
+      assert.equal(result.stdout.trim(), "clang curl");
+    }
+  }
+});
+
+test("desktop build and release jobs keep eatmydata outside the application", () => {
+  for (const os of ["linux", "macos", "windows"]) {
+    const workflow = YAML.parse(readFileSync(join(REPO, ".github/workflows/_os-" + os + ".yml"), "utf8"));
+    assert.doesNotMatch(JSON.stringify(workflow.jobs), /LD_PRELOAD|eatmydata/);
+  }
 });

@@ -56,7 +56,7 @@ fun appearanceOf(values: Map<SettingKey, SettingValue>): ThemeChoice {
     return ThemeChoice(
         color = text(SettingKey.COLOR),
         wallpaperColors = flag(SettingKey.DYNAMIC_COLORS),
-        scheme = text(SettingKey.SCHEME_CHOICE) ?: "matchMac",
+        scheme = text(SettingKey.SCHEME_CHOICE) ?: "system",
         material = materialYouOn(values),
         customTheme = text(SettingKey.CUSTOM_THEME),
         presetThemes = text(SettingKey.PRESET_THEMES),
@@ -307,7 +307,7 @@ private fun readableOn(fill: LookRgb): LookRgb = if (fill.contrast(LookRgb.white
 
 fun classicScheme(accentHex: String, look: ProfileLook, dark: Boolean): ColorScheme {
     val base = if (dark) darkColorScheme() else lightColorScheme()
-    val canvas = look.windowTint(dark).first().lookRgb()
+    val canvas = look.windowTint(dark).first().lookRgb().let { if (look.isNeutral) it.greyed else it }
     val label = if (dark) LookRgb.white else LookRgb.black
     val toward = if (dark) LookRgb.white else LookRgb.black
     val accent = LookRgb.parse(accentHex) ?: canvas
@@ -389,9 +389,14 @@ fun ArdiaRustTheme(choice: ThemeChoice, synced: SyncedLook? = null, incognito: B
     val own = remember(choice, synced, applied) { choice.themeAt(applied, synced) }
     val dark = incognito || applied
     val look = remember(choice, own, synced) { lookOf(choice, own, synced) }
-    val base = if (choice.material) schemeFor(context, choice, dark) else classicScheme(accentOf(own, look, dark), look, dark)
-    val scheme = (if (incognito) base.incognito() else base).withLegibleInverse()
-    val bar = barLookOf(choice, own, look, dark, incognito, pageTone)
+    val scheme = remember(context, choice, own, look, dark, incognito) {
+        val base = if (choice.material) schemeFor(context, choice, dark) else classicScheme(accentOf(own, look, dark), look, dark)
+        (if (incognito) base.incognito() else base).withLegibleInverse()
+    }
+    val bar = remember(choice, own, look, dark, incognito, pageTone) {
+        barLookOf(choice, own, look, dark, incognito, pageTone)
+    }
+    val motionScheme = remember { MotionScheme.expressive() }
     CompositionLocalProvider(
         LocalAppDark provides dark,
         LocalArdiaDarkTheme provides dark,
@@ -405,7 +410,7 @@ fun ArdiaRustTheme(choice: ThemeChoice, synced: SyncedLook? = null, incognito: B
         MaterialExpressiveTheme(
             colorScheme = scheme,
             typography = MaterialType.typography,
-            motionScheme = MotionScheme.expressive(),
+            motionScheme = motionScheme,
             content = content,
         )
     }

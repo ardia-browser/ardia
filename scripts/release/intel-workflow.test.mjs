@@ -1,157 +1,121 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import YAML from "yaml";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { requirePackage } from "../lib/packages.cjs";
+import "../lib/scratch-git.mjs";
+import { testFolder } from "../lib/test-folder.mjs";
 
-const workflow = readFileSync(fileURLToPath(new URL("../../.github/workflows/release.yml", import.meta.url)), "utf8");
-const job = (name) => {
-  const start = workflow.indexOf(`\n  ${name}:\n`);
-  assert.ok(start >= 0, `release.yml has no ${name} job`);
-  const next = workflow.slice(start + 1).search(/\n  [a-z][a-z0-9-]*:\n/);
-  return workflow.slice(start, next < 0 ? undefined : start + 1 + next);
-};
-const step = (text, name) => {
-  const steps = text.split(/\n(?=      - )/);
-  const found = steps.find((candidate) => candidate.includes(`name: ${name}\n`));
-  assert.ok(found, `no step named ${name}`);
-  return found;
-};
+const YAML = requirePackage("yaml");
 
-test("the Intel engine is fetched with the release checkout's bundler from the table the availability check chose, for the port's engine key", () => {
-  const build = job("intel-build");
-  const check = step(build, "Intel engine");
-  assert.match(check, /echo "ARDIACORE_ENGINE_TABLE=\$table" >> "\$GITHUB_ENV"/);
-  assert.match(check, /\$GITHUB_WORKSPACE\/packages\/ardiacore\/prebuilt-engines-mac-x64\.tsv/);
-  const fetch = step(build, "Fetch the Intel engine");
-  assert.match(fetch, /PORT_SHA: \$\{\{ needs\.preflight\.outputs\.port_sha \}\}/);
-  assert.match(fetch, /git fetch --no-tags --depth 1 origin "\$PORT_SHA"/);
-  assert.match(fetch, /release_key=\$\(engine\/engine-key\.sh --platform macos "\$PORT_SHA"\)\n\s+\[ "\$release_key" = "\$key" \]/);
-  assert.match(fetch, /"\$GITHUB_WORKSPACE\/scripts\/build-gpui-macos\.sh" --release --arch x86_64 --engine-commit "\$PORT_SHA" --print-framework/);
-  assert.doesNotMatch(fetch, /"\$GPUI_TREE\/scripts\/build-gpui-macos\.sh"/);
+const readWorkflow = (name) => YAML.parse(readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8"));
+const { jobs } = readWorkflow("_os-macos");
+const { macos, publish } = readWorkflow("release").jobs;
+
+test("both Mac architectures build, sign and smoke-test their own release files", () => {
+  assert.equal(macos.uses, "./.github/workflows/_os-macos.yml");
+  assert.equal(macos.with.mode, "release");
+  assert.equal(macos.with.version, "${{ inputs.version }}");
+  for (const job of [jobs.build, jobs.sign, jobs.test]) {
+    assert.ok(job.strategy.matrix.cpu.includes('["arm64", "x64"]'));
+    assert.equal(job.env.ARDIA_ARCH, "${{ matrix.cpu == 'x64' && 'x86_64' || 'arm64' }}");
+    assert.equal(job.env.DIST, "dist/${{ inputs.version }}${{ matrix.cpu == 'x64' && '-x86_64' || '' }}");
+    assert.ok(job.steps.some((step) => step.uses?.startsWith("actions/setup-node@") && step.with["node-version"] === 24));
+  }
+  const upload = (job) => job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@") && !step.if?.includes("inputs.mode == 'ci'"));
+  const download = (job) => job.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
+  assert.equal(upload(jobs.build).with.name, "unsigned-macos-${{ matrix.cpu }}");
+  assert.equal(upload(jobs.build).with.name, download(jobs.sign).with.name);
+  assert.equal(upload(jobs.sign).with.name, "macos-${{ matrix.cpu }}");
+  assert.equal(upload(jobs.sign).with.name, download(jobs.test).with.name);
+  for (const job of [jobs.build, jobs.sign]) assert.equal(upload(job).with["if-no-files-found"], "error");
+  assert.equal(jobs.sign.needs, "build");
+  assert.deepEqual(jobs.test.needs, ["build", "sign"]);
+  assert.ok(jobs.test.if.includes("needs.sign.result == 'success'"));
+  const smoke = jobs.test.steps.find((step) => step.run?.includes("check-packages.sh"));
+  assert.equal(smoke.if, "inputs.mode == 'release'");
+  assert.match(smoke.run, /check-packages\.sh[\s\S]*ditto -x -k/);
 });
 
-const { env, jobs } = YAML.parse(workflow);
-const runStep = (name, stepName) => jobs[name].steps.find((candidate) => candidate.name === stepName);
+test("only the protected signing job imports credentials and cleanup precedes upload", () => {
+  for (const job of [jobs.build, jobs.test]) assert.doesNotMatch(JSON.stringify(job), /secrets\.|signing\.sh/);
+  for (const gate of ["inputs.mode == 'release'", "github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'", "github.actor == 'mantrakp04'", "github.triggering_actor == 'mantrakp04'"]) assert.ok(jobs.sign.if.includes(gate));
+  const { steps } = jobs.sign;
+  const unpack = steps.findIndex((step) => step.run?.includes("scripts/release/unpack-build.py"));
+  const setup = steps.findIndex((step) => step.run?.includes("signing.sh setup"));
+  const sign = steps.findIndex((step) => step.run?.includes("--phase sign"));
+  const cleanup = steps.findIndex((step) => step.run?.includes("signing.sh cleanup"));
+  const upload = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  assert.ok(unpack > 0 && unpack < setup && setup < sign && sign < cleanup && cleanup < upload);
+  assert.doesNotMatch(JSON.stringify(steps[unpack]), /secrets\./);
+  assert.equal(steps[sign].env.GPUI_PORT_SHA, "${{ github.sha }}");
+  assert.equal(steps[cleanup].if, "always()");
+  assert.equal(steps[setup].env.SPARKLE_ED_PRIVATE_KEY, "${{ secrets.SPARKLE_ED_PRIVATE_KEY }}");
+  assert.match(steps[unpack].run, /provenance_line .*"engine key"[\s\S]*ARDIACORE_FRAMEWORK_ENGINE=/);
+});
 
-test("unified Mac release jobs save caches before importing Developer ID and package with single notarization", () => {
-  const identity = /MACOS_CERTIFICATE_P12|MACOS_CERTIFICATE_PASSWORD|MACOS_PROVISIONING_PROFILE/;
-  assert.doesNotMatch(JSON.stringify(env), identity);
-  const holders = Object.keys(jobs).filter((name) => identity.test(JSON.stringify(jobs[name])));
-  assert.deepEqual(holders.sort(), ["build", "intel-build"]);
-  for (const name of holders) {
-    const { steps } = jobs[name];
-    for (const s of steps.filter((candidate) => candidate.uses?.startsWith("actions/setup-node@"))) {
-      assert.equal(s.with["package-manager-cache"], false);
+test("publish validates before tagging, includes Intel and checks its outcome before reporting success", () => {
+  const { steps } = publish;
+  const validate = steps.findIndex((step) => step.run?.includes('publish.sh "$VERSION" --dry-run'));
+  const tag = steps.findIndex((step) => step.run?.includes("git tag "));
+  const primary = steps.findIndex((step) => step.id === "publish-arm64");
+  const intel = steps.findIndex((step) => step.id === "publish-intel");
+  assert.ok(validate > 0 && validate < tag && tag < primary && primary < intel);
+  assert.match(steps[tag].if, /!inputs.dry_run/);
+  assert.match(steps[primary].run, /PUBLISH_INTEL_DIST="\$RELEASE_DIST-x86_64"/);
+  assert.equal(steps[intel].env.INTEL_OUTCOME, "${{ steps.publish-arm64.outputs.intel_outcome }}");
+  assert.match(steps[intel].run, /--dry-run[\s\S]*INTEL_OUTCOME.*!= success[\s\S]*exit 1[\s\S]*Intel Mac published/);
+});
+
+test("Developer ID seals the app only after its unsigned Chromium framework and Swift shims", () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+  assert.match(read("export-sign.sh"), /export-developer-id\.sh" .*\\\n.*com\.ardia\.browser "\$dist"/);
+  const exporter = read("../lib/export-developer-id.sh");
+  assert.match(exporter, /libardia_translate\.dylib.*libardia_popovers\.dylib.*continue/);
+  assert.match(exporter, /prepare-export\.sh[\s\S]*sign --options runtime --entitlements[\s\S]*codesign --verify --strict/);
+  assert.match(read("prepare-export.sh"), /sign_as "\$identity" "\$fw"[\s\S]*sign_as "\$identity" --options runtime "\$shim_dylib"/);
+  assert.match(read("verify.sh"), /codesign --verify --deep --strict "\$app"/);
+});
+
+test("both Mac builds reuse only matching Swift invocations and pass Metal through", { skip: process.platform === "win32" }, () => {
+  const dir = realpathSync(testFolder("release-swift-"));
+  for (const ARDIA_ARCH of ["arm64", "x86_64"]) {
+    const tree = join(dir, ARDIA_ARCH);
+    const swift = join(tree, "crates/app/swift");
+    const folder = join(tree, "prepared");
+    for (const module of ["translate", "popovers"]) {
+      mkdirSync(join(swift, module), { recursive: true });
+      writeFileSync(join(swift, module, "A.swift"), "original");
     }
-    const cacheSave = steps.findIndex((s) => s.uses?.includes("actions/cache/save") && s.with?.path?.includes(".gpui-target"));
-    const keys = steps.findIndex((s) => s.run === ".github/release/signing.sh setup");
-    const pack = steps.findIndex((s) => s.run?.includes("scripts/release/notarize.sh"));
-    const cleanup = steps.findIndex((s) => s.run?.includes("security delete-keychain"));
-    assert.ok(cacheSave >= 0 && keys > cacheSave && pack > keys && cleanup > pack);
-    assert.equal(steps[pack].if, "steps.signing.outcome == 'success'");
-    assert.equal(steps[pack].run.match(/scripts\/release\/notarize\.sh/g)?.length, 1, "single notarization per arch");
-    assert.match(steps[pack].run, /xcrun stapler staple "\$app"/);
-    assert.ok(steps.some((s) => s.run?.includes("check-sparkle.sh")));
-    assert.ok(steps.some((s) => s.run?.includes("check-packages.sh") && s.env.REQUIRE_STAPLE));
-    assert.ok(steps.some((s) => s.with?.name === (name === "build" ? "release-symbols" : "intel-release-symbols")));
+    writeFileSync(join(tree, "xcrun"), `#!/bin/bash
+if [[ $1 != swiftc ]]; then echo "$*"; exit; fi
+while [[ $1 != -o ]]; do shift; done
+echo compiled > "$2"
+`, { mode: 0o755 });
+    const env = { ...process.env, PATH: tree + ":" + process.env.PATH, GPUI_TREE: tree, ARDIA_ARCH };
+    const prepared = spawnSync("scripts/release/swift-shims.py", [folder], { env });
+    assert.equal(prepared.status, 0, prepared.stderr.toString());
+    env.PATH = folder + ":" + env.PATH;
+    const xcrun = (...args) => {
+      const result = spawnSync("xcrun", args, { env, encoding: "utf8", timeout: 5000 });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout + result.stderr;
+    };
+    assert.equal(xcrun("-sdk", "macosx", "metal"), "-sdk macosx metal\n");
+    const source = join(swift, "popovers/A.swift");
+    const compile = (flag) => xcrun("swiftc", "-parse-as-library", "-emit-library", "-Xlinker", "-install_name",
+      "-Xlinker", "@rpath/libardia_popovers.dylib", "-module-name", "ArdiaPopovers", "-target", ARDIA_ARCH + "-apple-macos12.0",
+      flag, "-swift-version", "5", "-o", join(tree, "libardia_popovers.dylib"), source);
+    assert.match(compile("-O"), /Reused libardia_popovers/);
+    mkdirSync(join(tree, "prep"));
+    env.RUNNER_TEMP = tree;
+    env.ARDIA_SWIFT_SHIMS = folder;
+    writeFileSync(join(tree, "prep/swift.rc"), "0");
+    writeFileSync(join(tree, "prep/swift.log"), "joined Swift preparation");
+    assert.match(compile("-Onone"), /joined Swift preparation/);
+    assert.doesNotMatch(compile("-Onone"), /Reused/);
+    writeFileSync(source, "changed");
+    assert.doesNotMatch(compile("-O"), /Reused/);
   }
-});
-
-test("each identity is removed even on failure before any signed artifact upload", () => {
-  const imports = Object.values(jobs).filter((candidate) => candidate.steps?.some((s) => s.run?.includes(".github/release/signing.sh ")));
-  assert.equal(imports.length, 4);
-  for (const { steps } of imports) {
-    const setup = steps.findIndex((s) => s.run?.includes(".github/release/signing.sh "));
-    const cleanup = steps.findIndex((s) => s.run?.includes("security delete-keychain"));
-    assert.ok(cleanup > setup);
-    assert.equal(steps[cleanup].if, "always()");
-    assert.match(steps[cleanup].run, /rm -rf "\$secrets"/);
-    assert.ok(!steps.slice(setup, cleanup).some((s) => s.uses?.includes("upload-artifact")));
-  }
-});
-
-test("arm64 smoke jobs run in parallel directly after unified build without downloading symbols", () => {
-  assert.equal(jobs["gpui-smoke"].env.GPUI_SMOKE_SCOPE, "carryover");
-  assert.equal(jobs["gpui-update-smoke"].env.GPUI_SMOKE_SCOPE, "updates");
-  for (const name of ["gpui-invariants", "gpui-smoke", "gpui-update-smoke"]) {
-    assert.deepEqual(jobs[name].needs, ["preflight", "build"]);
-    assert.ok(jobs[name].steps.some((s) => s.uses?.includes("download-artifact") && s.with.name === "release-zip"));
-    assert.ok(!jobs[name].steps.some((s) => s.with?.name === "release-symbols"));
-  }
-  assert.deepEqual(jobs["intel-launch"].needs, ["preflight", "intel-build"]);
-  assert.equal(jobs["intel-launch"].if, "${{ needs.intel-build.outputs.engine == 'true' }}");
-  assert.ok(jobs["intel-launch"].steps.some((s) => s.with?.name === "intel-release-zip"));
-});
-
-test("publish requires every primary gate or promotion, folds Intel in without blocking Apple Silicon, and downloads in parallel", () => {
-  const { publish } = jobs;
-  assert.equal(jobs["intel-publish"], undefined);
-  const gates = ["checks", "checks-macos", "build", "gpui-invariants", "gpui-smoke", "gpui-update-smoke"];
-  for (const id of ["preflight", ...gates, "intel-build", "intel-launch"]) assert.ok(publish.needs.includes(id));
-  const required = gates.map((id) => "needs." + id + ".result == 'success'").join(" && ");
-  assert.equal(publish.if, "${{ !cancelled() && needs.preflight.result == 'success' && ((" + required + ") || needs.preflight.outputs.promoted == 'true') }}");
-  const download = runStep("publish", "Download release artifacts in parallel");
-  assert.equal(download.env.SOURCE_RUN_ID, "${{ needs.preflight.outputs.source_run_id || github.run_id }}");
-  const intelStep = runStep("publish", "Publish the Intel app");
-  assert.equal(intelStep.if, "${{ (needs.intel-build.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}");
-  assert.equal(intelStep.env.ARDIA_ARCH, "x86_64");
-  assert.match(intelStep.run, /--dry-run/);
-});
-
-test("failed Intel dry runs report validation without claiming publication", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "intel-summary-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const summary = join(dir, "summary");
-  const report = runStep("publish", "Report missing Intel assets");
-  assert.equal(report.if, "${{ failure() && steps.publish-arm64.outcome == 'success' }}");
-  const result = spawnSync("bash", ["-ec", report.run], {
-    env: { DRY_RUN: "true", GITHUB_STEP_SUMMARY: summary },
-  });
-  assert.equal(result.status, 0);
-  assert.equal(readFileSync(summary, "utf8").trim(), "- Intel Mac validation failed. Apple Silicon validation succeeded.");
-});
-
-test("reusing main checks requires all repository shards and accepts skipped typecheck when prior main run passed", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "release-coverage-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const output = join(dir, "output");
-  const script = jobs.checks.steps[0].run;
-  const shards = [1, 2].map((n) => "repository, vouch and stale tests (" + n + "/2)\tsuccess");
-  const full = ["typecheck and tests\tsuccess", ...shards];
-  const ghStub = [
-    'gh() {',
-    '  if [[ "$JOBS" == outage ]]; then return 1; fi',
-    '  if [[ "$*" == *"head_sha="* ]]; then echo 123; return 0; fi',
-    '  if [[ "$*" == *"per_page=15"* ]]; then printf "%s\\n" 123 122; return 0; fi',
-    '  if [[ "$*" == *"/runs/122/jobs"* ]]; then printf "%s\\n" "$PRIOR_JOBS"; return 0; fi',
-    '  printf "%s\\n" "$JOBS"',
-    '}',
-  ].join("\n");
-  for (const omit of [...full, "", "outage"]) {
-    writeFileSync(output, "");
-    const result = spawnSync("bash", ["-c", `${ghStub}\n${script}`], {
-      encoding: "utf8",
-      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "test/test", GITHUB_SHA: "test", JOBS: omit === "outage" ? omit : full.filter((line) => line !== omit).join("\n"), PRIOR_JOBS: "" },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(output, "utf8").includes("covered=true"), !omit, omit);
-  }
-  writeFileSync(output, "");
-  const skippedWithPrior = spawnSync("bash", ["-c", `${ghStub}\n${script}`], {
-    encoding: "utf8",
-    env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "test/test", GITHUB_SHA: "test", JOBS: ["typecheck and tests\tskipped", ...shards].join("\n"), PRIOR_JOBS: "typecheck and tests\tsuccess" },
-  });
-  assert.equal(skippedWithPrior.status, 0, skippedWithPrior.stderr);
-  assert.equal(readFileSync(output, "utf8").includes("covered=true"), true, "skipped code check covered by prior main run");
-  writeFileSync(output, "");
-  const skippedNoPrior = spawnSync("bash", ["-c", `${ghStub}\n${script}`], {
-    encoding: "utf8",
-    env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "test/test", GITHUB_SHA: "test", JOBS: ["typecheck and tests\tskipped", ...shards].join("\n"), PRIOR_JOBS: "typecheck and tests\tfailure" },
-  });
-  assert.equal(skippedNoPrior.status, 0, skippedNoPrior.stderr);
-  assert.equal(readFileSync(output, "utf8").includes("covered=true"), false, "skipped code check refused without passing prior run");
 });

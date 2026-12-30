@@ -1,0 +1,23 @@
+module ardiacore.mojom;
+
+import "third_party/blink/public/mojom/tokens/tokens.mojom";
+
+interface ACRendererConfig {
+  SetPageScript(string script);
+  ReleaseFreeDiscardableMemory();
+};
+
+interface ACPageHost {
+  Post(string kind, string json);
+  NotePageScript(blink.mojom.DocumentToken document, int32 script_id);
+};
+
+interface ACPage {
+  CallPage(string kind, string json);
+  Execute(string code);
+  Evaluate(string code) => (string? json);
+  PictureInPictureDocument() => (string? document);
+  EnterPictureInPictureForUser(string document) => (bool opened);
+  SetPageColor(string color);
+  PageWindowDragHit(string hit_test) => (bool eligible);
+};

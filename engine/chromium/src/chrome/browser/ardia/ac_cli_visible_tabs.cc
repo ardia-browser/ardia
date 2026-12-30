@@ -2,10 +2,9 @@
 
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 
-#include <algorithm>
 #include <cstdint>
-#include <map>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "ardia/core/ac_content_hooks.h"
@@ -15,6 +14,8 @@
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "chrome/browser/ardia/ac_cli_hold_priority.h"
+#include "chrome/browser/ardia/ac_cli_kept_frames.h"
 #include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
@@ -41,11 +42,12 @@ class OwnVisibleHolds : public content::WebContentsUserData<OwnVisibleHolds> {
   ~OwnVisibleHolds() override = default;
 
   int count() const { return count_; }
-  void Add() { ++count_; }
-  void Drop() {
-    if (count_ > 0) {
-      --count_;
+  bool Add() { return ++count_ == 1; }
+  bool Drop() {
+    if (count_ == 0) {
+      return false;
     }
+    return --count_ == 0;
   }
 
  private:
@@ -59,14 +61,21 @@ class OwnVisibleHolds : public content::WebContentsUserData<OwnVisibleHolds> {
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(OwnVisibleHolds);
 
+void (*g_hold_observer)(content::WebContents* contents, bool held) = nullptr;
+
 void DropOwnHold(base::WeakPtr<content::WebContents> contents,
                  base::ScopedClosureRunner capture) {
   OwnVisibleHolds* holds =
       contents ? OwnVisibleHolds::FromWebContents(contents.get()) : nullptr;
-  if (holds) {
-    holds->Drop();
+  const bool released = holds && holds->Drop();
+  if (released) {
+    KeepHeldTabFrames(contents.get(), false);
+    SetHeldTabPriority(contents.get(), false);
   }
   capture.RunAndReset();
+  if (released && g_hold_observer && contents && !contents.get()->IsBeingDestroyed()) {
+    g_hold_observer(contents.get(), false);
+  }
 }
 
 int OwnVisibleCaptureCount(content::WebContents* contents) {
@@ -81,9 +90,14 @@ struct VisibleHold {
   base::ScopedClosureRunner capture;
 };
 
-std::map<const void*, VisibleHold>& Holds() {
-  static base::NoDestructor<std::map<const void*, VisibleHold>> holds;
+std::unordered_map<const void*, VisibleHold>& Holds() {
+  static base::NoDestructor<std::unordered_map<const void*, VisibleHold>> holds;
   return *holds;
+}
+
+std::unordered_map<uint64_t, const void*>& HoldSessions() {
+  static base::NoDestructor<std::unordered_map<uint64_t, const void*>> sessions;
+  return *sessions;
 }
 
 uint64_t NextHoldId() {
@@ -107,14 +121,15 @@ bool IsTabTarget(content::DevToolsAgentHost* host) {
          type == content::DevToolsAgentHost::kTypeTab;
 }
 
-auto FindHoldById(uint64_t id) {
-  return std::ranges::find_if(
-      Holds(), [id](const auto& entry) { return entry.second.id == id; });
-}
-
 void StartHold(uint64_t id) {
-  auto it = FindHoldById(id);
-  if (it == Holds().end()) {
+  auto id_it = HoldSessions().find(id);
+  if (id_it == HoldSessions().end()) {
+    return;
+  }
+  const void* session = id_it->second;
+  HoldSessions().erase(id_it);
+  auto it = Holds().find(session);
+  if (it == Holds().end() || it->second.id != id) {
     return;
   }
   content::WebContents* contents = it->second.contents.get();
@@ -123,8 +138,8 @@ void StartHold(uint64_t id) {
     return;
   }
   base::ScopedClosureRunner capture = KeepTabVisible(contents);
-  it = FindHoldById(id);
-  if (it != Holds().end()) {
+  it = Holds().find(session);
+  if (it != Holds().end() && it->second.id == id) {
     it->second.capture = std::move(capture);
   }
 }
@@ -140,16 +155,24 @@ void SessionAttached(content::DevToolsAgentHostClient* root_client,
   if (!contents || contents->IsBeingDestroyed()) {
     return;
   }
+  if (auto existing = Holds().find(session); existing != Holds().end()) {
+    HoldSessions().erase(existing->second.id);
+  }
   const uint64_t id = NextHoldId();
   Holds().insert_or_assign(
       session, VisibleHold{id, contents->GetWeakPtr(), {}});
+  HoldSessions().insert_or_assign(id, session);
   content::GetUIThreadTaskRunner({})->PostTask(
       FROM_HERE, base::BindOnce(&StartHold, id));
 }
 
 void SessionDetached(const void* session) {
   auto node = Holds().extract(session);
-  if (node.empty() || !node.mapped().capture) {
+  if (node.empty()) {
+    return;
+  }
+  HoldSessions().erase(node.mapped().id);
+  if (!node.mapped().capture) {
     return;
   }
   content::GetUIThreadTaskRunner({})->PostTask(
@@ -164,11 +187,28 @@ base::ScopedClosureRunner KeepTabVisible(content::WebContents* contents) {
     return {};
   }
   OwnVisibleHolds::CreateForWebContents(contents);
-  OwnVisibleHolds::FromWebContents(contents)->Add();
+  const bool acquired = OwnVisibleHolds::FromWebContents(contents)->Add();
+  if (acquired) {
+    KeepHeldTabFrames(contents, true);
+    SetHeldTabPriority(contents, true);
+  }
+  base::WeakPtr<content::WebContents> weak = contents->GetWeakPtr();
   base::ScopedClosureRunner capture = contents->IncrementCapturerCount(
       gfx::Size(), kStayHidden, kStayAwake, kIsActivity);
-  return base::ScopedClosureRunner(base::BindOnce(
-      &DropOwnHold, contents->GetWeakPtr(), std::move(capture)));
+  if (acquired && g_hold_observer && weak && !weak.get()->IsBeingDestroyed()) {
+    g_hold_observer(weak.get(), true);
+  }
+  return base::ScopedClosureRunner(
+      base::BindOnce(&DropOwnHold, std::move(weak), std::move(capture)));
+}
+
+bool HasOwnVisibleCapture(content::WebContents* contents) {
+  return OwnVisibleCaptureCount(contents) > 0;
+}
+
+void SetCliVisibleHoldObserver(
+    void (*observer)(content::WebContents* contents, bool held)) {
+  g_hold_observer = observer;
 }
 
 void InstallCliVisibleTabs() {

@@ -200,9 +200,9 @@ private object OnboardingMotion {
 }
 
 private object OnboardingWords {
-    const val syncOffer = "Your Mac’s tabs, right here. End-to-end encrypted."
-    const val syncConnected = "Your Mac’s tabs are here, end-to-end encrypted."
-    const val connect = "Connect to Your Mac"
+    const val syncOffer = "Your computer’s tabs, right here. End-to-end encrypted."
+    const val syncConnected = "Your computer’s tabs are here, end-to-end encrypted."
+    const val connect = "Connect to Your Computer"
     const val sharingToggle = "Share anonymous usage stats"
     const val sharingNote = "Off unless you turn it on. Change it any time in Settings."
     const val setDefault = "Set as Default Browser"
@@ -945,7 +945,7 @@ private fun ConnectSheet(sync: AndroidSync, visible: Boolean, reduced: Boolean, 
 private fun ColumnScope.AllSet(browser: Browser, finish: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val values by browser.store.settingValues.collectAsState()
-    val interval = (values[SettingKey.AUTO_ARCHIVE_INTERVAL] as? SettingValue.Text)?.v1 ?: "day"
+    val interval = (values[SettingKey.AUTO_ARCHIVE_INTERVAL] as? SettingValue.Text)?.v1 ?: "never"
     val sharing = (values[SettingKey.TELEMETRY_SHARING] as? SettingValue.Text)?.v1 == "on"
     val tips = listOf("Tap + to search.", "Flick a tab up to close it.", "Swipe a page to go back.", archiveTip(interval))
     Page(

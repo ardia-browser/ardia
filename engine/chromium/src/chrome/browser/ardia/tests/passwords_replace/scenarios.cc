@@ -963,17 +963,23 @@ void StoreThatNeverTakesTheChangeFails() {
 }
 
 void UnreadableAndSilentStoresFail() {
-  {
-    World world;
-    world.profile_store->fails = true;
-    Failed(Replace(world, "https://a.test", "me", "new"), "unreadable");
-  }
-  {
-    World world;
-    world.account_store->fails = true;
-    world.profile_store->Seed({{"https://a.test/", u"me", u"old"}});
-    Failed(Replace(world, "https://a.test", "me", "new", "old"), "unreadable");
-    assert(world.profile_store->updates == 0);
+  for (bool profile_fails : {false, true}) {
+    for (bool account_fails : {false, true}) {
+      if (!profile_fails && !account_fails) continue;
+      World world;
+      world.profile_store->fails = profile_fails;
+      world.account_store->fails = account_fails;
+      Failed(Replace(world, "https://a.test", "me", "new"), "unreadable");
+      Failed(RemoveSynced(world, "https://a.test", "me", "old"), "unreadable");
+      for (const auto& store : {world.profile_store, world.account_store}) {
+        store->Seed({{"https://a.test/", u"me", u"old"}});
+      }
+      Failed(Replace(world, "https://a.test", "me", "new", "old"), "unreadable");
+      Failed(RemoveSynced(world, "https://a.test", "me", "old"), "unreadable");
+      for (const auto& store : {world.profile_store, world.account_store}) {
+        assert(store->adds == 0 && store->updates == 0 && store->removes == 0);
+      }
+    }
   }
   {
     World world;

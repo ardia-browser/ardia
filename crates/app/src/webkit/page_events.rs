@@ -70,13 +70,16 @@ impl AppCoordinator {
         let Ok(item) = serde_json::from_value::<DownloadItem>(item) else {
             return;
         };
+        let before = self.store().snapshot();
+        if before.downloads.was_removed(&item.id) {
+            return;
+        }
         let item = self.note_download_item(item);
         let dir = self.service_dir_for_engine_profile(engine_profile);
         let mut download = crate::events_pump::state_download(dir, &item);
         if download.state == DownloadState::Failed {
             download.failure_reason = reason;
         }
-        let before = self.store().snapshot();
         let shown = before.downloads.get(download.id.as_str()).cloned();
         let seen_before = shown.is_some() || before.downloads.has_ended(download.id.as_str());
         self.open_if_done(&download, !seen_before);

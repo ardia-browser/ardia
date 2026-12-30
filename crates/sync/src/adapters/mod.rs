@@ -310,6 +310,10 @@ impl<A: Adapter> Adapter for InTodaysNames<A> {
         self.0.apply(&renamed, changed, records)
     }
 
+    fn accepts_single_upsert(&self) -> bool {
+        self.0.accepts_single_upsert()
+    }
+
     fn apply_waits(&self) -> bool {
         self.0.apply_waits()
     }
@@ -491,6 +495,10 @@ impl Adapter for Refreshing {
         let applied = self.adapter.apply(visible, changed, records);
         self.view.refresh();
         applied
+    }
+
+    fn accepts_single_upsert(&self) -> bool {
+        self.adapter.accepts_single_upsert()
     }
 
     fn apply_waits(&self) -> bool {

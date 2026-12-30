@@ -108,7 +108,6 @@
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
-#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -208,8 +207,7 @@ extern bool (*g_ardia_linux_defer_quit)();
 extern const char* (*g_ardia_linux_window_class)(const BrowserWindowInterface*);
 extern bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*);
 extern int (*g_ardia_linux_tab_shown)(content::WebContents*);
-extern bool (*g_ardia_linux_present_companion)(BrowserWindowInterface*,
-                                               bool activate);
+extern void (*g_ardia_linux_drag_ended)(BrowserWindowInterface*);
 
 namespace ardiacore {
 
@@ -316,7 +314,6 @@ using linux_app::X11WindowOfNative;
 
 constexpr char kHostedPageWindowClass[] = "ardia-hosted-page";
 constexpr char kSharedWaylandDisplaySwitch[] = "ardia-shared-wayland-display";
-constexpr char kWaylandFellBackSwitch[] = "ardia-wayland-fell-back";
 
 const char* HostedPageWindowClass(const BrowserWindowInterface* browser) {
   return browser && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
@@ -678,9 +675,14 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_keeps_window_without_tabs = [](const BrowserWindowInterface* browser) {
       return TheHost().KeepsBrowser(browser);
     };
-    g_ardia_linux_present_companion = [](BrowserWindowInterface* browser,
-                                         bool activate) {
-      return TheHost().PresentsHostedPage(browser, activate);
+    ardia::desktop::InstallDesktopHostHooks(*this);
+    g_ardia_linux_drag_ended = [](BrowserWindowInterface* browser) {
+      if (!browser || !TheHost().ParentOfBrowser(browser)) {
+        return;
+      }
+      NoteLinuxDragEnded([browser](content::WebContents* contents) {
+        return ardia::desktop::DesktopHostCore::BrowserOf(contents) == browser;
+      });
     };
 
     if (!browser_observation_.IsObserving()) {
@@ -837,7 +839,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_allows_hidden_navigate = nullptr;
     g_ardia_hidden_from_sharing = nullptr;
     g_ardia_linux_tab_shown = nullptr;
-    g_ardia_linux_present_companion = nullptr;
+    g_ardia_linux_drag_ended = nullptr;
+    ardia::desktop::UninstallDesktopHostHooks();
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
   }
 
@@ -951,7 +954,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     Browser* browser = contents ? BrowserOf(contents) : nullptr;
     auto hosted = browser ? hosted_.find(browser) : hosted_.end();
     if (hosted == hosted_.end() || hosted->second.shown != key ||
-        hosted->second.focus_generation != focus_generation) {
+        hosted->second.focus_generation != focus_generation ||
+        !WaylandPageHasKeyboardFocus(browser)) {
       return;
     }
     NotePage(WaylandPageSurfaceOf(browser), false);
@@ -1258,32 +1262,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   bool KeepsBrowser(const BrowserWindowInterface* browser) const {
-    return false;
-  }
-
-  bool PresentsHostedPage(BrowserWindowInterface* window, bool activate) {
-    if (!activate || !window) {
-      return false;
-    }
-    for (const auto& [browser, hosted] : hosted_) {
-      if (browser != window) {
-        continue;
-      }
-      content::WebContents* active =
-          browser->GetTabStripModel()->GetActiveWebContents();
-      const AppTabObserver* observer =
-          active ? AppTabObserver::FromWebContents(active) : nullptr;
-      if (observer && !observer->key().empty()) {
-        const bool pip =
-            PictureInPictureWindowManager::GetInstance()->GetWebContents() ==
-            active;
-        Emit("bridge", base::DictValue()
-                           .Set("event", "activation")
-                           .Set("key", observer->key())
-                           .Set("reason", pip ? "pictureInPicture" : "page"));
-      }
-      return true;
-    }
     return false;
   }
 
@@ -1933,7 +1911,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_allows_hidden_navigate = nullptr;
     g_ardia_hidden_from_sharing = nullptr;
     g_ardia_linux_tab_shown = nullptr;
-    g_ardia_linux_present_companion = nullptr;
+    g_ardia_linux_drag_ended = nullptr;
+    ardia::desktop::UninstallDesktopHostHooks();
     if (!ui_task_runner_) {
       keep_alive_.reset();
       ChromeDevToolsManagerDelegate::AllowBrowserToClose();
@@ -1970,6 +1949,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     command_line->RemoveSwitch(kSharedWaylandDisplaySwitch);
     command_line->AppendSwitchASCII("ozone-platform", "x11");
     command_line->AppendSwitch(kWaylandFellBackSwitch);
+    CarryLinuxLaunchAcrossRestart(command_line);
     return true;
   }
 
@@ -2265,9 +2245,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
                               current->second.profile == profile &&
                               current->second.owner_key == key;
     if (owns_browser && from->GetTabStripModel()->count() == 1) {
-      if (!current->second.shown.empty() &&
-          !current->second.app_owned_placement) {
-        HidePage(from, current->second, true);
+      if (!current->second.shown.empty()) {
+        HidePage(from, current->second, !current->second.app_owned_placement);
       } else if (current->second.parent != 0) {
         auto wanted = keyboard_wanted_.find(current->second.parent);
         if (wanted != keyboard_wanted_.end() && wanted->second == key) {
@@ -3095,19 +3074,23 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void FocusTab(content::WebContents* contents) {
     Browser* browser = BrowserOf(contents);
-    const uint32_t page_xid = X11WindowOf(browser);
     if (IsRunningOnWayland()) {
       auto hosted = browser ? hosted_.find(browser) : hosted_.end();
-      if (hosted != hosted_.end() && !hosted->second.shown.empty()) {
-        ui_task_runner_->PostTask(
-            FROM_HERE,
-            base::BindOnce(&LinuxAppHost::NoteRequestedPageFocus,
-                           weak_factory_.GetWeakPtr(), hosted->second.shown,
-                           hosted->second.focus_generation));
+      if (hosted == hosted_.end() || hosted->second.shown.empty() ||
+          FindTab(hosted->second.shown) != contents ||
+          !WaylandPageHasKeyboardFocus(browser)) {
+        return;
       }
-    } else if (page_xid != 0 && !BackgroundInstance()) {
+      ui_task_runner_->PostTask(
+          FROM_HERE,
+          base::BindOnce(&LinuxAppHost::NoteRequestedPageFocus,
+                         weak_factory_.GetWeakPtr(), hosted->second.shown,
+                         hosted->second.focus_generation));
+    } else if (const uint32_t page_xid = X11WindowOf(browser);
+               page_xid != 0 && !BackgroundInstance()) {
       FocusX11PageWindow(page_xid);
     }
+    contents->Focus();
   }
 
   void NativeViewOp(content::WebContents* contents,
@@ -3254,6 +3237,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     if (op == "readClipboardText") {
       ardia::desktop::ReadDesktopClipboardText(AppValueReply(std::move(reply)));
+      return;
+    }
+    if (op == "writeClipboardImage") {
+      ardia::desktop::WriteDesktopClipboardImage(
+          args, AppValueReply(std::move(reply)));
       return;
     }
     if (op == "writeClipboardText") {

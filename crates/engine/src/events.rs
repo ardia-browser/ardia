@@ -259,6 +259,12 @@ pub enum EngineEvent {
         text: String,
         modifiers: Value,
     },
+    HideElementFromContextMenu {
+        tab: EngineTabId,
+        url: String,
+        document_count: i32,
+        point: Option<[f64; 2]>,
+    },
     ShareFromContextMenu {
         tab: EngineTabId,
         share: Value,
@@ -320,6 +326,10 @@ pub enum EngineEvent {
         pointer: Option<[f64; 2]>,
     },
     DockReopen,
+    PrivateLinkRequested {
+        profile: EngineProfileId,
+        url: String,
+    },
     WindowRequested {
         private: bool,
         urls: Vec<String>,
@@ -386,6 +396,7 @@ impl EngineEvent {
             | AutofillSuggestionsShown { tab, .. }
             | RequestsBlocked { tab, .. }
             | ContextMenuCommand { tab, .. }
+            | HideElementFromContextMenu { tab, .. }
             | ShareFromContextMenu { tab, .. }
             | NotificationRefused { tab, .. }
             | ContextMenuShown { tab, .. }
@@ -496,7 +507,9 @@ impl EngineEvent {
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())
                 .sum(),
-            ContinuedActivity { url, .. } => url.len(),
+            ContinuedActivity { url, .. }
+            | HideElementFromContextMenu { url, .. }
+            | PrivateLinkRequested { url, .. } => url.len(),
             NotificationRefused { frame_id, id, .. } => frame_id.len() + id.len(),
             PermissionRequested { request, .. } => serialized_weight(request),
             ExtensionInstallPrompt { prompt, .. } => serialized_weight(prompt),

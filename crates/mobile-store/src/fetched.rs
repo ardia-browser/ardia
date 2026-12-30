@@ -132,7 +132,7 @@ mod tests {
             store.apply(update, 4).unwrap();
             if clear_space {
                 store
-                    .clear_deleted_space("work", "first", Some("home"), 5)
+                    .clear_deleted_space("work", None, "first", Some("home"), 5)
                     .unwrap();
             } else {
                 store.apply(TabAction::Close { id: id.clone() }, 5).unwrap();

@@ -802,3 +802,95 @@ async fn what_has_no_space_stays_when_the_default_space_is_deleted() {
     assert_eq!(left.len(), 1);
     assert!(format!("{:?}", rig.published(home)).contains(url));
 }
+
+struct Mac<'a>(&'a Path, &'a [u8]);
+
+impl Mac<'_> {
+    fn says(&self, seq: u32, computer: &str, has: &[&str], deleted: serde_json::Value) {
+        let ops = serde_json::json!([{
+            "k": format!("spaces:{computer}"),
+            "h": format!("0muorpc{}.0000.{MAC}", 10 + seq),
+            "v": { "h": has, "g": deleted, "o": [] },
+        }]);
+        let id = format!(
+            "m{}{}",
+            "a".repeat(24),
+            ["f", "g", "h", "i"][seq as usize - 1]
+        );
+        mac_log(self.0, self.1, "spaces", seq, &id, &ops.to_string());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deletion_stays_done_after_sync_starts_over() {
+    let (work, home) = ("workaaaaaaaaaaaaaaaaaaaaaa", "personalaaaaaaaaaaaaaaaa");
+    for moves_folder in [true, false] {
+        let mut rig = Rig::new().await;
+        let (shared, entropy) = (rig.dir.path().join("Shared"), rig.entropy.clone());
+        let mac = Mac(&shared, &entropy);
+        let ops = format!(
+            r#"[{{"k":"prof:{work}","h":"0muorpc10.0000.{MAC}","v":{{"n":"Work"}}}},{{"k":"dev:{MAC}","h":"0muorpc10.0001.{MAC}","v":{{"n":"MacBook","k":"mac","c":"one"}}}}]"#
+        );
+        mac_log(
+            &shared,
+            &entropy,
+            "app",
+            2,
+            "maaaaaaaaaaaaaaaaaaaaaaaad",
+            &ops,
+        );
+        mac.says(1, "one", &[home], serde_json::json!({ work: 10 }));
+        let history = rig.core.history();
+        let mut visits = 0;
+        let mut visit = async || {
+            visits += 1;
+            let visit = mobile_store::history::VisitInput {
+                url: format!("https://work.example/{visits}"),
+                title: "Work".to_owned(),
+                transition: mobile_store::history::Transition::Link,
+                space_id: Some(work.to_owned()),
+                visited_ms: visits,
+                is_private: false,
+            };
+            history.record_visit(visit).await.unwrap();
+        };
+        let kept = async || {
+            history
+                .page(None, String::new(), 10, None)
+                .await
+                .unwrap()
+                .len()
+        };
+        visit().await;
+        let mut session = rig.start().await;
+        session.cycle(phone_browsing(), false, None).await.unwrap();
+        assert_eq!(kept().await, 0);
+
+        visit().await;
+        mac.says(2, "two", &[home], serde_json::json!({ work: 10 }));
+        if moves_folder {
+            let folder = sync_folder_at(path_text(&shared)).unwrap();
+            let moved = session.change_folder(folder, "file:///moved/".to_owned());
+            moved.await.unwrap();
+        } else {
+            session.retire().await.unwrap();
+            rig.device = sync_new_device_id().unwrap();
+            sync_prepare_fresh(rig.store.clone(), rig.device.clone(), Vec::new()).unwrap();
+            session = rig.start().await;
+        }
+        for _ in 0..2 {
+            session.cycle(phone_browsing(), false, None).await.unwrap();
+            assert_eq!(kept().await, 1, "moves folder: {moves_folder}");
+        }
+        assert_eq!(rig.core.tabs().spaces().len(), 1);
+
+        mac.says(3, "three", &[home, work], serde_json::json!({}));
+        session.cycle(phone_browsing(), false, None).await.unwrap();
+        assert_eq!(rig.core.tabs().spaces().len(), 2);
+        mac.says(4, "three", &[home], serde_json::json!({ work: 40 }));
+        session.cycle(phone_browsing(), false, None).await.unwrap();
+        assert_eq!(kept().await, 0);
+        assert_eq!(rig.core.tabs().spaces().len(), 1);
+        session.retire().await.unwrap();
+    }
+}

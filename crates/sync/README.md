@@ -148,21 +148,26 @@ with their data, and the other computers it knows.
   the default, even when the default one is deleted.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
-- **Once.** The phone keeps which deletions it acted on in the same transaction, so a crash repeats it and a tab restored
-  from Archive later stays open. It keeps each deletion it accepted, with the time each computer gave for it, and clears
-  nothing before that is saved. "Certain" below means every condition under "When a phone acts" holds:
+- **Once.** The phone's database keeps a receipt for each Space it cleared, written in the same transaction as the clear
+  (`crates/mobile-store/src/store_spaces.rs`). A restart, another sync folder, turning sync off and on or a failed sync save
+  can't lose it. It has the deletion time each computer gave, the newest record at which nobody had the Space, and whether the
+  Space came back since. Sync works out the rest again each time. "Certain" means every condition under "When a phone acts"
+  holds:
 
-  | Kept deletion | The Space is | Its tabs and visits | Clear |
-  | --- | --- | --- | --- |
-  | Accepted, certain | hidden | held back from sync, as an unknown Space's go to the default one | yes, until the store says it is done |
-  | Accepted, not certain | listed | synced as usual | no, and it is the same deletion once certain again |
-  | Done | hidden | a restored tab goes to the default Space | no |
-  | Done, a newer time arrived, not certain | hidden | held back from sync | no |
-  | Done, a newer time arrived, certain | hidden | held back from sync | yes, as a new deletion |
+  | Receipt | Now | The Space is | Its tabs and visits | Clear |
+  | --- | --- | --- | --- | --- |
+  | any | a computer has it | listed | synced as usual | no |
+  | none | deleted, not certain | listed | synced as usual | no |
+  | none | deleted, certain | hidden | held back from sync, as an unknown Space's go to the default one | yes, and again until it succeeds |
+  | cleared | no new deletion | hidden | a restored tab goes to the default Space | no |
+  | cleared | new deletion, not certain | hidden | held back from sync | no |
+  | came back | no new deletion, or not certain | listed | synced as usual | no |
+  | cleared or came back | new deletion, certain | hidden | held back from sync | yes |
 
-  Only a newer time from a computer that already gave one is a new deletion, even if the phone missed the Space's return.
-  Another computer reporting the same deletion later isn't one. Only a computer that reports having the Space brings it back,
-  certain or not, and then the phone forgets the deletion.
+  A deletion is new when a computer in the receipt gives a later time. After the Space came back, it is also new when any other
+  computer gives a time later than all of those. Otherwise another computer reporting it is the same deletion: a computer
+  that got a new id repeats its old times. The Space came back when a record newer than the one in the receipt has it. An older
+  one doesn't count, since a phone that starts over can read an old file first.
 - **Known limits.** A computer that added the Space while offline isn't known until it syncs. Two kinds of computer on an
   older version can't be seen at all: one that turned sync off before any computer had this version, and longer ago than
   its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two
@@ -171,7 +176,8 @@ with their data, and the other computers it knows.
   backup made before its Spaces changed, or left sync before it updated keeps its Spaces on the phones for good. Visits
   made without a Space while the deleted one was the default show in the next default Space. That is on purpose: which
   Space they belonged to is a guess, because the default can change as files arrive, and a wrong guess would delete history
-  for good (#14677).
+  for good (#14677). If a Space came back and was deleted again before the phone synced, only a computer already
+  in the receipt can tell it so. Otherwise the phone keeps what it has.
 
 ## One visit from another device
 

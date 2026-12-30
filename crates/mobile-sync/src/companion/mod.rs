@@ -16,6 +16,6 @@ pub use cycle::{
 };
 pub use saves::LoginInput;
 pub use send_state::{SendPublished, SendState};
-pub use spaces::DeletedSpace;
+pub use spaces::{DeletedSpace, SpaceReceipts};
 pub use state::{Companion, CompanionError, CompanionState, LoadInput, Loaded, Saved};
 pub use view::View;

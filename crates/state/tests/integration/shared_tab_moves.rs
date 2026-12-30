@@ -464,8 +464,15 @@ fn move_tabs_behind_keeps_a_slept_owner_with_a_remembered_or_visible_mirror() {
     assert!(slept.live.discarded && !slept.page.has_page() && slept.page.wake.is_none());
     assert_eq!(w.state.windows[&to].active_tab_ids[&profile], mirror);
     assert!(!w.state.tabs[&mirror].page.has_page());
-    for visible in [false, true] {
-        let mut w = World::from_state(w.state.clone());
+    for (visible, reload) in [(false, true), (false, false), (true, false)] {
+        let mut w = World::from_state(if reload {
+            reloaded(&w.state, w.now)
+        } else {
+            w.state.clone()
+        });
+        assert_eq!(w.state.windows[&to].active_tab_ids[&profile], mirror);
+        assert_eq!(w.state.tabs[&owner].live.discarded, !reload);
+        assert!(w.state.tabs[&owner].page.wake.is_none());
         w.ids = IdGen::with_launch("move");
         if visible {
             w.act(Action::SwitchProfile {
@@ -487,7 +494,8 @@ fn move_tabs_behind_keeps_a_slept_owner_with_a_remembered_or_visible_mirror() {
             .get(&owner)
             .expect("the slept tab owns its native history");
         assert_eq!(kept.window_id, to);
-        assert!(kept.live.discarded);
+        assert_eq!(kept.live.discarded, !reload);
+        assert_eq!(kept.history_key(), owner);
         if visible {
             assert_ne!(kept.pin_key(), w.state.tabs[&mirror].pin_key());
         } else {

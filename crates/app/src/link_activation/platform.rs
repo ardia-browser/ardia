@@ -4,7 +4,7 @@ use crate::coordinator::AppCoordinator;
 
 pub fn install(_coordinator: &Arc<AppCoordinator>) {}
 
-pub fn link_arrived(_urls: &[String]) {}
+pub fn link_arrived(_urls: &[String], _source: &state::air_traffic::LinkSource) {}
 
 pub fn reopened() {}
 

@@ -4378,6 +4378,19 @@
       "detected": false
     },
     {
+      "id": "mobile-core:bookmarkReplacement",
+      "source": "native",
+      "guard": "The phone store cleans each bookmark and caps a replacement at 50,000 rows. Only folders in the same batch can hold children. Duplicate IDs, IDs owned by another space and unreachable cycles roll back the replacement. Clearing a space detaches children left in other spaces by older writes.",
+      "checks": [
+        "crates/browsing/src/bookmarks.rs#pub fn clean_bookmark(",
+        "crates/mobile-store/src/bookmarks.rs#pub fn replace_space(",
+        "crates/mobile-store/tests/integration/bookmarks.rs#fn bookmark_replacements_keep_each_space_intact_on_id_collisions(",
+        "crates/mobile-store/tests/integration/bookmarks.rs#fn bookmark_parent_graphs_keep_all_edits_reachable_in_either_input_order(",
+        "crates/mobile-store/tests/integration/bookmarks.rs#fn clearing_a_space_does_not_cascade_through_an_old_cross_space_bookmark_edge("
+      ],
+      "detected": false
+    },
+    {
       "id": "mobile-core:outbox",
       "source": "phone-app-group",
       "guard": "Outbox items are written to a temporary file, synced and renamed, capped at 64 KiB and 100 waiting items. On drain each file name must be a 13 digit time plus a canonical UUID matching the id inside, the envelope version must be known, items older than seven days or dated more than a day ahead are deleted, the URL is validated again with UrlSource::Outbox and titles and ids are cleaned; anything else is moved to SetAside unread. Applied ids are recorded in SQLite and shared tabs dedupe by received key, so a drain repeated after a crash opens each page once",

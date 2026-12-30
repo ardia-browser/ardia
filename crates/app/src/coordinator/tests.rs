@@ -2929,8 +2929,69 @@ fn a_pinned_tab_keeps_its_home_over_a_blank_address_only_until_a_document_commit
 }
 
 #[test]
+fn menu_keys_for_a_minimized_window_only_reveal_it_on_mac_in_the_foreground() {
+    use ::platform::{LogicalRect, WindowStateFlag};
+
+    use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
+
+    for profile in DesktopProfile::ALL {
+        for background in [false, true] {
+            let (app, _) = unstarted_app_with(
+                "menu-reveal",
+                CoordinatorConfig {
+                    background,
+                    ..Default::default()
+                },
+            );
+            app.start();
+            app.pump();
+            let window = open_window(&app, WindowKind::Main, None, Some("https://one.example/"));
+            app.pump();
+            app.take_effects();
+            let bridge = FakeHostWindowBridge::for_profile(profile);
+            let _guard = crate::host_window::install_test_bridge(bridge.clone());
+            let mut entry = FakeWindowEntry::visible(1, LogicalRect::new(0.0, 0.0, 800.0, 600.0));
+            entry.geometry.flags = entry
+                .geometry
+                .flags
+                .with(WindowStateFlag::Miniaturized, true);
+            bridge.set_window(window.clone(), entry);
+            app.run_menu_command("newTab", None).unwrap();
+            assert_eq!(
+                app.take_effects()
+                    .contains(&ShellEffect::FocusWindow { window }),
+                profile == DesktopProfile::MacOs && !background,
+                "{profile:?} background={background}"
+            );
+        }
+    }
+}
+
+#[test]
+fn menu_keys_for_a_minimized_window_use_the_shell_when_native_geometry_is_missing() {
+    use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge};
+
+    let (app, _) = plain_app();
+    let window = open_window(&app, WindowKind::Main, None, Some("https://one.example/"));
+    app.pump();
+    app.take_effects();
+    let bridge = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
+    let _guard = crate::host_window::install_test_bridge(bridge);
+    app.run_menu_command_with_visibility("closeTab", None, |target| {
+        assert_eq!(target, &window);
+        Some(false)
+    })
+    .unwrap();
+    assert!(app.store().snapshot().window(window.as_str()).is_some());
+    assert!(
+        app.take_effects()
+            .contains(&ShellEffect::FocusWindow { window })
+    );
+}
+
+#[test]
 fn menu_keys_for_a_minimized_window_show_it_before_they_act() {
-    use platform::{LogicalRect, WindowStateFlag};
+    use ::platform::{LogicalRect, WindowStateFlag};
 
     use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
 
@@ -2947,11 +3008,6 @@ fn menu_keys_for_a_minimized_window_show_it_before_they_act() {
     let bridge = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
     let _guard = crate::host_window::install_test_bridge(bridge.clone());
     let shown = FakeWindowEntry::visible(1, LogicalRect::new(0.0, 0.0, 800.0, 600.0));
-    let mut minimized = shown.clone();
-    minimized.geometry.flags = minimized
-        .geometry
-        .flags
-        .with(WindowStateFlag::Miniaturized, true);
     let tabs = || {
         app.store()
             .snapshot()
@@ -2969,7 +3025,7 @@ fn menu_keys_for_a_minimized_window_show_it_before_they_act() {
         })
     };
 
-    bridge.set_window(window.clone(), shown);
+    bridge.set_window(window.clone(), shown.clone());
     let open = tabs();
     assert!(
         !brought_back("closeTab"),
@@ -2977,22 +3033,32 @@ fn menu_keys_for_a_minimized_window_show_it_before_they_act() {
     );
     assert_eq!(tabs(), open - 1);
 
-    bridge.set_window(window.clone(), minimized);
-    let open = tabs();
-    assert!(
-        brought_back("closeTab"),
-        "closeTab left the minimized window unseen"
-    );
-    assert_eq!(tabs(), open, "closeTab closed a tab nobody could see");
-    assert!(
-        brought_back("newTab"),
-        "newTab left the minimized window unseen"
-    );
-    assert_eq!(
-        tabs(),
-        open + 1,
-        "newTab didn't run in the window it showed"
-    );
+    for flag in [
+        WindowStateFlag::Miniaturized,
+        WindowStateFlag::OnAnotherSpace,
+    ] {
+        let mut unseen = shown.clone();
+        unseen.geometry.flags = unseen.geometry.flags.with(flag, true);
+        bridge.set_window(window.clone(), unseen);
+        let open = tabs();
+        assert!(brought_back("closeTab"), "{flag:?}");
+        assert_eq!(tabs(), open, "closeTab closed a tab nobody could see");
+        assert!(brought_back("newTab"), "{flag:?}");
+        assert_eq!(
+            tabs(),
+            open + 1,
+            "newTab didn't run in the window it showed"
+        );
+        assert!(
+            app.store()
+                .snapshot()
+                .window(window.as_str())
+                .unwrap()
+                .chrome
+                .command_bar
+                .open
+        );
+    }
     for command in [
         "reload",
         "focusCommandBar",

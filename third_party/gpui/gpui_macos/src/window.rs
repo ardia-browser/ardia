@@ -3373,11 +3373,13 @@ impl PlatformWindow for MacWindow {
                         let view = unsafe { &*view.cast::<NSView>() };
                         view.setNeedsDisplay(true);
                     }
-                    if keyboard_is_left_out_of_sight(
-                        window.isKeyWindow(),
-                        window.isOnActiveSpace(),
-                        window.styleMask().contains(NSWindowStyleMask::FullScreen),
-                    ) {
+                    if !blocked
+                        && keyboard_is_left_out_of_sight(
+                            window.isKeyWindow(),
+                            window.isOnActiveSpace(),
+                            window.styleMask().contains(NSWindowStyleMask::FullScreen),
+                        )
+                    {
                         window.orderOut(None);
                     }
                     keyboard_holder::show_in_front_with_keyboard(window);

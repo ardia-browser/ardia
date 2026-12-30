@@ -6,15 +6,18 @@ use crate::host::UiHost;
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::lost_screen::WindowSight;
 
-pub fn brings_an_unseen_window_into_view(command: &str) -> bool {
-    matches!(
-        Command::parse_id(command),
-        Some((Command::NewTab | Command::CloseTab, _))
-    )
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnseenWindowAction {
+    ShowOnly,
+    ShowAndRun,
 }
 
-pub fn only_shows_an_unseen_window(command: &str) -> bool {
-    matches!(Command::parse_id(command), Some((Command::CloseTab, _)))
+pub fn unseen_window_action(id: &str) -> Option<UnseenWindowAction> {
+    match Command::parse_id(id)?.0 {
+        Command::NewTab => Some(UnseenWindowAction::ShowAndRun),
+        Command::CloseTab => Some(UnseenWindowAction::ShowOnly),
+        _ => None,
+    }
 }
 
 pub(crate) fn key_only_shows_the_window(
@@ -23,15 +26,15 @@ pub(crate) fn key_only_shows_the_window(
     window: &gpui::Window,
     command: &str,
 ) -> bool {
-    if !brings_an_unseen_window_into_view(command)
-        || crate::window::keeps_key_look()
-        || host.window_sight(window).sight != WindowSight::Hidden
-    {
+    let Some(action) = unseen_window_action(command) else {
+        return false;
+    };
+    if crate::window::keeps_key_look() || host.window_sight(window).sight != WindowSight::Hidden {
         return false;
     }
     telemetry::counts::count("unseen_window_shown_for_key");
     host.raise_window(window_id.clone());
-    only_shows_an_unseen_window(command)
+    action == UnseenWindowAction::ShowOnly
 }
 
 impl BrowserWindowView {

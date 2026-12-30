@@ -1,10 +1,25 @@
+use gpui::TestAppContext;
+use state::commands::Command;
 use state::platform::Platform;
 use state::settings::SettingsPatch;
-use gpui::TestAppContext;
 
 use crate::mock::HostCall;
 use crate::tests::support::Browser;
 use crate::window::lost_screen::WindowSight;
+
+#[test]
+fn only_new_tab_and_close_tab_can_reveal_a_window_and_only_close_tab_stops() {
+    use crate::window::command_home::{UnseenWindowAction, unseen_window_action};
+
+    for &command in Command::ALL {
+        let expected = match command {
+            Command::NewTab => Some(UnseenWindowAction::ShowAndRun),
+            Command::CloseTab => Some(UnseenWindowAction::ShowOnly),
+            _ => None,
+        };
+        assert_eq!(unseen_window_action(command.id()), expected, "{command:?}");
+    }
+}
 
 fn raised(browser: &Browser) -> usize {
     browser

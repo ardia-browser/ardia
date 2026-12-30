@@ -1,0 +1,140 @@
+use omnibox::{
+    Bangs, CustomSearchEngine, SearchEngine, SuggestOptions, Suggestion, SuggestionIndex,
+    all_engines, build_suggestions, built_in_engines, engine_by_id, resolve_input,
+};
+
+const TYPED: &str = "NLPコロキウム";
+const SENT: &str = "NLP%E3%82%B3%E3%83%AD%E3%82%AD%E3%82%A6%E3%83%A0";
+
+fn says_utf8(address: &str) -> bool {
+    address
+        .split(['?', '&'])
+        .any(|pair| pair.eq_ignore_ascii_case("ie=UTF-8"))
+}
+
+fn on_google_web_search(address: &str) -> bool {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    rest.starts_with("google.")
+        && rest
+            .split_once('/')
+            .is_some_and(|(_, path)| path.starts_with("search?"))
+}
+
+fn return_in_the_command_bar(engine: &SearchEngine) -> String {
+    let rows = build_suggestions(
+        TYPED,
+        &SuggestionIndex::build(Vec::new(), Vec::new()),
+        &[],
+        &SuggestOptions::new(engine, 0),
+    );
+    let Some(Suggestion::Search { url, .. }) = rows.items.first() else {
+        panic!("Return searches: {:?}", rows.items);
+    };
+    url.clone()
+}
+
+fn added_by_hand(keyword: &str, url: &str) -> CustomSearchEngine {
+    CustomSearchEngine {
+        id: keyword.into(),
+        name: keyword.into(),
+        keyword: keyword.into(),
+        url: url.into(),
+        brand_color: None,
+    }
+}
+
+#[test]
+fn a_google_search_from_the_command_bar_says_its_words_are_utf8() {
+    let google = engine_by_id(&built_in_engines(), "google");
+    let expected = format!("https://www.google.com/search?q={SENT}&ie=UTF-8");
+    assert_eq!(return_in_the_command_bar(&google), expected);
+    assert_eq!(resolve_input(TYPED, &google.url), expected);
+}
+
+#[test]
+fn a_google_engine_added_by_hand_says_its_words_are_utf8() {
+    let added = [added_by_hand(
+        "gj",
+        "https://www.google.co.jp/search?q=%s&hl=ja#top",
+    )];
+    let engine = engine_by_id(&all_engines(&added, &[], ""), "gj");
+    let expected = format!("https://www.google.co.jp/search?q={SENT}&hl=ja&ie=UTF-8#top");
+    assert_eq!(return_in_the_command_bar(&engine), expected);
+    let bang = Bangs::bundled()
+        .with_custom(&added)
+        .find(&format!("{TYPED} !gj"))
+        .expect("the engine's own bang");
+    assert_eq!(bang.url, expected);
+}
+
+#[test]
+fn a_google_address_with_a_port_says_its_words_are_utf8() {
+    for site in ["https://www.google.com:443", "HTTPS://WWW.Google.com:8443"] {
+        let added = [added_by_hand("gsite", &format!("{site}/search?q=%s"))];
+        let engine = engine_by_id(&all_engines(&added, &[], ""), "gsite");
+        let expected = format!("{site}/search?q={SENT}&ie=UTF-8");
+        assert_eq!(return_in_the_command_bar(&engine), expected);
+        let bang = Bangs::bundled()
+            .with_custom(&added)
+            .find(&format!("{TYPED} !gsite"))
+            .expect("the engine's own bang");
+        assert_eq!(bang.url, expected);
+    }
+}
+
+#[test]
+fn every_built_in_google_search_says_its_words_are_utf8() {
+    let silent: Vec<String> = built_in_engines()
+        .into_iter()
+        .map(|engine| engine.search_url(TYPED))
+        .filter(|url| on_google_web_search(url) && !says_utf8(url))
+        .collect();
+    assert!(silent.is_empty(), "add ie=UTF-8 to {silent:?}");
+}
+
+#[test]
+fn a_search_that_names_its_encoding_or_is_not_googles_stays_as_written() {
+    for template in [
+        "https://www.google.com/search?ie=UTF-8&q=%s",
+        "https://www.google.com/search?q=%s&IE=utf-8",
+        "https://www.google.com/maps/search/%s",
+        "https://www.bing.com/search?q=%s",
+        "https://google.example.com/search?q=%s",
+        "https://search.example/?from=google.com/search?q=%s",
+    ] {
+        let added = [added_by_hand("own", template)];
+        let engine = engine_by_id(&all_engines(&added, &[], ""), "own");
+        assert_eq!(engine.search_url(TYPED), template.replace("%s", SENT));
+    }
+}
+
+#[test]
+fn every_google_bang_says_its_words_are_utf8() {
+    let list: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/data/bangList.json")).expect("bang list");
+    let mut checked = 0;
+    let mut silent = Vec::new();
+    for table in ["ascii", "unicode"] {
+        for line in list[table].as_str().expect("table").lines() {
+            let trigger = line.split([' ', '\t']).next().expect("trigger");
+            let found = Bangs::bundled()
+                .find(&format!("{TYPED} !{trigger}"))
+                .expect("a listed bang");
+            if !on_google_web_search(&found.url) {
+                continue;
+            }
+            checked += 1;
+            if !says_utf8(&found.url) {
+                silent.push(format!("!{trigger} {}", found.url));
+            }
+        }
+    }
+    assert!(checked > 100, "only {checked} Google bangs");
+    assert!(
+        silent.is_empty(),
+        "{} of {checked} Google bangs don't say ie=UTF-8: {:?}",
+        silent.len(),
+        silent.first()
+    );
+}

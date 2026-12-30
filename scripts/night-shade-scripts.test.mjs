@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const NATIVE_SOURCE = "apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift";
-const ANDROID_SOURCE = "packages/phone/android/src/main/assets/ardia-browser/night-shade.js";
+const NATIVE_SOURCE = "apps/ios/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift";
+const ANDROID_SOURCE = "mobile/shared/android/src/main/assets/ardia-browser/night-shade.js";
 const STYLE_ID = "ardia-night-shade";
 const WHITE = "rgb(255, 255, 255)";
 const DARK = "rgb(17, 17, 17)";
@@ -208,6 +208,40 @@ function nativePage({ start, host = "light.example", ...options }) {
   const page = createPage({ host, handlerName: "ardiaNightShade", ...options });
   page.run(bake(pageScript(NATIVE_SOURCE), "__ARDIA_NIGHT_SHADE_START__", start));
   return page;
+}
+
+for (const phone of ["iPhone", "Android"]) {
+  test(`Night Shade on ${phone} reads modern backgrounds and ignores faint or unavailable pixels`, () => {
+    const start = { host: "modern.example", mode: "always" };
+    const source = phone === "iPhone"
+      ? bake(pageScript(NATIVE_SOURCE), "__ARDIA_NIGHT_SHADE_START__", start)
+      : `(${readFileSync(`${ROOT}${ANDROID_SOURCE}`, "utf8")})(${JSON.stringify(start)})`;
+    const inlineBackground = "oklch(0.19 0.02 235.5)";
+    const shaded = (getContext) => {
+      const page = createPage({ host: start.host, inlineBackground });
+      page.context.document.createElement = (tag) => tag === "canvas" ? { getContext } : new FakeElement(tag);
+      page.run(source);
+      page.startHead();
+      page.startBody();
+      page.domContentLoaded();
+      return page.isShaded();
+    };
+    const pixel = (alpha) => () => ({
+      fillRect() {
+        this.painted = this.fillStyle;
+      },
+      getImageData() {
+        return { data: Uint8ClampedArray.of(10, 21, 28, this.painted === inlineBackground ? alpha : 0) };
+      },
+    });
+    assert.equal(shaded(pixel(255)), false);
+    assert.equal(shaded(pixel(25)), true);
+    assert.equal(shaded(() => null), true);
+    assert.equal(shaded(() => ({
+      fillRect() {},
+      getImageData() { throw new Error("blocked"); },
+    })), true);
+  });
 }
 
 describe("the native iPhone app's Night Shade script", () => {

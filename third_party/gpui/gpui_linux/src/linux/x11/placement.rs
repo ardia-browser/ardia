@@ -133,6 +133,45 @@ mod tests {
     }
 
     #[test]
+    fn managed_resizes_keep_the_last_normal_frame_at_fractional_x11_scales() {
+        use gpui::DevicePixels;
+        for scale in [1., 7. / 6., 1.25, 1.5, 2.] {
+            let from_device = |x, w, h| {
+                Bounds::new(
+                    point(DevicePixels(x), DevicePixels(0)),
+                    size(DevicePixels(w), DevicePixels(h)),
+                )
+                .to_pixels(scale)
+            };
+            for width in 997..=1003 {
+                let resized = from_device(-1280, width, 701);
+                let maximized = from_device(-1280, 1280, 744);
+                let fullscreen = from_device(-1280, 1280, 768);
+                let mut placement = Placement::new(frame(0));
+                placement.configure(resized);
+                placement.before_request(resized);
+                placement.mode_change(resized, Mode::Normal, Mode::Constrained);
+                placement.configure(maximized);
+                placement.mode_change(maximized, Mode::Constrained, Mode::Fullscreen);
+                placement.configure(fullscreen);
+                placement.mode_change(fullscreen, Mode::Fullscreen, Mode::Constrained);
+                placement.configure(maximized);
+                placement.mode_change(maximized, Mode::Constrained, Mode::Normal);
+                assert_eq!(placement.report(maximized, false), resized);
+                placement.configure(resized);
+                assert_eq!(
+                    placement
+                        .report(resized, false)
+                        .to_device_pixels(scale)
+                        .size
+                        .width,
+                    DevicePixels(width)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_state_first_exit_after_switching_modes_keeps_the_normal_frame_until_confirmation() {
         for (first, second) in [
             (Mode::Constrained, Mode::Fullscreen),

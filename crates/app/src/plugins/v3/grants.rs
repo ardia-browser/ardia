@@ -147,6 +147,7 @@ pub struct GrantBook {
     path: Option<PathBuf>,
     loaded: OnceCell<Loaded>,
     landed: u64,
+    unsaved_revocations: bool,
     #[cfg(test)]
     reads_to_refuse: std::cell::Cell<u32>,
 }
@@ -157,6 +158,7 @@ impl GrantBook {
             path: None,
             loaded: OnceCell::from(Loaded::default()),
             landed: 0,
+            unsaved_revocations: false,
             #[cfg(test)]
             reads_to_refuse: Default::default(),
         }
@@ -178,6 +180,7 @@ impl GrantBook {
             path: Some(path),
             loaded,
             landed: 0,
+            unsaved_revocations: false,
             #[cfg(test)]
             reads_to_refuse: Default::default(),
         }
@@ -248,7 +251,7 @@ impl GrantBook {
         if self.loaded()?.plugins.get(&manifest.id) == Some(&grants) {
             return Ok(false);
         }
-        self.commit(&manifest.id, grants, true)
+        self.commit(&manifest.id, grants)
     }
 
     pub fn refresh_official_approved(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
@@ -263,7 +266,7 @@ impl GrantBook {
             return Ok(false);
         }
         grants.approved = hash;
-        self.commit(&manifest.id, grants, true)
+        self.commit(&manifest.id, grants)
     }
 
     pub fn migrate_official_grant(
@@ -280,7 +283,7 @@ impl GrantBook {
         if self.loaded()?.plugins.get(&manifest.id) == Some(&grants) {
             return Ok(false);
         }
-        self.commit(&manifest.id, grants, true)
+        self.commit(&manifest.id, grants)
     }
 
     pub fn pending_control_grant(&self, manifest: &ManifestV3) -> Option<&Grants> {
@@ -293,25 +296,27 @@ impl GrantBook {
             return Ok(false);
         };
         grants.clear_pending_control();
-        self.commit(&manifest.id, grants, true)
+        self.commit(&manifest.id, grants)
     }
 
     pub fn turn_off(&mut self, id: &str) -> Result<bool, String> {
-        let Some(mut grants) = self.loaded()?.plugins.get(id).cloned() else {
-            return Ok(false);
+        let changed = if let Some(grants) = self.loaded_mut()?.plugins.get_mut(id)
+            && grants.is_enabled()
+        {
+            grants.disable();
+            true
+        } else {
+            false
         };
-        if !grants.is_enabled() {
-            return Ok(false);
-        }
-        grants.disable();
-        self.commit(id, grants, false)
+        self.save_revocations(changed)?;
+        Ok(changed)
     }
 
-    fn commit(&mut self, id: &str, grants: Grants, widens: bool) -> Result<bool, String> {
+    fn commit(&mut self, id: &str, grants: Grants) -> Result<bool, String> {
         let previous = self.loaded_mut()?.plugins.insert(id.to_owned(), grants);
         match self.save() {
             Ok(()) => Ok(true),
-            Err(problem) if widens => {
+            Err(problem) => {
                 let plugins = &mut self.loaded_mut()?.plugins;
                 match previous {
                     Some(previous) => plugins.insert(id.to_owned(), previous),
@@ -319,23 +324,32 @@ impl GrantBook {
                 };
                 Err(problem)
             }
-            Err(problem) => Err(problem),
         }
     }
 
     pub fn forget(&mut self, id: &str) -> Result<(), String> {
-        if self.loaded_mut()?.plugins.remove(id).is_some() {
+        let removed = self.loaded_mut()?.plugins.remove(id).is_some();
+        self.save_revocations(removed)
+    }
+
+    fn save_revocations(&mut self, changed: bool) -> Result<(), String> {
+        self.unsaved_revocations |= changed;
+        if self.unsaved_revocations {
             self.save()?;
         }
         Ok(())
     }
 
     fn save(&mut self) -> Result<(), String> {
-        let Some(path) = self.path.clone() else {
-            self.landed += 1;
-            return Ok(());
-        };
-        let path = path.as_path();
+        if let Some(path) = self.path.clone() {
+            self.write(&path)?;
+        }
+        self.unsaved_revocations = false;
+        self.landed += 1;
+        Ok(())
+    }
+
+    fn write(&mut self, path: &Path) -> Result<(), String> {
         let loaded = self.loaded_mut()?;
         let stored = Stored {
             version: 1,
@@ -358,9 +372,6 @@ impl GrantBook {
                     ::fs::durable::Options::keeping_backup(crate::state_files::json_object),
                 )
             });
-        if written.is_ok() {
-            self.landed += 1;
-        }
         written.map_err(|error| {
             log::warn!(target: "app::plugins::v3", "couldn't save plugin grants: {error}");
             telemetry::plugins_v3::failed(telemetry::plugins_v3::Failure::Grant);
@@ -891,6 +902,60 @@ mod tests {
             "an unsaved first approval leaves nothing behind"
         );
         assert!(fresh.forget("q").is_ok());
+    }
+
+    #[test]
+    fn failed_plugin_changes_survive_a_successful_retry_and_restart() {
+        #[derive(Clone, Copy, Debug)]
+        enum Change {
+            Disable,
+            Remove,
+            Enable,
+        }
+        use Change::*;
+        let declared = manifest("{}");
+        let apply = |book: &mut GrantBook, change| match change {
+            Disable => book.turn_off("p").map(|_| ()),
+            Remove => book.forget("p"),
+            Enable => book.turn_on_with_access(&declared).map(|_| ()),
+        };
+        for first in [Disable, Remove] {
+            for second in [Disable, Remove, Enable] {
+                for retry in [Disable, Remove, Enable] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let mut book = GrantBook::load(dir.path());
+                    apply(&mut book, Enable).unwrap();
+                    let file = grants_file(dir.path());
+                    let kept = dir.path().join("kept");
+                    std::fs::rename(&file, &kept).unwrap();
+                    crate::test_folders::create_dir_all(file.join("blocked")).unwrap();
+                    let trace = [first, second, retry];
+                    for change in [first, second] {
+                        assert!(apply(&mut book, change).is_err(), "{trace:?}");
+                        assert!(!book.get("p").is_some_and(Grants::is_enabled), "{trace:?}");
+                        assert_eq!(book.landed(), 1, "{trace:?}");
+                    }
+                    std::fs::remove_dir_all(&file).unwrap();
+                    std::fs::rename(&kept, &file).unwrap();
+                    apply(&mut book, retry).unwrap();
+                    let expected = match retry {
+                        Enable => Some(true),
+                        Remove => None,
+                        Disable if matches!(first, Remove) || matches!(second, Remove) => None,
+                        Disable => Some(false),
+                    };
+                    let restored = GrantBook::load(dir.path());
+                    assert_eq!(
+                        restored.get("p").map(Grants::is_enabled),
+                        expected,
+                        "{trace:?}"
+                    );
+                    assert_eq!(restored.get("p"), book.get("p"), "{trace:?}");
+                    apply(&mut book, retry).unwrap();
+                    assert_eq!(book.landed(), 2, "{trace:?}");
+                }
+            }
+        }
     }
 
     #[test]

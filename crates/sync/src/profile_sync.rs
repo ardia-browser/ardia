@@ -13,13 +13,30 @@ pub(super) fn unlink_deleted_profile(doc: &mut SyncDoc, profile: &ProfileId) {
     doc.extra.insert(deleted_key(profile), Value::Bool(true));
 }
 
-pub(super) fn was_deleted(doc: &SyncDoc, profile: &ProfileId) -> bool {
-    doc.extra.contains_key(&deleted_key(profile))
+pub(super) fn restored_profile_enabled(doc: &SyncDoc, profile: &ProfileId) -> Option<bool> {
+    doc.extra
+        .get(&deleted_key(profile))
+        .map(|deleted| deleted == &Value::Bool(false))
+}
+
+pub(super) fn begin_profile_link(doc: &mut SyncDoc, profile: &ProfileId) -> bool {
+    match restored_profile_enabled(doc, profile) {
+        Some(false) => false,
+        Some(true) => {
+            doc.extra.shift_remove(&deleted_key(profile));
+            true
+        }
+        None => true,
+    }
 }
 
 pub fn mark_profile_synced(doc: &mut SyncDoc, profile: &ProfileId, on: bool) -> bool {
     let Some(link) = doc.profiles.get_mut(profile.as_str()) else {
-        return on && doc.extra.shift_remove(&deleted_key(profile)).is_some();
+        let Some(deleted) = doc.extra.get_mut(&deleted_key(profile)) else {
+            return false;
+        };
+        *deleted = Value::Bool(!on);
+        return true;
     };
     link.enabled = on;
     if on {

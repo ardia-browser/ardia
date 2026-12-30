@@ -191,11 +191,11 @@ impl Published {
                     state
                         .profile_order
                         .iter()
-                        .filter(|id| {
-                            !doc.profiles.contains_key(id.as_str())
-                                && super::profile_sync::was_deleted(doc, id)
-                        })
-                        .map(|id| (id.clone(), false)),
+                        .filter(|id| !doc.profiles.contains_key(id.as_str()))
+                        .filter_map(|id| {
+                            super::profile_sync::restored_profile_enabled(doc, id)
+                                .map(|enabled| (id.clone(), enabled))
+                        }),
                 )
                 .collect(),
             view,

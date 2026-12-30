@@ -271,7 +271,7 @@ pub fn link_profiles(doc: &mut SyncDoc, scopes: &mut Scopes, host: &SyncHost) {
         };
         if id.is_incognito()
             || doc.profiles.contains_key(id.as_str())
-            || super::profile_sync::was_deleted(doc, id)
+            || !super::profile_sync::begin_profile_link(doc, id)
         {
             continue;
         }

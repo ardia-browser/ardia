@@ -974,6 +974,22 @@ fn a_restored_profile_stays_local_until_explicitly_enabled() {
     );
     assert!(sync_id(&a, &work).is_none());
     assert!(a.engine.set_profile_synced(&work, true));
+    assert!(
+        a.engine
+            .published()
+            .profiles
+            .contains(&(work.clone(), true))
+    );
+    assert!(a.engine.set_profile_synced(&work, false));
+    a.cycles(3);
+    assert!(sync_id(&a, &work).is_none());
+    assert!(
+        a.engine
+            .published()
+            .profiles
+            .contains(&(work.clone(), false))
+    );
+    assert!(a.engine.set_profile_synced(&work, true));
     a.cycles(3);
     let enabled = sync_id(&a, &work).unwrap();
     assert_ne!(enabled, original);

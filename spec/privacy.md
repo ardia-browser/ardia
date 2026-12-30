@@ -276,6 +276,8 @@ Pages, links and patterns: Ardia opens these only as pages you navigate to, or m
 - Hosts a check refuses: `google.com` (matched in the Web Store patch's checks).
 - XML and schema namespaces, never fetched: `www.w3.org`, `www.apple.com`, `schemas.microsoft.com`, `json-schema.org`.
 - Licence text: `www.apache.org`, `www.gnu.org`, `fsf.org`.
+- The IPv6 check's address, `2001:4860:4860::8888` (Google Public DNS): Chromium connects a UDP socket to it to learn which
+  source address the system would use, and sends no packet (`engine/patches/chromium-ipv6-reachability.patch`).
 - Placeholders: `example.com`, `other.org`, `xn--bcher-kva.de` (IDN host test cases), and Helium's
   unresolvable services host `services-disabled.qjz9zk`.
 - Single-label placeholders, parsed and never fetched: `x` (the hook file's rewrite check), `a` (a size check on synced tab addresses), `www` (a prefix added to or stripped from typed addresses).

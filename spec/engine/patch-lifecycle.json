@@ -170,6 +170,7 @@
     "chromium-native-hosts-end-after-quit.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Native messaging hosts outlive the browser"},
     "chromium-neterror-game.patch": {"class": "permanent-core", "area": "branding", "why": "Offline game"},
     "chromium-new-tab-user-gesture.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Tells a clicked link from a tab a page or an extension opened by itself"},
+    "chromium-ipv6-reachability.patch": {"class": "upstream-candidate", "upstream": "helium", "why": "Helium reports IPv6 reachable without checking for a usable source address"},
     "chromium-no-clear-data-on-exit-flag.patch": {"class": "permanent-core", "area": "privacy", "why": "Removes a flag that would clear people's data"},
     "chromium-ntp-promo-without-side-panel.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Missing SidePanelUI check"},
     "chromium-os-crypt-decrypt-erase.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Decrypted temporaries aren't zeroed"},

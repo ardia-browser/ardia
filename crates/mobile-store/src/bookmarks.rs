@@ -38,47 +38,59 @@ pub fn replace_space(
             limit: u64::try_from(MOST_BOOKMARKS_PER_SPACE).unwrap_or(u64::MAX),
         });
     }
-    match space_id {
-        Some(space) => tx.execute("DELETE FROM bookmarks WHERE space_id = ?1", params![space])?,
-        None => tx.execute("DELETE FROM bookmarks WHERE space_id IS NULL", [])?,
-    };
+    tx.execute(
+        "UPDATE bookmarks SET parent_id = NULL WHERE parent_id IN \
+         (SELECT id FROM bookmarks WHERE space_id IS ?1)",
+        [space_id],
+    )?;
+    tx.execute("DELETE FROM bookmarks WHERE space_id IS ?1", [space_id])?;
     tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
-    let ids: std::collections::HashSet<&str> = items.iter().map(|b| b.id.as_str()).collect();
+    let mut insert = tx.prepare_cached(&format!(
+        "INSERT INTO bookmarks ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+         ON CONFLICT(id) DO NOTHING"
+    ))?;
     let mut stored = 0u64;
     for item in items {
-        let Ok(mut bookmark) = clean_bookmark(item) else {
-            continue;
+        let bookmark = match clean_bookmark(item) {
+            Ok(bookmark) => bookmark,
+            Err(BookmarkError::SelfParent) => {
+                return Err(StoreError::Invalid("bookmark parent cycle"));
+            }
+            Err(_) => continue,
         };
-        bookmark.space_id = space_id.map(str::to_owned);
-        if bookmark
-            .parent_id
-            .as_deref()
-            .is_some_and(|parent| !ids.contains(parent))
-        {
-            bookmark.parent_id = None;
-        }
-        tx.prepare_cached(&format!(
-            "INSERT INTO bookmarks ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-             ON CONFLICT(id) DO UPDATE SET parent_id = excluded.parent_id, space_id = excluded.space_id, \
-             kind = excluded.kind, title = excluded.title, url = excluded.url, position = excluded.position, \
-             updated_ms = excluded.updated_ms"
-        ))?
-        .execute(params![
+        let inserted = insert.execute(params![
             bookmark.id,
             bookmark.parent_id,
-            bookmark.space_id,
+            space_id,
             bookmark.kind.key(),
             bookmark.title,
             bookmark.url,
             bookmark.position,
             bookmark.updated_ms,
         ])?;
-        stored = stored.saturating_add(1);
+        if inserted == 0 {
+            return Err(StoreError::Invalid("duplicate bookmark id"));
+        }
+        stored += 1;
     }
     tx.execute(
-        "UPDATE bookmarks SET parent_id = NULL WHERE parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM bookmarks)",
-        [],
+        "UPDATE bookmarks SET parent_id = NULL WHERE space_id IS ?1 AND parent_id IS NOT NULL \
+         AND parent_id NOT IN (SELECT id FROM bookmarks WHERE space_id IS ?1 AND kind = 'folder')",
+        [space_id],
     )?;
+    let reachable: i64 = tx.query_row(
+        "WITH RECURSIVE tree(id) AS (\
+             SELECT id FROM bookmarks WHERE space_id IS ?1 AND parent_id IS NULL \
+             UNION ALL \
+             SELECT b.id FROM tree CROSS JOIN bookmarks b \
+             WHERE b.space_id IS ?1 AND b.parent_id = tree.id\
+         ) SELECT count(*) FROM tree",
+        [space_id],
+        |row| row.get(0),
+    )?;
+    if u64::try_from(reachable) != Ok(stored) {
+        return Err(StoreError::Invalid("bookmark parent cycle"));
+    }
     Ok(stored)
 }
 

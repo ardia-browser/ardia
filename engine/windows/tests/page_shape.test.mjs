@@ -38,7 +38,7 @@ std::set<HRGN> live;
 int made_from_rows = 0, combined = 0;
 int refused_from_rows = 0, refused_combine = 0;
 bool refuse_empty = false, refuse_set = false, refuse_clear = false;
-int stray_deletes = 0;
+int stray_deletes = 0, clears = 0, installs = 0;
 
 HRGN Make() { return *live.insert(new FakeRegion).first; }
 HRGN CreateRectRgn(int, int, int, int) { return refuse_empty ? nullptr : Make(); }
@@ -53,8 +53,14 @@ int CombineRgn(HRGN into, HRGN from, HRGN cut, int) {
   return 3;
 }
 int SetWindowRgn(HWND window, HRGN region, BOOL) {
+  if (!region) {
+    ++clears;
+  }
   if (region ? refuse_set || !live.erase(region) : refuse_clear) {
     return 0;
+  }
+  if (region) {
+    ++installs;
   }
   delete window->region;
   window->region = region;
@@ -124,61 +130,59 @@ void Allow() {
   refuse_empty = refuse_set = refuse_clear = false;
 }
 
-void Refused(const char* scenario, void (*refuse)()) {
-  Allow();
-  FakeWindow window;
-  Check(Show(&window) && window.region && window.region->cuts == 2, scenario, "the page is cut before GDI refuses");
-  refuse();
-  bool ok = false;
-  for (int placement = 0; placement < 1000; ++placement) {
-    ok = Show(&window) || ok;
-  }
-  Check(!ok, scenario, "tab.show still answers ok");
-  Check(live.empty(), scenario, "regions are never deleted and leak a GDI handle each");
-  Check(!window.region, scenario, "the page keeps a stale, square or half-cut region instead of staying whole");
-  for (HRGN region : live) {
-    delete region;
-  }
-  live.clear();
-  delete window.region;
-}
-
-void NothingLeftToCut() {
-  Allow();
-  FakeWindow window;
-  Show(&window);
-  Check(Uncut(&window) && !window.region && live.empty(), "nothing left to cut", "the page keeps its old cut");
-}
-
-void ClearRefused() {
-  Allow();
-  FakeWindow window;
-  Show(&window);
-  refuse_clear = true;
-  Check(!Uncut(&window) && window.region, "clearing the cut refused", "tab.show still answers ok");
-  refused_combine = 1;
-  Check(!Show(&window) && live.empty(), "clearing the cut refused", "a failed cut leaks a region or answers ok");
-  delete window.region;
-}
-
-void EmptyHoleRefused() {
-  Allow();
-  FakeWindow window;
-  Show(&window);
-  refuse_empty = true;
+bool EmptyHole(FakeWindow* window) {
   const base::ListValue holes{base::Value{std::nullopt, {{10, {}}, {10, {}}, {0, {}}, {0, {}}}}};
-  Check(!Place(&window, {}, &holes), "GDI refused an empty hole", "tab.show still answers ok");
-  Check(!window.region && live.empty(), "GDI refused an empty hole", "the page keeps a cut or leaks a region");
+  return Place(window, {}, &holes);
+}
+
+void Refused(const char* scenario, void (*refuse)(), bool (*place)(FakeWindow*) = Show) {
+  for (bool already_cut : {false, true}) {
+    for (bool clear_fails : {false, true}) {
+      Allow();
+      FakeWindow window;
+      if (already_cut) {
+        Check(Show(&window) && window.region && window.region->cuts == 2, scenario, "initial cut failed");
+      }
+      refuse();
+      refuse_clear = clear_fails;
+      clears = installs = 0;
+      const int attempts = already_cut && !clear_fails ? 1000 : 1;
+      bool ok = false;
+      for (int placement = 0; placement < attempts; ++placement) {
+        ok = place(&window) || ok;
+      }
+      Check(!ok, scenario, "tab.show still answers ok");
+      Check(live.empty(), scenario, "a refused cut leaks a region");
+      Check(!installs, scenario, "a partial region reached the window");
+      Check(clears == attempts, scenario, "a failed placement did not request exactly one clear");
+      Check(bool(window.region) == (already_cut && clear_fails), scenario, "unexpected window region after failure");
+      Allow();
+      const int expected_cuts = place == EmptyHole ? 1 : 2;
+      Check(place(&window) && window.region && window.region->cuts == expected_cuts, scenario, "retry missed a cut");
+      Check(Uncut(&window) && !window.region && live.empty(), scenario, "the page keeps its old cut");
+      for (HRGN region : live) {
+        delete region;
+      }
+      live.clear();
+      delete window.region;
+    }
+  }
 }
 
 int main() {
-  NothingLeftToCut();
+  FakeWindow window;
+  Check(Show(&window) && window.region, "refused clear", "initial cut failed");
+  refuse_clear = true;
+  Check(!Uncut(&window) && window.region && live.empty(), "refused clear", "the refusal was lost");
+  Allow();
+  Check(Uncut(&window) && !window.region, "refused clear", "retry failed");
   Refused("SetWindowRgn refused", [] { refuse_set = true; });
-  Refused("CombineRgn returned ERROR", [] { refused_combine = 2; });
+  Refused("first CombineRgn returned ERROR", [] { refused_combine = 1; });
+  Refused("second CombineRgn returned ERROR", [] { refused_combine = 2; });
   Refused("GDI refused the page's rounded region", [] { refused_from_rows = 1; });
-  Refused("GDI refused a rounded hole", [] { refused_from_rows = 3; });
-  ClearRefused();
-  EmptyHoleRefused();
+  Refused("GDI refused the first hole", [] { refused_from_rows = 2; });
+  Refused("GDI refused the second hole", [] { refused_from_rows = 3; });
+  Refused("GDI refused an empty hole", [] { refuse_empty = true; }, EmptyHole);
   Check(!stray_deletes, "region ownership", "a region the window owns, or no region, was deleted");
   return failures ? 1 : 0;
 }

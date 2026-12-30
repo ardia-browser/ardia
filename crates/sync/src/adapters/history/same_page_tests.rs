@@ -482,10 +482,26 @@ fn only_a_page_that_a_person_deleted_leaves_the_closed_tabs_and_typed_redirects(
     let later = START + 2 * STEP;
     let moved = visits_of(PAGES[0], &[START, later]);
     let revisited = visits_of(PAGES[0], &[later]);
+    let times: Vec<_> = (0..super::RECORD_VISIT_TIMES)
+        .map(|i| later + 10 * i as i64)
+        .collect();
+    let mut rolled = visits_of(PAGES[0], &times);
+    rolled.1["n"] = json!(times.len() + 1);
+    let without_proof = rolled.clone();
+    rolled.1["earlierVisit"] = json!(START);
     let slashed = format!("h:{}", PAGES[1]);
     let cases = [
         ("moved in one file", &moved, ["BBBB", "BBBB"], true, 1),
         ("moved in two files", &moved, ["BBBB", "BBBB"], false, 1),
+        (
+            "earlier visit in two files",
+            &rolled,
+            ["BBBB", "BBBB"],
+            false,
+            1,
+        ),
+        ("another sender", &rolled, ["BBBB", "CCCC"], false, 0),
+        ("count alone", &without_proof, ["BBBB", "BBBB"], true, 0),
         (
             "deleted and visited again",
             &revisited,
@@ -521,6 +537,78 @@ fn only_a_page_that_a_person_deleted_leaves_the_closed_tabs_and_typed_redirects(
         assert_eq!(redirects(&device), left[closed], "{what}");
         assert!(device.visits().is_some(), "{what}");
         assert!(deleted_in(&engine).is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn only_a_move_keeps_closed_tabs_across_the_visit_limit() {
+    use state::history::MAX_VISIT_TIMES as LIMIT;
+
+    for old in [1, LIMIT, LIMIT + 1] {
+        let mut history = History::default();
+        for i in 0..old {
+            history.record_visit(PAGES[1], "Docs", None, START + 10 * i as i64);
+        }
+        let entry = history.get(PAGES[1]).unwrap();
+        let moved = entry.last_visit;
+        for count in [LIMIT - 1, LIMIT, LIMIT + 1, 2 * LIMIT] {
+            for deleted in [false, true] {
+                let transport = MemoryTransport::default();
+                let (mut receiver, engine) = with_closed_tabs(vec![entry.clone()]);
+                let mut sender = Device::new("BBBB", Version::Now, vec![entry.clone()]);
+                receiver.sync(&transport, START + STEP);
+                sender.sync(&transport, START + 2 * STEP);
+                sender.edit(|history| {
+                    if deleted {
+                        assert!(history.remove(PAGES[1]));
+                    }
+                    for i in 1..=count {
+                        history.record_visit(PAGES[0], "Docs", None, moved + 10 * i as i64);
+                    }
+                });
+                sender.sync(&transport, START + 3 * STEP);
+                receiver.sync(&transport, START + 4 * STEP);
+                let closed = receiver.cx.host.state().closed.tabs.len();
+                assert_eq!(
+                    closed,
+                    usize::from(!deleted),
+                    "{old} before, {count} after, deleted={deleted}"
+                );
+                let left = [unrelated_redirects(), all_redirects()];
+                assert_eq!(redirects(&receiver), left[closed]);
+                assert!(
+                    receiver
+                        .visits()
+                        .unwrap()
+                        .contains(&(moved + 10 * count as i64))
+                );
+                assert!(deleted_in(&engine).is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn an_earlier_visit_never_enters_history_or_extends_the_sync_window() {
+    let times: Vec<_> = (1..=super::RECORD_VISIT_TIMES)
+        .map(|i| START + 10 * i as i64)
+        .collect();
+    let mut history = History::default();
+    for at in [START].iter().chain(&times) {
+        history.record_visit(PAGES[0], "Docs", None, *at);
+    }
+    let key = format!("h:{}", PAGES[0]);
+    for age in [super::HISTORY_KEPT_MS, super::HISTORY_KEPT_MS + 1] {
+        let now = START + age;
+        let (visible, _, _) = super::extract_values(&history, now, &|_| None);
+        let earlier = visible[&key].get("earlierVisit").and_then(Value::as_i64);
+        assert_eq!(earlier, (age == super::HISTORY_KEPT_MS).then_some(START));
+        let changed = [key.clone()].into_iter().collect();
+        let plan = plan_apply(&History::default(), &visible, &changed, now).unwrap();
+        assert_eq!(plan.add[0].2, times);
+        let entry = plan.updates[PAGES[0]].as_ref().unwrap();
+        assert_eq!(entry.visit_times, times);
+        assert_eq!(entry.earlier_visit, None);
     }
 }
 

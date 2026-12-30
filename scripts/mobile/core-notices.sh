@@ -1,5 +1,5 @@
 #!/bin/bash
-# Writes apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/RustCrateNotices.json: the licence of every third-party Rust
+# Writes apps/ios/ArdiaUI/Sources/ArdiaSettings/Resources/RustCrateNotices.json: the licence of every third-party Rust
 # crate in ArdiaMobileFFI.xcframework, which the iPhone shows under Settings › About › Open Source Licenses › Rust Libraries.
 # Usage: scripts/mobile/core-notices.sh [--out FILE] [--check]
 # Run scripts/mobile/build-core.sh first. Scans both XCFramework slices and fails on a crate the notices can't cover.
@@ -8,7 +8,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-bundled="$root/apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/RustCrateNotices.json"
+bundled="$root/apps/ios/ArdiaUI/Sources/ArdiaSettings/Resources/RustCrateNotices.json"
 out="$bundled"
 check=0
 while (($#)); do
@@ -30,7 +30,7 @@ if ! python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
   echo "error: python3 is older than 3.11. Put Python 3.11 or newer first on PATH, then run this again." >&2
   exit 1
 fi
-framework="$root/packages/mobile-core/ArdiaMobileFFI.xcframework"
+framework="$root/mobile/core/ArdiaMobileFFI.xcframework"
 if [[ ! -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library" ]]; then
   echo "error: the rust-src component is missing. Run rustup component add rust-src, then run this again." >&2
   exit 1
@@ -52,7 +52,7 @@ for slice in ios-arm64 ios-arm64-simulator; do
     exit 1
   fi
   archives+=(--archive "$target" "$archive")
-  cargo tree --quiet --locked -p ardia-mobile --target "$target" -e normal --prefix none --format "{p}" > "$work/tree-$target.txt"
+  cargo tree --quiet --locked -p mobile --target "$target" -e normal --prefix none --format "{p}" > "$work/tree-$target.txt"
   trees+=("$work/tree-$target.txt")
 done
 
@@ -61,7 +61,7 @@ if [[ $check -eq 1 ]]; then
   fresh="$work/RustCrateNotices.json"
 fi
 mkdir -p "$(dirname "$fresh")"
-python3 -I "$root/scripts/phonon/phonon-notices.py" --json --allow MPL-2.0 --omit-local --omit-proc-macros --root "$root" \
+python3 -I "$root/scripts/mobile/phonon/phonon-notices.py" --json --allow MPL-2.0 --omit-local --omit-proc-macros --root "$root" \
   --metadata "$work/metadata.json" --out "$fresh" "${archives[@]}" "${trees[@]}"
 if [[ $check -eq 1 ]]; then
   if ! cmp -s "$fresh" "$bundled"; then

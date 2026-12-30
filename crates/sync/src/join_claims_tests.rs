@@ -205,9 +205,9 @@ fn every_profile_adapter_keyed_by_this_computers_ids_waits_until_the_scope_joins
         PIN_HOME,
         PIN_LETTERS,
         OPEN_TABS,
+        BOOKMARK,
     ];
     let shared_ids = [
-        BOOKMARK,
         HISTORY,
         sync_protocol::logins::PASSWORD_PREFIX,
         EXTENSION,
@@ -249,7 +249,7 @@ fn every_profile_adapter_keyed_by_this_computers_ids_waits_until_the_scope_joins
                 adapter
                     .extract(&ExtractContext::new(&joining, now))
                     .is_none(),
-                "{prefix} records are keyed by this computer's tab and group ids, so it must \
+                "{prefix} records are keyed by this computer's local ids, so it must \
                  publish nothing while the scope joins another computer and claim matching remote \
                  records instead of publishing duplicates"
             );

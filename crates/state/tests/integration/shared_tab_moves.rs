@@ -514,6 +514,49 @@ fn move_tabs_behind_keeps_a_slept_owner_with_a_remembered_or_visible_mirror() {
 }
 
 #[test]
+fn move_tabs_behind_keeps_a_demoted_owners_history_across_relaunch() {
+    let mut w = World::new();
+    let from = w.open();
+    let to = w.open();
+    w.set_setting("shareTabsAcrossWindows", true);
+    let owner = w.open_tab(&from, "a.com");
+    w.open_tab(&from, "b.com");
+    w.act(Action::SleepTabs {
+        tabs: vec![owner.clone()],
+    });
+    assert!(w.state.tabs[&owner].live.discarded);
+    assert!(w.state.tabs[&owner].page.wake.is_none());
+    let first = copy_in(&w.state, &to, &owner);
+    w.act(Action::ActivateTab { tab: first.clone() });
+    w.act(Action::MoveTabsBehind {
+        window: to.clone(),
+        tabs: vec![owner.clone()],
+        before: None,
+    });
+    assert_eq!(w.active(&to), first);
+    assert_ne!(w.state.tabs[&owner].pin_key(), owner.as_str());
+    check_invariants(&w.state);
+
+    w = World::from_state(reloaded(&w.state, w.now));
+    w.ids = IdGen::with_launch("reloaded");
+    assert!(!w.state.tabs[&owner].live.discarded);
+    let second = copy_in(&w.state, &from, &owner);
+    w.act(Action::ActivateTab {
+        tab: second.clone(),
+    });
+    w.act(Action::MoveTabsBehind {
+        window: from.clone(),
+        tabs: vec![owner.clone()],
+        before: None,
+    });
+    assert_eq!(w.active(&from), second);
+    assert!(!w.state.tabs.contains_key(&owner));
+    assert_eq!(w.state.tabs[&second].history_key(), owner);
+    assert_eq!(reloaded(&w.state, w.now).tabs[&second].history_key(), owner);
+    check_invariants(&w.state);
+}
+
+#[test]
 fn move_tabs_behind_leaves_the_blank_at_the_old_mirror_position() {
     for (moving_owner, reload) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut w = World::new();

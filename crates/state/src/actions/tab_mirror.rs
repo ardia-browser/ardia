@@ -597,7 +597,14 @@ impl Tx<'_> {
             let key = kept_by_key
                 .contains_key(id.as_str())
                 .then(|| self.ids.tab().as_str().to_owned());
-            let _ = self.edit_tab(id, Topics::TABS, false, |e| e.pin_key = key);
+            let _ = self.edit_tab(id, Topics::TABS, false, |e| {
+                if key.is_some() && e.live.discarded && !e.page.has_page() {
+                    e.page
+                        .wake
+                        .get_or_insert_with(|| crate::model::restore_id(id));
+                }
+                e.pin_key = key;
+            });
         }
         let section: HashSet<TabId> = mine
             .iter()

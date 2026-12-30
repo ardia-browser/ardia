@@ -349,6 +349,19 @@ pub fn install(coordinator_ref: Weak<AppCoordinator>) {
     }
 }
 
+pub(crate) fn answer(
+    me: &AppCoordinator,
+    engine_window: engine::EngineWindowId,
+    event: &engine::MouseGestureEvent,
+) -> engine::GestureAnswer {
+    platform::answer(me, engine_window, event)
+}
+
+pub(crate) fn trail_for(window: &WindowId) -> Option<ui::host::MouseGestureTrail> {
+    let (points, title) = platform::trail_for(window)?;
+    Some(ui::host::MouseGestureTrail { points, title })
+}
+
 pub fn test_report() -> Value {
     let (outcome, tracking, replays, site) = tracker(|tracker| {
         (

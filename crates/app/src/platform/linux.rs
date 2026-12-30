@@ -32,6 +32,10 @@ pub(crate) mod global_hotkey;
 #[cfg(test)]
 #[path = "../host_window/linux_tests.rs"]
 mod host_window_tests;
+#[path = "../mouse_gestures/dispatch.rs"]
+mod gesture_dispatch;
+#[path = "../mouse_gestures/linux.rs"]
+pub(crate) mod mouse_gestures;
 #[path = "../hosted_desktop/linux.rs"]
 pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/linux.rs"]

@@ -23,6 +23,11 @@ mod lease_tests;
 #[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
+#[cfg(test)]
+#[path = "../mouse_gestures/dispatch.rs"]
+mod gesture_dispatch;
+#[path = "../mouse_gestures/platform.rs"]
+pub(crate) mod mouse_gestures;
 #[path = "../menu_bridge/windows.rs"]
 pub mod native_menu;
 #[path = "../relaunch/no_update_flags.rs"]

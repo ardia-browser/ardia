@@ -221,12 +221,7 @@ fn a_real_beforeunload_dialog_activates_the_tab_and_restores_the_front_tab_on_le
         Some(front.clone())
     );
 
-    h.engine.emit(EngineEvent::ActivationRequested {
-        tab: draft_live,
-        reason: "page".into(),
-        from_other_app: false,
-    });
-    h.pump();
+    h.show_beforeunload_dialog(draft_live);
     assert_eq!(
         h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
         Some(draft.clone()),
@@ -259,12 +254,7 @@ fn a_real_beforeunload_dialog_activates_the_tab_and_restores_the_front_tab_on_le
         .unwrap();
     h.pump();
     h.close(&draft);
-    h.engine.emit(EngineEvent::ActivationRequested {
-        tab: draft_live,
-        reason: "page".into(),
-        from_other_app: false,
-    });
-    h.pump();
+    h.show_beforeunload_dialog(draft_live);
     assert_eq!(
         h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
         Some(draft.clone())
@@ -324,12 +314,14 @@ fn closing_both_again_brings_forward_the_tab_whose_dialog_is_open_not_a_silent_o
     let mut expected = vec![silent_live, draft_live];
     expected.sort();
     assert_eq!(asked, expected);
+    h.show_beforeunload_dialog(draft_live);
     h.engine.emit(EngineEvent::ActivationRequested {
-        tab: draft_live,
+        tab: silent_live,
         reason: "page".into(),
         from_other_app: false,
     });
     h.pump();
+    assert_eq!(h.active(&window), silent);
     h.app
         .dispatch_action(Action::ActivateTab { tab: front.clone() })
         .unwrap();
@@ -393,12 +385,7 @@ fn retiring_a_prompting_tab_restores_a_live_front_before_waiting_on_the_next_tab
         .unwrap();
     h.pump();
     assert_eq!(h.engine.leave_prompts(), vec![first_live]);
-    h.engine.emit(EngineEvent::ActivationRequested {
-        tab: first_live,
-        reason: "page".into(),
-        from_other_app: false,
-    });
-    h.pump();
+    h.show_beforeunload_dialog(first_live);
     assert_eq!(
         h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
         Some(first.clone())

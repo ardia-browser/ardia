@@ -280,9 +280,11 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let pastes = self.panel.input.read(cx).pastes_begun();
         self.panel.copying = Some(text.clone());
         copy_text(text.clone(), self, window, cx, move |view, window, cx| {
-            if view.panel.copying.as_ref() == Some(&text) {
+            let pasted = view.panel.input.read(cx).pastes_begun() != pastes;
+            if view.panel.copying.as_ref() == Some(&text) && !pasted {
                 view.dismiss_bar(window, cx);
             }
         });

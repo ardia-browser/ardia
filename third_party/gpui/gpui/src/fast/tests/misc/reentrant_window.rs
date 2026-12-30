@@ -9,9 +9,9 @@ use std::{
 
 use crate::{
     Context, DisplayId, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
-    MouseDownEvent, PlatformInput, Render, RequestFrameOptions, Styled as _, Subscription,
-    TestAppContext, VisualTestContext, Window, WindowControlArea, WindowHandle, div, point, px,
-    size,
+    MouseDownEvent, ParentElement as _, PlatformInput, Render, RequestFrameOptions, Styled as _,
+    Subscription, TestAppContext, VisualTestContext, Window, WindowControlArea, WindowHandle, div,
+    point, px, size,
 };
 
 struct Recorder {

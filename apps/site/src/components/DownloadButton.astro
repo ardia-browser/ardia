@@ -12,11 +12,8 @@ interface Props {
     | "release_notes"
     | "menu"
     | "office-band"
-    | "arc"
-    | "arc_guide"
     | "cli"
     | "benchmarks"
-    | "vs_dia"
     | "vs_helium"
     | "demo-code";
   nightly?: boolean;
@@ -38,7 +35,7 @@ const channel = version.includes("nightly") ? "nightly" : undefined;
 ---
 
 <a
-  class:list={["btn", nightly && "nightly-btn", pc?.only, className]}
+  class:list={["btn", "build-btn", pc?.only, className]}
   href={href}
   data-download={mac && !nightly ? "" : undefined}
   data-track="download_clicked"

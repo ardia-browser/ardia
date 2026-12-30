@@ -484,7 +484,8 @@ impl crate::Background {
                 self.colors.iter().all(|stop| stop.color.is_opaque())
             }
             crate::color::BackgroundTag::PatternSlash
-            | crate::color::BackgroundTag::Checkerboard => false,
+            | crate::color::BackgroundTag::Checkerboard
+            | crate::color::BackgroundTag::FrameBlur => false,
         }
     }
 }
@@ -2450,7 +2451,7 @@ pub(crate) mod tests {
         });
         let draw = |cx: &mut TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 let state = window.fast_composition.0.borrow();
                 (
                     surface_of_each_operation(window),
@@ -2560,7 +2561,7 @@ pub(crate) mod tests {
         });
         let draw = |cx: &mut TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 let mut state = window.fast_composition.0.borrow_mut();
                 restack_native_surfaces(&mut state).unwrap();
                 let names = names.borrow();
@@ -2606,7 +2607,7 @@ pub(crate) mod tests {
         });
         let draw = |cx: &mut TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 let splits = window.fast_composition.0.borrow().splits();
                 (surface_of_each_operation(window), splits)
             })
@@ -2703,7 +2704,7 @@ pub(crate) mod tests {
         let present = |cx: &mut TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
                 window.refresh();
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 assert!(
                     window.fast_composition.0.borrow().splits(),
                     "the frame is split"
@@ -2856,7 +2857,7 @@ pub(crate) mod tests {
         let button = button.unwrap();
         let draw = |cx: &mut TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 let overlay = window.fast_composition.0.borrow().overlay_surface;
                 let hit = super::hit_test(&window.rendered_frame, crate::point(px(10.), px(10.)))
                     .unwrap();

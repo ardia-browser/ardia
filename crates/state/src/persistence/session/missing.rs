@@ -1,11 +1,9 @@
-use super::{Backup, DAILY_BACKUP, LoadOptions, MIGRATION_BACKUP, SessionSource, backups, load};
+use super::{
+    Backup, DAILY_BACKUP, LoadOptions, MIGRATION_BACKUP, SessionData, SessionSource, backups, load,
+};
 use crate::BrowserState;
 use crate::model::Millis;
 use crate::persistence::DataDir;
-use crate::persistence::migrations::table_rows;
-use crate::tabs::{app_new_tab_address, is_new_tab_url};
-use serde_json::{Map, Value};
-use std::borrow::Cow;
 
 pub(super) const LISTS_OF_CLOSED_PAGES: [&str; 5] = [
     "closedTabs",
@@ -15,27 +13,39 @@ pub(super) const LISTS_OF_CLOSED_PAGES: [&str; 5] = [
     "cleanedTabs",
 ];
 
-fn rows<'a>(session: &'a Map<String, Value>, key: &str) -> Cow<'a, [Value]> {
-    match session.get(key) {
-        Some(Value::Array(list)) => Cow::Borrowed(list),
-        Some(Value::Object(table)) => Cow::Owned(table_rows(table)),
-        _ => Cow::Borrowed(&[]),
-    }
+#[derive(Default)]
+pub(super) enum ControlChoice {
+    #[default]
+    Unknown,
+    Allowed,
+    Denied {
+        at: Option<f64>,
+        revision: u64,
+    },
 }
 
-pub(super) fn holds_pages(session: &Map<String, Value>) -> bool {
-    let shows_a_page = |tab: &Value| {
-        let url = tab.get("url").and_then(Value::as_str).unwrap_or_default();
-        !is_new_tab_url(&app_new_tab_address(url.to_owned()))
-            || tab.get("pin").is_some_and(|pin| !pin.is_null())
-    };
-    let parked = session.get("parkedPins").and_then(Value::as_object);
-    let mut parked = parked.into_iter().flat_map(Map::values);
-    rows(session, "tabs").iter().any(shows_a_page)
-        || parked.any(|park| {
-            let tabs = park.get("tabs").and_then(Value::as_array);
-            tabs.is_some_and(|tabs| !tabs.is_empty())
-        })
+impl ControlChoice {
+    pub(super) fn keep_denial(&mut self, data: &mut SessionData) {
+        const KEY: &str = "cliControl";
+        let meta = &mut data.settings_meta;
+        match self {
+            Self::Unknown if meta.chosen_here(KEY) => {
+                *self = if data.settings.cli_control {
+                    Self::Allowed
+                } else {
+                    Self::Denied {
+                        at: meta.chosen_at.get(KEY).copied(),
+                        revision: meta.choice_revision(KEY),
+                    }
+                };
+            }
+            Self::Denied { at, revision } => {
+                data.settings.cli_control = false;
+                meta.restore_explicit_choice(KEY, *at, *revision);
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn opened_copy_is_from(

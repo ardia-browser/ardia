@@ -240,6 +240,134 @@ fn copies_that_keep_their_rows_in_tables_count_like_any_other() {
 }
 
 #[test]
+fn rejected_pages_and_pins_do_not_displace_a_newer_empty_copy() {
+    let empty = whole(&[""]);
+    let mut invalid = empty.clone();
+    invalid["tabs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": 5, "url": page("lost")}));
+    let mut unknown = whole(&["", &page("lost")]);
+    unknown["tabs"][1]["profileId"] = json!("gone");
+    let mut pin = empty.clone();
+    pin["tabs"][0]["pin"] = json!({"as": "invalid"});
+    let mut parked = empty.clone();
+    parked["parkedPins"]["default"] = json!({"tabs": [{}], "groups": []});
+    let mut gone = empty.clone();
+    gone["parkedPins"]["gone"] = json!({
+        "tabs": [{"id": "p1", "url": page("lost"), "profileId": "gone"}], "groups": []
+    });
+    for rejected in [invalid, unknown, pin, parked, gone] {
+        for older in [rejected.clone(), as_tables(rejected)] {
+            let folder = tempfile::tempdir().unwrap();
+            let dir = DataDir::new(folder.path());
+            put_backup(&dir, "session-backup-1.json", NOW - 2, &older);
+            put_backup(&dir, "session-backup-2.json", NOW - 1, &empty);
+            let loaded = load(&dir, LoadOptions::default(), NOW, |data| {
+                BrowserState::hydrate(data, NOW)
+            });
+            assert!(
+                matches!(&loaded.report.source, SessionSource::Backup { name, .. } if name == "session-backup-2.json"),
+                "{:?}: {older}",
+                loaded.report
+            );
+        }
+    }
+}
+
+#[test]
+fn the_pages_counted_for_recovery_survive_window_and_profile_repairs() {
+    for case in 0..64 {
+        let url = ["", "chrome://newtab/", "about:blank", "https://kept.test/"][case % 4];
+        let mut doc = whole(&[url]);
+        if case & 4 != 0 {
+            doc["tabs"][0]["pin"] = json!({"as": "row"});
+        }
+        if case & 8 != 0 {
+            doc["tabs"][0]["windowId"] = json!("lost");
+        }
+        if case & 16 != 0 {
+            doc["tabs"][0]["profileId"] = json!("gone");
+        }
+        if case & 32 != 0 {
+            doc["profiles"] = json!({});
+        }
+        let (data, _) = session_from_doc(doc.as_object().unwrap().clone(), LoadOptions::default());
+        let counted = data.holds_pages();
+        let state = BrowserState::from_session(data, NOW);
+        let recovered = state
+            .tabs
+            .values()
+            .any(|tab| tab.is_pinned() || !crate::tabs::is_new_tab_url(&tab.url));
+        assert_eq!(counted, recovered, "case {case}: {doc}");
+    }
+}
+
+#[test]
+fn only_a_newer_explicit_denial_can_override_the_recovered_control_setting() {
+    for case in 0..64 {
+        let mut control = ControlChoice::default();
+        let mut latest = None;
+        for shift in [0, 2, 4] {
+            let choice = (case >> shift) & 3;
+            let mut data = SessionData::default();
+            let on = choice & 1 == 1;
+            data.settings.cli_control = on;
+            data.settings_meta.chosen.push("cliControl".to_owned());
+            if choice < 2 {
+                data.settings_meta.inferred.push("cliControl".to_owned());
+            } else {
+                latest.get_or_insert(on);
+            }
+            control.keep_denial(&mut data);
+            assert_eq!(
+                data.settings.cli_control,
+                on && latest != Some(false),
+                "case {case}, shift {shift}"
+            );
+            assert_eq!(
+                data.settings_meta.chosen_here("cliControl"),
+                choice >= 2 || latest == Some(false)
+            );
+        }
+    }
+}
+
+#[test]
+fn recovering_older_pages_keeps_a_newer_program_control_denial() {
+    let mut older = whole(&[&page("kept")]);
+    older["settings"]["cliControl"] = json!(true);
+    older["settingsMeta"] = json!({
+        "chosen": ["pageFrame", "cliControl"], "inferred": ["cliControl"],
+        "chosenAt": {"pageFrame": 1, "cliControl": 2}, "choiceRevisions": {"cliControl": 1}
+    });
+    let mut newer = whole(&[""]);
+    newer["settings"]["cliControl"] = json!(false);
+    newer["settingsMeta"] = json!({
+        "chosen": ["cliControl"], "chosenAt": {"cliControl": 3}, "choiceRevisions": {"cliControl": 2}
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(folder.path());
+    put_backup(&dir, "session-backup-1.json", NOW - 3, &older);
+    put_backup(&dir, "session-backup-2.json", NOW - 2, &whole(&[""]));
+    put_backup(&dir, "session-backup-3.json", NOW - 1, &newer);
+    let mut loaded = load(&dir, LoadOptions::default(), NOW, |data| {
+        BrowserState::hydrate(data, NOW)
+    });
+    assert_eq!(loaded.value.tabs[&TabId::new("t1")].url, page("kept"));
+    loaded
+        .files
+        .save(&loaded.value.session_json(), NOW)
+        .unwrap();
+    let (data, _, _) = load_plain(&dir);
+    assert!(!data.settings.cli_control);
+    assert!(data.settings_meta.chosen_here("cliControl"));
+    assert_eq!(data.settings_meta.chosen_at["cliControl"], 3.0);
+    assert_eq!(data.settings_meta.choice_revision("cliControl"), 2);
+    assert_eq!(data.settings_meta.chosen_at["pageFrame"], 1.0);
+}
+
+#[test]
 fn a_copy_with_only_pins_counts_as_one_with_pages() {
     let mut parked = whole(&[]);
     parked["windows"] = json!([]);

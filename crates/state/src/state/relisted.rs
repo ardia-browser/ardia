@@ -1,6 +1,32 @@
 use super::*;
 
-pub(super) fn relist(data: &mut SessionData, now: Millis) -> usize {
+impl SessionData {
+    fn loads_profile(&self, profile: &ProfileId) -> bool {
+        self.profiles.contains_key(profile)
+            || (self.profiles.is_empty() && profile.as_str() == crate::ids::DEFAULT_PROFILE_ID)
+    }
+
+    pub(crate) fn holds_pages(&self) -> bool {
+        self.tabs
+            .values()
+            .zip(listed_tabs(self))
+            .any(|(tab, listed)| {
+                self.loads_profile(&tab.profile_id)
+                    && (listed || can_relist(tab))
+                    && (tab.is_pinned() || !crate::tabs::is_new_tab_url(&tab.url))
+            })
+            || self
+                .parked_pins
+                .iter()
+                .any(|(profile, pins)| self.loads_profile(profile) && !pins.tabs.is_empty())
+    }
+}
+
+fn can_relist(tab: &Tab) -> bool {
+    tab.is_pinned() || !crate::tabs::is_blank_address(&tab.url)
+}
+
+fn listed_tabs(data: &SessionData) -> Vec<bool> {
     let mut listed = vec![false; data.tabs.len()];
     for window in data.windows.values() {
         for id in &window.tab_ids {
@@ -11,21 +37,21 @@ pub(super) fn relist(data: &mut SessionData, now: Millis) -> usize {
             }
         }
     }
+    listed
+}
+
+pub(super) fn relist(data: &mut SessionData, now: Millis) -> usize {
+    let listed = listed_tabs(data);
     if listed.iter().all(|listed| *listed) {
         return 0;
     }
-    let default_only = ProfileId::default_profile();
-    let loads = |profile: &ProfileId| {
-        data.profiles.contains_key(profile)
-            || (data.profiles.is_empty() && *profile == default_only)
-    };
     let unlisted: Vec<(TabId, WindowId, ProfileId)> = data
         .tabs
         .values()
         .zip(listed)
         .filter_map(|(tab, listed)| (!listed).then_some(tab))
-        .filter(|tab| tab.is_pinned() || !crate::tabs::is_blank_address(&tab.url))
-        .filter(|tab| loads(&tab.profile_id))
+        .filter(|tab| can_relist(tab))
+        .filter(|tab| data.loads_profile(&tab.profile_id))
         .map(|tab| {
             (
                 tab.id.clone(),

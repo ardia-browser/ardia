@@ -225,6 +225,23 @@ fn an_empty_copy_doesnt_keep_the_set_aside_session_out() {
     assert_eq!(shown, ["https://aside.example/"]);
 }
 
+#[test]
+fn a_page_lost_during_hydration_does_not_keep_the_set_aside_session_out() {
+    let (_folder, dir) = data_dir();
+    let empty = without_pages(session_on("empty"));
+    put_copy(&dir, 1, -30, &empty.to_string());
+    put_aside_hours_ago(&dir, 10);
+    let mut lost = session_on("lost");
+    lost["tabs"][0]["profileId"] = json!("gone");
+    put_copy(&dir, 2, -5, &lost.to_string());
+    let opened = opened(&dir, UNFINISHED);
+    assert_eq!(opened.report.source, SessionSource::Primary);
+    assert_eq!(
+        addresses(&opened.store.snapshot()),
+        ["https://aside.example/"]
+    );
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Copied {
     No,

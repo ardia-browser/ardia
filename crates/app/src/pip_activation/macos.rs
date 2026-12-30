@@ -16,6 +16,7 @@ use crate::pip_activation::*;
 use crate::platform::link_activation;
 
 const COMMAND_FLAG: usize = 1 << 20;
+const JOINS_OR_MOVES_TO_ACTIVE_SPACE: usize = 0b11;
 
 unsafe extern "C" {
     fn ardia_pip_is_video_window(window: *mut c_void) -> bool;
@@ -268,7 +269,7 @@ fn will_become_active() {
         return;
     }
     if coordinator.webkit_focus_held_full_screen(pip_key, true) {
-        return claim_webkit_return(true);
+        return;
     }
     let ordered: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![app, orderedWindows] };
     if let Some(browser) = ordered.and_then(|ordered| browser_past_pip(&ordered, &coordinator)) {
@@ -281,7 +282,12 @@ fn other_window_here(app: &AnyObject, is_pip: impl Fn(&AnyObject) -> bool) -> bo
     windows.is_some_and(|windows| {
         windows.iter().any(|w| {
             let can_be_main: bool = unsafe { msg_send![&*w, canBecomeMainWindow] };
-            can_be_main && !is_pip(&w) && visible(&w) && on_active_space(&w)
+            let behavior: usize = unsafe { msg_send![&*w, collectionBehavior] };
+            can_be_main
+                && behavior & JOINS_OR_MOVES_TO_ACTIVE_SPACE == 0
+                && !is_pip(&w)
+                && visible(&w)
+                && on_active_space(&w)
         })
     })
 }
@@ -523,6 +529,7 @@ mod tests {
         keyless: bool,
         hidden: bool,
         elsewhere: bool,
+        behavior: usize,
         ordered: Cell<usize>,
         space: Cell<usize>,
     }
@@ -564,6 +571,11 @@ mod tests {
             #[unsafe(method(canBecomeMainWindow))]
             fn can_become_main(&self) -> bool {
                 !self.ivars().keyless
+            }
+
+            #[unsafe(method(collectionBehavior))]
+            fn collection_behavior(&self) -> usize {
+                self.ivars().behavior
             }
 
             #[unsafe(method(isVisible))]
@@ -678,6 +690,14 @@ mod tests {
             },
             Queries {
                 elsewhere: true,
+                ..Queries::default()
+            },
+            Queries {
+                behavior: 0b01,
+                ..Queries::default()
+            },
+            Queries {
+                behavior: 0b10,
                 ..Queries::default()
             },
         ] {

@@ -31,6 +31,8 @@ restart doesn't matter. Sync sends a locally edited address for a loose pin or T
 the page of a pin without an open window, because applying the other record would replace the saved one. If the other
 change is still on its way, the later one wins. If the sync folder can't be read, the page waits until it can.
 
+A cycle skips pins and open tabs if nothing they read has changed (`adapters/pinned/settled.rs`), but never while a page waits for the pull (#19436).
+
 ### A sleeping pin keeps its page
 
 A sleeping pin that shows another page than its own address stays on it when a pin changes elsewhere (#19116). It only takes the
@@ -102,6 +104,15 @@ What stays:
   tab awake, after a restart, or if sync was turned off and on just before.
 - If an earlier left-over tab was cleaned up on only one computer, a shared tab can become two (#18731).
 
+## One visit from another device
+
+After one page arrives, the next look at history reads only that page if nothing else in history changed (`try_incremental` in
+`adapters/history/extract.rs`). Otherwise it reads all of it: after a second change or a removal, on a new day, at the limit of
+100,000 pages, when a page moves to another address, and while sync joins, rebases, recovers or retries an apply.
+
+`HistoryExtractAnchor::source` is never read on purpose: the weak reference keeps the last list's address taken, because
+`source_of` recognises a list by its address (#18483, #19317). It can go once `source_of` stops using addresses.
+
 ## A page visited at two addresses
 
 The history lists `docs`, `docs/` and `docs#part` as one entry, but each address has a record of its own in sync (#18490).
@@ -115,6 +126,10 @@ The history lists `docs`, `docs/` and `docs#part` as one entry, but each address
 - An address that was deleted doesn't remove the entry while another one is live. The browser engine keeps its visits, too: when
   the engine reports a deleted address, the app drops the whole entry. Once the last address goes, the engine deletes all of them.
   That includes the one with or without the last slash, for which there may be no record any more.
+- Different entries can share a Chromium address (#19320). For example, a phone can send `https://a.example?x=1` and
+  Chromium stores `https://a.example/?x=1`. Before deleting engine rows, sync, the history window and the CLI keep
+  addresses used by a surviving entry, including one arriving in the same sync. Otherwise Chromium's deletion report
+  would remove that entry and send another deletion on the next sync.
 - All addresses of a page go to the engine in one delete call, even if that makes the call longer than usual. When a call fails,
   the next sync only asks for pages that are still in history (#18739). For the same reason, Recently Closed and typed redirects are cleaned after the
   calls even if one failed.

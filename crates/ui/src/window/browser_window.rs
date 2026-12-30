@@ -2333,9 +2333,7 @@ impl BrowserWindowView {
         }
         let style = crate::omnibox::view::field_style(&self.look, variant);
         let state = Arc::clone(&self.state);
-        self.panel.incognito = state
-            .window(self.window_id.as_str())
-            .is_some_and(|w| w.kind == state::windows::WindowKind::Incognito);
+        self.panel.incognito = crate::pages::links::private_window(&state, &self.window_id);
         self.panel.prepare_variant(
             &state,
             variant,
@@ -3607,7 +3605,9 @@ impl BrowserWindowView {
             return;
         }
         for tab in std::mem::take(&mut self.commit_refocus_after_menu) {
-            self.schedule_commit_refocus(tab, window, cx);
+            if !self.owe_page_focus(&tab, cx) {
+                self.schedule_commit_refocus(tab, window, cx);
+            }
         }
         self.restore_page_focus(window, cx);
     }
@@ -3629,7 +3629,7 @@ impl BrowserWindowView {
                     } else if this.page_keeps_keys_after_commit(&tab, window, cx) {
                         Some(Arc::clone(&this.host))
                     } else {
-                        this.defer_commit_refocus_or_leave_to_chrome(tab.clone(), cx);
+                        this.owe_page_focus_or_leave_to_chrome(&tab, cx);
                         None
                     }
                 })
@@ -5130,7 +5130,7 @@ impl BrowserWindowView {
                 .place_at(page)
                 .when_some(
                     self.new_tab_linger
-                        .over(Some(&active.id))
+                        .seen_over(&self.window_id, &active.id)
                         .and_then(|from| self.state.tab(from.as_str())),
                     |this, from| {
                         let card = gpui::hot_call!(
@@ -5292,12 +5292,14 @@ impl Render for BrowserWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.root_draw.read(cx);
         crate::window::root_wake::settle(self.window_id.as_str());
+        let _icons = crate::primitives::favicon::readers::begin(cx);
         #[cfg(test)]
         self.count_root_render();
         self.thumbnail_visible.set(false);
         crate::sidebar::drag::note_frame();
         if !cx.has_active_drag() {
             crate::sidebar::drag::outside_drag_ended(&self.window_id);
+            crate::content::toolbar_extensions::forget_drag(&self.window_id);
         }
         let glows = crate::ntp::GlowPass::begin();
         let root = self.render_root(window, cx);
@@ -5414,18 +5416,17 @@ impl BrowserWindowView {
             );
         }
         let full_toolbar_row = layout.toolbar;
-        let toolbar_height = (!page_full && !developer_bar).then(|| {
-            crate::content::auto_hide::toolbar_height(
-                &state,
-                &self.host,
-                &self.window_id,
-                &layout,
-                now,
-                (crate::content::auto_hide::with_motion(&self.window_id, |motion| motion.peek)
-                    && !window.pointer_exited())
-                .then(|| crate::scale::logical_point(window.mouse_position())),
-            )
-        });
+        let toolbar_height = crate::content::auto_hide::toolbar_height(
+            &state,
+            &self.host,
+            &self.window_id,
+            &layout,
+            now,
+            || {
+                (!window.pointer_exited())
+                    .then(|| crate::scale::logical_point(window.mouse_position()))
+            },
+        );
         let toolbar_moving = toolbar_height.as_ref().is_some_and(|height| height.moving);
         let page_glide = self.page_glide(toolbar_height.as_ref(), &layout, now);
         let collapsed_toolbar = toolbar_height.and_then(|height| height.collapsed);

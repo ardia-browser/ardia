@@ -835,7 +835,7 @@ public final class SyncCoordinator {
       let deviceId = try syncNewDeviceId()
       var installed = false
       defer { if Task.isCancelled, !installed { secrets.remove(deviceId: deviceId) } }
-      let keyed = secrets.deviceIds()
+      let keyed = self.pairing == nil ? secrets.deviceIds() : []
       try await secrets.save(entropy: entropy, deviceId: deviceId)
       guard !Task.isCancelled else { return false }
       await setAsideDamagedSession()

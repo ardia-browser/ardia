@@ -48,7 +48,9 @@ nonisolated public struct SyncSecrets: Sendable {
 
   func deviceIds() -> [String] {
     guard let accounts = try? items.accounts(in: KeychainItem.syncService) else { return [] }
-    return accounts.map { KeychainItem.syncDeviceId(account: $0) }
+    var seen = Set<String>()
+    let ids = accounts.map { KeychainItem.syncDeviceId(account: $0) }
+    return ids.filter { LegacySyncPairing.isDeviceId($0) && seen.insert($0).inserted }
   }
 
   @concurrent

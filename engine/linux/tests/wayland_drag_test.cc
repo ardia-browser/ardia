@@ -229,5 +229,30 @@ int main() {
     Expect(pages_given_the_drop == 1 && !source_cancelled && live_offers == 0,
            "a drag the page started never dropped past the sidebar");
   }
+  constexpr int kCrossings = 6;
+  for (bool started_by_page : {false, true}) {
+    for (unsigned path = 0; path < 1u << kCrossings; ++path) {
+      Reset();
+      Compositor drag;
+      if (started_by_page) {
+        drag.device.connection_.controller.started_by_page = true;
+        drag.device.drag_delegate_ = &drag.device.connection_.controller;
+      }
+      bool over_sidebar = false;
+      for (int crossing = 0; crossing < kCrossings; ++crossing) {
+        if (crossing) {
+          drag.Leave();
+          Expect(!source_cancelled && live_offers == 0, "leaving a surface cancelled the drag or kept its offer");
+        }
+        over_sidebar = path >> crossing & 1;
+        drag.Enter(over_sidebar ? &ardia_sidebar : &page);
+        Expect(!source_cancelled && live_offers == 1 && drag.offer->accepted != over_sidebar,
+               "a crossing lost the drag, or the wrong surface accepted it");
+      }
+      drag.Release();
+      Expect(pages_given_the_drop == !over_sidebar && source_cancelled == over_sidebar && live_offers == 0,
+             "a release went to the wrong place or kept its offer");
+    }
+  }
   std::cout << "ok\n";
 }

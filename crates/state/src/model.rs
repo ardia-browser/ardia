@@ -62,6 +62,7 @@ impl<'de> Deserialize<'de> for Frame {
     }
 }
 
+string_enum!(CollapsedTabs { Hidden = "hidden", Icons = "icons" } default Hidden);
 string_enum!(PageEngine { Chromium = "chromium", Webkit = "webkit" } default Chromium);
 string_enum!(TabLayout { Sidebar = "sidebar", Top = "top" } default Sidebar);
 string_enum!(SidebarSide { Left = "left", Right = "right" } default Left);

@@ -1,5 +1,6 @@
 use gpui::Hsla;
-use theme::{LookSource, ProfileColor, Theme};
+use state::BrowserState;
+use theme::{LookSource, ProfileColor, RgbaColor, Theme};
 
 use super::Look;
 use crate::primitives::theme_bridge::hsla;
@@ -55,6 +56,14 @@ impl Look {
             theme,
             false,
         )));
+    }
+
+    pub(crate) fn on_site_ground(&self, state: &BrowserState, ground: RgbaColor) -> Look {
+        Look::painted(
+            state,
+            self.key.clone(),
+            self.theme.on_ground(ground).sidebar_ink(),
+        )
     }
 
     pub fn profile_accent(&self) -> Hsla {

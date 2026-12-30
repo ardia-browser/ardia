@@ -58,6 +58,7 @@ pub(crate) mod swipe_done;
 pub mod swipe_overlay;
 pub mod swipe_tracker;
 pub mod switch_hold;
+pub(crate) mod top_bar;
 pub mod viewport_devtools;
 pub mod viewport_focus;
 pub mod viewport_release;

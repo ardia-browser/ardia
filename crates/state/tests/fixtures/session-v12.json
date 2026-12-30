@@ -822,6 +822,7 @@
   "adaptiveDarkModeSites": {},
   "autoGroupMeetingTabs": true,
   "autoHideTabs": false,
+  "collapsedTabs": "hidden",
   "autoPictureInPicture": true,
   "pipClosePausesVideo": false,
   "balancedTopApps": false,

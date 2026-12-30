@@ -61,7 +61,7 @@ impl ChromeLayout {
             y: pane.y + toolbar,
             ..pane
         });
-        if toolbar > 0.0 && pane.y <= TOUCHING {
+        if self.toolbar_squares_pages() && pane.y <= TOUCHING {
             square_top(corners)
         } else {
             corners
@@ -70,11 +70,15 @@ impl ChromeLayout {
 
     pub fn corners_under_toolbar(&self, pane: Rect) -> Corners<f32> {
         let corners = self.corners_of_pane(pane);
-        if self.toolbar > 0.0 {
+        if self.toolbar_squares_pages() {
             square_top(corners)
         } else {
             corners
         }
+    }
+
+    fn toolbar_squares_pages(&self) -> bool {
+        self.toolbar > 0.0 && !self.top_bar()
     }
 
     pub fn corners_in_window(&self, pane: Rect) -> Corners<f32> {

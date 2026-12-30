@@ -61,6 +61,7 @@ pub use browsing::shared_hosts;
 mod shortcut_search;
 pub mod shortcuts;
 pub mod shown_tabs;
+mod sidebar_rail;
 pub mod split_origins;
 pub mod splits;
 pub mod state;

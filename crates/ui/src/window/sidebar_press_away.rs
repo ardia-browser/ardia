@@ -1,6 +1,6 @@
 use gpui::{Context, Window};
 
-use crate::sidebar::edge_peek::{PointerWatch, reveal_band};
+use crate::sidebar::edge_peek::PointerWatch;
 use crate::window::browser_window::BrowserWindowView;
 
 impl BrowserWindowView {
@@ -31,14 +31,7 @@ impl BrowserWindowView {
         {
             return;
         }
-        let strip = PointerWatch {
-            holding: false,
-            band: reveal_band(false),
-            hold_width: 0.0,
-            trailing: layout.trailing,
-            width: layout.width,
-            height: layout.height,
-        };
+        let strip = PointerWatch::at_rest(&layout, false);
         self.sidebar_edge.empty.shown = false;
         self.sidebar_edge.empty.by_hand();
         self.sidebar_edge.timer = None;

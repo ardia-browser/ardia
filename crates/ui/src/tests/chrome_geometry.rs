@@ -29,6 +29,7 @@ fn base(layout: EffectiveLayout, (width, height): (f32, f32), inset: f32) -> Lay
         layout,
         inset,
         sidebar_width: 190.0,
+        rail: 0.0,
         trailing: false,
         dock: 0.0,
         peek: 0.0,

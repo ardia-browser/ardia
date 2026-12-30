@@ -67,7 +67,7 @@ pub fn dash_starts(width: f32, dash: f32) -> Vec<f32> {
     out
 }
 
-fn dashes(color: gpui::Hsla) -> AnyElement {
+pub(crate) fn dashes(color: gpui::Hsla) -> AnyElement {
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -133,6 +133,12 @@ fn fold_button(c: &Chrome, collapsed: bool) -> AnyElement {
 
 pub const ACTIONS_DIVIDER_LENGTH: f32 = 9.0;
 pub const ACTIONS_DIVIDER_WIDTH: f32 = 1.0;
+
+pub(crate) fn divider_actions_visible(c: &Chrome) -> bool {
+    !c.layout.top_bar()
+        && ((c.state.settings.show_clear_button && !c.sections.unpinned.is_empty())
+            || offers_tidy(c))
+}
 
 pub fn offers_tidy(c: &Chrome) -> bool {
     crate::sidebar::tidy_tabs::offers_tidy(c.state, c.window.id.as_str(), &c.window.profile_id)

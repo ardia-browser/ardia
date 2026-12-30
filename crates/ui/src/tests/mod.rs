@@ -70,6 +70,7 @@ mod hover_card_aim;
 mod hover_card_fade;
 mod hover_card_reload;
 mod hover_flicker;
+mod icon_rail_hover;
 mod import_steps;
 mod incognito_rock_mode;
 pub(crate) mod interactive_motion;

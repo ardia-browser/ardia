@@ -157,7 +157,7 @@ impl FlatFold {
                 kept,
                 gap,
                 opacity: 1.,
-                surface: group_surface(group.color, (c.p.group_box, c.p.group_stroke)),
+                surface: super::sidebar_group_surface(c, group),
             });
         }
     }

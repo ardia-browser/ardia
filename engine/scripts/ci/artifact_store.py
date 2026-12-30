@@ -1244,7 +1244,7 @@ class StreamUnpacker:
             workers = list(self.workers)
         for ended in workers:
             if not ended.cancel():
-                result_of(ended)
+                result_of(ended, cleanup=True)
         clear_unpack_root(self.root, self.parts)
 
 

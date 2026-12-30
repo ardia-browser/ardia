@@ -24,10 +24,11 @@ def check_interrupt():
         raise KeyboardInterrupt(SIGNALS_SEEN[0])
 
 
-def result(future):
+def result(future, *, cleanup=False):
     while not future.done():
         concurrent.futures.wait([future], timeout=CHECK_SECONDS)
-        check_interrupt()
+        if not cleanup:
+            check_interrupt()
     return future.result(timeout=0)
 
 

@@ -3006,7 +3006,7 @@ test("sidebar headers and tab strips take full screen from the live window frame
   assert.deepEqual(stale, [], "use c.layout.window_frame instead of persisted full screen state");
 });
 
-const drawsCaptionButtons = /caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions)\(/;
+const drawsCaptionButtons = /(?:sheets::window_scroll_body|caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions))\(/;
 
 test("a server decoration alone never decides who supplies Linux window buttons", () => {
   const source = maskLiterals(production(read(`${ui}/window/caption_buttons.rs`)));

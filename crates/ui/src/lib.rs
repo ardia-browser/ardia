@@ -349,7 +349,7 @@ pub fn open_plugin_inspector_window(
     host: Arc<dyn UiHost>,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    let options = utility_options(
+    let mut options = utility_options(
         window::WindowClass::Main,
         plugins::inspector::TITLE,
         UtilityPlacement::centered(plugins::inspector::SIZE),
@@ -357,6 +357,9 @@ pub fn open_plugin_inspector_window(
         true,
         cx,
     );
+    options.window_decorations = Some(window::client_frame::wanted_decorations(
+        host.store().snapshot().settings.window_buttons,
+    ));
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(profile::FrameSlot::Settings, window, cx);
         crate::window_health::watch_frames(window);
@@ -400,6 +403,9 @@ fn open_import(
     );
     options.show = show;
     options.kind = window::floating_kind_on(crate::platform::current(cx));
+    options.window_decorations = Some(window::client_frame::wanted_decorations(
+        host.store().snapshot().settings.window_buttons,
+    ));
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(profile::FrameSlot::Settings, window, cx);
         crate::window_health::watch_frames(window);

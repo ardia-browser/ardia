@@ -16,7 +16,8 @@ use crate::chrome_slots::inspection;
 use crate::host::UiHost;
 use crate::look::Palette;
 use crate::primitives::tokens::space;
-use crate::window::app_shortcuts;
+use crate::store_link::StoreLink;
+use crate::window::{app_shortcuts, client_frame};
 
 pub const REFRESH: Duration = Duration::from_millis(500);
 pub const CONSOLE_SHOWN: usize = 30;
@@ -31,11 +32,28 @@ pub struct PluginInspectorView {
     scroll: gpui::ScrollHandle,
     focus: FocusHandle,
     pub(super) host: Arc<dyn UiHost>,
+    asked_decorations: gpui::WindowDecorations,
+    _store: StoreLink,
     _refresh: Task<()>,
 }
 
 impl PluginInspectorView {
     pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let state = host.store().snapshot();
+        crate::scale::sync(&state, cx);
+        let store = StoreLink::new(
+            host.store(),
+            state::Interest::Topics(state::Topics::SETTINGS),
+            window,
+            cx,
+            Self::sync_frame,
+        );
+        cx.observe_button_layout_changed(window, |view, _, cx| {
+            crate::scale::sync(&view.host.store().snapshot(), cx);
+        })
+        .detach();
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+            .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let refresh = cx.spawn(async move |this, cx| {
@@ -61,10 +79,17 @@ impl PluginInspectorView {
             scroll: gpui::ScrollHandle::new(),
             focus,
             host,
+            asked_decorations: client_frame::wanted_decorations(state.settings.window_buttons),
+            _store: store,
             _refresh: refresh,
         };
         view.snapshot = collect(cx);
         view
+    }
+
+    fn sync_frame(&mut self, _: state::Topics, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.host.store().snapshot();
+        client_frame::sync_utility_frame(&state, &mut self.asked_decorations, window, cx);
     }
 
     pub fn snapshot(&self) -> &InspectorSnapshot {
@@ -578,7 +603,7 @@ impl Render for PluginInspectorView {
         let root = div()
             .key_context("ArdiaWindow PluginInspector")
             .track_focus(&self.focus);
-        app_shortcuts::listen(root, cx)
+        let root = app_shortcuts::listen(root, cx)
             .size_full()
             .flex()
             .flex_col()
@@ -588,9 +613,10 @@ impl Render for PluginInspectorView {
                 space::XL,
                 &self.scroll,
                 p.panel,
-                look.high_contrast,
+                &look,
                 window,
                 body,
-            ))
+            ));
+        client_frame::decorate(root, window)
     }
 }

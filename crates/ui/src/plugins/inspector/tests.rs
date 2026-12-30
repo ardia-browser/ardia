@@ -264,8 +264,10 @@ fn lights_bottom() -> Pixels {
 
 fn title_layout(cx: &mut TestAppContext, scale: f32) -> (Bounds<Pixels>, Bounds<Pixels>, Pixels) {
     crate::window::caption_buttons::draw_as(Some(state::shortcuts::Platform::Mac));
-    crate::scale::set(scale);
     let (_fake, _view, mut visual, handle) = open(cx);
+    crate::scale::set(scale);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
     let title = bounds(&mut visual, "inspector-title");
     let body = bounds(&mut visual, "plugin-inspector");
     let lights = lights_bottom();
@@ -365,8 +367,8 @@ fn strip_on(
     titled: bool,
 ) -> (Option<Bounds<Pixels>>, Bounds<Pixels>) {
     crate::window::caption_buttons::draw_as(Some(platform));
-    desktop_titles(cx, titled);
     let (_fake, _view, mut visual, handle) = open(cx);
+    desktop_titles(cx, titled);
     cx.simulate_window_decorations_change(
         visual.update(|window, _| window.window_handle()),
         decorations,
@@ -426,8 +428,8 @@ fn a_window_without_a_title_bar_of_its_own_keeps_the_drag_strip(cx: &mut TestApp
 #[gpui::test]
 fn the_drag_strip_follows_a_decorations_change_in_the_open_window(cx: &mut TestAppContext) {
     crate::window::caption_buttons::draw_as(Some(state::shortcuts::Platform::Linux));
-    desktop_titles(cx, true);
     let (_fake, _view, mut visual, handle) = open(cx);
+    desktop_titles(cx, true);
     let window = visual.update(|window, _| window.window_handle());
     let mut strip_after = |cx: &mut TestAppContext, decorations| {
         cx.simulate_window_decorations_change(window, decorations);

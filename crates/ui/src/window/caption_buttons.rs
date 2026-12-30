@@ -1,3 +1,8 @@
+mod utility;
+
+pub(crate) use utility::scrolling_window_buttons;
+pub use utility::{caption_buttons, utility_row_right};
+
 use std::cell::Cell;
 
 use gpui::{
@@ -778,34 +783,6 @@ pub fn inked_caption_button(
     }
 }
 
-pub fn caption_buttons(
-    first_light: [f32; 2],
-    p: &Palette,
-    platform: Platform,
-    maximized: bool,
-    frame: WindowFrame,
-    close: CloseWith,
-) -> Vec<AnyElement> {
-    let shown = captions(platform, maximized, frame);
-    let m = utility_metrics(&shown, platform);
-    shown
-        .into_iter()
-        .enumerate()
-        .map(|(index, control)| {
-            let center = [
-                first_light[0] - m.lead + index as f32 * m.pitch,
-                first_light[1],
-            ];
-            let close = std::rc::Rc::clone(&close);
-            if control.is_light() {
-                traffic_light(control, center, p.dark, close)
-            } else {
-                inked_caption_button(control, center, CaptionInk::of_palette(p), m, close)
-            }
-        })
-        .collect()
-}
-
 fn closes_the_browser_window(c: &Chrome) -> CloseWith {
     let emit = c.emit.clone();
     std::rc::Rc::new(move |window, cx| {
@@ -978,23 +955,6 @@ pub fn leading_overhang(platform: Platform, spot: Spot, frame: WindowFrame) -> f
     let row_right = -m.lead + (count - 1) as f32 * m.pitch + m.button / 2.0;
     let lights_right = (CAPTION_COUNT - 1) as f32 * LIGHT_PITCH + LIGHT / 2.0;
     (row_right - lights_right).max(0.0)
-}
-
-fn utility_metrics(shown: &[Control], platform: Platform) -> Metrics {
-    if lights(shown) {
-        LIGHT_METRICS
-    } else {
-        caption_metrics_of(platform)
-    }
-}
-
-pub fn utility_row_right(first_light: [f32; 2], platform: Platform, frame: WindowFrame) -> f32 {
-    let shown = captions(platform, false, frame);
-    if shown.is_empty() {
-        return 0.0;
-    }
-    let m = utility_metrics(&shown, platform);
-    first_light[0] - m.lead + (shown.len() - 1) as f32 * m.pitch + m.button / 2.0
 }
 
 #[cfg(test)]

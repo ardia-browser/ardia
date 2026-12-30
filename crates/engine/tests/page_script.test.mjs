@@ -11,7 +11,7 @@ const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url
 
 const LATE_SECURE_OBJECTS = ["MediaKeySystemAccess", "MediaKeys", "MediaKeySession", "MediaKeyStatusMap", "Notification", "ServiceWorkerRegistration"];
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {} } = {}) {
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {}, linkParent = (sandbox) => void (sandbox.parent = sandbox.top) } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -623,7 +623,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   sandbox.window = sandbox;
   sandbox.navigation = new EventTarget();
   sandbox.top = top ? sandbox : { document: {} };
-  sandbox.parent = sandbox.top;
+  linkParent(sandbox);
   sandbox.self = sandbox;
 
   const readTooEarly = new Set();
@@ -3845,6 +3845,59 @@ for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
     assert.equal(env.frames.length, 0);
     assert.equal(env.layoutReads(), 0);
   });
+
+  const reportsInput = (env) => {
+    env.sandbox.dispatchEvent(new env.sandbox.Event("mousedown", { isTrusted: true }));
+    return env.messages.some((m) => m.kind === "trustedInput");
+  };
+
+  const holder = (above) => above && { ownerDocument: { defaultView: above } };
+
+  test(`${platform} a frame finds the top window when it and the frame above name themselves as their parent`, () => {
+    const load = (sameOriginTop) =>
+      loadPageScript({
+        scriptPath,
+        top: false,
+        linkParent: (sandbox) => {
+          const above = { document: {} };
+          above.parent = above;
+          sandbox.parent = sandbox;
+          Object.defineProperty(sandbox, "frameElement", {
+            get() {
+              return holder(this === above ? (sameOriginTop ? sandbox.top : null) : above);
+            },
+          });
+        },
+      });
+    assert.equal(reportsInput(load(true)), false);
+    assert.equal(reportsInput(load(false)), true);
+  });
+
+  for (const [frames, back] of [[1, 0], [2, 0], [3, 0], [2, 1]]) {
+    for (const link of ["parent", "frameElement"]) {
+      test(`${platform} a frame still loads when the ${link} of window ${frames} in its chain leads back to window ${back + 1}`, () => {
+        let reads = 0;
+        const env = loadPageScript({
+          scriptPath,
+          top: false,
+          linkParent: (sandbox) => {
+            const chain = [sandbox, ...Array.from({ length: frames - 1 }, () => ({ document: {} }))];
+            for (const frame of chain)
+              Object.defineProperty(frame, link, {
+                get() {
+                  if (++reads > 1000) throw new Error("the walk never ended");
+                  const above = chain[Math.max(chain.indexOf(this), 0) + 1] ?? chain[back];
+                  return link === "parent" ? above : holder(above);
+                },
+              });
+          },
+        });
+        assert.equal(env.messages[0].kind, "hello");
+        assert.equal(reportsInput(env), true);
+        assert.ok(reads <= 2 * frames, `${reads} reads of ${link} for ${frames} window(s)`);
+      });
+    }
+  }
 
   test(`${platform} a frame that took pointer lock still releases its hold on trusted teardown`, () => {
     const env = loadPageScript({ scriptPath, top: false });

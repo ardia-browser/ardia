@@ -95,16 +95,9 @@ fn land_cross(
         return;
     };
     let state = store.snapshot();
-    let Some(mut release) = strip_drag::release(window, &state.focus_order) else {
+    let Some(release) = desktop_release(window, &state, at) else {
         return;
     };
-    if let Release::Across(landing) = &mut release
-        && landing.index.is_none()
-        && !state.auto_hides_tabs(landing.window.as_str())
-        && let Some(rect) = strip_drag::with(|drag| drag.windows.get(&landing.window).copied())
-    {
-        landing.index = surface_index(&state, &landing.window, rect.local(at));
-    }
     let tab = match &release {
         Release::Across(landing) => &landing.tab,
         Release::Outside { tab, .. } => tab,
@@ -115,6 +108,21 @@ fn land_cross(
     cx.stop_active_drag(win);
     emit.send(cross_message(&state, release, tabs), win, cx);
     cx.refresh_windows();
+}
+
+fn desktop_release(
+    window: &WindowId,
+    state: &state::BrowserState,
+    at: (f32, f32),
+) -> Option<Release> {
+    let mut release = strip_drag::release(window, &state.focus_order)?;
+    if let Release::Across(landing) = &mut release
+        && landing.index.is_none()
+        && let Some(rect) = strip_drag::with(|drag| drag.windows.get(&landing.window).copied())
+    {
+        landing.index = surface_index(state, &landing.window, rect.local(at));
+    }
+    Some(release)
 }
 
 fn surface_release(
@@ -141,10 +149,18 @@ fn surface_release(
 }
 
 fn surface_index(state: &state::BrowserState, window: &WindowId, at: (f32, f32)) -> Option<usize> {
-    let ids = &state.window(window.as_str())?.tab_ids;
+    let destination = state.window(window.as_str())?;
+    let ids = &destination.tab_ids;
+    let auto_hide = state.auto_hides_tabs(window.as_str());
     if state.effective_layout(window.as_str()) == state::model::EffectiveLayout::TopStrip {
+        if auto_hide && crate::sidebar::tab_strip::with_peek(window, |peek| peek.drawn <= 0.0) {
+            return None;
+        }
         let before = strip_target(window, at, state)?;
         return ids.iter().position(|id| *id == before);
+    }
+    if auto_hide && !destination.chrome.sidebar_peeking {
+        return None;
     }
     ids.iter().position(|id| {
         !state
@@ -228,6 +244,57 @@ fn strip_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_final_pixel_of_motion_recovers_only_visible_auto_hidden_gaps(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::sidebar::tab_strip::with_peek;
+        use crate::tests::support::{Browser, tab_selector};
+        use state::model::TabLayout;
+
+        let target = Browser::open(cx);
+        let second = target.new_tab(cx, "https://second.test/");
+        let source = WindowId::new("source");
+        let tab = TabId::new("dragged");
+        let window = &target.window;
+        for (layout, selector) in [
+            (TabLayout::Sidebar, "tab-row"),
+            (TabLayout::Top, "strip-tab"),
+        ] {
+            target.set_tab_layout(cx, layout);
+            target.redraw(cx);
+            target.settle_rows(cx);
+            let row = target.drawn(cx, tab_selector(selector, &second));
+            let rect = strip_drag::with(|c| c.windows[window]);
+            let at = rect.desktop(row.origin + point(px(4.), px(4.)));
+            for shown in [false, true] {
+                let mut state = (*target.state()).clone();
+                let destination =
+                    Arc::make_mut(Arc::make_mut(&mut state.windows).get_mut(window).unwrap());
+                destination.auto_hide_tabs = Some(true);
+                destination.chrome.sidebar_peeking = shown && layout == TabLayout::Sidebar;
+                with_peek(window, |p| {
+                    p.drawn = if shown && layout == TabLayout::Top {
+                        1.
+                    } else {
+                        0.
+                    }
+                });
+                strip_drag::moved(&source, &tab, (at.0 - 1., at.1));
+                strip_drag::set_insert(window, Some(1));
+                strip_drag::with(|c| c.set_point(at));
+                let Some(Release::Across(landing)) = desktop_release(&source, &state, at) else {
+                    panic!("expected a cross-window drop");
+                };
+                assert_eq!(
+                    landing.index,
+                    shown.then_some(1),
+                    "{layout:?}, shown={shown}"
+                );
+            }
+        }
+    }
 
     #[gpui::test]
     fn sidebar_release_across_a_display_gap_uses_the_mouse_up_position(

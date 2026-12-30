@@ -296,6 +296,48 @@ describe("open keeps its tab when Ardia ends the session", () => {
 });
 
 describe("read keeps its tab when Ardia ends the session", () => {
+  for (const partial of [false, true]) {
+    for (const target of ["same document", "different document", "closed tab"] as const) {
+      test(`detach during the final frame refresh of a ${partial ? "partial" : "complete"} read, ${target}`, async () => {
+        const { state, browser } = setup();
+        const page = await state.page("T");
+        if (partial) {
+          browser.loaded = (session, loaderId) => {
+            state.onEvent("Page.frameNavigated", { frame: { id: "F", url: DEST, loaderId } }, session);
+          };
+        }
+        const answer = browser.callResult.bind(browser);
+        browser.callResult = (source, session) => {
+          if (partial && source === "() => document.readyState") return { value: "loading" };
+          const arrived = partial && source.startsWith("() => (document.body && document.body.innerText");
+          if (arrived || source === READPAGES_SETTLE_PROBE) {
+            page.framesChanged();
+            browser.during.set("Page.getFrameTree S1", () => {
+              detach(state);
+              if (target === "closed tab") closeTab(state);
+              if (target === "different document") {
+                browser.urls.set("T", SECOND);
+                browser.loaders.set("T", "L-other");
+              }
+            });
+          }
+          return arrived ? { value: 200 } : answer(source, session);
+        };
+        const result = await begin({ argv: ["read"] }, () => readers.readIn(page, DEST, null, partial ? 0 : 5, {}));
+        expect(browser.navigations()).toEqual(["S1"]);
+        if (target === "same document") {
+          expect(result["error"]).toBeUndefined();
+          expect(result["title"]).toBe(`Title of ${DEST}`);
+          expect(page.sessionId).toBe("S2");
+          if (partial) expect(result["note"]).toContain("still loading");
+        } else {
+          expect(result["error"]).toContain(DEST);
+          expect(result["text"]).toBeUndefined();
+        }
+      });
+    }
+  }
+
   test("a session ended before the read navigates attaches again and sends the navigation once", async () => {
     const { state, browser } = setup();
     const { page } = await gotoOn(state, () => detach(state));

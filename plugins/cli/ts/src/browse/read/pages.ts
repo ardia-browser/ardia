@@ -8,7 +8,7 @@ import { normalizeUrl } from "../commands/parse.ts";
 import { sendLeanMode } from "../commands/setup.ts";
 import { READPAGES_EXTRACT, READPAGES_LINKS } from "../js/index.ts";
 import { add, count, flag } from "../metrics.ts";
-import { CRASHED, Page, quiet } from "../state/page.ts";
+import { CRASHED, detachedError, Page, quiet } from "../state/page.ts";
 import { record } from "../state/records.ts";
 import { activeTarget, REATTACH_TRIES } from "../state/state.ts";
 import * as temptabs from "../state/temptabs.ts";
@@ -756,6 +756,20 @@ class SilentSite extends OutcomeUnknown {
   }
 }
 
+async function refreshReader(page: Page, url: string, loader: string | null, lean: boolean, deadline: number): Promise<void> {
+  const expected = loader ?? page.loader(page.mainFrame);
+  const session = page.session;
+  await page.state.reattach(page, url);
+  try {
+    await page.refreshFrames();
+  } catch (error) {
+    if (!(error instanceof BrowseError) || error instanceof ConnectionLost || error.code !== "tab_detached") throw error;
+    await page.state.reattach(page, url);
+  }
+  if (page.session !== session && (expected === null || page.loader(page.mainFrame) !== expected)) throw detachedError(url);
+  if (lean) await armReaderLean(page.state, page, deadline);
+}
+
 export async function goto(page: Page, url: string, timeout: number, keepPartial = false, lean = false): Promise<string | null> {
   const deadline = monotonic() + timeout;
   await page.state.reattach(page, url);
@@ -798,7 +812,7 @@ export async function goto(page: Page, url: string, timeout: number, keepPartial
     } catch (error) {
       if (!keepPartial || !(error instanceof BrowseError) || error.code !== "timeout" || !(await arrivedText(page, loader))) throw error;
       flag("read_partial_page", true);
-      await page.refreshFrames();
+      await refreshReader(page, url, loader, lean, deadline);
       return `the page was still loading after ${formatG(timeout)} s; this is the part that had arrived`;
     }
     try {
@@ -809,9 +823,7 @@ export async function goto(page: Page, url: string, timeout: number, keepPartial
     earlier = new Set([...earlier, ...[...page.network.fetchLoaders].filter(([, fetchLoader]) => oldLoaders.has(fetchLoader)).map(([id]) => id)]);
     await settle(page, Math.min(deadline, monotonic() + SETTLE_LIMIT), earlier);
   } else await afterSameDocument(page, before, deadline, earlier);
-  await page.state.reattach(page, url);
-  if (lean) await armReaderLean(page.state, page, deadline);
-  await page.refreshFrames();
+  await refreshReader(page, url, loader, lean, deadline);
   return null;
 }
 

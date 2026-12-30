@@ -10,6 +10,13 @@ fn owns_page(t: &Tab) -> bool {
     t.page.has_page() || t.page.wake.is_some()
 }
 
+fn needs_own_key(t: &Tab, kept_url: &str) -> bool {
+    owns_page(t)
+        || (holder_of_page(Some(t)).is_none()
+            && !crate::tabs::is_blank_address(&t.url)
+            && t.url != kept_url)
+}
+
 fn rank(home: &WindowId, t: &Tab) -> u8 {
     let page = if t.page.has_page() { 4 } else { 0 };
     let restore = if t.page.wake.is_some() || t.page.kind == PageKind::Adopted {
@@ -504,23 +511,12 @@ impl Tx<'_> {
             .filter(|v| !home_splits.iter().any(|h| h.id == v.id))
             .map(|v| v.id.clone())
             .collect();
-        let mut claimed: HashSet<(ProfileId, String)> = HashSet::new();
-        let mut apart: Vec<TabId> = Vec::new();
-        let home_released: Vec<TabId> = home_splits
+        let mut claimed = HashSet::new();
+        let (mut home_panes, apart): (Vec<_>, Vec<_>) = home_splits
             .iter()
             .flat_map(|v| v.tab_ids())
             .filter(|id| released(id))
-            .collect();
-        for id in &home_released {
-            if !claimed.insert(family_of(&s.tabs[id])) {
-                apart.push(id.clone());
-            }
-        }
-        let mut home_panes: Vec<TabId> = home_released
-            .iter()
-            .filter(|id| !apart.contains(id))
-            .cloned()
-            .collect();
+            .partition(|id| claimed.insert(family_of(&s.tabs[id])));
         if !away.is_empty() {
             let splits = self.splits_mut();
             for id in &away {
@@ -576,11 +572,7 @@ impl Tx<'_> {
             if !shared_row(self.s, t, &paired, &pinned) {
                 continue;
             }
-            if owns_page(t)
-                || (holder_of_page(Some(t)).is_none()
-                    && !crate::tabs::is_blank_address(&t.url)
-                    && t.url != url)
-            {
+            if needs_own_key(t, url) {
                 separate.push(t.id.clone());
             } else {
                 copies.push(Arc::clone(t));

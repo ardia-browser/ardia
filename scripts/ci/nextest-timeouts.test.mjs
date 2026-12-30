@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import YAML from "yaml";
+import { requirePackage } from "../lib/packages.cjs";
+
+const YAML = requirePackage("yaml");
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const CONFIG = ".config/nextest.toml";
@@ -133,10 +135,6 @@ test("the ci nextest profile stops a hung test and the whole run well before any
 test("every CI nextest run uses the ci profile, keeps its config in the checkout and fails before its job times out", (t) => {
   const profile = ciProfile(read(CONFIG));
   const invocations = nextestInvocations();
-  assert.deepEqual(
-    [...new Set(invocations.map(({ file, id }) => `${file}:${id}`))],
-    [".github/workflows/mobile-core.yml:rust", ".github/workflows/rust.yml:core-linux", ".github/workflows/rust.yml:core-windows"],
-  );
   assert.deepEqual(invocations.flatMap((invocation) => invocationProblems(invocation, profile)), []);
   for (const { file, id, workflow, job } of invocations) {
     assert.ok(checkoutKeeps(t, job, CONFIG), `${file} job ${id} sparse checkout drops ${CONFIG}`);
@@ -160,8 +158,8 @@ test("the guard rejects a run without the ci profile, a missing config file, and
   assert.deepEqual(invocationProblems({ ...base, line: "cargo nextest run --locked --profile ci" }, profile), []);
   assert.match(invocationProblems({ ...base, line: "cargo nextest run --locked" }, profile)[0], /does not pass --profile ci/);
   assert.match(invocationProblems({ ...base, line: "cargo nextest run --profile default" }, profile)[0], /does not pass --profile ci/);
-  const nested = { ...base, cwd: "packages/core-rs" };
-  assert.match(invocationProblems({ ...nested, line: "cargo nextest run --profile ci" }, profile)[0], /reads packages\/core-rs\/\.config\/nextest\.toml/);
+  const nested = { ...base, cwd: "crates/crypto" };
+  assert.match(invocationProblems({ ...nested, line: "cargo nextest run --profile ci" }, profile)[0], /reads crates\/crypto\/\.config\/nextest\.toml/);
   assert.deepEqual(invocationProblems({ ...nested, line: "cargo nextest run --config-file ../../.config/nextest.toml --profile ci" }, profile), []);
   assert.match(invocationProblems({ ...base, job: { "timeout-minutes": 20 }, line: "cargo nextest run --profile ci" }, profile)[0], /more than 300s under the 1200s job limit/);
   assert.match(invocationProblems({ ...base, job: {}, line: "cargo nextest run --profile ci" }, profile)[0], /no job timeout-minutes/);

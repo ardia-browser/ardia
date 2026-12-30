@@ -391,6 +391,25 @@ fn restored_auto_hidden_tabs_wait_for_hover_on_a_blank_launch(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn tearing_off_a_restored_blank_tab_still_reveals_the_new_windows_sidebar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.patch(
+        cx,
+        state::settings::SettingsPatch::new().set("autoHideTabs", true),
+    );
+    let blank = browser.new_tab(cx, "");
+    let browser = browser.reopened(cx);
+    assert_eq!(browser.active(), blank);
+    browser.run(cx, "moveTabToWindow:new");
+    let id = browser.state().window_order[1].clone();
+    let second = Browser::show(cx, browser.host.clone(), id);
+    settles(&second, cx);
+    assert_eq!(second.active(), blank);
+    assert!(peeking(&second));
+}
+
+#[gpui::test]
 fn an_empty_window_floats_the_hidden_sidebar_out_and_holds_it(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = Browser::open(cx);

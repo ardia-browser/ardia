@@ -549,7 +549,11 @@ fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppC
         crate::settings::panes::shortcut_entries(view).remove(0)
     });
     assert_eq!(paste.shown, "Ctrl+Shift+V");
-    assert_eq!(paste.also, Vec::<String>::new(), "a chord that does nothing");
+    assert_eq!(
+        paste.also,
+        Vec::<String>::new(),
+        "a chord that does nothing"
+    );
 
     search(cx, handle, "f11");
     assert_eq!(listed(cx, handle), ["std:toggleFullScreen:"]);

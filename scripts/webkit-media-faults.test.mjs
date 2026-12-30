@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const script = readFileSync(new URL("../crates/ardia-webkit/assets/webkit/page_media.js", import.meta.url), "utf8");
+const script = readFileSync(new URL("../crates/webkit/assets/webkit/page_media.js", import.meta.url), "utf8");
 
 function legacyFaults(code, systemCode, hostname = "tv.youtube.com") {
   class WebKitMediaKeyError {

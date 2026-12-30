@@ -1397,4 +1397,42 @@ mod tests {
             Some("Already has a DevTools port from the command line; left as is.")
         );
     }
+
+    #[test]
+    fn stopping_from_the_control_pill_says_command_line_is_off_and_where_to_turn_it_on() {
+        let (app, _, data) = coordinator_with_control_engine("pill-stop-notice");
+        let window = app
+            .dispatch_action(state::Action::OpenWindow {
+                kind: state::windows::WindowKind::Main,
+                profile: None,
+                url: Some("https://a.example/".into()),
+                frame: None,
+            })
+            .expect("a window")
+            .window
+            .expect("its id");
+        app.set_control_by_user(true);
+
+        ui::host::UiHost::stop_program_control(app.as_ref());
+        ui::host::UiHost::stop_program_control(app.as_ref());
+
+        let state = app.store().snapshot();
+        assert!(!state.settings.cli_control);
+        let notices: Vec<(String, Option<String>)> = state
+            .window(window.as_str())
+            .expect("the window")
+            .chrome
+            .toasts
+            .iter()
+            .map(|toast| (toast.message.clone(), toast.action.clone()))
+            .collect();
+        assert_eq!(
+            notices,
+            vec![(
+                "Command Line is off until you turn it on again.".to_string(),
+                Some(ui::popovers::toast::open_settings_action("advanced")),
+            )]
+        );
+        let _ = std::fs::remove_dir_all(data);
+    }
 }

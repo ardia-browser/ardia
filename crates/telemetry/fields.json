@@ -684,6 +684,7 @@
         "cli_page_signal_occluded",
         "cli_page_signal_origin_mismatches",
         "cli_page_signal_remote_frames",
+        "cli_control_pill_stops",
         "cli_pill_compact_shows",
         "cli_pill_dismissals",
         "cli_pill_shows",

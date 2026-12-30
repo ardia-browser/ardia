@@ -49,6 +49,10 @@ PATH, or why it isn't, with Try Again, and holds Show the control pill and Progr
 the signed digest), and runs its after-update actions once per version (`ardia skills install --auto`,
 `ardia skills refresh`, `ardia computer refresh`).
 
+**Stop** on the control pill saves control as off, across restarts and updates, and a notice
+says so with **Open Settings**, which leads to Settings › Advanced › Let programs control Ardia.
+A command run while it is off says that Ardia is running and where to turn control on.
+
 **Program control is on by default**, even before you install the command. Use Settings › Advanced › Let programs
 control Ardia, or Settings › Plugins › Command Line once installed. Turning it off there or choosing Stop on the
 control pill keeps it off across launches, installs and updates. Closing the pill only hides it.

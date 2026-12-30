@@ -1362,7 +1362,22 @@ impl UiHost for AppCoordinator {
     }
 
     fn stop_program_control(&self) {
+        let was_on = self.store().snapshot().settings.cli_control;
         self.stop_program_control_now();
+        if !was_on {
+            return;
+        }
+        telemetry::counts::count("cli_control_pill_stops");
+        let state = self.store().snapshot();
+        if let Some(window) = crate::approval_notices::notice_window(&state) {
+            let toast = ui::popovers::toast::toast(
+                "Command Line is off until you turn it on again.",
+                state::windows::ToastKind::Info,
+                Some(&ui::popovers::toast::open_settings_action("advanced")),
+                state::store::now_ms(),
+            );
+            self.dispatch_quietly(state::Action::PushToast { window, toast });
+        }
     }
 
     fn program_control_note(&self) -> Option<String> {

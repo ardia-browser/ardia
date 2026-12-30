@@ -551,6 +551,7 @@
  "Coming soon": "即将推出",
  "Command Bar opens over the page when you press ⌘T, like Arc.": "按 ⌘T 时，命令栏会在网页上方打开，与 Arc 相同。",
  "Command Line": "命令行",
+  "Command Line is off until you turn it on again.": "命令行已关闭，需手动重新开启。",
  "Command bar": "命令栏",
  "Command bar style": "命令栏样式",
  "Commands": "命令",

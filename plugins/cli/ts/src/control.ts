@@ -279,8 +279,12 @@ async function callOn(connection: Connection, method: string, params: Value | un
   return result ?? null;
 }
 
+const CONTROL_OFF_HELP =
+  "Ardia is running, but control is off. Turn on Command Line in Settings › Plugins, or Settings › Advanced › Let programs control Ardia where Command Line isn't installed.";
+
 export function turnedAwayText(code: string, message: string): string {
   if (saysFull(message)) return SOCKET_FULL;
+  if (message === "Control is off.") return CONTROL_OFF_HELP;
   return code === "refused" ? `Ardia didn't let this program control it (${message})` : `${NOT_REACHABLE} (${message})`;
 }
 

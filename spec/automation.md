@@ -125,6 +125,10 @@ Issue #717. Config files and themes are `spec/config.md`; page scripting over CD
 - **Native and JS.** A Swift module owns the socket, the lock, the peer check, framing and the limits, on its own
   queue with non-blocking I/O, never the main thread. JS owns what the methods do.
 
+Stop on the control pill keeps control off until the person turns it on again. The app says so in one
+notice with an Open Settings button and counts `cli_control_pill_stops`; an automatic stop of the
+engine's control does neither.
+
 ### Limits
 
 At most 16 connections (more are closed at accept). Per connection: one input line at most 1,048,576 bytes before its

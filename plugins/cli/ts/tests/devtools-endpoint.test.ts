@@ -68,7 +68,7 @@ test("a program Ardia turns away never falls back to the file, even when it hold
   try {
     const file = writeControl(root, { token: FILE_TOKEN });
     await assert.rejects(fromControl(file, null, refusing("refused", "Not allowed")), (error: Error) => error instanceof EndpointError && /didn't let this program control it/.test(error.message) && !error.message.includes(FILE_TOKEN));
-    await assert.rejects(fromControl(file, null, refusing("failed", "Control is off.")), (error: Error) => error instanceof EndpointError && error.message.includes("Control is off."));
+    await assert.rejects(fromControl(file, null, refusing("refused", "Control is off.")), (error: Error) => error instanceof EndpointError && error.message.startsWith("Ardia is running, but control is off. Turn on Command Line"));
     for (const code of ["unreachable", "timeout", "bad_reply"]) {
       await assert.rejects(fromControl(file, null, refusing(code, "after connecting")), (error: Error) => error instanceof EndpointError && !error.message.includes(FILE_TOKEN), code);
     }

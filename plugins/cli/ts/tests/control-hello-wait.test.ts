@@ -197,6 +197,9 @@ function turningAway(error: unknown, early = false): Promise<Held> {
   );
 }
 
+const CONTROL_OFF_HELP =
+  "Ardia is running, but control is off. Turn on Command Line in Settings › Plugins, or Settings › Advanced › Let programs control Ardia where Command Line isn't installed.";
+
 test("Ardia's answer to the prompt, sent as an id-null error before it closes, is what the command reports", async () => {
   const quick = { noticeAfter: 30, limit: 5, say: () => {} };
   const denied = await turningAway({ code: "refused", message: DENIED });
@@ -219,9 +222,9 @@ test("Ardia's answer to the prompt, sent as an id-null error before it closes, i
     );
     await assert.rejects(
       withSession(off.dir, async () => "answered", quick),
-      (error: unknown) => error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.message === `${NOT_REACHABLE} (Control is off.)`,
+      (error: unknown) => error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.message === CONTROL_OFF_HELP && !error.failure.sent,
     );
-    await assert.rejects(connectStream(socketOf(off), caller, undefined, quick), (error: unknown) => error instanceof Unreachable && error.message === `${NOT_REACHABLE} (Control is off.)`);
+    await assert.rejects(connectStream(socketOf(off), caller, undefined, quick), (error: unknown) => error instanceof Unreachable && error.message === CONTROL_OFF_HELP && !error.sent);
     await assert.rejects(
       withSession(malformed.dir, async () => "answered", quick),
       (error: unknown) => error instanceof ControlFailure && error.failure.kind === "unreachable" && error.failure.message === `${NOT_REACHABLE} (Ardia closed the connection)`,

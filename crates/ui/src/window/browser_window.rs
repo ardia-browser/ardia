@@ -5130,7 +5130,7 @@ impl BrowserWindowView {
                 .place_at(page)
                 .when_some(
                     self.new_tab_linger
-                        .over(Some(&active.id))
+                        .seen_over(&self.window_id, &active.id)
                         .and_then(|from| self.state.tab(from.as_str())),
                     |this, from| {
                         let card = gpui::hot_call!(
@@ -5292,12 +5292,14 @@ impl Render for BrowserWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.root_draw.read(cx);
         crate::window::root_wake::settle(self.window_id.as_str());
+        let _icons = crate::primitives::favicon::readers::begin(cx);
         #[cfg(test)]
         self.count_root_render();
         self.thumbnail_visible.set(false);
         crate::sidebar::drag::note_frame();
         if !cx.has_active_drag() {
             crate::sidebar::drag::outside_drag_ended(&self.window_id);
+            crate::content::toolbar_extensions::forget_drag(&self.window_id);
         }
         let glows = crate::ntp::GlowPass::begin();
         let root = self.render_root(window, cx);

@@ -39,6 +39,7 @@ mod left_histories;
 mod library;
 mod move_tabs;
 mod new_tab_command;
+mod parked_pins;
 mod peek;
 mod pin_homes;
 mod pin_keys;
@@ -47,6 +48,7 @@ mod pinning;
 mod placement;
 mod profile_moves;
 mod profile_ops;
+mod profile_sharing;
 mod rearrange;
 mod reduce;
 mod reopen;
@@ -63,12 +65,12 @@ mod tab_ops;
 mod tear_off;
 mod tidy_ops;
 mod tile_folders;
-mod top_app_mirror;
+pub(crate) mod top_app_mirror;
 mod window_ops;
 mod window_placement;
 
 use crate::omnibox::url::same_page;
-pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch};
+pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfilePatch};
 pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, DownloadChange, Topics};
 use changes::{push_unique, push_unique_tracked};
@@ -78,6 +80,7 @@ pub use pin_homes::{
     address_form, away_from_home, keeps_last_page, left_home, left_pinned_page,
     reopens_at_pinned_url, same_address, went_on_in,
 };
+pub use profile_moves::ProfileLane;
 use shown_counts::shown_change_counts;
 use top_app_mirror::WindowRestore;
 pub(crate) use window_ops::{HistoryPageLookup, parked_tab_snapshot_with};
@@ -418,27 +421,14 @@ impl<'a> Tx<'a> {
         if Arc::ptr_eq(&self.s.windows, &prev.windows) {
             return;
         }
-        let left: Vec<(WindowId, ProfileId, bool)> = self
-            .s
-            .windows
-            .iter()
-            .filter_map(|(id, w)| {
-                let was = prev.windows.get(id)?;
-                (was.profile_id != w.profile_id).then(|| {
-                    (
-                        id.clone(),
-                        was.profile_id.clone(),
-                        !w.emptied_profiles.is_empty()
-                            && w.emptied_profiles == was.emptied_profiles,
-                    )
-                })
-            })
-            .collect();
         let now = self.now;
-        for (window, profile, stale) in left {
-            if let Some(w) = self.window_mut(&window) {
-                w.profiles_left_at.insert(profile, now);
-                if stale {
+        for (id, was) in prev.windows.iter() {
+            if let Some(current) = self.s.windows.get(id)
+                && current.profile_id != was.profile_id
+                && let Some(w) = self.window_mut(id)
+            {
+                w.profiles_left_at.insert(was.profile_id.clone(), now);
+                if w.emptied_profiles == was.emptied_profiles {
                     w.emptied_profiles.clear();
                 }
             }
@@ -883,21 +873,32 @@ impl<'a> Tx<'a> {
                 Ok(())
             }
             Action::UpdateProfile { profile, patch } => self.update_profile(&profile, patch),
+            Action::CreateSpaceAs(id, name, color, owner) => {
+                if !crate::profile_circles::available_profile(self.s, &owner) {
+                    return Err(ActionError::Invalid("Profile is unavailable"));
+                }
+                let space = self.create_profile(&name, color, None, Some(&id))?;
+                self.bind_profile(&space, &owner)
+            }
+            Action::CreateDataProfile(name) => self.create_data_profile(name).map(|_| ()),
+            Action::DeleteDataProfile(owner) => self.delete_data_profile(owner),
+            Action::DeleteSpace(profile) => self.delete_profile(&profile, true),
+            Action::MoveSpace(profile, target) => self.move_space(&profile, target),
             Action::ShareProfileData { profile, with } => self.share_profile_data(&profile, &with),
-            Action::DeleteProfile { profile } => self.delete_profile(&profile),
+            Action::DeleteProfile { profile } => self.delete_profile(&profile, false),
             Action::CreateContainer {
                 profile,
                 name,
                 color,
                 icon,
-            } => self.create_container(&profile, &name, color, icon),
+            } => self.save_container(&profile, None, &name, color, icon),
             Action::UpdateContainer {
                 profile,
                 container,
                 name,
                 color,
                 icon,
-            } => self.update_container(&profile, &container, &name, color, icon),
+            } => self.save_container(&profile, Some(container), &name, color, icon),
             Action::DeleteContainer { profile, container } => {
                 self.delete_container(&profile, &container)
             }
@@ -992,12 +993,20 @@ impl<'a> Tx<'a> {
                 profile,
                 ranges,
                 wipe_cache,
-            } => self.drop_history_ranges(profile, ranges, wipe_cache),
+            } => self.drop_history_ranges(
+                self.s.engine_profile(&profile),
+                Some(profile),
+                ranges,
+                wipe_cache,
+            ),
+            Action::ClearEngineHistory(engine, since, until) => {
+                self.clear_history(engine, None, since, until)
+            }
             Action::ClearHistory {
                 profile,
                 since,
                 until,
-            } => self.clear_history(profile, since, until),
+            } => self.clear_history(self.s.engine_profile(&profile), Some(profile), since, until),
             Action::RecordTypedRedirect {
                 profile,
                 url,
@@ -1081,19 +1090,9 @@ impl BrowserState {
     pub(crate) fn settled_at_load(mut self, now: Millis) -> BrowserState {
         let empty = BrowserState::default();
         let ids = IdGen::with_launch(format!("{}s", crate::ids::to_base36(now.max(0) as u64)));
-        let active_windows: Vec<(WindowId, ProfileId)> = self
-            .window_order
-            .iter()
-            .filter_map(|id| self.windows.get(id))
-            .filter(|w| w.kind == WindowKind::Main)
-            .map(|w| (w.id.clone(), w.profile_id.clone()))
-            .collect();
         let mut tx = Tx::new(&mut self, now, &ids);
-        for (window, profile) in &active_windows {
-            if tx.s.persisted.parked_pins.contains_key(profile) {
-                tx.adopt_parked_pins(window, profile);
-            }
-        }
+        tx.prepare_spaces();
+        tx.restore_window_pins();
         tx.window_restore = Some(WindowRestore::Session);
         tx.settle_pins_at_load(&empty);
         match tx.s.settings.on_launch() {

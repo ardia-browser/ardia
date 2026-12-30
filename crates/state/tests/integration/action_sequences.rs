@@ -1764,7 +1764,7 @@ classify_actions! {
     }
     layout_without_an_op {
         OpenBackgroundWindow CancelFreshTab UnloadTopApp PopOutTopApp SelectTabs RemoveClosedPin
-        RenameTileFolder KeepPinnedUrl CreateProfileAs OpenInContainer MoveTabToContainer ReorderProfiles
+        RenameTileFolder KeepPinnedUrl CreateProfileAs CreateSpaceAs CreateDataProfile DeleteDataProfile DeleteSpace MoveSpace OpenInContainer MoveTabToContainer ReorderProfiles
         OpenPeekAt
     }
     not_layout {
@@ -1773,7 +1773,7 @@ classify_actions! {
         SetTabLayout RenameTab SetTileLetters SetTabLiveItem SetTabIcon SetMuted SetSiteMuted
         SetZoom SetEngine MarkPageMade RequestAgain SetPrompts ForgetPages ReturnToPinnedUrl
         ToggleReopenAtPinnedUrl SetSyncMark RememberFolderLooks ForgetFolderLooks
-        ForgetSyncRetired UpdateProfile ShareProfileData CreateContainer UpdateContainer
+        ForgetSyncRetired ClearEngineHistory UpdateProfile ShareProfileData CreateContainer UpdateContainer
         DeleteContainer ApplySyncedSettings InferSettings SetShortcut ResetShortcut SetFind
         SetPopover SetCommandBar PushToast DismissToast RemoveDownload RemoveDownloads
         NoteEngineDownloadsListed ClearDownloadAddresses KeepDownloadAddresses SettleDownloadAddresses ForgetEngineRemovals RecordVisit UpdateVisit RemoveHistory RemoveHistoryPages

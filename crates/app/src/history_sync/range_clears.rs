@@ -2,8 +2,8 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
+use state::Millis;
 use state::actions::Action;
-use state::{Millis, ProfileId};
 
 use super::{HistoryLoad, HistoryLoadState};
 use crate::coordinator::AppCoordinator;
@@ -201,12 +201,11 @@ impl AppCoordinator {
 
     pub(crate) fn forget_visits_between(
         &self,
-        profile: &ProfileId,
+        engine: String,
         since: Option<Millis>,
         until: Millis,
     ) {
         let state = self.store.snapshot();
-        let engine = state.engine_profile(profile);
         {
             let mut bridge = self.bridge.lock();
             let range = since.map(|since| (since, until));
@@ -218,11 +217,7 @@ impl AppCoordinator {
                     || range.is_some_and(|range| load.forgets_between(range))
             });
         }
-        self.dispatch_quietly(Action::ClearHistory {
-            profile: profile.clone(),
-            since,
-            until,
-        });
+        self.dispatch_quietly(Action::ClearEngineHistory(engine, since, until));
         self.wake();
     }
 }

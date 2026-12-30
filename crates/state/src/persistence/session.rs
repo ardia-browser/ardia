@@ -157,6 +157,12 @@ fn upgraded(value: Value) -> Result<(Map<String, Value>, u64), &'static str> {
         return Err("shape");
     };
     let from = version_field(doc.get("version")).ok_or("version")?;
+    if from == super::spaces::VERSION && doc.contains_key("spaces") {
+        if !whole_session(&doc) || !super::spaces::valid(&doc) {
+            return Err("shape");
+        }
+        return Ok((doc, from));
+    }
     if from > SESSION_VERSION {
         return Err("newer");
     }
@@ -230,7 +236,7 @@ fn own_id<T: From<String>>(doc: &mut Map<String, Value>, key: &str) -> Option<T>
     })
 }
 
-fn object(doc: &mut Map<String, Value>, key: &str) -> Fields {
+pub(super) fn object(doc: &mut Map<String, Value>, key: &str) -> Fields {
     match doc.shift_remove(key) {
         Some(Value::Object(fields)) => fields,
         _ => Fields::new(),
@@ -238,6 +244,9 @@ fn object(doc: &mut Map<String, Value>, key: &str) -> Fields {
 }
 
 pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (SessionData, usize) {
+    if version_field(doc.get("version")) == Some(super::spaces::VERSION) {
+        super::spaces::unpack(&mut doc);
+    }
     let shape = listed_rows(&mut doc);
     let mut dropped = usize::from(shape.misfiled);
     let saved_settings = matches!(doc.get("settings"), Some(Value::Object(_)));
@@ -274,6 +283,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
         &mut settings_meta,
         options.retired_defaults_wait_for_sync,
     );
+    let infer_containers = !settings_fields.contains_key("containersEnabled");
     let settings = Settings::from_value(Some(&Value::Object(settings_fields)));
     let sidebar_against_setting = Value::Bool(settings.auto_hide_tabs);
     let windows_against_auto_hide_tabs = windows
@@ -380,7 +390,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
     let splits: IndexMap<SplitId, SplitView> =
         splits.into_iter().map(|v| (v.id.clone(), v)).collect();
     keyed(splits_listed, splits.len(), &mut dropped);
-    let data = SessionData {
+    let mut data = SessionData {
         profiles,
         profile_order: ids(&mut doc, "profileOrder"),
         orphaned_profile_data: crate::json::strings(
@@ -418,6 +428,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
             })
             .collect(),
     };
+    unchanged::infer_containers(&mut data, infer_containers);
     (data, dropped)
 }
 
@@ -716,14 +727,6 @@ impl SessionFiles {
             written: Default::default(),
             unlisted: Default::default(),
         }
-    }
-
-    pub fn target(&self) -> &str {
-        &self.target
-    }
-
-    pub fn dir(&self) -> &DataDir {
-        &self.dir
     }
 
     pub fn keeps_aside(&self) -> bool {
@@ -1073,6 +1076,30 @@ mod tests {
                 icon: None,
             })
         );
+    }
+
+    #[test]
+    fn containers_follow_existing_usage_unless_explicitly_disabled() {
+        let mut doc = sample();
+        let enabled = |doc: &Value| {
+            session_from_doc(doc.as_object().unwrap().clone(), LoadOptions::default())
+                .0
+                .settings
+                .containers_enabled
+        };
+        doc["profiles"]["default"]["containers"] = json!(Profile::default_profile().containers);
+        assert!(!enabled(&doc));
+        doc["tabs"][0]["containerId"] = json!("default-work");
+        assert!(enabled(&doc));
+        doc["settings"]["containersEnabled"] = json!(false);
+        assert!(!enabled(&doc));
+        doc["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("containersEnabled");
+        doc["tabs"][0]["containerId"] = Value::Null;
+        doc["profiles"]["default"]["containers"][0]["name"] = json!("School");
+        assert!(enabled(&doc));
     }
 
     #[test]

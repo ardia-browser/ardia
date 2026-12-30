@@ -1,0 +1,221 @@
+use super::*;
+use crate::i18n::t;
+use crate::primitives::{controls::PopUp, pop_up_menu::PopUpChoice};
+use crate::settings::panes;
+
+fn menu(
+    view: &SettingsWindowView,
+    id: &'static str,
+    title: &'static str,
+    detail: Option<&'static str>,
+    label: impl Into<SharedString>,
+    build: impl FnOnce() -> Vec<PopUpChoice> + 'static,
+) -> AnyElement {
+    let p = &view.look.p;
+    let trigger = PopUp::raw(SharedString::from(format!("popup:{id}")), title, label, p);
+    let popup = panes::popup_control(view, id, trigger, 140., false, build);
+    let hint = detail.map(|text| t(text).to_owned());
+    extra_row(p, id.into(), None, t(title).into(), hint, Some(popup))
+}
+
+pub fn space_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
+    let Some(id) = selected_profile(view) else {
+        return Vec::new();
+    };
+    let state = view.state.clone();
+    let profile = &state.profiles[&id];
+    let owner = profile.data_key().to_owned();
+    let mode = profile.top_apps_mode();
+    let switching = "Switching reloads tabs using the new profile’s sign-ins.";
+    let name = profile_circles::local_name(&state, &owner);
+    let space = id.clone();
+    let profiles = menu(
+        view,
+        "space-profile",
+        "Profile",
+        Some(switching),
+        name,
+        move || {
+            let mut items = Vec::new();
+            for group in profile_circles::data_groups(&state) {
+                let target = profile_circles::Destination::Existing(ProfileId::new(&group.data_id));
+                let action = Action::MoveSpace(space.clone(), target);
+                let name = profile_circles::local_name(&state, &group.data_id);
+                items.push(PopUpChoice::raw(
+                    name,
+                    group.data_id == owner,
+                    vec![Msg::Store(action)],
+                ));
+            }
+            items.push(PopUpChoice::new(
+                "New Profile…",
+                false,
+                vec![Msg::Command("settings:createIdentityHere".into())],
+            ));
+            items
+        },
+    );
+    let options = [
+        ("none", "None", "Only this Space uses these Top Apps."),
+        (
+            "profile",
+            "Profile",
+            "Shares shortcuts with other participating Spaces in this profile.",
+        ),
+        (
+            "all",
+            "All",
+            "Shares shortcuts across all Spaces that choose All. Sign-ins stay separate.",
+        ),
+    ];
+    let (_, label, detail) = options
+        .into_iter()
+        .find(|(key, ..)| *key == mode)
+        .unwrap_or(options[0]);
+    let sharing = menu(
+        view,
+        "space-sharing",
+        "Share Top Apps with",
+        Some(detail),
+        t(label),
+        move || {
+            options
+                .into_iter()
+                .map(|(key, label, _)| {
+                    let patch = state::ProfilePatch::top_apps(key);
+                    let action = Action::UpdateProfile {
+                        profile: id.clone(),
+                        patch,
+                    };
+                    PopUpChoice::new(label, key == mode, vec![Msg::Store(action)])
+                })
+                .collect()
+        },
+    );
+    vec![profiles, sharing]
+}
+
+pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
+    let Some(owner) = view.selected_identity() else {
+        return Vec::new();
+    };
+    let state = &view.state;
+    let names = profile_circles::spaces_for(state, &owner)
+        .iter()
+        .map(|id| state.profiles[id].name.clone())
+        .collect::<Vec<_>>();
+    let icon = state.settings.local_profile_icons.get(&owner).cloned();
+    let select = menu(
+        view,
+        "identity-icon",
+        "Profile icon",
+        None,
+        icon_title(icon.as_deref()),
+        move || {
+            let choice = |title, candidate| {
+                let checked = candidate == icon;
+                let msg = Msg::SettingsProfileIcon(owner.clone(), candidate);
+                PopUpChoice::raw(title, checked, vec![msg])
+            };
+            let mut choices = vec![choice("None", None)];
+            for symbol in PROFILE_SYMBOLS {
+                choices.push(choice(
+                    symbol.title,
+                    Some(format!("symbol:{}", symbol.name)),
+                ));
+            }
+            choices
+        },
+    );
+    let action = |key: &'static str, title: &'static str, command: &'static str| {
+        PushButton::new(key, title, &view.look.p)
+            .on_click(view.emit.click(Msg::Command(command.into())))
+    };
+    let actions = div()
+        .flex()
+        .items_center()
+        .gap(px(space::M))
+        .child(action("reset-identity", "Reset…", "settings:resetIdentity"))
+        .child(
+            action("delete-identity", "Delete…", "settings:deleteIdentity")
+                .disabled(names.len() >= state.profiles.len()),
+        );
+    let p = &view.look.p;
+    let row = |id: &str, title, detail, control| {
+        extra_row(p, id.into(), None, t(title).into(), detail, control)
+    };
+    let spaces = Some(if names.is_empty() {
+        t("No Spaces").into()
+    } else {
+        list_of(&names, "and")
+    });
+    let buttons = Some(actions.into_any_element());
+    vec![
+        select,
+        row("identity-spaces", "Spaces", spaces, None),
+        row("identity-actions", "Profile data", None, buttons),
+    ]
+}
+
+pub(super) fn identity_pills(
+    view: &SettingsWindowView,
+    selected: &mut Option<ProfileId>,
+) -> Vec<Arc<Profile>> {
+    let state = &view.state;
+    *selected = view.selected_identity().map(ProfileId::new);
+    profile_circles::data_groups(state)
+        .into_iter()
+        .map(|group| {
+            let mut pill = Profile::default_profile();
+            pill.id = ProfileId::new(&group.data_id);
+            pill.name = profile_circles::local_name(state, &group.data_id);
+            pill.icon = state
+                .settings
+                .local_profile_icons
+                .get(&group.data_id)
+                .cloned();
+            pill.switcher_dot = false;
+            Arc::new(pill)
+        })
+        .collect()
+}
+
+pub fn description(view: &SettingsWindowView, id: &str) -> Option<String> {
+    let state = &view.state;
+    let profile = selected_profile(view)?;
+    let sharing = profile_circles::shared_with(state, &profile).len() > 1;
+    let spaces = state.settings.spaces_enabled;
+    let only = state.profile_order.len() <= 1;
+    let text = match id {
+        "profiles.icon" => {
+            return state.profiles[&profile]
+                .icon
+                .as_deref()
+                .map(|icon| icon_title(Some(icon)));
+        }
+        "profiles.syncThisProfile" if sharing => {
+            "Its tabs sync here; the data it shares syncs with the profile that owns it."
+        }
+        "profiles.clearBrowsingData" if sharing && !spaces => {
+            "History, cookies, site data and cached files, for every profile that shares them."
+        }
+        "profiles.clearBrowsingData" => {
+            "History, cookies, site data and cached files for this profile."
+        }
+        "profiles.deleteProfile" if spaces && only => "You can't delete your only Space.",
+        "profiles.deleteProfile" if spaces => {
+            "Removes this Space and its tabs. Your profile stays."
+        }
+        "profiles.deleteProfile" if only => "You can't delete your only profile.",
+        "profiles.deleteProfile" if sharing => "Removes its tabs. The data it shares stays.",
+        "profiles.deleteProfile" => "Removes its tabs, history, bookmarks and site data.",
+        "profiles.shareTopApps" if profile_circles::data_sharing_profile_ids(state).is_empty() => {
+            "For profiles that share data with another. None do yet."
+        }
+        "profiles.shareTopApps" => {
+            "For profiles that share data: the same Top Apps, one live page each."
+        }
+        _ => return None,
+    };
+    Some(text.to_owned())
+}

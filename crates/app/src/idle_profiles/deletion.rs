@@ -115,6 +115,27 @@ impl FolderUse {
     }
 }
 
+impl DeletedProfile {
+    pub(crate) fn unloaded(note: ProfileDataToDelete) -> Self {
+        let folder = chromium_profile_folder(&note.data);
+        let containers = note
+            .containers
+            .iter()
+            .map(|container| ContainerData {
+                folder: folder.clone(),
+                engine_profile: None,
+                container: container.clone(),
+                tabs: Vec::new(),
+            })
+            .collect();
+        Self {
+            containers,
+            engine: None,
+            note,
+        }
+    }
+}
+
 impl AppCoordinator {
     fn folder_use<'a>(
         &self,
@@ -222,18 +243,7 @@ impl AppCoordinator {
         }
         let notes = state.persisted.data_to_delete.iter();
         for note in notes.filter(|note| !note.chromium_done) {
-            let folder = chromium_profile_folder(&note.data);
-            let containers = note.containers.iter().map(|container| ContainerData {
-                folder: folder.clone(),
-                engine_profile: None,
-                container: container.clone(),
-                tabs: Vec::new(),
-            });
-            self.delete_saved_profile(DeletedProfile {
-                containers: containers.collect(),
-                engine: None,
-                note: note.clone(),
-            });
+            self.delete_saved_profile(DeletedProfile::unloaded(note.clone()));
         }
     }
 

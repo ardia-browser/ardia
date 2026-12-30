@@ -5,6 +5,7 @@ pub mod migrations;
 pub mod pin_guard;
 mod profile_folders;
 pub mod session;
+pub(crate) mod spaces;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod written;

@@ -43,17 +43,29 @@ impl Serialize for Session<'_> {
             ($($name:literal => $value:expr),+ $(,)?) => {{
                 $(out.serialize_entry($name, &$value)?;)+
                 for (key, value) in &persisted.extra {
-                    if !matches!(key.as_str(), $($name)|+) {
+                    if !matches!(key.as_str(), "profiles" | "settings" | "spaces" | $($name)|+) {
                         out.serialize_entry(key, value)?;
                     }
                 }
             }};
         }
+        let version = if state.settings.spaces_enabled {
+            crate::persistence::spaces::write(state, &mut out)?;
+            crate::persistence::spaces::VERSION
+        } else {
+            out.serialize_entry(
+                "profiles",
+                &Table(
+                    state.profiles.iter().filter(|(id, _)| !id.is_incognito()),
+                    true,
+                ),
+            )?;
+            out.serialize_entry("settings", &state.settings)?;
+            WRITTEN_SESSION_VERSION
+        };
         fields! {
-            "profiles" => Table(state.profiles.iter().filter(|(id, _)| !id.is_incognito()), true),
             "profileOrder" => Sequence(state.profile_order.iter().filter(|id| !id.is_incognito())),
             "orphanedProfileData" => persisted.orphaned_profile_data,
-            "settings" => state.settings,
             "settingsMeta" => state.settings_meta,
             "windows" => Table(windows.clone().map(|w| (&w.id, w)), tables),
             "windowOrder" => Sequence(windows.map(|w| &w.id)),
@@ -71,7 +83,7 @@ impl Serialize for Session<'_> {
             "closedGroups" => Sequence(closed.groups.iter().filter(|c| c.tabs.iter().all(|t| !t.profile_id.is_incognito()))),
             "deletedGroups" => Sequence(closed.deleted_groups.iter().filter(|c| c.tabs.iter().all(|t| !t.profile_id.is_incognito()))),
             "cleanedTabs" => Sequence(closed.cleaned_tabs.iter().filter(|c| !c.tab.profile_id.is_incognito())),
-            "version" => WRITTEN_SESSION_VERSION,
+            "version" => version,
         }
         if !persisted.data_to_delete.is_empty() {
             out.serialize_entry("profileDataToDelete", &persisted.data_to_delete)?;
@@ -87,6 +99,10 @@ const SESSION_BUDGET_BYTES: usize = crate::persistence::Limits::SESSION.max_byte
     - r#"{"backupAt":-9223372036854775808,"session":}"#.len();
 
 impl BrowserState {
+    pub fn to_session_value(&self) -> serde_json::Value {
+        serde_json::to_value(Session(self)).expect("session serializes")
+    }
+
     pub fn session_json(&self) -> String {
         let json = serde_json::to_string(&Session(self)).unwrap_or_else(|_| "{}".to_owned());
         if json.len() <= SESSION_BUDGET_BYTES {

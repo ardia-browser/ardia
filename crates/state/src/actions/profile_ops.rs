@@ -18,6 +18,7 @@ impl Tx<'_> {
             !id.as_str().is_empty()
                 && !id.is_incognito()
                 && !self.s.profiles.contains_key(*id)
+                && !crate::profile_circles::has_profile(self.s, id.as_str())
                 && !self
                     .s
                     .persisted
@@ -32,12 +33,18 @@ impl Tx<'_> {
         });
         let mut profile = Profile::new(id.clone(), name, color, self.now);
         profile.icon = icon;
-        Arc::make_mut(&mut self.s.profiles).insert(id.clone(), Arc::new(profile));
-        Arc::make_mut(&mut self.s.profile_order).push(id.clone());
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, &id);
+        self.insert_profile(profile);
         self.out.profile = Some(id.clone());
         Ok(id)
+    }
+
+    pub(super) fn profile_mut(&mut self, id: &ProfileId) -> Result<&mut Profile, ActionError> {
+        let profile = Arc::make_mut(&mut self.s.profiles)
+            .get_mut(id)
+            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
+        self.out.changes.note(Topics::PROFILES, false);
+        push_unique(&mut self.out.changes.profiles, id);
+        Ok(Arc::make_mut(profile))
     }
 
     pub(super) fn update_profile(
@@ -45,11 +52,7 @@ impl Tx<'_> {
         id: &ProfileId,
         patch: ProfilePatch,
     ) -> Result<(), ActionError> {
-        let profiles = Arc::make_mut(&mut self.s.profiles);
-        let profile = profiles
-            .get_mut(id)
-            .map(Arc::make_mut)
-            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
+        let profile = self.profile_mut(id)?;
         if let Some(name) = patch
             .name
             .map(|n| n.trim().to_owned())
@@ -95,8 +98,14 @@ impl Tx<'_> {
         if let Some(collapsed) = patch.pinned_collapsed {
             profile.pinned_collapsed = Some(collapsed);
         }
-        if let Some(share) = patch.share_top_apps {
-            profile.share_top_apps = share;
+        if let Some(on) = patch.share_top_apps {
+            profile.share_top_apps = on;
+            if on {
+                profile.set_global_top_apps(false);
+            }
+        }
+        if let Some(on) = patch.global_top_apps {
+            profile.set_global_top_apps(on);
         }
         if let Some(sync_tabs) = patch.sync_tabs {
             profile.sync_tabs = sync_tabs;
@@ -104,14 +113,35 @@ impl Tx<'_> {
         if let Some(manager) = patch.password_manager {
             profile.password_manager = manager;
         }
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, id);
         Ok(())
     }
 
-    pub(super) fn delete_profile(&mut self, id: &ProfileId) -> Result<(), ActionError> {
+    pub(super) fn forget_profile_data(&mut self, engine: String) {
+        let persisted = Arc::make_mut(&mut self.s.persisted);
+        push_unique(&mut persisted.orphaned_profile_data, &engine);
+        Arc::make_mut(&mut self.s.history).drop_engine(&engine);
+        Arc::make_mut(&mut self.s.bookmarks).shift_remove(&engine);
+        let looks = self.s.orphaned_folder_looks(&engine);
+        self.forget_folder_looks(&engine, &looks);
+        if self.s.typed_redirects.profiles().any(|(e, _)| e == engine) {
+            Arc::make_mut(&mut self.s.typed_redirects).forget(&engine);
+            self.out.changes.note(Topics::TYPED_REDIRECTS, false);
+        }
+        self.out
+            .changes
+            .note(Topics::HISTORY | Topics::BOOKMARKS, false);
+    }
+
+    pub(super) fn delete_profile(
+        &mut self,
+        id: &ProfileId,
+        keep_data: bool,
+    ) -> Result<(), ActionError> {
         if !self.s.profiles.contains_key(id) {
             return Err(ActionError::NoProfile(id.to_string()));
+        }
+        if keep_data && !self.s.settings.spaces_enabled {
+            return Err(ActionError::Invalid("Spaces are off"));
         }
         let order: Vec<ProfileId> = self
             .s
@@ -185,7 +215,7 @@ impl Tx<'_> {
             .collect();
         self.remove_tabs(&doomed, false);
         let engine = self.s.engine_profile(id);
-        let engine_left = !order.iter().any(|p| self.s.engine_profile(p) == engine);
+        let engine_left = !keep_data && !order.iter().any(|p| self.s.engine_profile(p) == engine);
         if self.s.groups.values().any(|g| g.profile_id == *id) {
             let kept: groups::Groups = self
                 .s
@@ -196,9 +226,14 @@ impl Tx<'_> {
                 .collect();
             self.set_groups(kept);
         }
-        self.note_data_to_delete(id);
+        if keep_data {
+            self.keep_profile(id);
+        } else {
+            self.note_data_to_delete(id);
+        }
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
+        self.prune_profile_config();
         let stale: Vec<WindowId> = self
             .s
             .windows
@@ -215,21 +250,8 @@ impl Tx<'_> {
         persisted.parked_pins.shift_remove(id);
         persisted.pin_choices.shift_remove(id.as_str());
         persisted.pin_sync.shift_remove(id.as_str());
-        if engine_left && !persisted.orphaned_profile_data.contains(&engine) {
-            persisted.orphaned_profile_data.push(engine.clone());
-        }
         if engine_left {
-            Arc::make_mut(&mut self.s.history).drop_engine(&engine);
-            Arc::make_mut(&mut self.s.bookmarks).shift_remove(&engine);
-            let looks = self.s.orphaned_folder_looks(&engine);
-            self.forget_folder_looks(&engine, &looks);
-            if self.s.typed_redirects.profiles().any(|(e, _)| e == engine) {
-                Arc::make_mut(&mut self.s.typed_redirects).forget(&engine);
-                self.out.changes.note(Topics::TYPED_REDIRECTS, false);
-            }
-            self.out
-                .changes
-                .note(Topics::HISTORY | Topics::BOOKMARKS, false);
+            self.forget_profile_data(engine);
         }
         let closed = self.closed_mut();
         closed.tabs.retain(|c| c.tab.profile_id != *id);
@@ -367,7 +389,12 @@ impl Tx<'_> {
                 ));
             }
             let (was_zoom, page_zoom) = (self.s.settings.page_zoom(), settings.page_zoom());
+            let toggled = settings.spaces_enabled != self.s.settings.spaces_enabled;
             self.s.settings = Arc::new(settings);
+            if toggled {
+                self.s.spaces_generation += 1;
+                self.prepare_spaces();
+            }
             self.s.settings_meta = Arc::new(meta);
             self.out.changes.note(Topics::SETTINGS, false);
             if was_zoom.to_bits() != page_zoom.to_bits() {

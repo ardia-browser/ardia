@@ -118,6 +118,12 @@ pub fn settle_retired(doc: &mut SyncDoc, state: &BrowserState) -> Retired {
         match doc.profiles.get(&id) {
             _ if here => out.superseded.push(id),
             None => out.unlinked.push(id),
+            Some(_)
+                if state.settings.spaces_enabled
+                    && state::profile_circles::has_profile(state, &id) =>
+            {
+                continue;
+            }
             Some(_) => out.changed |= retire_deleted_profile(doc, &id),
         }
     }

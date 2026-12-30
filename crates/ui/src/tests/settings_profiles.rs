@@ -13,9 +13,9 @@ use state::windows::WindowKind;
 use state::{Action, ProfileId};
 use theme::{ProfileColor, ProfileTheme, ThemeTexture};
 
-use super::support::settings_window;
 use super::support::{InWindow, OpenWindow, bounds};
-use crate::mock::MockUiHost;
+use super::support::{send_settings_command, settings_window};
+use crate::mock::{HostCall, MockUiHost};
 use crate::settings::SettingsWindowView;
 use crate::tests::support::Browser;
 use crate::{UiHost, bind_global_keybindings};
@@ -1448,4 +1448,312 @@ fn personalize_layout_cards_update_settings_and_persist_to_new_windows(cx: &mut 
     assert_eq!(state.settings.tab_layout, TabLayout::Top);
     assert_eq!(state.windows[&browser.window].tab_layout, None);
     assert_eq!(state.tab_layout(second.as_str()), TabLayout::Top);
+}
+
+fn studio_settings(
+    cx: &mut TestAppContext,
+) -> (
+    Browser,
+    ProfileId,
+    WindowHandle<SettingsWindowView>,
+    VisualTestContext,
+) {
+    let browser = Browser::open(cx);
+    browser.patch(cx, SettingsPatch::new().set("spacesEnabled", true));
+    add_profiles(&browser.host, &["Studio"]);
+    let studio = browser.state().profile_order[1].clone();
+    let (handle, mut v) = open_settings(&browser.host, cx, true, None);
+    click(&mut v, &format!("profile-pill:{studio}"));
+    (browser, studio, handle, v)
+}
+
+fn clears(host: &MockUiHost) -> Vec<(ProfileId, Option<i64>)> {
+    host.calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            HostCall::ClearBrowsingData { profile, request } => Some((
+                profile,
+                request.since.map(|start| request.started_at - start),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn spaces_conversion_requires_confirmation_in_both_directions(cx: &mut TestAppContext) {
+    for enabled in [true, false] {
+        let browser = Browser::open(cx);
+        browser.patch(cx, SettingsPatch::new().set("spacesEnabled", !enabled));
+        let (_handle, mut v) = open_settings(&browser.host, cx, false, None);
+        click(&mut v, "settings-pane:Advanced");
+        for accepted in [false, true] {
+            browser.host.set_confirm_answer(accepted);
+            let pos = bounds(&mut v, "toggle:spacesEnabled");
+            click_at(&mut v, pos.center());
+            assert!(
+                browser
+                    .host
+                    .take_calls()
+                    .iter()
+                    .any(|call| matches!(call, HostCall::Confirm { .. })),
+                "enable={enabled}, accept={accepted}, toggle={pos:?}"
+            );
+            assert_eq!(browser.state().settings.spaces_enabled, enabled == accepted);
+        }
+    }
+}
+
+#[gpui::test]
+fn sync_round_trip_cancels_spaces_and_delete_confirmations(cx: &mut TestAppContext) {
+    use crate::msg::Msg;
+    let (browser, studio, handle, _) = studio_settings(cx);
+    let patch = |enabled: bool| SettingsPatch::new().set("spacesEnabled", enabled);
+    let host = &browser.host;
+    host.set_confirm_answer(true);
+    let enable = Msg::Store(crate::settings::panes::update_settings(patch(true)));
+    for (spaces, msg) in [
+        (false, enable),
+        (false, Msg::Command("settings:deleteProfile".into())),
+        (true, Msg::Command("settings:deleteIdentity".into())),
+        (true, Msg::Command("settings:resetIdentity".into())),
+    ] {
+        browser.patch(cx, patch(spaces));
+        handle
+            .update(cx, |view, window, cx| {
+                view.handle(msg, window, cx);
+                for enabled in [!spaces, spaces] {
+                    host.dispatch(Action::UpdateSettings {
+                        patch: patch(enabled),
+                        from_sync: true,
+                    });
+                }
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let state = browser.state();
+        assert_eq!(state.settings.spaces_enabled, spaces);
+        assert!(state.profiles.contains_key(&studio));
+        assert!(state.persisted.data_to_delete.is_empty());
+        assert!(clears(host).is_empty());
+    }
+    assert!(
+        host.calls()
+            .iter()
+            .any(|c| matches!(c, HostCall::Confirm { .. }))
+    );
+}
+
+#[gpui::test]
+fn back_tracks_the_current_space_of_the_saved_profile(cx: &mut TestAppContext) {
+    use crate::settings::panes::selected_profile;
+    use state::profile_circles::Destination::Existing;
+    let (browser, studio, handle, mut v) = studio_settings(cx);
+    let host = &browser.host;
+    add_profiles(host, &["Other"]);
+    let ids = browser.state().profile_order.clone();
+    let other = ids[2].clone();
+    host.dispatch(Action::MoveSpace(other.clone(), Existing(studio.clone())));
+    v.run_until_parked();
+    for (space, expected) in [(studio, Some(other.clone())), (other, None)] {
+        click(&mut v, "settings-pane:General");
+        host.dispatch(Action::MoveSpace(space, Existing(ids[0].clone())));
+        v.run_until_parked();
+        send_settings_command(cx, handle, "settings:back");
+        let selected = handle
+            .update(cx, |view, _, _| selected_profile(view))
+            .unwrap();
+        assert_eq!(selected, expected);
+    }
+}
+
+#[gpui::test]
+fn back_restores_the_profile_for_reset(cx: &mut TestAppContext) {
+    let (browser, studio, handle, mut v) = studio_settings(cx);
+    click(&mut v, "settings-pane:General");
+    click(&mut v, "settings-pane:Profiles");
+    let home = browser.state().profile_order[0].clone();
+    click(&mut v, &format!("profile-pill:{home}"));
+    for _ in 0..2 {
+        send_settings_command(cx, handle, "settings:back");
+    }
+    browser.host.set_confirm_answer(true);
+    send_settings_command(cx, handle, "settings:resetIdentity");
+    assert_eq!(clears(&browser.host), [(studio, None)]);
+}
+
+#[gpui::test]
+fn manage_an_unused_profile_without_attaching_a_space(cx: &mut TestAppContext) {
+    let (browser, _, handle, mut v) = studio_settings(cx);
+    let host = &browser.host;
+    let before = browser.state().profiles.clone();
+    host.dispatch(Action::CreateDataProfile("Empty".into()));
+    v.run_until_parked();
+    let state = browser.state();
+    let owner = state.persisted.unassigned_profiles.keys().next().unwrap();
+    click(&mut v, &format!("profile-pill:{owner}"));
+    for control in [
+        "popup:passwordManager",
+        "toggle:passwordsOffered",
+        "toggle:addressesAutofilled",
+        "toggle:cardsAutofilled",
+    ] {
+        assert!(v.debug_bounds(control).is_none(), "{control}");
+    }
+    let home = &state.profile_order[0];
+    send_settings_command(cx, handle, &format!("settings:extras:manager:{home}:none"));
+    assert_eq!(browser.state().profiles, before);
+    send_settings_command(cx, handle, "clearBrowsingData");
+    assert!(
+        !browser
+            .state()
+            .tabs
+            .values()
+            .any(|tab| tab.url == "ardia://history")
+    );
+    send_settings_command(cx, handle, "settings:renameIdentity");
+    cx.simulate_input(handle.into(), "Music");
+    click(&mut v, "rename-save");
+    assert_eq!(browser.state().settings.local_profile_names[owner], "Music");
+    host.set_confirm_answer(true);
+    send_settings_command(cx, handle, "settings:resetIdentity");
+    assert_eq!(clears(host), [(ProfileId::new(owner), None)]);
+    send_settings_command(cx, handle, "settings:deleteIdentity");
+    let state = browser.state();
+    assert!(state.persisted.unassigned_profiles.is_empty());
+    assert!(!state.settings.local_profile_names.contains_key(owner));
+    assert_eq!(state.persisted.data_to_delete[0].data, *owner);
+    assert_eq!(state.profiles, before);
+}
+
+#[gpui::test]
+fn profile_reset_and_delete_stop_when_spaces_is_disabled_during_confirmation(
+    cx: &mut TestAppContext,
+) {
+    let (browser, studio, handle, _) = studio_settings(cx);
+    let host = &browser.host;
+    host.set_confirm_answer(true);
+    for command in ["settings:deleteIdentity", "settings:resetIdentity"] {
+        handle
+            .update(cx, |view, window, cx| {
+                view.handle(crate::msg::Msg::Command(command.into()), window, cx);
+                host.dispatch(crate::settings::panes::update_settings(
+                    SettingsPatch::new().set("spacesEnabled", false),
+                ));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(clears(host).is_empty());
+        assert!(
+            host.take_calls()
+                .iter()
+                .any(|call| matches!(call, HostCall::Confirm { .. }))
+        );
+        assert!(browser.state().profiles.contains_key(&studio));
+        browser.patch(cx, SettingsPatch::new().set("spacesEnabled", true));
+    }
+    send_settings_command(cx, handle, "settings:resetIdentity");
+    assert_eq!(clears(host), [(studio.clone(), None)]);
+    send_settings_command(cx, handle, "settings:deleteIdentity");
+    assert!(!browser.state().profiles.contains_key(&studio));
+}
+
+#[gpui::test]
+fn stale_profile_sheets_cannot_rename_or_create_a_profile(cx: &mut TestAppContext) {
+    let (browser, studio, handle, mut v) = studio_settings(cx);
+    for command in [
+        "settings:renameIdentity",
+        "settings:createIdentity",
+        "settings:createIdentityHere",
+    ] {
+        let names = browser.state().settings.local_profile_names.clone();
+        send_settings_command(cx, handle, command);
+        bounds(&mut v, "rename-field");
+        cx.simulate_input(handle.into(), "Music");
+        browser.patch(cx, SettingsPatch::new().set("spacesEnabled", false));
+        assert!(v.update(|window, _| window.debug_bounds("rename-field").is_none()));
+        send_settings_command(cx, handle, "settings:renameSave");
+        let state = browser.state();
+        assert_eq!(state.settings.local_profile_names, names, "{command}");
+        assert_eq!(state.profiles.len(), 2, "{command}");
+        assert_eq!(state.profiles[&studio].name, "Studio");
+        browser.patch(cx, SettingsPatch::new().set("spacesEnabled", true));
+    }
+    send_settings_command(cx, handle, "settings:renameIdentity");
+    cx.simulate_input(handle.into(), "Music");
+    click(&mut v, "rename-save");
+    assert_eq!(
+        browser.state().settings.local_profile_names[studio.as_str()],
+        "Music"
+    );
+}
+
+#[gpui::test]
+fn clear_browsing_data_uses_the_selected_profile_in_spaces_mode(cx: &mut TestAppContext) {
+    let (browser, studio, handle, _) = studio_settings(cx);
+    send_settings_command(cx, handle, "clearBrowsingData");
+    let state = browser.state();
+    let history = state
+        .tabs
+        .values()
+        .find(|tab| tab.url == "ardia://history")
+        .unwrap();
+    assert_eq!(history.profile_id, studio);
+    let shown = Browser::show(cx, browser.host.clone(), history.window_id.clone());
+    shown.redraw(cx);
+    assert!(shown.bounds(cx, "clear-data-dialog").is_some());
+    shown.keys(cx, "escape");
+    assert!(shown.bounds(cx, "clear-data-dialog").is_none());
+    assert!(clears(&browser.host).is_empty());
+    send_settings_command(cx, handle, "clearBrowsingData");
+    shown.redraw(cx);
+    assert_eq!(shown.active(), history.id);
+    assert_eq!(browser.state().tabs.len(), state.tabs.len());
+    shown.click(cx, "clear-data-confirm");
+    assert_eq!(clears(&browser.host), [(studio, Some(3_600_000))]);
+}
+
+#[gpui::test]
+fn profiles_show_one_pill_per_identity_and_spaces_can_switch(cx: &mut TestAppContext) {
+    let (host, _, mut v) = settings(cx, |host| {
+        host.dispatch(crate::settings::panes::update_settings(
+            SettingsPatch::new().set("spacesEnabled", true),
+        ));
+        add_profiles(host, &["Study", "Studio"]);
+        let ids = host.store().snapshot().profile_order.clone();
+        host.dispatch(Action::ShareProfileData {
+            profile: ids[1].clone(),
+            with: ids[0].clone(),
+        });
+    });
+    let ids = host.store().snapshot().profile_order.clone();
+    let pill = |i: usize| format!("profile-pill:{}", ids[i]);
+    assert!(v.update(|window, _| window.debug_bounds(&pill(1)).is_none()));
+    click(&mut v, &pill(2));
+    click(&mut v, "settings-pane:Spaces");
+    click(&mut v, &pill(1));
+    click(&mut v, "popup:space-profile");
+    click(&mut v, "popup-item:space-profile:1");
+    click(&mut v, "popup:space-sharing");
+    click(&mut v, "popup-item:space-sharing:2");
+    let state = host.store().snapshot();
+    assert_eq!(state.engine_profile(&ids[1]), state.engine_profile(&ids[2]));
+    assert_ne!(state.engine_profile(&ids[0]), state.engine_profile(&ids[1]));
+    assert_eq!(state.profiles[&ids[1]].name, "Study");
+    assert!(state.profiles[&ids[1]].global_top_apps());
+    assert!(!state.profiles[&ids[2]].global_top_apps());
+}
+
+#[gpui::test]
+fn choosing_an_icon_keeps_edits_to_other_profiles_while_the_menu_was_open(cx: &mut TestAppContext) {
+    let (browser, studio, _, mut v) = studio_settings(cx);
+    browser.host.hold_menus();
+    click(&mut v, "popup:identity-icon");
+    let changed = serde_json::json!({"default":"symbol:book.fill"});
+    browser.patch(cx, SettingsPatch::new().set("localProfileIcons", changed));
+    assert!(browser.host.resolve_menu(Some("1".into())));
+    v.run_until_parked();
+    let icons = &browser.state().settings.local_profile_icons;
+    assert!(icons.contains_key(studio.as_str()));
+    assert_eq!(icons["default"], "symbol:book.fill");
 }

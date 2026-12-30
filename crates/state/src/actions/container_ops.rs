@@ -14,95 +14,149 @@ fn container_icon(icon: Option<String>) -> Option<String> {
         .filter(|icon| !icon.is_empty())
 }
 
+impl BrowserState {
+    fn check_container(
+        &self,
+        profile: &ProfileId,
+        container: Option<&ContainerId>,
+    ) -> Result<(), ActionError> {
+        let owner = self
+            .profiles
+            .get(profile)
+            .ok_or_else(|| ActionError::NoProfile(profile.to_string()))?;
+        if let Some(id) = container
+            && owner.container(id).is_none()
+        {
+            return Err(ActionError::NoContainer(id.to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn container_members(
+        &self,
+        profile: &ProfileId,
+        id: &ContainerId,
+    ) -> Result<Vec<ProfileId>, ActionError> {
+        self.check_container(profile, Some(id))?;
+        let mut members = crate::profile_circles::shared_with(self, profile);
+        members.retain(|p| self.profiles[p].container(id).is_some());
+        Ok(members)
+    }
+}
+
 impl Tx<'_> {
+    pub(super) fn join_container_lists(&mut self) {
+        for group in crate::profile_circles::data_groups(self.s) {
+            let owner = group.data_id;
+            let mut group = group.profile_ids;
+            if group.len() < 2 {
+                continue;
+            }
+            group.sort_by_key(|id| id.as_str() != owner);
+            let mut merged = crate::profiles::merge_containers(
+                group.iter().flat_map(|id| &self.s.profiles[id].containers),
+            );
+            for id in &group[1..] {
+                for preset in crate::profiles::default_containers(id) {
+                    if merged
+                        .iter()
+                        .any(|c| c.id != preset.id && c.name == preset.name)
+                        && let Some(c) = merged.iter_mut().find(|c| **c == preset)
+                    {
+                        c.name = format!("{} ({})", c.name, self.s.profiles[id].name);
+                    }
+                }
+            }
+            for member in group {
+                if self.s.profiles[&member].containers != merged {
+                    self.profile_mut(&member)
+                        .unwrap()
+                        .containers
+                        .clone_from(&merged);
+                }
+            }
+        }
+    }
+
+    pub(super) fn assign_containers(
+        &mut self,
+        container: Option<ContainerId>,
+        matches: impl Fn(&Tab) -> bool,
+    ) {
+        let changed: Vec<_> = self
+            .s
+            .tabs
+            .values()
+            .filter(|t| t.container_id != container && matches(t))
+            .map(|t| t.id.clone())
+            .collect();
+        for id in changed {
+            self.set_tab_container(&id, container.clone());
+        }
+    }
+
+    fn set_tab_container(&mut self, id: &TabId, container: Option<ContainerId>) {
+        if let Some(tab) = self.tab_mut(id) {
+            tab.container_id = container;
+            tab.live.new_tab_home = None;
+        }
+    }
+
     pub(super) fn owned_container(
         &self,
         profile: &ProfileId,
         container: Option<ContainerId>,
     ) -> Option<ContainerId> {
-        container.filter(|container| {
-            self.s
-                .profiles
-                .get(profile)
-                .is_some_and(|owner| owner.container(container).is_some())
-        })
+        container.filter(|id| self.s.check_container(profile, Some(id)).is_ok())
     }
 
     pub(super) fn settle_containers(&mut self, prev: &BrowserState) {
         if Arc::ptr_eq(&self.s.tabs, &prev.tabs) {
             return;
         }
-        let stray: Vec<TabId> = crate::state::changed_tab_ids(&self.s.tabs, &prev.tabs)
-            .into_iter()
-            .filter(|id| {
-                self.s.tabs.get(id).is_some_and(|tab| {
-                    tab.container_id.is_some()
-                        && self
-                            .owned_container(&tab.profile_id, tab.container_id.clone())
-                            .is_none()
-                })
-            })
-            .collect();
-        for id in &stray {
-            if let Some(tab) = self.tab_mut(id) {
-                tab.container_id = None;
-                tab.live.new_tab_home = None;
+        for id in crate::state::changed_tab_ids(&self.s.tabs, &prev.tabs) {
+            if let Some(tab) = self.s.tabs.get(&id)
+                && let Some(container) = &tab.container_id
+                && self
+                    .s
+                    .check_container(&tab.profile_id, Some(container))
+                    .is_err()
+            {
+                self.set_tab_container(&id, None);
             }
         }
     }
 
-    fn container_profile_mut(&mut self, profile: &ProfileId) -> Result<&mut Profile, ActionError> {
-        Arc::make_mut(&mut self.s.profiles)
-            .get_mut(profile)
-            .map(Arc::make_mut)
-            .ok_or_else(|| ActionError::NoProfile(profile.to_string()))
-    }
-
-    fn note_containers(&mut self, profile: &ProfileId) {
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, profile);
-    }
-
-    pub(super) fn create_container(
+    pub(super) fn save_container(
         &mut self,
         profile: &ProfileId,
+        existing: Option<ContainerId>,
         name: &str,
         color: ColorChoice,
         icon: Option<String>,
     ) -> Result<(), ActionError> {
         let name = container_name(name)?;
-        let id = self.ids.container();
-        self.container_profile_mut(profile)?
-            .containers
-            .push(Container {
-                id,
-                name,
-                color,
-                icon: container_icon(icon),
-            });
-        self.note_containers(profile);
-        Ok(())
-    }
-
-    pub(super) fn update_container(
-        &mut self,
-        profile: &ProfileId,
-        container: &ContainerId,
-        name: &str,
-        color: ColorChoice,
-        icon: Option<String>,
-    ) -> Result<(), ActionError> {
-        let name = container_name(name)?;
-        let target = self
-            .container_profile_mut(profile)?
-            .containers
-            .iter_mut()
-            .find(|c| c.id == *container)
-            .ok_or_else(|| ActionError::NoContainer(container.to_string()))?;
-        target.name = name;
-        target.color = color;
-        target.icon = container_icon(icon);
-        self.note_containers(profile);
+        let members = match &existing {
+            Some(id) => self.s.container_members(profile, id)?,
+            None if self.s.settings.spaces_enabled => {
+                crate::profile_circles::shared_with(self.s, profile)
+            }
+            None => vec![profile.clone()],
+        };
+        let value = Container {
+            id: existing.unwrap_or_else(|| self.ids.container()),
+            name,
+            color,
+            icon: container_icon(icon),
+        };
+        for member in members {
+            let list = &mut self.profile_mut(&member)?.containers;
+            if let Some(old) = list.iter_mut().find(|c| c.id == value.id) {
+                old.clone_from(&value);
+            } else {
+                list.push(value.clone());
+            }
+        }
         Ok(())
     }
 
@@ -111,26 +165,23 @@ impl Tx<'_> {
         profile: &ProfileId,
         container: &ContainerId,
     ) -> Result<(), ActionError> {
-        let note = self.s.container_to_delete(profile, container);
-        let owner = self.container_profile_mut(profile)?;
-        let note = note.ok_or_else(|| ActionError::NoContainer(container.to_string()))?;
-        owner.containers.retain(|c| c.id != *container);
-        self.s.note_deletion(note);
-        let stranded: Vec<TabId> = self
+        let affected = self.s.container_members(profile, container)?;
+        let note = self
             .s
-            .tabs
-            .values()
-            .filter(|t| t.profile_id == *profile && t.container_id.as_ref() == Some(container))
-            .map(|t| t.id.clone())
-            .collect();
-        for id in &stranded {
-            if let Some(tab) = self.tab_mut(id) {
-                tab.container_id = None;
-                tab.live.new_tab_home = None;
-            }
+            .container_to_delete(profile, container)
+            .ok_or_else(|| ActionError::NoContainer(container.to_string()))?;
+        for member in &affected {
+            self.profile_mut(member)?
+                .containers
+                .retain(|c| c.id != *container);
         }
+        self.s.note_deletion(note);
+        self.assign_containers(None, |t| {
+            affected.contains(&t.profile_id) && t.container_id.as_ref() == Some(container)
+        });
         let left_in = |snapshot: &TabSnapshot| {
-            snapshot.profile_id == *profile && snapshot.container_id.as_ref() == Some(container)
+            affected.contains(&snapshot.profile_id)
+                && snapshot.container_id.as_ref() == Some(container)
         };
         if self.s.closed.snapshots().any(left_in) {
             for snapshot in self.closed_mut().snapshots_mut() {
@@ -155,7 +206,6 @@ impl Tx<'_> {
             }
             self.out.changes.note(Topics::PINS, false);
         }
-        self.note_containers(profile);
         Ok(())
     }
 
@@ -167,14 +217,7 @@ impl Tx<'_> {
         url: Option<String>,
         new_window: bool,
     ) -> Result<(), ActionError> {
-        let owner = self
-            .s
-            .profiles
-            .get(profile)
-            .ok_or_else(|| ActionError::NoProfile(profile.to_string()))?;
-        if let Some(missing) = container.as_ref().filter(|c| owner.container(c).is_none()) {
-            return Err(ActionError::NoContainer(missing.to_string()));
-        }
+        self.s.check_container(profile, container.as_ref())?;
         let asked = window.filter(|id| {
             self.s
                 .window(id.as_str())
@@ -218,28 +261,11 @@ impl Tx<'_> {
         container: Option<ContainerId>,
     ) -> Result<(), ActionError> {
         let current = self.require_tab(tab)?;
-        let owner = self.s.profiles.get(&current.profile_id);
-        if let Some(missing) = container
-            .as_ref()
-            .filter(|c| owner.is_none_or(|p| p.container(c).is_none()))
-        {
-            return Err(ActionError::NoContainer(missing.to_string()));
-        }
-        let copies: Vec<TabId> = self
-            .s
-            .tabs
-            .values()
-            .filter(|t| t.profile_id == current.profile_id && t.pin_key() == current.pin_key())
-            .map(|t| t.id.clone())
-            .collect();
-        for copy in &copies {
-            if let Some(t) = self.tab_mut(copy)
-                && t.container_id != container
-            {
-                t.container_id = container.clone();
-                t.live.new_tab_home = None;
-            }
-        }
+        self.s
+            .check_container(&current.profile_id, container.as_ref())?;
+        self.assign_containers(container, |t| {
+            t.profile_id == current.profile_id && t.pin_key() == current.pin_key()
+        });
         Ok(())
     }
 }

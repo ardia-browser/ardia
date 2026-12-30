@@ -835,6 +835,14 @@ impl UiHost for AppCoordinator {
         self.ask_attached(window, cx, question)
     }
 
+    fn clear_unused_profile(
+        &self,
+        owner: ProfileId,
+        request: ui::ClearBrowsingData,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        self.clear_unused_data(owner, request)
+    }
+
     fn clear_browsing_data(
         &self,
         profile_id: ProfileId,

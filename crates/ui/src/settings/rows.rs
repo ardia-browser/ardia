@@ -21,6 +21,7 @@ pub enum Pane {
     Plugins,
     Shortcuts,
     Advanced,
+    Spaces,
 }
 
 pub(super) const SECTION_ALIASES: [(&str, Pane); 19] = [
@@ -74,6 +75,7 @@ impl Pane {
         match self {
             Pane::General => "General",
             Pane::Profiles => "Profiles",
+            Pane::Spaces => "Spaces",
             Pane::Tabs => "Tabs",
             Pane::Appearance => "Appearance",
             Pane::Automations => "Automations",
@@ -91,6 +93,7 @@ impl Pane {
         match self {
             Pane::General => include_bytes!("../../assets/settings/general.svg"),
             Pane::Profiles => include_bytes!("../../assets/settings/profiles.svg"),
+            Pane::Spaces => include_bytes!("../../assets/settings/spaces.svg"),
             Pane::Tabs => include_bytes!("../../assets/settings/tabs.svg"),
             Pane::Appearance => include_bytes!("../../assets/settings/appearance.svg"),
             Pane::Automations => include_bytes!("../../assets/settings/automations.svg"),
@@ -99,24 +102,9 @@ impl Pane {
             Pane::Advanced => include_bytes!("../../assets/settings/advanced.svg"),
         }
     }
-
-    pub const fn icon(self) -> Icon {
-        match self {
-            Pane::General => Icon::Gear,
-            Pane::Profiles => Icon::PersonPair,
-            Pane::Tabs => Icon::Tabs,
-            Pane::Appearance => Icon::HalfCircle,
-            Pane::Automations => Icon::Wand,
-            Pane::Plugins => Icon::Puzzle,
-            Pane::Shortcuts => Icon::Keyboard,
-            Pane::Advanced => Icon::Sliders,
-        }
-    }
-
-    pub fn index(self) -> usize {
-        Pane::ALL.iter().position(|p| *p == self).unwrap_or(0)
-    }
 }
+
+mod spaces;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
@@ -149,6 +137,9 @@ pub enum Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum When {
     Always,
+    ContainersOn,
+    SpacesOn,
+    SpacesOff,
     Unavailable,
     Sidebar,
     TopTabs,
@@ -260,6 +251,7 @@ impl Row {
     pub fn available_in(&self, system: &System) -> bool {
         match self.when {
             When::Unavailable => false,
+            When::ContainersOn | When::SpacesOn | When::SpacesOff => true,
             When::GlassAvailable | When::Glass => crate::look::liquid_glass_available(),
             When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.webkit,
             When::NotDefaultBrowser => system.default_browser.is_some(),
@@ -337,6 +329,9 @@ impl Row {
             | When::GlobalShortcut
             | When::Haptics
             | When::KeepOnTop => true,
+            When::ContainersOn => settings.containers_enabled,
+            When::SpacesOn => settings.spaces_enabled,
+            When::SpacesOff => !settings.spaces_enabled,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -750,7 +745,9 @@ pub const ROWS: &[Row] = &[
         .keys("onboarding setup redo welcome start over walkthrough first run"),
     row("profiles.profiles", Profiles, "Profiles", "Profiles", Control::Custom(C::ProfileBar))
         .says("Pick one to edit it; drag to reorder. ⌃1–⌃9 switch.")
-        .keys("create profile new profile delete profile reorder work personal drag switch profiles profile settings"),
+        .keys("create profile new profile delete profile reorder work personal drag switch profiles profile settings spaces"),
+    spaces::IDENTITIES,
+    spaces::LOCAL_NAME,
     row("profiles.name", Profiles, "This profile", "Name", Control::Custom(C::ProfileName))
         .keys("profile name rename"),
     row("profiles.icon", Profiles, "This profile", "Icon", Control::Custom(C::ProfileIcon))
@@ -771,9 +768,11 @@ pub const ROWS: &[Row] = &[
         .says("Pick a theme color and edit it: colors, intensity, blur, noise and direction.")
         .keys("theme theme colour theme color color gradient custom theme custom colour edit theme reset theme intensity pass-through blur noise grain direction tint"),
     row("profiles.containers", Profiles, "Containers", "Containers", Control::Custom(C::Containers))
+        .when(When::ContainersOn, "")
         .explains("Containers keep site data separate within this profile. Tabs in a container share its cookies and sign-ins.")
         .keys("container containers isolated site data separate cookies sign-ins accounts banking shopping work personal"),
     row("profiles.containerIndicator", Profiles, "Containers", "Tab indicator", Control::Custom(C::TabIndicator))
+        .when(When::ContainersOn, "")
         .says("How a tab shows which container it belongs to.")
         .keys("tab indicator container indicator tint lines glossy container color isolated site data"),
     row("profiles.passwordManager", Profiles, "Passwords and autofill", "Password manager", Control::Custom(C::PasswordManager))
@@ -820,6 +819,7 @@ pub const ROWS: &[Row] = &[
         .explains("Over the sidebar. Over the page they still go back and forward.")
         .keys("mouse mouse buttons side buttons back button forward button button 4 button 5 thumb buttons next profile previous profile spaces switch spaces arc logitech mx master"),
     row("profiles.shareTopApps", Profiles, "All profiles", "Share Top Apps", Note)
+        .when(When::SpacesOff, "")
         .keys("pinned tabs favorites essentials spaces shared"),
     row("profiles.spacesFollowAppearance", Profiles, "All profiles", "Use Ardia’s light or dark mode in every profile", Toggle("spacesFollowAppearance"))
         .says("Every profile follows this, whatever its theme says.")
@@ -1168,6 +1168,8 @@ pub const ROWS: &[Row] = &[
         .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
         .when(MIDDLE_CLICK, ""),
+    spaces::CONTAINERS_ENABLED,
+    spaces::SPACES_ENABLED,
     row("advanced.commandScrollZoom", Advanced, "Browsing", "Zoom pages with ⌘-scroll", Toggle("commandScrollZoom"))
         .says("Sites that use ⌘-scroll themselves, like maps, still get it.")
         .keys("scroll wheel mouse wheel command scroll cmd scroll ctrl scroll mouse zoom wheel zoom accidental zoom page zoom pinch bettermouse"),
@@ -1242,10 +1244,6 @@ pub const ROWS: &[Row] = &[
 mod addresses;
 pub use addresses::*;
 
-pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
-    ROWS.iter().filter(move |row| row.pane == pane)
-}
-
 pub const SETTING_ALIASES: &[(&str, &str)] = &[
     ("profiles.searchControlled", "general.searchControlled"),
     ("profiles.searchEngine", "general.searchEngine"),
@@ -1318,17 +1316,18 @@ fn shown_forms(english: &'static str) -> [&'static str; 2] {
     [english, crate::i18n::t(english)]
 }
 
-fn row_texts(row: &Row) -> [&'static str; 5] {
+fn row_texts(row: &Row) -> [&'static str; 6] {
     [
         row.title,
         row.section,
         row.pane.title(),
         row.keywords,
         row.description,
+        row.title_for(true),
     ]
 }
 
-fn row_fields(row: &Row) -> [[&'static str; 2]; 5] {
+fn row_fields(row: &Row) -> [[&'static str; 2]; 6] {
     row_texts(row).map(shown_forms)
 }
 
@@ -1406,7 +1405,7 @@ pub fn keyword_note(row: &Row, query: &str) -> Option<(String, Vec<std::ops::Ran
     if wanted.is_empty() {
         return None;
     }
-    let [title, section, pane, _, _] = row_fields(row);
+    let [title, section, pane, ..] = row_fields(row);
     let shown: Vec<&str> = [title, section, pane].into_iter().flatten().collect();
     let covered = wanted
         .iter()
@@ -1440,7 +1439,7 @@ pub fn search(query: &str, settings: &Settings) -> Vec<&'static Row> {
     search_in(query, settings, &System::default())
 }
 
-type RowWords = [Vec<String>; 5];
+type RowWords = [Vec<String>; 6];
 
 fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
     ROWS.iter()
@@ -1506,6 +1505,25 @@ mod tests {
 
     fn top_hit(query: &str, settings: &Settings) -> Option<&'static str> {
         search(query, settings).first().map(|row| row.id)
+    }
+
+    #[test]
+    fn space_titles_are_searchable() {
+        let settings = Settings {
+            spaces_enabled: true,
+            ..Settings::default()
+        };
+        for row in ROWS.iter().filter(|row| row.title_for(true) != row.title) {
+            assert!(
+                has_hit(row.title_for(true), &settings, row.id),
+                "{}",
+                row.id
+            );
+        }
+    }
+
+    fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
+        ROWS.iter().filter(move |row| row.pane == pane)
     }
 
     fn row(id: &str) -> &'static Row {
@@ -1580,6 +1598,50 @@ mod tests {
             ["new", "little"]
         );
         assert!(keyword_note(row("appearance.pageFrame"), "frame").is_none());
+    }
+
+    #[test]
+    fn spaces_split_the_switcher_from_browsing_identities_only_when_enabled() {
+        let mut settings = Settings::default();
+        assert_eq!(Pane::visible(false).collect::<Vec<_>>(), Pane::ALL);
+        for (index, pane) in Pane::ALL.into_iter().chain([Pane::Spaces]).enumerate() {
+            assert_eq!(pane as usize, index);
+        }
+        assert_ne!(Pane::Spaces.tile_svg(), Pane::Tabs.tile_svg());
+        assert!(!row("profiles.identities").shown(&settings));
+        assert!(!row("profiles.containers").shown(&settings));
+        settings.containers_enabled = true;
+        assert!(row("profiles.containers").shown(&settings));
+        assert_eq!(row("profiles.name").pane_for(&settings), Pane::Profiles);
+        settings.spaces_enabled = true;
+        assert_eq!(
+            Pane::visible(true).take(3).collect::<Vec<_>>(),
+            [Pane::General, Pane::Spaces, Pane::Profiles]
+        );
+        assert!(row("profiles.identities").shown(&settings));
+        assert!(row("profiles.containers").shown(&settings));
+        assert!(!row("profiles.shareTopApps").shown(&settings));
+        assert!(row("profiles.clearBrowsingData").shown(&settings));
+        settings.containers_enabled = false;
+        assert!(!row("profiles.containerIndicator").shown(&settings));
+        for id in [
+            "profiles.profiles",
+            "profiles.name",
+            "profiles.themeColor",
+            "profiles.icon",
+            "profiles.defaultProfile",
+        ] {
+            assert_eq!(row(id).pane_for(&settings), Pane::Spaces);
+        }
+        for id in [
+            "profiles.identities",
+            "profiles.localName",
+            "profiles.clearBrowsingData",
+            "profiles.siteSettings",
+            "profiles.passwordManager",
+        ] {
+            assert_eq!(row(id).pane_for(&settings), Pane::Profiles);
+        }
     }
 
     #[test]

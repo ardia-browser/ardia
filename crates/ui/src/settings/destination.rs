@@ -33,6 +33,17 @@ fn settings_profile(profile: ProfileId) -> ProfileId {
 }
 
 impl SettingsDestination {
+    pub(super) fn available(self, spaces: bool) -> Self {
+        if self.pane == Pane::Spaces && !spaces {
+            Self {
+                reveal: Some("advanced.spacesEnabled"),
+                ..Self::pane(Pane::Advanced)
+            }
+        } else {
+            self
+        }
+    }
+
     pub fn pane(pane: Pane) -> Self {
         SettingsDestination {
             pane,
@@ -46,6 +57,13 @@ impl SettingsDestination {
         SettingsDestination {
             profile: Some(settings_profile(profile)),
             ..Self::pane(Pane::Profiles)
+        }
+    }
+
+    pub fn workspace(profile: ProfileId, spaces: bool) -> Self {
+        Self {
+            pane: Pane::workspace(spaces),
+            ..Self::profile(profile)
         }
     }
 
@@ -209,6 +227,10 @@ impl SettingsDestination {
                 reveal: Some("tabs.pipCaptions"),
                 ..Self::pane(Pane::Tabs)
             },
+            "spaces" => Self {
+                profile: profile.map(settings_profile),
+                ..Self::pane(Pane::Spaces)
+            },
             "passwords" => SettingsDestination {
                 detail: Some(Detail::Passwords),
                 ..Self::profiles_with(profile)
@@ -319,7 +341,7 @@ impl SettingsDestination {
             (None, _) if self.profile.is_some() => "settings_opens_to_profile",
             _ => match self.pane {
                 Pane::General => "settings_opens_to_general",
-                Pane::Profiles => "settings_opens_to_profiles",
+                Pane::Profiles | Pane::Spaces => "settings_opens_to_profiles",
                 Pane::Tabs => "settings_opens_to_tabs",
                 Pane::Appearance => "settings_opens_to_appearance",
                 Pane::Automations => "settings_opens_to_automations",
@@ -367,6 +389,13 @@ mod tests {
     fn a_private_window_profile_opens_its_original_profile() {
         let private = ProfileId::incognito(&state::WindowId::new("w1"), &ProfileId::new("work"));
         assert_eq!(
+            SettingsDestination::from_app_url("ardia://settings/spaces", Some(private.clone()))
+                .unwrap()
+                .unwrap()
+                .profile,
+            Some(ProfileId::new("work"))
+        );
+        assert_eq!(
             SettingsDestination::passwords(private).profile,
             Some(ProfileId::new("work"))
         );
@@ -374,6 +403,14 @@ mod tests {
 
     #[test]
     fn sections_map_to_their_panes_subpages_and_reveals() {
+        let spaces = SettingsDestination::from_app_url("ardia://settings/spaces", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(spaces.clone().available(true).pane, Pane::Spaces);
+        assert_eq!(
+            spaces.available(false).reveal,
+            Some("advanced.spacesEnabled")
+        );
         let work = Some(ProfileId::new("work"));
         assert_eq!(
             SettingsDestination::from_section("passwords", work.clone()),

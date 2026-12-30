@@ -67,7 +67,10 @@ pub fn links_are_whole(head: &Head) -> Result<(), Broken> {
         }
     }
     for scope in head.scopes.keys() {
-        if scope.starts_with("p:") && !wanted.contains_key(scope) {
+        if let Some(id) = scope.strip_prefix("p:")
+            && !state::profile_circles::independent_id(id)
+            && !wanted.contains_key(scope)
+        {
             return Err(Broken::new(7, format!("{scope} has no link")));
         }
         if !head.sgens.contains_key(scope) {

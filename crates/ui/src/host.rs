@@ -234,6 +234,12 @@ pub enum HostCommand {
 pub type ConditionalDispatch =
     Box<dyn FnOnce(Action, Box<dyn FnOnce(&state::BrowserState) -> bool>) -> bool>;
 
+fn declined() -> futures::channel::oneshot::Receiver<bool> {
+    let (answer, reply) = futures::channel::oneshot::channel();
+    let _ = answer.send(false);
+    reply
+}
+
 pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
@@ -706,9 +712,15 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         question: Confirmation,
     ) -> futures::channel::oneshot::Receiver<bool> {
         let _ = (window_id, question);
-        let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(false);
-        reply
+        declined()
+    }
+
+    fn clear_unused_profile(
+        &self,
+        owner: ProfileId,
+        request: ClearBrowsingData,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        self.clear_browsing_data(owner, request)
     }
 
     fn clear_browsing_data(
@@ -717,9 +729,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         request: ClearBrowsingData,
     ) -> futures::channel::oneshot::Receiver<bool> {
         let _ = (profile_id, request);
-        let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(false);
-        reply
+        declined()
     }
 
     fn clear_container_data(
@@ -728,9 +738,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         container: state::ContainerId,
     ) -> futures::channel::oneshot::Receiver<bool> {
         let _ = (profile_id, container);
-        let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(false);
-        reply
+        declined()
     }
 
     fn show_menu(
@@ -817,9 +825,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         request: state::downloads::TrashRequest,
     ) -> futures::channel::oneshot::Receiver<bool> {
         let _ = request;
-        let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(false);
-        reply
+        declined()
     }
 
     fn opens_when_done(&self, download_id: &str) -> bool {

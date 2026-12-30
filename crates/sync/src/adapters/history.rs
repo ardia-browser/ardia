@@ -131,15 +131,20 @@ impl HistoryAdapter {
         state::store::now_ms()
     }
 
-    fn install(&self, plan: &ApplyPlan) -> bool {
+    fn install(&self, plan: &ApplyPlan, engine: &str) -> bool {
         let syncs = |profile: &ProfileId| {
             let doc = self.cx.doc.lock();
             let linked = doc.profiles.get(profile.as_str());
             linked.is_some_and(|link| link.enabled) && doc.types.get("tabs") == Some(&true)
         };
         let host = &self.cx.host;
-        host.update_state(|state| (applied_state(state, &self.profile, plan, &syncs), ()))
-            .is_some()
+        host.update_state(|state| {
+            if state.engine_profile(&self.profile) != engine {
+                return (None, false);
+            }
+            (applied_state(state, &self.profile, plan, &syncs), true)
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -253,7 +258,10 @@ impl Adapter for HistoryAdapter {
         }
         #[cfg(test)]
         remote_visit_tests::WORK.update(|n| n + visible.len());
-        let state = self.cx.host.state();
+        let Some(state) = self.cx.view.profile_view(&self.profile) else {
+            return false;
+        };
+        let engine = state.engine_profile(&self.profile);
         let Some(history) = state.history_of(&self.profile).cloned() else {
             return false;
         };
@@ -306,7 +314,7 @@ impl Adapter for HistoryAdapter {
             log::warn!("[sync] the engine didn't remove synced history pages");
             plan.updates.clear();
         }
-        self.install(&plan) && removed
+        self.install(&plan, &engine) && removed
     }
 }
 

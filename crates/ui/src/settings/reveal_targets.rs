@@ -30,6 +30,8 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         .top_tabs
         .unwrap_or(settings.tab_layout == TabLayout::Top);
     Some(match when {
+        When::ContainersOn => "advanced.containersEnabled",
+        When::SpacesOn | When::SpacesOff => "advanced.spacesEnabled",
         When::Glass => "appearance.interfaceStyle",
         When::Outlines => "appearance.elementOutlines",
         When::Sidebar => "tabs.layout",
@@ -101,13 +103,15 @@ mod tests {
             enabler(When::Framed, &settings, &system),
             Some("appearance.pageFrame")
         );
-        assert_eq!(
-            target("appearance.roundedCorners", &settings, &system).map(|row| row.id),
-            Some("appearance.pageFrame")
-        );
-        assert_eq!(
-            target("general.syncFolder", &settings, &system).map(|row| row.id),
-            Some("general.sync")
-        );
+        for (id, expected) in [
+            ("appearance.roundedCorners", "appearance.pageFrame"),
+            ("general.syncFolder", "general.sync"),
+            ("profiles.containers", "advanced.containersEnabled"),
+            ("profiles.containerIndicator", "advanced.containersEnabled"),
+            ("profiles.localName", "advanced.spacesEnabled"),
+            ("profiles.identities", "advanced.spacesEnabled"),
+        ] {
+            assert_eq!(target(id, &settings, &system).unwrap().id, expected, "{id}");
+        }
     }
 }

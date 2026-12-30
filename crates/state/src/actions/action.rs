@@ -15,13 +15,6 @@ pub use profile_patch::ProfilePatch;
 mod new_tab;
 pub use new_tab::NewTab;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProfileLane {
-    List(Option<GroupId>),
-    Row,
-    Tile,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     OpenWindow {
@@ -461,6 +454,11 @@ pub enum Action {
         profile: ProfileId,
         patch: ProfilePatch,
     },
+    CreateSpaceAs(ProfileId, String, Option<ProfileColor>, String),
+    CreateDataProfile(String),
+    DeleteDataProfile(String),
+    DeleteSpace(ProfileId),
+    MoveSpace(ProfileId, crate::profile_circles::Destination),
     ShareProfileData {
         profile: ProfileId,
         with: ProfileId,
@@ -609,6 +607,7 @@ pub enum Action {
         ranges: Option<Vec<(Millis, Millis)>>,
         wipe_cache: bool,
     },
+    ClearEngineHistory(String, Option<Millis>, Millis),
     ClearHistory {
         profile: ProfileId,
         since: Option<Millis>,

@@ -103,7 +103,7 @@ impl AppCoordinator {
 
     fn forget_cleared_closed_pages(
         &self,
-        profile: &ProfileId,
+        engine: &str,
         request: &ClearBrowsingData,
         before: Option<&History>,
     ) {
@@ -113,7 +113,12 @@ impl AppCoordinator {
                 until: request.started_at,
                 before,
             };
-            self.forget_closed_pages(profile, removed);
+            let syncs = crate::sync_engine::ui_bridge::open_tabs_sync(self);
+            self.store().edit(|state| {
+                let mut next = state.clone();
+                state::closed::forget_engine_pages(&mut next, engine, removed, &syncs)
+                    .then_some((next, ()))
+            });
             self.store().flush_soon();
         }
     }
@@ -147,6 +152,47 @@ impl AppCoordinator {
         let _ = applied.await;
     }
 
+    pub(crate) fn clear_unused_data(
+        &self,
+        owner: ProfileId,
+        request: ClearBrowsingData,
+    ) -> oneshot::Receiver<bool> {
+        let (answer, reply) = oneshot::channel();
+        let (Some(note), Some(engine)) = (
+            self.store().snapshot().unused_profile_data(owner.as_str()),
+            self.engine(),
+        ) else {
+            let _ = answer.send(false);
+            return reply;
+        };
+        let folder = crate::reconcile::chromium_profile_folder(&note.data);
+        let me = self.weak();
+        self.spawn(async move {
+            let Ok(id) = engine.load_profile(&folder).await else {
+                let _ = answer.send(false);
+                return;
+            };
+            let Some(app) = me.upgrade() else { return };
+            let valid = app
+                .store()
+                .snapshot()
+                .unused_profile_data(owner.as_str())
+                .as_ref()
+                == Some(&note);
+            let (done, cleared) = oneshot::channel();
+            if valid {
+                app.clear_loaded_data(owner, request, done, Some((note, id)));
+            }
+            drop(app);
+            let ok = valid && cleared.await.unwrap_or(false);
+            if let Some(app) = me.upgrade() {
+                app.release_if_unreferenced_folder(&folder, id);
+            }
+            let _ = answer.send(ok);
+        });
+        reply
+    }
+
     pub fn clear_browsing_data_for(
         &self,
         profile: ProfileId,
@@ -157,14 +203,49 @@ impl AppCoordinator {
             let _ = answer.send(false);
             return reply;
         }
-        let engine_side = (!profile.is_incognito())
-            .then(|| self.engine().zip(self.engine_profile(&profile)))
-            .flatten();
+        if profile.is_incognito() || self.engine_profile(&profile).is_some() {
+            self.clear_loaded_data(profile, request, answer, None);
+        } else {
+            let owner = self.store().snapshot().engine_profile(&profile);
+            self.when_profile_loaded(
+                &profile.clone(),
+                Box::new(move |app| {
+                    let state = app.store().snapshot();
+                    if !state.profiles.contains_key(&profile)
+                        || state.engine_profile(&profile) != owner
+                    {
+                        let _ = answer.send(false);
+                        return;
+                    }
+                    app.clear_loaded_data(profile, request, answer, None);
+                }),
+            );
+        }
+        reply
+    }
+
+    fn clear_loaded_data(
+        &self,
+        profile: ProfileId,
+        request: ClearBrowsingData,
+        answer: oneshot::Sender<bool>,
+        unused: Option<(
+            state::profiles::ProfileDataToDelete,
+            engine::EngineProfileId,
+        )>,
+    ) {
+        let (carry_profile, id) = match &unused {
+            Some((note, id)) => (note.data.clone(), Some(*id)),
+            None => (
+                self.store().snapshot().engine_profile(&profile),
+                self.engine_profile(&profile),
+            ),
+        };
+        let engine_side = self.engine().zip(id).filter(|_| !profile.is_incognito());
         if engine_side.is_none() && !profile.is_incognito() {
             let _ = answer.send(false);
-            return reply;
+            return;
         }
-        let carry_profile = self.store().snapshot().engine_profile(&profile);
         let change = self.begin_clear_in(&carry_profile);
         let holds_carries = request.site_data || request.history;
         let carries_settled =
@@ -199,7 +280,7 @@ impl AppCoordinator {
             site_data: false,
             history: false,
         });
-        let visits = self.store().snapshot().history_of(&profile).cloned();
+        let visits = self.store().snapshot().history.get(&carry_profile).cloned();
         let since = request.since.map(|ms| ms as f64);
         let me = self.weak();
         let consent = crate::counted::token();
@@ -210,6 +291,15 @@ impl AppCoordinator {
                 Some(settled) => settled.await,
                 None => true,
             };
+            if let Some((note, _)) = unused
+                && me
+                    .upgrade()
+                    .and_then(|app| app.store().snapshot().unused_profile_data(profile.as_str()))
+                    != Some(note)
+            {
+                let _ = answer.send(false);
+                return;
+            }
             if let Some(me) = me.upgrade() {
                 me.forget_download_addresses(&profile, &carry_profile, &request, None);
             }
@@ -277,8 +367,8 @@ impl AppCoordinator {
                 && !history_refused
                 && let Some(me) = me.upgrade()
             {
-                me.forget_cleared_closed_pages(&profile, &request, visits.as_deref());
-                me.forget_visits_between(&profile, request.since, request.started_at);
+                me.forget_cleared_closed_pages(&carry_profile, &request, visits.as_deref());
+                me.forget_visits_between(carry_profile, request.since, request.started_at);
                 me.store().flush_soon();
             }
             let icons_cleared = match me.upgrade().map(|me| me.clear_stored_icons()) {
@@ -299,6 +389,5 @@ impl AppCoordinator {
             }
             let _ = answer.send(complete);
         });
-        reply
     }
 }

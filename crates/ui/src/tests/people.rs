@@ -66,33 +66,34 @@ fn rename_sheet_commits_a_trimmed_name(cx: &mut TestAppContext) {
     );
 }
 
+fn live_folder(query: &str) -> LiveState {
+    let mut live = LiveState::default();
+    live.create_folder(
+        "lf".into(),
+        "default",
+        LiveFolderKind::PullRequests,
+        None,
+        0,
+    );
+    live.set_query("lf", query);
+    live
+}
+fn queries(browser: &Browser) -> Vec<String> {
+    browser
+        .host
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            HostCall::Live(LiveCommand::SetQuery { query, .. }) => Some(query),
+            _ => None,
+        })
+        .collect()
+}
+
 #[gpui::test]
 fn custom_filter_sheet_names_a_bad_term_then_sets_and_clears_the_query(cx: &mut TestAppContext) {
-    let staged = |query: &str| {
-        let mut live = LiveState::default();
-        live.create_folder(
-            "lf".into(),
-            "default",
-            LiveFolderKind::PullRequests,
-            None,
-            0,
-        );
-        live.set_query("lf", query);
-        live
-    };
-    let asked = |browser: &Browser| -> Vec<String> {
-        browser
-            .host
-            .calls()
-            .into_iter()
-            .filter_map(|call| match call {
-                HostCall::Live(LiveCommand::SetQuery { query, .. }) => Some(query),
-                _ => None,
-            })
-            .collect()
-    };
     let browser = Browser::open(cx);
-    browser.host.set_live(staged(""));
+    browser.host.set_live(live_folder(""));
     let open = Msg::People(PeopleMsg::FilterLiveFolder("lf".into()));
     send(&browser, cx, open.clone());
     let resting = browser
@@ -104,7 +105,7 @@ fn custom_filter_sheet_names_a_bad_term_then_sets_and_clears_the_query(cx: &mut 
         .bounds(cx, "filter-live-folder")
         .expect("the sheet stays open");
     assert!(explained.size.height > resting.size.height);
-    assert_eq!(asked(&browser), Vec::<String>::new());
+    assert_eq!(queries(&browser), Vec::<String>::new());
     browser.keys(cx, "cmd-a");
     browser.typed(cx, " draft:false ");
     assert_eq!(
@@ -115,12 +116,12 @@ fn custom_filter_sheet_names_a_bad_term_then_sets_and_clears_the_query(cx: &mut 
     );
     browser.keys(cx, "enter");
     assert!(!people(&browser, cx, |layer| layer.is_open()));
-    assert_eq!(asked(&browser), ["draft:false"]);
-    browser.host.set_live(staged("draft:false"));
+    assert_eq!(queries(&browser), ["draft:false"]);
+    browser.host.set_live(live_folder("draft:false"));
     send(&browser, cx, open);
     browser.keys(cx, "backspace");
     browser.keys(cx, "enter");
-    assert_eq!(asked(&browser), ["draft:false", ""]);
+    assert_eq!(queries(&browser), ["draft:false", ""]);
 }
 
 pub(super) struct SmartServices;
@@ -180,15 +181,7 @@ fn custom_filter_keeps_straight_quotes_with_smart_quotes_on(cx: &mut TestAppCont
         )
     });
     let browser = Browser::open(cx);
-    let mut live = LiveState::default();
-    live.create_folder(
-        "lf".into(),
-        "default",
-        LiveFolderKind::PullRequests,
-        None,
-        0,
-    );
-    browser.host.set_live(live);
+    browser.host.set_live(live_folder(""));
     send(
         &browser,
         cx,
@@ -196,16 +189,35 @@ fn custom_filter_keeps_straight_quotes_with_smart_quotes_on(cx: &mut TestAppCont
     );
     browser.typed(cx, "author:\"sam\"");
     browser.keys(cx, "enter");
-    let asked: Vec<String> = browser
-        .host
-        .calls()
-        .into_iter()
-        .filter_map(|call| match call {
-            HostCall::Live(LiveCommand::SetQuery { query, .. }) => Some(query),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(asked, ["author:\"sam\""]);
+    assert_eq!(queries(&browser), ["author:\"sam\""]);
+}
+
+#[gpui::test]
+fn editing_a_live_folder_leaves_the_default_profile_alone(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.host.set_live(live_folder(""));
+    let before = browser.state().profiles.clone();
+    let folder = "lf".to_owned();
+    for (action, text) in [
+        (PeopleMsg::RenameLiveFolder(folder.clone()), "Inbox"),
+        (PeopleMsg::OpenLiveIconPicker(folder.clone()), "rocket"),
+    ] {
+        send(&browser, cx, Msg::People(action));
+        assert!(people(&browser, cx, |layer| layer.renaming().is_none()
+            && layer.picking_for().is_none()));
+        browser.typed(cx, text);
+        browser.keys(cx, "enter");
+    }
+    let calls = browser.host.calls();
+    assert!(calls.contains(&HostCall::Live(LiveCommand::Rename {
+        folder: folder.clone(),
+        name: "Inbox".into()
+    })));
+    assert!(calls.contains(&HostCall::Live(LiveCommand::SetIcon {
+        folder,
+        icon: Some("🚀".into())
+    })));
+    assert_eq!(browser.state().profiles, before);
 }
 
 #[gpui::test]

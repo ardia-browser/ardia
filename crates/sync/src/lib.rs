@@ -22,6 +22,7 @@ pub mod quit;
 pub mod remote_tab;
 pub mod session_marks;
 mod setting_edits;
+mod spaces;
 pub mod store;
 pub mod summary;
 mod sync_folder;
@@ -1602,6 +1603,7 @@ impl SyncEngine {
             .unwrap_or_else(|| CycleView::new(&self.host, self.host.state()));
         let state = view.state();
         CycleContext {
+            configured: Default::default(),
             removed_profile_keys: Arc::new(links::removed_record_keys(&doc, &inner.scopes, &state)),
             removed_device_keys: Arc::new(links::removed_device_keys(&doc, &inner.scopes)),
             keys: self.keys.keys(),
@@ -1631,7 +1633,7 @@ impl SyncEngine {
         adapters: &mut [Box<dyn state::sync_engine::Adapter>],
         view: Option<&Arc<CycleView>>,
     ) -> Result<u64, TransportError> {
-        let history = scope != APP_SCOPE;
+        let history = scope.starts_with("p:");
         let quitting = self.quitting.clone();
         let hold = move || quitting.load(Ordering::Acquire);
         let Inner {
@@ -1716,7 +1718,7 @@ impl SyncEngine {
                 }
             }
             sync_scope(SyncScopeArgs {
-                scope,
+                scope: &spaces::scope(vault.revision, scope),
                 state: &mut state,
                 transport: vault,
                 adapters,
@@ -1763,7 +1765,7 @@ impl SyncEngine {
         let mut inner = self.inner.lock();
         SyncEngine::same_setup(&mut inner, setup)?;
         SyncEngine::undone_if_it_crashes(&mut inner, |inner| {
-            self.cycle_scopes_of(inner, vault, device, retiring, force_passwords)
+            self.cycle_spaces(inner, vault, device, retiring, force_passwords)
         })
     }
 
@@ -1774,6 +1776,7 @@ impl SyncEngine {
         device: &str,
         retiring: bool,
         force_passwords: bool,
+        links: spaces::LegacyLinks,
     ) -> Result<u64, TransportError> {
         let view = CycleView::captured(&self.host);
         {
@@ -1800,8 +1803,9 @@ impl SyncEngine {
         let hook = self.hooks.lock().snapshot_taken.clone();
         #[cfg(test)]
         hook.into_iter().for_each(|hook| hook());
-        let cx = self.context(inner, device, Some(&view));
-        let mut app_list = adapters::app_adapters(&cx, retiring);
+        let mut cx = self.context(inner, device, Some(&view));
+        let config_pending = self.sync_profile_config(inner, vault, &mut cx, retiring)?;
+        let mut app_list = adapters::app_with_links(&cx, retiring, links);
         self.sync_one(inner, APP_SCOPE, vault, device, &mut app_list, Some(&view))?;
         drop(app_list);
         {
@@ -1829,14 +1833,11 @@ impl SyncEngine {
                 return Err(TransportError::Failed(problem.to_string()));
             }
         }
-        let mut pending = inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
-        let links_now: Vec<(String, state::sync::ProfileLink)> = inner
-            .doc
-            .lock()
-            .profiles
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let mut pending = config_pending + inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
+        if !retiring {
+            pending += self.sync_independent_profiles(inner, vault, &cx, force_passwords)?;
+        }
+        let links_now = inner.doc.lock().profiles.clone();
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);
@@ -1866,12 +1867,13 @@ impl SyncEngine {
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
             if !retire
                 && !self.quitting.load(Ordering::Acquire)
-                && cx.type_synced("extensions", &profile)
+                && cx.types_synced("extensions")
+                && let Some(data) = cx.data_profile(&profile)
             {
                 let state = inner.scopes.get(&scope);
                 if let Some(state) = state.filter(|state| !state.waits_for_lost_files()) {
                     let visible = state.visible(adapters::extensions::EXTENSION);
-                    adapters::extensions::reconcile(&cx, &profile, &visible);
+                    adapters::extensions::reconcile(&cx, &data, &visible);
                     view.refresh();
                 }
             }
@@ -2807,15 +2809,18 @@ fn reseed_one(
             Ok(())
         };
         let mut options = ScopeOptions {
-            expired: (scope != APP_SCOPE).then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
+            expired: scope
+                .starts_with("p:")
+                .then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
             persist: Some(Box::new(persist)),
             before_durable: Some(Box::new(before_durable)),
             ..ScopeOptions::default()
         };
+        let destination = spaces::scope(spaces::seen_revision(&doc.lock()), scope);
         compact(
             &mut state,
             vault,
-            scope,
+            &destination,
             device,
             now_ms(),
             &mut options,

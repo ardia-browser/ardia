@@ -275,8 +275,6 @@
     "crates/ui/src/primitives/shapes.rs ring_spec",
     "crates/ui/src/primitives/virtual_list.rs remembered_with_prefix",
     "crates/ui/src/primitives/virtual_list.rs visible_items",
-    "crates/ui/src/profiles/layer.rs picking_for",
-    "crates/ui/src/profiles/layer.rs set_share",
     "crates/ui/src/report/mod.rs can_send",
     "crates/ui/src/settings/destination.rs other_engines",
     "crates/ui/src/settings/mod.rs flashed",

@@ -33,6 +33,7 @@ impl AppCoordinator {
         let closing = self.pages_closed_by(&action);
         let intent = match &action {
             Action::DeleteProfile { .. }
+            | Action::DeleteDataProfile(_)
             | Action::SwitchProfile { .. }
             | Action::OpenWindow { .. }
             | Action::OpenBackgroundWindow { .. }
@@ -40,7 +41,8 @@ impl AppCoordinator {
             | Action::RestoreClosed { .. }
             | Action::DeleteContainer { .. }
             | Action::OpenLastWindowOrNew
-            | Action::ShareProfileData { .. } => Intent::of(&action, self),
+            | Action::ShareProfileData { .. }
+            | Action::MoveSpace(..) => Intent::of(&action, self),
             _ => Intent::None,
         };
         match self.dispatch_to_store(action) {
@@ -288,7 +290,7 @@ impl AppCoordinator {
                 self.forget_profile_binding(profile);
                 self.delete_profile_once_saved(deleted);
             }
-            Intent::DeleteContainer(mut deleted) => {
+            Intent::DeleteData(mut deleted) => {
                 for container in &mut deleted.containers {
                     self.retire_container_tabs(std::mem::take(&mut container.tabs));
                 }
@@ -392,6 +394,7 @@ impl AppCoordinator {
         match action {
             Action::SwitchProfile { profile, .. }
             | Action::ShareProfileData { profile, .. }
+            | Action::MoveSpace(profile, _)
             | Action::OpenBackgroundWindow { profile, .. }
             | Action::OpenWindow {
                 profile: Some(profile),
@@ -462,7 +465,7 @@ enum Intent {
         webkit_store: String,
         deleted: DeletedProfile,
     },
-    DeleteContainer(DeletedProfile),
+    DeleteData(DeletedProfile),
     ShareProfileData {
         profile: ProfileId,
         previous_key: String,
@@ -493,6 +496,13 @@ impl Intent {
                     .store
                     .read(crate::password_app_pairing::shown_profiles),
             ),
+            Action::DeleteDataProfile(owner) => coordinator
+                .store
+                .snapshot()
+                .unused_profile_data(owner)
+                .map(DeletedProfile::unloaded)
+                .map(Intent::DeleteData)
+                .unwrap_or(Intent::None),
             Action::DeleteProfile { profile } => {
                 let state = coordinator.store.snapshot();
                 let Some(note) = coordinator.note_for_deleting(&state, profile) else {
@@ -517,13 +527,13 @@ impl Intent {
                 let Some(note) = state.container_to_delete(profile, container) else {
                     return Intent::None;
                 };
-                Intent::DeleteContainer(DeletedProfile {
+                Intent::DeleteData(DeletedProfile {
                     note,
                     engine: None,
                     containers: vec![coordinator.container_data(&state, profile, container)],
                 })
             }
-            Action::ShareProfileData { profile, .. } => {
+            Action::ShareProfileData { profile, .. } | Action::MoveSpace(profile, _) => {
                 let state = coordinator.store.snapshot();
                 let previous_key = state.engine_profile(profile);
                 let previous_folder = crate::reconcile::canonical_profile_folder(&state, profile);

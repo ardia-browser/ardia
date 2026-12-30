@@ -33,6 +33,7 @@ fn needs_every_page(action: &Action) -> bool {
         action,
         Action::SwitchProfile { .. }
             | Action::ShareProfileData { .. }
+            | Action::MoveSpace(..)
             | Action::MoveTabToContainer { .. }
             | Action::DeleteContainer { .. }
     )
@@ -40,13 +41,18 @@ fn needs_every_page(action: &Action) -> bool {
 
 impl AppCoordinator {
     pub(crate) fn pages_closed_by(&self, action: &Action) -> ClosingPages {
-        if let Action::ShareProfileData { profile, with } = action {
+        if let Action::ShareProfileData { profile, .. } | Action::MoveSpace(profile, _) = action {
             let state = self.store.snapshot();
-            if state.profiles.contains_key(profile)
-                && state.profiles.contains_key(with)
-                && crate::reconcile::canonical_profile_folder(&state, profile)
-                    != crate::reconcile::canonical_profile_folder(&state, with)
-            {
+            let changes = match action {
+                Action::ShareProfileData { with, .. } => {
+                    state.profiles.contains_key(with)
+                        && crate::reconcile::canonical_profile_folder(&state, profile)
+                            != crate::reconcile::canonical_profile_folder(&state, with)
+                }
+                Action::MoveSpace(_, target) => target.changes(&state, profile),
+                _ => false,
+            };
+            if changes && state.profiles.contains_key(profile) {
                 let mut unloaded: Vec<TabId> = state
                     .tabs
                     .values()
@@ -81,11 +87,12 @@ impl AppCoordinator {
                     .collect()
             })),
             Action::DeleteContainer { profile, container } => Some(self.store.read(|s| {
+                let members = s.container_members(profile, container).unwrap_or_default();
                 s.tabs
                     .values()
-                    .filter(|listed| {
-                        listed.profile_id == *profile
-                            && listed.container_id.as_ref() == Some(container)
+                    .filter(|tab| {
+                        tab.container_id.as_ref() == Some(container)
+                            && members.contains(&tab.profile_id)
                     })
                     .map(|listed| listed.id.clone())
                     .collect()

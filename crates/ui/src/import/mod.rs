@@ -1062,16 +1062,20 @@ fn monogram(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
 pub const SPACES_TITLE: &str = "Select spaces to import";
 const FIRST_SPACE_NOTE: &str = "The first space goes into your selected profile and the others become new profiles. If Personal is your only profile and you haven't changed it, it takes the first space's name, emoji and color instead.";
 
-pub fn spaces_note(name: &str, zen: bool) -> String {
-    if zen {
+fn spaces_note(browser: &ImportBrowser, spaces: bool) -> String {
+    if spaces && browser.sidebar == ImportSidebar::Arc {
+        return "Spaces with the same Arc profile share logins, history and bookmarks. The first uses your selected profile. Other Arc profiles get separate logins.".into();
+    }
+    let name = &browser.name;
+    let app = steps::APP;
+    let intro = format!("Customize which spaces to bring over to {app}. {FIRST_SPACE_NOTE}");
+    if browser.sidebar == ImportSidebar::Zen {
         format!(
-            "Customize which spaces to bring over to {}. {FIRST_SPACE_NOTE} The spaces of one {name} profile share its logins, cookies and history, and a space tied to a container gets a profile of its own with that container's Essentials.",
-            steps::APP
+            "{intro} The spaces of one {name} profile share its logins, cookies and history, and a space tied to a container gets a profile of its own with that container's Essentials."
         )
     } else {
         format!(
-            "Customize which spaces to bring over to {}. {FIRST_SPACE_NOTE} The spaces of one {name} profile share its logins, cookies, extensions and history, as in {name}.",
-            steps::APP
+            "{intro} The spaces of one {name} profile share its logins, cookies, extensions and history, as in {name}."
         )
     }
 }
@@ -1081,12 +1085,8 @@ pub fn space_subtitle(
     profile: &ImportBrowserProfile,
     space: &crate::host_data::ImportSpace,
 ) -> String {
-    let many = browser
-        .profiles
-        .iter()
-        .filter(|p| !p.spaces.is_empty())
-        .count()
-        > 1;
+    let mut sources = browser.profiles.iter().filter(|p| !p.spaces.is_empty());
+    let many = sources.nth(1).is_some();
     [
         Some(plural(space.pinned_count, "pinned tab")),
         Some(plural(space.tab_count, "tab")),
@@ -1175,7 +1175,6 @@ fn profiles_body(view: &ImportWindowView) -> gpui::AnyElement {
         return div().into_any_element();
     };
     if browser.picks_spaces() {
-        let zen = browser.sidebar == ImportSidebar::Zen;
         let mut rows: Vec<gpui::AnyElement> = browser
             .spaces()
             .into_iter()
@@ -1231,7 +1230,7 @@ fn profiles_body(view: &ImportWindowView) -> gpui::AnyElement {
                     .mb(px(space::ML))
                     .text_size(px(TypeSize::Small.points()))
                     .text_color(p.text_secondary)
-                    .child(spaces_note(&browser.name, zen)),
+                    .child(spaces_note(browser, view.state.settings.spaces_enabled)),
             )
             .child(crate::primitives::list::group(&p, rows))
             .into_any_element();

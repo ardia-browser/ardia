@@ -232,6 +232,16 @@ impl Vault {
         self.delete_local_chain()
     }
 
+    pub(crate) fn write_record(
+        &self,
+        scope: &str,
+        payload: &str,
+        id: &str,
+    ) -> Result<(), TransportError> {
+        let restore = restore_legacy_passwords(payload.as_bytes(), &self.keys);
+        self.write_with_id(scope, &restore.map_err(TransportError::Failed)?, id)
+    }
+
     pub fn write_with_id(
         &self,
         scope: &str,
@@ -509,9 +519,7 @@ impl Transport for Vault {
     fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
         let id = state::sync_engine::sync_core::new_file_id()
             .map_err(|e| TransportError::Failed(e.code().to_owned()))?;
-        let restored = restore_legacy_passwords(payload.as_bytes(), &self.keys)
-            .map_err(TransportError::Failed)?;
-        self.write_with_id(scope, &restored, &id)?;
+        self.write_record(scope, payload, &id)?;
         Ok(id)
     }
 

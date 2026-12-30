@@ -802,6 +802,25 @@ fn cancelling_a_second_removal_keeps_the_secrets_warning(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_removal_problem_stays_on_the_page_when_another_copy_remains(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    host.set_confirm_answer(true);
+    host.set_plugin_details(details());
+    click(cx, handle.into(), "plugin:demo");
+    let finish = host.hold_plugin_removal();
+    send(cx, handle, "settings:extras:remove:demo");
+    finish
+        .send(PluginRemoval {
+            removed: true,
+            reason: Some("Its approval is still there.".into()),
+            secrets: None,
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(shown(cx, handle.into(), "plugin-removal-note"));
+}
+
+#[gpui::test]
 fn removing_your_own_plugin_says_which_secrets_were_left(cx: &mut TestAppContext) {
     remove_your_own_with_a_slow_secret_store(cx, Some("The keyring refused."));
 }

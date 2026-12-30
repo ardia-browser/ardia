@@ -63,7 +63,10 @@ pub(super) fn remove_plugin(
         }
         let Ok(secrets) = this.update(cx, |view, cx| {
             view.extras.removing.retain(|removing| *removing != name);
-            if removal.removed && view.detail() == Some(&Detail::Plugin(name.clone())) {
+            let copy_remains =
+                !official && removal.reason.is_some() && view.host.plugin_detail(&name).is_some();
+            let left_the_list = removal.removed && !copy_remains;
+            if left_the_list && view.detail() == Some(&Detail::Plugin(name.clone())) {
                 view.leave_detail(cx);
             }
             match (official, removal.reason) {
@@ -75,7 +78,7 @@ pub(super) fn remove_plugin(
                 }
                 (false, Some(reason)) => {
                     let note = user_note(&mut view.extras, &name, &title);
-                    note.removed = removal.removed;
+                    note.removed = left_the_list;
                     note.reason = reason;
                 }
                 (false, None) => {}

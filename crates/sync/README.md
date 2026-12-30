@@ -154,10 +154,10 @@ with their data, and the other computers it knows.
 - **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
   deleting the sync data, and a new recovery phrase.
 - **Once.** The phone's database keeps a receipt for each Space it cleared, written in the same transaction as the clear,
-  after the writes already queued (`crates/mobile-store/src/store_spaces.rs`). A restart, another sync folder, turning sync off and on or a failed sync save
-  can't lose it. It has the deletion time each computer gave, the newest stamp seen of each `spaces:` record, and whether the
-  Space came back since. Sync works out the rest again each time. "Certain" means every condition under "When a phone acts"
-  holds and no record is missing or older than its stamp in the receipt:
+  after the writes already queued (`crates/mobile-store/src/store_spaces.rs`). A restart, another sync folder, turning
+  sync off and on or a failed sync save can't lose it. It has the deletion time each computer gave, the newest stamp seen
+  of each `spaces:` record, and whether the Space came back since. Sync works out the rest again each time. "Certain"
+  means every condition under "When a phone acts" holds and no record is missing or older than its stamp in the receipt:
 
   | Receipt | Now | The Space is | Its tabs and visits | Clear |
   | --- | --- | --- | --- | --- |

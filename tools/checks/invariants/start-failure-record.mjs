@@ -21,7 +21,9 @@ test("the app reads the very record of a failed start that the Windows launcher 
 
 test("Windows tells the person before Chromium ends the browser over graphics that can't start", () => {
   const patch = read("engine/windows/patches/chromium-win-graphics-unusable.patch");
-  assert.match(patch, /\+ {4}g_ardia_win_graphics_unusable\(\);[\s\S]*?\n {3}LOG\(FATAL\) << "GPU process isn't usable/);
+  for (const fatal of ["GPU process isn't usable", "Software Compositing: gpu_channel_host is null"]) {
+    assert.match(patch, new RegExp(`\\+ +g_ardia_win_graphics_unusable\\(\\);\\n\\+ +\\}\\n\\+#endif[^\\n]*\\n +LOG\\(FATAL\\) << "${fatal}`), fatal);
+  }
   assert.match(read("engine/windows/series-win"), /^chromium chromium-win-graphics-unusable\.patch$/m);
   assert.match(read("engine/windows/src/ardia/win/main.cc"), /g_ardia_win_graphics_unusable = &TellGraphicsUnusable;/);
 });

@@ -1325,16 +1325,18 @@ mod tests {
         }
 
         #[test]
-        fn a_moved_entry_keeps_its_permissions() {
+        fn a_moved_entry_keeps_its_permissions_but_no_write_access_for_others() {
             let machine = Machine::new();
             let first = machine.package("aaaa-ardia-1.0", "nix\n");
             machine.install(&first);
-            machine.save(&exec_of(&first.join("lib/ardia/ardia-launch")), "");
-            fs::set_permissions(machine.entry(), fs::Permissions::from_mode(0o600)).unwrap();
-            assert_eq!(machine.run(&first, "read", &[]), "Enabled");
-            assert_eq!(machine.exec(), exec_of(&machine.link()));
-            let mode = fs::metadata(machine.entry()).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
+            for (saved, moved) in [(0o600, 0o600), (0o664, 0o644), (0o777, 0o755)] {
+                machine.save(&exec_of(&first.join("lib/ardia/ardia-launch")), "");
+                fs::set_permissions(machine.entry(), fs::Permissions::from_mode(saved)).unwrap();
+                assert_eq!(machine.run(&first, "read", &[]), "Enabled");
+                assert_eq!(machine.exec(), exec_of(&machine.link()));
+                let mode = fs::metadata(machine.entry()).unwrap().permissions().mode();
+                assert_eq!(mode & 0o7777, moved, "{saved:o}");
+            }
         }
 
         #[test]

@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -204,7 +204,9 @@ pub(crate) fn write_autostart_file(
         return false;
     };
     let written = keep
-        .map_or(Ok(()), |permissions| file.set_permissions(permissions))
+        .map_or(Ok(()), |kept| {
+            file.set_permissions(Permissions::from_mode(kept.mode() & 0o755))
+        })
         .and_then(|()| file.write_all(contents.as_bytes()))
         .and_then(|()| file.sync_all());
     drop(file);

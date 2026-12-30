@@ -14,10 +14,8 @@ mod first_visible;
 
 const MAX_PUMP_ROUNDS: usize = 16;
 
-type NextWindowJob = Box<dyn FnOnce(&AppCoordinator)>;
-
 thread_local! {
-    pub(crate) static IN_NEXT_BROWSER_WINDOW: Cell<Option<NextWindowJob>> =
+    pub(crate) static IN_NEXT_BROWSER_WINDOW: Cell<Option<Job>> =
         const { Cell::new(None) };
 }
 

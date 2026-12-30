@@ -64,6 +64,7 @@ public final class WebTab: NSObject {
   let lostStep = LostStepWatch()
   var lastSwipe: ContinuousClock.Instant?
   private var movedStep = HistoryStep()
+  private var reopenedLoad: WKNavigation?
   private var historyStep: (navigation: WKNavigation, item: WKBackForwardListItem)?
   private(set) var lastCommittedURL: URL?
   public var pageURL: URL? {
@@ -271,10 +272,12 @@ public final class WebTab: NSObject {
     sendStop()
   }
 
-  func requested(_ navigation: WKNavigation?, traversalTarget: URL? = nil) {
-    guard let navigation else { return }
+  @discardableResult
+  func requested(_ navigation: WKNavigation?, traversalTarget: URL? = nil) -> WKNavigation? {
+    guard let navigation else { return nil }
     loadStart.requested(navigation, traversalTarget: traversalTarget)
     showLoading()
+    return navigation
   }
 
   private func showLoading() {
@@ -797,7 +800,7 @@ public final class WebTab: NSObject {
       tab.lostStep.progressed(to: view.estimatedProgress)
       tab.progressChanged(view.estimatedProgress)
       if view.estimatedProgress >= 1 { tab.handedOver() }
-      if tab.loadStart.stopsNewestLoad, view.isLoading, view.estimatedProgress > progressBeforeLoadStarts {
+      if tab.loadStart.stopsNewestLoad, !tab.movedStep.isReopenStopped, view.isLoading, view.estimatedProgress > progressBeforeLoadStarts {
         tab.loadStart = LoadStart()
         tab.pressStop()
       }
@@ -907,11 +910,17 @@ public final class WebTab: NSObject {
     let redirect = movedStep.redirect
     view.evaluateJavaScript("1", in: nil, in: .defaultClient) { [weak self, weak view] answer in
       guard case .success = answer, let self, let view, self.webView === view,
-        let lost = self.movedStep.redirect, lost == redirect, let url = lost.url else { return }
-      if lost.httpMethod != "GET" { self.stopLoading() }
-      self.movedStep.reopened()
+        let lost = self.movedStep.redirect, lost == redirect else { return }
+      let isStopped = self.movedStep.isStopped
+      guard lost.httpMethod == "GET", let url = lost.url else {
+        self.movedStep.ended()
+        return self.stopLoading()
+      }
       self.isProvisional = false
-      view.callAsyncJavaScript("location.replace(url)", arguments: ["url": url.absoluteString], in: nil, in: .defaultClient)
+      self.afterHistoryRepair { [weak self] in
+        self?.movedStep.reopened(url, isStopped: isStopped)
+        self?.reopenedLoad = self?.requested($0.load(URLRequest(url: url)), traversalTarget: url)
+      }
     }
   }
 
@@ -1130,6 +1139,9 @@ extension WebTab: WKNavigationDelegate {
   ) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
     guard webView === self.webView else { return (.cancel, preferences) }
     let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+    if isMainFrame, movedStep.refuses(navigationAction.request.url, isLink: navigationAction.navigationType != .other) {
+      return (.cancel, preferences)
+    }
     if isMainFrame, restoringDroppedState != nil {
       if navigationAction.navigationType == .other, let current = webView.backForwardList.currentItem, navigationAction.request.url != current.url {
         return (.cancel, preferences)
@@ -1244,7 +1256,7 @@ extension WebTab: WKNavigationDelegate {
     hasAllowedPage = false
     isProvisional = true
     approvedTraversal = nil
-    let isReopenStopped = movedStep.isReopenStopped
+    let isReopenStopped = navigation === reopenedLoad && movedStep.reopenStarted()
     movedStep.started(from: committedGeneration > 0 ? lastCommittedURL : nil)
     state.failure = nil
     refusedSite = nil
@@ -1263,7 +1275,7 @@ extension WebTab: WKNavigationDelegate {
     committedGeneration = startedGeneration
     lostStep.ended()
     isProvisional = false
-    movedStep.ended()
+    movedStep.left()
     navigationCounter &+= 1
     lastCommittedURL = webView.committedURL
     if stoppedLoad.committed() { followWebView(webView) }
@@ -1312,7 +1324,7 @@ extension WebTab: WKNavigationDelegate {
   private func failed(_ webView: WKWebView, _ error: any Error, provisional: Bool) {
     guard webView === self.webView else { return }
     let error = error as NSError
-    if !webView.isLoading { movedStep.failed() }
+    if !webView.isLoading { movedStep.left() }
     if provisional { stoppedLoad.settled() } else if stoppedLoad.finished(stillLoading: webView.isLoading) { loadingChanged(false) }
     loadEnded()
     let failingURL = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? (provisional ? nil : pageURL)

@@ -28,19 +28,46 @@ import Testing
     healthy.pageAsked()
     #expect(healthy.redirect == nil)
 
-    var replaced = step
-    replaced.ended()
-    #expect(replaced.redirect == nil)
+    step.ended()
+    #expect(step.redirect == nil)
+    let late = step.returned(to: item)
+    #expect(!late)
+  }
 
-    guard waits else { return }
+  @Test(arguments: [false, true])
+  func `a Stop holds for the reopened redirect only, which is refused once a link took over`(isStoppedBefore: Bool) throws {
+    let redirect = try #require(URL(string: "https://b.test/")), page = URL(string: "https://a.test/home")
+    var step = HistoryStep()
+    step.reopened(redirect, isStopped: isStoppedBefore)
+    if !isStoppedBefore {
+      #expect(!step.isReopenStopped)
+      step.stop()
+    }
+    let alone = step.refuses(redirect, isLink: false)
+    #expect(!alone && step.isReopenStopped)
+    var started = step
+    let startsStopped = started.reopenStarted()
+    #expect(startsStopped && !started.isReopenStopped)
+
+    let link = step.refuses(redirect, isLink: true)
+    step.started(from: page)
+    step.left()
+    #expect(!link && step.isReopenStopped)
+    let refused = step.refuses(redirect, isLink: false)
+    let again = step.refuses(redirect, isLink: false)
+    #expect(refused && !again)
+  }
+
+  @Test func `a Stop before the load is lost is kept until it is reopened, and dropped by the next load`() throws {
+    let item = try #require(URL(string: "https://a.test/item")), page = URL(string: "https://a.test/home")
+    var step = HistoryStep()
     step.stop()
-    #expect(!step.isReopenStopped)
-    step.reopened()
-    #expect(step.isReopenStopped && step.redirect == nil)
+    #expect(!step.isStopped)
+    step.allowed(URLRequest(url: item), isHistory: true)
+    step.started(from: page)
     step.stop()
-    step.failed()
-    #expect(step.isReopenStopped)
-    step.started(from: item)
-    #expect(!step.isReopenStopped)
+    #expect(step.isStopped && !step.isReopenStopped)
+    step.started(from: page)
+    #expect(!step.isStopped)
   }
 }

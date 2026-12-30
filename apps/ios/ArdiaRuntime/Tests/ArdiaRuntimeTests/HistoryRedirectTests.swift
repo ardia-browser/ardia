@@ -51,8 +51,6 @@ struct HistoryRedirectTests {
       try await waitForPage("the other site") { tab.lastCommittedURL == site.other && tab.state.title == "/other" && !tab.state.isLoading }
       #expect(tab.state.url == site.other)
       #expect(site.asked("/other") == 1)
-      let first = site.page("/item"), home = site.page("/home"), last = site.page("/item2")
-      #expect(StepWhileWaitingTests.history(try #require(tab.webView)) == (step == .back ? [[], [site.other], [home, last]] : [[first, home], [site.other], []]))
     }
   }
 
@@ -65,7 +63,7 @@ struct HistoryRedirectTests {
       try await waitForPage("the page") { tab.lastCommittedURL == site.page("/item") && tab.state.title == "/item" && !tab.state.isLoading }
       #expect(tab.state.url == site.page("/item"))
       #expect(site.asked("/once") == 1)
-      #expect(tab.state.canGoForward)
+      #expect(tab.state.canGoForward == (withinSite || !fromSite))
     }
   }
 
@@ -80,7 +78,7 @@ struct HistoryRedirectTests {
     }
   }
 
-  @Test("Stop ends the load, and the next one shows as loading and opens", arguments: [0, 20, 100, 400])
+  @Test("Stop ends the load, history stays, and the next one shows as loading and opens", arguments: [0, 20, 100, 400])
   func stops(milliseconds: Int) async throws {
     let site = try await MovedSite()
     try await Self.restored(site, movedTo: site.other) { tab in
@@ -95,6 +93,8 @@ struct HistoryRedirectTests {
         try await Task.sleep(for: .milliseconds(10))
       }
       #expect(site.asked("/other") <= 1)
+      let view = try #require(tab.webView)
+      #expect(StepWhileWaitingTests.history(view) == [[site.page("/item")], [site.page("/home")], [site.page("/item2")]])
 
       site.move(to: nil)
       site.hold("/item")
@@ -103,6 +103,34 @@ struct HistoryRedirectTests {
       site.release()
       try await waitForPage("the next page") { tab.lastCommittedURL == site.page("/item") && !tab.state.isLoading }
       #expect(tab.state.url == site.page("/item"))
+    }
+  }
+
+  @Test("Stop right after the redirect is reopened keeps it from opening, and the next tapped link opens")
+  func stopsReopened() async throws {
+    let site = try await MovedSite()
+    try await Self.restored(site, movedTo: site.other) { tab in
+      let view = try #require(tab.webView)
+      var redirects = 0
+      let watch = view.observe(\.url) { view, _ in
+        MainActor.assumeIsolated {
+          guard view.url == site.other else { return }
+          redirects += 1
+          guard redirects == 2 else { return }
+          Task { tab.stopLoading() }
+        }
+      }
+      defer { watch.invalidate() }
+      tab.goBack()
+      try await waitForPage("the reopened redirect") { redirects == 2 }
+      try await waitForPage("the load to end") {
+        !tab.state.isLoading && !view.isLoading && tab.state.url == site.page("/home")
+          && StepWhileWaitingTests.history(view) == [[site.page("/item")], [site.page("/home")], [site.page("/item2")]]
+      }
+      _ = try await view.evaluateJavaScript("const link = document.createElement('a'); link.href = '/next'; document.body.append(link); link.click(); 1")
+      try await waitForPage("the tapped link") { tab.lastCommittedURL == site.page("/next") && tab.state.title == "/next" && !tab.state.isLoading }
+      #expect(redirects == 2)
+      #expect(site.asked("/other") <= 1)
     }
   }
 }

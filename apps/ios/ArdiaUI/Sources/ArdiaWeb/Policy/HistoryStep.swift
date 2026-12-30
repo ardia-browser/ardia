@@ -5,11 +5,12 @@ nonisolated struct HistoryStep: Sendable {
   private var asksHistory = false
   private var item: URL?
   private var isWaiting = false
-  private var isReopening = false
-  private var isStopped = false
+  private var reopening: URL?
+  private var isReplaced = false
+  private(set) var isStopped = false
 
   var redirect: URLRequest? { isWaiting ? asked : nil }
-  var isReopenStopped: Bool { isReopening && isStopped }
+  var isReopenStopped: Bool { isStopped && reopening != nil }
 
   mutating func pageAsked() {
     isWaiting = false
@@ -21,20 +22,21 @@ nonisolated struct HistoryStep: Sendable {
   }
 
   mutating func started(from page: URL?) {
-    ended()
+    left()
     if asksHistory, let page, Self.site(of: page) == asked?.url.flatMap(Self.site) { item = asked?.url }
     asked = nil
   }
 
-  mutating func failed() {
+  mutating func left() {
     item = nil
     isWaiting = false
+    if reopening == nil { isStopped = false }
   }
 
   mutating func ended() {
-    failed()
-    isReopening = false
-    isStopped = false
+    reopening = nil
+    isReplaced = false
+    left()
   }
 
   mutating func returned(to url: URL) -> Bool {
@@ -43,13 +45,29 @@ nonisolated struct HistoryStep: Sendable {
     return true
   }
 
-  mutating func reopened() {
-    failed()
-    isReopening = true
+  mutating func reopened(_ url: URL, isStopped: Bool) {
+    ended()
+    reopening = url
+    self.isStopped = isStopped
   }
 
   mutating func stop() {
-    isStopped = item != nil || isReopening
+    isStopped = item != nil || reopening != nil
+  }
+
+  mutating func refuses(_ url: URL?, isLink: Bool) -> Bool {
+    guard isReopenStopped else { return false }
+    guard !isLink, url == reopening else {
+      isReplaced = true
+      return false
+    }
+    defer { if isReplaced { ended() } }
+    return isReplaced
+  }
+
+  mutating func reopenStarted() -> Bool {
+    defer { ended() }
+    return isReopenStopped
   }
 
   private static func site(of url: URL) -> String? {

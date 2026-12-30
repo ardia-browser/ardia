@@ -287,7 +287,7 @@ fn created_from(value: Option<&Value>) -> Option<Created> {
         upload_urls,
         uploaded,
         declared,
-        asked: value.get("asked").cloned().unwrap_or_default(),
+        asked: value.get("asked").map(kept_on_disk).unwrap_or_default(),
     })
 }
 

@@ -675,6 +675,27 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_digest_of_the_page_is_dropped_without_posting_the_report_again() {
+        let mut failing = Failing::new("report-page-digest");
+        attach_page(&failing, true);
+        assert_eq!(failing.send().len(), 1);
+        let mut doc: Value = serde_json::from_str(&saved_draft(&failing)).expect("json");
+        doc["pending"]["created"]["asked"]["page_address"] = json!(2_381_046_107_u32);
+        std::fs::write(
+            failing
+                .dir
+                .path()
+                .join(crate::report_draft::SAVED_DRAFT_DOC),
+            doc.to_string(),
+        )
+        .expect("saved draft");
+        failing.relaunch();
+        assert_eq!(failing.send().len(), 1, "it was posted a second time");
+        let doc: Value = serde_json::from_str(&saved_draft(&failing)).expect("json");
+        assert_eq!(doc["pending"]["created"]["asked"]["page_address"], true);
+    }
+
+    #[test]
     fn a_page_change_sends_the_report_again_until_only_a_saved_last_step_is_left() {
         let mut failing = Failing::new("report-page-changed");
         attach_page(&failing, true);

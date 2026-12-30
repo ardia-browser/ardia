@@ -387,6 +387,7 @@ source_set("ardia") {
       "//dbus",
       "//ui/aura",
       "//ui/events",
+      "//ui/linux:linux_ui",
       "//ui/ozone",
     ]
   }

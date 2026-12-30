@@ -1,0 +1,7 @@
+id: hyprland-takes-compositor-units
+valid:
+  - 'void Resize() { Send(HyprlandSize(widget_->GetWindowBoundsInScreen().size())); }'
+  - 'void Resize() { PostTask(base::BindOnce(&ResizeFromNearestCorner, socket_, HyprlandSize(widget_->GetWindowBoundsInScreen().size()))); }'
+invalid:
+  - 'void Resize() { PostTask(base::BindOnce(&ResizeFromNearestCorner, socket_, widget_->GetWindowBoundsInScreen().size())); }'
+  - 'void Resize() { const gfx::Size size = widget->GetWindowBoundsInScreen().size(); }'

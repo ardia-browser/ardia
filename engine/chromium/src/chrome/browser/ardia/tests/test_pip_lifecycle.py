@@ -48,6 +48,12 @@ class PipLifecycleTests(unittest.TestCase):
                         subprocess.run([str(binary), control, scenario], check=True, timeout=3)
 
     def test_pending_placement_cancels_on_hide_destroy_input_drag_resize_and_timeout(self):
+        self.run_placement()
+
+    def test_a_resize_keeps_the_window_size_at_every_desktop_text_scale(self):
+        self.run_placement('text-scales')
+
+    def run_placement(self, *arguments):
         compiler = shutil.which('c++')
         if not compiler:
             self.skipTest('C++ compiler unavailable')
@@ -58,6 +64,9 @@ class PipLifecycleTests(unittest.TestCase):
         prelude = r'''
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -77,8 +86,11 @@ struct Size {
  int w,h;
  int width()const{return w;}
  int height()const{return h;}
- bool operator==(const Size&)const=default;
+bool operator==(const Size&)const=default;
 };
+Size ScaleToFlooredSize(const Size& size,float scale){
+ return {static_cast<int>(std::floor(size.w*scale)),static_cast<int>(std::floor(size.h*scale))};
+}
 struct Rect {
  int l,t;
  Size s;
@@ -105,6 +117,18 @@ namespace ui {
 struct Event {};
 enum class EventType { kMousePressed, kKeyPressed, kTouchPressed, kMousewheel, kScroll };
 struct EventObserver { virtual ~EventObserver()=default; virtual void OnEvent(const Event&) {} };
+struct RuntimeProperties {bool supports_per_window_scaling=true;};
+struct OzonePlatform {
+ RuntimeProperties properties;
+ static OzonePlatform* GetInstance(){static OzonePlatform platform;return &platform;}
+ const RuntimeProperties& GetPlatformRuntimeProperties()const{return properties;}
+};
+struct DisplayConfig {float font_scale=1;};
+struct LinuxUi {
+ DisplayConfig config;
+ static LinuxUi* instance(){static LinuxUi ui;return &ui;}
+ const DisplayConfig& display_config()const{return config;}
+};
 }
 namespace base {
 int now=0;
@@ -196,7 +220,13 @@ struct Widget {
 };
 }
 namespace display {
-struct Display {gfx::Rect area;gfx::Rect work_area()const{return area;}};
+struct Display {
+ gfx::Rect area;
+ gfx::Rect work_area()const{return area;}
+ static inline float forced=0;
+ static bool HasForceDeviceScaleFactor(){return forced>0;}
+ static float GetForcedDeviceScaleFactor(){return forced;}
+};
 struct Screen {
  static Screen* Get(){static Screen s;return &s;}
  std::vector<Display> GetAllDisplays(){return {{{0,0,2560,1440}},{{2560,0,1280,720}}};}
@@ -235,7 +265,44 @@ std::optional<std::string> RequestHyprland(const std::string&,const std::string&
         checks = r'''
 void tick(){base::Timers();base::Replies();}
 void reset(){base::now=0;moves=0;fits=0;resizes.clear();bounds={1280,38,600,338};assert(base::tasks.empty());}
-int main(){
+int text_scales(){
+ struct Case {float text;float forced;bool per_window;gfx::Size given;};
+ const Case cases[]={
+  {0.90625f,0,true,{400,225}},
+  {0.90625f,0,true,{600,338}},
+  {1.0f,0,true,{600,338}},
+  {1.25f,0,true,{600,338}},
+  {1.0f,1.25f,true,{600,338}},
+  {1.25f,0,false,{600,338}},
+ };
+ int failed=0;
+ for(const Case& c:cases){
+  reset();
+  ui::LinuxUi::instance()->config.font_scale=c.text;
+  display::Display::forced=c.forced;
+  ui::OzonePlatform::GetInstance()->properties.supports_per_window_scaling=c.per_window;
+  const float scale=!c.per_window?1.0f:c.forced>0?c.forced:c.text;
+  views::Widget w;
+  new HyprlandPlacement(&w,"socket","identity",[]{++fits;});
+  w.Show(true);
+  bounds={0,0,c.given.width(),c.given.height()};
+  for(int step=0;step<16;++step){
+   const int height=std::clamp(static_cast<int>(std::ceil(bounds.height/scale)),160,691);
+   w.SetSize({static_cast<int>(std::lround(height*16/9.0)),height});
+   static_cast<HyprlandPlacement*>(w.property)->Resize();
+   base::Replies();
+   if(!resizes.empty()){bounds.width=resizes.back().width;bounds.height=resizes.back().height;}
+  }
+  if(std::abs(bounds.width-c.given.width())>2||std::abs(bounds.height-c.given.height())>1||resizes.size()>1){
+   std::printf("text scale %g: a %dx%d window became %dx%d after %zu resizes\n",static_cast<double>(scale),
+               c.given.width(),c.given.height(),bounds.width,bounds.height,resizes.size());
+   failed=1;
+  }
+ }
+ return failed;
+}
+int main(int argc,char**){
+ if(argc>1)return text_scales();
  reset();
  {
   views::Widget w;
@@ -323,7 +390,7 @@ int main(){
             cpp.write_text(prelude + observer + checks)
             subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror',
                             str(cpp), '-o', str(binary)], check=True)
-            subprocess.run([str(binary)], check=True, timeout=3)
+            subprocess.run([str(binary), *arguments], check=True, timeout=3)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,16 @@
+id: hyprland-takes-compositor-units
+language: cpp
+severity: error
+message: "[ardia pip] Chromium measures a widget in units divided by the desktop text scale, but Hyprland takes its own logical pixels, so the window grows or shrinks on every resize (#16688). Wrap the size: HyprlandSize(widget->GetWindowBoundsInScreen().size())"
+files:
+  - engine/chromium/src/chrome/browser/ardia/pip/*_linux.cc
+  - engine/chromium/src/chrome/browser/ardia/pip/*hyprland*.cc
+rule:
+  pattern: $WIDGET->GetWindowBoundsInScreen()
+  not:
+    inside:
+      stopBy: end
+      kind: call_expression
+      has:
+        field: function
+        regex: '^HyprlandSize$'

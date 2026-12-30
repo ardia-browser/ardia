@@ -32,9 +32,9 @@ use std::{
     sync::OnceLock,
 };
 
-const GRAIN_TILE: usize = 128;
-const WOVEN_GRAIN_POINTS: f64 = 64.;
-const FILM_GRAIN_POINTS: f64 = 128.;
+const GRAIN_TILE: usize = 1024;
+const WOVEN_GRAIN_POINTS: f64 = (GRAIN_TILE / 2) as f64;
+const FILM_GRAIN_POINTS: f64 = GRAIN_TILE as f64;
 const MAX_GRAIN_PIXELS: f64 = 4096.;
 const SIZABLE_LAYER: u32 = (1 << 1) | (1 << 4);
 const DARK_MATERIAL: isize = 29;
@@ -654,7 +654,7 @@ fn cached_grain_pattern(
     scale_factor: f64,
     dark: bool,
 ) -> Option<Retained<NSColor>> {
-    const CACHED_PATTERNS: usize = 16;
+    const CACHED_PATTERNS: usize = 4;
     type Patterns = Vec<((GrainTexture, u32, u64, bool), Retained<NSColor>)>;
     thread_local! {
         static PATTERNS: RefCell<Patterns> = const { RefCell::new(Vec::new()) };
@@ -1146,6 +1146,61 @@ mod tests {
         assert_eq!(host.subviews().len(), 0);
     }
 
+    unsafe fn first_stop(layer: &AnyObject) -> Vec<f64> {
+        unsafe {
+            let colors: Option<Retained<objc2_foundation::NSArray<AnyObject>>> =
+                msg_send![layer, colors];
+            let first = colors
+                .and_then(|colors| colors.firstObject())
+                .expect("a gradient stop");
+            let color: *const CGColor = Retained::as_ptr(&first).cast();
+            let color = color.as_ref().expect("a colour");
+            let count = CGColor::number_of_components(Some(color));
+            std::slice::from_raw_parts(CGColor::components(Some(color)), count).to_vec()
+        }
+    }
+
+    #[test]
+    fn every_swipe_frames_gradient_reaches_the_layer_while_the_spec_holds_still() {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(320., 180.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let mut backdrop = Backdrop::new(&host);
+        let spec = BackdropLayerSpec::default();
+        let mut last_red = f64::INFINITY;
+        for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            let leading = gpui::Rgba {
+                r: 1. - t,
+                g: 0.2,
+                b: t,
+                a: 1.,
+            };
+            let gradients = BackdropGradients {
+                base: Some(BackdropGradient::even(
+                    &[leading, gpui::rgba(0x336699ff)],
+                    [0., 0.],
+                    [320., 180.],
+                )),
+                overlay: None,
+                opacity: 1.,
+            };
+            backdrop.update(&host, Some(&spec), &gradients, 2., true, false);
+            let overlay = backdrop.overlay.as_ref().expect("a themed overlay");
+            let stop = unsafe { first_stop(&overlay.layers.gradient) };
+            let (red, blue) = (stop[0], stop[2]);
+            assert!(
+                (red - f64::from(1. - t)).abs() < 0.01 && (blue - f64::from(t)).abs() < 0.01,
+                "at {t} the gradient layer shows the frame's own first stop, got {stop:?}"
+            );
+            assert!(
+                red < last_red,
+                "at {t} the layer moved on from the last frame"
+            );
+            last_red = red;
+        }
+        backdrop.remove();
+    }
+
     #[test]
     fn fullscreen_has_a_backing_before_a_theme_is_set() {
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(320., 180.));
@@ -1553,11 +1608,11 @@ mod tests {
     #[test]
     fn default_tiles_match_the_theme_grain_byte_for_byte() {
         let theme = [
-            (GrainTexture::Grain, 0xdc94_3905_589e_af3d, 64.),
-            (GrainTexture::Sand, 0x3d97_d8ac_4a24_fdd9, 64.),
-            (GrainTexture::Denim, 0xccf9_2f28_21ea_abb6, 64.),
-            (GrainTexture::Tweed, 0xd716_9350_ff1b_fcc1, 64.),
-            (GrainTexture::Film, 0xdaff_7f3d_b39d_5c08, 128.),
+            (GrainTexture::Grain, 0x98af_7f50_a711_c349, 512.),
+            (GrainTexture::Sand, 0x0348_e098_a00a_04d5, 512.),
+            (GrainTexture::Denim, 0x12e6_4ac4_90e2_ea1c, 512.),
+            (GrainTexture::Tweed, 0xf5e1_0a00_ea43_f0f3, 512.),
+            (GrainTexture::Film, 0x6105_3acc_0689_ec5e, 1024.),
         ];
         for (texture, sum, points) in theme {
             let alpha = grain_alpha(texture, DEFAULT_GRAIN_SEED);

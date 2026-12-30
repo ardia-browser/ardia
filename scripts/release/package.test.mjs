@@ -9,6 +9,30 @@ import test from "node:test";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const hdiutilLib = join(root, "scripts", "lib", "hdiutil.sh");
 const packageScript = join(root, "scripts", "release", "package.sh");
+const dmg = join(root, "packaging", "macos", "dmg");
+
+test("the DMG renderer uses the same landscape as the website installer", () => {
+  const site = join(root, "apps", "site", "src");
+  const installer = readFileSync(join(site, "components", "Installer.astro"), "utf8");
+  const html = readFileSync(join(dmg, "background.html"), "utf8");
+  const landscape = "ink-dawn.webp";
+  assert.ok(installer.includes(`../assets/winter/${landscape}`));
+  assert.ok(html.includes(`src="${landscape}"`));
+  assert.ok(readFileSync(join(dmg, landscape)).equals(readFileSync(join(site, "assets", "winter", landscape))));
+});
+
+test("both DMG background layers fit the 660 by 384 point Finder window", { skip: process.platform !== "darwin" && "needs tiffutil" }, () => {
+  const info = spawnSync("tiffutil", ["-info", join(dmg, "background.tiff")], { encoding: "utf8" });
+  assert.equal(info.status, 0, info.stderr);
+  const layers = info.stdout.split("Directory at ").slice(1);
+  assert.equal(layers.length, 2);
+  for (const scale of [1, 2]) {
+    const layer = layers[scale - 1];
+    assert.ok(layer.includes(`Image Width: ${660 * scale} Image Length: ${384 * scale}\n`), layer);
+    assert.ok(layer.includes(`Resolution: ${72 * scale}, ${72 * scale}\n`), layer);
+    assert.ok(layer.includes("Resolution Unit: pixels/inch"), layer);
+  }
+});
 
 const FAKE_HDIUTIL = `#!/usr/bin/env bash
 verb="$1"
@@ -172,4 +196,72 @@ test("every hdiutil call in the release scripts goes through hdiutil_retry or ha
     });
   }
   assert.deepEqual(unguarded, [], "a bare hdiutil call under set -e turns a transient Resource busy (exit 16) into a silent release failure");
+});
+
+test("package.sh stages Ardia.app via APFS clone and falls back to ditto when cp -c fails", (t) => {
+  const box = lab(t);
+  const dist = join(box.dir, "dist");
+  const bin = join(box.dir, "bin");
+  mkdirSync(join(dist, "export", "Ardia.app", "Contents", "Resources"), { recursive: true });
+  writeFileSync(join(dist, "export", "Ardia.app", "Contents", "Resources", "AppIcon.icns"), "icns");
+  tool(
+    bin,
+    "cp",
+    `#!/usr/bin/env bash
+if [ "$1" = -cpR ]; then
+  echo "cp $1" >> "$STATE/calls"
+  [ "\${FAIL_CLONE:-0}" = 1 ] && exit 1
+  shift
+  exec /bin/cp -pR "$@"
+fi
+exec /bin/cp "$@"
+`,
+  );
+  tool(
+    bin,
+    "ditto",
+    `#!/usr/bin/env bash
+echo "ditto $*" >> "$STATE/calls"
+/bin/cp -R "$1" "$2"
+`,
+  );
+  const runClone = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
+    encoding: "utf8",
+    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), FAIL_CLONE: "0" }),
+  });
+  assert.equal(runClone.status, 0, runClone.stderr);
+  assert.ok(box.calls().includes("cp -cpR"));
+  assert.ok(!box.calls().some((line) => line.startsWith("ditto ")));
+
+  writeFileSync(join(box.state, "calls"), "");
+  mkdirSync(join(dist, "dmg", "Ardia.app"), { recursive: true });
+  writeFileSync(join(dist, "dmg", "Ardia.app", "stale-partial"), "partial");
+  const runRetry = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
+    encoding: "utf8",
+    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), FAIL_CLONE: "0" }),
+  });
+  assert.equal(runRetry.status, 0, runRetry.stderr);
+  assert.ok(box.calls().includes("cp -cpR"));
+  assert.ok(!existsSync(join(dist, "dmg", "Ardia.app", "Ardia.app")));
+
+  writeFileSync(join(box.state, "calls"), "");
+  const runFallback = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
+    encoding: "utf8",
+    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), FAIL_CLONE: "1" }),
+  });
+  assert.equal(runFallback.status, 0, runFallback.stderr);
+  assert.ok(box.calls().includes("cp -cpR"));
+  assert.ok(box.calls().some((line) => line.startsWith("ditto ")));
+});
+
+test("export-developer-id.sh uses APFS clone staging with ditto fallback and verify.sh overlaps deep codesign and plugin checks", () => {
+  const exporter = readFileSync(join(root, "scripts", "lib", "export-developer-id.sh"), "utf8");
+  assert.match(exporter, /cp -cpR "\$source_app" "\$app" 2>\/dev\/null \|\| \{ rm -rf "\$app"; ditto "\$source_app" "\$app"; \}/);
+  const verify = readFileSync(join(root, "scripts", "release", "verify.sh"), "utf8");
+  assert.match(verify, /codesign --verify --deep --strict "\$app" > "\$verify_work\/deep\.log" 2>&1 &/);
+  assert.match(verify, /official-plugins\.py" fixtures "\$pinned"[\s\S]*official-signatures\.sh" "\$pinned"[\s\S]*> "\$verify_work\/plugins\.log" 2>&1 &/);
+  assert.match(
+    verify,
+    /wait "\$deep_pid" \|\| deep_rc=\$\?[\s\S]*if \[ "\$deep_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/deep\.log" >&2[\s\S]*exit "\$deep_rc"[\s\S]*wait "\$plugins_pid" \|\| plugins_rc=\$\?[\s\S]*if \[ "\$plugins_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/plugins\.log" >&2[\s\S]*exit "\$plugins_rc"/,
+  );
 });

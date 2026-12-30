@@ -40,7 +40,7 @@
 use crate::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, ElementId, EntityId, GlobalElementId,
     Hitbox, HitboxId, PaintIndex, PathHash, Pixels, Point, PrepaintStateIndex, Rgba, ScaledPixels,
-    Scene, Size, TextStyle, Window,
+    Scene, Size, StyleRefinement, TextStyle, Window,
     fast::{
         dependencies::{DependencyRecording, RenderDependencies, StateVersion},
         layers::{
@@ -144,6 +144,71 @@ impl LayerRows {
         }
     }
 
+    pub(crate) fn clear_splice_frame(&mut self, splice_token: u64) {
+        if self
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.splice_token >= splice_token)
+        {
+            self.frame = None;
+        }
+    }
+
+    pub(crate) fn item_count(&self) -> Option<usize> {
+        self.item_count
+    }
+
+    pub(crate) fn set_item_count(&mut self, item_count: usize, items_changed: bool) {
+        self.item_count = Some(item_count);
+        self.items_changed = items_changed;
+    }
+
+    pub(crate) fn item_count_state(&self) -> (Option<usize>, bool) {
+        (self.item_count, self.items_changed)
+    }
+
+    pub(crate) fn visible_state(&self) -> Option<(u64, usize, usize)> {
+        self.visible
+            .as_ref()
+            .map(|(frame, range)| (*frame, range.start, range.end))
+    }
+
+    pub(crate) fn set_visible(&mut self, frame: u64, visible: Range<usize>) {
+        self.visible = Some((frame, visible));
+    }
+
+    pub(crate) fn restore_scalars(
+        &mut self,
+        rerendered: bool,
+        item_count: Option<usize>,
+        items_changed: bool,
+        visible: Option<(u64, Range<usize>)>,
+    ) {
+        self.rerendered = rerendered;
+        self.item_count = item_count;
+        self.items_changed = items_changed;
+        self.visible = visible;
+    }
+
+    pub(crate) fn restore_carried_prepaints(
+        &mut self,
+        sources: &[(usize, Range<PrepaintStateIndex>)],
+    ) {
+        for (ix, source) in sources {
+            if let Some(row) = self.rows.get_mut(ix) {
+                row.prepaint = source.clone();
+            }
+        }
+    }
+
+    pub(crate) fn restore_visible(&mut self, previous: Option<(u64, Range<usize>)>) {
+        self.visible = previous;
+    }
+
+    pub(crate) fn restore_measured(&mut self, previous: Option<Measured>) {
+        self.measured = previous;
+    }
+
     fn clear(&mut self) {
         self.rows.clear();
         self.added_since_repaint = 0;
@@ -157,6 +222,12 @@ impl LayerRows {
     /// were (see [`LayerRows::added_since_repaint`]).
     fn due_for_repaint(&self, needed: &Range<usize>) -> bool {
         self.added_since_repaint > needed.len().max(1) * REPAINT_AFTER_ADDED
+    }
+
+    pub(crate) fn rows_are_views(&self) -> bool {
+        !self.repaints_shown_rows
+            && !self.rows.is_empty()
+            && self.rows.values().all(|row| row.root_view.is_some())
     }
 
     /// The rows the layer holds.
@@ -282,6 +353,7 @@ struct Row {
     /// The views drawn in the row, which it is rendered again for when one
     /// is notified.
     views: Rc<[EntityId]>,
+    root_view: Option<RowView>,
     /// Whether the row was held, but not rendered, through a frame its
     /// list's view rendered again in (see [`LayerRows::rerendered`]): it is
     /// rendered again before it shows.
@@ -305,10 +377,10 @@ impl Row {
 
 /// A uniform list's measured item, and what it was measured with besides
 /// the item itself.
-struct Measured {
+pub(crate) struct Measured {
     size: Size<Pixels>,
     rem_size: Pixels,
-    text_style: TextStyle,
+    text_style: Rc<TextStyle>,
 }
 
 /// The rows a list renders into its layer this frame.
@@ -328,6 +400,7 @@ enum Mode {
 /// What the frame being drawn does with a list's rows.
 struct RowsFrame {
     mode: Mode,
+    splice_token: u64,
     /// For a `list`, its state, to tell its hooks from a nested list's.
     list: Option<usize>,
     /// Whether the list leaves out the rows the layer holds when it lays
@@ -345,6 +418,11 @@ struct RowsFrame {
     /// The rows the layer holds that read something that changed since
     /// they were rendered. See [`changed_rows`].
     changed: BTreeSet<usize>,
+    checked: BTreeSet<usize>,
+    kept: BTreeSet<usize>,
+    root_views: BTreeMap<usize, RowView>,
+    rendering: Option<Rendering>,
+    handing: RenderDependencies,
     /// The rows the list shows this frame.
     visible: Range<usize>,
     /// The rows the list showed last frame and no longer does, whose
@@ -399,6 +477,12 @@ struct RowsFrame {
     /// own.
     extra: Vec<(usize, AnyElement)>,
     paint: Option<PaintState>,
+}
+
+struct Rendering {
+    writes: (u64, u64),
+    updates: u64,
+    reads: Range<usize>,
 }
 
 /// A row laid out outside any row's prepaint: where in the recording of the
@@ -616,12 +700,14 @@ fn retained_rows(held: &BTreeSet<usize>, needed: &Range<usize>) -> Range<usize> 
 struct RowSort {
     /// The rows rendered again (see [`RowsFrame::stale`]).
     stale: BTreeSet<usize>,
+    checked: BTreeSet<usize>,
     /// The rows not rendered: those the layer keeps, or, painted afresh,
     /// those leaving the viewport.
     unrendered: BTreeSet<usize>,
     leaving: BTreeSet<usize>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sort_rows(
     window: &Window,
     layer: &crate::fast::layers::Layer,
@@ -630,6 +716,7 @@ fn sort_rows(
     viewport: Bounds<Pixels>,
     visible: &Range<usize>,
     changed: &BTreeSet<usize>,
+    rerendered: bool,
 ) -> RowSort {
     let rows = &layer.rows;
     // A row the layer holds without element states has none to drop.
@@ -651,6 +738,7 @@ fn sort_rows(
     match mode {
         Mode::Repaint => RowSort {
             stale: BTreeSet::new(),
+            checked: BTreeSet::new(),
             unrendered: leaving.clone(),
             leaving,
         },
@@ -659,10 +747,22 @@ fn sort_rows(
             // checked again before it shows.
             let mut stale = stale_rows(window, layer, translation, viewport);
             stale.retain(|row| visible.contains(row) && !leaving.contains(row));
+            let checked = rows
+                .rows
+                .range(visible.clone())
+                .filter(|(ix, row)| {
+                    (row.suspect || rerendered)
+                        && !row.dropped
+                        && row.root_view.is_some()
+                        && !stale.contains(ix)
+                        && !changed.contains(ix)
+                })
+                .map(|(ix, _)| *ix)
+                .collect();
             stale.extend(
                 rows.rows
                     .range(visible.clone())
-                    .filter(|(_, row)| row.dropped || row.suspect)
+                    .filter(|(_, row)| row.dropped || row.suspect || rerendered)
                     .map(|(ix, _)| *ix),
             );
             // A row whose reads changed is rendered again wherever it lies,
@@ -678,6 +778,7 @@ fn sort_rows(
                 .collect();
             RowSort {
                 stale,
+                checked,
                 unrendered,
                 leaving,
             }
@@ -817,13 +918,29 @@ pub(crate) fn measure_item(
     }
     let size = measure(window, cx);
     let rem_size = window.current_rem_size();
-    let text_style = window.text_style();
     if let Some(layer) = window.fast_layers.layers.get_mut(id) {
-        layer.rows.measured = Some(Measured {
-            size,
-            rem_size,
-            text_style,
+        let text_style = window.text_style_stack.resolve();
+        let unchanged = layer.rows.measured.as_ref().is_some_and(|existing| {
+            existing.size == size
+                && existing.rem_size == rem_size
+                && (Rc::ptr_eq(&existing.text_style, &text_style)
+                    || *existing.text_style == *text_style)
         });
+        if !unchanged {
+            let key = layer.key;
+            let previous = layer.rows.measured.replace(Measured {
+                size,
+                rem_size,
+                text_style,
+            });
+            if window.retained_state.retryable_splice {
+                reuse::record_measured_undo(
+                    &mut window.retained_state.splice_layer_undo,
+                    key,
+                    previous,
+                );
+            }
+        }
     }
     size
 }
@@ -837,9 +954,10 @@ fn kept_item_size(window: &Window, cx: &App, id: &GlobalElementId) -> Option<Siz
     let layer = window.fast_layers.layers.get(id)?;
     let record = layer.record.as_ref()?;
     let measured = layer.rows.measured.as_ref()?;
+    let text_style = crate::fast::text_style::text_style(window);
     if !layer.rows.list
         || measured.rem_size != window.current_rem_size()
-        || measured.text_style != window.text_style()
+        || (!Rc::ptr_eq(&measured.text_style, &text_style) && *measured.text_style != *text_style)
     {
         return None;
     }
@@ -889,14 +1007,16 @@ pub(crate) fn begin_uniform_list(
     }
     let viewport = window.content_mask().bounds;
     let content_size = size(padded_bounds.size.width, item_height * item_count);
-    let decision = policy::decide(window, cx, id, padded_bounds, content_size, scroll_offset);
-    let decision = input::decide(window, id, decision);
+    let decision = policy::decide(
+        window,
+        cx,
+        id,
+        padded_bounds,
+        content_size,
+        scroll_offset,
+        policy::ContainerKind::UniformList { visible },
+    );
     if decision == Decision::Bypass {
-        if !window.fast_layers.layers.is_empty()
-            && let Some(layer) = window.fast_layers.layers.get_mut(id)
-        {
-            layer.rows.visible = Some((window.fast_layers.frame, visible.clone()));
-        }
         return Rows(None);
     }
     let overscan = (viewport.size.height * paint::OVERSCAN_VIEWPORTS / item_height)
@@ -920,8 +1040,10 @@ pub(crate) fn begin_uniform_list(
     };
 
     let translation = paint::translation(window, scroll_offset);
+    let rerendered = window.fast_layers.layers[id].rows.rerendered;
     let RowSort {
         stale,
+        checked,
         unrendered,
         leaving,
     } = sort_rows(
@@ -932,6 +1054,7 @@ pub(crate) fn begin_uniform_list(
         viewport,
         visible,
         &changed,
+        rerendered,
     );
     let needed = match mode {
         Mode::Extend => grown_rows(
@@ -982,12 +1105,18 @@ pub(crate) fn begin_uniform_list(
     let order = slots.keys().copied().collect();
     let frame = RowsFrame {
         mode,
+        splice_token: window.retained_state.active_splice_token,
         list: None,
         skip_held: false,
         needed,
         retain,
         stale,
         changed,
+        checked,
+        kept: BTreeSet::new(),
+        root_views: BTreeMap::new(),
+        rendering: None,
+        handing: RenderDependencies::default(),
         visible: visible.clone(),
         leaving,
         carried,
@@ -1017,7 +1146,7 @@ pub(crate) fn begin_uniform_list(
     paint::layer_mut(window, id).rows.frame = Some(frame);
     if mode == Mode::Extend {
         keep_reads(window, cx, id);
-        carry_prepaint_rows(window, id);
+        carry_frame_prepaint_rows(window, id);
     }
     Rows(Some(plan))
 }
@@ -1059,6 +1188,7 @@ fn keep_reads(window: &mut Window, cx: &mut App, id: &GlobalElementId) {
     // What the rows read, and the views drawn in them, told apart from what
     // the list does: the rows keep it themselves.
     let start = reads_len();
+    cx.replay_dependencies(&record.handing);
     cx.entities.extend_accessed_recorded(record.views.iter());
     for row in window.fast_layers.layers[id].rows.rows.values() {
         cx.replay_dependencies(&row.dependencies);
@@ -1118,27 +1248,40 @@ fn changed_rows(window: &Window, cx: &App, id: &GlobalElementId) -> BTreeSet<usi
         return BTreeSet::new();
     };
     let source = window.fast_layers.scrolls.source(id);
-    let owner_writes = invalidate::owner_view(window)
-        .and_then(|owner| window.retained_state.render_writes.get(&owner))
-        .filter(|writes| !writes.is_empty());
+    let owner_writes = owner_render_writes(window);
     layer
         .rows
         .rows
         .iter()
-        .filter(|(_, row)| {
-            let masked;
-            let dependencies = match owner_writes {
-                Some(writes) => {
-                    masked = row.dependencies.with_own_writes(writes.start, writes.end);
-                    &masked
-                }
-                None => &row.dependencies,
-            };
-            invalidate::changed(window, cx, dependencies, source.as_ref())
-                || invalidate::views_notified(window, &row.views)
-        })
+        .filter(|(_, row)| row_changed(window, cx, row, source.as_ref(), owner_writes.as_ref()))
         .map(|(ix, _)| *ix)
         .collect()
+}
+
+fn owner_render_writes(window: &Window) -> Option<Range<u64>> {
+    invalidate::owner_view(window)
+        .and_then(|owner| window.retained_state.render_writes.get(&owner))
+        .filter(|writes| !writes.is_empty())
+        .cloned()
+}
+
+fn row_changed(
+    window: &Window,
+    cx: &App,
+    row: &Row,
+    source: Option<&invalidate::ScrollSource>,
+    owner_writes: Option<&Range<u64>>,
+) -> bool {
+    let masked;
+    let dependencies = match owner_writes {
+        Some(writes) => {
+            masked = row.dependencies.with_own_writes(writes.start, writes.end);
+            &masked
+        }
+        None => &row.dependencies,
+    };
+    invalidate::row_changed(window, cx, dependencies, source)
+        || invalidate::views_notified(window, &row.views)
 }
 
 /// Whether the view `view` is drawn in a row the layer of the list `id`
@@ -1154,42 +1297,51 @@ pub(crate) fn held_row_view(window: &Window, id: &GlobalElementId, view: EntityI
     })
 }
 
+fn carry_frame_prepaint_rows(window: &mut Window, id: &GlobalElementId) {
+    let Some(carried) = frame_mut(window, id).map(|frame| mem::take(&mut frame.carried)) else {
+        return;
+    };
+    carry_prepaint_rows(window, id, &carried);
+    if let Some(frame) = frame_mut(window, id) {
+        frame.carried = carried;
+    }
+}
+
 /// Carries into the frame being drawn the prepaint records of the rows the
 /// layer of the list `id` keeps this frame, where prepainting them would add
 /// them, their hitboxes moved by the scroll since each was painted.
-fn carry_prepaint_rows(window: &mut Window, id: &GlobalElementId) {
+fn carry_prepaint_rows(window: &mut Window, id: &GlobalElementId, carried: &[usize]) {
     let scale_factor = window.scale_factor();
     let Some(layer) = window.fast_layers.layers.get_mut(id) else {
         return;
     };
+    let layer_key = layer.key;
     let Some(frame) = layer.rows.frame.as_mut() else {
         return;
     };
-    let carried = mem::take(&mut frame.carried);
     let leaving = mem::take(&mut frame.leaving);
     let (translation, viewport) = (frame.translation, frame.viewport);
     // A tooltip shows where its element was when it was requested; a scroll
     // hides tooltips (spec §7, rule 5).
     let tooltips = layer.rows.last_translation == Some(translation);
-    if window.retained_state.retryable_splice && !carried.is_empty() {
-        let sources: Vec<_> = carried
-            .iter()
-            .filter_map(|ix| Some((*ix, layer.rows.rows.get(ix)?.prepaint.clone())))
-            .collect();
-        window.retained_state.splice_layer_undo.push((
-            id.clone(),
-            Box::new(move |layer| {
-                for (ix, source) in sources {
-                    if let Some(row) = layer.rows.rows.get_mut(&ix) {
-                        row.prepaint = source;
-                    }
-                }
-                layer.rows.frame = None;
-            }),
-        ));
-    }
     let mut rows = mem::take(&mut layer.rows.rows);
-    for ix in &carried {
+    if window.retained_state.retryable_splice && !carried.is_empty() {
+        let start = window.retained_state.splice_row_prepaints.len();
+        window.retained_state.splice_row_prepaints.extend(
+            carried
+                .iter()
+                .filter_map(|ix| Some((*ix, rows.get(ix)?.prepaint.clone()))),
+        );
+        let end = window.retained_state.splice_row_prepaints.len();
+        if start < end {
+            reuse::record_carried_rows_undo(
+                &mut window.retained_state.splice_layer_undo,
+                layer_key,
+                start..end,
+            );
+        }
+    }
+    for ix in carried {
         let Some(row) = rows.get_mut(ix) else {
             continue;
         };
@@ -1223,7 +1375,6 @@ fn carry_prepaint_rows(window: &mut Window, id: &GlobalElementId) {
     if let Some(layer) = window.fast_layers.layers.get_mut(id) {
         layer.rows.rows = rows;
         if let Some(frame) = layer.rows.frame.as_mut() {
-            frame.carried = carried;
             frame.leaving = leaving;
         }
         if let Some((_, mark)) = layer
@@ -1286,6 +1437,7 @@ fn carry_paint_rows(window: &mut Window, id: &GlobalElementId) {
 fn marker(id: &GlobalElementId, frame: &RowsFrame) -> Painting {
     Painting {
         rounded: false,
+        replayed: false,
         id: id.clone(),
         viewport: frame.viewport,
         painted_region: frame.painted_region,
@@ -1303,22 +1455,146 @@ fn marker(id: &GlobalElementId, frame: &RowsFrame) -> Painting {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct RowView {
+    view: EntityId,
+    cached_style: Option<Box<StyleRefinement>>,
+}
+
+pub(crate) trait RenderedRows {
+    fn len(&self) -> usize;
+    fn root_view(&self, ix: usize) -> Option<RowView>;
+    fn retain_rows(&mut self, keep: &mut dyn FnMut(usize) -> bool);
+}
+
 /// Renders the rows a uniform list renders this frame with `render`: those
 /// it shows, `visible`, on today's path, and the rows its layer lacks
 /// otherwise, in order.
-pub(crate) fn render_rows_into<O>(
-    rows: &Rows,
+pub(crate) fn render_rows_into<O: RenderedRows>(
+    rows: &mut Rows,
     visible: Range<usize>,
     out: &mut O,
-    mut render: impl FnMut(Range<usize>, &mut O),
+    window: &mut Window,
+    cx: &mut App,
+    mut render: impl FnMut(Range<usize>, &mut O, &mut Window, &mut App),
 ) {
-    let Some(plan) = &rows.0 else {
-        render(visible, out);
+    let Some(plan) = &mut rows.0 else {
+        render(visible, out, window, cx);
         return;
     };
+    let writes_start = crate::fast::dependencies::write_generation_now();
+    let reads_start = reads_len();
+    let first = out.len();
     for run in &plan.render {
-        render(run.clone(), out);
+        render(run.clone(), out, window, cx);
     }
+    let rendering = Rendering {
+        writes: (
+            writes_start,
+            crate::fast::dependencies::write_generation_now(),
+        ),
+        updates: cx.entities.access_log.update_generation(),
+        reads: reads_start..reads_len(),
+    };
+    if let Some(frame) = window
+        .fast_layers
+        .painting
+        .as_ref()
+        .map(|painting| painting.id.clone())
+        .and_then(|id| frame_mut(window, &id))
+    {
+        frame.rendering = Some(rendering);
+    }
+    keep_view_rows(window, cx, plan, out, first);
+}
+
+pub(crate) fn root_view(item: &AnyElement) -> Option<RowView> {
+    match item.0.fast_element_id()? {
+        ElementId::View(view) => Some(RowView {
+            view,
+            cached_style: item.0.fast_cached_style().cloned().map(Box::new),
+        }),
+        _ => None,
+    }
+}
+
+fn keep_view_rows<O: RenderedRows>(
+    window: &mut Window,
+    cx: &mut App,
+    plan: &mut RowPlan,
+    items: &mut O,
+    first: usize,
+) {
+    let Some(id) = window.fast_layers.painting.as_ref().map(|p| p.id.clone()) else {
+        return;
+    };
+    let order: Vec<usize> = plan.render.iter().flat_map(|run| run.clone()).collect();
+    if order.len() != items.len().saturating_sub(first) {
+        return;
+    }
+    let roots: Vec<Option<RowView>> = (first..items.len()).map(|ix| items.root_view(ix)).collect();
+    let Some(layer) = window.fast_layers.layers.get(&id) else {
+        return;
+    };
+    let Some(frame) = layer.rows.frame.as_ref() else {
+        return;
+    };
+    let kept: BTreeSet<usize> = if frame.checked.is_empty() {
+        BTreeSet::new()
+    } else {
+        let source = window.fast_layers.scrolls.source(&id);
+        order
+            .iter()
+            .zip(&roots)
+            .filter(|(ix, root)| {
+                frame.checked.contains(ix)
+                    && root.is_some()
+                    && layer.rows.rows.get(ix).is_some_and(|row| {
+                        row.root_view == **root
+                            && !row_changed(window, cx, row, source.as_ref(), None)
+                    })
+            })
+            .map(|(ix, _)| *ix)
+            .collect()
+    };
+    if !frame.checked.is_empty() && kept.len() == frame.checked.len() {
+        policy::note_unchanged_repaint(window, &id);
+    }
+    let Some(frame) = frame_mut(window, &id) else {
+        return;
+    };
+    frame.root_views.extend(
+        order
+            .iter()
+            .zip(roots)
+            .filter_map(|(ix, root)| Some((*ix, root?))),
+    );
+    if kept.is_empty() {
+        return;
+    }
+    items.retain_rows(&mut |ix| {
+        ix < first || order.get(ix - first).is_none_or(|row| !kept.contains(row))
+    });
+    plan.render = runs(order.iter().copied().filter(|ix| !kept.contains(ix)));
+    frame.slots.retain(|ix, _| !kept.contains(ix));
+    frame.order = frame.slots.keys().copied().collect();
+    frame.stale.retain(|ix| !kept.contains(ix));
+    frame.carried.extend(kept.iter().copied());
+    frame.carried.sort_unstable();
+    frame.kept = kept.clone();
+    let kept: Vec<usize> = kept.into_iter().collect();
+    carry_prepaint_rows(window, &id, &kept);
+}
+
+fn runs(rows: impl Iterator<Item = usize>) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for row in rows {
+        match runs.last_mut() {
+            Some(run) if run.end == row => run.end += 1,
+            _ => runs.push(row..row + 1),
+        }
+    }
+    runs
 }
 
 pub(crate) fn row_indices(rows: &Rows, visible: Range<usize>) -> RowIndices {
@@ -1666,6 +1942,11 @@ fn finish_prepaint(window: &mut Window, cx: &mut App, id: &GlobalElementId) {
             .chain(frame.row_layouts.iter().map(|layout| layout.reads.clone()))
             .collect();
         excluded.push(frame.replayed.clone());
+        let rendering_reads = frame
+            .rendering
+            .as_ref()
+            .map(|rendering| rendering.reads.clone());
+        excluded.extend(rendering_reads.clone());
         let rest = outside_spans(frame.reads_start..reads_len(), excluded);
         let owner = invalidate::owner_view(window);
         for prepaint in &mut row_reads {
@@ -1673,11 +1954,17 @@ fn finish_prepaint(window: &mut Window, cx: &mut App, id: &GlobalElementId) {
             prepaint.entities = without(entities, owner);
         }
         let rest = without(cx.entities_read_in(rest), owner);
+        let handing = match rendering_reads {
+            Some(reads) => without(cx.entities_read_in([reads]), owner),
+            None => Rc::from([]),
+        };
         let all = cx.finish_recording_dependencies(recording).all;
+        let handing = without_owner(window, all.entities_only(handing));
         let dependencies = without_owner(window, all.with_entities(rest));
         if let Some(frame) = frame_mut(window, id) {
             frame.dependencies = dependencies;
             frame.row_prepaints = row_reads;
+            frame.handing = handing;
         }
     }
 }
@@ -1890,34 +2177,47 @@ pub(crate) fn begin_list(
     invalidate::note_list_at_end(window, &version, scrolled_to_end(state));
     // A view rendering again and splicing its list moves its rows to other
     // indices: they are not only rendered again, but painted afresh.
-    let item_count = state.items.summary().count;
-    if let Some(layer) = window.fast_layers.layers.get_mut(&id) {
-        layer.rows.items_changed = layer.rows.item_count.replace(item_count) != Some(item_count);
-    }
     // A list lays out its rows itself, and is not taken for changed when a
     // row is measured for the first time: its rows are checked where they
     // are placed.
-    let decision = policy::decide(window, cx, &id, bounds, bounds.size, scroll_offset);
-    let decision = input::decide(window, &id, decision);
+    let decision = policy::decide(
+        window,
+        cx,
+        &id,
+        bounds,
+        bounds.size,
+        scroll_offset,
+        policy::ContainerKind::List {
+            item_count: state.items.summary().count,
+        },
+    );
     // Remembered as painted, for its scrolls to be told apart.
     invalidate::painted_list(window, &id, &version);
     if decision == Decision::Bypass {
         return;
     }
+    let splice_token = window.retained_state.active_splice_token;
     let layer = paint::layer_mut(window, &id);
     let mode = if decision == Decision::Composite && layer.rows.list && layer.record.is_some() {
         Mode::Extend
     } else {
         Mode::Repaint
     };
+    let skip_held = mode == Mode::Extend && !state.scroll_pending() && !layer.rows.rerendered;
     let frame = RowsFrame {
         mode,
+        splice_token,
         list: Some(version.id()),
-        skip_held: mode == Mode::Extend && !state.scroll_pending() && !layer.rows.rerendered,
+        skip_held,
         needed: 0..0,
         retain: 0..0,
         stale: BTreeSet::new(),
         changed: BTreeSet::new(),
+        checked: BTreeSet::new(),
+        kept: BTreeSet::new(),
+        root_views: BTreeMap::new(),
+        rendering: None,
+        handing: RenderDependencies::default(),
         visible: 0..0,
         leaving: BTreeSet::new(),
         carried: Vec::new(),
@@ -2356,6 +2656,7 @@ pub(crate) fn end_list(
         viewport,
         &visible,
         &changed,
+        false,
     );
     let layer = &mut window.fast_layers.layers.get_mut(&id).unwrap().rows;
     let due_for_repaint = layer.due_for_repaint(&needed);
@@ -2434,7 +2735,7 @@ pub(crate) fn end_list(
     if let Some(painting) = window.fast_layers.painting.as_mut() {
         painting.painted_region = painted_region;
     }
-    carry_prepaint_rows(window, &id);
+    carry_frame_prepaint_rows(window, &id);
 
     let mut extra = Vec::with_capacity(to_prepaint.len());
     let mut unplaced = Vec::new();
@@ -2567,7 +2868,15 @@ fn note_shown_without_layer(
         end += 1;
         cursor.next();
     }
-    layer.rows.visible = Some((frame, top.item_ix..end));
+    let previous = layer.rows.visible.replace((frame, top.item_ix..end));
+    if layer.policy.last_seen_frame() != frame && window.retained_state.retryable_splice {
+        let key = layer.key;
+        reuse::record_rows_visible_undo(
+            &mut window.retained_state.splice_layer_undo,
+            key,
+            previous,
+        );
+    }
 }
 
 /// Starts painting the rows of the `list` of `state`.
@@ -2786,6 +3095,21 @@ pub(crate) fn paint_row(
     }
 }
 
+fn handed_since(old: &RenderDependencies, now: &RenderDependencies) -> RenderDependencies {
+    RenderDependencies {
+        entities: crate::fast::dependencies::merge_sorted(&old.entities, &now.entities),
+        ..now.clone()
+    }
+}
+
+fn note_suspect(row: &mut Row, ix: usize, rerendered: bool, frame: &RowsFrame) {
+    if frame.kept.contains(&ix) {
+        row.suspect = false;
+    } else {
+        row.suspect |= rerendered;
+    }
+}
+
 fn swap_scenes(window: &mut Window, id: &GlobalElementId) {
     let Some(layer) = window.fast_layers.layers.get_mut(id) else {
         return;
@@ -2860,6 +3184,13 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                             layer.rows.overscan_primed = true;
                         }
                     }
+                    let rerendered = layer.rows.rerendered;
+                    for (ix, row) in &mut layer.rows.rows {
+                        note_suspect(row, *ix, rerendered, &frame);
+                    }
+                    if let Some(record) = layer.record.as_mut() {
+                        record.handing = handed_since(&record.handing, &frame.handing);
+                    }
                     count_extended_frame(0);
                     finish_records(window, id, &mut frame, records);
                     paint::composite_at(window, id, frame.translation);
@@ -2933,11 +3264,12 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 .filter(|span| !rows.rows.contains_key(&span.row))
                 .count();
             let mut carried = frame.carried.iter().copied().peekable();
+            let rerendered = rows.rerendered;
             rows.rows.retain(|ix, row| {
                 while carried.peek().is_some_and(|next| next < ix) {
                     carried.next();
                 }
-                row.suspect |= rows.rerendered;
+                note_suspect(row, *ix, rerendered, &frame);
                 carried.next_if_eq(ix).is_some()
             });
             count_extended_frame(for_hover);
@@ -3025,10 +3357,17 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         // What laying out, prepainting and painting the row wrote is the
         // row's own, as what a view writes as it renders is: a chart's path
         // cache in the row, written as it is drawn, does not change the row.
-        let dependencies = prepaint_writes.iter().chain([&span.writes]).fold(
-            frame.dependencies.entities_only(read),
-            |dependencies, (since, now)| dependencies.with_own_writes(*since, *now),
-        );
+        let mut dependencies = prepaint_writes
+            .iter()
+            .chain([&span.writes])
+            .chain(frame.rendering.as_ref().map(|rendering| &rendering.writes))
+            .fold(
+                frame.dependencies.entities_only(read),
+                |dependencies, (since, now)| dependencies.with_own_writes(*since, *now),
+            );
+        if let Some(rendering) = &frame.rendering {
+            dependencies.updates = dependencies.updates.max(rendering.updates);
+        }
         let views = row_views
             .get(&span.row)
             .cloned()
@@ -3055,6 +3394,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 layout_states,
                 dependencies,
                 views,
+                root_view: frame.root_views.get(&span.row).cloned(),
                 prepaint,
                 paint: span.paint,
                 suspect: false,
@@ -3138,6 +3478,10 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             .union(&paint_dependencies),
         _ => frame.dependencies.union(&paint_dependencies),
     };
+    let handing = match (&old, frame.mode) {
+        (Some(old), Mode::Extend) => handed_since(&old.handing, &frame.handing),
+        _ => frame.handing.clone(),
+    };
     let rows = &layer.rows;
     let painted_region = rows.rows.values().fold(frame.viewport, |region, row| {
         let slot = Bounds {
@@ -3170,9 +3514,11 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         hovers: Rc::from([]),
         dependencies,
         views,
+        handing,
         has_paths: false,
         overlay: Rc::from([]),
         view_layouts: Rc::default(),
+        max_view_depth: 0,
         a11y: None,
     });
     finish_records(window, id, &mut frame, records);

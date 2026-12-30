@@ -451,7 +451,7 @@ test("a source commit from before the restructure is read from the API at the ol
   assert.match(read[1], LEGACY_ROUTE);
 });
 
-test("only a missing pin file falls back: neither path, another error and a rate limit are still reported", async () => {
+test("only a missing pin file falls back: neither path, another error, an empty file and a rate limit are still reported", async () => {
   const run = async (...routes) => {
     const { impl, calls } = fakeFetch([...RELEASES, [/chromium_version\.txt/, 200, "158.0.8127.36"], ...routes]);
     const upstream = await fetchUpstream({ client: makeClient({ token: "t", fetchImpl: impl }), fetchImpl: impl, prebuiltSource: SOURCE, repo: "o/r" });
@@ -468,6 +468,12 @@ test("only a missing pin file falls back: neither path, another error and a rate
   assert.equal(broken.upstream.errors.length, 1);
   assert.match(broken.upstream.errors[0], /HTTP 500$/);
   assert.equal(contentsCalls(broken.calls).length, 1);
+  const empty = await run([PINS_ROUTE, 200, ""], legacy);
+  assert.equal(empty.upstream.prebuilt, null);
+  assert.equal(empty.upstream.errors.length, 1);
+  assert.match(empty.upstream.errors[0], /helium-chromium tag null is not a dotted numeric version$/);
+  assert.equal(contentsCalls(empty.calls).length, 1);
+  assert.match(contentsCalls(empty.calls)[0], PINS_ROUTE);
   await assert.rejects(run([PINS_ROUTE, 429, {}], legacy), RateLimited);
   await assert.rejects(run([PINS_ROUTE, 404, {}], [LEGACY_ROUTE, 429, {}]), RateLimited);
 });

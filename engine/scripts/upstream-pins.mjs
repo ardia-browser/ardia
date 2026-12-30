@@ -429,8 +429,8 @@ export function makeClient({ token, fetchImpl = globalThis.fetch }) {
     if (allowNotFound && response.status === 404) return null;
     if (isRateLimit(response.status, response.headers, text)) throw new RateLimited(`GitHub API rate limit reached on ${method} ${path}`);
     if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}`);
-    if (!text) return null;
-    return accept.endsWith(".raw") ? text : JSON.parse(text);
+    if (accept.endsWith(".raw") && response.status !== 204) return text;
+    return text ? JSON.parse(text) : null;
   }
   return { request };
 }

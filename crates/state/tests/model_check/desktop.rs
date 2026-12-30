@@ -214,3 +214,63 @@ fn refused_group_drops_preserve_the_tree_and_rows() {
         }
     }
 }
+
+#[test]
+fn undo_clear_restores_every_pane_of_a_partially_pinned_split() {
+    use state::splits::SplitSide;
+
+    for pins in 1..=2 {
+        for side in [
+            SplitSide::Left,
+            SplitSide::Right,
+            SplitSide::Top,
+            SplitSide::Bottom,
+        ] {
+            for swap in 0..3 {
+                let mut w = World::new();
+                let window = w.act(open(WindowKind::Main)).window.unwrap();
+                let tabs = [
+                    w.active(&window),
+                    w.open_tab(&window, "https://b.test"),
+                    w.open_tab(&window, "https://c.test"),
+                ];
+                for tab in &tabs[..pins] {
+                    w.set_pin(tab, Some(TabPin::TILE));
+                }
+                w.act(split(&tabs[..2]));
+                w.act(Action::DropIntoSplit {
+                    tab: tabs[2].clone(),
+                    anchor: tabs[0].clone(),
+                    side,
+                });
+                if swap != 0 {
+                    w.act(Action::SwapPanes {
+                        a: tabs[0].clone(),
+                        b: tabs[swap].clone(),
+                    });
+                }
+                let front = w.open_tab(&window, "https://front.test");
+                let view = w.state.split_of(tabs[0].as_str()).unwrap().clone();
+                let order = w.order(&window);
+                w.act(Action::ClearUnpinned {
+                    window: window.clone(),
+                });
+                check_invariants(&w.state);
+                for (i, tab) in tabs.iter().enumerate() {
+                    assert_eq!(w.state.tabs.contains_key(tab), i < pins);
+                }
+                w.act(Action::UndoClear {
+                    window: window.clone(),
+                });
+                check_invariants(&w.state);
+                assert_eq!(w.active(&window), front);
+                assert_eq!(w.order(&window), order);
+                assert_eq!(
+                    w.state.splits[&view.id], view,
+                    "{pins} pins, {side:?}, swap {swap}"
+                );
+                reload(&w.state);
+            }
+        }
+    }
+}

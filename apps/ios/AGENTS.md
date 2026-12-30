@@ -268,9 +268,12 @@ UI
   shown would cut off what it still loads. `hasAllowedPage` is there because `isLoading` is false while a link to another
   site waits to start. A stop during a redirect to another site goes through `StoppedLoad` too, or a step within the
   page would show that site's address and load for good. WebKit asks the navigation delegate `shouldGoTo` before it
-  moves the history cursor, including for a completed swipe within a page. Only stop a previously allowed or provisional
-  page there, outside history repair. The step itself can already look like a new load (#15927, #16075). WebKit can
-  still ignore a stop in the few milliseconds around its policy answer or a redirect (#16068, #16221).
+  moves the history cursor, including for a completed swipe within a page. It asks for a page's own `history.back()`
+  too, which must not stop what the person just opened, so `PastHistorySwipe` watches WebKit's edge recognizers and
+  `lastSwipe` marks the step that follows within a second. A cancelled swipe sets it too. Only stop a previously
+  allowed or provisional page there, outside history repair. The step itself can already look like a new load (#15927,
+  #16075). WebKit can still ignore a stop in the few milliseconds around its policy answer or a redirect (#16068,
+  #16221).
 - Stack puts the tab you used last on top, and bar swipes follow the same order, ignoring tab groups (`stack_order` in
   the shared core). `DeckModel` reads that order each time Tabs opens and keeps it until the next time, so picking a tab
   never reshuffles the cards on screen (#12910). Closing the current tab there makes the card under it current. Grid,

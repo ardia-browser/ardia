@@ -227,19 +227,23 @@ struct StepWhileWaitingTests {
   }
 
   enum Step: CaseIterable {
-    case button, webKit
+    case button, swipe
 
     func back(_ tab: WebTab, _ view: WKWebView) {
       switch self {
       case .button: tab.goBack()
-      case .webKit: view.goBack()
+      case .swipe:
+        tab.lastSwipe = .now
+        view.goBack()
       }
     }
 
     func forward(_ tab: WebTab, _ view: WKWebView) {
       switch self {
       case .button: tab.goForward()
-      case .webKit: view.goForward()
+      case .swipe:
+        tab.lastSwipe = .now
+        view.goForward()
       }
     }
   }
@@ -284,6 +288,27 @@ struct StepWhileWaitingTests {
       #expect(!view.isLoading)
       #expect(view.url == page)
       #expect(Self.history(view) == [[], [page], [moved]])
+    }
+  }
+
+  @Test("The page's own Back leaves the other site's load alone", arguments: [false, true], [false, true])
+  func stepByThePage(byLink: Bool, afterCancelledSwipe: Bool) async throws {
+    let server = try await SiteServer()
+    defer { server.stop() }
+    try await PageTitleCommitTests.browse(title: "") { _, tab, view, stored in
+      let page = try server.address("/titled"), moved = try server.address("/moved")
+      tab.load(page)
+      try await PageTitleCommitTests.waitUntil("the page", stored) { $0.first == page.absoluteString && !view.isLoading }
+      _ = try await view.evaluateJavaScript("history.pushState({}, '', '/moved'); 1")
+      try await PageTitleCommitTests.waitUntil("the moved address", stored) { $0.first == moved.absoluteString }
+      let other = try server.address("/unanswered", host: "localhost")
+      tab.lastSwipe = .now
+      try await Self.open(other, byLink: byLink, untilRequested: true, in: tab, server)
+      if afterCancelledSwipe { tab.lastSwipe = .now - .seconds(1) }
+      _ = try await view.evaluateJavaScript("addEventListener('popstate', () => { window.isBack = true }); history.back(); 1")
+      try await PageTitleCommitTests.waitUntil("the page's own Back", stored) { _ in await PageTitleCommitTests.answers(view, "window.isBack") }
+      #expect(view.isLoading)
+      #expect(view.url == other)
     }
   }
 }

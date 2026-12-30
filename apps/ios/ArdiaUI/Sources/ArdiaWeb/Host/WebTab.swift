@@ -62,6 +62,7 @@ public final class WebTab: NSObject {
   private var approvedTraversal: URL?
   private var historyRepair: HistoryRepair?
   let lostStep = LostStepWatch()
+  var lastSwipe: ContinuousClock.Instant?
   private var historyStep: (navigation: WKNavigation, item: WKBackForwardListItem)?
   private(set) var lastCommittedURL: URL?
   public var pageURL: URL? {
@@ -1105,6 +1106,7 @@ extension WebTab: WKNavigationDelegate {
         stepTarget = lostStep.target(at: navigationAction.request.url, in: webView.backForwardList)
       } else {
         lostStep.replaced()
+        if !isProvisional { lastSwipe = nil }
       }
     }
     if isMainFrame, let historyRepair {
@@ -1191,9 +1193,10 @@ extension WebTab: WKNavigationDelegate {
     _ webView: WKWebView, shouldGoTo item: WKBackForwardListItem, willUseInstantBack: Bool, completionHandler: @escaping (Bool) -> Void
   ) {
     guard webView === self.webView else { return completionHandler(false) }
-    if historyRepair == nil, isProvisional || hasAllowedPage {
+    if let lastSwipe, lastSwipe.duration(to: .now) < .seconds(1), historyRepair == nil, isProvisional || hasAllowedPage {
       stopUnshownPage(ifCanStep: true)
     }
+    lastSwipe = nil
     completionHandler(true)
   }
 

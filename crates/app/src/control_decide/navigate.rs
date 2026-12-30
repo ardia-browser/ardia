@@ -6,6 +6,15 @@ use super::{Gated, Opening, OpeningAsk, passing_gate};
 use crate::coordinator::AppCoordinator;
 
 fn navigated_profile<'a>(state: &'a BrowserState, tab: &'a Tab) -> &'a ProfileId {
+    let shown = state
+        .windows
+        .get(&tab.window_id)
+        .and_then(|w| w.active_tab())
+        == Some(&tab.id);
+    if shown {
+        return &tab.profile_id;
+    }
+
     state::pin_share::holder_of(state, &tab.id).map_or(&tab.profile_id, |holder| &holder.profile_id)
 }
 

@@ -6,6 +6,12 @@ use state::windows::WindowKind;
 
 #[test]
 fn a_search_typed_in_a_shared_top_app_asks_about_the_page_that_opens() {
+    for shown in [false, true] {
+        search_typed_in_a_copy(shown);
+    }
+}
+
+fn search_typed_in_a_copy(shown: bool) {
     let _scope = ControlScope::isolated();
     let f = Fixture::new("shared-top-app");
     let now = Instant::now();
@@ -41,7 +47,7 @@ fn a_search_typed_in_a_shared_top_app_asks_about_the_page_that_opens() {
     }
 
     let holder = act(Action::NewTab {
-        window,
+        window: window.clone(),
         tab: NewTab {
             url: Some("https://app.example/".into()),
             ..NewTab::default()
@@ -67,6 +73,13 @@ fn a_search_typed_in_a_shared_top_app_asks_about_the_page_that_opens() {
         .expect("a copy in Work")
         .id
         .clone();
+
+    if shown {
+        act(Action::ActivateTab { tab: copy.clone() });
+    }
+    let state = f.app.store().snapshot();
+    let active = state.windows[&window].active_tab();
+    assert_eq!(active == Some(&copy), shown);
     assert_eq!(holder_of(&state, &copy).map(|t| &t.id), Some(&holder));
 
     f.settings(SettingsPatch::new().set(
@@ -87,8 +100,11 @@ fn a_search_typed_in_a_shared_top_app_asks_about_the_page_that_opens() {
     f.wait_for(Duration::from_secs(3), |_| !f.decides().is_empty());
 
     let decides = f.decides();
-    assert_eq!(decides.len(), 1, "{decides:?}");
-    assert_eq!(decides[0]["data"]["url"], "https://ask.test/find");
+    assert_eq!(decides.len(), 1, "shown={shown}: {decides:?}");
+    assert_eq!(
+        decides[0]["data"]["url"], "https://ask.test/find",
+        "shown={shown}"
+    );
 
     crate::control_decide::answer(
         f.connection,
@@ -100,7 +116,8 @@ fn a_search_typed_in_a_shared_top_app_asks_about_the_page_that_opens() {
     let tab = f.app.store().snapshot().tabs[&holder].clone();
     assert_eq!(
         tab.live.navigation.clone().unwrap_or(tab.url.clone()),
-        "https://ask.test/find?q=rust%20book"
+        "https://ask.test/find?q=rust%20book",
+        "shown={shown}"
     );
     assert_eq!(f.decides().len(), 1);
 }

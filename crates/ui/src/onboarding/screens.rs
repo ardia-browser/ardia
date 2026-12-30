@@ -1133,7 +1133,7 @@ impl OnboardingWindowView {
         };
         let flow = &self.flow;
         let s = |key: &str| flow.resolve_str(key, &fcx);
-        let (mut patch, picked): (Map<String, Value>, Vec<String>) = match id {
+        let (patch, picked): (Map<String, Value>, Vec<String>) = match id {
             QuestionId::Source => {
                 let Some(source) = flow.source else {
                     return;
@@ -1394,12 +1394,7 @@ impl OnboardingWindowView {
                 return;
             }
         };
-
-        let profile = self.profile();
-        if self.state.controlling_search_extension(&profile).is_some() {
-            patch.remove("searchEngine");
-        }
-        self.confirm(id, patch, picked, window, cx);
+        self.confirm(id, self.savable(patch), picked, window, cx);
     }
 
     pub(crate) fn actions(

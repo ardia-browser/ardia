@@ -1,3 +1,4 @@
+use serde_json::{Map, Value};
 use state::BrowserState;
 use state::omnibox::engines::SearchEngine;
 
@@ -27,5 +28,12 @@ impl OnboardingWindowView {
         self.state
             .controlling_search_extension(&self.profile())
             .is_some()
+    }
+
+    pub(super) fn savable(&self, mut patch: Map<String, Value>) -> Map<String, Value> {
+        if self.extension_controls_search() {
+            patch.remove("searchEngine");
+        }
+        patch
     }
 }

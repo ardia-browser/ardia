@@ -12,7 +12,7 @@ time alone, before moving a job to GitHub.
 Still on GitHub on purpose: every vouch gate and the manual merge check (untrusted code starts no paid job, and the landing
 rules pin their machine), `checks.yml`'s repository tests (`signed-carryover.test.mjs` starts a script that changes
 keychains and refuses any machine but GitHub's, and `crash-report-test.test.mjs` needs a network namespace with only
-loopback, which Blacksmith doesn't give), signing and notarizing, native Windows Arm64 verification, and the release and packaging jobs in
+loopback, which Blacksmith doesn't give; `root-tests` sets `ARDIA_REQUIRE_CRASH_FIXTURES=1`, so a missing one fails), signing and notarizing, native Windows Arm64 verification, and the release and packaging jobs in
 `release.yml`, `linux.yml` and `windows.yml`.
 
 GitHub's five Macs are left to these jobs:

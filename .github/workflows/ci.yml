@@ -146,6 +146,7 @@ jobs:
           echo "$RUNNER_TEMP/ast/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Root script tests
         env:
+          ARDIA_REQUIRE_CRASH_FIXTURES: "1"
           FULL_CI: "true"
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}

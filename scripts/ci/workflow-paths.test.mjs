@@ -84,7 +84,7 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
 
   assert.equal(root.if, "needs.gate.outputs.run == 'true'");
   assert.deepEqual(root.strategy.matrix.shard, chooseShards({ full: true }));
-  assert.deepEqual(step(root, "select-root-tests.mjs --run").env, { FULL_CI: "true", SHARD: "${{ matrix.shard }}", SHARDS: "${{ strategy.job-total }}" });
+  assert.deepEqual(step(root, "select-root-tests.mjs --run").env, { ARDIA_REQUIRE_CRASH_FIXTURES: "1", FULL_CI: "true", SHARD: "${{ matrix.shard }}", SHARDS: "${{ strategy.job-total }}" });
   const install = action.runs.steps.find(({ name }) => name === "Install dependencies").run;
   assert.equal(step(root, "pnpm install").run.trim(), install.trim());
 
@@ -123,6 +123,20 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
     assert.equal(save.uses, "./.github/actions/rust-cache-save");
     assert.equal(save.if, "github.event_name == 'push'");
   }
+});
+
+test("root tests require the crash-report fixtures on GitHub Ubuntu", () => {
+  const job = ci.jobs["root-tests"];
+  assert.equal(job["runs-on"], "ubuntu-24.04");
+  const step = job.steps.find((step) => step.run === "node scripts/ci/select-root-tests.mjs --run");
+  assert.equal(step.env.ARDIA_REQUIRE_CRASH_FIXTURES, "1");
+  const file = "scripts/build/linux/crash-report-test.test.mjs";
+  const result = spawnSync(process.execPath, ["--test", "--test-name-pattern=with a made-up app", file], {
+    env: { ...step.env, PATH: "" },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /loopback-only network namespace/);
 });
 
 test("Linux and Windows build versioned release hosts and consume the prepared blocker", () => {
@@ -308,30 +322,24 @@ test("each Windows build saves its own Cargo cache without compressing it twice"
   assert.ok(tests.run.includes("mv target/windows-incremental target/debug/incremental"));
 });
 
-test("macOS CI warms a separate Cargo cache on main after both AppKit checks pass", () => {
-  const { build, test: { steps } } = workflows["_os-macos"].jobs;
+test("the daily AppKit check saves its own Cargo cache after both tests pass", () => {
+  const { build } = workflows["_os-macos"].jobs;
   const rustEnv = (step) => step.uses === "./.github/actions/rust-env";
+  const daily = workflows.maintenance.jobs["warm-appkit-cache"];
+  assert.ok(daily, "main runs both AppKit tests every day, even when no keyboard file changes");
+  assert.equal(daily["runs-on"], "macos-26");
+  const { steps } = daily;
   const restore = steps.find(rustEnv);
   const keyboard = steps.find((step) => step.env?.ARDIA_REQUIRE_KEYBOARD === "1");
   const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
-  assert.ok(save, "the AppKit job restores a cache it never saves");
   assert.ok(steps.indexOf(restore) < steps.indexOf(keyboard) && steps.indexOf(keyboard) < steps.indexOf(save));
-  assert.equal(restore.if, "inputs.mode == 'ci' && inputs.mac_keyboard");
-  assert.equal(keyboard.if, restore.if);
   assert.match(keyboard.run, /scripts\/ci\/desktop\.sh keyboard\s+cargo test --locked -p engine --test appkit_main_thread/);
   assert.notEqual(restore.with.cache_prefix, build.steps.find(rustEnv).with.cache_prefix);
-  assert.equal(save.if, "inputs.mode == 'ci' && inputs.mac_keyboard && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(save.if, "github.ref == 'refs/heads/main' && !inputs.dry_run");
   assert.ok(restore.id);
   for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
     assert.equal(save.with[key], "${{ steps." + restore.id + ".outputs." + key + " }}");
   }
-  const daily = workflows.maintenance.jobs["warm-appkit-cache"];
-  assert.ok(daily, "daily AppKit cache warm job keeps the cache fresh when main doesn't touch keyboard files");
-  assert.equal(daily["runs-on"], "macos-26");
-  const dailyRestore = daily.steps.find(rustEnv);
-  const dailySave = daily.steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
-  assert.equal(dailyRestore.with.cache_prefix, restore.with.cache_prefix);
-  assert.equal(dailySave.if, "github.ref == 'refs/heads/main' && !inputs.dry_run");
 });
 
 test("desktop CI lints first-party crates without vendored GPUI, Linux runs the portable tests, and macOS and Windows run their native ones", () => {

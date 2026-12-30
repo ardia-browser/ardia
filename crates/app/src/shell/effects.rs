@@ -175,6 +175,7 @@ impl Shell {
                     window,
                     DownloadsQuestion::new(count, quitting),
                     false,
+                    futures::future::pending(),
                     cx,
                     move |choice: DownloadsChoice| {
                         coordinator.answer_downloads_question(request, choice.leave, choice.chosen);
@@ -188,7 +189,7 @@ impl Shell {
                 self.come_forward_to_ask(None, cx);
                 self.ask_about_quitting_with_downloads(count, attempt, cx);
             }
-            ShellEffect::DismissQuitQuestion { attempt } => Self::dismiss_quit_question(attempt),
+            ShellEffect::DismissQuitQuestion { attempt } => self.dismiss_quit_question(attempt),
             ShellEffect::WindowsRanOut => {
                 if self.quits_with_last_window && cx.windows().is_empty() {
                     self.coordinator.quit_if_no_window_is_left();

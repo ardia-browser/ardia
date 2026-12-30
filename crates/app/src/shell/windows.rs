@@ -30,5 +30,5 @@ impl ShellBackend for Shell {
     fn observe_utility(&self, _: UtilityWindowKind, _: AnyWindowHandle, _: &mut App) {}
     fn restore_minimized(_: &mut Window) {}
     fn activate_app(_: &mut App) {}
-    fn dismiss_quit_question(_: u64) {}
+    fn dismiss_quit_question(&mut self, _: u64) {}
 }

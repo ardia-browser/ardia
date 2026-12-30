@@ -1,3 +1,5 @@
+use futures::future::{Either, select};
+
 use super::{AnyWindowHandle, App, AppCoordinator, Shell, ShellBackend, WindowId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,23 +141,36 @@ impl Shell {
         window: Option<WindowId>,
         question: DownloadsQuestion,
         unanswerable: bool,
+        withdrawn: impl Future<Output = ()> + Unpin + 'static,
         cx: &mut App,
         answer: impl FnOnce(DownloadsChoice) + 'static,
     ) {
         let shown = Self::window_to_ask(&self.coordinator, window.as_ref(), cx);
         let prompt = shown.and_then(|handle| {
             handle
-                .update(cx, |_, window, cx| question.prompt(window, cx))
+                .update(cx, |_, window, cx| {
+                    let answer = question.prompt(window, cx);
+                    (handle, answer, window.active_prompt_id())
+                })
                 .ok()
         });
         let carried = crate::counted::carried();
         match prompt {
-            Some(prompt) => {
+            Some((handle, prompt, drawn)) => {
                 let asking = question.quitting.then(|| self.quit_asks_in(shown));
-                cx.spawn(async move |_| {
-                    let choice = match prompt.await {
-                        Ok(choice) => DownloadsChoice::chosen(choice == 0),
-                        Err(_) => DownloadsChoice::unchosen(false),
+                cx.spawn(async move |cx| {
+                    let choice = match select(withdrawn, prompt).await {
+                        Either::Left(_) => {
+                            if let Some(drawn) = drawn {
+                                let _ = handle
+                                    .update(cx, |_, window, cx| window.dismiss_prompt(drawn, cx));
+                            }
+                            telemetry::counts::count("quit_questions_dismissed");
+                            log::info!("the downloads question closed because its quit ended");
+                            return;
+                        }
+                        Either::Right((Ok(choice), _)) => DownloadsChoice::chosen(choice == 0),
+                        Either::Right((Err(_), _)) => DownloadsChoice::unchosen(false),
                     };
                     drop(asking);
                     let _counting = carried.enter();

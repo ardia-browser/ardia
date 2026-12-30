@@ -1590,6 +1590,7 @@ fn quitting_asks_in_the_window_whose_page_has_the_keyboard(cx: &mut gpui::TestAp
             None,
             DownloadsQuestion::new(1, true),
             true,
+            futures::future::pending(),
             cx,
             move |choice| left.set(Some((choice.leave, choice.chosen))),
         )

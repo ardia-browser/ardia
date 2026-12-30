@@ -1,3 +1,4 @@
+use omnibox::providers::parse_provider_reply;
 use omnibox::{
     Bangs, CustomSearchEngine, SearchEngine, SuggestOptions, Suggestion, SuggestionIndex,
     all_engines, build_suggestions, built_in_engines, engine_by_id, resolve_input,
@@ -81,6 +82,19 @@ fn a_google_address_with_a_port_says_its_words_are_utf8() {
             .expect("the engine's own bang");
         assert_eq!(bang.url, expected);
     }
+}
+
+#[test]
+fn a_google_provider_row_says_its_words_are_utf8() {
+    let rows = parse_provider_reply(
+        &serde_json::json!(["NLP", [TYPED]]),
+        Some("https://www.google.com/search?q={query}"),
+    );
+    let urls: Vec<&str> = rows.iter().map(|row| row.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        [format!("https://www.google.com/search?q={SENT}&ie=UTF-8")]
+    );
 }
 
 #[test]

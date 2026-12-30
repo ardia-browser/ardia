@@ -177,6 +177,36 @@ impl Phone {
 }
 
 #[test]
+fn failed_folder_changes_keep_the_original_restore_deadline() {
+    let mut phone = Phone::paired();
+    phone.restart();
+    phone.send(PERSONAL, "waiting", START + 2000);
+    let mut host = phone.host(None);
+    host.fail_save = true;
+    for elapsed in [0, 30_000, 60_000, 60_001] {
+        let now = START + 3000 + elapsed;
+        {
+            let mut folder = phone.folder.borrow_mut();
+            folder.now = now;
+            folder
+                .pending
+                .insert(format!("p:{PERSONAL}"), format!("download-{elapsed}"));
+        }
+        phone.cycle(now, None).unwrap();
+        if elapsed > 60_000 {
+            assert_eq!(phone.landed("waiting"), 1);
+        } else {
+            assert_eq!(phone.landed("waiting"), 0);
+            let change = phone
+                .companion
+                .change_folder(Some("another".into()), &host, now)
+                .unwrap();
+            assert!(!change.saved);
+        }
+    }
+}
+
+#[test]
 fn a_send_written_before_a_crash_is_published_after_it_expires_without_a_second_copy() {
     let mut phone = Phone::paired();
     let sent_at = START + 2000;

@@ -24,6 +24,9 @@ use super::vault::{PlainFolders, Ubiquity, Vault};
 use super::vault_parallel::NextStep;
 use super::{SYNC_FOLDERS_UNSUPPORTED, SyncEngine, SyncPlatformPolicy, TurnOnError};
 
+#[path = "backup_restore_tests.rs"]
+mod backup_restore_tests;
+
 pub(super) struct Mac {
     pub(super) engine: Arc<SyncEngine>,
     pub(super) store: Arc<BrowserStore>,

@@ -24,6 +24,7 @@ pub use apply_records::ApplyRecords;
 pub use drops::drop_keys;
 pub use parts::{Outline, Overview, PART_BYTES};
 pub use turns::put_back;
+use waits::PULL_FIRST_WAIT;
 pub use waits::{holds_back, note_file_health, note_saved_waits, pull_settled, restore_saved};
 
 pub type Origin = (String, u64);
@@ -154,6 +155,7 @@ pub struct ScopeRuntime {
     clock: waits::ClockWatch,
     record_keys: key_lists::KeyLists,
     base_keys: key_lists::KeyLists,
+    pull_first: waits::PullFirst,
 }
 
 impl std::fmt::Debug for ScopeRuntime {
@@ -260,6 +262,7 @@ impl ScopeState {
             FileKind::Bad => true,
         });
         state.files = files;
+        state.require_pull_first();
         Some(state)
     }
 
@@ -435,9 +438,12 @@ impl ScopeState {
             .and_then(|json| serde_json::from_str(json).ok())
     }
 
-    pub fn written_seq(&self) -> u64 {
-        self.seq
-            .saturating_sub(self.journal.as_ref().map_or(0, Vec::len) as u64)
+    pub fn require_pull_first(&mut self) {
+        self.runtime.pull_first = self.runtime.pull_first.or(waits::PullFirst::Armed);
+    }
+
+    fn needs_pull_first(&self) -> bool {
+        !matches!(self.runtime.pull_first, waits::PullFirst::Done)
     }
 
     pub(crate) fn see(&mut self, device: &str, at: Millis) {
@@ -1106,6 +1112,9 @@ fn ingest_log(
     changed: &mut IndexSet<String>,
 ) -> Option<Millis> {
     state.see(&file.device, file.at);
+    if file.device == clock.device() {
+        state.seq = state.seq.max(file.seq);
+    }
     if is_applied(state, (&file.device, file.seq)) {
         return None;
     }
@@ -1141,8 +1150,14 @@ pub fn ingest_snapshot(
         state.see(device, *at);
     }
     state.see(&file.device, file.at);
+    if let Some(&seq) = file.vv.get(clock.device()) {
+        state.seq = state.seq.max(seq);
+    }
     let mut held_below: BTreeMap<String, u64> = BTreeMap::new();
     for (key, record) in &file.records {
+        if record.o.0 == clock.device() {
+            state.seq = state.seq.max(record.o.1);
+        }
         if is_applied(state, (&record.o.0, record.o.1)) {
             continue;
         }
@@ -1583,6 +1598,7 @@ pub fn pull(
         pending,
         present,
     } = interrupted::merge_or_undo(state, clock, transport, scope, overview, options)?;
+    state.seq = state.seq.max(state.highest_applied(clock.device()));
     state.forget_found_files(&read, options);
     state.files.retain(|id, _| present.contains(id));
     state.runtime.retry_at.retain(|id, _| present.contains(id));
@@ -1994,11 +2010,22 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         .map(|prefix| state.base_writes_under(prefix))
         .collect();
     state.runtime.session_writes_at_start = Some((session_prefixes, before));
+    state.seq = state.seq.max(state.highest_applied(device));
     let mut published = 0usize;
     state.runtime.has_pulled = false;
     let mut stamps: HashMap<usize, Stamps> = HashMap::new();
+    let pull_first = state.needs_pull_first();
+    if matches!(state.runtime.pull_first, waits::PullFirst::Armed) {
+        if state.journal.as_ref().is_some_and(|j| !j.is_empty()) {
+            let queued = std::mem::take(&mut state.outbox);
+            let flushed = flush(state, transport, scope, device, now, &mut options);
+            state.outbox.extend(queued);
+            flushed?;
+        }
+        state.runtime.pull_first = waits::PullFirst::Since(through_sleep());
+    }
     for (i, adapter) in adapters.iter_mut().enumerate() {
-        if publishes_late(state, adapter.as_ref()) {
+        if pull_first || publishes_late(state, adapter.as_ref()) {
             stamps.insert(
                 i,
                 candidate_stamps(state, adapter.as_mut(), clock, moment(now())),
@@ -2008,10 +2035,17 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 publish_adapter(state, adapter.as_mut(), clock, device, None, moment(now())).len();
         }
     }
-    flush(state, transport, scope, device, now, &mut options)?;
+    if !pull_first {
+        flush(state, transport, scope, device, now, &mut options)?;
+    }
     let changed = pull(state, transport, scope, clock, now(), &options)?;
     state.runtime.has_pulled = true;
     let held = holds_back(state, waits_now(), options.damaged_give_up);
+    let pull_waits = state.pull_first_waits(
+        waits_now(),
+        through_sleep(),
+        PULL_FIRST_WAIT.min(options.damaged_give_up),
+    );
     let mut keys: IndexSet<String> = state
         .unapplied
         .iter()
@@ -2177,13 +2211,16 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         state.await_since = None;
     }
     state.follow_clock(now(), through_sleep());
-    flush(state, transport, scope, device, now, &mut options)?;
+    if !pull_waits {
+        flush(state, transport, scope, device, now, &mut options)?;
+    }
     if journal_failed {
         return Err(TransportError::Failed(
             "couldn't journal what this cycle was about to apply".to_owned(),
         ));
     }
-    let compacted = compact(state, transport, scope, device, now(), &mut options, false)?;
+    let compacted =
+        !pull_waits && compact(state, transport, scope, device, now(), &mut options, false)?;
     let snapshot_bytes = if compacted {
         newest_snapshot(&state.files, Some(device))
             .and_then(|(_, f)| f.b)

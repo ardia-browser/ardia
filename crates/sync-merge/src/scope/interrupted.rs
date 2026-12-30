@@ -16,6 +16,7 @@ struct Before {
     extra: BTreeMap<String, Vec<u64>>,
     files: IndexMap<String, FileMeta>,
     seen: BTreeMap<String, Millis>,
+    seq: u64,
     retry_at: HashMap<String, Millis>,
 }
 
@@ -44,6 +45,7 @@ impl Before {
             extra: state.extra.clone(),
             files: state.files.clone(),
             seen: state.seen.clone(),
+            seq: state.seq,
             retry_at: state.runtime.retry_at.clone(),
         }
     }
@@ -64,6 +66,7 @@ impl Before {
         state.extra = self.extra;
         state.files = self.files;
         state.seen = self.seen;
+        state.seq = self.seq;
         state.runtime.retry_at = self.retry_at;
     }
 }

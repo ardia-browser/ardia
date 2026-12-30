@@ -3,6 +3,16 @@
 Syncs a profile's pins, open tabs, settings and more through a folder that every computer of a person can see. The records and
 the merge rules are in [`sync-merge`](../sync-merge/README.md).
 
+## A computer back on saved state
+
+Sync loads its saved state at launch, after a data folder comes back from a backup, and when another writer changed it. That
+state can be older than what this computer already wrote to the folder, and a log number used twice is skipped elsewhere as
+already read (#18289). So the first sync writes the batches it had already numbered, then reads the folder before it writes
+anything new (`require_pull_first` in `sync-merge`). New edits still go out to the queue, each stamped once, but they only get a
+number after a read has seen every number this computer used. If that read finds files still downloading, writing and
+compaction wait for them, at most a minute from the first sync, or `damaged_give_up` if that's shorter. Damaged files never hold
+them back.
+
 ## A pin that arrives under an old key
 
 A pin's record is named by its key. A tab whose pin has no key of its own uses its tab id. When a computer joins, its pins take

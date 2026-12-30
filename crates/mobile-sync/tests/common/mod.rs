@@ -123,6 +123,7 @@ pub struct Entry {
 #[derive(Debug, Default)]
 pub struct Folder {
     pub scopes: IndexMap<String, IndexMap<String, Entry>>,
+    pub pending: IndexMap<String, String>,
     pub counter: u64,
     pub chain: bool,
     pub now: i64,
@@ -145,6 +146,10 @@ impl Folder {
 
     pub fn listing(&self, scope: &str, known: &[String]) -> Listing {
         let mut listing = Listing::default();
+        if let Some(id) = self.pending.get(scope) {
+            listing.present.push(id.clone());
+            listing.pending.push(id.clone());
+        }
         let Some(files) = self.scopes.get(scope) else {
             return listing;
         };

@@ -2,6 +2,7 @@ use futures::channel::oneshot;
 use state::ProfileId;
 
 use super::MockUiHost;
+use crate::host::UiHost as _;
 use crate::settings::{DeletedData, DeletedReply};
 
 impl MockUiHost {

@@ -319,8 +319,8 @@ pub(super) fn shoot_the_question_before_deleting_a_profile() {
             }
             let asked = if name == "default" { default } else { work };
             if name == "synced" {
-                shot.host.set_sync_status(ui::host::SyncStatus {
-                    profiles: vec![ui::host::SyncedProfile {
+                shot.host.set_sync_status(ui::host_data::SyncStatus {
+                    profiles: vec![ui::host_data::SyncedProfile {
                         profile_id: asked.clone(),
                         enabled: true,
                     }],

@@ -3362,8 +3362,9 @@ mod linux_host {
         focus_window(host, engine, other_app);
         assert!(window.keys_are_elsewhere());
         window.set_focused_native_view(Some(id));
-        assert!(
-            window.keys_are_elsewhere(),
+        assert_eq!(
+            focus(),
+            other_app,
             "a pending page leaves the other app alone"
         );
         window.draw(&scene_with_page(id, window.scale_factor()));
@@ -3491,11 +3492,9 @@ mod linux_host {
             || is_viewable(engine, second_page),
             "the second page to show",
         );
-        host.pump_for(Duration::from_millis(100));
-        assert_eq!(
-            engine.get_input_focus().unwrap().reply().unwrap().focus,
-            second_page,
-            "the second page gets the keys once it shows"
+        host.pump_until(
+            || engine.get_input_focus().unwrap().reply().unwrap().focus == second_page,
+            "the second page to get the keys once it shows",
         );
 
         point_at(xid);
@@ -3512,7 +3511,10 @@ mod linux_host {
             .set_input_focus(xproto::InputFocus::PARENT, second_page, x11rb::CURRENT_TIME)
             .unwrap();
         engine.sync().unwrap();
-        host.pump_for(Duration::from_millis(100));
+        host.pump_until(
+            || !focused.borrow().is_empty(),
+            "GPUI to hear the page take the keys itself",
+        );
         assert_eq!(
             *focused.borrow(),
             [second],

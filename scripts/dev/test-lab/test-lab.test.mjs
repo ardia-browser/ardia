@@ -411,6 +411,23 @@ test("win11-vm.sh ssh and status share one connection, which outlives a lockout 
   }
 });
 
+test("win11-vm.sh checks the numeric owner even when ps shortens login names", () => {
+  const dir = mkdtempSync(join(scratch, "win-owner-"));
+  writeFileSync(join(dir, "qemu.pid"), "42");
+  writeFileSync(join(dir, "ssh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(dir, "ps"), `#!/bin/bash
+case "$*" in
+  *uid=,command=*) printf ' %s' "$((EUID + OFFSET))" ;;
+  *) printf 'longuse+' ;;
+esac
+echo ' qemu-system-aarch64 -name ardia-win11 test'
+`, { mode: 0o755 });
+  for (const offset of [0, 1]) {
+    const status = run("win11-vm.sh", ["status"], { ARDIA_LAB_WIN_DIR: dir, ARDIA_LAB_WIN_VM: "ardia-win11", PATH: `${dir}:${process.env.PATH}`, OFFSET: String(offset) });
+    assert.equal(JSON.parse(status.stdout).running, offset === 0);
+  }
+});
+
 test("win11-vm.sh create refuses a missing or non-ARM64 ISO", () => {
   assert.match(run("win11-vm.sh", ["create", join(scratch, "none.iso")]).stderr, /download Windows 11 ARM64/);
   writeFileSync(join(scratch, "Win11_x64.iso"), "");

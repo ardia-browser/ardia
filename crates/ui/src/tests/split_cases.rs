@@ -406,15 +406,14 @@ fn lifted_previews_lead_like_the_row(cx: &mut TestAppContext, muted: bool, by_ed
         );
         browser.settle_rows(cx);
         let pane = chip(&browser, cx, first);
+        let button = browser.bounds(cx, speaker);
         let resting = painted_within(&browser, cx, pane, None);
         assert_eq!(
             !resting.images.is_empty(),
             favicon,
-            "the row at {width} pt paints {:?} in {pane:?}, preview {:?}, muted: {muted}, by edge: {by_edge}",
+            "the row at {width} pt paints {:?} in {pane:?}, muted: {muted}, by edge: {by_edge}",
             resting.images,
-            browser.bounds(cx, "drag-ghost-row-face"),
         );
-        let button = browser.bounds(cx, speaker);
         assert_eq!(button.is_some(), shows_speaker, "the row at {width} pt");
         if let Some(button) = button {
             speaker_glyph = resting
@@ -459,6 +458,11 @@ fn lifted_previews_lead_like_the_row(cx: &mut TestAppContext, muted: bool, by_ed
             ),
             (favicon, shows_speaker),
             "the preview at {width} pt leads like the row, muted: {muted}, by edge: {by_edge}"
+        );
+        assert_eq!(
+            preview.images.iter().map(|b| b.size).collect::<Vec<_>>(),
+            resting.images.iter().map(|b| b.size).collect::<Vec<_>>(),
+            "the preview at {width} pt draws the favicon at the row's size, muted: {muted}, by edge: {by_edge}"
         );
         browser.keys(cx, "escape");
         release(&mut visual, from);

@@ -107,7 +107,7 @@ pub(super) fn ghost_icon(
             let favicon = leads.favicon.then(|| {
                 div()
                     .flex_none()
-                    .child(render_favicon(&ghost.favicon, 16., &ghost.p))
+                    .child(render_favicon(&ghost.favicon, lead.icon, &ghost.p))
             });
             let speaker = lead.speaker.filter(|_| leads.speaker).map(|speaker| {
                 crate::sidebar::split_rules::ghost_speaker_glyph(speaker, lead.icon, ink)

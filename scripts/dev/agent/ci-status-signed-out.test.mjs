@@ -104,6 +104,7 @@ for (const [name, answer] of [
   ["behind a long debug trace", down(`${trace}gh: Bad credentials (HTTP 401)`)],
   ["written as HTTP 401:", down("gh: HTTP 401: Bad credentials (https://api.github.com/graphql)")],
   ["named only by the status line", down(`${trace}gh: the request failed`, "401 Unauthorized")],
+  ["with an incomplete status line", down("gh: Bad credentials (HTTP 401)", " ")],
   ["told only by exit code 4", { ...down("To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable."), FAKE_GH_DOWN_EXIT: "4" }],
 ]) test(`a refused sign-in ${name} still ends the poller`, (t) => {
   const { env, run } = fixture(t);
@@ -136,6 +137,14 @@ function partly(t, refuse) {
 }
 
 for (const { name, refuse, answered, unanswered } of halves) {
+  test(`when ${name}, a 401 with no quota left cannot pause the next reader's sign-in`, (t) => {
+    const { poll, status, mixed, run } = partly(t, refuse);
+    assert.equal(poll({ ...mixed, FAKE_GH_REFUSED_RESET: "99999999999" }).status, 3);
+    assert.deepEqual(status().limited, {});
+    const result = run(unanswered[0]);
+    assert.equal(result.status, 0, result.stderr);
+  });
+
   for (const args of answered) test(`when ${name}, ci-status ${args.join(" ")} still gets what was answered`, (t) => {
     const { run, mixed } = partly(t, refuse);
     const result = run(args, mixed);

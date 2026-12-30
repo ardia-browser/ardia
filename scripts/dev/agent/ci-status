@@ -128,13 +128,16 @@ def ask(*args, timeout=60):
     done = subprocess.run(["gh", "api", *args, "-i"], capture_output=True, text=True, errors="replace", timeout=timeout, env={**os.environ, "GH_DEBUG": "0"})
     text = done.stdout.replace("\r\n", "\n")
     head, _, body = text.partition("\n\n") if text.startswith("HTTP/") else ("", "", text)
+    status = re.match(r"HTTP/\S+[ \t]+([0-9]{3})\b", head)
+    signed_out = status.group(1) == "401" if status else done.returncode == 4 or any(sign in done.stderr for sign in SIGN_IN_REFUSALS)
+    message = (done.stderr or body).strip()[:300]
+    if signed_out:
+        return done.returncode, body, Refused(message, signed_out=True)
     headers = {name.strip().lower(): value.strip() for name, _, value in (line.partition(":") for line in head.split("\n"))}
     spent = headers.get("x-ratelimit-remaining") == "0" and headers.get("x-ratelimit-reset")
     resets_at = float(headers["x-ratelimit-reset"]) if spent else None
     limited = resets_at is not None or "rate limit" in done.stderr.lower()
-    signed_out = head.split()[1] == "401" if head else done.returncode == 4 or any(sign in done.stderr for sign in SIGN_IN_REFUSALS)
-    refusal = Refused((done.stderr or body).strip()[:300], resets_at, limited, signed_out)
-    return done.returncode, body, refusal
+    return done.returncode, body, Refused(message, resets_at, limited)
 
 
 def gh(*args, timeout=60):

@@ -230,7 +230,7 @@ pub struct BrowserWindowView {
     last_bar: Option<CommandBarState>,
     fresh_tab: Option<crate::window::fresh_tab::FreshTab>,
     find_tab: Option<TabId>,
-    find_memory: crate::content::find_bar::FindMemory,
+    pub(super) find_memory: crate::content::find_bar::FindMemory,
     synced: Option<(Arc<state::settings::Settings>, Arc<Vec<ProfileId>>, u64)>,
     page_full_screen: crate::window::page_full_screen::PageFullScreen,
     full_screen_counts: crate::window::page_full_screen::EntryCounts,
@@ -2200,6 +2200,9 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         self.extension_paste.cancel();
+        if let Some(target) = self.find_target() {
+            self.find_memory.cancel_selection(&target.id);
+        }
         self.ui.new_tab_bar_unasked = false;
         let by_key = text.is_none();
         let open_bar = self.panel.is_open() && !self.panel.is_hero();
@@ -2517,6 +2520,7 @@ impl BrowserWindowView {
         let Some(state) = self.state.tab(tab.as_str()).map(|t| t.live.find.clone()) else {
             return;
         };
+        self.find_memory.cancel_selection(&tab);
         match find {
             FindMsg::Open | FindMsg::OpenReplace | FindMsg::OpenWith(_) => {
                 if !state.open {
@@ -2641,6 +2645,7 @@ impl BrowserWindowView {
                 let Some((tab, state)) = self.find_state() else {
                     return;
                 };
+                self.find_memory.cancel_selection(&tab);
                 let query = input.read(cx).text().to_owned();
                 self.find_tab = Some(tab.clone());
                 if query.is_empty() {

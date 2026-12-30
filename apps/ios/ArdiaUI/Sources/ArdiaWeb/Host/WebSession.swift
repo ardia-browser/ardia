@@ -467,7 +467,7 @@ public final class WebSession {
 
   var nowPlayingTab: WebTab? {
     tabs.values.filter { !$0.isPrivate && $0.state.media?.playsSound == true }.max { $0.lastShown < $1.lastShown }
-      ?? liveTab.flatMap { $0.state.media?.hasSound == true ? $0 : nil }
+      ?? liveTab.flatMap { !$0.isPrivate && $0.state.media?.hasSound == true ? $0 : nil }
   }
 
   func openInNewTab(_ url: URL, from tab: WebTab, background: Bool) {

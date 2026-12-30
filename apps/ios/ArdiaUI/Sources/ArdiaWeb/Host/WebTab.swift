@@ -991,7 +991,7 @@ public final class WebTab: NSObject {
       guard previousRequest == nil || previousRequest == state.videoDeparture.requestID else { return }
       state.videoDeparture = .inline
       automaticPiPFrame = nil
-      session?.pictureInPictureEnded(self, stillPlaying: report.state == .playing)
+      session?.pictureInPictureEnded(self, stillPlaying: report.videoPlayingOnExit ?? (report.state == .playing))
     }
   }
 

@@ -1,4 +1,5 @@
 #if canImport(JavaScriptCore)
+import ArdiaShell
 import JavaScriptCore
 import Testing
 @testable import ArdiaWeb
@@ -169,6 +170,91 @@ import Testing
     #expect(shown.map { $0?.inPictureInPicture } == [true, true, true, true, true])
     #expect(shown.map { $0?.playsSound } == [false, true, true, false, false])
   }
+
+  @Test func `a floating video loses lock screen controls when muted and regains them with sound`() throws {
+    let shown = try shownReports("""
+      var clip = new HTMLVideoElement();
+      elements = [clip];
+      document.pictureInPictureElement = clip;
+      fire('enterpictureinpicture', clip);
+      clip.muted = true;
+      fire('volumechange', clip);
+      clip.muted = false;
+      fire('volumechange', clip);
+      clip.volume = 0;
+      fire('volumechange', clip);
+      """)
+    #expect(shown.allSatisfy { $0?.inPictureInPicture == true })
+    #expect(shown.map { $0?.playsSound } == [true, false, true, false])
+  }
+
+  @Test func `a second song ending does not take controls from the first during silent Picture in Picture`() throws {
+    let context = try run(.pause, on: """
+      var clip = new HTMLVideoElement(), song = new HTMLMediaElement(), extra = new HTMLMediaElement();
+      elements = [clip, song, extra];
+      clip.volume = 0;
+      song.currentTime = 7;
+      elements.forEach(one => one.pause = function () { this.paused = true; });
+      document.pictureInPictureElement = clip;
+      fire('enterpictureinpicture', clip);
+      fire('playing', song);
+      fire('playing', extra);
+      extra.paused = true;
+      fire('ended', extra);
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("song.paused && !clip.paused").toBool())
+    #expect(context.evaluateScript("bodies[3].pip && bodies[3].sound && bodies[3].position === 7").toBool())
+  }
+
+  @Test func `closing a paused silent video leaves music playing without returning to the tab`() throws {
+    let shown = try shownReports("""
+      var clip = new HTMLVideoElement(), song = new HTMLMediaElement();
+      elements = [clip, song];
+      clip.muted = true;
+      clip.paused = true;
+      document.pictureInPictureElement = clip;
+      fire('enterpictureinpicture', clip);
+      fire('playing', song);
+      document.pictureInPictureElement = null;
+      fire('leavepictureinpicture', clip);
+      """)
+    let music = try #require(shown.last ?? nil)
+    #expect(music.playsSound && !music.inPictureInPicture)
+    #expect(music.videoPlayingOnExit == false)
+  }
+
+  #if canImport(UIKit) && canImport(WebKit)
+  @Test func `a silent floating tab stays in use without taking the lock screen from music`() throws {
+    let session = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))
+    let song = session.tab(for: CoreTab(id: "song", url: "https://a.test", title: "", isPrivate: false, lastActiveMs: 1))
+    song.state.media = try #require(MediaReport.parse(["state": "playing"]))
+    let clip = session.tab(for: CoreTab(id: "clip", url: "https://b.test", title: "", isPrivate: false, lastActiveMs: 2))
+    let shown = try shownReports("""
+      var clip = new HTMLVideoElement();
+      elements = [clip];
+      clip.volume = 0;
+      document.pictureInPictureElement = clip;
+      fire('enterpictureinpicture', clip);
+      clip.paused = true;
+      fire('pause', clip);
+      document.pictureInPictureElement = null;
+      fire('leavepictureinpicture', clip);
+      """)
+    try #require(shown.count == 3)
+    for report in shown.prefix(2) {
+      clip.state.media = report
+      #expect(session.isFloatingVideo)
+      #expect(session.tabIDsInUse.contains(clip.id))
+      #expect(session.nowPlayingTab === song)
+    }
+    song.state.media = nil
+    #expect(session.nowPlayingTab == nil)
+    clip.state.media = shown[2]
+    #expect(!session.isFloatingVideo)
+    #expect(!session.tabIDsInUse.contains(clip.id))
+  }
+  #endif
 
   @Test func onlyTrustedVideoExitsRequestAnInlinePageEvenWhenMuted() throws {
     let context = try context()

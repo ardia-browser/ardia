@@ -21,6 +21,7 @@ nonisolated public struct MediaReport: Hashable, Sendable {
   var automaticRequestID: String?
   var supportsPictureInPicture = false
   var hasSound = true
+  var videoPlayingOnExit: Bool?
 
   var playsSound: Bool { state == .playing && hasSound }
 
@@ -67,6 +68,7 @@ nonisolated public struct MediaReport: Hashable, Sendable {
     )
     report.supportsPictureInPicture = fields["canPip"] as? Bool == true
     report.hasSound = fields["sound"] as? Bool ?? true
+    report.videoPlayingOnExit = fields["videoPlayingOnExit"] as? Bool
     report.automaticRequestID = (fields["autoPip"] as? String).flatMap { UUID(uuidString: $0)?.uuidString }
     return report
   }

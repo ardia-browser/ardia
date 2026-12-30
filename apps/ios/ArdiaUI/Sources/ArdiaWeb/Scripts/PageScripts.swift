@@ -28,7 +28,6 @@ nonisolated public enum PageScripts {
     };
     let last = 0;
     const heard = new WeakSet();
-    let lastHeard = null;
     let heardVideo = false;
     let silentFloater = null;
     const audible = (element) => !element.muted && element.volume > 0;
@@ -41,7 +40,6 @@ nonisolated public enum PageScripts {
     const report = (target, given, force) => {
       if (audible(target)) {
         heard.add(target);
-        lastHeard = target;
         if (target instanceof HTMLVideoElement) heardVideo = true;
       }
       if (!heardVideo && !silentFloater && !heard.has(target) && !floating(target)) return;
@@ -50,13 +48,17 @@ nonisolated public enum PageScripts {
       const floater = (!heardVideo && !silentFloater) || floating(target) ? null :
         Array.prototype.find.call(document.getElementsByTagName('video'), floating);
       const element = floater || target;
-      const state = floater ? (floater.paused ? 'paused' : 'playing') : given;
       const pip = floating(element);
-      const silent = !heard.has(element);
-      if (silent && !pip && element !== silentFloater) { return; }
-      silentFloater = silent && pip ? element : null;
+      const leaving = element === silentFloater && !pip;
+      if (!heard.has(element) && !pip && !leaving) { return; }
+      const other = !audible(element) && (pip || leaving) &&
+        Array.prototype.find.call(document.querySelectorAll('video, audio'), one =>
+          heard.has(one) && !one.paused && !one.ended && audible(one));
+      const source = other || element;
+      const state = other ? 'playing' : floater ? (floater.paused ? 'paused' : 'playing') : given;
+      silentFloater = pip && !heard.has(element) ? element : null;
       last = now;
-      reported = state === 'ended' || (silent && !pip) ? null : element;
+      reported = state === 'ended' || (!pip && !heard.has(source)) ? null : source;
       const request = window.__ardiaAutoPiP;
       if (request?.video === element) {
         if (pip) { request.entered = true; }
@@ -67,12 +69,13 @@ nonisolated public enum PageScripts {
         state,
         title: String((session && session.title) || document.title || '').slice(0, 300),
         artist: String((session && session.artist) || '').slice(0, 300),
-        duration: Number.isFinite(element.duration) ? element.duration : 0,
-        position: Number.isFinite(element.currentTime) ? element.currentTime : 0,
-        rate: Number.isFinite(element.playbackRate) ? element.playbackRate : 1,
-        video: element instanceof HTMLVideoElement,
+        duration: Number.isFinite(source.duration) ? source.duration : 0,
+        position: Number.isFinite(source.currentTime) ? source.currentTime : 0,
+        rate: Number.isFinite(source.playbackRate) ? source.playbackRate : 1,
+        video: source instanceof HTMLVideoElement,
         pip,
-        sound: !silent || (pip && !!lastHeard && !lastHeard.paused && audible(lastHeard)),
+        sound: pip ? audible(source) : heard.has(source),
+        videoPlayingOnExit: leaving ? given === 'playing' : null,
         canPip: !!supportsPiP(element),
         autoPip: pip && request?.video === element ? request.id : null
       });
@@ -204,7 +207,8 @@ nonisolated public enum PageScripts {
     const pool = \(command.needsVideo) ? elements.filter((one) => one instanceof HTMLVideoElement) : elements;
     const reported = window.__ardiaMediaReporter?.();
     const video = reported instanceof HTMLVideoElement && reported.isConnected !== false ? reported : null;
-    const element = \(command.needsVideo) ? (pool.find(floating) || video || pool.find((one) => !one.paused) || pool[0]) : (video || pool.find((one) => !one.paused) || pool.find(floating) || pool[0]);
+    const playing = reported && !reported.paused && reported.isConnected !== false ? reported : null;
+    const element = \(command.needsVideo) ? (pool.find(floating) || video || pool.find((one) => !one.paused) || pool[0]) : (video || playing || pool.find((one) => !one.paused) || pool.find(floating) || pool[0]);
     if (!element) { return false; }
     let accepted = true;
     const enter = () => {

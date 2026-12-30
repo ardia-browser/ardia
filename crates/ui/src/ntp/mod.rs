@@ -1,5 +1,5 @@
 pub mod extras;
-pub mod incognito_eyes;
+pub(crate) mod incognito_eyes;
 pub mod motion;
 pub mod personalize;
 pub mod power_up;

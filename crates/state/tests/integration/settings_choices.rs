@@ -55,6 +55,16 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
 }
 
 #[test]
+fn incognito_rock_mode_is_opt_in_and_syncs_between_desktops() {
+    let info = Settings::info("incognitoRockMode").expect("desktop setting");
+    assert!(info.synced && info.config_file);
+    assert!(!Settings::default().incognito_rock_mode);
+    let enabled = Settings::from_value(Some(&json!({"incognitoRockMode": true})));
+    assert!(enabled.incognito_rock_mode);
+    assert_eq!(enabled.to_value()["incognitoRockMode"], true);
+}
+
+#[test]
 fn a_thin_scroll_bar_choice_from_0246_loads_and_stays_chosen() {
     let mut w = World::new();
     w.open();

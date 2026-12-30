@@ -8,9 +8,9 @@ use state::TabId;
 use crate::scale::px;
 use crate::window::layout::Rect;
 
-pub const EYES_WIDTH: f32 = 80.0;
-pub const EYES_ABOVE_BAR: f32 = 10.0;
-pub const REST: f64 = 2.0;
+const EYES_WIDTH: f32 = 80.0;
+const EYES_ABOVE_BAR: f32 = 10.0;
+pub(crate) const REST: f64 = 2.0;
 const SMALLEST_BROW: f32 = 44.0;
 
 const GRID_LEFT: f32 = 1.05;
@@ -18,24 +18,32 @@ const GRID_WIDTH: f32 = 13.9;
 const GRID_BOTTOM: f32 = 13.3;
 const EYE_WIDTH: f32 = 6.4;
 const EYE_RADIUS: f32 = EYE_WIDTH / 2.0;
-const LID_CORNER: f32 = 1.1;
-const LID_HANDLE: f32 = 0.45;
+const LID_CURVE: (f32, f32) = (1.1, 0.45);
 const PUPIL: (f32, f32) = (1.35, 1.5);
 const BROW_STROKE: f32 = 1.5;
 
-pub fn fit(room_above_bar: f32) -> bool {
+pub(super) fn fit(room_above_bar: f32) -> bool {
     EYES_WIDTH * (room_above_bar / super::MARK_ABOVE_BAR).min(1.0) >= SMALLEST_BROW
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EyePose {
-    pub gaze: (f32, f32),
-    pub squint: f32,
-    pub brow: f32,
+struct EyePose {
+    gaze: (f32, f32),
+    squint: f32,
+    brow: f32,
 }
 
 impl EyePose {
-    pub fn at(time: f64) -> Self {
+    fn frame(elapsed: f64, reduce_motion: bool) -> (Self, bool) {
+        let seconds = if reduce_motion {
+            REST
+        } else {
+            elapsed.min(REST)
+        };
+        (Self::at(seconds), seconds < REST)
+    }
+
+    fn at(time: f64) -> Self {
         let eased = |start: f64, end: f64| {
             (1.0 - (1.0 - ((time - start) / (end - start)).clamp(0.0, 1.0)).powi(3)) as f32
         };
@@ -92,22 +100,23 @@ impl Grid {
 
     fn eyes(&self, pose: EyePose) -> PathBuilder {
         let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::default()));
+        let (corner, handle) = LID_CURVE;
         for (left, lid, drop) in [(GRID_LEFT, 3.25, 2.5), (8.55, 1.25, 1.3)] {
             let right = left + EYE_WIDTH;
             let top = 3.85 + lid * pose.squint;
             let waist = waist(pose.squint);
             let round = self.size(EYE_RADIUS, EYE_RADIUS);
-            path.move_to(self.at(left, top + LID_CORNER));
+            path.move_to(self.at(left, top + corner));
             path.cubic_bezier_to(
-                self.at(left + LID_CORNER, top),
-                self.at(left, top + LID_HANDLE),
-                self.at(left + LID_HANDLE, top),
+                self.at(left + corner, top),
+                self.at(left, top + handle),
+                self.at(left + handle, top),
             );
-            path.line_to(self.at(right - LID_CORNER, top));
+            path.line_to(self.at(right - corner, top));
             path.cubic_bezier_to(
-                self.at(right, top + LID_CORNER),
-                self.at(right - LID_HANDLE, top),
-                self.at(right, top + LID_HANDLE),
+                self.at(right, top + corner),
+                self.at(right - handle, top),
+                self.at(right, top + handle),
             );
             path.line_to(self.at(right, waist));
             path.arc_to(round, raw(0.0), false, true, self.at(left, waist));
@@ -163,12 +172,11 @@ pub(super) struct IncognitoEyes {
 
 impl RenderOnce for IncognitoEyes {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let seconds = if cx.reduce_motion() {
-            REST
-        } else {
-            super::intro_seconds(&self.tab, self.fresh).min(REST)
-        };
-        if seconds < REST {
+        let (pose, moving) = EyePose::frame(
+            super::intro_seconds(&self.tab, self.fresh),
+            cx.reduce_motion(),
+        );
+        if moving {
             window.request_animation_frame();
         }
         let color = self.color;
@@ -183,7 +191,7 @@ impl RenderOnce for IncognitoEyes {
             .child(
                 canvas(
                     |_, _, _| (),
-                    move |bounds, (), window, _| paint(bounds, EyePose::at(seconds), color, window),
+                    move |bounds, (), window, _| paint(bounds, pose, color, window),
                 )
                 .size_full(),
             )
@@ -209,6 +217,21 @@ mod tests {
         assert_eq!(rest, EyePose::at(f64::INFINITY));
         let nearly = EyePose::at(REST - 0.02);
         assert!(nearly.brow < 1.0 && nearly.brow > 0.99);
+    }
+
+    #[test]
+    fn reduced_motion_always_draws_the_raised_brow_without_another_frame() {
+        let rest = EyePose::at(REST);
+        for elapsed in (0..=200)
+            .map(|step| f64::from(step) / 100.0)
+            .chain([f64::INFINITY])
+        {
+            assert_eq!(EyePose::frame(elapsed, true), (rest, false));
+            assert_eq!(
+                EyePose::frame(elapsed, false),
+                (EyePose::at(elapsed), elapsed < REST)
+            );
+        }
     }
 
     #[test]

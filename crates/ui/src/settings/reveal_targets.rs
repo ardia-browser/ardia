@@ -39,7 +39,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::Framed if !minimalism => "appearance.pageFrame",
         When::Frameless => "appearance.pageFrame",
         When::NewTabPage | When::IncognitoNewTabPage
-            if settings.new_tab_opens != NewTabOpens::Page =>
+            if !minimalism && settings.new_tab_opens != NewTabOpens::Page =>
         {
             "tabs.newTabOpens"
         }
@@ -120,20 +120,40 @@ mod tests {
     #[test]
     fn rock_mode_shows_only_while_incognito_opens_ardias_own_new_tab_page() {
         let system = System::default();
-        let shown = |settings: &Settings| {
-            target("appearance.incognitoRockMode", settings, &system).map(|row| row.id)
-        };
-        let mut settings = Settings::default();
-        assert_eq!(shown(&settings), Some("appearance.incognitoRockMode"));
-        settings.new_tab_url = "https://example.com".into();
-        assert_eq!(shown(&settings), Some("tabs.newTabUrl"));
-        settings.new_tab_url = format!("chrome-extension://{}/new.html", "a".repeat(32));
-        assert_eq!(shown(&settings), Some("appearance.incognitoRockMode"));
-        settings.new_tab_url = "ardia://newtab".into();
-        assert_eq!(shown(&settings), Some("appearance.incognitoRockMode"));
-        settings.minimalism_mode = true;
-        assert_eq!(shown(&settings), Some("appearance.minimalismMode"));
-        settings.new_tab_opens = NewTabOpens::CommandBar;
-        assert_eq!(shown(&settings), Some("tabs.newTabOpens"));
+        let extension = format!("chrome-extension://{}/new.html", "a".repeat(32));
+        for minimalism_mode in [false, true] {
+            for &new_tab_opens in NewTabOpens::ALL {
+                for (address, custom) in [
+                    ("", false),
+                    ("https://example.com", true),
+                    ("about:blank", true),
+                    (&extension, false),
+                    ("ardia://newtab", false),
+                ] {
+                    let settings = Settings {
+                        minimalism_mode,
+                        new_tab_opens,
+                        new_tab_url: address.into(),
+                        ..Settings::default()
+                    };
+                    for id in ["tabs.newTabUrl", "appearance.incognitoRockMode"] {
+                        let expected = if minimalism_mode {
+                            "appearance.minimalismMode"
+                        } else if new_tab_opens == NewTabOpens::CommandBar {
+                            "tabs.newTabOpens"
+                        } else if custom {
+                            "tabs.newTabUrl"
+                        } else {
+                            id
+                        };
+                        assert_eq!(
+                            target(id, &settings, &system).map(|row| row.id),
+                            Some(expected),
+                            "{id}, minimalism={minimalism_mode}, {new_tab_opens:?}, {address}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

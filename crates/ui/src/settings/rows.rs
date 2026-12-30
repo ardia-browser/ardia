@@ -355,9 +355,7 @@ impl Row {
             When::Minimalism => settings.minimalism_mode,
             When::Framed => !settings.minimalism_mode && !settings.borderless_mode,
             When::Frameless => settings.minimalism_mode || settings.frameless(),
-            When::NewTabPage => {
-                settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
-            }
+            When::NewTabPage => settings.new_tab_opens() == NewTabOpens::Page,
             When::IncognitoNewTabPage => command_bar::incognito_opens_new_tab_page(settings),
             When::NewTabCommandBar => settings.new_tab_opens() == NewTabOpens::CommandBar,
             When::CompactNewTabCommandBar => {

@@ -132,7 +132,24 @@ test("macos / test in CI mode is decided on Ubuntu before taking a macos-26 runn
   assert.equal(maintenanceWorkflow.jobs["warm-appkit-cache"]["runs-on"], "macos-26");
 });
 
-test("Land gate passes when CI skips macos / test (arm64)", () => {
+test("script-only CI skips the paid build but runs the selected Mac tests", () => {
+  const { gate, macos, checks } = ciWorkflow.jobs;
+  assert.equal(gate.steps.find((step) => step.id === "mac-scripts").env.MACOS, "${{ steps.plan.outputs.mac_tests }}");
+  assert.equal(macos.if, "needs.gate.outputs.run == 'true' && (needs.gate.outputs.macos == 'true' || needs.gate.outputs.mac_scripts == 'true')");
+  assert.equal(macos.with.build_app, "${{ needs.gate.outputs.macos == 'true' }}");
+  assert.equal(macWorkflow.on.workflow_call.inputs.build_app.default, true);
+  const { build, test } = macWorkflow.jobs;
+  assert.match(build.if, /!cancelled\(\) && inputs\.build_app &&/);
+  assert.deepEqual(test.needs, ["build", "sign"]);
+  assert.match(test.if, /needs\.build\.result == 'success'/);
+  assert.equal(macWorkflow.jobs.scripts.if, "inputs.mode == 'ci' && inputs.mac_scripts");
+  assert.equal(macWorkflow.jobs.clippy.if, "inputs.mode == 'ci' && inputs.build_app");
+  assert.equal(checks.needs, "gate");
+  assert.equal(checks.if, "needs.gate.outputs.run == 'true'");
+  assert.match(checks.name, /^checks\$/);
+});
+
+for (const skipped of ["build", "test"]) test(`Land gate passes when CI skips macos / ${skipped} (arm64)`, () => {
   const head = "a".repeat(40);
   const verdict = gate.evaluate({
     number: 19843,
@@ -153,8 +170,8 @@ test("Land gate passes when CI skips macos / test (arm64)", () => {
     contexts: [
       { kind: "check", id: 10, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 100, name: "gate", status: "COMPLETED", conclusion: "SUCCESS", title: "" },
       { kind: "check", id: 11, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 100, name: "checks", status: "COMPLETED", conclusion: "SUCCESS", title: "" },
-      { kind: "check", id: 12, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 100, name: "macos / build (arm64)", status: "COMPLETED", conclusion: "SUCCESS", title: "" },
-      { kind: "check", id: 13, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 100, name: "macos / test (arm64)", status: "COMPLETED", conclusion: "SKIPPED", title: "" },
+      { kind: "check", id: 12, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 100, name: "macos / build (arm64)", status: "COMPLETED", conclusion: skipped === "build" ? "SKIPPED" : "SUCCESS", title: "" },
+      { kind: "check", id: 13, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 100, name: "macos / test (arm64)", status: "COMPLETED", conclusion: skipped === "test" ? "SKIPPED" : "SUCCESS", title: "" },
       { kind: "check", id: 14, suiteId: 2, app: "coderabbitai", workflow: "", event: "", runId: 0, name: "CodeRabbit", status: "COMPLETED", conclusion: "SUCCESS", title: "Review completed" },
     ],
   });

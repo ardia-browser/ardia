@@ -88,7 +88,7 @@ jobs:
         if: steps.vouch.outputs.run == 'true'
         id: mac-scripts
         env:
-          MACOS: ${{ steps.plan.outputs.macos }}
+          MACOS: ${{ steps.plan.outputs.mac_tests }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           BASE_SHA: ${{ steps.plan.outputs.base_sha }}
         run: |
@@ -311,11 +311,12 @@ jobs:
 
   macos:
     needs: gate
-    if: needs.gate.outputs.run == 'true' && needs.gate.outputs.macos == 'true'
+    if: needs.gate.outputs.run == 'true' && (needs.gate.outputs.macos == 'true' || needs.gate.outputs.mac_scripts == 'true')
     uses: ./.github/workflows/_os-macos.yml
     with:
       mode: ci
       arm64: ${{ needs.gate.outputs.arm64 == 'true' }}
+      build_app: ${{ needs.gate.outputs.macos == 'true' }}
       mac_keyboard: ${{ needs.gate.outputs.mac_keyboard == 'true' }}
       mac_scripts: ${{ needs.gate.outputs.mac_scripts == 'true' }}
       base_sha: ${{ needs.gate.outputs.base_sha }}

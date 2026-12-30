@@ -26,7 +26,7 @@ for (const [files, expected] of [
   [[".config/sgconfig.yml", "crates/ui/src/lib.rs", "crates/shell-migration/src/lib.rs", "engine/desktop/a.cc", "packaging/cli/a.sh"], desktop],
   [["engine/linux/a.cc", "packaging/nix/packages.json"], ["linux"]],
   [["packaging/windows/a.ps1", "engine/windows/a.cc"], ["windows"]],
-  [["packaging/macos/build.sh", ".github/workflows/_os-macos.yml", "scripts/dev/agent/build-folders-lib.mjs", "scripts/perf/desktop/acmark.test.mjs", "scripts/native-popover.test.mjs", "tools/checks/invariants.test.mjs", "tools/checks/ux-invariants.test.mjs"], ["macos"]],
+  [["packaging/macos/build.sh", ".github/workflows/_os-macos.yml", "scripts/dev/agent/locked", "scripts/dev/agent/engine-build", "scripts/dev/verify-packaged-features.mjs", "scripts/dev/verify-packaged-features-client.c", "scripts/perf/desktop/vitals/report.mjs", "tools/checks/ux-invariants.mjs"], ["macos"]],
   [["apps/site/server/feedback.ts", "apps/docs/a", "apps/bot/a", "apps/dashboard/a", "apps/vault/a", "infra/lib.sh", "integrations/raycast/a"], ["web"]],
   [["spec/data/tlds.ts", "spec/data/bangList.json"], [...desktop, "mobile", "web"]],
   [["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"], [...desktop, "mobile"]],
@@ -35,6 +35,36 @@ for (const [files, expected] of [
 ]) {
   for (const file of files) test(file, () => assert.deepEqual(lanes([file]), expected));
 }
+
+test("script checks can request Mac tests without compiling the app", () => {
+  for (const file of [
+    "scripts/ci/linux-fixture-scope.test.mjs", "scripts/ci/plan.test.py", "scripts/release/archive.test.mjs",
+    "scripts/lib/pid.test.mjs", "scripts/release/README.md", "scripts/dev/agent/build-folders-lib.mjs",
+    "scripts/dev/agent/repeat-check.mjs", "scripts/dev/agent/repeat-check.test.mjs", "tools/checks/invariants/windows-launcher.mjs",
+    "scripts/perf/desktop/acmark.test.mjs", "scripts/perf/vs-browsers.md", "scripts/native-popover.test.mjs",
+    "tools/checks/invariants.test.mjs", "tools/checks/ux-invariants.test.mjs",
+  ]) {
+    const result = plan([file]);
+    assert.deepEqual(desktop.filter((os) => result[os]), [], file);
+    assert.equal(result.rust, false, file);
+    assert.equal(result.mac_tests, true, file);
+    assert.equal(plan([file], { draft: true }).mac_tests, false, file);
+    assert.equal(plan([file], { main: true }).macos, true, file);
+    assert.deepEqual(lanes([file, "crates/ui/src/lib.rs"]).slice(0, 3), desktop, file);
+    assert.deepEqual(lanes([file], { full: true }).slice(0, 3), desktop, file);
+  }
+  assert.deepEqual(lanes(["scripts/perf/vs-browsers.md", "apps/site/a"]), ["web"]);
+  assert.deepEqual(lanes(["scripts/lib/pid.test.mjs"]), ["web"]);
+  assert.deepEqual(lanes(["scripts/ci/plan.test.mjs", "engine/windows/a.cc"]), ["windows"]);
+  assert.equal(plan(["README.md"]).mac_tests, false);
+});
+
+test("build files and production scripts still build on every desktop", () => {
+  for (const file of ["scripts/build/linux/a.test.mjs", "scripts/build/linux/linux-port.md", "scripts/release/windows-feeds.sh", "scripts/ci/plan.mjs", "scripts/lib/control-start.mjs"]) {
+    assert.deepEqual(lanes([file]).slice(0, 3), desktop, file);
+    assert.equal(plan([file]).rust, true, file);
+  }
+});
 
 test("every crate in MOBILE_ROOT_CRATES selects both iOS and Android", () => {
   assert.ok(mobileRootCrates.length > 0);

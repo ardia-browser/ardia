@@ -115,7 +115,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   (#18436). `main` stays strict, so fix it at once. List only a rule whose last assertion compares its whole list of
   findings: a rule that stops at its first one would hide a second.
 - **Mac-only root tests**: `_os-macos.yml` `scripts` runs them on two `blacksmith-6vcpu-macos-26` shards, without waiting for
-  `build` (#20212). It starts when the macOS lane runs and the change touches a test, its script, a file the test names or
+  `build` (#20212). Script-only PRs can run these shards without the native build or Clippy (#19813). The job starts when the change touches a test, its script, a file the test names or
   something in a folder it names at least three levels deep (four under `scripts/dev/` and `scripts/build/`). The `gate` job
   decides with `--plan-mac`. `full-ci` and a change to `_os-macos.yml` run all of them. `select-root-tests.mjs` finds the tests
   by their `process.platform` comparison with `"darwin"`, so there is no list of them to update. `--run-mac` splits the slow

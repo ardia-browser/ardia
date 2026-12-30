@@ -15,7 +15,11 @@ impl Tx<'_> {
             self.clear_split_origins_for(&clear_origins);
             return self.run(action);
         }
+        let bookmark = BookmarkChange::from_action(&action, self.s);
         self.run(action)?;
+        if let Some(edit) = bookmark {
+            self.out.changes.bookmark_edits.push(edit);
+        }
         self.clear_split_origins_for(&clear_origins);
         Ok(())
     }

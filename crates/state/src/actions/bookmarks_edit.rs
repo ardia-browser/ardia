@@ -1,6 +1,38 @@
 use super::*;
 use crate::bookmarks::{BookmarkNode, MAX_BOOKMARK_DEPTH, RemovedBookmarks};
 
+impl BookmarkChange {
+    pub(super) fn from_action(action: &Action, state: &BrowserState) -> Option<Self> {
+        let (profile, ids, undo) = match action {
+            Action::RemoveBookmark { profile, id } => (profile, std::slice::from_ref(id), None),
+            Action::RemoveBookmarks { profile, ids } => (profile, ids.as_slice(), None),
+            Action::RestoreBookmarks { profile, removed } => (profile, &[][..], Some(removed)),
+            _ => return None,
+        };
+        if profile.is_incognito() {
+            return None;
+        }
+        let owner = state
+            .profiles
+            .get(profile)
+            .and_then(|p| p.data_id.as_deref())
+            .map(ProfileId::new)
+            .unwrap_or_else(|| profile.clone());
+        Some(if let Some(removed) = undo {
+            Self::Restored {
+                owner,
+                ids: removed.nodes.iter().map(|n| n.id().clone()).collect(),
+            }
+        } else {
+            Self::Removed {
+                owner,
+                tree: state.bookmarks_of(profile)?.clone(),
+                ids: ids.to_vec(),
+            }
+        })
+    }
+}
+
 impl Tx<'_> {
     fn bookmark_tree(&self, profile: &ProfileId) -> Option<&BookmarkTree> {
         let key = self.s.engine_profile(profile);

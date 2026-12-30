@@ -2,10 +2,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
+use state::ProfileId;
+use state::actions::BookmarkChange;
 use state::sync::SyncDoc;
 use state::sync_engine::IndexMap;
 use state::sync_engine::scope::{ExtractContext, Extraction};
-use state::{Action, BrowserStore, ProfileId};
 
 use super::{BOOKMARK, CycleContext, keys_in, sync_key};
 use crate::SyncEngine;
@@ -24,50 +25,38 @@ fn scope(doc: &SyncDoc, owner: &ProfileId) -> Option<String> {
         .then(|| crate::profile_scope(&link.sync_id))
 }
 
-impl BookmarkEdit {
-    pub fn from_action(action: &Action, store: &BrowserStore) -> Option<Self> {
-        let (profile, ids, undo) = match action {
-            Action::RemoveBookmark { profile, id } => (profile, std::slice::from_ref(id), None),
-            Action::RemoveBookmarks { profile, ids } => (profile, ids.as_slice(), None),
-            Action::RestoreBookmarks { profile, removed } => (profile, &[][..], Some(removed)),
-            _ => return None,
-        };
-        if profile.is_incognito() {
-            return None;
-        }
-        let state = store.snapshot();
-        let owner = state
-            .profiles
-            .get(profile)
-            .and_then(|p| p.data_id.as_deref())
-            .map(ProfileId::new)
-            .unwrap_or_else(|| profile.clone());
-        let mut edit = Self {
-            owner,
-            removed: Map::new(),
-            restored: HashSet::new(),
-        };
-        if let Some(undo) = undo {
-            edit.restored
-                .extend(undo.nodes.iter().map(|n| n.id().to_string()));
-        } else {
-            let tree = state.bookmarks_of(profile)?;
-            let keys = std::cell::LazyCell::new(|| keys_in(tree));
-            for node in tree.removal_of(ids).nodes {
-                let id = node.id();
-                let key = if sync_key(&node).is_some() {
-                    keys(id)
-                } else {
-                    id.to_string()
-                };
-                edit.removed
-                    .insert(format!("{BOOKMARK}{key}"), id.to_string().into());
+impl From<&BookmarkChange> for BookmarkEdit {
+    fn from(change: &BookmarkChange) -> Self {
+        match change {
+            BookmarkChange::Restored { owner, ids } => Self {
+                owner: owner.clone(),
+                removed: Map::new(),
+                restored: ids.iter().map(ToString::to_string).collect(),
+            },
+            BookmarkChange::Removed { owner, tree, ids } => {
+                let keys = std::cell::LazyCell::new(|| keys_in(tree));
+                let mut removed = Map::new();
+                for node in tree.removal_of(ids).nodes {
+                    let id = node.id();
+                    let key = if sync_key(&node).is_some() {
+                        keys(id)
+                    } else {
+                        id.to_string()
+                    };
+                    removed.insert(format!("{BOOKMARK}{key}"), id.to_string().into());
+                }
+                Self {
+                    owner: owner.clone(),
+                    removed,
+                    restored: HashSet::new(),
+                }
             }
         }
-        Some(edit)
     }
+}
 
-    pub(super) fn record(self, doc: &mut SyncDoc) -> bool {
+impl BookmarkEdit {
+    pub fn record(self, doc: &mut SyncDoc) -> bool {
         let Some(scope) = scope(doc, &self.owner) else {
             return false;
         };

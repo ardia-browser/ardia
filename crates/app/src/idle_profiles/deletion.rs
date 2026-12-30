@@ -184,16 +184,7 @@ impl AppCoordinator {
         {
             return store.delete_profile_noting(note);
         }
-        let edit = sync::adapters::bookmarks::BookmarkEdit::from_action(&action, store);
-        let outcome = store.dispatch(action)?;
-        if let Some(edit) = edit {
-            crate::sync_engine::ui_bridge::when_ready(self, move |engine| {
-                if let Some(engine) = engine {
-                    engine.record_bookmark_edit(edit);
-                }
-            });
-        }
-        Ok(outcome)
+        store.dispatch(action)
     }
 
     #[cfg(test)]

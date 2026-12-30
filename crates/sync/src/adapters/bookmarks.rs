@@ -885,18 +885,30 @@ mod tests {
                         id,
                     }
                 };
-                let edit = |action| {
-                    let store = a.host.store();
-                    let edit = BookmarkEdit::from_action(&action, store).unwrap();
-                    store.dispatch(action).unwrap();
-                    edit.record(&mut a.doc.lock());
-                };
-                edit(action);
+                let doc = a.doc.clone();
+                let store = a.host.store();
+                let _watch = store.subscribe(
+                    state::Interest::Topics(state::Topics::BOOKMARKS),
+                    move |update| {
+                        for change in &update.changes.bookmark_edits {
+                            BookmarkEdit::from(change).record(&mut doc.lock());
+                        }
+                    },
+                );
+                let before_delete = a.doc.lock().clone();
+                store.dispatch(action).unwrap();
+                crate::merge_back(&mut a.doc.lock(), before_delete);
+                assert!(a.doc.lock().extra.contains_key(REMOVALS));
                 if undo {
-                    edit(Action::RestoreBookmarks {
-                        profile: profile.clone(),
-                        removed,
-                    });
+                    let before_undo = a.doc.lock().clone();
+                    store
+                        .dispatch(Action::RestoreBookmarks {
+                            profile: profile.clone(),
+                            removed,
+                        })
+                        .unwrap();
+                    crate::merge_back(&mut a.doc.lock(), before_undo);
+                    assert!(!a.doc.lock().extra.contains_key(REMOVALS));
                 }
                 let (restart, _) = fake::context(state_with(tree(vec![])), "AAAA");
                 *restart.doc.lock() = SyncDoc::from_value(&a.doc.lock().to_value());

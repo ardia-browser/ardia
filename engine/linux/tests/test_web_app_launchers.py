@@ -239,11 +239,12 @@ std::string AsGKeyFileStoresIt(std::string value) {
   return value;
 }
 
-void Write(const std::string& folder, const std::string& file, const std::string& command) {
+void Write(const std::string& folder, const std::string& file, const std::string& command,
+           const std::string& app = kApp) {
   std::filesystem::create_directories(folder);
   std::ofstream(folder + "/" + file) << "[Desktop Entry]\nName=BlueSquare\nExec="
                                      << AsGKeyFileStoresIt(command)
-                                     << " --profile-directory=Default --app-id=" << kApp << "\n";
+                                     << " --profile-directory=Default --app-id=" << app << "\n";
 }
 
 std::string ArdiaCommand(const std::string& data_folder) {
@@ -294,8 +295,49 @@ void AnotherBrowsersLauncher() {
   Expect(Deleted(folder).empty(), "deleting a profile deletes Chrome's launcher");
 }
 
+void MatchingDataFolderInAnotherBrowser() {
+  const std::string folder = DataFolder("qa/Chromium");
+  Write(Applications(), kShared, "/usr/bin/google-chrome-stable --user-data-dir=" + folder);
+  Start(folder);
+  Expect(Launcher(folder) != kShared, "Chrome was claimed solely because its data folder matched");
+  Expect(Deleted(folder).empty(), "profile removal deletes Chrome's launcher with a matching data folder");
+}
+
+void LauncherOwnershipCombinations() {
+  const std::string folder = DataFolder("qa/Chromium");
+  const std::string dirs[] = {Applications(), Home() + "/Desktop", Home() + "/.config/autostart"};
+  const std::string other = "/opt/chrome --user-data-dir=" + folder;
+  for (int state = 0; state < 27; ++state) {
+    const std::string app = kApp + std::to_string(state);
+    const std::string shared = "chrome-" + app + "-Default.desktop";
+    bool ours = false;
+    bool foreign = false;
+    int remaining = state;
+    for (const auto& dir : dirs) {
+      const int copy = remaining % 3;
+      remaining /= 3;
+      if (copy == 0) continue;
+      ours |= copy == 1;
+      foreign |= copy == 2;
+      Write(dir, shared, copy == 1 ? ArdiaCommand(folder) : other, app);
+    }
+    Start(folder);
+    const auto kept = [&] {
+      return web_app::GetAppDesktopShortcutFilename(Profile(folder), app).value() == shared;
+    };
+    Expect(kept() == (ours && !foreign), "wrong startup ownership for state " + std::to_string(state));
+    Expect(Deleted(folder).contains(shared) == (state % 3 == 1 && !foreign),
+           "wrong profile cleanup for state " + std::to_string(state));
+    Write(dirs[2], shared, other, app);
+#ifdef ARDIA_WEB_APP_LAUNCHERS
+    shell_integration_linux::DropTakenWebAppLauncher(Profile(folder), app);
+#endif
+    Expect(!kept(), "kept a launcher after another browser took a copy");
+  }
+}
+
 void AnEarlierInstall() {
-  const std::string folder = DataFolder("my data & $HOME 50%/Chromium");
+  const std::string folder = DataFolder("my data & $HOME 50% \"quoted\"/Chromium");
   Write(Applications(), kShared, ArdiaCommand(folder));
   Start(folder);
   Expect(Launcher(folder) == kShared, "an installed app lost its launcher: " + Launcher(folder));
@@ -324,14 +366,28 @@ void ALauncherTakenWhileRunning() {
   Expect(Launcher(folder) != kShared, "an update replaces the launcher another browser took: " + Launcher(folder));
 }
 
-void TheDefaultFolder() {
+void TheDefaultFolder(const std::string& program) {
   const std::string folder = DataFolder(".config/ardia");
-  for (const char* program : {"/usr/lib/ardia/ardia", "/usr/lib/ardia/chrome", "\"/opt/My Apps/ardia-launch\""}) {
-    Write(Applications(), kShared, program);
-    Start(folder);
-    Expect(Launcher(folder) == kShared,
-           std::string("an app installed without --user-data-dir lost its launcher: ") + program);
-  }
+  Write(Applications(), kShared, program);
+  Start(folder);
+  Expect(Launcher(folder) == kShared, "an app installed without --user-data-dir lost its launcher: " + program);
+}
+
+void QuotedDataFolder() {
+  const std::string folder = DataFolder("qa/Chromium");
+  Write(Applications(), kShared, "\"/opt/My Apps/ardia-launch\" \"--user-data-dir=" + folder + "\"");
+  Start(folder);
+  Expect(Launcher(folder) == kShared, "a quoted data folder lost its launcher");
+}
+
+void AmbiguousDataFolder() {
+  const std::string folder = DataFolder("qa/Chromium");
+  Write(Applications(), kShared, "/usr/bin/ardia \"--title=example --user-data-dir=" + folder + " text\"");
+  Start(folder);
+  Expect(Launcher(folder) != kShared, "a quoted title was treated as a data folder");
+  Write(Applications(), kShared, ArdiaCommand(folder) + " --user-data-dir=/other");
+  Start(folder);
+  Expect(Launcher(folder) != kShared, "conflicting data folders were accepted");
 }
 
 void AnotherProgramWithoutADataFolder() {
@@ -354,10 +410,14 @@ int main(int, char** argv) {
   const std::string scenario = argv[1];
   if (scenario == "two-data-folders") TwoDataFolders();
   else if (scenario == "another-browser") AnotherBrowsersLauncher();
+  else if (scenario == "matching-folder") MatchingDataFolderInAnotherBrowser();
+  else if (scenario == "ownership-combinations") LauncherOwnershipCombinations();
   else if (scenario == "earlier-install") AnEarlierInstall();
   else if (scenario == "another-data-folder") AnotherDataFoldersEarlierInstall();
   else if (scenario == "taken-while-running") ALauncherTakenWhileRunning();
-  else if (scenario == "default-folder") TheDefaultFolder();
+  else if (scenario == "default-folder") TheDefaultFolder(argv[2]);
+  else if (scenario == "quoted-folder") QuotedDataFolder();
+  else if (scenario == "ambiguous-folder") AmbiguousDataFolder();
   else if (scenario == "another-program") AnotherProgramWithoutADataFolder();
   else if (scenario == "url-window") AUrlWindow();
   else return 2;
@@ -460,9 +520,9 @@ class WebAppLauncherTests(unittest.TestCase):
         if compiled.returncode:
             raise AssertionError(compiled.stderr)
 
-    def run_scenario(self, scenario):
+    def run_scenario(self, scenario, *args):
         with tempfile.TemporaryDirectory(prefix='ardia-web-app-home-') as home:
-            result = subprocess.run([str(self.binary), scenario], env={'HOME': str(pathlib.Path(home).resolve())},
+            result = subprocess.run([str(self.binary), scenario, *args], env={'HOME': str(pathlib.Path(home).resolve())},
                                     capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -471,6 +531,12 @@ class WebAppLauncherTests(unittest.TestCase):
 
     def test_another_browsers_launcher_is_left_alone(self):
         self.run_scenario('another-browser')
+
+    def test_another_browser_using_the_same_data_folder_is_left_alone(self):
+        self.run_scenario('matching-folder')
+
+    def test_all_combinations_of_missing_owned_and_foreign_launcher_copies(self):
+        self.run_scenario('ownership-combinations')
 
     def test_an_earlier_install_keeps_its_launcher(self):
         self.run_scenario('earlier-install')
@@ -482,7 +548,15 @@ class WebAppLauncherTests(unittest.TestCase):
         self.run_scenario('taken-while-running')
 
     def test_an_install_in_the_default_folder_keeps_its_launcher(self):
-        self.run_scenario('default-folder')
+        for program in ('/usr/lib/ardia/ardia', '/usr/lib/ardia/chrome', '"/opt/My Apps/ardia-launch"'):
+            with self.subTest(program=program):
+                self.run_scenario('default-folder', program)
+
+    def test_a_quoted_data_folder_keeps_its_launcher(self):
+        self.run_scenario('quoted-folder')
+
+    def test_only_a_distinct_unambiguous_argument_selects_the_data_folder(self):
+        self.run_scenario('ambiguous-folder')
 
     def test_the_default_folder_leaves_other_programs_alone(self):
         self.run_scenario('another-program')

@@ -9,7 +9,7 @@ launcher, keep Chromium's class, since people's window rules match it.
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
 @@ -33,6 +33,7 @@
- 
+
  #if BUILDFLAG(IS_LINUX)
  #include "ardia/linux/ac_linux_host.h"  // nogncheck
 +#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
@@ -23,14 +23,14 @@ launcher, keep Chromium's class, since people's window rules match it.
 +  shell_integration_linux::ClaimWebAppLaunchers(
 +      base::PathService::CheckedGet(chrome::DIR_USER_DATA));
  #endif
- 
+
    media::AudioManager::SetGlobalAppName(
 --- a/chrome/browser/shell_integration_linux.cc
 +++ b/chrome/browser/shell_integration_linux.cc
 @@ -20,6 +20,7 @@
  #include <utility>
  #include <vector>
- 
+
 +#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
  #include "base/base_paths.h"
  #include "base/check.h"
@@ -46,7 +46,7 @@ launcher, keep Chromium's class, since people's window rules match it.
 @@ -257,6 +259,38 @@
  }
  #endif
- 
+
 +std::string SanitizeWebAppLauncherName(std::string name) {
 +  base::i18n::ReplaceIllegalCharactersInPath(&name, '_');
 +  base::ReplaceChars(name, " ", "_", &name);
@@ -81,7 +81,7 @@ launcher, keep Chromium's class, since people's window rules match it.
 +
  #if defined(USE_GLIB)
  const char kDesktopEntry[] = "Desktop Entry";
- 
+
 @@ -401,12 +435,11 @@
    CHECK(!app_name.empty());
    CHECK(!profile_path.empty());
@@ -97,13 +97,13 @@ launcher, keep Chromium's class, since people's window rules match it.
 +                                         profile_path, std::string(*remainder))
 +                                         .AsUTF8Unsafe())
 +                : SharedWebAppLauncherName(profile_path, app_name);
- 
+
    std::unique_ptr<base::Environment> env = base::Environment::Create();
    std::optional<std::string> desktop_id_prefix =
 @@ -730,32 +763,49 @@
        base::GetUniquePathWithSuffixFormat(filepath, "_%d"));
  }
- 
+
 +std::string GetWebAppLauncherName(const base::FilePath& profile_path,
 +                                  const std::string& app_id) {
 +  std::string shared = SharedWebAppLauncherName(profile_path, app_id);
@@ -139,7 +139,7 @@ launcher, keep Chromium's class, since people's window rules match it.
      const base::FilePath& directory) {
    base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                  base::BlockingType::MAY_BLOCK);
- 
+
 -  // Use a prefix, because xdg-desktop-menu requires it.
 -  std::string prefix(chrome::kBrowserProcessExecutableName);
 -  prefix.append("-");
@@ -166,12 +166,12 @@ launcher, keep Chromium's class, since people's window rules match it.
 +      WebAppLauncherFolders(), DataFolderExecArgument(profile_path.DirName()),
 +      IsDefaultDataFolder(profile_path.DirName()));
  }
- 
+
  std::string GetDesktopFileContents(
 @@ -1015,16 +1065,7 @@
      const webapps::AppId& app_id) {
    CHECK(!profile_path.empty() && !app_id.empty(), base::NotFatalUntil::M162);
- 
+
 -  // Use a prefix to clearly group files created by Chrome.
 -  std::string filename = base::StringPrintf(
 -      "%s-%s-%s%s", chrome::kBrowserProcessExecutableName, app_id.c_str(),
@@ -184,20 +184,20 @@ launcher, keep Chromium's class, since people's window rules match it.
 -  return base::FilePath(filename);
 +  return base::FilePath(GetWebAppLauncherName(profile_path, app_id) + ".xml");
  }
- 
+
  std::string GetMimeTypesRegistrationFileContents(
 --- a/chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc
 +++ b/chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc
 @@ -12,6 +12,7 @@
  #include <utility>
  #include <vector>
- 
+
 +#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
  #include "base/barrier_callback.h"
  #include "base/check_is_test.h"
  #include "base/environment.h"
 @@ -757,15 +758,7 @@
- 
+
  std::string GetShortcutFileName(const base::FilePath& profile_path,
                                  const std::string& app_id) {
 -  // Use a prefix, because xdg-desktop-menu requires it.
@@ -211,10 +211,10 @@ launcher, keep Chromium's class, since people's window rules match it.
 -  return filename;
 +  return shell_integration_linux::GetWebAppLauncherName(profile_path, app_id);
  }
- 
+
  base::FilePath GetAppDesktopShortcutFilename(const base::FilePath& profile_path,
 @@ -988,6 +981,8 @@
- 
+
    base::FilePath shortcut_filename;
    if (!shortcut_info.app_id.empty()) {
 +    shell_integration_linux::DropTakenWebAppLauncher(shortcut_info.profile_path,
@@ -225,8 +225,180 @@ launcher, keep Chromium's class, since people's window rules match it.
 @@ -1198,6 +1193,7 @@
      env = test_override->environment();
    }
- 
+
 +  shell_integration_linux::DropTakenWebAppLauncher(profile_path, extension_id);
    base::FilePath shortcut_filename =
        GetAppDesktopShortcutFilename(profile_path, extension_id);
    CHECK(!shortcut_filename.empty(), base::NotFatalUntil::M162);
+--- a/chrome/browser/shell_integration_linux_unittest.cc
++++ b/chrome/browser/shell_integration_linux_unittest.cc
+@@ -318,8 +318,9 @@
+ }
+
+ TEST(ShellIntegrationTest, GetExistingProfileShortcutFilenames) {
+-  base::FilePath kProfilePath("a/b/c/Profile Name?");
+-  const char kApp1Filename[] = "chrome-extension1-Profile_Name_.desktop";
++  base::FilePath kProfilePath("/a/b/c/Profile Name?");
++  const char kApp1Filename[] =
++      "ardia-a31e3c8c-extension1-Profile_Name_.desktop";
+   const char kApp2Filename[] = "chrome-extension2-Profile_Name_.desktop";
+   const char kUnrelatedAppFilename[] = "chrome-extension-Other_Profile.desktop";
+
+@@ -327,8 +328,16 @@
+
+   base::ScopedTempDir temp_dir;
+   ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
++  base::ScopedPathOverride desktop(base::DIR_USER_DESKTOP, temp_dir.GetPath());
+   ASSERT_TRUE(base::WriteFile(temp_dir.GetPath().Append(kApp1Filename), ""));
+-  ASSERT_TRUE(base::WriteFile(temp_dir.GetPath().Append(kApp2Filename), ""));
++  ASSERT_TRUE(base::WriteFile(
++      temp_dir.GetPath().Append(kApp2Filename),
++      "[Desktop Entry]\nExec=/usr/bin/ardia --user-data-dir=/a/b/c "
++      "--app-id=extension2\n"));
++  ASSERT_TRUE(base::WriteFile(
++      temp_dir.GetPath().Append("chrome-foreign-Profile_Name_.desktop"),
++      "[Desktop Entry]\nExec=/usr/bin/chrome --user-data-dir=/a/b/c "
++      "--app-id=foreign\n"));
+   // This file should not be returned in the results.
+   ASSERT_TRUE(
+       base::WriteFile(temp_dir.GetPath().Append(kUnrelatedAppFilename), ""));
+@@ -643,7 +652,7 @@
+        "Exec=/opt/google/chrome/google-chrome --profile-directory=Default "
+        "--app-id=TestAppId\n"
+        "Icon=IconName\n"
+-       "StartupWMClass=chrome-TestAppId-Default\n"
++       "StartupWMClass=ardia-009e2b73-TestAppId-Default\n"
+        "Actions=action1;action2;action3;action4;action5\n\n"
+        "[Desktop Action action1]\n"
+        "Name=Action 1\n"
+@@ -735,17 +744,16 @@
+     const char* const app_id;
+     const char* const expected_filename;
+   } test_cases[] = {
+-      {"Default", "app-id", "-app-id-Default.xml"},
+-      {"Default Profile", "app-id", "-app-id-Default_Profile.xml"},
+-      {"foo/Default", "app-id", "-app-id-Default.xml"},
+-      {"Default*Profile", "app-id", "-app-id-Default_Profile.xml"}};
+-  std::string browser_name(chrome::kBrowserProcessExecutableName);
++      {"Default", "app-id", "ardia-009e2b73-app-id-Default.xml"},
++      {"Default Profile", "app-id", "ardia-009e2b73-app-id-Default_Profile.xml"},
++      {"foo/Default", "app-id", "ardia-6bf04cad-app-id-Default.xml"},
++      {"Default*Profile", "app-id", "ardia-009e2b73-app-id-Default_Profile.xml"}};
+
+   for (const auto& test_case : test_cases) {
+     const base::FilePath filename =
+         GetMimeTypesRegistrationFilename(base::FilePath(test_case.profile_path),
+                                          webapps::AppId(test_case.app_id));
+-    EXPECT_EQ(browser_name + test_case.expected_filename, filename.value());
++    EXPECT_EQ(test_case.expected_filename, filename.value());
+   }
+ }
+
+@@ -982,7 +990,7 @@
+   base::ScopedEnvironmentVariableOverride scoped_override(
+       "CHROME_WEB_APP_DESKTOP_ID_PREFIX");
+
+-  EXPECT_EQ("chrome-extensionid-Profile_1",
++  EXPECT_EQ("ardia-e27ebccb-extensionid-Profile_1",
+             GetXdgAppIdForWebApp("_crx_extensionid",
+                                  base::FilePath("/tmp/Profile 1")));
+ }
+@@ -991,7 +999,7 @@
+   base::ScopedEnvironmentVariableOverride scoped_override(
+       "CHROME_WEB_APP_DESKTOP_ID_PREFIX", "org.example.Browser.");
+
+-  EXPECT_EQ("org.example.Browser.chrome-extensionid-Profile_1",
++  EXPECT_EQ("org.example.Browser.ardia-e27ebccb-extensionid-Profile_1",
+             GetXdgAppIdForWebApp("_crx_extensionid",
+                                  base::FilePath("/tmp/Profile 1")));
+ }
+@@ -1016,7 +1024,7 @@
+         "CHROME_WEB_APP_DESKTOP_ID_PREFIX", prefix);
+     const std::string contents = GetDesktopFileContents(
+         chrome_exe_path, app_name, GURL("https://example.com"), "extensionid",
+-        u"Example App", "chrome-extensionid-Profile_1", profile_path,
++        u"Example App", "ardia-e27ebccb-extensionid-Profile_1", profile_path,
+         "Network;", "", false, "", {});
+     EXPECT_EQ(GetXdgAppIdForWebApp(app_name, profile_path),
+               internal::GetDesktopEntryStringValueFromFromDesktopFileForTest(
+--- a/chrome/browser/web_applications/os_integration/web_app_shortcut_linux_unittest.cc
++++ b/chrome/browser/web_applications/os_integration/web_app_shortcut_linux_unittest.cc
+@@ -71,8 +71,7 @@
+     auto shortcut_info = std::make_unique<ShortcutInfo>();
+     shortcut_info->app_id = GetAppId();
+     shortcut_info->title = u"app";
+-    shortcut_info->profile_path =
+-        base::FilePath("/a/b/c").Append(GetProfilePath());
++    shortcut_info->profile_path = GetProfilePath();
+     gfx::ImageFamily image_family;
+     SquareSizePx icon_size_in_px = GetDesiredIconSizesForShortcut().back();
+     gfx::ImageSkia image_skia = CreateDefaultApplicationIcon(icon_size_in_px);
+@@ -84,11 +83,11 @@
+   std::string GetAppId() { return std::string("test_extension"); }
+
+   std::string GetTemplateFilename() {
+-    return std::string("chrome-test_extension-Profile_1.desktop");
++    return std::string("ardia-a31e3c8c-test_extension-Profile_1.desktop");
+   }
+
+   std::string GetExpectedIconPath(
+-      std::string icon_name = "chrome-test_extension-Profile_1") {
++      std::string icon_name = "ardia-a31e3c8c-test_extension-Profile_1") {
+     return OsIntegrationTestOverrideImpl::Get()
+         ->xdg_data_home_dir()
+         .Append("icons")
+@@ -99,7 +98,7 @@
+         .value();
+   }
+
+-  base::FilePath GetProfilePath() { return base::FilePath("Profile 1"); }
++  base::FilePath GetProfilePath() { return base::FilePath("/a/b/c/Profile 1"); }
+
+   void ValidateDeleteApplicationsLaunchXdgUtility(
+       const std::vector<std::string>& argv,
+@@ -148,7 +147,7 @@
+         // should be known Confirm the file name is what we expect, and use
+         // the parameter passed in.
+         ASSERT_GT(argv.size(), 6u) << base::JoinString(argv, " ");
+-        EXPECT_TRUE(argv[6].find("chrome-test_extension-Profile_1.png") !=
++        EXPECT_TRUE(argv[6].find("ardia-a31e3c8c-test_extension-Profile_1.png") !=
+                     std::string::npos);
+         expected_argv.push_back("xdg-icon-resource");
+         expected_argv.push_back("install");
+@@ -157,7 +156,7 @@
+         expected_argv.push_back("--size");
+         expected_argv.push_back("512");
+         expected_argv.push_back(argv[6]);
+-        expected_argv.push_back("chrome-test_extension-Profile_1");
++        expected_argv.push_back("ardia-a31e3c8c-test_extension-Profile_1");
+         break;
+
+       case 2:
+@@ -289,7 +288,7 @@
+ }
+
+ TEST_P(WebAppShortcutLinuxTest, GetExtensionShortcutFilename) {
+-  EXPECT_EQ(base::FilePath("chrome-extensionid-Profile_1.desktop"),
++  EXPECT_EQ(base::FilePath("ardia-a31e3c8c-extensionid-Profile_1.desktop"),
+             GetAppDesktopShortcutFilename(GetProfilePath(), "extensionid"));
+ }
+
+@@ -397,7 +396,8 @@
+ TEST_P(WebAppShortcutLinuxTest,
+        DeleteAllDesktopShortcutsContinuesAfterFailure) {
+   ASSERT_TRUE(base::CreateDirectory(GetApplicationsPath()));
+-  const std::string kOtherFilename = "chrome-other_extension-Profile_1.desktop";
++  const std::string kOtherFilename =
++      "ardia-a31e3c8c-other_extension-Profile_1.desktop";
+   ASSERT_TRUE(
+       base::WriteFile(GetApplicationsPath().Append(GetTemplateFilename()), ""));
+   ASSERT_TRUE(
+@@ -1383,7 +1383,7 @@
+         .Append("hicolor")
+         .Append("512x512")
+         .Append("apps")
+-        .Append("chrome-test_extension-Profile_1.png");
++        .Append("ardia-a31e3c8c-test_extension-Profile_1.png");
+   }
+
+   const std::vector<std::vector<std::string>>& xdg_calls() {

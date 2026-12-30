@@ -31,15 +31,37 @@ inline std::string WebAppLauncherPrefix(const base::FilePath& user_data_dir) {
                             base::PersistentHash(user_data_dir.value()));
 }
 
+inline std::string_view TakeLauncherArgument(std::string_view& command) {
+  const size_t start = command.find_first_not_of(" \t");
+  if (start == std::string_view::npos) {
+    command = {};
+    return {};
+  }
+  command.remove_prefix(start);
+  if (!command.starts_with('"')) {
+    const auto token = command.substr(0, command.find_first_of(" \t"));
+    command.remove_prefix(token.size());
+    return token;
+  }
+  command.remove_prefix(1);
+  size_t backslashes = 0;
+  for (size_t i = 0; i < command.size(); ++i) {
+    if (command[i] == '"' && backslashes % 4 == 0) {
+      const auto token = command.substr(0, i);
+      command.remove_prefix(i + 1);
+      if (!command.empty() && command.find_first_of(" \t") != 0) {
+        return {};
+      }
+      return token;
+    }
+    backslashes = command[i] == '\\' ? backslashes + 1 : 0;
+  }
+  return {};
+}
+
 inline bool LauncherRunsInDataFolder(std::string_view contents,
                                      std::string_view exec_argument,
                                      bool default_folder) {
-  std::string argument = " ";
-  for (const char c : exec_argument) {
-    argument.append(c == '\\' ? 2 : 1, c);
-  }
-  argument.push_back(' ');
-
   bool in_entry = false;
   while (!contents.empty()) {
     const size_t end = contents.find('\n');
@@ -54,22 +76,33 @@ inline bool LauncherRunsInDataFolder(std::string_view contents,
       continue;
     }
     std::string_view command = line.substr(5);
-    const std::string padded = " " + std::string(command) + " ";
-    if (padded.find(argument) != std::string::npos) {
-      return true;
-    }
-    if (!default_folder ||
-        command.find("--user-data-dir") != std::string_view::npos) {
+    const auto program = TakeLauncherArgument(command);
+    if (program != "ardia" && !program.ends_with("/ardia") &&
+        !program.ends_with("/ardia-launch") &&
+        !program.ends_with("/lib/ardia/chrome")) {
       return false;
     }
-    const char stop = command.starts_with("\"") ? '"' : ' ';
-    if (stop == '"') {
-      command.remove_prefix(1);
+    if (exec_argument.starts_with('"') && exec_argument.size() >= 2) {
+      exec_argument = exec_argument.substr(1, exec_argument.size() - 2);
     }
-    const std::string_view program = command.substr(0, command.find(stop));
-    return program == "ardia" || program.ends_with("/ardia") ||
-           program.ends_with("/ardia-launch") ||
-           program.ends_with("/lib/ardia/chrome");
+    std::string expected;
+    for (const char c : exec_argument) {
+      expected.append(c == '\\' ? 2 : 1, c);
+    }
+    bool matched = false;
+    while (command.find_first_not_of(" \t") != std::string_view::npos) {
+      const auto arg = TakeLauncherArgument(command);
+      if (arg.empty() || arg == "--" || arg == "--user-data-dir") {
+        return false;
+      }
+      if (arg.starts_with("--user-data-dir=")) {
+        if (matched || arg != expected) {
+          return false;
+        }
+        matched = true;
+      }
+    }
+    return matched || default_folder;
   }
   return false;
 }
@@ -118,6 +151,9 @@ inline void KeepOwnWebAppLaunchers(
     std::string_view exec_argument,
     bool default_folder) {
   for (const base::FilePath& folder : launcher_folders) {
+    if (folder.empty()) {
+      continue;
+    }
     base::FileEnumerator files(folder, false, base::FileEnumerator::FILES,
                                shared_prefix + "-*.desktop");
     for (base::FilePath file = files.Next(); !file.empty();

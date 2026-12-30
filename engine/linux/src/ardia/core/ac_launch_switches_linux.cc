@@ -3,6 +3,8 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <map>
 #include <string>
 #include <utility>
@@ -491,6 +493,38 @@ void MergeLinuxFeaturesUnlessListed(base::CommandLine* command_line,
   }
 }
 
+bool ProbeNvidiaVaapi(const base::CommandLine& command,
+                      base::Environment& environment) {
+  if (command.GetSwitchValueASCII("ozone-platform") != "wayland" ||
+      command.HasSwitch("headless") || command.HasSwitch("disable-gpu") ||
+      command.HasSwitch("disable-accelerated-video-decode") ||
+      NonEmptyVariable(environment, "NVD_BACKEND").value_or("direct") !=
+          "direct") {
+    return false;
+  }
+  std::string version;
+  if (!base::ReadFileToStringWithMaxSize(
+          base::FilePath("/sys/module/nvidia/version"), &version, 64)) {
+    return false;
+  }
+  const auto parts =
+      base::SplitString(base::TrimWhitespaceASCII(version, base::TRIM_ALL), ".",
+                        base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+  std::array<unsigned, 3> driver;
+  if (parts.size() != driver.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < driver.size(); ++i) {
+    const auto& part = parts[i];
+    const auto [end, error] =
+        std::from_chars(part.data(), part.data() + part.size(), driver[i]);
+    if (error != std::errc() || end != part.data() + part.size()) {
+      return false;
+    }
+  }
+  return driver >= std::array{565u, 57u, 1u};
+}
+
 bool AppHidesItself(const base::CommandLine& command,
                        std::string_view environment) {
   const std::string_view value =
@@ -618,6 +652,10 @@ void InitializeLinuxLaunchConfig() {
                                  kRenderingFeatures, kDisableFeaturesSwitch);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kRustParserFeatures, kDisableFeaturesSwitch);
+  if (ProbeNvidiaVaapi(*command, *environment)) {
+    MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                   "VaapiOnNvidiaGPUs", kDisableFeaturesSwitch);
+  }
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
   MergeLinuxFeaturesUnlessListed(command, kDisableFeaturesSwitch,
                                  kFrozenTabMemoryPollFeature,

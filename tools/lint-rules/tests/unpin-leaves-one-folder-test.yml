@@ -52,7 +52,7 @@ invalid:
         with_msgs(
             MenuItem::new("unpin", format!("Unpin {n} Tabs")).icon(Icon::PinSlash),
             ids.iter()
-                .map(|id| store(ardia_state::Action::RemoveFromGroups { tabs: vec![id.clone()] }))
+                .map(|id| store(state::Action::RemoveFromGroups { tabs: vec![id.clone()] }))
                 .collect(),
         )
     }

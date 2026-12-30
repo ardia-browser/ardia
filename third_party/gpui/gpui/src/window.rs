@@ -5375,9 +5375,14 @@ impl Window {
         }))
     }
 
-    /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
+    #[allow(missing_docs)]
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.platform_window.bounds()
+    }
+
+    #[allow(missing_docs)]
+    pub fn cross_window_bounds(&self) -> (Bounds<Pixels>, f32) {
+        self.platform_window.cross_window_bounds()
     }
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
@@ -14174,6 +14179,7 @@ mod tests {
                         event.work,
                     ));
                 });
+                window.presentation_retry = None;
                 window.unpresented_frame = Some(draw);
                 window.report_frame_attempt(true, None, start..at(42), None, cx);
                 window.unpresented_frame = Some(draw);

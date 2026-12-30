@@ -4,9 +4,9 @@ severity: error
 message: "Unpin sends RemoveFromGroups, which leaves only the innermost folder, so a tab in a folder nested in a pinned folder stays pinned"
 note: "Send Action::PinTabs { pin: None, .. }, which leaves every folder at once (#7293)."
 files:
-  - crates/ardia-ui/src/**/*.rs
+  - crates/ui/src/**/*.rs
 ignores:
-  - crates/ardia-ui/src/tests/**
+  - crates/ui/src/tests/**
 rule:
   kind: struct_expression
   has:

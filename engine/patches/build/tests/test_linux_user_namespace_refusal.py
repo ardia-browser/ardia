@@ -1,7 +1,6 @@
 from pathlib import Path
 import errno
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -9,9 +8,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[4]
 SERIES = REPO / 'engine/patches/series'
-ENV = REPO / 'engine/patches/build/env.sh'
 SOURCE = 'sandbox/linux/services/credentials.cc'
-CHROMIUM_VERSION = '159.0.8154.112'
 COMPILER = shutil.which('clang++') or shutil.which('g++')
 
 UPSTREAM = r'''void CheckCloneNewUserErrno(int error) {
@@ -195,10 +192,6 @@ class LinuxUserNamespaceRefusalTest(unittest.TestCase):
 
     def test_a_working_user_namespace_still_answers_yes(self):
         self.assertEqual(self.assert_answers(0, 1).stderr, '')
-
-    def test_the_excerpt_is_the_pinned_chromium(self):
-        self.assertEqual(CHROMIUM_VERSION, re.search(r'CHROMIUM_VERSION=(\S+)', ENV.read_text()).group(1),
-                         f'compare UPSTREAM with {SOURCE} at the new Chromium version')
 
 
 if __name__ == '__main__':

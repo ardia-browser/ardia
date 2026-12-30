@@ -76,12 +76,13 @@ fn watch(mut events: impl BufRead, mut reloaded: impl FnMut()) -> std::io::Resul
 pub(super) fn on_config_reload(signature: &OsStr, reloaded: fn(&OsStr)) -> std::io::Result<()> {
     let events = BufReader::new(connect(signature, ".socket2.sock")?);
     let signature = signature.to_owned();
-    std::thread::Builder::new()
-        .name("ardia-hyprland-reload".into())
-        .spawn(move || {
+    crate::counted::thread_under(
+        "ardia-hyprland-reload",
+        crate::counted::token(),
+        move || {
             let _ = watch(events, || reloaded(&signature));
-        })?;
-    Ok(())
+        },
+    )
 }
 
 #[cfg(test)]

@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -331,26 +333,27 @@ internal fun TonalAction(vector: ImageVector, label: String, modifier: Modifier,
     val colors = ButtonDefaults.filledTonalButtonColors()
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 72.dp)
-                .clip(Corners.field)
-                .background(if (enabled) colors.containerColor else colors.disabledContainerColor)
-                .combinedClickable(
-                    enabled = enabled,
-                    role = Role.Button,
-                    onLongClickLabel = alternate?.title,
-                    onLongClick = alternate?.let { { menu = true } },
-                    onClick = onClick,
-                )
-                .padding(horizontal = 4.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-        ) {
-            val ink = if (enabled) colors.contentColor else colors.disabledContentColor
-            Symbol(vector, size = 22.dp, tint = ink)
-            Text(label, style = MaterialType.labelMedium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        CompositionLocalProvider(LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 72.dp)
+                    .clip(Corners.field)
+                    .background(if (enabled) colors.containerColor else colors.disabledContainerColor)
+                    .combinedClickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onLongClickLabel = alternate?.let { "More Options" },
+                        onLongClick = alternate?.let { { menu = true } },
+                        onClick = onClick,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+            ) {
+                Symbol(vector, size = 22.dp)
+                Text(label, style = MaterialType.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (alternate != null) {
             ExpressiveMenu(expanded = menu, onDismissRequest = { menu = false }) {

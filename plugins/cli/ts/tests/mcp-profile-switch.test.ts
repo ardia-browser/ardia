@@ -147,6 +147,21 @@ describe("browser_repl counts a profile or container switch only once it happene
     expect(daemon.tabs.find((tab) => tab.targetId === daemon.current)?.profile).toBe("p-work");
   });
 
+  test("a failed switch preserves both previously selected defaults and the current tab", async () => {
+    const { daemon, repl } = session();
+    daemon.tabs[0]!.container = "Banking";
+    daemon.tabs.push(
+      { tabId: "t2", targetId: "T2", url: HOME, profile: "p-work", openedBySession: false },
+      { tabId: "t3", targetId: "T3", url: HOME, profile: "p-work", openedBySession: false, container: "Banking" },
+    );
+    expect((await repl({ profile: "Work", container: "Banking", code: "const kept = 'work';" })).failed).toBe(false);
+    expect(daemon.current).toBe("T3");
+    expect((await repl({ profile: "Personal", container: "Missing", code: "return 1;" })).failed).toBe(true);
+    expect(daemon.current).toBe("T3");
+    const next = await repl({ code: `return kept + ':' + (await openOrAttachTab('${HOME}')).targetId;` });
+    expect(next).toEqual({ text: "work:T3", failed: false });
+  });
+
   test("code that fails after the switch leaves the new profile remembered", async () => {
     for (const code of ["throw new Error('boom');", "const = ;"]) {
       const { daemon, repl } = session();
@@ -222,11 +237,11 @@ describe("browser_repl counts a profile or container switch only once it happene
     expect(daemon.tabs.map((tab) => tab.targetId)).toEqual(["T1"]);
   });
 
-  test("whichever request of a switching call fails, the next call is consistent with whether the switch happened", async () => {
-    const switches = [{ profile: "Work" }, { profile: "Wrok" }, { container: "Banking" }];
-    for (const named of switches) {
-      for (const code of ["return 1;", "throw new Error('boom');", "const = ;"]) {
-        for (const turnedAway of [0, 1, 2, 3]) {
+  for (const named of [{ profile: "Work" }, { profile: "Wrok" }, { container: "Banking" }]) {
+    for (const code of ["return 1;", "throw new Error('boom');", "const = ;"]) {
+      for (const turnedAway of [0, 1, 2, 3]) {
+        const outcome = turnedAway === 0 ? "all requests accepted" : `request ${turnedAway} refused`;
+        test(`only a completed switch counts for ${JSON.stringify(named)}, ${code}, ${outcome}`, async () => {
           const { daemon, repl } = session();
           await repl({ code: "const kept = 'personal';" });
           const run = daemon.run.bind(daemon);
@@ -247,10 +262,10 @@ describe("browser_repl counts a profile or container switch only once it happene
           });
           await repl({ code: "await closeTabs();" });
           expect(daemon.tabs.map((tab) => tab.targetId)).toEqual(["T1"]);
-        }
+        });
       }
     }
-  });
+  }
 
   test("overlapping calls naming different profiles each run in their own", async () => {
     const { repl } = session();
@@ -259,6 +274,35 @@ describe("browser_repl counts a profile or container switch only once it happene
     const answers = await Promise.all([repl({ code: WHERE, profile: "Work" }), repl({ code: WHERE, profile: "Side" }), repl({ code: WHERE })]);
     expect(answers.map((answer) => answer.text)).toEqual(["https://work.example/", "https://side.example/", "https://side.example/"]);
   });
+
+  test("a switch queued behind the first plain call resets its variables", async () => {
+    const { repl } = session();
+    const [first, switched] = await Promise.all([
+      repl({ code: "const kept = 'personal';" }),
+      repl({ code: "return typeof kept;", profile: "Work" }),
+    ]);
+    expect(first.failed).toBe(false);
+    expect(switched).toEqual({ text: "undefined", failed: false });
+  });
+
+  for (const queued of [false, true]) {
+    test(`a later switch cannot split reset recovery from its code (already queued: ${queued})`, async () => {
+      const { daemon, repl } = session();
+      await repl({ code: "const kept = 'personal';" });
+      const run = daemon.run.bind(daemon);
+      daemon.run = async (request) => {
+        if (!request.argv.includes("--reset")) return run(request);
+        daemon.run = run;
+        return { exit: 1, out: "", err: "✗ busy\n", code: "session_busy", activeTab: null };
+      };
+      const refused = repl({ code: WHERE, profile: "Work" });
+      if (!queued) await refused;
+      const [failure, recovered, later] = await Promise.all([refused, repl({ code: WHERE }), repl({ code: WHERE, profile: "Personal" })]);
+      expect(failure.failed).toBe(true);
+      expect(recovered).toEqual({ text: "about:blank", failed: false });
+      expect(later).toEqual({ text: HOME, failed: false });
+    });
+  }
 
   test("what the daemon runs beside a script, close included, is not held behind a switch", async () => {
     const { daemon, server, repl } = session();
@@ -277,9 +321,10 @@ describe("browser_repl counts a profile or container switch only once it happene
     const act = (command: string) => server.handle({ jsonrpc: "2.0", id: command, method: "tools/call", params: { name: "browser_act", arguments: { command } } });
 
     const switching = repl({ code: "return 1;", profile: "Work" });
-    const held = ["snapshot -i", "console --clear", "errors --clear"];
+    const clears = ["--clear", "--clear=true", "--clear=1", "--clear=yes", "--clear=on", "--clear=TRUE"];
+    const held = ["snapshot -i", ...["console", "errors"].flatMap((name) => clears.map((flag) => `${name} ${flag}`))];
     const waiting = held.map(act);
-    const beside = ["close", "quit", "exit", "console", "errors", "cdp events"];
+    const beside = ["close", "quit", "exit", "console", "errors", "console -- --clear=true", "cdp events"];
     await Promise.all(beside.map(act));
     expect(seen).toEqual(beside);
 

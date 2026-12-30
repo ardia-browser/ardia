@@ -23,6 +23,7 @@ import {
 import { imageSize } from "../browse/media/marks.ts";
 import { untilCancelled } from "../browse/cdp/cancel.ts";
 import { listensOnly } from "../browse/commands/cdp-args.ts";
+import { readsWithoutClearing } from "../browse/commands/parse.ts";
 import { tempRoot } from "../browse/daemon/render.ts";
 import { uid } from "../paths.ts";
 import {
@@ -162,12 +163,11 @@ function retargeted(request: DaemonRequest, command: string, tabId: string | nul
 
 const OLDER_DAEMON = "This browse daemon is from an older ardia, which can't choose a tab by profile. Start it again with this version, or leave out profile";
 const SWITCHED_TAB = /^ardia-switched-(tab|new-tab):([\w.-]{1,128})$/mu;
-const BESIDE_A_SCRIPT: ReadonlySet<string> = new Set(["close", "console", "errors"]);
 
 function runsBesideAScript(command: string, args: readonly string[]): boolean {
   const name = canonical(command);
   if (name === "cdp") return listensOnly(args);
-  return BESIDE_A_SCRIPT.has(name) && !args.includes("--clear");
+  return name === "close" || ((name === "console" || name === "errors") && readsWithoutClearing(args));
 }
 
 function switchSource(profile: string | undefined, container: string | undefined): string {
@@ -203,7 +203,7 @@ export class McpServer {
   private activeProfile: string | undefined;
   private activeContainer: string | undefined;
   private lastReplAt: number | null = null;
-  private switching: Promise<void> = Promise.resolve();
+  private replQueue: Promise<void> = Promise.resolve();
   private resetOwed = false;
   private readonly unattached = new Set<string>();
   private readonly now: () => number;
@@ -324,9 +324,9 @@ export class McpServer {
     if (typeof name !== "string" || !allowed.has(name)) {
       throw new RpcError(INVALID_PARAMS, `Unknown tool: ${String(name)}`);
     }
-    const ahead = this.switching;
+    const ahead = this.replQueue;
     const result = this.runTool(name, args, signal, ahead);
-    if (name === REPL_TOOL && (args["profile"] ?? args["container"]) !== undefined) this.switching = Promise.allSettled([ahead, result]).then(() => undefined);
+    if (name === REPL_TOOL) this.replQueue = Promise.allSettled([ahead, result]).then(() => undefined);
     return result;
   }
 

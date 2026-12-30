@@ -557,6 +557,77 @@ fn move_tabs_behind_keeps_a_demoted_owners_history_across_relaunch() {
 }
 
 #[test]
+fn move_tabs_behind_keeps_history_after_a_mirror_loads_and_sleeps() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    w.set_setting("shareTabsAcrossWindows", true);
+    let owner = w.open_tab(&a, "a.com");
+    w.open_tab(&a, "b.com");
+    let first = copy_in(&w.state, &b, &owner);
+    w = World::from_state(reloaded(&w.state, w.now));
+    w.ids = IdGen::with_launch("first");
+    w.act(Action::ActivateTab { tab: first.clone() });
+    w.act(Action::MoveTabsBehind {
+        window: b.clone(),
+        tabs: vec![owner.clone()],
+        before: None,
+    });
+    assert_eq!(w.active(&b), first);
+    assert_eq!(w.state.tabs[&first].history_key(), owner);
+    for (loaded, sleep) in [(false, false), (false, true), (true, true), (true, false)] {
+        let mut w = World::from_state(w.state.clone());
+        w.ids = IdGen::with_launch("load");
+        if loaded {
+            w.act(Action::UpdatePage {
+                tab: first.clone(),
+                update: PageUpdate {
+                    url: Some(w.state.tabs[&first].url.clone()),
+                    history_taken: true,
+                    ..PageUpdate::default()
+                },
+            });
+            assert!(w.state.tabs[&first].page.has_page());
+            assert!(w.state.tabs[&first].page.wake.is_none());
+        }
+        let history = if loaded { &first } else { &owner };
+        w.open_tab(&b, "c.com");
+        if sleep {
+            w.act(Action::SleepTabs {
+                tabs: vec![first.clone()],
+            });
+            assert!(w.state.tabs[&first].live.discarded);
+        }
+        let start = reloaded(&w.state, w.now);
+        let second = copy_in(&start, &a, &first);
+        for before in start.windows[&a].tab_ids.iter().map(Some).chain([None]) {
+            let mut w = World::from_state(start.clone());
+            w.ids = IdGen::with_launch("second");
+            w.act(Action::ActivateTab {
+                tab: second.clone(),
+            });
+            w.act(Action::MoveTabsBehind {
+                window: a.clone(),
+                tabs: vec![first.clone()],
+                before: before.cloned(),
+            });
+            check_invariants(&w.state);
+            assert_eq!(w.active(&a), second);
+            assert!(!w.state.tabs.contains_key(&first));
+            assert_eq!(
+                &w.state.tabs[&second].history_key(),
+                history,
+                "loaded {loaded}, sleep {sleep}, before {before:?}"
+            );
+            assert_eq!(
+                &reloaded(&w.state, w.now).tabs[&second].history_key(),
+                history
+            );
+        }
+    }
+}
+
+#[test]
 fn move_tabs_behind_leaves_the_blank_at_the_old_mirror_position() {
     for (moving_owner, reload) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut w = World::new();

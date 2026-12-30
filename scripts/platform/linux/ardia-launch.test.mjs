@@ -67,7 +67,8 @@ function installedProfile(root) {
 function assertKeepsEarlierProfile(t, cases, setup = installedProfile) {
   for (const [args, kept] of cases) {
     const lines = launch(t, args, { appLibrary: true, setup });
-    assert.equal(lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home")), kept, `${JSON.stringify(args)}: ${lines.join(" | ")}`);
+    const forwarded = ["--ozone-platform=x11", ...(kept ? ["--user-data-dir=ROOT/home/.config/ardia"] : []), ...args];
+    assert.deepEqual(lines, forwarded.map((arg) => `browser ${arg}`).join("\n").trimEnd().split("\n"), JSON.stringify(args));
   }
 }
 

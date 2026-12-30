@@ -41,6 +41,7 @@ mod icon_face;
 mod library;
 mod listed_icons;
 mod logging;
+mod mac_engine;
 mod omnibox;
 mod ranked_tabs;
 mod remote;
@@ -248,6 +249,8 @@ mod delivery_tests;
 mod exit_clear_tests;
 #[cfg(test)]
 mod library_tests;
+#[cfg(test)]
+mod mac_engine_tests;
 #[cfg(test)]
 mod main_thread_tests;
 #[cfg(test)]

@@ -8,6 +8,7 @@ use omnibox::site_search::{
 };
 
 use crate::browsing::web_page_url;
+use crate::core::Inner;
 use crate::error::CoreResult;
 use crate::events::CoreEvent;
 use crate::omnibox::Omnibox;
@@ -87,13 +88,15 @@ impl From<SearchScope> for SearchScopeInfo {
     }
 }
 
-impl Omnibox {
-    fn engines_changed(&self) {
-        self.inner.reload_engines();
+impl Inner {
+    pub(crate) fn engines_changed(&self) {
+        self.reload_engines();
         let keys = vec![SettingKey::SearchEngine];
-        self.inner.hub.send(CoreEvent::SettingsChanged { keys });
+        self.hub.send(CoreEvent::SettingsChanged { keys });
     }
+}
 
+impl Omnibox {
     fn saved(&self, kind: SavedSearchKind) -> Vec<CustomSiteSearch> {
         match kind {
             SavedSearchKind::Site => self.inner.store.custom_site_searches(),
@@ -111,7 +114,7 @@ impl Omnibox {
             return Ok(store.update_custom_site_searches(change)?);
         }
         let changed = store.update_custom_search_engines(change)?;
-        self.engines_changed();
+        self.inner.engines_changed();
         Ok(changed)
     }
 
@@ -233,7 +236,7 @@ impl Omnibox {
         })?;
         if removed && kind == SavedSearchKind::Engine {
             self.inner.store.unchoose_search_engine(&id)?;
-            self.engines_changed();
+            self.inner.engines_changed();
         }
         Ok(removed)
     }

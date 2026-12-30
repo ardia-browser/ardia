@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ardia_mobile::{Core, CoreConfig, CoreEvent, EventStream, Space, Tabs, TabsChange, UniFfiTag};
 use mobile_store::history::Transition;
 use mobile_store::navigation::NavigationCommit;
-use mobile_store::{OpenRequest, TabAction, TabOrigin, TabSpaces, TabsSnapshot};
+use mobile_store::{OpenRequest, TabAction, TabOrigin, TabPatch, TabSpaces, TabsSnapshot};
 
 struct Counting;
 
@@ -605,6 +605,101 @@ async fn a_navigation_commit_hands_clients_its_one_tab_change() {
     client.handle(&tabs, first);
     assert_eq!(client.full_reads, 2);
     assert_eq!(client.cached.as_ref(), Some(&tabs.snapshot()));
+    core.close().await.unwrap();
+}
+
+fn private_edits(id: &str, other: &str) -> [TabAction; 3] {
+    [
+        TabAction::Update {
+            id: id.to_owned(),
+            patch: TabPatch {
+                title: Some("Private title".to_owned()),
+                ..TabPatch::default()
+            },
+        },
+        TabAction::Select {
+            id: Some(id.to_owned()),
+        },
+        TabAction::Move {
+            id: id.to_owned(),
+            before: Some(other.to_owned()),
+        },
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_edits_invalidate_the_snapshot_without_publishing_private_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path(), &small(4)).await;
+    let tabs = core.tabs();
+    for first in 0..7 {
+        for second in 0..7 {
+            tabs.apply(TabAction::CloseAllPrivate, 1).unwrap();
+            tabs.apply(opening("https://a.example/", true), 2).unwrap();
+            tabs.apply(opening("https://b.example/", true), 3).unwrap();
+            let private = tabs.snapshot().privates;
+            let (a, b) = (&private[0].id, &private[1].id);
+            let actions = [private_edits(a, b), private_edits(b, a)]
+                .into_iter()
+                .flatten()
+                .chain([TabAction::Select { id: None }])
+                .collect::<Vec<_>>();
+            let events = core.events();
+            for (step, now) in [(first, 4), (second, 5)] {
+                let before = tabs.snapshot();
+                let change = tabs.apply(actions[step].clone(), now).unwrap();
+                let after = tabs.snapshot();
+                let changed =
+                    before.privates != after.privates || before.selected_id != after.selected_id;
+                let revision = before.revision + u64::from(changed);
+                assert_eq!(after.revision, revision, "{:?}", actions[step]);
+                assert_eq!(change.revision, revision);
+                assert!(change.upserted.is_empty());
+                let expected = changed.then_some(CoreEvent::TabsChanged {
+                    revision,
+                    change: None,
+                });
+                assert_eq!(
+                    tabs_events(&events).await,
+                    expected.into_iter().collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+    core.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_public_navigation_cannot_patch_over_a_missed_private_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path(), &small(4)).await;
+    let tabs = core.tabs();
+    let private = tabs
+        .apply(opening("https://private.example/", true), 1)
+        .unwrap()
+        .opened
+        .unwrap();
+    let mut client = Client::default();
+    client.sync(&tabs, tabs.revision(), None);
+    let public = tabs.snapshot().open[0].id.clone();
+    tabs.apply(
+        TabAction::Update {
+            id: private.id,
+            patch: TabPatch {
+                url: Some("https://private.example/next".into()),
+                ..TabPatch::default()
+            },
+        },
+        2,
+    )
+    .unwrap();
+    let events = core.events();
+    tabs.commit_navigation(navigation(&public, 1, "https://new.example/", "New"))
+        .await
+        .unwrap();
+    client.handle(&tabs, next_tabs_event(&events).await);
+    assert_eq!(client.cached, Some(tabs.snapshot()));
+    assert_eq!(client.full_reads, 2);
     core.close().await.unwrap();
 }
 

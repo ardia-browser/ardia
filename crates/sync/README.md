@@ -107,9 +107,11 @@ comes back from a computer that was offline, that computer sends the address aga
 Otherwise the others would use the page the pin shows as its address and send that to everybody (#18558).
 
 If removing the last pin also removed its folder, a newer pin that still names the folder can bring it back (#18791).
-The computer that still has the folder sends it and any missing nesting links again after it reads the removal. The others
-wait for the folder as they would for a late file, keeping the nesting links while the pin appears loose. A pin that lost
-to the removal, or a folder that has since moved elsewhere, doesn't trigger this repair.
+The computer that still has the folder sends it and any missing nesting links again after it reads the removal. If another
+pin kept the outer folder alive, only the missing links need repair. A computer that sees the pin before its address
+arrives keeps the page it used as a temporary address local (#19499).
+Other computers wait for a missing folder as they would for a late file, keeping the nesting links while the pin appears
+loose. A pin that lost to the removal, or a folder that has since moved elsewhere, doesn't trigger this repair.
 
 An open tab that becomes the pin again shows the pin's own address, while the record can have another page. That isn't a page
 somebody went on to, so it's noted as known and isn't sent (`forget_pages_sync_wrote`). The note is only in memory. After a

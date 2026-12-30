@@ -3243,9 +3243,44 @@ fn sync_in_own_copy(m: &Mac, folder: &std::path::Path, before: &Files, cycles: u
     put_files(folder, &both);
 }
 
+const RECONNECT_ORDERS: [&str; 6] = ["aabbcc", "aaccbb", "bbaacc", "bbccaa", "ccaabb", "ccbbaa"];
+
+#[test]
+fn a_returning_pin_keeps_its_subfolder_when_the_outer_folder_survives() {
+    for order in RECONNECT_ORDERS {
+        let (macs, folder) = three_with_a_folder(false, false);
+        let [a, b, c] = &macs;
+        let tab = pinned_tab(a, MAIL);
+        super::unsent_move_tests::mail_in(a, "Work");
+        put_into(a, "New");
+        settle(&[a, b, c]);
+        let want = [format!("Work {DOCS}"), format!("Work/New {MAIL}")];
+        assert_eq!(super::unsent_move_tests::pins(&c.store.snapshot()), want);
+        let before = files_in(folder.path());
+        let tabs = vec![pinned_tab(c, MAIL)];
+        edit(c, Action::RemoveFromGroups { tabs });
+        unpin_by_hand(c);
+        settle(&[c, b]);
+        assert_eq!(
+            super::unsent_move_tests::pins(&c.store.snapshot()),
+            [format!("Work {DOCS}")]
+        );
+        super::unsent_move_tests::change_next(a, c, state::store::now_ms());
+        go_on(a, &tab, CHANGED, true);
+        sync_in_own_copy(a, folder.path(), &before, 3);
+        sync_in_order(&macs, order);
+        settle(&[a, b, c]);
+        assert_eq!(a.store.snapshot().tabs[&tab].url, CHANGED, "{order}");
+        for m in &macs {
+            let found = super::unsent_move_tests::pins(&m.store.snapshot());
+            assert_eq!(found, want, "{order}, {}", m.name);
+        }
+    }
+}
+
 #[test]
 fn the_last_pin_keeps_its_folder_when_its_offline_edit_wins() {
-    for order in ["aabbcc", "aaccbb", "bbaacc", "bbccaa", "ccaabb", "ccbbaa"] {
+    for order in RECONNECT_ORDERS {
         for (inside, nest, writes) in [
             (false, true, false),
             (false, true, true),

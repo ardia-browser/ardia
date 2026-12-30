@@ -387,7 +387,6 @@ fn keep_folder_paths(
             |k: &str| cx.remote(k).is_some_and(Value::is_null) && cx.stamp(k) < cx.stamp(key);
         if !waiting {
             if !cx.has_pulled()
-                || !removed_before_pin(&top)
                 || cx.remote(key).and_then(|v| v.get("g")) != pin.get("g")
                 || cx
                     .remote(&format!("{PIN_NEST_GROUP}{root}"))
@@ -395,7 +394,11 @@ fn keep_folder_paths(
             {
                 continue;
             }
-            republished.insert(top);
+            if removed_before_pin(&top) {
+                republished.insert(top);
+            } else if cx.remote(&top).is_none_or(Value::is_null) {
+                continue;
+            }
         }
         let mut link = format!("{PIN_NEST_TAB}{tab}");
         for depth in 0..=groups::MAX_GROUP_DEPTH {

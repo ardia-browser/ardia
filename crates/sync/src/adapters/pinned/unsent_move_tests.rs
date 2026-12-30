@@ -383,7 +383,7 @@ fn in_both_orders(
     }
 }
 
-fn mail_in(m: &Mac, name: &str) {
+pub(super) fn mail_in(m: &Mac, name: &str) {
     let tabs = vec![tab_at(m, MAIL)];
     let group = folder(m, name);
     edit(m, Action::DropIntoGroup { group, tabs });

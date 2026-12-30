@@ -818,10 +818,20 @@ impl Adapter for HomesAdapter {
                     held.insert(key);
                 }
                 LocalHome::Address(home) => {
+                    let had_home = cx.base(&k).is_some();
                     if came_back_without(cx, &key) && !cx.queued(&k) {
+                        if !had_home
+                            && cx
+                                .remote(&format!("{PIN_TAB}{key}"))
+                                .and_then(|pin| pin.get("u"))
+                                .and_then(Value::as_str)
+                                == Some(home.as_str())
+                        {
+                            continue;
+                        }
                         sent_again.insert(k.clone());
                     }
-                    if cx.base(&k).is_some() || cx.remote(&k).is_none_or(Value::is_null) {
+                    if had_home || cx.remote(&k).is_none_or(Value::is_null) {
                         values.insert(k, json!(home));
                     }
                 }

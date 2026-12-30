@@ -541,6 +541,7 @@ impl A11yNodeBuilder {
         if removed.is_empty() {
             return removed;
         }
+        crate::fast::a11y::A11yLog::nodes_removed(&mut self.fast);
         self.all_nodes.retain(|(id, _)| !removed.contains(id));
         for (_, node) in self.all_nodes.iter_mut() {
             drop_children(node, &removed);

@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use gpui::{Bounds, Pixels, TestAppContext};
+use gpui::accesskit::{Action as Press, NodeId, Role};
+use gpui::{AppContext as _, Bounds, Pixels, TestAppContext};
 use state::model::{EffectiveLayout, SidebarSide};
 
 use super::support::{Browser, InWindow, MacGlass, SteppedClock};
@@ -454,25 +455,37 @@ fn reduced_motion_docks_a_peek_at_once(cx: &mut TestAppContext) {
     browser.update(cx, |_, window, _| window.remove_window());
 }
 
+fn fill(browser: &Browser) {
+    use crate::UiHost as _;
+    for i in 1..200 {
+        browser
+            .host
+            .store()
+            .dispatch(state::Action::NewTab {
+                window: browser.window.clone(),
+                tab: state::NewTab {
+                    url: Some(format!("https://dock-{i}.test/")),
+                    background: true,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+    }
+}
+
 #[gpui::test]
 fn dock_interior_frames_reuse_the_stationary_pane(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    for side in [SidebarSide::Left, SidebarSide::Right] {
-        use crate::UiHost as _;
+    for (side, assisted) in [
+        (SidebarSide::Left, false),
+        (SidebarSide::Right, false),
+        (SidebarSide::Left, true),
+        (SidebarSide::Right, true),
+    ] {
         let browser = open(cx, "toolbar", side);
-        for i in 1..200 {
-            browser
-                .host
-                .store()
-                .dispatch(state::Action::NewTab {
-                    window: browser.window.clone(),
-                    tab: state::NewTab {
-                        url: Some(format!("https://dock-{i}.test/")),
-                        background: true,
-                        ..Default::default()
-                    },
-                })
-                .unwrap();
+        fill(&browser);
+        if assisted {
+            browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
         }
         cx.run_until_parked();
         browser.redraw(cx);
@@ -504,5 +517,314 @@ fn dock_interior_frames_reuse_the_stationary_pane(cx: &mut TestAppContext) {
             assert_eq!(layout_of(&browser, cx).sidebar.is_some(), !collapsing);
         }
         browser.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum During {
+    Nothing,
+    NobodyListens,
+    FocusMoves,
+    TitleChanges,
+    TabCloses,
+    TabIsPressed,
+    AssistanceStarts,
+}
+
+type Ids = std::collections::HashMap<NodeId, usize>;
+
+struct Told {
+    lines: Vec<String>,
+    tabs: Vec<(NodeId, String)>,
+    focused: NodeId,
+}
+
+fn told(browser: &Browser, cx: &mut TestAppContext, ids: &mut Ids) -> Told {
+    let tree = browser.update(cx, |_, window, _| {
+        assert!(window.is_a11y_active(), "a frame without a tree");
+        window.a11y_tree_for_tests().unwrap()
+    });
+    let node = |wanted: NodeId| {
+        let found = tree.nodes.iter().find(|(id, _)| *id == wanted);
+        &found.expect("every child is in the tree").1
+    };
+    let (mut lines, mut tabs) = (Vec::new(), Vec::new());
+    let mut open = vec![(tree.tree.as_ref().unwrap().root, 0)];
+    while let Some((id, depth)) = open.pop() {
+        let mut shown = node(id).clone();
+        open.extend(shown.children().iter().rev().map(|id| (*id, depth + 1)));
+        shown.clear_children();
+        let next = ids.len();
+        let seen = ids.entry(id).or_insert(next);
+        let focus = if tree.focus == id { "focused " } else { "" };
+        lines.push(format!("{depth} id {seen} {focus}{shown:?}"));
+        if shown.role() == Role::Tab {
+            tabs.push((id, shown.label().unwrap_or_default().to_owned()));
+        }
+    }
+    for line in lines.iter_mut().filter(|line| line.contains("node: #")) {
+        for (id, seen) in ids.iter() {
+            *line = line.replace(&format!("{id:?}"), &format!("id {seen}"));
+        }
+    }
+    Told {
+        lines,
+        tabs,
+        focused: tree.focus,
+    }
+}
+
+fn picture(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
+    let quads = browser.update(cx, |_, window, _| window.painted_quads());
+    let shown = quads.iter().map(|quad| {
+        let bounds = quad.bounds.intersect(&quad.content_mask.bounds);
+        (bounds, format!("{bounds:?} {:?}", quad.background))
+    });
+    shown
+        .filter(|(bounds, _)| !bounds.is_empty())
+        .map(|(_, line)| line)
+        .collect()
+}
+
+fn keeps_its_ids(known: &mut std::collections::HashMap<String, NodeId>, told: &Told) {
+    for (id, name) in &told.tabs {
+        let name = name.trim_end_matches(" renamed").to_owned();
+        let before = *known.entry(name.clone()).or_insert(*id);
+        assert_eq!(before, *id, "{name} got another id");
+    }
+}
+
+fn act_on(browser: &Browser, cx: &mut TestAppContext, node: NodeId, action: Press) {
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.perform_a11y_action_for_tests(node, action, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+fn tab_named(browser: &Browser, name: &str) -> state::TabId {
+    let state = browser.state();
+    let found = state.tabs.values().find(|tab| tab.url.contains(name));
+    found.expect("the tab the row names").id.clone()
+}
+
+fn ready(cx: &mut TestAppContext, bar: &str, side: SidebarSide, listens: bool) -> Browser {
+    let browser = open(cx, bar, side);
+    fill(&browser);
+    if listens {
+        browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+    }
+    cx.run_until_parked();
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    browser
+}
+
+fn slide(browser: &Browser, cx: &mut TestAppContext, frames: usize) {
+    for _ in 0..frames {
+        motion_clock::advance(FRAME);
+        super::support::advance_frames(browser, cx, 1);
+    }
+}
+
+fn land(browser: &Browser, cx: &mut TestAppContext) {
+    motion_clock::advance(Duration::from_secs(1));
+    super::support::advance_frames(browser, cx, 1);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+}
+
+fn close(browser: &Browser, cx: &mut TestAppContext) {
+    browser.update(cx, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+}
+
+fn dock_and_undock(
+    cx: &mut TestAppContext,
+    bar: &str,
+    side: SidebarSide,
+    during: During,
+    fresh: bool,
+) -> Vec<Vec<String>> {
+    const FRAMES: usize = 16;
+    const AT: usize = 10;
+    let mut listens = !matches!(during, During::AssistanceStarts | During::NobodyListens);
+    let browser = ready(cx, bar, side, listens);
+    let case = format!("{bar} {side:?} {during:?}");
+    let mut frames = Vec::new();
+    let mut ids = Ids::new();
+    let mut known = std::collections::HashMap::new();
+    let renders =
+        |cx: &mut TestAppContext| browser.update(cx, |view, _, cx| view.pane_render_counts(cx)[0]);
+    if listens {
+        keeps_its_ids(&mut known, &told(&browser, cx, &mut ids));
+    }
+    for docking in [false, true] {
+        browser.toggle_sidebar(cx);
+        for at in 0..FRAMES {
+            if at == AT && during == During::AssistanceStarts && !listens {
+                browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+                listens = true;
+            } else if at == AT && listens {
+                let now = told(&browser, cx, &mut ids);
+                let (node, name) = now.tabs[4 + usize::from(docking)].clone();
+                let tab = tab_named(&browser, &name);
+                match during {
+                    During::FocusMoves => {
+                        browser.keys(cx, "cmd-l");
+                        browser.redraw(cx);
+                        let then = told(&browser, cx, &mut ids).focused;
+                        assert!(docking || then != now.focused, "{case}: the focus stays");
+                    }
+                    During::TabIsPressed => {
+                        act_on(&browser, cx, node, Press::Click);
+                        let reached = browser.active() == tab;
+                        assert!(reached || !docking, "{case}: {name} was pressed");
+                        frames.push(vec![format!("{name} opened: {reached}")]);
+                    }
+                    During::TabCloses => browser.close_tabs(cx, vec![tab]),
+                    During::TitleChanges => browser.act(
+                        cx,
+                        state::Action::RenameTab {
+                            tab,
+                            title: Some(format!("{name} renamed")),
+                        },
+                    ),
+                    _ => {}
+                }
+            }
+            let before = renders(cx);
+            slide(&browser, cx, 1);
+            if fresh {
+                browser.redraw(cx);
+            } else if (3..AT).contains(&at) || at > AT + 2 {
+                assert!(
+                    renders(cx) == before
+                        || matches!(
+                            during,
+                            During::TabCloses | During::FocusMoves | During::TabIsPressed
+                        ),
+                    "{case}, frame {at}: the sidebar was rendered again"
+                );
+            }
+            let mut lines = picture(&browser, cx);
+            if listens {
+                let told = told(&browser, cx, &mut ids);
+                keeps_its_ids(&mut known, &told);
+                lines.extend(told.lines);
+            }
+            frames.push(lines);
+        }
+        assert!(layout_of(&browser, cx).sidebar_clip.is_some());
+        land(&browser, cx);
+        if listens {
+            keeps_its_ids(&mut known, &told(&browser, cx, &mut ids));
+        }
+    }
+    assert!(!listens || known.len() > 8, "the rows are in the tree");
+    close(&browser, cx);
+    frames
+}
+
+#[gpui::test]
+fn every_dock_frame_tells_what_a_fresh_draw_tells(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for (bar, side, during) in [
+        ("toolbar", SidebarSide::Left, During::Nothing),
+        ("toolbar", SidebarSide::Left, During::NobodyListens),
+        ("toolbar", SidebarSide::Right, During::NobodyListens),
+        ("toolbar", SidebarSide::Left, During::FocusMoves),
+        ("toolbar", SidebarSide::Left, During::TitleChanges),
+        ("toolbar", SidebarSide::Right, During::TitleChanges),
+        ("toolbar", SidebarSide::Left, During::TabCloses),
+        ("toolbar", SidebarSide::Left, During::TabIsPressed),
+        ("toolbar", SidebarSide::Right, During::TabIsPressed),
+        ("toolbar", SidebarSide::Left, During::AssistanceStarts),
+        ("sidebar", SidebarSide::Left, During::Nothing),
+        ("sidebar", SidebarSide::Left, During::NobodyListens),
+        ("sidebar", SidebarSide::Right, During::TitleChanges),
+    ] {
+        let reused = dock_and_undock(cx, bar, side, during, false);
+        let fresh = dock_and_undock(cx, bar, side, during, true);
+        assert_eq!(reused.len(), fresh.len());
+        for (at, (reused, fresh)) in reused.iter().zip(&fresh).enumerate() {
+            let case = format!("{bar} {side:?} {during:?}, frame {at}");
+            for (reused, fresh) in reused.iter().zip(fresh) {
+                assert_eq!(reused, fresh, "{case}");
+            }
+            assert_eq!(reused.len(), fresh.len(), "{case}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_press_read_before_a_dock_starts_or_ends_reaches_its_tab(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        let browser = ready(cx, "toolbar", side, true);
+        let mut ids = Ids::new();
+        let mut read =
+            |cx: &mut TestAppContext, row: usize| told(&browser, cx, &mut ids).tabs[row].clone();
+
+        let (node, name) = read(cx, 4);
+        browser.toggle_sidebar(cx);
+        slide(&browser, cx, 2);
+        act_on(&browser, cx, node, Press::Click);
+        assert_eq!(browser.active(), tab_named(&browser, &name), "undocking");
+
+        slide(&browser, cx, 12);
+        let (node, _) = read(cx, 6);
+        let active = browser.active();
+        land(&browser, cx);
+        act_on(&browser, cx, node, Press::Click);
+        assert_eq!(browser.active(), active, "a press on a hidden sidebar");
+
+        browser.toggle_sidebar(cx);
+        slide(&browser, cx, 4);
+        let (node, name) = read(cx, 7);
+        land(&browser, cx);
+        act_on(&browser, cx, node, Press::Click);
+        assert_eq!(browser.active(), tab_named(&browser, &name), "docked");
+        close(&browser, cx);
+    }
+}
+
+#[gpui::test]
+fn a_reversed_dock_and_a_docking_peek_keep_every_id(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for (bar, side) in [
+        ("toolbar", SidebarSide::Left),
+        ("toolbar", SidebarSide::Right),
+        ("sidebar", SidebarSide::Left),
+    ] {
+        let browser = ready(cx, bar, side, true);
+        let mut ids = Ids::new();
+        let mut known = std::collections::HashMap::new();
+        let mut keep = |cx: &mut TestAppContext| {
+            let told = told(&browser, cx, &mut ids);
+            keeps_its_ids(&mut known, &told);
+            assert!(told.tabs.len() > 8, "{bar} {side:?}: the rows are told");
+        };
+        keep(cx);
+        for _ in 0..4 {
+            browser.toggle_sidebar(cx);
+            for _ in 0..5 {
+                slide(&browser, cx, 1);
+                keep(cx);
+            }
+        }
+        land(&browser, cx);
+        keep(cx);
+
+        peek_out(&browser, cx);
+        keep(cx);
+        browser.toggle_sidebar(cx);
+        for _ in 0..16 {
+            slide(&browser, cx, 1);
+            keep(cx);
+        }
+        land(&browser, cx);
+        keep(cx);
+        close(&browser, cx);
     }
 }

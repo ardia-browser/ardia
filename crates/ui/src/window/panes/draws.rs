@@ -24,7 +24,6 @@ pub(super) fn stationary(view: gpui::AnyView, clip: Rect, fresh: bool) -> AnyEle
         gpui::size(px(clip.w), px(clip.h)),
     );
     div()
-        .id("stationary-dock")
         .absolute()
         .inset_0()
         .child(view.stationary_clip(bounds, fresh))

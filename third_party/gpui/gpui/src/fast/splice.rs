@@ -1805,6 +1805,7 @@ fn copy_record(
         rebuild: record.rebuild.clone(),
         rem_dependent: record.rem_dependent,
         cached: record.cached,
+        clipped: record.clipped,
     }
 }
 

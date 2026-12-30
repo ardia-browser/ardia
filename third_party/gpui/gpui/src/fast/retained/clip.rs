@@ -86,7 +86,7 @@ impl Stationary {
         if previous != *index
             || seed.epoch != window.scene_snapshot_epoch()
             || seed.scale != window.scale_factor().to_bits()
-            || !window.retained_context_matches(previous, bounds)
+            || !window.clipped_context_matches(previous, bounds)
         {
             return None;
         }
@@ -129,6 +129,9 @@ impl Stationary {
         element.prepaint_at(bounds.origin, guard.window, cx);
         drop(guard);
         let record = window.finish_retained_prepaint(recording, bounds, None, None, None, cx);
+        if let Some(index) = record {
+            window.next_frame.retained.records[index].clipped = true;
+        }
         for draw in &mut window.next_frame.deferred_draws[start.deferred_draws_index..] {
             draw.content_mask = Some(
                 draw.content_mask
@@ -194,7 +197,6 @@ impl Element for Stationary {
         self.clip = self.clip.intersect(&window.content_mask());
         window.with_rendered_view(entity, |window| {
             let capture = window.retained_state.view_retention
-                && !window.is_a11y_active()
                 && !window.is_inspector_picking(cx)
                 && !window.is_view_caching_disabled()
                 && !cx.has_active_drag()

@@ -250,3 +250,68 @@ fn deferred_content_without_its_own_mask_stays_inside_the_stationary_clip(cx: &m
     input.simulate_click(point(px(30.), px(30.)), Default::default());
     assert_eq!(clicks.get(), 1);
 }
+
+struct Picture {
+    source: crate::ImageSource,
+    draws: Rc<Cell<usize>>,
+}
+
+impl Render for Picture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.draws.set(self.draws.get() + 1);
+        div().child(crate::img(self.source.clone()).size(px(20.)))
+    }
+}
+
+struct Frame(Entity<Picture>);
+
+impl Render for Frame {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+struct Sliding {
+    width: f32,
+    frame: Entity<Frame>,
+}
+
+impl Render for Sliding {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let clip = Bounds::new(point(px(0.), px(0.)), size(px(self.width), px(50.)));
+        div()
+            .size(px(100.))
+            .child(AnyView::from(self.frame.clone()).stationary_clip(clip, false))
+    }
+}
+
+#[gpui::test]
+fn a_reused_clip_keeps_the_images_of_the_views_in_it(cx: &mut TestAppContext) {
+    let path = "examples/image/exif-orientation-rotate-180.jpg";
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path);
+    let source = crate::ImageSource::Resource(crate::Resource::from(path));
+    let draws = Rc::new(Cell::new(0));
+    let picture = cx.new(|_| Picture {
+        source: source.clone(),
+        draws: draws.clone(),
+    });
+    let frame = cx.new(|_| Frame(picture));
+    let window = cx.add_window(|_, _| Sliding { width: 5., frame });
+    let slide = |cx: &mut TestAppContext, width: f32| {
+        window
+            .update(cx, |sliding, _, cx| {
+                sliding.width = width;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    slide(cx, 10.);
+    slide(cx, 20.);
+    let before = draws.get();
+    for width in [30., 40., 50., 45., 35.] {
+        slide(cx, width);
+        assert!(cx.read(|cx| source.is_asset_cached(cx)), "at {width}");
+    }
+    assert_eq!(draws.get(), before, "the clip was built again");
+}

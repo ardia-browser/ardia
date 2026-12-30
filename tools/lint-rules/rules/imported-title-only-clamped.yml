@@ -1,0 +1,12 @@
+id: imported-title-only-clamped
+language: Rust
+severity: error
+files:
+  - crates/mobile-store/src/legacy.rs
+  - crates/mobile-store/src/legacy/**/*.rs
+rule:
+  any:
+    - pattern: clamp_text($TITLE, LONGEST_TITLE)
+    - pattern: $SAFETY::clamp_text($TITLE, LONGEST_TITLE)
+message: A title from the old app's database keeps direction overrides and line separators when it is only cut to length.
+note: Use omnibox::safety::clean_title, which strips both and applies the same length limit.

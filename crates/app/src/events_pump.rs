@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use state::actions::{Action, NewTab, PageUpdate};
 use state::model::Frame;
 use state::new_tab_home::NewTabHome;
+use state::omnibox::safety::clean_title;
 use state::tabs::{FindState, SecurityState};
 use state::windows::{Popover, Toast, ToastKind, WindowKind};
 use state::{BrowserStore, ProfileId, TabId, WindowId};
@@ -670,7 +671,11 @@ impl AppCoordinator {
                 let listed = self.store.snapshot();
                 let same = self
                     .state_tab(event.tab()?)
-                    .and_then(|tab| listed.tab(tab.as_str()).map(|t| t.title == *title))
+                    .and_then(|tab| {
+                        listed
+                            .tab(tab.as_str())
+                            .map(|t| t.title == clean_title(title))
+                    })
                     .unwrap_or(true);
                 if same {
                     return None;
@@ -774,7 +779,7 @@ impl AppCoordinator {
                     .store
                     .snapshot()
                     .tab(tab.as_str())
-                    .is_some_and(|listed| listed.title == *title);
+                    .is_some_and(|listed| listed.title == clean_title(title));
             if unchanged {
                 return None;
             }

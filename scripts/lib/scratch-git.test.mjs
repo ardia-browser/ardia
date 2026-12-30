@@ -158,7 +158,8 @@ function unguardedAppleSdkEnv(text) {
     const guardsGit = sanitizesTool(text, "git", name);
     const guardsPython = sanitizesTool(text, "python3", name);
     if (!guardsGit && !guardsPython) return true;
-    for (const block of settingBlocks) {
+    const scope = !/^test\s*\(/.test(blocks[0]) && setsAppleSdkVar(blocks[0], name) ? blocks : settingBlocks;
+    for (const block of scope) {
       if (/\bgit\b/.test(block) && !guardsGit) return true;
       if (/\bpython3\b/.test(block) && !guardsPython) return true;
     }
@@ -176,6 +177,11 @@ test("every test that sets a fake SDKROOT or DEVELOPER_DIR unsets it before Appl
   assert.ok(
     unguardedAppleSdkEnv(
       'test("mixed", () => { const py = "exec env -u SDKROOT python3 -c 1"; spawnSync("git", ["status"], { env: { SDKROOT: "/sdk" } }); });',
+    ),
+  );
+  assert.ok(
+    unguardedAppleSdkEnv(
+      'const env = { ...process.env, SDKROOT: "/sdk" };\ntest("python", () => execSync("env -u SDKROOT python3 -c 1", { env }));\ntest("git", () => spawnSync("git", ["status"], { env }));',
     ),
   );
   assert.ok(!unguardedAppleSdkEnv('tool("git", "unset SDKROOT DEVELOPER_DIR\\nexec git \\"$@\\""); run([], { env: { SDKROOT: "/sdk/MacOSX.sdk" } });'));

@@ -221,6 +221,7 @@ What the build adds:
 | `chromium-linux-floating-windows.patch` | Little Ardia, Settings and Import get their own window class (`g_ardia_linux_window_class`: `ardia-little`, `ardia-settings`, `ardia-import`) and map with their size pinned (`g_ardia_linux_pins_window_size`: the browser widget's minimum and maximum size are the window's own), so tiling compositors float them | Never: Ardia feature |
 | `chromium-linux-hosted-browser-windows.patch` | When the GPUI app library hosts Linux normal browser windows (`g_ardia_linux_hosts_normal_windows`, `g_ardia_linux_frame_view`), each hosted page browser suppresses Chromium's tab strip, toolbar, bookmark bar, frame shadow, rounded contents frame and native window frame so only the page fills the embedded X11 child window | Never while the GPUI app hosts Chromium page windows on Linux |
 | `chromium-linux-wayland-hosted-pages.patch` | On Wayland the GPUI app and Ozone share one `wl_display`: libwayland-client ships as a shared `libwayland-client.so.0` with exported symbols, Chromium tags its own surfaces and outputs and ignores foreign ones, reads the socket on its `wayland-fd` thread and shares the display only then (`--ardia-shared-wayland-display`), and tells the app after each dispatch and UI-thread roundtrip. `ardia-hosted-page` windows become `WaylandHostedWindow`s whose surface the app places as a subsurface, cropped to the app's clip with input shifted back; popups open under the host `xdg_surface` and fail cleanly without one, dialogs take the host `xdg_toplevel` as parent, and keys and IME are routed from the host surface, each key held until the app has seen it so a key the app claims never reaches the page | Never while the GPUI app hosts Chromium page windows on Wayland |
+| `chromium-linux-page-menu.patch` | Linux page menus and submenus use Ardia’s panel spacing and radii. Chromium keeps the menu model, native colors, keyboard handling and accessibility (#16989). | When the page menu uses Ardia’s own menu renderer |
 | `chromium-linux-paused-page-capture.patch` | The Linux host stops a hidden page's compositor (`DesktopWindowTreeHostPlatform::SetPagePaused`), and a capture of the hidden tab turns it on until the capture ends, as Chromium does for a minimized window. Without it, a screenshot of a hidden tab never finished | When Chromium's Linux window host lets an embedder stop a window's compositor and still captures it |
 | `chromium-linux-wayland-tab-drag.patch` | Uses the shared seat data device for native tab drags across GPUI windows and hosted pages | Remove when Ozone exposes internal drags with foreign origin and destination surfaces |
 | `chromium-linux-wayland-scroll-without-focus.patch` | The app's own windows share the seat's `wl_pointer`, so Chromium also hears scrolling over Settings or the sidebar. It drops that instead of queueing it until the pointer enters a page, which then scrolled by all of it (#16659) | When Chromium drops axis events that arrive while none of its windows has the pointer |
@@ -556,9 +557,9 @@ it is for: `all` (the default) or one or more of `mac`, `linux` and `win` joined
 on Windows, so each patch says in one place where it applies.
 A new patch also gets a row in the [table above](#building-the-engine-from-source) (a `series-win` line, in
 [spec/engine/build-windows.md](build-windows.md#windows-only-patches)), with what it does and when it can be
-removed. `engine/patches/build/tests/test_patch_docs.py` fails when a patch has no row, a row has an empty Removable
-when, or a row names a patch the series no longer has. It sits outside the engine key, and the rows live in `docs/`,
-so writing them moves no key.
+removed. Every Chromium patch in `engine/patches/series` also needs a row in [Our series on Windows](build-windows.md#our-series-on-windows),
+even when Windows skips it. Run `python3 engine/patches/build/tests/test_patch_docs.py` to check all three tables
+for missing or stale rows and each patch's removal criteria. Neither the tests nor the tables change the engine key.
 
 `engine/patches/series.py` does everything with it:
 

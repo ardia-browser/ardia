@@ -126,6 +126,7 @@
     "chromium-linux-navigation-hold-hook.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "Pages wait for the content blocker's rules"},
     "chromium-linux-open-urls.patch": {"class": "retire-phase-4", "group": "in-process-app", "why": "Sends a launch's URLs to the in-process app", "gate": "The shell handles every launch and second launch"},
     "chromium-linux-page-agent.patch": {"class": "permanent-core", "area": "automation", "why": "Ardia's page scripts at document start"},
+    "chromium-linux-page-menu.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Ardia panel and row layout for Linux page menus"},
     "chromium-linux-page-prompts.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Autofill and password offers in Ardia's UI"},
     "chromium-linux-page-status.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Link status and hang dialog in Ardia's UI"},
     "chromium-linux-paused-page-capture.patch": {"class": "retire-phase-4", "group": "linux-frame", "why": "Pauses a hidden page window's drawing, and draws again while something captures it", "gate": "The shell shows pages itself, so no page window waits to draw", "override": "#16668: only the page window's own compositor can stop it from showing an empty frame first"},

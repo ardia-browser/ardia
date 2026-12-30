@@ -108,14 +108,17 @@ hook_confirmed() {
   blocker="$(hook_blocker)"
   [ -n "$blocker" ] || return 0
   echo "guard-launch: can't confirm that pushes to main are guarded: $blocker." >&2
-  echo "Unless the pre-push hook git runs already calls the guard, add this shell line to it, before anything else there reads stdin:" >&2
-  echo '  guard="$(git rev-parse --path-format=absolute --git-common-dir)/ardia-guard/guard-launch"; [ ! -x "$guard" ] || "$guard" guard-git --pre-push "$@" || exit' >&2
+  echo "Unless the pre-push hook git runs already calls the guard, add this shell line to it, before anything there reads stdin (what follows still gets the refs):" >&2
+  echo '  refs="$(mktemp)" && cat >"$refs" && exec <"$refs" || exit 1; guard="$(git rev-parse --path-format=absolute --git-common-dir)/ardia-guard/guard-launch"; [ ! -x "$guard" ] || "$guard" guard-git --pre-push "$@" <"$refs" || { rm -f "$refs"; exit 1; }; rm -f "$refs"' >&2
   return 1
 }
 
 guards_enabled() {
   [ "${ARDIA_AGENT_GUARDS:-}" = 1 ] && return 0
-  [ "$(git config --bool --get ardia.agentGuards 2>/dev/null)" = true ] && return 0
+  case "$(git config --bool --get ardia.agentGuards 2>/dev/null)" in
+    true) return 0 ;;
+    false) [ "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" != "$common" ] || return 1 ;;
+  esac
   [ "$(git -C "$here" config --bool --get ardia.agentGuards 2>/dev/null)" = true ]
 }
 

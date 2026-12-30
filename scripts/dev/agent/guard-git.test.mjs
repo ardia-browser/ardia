@@ -354,12 +354,12 @@ test("--enable with core.hooksPath doesn't say main is guarded, and the line it 
   assert.match(installed.stderr, /core\.hooksPath/);
   assert.equal(existsSync(join(commonOf(tree), "hooks", "pre-push")), false);
 
-  writeHook(hook, `#!/bin/sh\n${line.trim()}\necho "team hook ran" >&2\n`);
+  writeHook(hook, `#!/bin/sh\n${line.trim()}\necho "team hook read:" >&2\ncat >&2\n`);
   assertMainPushBlocked(side, origin);
   rustGit(side, "branch", "--unset-upstream");
   const own = gitResult(side, ["push", "-u", "origin", "HEAD:feat/test"], guardsOff);
   assert.equal(own.status, 0, own.stderr);
-  assert.match(own.stderr, /team hook ran/);
+  assert.match(own.stderr, /team hook read:\nHEAD [0-9a-f]{40} refs\/heads\/feat\/test 0{40}/);
 });
 
 test("--enable doesn't say main is guarded over another script's pre-push hook, executable or not", () => {
@@ -439,6 +439,8 @@ test("a worktree's own false turns the guards off there, and the main worktree's
   rustGit(side, "config", "--worktree", "--bool", "ardia.agentGuards", "false");
   assert.equal(guarded(side), 0, "the worktree's explicit false lost to the clone's true");
   assert.equal(guarded(tree), 2);
+  const fromTree = spawnSync(join(tree, "scripts/dev/agent", "guard-launch"), ["guard-git"], { cwd: side, input: command, encoding: "utf8", env: quietEnv(guardsOff) });
+  assert.equal(fromTree.status, 0, "another checkout's launcher overrode the worktree's false");
 
   rustGit(side, "config", "--worktree", "--unset", "ardia.agentGuards");
   rustGit(tree, "config", "--unset", "ardia.agentGuards");

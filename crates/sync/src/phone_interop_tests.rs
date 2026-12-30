@@ -864,6 +864,65 @@ fn a_space_made_after_a_new_id_was_taken_is_not_held_under_the_old_one() {
 }
 
 #[test]
+fn a_new_setup_says_nothing_of_a_space_from_an_older_one() {
+    for deleted_before in [true, false] {
+        let mut home = household();
+        if deleted_before {
+            home.delete_on(&home.desk);
+            home.keeps_everything();
+        }
+        home.desk.engine.stop(false);
+        let second = tempfile::tempdir().unwrap();
+        let path = second.path().to_string_lossy().into_owned();
+        home.desk.engine.turn_on(&path).unwrap();
+        settle(&[&home.desk]);
+        if !deleted_before {
+            home.delete_on(&home.desk);
+        }
+        let id = mobile_sync::keys::new_device_id().unwrap();
+        let mut phone = Phone::pair(&home.desk, second.path(), &id);
+        let told = phone.cycle().deleted_spaces;
+        assert!(told.iter().all(|space| space.space_id != home.work));
+
+        home.desk.engine.stop(false);
+        let path = home.folder.path().to_string_lossy().into_owned();
+        home.desk.engine.enter_phrase(&path, &home.words).unwrap();
+        settle(&[&home.desk, &home.laptop]);
+        home.keeps_everything();
+        home.delete_on(&home.laptop);
+        home.clears_work();
+    }
+}
+
+#[test]
+fn an_old_hold_still_waiting_when_sync_is_turned_off_and_on_blocks_no_space() {
+    let mut home = household();
+    let restored = copied_to_another_mac(&home.desk, "Desk");
+    let before = files_under(home.folder.path());
+    create_profile(&home.desk.store, "Side");
+    settle(&[&home.desk]);
+    let unread = hide(new_files(home.folder.path(), &before));
+    create_profile(&restored.store, "Own");
+    settle(&[&restored]);
+    let broken = home.unreadable_spaces_file();
+    for (whole, file) in unread {
+        std::fs::write(file, whole).unwrap();
+    }
+    settle(&[&restored]);
+    restored.engine.stop(false);
+    std::fs::remove_file(broken).unwrap();
+    home.rejoin(&restored);
+    let later = create_profile(&home.laptop.store, "Later");
+    settle(&[&home.laptop, &restored]);
+    let space = space_of(&home.laptop, &later);
+    assert_eq!(home.told_to_clear(), Vec::<String>::new());
+    del_profile(&home.laptop.store, &later);
+    home.laptop.store.tell_sync_deleted(&later).unwrap();
+    settle(&[&home.laptop]);
+    assert_eq!(home.told_to_clear(), [space]);
+}
+
+#[test]
 fn a_copy_that_took_a_new_id_never_answers_for_the_copy_still_joining() {
     let mut home = household();
     let copy = copied_to_another_mac(&home.desk, "Desk");

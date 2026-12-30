@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use state::BrowserState;
+use state::store::now_ms;
+use state::sync::SyncDoc;
 use state::sync_engine::scope::TransportError;
 use sync_protocol::spaces::SPACES_SCOPE;
 
@@ -12,6 +15,10 @@ impl SyncEngine {
         let inner = self.inner.lock();
         let doc = inner.doc.lock();
         adapters::spaces::copied_from_elsewhere(&doc, &self.details.machine)
+    }
+
+    pub(crate) fn note_spaces(&self, doc: &mut SyncDoc, state: &BrowserState, setup: &str) {
+        adapters::spaces::note_spaces(doc, state, &self.details.machine, setup, now_ms());
     }
 
     pub(crate) fn sync_spaces(

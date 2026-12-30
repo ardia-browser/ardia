@@ -198,6 +198,7 @@ impl Tx<'_> {
             self.set_groups(kept);
         }
         self.note_data_to_delete(id);
+        self.set_sync_deleted(id, false);
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
         let stale: Vec<WindowId> = self

@@ -174,6 +174,32 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_that_came_back_is_told_as_deleted_only_after_its_data_goes_again() {
+        let store = BrowserStore::in_memory(BrowserState::default(), IdGen::new(1));
+        let work = ProfileId::new("work");
+        for id in [&ProfileId::default_profile(), &work] {
+            let _ = store.dispatch(Action::CreateProfileAs {
+                id: id.clone(),
+                name: id.to_string(),
+                color: None,
+                icon: None,
+            });
+        }
+        let delete = || {
+            let profile = work.clone();
+            store.dispatch(Action::DeleteProfile { profile }).unwrap();
+        };
+        let mut back = (*store.snapshot()).clone();
+        delete();
+        store.tell_sync_deleted(&work).unwrap();
+        back.persisted = store.snapshot().persisted.clone();
+        store.replace(back);
+        assert_eq!(store.snapshot().sync_deleted(), ["work"]);
+        delete();
+        assert_eq!(store.snapshot().sync_deleted(), Vec::<String>::new());
+    }
+
+    #[test]
     fn a_part_only_a_newer_build_knows_stays_in_the_note_when_this_builds_part_is_done() {
         let store = BrowserStore::in_memory(BrowserState::default(), IdGen::new(1));
         let state = store.snapshot();

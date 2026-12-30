@@ -47,6 +47,8 @@ struct Ledger {
     old_holds: IndexMap<String, OldHold>,
     has: IndexMap<String, BTreeSet<String>>,
     deleted: Map<String, Value>,
+    setup: String,
+    synced_in: IndexMap<String, String>,
 }
 
 impl Ledger {
@@ -65,6 +67,12 @@ impl Ledger {
 
     fn all_held(&self) -> BTreeSet<String> {
         self.has.values().flatten().cloned().collect()
+    }
+
+    fn deleted_here(&self) -> Map<String, Value> {
+        let mut deleted = self.deleted.clone();
+        deleted.retain(|space, _| self.synced_in.get(space) == Some(&self.setup));
+        deleted
     }
 
     fn take_new_id(&mut self) {
@@ -100,14 +108,23 @@ pub fn copied_from_elsewhere(doc: &SyncDoc, machine: &Option<String>) -> bool {
     made_on.is_some() && machine.is_some() && made_on != *machine
 }
 
-pub fn note_spaces(doc: &mut SyncDoc, state: &BrowserState, machine: &Option<String>, now: i64) {
+pub fn note_spaces(
+    doc: &mut SyncDoc,
+    state: &BrowserState,
+    machine: &Option<String>,
+    setup: &str,
+    now: i64,
+) {
     let mut ledger = Ledger::of(doc);
     if ledger.id.is_empty() || copied_from_elsewhere(doc, machine) {
         ledger.take_new_id();
         ledger.old_holds.clear();
     }
     ledger.machine = machine.clone().or(ledger.machine);
+    ledger.setup = setup.to_owned();
     for (profile, link) in &doc.profiles {
+        let synced_in = ledger.synced_in.entry(link.sync_id.clone());
+        synced_in.or_insert_with(|| setup.to_owned());
         if state
             .profiles
             .contains_key(&ProfileId::new(profile.as_str()))
@@ -183,7 +200,7 @@ impl ComputerSpacesAdapter {
     pub fn new(cx: &CycleContext) -> Self {
         let doc = cx.doc.lock();
         let ledger = Ledger::of(&doc);
-        let mut own = json!({ DELETED: ledger.deleted });
+        let mut own = json!({ DELETED: ledger.deleted_here() });
         if !doc.joining {
             own[HELD] = json!(ledger.all_held());
         }
@@ -248,7 +265,8 @@ impl Adapter for ComputerSpacesAdapter {
             records.insert(hold, accounted_for());
         }
         for (key, old) in &self.ledger.old_holds {
-            if cx.stamp(key) == Some(old.written.as_str()) {
+            let joined = self.own.get(HELD).is_some();
+            if joined && cx.stamp(key) == Some(old.written.as_str()) {
                 records.insert(key.clone(), list(json!(old.had)));
             }
         }

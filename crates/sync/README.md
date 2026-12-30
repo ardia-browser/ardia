@@ -120,6 +120,9 @@ with their data, and the other computers it knows.
   only after the deletion is saved and the browsing data is deleted. If some of it can only go at a restart, Ardia checks
   again at the next launch and says so then. When the data stays on the computer (it is shared, or
   in Chromium's `Default` folder), the Space stays in `h`. While a computer is joining, `h` is left out.
+- **Only in its own setup.** A computer remembers which sync setup each Space was synced in, and tells its deletion only there.
+  Another setup, made with a new recovery phrase or joined later, may not know every computer that still has the Space.
+  Going back to the first setup tells it again.
 - **Nobody else changes it.** Leaving sync, Remove Device and compaction don't touch the record, so a computer that is gone
   still counts. A computer that finds its own record changed by something it didn't write (it was restored from a backup,
   or a copy of it is running) takes a new id and leaves the old record as it is, except

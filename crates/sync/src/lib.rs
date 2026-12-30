@@ -1784,7 +1784,7 @@ impl SyncEngine {
                     });
             }
             writer.owe_acks(retired.unlinked);
-            adapters::spaces::note_spaces(&mut meta, &state, &self.details.machine, now_ms());
+            self.note_spaces(&mut meta, &state, vault.chain_tag());
             links::app_scope_of(&mut meta, scopes, writer.outside().clocks());
             links::freeze_removals(&mut meta, scopes, &state);
         }
@@ -1980,7 +1980,7 @@ impl SyncEngine {
             }
             let recovering = self.ready_for_setup(writer)?;
             let here = self.host.state();
-            adapters::spaces::note_spaces(&mut fresh, &here, &self.details.machine, now_ms());
+            self.note_spaces(&mut fresh, &here, keys.chain_tag());
             session_marks::mark_new_sync(&mut fresh, writer, here.sync_mark());
             writer.outside().using(Some(device), Some(folder));
             let setup = store::new_setup();

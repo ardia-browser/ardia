@@ -314,7 +314,6 @@ using linux_app::X11WindowOfNative;
 
 constexpr char kHostedPageWindowClass[] = "ardia-hosted-page";
 constexpr char kSharedWaylandDisplaySwitch[] = "ardia-shared-wayland-display";
-constexpr char kWaylandFellBackSwitch[] = "ardia-wayland-fell-back";
 
 const char* HostedPageWindowClass(const BrowserWindowInterface* browser) {
   return browser && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
@@ -757,6 +756,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       hooks.page_focused = &LinuxAppHost::OnWaylandPageFocused;
       hooks.page_gone = &LinuxAppHost::OnWaylandPageGone;
       hooks.page_committed = &LinuxAppHost::OnWaylandPageCommitted;
+      pointer_target_ = reinterpret_cast<decltype(pointer_target_)>(
+          dlsym(library_handle_, "ArdiaAppWaylandPointerTarget"));
+      hooks.pointer_target = &LinuxAppHost::WaylandPointerTarget;
       hooks.pointer_lock = &LinuxAppHost::OnWaylandPointerLock;
       InstallWaylandHooks(hooks);
     }
@@ -910,6 +912,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   static void OnWaylandPageCommitted(void* page_surface, uint64_t seq) {
     TheHost().NotePageCommitted(page_surface, seq);
+  }
+
+  static uint64_t WaylandPointerTarget(uint64_t surface, float* x, float* y) {
+    auto target = TheHost().pointer_target_;
+    if (!target || !TheLifecycle().OnUiThread() ||
+        !TheLifecycle().CanDeliverCallback()) {
+      return surface;
+    }
+    return CallIntoApp(target, surface, x, y);
   }
 
   static void OnWaylandPointerLock(void* page_surface, bool locked) {
@@ -1950,6 +1961,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     command_line->RemoveSwitch(kSharedWaylandDisplaySwitch);
     command_line->AppendSwitchASCII("ozone-platform", "x11");
     command_line->AppendSwitch(kWaylandFellBackSwitch);
+    CarryLinuxLaunchAcrossRestart(command_line);
     return true;
   }
 
@@ -3188,7 +3200,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void DispatchTabCall(const base::DictValue& args, AppReply reply) {
-    content::WebContents* contents = FindTab(StringArg(args, "key"));
+    const std::string key = StringArg(args, "key");
+    if (auto view = extension_views_.find(key); view != extension_views_.end()) {
+      reply.SendDict(ardia::desktop::CallDesktopExtensionView(
+          view->second.view->contents(), StringArg(args, "method"), true));
+      return;
+    }
+    content::WebContents* contents = FindTab(key);
     if (!contents) {
       reply.SendError("no such tab");
       return;
@@ -4029,6 +4047,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void* library_handle_ = nullptr;
+  uint64_t (*pointer_target_)(uint64_t, float*, float*) = nullptr;
   ArdiaAppStopFunction stop_fn_ = nullptr;
   ArdiaAppStartFailureTextFunction failure_text_fn_ = nullptr;
   ArdiaEngineEventSink event_sink_ = nullptr;

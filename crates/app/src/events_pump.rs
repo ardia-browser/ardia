@@ -667,12 +667,10 @@ impl AppCoordinator {
                 if state::tabs::is_blank_address(url) {
                     return None;
                 }
-                let listed = self.store.snapshot();
-                let same = self
-                    .state_tab(event.tab()?)
-                    .and_then(|tab| listed.tab(tab.as_str()).map(|t| t.title == *title))
-                    .unwrap_or(true);
-                if same {
+                let tab = self.state_tab(event.tab()?)?;
+                let state = self.store.snapshot();
+                let listed = state.tab(tab.as_str())?;
+                if batch.waiting_title(&tab).unwrap_or(&listed.title) == title {
                     return None;
                 }
                 PageUpdate {
@@ -1361,6 +1359,9 @@ impl AppCoordinator {
                 self.open_url_seen(&url, crate::links::Batch::SINGLE, arrival);
             }
             EngineEvent::DockReopen => self.effect(ShellEffect::DockReopened),
+            EngineEvent::PrivateLinkRequested { profile, url } => {
+                self.open_popup_private_link(profile, url)
+            }
             EngineEvent::WindowRequested {
                 private,
                 urls,

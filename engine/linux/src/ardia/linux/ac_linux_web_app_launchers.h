@@ -18,11 +18,28 @@
 
 namespace shell_integration_linux {
 
+struct WebAppLaunchers {
+  std::string app_id;
+  bool at_login = false;
+  bool on_desktop = false;
+};
+
 std::string GetWebAppLauncherName(const base::FilePath& profile_path,
                                   const std::string& app_id);
 void ClaimWebAppLaunchers(const base::FilePath& user_data_dir);
 void DropTakenWebAppLauncher(const base::FilePath& profile_path,
                              const std::string& app_id);
+std::vector<base::FilePath> GetEarlierWebAppLaunchers(
+    const base::FilePath& profile_path,
+    const std::string& app_id);
+bool IsAnothersWebAppLauncher(const base::FilePath& profile_path,
+                              const base::FilePath& launcher);
+std::vector<WebAppLaunchers> FindLostWebAppLaunchers(
+    const base::FilePath& profile_path,
+    std::vector<WebAppLaunchers> installed);
+std::vector<WebAppLaunchers> RemoveReplacedWebAppLaunchers(
+    const base::FilePath& profile_path,
+    std::vector<WebAppLaunchers> restored);
 
 }
 
@@ -164,6 +181,20 @@ inline WebAppLauncherOwner OwnerOfWebAppLauncher(
   return owner;
 }
 
+inline std::vector<base::FilePath> OwnWebAppLauncherCopies(
+    const std::string& name,
+    const std::vector<base::FilePath>& launcher_folders,
+    const WebAppLauncherRunner& runner) {
+  std::vector<base::FilePath> copies;
+  for (const base::FilePath& folder : launcher_folders) {
+    if (OwnerOfWebAppLauncher(name, {folder}, runner) ==
+        WebAppLauncherOwner::kThisDataFolder) {
+      copies.push_back(folder.Append(name + ".desktop"));
+    }
+  }
+  return copies;
+}
+
 inline base::Lock& KeptWebAppLaunchersLock() {
   static base::NoDestructor<base::Lock> lock;
   return *lock;
@@ -217,7 +248,6 @@ inline std::vector<base::FilePath> ExistingWebAppLaunchers(
     const std::string& own_prefix,
     const std::string& shared_prefix,
     const std::string& profile_suffix,
-    const std::vector<base::FilePath>& launcher_folders,
     const WebAppLauncherRunner& runner) {
   std::vector<base::FilePath> launchers;
   for (const std::string& prefix : {own_prefix, shared_prefix}) {
@@ -227,7 +257,7 @@ inline std::vector<base::FilePath> ExistingWebAppLaunchers(
          file = files.Next()) {
       if (prefix == own_prefix ||
           OwnerOfWebAppLauncher(file.BaseName().RemoveExtension().value(),
-                                launcher_folders, runner) ==
+                                {directory}, runner) ==
               WebAppLauncherOwner::kThisDataFolder) {
         launchers.push_back(file.BaseName());
       }

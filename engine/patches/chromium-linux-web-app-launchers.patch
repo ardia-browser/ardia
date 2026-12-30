@@ -3,13 +3,14 @@ chrome-<app id>-<profile folder>, so Chrome and every Ardia data folder write an
 ardia-<hash of the data folder>-<app id>-<profile folder> (ac_linux_web_app_launchers.h). A chrome- name an earlier
 install used is kept while every launcher of that name starts Ardia on this data folder, read once before profiles
 load so window classes need no disk reads, and dropped before a write or a delete if another program has taken it
-since. Profile deletion removes a chrome- launcher only on the same condition. Windows of --app=<url>, which have no
-launcher, keep Chromium's class, since people's window rules match it.
+since. A chrome- copy that still starts this data folder is removed with its app. Once per profile, apps that lost
+their launcher to the shared name get it back. Windows of extensions and of --app=<url>, which have no launcher,
+keep Chromium's class, since people's window rules match it.
 
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
 @@ -33,6 +33,7 @@
-
+ 
  #if BUILDFLAG(IS_LINUX)
  #include "ardia/linux/ac_linux_host.h"  // nogncheck
 +#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
@@ -23,14 +24,14 @@ launcher, keep Chromium's class, since people's window rules match it.
 +  shell_integration_linux::ClaimWebAppLaunchers(
 +      base::PathService::CheckedGet(chrome::DIR_USER_DATA));
  #endif
-
+ 
    media::AudioManager::SetGlobalAppName(
 --- a/chrome/browser/shell_integration_linux.cc
 +++ b/chrome/browser/shell_integration_linux.cc
 @@ -20,6 +20,7 @@
  #include <utility>
  #include <vector>
-
+ 
 +#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
  #include "base/base_paths.h"
  #include "base/check.h"
@@ -46,7 +47,7 @@ launcher, keep Chromium's class, since people's window rules match it.
 @@ -257,6 +259,49 @@
  }
  #endif
-
+ 
 +std::string SanitizeWebAppLauncherName(std::string name) {
 +  base::i18n::ReplaceIllegalCharactersInPath(&name, '_');
 +  base::ReplaceChars(name, " ", "_", &name);
@@ -92,7 +93,7 @@ launcher, keep Chromium's class, since people's window rules match it.
 +
  #if defined(USE_GLIB)
  const char kDesktopEntry[] = "Desktop Entry";
-
+ 
 @@ -401,12 +446,11 @@
    CHECK(!app_name.empty());
    CHECK(!profile_path.empty());
@@ -108,13 +109,13 @@ launcher, keep Chromium's class, since people's window rules match it.
 +                                         profile_path, std::string(*remainder))
 +                                         .AsUTF8Unsafe())
 +                : SharedWebAppLauncherName(profile_path, app_name);
-
+ 
    std::unique_ptr<base::Environment> env = base::Environment::Create();
    std::optional<std::string> desktop_id_prefix =
-@@ -730,32 +774,46 @@
+@@ -730,32 +774,118 @@
        base::GetUniquePathWithSuffixFormat(filepath, "_%d"));
  }
-
+ 
 +std::string GetWebAppLauncherName(const base::FilePath& profile_path,
 +                                  const std::string& app_id) {
 +  std::string shared = SharedWebAppLauncherName(profile_path, app_id);
@@ -143,12 +144,84 @@ launcher, keep Chromium's class, since people's window rules match it.
 +      LauncherRunnerFor(profile_path.DirName()));
 +}
 +
++std::vector<base::FilePath> GetEarlierWebAppLaunchers(
++    const base::FilePath& profile_path,
++    const std::string& app_id) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  const std::string shared = SharedWebAppLauncherName(profile_path, app_id);
++  if (GetWebAppLauncherName(profile_path, app_id) == shared) {
++    return {};
++  }
++  return ardiacore::OwnWebAppLauncherCopies(
++      shared, WebAppLauncherFolders(),
++      LauncherRunnerFor(profile_path.DirName()));
++}
++
++bool IsAnothersWebAppLauncher(const base::FilePath& profile_path,
++                              const base::FilePath& launcher) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  return ardiacore::OwnerOfWebAppLauncher(
++             launcher.RemoveExtension().value(), WebAppLauncherFolders(),
++             LauncherRunnerFor(profile_path.DirName())) ==
++         ardiacore::WebAppLauncherOwner::kSomeoneElse;
++}
++
++std::vector<WebAppLaunchers> FindLostWebAppLaunchers(
++    const base::FilePath& profile_path,
++    std::vector<WebAppLaunchers> installed) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  const std::vector<base::FilePath> folders = WebAppLauncherFolders();
++  std::vector<WebAppLaunchers> lost;
++  for (WebAppLaunchers& app : installed) {
++    const std::string name = GetWebAppLauncherName(profile_path, app.app_id);
++    if (name == SharedWebAppLauncherName(profile_path, app.app_id)) {
++      continue;
++    }
++    const std::string file = name + ".desktop";
++    std::string contents;
++    const bool in_menu =
++        base::ReadFileToString(folders[0].Append(file), &contents) &&
++        !internal::GetNoDisplayFromDesktopFile(contents);
++    app.at_login = app.at_login && !base::PathExists(folders[2].Append(file));
++    if (in_menu && !app.at_login) {
++      continue;
++    }
++    for (const base::FilePath& earlier :
++         GetEarlierWebAppLaunchers(profile_path, app.app_id)) {
++      app.on_desktop |= earlier.DirName() == folders[1];
++    }
++    lost.push_back(app);
++  }
++  return lost;
++}
++
++std::vector<WebAppLaunchers> RemoveReplacedWebAppLaunchers(
++    const base::FilePath& profile_path,
++    std::vector<WebAppLaunchers> restored) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  for (const WebAppLaunchers& app : restored) {
++    const std::string replacement =
++        GetWebAppLauncherName(profile_path, app.app_id) + ".desktop";
++    for (const base::FilePath& earlier :
++         GetEarlierWebAppLaunchers(profile_path, app.app_id)) {
++      if (base::PathExists(earlier.DirName().Append(replacement))) {
++        base::DeleteFile(earlier);
++      }
++    }
++  }
++  return FindLostWebAppLaunchers(profile_path, std::move(restored));
++}
++
  std::vector<base::FilePath> GetExistingProfileShortcutFilenames(
      const base::FilePath& profile_path,
      const base::FilePath& directory) {
    base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                  base::BlockingType::MAY_BLOCK);
-
+ 
 -  // Use a prefix, because xdg-desktop-menu requires it.
 -  std::string prefix(chrome::kBrowserProcessExecutableName);
 -  prefix.append("-");
@@ -172,14 +245,14 @@ launcher, keep Chromium's class, since people's window rules match it.
 +  return ardiacore::ExistingWebAppLaunchers(
 +      directory, ardiacore::WebAppLauncherPrefix(profile_path.DirName()),
 +      chrome::kBrowserProcessExecutableName, SanitizeWebAppLauncherName(suffix),
-+      WebAppLauncherFolders(), LauncherRunnerFor(profile_path.DirName()));
++      LauncherRunnerFor(profile_path.DirName()));
  }
-
+ 
  std::string GetDesktopFileContents(
-@@ -1015,16 +1073,7 @@
+@@ -1015,16 +1145,7 @@
      const webapps::AppId& app_id) {
    CHECK(!profile_path.empty() && !app_id.empty(), base::NotFatalUntil::M162);
-
+ 
 -  // Use a prefix to clearly group files created by Chrome.
 -  std::string filename = base::StringPrintf(
 -      "%s-%s-%s%s", chrome::kBrowserProcessExecutableName, app_id.c_str(),
@@ -192,20 +265,20 @@ launcher, keep Chromium's class, since people's window rules match it.
 -  return base::FilePath(filename);
 +  return base::FilePath(GetWebAppLauncherName(profile_path, app_id) + ".xml");
  }
-
+ 
  std::string GetMimeTypesRegistrationFileContents(
 --- a/chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc
 +++ b/chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc
 @@ -12,6 +12,7 @@
  #include <utility>
  #include <vector>
-
+ 
 +#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
  #include "base/barrier_callback.h"
  #include "base/check_is_test.h"
  #include "base/environment.h"
 @@ -757,15 +758,7 @@
-
+ 
  std::string GetShortcutFileName(const base::FilePath& profile_path,
                                  const std::string& app_id) {
 -  // Use a prefix, because xdg-desktop-menu requires it.
@@ -219,10 +292,10 @@ launcher, keep Chromium's class, since people's window rules match it.
 -  return filename;
 +  return shell_integration_linux::GetWebAppLauncherName(profile_path, app_id);
  }
-
+ 
  base::FilePath GetAppDesktopShortcutFilename(const base::FilePath& profile_path,
 @@ -988,6 +981,8 @@
-
+ 
    base::FilePath shortcut_filename;
    if (!shortcut_info.app_id.empty()) {
 +    shell_integration_linux::DropTakenWebAppLauncher(shortcut_info.profile_path,
@@ -230,19 +303,285 @@ launcher, keep Chromium's class, since people's window rules match it.
      shortcut_filename = GetAppDesktopShortcutFilename(
          shortcut_info.profile_path, shortcut_info.app_id);
      // For extensions we do not want duplicate shortcuts. So, delete any that
-@@ -1198,6 +1193,7 @@
+@@ -1142,6 +1137,7 @@
      env = test_override->environment();
    }
-
+ 
 +  shell_integration_linux::DropTakenWebAppLauncher(profile_path, extension_id);
    base::FilePath shortcut_filename =
        GetAppDesktopShortcutFilename(profile_path, extension_id);
    CHECK(!shortcut_filename.empty(), base::NotFatalUntil::M162);
+@@ -1198,10 +1194,17 @@
+     env = test_override->environment();
+   }
+ 
++  shell_integration_linux::DropTakenWebAppLauncher(profile_path, extension_id);
+   base::FilePath shortcut_filename =
+       GetAppDesktopShortcutFilename(profile_path, extension_id);
+   CHECK(!shortcut_filename.empty(), base::NotFatalUntil::M162);
+ 
++  for (const base::FilePath& earlier :
++       shell_integration_linux::GetEarlierWebAppLaunchers(profile_path,
++                                                          extension_id)) {
++    base::DeleteFile(earlier);
++  }
++
+   bool deleted_from_desktop = DeleteShortcutOnDesktop(env, shortcut_filename);
+   // Delete shortcuts from |kDirectoryFilename|.
+   // Note that it is possible that shortcuts were not created in the Chrome Apps
+@@ -1284,8 +1287,11 @@
+       if (!DeleteShortcutOnDesktop(env, shortcut)) {
+         result = false;
+       }
+-      icon_files_to_be_deleted.push_back(
+-          shortcut.RemoveExtension().AddExtension("png"));
++      if (!shell_integration_linux::IsAnothersWebAppLauncher(profile_path,
++                                                             shortcut)) {
++        icon_files_to_be_deleted.push_back(
++            shortcut.RemoveExtension().AddExtension("png"));
++      }
+     }
+   }
+ 
+@@ -1404,6 +1410,7 @@
+   }
+ 
+   std::vector<base::FilePath> shortcut_locations;
++  shell_integration_linux::DropTakenWebAppLauncher(profile_path, app_id);
+   base::FilePath shortcut_filename =
+       GetAppDesktopShortcutFilename(profile_path, app_id);
+   CHECK(!shortcut_filename.empty(), base::NotFatalUntil::M162);
+@@ -1431,6 +1438,17 @@
+     }
+   }
+ 
++  for (const base::FilePath& earlier :
++       shell_integration_linux::GetEarlierWebAppLaunchers(profile_path,
++                                                          app_id)) {
++    if ((locations.on_desktop &&
++         earlier.DirName() ==
++             shell_integration_linux::GetHostDesktopDirectory(env)) ||
++        (locations.in_startup && earlier.DirName() == GetAutostartPath(env))) {
++      shortcut_locations.push_back(earlier);
++    }
++  }
++
+   // Can't retrieve file name for applications menu location.
+   CHECK(!locations.applications_menu_location, base::NotFatalUntil::M162);
+   return shortcut_locations;
+--- a/chrome/browser/web_applications/os_integration/os_integration_manager.h
++++ b/chrome/browser/web_applications/os_integration/os_integration_manager.h
+@@ -16,6 +16,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/types/pass_key.h"
++#include "build/build_config.h"
+ #include "chrome/browser/web_applications/os_integration/os_integration_sub_manager.h"
+ #include "chrome/browser/web_applications/os_integration/web_app_file_handler_manager.h"
+ #include "chrome/browser/web_applications/os_integration/web_app_protocol_handler_manager.h"
+@@ -33,6 +34,10 @@
+ class Profile;
+ class ScopedProfileKeepAlive;
+ 
++namespace shell_integration_linux {
++struct WebAppLaunchers;
++}
++
+ namespace web_app {
+ 
+ class FakeOsIntegrationManager;
+@@ -207,6 +212,13 @@
+   // Schedules a call to UpdateShortcutsForAllAppsNow() if kAppShortcutsVersion
+   // in prefs is less than kCurrentAppShortcutsVersion.
+   void UpdateShortcutsForAllAppsIfNeeded();
++#if BUILDFLAG(IS_LINUX)
++  void RestoreWebAppLaunchers();
++  void CreateLostWebAppLaunchers(
++      std::vector<shell_integration_linux::WebAppLaunchers> lost);
++  void RecordWebAppLaunchersRestored(
++      std::vector<shell_integration_linux::WebAppLaunchers> still_lost);
++#endif
+   void UpdateShortcutsForAllAppsNow();
+   void SetCurrentAppShortcutsVersion();
+ 
+--- a/chrome/browser/web_applications/os_integration/os_integration_manager.cc
++++ b/chrome/browser/web_applications/os_integration/os_integration_manager.cc
+@@ -43,9 +43,11 @@
+ #include "chrome/browser/web_applications/os_integration/shortcut_menu_handling_sub_manager.h"
+ #include "chrome/browser/web_applications/os_integration/shortcut_sub_manager.h"
+ #include "chrome/browser/web_applications/os_integration/uninstallation_via_os_settings_sub_manager.h"
++#include "chrome/browser/web_applications/os_integration/web_app_run_on_os_login.h"
+ #include "chrome/browser/web_applications/os_integration/web_app_shortcut.h"
+ #include "chrome/browser/web_applications/os_integration/web_app_uninstallation_via_os_settings_registration.h"
+ #include "chrome/browser/web_applications/proto/web_app_os_integration_state.pb.h"
++#include "chrome/browser/web_applications/web_app_command_scheduler.h"
+ #include "chrome/browser/web_applications/web_app_constants.h"
+ #include "chrome/browser/web_applications/web_app_icon_manager.h"
+ #include "chrome/browser/web_applications/web_app_install_info.h"
+@@ -67,6 +69,10 @@
+ #include "third_party/re2/src/re2/re2.h"
+ #include "ui/gfx/image/image_skia_rep_default.h"
+ 
++#if BUILDFLAG(IS_LINUX)
++#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
++#endif
++
+ #if BUILDFLAG(IS_MAC)
+ #include "base/system/sys_info.h"
+ #include "chrome/common/mac/app_mode_common.h"
+@@ -118,6 +124,11 @@
+ // Delay in seconds before running UpdateShortcutsForAllApps.
+ const int kUpdateShortcutsForAllAppsDelay = 10;
+ 
++#if BUILDFLAG(IS_LINUX)
++constexpr char kWebAppLaunchersRestoredPref[] =
++    "web_apps.ardia_launchers_restored";
++#endif
++
+ OsIntegrationManager::UpdateShortcutsForAllAppsCallback&
+ GetUpdateShortcutsForAllAppsCallback() {
+   static base::NoDestructor<
+@@ -160,6 +171,9 @@
+   registry->RegisterStringPref(prefs::kAppShortcutsOsVersion,
+                                CurrentAppShortcutsOsVersion());
+   // LINT.ThenChange(//chrome/browser/web_applications/web_app_utils.cc:WebAppPrefs)
++#if BUILDFLAG(IS_LINUX)
++  registry->RegisterBooleanPref(kWebAppLaunchersRestoredPref, false);
++#endif
+ }
+ 
+ // static
+@@ -223,6 +237,16 @@
+     protocol_handler_manager_->Start();
+   }
+   UpdateShortcutsForAllAppsIfNeeded();
++#if BUILDFLAG(IS_LINUX)
++  if (!profile_->GetPrefs()->GetBoolean(kWebAppLaunchersRestoredPref) &&
++      !base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kTestType)) {
++    content::GetUIThreadTaskRunner({})->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(&OsIntegrationManager::RestoreWebAppLaunchers,
++                       weak_ptr_factory_.GetWeakPtr()),
++        base::Seconds(kUpdateShortcutsForAllAppsDelay));
++  }
++#endif
+ }
+ 
+ void OsIntegrationManager::Synchronize(
+@@ -612,6 +636,84 @@
+                            weak_ptr_factory_.GetWeakPtr()));
+ }
+ 
++#if BUILDFLAG(IS_LINUX)
++void OsIntegrationManager::RestoreWebAppLaunchers() {
++  CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
++  std::vector<shell_integration_linux::WebAppLaunchers> installed;
++  for (const auto& app_id : provider_->registrar_unsafe().GetAppIds()) {
++    const auto state =
++        provider_->registrar_unsafe().GetAppCurrentOsIntegrationState(app_id);
++    if (provider_->registrar_unsafe().GetInstallState(app_id) ==
++            proto::INSTALLED_WITH_OS_INTEGRATION &&
++        state && state->has_shortcut()) {
++      installed.push_back(
++          {app_id, state->run_on_os_login().run_on_os_login_mode() ==
++                       proto::os_state::RunOnOsLogin::MODE_WINDOWED});
++    }
++  }
++  internals::GetShortcutIOTaskRunner()->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(&shell_integration_linux::FindLostWebAppLaunchers,
++                     profile_->GetPath(), std::move(installed)),
++      base::BindOnce(&OsIntegrationManager::CreateLostWebAppLaunchers,
++                     weak_ptr_factory_.GetWeakPtr()));
++}
++
++void OsIntegrationManager::CreateLostWebAppLaunchers(
++    std::vector<shell_integration_linux::WebAppLaunchers> lost) {
++  base::ConcurrentClosures concurrent;
++  for (const auto& app : lost) {
++    if (provider_->registrar_unsafe().GetInstallState(app.app_id) !=
++        proto::INSTALLED_WITH_OS_INTEGRATION) {
++      continue;
++    }
++    SynchronizeOsOptions options;
++    options.force_create_shortcuts = true;
++    options.add_shortcut_to_desktop = app.on_desktop;
++    provider_->scheduler().SynchronizeOsIntegration(
++        app.app_id, concurrent.CreateClosure(), options);
++    if (app.at_login) {
++      GetShortcutInfoForAppFromRegistrar(
++          app.app_id,
++          base::BindOnce(
++              [](base::OnceClosure done, std::unique_ptr<ShortcutInfo> info) {
++                if (!info) {
++                  std::move(done).Run();
++                  return;
++                }
++                ScheduleRegisterRunOnOsLogin(
++                    std::move(info),
++                    base::BindOnce([](Result) {}).Then(std::move(done)));
++              },
++              concurrent.CreateClosure()));
++    }
++  }
++  std::move(concurrent)
++      .Done(base::BindOnce(
++          [](base::FilePath profile_path,
++             std::vector<shell_integration_linux::WebAppLaunchers> restored,
++             base::WeakPtr<OsIntegrationManager> manager) {
++            internals::GetShortcutIOTaskRunner()->PostTaskAndReplyWithResult(
++                FROM_HERE,
++                base::BindOnce(
++                    &shell_integration_linux::RemoveReplacedWebAppLaunchers,
++                    std::move(profile_path), std::move(restored)),
++                base::BindOnce(
++                    &OsIntegrationManager::RecordWebAppLaunchersRestored,
++                    std::move(manager)));
++          },
++          profile_->GetPath(), std::move(lost),
++          weak_ptr_factory_.GetWeakPtr()));
++}
++
++void OsIntegrationManager::RecordWebAppLaunchersRestored(
++    std::vector<shell_integration_linux::WebAppLaunchers> still_lost) {
++  if (still_lost.empty()) {
++    profile_->GetPrefs()->SetBoolean(kWebAppLaunchersRestoredPref, true);
++  }
++}
++#endif
++
+ void OsIntegrationManager::SetCurrentAppShortcutsVersion() {
+   profile_->GetPrefs()->SetInteger(prefs::kAppShortcutsVersion,
+                                    kCurrentAppShortcutsVersion);
+--- a/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc
++++ b/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/views/frame/browser_widget.h"
+ #include "chrome/browser/web_applications/web_app_helpers.h"
+ #include "chrome/common/pref_names.h"
++#include "extensions/browser/extension_registry.h"
+ #include "ui/ozone/public/ozone_platform.h"
+ #include "ui/platform_window/platform_window.h"
+ #include "ui/views/widget/widget.h"
+@@ -109,8 +110,12 @@
+         BrowserInitState::From(&browser)->create_params().app_name;
+     CHECK(!app_name.empty());
+     CHECK(!browser.GetProfile()->GetPath().empty());
++    const std::string app_id = web_app::GetAppIdFromApplicationName(app_name);
++    const bool is_extension =
++        extensions::ExtensionRegistry::Get(browser.GetProfile())
++            ->GetInstalledExtension(app_id) != nullptr;
+     window_class.wayland_app_id = shell_integration_linux::GetXdgAppIdForWebApp(
+-        app_name, browser.GetProfile()->GetPath());
++        is_extension ? app_id : app_name, browser.GetProfile()->GetPath());
+     if (base::StartsWith(app_name, web_app::kCrxAppPrefix)) {
+       window_class.wm_class_name = window_class.wayland_app_id;
+     }
 --- a/chrome/browser/shell_integration_linux_unittest.cc
 +++ b/chrome/browser/shell_integration_linux_unittest.cc
 @@ -318,8 +318,9 @@
  }
-
+ 
  TEST(ShellIntegrationTest, GetExistingProfileShortcutFilenames) {
 -  base::FilePath kProfilePath("a/b/c/Profile Name?");
 -  const char kApp1Filename[] = "chrome-extension1-Profile_Name_.desktop";
@@ -251,12 +590,10 @@ launcher, keep Chromium's class, since people's window rules match it.
 +      "ardia-a31e3c8c-extension1-Profile_Name_.desktop";
    const char kApp2Filename[] = "chrome-extension2-Profile_Name_.desktop";
    const char kUnrelatedAppFilename[] = "chrome-extension-Other_Profile.desktop";
-
-@@ -327,8 +328,16 @@
-
+ 
+@@ -328,7 +329,14 @@
    base::ScopedTempDir temp_dir;
    ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
-+  base::ScopedPathOverride desktop(base::DIR_USER_DESKTOP, temp_dir.GetPath());
    ASSERT_TRUE(base::WriteFile(temp_dir.GetPath().Append(kApp1Filename), ""));
 -  ASSERT_TRUE(base::WriteFile(temp_dir.GetPath().Append(kApp2Filename), ""));
 +  ASSERT_TRUE(base::WriteFile(
@@ -270,7 +607,7 @@ launcher, keep Chromium's class, since people's window rules match it.
    // This file should not be returned in the results.
    ASSERT_TRUE(
        base::WriteFile(temp_dir.GetPath().Append(kUnrelatedAppFilename), ""));
-@@ -643,7 +652,7 @@
+@@ -643,7 +651,7 @@
         "Exec=/opt/google/chrome/google-chrome --profile-directory=Default "
         "--app-id=TestAppId\n"
         "Icon=IconName\n"
@@ -279,7 +616,7 @@ launcher, keep Chromium's class, since people's window rules match it.
         "Actions=action1;action2;action3;action4;action5\n\n"
         "[Desktop Action action1]\n"
         "Name=Action 1\n"
-@@ -735,17 +744,16 @@
+@@ -735,17 +743,16 @@
      const char* const app_id;
      const char* const expected_filename;
    } test_cases[] = {
@@ -292,7 +629,7 @@ launcher, keep Chromium's class, since people's window rules match it.
 +      {"Default Profile", "app-id", "ardia-009e2b73-app-id-Default_Profile.xml"},
 +      {"foo/Default", "app-id", "ardia-6bf04cad-app-id-Default.xml"},
 +      {"Default*Profile", "app-id", "ardia-009e2b73-app-id-Default_Profile.xml"}};
-
+ 
    for (const auto& test_case : test_cases) {
      const base::FilePath filename =
          GetMimeTypesRegistrationFilename(base::FilePath(test_case.profile_path),
@@ -301,26 +638,26 @@ launcher, keep Chromium's class, since people's window rules match it.
 +    EXPECT_EQ(test_case.expected_filename, filename.value());
    }
  }
-
-@@ -982,7 +990,7 @@
+ 
+@@ -982,7 +989,7 @@
    base::ScopedEnvironmentVariableOverride scoped_override(
        "CHROME_WEB_APP_DESKTOP_ID_PREFIX");
-
+ 
 -  EXPECT_EQ("chrome-extensionid-Profile_1",
 +  EXPECT_EQ("ardia-e27ebccb-extensionid-Profile_1",
              GetXdgAppIdForWebApp("_crx_extensionid",
                                   base::FilePath("/tmp/Profile 1")));
  }
-@@ -991,7 +999,7 @@
+@@ -991,7 +998,7 @@
    base::ScopedEnvironmentVariableOverride scoped_override(
        "CHROME_WEB_APP_DESKTOP_ID_PREFIX", "org.example.Browser.");
-
+ 
 -  EXPECT_EQ("org.example.Browser.chrome-extensionid-Profile_1",
 +  EXPECT_EQ("org.example.Browser.ardia-e27ebccb-extensionid-Profile_1",
              GetXdgAppIdForWebApp("_crx_extensionid",
                                   base::FilePath("/tmp/Profile 1")));
  }
-@@ -1016,7 +1024,7 @@
+@@ -1016,7 +1023,7 @@
          "CHROME_WEB_APP_DESKTOP_ID_PREFIX", prefix);
      const std::string contents = GetDesktopFileContents(
          chrome_exe_path, app_name, GURL("https://example.com"), "extensionid",
@@ -343,12 +680,12 @@ launcher, keep Chromium's class, since people's window rules match it.
      gfx::ImageSkia image_skia = CreateDefaultApplicationIcon(icon_size_in_px);
 @@ -84,11 +83,11 @@
    std::string GetAppId() { return std::string("test_extension"); }
-
+ 
    std::string GetTemplateFilename() {
 -    return std::string("chrome-test_extension-Profile_1.desktop");
 +    return std::string("ardia-a31e3c8c-test_extension-Profile_1.desktop");
    }
-
+ 
    std::string GetExpectedIconPath(
 -      std::string icon_name = "chrome-test_extension-Profile_1") {
 +      std::string icon_name = "ardia-a31e3c8c-test_extension-Profile_1") {
@@ -358,10 +695,10 @@ launcher, keep Chromium's class, since people's window rules match it.
 @@ -99,7 +98,7 @@
          .value();
    }
-
+ 
 -  base::FilePath GetProfilePath() { return base::FilePath("Profile 1"); }
 +  base::FilePath GetProfilePath() { return base::FilePath("/a/b/c/Profile 1"); }
-
+ 
    void ValidateDeleteApplicationsLaunchXdgUtility(
        const std::vector<std::string>& argv,
 @@ -148,7 +147,7 @@
@@ -380,17 +717,17 @@ launcher, keep Chromium's class, since people's window rules match it.
 -        expected_argv.push_back("chrome-test_extension-Profile_1");
 +        expected_argv.push_back("ardia-a31e3c8c-test_extension-Profile_1");
          break;
-
+ 
        case 2:
 @@ -289,7 +288,7 @@
  }
-
+ 
  TEST_P(WebAppShortcutLinuxTest, GetExtensionShortcutFilename) {
 -  EXPECT_EQ(base::FilePath("chrome-extensionid-Profile_1.desktop"),
 +  EXPECT_EQ(base::FilePath("ardia-a31e3c8c-extensionid-Profile_1.desktop"),
              GetAppDesktopShortcutFilename(GetProfilePath(), "extensionid"));
  }
-
+ 
 @@ -397,7 +396,8 @@
  TEST_P(WebAppShortcutLinuxTest,
         DeleteAllDesktopShortcutsContinuesAfterFailure) {
@@ -408,5 +745,5 @@ launcher, keep Chromium's class, since people's window rules match it.
 -        .Append("chrome-test_extension-Profile_1.png");
 +        .Append("ardia-a31e3c8c-test_extension-Profile_1.png");
    }
-
+ 
    const std::vector<std::vector<std::string>>& xdg_calls() {

@@ -19,11 +19,13 @@ spec.loader.exec_module(checker)
 SHELL = 'chrome/browser/shell_integration_linux.cc'
 SHORTCUTS = 'chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc'
 STARTUP = 'chrome/browser/chrome_browser_main.cc'
+WIDGET = 'chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc'
 SHELL_FUNCTIONS = (
     'GetDesktopBaseName', 'QuoteArgForDesktopFileExec', 'SanitizeWebAppLauncherName', 'SharedWebAppLauncherName',
     'WebAppLauncherFolders', 'IsDefaultDataFolder', 'LauncherRunnerFor', 'GetXdgAppIdForWebApp',
     'GetWebAppLauncherName', 'ClaimWebAppLaunchers', 'DropTakenWebAppLauncher',
-    'GetExistingProfileShortcutFilenames', 'GetMimeTypesRegistrationFilename',
+    'GetExistingProfileShortcutFilenames', 'GetMimeTypesRegistrationFilename', 'GetEarlierWebAppLaunchers',
+    'IsAnothersWebAppLauncher', 'FindLostWebAppLaunchers', 'RemoveReplacedWebAppLaunchers', 'GetWMClassFromAppName',
 )
 SHORTCUT_FUNCTIONS = ('GetShortcutFileName', 'GetAppDesktopShortcutFilename', 'GetAppIconShortcutFilename')
 BASE_HEADERS = (
@@ -86,6 +88,14 @@ inline bool ReadFileToStringWithMaxSize(const FilePath& path, std::string* out, 
   *out = text.str();
   return in.good() && out->size() <= limit;
 }
+inline bool ReadFileToString(const FilePath& path, std::string* out) {
+  return ReadFileToStringWithMaxSize(path, out, 1 << 20);
+}
+inline bool DeleteFile(const FilePath& path) { return std::filesystem::remove(path.value()); }
+inline void TrimString(const std::string& input, std::string_view chars, std::string* out) {
+  const size_t first = input.find_first_not_of(chars);
+  *out = first == std::string::npos ? "" : input.substr(first, input.find_last_not_of(chars) - first + 1);
+}
 class FileEnumerator {
  public:
   enum FileType { FILES };
@@ -139,6 +149,7 @@ inline std::optional<std::string_view> RemoveSuffix(std::string_view text, std::
   if (!text.ends_with(suffix)) return std::nullopt;
   return text.substr(0, text.size() - suffix.size());
 }
+inline bool StartsWith(std::string_view text, std::string_view prefix) { return text.starts_with(prefix); }
 inline std::string StrCat(std::initializer_list<std::string_view> parts) {
   std::string joined;
   for (const auto part : parts) joined += part;
@@ -212,6 +223,11 @@ namespace shell_integration_linux {
 inline constexpr char kWebAppDesktopIdPrefixEnvVar[] = "CHROME_WEB_APP_DESKTOP_ID_PREFIX";
 inline base::FilePath GetHostXDGDataWriteLocation(base::Environment*) { return Home() + "/.local/share"; }
 inline base::FilePath GetHostDesktopDirectory(base::Environment*) { return Home() + "/Desktop"; }
+namespace internal {
+inline bool GetNoDisplayFromDesktopFile(const std::string& contents) {
+  return contents.find("\nNoDisplay=true\n") != std::string::npos;
+}
+}
 }
 '''
 
@@ -334,7 +350,7 @@ void LauncherOwnershipCombinations() {
       return web_app::GetAppDesktopShortcutFilename(Profile(folder), app).value() == shared;
     };
     Expect(kept() == (ours && !foreign), "wrong startup ownership for state " + std::to_string(state));
-    Expect(Deleted(folder).contains(shared) == (state % 3 == 1 && !foreign),
+    Expect(Deleted(folder).contains(shared) == (state % 3 == 1),
            "wrong profile cleanup for state " + std::to_string(state));
     Write(dirs[2], shared, other, app);
 #ifdef ARDIA_WEB_APP_LAUNCHERS
@@ -483,6 +499,80 @@ void AUrlWindow() {
   Expect(window == "chrome-example.com__-Default", "a --app=<url> window changed its class: " + window);
 }
 
+#ifdef ARDIA_WEB_APP_LAUNCHERS
+std::vector<shell_integration_linux::WebAppLaunchers> Lost(const std::string& data_folder, bool at_login = false) {
+  return shell_integration_linux::FindLostWebAppLaunchers(Profile(data_folder), {{kApp, at_login}});
+}
+#endif
+
+void ALauncherAnotherDataFolderOverwrote() {
+#ifdef ARDIA_WEB_APP_LAUNCHERS
+  const std::string first = DataFolder("qa/Chromium");
+  const std::string second = DataFolder("reading/Chromium");
+  Write(Applications(), kShared, ArdiaCommand(second));
+  Start(first);
+  const auto lost = Lost(first);
+  Expect(lost.size() == 1 && !lost[0].on_desktop, "the overwritten app isn't restored");
+  Write(Applications(), Launcher(first), ArdiaCommand(first));
+  Expect(shell_integration_linux::RemoveReplacedWebAppLaunchers(Profile(first), lost).empty(),
+         "a restored app is still reported lost");
+  Expect(base::PathExists(Applications() + "/" + kShared), "restoring deleted another data folder's launcher");
+#else
+  Expect(false, "nothing restores an app whose launcher another data folder overwrote");
+#endif
+}
+
+void EarlierCopiesAreReplaced() {
+#ifdef ARDIA_WEB_APP_LAUNCHERS
+  const std::string folder = DataFolder("qa/Chromium");
+  const std::string desktop = Home() + "/Desktop";
+  const std::string autostart = Home() + "/.config/autostart";
+  Write(Applications(), kShared, ArdiaCommand(folder));
+  Write(desktop, kShared, ArdiaCommand(folder));
+  Write(autostart, kShared, "/usr/bin/google-chrome-stable");
+  Start(folder);
+  const std::string own = Launcher(folder);
+  auto lost = Lost(folder, true);
+  Expect(lost.size() == 1 && lost[0].on_desktop && lost[0].at_login, "a desktop or login copy would not come back");
+  lost = shell_integration_linux::RemoveReplacedWebAppLaunchers(Profile(folder), lost);
+  Expect(lost.size() == 1 && base::PathExists(Applications() + "/" + kShared) &&
+             base::PathExists(desktop + "/" + kShared),
+         "a launcher was removed before its replacement was written");
+  Write(Applications(), own, ArdiaCommand(folder));
+  std::ofstream(Applications() + "/" + own, std::ios::app) << "NoDisplay=true\n";
+  Expect(Lost(folder).size() == 1, "a hidden menu entry counts as a launcher");
+  Write(Applications(), own, ArdiaCommand(folder));
+  Expect(Lost(folder).empty(), "a visible menu entry is written again");
+  Expect(Lost(folder, true).size() == 1, "an app that opens at login would not be registered again");
+  Write(desktop, own, ArdiaCommand(folder));
+  Write(autostart, own, ArdiaCommand(folder));
+  Expect(shell_integration_linux::RemoveReplacedWebAppLaunchers(Profile(folder), lost).empty(),
+         "a restored app is still reported lost");
+  Expect(!base::PathExists(Applications() + "/" + kShared) && !base::PathExists(desktop + "/" + kShared),
+         "the replaced launchers are left beside the new ones");
+  Expect(base::PathExists(autostart + "/" + kShared), "another browser's login entry was deleted");
+  Expect(shell_integration_linux::IsAnothersWebAppLauncher(Profile(folder), kShared),
+         "the icon another browser's login entry names would be deleted");
+  Expect(!shell_integration_linux::IsAnothersWebAppLauncher(Profile(folder), own), "an own icon would be left behind");
+#else
+  Expect(false, "nothing replaces the launchers an earlier install left");
+#endif
+}
+
+void WindowClasses() {
+  const std::string folder = DataFolder("qa/Chromium");
+  Profile_ profile{base::FilePath(folder + "/Default"), {kApp}};
+  Start(folder);
+  const auto extension = WindowClassOf("_crx_" + kApp, &profile);
+  const std::string shared = "chrome-" + kApp + "-Default";
+  Expect(extension.wayland_app_id == shared && extension.wm_class_name == shared,
+         "an extension's popup window changed its class: " + extension.wayland_app_id);
+  profile.extensions.clear();
+  const auto app = WindowClassOf("_crx_" + kApp, &profile);
+  Expect(app.wayland_app_id + ".desktop" == Launcher(folder) && app.wm_class_name == app.wayland_app_id,
+         "an installed app's window doesn't match its launcher: " + app.wayland_app_id);
+}
+
 }
 
 int main(int, char** argv) {
@@ -504,6 +594,9 @@ int main(int, char** argv) {
   else if (scenario == "url-window") AUrlWindow();
   else if (scenario == "later-exec") ALaterExecLine();
   else if (scenario == "menu-actions") ALauncherWithMenuActions();
+  else if (scenario == "overwritten") ALauncherAnotherDataFolderOverwrote();
+  else if (scenario == "replaced") EarlierCopiesAreReplaced();
+  else if (scenario == "window-classes") WindowClasses();
   else return 2;
   return failures ? 1 : 0;
 }
@@ -523,6 +616,62 @@ def chromium_file(path, manifest, tarball):
     return data.getvalue()
 
 
+WIDGET_HARNESS = r'''
+namespace {
+struct Profile_ {
+  base::FilePath path;
+  std::set<std::string> extensions;
+  base::FilePath GetPath() const { return path; }
+};
+struct FakeBrowser {
+  std::string app_name;
+  Profile_* profile;
+  Profile_* GetProfile() const { return profile; }
+};
+struct WindowClass {
+  std::string wm_class_name;
+  std::string wayland_app_id;
+};
+}
+namespace web_app {
+std::string GetAppIdFromApplicationName(const std::string& name) {
+  return std::string(base::RemovePrefix(name, kCrxAppPrefix).value_or(name));
+}
+}
+namespace extensions {
+struct ExtensionRegistry {
+  Profile_* profile;
+  static std::unique_ptr<ExtensionRegistry> Get(Profile_* profile) {
+    return std::make_unique<ExtensionRegistry>(ExtensionRegistry{profile});
+  }
+  const Profile_* GetInstalledExtension(const std::string& id) const {
+    return profile->extensions.contains(id) ? profile : nullptr;
+  }
+};
+}
+struct BrowserInitState {
+  FakeBrowser params;
+  static const BrowserInitState* From(const FakeBrowser* browser) {
+    static BrowserInitState state;
+    state.params = *browser;
+    return &state;
+  }
+  const FakeBrowser& create_params() const { return params; }
+};
+namespace {
+WindowClass WindowClassOf(const std::string& name, Profile_* profile) {
+  const FakeBrowser browser{name, profile};
+  const bool is_app = true;
+  WindowClass window_class;
+  window_class.wm_class_name = shell_integration_linux::GetWMClassFromAppName(name);
+@BLOCK@
+  }
+  return window_class;
+}
+}
+'''
+
+
 def patched_sources(tree):
     ident = series_base.identity('linux')
     row = series_base.find_row(ident)
@@ -530,7 +679,7 @@ def patched_sources(tree):
         raise AssertionError(checker.stale_message(ident))
     tarball = checker.fetch(row, series_base.default_cache(), checker.DEFAULT_REPO)
     manifest = series_base.read_manifest(tarball)
-    paths = (SHELL, SHORTCUTS, STARTUP)
+    paths = (SHELL, SHORTCUTS, STARTUP, WIDGET)
     for path in paths:
         (tree / path).parent.mkdir(parents=True, exist_ok=True)
         (tree / path).write_bytes(chromium_file(path, manifest, tarball))
@@ -579,6 +728,9 @@ class WebAppLauncherTests(unittest.TestCase):
         (fakes / 'fake_chromium.h').write_text(FAKE_CHROMIUM)
         ours = sorted({line.split('//')[0].strip() for source in cls.sources.values()
                        for line in source.splitlines() if line.startswith('#include "ardia/linux/ac_linux_web_app')})
+        widget = cls.sources[WIDGET]
+        start = widget.index('  if (is_app && browser.GetProfile()) {')
+        block = widget[start:widget.index('  } else {', start)]
         shell = functions(cls.sources[SHELL], SHELL_FUNCTIONS)
         declarations = [body[:body.index('{')].strip() + ';' for body in shell]
         claims = any('void ClaimWebAppLaunchers(' in body for body in shell)
@@ -593,6 +745,7 @@ class WebAppLauncherTests(unittest.TestCase):
             'namespace web_app {',
             *functions(cls.sources[SHORTCUTS], SHORTCUT_FUNCTIONS),
             '}',
+            WIDGET_HARNESS.replace('@BLOCK@', block),
             SCENARIOS,
         ])
         (directory / 'harness.cc').write_text(harness)
@@ -662,6 +815,15 @@ class WebAppLauncherTests(unittest.TestCase):
 
     def test_a_url_window_keeps_chromiums_class(self):
         self.run_scenario('url-window')
+
+    def test_an_app_that_lost_its_launcher_gets_one_back(self):
+        self.run_scenario('overwritten')
+
+    def test_launchers_of_an_earlier_install_are_replaced(self):
+        self.run_scenario('replaced')
+
+    def test_only_an_extensions_window_keeps_chromiums_app_class(self):
+        self.run_scenario('window-classes')
 
     def test_chromium_reads_at_startup_and_checks_again_before_writing_or_deleting(self):
         self.assertTrue('ClaimWebAppLaunchers(' in self.sources[STARTUP],

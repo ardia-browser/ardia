@@ -187,6 +187,78 @@ fn going_back_to_earlier_text_never_shows_rows_answered_before_the_newer_text(
 }
 
 #[gpui::test]
+fn backspacing_to_a_provider_query_waits_for_its_current_answer(cx: &mut TestAppContext) {
+    for query in ["plan", "茶", "", " "] {
+        for first_ready in [true, false] {
+            for middle_ready in [false, true] {
+                let browser = Browser::open_with(cx, |host| {
+                    host.set_hook_providers(vec![hook("Notes", Some("nt"), false)])
+                });
+                browser.keys(cx, "cmd-l");
+                browser.typed(cx, "nt");
+                browser.typed(cx, " ");
+                if !query.is_empty() {
+                    browser.typed(cx, query);
+                }
+                let mut late = Vec::new();
+                for (text, ready) in [
+                    (query.to_owned(), first_ready),
+                    (format!("{query}x"), middle_ready),
+                ] {
+                    if text != query {
+                        browser.typed(cx, "x");
+                    }
+                    let ask = ask_for(browser.host.take_hook_asks(), text.trim());
+                    if ready {
+                        ask.answer.send(vec![row("old")]).unwrap();
+                        cx.run_until_parked();
+                        assert_eq!(
+                            first_row_url(&browser, cx).as_deref(),
+                            Some("https://hooks.example/old")
+                        );
+                    } else {
+                        late.push(ask);
+                    }
+                }
+                browser.keys(cx, "backspace");
+                let current = ask_for(browser.host.take_hook_asks(), query.trim());
+                for ask in late.into_iter().rev() {
+                    let _ = ask.answer.send(vec![row("late")]);
+                }
+                cx.run_until_parked();
+                browser.view(cx, |view| {
+                    assert_eq!(view.panel.typed(), query);
+                    assert!(
+                        view.panel.result.items.is_empty(),
+                        "{:?}",
+                        view.panel.result.items
+                    );
+                    assert_eq!(view.panel.selected, None);
+                });
+                if !query.trim().is_empty() {
+                    browser.keys(cx, "enter");
+                    assert_eq!(navigated_to(&browser), None);
+                }
+                current.answer.send(vec![row("fresh")]).unwrap();
+                cx.run_until_parked();
+                if query.trim().is_empty() {
+                    assert_eq!(
+                        first_row_url(&browser, cx).as_deref(),
+                        Some("https://hooks.example/fresh")
+                    );
+                } else {
+                    assert_eq!(
+                        navigated_to(&browser).as_deref(),
+                        Some("https://hooks.example/fresh")
+                    );
+                }
+                browser.remove_window(cx);
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn a_private_window_never_looks_up_hook_providers(cx: &mut TestAppContext) {
     cx.update(crate::bind_global_keybindings);
     let host = MockUiHost::fresh();

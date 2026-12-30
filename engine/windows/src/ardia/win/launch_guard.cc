@@ -483,10 +483,11 @@ void GuardBrowserLaunch(const std::wstring& chromium_user_data_dir,
   const std::wstring starts = Joined(data_dir, kStartsFile);
   bool graphics_failed = false;
   const int recorded = ReadUnfinishedStarts(starts, &graphics_failed);
-  state.facts.unfinished_starts_before = recorded;
   bool recover = false;
   const int next = NextUnfinishedStarts(recorded, &recover);
-  if (graphics_failed && !recover) {
+  const bool kept_for_graphics = graphics_failed && !recover;
+  state.facts.unfinished_starts_before = recorded + kept_for_graphics;
+  if (kept_for_graphics) {
     const std::string line =
         "launch guard: graphics couldn't start last time; " +
         std::to_string(ClearGpuCaches(chromium_user_data_dir)) +

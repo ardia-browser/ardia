@@ -98,6 +98,7 @@ int main(int, char** argv) {
     Start();
     assert(asides == 0);
     assert(cleared == (start ? 1 : 0));
+    assert(State().facts.unfinished_starts_before == (start ? 1 : 0));
     assert(MarkStartStoppedByGraphics());
     SettleStart(folder);
   }

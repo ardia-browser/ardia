@@ -5636,6 +5636,7 @@ impl Window {
         self.platform_window.window_controls()
     }
 
+    #[doc = "Sets the native title bar background where supported. The platform may override it for high contrast."]
     pub fn set_titlebar_color(&self, color: crate::Rgba) {
         self.platform_window.set_titlebar_color(color);
     }

@@ -141,10 +141,28 @@ inline bool Publishes(uint64_t live_generation, uint64_t generation) {
   return live_generation == generation;
 }
 
-inline bool RetriesRename(uint32_t error, int attempts_made) {
-  return attempts_made < kRenameAttempts &&
-         (error == kErrorAccessDenied || error == kErrorSharingViolation ||
-          error == kErrorLockViolation);
+enum class RenameResult { kDone, kFailed, kStopped };
+
+inline RenameResult RenameWhenFree(auto publishes,
+                                   auto rename,
+                                   auto wait,
+                                   auto dispose) {
+  for (int attempt = 1;; ++attempt) {
+    if (!publishes()) {
+      dispose();
+      return RenameResult::kStopped;
+    }
+    const uint32_t error = rename();
+    if (error == 0) {
+      return RenameResult::kDone;
+    }
+    if (attempt >= kRenameAttempts ||
+        (error != kErrorAccessDenied && error != kErrorSharingViolation &&
+         error != kErrorLockViolation)) {
+      return RenameResult::kFailed;
+    }
+    wait(kRenameWaitMs);
+  }
 }
 
 }

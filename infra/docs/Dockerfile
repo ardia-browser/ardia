@@ -1,6 +1,6 @@
 FROM docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS bloody
-ARG BLOODY_VERSION=0.3.0
-ARG BLOODY_SHA256=6cae5857024dee330f043e324dd4ca2a57c89e8dec7fde055b5162773db28988
+ARG BLOODY_VERSION=0.3.2
+ARG BLOODY_SHA256=e8ee56607049bf48bf3a49a1379af4e756d2dda7494cc89405b24c4eacb3d2a8
 WORKDIR /tmp
 RUN wget -qO bloody.tar.gz "https://github.com/madster456/bloody/releases/download/v$BLOODY_VERSION/bloody-$BLOODY_VERSION-linux-x64.tar.gz" \
   && echo "$BLOODY_SHA256  bloody.tar.gz" | sha256sum -c \

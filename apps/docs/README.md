@@ -22,7 +22,7 @@ Only the sources are committed. The built site (`out/`) is made from them every 
 On a Mac with Apple Silicon and macOS 15 or later, on Linux, and on Windows inside WSL, install `bloody` once. It is one file and goes to `~/.local/bin`.
 
 ```bash
-curl -fsSL https://bloodydocs.com/install.sh | sh -s -- --version 0.3.0
+curl -fsSL https://bloodydocs.com/install.sh | sh -s -- --version 0.3.2
 cd apps/docs
 bloody dev
 ```

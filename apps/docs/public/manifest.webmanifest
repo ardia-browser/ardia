@@ -1,7 +1,7 @@
 {
   "name": "Ardia",
   "short_name": "Ardia",
-  "description": "Help for Ardia, the free Arc alternative on Chromium with Dia's polish.",
+  "description": "Learn how to set up Ardia, organize tabs in the sidebar and manage profiles.",
   "start_url": "/docs",
   "display": "standalone",
   "background_color": "#f1ece2",

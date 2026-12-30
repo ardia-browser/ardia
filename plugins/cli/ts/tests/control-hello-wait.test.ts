@@ -198,7 +198,7 @@ function turningAway(error: unknown, early = false): Promise<Held> {
 }
 
 const CONTROL_OFF_HELP =
-  "Ardia is running, but control is off. Turn on Command Line in Settings › Plugins, or Settings › Advanced › Let programs control Ardia where Command Line isn't installed.";
+  "Ardia is running, but control is off. Turn on Command Line in Settings › Plugins, or Settings › Advanced › Let programs control Ardia where Command Line is not installed.";
 
 test("Ardia's answer to the prompt, sent as an id-null error before it closes, is what the command reports", async () => {
   const quick = { noticeAfter: 30, limit: 5, say: () => {} };

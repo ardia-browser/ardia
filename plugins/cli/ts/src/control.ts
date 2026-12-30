@@ -280,7 +280,7 @@ async function callOn(connection: Connection, method: string, params: Value | un
 }
 
 const CONTROL_OFF_HELP =
-  "Ardia is running, but control is off. Turn on Command Line in Settings › Plugins, or Settings › Advanced › Let programs control Ardia where Command Line isn't installed.";
+  "Ardia is running, but control is off. Turn on Command Line in Settings › Plugins, or Settings › Advanced › Let programs control Ardia where Command Line is not installed.";
 
 export function turnedAwayText(code: string, message: string): string {
   if (saysFull(message)) return SOCKET_FULL;

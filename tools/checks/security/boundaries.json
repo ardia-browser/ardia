@@ -2251,7 +2251,7 @@
     {
       "id": "rust-external-drop:ui/src/window/file_drop.rs",
       "source": "other-app",
-      "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::messages, which also shows an error for every .crx it leaves out); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
+      "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::messages reports one error per refused drop, with the private-window reason taking precedence); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
       "checks": [
         "crates/app/src/extensions.rs#pub(crate) fn install_crx_dropped_on_page",
         "crates/ui/src/host_data.rs#pub fn crx_paths",
@@ -2259,6 +2259,8 @@
         "crates/ui/src/tests/media.rs#a_drop_installs_nothing_unless_every_file_is_a_crx_on_disk",
         "crates/ui/src/window/file_drop.rs#pub fn sort_dropped_files",
         "crates/ui/src/tests/file_drop.rs#extensions_dropped_on_the_sidebar_install_only_outside_private_windows",
+        "crates/ui/src/tests/file_drop.rs#a_crx_dropped_with_other_files_says_why_and_the_others_open",
+        "crates/ui/src/tests/file_drop.rs#each_drop_target_of_a_private_window_says_why_a_crx_was_not_added",
         "crates/app/src/extensions/staging/unix.rs#pub fn stage_dropped_crx"
       ],
       "count": 2

@@ -25,15 +25,18 @@ pub fn sort_dropped_files(paths: &[PathBuf]) -> DroppedFiles {
             ..DroppedFiles::default()
         };
     }
-    DroppedFiles {
-        extensions: Vec::new(),
-        inputs: dropped_inputs(&dropped_file_entries(paths))
-            .into_iter()
-            .filter(|input| !is_crx_input(input))
-            .collect(),
-        left_out_extension: named
+    let mut inputs = dropped_inputs(&dropped_file_entries(paths));
+    let before = inputs.len();
+    inputs.retain(|input| !is_crx_input(input));
+    let left_out_extension = inputs.len() != before
+        || named
             .iter()
-            .any(|path| !crate::host_data::crx_paths(std::slice::from_ref(path)).is_empty()),
+            .skip(crate::sidebar::drag::MAX_DROPPED_TABS)
+            .any(|path| !crate::host_data::crx_paths(std::slice::from_ref(path)).is_empty());
+    DroppedFiles {
+        extensions,
+        inputs,
+        left_out_extension,
     }
 }
 

@@ -341,7 +341,7 @@ fn a_crx_dropped_with_other_files_says_why_and_the_others_open(cx: &mut TestAppC
     let dir = scratch_dir("mixed-crx");
     let crx = touch(&dir, "tool.crx");
     let pdf = touch(&dir, "notes.pdf");
-    let mixed = [crx, pdf.clone()];
+    let mixed = [crx, pdf.clone(), touch(&dir, "second.CRX")];
 
     let (browser, first) = two_tabs_first_shown(cx);
     let before = browser.tab_count();
@@ -367,6 +367,24 @@ fn a_crx_dropped_with_other_files_says_why_and_the_others_open(cx: &mut TestAppC
         refused(MIXED_DROP_REFUSAL),
         "the New Tab page"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn a_mixed_drop_says_why_even_when_no_document_opens(cx: &mut TestAppContext) {
+    let dir = scratch_dir("mixed-crx-only");
+    let crx = touch(&dir, "tool.CRX");
+    let (browser, _) = two_tabs_first_shown(cx);
+    let at = empty_sidebar_point(&browser, cx);
+    let before = browser.tab_count();
+    for count in [1, crate::sidebar::drag::MAX_DROPPED_TABS] {
+        let mut paths = vec![dir.join("missing.pdf"); count];
+        paths.push(crx.clone());
+        drop_files_at(&browser, cx, at, &paths);
+        assert_eq!(take_toasts(&browser, cx), refused(MIXED_DROP_REFUSAL));
+        assert!(installed(&browser).is_empty());
+        assert_eq!(browser.tab_count(), before);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

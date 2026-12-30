@@ -206,6 +206,13 @@ impl TestAppContext {
         }
     }
 
+    #[allow(missing_docs)]
+    pub fn application_handle(&self) -> crate::ApplicationHandle {
+        crate::ApplicationHandle {
+            app: self.app.clone(),
+        }
+    }
+
     /// Disables accessibility for subsequently created test windows.
     pub fn disable_accessibility(&mut self) {
         self.update(|cx| cx.accessibility_force_disabled = true);
@@ -398,7 +405,24 @@ impl TestAppContext {
 
     /// Simulates writing to the platform clipboard
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
-        self.test_platform.write_to_clipboard(item)
+        self.test_platform.write_to_clipboard(item);
+    }
+
+    #[allow(missing_docs)]
+    pub fn defer_next_clipboard_write(&self) -> impl FnOnce(bool) + use<> {
+        let (send, mut receive) = oneshot::channel();
+        self.test_platform.next_copy.set(Some(send));
+        move |ok| receive.try_recv().unwrap().expect("no clipboard write")(ok)
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_clipboard_refusing_writes(&self, refuses: bool) {
+        self.test_platform.clipboard_refuses.set(refuses);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_refused_windows(&self, count: usize) {
+        self.test_platform.windows_to_refuse.set(count);
     }
 
     /// Simulates reading from the platform clipboard.
@@ -481,6 +505,15 @@ impl TestAppContext {
         self.test_window(window_handle).simulate_resize(size);
     }
 
+    #[allow(missing_docs)]
+    pub fn simulate_unconfirmed_window_bounds(
+        &self,
+        window: AnyWindowHandle,
+        bounds: WindowBounds,
+    ) {
+        self.test_window(window).0.lock().unconfirmed_bounds = Some(bounds);
+    }
+
     /// Simulates a change in whether the platform is presenting the window.
     pub fn simulate_window_visibility_change(
         &self,
@@ -509,6 +542,19 @@ impl TestAppContext {
     ) {
         self.test_platform
             .simulate_display_added(display_id, refresh_interval);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_display_beside(&self, display_id: DisplayId, bounds: Bounds<Pixels>) {
+        self.test_platform
+            .simulate_display_beside(display_id, bounds);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_pointer_position(&self, display: DisplayId, position: Point<Pixels>) {
+        self.test_platform
+            .pointer_position
+            .set(Some((display, position)));
     }
 
     #[allow(missing_docs)]
@@ -689,6 +735,30 @@ impl TestAppContext {
     /// Returns the `TestWindow` backing the given handle.
     pub(crate) fn test_window(&self, window: AnyWindowHandle) -> TestWindow {
         test_window(&self.app, window)
+    }
+
+    #[allow(missing_docs)]
+    pub fn leaves_keys_to_pointer(&self, window: AnyWindowHandle) -> bool {
+        self.test_window(window).leaves_keys_to_pointer()
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_frame_on_screen(&self, window: AnyWindowHandle, shown: Option<bool>) {
+        self.test_window(window).set_frame_on_screen(shown);
+    }
+
+    #[allow(missing_docs)]
+    pub fn show_next_frame(&self, window: AnyWindowHandle) {
+        self.test_window(window)
+            .simulate_frame_request(crate::RequestFrameOptions {
+                require_presentation: true,
+                ..Default::default()
+            });
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_keys_elsewhere(&self, window: AnyWindowHandle, elsewhere: bool) {
+        self.test_window(window).set_keys_elsewhere(elsewhere);
     }
 
     #[allow(missing_docs)]
@@ -1135,7 +1205,13 @@ impl VisualTestContext {
 
     #[allow(missing_docs)]
     pub fn window_control_under_mouse(&self) -> Option<crate::WindowControlArea> {
-        self.cx.test_window(self.window).hit_test_window_control()
+        let position = self
+            .cx
+            .update(|cx| cx.update_window(self.window, |_, window, _| window.mouse_position()))
+            .unwrap();
+        self.cx
+            .test_window(self.window)
+            .hit_test_window_control(position)
     }
 
     #[allow(missing_docs)]
@@ -1190,7 +1266,7 @@ impl VisualTestContext {
         E: Element,
     {
         self.update(|window, cx| {
-            let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+            let _arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
             crate::fast::retained::draw_outside_frames(window);
             window.invalidator.set_phase(DrawPhase::Prepaint);
@@ -1205,7 +1281,6 @@ impl VisualTestContext {
             window.refresh();
 
             drop(element);
-            arena_scope.exit(&cx.element_arena).clear(cx);
 
             (request_layout_state, prepaint_state)
         })

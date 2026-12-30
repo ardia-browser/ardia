@@ -7,13 +7,16 @@ bwfront
 ckexr
 dancorreia-swe
 deevee47
+developing-gamer
 fedyalight
+filipjaskovic
 gheetdufa
 h4rz
 harshitruwali
 igloczek
 itsomsarraf
 kaanarici
+korkje
 kshitijk4poor
 leoisadev1
 luangjokaj
@@ -21,6 +24,7 @@ maciekzygmunt
 mantrakp04
 mateozariquiey
 mgamergo
+minqiyang
 munadil-dev
 mvanhorn
 narasaka
@@ -35,10 +39,12 @@ santissimoo
 serviroo
 shivamhwp
 slukedev
+snehit70
 sunkenintime
 techsupportz
 teszerrakt
 torztomasz
+uzairansaruzi
 vlzuiev
 yishentu
 zortos293

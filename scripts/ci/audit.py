@@ -246,7 +246,7 @@ def sample_workflow(wf, sample_pr, sample_main, window, exclude_prefix="", need_
     def fetch(run):
         return run, fetch_all_run_jobs(run["id"])
 
-    fetched = interruptible.at_once(fetch, selected, 16)
+    jobs_by_run = {run["id"]: jobs for run, jobs in interruptible.at_once(fetch, selected, 16)}
 
     by_kind = {}
     for kind in ("pull_request", "main", "other"):
@@ -254,13 +254,10 @@ def sample_workflow(wf, sample_pr, sample_main, window, exclude_prefix="", need_
         if not subset:
             by_kind[kind] = {"n": 0, "cost_per_run": 0.0, "cancelled_cost_per_run": 0.0, "jobs": {}}
             continue
-        ids = {r["id"] for r in subset}
         n = len(subset)
         jobs_agg = defaultdict(lambda: {"count": 0, "mins": [], "secs": [], "cancelled": 0})
-        for run, jobs in fetched:
-            if run["id"] not in ids:
-                continue
-            for job in jobs:
+        for run in subset:
+            for job in jobs_by_run[run["id"]]:
                 if job["conclusion"] == "skipped":
                     continue
                 if not job.get("runner_id") or not (job.get("steps") or ()):
@@ -423,6 +420,8 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
     insufficient = []
     unpriced = {}
 
+    known_total_mo = 0.0
+    known_total_canc = 0.0
     for wf in PAID_WORKFLOWS:
         first, end = windows[wf]
         counted_days = (end - first) / timedelta(days=1)
@@ -494,16 +493,16 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
             "cancelled_monthly_usd": round(wf_canc, 2),
             "insufficient_sample": False,
         }
+        known_total_mo += wf_monthly[wf]["monthly_usd"]
+        known_total_canc += wf_monthly[wf]["cancelled_monthly_usd"]
         if wf in unpriced:
             row = wf_monthly[wf]
             row["unpriced_kinds"] = unpriced[wf]
-            row["monthly_usd"] = row["monthly_usd"] or None
+            row["monthly_usd"] = row["cancelled_monthly_usd"] = None
             for kind, field in (("pull_request", "pr_monthly_usd"), ("main", "main_monthly_usd")):
                 if kind in unpriced[wf]:
                     row[field] = None
 
-    known_total_mo = sum(v["monthly_usd"] or 0.0 for v in wf_monthly.values())
-    known_total_canc = sum(v["cancelled_monthly_usd"] or 0.0 for v in wf_monthly.values())
     incomplete = [f"insufficient sample for: {', '.join(insufficient)}"] if insufficient else []
     incomplete += [f"unknown cost for: {', '.join(unpriced)}"] if unpriced else []
     total_mo = None if incomplete else known_total_mo
@@ -571,13 +570,13 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
         if v["insufficient_sample"]:
             print(f"  {wf:20s} insufficient sample | {v['avg_runs_day']:5.1f} runs/d")
             continue
-        monthly, pr, main_cost = (
+        monthly, pr, main_cost, cancelled = (
             f"{'?':>{width}}" if v[field] is None else f"{v[field]:{width}.2f}"
-            for field, width in (("monthly_usd", 8), ("pr_monthly_usd", 7), ("main_monthly_usd", 7))
+            for field, width in (("monthly_usd", 8), ("pr_monthly_usd", 7), ("main_monthly_usd", 7), ("cancelled_monthly_usd", 6))
         )
         print(
             f"  {wf:20s} ${monthly}/mo | {v['avg_runs_day']:5.1f} runs/d | "
-            f"PR=${pr} main=${main_cost} canc=${v['cancelled_monthly_usd']:6.2f}"
+            f"PR=${pr} main=${main_cost} canc=${cancelled}"
         )
         for kind in v.get("unpriced_kinds", ()):
             print(f"  WARNING: {wf}: no sampled {kind} run used a paid runner, so that cost is unknown, not $0")

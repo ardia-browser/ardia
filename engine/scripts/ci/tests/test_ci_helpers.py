@@ -2719,11 +2719,17 @@ class AuditWindowTest(Scratch):
         engine = self.audit(runs)["workflows"]["engine.yml"]
         self.assertEqual(engine["pr_monthly_usd"], round(3000 / 7 * (10 * self.RATE / 2) * 30, 2))
 
+    def test_a_run_picked_twice_does_not_lower_the_cost_per_run(self):
+        runs = [("2026-12-25T10:00:00Z", "pull_request", "success", 10)] * 60
+        report = self.audit(runs)
+        self.assertEqual(report["workflows"]["engine.yml"]["pr_monthly_usd"], round(60 / 7 * 10 * self.RATE * 30, 2))
+        self.assertEqual(report["jobs"][0]["runs_per_day"], round(60 / 7, 1))
+
     def test_scattered_runs_count_as_much_as_bunched_ones(self):
         busy = ([("2026-12-24T10:00:00Z", "schedule", "cancelled", None)] + [("2026-12-24T10:00:00Z", "pull_request", "cancelled", None)] * 99) * 4
         runs = busy + [("2026-12-28T10:00:00Z", "schedule", "success", 10)] * 4
-        engine = self.audit(runs)["workflows"]["engine.yml"]
-        self.assertEqual(engine["monthly_usd"], round(8 / 7 * (10 * self.RATE / 2) * 30, 2))
+        report = self.audit(runs)
+        self.assertEqual(report["known_total_monthly_usd"], round(8 / 7 * (10 * self.RATE / 2) * 30, 2))
 
     def test_a_day_busier_than_the_count_github_reports_is_counted_in_full(self):
         runs = [("2026-12-27T06:00:00Z", "push", "success", 10)] * 2000
@@ -2747,7 +2753,10 @@ class AuditWindowTest(Scratch):
         self.assertIsNone(engine["pr_monthly_usd"])
         self.assertEqual(engine["main_monthly_usd"], round(10 * self.RATE * 30, 2))
         self.assertEqual(engine["unpriced_kinds"], ["pull_request"])
+        self.assertIsNone(engine["monthly_usd"])
+        self.assertIsNone(engine["cancelled_monthly_usd"])
         self.assertIsNone(report["total_monthly_usd"])
+        self.assertEqual(report["known_total_monthly_usd"], engine["main_monthly_usd"])
         text = self.audit(runs, workflows=files, as_json=False)
         self.assertIn("WARNING: engine.yml: no sampled pull_request run used a paid runner", text)
         self.assertIn("PR=$      ?", text)

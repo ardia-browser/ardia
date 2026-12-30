@@ -23,7 +23,7 @@ pub(super) fn left_to_the_platform(id: &str) -> bool {
 
 pub(super) fn keys_in_settings<'a>(map: &'a ShortcutMap, id: &str) -> &'a [Shortcut] {
     if left_to_the_platform(id) {
-        map.defaults(id)
+        map.defaults(id).first().map_or(&[], std::slice::from_ref)
     } else {
         map.bindings(id)
     }

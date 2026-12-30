@@ -2108,13 +2108,12 @@ type ListedShortcut = (
 );
 
 fn other_keys(
-    map: &state::shortcuts::ShortcutMap,
-    id: &str,
+    bound: &[state::shortcuts::Shortcut],
     shown: Option<&str>,
     platform: Platform,
 ) -> Vec<String> {
     let mut also: Vec<String> = Vec::new();
-    for keys in map.bindings(id).iter().skip(1).map(|s| s.format(platform)) {
+    for keys in bound.iter().skip(1).map(|s| s.format(platform)) {
         if Some(keys.as_str()) != shown && !also.contains(&keys) {
             also.push(keys);
         }
@@ -2182,11 +2181,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
                     .unwrap_or_else(|| "Commands".to_owned()),
                 submenu: path.iter().skip(1).cloned().collect::<Vec<_>>().join(" › "),
                 shown: shown.clone().unwrap_or_default(),
-                also: if fixed {
-                    Vec::new()
-                } else {
-                    other_keys(&map, id, shown.as_deref(), platform)
-                },
+                also: other_keys(keys_in_settings(&map, id), shown.as_deref(), platform),
                 changed: !fixed
                     && (overrides.contains_key(id.as_ref())
                         || view

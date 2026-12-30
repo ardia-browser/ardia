@@ -379,7 +379,7 @@ fn key_hit_ids(
 }
 
 #[gpui::test]
-fn the_settings_search_finds_every_bound_command_by_its_own_keys(cx: &mut TestAppContext) {
+fn the_settings_search_finds_every_command_by_its_supported_keys(cx: &mut TestAppContext) {
     use state::shortcuts::{Key, Modifiers, Platform, default_sources};
     let handle = settings(cx);
     let platform = Platform::current();
@@ -392,9 +392,13 @@ fn the_settings_search_finds_every_bound_command_by_its_own_keys(cx: &mut TestAp
         {
             let label = key.format(platform);
             let hits = key_hit_ids(cx, handle, &label);
-            assert!(
+            let unsupported = !platform.is_mac()
+                && source.id == "std:pasteAndMatchStyle:"
+                && label == "Ctrl+Alt+Shift+V";
+            assert_eq!(
                 hits.contains(&source.id),
-                "{label} finds {}: {hits:?}",
+                !unsupported,
+                "{label} for {}: {hits:?}",
                 source.id
             );
         }
@@ -544,7 +548,15 @@ fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppC
     }
 
     search(cx, handle, "ctrl+alt+shift+v");
+    assert!(listed(cx, handle).is_empty());
+    assert!(key_hit_ids(cx, handle, "ctrl+alt+shift+v").is_empty());
+
+    search(cx, handle, "ctrl+shift+v");
     assert_eq!(listed(cx, handle), ["std:pasteAndMatchStyle:"]);
+    assert_eq!(
+        key_hit_ids(cx, handle, "ctrl+shift+v"),
+        ["std:pasteAndMatchStyle:"]
+    );
     let paste = handle.with_view(cx, |view, _, _| {
         crate::settings::panes::shortcut_entries(view).remove(0)
     });
@@ -598,4 +610,44 @@ fn a_fixed_key_is_read_out_with_its_command(cx: &mut TestAppContext) {
             .any(|(_, node)| node.value() == Some("Copy, Shortcut Ctrl+C")),
         "the fixed field names Copy and its keys"
     );
+}
+
+#[gpui::test]
+fn clicking_a_settings_key_hit_shows_its_shortcut_row(cx: &mut TestAppContext) {
+    let handle = settings(cx);
+    let (keys, hit, row) = if state::shortcuts::Platform::current().is_mac() {
+        (
+            "⌥⇧⌘P",
+            "settings-keys:pluginInspector",
+            "shortcut:pluginInspector",
+        )
+    } else {
+        (
+            "F11",
+            "settings-keys:std:toggleFullScreen:",
+            "shortcut:std:toggleFullScreen:",
+        )
+    };
+    click(cx, handle, "settings-search");
+    cx.simulate_input(handle.into(), keys);
+    click(cx, handle, hit);
+    assert!(on_screen(cx, handle, row).is_some(), "{keys} opens {row}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_shortcut_aliases_keep_their_menu_and_position() {
+    use crate::settings::panes::{menu_paths, menu_position};
+    for (id, menu) in [
+        ("std:closeWindow:", "File"),
+        ("std:arrangeWindowsInFront:", "Window"),
+        ("std:miniaturizeAll:", "Window"),
+    ] {
+        assert_eq!(
+            menu_paths()[id].first().map(String::as_str),
+            Some(menu),
+            "{id}"
+        );
+        assert_ne!(menu_position(id), usize::MAX, "{id}");
+    }
 }

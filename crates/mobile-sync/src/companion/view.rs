@@ -5,6 +5,7 @@ use super::pinned::{ViewPinned, pinned_area};
 use super::theme::{ViewTheme, theme_of};
 use crate::collate::locale_compare;
 use crate::js;
+use browsing::bookmarks::single_line_title;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -69,11 +70,16 @@ pub enum BookmarkRoot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ViewBookmark {
     pub key: String,
+    #[serde(deserialize_with = "bookmark_title")]
     pub title: String,
     pub url: Option<String>,
     pub added: f64,
     pub root: Option<BookmarkRoot>,
     pub children: Option<Vec<ViewBookmark>>,
+}
+
+fn bookmark_title<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    String::deserialize(deserializer).map(single_line_title)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -302,11 +308,38 @@ fn node(
     });
     ViewBookmark {
         key: key.to_owned(),
-        title: js::str_or(js::field(v, "t"), "").to_owned(),
+        title: single_line_title(js::str_or(js::field(v, "t"), "").to_owned()),
         url: (!folder).then(|| js::str_or(js::field(v, "u"), "").to_owned()),
         added: js::field(v, "a").and_then(js::finite).unwrap_or(0.0),
         root,
         children,
+    }
+}
+
+#[test]
+fn cached_bookmark_titles_are_single_line() -> serde_json::Result<()> {
+    let bookmark: ViewBookmark = serde_json::from_value(serde_json::json!({
+        "key": "key", "title": "Invoice\u{2028}\u{202e}1234", "added": 1
+    }))?;
+    assert_eq!(bookmark.title, "Invoice 1234");
+    Ok(())
+}
+
+#[test]
+fn synced_bookmark_titles_are_single_line_without_changing_the_source() {
+    let title = "Invoice\u{2028}\u{202e}1234";
+    for kind in ["f", "u"] {
+        let mut values = IndexMap::new();
+        values.insert("key".into(), serde_json::json!({"k": kind, "t": title}));
+        let bookmark = node("key", None, 1, &values, &|_| Vec::new());
+        assert_eq!(bookmark.title, "Invoice 1234");
+        assert_eq!(
+            values
+                .get("key")
+                .and_then(|v| v.get("t"))
+                .and_then(Value::as_str),
+            Some(title)
+        );
     }
 }
 

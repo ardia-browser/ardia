@@ -45,6 +45,20 @@
   },
   "rows": [
     {
+      "id": "bookmarks:titles",
+      "detected": false,
+      "source": "page",
+      "guard": "Bookmark and folder titles lose Unicode direction overrides, embeddings and isolates. Line breaks become spaces. Desktop trees apply the same rules to edits and restored nodes. Both phones clean saved titles, older database rows and the read-only view of synced bookmarks.",
+      "checks": [
+        "crates/browsing/src/bookmarks.rs#fn bookmark_titles_keep_visible_text_and_flatten_line_breaks_before_clamping",
+        "crates/state/src/bookmarks.rs#fn bookmark_titles_are_single_line_on_add_and_rename",
+        "crates/state/src/bookmarks.rs#fn bookmark_titles_are_clean_when_loading_a_tree_with_or_without_pending_edits",
+        "crates/mobile-store/src/bookmarks.rs#fn older_bookmark_rows_are_clean_in_lists_search_and_suggestions",
+        "crates/mobile-sync/src/companion/view.rs#fn cached_bookmark_titles_are_single_line",
+        "crates/mobile-sync/src/companion/view.rs#fn synced_bookmark_titles_are_single_line_without_changing_the_source"
+      ]
+    },
+    {
       "id": "engine-ipc:shell-frame",
       "source": "shell-ipc",
       "guard": "The engine's C++ decoder takes a frame only with the AE magic, version 1 and a declared payload of at most 64 KiB, all checked from the 8-byte header before the payload is allocated. Every integer and text read is bounds-checked; an unknown message or command kind, a short payload, a trailing byte or text that isn't UTF-8 is refused. A resize is carried out only up to 16384 pixels a side at a finite scale from 0.25 to 16. The Rust shell and the C++ engine are both tested against one fixture of accepted and refused bytes.",

@@ -4223,6 +4223,7 @@ dependencies = [
 name = "mobile-sync"
 version = "0.3.0"
 dependencies = [
+ "browsing",
  "indexmap",
  "parking_lot",
  "proptest",

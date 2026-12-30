@@ -20,8 +20,9 @@ mnt=""
 
 cleanup() {
   if [ -n "$dev" ]; then
-    hdiutil detach "$dev" -quiet >/dev/null 2>&1 || hdiutil detach "$dev" -force -quiet >/dev/null 2>&1 || true
-    dev=""
+    if hdiutil detach "$dev" -quiet >/dev/null 2>&1 || hdiutil detach "$dev" -force -quiet >/dev/null 2>&1; then
+      dev=""
+    fi
   fi
   if [ -n "$mnt" ]; then
     rmdir "$mnt" 2>/dev/null || true

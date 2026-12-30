@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { STUCK } from "../lib/stuck.mjs";
@@ -85,6 +85,19 @@ for (const [name, size] of [["an invalid size", "nope"], ["a disk too small to f
     }
   });
 }
+
+test("a disk that won't detach during set-up is tried again after the command", (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "ramdisk-bin-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const log = join(bin, "log");
+  const fake = (name, body) => writeFileSync(join(bin, name), "#!/usr/bin/env bash\n" + body + "\n", { mode: 0o755 });
+  fake("hdiutil", `if [ "$1" = attach ]; then echo /dev/disk-made-up; exit; fi\necho detach >> "${log}"\n[ "$(grep -c detach "${log}")" -gt 2 ]`);
+  fake("diskutil", "exit 1");
+  const env = { ...envFor(sectors), PATH: bin + ":" + process.env.PATH };
+  const result = spawnSync("bash", [script, "bash", "-c", `echo command >> "${log}"; exit 5`], { encoding: "utf8", env, timeout: STUCK });
+  assert.equal(result.status, 5, result.stderr);
+  assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["detach", "detach", "command", "detach"]);
+});
 
 test("--help prints the usage and a missing command is refused", () => {
   const help = spawnSync("bash", [script, "--help"], { encoding: "utf8" });

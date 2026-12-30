@@ -3147,11 +3147,11 @@ test("a page's own capture listeners stopping submit or pagehide can't keep a re
   assert.equal(input.type, "password", "leaving the page hides it again");
 });
 
-const autoplayPage = ({ activeAtLoad = false, mediaSession = null } = {}) => {
+const autoplayPage = ({ activeAtLoad = false, mediaSession = null, pending = false } = {}) => {
   const clock = { now: 1_000_000 };
   const env = loadPageScript({ overrides: { Date: class extends Date { static now() { return clock.now; } }, ...(mediaSession && { MediaStream: class MediaStream {}, navigator: { mediaSession } }) } });
   env.setUserActive(activeAtLoad);
-  env.receive("config", JSON.stringify({ blockAutoplay: true }));
+  if (!pending) env.receive("config", JSON.stringify({ blockAutoplay: true }));
   const video = new env.sandbox.HTMLMediaElement();
   video.tagName = "VIDEO";
   env.setPageMedia([video]);
@@ -3375,6 +3375,56 @@ test("a video somebody started may be paused and resumed by the page after it mo
   }
 });
 
+test("a requested video that gets its source after play can resume after navigation, but a replacement cannot", async () => {
+  const { env, clock, video } = autoplayPage();
+  video.currentSrc = "";
+  pressOn(env, [env.sandbox, env.document, video]);
+  await video.play();
+  startedByBrowser(env, video);
+  video.currentSrc = "blob:first";
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("loadedmetadata", video));
+  clock.now += 6000;
+  moveTo(env, `${WATCH}2`);
+  video.pause();
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("pause", video));
+  await video.play();
+  video.pause();
+  video.currentSrc = "blob:next";
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("loadedmetadata", video));
+  await refusesPlay(video);
+});
+
+test("native controls keep the requested video playing in every order of the first block, moves and activation expiry", async () => {
+  const steps = ["native", "answer", "move", "wait"];
+  for (let number = 0; number < steps.length ** 5; number++) {
+    const { env, clock, video } = autoplayPage({ pending: true });
+    video.currentSrc = "blob:requested";
+    const path = [];
+    let requested = false;
+    for (let rest = number, i = 0; i < 5; i++, rest = Math.floor(rest / steps.length)) {
+      const step = steps[rest % steps.length];
+      path.push(step);
+      clock.now += 100;
+      if (step === "native") {
+        pressNativeControls(env, video);
+        requested = true;
+      } else if (step === "answer") env.receive("config", JSON.stringify({ blockAutoplay: true }));
+      else if (step === "move") moveTo(env, `${WATCH}${i}`);
+      else {
+        env.setUserActive(false);
+        clock.now += 5000;
+      }
+      assert.equal(video.paused, !requested, path.join(", "));
+    }
+    env.setUserActive(false);
+    clock.now += 5000;
+    moveTo(env, `${WATCH}next`);
+    env.receive("config", JSON.stringify({ blockAutoplay: true }));
+    assert.equal(video.paused, !requested, path.join(", "));
+    await refusesPlay(new env.sandbox.HTMLMediaElement());
+  }
+});
+
 test("in every order of presses, starts, retries, pauses, answers and moves while a blocked page loads, only what the person asked for plays on", async () => {
   const LENGTH = 5;
   const LASTS = 5000;
@@ -3382,9 +3432,8 @@ test("in every order of presses, starts, retries, pauses, answers and moves whil
   for (let number = 0; number < STEPS.length ** LENGTH; number++) {
     const path = [];
     for (let rest = number, i = 0; i < LENGTH; i++, rest = Math.floor(rest / STEPS.length)) path.push(STEPS[rest % STEPS.length]);
-    const { env, clock, video } = autoplayPage();
+    const { env, clock, video } = autoplayPage({ pending: true });
     const button = new env.sandbox.HTMLElement({ localName: "button" });
-    env.receive("config", JSON.stringify({ blockAutoplay: false }));
     const { origin } = env.sandbox.location;
     video.currentSrc = "blob:0";
     let answered = false;

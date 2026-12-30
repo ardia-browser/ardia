@@ -457,6 +457,11 @@
       kept ??= new Kept();
       kept.set(media, sourceOf(media));
     };
+    const loaded = (media) => {
+      if (kept?.get(media) !== "") return;
+      keep(media);
+      if (started?.media === media && !started.source) started.source = sourceOf(media);
+    };
     const start = (media) => {
       const at = now();
       const source = sourceOf(media);
@@ -472,7 +477,7 @@
       ask(false);
       pressedAt = at;
     };
-    return { ask: () => ask(false), askAt, fresh: () => asked && now() - pressedAt < PLAY_REQUEST_LIFESPAN_MS, asked: () => asked, start, keep, keeps, drop: (media) => kept?.delete(media) };
+    return { ask: () => ask(false), askAt, fresh: () => asked && now() - pressedAt < PLAY_REQUEST_LIFESPAN_MS, asked: () => asked, start, keep, keeps, loaded, drop: (media) => kept?.delete(media) };
   };
   const playRequest = playRequests((since) => {
     if (blockAutoplay) noteAutoplayBlocked(pauseUnasked([...playingMedia].filter(([, play]) => !play.chosen && play.at >= since).map(([m]) => m), false));
@@ -647,7 +652,8 @@
     const m = e.target;
     if (!(m instanceof HTMLMediaElement)) return;
     if (e.type === "ended" || e.type === "emptied") playRequest.drop(m);
-    const refused = e.type === "play" && blockAutoplay && !askedToPlay() && !playRequest.keeps(m);
+    if (e.type === "loadedmetadata") playRequest.loaded(m);
+    const refused = e.type === "play" && !askedToPlay() && blockAutoplay && !playRequest.keeps(m);
     if (e.type === "play" || (e.type === "playing" && !playingMedia.has(m))) playingMedia.set(m, playRequest.start(m));
     else if (e.type === "pause" || e.type === "ended" || e.type === "emptied") playingMedia.delete(m);
     if (refused) {

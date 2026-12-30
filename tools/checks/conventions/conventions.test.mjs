@@ -24,6 +24,7 @@ import {
   shellSleeps,
   shellUncheckedFolders,
   swiftSkipMarkers,
+  swiftTimeoutSucceeds,
 } from "./houseRules.mjs";
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "./scanners.mjs";
 import { unusedScripts } from "./unusedScripts.mjs";
@@ -930,12 +931,11 @@ if (ARGS.includes("--expired")) {
   }
 
   test("an iPhone test's time limit fails instead of handing back what arrived so far as a success (#15539)", () => {
-    const succeeds = (text) =>
-      [...scanFile(text, "swift").code.matchAll(/\.asyncAfter\((?:[^(){}]|\((?:[^(){}]|\([^(){}]*\))*\))*\)?\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)].some(([, body]) =>
-        /\b(?:finish\w*|resume(?!\s*\(\s*\)))\s*\((?!\s*(?:throwing\s*:|(?:with\s*:\s*)?(?:Result\b[^().]*)?\.failure\b))/.test(body),
-      );
+    const succeeds = (text) => swiftTimeoutSucceeds(scanFile(text, "swift").code);
     for (const text of [
       "queue.asyncAfter(deadline: .now() + 3) { reader.finishWithBuffer() }",
+      "queue.asyncAfter(deadline: t) { lock.withLock { if once.take() { continuation.resume(returning: buffer) } } }",
+      "queue.asyncAfter(deadline: clock.next(delay(for: .seconds(3))), execute: { lock.withLock { if once.take() { reader.finishWithBuffer() } } })",
       "queue.asyncAfter(deadline: .now() + 3) {\n  if once.take() { continuation.resume(returning: buffer) }\n}",
       "queue.asyncAfter(deadline: .now() + 3) { reader.finish(.success(buffer)) }",
       "queue.asyncAfter(deadline: t, execute: { reader.finishWithBuffer() })",
@@ -946,6 +946,7 @@ if (ARGS.includes("--expired")) {
       "queue.asyncAfter(deadline: .now() + 3) { continuation.resume() }\nreader.finishWithBuffer()",
       "queue.asyncAfter(deadline: .now() + 3) { connection.cancel() }",
       "queue.asyncAfter(deadline: t) { stream.finish(throwing: e) }",
+      "queue.asyncAfter(deadline: t) { lock.withLock { if once.take() { reader.finish(.failure(timeout)) } } }\nreader.finishWithBuffer()",
       "queue.asyncAfter(deadline: t) { continuation.resume(with: Result.failure(e)) }",
       "queue.asyncAfter(deadline: t, execute: item)\nif isDone() { reader.finishWithBuffer() }",
     ]) assert.ok(!succeeds(text), text);

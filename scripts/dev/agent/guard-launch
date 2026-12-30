@@ -107,18 +107,20 @@ hook_blocker() {
 }
 
 worktree_blocker() {
-  git --git-dir="$common" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' |
-    while IFS= read -r tree; do
-      hooks_path="$(git -C "$tree" config --get core.hooksPath 2>/dev/null)"
-      [ -z "$hooks_path" ] || { echo "core.hooksPath is $hooks_path in $tree, so git skips the guard's hook there"; break; }
-    done
+  for dir in "$common"/worktrees/*; do
+    hooks_path="$(git --git-dir="$dir" config --get core.hooksPath 2>/dev/null)"
+    [ -n "$hooks_path" ] || continue
+    tree="$(cat "$dir/gitdir")"
+    echo "core.hooksPath is $hooks_path in ${tree%/.git}, so git skips the guard's hook there"
+    break
+  done
 }
 
 hook_confirmed() {
   blocker="$(hook_blocker)"
   [ -n "$blocker" ] || return 0
   echo "guard-launch: can't confirm that pushes to main are guarded: $blocker." >&2
-  echo "Unless the pre-push hook git runs already calls the guard, add this shell line to it, before anything there reads stdin (what follows still gets the refs):" >&2
+  echo "Unless the pre-push hook git runs already calls the guard, add this shell line to it, before anything there reads stdin (what follows still gets the refs), and make the hook executable (chmod +x), or git skips it:" >&2
   echo '  refs="$(mktemp)" && cat >"$refs" && exec <"$refs" || exit 1; store="$(git rev-parse --path-format=absolute --git-common-dir)/ardia-guard"; [ ! -x "$store/guard-launch" ] || "$store/guard-launch" guard-git --pre-push "$@" <"$refs" || { rm -f "$refs"; exit 1; }; rm -f "$refs"' >&2
   return 1
 }
@@ -133,12 +135,10 @@ guards_enabled() {
 }
 
 worktree_opted_in() {
-  git --git-dir="$common" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | {
-    while IFS= read -r tree; do
-      [ "$(git -C "$tree" config --bool --get ardia.agentGuards 2>/dev/null)" = true ] && exit 0
-    done
-    exit 1
-  }
+  for dir in "$common" "$common"/worktrees/*; do
+    [ "$(git --git-dir="$dir" config --bool --get ardia.agentGuards 2>/dev/null)" = true ] && return 0
+  done
+  return 1
 }
 
 remove_our_hook() {

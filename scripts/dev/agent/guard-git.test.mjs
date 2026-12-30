@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -347,6 +347,7 @@ test("--enable with core.hooksPath doesn't say main is guarded, and the line it 
   assert.doesNotMatch(enabled.stdout, guardedClaim);
   assert.notEqual(enabled.status, 0);
   assert.match(enabled.stderr, /core\.hooksPath/);
+  assert.match(enabled.stderr, /chmod \+x/);
   const line = enabled.stderr.split("\n").find((text) => text.includes("guard-git --pre-push"));
   assert.ok(line, enabled.stderr);
   assert.doesNotMatch(line, /ardia-guard\/guard-launch/, "an older checkout's --install rewrites any pre-push hook with this text");
@@ -375,6 +376,7 @@ test("--enable doesn't say main is guarded over another script's pre-push hook, 
     assert.ok(enabled.stderr.includes(`${hook} isn't the guard's own hook`), enabled.stderr);
     assert.equal(/not executable/.test(enabled.stderr), mode === 0o644, enabled.stderr);
     assert.match(enabled.stderr, /guard-git --pre-push/);
+    assert.match(enabled.stderr, /chmod \+x/);
     assert.equal(readFileSync(hook, "utf8"), "#!/bin/sh\nexit 0\n");
     assert.equal(statSync(hook).mode & 0o777, mode);
   }
@@ -445,6 +447,30 @@ test("--disable keeps the pre-push hook while another worktree is opted in", () 
 
   assert.equal(launch(tree, ["--disable"], { extra: guardsOff }).status, 0);
   assert.equal(existsSync(hook), false);
+});
+
+test("a worktree whose folder can't be entered still counts for --disable and --enable", () => {
+  const { base, tree, side, origin } = trackingMainFixture();
+  const hook = join(commonOf(tree), "hooks", "pre-push");
+  const away = `${side}-away`;
+  assert.equal(launch(tree, ["--enable"], { extra: guardsOff }).status, 0);
+  rustGit(tree, "config", "extensions.worktreeConfig", "true");
+  rustGit(side, "config", "--worktree", "--bool", "ardia.agentGuards", "true");
+
+  renameSync(side, away);
+  const kept = launch(tree, ["--disable"], { extra: guardsOff });
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.match(kept.stderr, /still opts in, so the pre-push hook stays/);
+  assert.ok(existsSync(hook));
+  renameSync(away, side);
+  assertMainPushBlocked(side, origin);
+
+  rustGit(side, "config", "--worktree", "core.hooksPath", join(base, "side-hooks"));
+  renameSync(side, away);
+  const enabled = launch(tree, ["--enable"], { extra: guardsOff });
+  assert.doesNotMatch(enabled.stdout, guardedClaim);
+  assert.notEqual(enabled.status, 0);
+  assert.ok(enabled.stderr.includes(`core.hooksPath is ${join(base, "side-hooks")} in ${side}`), enabled.stderr);
 });
 
 test("a worktree's own false turns the guards off there, and the main worktree's own true stays there", () => {

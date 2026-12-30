@@ -1288,6 +1288,83 @@ fn decorations_of(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> gpu
     cx.update(|cx| window.with_view(cx, |_, window, _| window.window_decorations()))
 }
 
+fn check_scrolling_window_frame(cx: &mut TestAppContext, inspector: bool) {
+    let _linux = DrawnAsLinux::on();
+    cx.update(crate::bind_global_keybindings);
+    let host = crate::MockUiHost::fresh();
+    let window = cx
+        .update(|cx| {
+            if inspector {
+                crate::open_plugin_inspector_window(host.clone(), cx)
+            } else {
+                crate::open_import_window(host.clone(), cx)
+            }
+        })
+        .expect("the utility window opens");
+    let client = gpui::Decorations::Client {
+        tiling: gpui::Tiling::default(),
+    };
+    let mut visual = VisualTestContext::from_window(window, cx);
+    cx.run_until_parked();
+    assert_eq!(decorations_of(window, cx), client);
+    for style in [
+        "native",
+        "hidden",
+        "trafficLights",
+        "native",
+        "trafficLights",
+        "hidden",
+        "native",
+    ] {
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("windowButtons", style),
+            from_sync: false,
+        });
+        cx.run_until_parked();
+        let own = style != "hidden";
+        assert_eq!(
+            decorations_of(window, cx),
+            if own {
+                client
+            } else {
+                gpui::Decorations::Server
+            },
+            "{style}"
+        );
+        for (selector, visible) in [
+            ("window-drag-strip", own),
+            ("caption-close", style == "native"),
+            ("caption-maximize", style == "native" && inspector),
+            ("traffic-light-close", style == "trafficLights"),
+            ("traffic-light-zoom", style == "trafficLights" && inspector),
+            ("resize-edge-bottom-right", own && inspector),
+        ] {
+            assert_eq!(
+                visual.debug_bounds(selector).is_some(),
+                visible,
+                "{style} {selector}"
+            );
+        }
+    }
+    server_decorations(window, cx);
+    assert!(visual.debug_bounds("window-drag-strip").is_some());
+    assert!(visual.debug_bounds("resize-edge-bottom-right").is_none());
+    let close = visual.debug_bounds("caption-close").expect("close button");
+    visual.simulate_click(close.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(!cx.windows().contains(&window));
+}
+
+#[gpui::test]
+fn linux_import_follows_window_buttons(cx: &mut TestAppContext) {
+    check_scrolling_window_frame(cx, false);
+}
+
+#[gpui::test]
+fn linux_plugin_inspector_follows_window_buttons(cx: &mut TestAppContext) {
+    check_scrolling_window_frame(cx, true);
+}
+
 #[gpui::test]
 fn windows_without_a_frame_never_ask_the_desktop_for_one(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);

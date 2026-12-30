@@ -964,7 +964,7 @@
     }
   },
   "crates/ui/src/window/caption_buttons.rs": {
-    "productionLines": 1323
+    "productionLines": 1281
   },
   "crates/ui/src/window/chrome.rs": {
     "structBools": {

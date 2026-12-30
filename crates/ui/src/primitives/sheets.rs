@@ -24,7 +24,7 @@ pub fn window_scroll_body(
     inset: f32,
     scroll: &gpui::ScrollHandle,
     canvas: Hsla,
-    high_contrast: bool,
+    look: &crate::look::Look,
     window: &Window,
     body: impl IntoElement,
 ) -> gpui::Div {
@@ -50,7 +50,10 @@ pub fn window_scroll_body(
                 div()
                     .debug_selector(|| "window-drag-strip".into())
                     .flex_none()
-                    .h(px(WINDOW_DRAG_HEIGHT)),
+                    .h(px(WINDOW_DRAG_HEIGHT))
+                    .children(crate::window::caption_buttons::scrolling_window_buttons(
+                        window, &look.p,
+                    )),
             )
         }))
         .child(super::edge_fade::scroll_edges(
@@ -59,7 +62,7 @@ pub fn window_scroll_body(
             px(space::XL),
             px(space::XL),
             canvas,
-            high_contrast,
+            look.high_contrast,
         ))
 }
 

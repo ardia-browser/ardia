@@ -100,6 +100,7 @@ pub struct ImportWindowView {
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
     backdrop: BackdropDriver,
+    asked_decorations: gpui::WindowDecorations,
     _store: StoreLink,
     _host: HostLink,
 }
@@ -133,6 +134,9 @@ impl ImportWindowView {
         let target = Some(state.last_active_profile());
         let mut view = ImportWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
+            asked_decorations: crate::window::client_frame::wanted_decorations(
+                state.settings.window_buttons,
+            ),
             host,
             state,
             look,
@@ -172,6 +176,10 @@ impl ImportWindowView {
         })
         .detach();
         Self::follow_window(window, cx);
+        cx.observe_button_layout_changed(window, |view, _, cx| {
+            crate::scale::sync(&view.state, cx);
+        })
+        .detach();
         cx.observe_global::<FirstSetupOpen>(|view, cx| {
             view.first_setup = cx.global::<FirstSetupOpen>().0;
         })
@@ -369,7 +377,12 @@ impl ImportWindowView {
 
     fn sync(&mut self, _: Topics, window: &mut Window, cx: &mut Context<Self>) {
         self.state = crate::store_link::utility_snapshot(self.host.store());
-        crate::scale::sync(&self.state, cx);
+        crate::window::client_frame::sync_utility_frame(
+            &self.state,
+            &mut self.asked_decorations,
+            window,
+            cx,
+        );
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.backdrop.aim(
                 self.look.backdrop(crate::window::looks_active(window)),
@@ -1913,7 +1926,7 @@ impl Render for ImportWindowView {
                 PAD_X,
                 &self.scroll,
                 canvas,
-                self.look.high_contrast,
+                &self.look,
                 window,
                 body,
             ))

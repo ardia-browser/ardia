@@ -91,6 +91,16 @@ pub fn follow_decorations(style: WindowButtons, asked: &mut WindowDecorations, w
     }
 }
 
+pub(crate) fn sync_utility_frame(
+    state: &state::BrowserState,
+    asked: &mut WindowDecorations,
+    window: &Window,
+    cx: &mut gpui::App,
+) {
+    crate::scale::sync(state, cx);
+    follow_decorations(state.settings.window_buttons, asked, window);
+}
+
 fn open_edges(window: &Window) -> Option<Tiling> {
     if platform() != Platform::Linux
         || !window.is_resizable()

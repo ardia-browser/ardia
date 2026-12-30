@@ -3,6 +3,7 @@ pub mod filter_files;
 pub mod packer;
 pub mod phone;
 pub mod refused;
+pub mod rule_key;
 pub mod saves;
 pub mod turns;
 pub mod user_filters;

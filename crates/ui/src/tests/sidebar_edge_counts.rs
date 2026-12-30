@@ -8,14 +8,14 @@ use super::usage_sharing::{Sharing, sharing_on};
 use crate::sidebar::motion_clock;
 use crate::window::motion::{Motion, PEEK_MOVE};
 
-fn move_to(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
+pub(super) fn move_to(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
 }
 
-fn edge_counts(sharing: &Sharing) -> Vec<(String, u64)> {
+pub(super) fn edge_counts(sharing: &Sharing) -> Vec<(String, u64)> {
     sharing
         .taken()
         .into_iter()
@@ -27,7 +27,7 @@ fn edge_counts(sharing: &Sharing) -> Vec<(String, u64)> {
         .collect()
 }
 
-fn counted(steps: &[&str]) -> Vec<(String, u64)> {
+pub(super) fn counted(steps: &[&str]) -> Vec<(String, u64)> {
     let mut steps: Vec<(String, u64)> = steps.iter().map(|step| ((*step).to_owned(), 1)).collect();
     steps.sort();
     steps
@@ -85,26 +85,6 @@ fn a_hover_the_strip_already_believed_in_is_counted(cx: &mut TestAppContext) {
         counted(&[
             "believed_on_before_command_bar",
             "heard_before_command_bar",
-            "reached_before_command_bar",
-        ])
-    );
-}
-
-#[gpui::test]
-fn a_hover_a_page_holding_the_pointer_refused_is_counted(cx: &mut TestAppContext) {
-    let sharing = sharing_on("edge-counts-held");
-    let browser = Browser::open(cx);
-    let page = browser.drawn(cx, "page").center();
-    hide_sidebar(&browser, cx);
-    browser.host.hold_pointer(browser.active());
-    move_to(&browser, cx, page);
-    move_to(&browser, cx, point(px(1.), page.y));
-    assert!(!peeking(&browser));
-    assert_eq!(
-        edge_counts(&sharing),
-        counted(&[
-            "heard_before_command_bar",
-            "page_held_before_command_bar",
             "reached_before_command_bar",
         ])
     );

@@ -2602,6 +2602,15 @@ impl App {
         self.platform.prompt_for_paths(options)
     }
 
+    #[allow(missing_docs)]
+    pub fn prompt_for_paths_in(
+        &self,
+        parent: Option<AnyWindowHandle>,
+        options: PathPromptOptions,
+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+        self.platform.prompt_for_paths_in(parent, options)
+    }
+
     /// Displays a platform modal for selecting a new path where a file can be saved.
     ///
     /// The provided directory will be used to set the initial location.
@@ -3519,6 +3528,11 @@ impl App {
     #[expect(missing_docs)]
     pub fn on_session_end(&self, callback: impl FnMut(crate::SessionEnd) + 'static) {
         self.platform.on_session_end(Box::new(callback));
+    }
+
+    #[expect(missing_docs)]
+    pub fn on_screen_lock(&self, callback: impl FnMut() + 'static) {
+        self.platform.on_screen_lock(Box::new(callback));
     }
 
     /// Register a callback to be invoked when the application is about to restart.

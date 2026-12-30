@@ -42,7 +42,8 @@ constexpr char kV8HighPriorityFeatures[] =
     "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
     "V8ConcurrentMaglevHighPriorityThreads,"
     "V8ConcurrentMarkingHighPriorityThreads";
-constexpr char kCanvasDeferredFlushFeature[] = "Canvas2dDeferredFlush";
+constexpr char kRenderingFeatures[] =
+    "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange";
 constexpr char kRustParserFeatures[] =
     "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
 constexpr char kProfileDiskCacheBytes[] = "536870912";
@@ -559,8 +560,7 @@ void InitializeLinuxLaunchConfig() {
   }
   MergeLinuxFeatures(command, kEnableFeaturesSwitch, kV8HighPriorityFeatures);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
-                                 kCanvasDeferredFlushFeature,
-                                 kDisableFeaturesSwitch);
+                                 kRenderingFeatures, kDisableFeaturesSwitch);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kRustParserFeatures, kDisableFeaturesSwitch);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);

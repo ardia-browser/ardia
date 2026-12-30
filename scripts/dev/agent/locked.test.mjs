@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { endGroup, killGroup } from "../../lib/end-group.mjs";
+import { groupAlive } from "../../lib/pid.mjs";
 
 const locked = join(dirname(fileURLToPath(import.meta.url)), "locked");
 const canLock = process.platform !== "win32" && spawnSync("bash", ["-c", "command -v lockf || command -v flock"]).status === 0;
@@ -119,6 +120,17 @@ async function holdLock(lock, name = "pod") {
 
 function holdCargoSlot(lock, name, args = []) {
   return hold(lock, name, ["cargo", ...args, "--as", name]);
+}
+
+function sleepingHolder(name, env, cleanup) {
+  const watch = `
+    exec 3<&0
+    (read -r _ <&3 || kill -KILL -- "-$$") &
+    exec "$@" 3<&- </dev/null
+  `;
+  const holder = spawn("bash", ["-c", watch, "_", locked, name, "--wait", "10", "--", "sleep", "120"], { env, stdio: ["pipe", "ignore", "ignore"], detached: true });
+  cleanup(() => endGroup(holder));
+  return holder;
 }
 
 async function abandonCommand(holder, holderFile) {
@@ -427,11 +439,18 @@ describe("locked", { concurrency }, () => {
     }
   });
 
+  test("a stopped holder exits if its worker disconnects before recovery", { skip: !canLock && "needs lockf or flock" }, async (t) => {
+    const { root, env, cleanup } = lockRoot(t);
+    const holder = sleepingHolder("perflab", env, cleanup);
+    await abandonCommand(holder, join(root, "ac-perflab.holder"));
+    holder.stdin.destroy();
+    await until(() => !groupAlive(holder.pid), 10_000, "the stopped holder's group to exit on EOF");
+  });
+
   test("a hold whose command is gone is broken by the next caller, not waited out (#5322)", { skip: !canLock && "needs lockf or flock" }, async (t) => {
     const { root, env, cleanup } = lockRoot(t);
     const holderFile = join(root, "ac-perflab.holder");
-    const holder = spawn(locked, ["perflab", "--wait", "10", "--", "sleep", "120"], { env, stdio: "ignore", detached: true });
-    cleanup(() => endGroup(holder));
+    const holder = sleepingHolder("perflab", env, cleanup);
     const recorded = await abandonCommand(holder, holderFile);
     const started = Date.now();
     const next = await runCmd(locked, ["perflab", "--wait", "40", "--", "echo", "GOT-IT"], { env: { ...env, AC_LOCKED_SLICE: "1" }, timeout: 60_000 });
@@ -444,8 +463,7 @@ describe("locked", { concurrency }, () => {
   test("a busy lock whose command is alive is waited for, never broken", { skip: !canLock && "needs lockf or flock" }, async (t) => {
     const { root, env, cleanup } = lockRoot(t);
     const holderFile = join(root, "ac-perflab.holder");
-    const holder = spawn(locked, ["perflab", "--wait", "10", "--", "sleep", "120"], { env, stdio: "ignore", detached: true });
-    cleanup(() => endGroup(holder));
+    sleepingHolder("perflab", env, cleanup);
     await until(() => existsSync(holderFile) && /^pid \d+/.test(readFileSync(holderFile, "utf8")), 10_000, "the holder to record its command");
     const next = await runCmd(locked, ["perflab", "--wait", "3", "--", "echo", "GOT-IT"], { env: { ...env, AC_LOCKED_SLICE: "1" }, timeout: 60_000 });
     assert.equal(next.status, 75, next.stderr);
@@ -464,8 +482,7 @@ describe("locked", { concurrency }, () => {
     const { root, env, cleanup } = lockRoot(t);
     const slotEnv = { ...cargoEnv(env), AC_CARGO_BUILD_SLOTS: "1" };
     const holderFile = join(root, "ac-cargo-build-1.holder");
-    const holder = spawn(locked, ["cargo", "--wait", "10", "--", "sleep", "120"], { env: slotEnv, stdio: "ignore", detached: true });
-    cleanup(() => endGroup(holder));
+    const holder = sleepingHolder("cargo", slotEnv, cleanup);
     await abandonCommand(holder, holderFile);
     const next = await runCmd(locked, ["cargo", "--wait", "40", "--", "echo", "GOT-IT"], { env: slotEnv, timeout: 60_000 });
     assert.equal(next.status, 0, next.stderr);
@@ -518,8 +535,7 @@ describe("locked", { concurrency }, () => {
   test("recovery leaves alone a holder that took the lock after the dead one", { skip: !canLock && "needs lockf or flock" }, async (t) => {
     const { root, env, cleanup } = lockRoot(t);
     const holderFile = join(root, "ac-perflab.holder");
-    const holder = spawn(locked, ["perflab", "--wait", "10", "--", "sleep", "120"], { env, stdio: "ignore", detached: true });
-    cleanup(() => endGroup(holder));
+    sleepingHolder("perflab", env, cleanup);
     await until(() => existsSync(holderFile) && /^pid \d+/.test(readFileSync(holderFile, "utf8")), 10_000, "the holder to record its command");
     const live = Number(readFileSync(holderFile, "utf8").split(" ")[1]);
     const result = await runCmd(

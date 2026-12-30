@@ -1,0 +1,504 @@
+import importlib.util
+import io
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ENGINE = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ENGINE / 'scripts'))
+import series_base  # noqa: E402
+
+spec = importlib.util.spec_from_file_location('series_zero_fuzz', ENGINE / 'scripts/series-zero-fuzz.py')
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+
+SHELL = 'chrome/browser/shell_integration_linux.cc'
+SHORTCUTS = 'chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc'
+STARTUP = 'chrome/browser/chrome_browser_main.cc'
+SHELL_FUNCTIONS = (
+    'GetDesktopBaseName', 'QuoteArgForDesktopFileExec', 'SanitizeWebAppLauncherName', 'SharedWebAppLauncherName',
+    'WebAppLauncherFolders', 'DataFolderExecArgument', 'IsDefaultDataFolder', 'GetXdgAppIdForWebApp',
+    'GetWebAppLauncherName', 'ClaimWebAppLaunchers', 'DropTakenWebAppLauncher',
+    'GetExistingProfileShortcutFilenames', 'GetMimeTypesRegistrationFilename',
+)
+SHORTCUT_FUNCTIONS = ('GetShortcutFileName', 'GetAppDesktopShortcutFilename', 'GetAppIconShortcutFilename')
+BASE_HEADERS = (
+    'base/containers/flat_set.h', 'base/files/file_enumerator.h', 'base/files/file_path.h',
+    'base/files/file_util.h', 'base/hash/hash.h', 'base/no_destructor.h', 'base/strings/stringprintf.h',
+    'base/synchronization/lock.h',
+)
+
+FAKE_CHROMIUM = r'''
+#pragma once
+#include <fnmatch.h>
+#include <cassert>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#define CHECK(condition, ...) assert(condition)
+#define FROM_HERE 0
+
+namespace base {
+class FilePath {
+ public:
+  FilePath() = default;
+  FilePath(std::string path) : path_(std::move(path)) {}
+  FilePath(const char* path) : path_(path) {}
+  const std::string& value() const { return path_; }
+  std::string AsUTF8Unsafe() const { return path_; }
+  bool empty() const { return path_.empty(); }
+  FilePath BaseName() const { return std::filesystem::path(path_).filename().string(); }
+  FilePath DirName() const { return std::filesystem::path(path_).parent_path().string(); }
+  FilePath Append(std::string_view leaf) const { return (std::filesystem::path(path_) / leaf).string(); }
+  FilePath RemoveExtension() const { return path_.substr(0, path_.rfind('.')); }
+  bool operator==(const FilePath&) const = default;
+
+ private:
+  std::string path_;
+};
+inline bool PathExists(const FilePath& path) { return std::filesystem::exists(path.value()); }
+inline FilePath MakeAbsoluteFilePath(const FilePath& path) {
+  std::error_code error;
+  const auto resolved = std::filesystem::canonical(path.value(), error);
+  return error ? FilePath() : FilePath(resolved.string());
+}
+inline bool ReadFileToStringWithMaxSize(const FilePath& path, std::string* out, size_t limit) {
+  std::ifstream in(path.value());
+  std::ostringstream text;
+  text << in.rdbuf();
+  *out = text.str();
+  return in.good() && out->size() <= limit;
+}
+class FileEnumerator {
+ public:
+  enum FileType { FILES };
+  FileEnumerator(const FilePath& root, bool, int, const std::string& pattern) {
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(root.value(), error)) {
+      if (fnmatch(pattern.c_str(), entry.path().filename().c_str(), 0) == 0) {
+        found_.push_back(entry.path().string());
+      }
+    }
+  }
+  FilePath Next() { return next_ < found_.size() ? FilePath(found_[next_++]) : FilePath(); }
+
+ private:
+  std::vector<std::string> found_;
+  size_t next_ = 0;
+};
+inline uint32_t PersistentHash(std::string_view text) {
+  uint32_t hash = 2166136261u;
+  for (const char c : text) hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
+  return hash;
+}
+inline std::string StringPrintf(const char* format, ...) {
+  char text[4096];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(text, sizeof(text), format, args);
+  va_end(args);
+  return text;
+}
+class Lock {};
+struct AutoLock {
+  explicit AutoLock(Lock&) {}
+  ~AutoLock() {}
+};
+template <class T>
+class NoDestructor {
+ public:
+  T& operator*() { return *value_; }
+
+ private:
+  T* value_ = new T();
+};
+template <class T>
+using flat_set = std::set<T>;
+inline std::optional<std::string_view> RemovePrefix(std::string_view text, std::string_view prefix) {
+  if (!text.starts_with(prefix)) return std::nullopt;
+  return text.substr(prefix.size());
+}
+inline std::optional<std::string_view> RemoveSuffix(std::string_view text, std::string_view suffix) {
+  if (!text.ends_with(suffix)) return std::nullopt;
+  return text.substr(0, text.size() - suffix.size());
+}
+inline std::string StrCat(std::initializer_list<std::string_view> parts) {
+  std::string joined;
+  for (const auto part : parts) joined += part;
+  return joined;
+}
+inline void ReplaceChars(const std::string& input, std::string_view chars, std::string_view with, std::string* out) {
+  std::string replaced;
+  for (const char c : input) {
+    if (chars.find(c) == std::string_view::npos) replaced += c;
+    else replaced += with;
+  }
+  *out = replaced;
+}
+namespace i18n {
+inline void ReplaceIllegalCharactersInPath(std::string* name, char with) {
+  for (char& c : *name) {
+    if (std::string_view("\"*/:<>?\\|").find(c) != std::string_view::npos) c = with;
+  }
+}
+}
+class Environment {
+ public:
+  static std::unique_ptr<Environment> Create() { return std::make_unique<Environment>(); }
+  std::optional<std::string> GetVar(const char*) { return std::nullopt; }
+};
+enum class BlockingType { MAY_BLOCK };
+struct ScopedBlockingCall {
+  ScopedBlockingCall(int, BlockingType) {}
+};
+enum class NotFatalUntil { M162 };
+}
+
+struct RE2 {
+  static void GlobalReplace(std::string* text, const char* from, const char* to) {
+    const std::string_view what(from), with(to);
+    for (size_t at = text->find(what); at != std::string::npos; at = text->find(what, at + with.size())) {
+      text->replace(at, what.size(), with);
+    }
+  }
+};
+
+inline std::string Home() { return std::getenv("HOME"); }
+struct AutoStart {
+  static base::FilePath GetAutostartDirectory(base::Environment*) { return Home() + "/.config/autostart"; }
+};
+namespace chrome {
+inline constexpr char kBrowserProcessExecutableName[] = "chrome";
+inline bool GetDefaultUserDataDirectory(base::FilePath* out) {
+  *out = base::FilePath(Home() + "/.config/ardia");
+  return true;
+}
+}
+namespace switches {
+inline constexpr char kUserDataDir[] = "user-data-dir";
+}
+namespace webapps {
+using AppId = std::string;
+}
+namespace web_app {
+inline constexpr char kCrxAppPrefix[] = "_crx_";
+base::FilePath GetAppDesktopShortcutFilename(const base::FilePath& profile_path, const std::string& app_id);
+}
+namespace shell_integration_linux {
+inline constexpr char kWebAppDesktopIdPrefixEnvVar[] = "CHROME_WEB_APP_DESKTOP_ID_PREFIX";
+inline base::FilePath GetHostXDGDataWriteLocation(base::Environment*) { return Home() + "/.local/share"; }
+inline base::FilePath GetHostDesktopDirectory(base::Environment*) { return Home() + "/Desktop"; }
+}
+'''
+
+SCENARIOS = r'''
+namespace {
+
+const std::string kApp = "hckmnamljonkmmacoieihikbfbcjjehd";
+int failures = 0;
+
+void Expect(bool holds, const std::string& message) {
+  if (!holds) {
+    fprintf(stderr, "%s\n", message.c_str());
+    ++failures;
+  }
+}
+
+std::string Applications() { return Home() + "/.local/share/applications"; }
+
+std::string DataFolder(const std::string& name) {
+  const std::string folder = Home() + "/" + name;
+  std::filesystem::create_directories(folder);
+  return std::filesystem::canonical(folder).string();
+}
+
+base::FilePath Profile(const std::string& data_folder) { return data_folder + "/Default"; }
+
+std::string Launcher(const std::string& data_folder) {
+  return web_app::GetAppDesktopShortcutFilename(Profile(data_folder), kApp).value();
+}
+
+std::string AsGKeyFileStoresIt(std::string value) {
+  RE2::GlobalReplace(&value, "\\", "\\\\");
+  return value;
+}
+
+void Write(const std::string& folder, const std::string& file, const std::string& command) {
+  std::filesystem::create_directories(folder);
+  std::ofstream(folder + "/" + file) << "[Desktop Entry]\nName=BlueSquare\nExec="
+                                     << AsGKeyFileStoresIt(command)
+                                     << " --profile-directory=Default --app-id=" << kApp << "\n";
+}
+
+std::string ArdiaCommand(const std::string& data_folder) {
+  return "/usr/lib/ardia/ardia " + shell_integration_linux::QuoteArgForDesktopFileExec("--user-data-dir=" + data_folder);
+}
+
+void Start([[maybe_unused]] const std::string& data_folder) {
+#ifdef ARDIA_WEB_APP_LAUNCHERS
+  shell_integration_linux::ClaimWebAppLaunchers(base::FilePath(data_folder));
+#endif
+}
+
+std::set<std::string> Deleted(const std::string& data_folder) {
+  std::set<std::string> names;
+  for (const auto& file : shell_integration_linux::GetExistingProfileShortcutFilenames(Profile(data_folder), Applications())) {
+    names.insert(file.value());
+  }
+  return names;
+}
+
+const std::string kShared = "chrome-" + kApp + "-Default.desktop";
+
+void TwoDataFolders() {
+  const std::string first = DataFolder("qa/Chromium");
+  const std::string second = DataFolder("reading/Chromium");
+  Start(first);
+  const std::string one = Launcher(first);
+  Write(Applications(), one, ArdiaCommand(first));
+  const std::string two = Launcher(second);
+  Write(Applications(), two, ArdiaCommand(second));
+  Expect(one != two, "the second data folder replaced the first one's launcher: " + two);
+  Expect(web_app::GetAppIconShortcutFilename(Profile(first), kApp) !=
+             web_app::GetAppIconShortcutFilename(Profile(second), kApp),
+         "both data folders write one icon");
+  Expect(shell_integration_linux::GetMimeTypesRegistrationFilename(Profile(first), kApp) !=
+             shell_integration_linux::GetMimeTypesRegistrationFilename(Profile(second), kApp),
+         "both data folders write one file type package");
+  Expect(shell_integration_linux::GetXdgAppIdForWebApp("_crx_" + kApp, Profile(first)) + ".desktop" == one,
+         "the window class doesn't match its launcher");
+  Expect(Deleted(first) == std::set<std::string>{one}, "deleting a profile reaches another data folder's launcher");
+}
+
+void AnotherBrowsersLauncher() {
+  const std::string folder = DataFolder(".local/share/ardia-gpui/Chromium");
+  Write(Applications(), kShared, "/usr/bin/google-chrome-stable");
+  Start(folder);
+  Expect(Launcher(folder) != kShared, "installing replaces Chrome's launcher: " + Launcher(folder));
+  Expect(Deleted(folder).empty(), "deleting a profile deletes Chrome's launcher");
+}
+
+void AnEarlierInstall() {
+  const std::string folder = DataFolder("my data & $HOME 50%/Chromium");
+  Write(Applications(), kShared, ArdiaCommand(folder));
+  Start(folder);
+  Expect(Launcher(folder) == kShared, "an installed app lost its launcher: " + Launcher(folder));
+  Expect(shell_integration_linux::GetXdgAppIdForWebApp("_crx_" + kApp, Profile(folder)) + ".desktop" == kShared,
+         "an installed app's window left its dock pin");
+  Expect(Deleted(folder) == std::set<std::string>{kShared}, "deleting a profile leaves its own launcher");
+}
+
+void AnotherDataFoldersEarlierInstall() {
+  const std::string folder = DataFolder("qa/Chromium");
+  const std::string other = DataFolder("qa/Chromium-2");
+  Write(Applications(), kShared, ArdiaCommand(other));
+  Start(folder);
+  Expect(Launcher(folder) != kShared, "installing replaces another data folder's launcher: " + Launcher(folder));
+  Expect(Deleted(folder).empty(), "deleting a profile deletes another data folder's launcher");
+}
+
+void ALauncherTakenWhileRunning() {
+  const std::string folder = DataFolder(".local/share/ardia-gpui/Chromium");
+  Write(Applications(), kShared, ArdiaCommand(folder));
+  Start(folder);
+  Write(Applications(), kShared, "/usr/bin/google-chrome-stable");
+#ifdef ARDIA_WEB_APP_LAUNCHERS
+  shell_integration_linux::DropTakenWebAppLauncher(Profile(folder), kApp);
+#endif
+  Expect(Launcher(folder) != kShared, "an update replaces the launcher another browser took: " + Launcher(folder));
+}
+
+void TheDefaultFolder() {
+  const std::string folder = DataFolder(".config/ardia");
+  for (const char* program : {"/usr/lib/ardia/ardia", "/usr/lib/ardia/chrome", "\"/opt/My Apps/ardia-launch\""}) {
+    Write(Applications(), kShared, program);
+    Start(folder);
+    Expect(Launcher(folder) == kShared,
+           std::string("an app installed without --user-data-dir lost its launcher: ") + program);
+  }
+}
+
+void AnotherProgramWithoutADataFolder() {
+  const std::string folder = DataFolder(".config/ardia");
+  Write(Applications(), kShared, "/opt/google/chrome/google-chrome");
+  Start(folder);
+  Expect(Launcher(folder) != kShared, "installing replaces Chrome's launcher: " + Launcher(folder));
+}
+
+void AUrlWindow() {
+  const std::string folder = DataFolder("qa/Chromium");
+  Start(folder);
+  const std::string window = shell_integration_linux::GetXdgAppIdForWebApp("example.com_/", Profile(folder));
+  Expect(window == "chrome-example.com__-Default", "a --app=<url> window changed its class: " + window);
+}
+
+}
+
+int main(int, char** argv) {
+  const std::string scenario = argv[1];
+  if (scenario == "two-data-folders") TwoDataFolders();
+  else if (scenario == "another-browser") AnotherBrowsersLauncher();
+  else if (scenario == "earlier-install") AnEarlierInstall();
+  else if (scenario == "another-data-folder") AnotherDataFoldersEarlierInstall();
+  else if (scenario == "taken-while-running") ALauncherTakenWhileRunning();
+  else if (scenario == "default-folder") TheDefaultFolder();
+  else if (scenario == "another-program") AnotherProgramWithoutADataFolder();
+  else if (scenario == "url-window") AUrlWindow();
+  else return 2;
+  return failures ? 1 : 0;
+}
+'''
+
+
+def chromium_file(path, manifest, tarball):
+    if path in manifest['files']:
+        with series_base.open_archive(tarball) as tar:
+            for member in series_base.members(tar, tarball):
+                if member.name == series_base.FILES_ROOT + path:
+                    return tar.extractfile(member).read(member.size)
+    commit = checker.packer.helium_pin('chromium', 'commit')
+    data = io.BytesIO()
+    checker.download(f'https://raw.githubusercontent.com/chromium/chromium/{commit}/{path}', path, data,
+                     series_base.MAX_MEMBER_BYTES)
+    return data.getvalue()
+
+
+def patched_sources(tree):
+    ident = series_base.identity('linux')
+    row = series_base.find_row(ident)
+    if row is None:
+        raise AssertionError(checker.stale_message(ident))
+    tarball = checker.fetch(row, series_base.default_cache(), checker.DEFAULT_REPO)
+    manifest = series_base.read_manifest(tarball)
+    paths = (SHELL, SHORTCUTS, STARTUP)
+    for path in paths:
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_bytes(chromium_file(path, manifest, tarball))
+    for step in series_base.load_series().read_series('linux'):
+        touched = [path for path, _ in step.paths() if path in paths]
+        if step.kind != 'chromium' or not touched:
+            continue
+        applied = checker.run_git_apply([f'--include={path}' for path in touched], step.patch, str(tree))
+        if applied.returncode:
+            raise AssertionError(f'{step.name} does not apply: {applied.stderr}')
+    return {path: (tree / path).read_text() for path in paths}
+
+
+def functions(source, names):
+    found, body = [], None
+    previous = ''
+    for line in source.splitlines():
+        if body is None:
+            start = f'{previous}\n{line}' if re.fullmatch(r'[\w:<>]+(?: [\w:<>]+)*[&*]?', previous) else line
+            match = re.match(r'(?:[\w:<>]+[&*]?\s+)+(\w+)\(', start)
+            if match and match[1] in names and not start.rstrip().endswith(';'):
+                body = [start]
+        else:
+            body.append(line)
+        if body is not None and line == '}':
+            found.append('\n'.join(body))
+            body = None
+        previous = line
+    return found
+
+
+class WebAppLauncherTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        compiler = shutil.which('clang++') or shutil.which('c++')
+        if compiler is None:
+            raise unittest.SkipTest('C++ compiler is unavailable')
+        scratch = tempfile.TemporaryDirectory(prefix='ardia-web-app-launchers-')
+        cls.addClassCleanup(scratch.cleanup)
+        directory = pathlib.Path(scratch.name)
+        cls.sources = patched_sources(directory / 'tree')
+        fakes = directory / 'fakes'
+        for header in BASE_HEADERS:
+            (fakes / header).parent.mkdir(parents=True, exist_ok=True)
+            (fakes / header).write_text('#include "fake_chromium.h"\n')
+        (fakes / 'fake_chromium.h').write_text(FAKE_CHROMIUM)
+        ours = sorted({line.split('//')[0].strip() for source in cls.sources.values()
+                       for line in source.splitlines() if line.startswith('#include "ardia/linux/ac_linux_web_app')})
+        shell = functions(cls.sources[SHELL], SHELL_FUNCTIONS)
+        declarations = [body[:body.index('{')].strip() + ';' for body in shell]
+        claims = any('void ClaimWebAppLaunchers(' in body for body in shell)
+        harness = '\n'.join([
+            '#include "fake_chromium.h"',
+            *ours,
+            '#define ARDIA_WEB_APP_LAUNCHERS' if claims else '',
+            'namespace shell_integration_linux {',
+            *declarations,
+            *shell,
+            '}',
+            'namespace web_app {',
+            *functions(cls.sources[SHORTCUTS], SHORTCUT_FUNCTIONS),
+            '}',
+            SCENARIOS,
+        ])
+        (directory / 'harness.cc').write_text(harness)
+        cls.binary = directory / 'harness'
+        compiled = subprocess.run(
+            [compiler, '-std=c++20', '-I', str(fakes), '-I', str(ENGINE / 'linux/src'),
+             str(directory / 'harness.cc'), '-o', str(cls.binary)],
+            capture_output=True, text=True, timeout=180)
+        if compiled.returncode:
+            raise AssertionError(compiled.stderr)
+
+    def run_scenario(self, scenario):
+        with tempfile.TemporaryDirectory(prefix='ardia-web-app-home-') as home:
+            result = subprocess.run([str(self.binary), scenario], env={'HOME': str(pathlib.Path(home).resolve())},
+                                    capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_each_data_folder_has_launchers_of_its_own(self):
+        self.run_scenario('two-data-folders')
+
+    def test_another_browsers_launcher_is_left_alone(self):
+        self.run_scenario('another-browser')
+
+    def test_an_earlier_install_keeps_its_launcher(self):
+        self.run_scenario('earlier-install')
+
+    def test_another_data_folders_earlier_install_is_left_alone(self):
+        self.run_scenario('another-data-folder')
+
+    def test_a_launcher_taken_while_running_is_left_alone(self):
+        self.run_scenario('taken-while-running')
+
+    def test_an_install_in_the_default_folder_keeps_its_launcher(self):
+        self.run_scenario('default-folder')
+
+    def test_the_default_folder_leaves_other_programs_alone(self):
+        self.run_scenario('another-program')
+
+    def test_a_url_window_keeps_chromiums_class(self):
+        self.run_scenario('url-window')
+
+    def test_chromium_reads_at_startup_and_checks_again_before_writing_or_deleting(self):
+        self.assertTrue('ClaimWebAppLaunchers(' in self.sources[STARTUP],
+                        'Chromium never reads which launchers this data folder owns')
+        for name in ('CreateDesktopShortcut', 'DeleteDesktopShortcuts'):
+            [body] = functions(self.sources[SHORTCUTS], (name,))
+            check = body.find('DropTakenWebAppLauncher(')
+            self.assertTrue(0 <= check < body.find('GetAppDesktopShortcutFilename('),
+                            f'{name} touches a launcher without checking who owns it now')
+
+
+if __name__ == '__main__':
+    unittest.main()

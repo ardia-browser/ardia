@@ -1,0 +1,232 @@
+Chromium names a web app's Linux launcher, icon, file type package and window class
+chrome-<app id>-<profile folder>, so Chrome and every Ardia data folder write and delete the same files. Ardia names them
+ardia-<hash of the data folder>-<app id>-<profile folder> (ac_linux_web_app_launchers.h). A chrome- name an earlier
+install used is kept while every launcher of that name starts Ardia on this data folder, read once before profiles
+load so window classes need no disk reads, and dropped before a write or a delete if another program has taken it
+since. Profile deletion removes a chrome- launcher only on the same condition. Windows of --app=<url>, which have no
+launcher, keep Chromium's class, since people's window rules match it.
+
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -33,6 +33,7 @@
+ 
+ #if BUILDFLAG(IS_LINUX)
+ #include "ardia/linux/ac_linux_host.h"  // nogncheck
++#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
+ #endif
+ #include "chrome/browser/active_use_util.h"
+ #include "chrome/browser/after_startup_task_utils.h"
+@@ -1569,6 +1570,8 @@
+   TRACE_EVENT0("startup", "ChromeBrowserMainParts::PreProfileInit");
+ #if BUILDFLAG(IS_LINUX)
+   ardia::AddLinuxParts(this);
++  shell_integration_linux::ClaimWebAppLaunchers(
++      base::PathService::CheckedGet(chrome::DIR_USER_DATA));
+ #endif
+ 
+   media::AudioManager::SetGlobalAppName(
+--- a/chrome/browser/shell_integration_linux.cc
++++ b/chrome/browser/shell_integration_linux.cc
+@@ -20,6 +20,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
+ #include "base/base_paths.h"
+ #include "base/check.h"
+ #include "base/command_line.h"
+@@ -50,6 +51,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/web_applications/os_integration/web_app_shortcut.h"
+ #include "chrome/browser/web_applications/web_app_helpers.h"
++#include "chrome/common/auto_start_linux.h"  // nogncheck
+ #include "chrome/common/buildflags.h"
+ #include "chrome/common/channel_info.h"
+ #include "chrome/common/chrome_constants.h"
+@@ -257,6 +259,38 @@
+ }
+ #endif
+ 
++std::string SanitizeWebAppLauncherName(std::string name) {
++  base::i18n::ReplaceIllegalCharactersInPath(&name, '_');
++  base::ReplaceChars(name, " ", "_", &name);
++  return name;
++}
++
++std::string SharedWebAppLauncherName(const base::FilePath& profile_path,
++                                     const std::string& app_id) {
++  return SanitizeWebAppLauncherName(
++      base::StrCat({chrome::kBrowserProcessExecutableName, "-", app_id, "-",
++                    profile_path.BaseName().value()}));
++}
++
++std::vector<base::FilePath> WebAppLauncherFolders() {
++  std::unique_ptr<base::Environment> env = base::Environment::Create();
++  return {GetHostXDGDataWriteLocation(env.get()).Append("applications"),
++          GetHostDesktopDirectory(env.get()),
++          AutoStart::GetAutostartDirectory(env.get())};
++}
++
++std::string DataFolderExecArgument(const base::FilePath& user_data_dir) {
++  return QuoteArgForDesktopFileExec(base::StrCat(
++      {"--", switches::kUserDataDir, "=", user_data_dir.value()}));
++}
++
++bool IsDefaultDataFolder(const base::FilePath& user_data_dir) {
++  base::FilePath default_user_data_dir;
++  return chrome::GetDefaultUserDataDirectory(&default_user_data_dir) &&
++         (user_data_dir == default_user_data_dir ||
++          user_data_dir == base::MakeAbsoluteFilePath(default_user_data_dir));
++}
++
+ #if defined(USE_GLIB)
+ const char kDesktopEntry[] = "Desktop Entry";
+ 
+@@ -401,12 +435,11 @@
+   CHECK(!app_name.empty());
+   CHECK(!profile_path.empty());
+   auto remainder = base::RemovePrefix(app_name, web_app::kCrxAppPrefix);
+-  if (remainder) {
+-    app_name = std::string(*remainder);
+-  }
+-  std::string app_id = GetDesktopBaseName(
+-      web_app::GetAppDesktopShortcutFilename(profile_path, app_name)
+-          .AsUTF8Unsafe());
++  std::string app_id =
++      remainder ? GetDesktopBaseName(web_app::GetAppDesktopShortcutFilename(
++                                         profile_path, std::string(*remainder))
++                                         .AsUTF8Unsafe())
++                : SharedWebAppLauncherName(profile_path, app_name);
+ 
+   std::unique_ptr<base::Environment> env = base::Environment::Create();
+   std::optional<std::string> desktop_id_prefix =
+@@ -730,32 +763,49 @@
+       base::GetUniquePathWithSuffixFormat(filepath, "_%d"));
+ }
+ 
++std::string GetWebAppLauncherName(const base::FilePath& profile_path,
++                                  const std::string& app_id) {
++  std::string shared = SharedWebAppLauncherName(profile_path, app_id);
++  if (ardiacore::KeepsWebAppLauncher(shared)) {
++    return shared;
++  }
++  return SanitizeWebAppLauncherName(base::StrCat(
++      {ardiacore::WebAppLauncherPrefix(profile_path.DirName()), "-", app_id,
++       "-", profile_path.BaseName().value()}));
++}
++
++void ClaimWebAppLaunchers(const base::FilePath& user_data_dir) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  ardiacore::KeepOwnWebAppLaunchers(
++      chrome::kBrowserProcessExecutableName, WebAppLauncherFolders(),
++      DataFolderExecArgument(user_data_dir),
++      IsDefaultDataFolder(user_data_dir));
++}
++
++void DropTakenWebAppLauncher(const base::FilePath& profile_path,
++                             const std::string& app_id) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  ardiacore::DropWebAppLauncherIfTaken(
++      SharedWebAppLauncherName(profile_path, app_id), WebAppLauncherFolders(),
++      DataFolderExecArgument(profile_path.DirName()),
++      IsDefaultDataFolder(profile_path.DirName()));
++}
++
+ std::vector<base::FilePath> GetExistingProfileShortcutFilenames(
+     const base::FilePath& profile_path,
+     const base::FilePath& directory) {
+   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
+                                                 base::BlockingType::MAY_BLOCK);
+ 
+-  // Use a prefix, because xdg-desktop-menu requires it.
+-  std::string prefix(chrome::kBrowserProcessExecutableName);
+-  prefix.append("-");
+   std::string suffix("-");
+   suffix.append(profile_path.BaseName().value());
+-  base::i18n::ReplaceIllegalCharactersInPath(&suffix, '_');
+-  // Spaces in filenames break xdg-desktop-menu
+-  // (see https://bugs.freedesktop.org/show_bug.cgi?id=66605).
+-  base::ReplaceChars(suffix, " ", "_", &suffix);
+-  std::string glob = prefix + "*" + suffix + ".desktop";
+-
+-  base::FileEnumerator files(directory, false, base::FileEnumerator::FILES,
+-                             glob);
+-  base::FilePath shortcut_file = files.Next();
+-  std::vector<base::FilePath> shortcut_paths;
+-  while (!shortcut_file.empty()) {
+-    shortcut_paths.push_back(shortcut_file.BaseName());
+-    shortcut_file = files.Next();
+-  }
+-  return shortcut_paths;
++  return ardiacore::ExistingWebAppLaunchers(
++      directory, ardiacore::WebAppLauncherPrefix(profile_path.DirName()),
++      chrome::kBrowserProcessExecutableName, SanitizeWebAppLauncherName(suffix),
++      WebAppLauncherFolders(), DataFolderExecArgument(profile_path.DirName()),
++      IsDefaultDataFolder(profile_path.DirName()));
+ }
+ 
+ std::string GetDesktopFileContents(
+@@ -1015,16 +1065,7 @@
+     const webapps::AppId& app_id) {
+   CHECK(!profile_path.empty() && !app_id.empty(), base::NotFatalUntil::M162);
+ 
+-  // Use a prefix to clearly group files created by Chrome.
+-  std::string filename = base::StringPrintf(
+-      "%s-%s-%s%s", chrome::kBrowserProcessExecutableName, app_id.c_str(),
+-      profile_path.BaseName().value().c_str(), ".xml");
+-
+-  // Replace illegal characters and spaces in |filename|.
+-  base::i18n::ReplaceIllegalCharactersInPath(&filename, '_');
+-  base::ReplaceChars(filename, " ", "_", &filename);
+-
+-  return base::FilePath(filename);
++  return base::FilePath(GetWebAppLauncherName(profile_path, app_id) + ".xml");
+ }
+ 
+ std::string GetMimeTypesRegistrationFileContents(
+--- a/chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc
++++ b/chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc
+@@ -12,6 +12,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "ardia/linux/ac_linux_web_app_launchers.h"  // nogncheck
+ #include "base/barrier_callback.h"
+ #include "base/check_is_test.h"
+ #include "base/environment.h"
+@@ -757,15 +758,7 @@
+ 
+ std::string GetShortcutFileName(const base::FilePath& profile_path,
+                                 const std::string& app_id) {
+-  // Use a prefix, because xdg-desktop-menu requires it.
+-  std::string filename(chrome::kBrowserProcessExecutableName);
+-  filename.append("-").append(app_id).append("-").append(
+-      profile_path.BaseName().value());
+-  base::i18n::ReplaceIllegalCharactersInPath(&filename, '_');
+-  // Spaces in filenames break xdg-desktop-menu
+-  // (see https://bugs.freedesktop.org/show_bug.cgi?id=66605).
+-  base::ReplaceChars(filename, " ", "_", &filename);
+-  return filename;
++  return shell_integration_linux::GetWebAppLauncherName(profile_path, app_id);
+ }
+ 
+ base::FilePath GetAppDesktopShortcutFilename(const base::FilePath& profile_path,
+@@ -988,6 +981,8 @@
+ 
+   base::FilePath shortcut_filename;
+   if (!shortcut_info.app_id.empty()) {
++    shell_integration_linux::DropTakenWebAppLauncher(shortcut_info.profile_path,
++                                                     shortcut_info.app_id);
+     shortcut_filename = GetAppDesktopShortcutFilename(
+         shortcut_info.profile_path, shortcut_info.app_id);
+     // For extensions we do not want duplicate shortcuts. So, delete any that
+@@ -1198,6 +1193,7 @@
+     env = test_override->environment();
+   }
+ 
++  shell_integration_linux::DropTakenWebAppLauncher(profile_path, extension_id);
+   base::FilePath shortcut_filename =
+       GetAppDesktopShortcutFilename(profile_path, extension_id);
+   CHECK(!shortcut_filename.empty(), base::NotFatalUntil::M162);

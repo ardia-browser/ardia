@@ -15,6 +15,7 @@ val chromium = providers.gradleProperty("ardiaChromium").orNull?.let { file(it) 
 if (chromium != null) {
     require(upgradeTarget == null && chromium.resolve("ArdiaChromium.aar").isFile())
 }
+val chromiumVersion = chromium?.resolve("version")?.readText()?.trim()
 val comparison = providers.gradleProperty("ardiaEngineComparison").orNull == "true"
 if (comparison) require(upgradeTarget == null)
 val nativePackage = when {
@@ -406,7 +407,7 @@ android {
         applicationId = nativePackage
         if (chromium != null) {
             ndk.abiFilters.add(architectures.single())
-            buildConfigField("String", "CHROMIUM_VERSION", "\"${chromium.resolve("version").readText().trim()}\"")
+            buildConfigField("String", "CHROMIUM_VERSION", "\"$chromiumVersion\"")
         }
         val clientVariable = if (releaseTarget) "ARDIA_GOOGLE_DRIVE_ANDROID_CLIENT_ID" else "ARDIA_RUST_GOOGLE_DRIVE_ANDROID_CLIENT_ID"
         val client = providers.environmentVariable(clientVariable).orElse("").get()
@@ -419,7 +420,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = if (releaseTarget) providers.gradleProperty("ardiaVersionCode").get().toInt() else if (upgradeTarget == "dev") 2 else 1
-        versionName = if (releaseTarget) providers.gradleProperty("ardiaVersionName").get() else "0.1.0"
+        versionName = if (releaseTarget) providers.gradleProperty("ardiaVersionName").get() else chromiumVersion ?: "0.1.0"
         if (releaseTarget) {
             val commit = providers.gradleProperty("ardiaCommit").orNull
             require(commit != null && commit.matches(Regex("[0-9a-f]{40}"))) { "A release build needs -PardiaCommit=<the full commit it builds>" }

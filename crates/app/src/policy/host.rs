@@ -96,6 +96,18 @@ impl HostPolicy for AppPolicy {
             })
     }
 
+    fn mouse_gesture(
+        &self,
+        window: EngineWindowId,
+        event: &engine::MouseGestureEvent,
+    ) -> engine::GestureAnswer {
+        self.coordinator
+            .upgrade()
+            .map_or(engine::GestureAnswer::Pass, |coordinator| {
+                crate::mouse_gestures::answer(&coordinator, window, event)
+            })
+    }
+
     fn dialog_parent(&self) -> Option<u64> {
         self.coordinator.upgrade()?.front_windows.lock().front()
     }

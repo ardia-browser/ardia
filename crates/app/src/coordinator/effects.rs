@@ -96,6 +96,9 @@ pub enum ShellEffect {
         is_repeat: bool,
         key_hold: gpui::KeyHold,
     },
+    MouseGestureTrail {
+        window: WindowId,
+    },
     AskControlPeer {
         question: crate::control_doorbell::Question,
         window: Option<WindowId>,

@@ -38,6 +38,20 @@ pub fn driving<R>(run: impl FnOnce() -> R) -> R {
     out
 }
 
+pub(crate) fn trail_for(
+    _window: &state::WindowId,
+) -> Option<(Vec<(f32, f32)>, Option<String>)> {
+    None
+}
+
+pub(crate) fn answer(
+    _me: &AppCoordinator,
+    _engine_window: engine::EngineWindowId,
+    _event: &engine::MouseGestureEvent,
+) -> engine::GestureAnswer {
+    engine::GestureAnswer::Pass
+}
+
 fn me() -> Option<std::sync::Arc<AppCoordinator>> {
     coordinator().get().and_then(Weak::upgrade)
 }

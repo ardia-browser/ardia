@@ -56,7 +56,7 @@ class PageShortcutsTests(unittest.TestCase):
 
     def test_only_a_yes_from_the_app_takes_the_key(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
-        offer = host[host.index('void OfferPageShortcut('):host.index('bool TakesOpenUrls(')]
+        offer = host[host.index('void OfferPageShortcut('):host.index('void OfferMouseGesture(')]
         self.assertIn('const bool released = event->type() == ui::EventType::kKeyReleased;', offer)
         self.assertIn('event->type() != ui::EventType::kKeyPressed && !released', offer)
         self.assertIn('.altgr = event->IsAltGrDown(),', offer)
@@ -91,7 +91,7 @@ class PageShortcutsTests(unittest.TestCase):
         self.assertIn('#include "ui/base/accelerators/accelerator.h"', host)
         hosted_struct = host[host.index('struct HostedBrowser {'):host.index('struct HostedExtensionView {')]
         self.assertIn('std::unique_ptr<ardia::LinuxExtensionKeybindings> extension_keybindings;', hosted_struct)
-        offer = host[host.index('void OfferPageShortcut('):host.index('bool TakesOpenUrls(')]
+        offer = host[host.index('void OfferPageShortcut('):host.index('void OfferMouseGesture(')]
         asked = offer.index('AskKeyQuestion("preHandleKey", hosted.parent, contents,')
         self.assertIn('"down")) ||\n          ExtensionShortcutPressed(\n              browser, hosted, contents,\n              ui::Accelerator(event->key_code(), event->flags()))) {\n        event->StopPropagation();', offer[asked:])
         pressed = host[host.index('bool ExtensionShortcutPressed('):host.index('struct HostedExtensionView {')]

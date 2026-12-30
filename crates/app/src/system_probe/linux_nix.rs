@@ -131,19 +131,28 @@ fn is_private_group(gid: u32) -> bool {
 }
 
 fn local_accounts_only(switch: &str) -> bool {
-    ["passwd:", "group:"].iter().all(|database| {
-        switch
-            .lines()
-            .find_map(|line| line.trim_start().strip_prefix(database))
-            .and_then(|line| line.split('#').next())
-            .is_some_and(|sources| {
+    let rows: Vec<(&str, &str)> = switch
+        .lines()
+        .filter_map(|line| {
+            line.split('#')
+                .next()?
+                .trim_start()
+                .split_once([':', ' ', '\t'])
+        })
+        .collect();
+    ["passwd", "group"]
+        .iter()
+        .all(|database| rows.iter().any(|(name, _)| name == database))
+        && rows
+            .iter()
+            .filter(|(name, _)| matches!(*name, "passwd" | "group" | "initgroups"))
+            .all(|(_, sources)| {
                 sources
                     .split(['[', ']'])
                     .step_by(2)
                     .flat_map(str::split_whitespace)
                     .all(|source| matches!(source, "files" | "systemd"))
             })
-    })
 }
 
 fn only_member(gid: u32, me: u32, users: &str, groups: &str) -> bool {
@@ -314,6 +323,9 @@ mod tests {
             ("passwd: files\ngroup: files [SUCCESS=merge] ldap\n", false),
             ("passwd: compat\ngroup: compat\n", false),
             ("passwd: files\n", false),
+            ("passwd: files\ngroup: files\ninitgroups: files\n", true),
+            ("passwd: files\ngroup: files\ninitgroups: files sss\n", false),
+            ("passwd: files\ngroup: files\ngroup: files sss\n", false),
         ] {
             assert_eq!(local_accounts_only(switch), local, "{switch}");
         }

@@ -22,14 +22,16 @@ fn requested(world: &World) -> Vec<EngineTabId> {
 enum Step {
     TimePasses,
     QuestionShows,
+    Activate,
     CloseAgain,
     Stay,
     Leave,
 }
 
-const STEPS: [Step; 5] = [
+const STEPS: [Step; 6] = [
     Step::TimePasses,
     Step::QuestionShows,
+    Step::Activate,
     Step::CloseAgain,
     Step::Stay,
     Step::Leave,
@@ -80,6 +82,7 @@ impl Closing {
                 app.clock().moved();
             }
             Step::QuestionShows => engine.emit(self.question()),
+            Step::Activate => engine.emit(activation(self.page, "page")),
             Step::CloseAgain => {
                 let _ = app.dispatch_action(Action::CloseTabs {
                     tabs: vec![self.tab.clone()],
@@ -94,10 +97,9 @@ impl Closing {
     }
 
     fn question(&self) -> EngineEvent {
-        EngineEvent::ActivationRequested {
+        EngineEvent::PageQuestionShown {
             tab: self.page,
-            reason: "page".into(),
-            from_other_app: false,
+            before_unload: true,
         }
     }
 
@@ -120,6 +122,7 @@ fn expected_after(before: Expected, step: Step) -> Option<Expected> {
     match (before, step) {
         (Stays, Step::CloseAgain) => Some(Asking),
         (_, Step::CloseAgain) => Some(before),
+        (Asking | QuestionOnScreen, Step::Activate) => Some(before),
         (Asking, Step::TimePasses) => Some(Closed),
         (Asking, Step::QuestionShows) => Some(QuestionOnScreen),
         (QuestionOnScreen, Step::TimePasses) => Some(QuestionOnScreen),
@@ -155,6 +158,55 @@ fn a_page_that_never_answers_closes_and_a_question_on_screen_is_never_taken_away
         }
     }
     assert!(walked > 40, "{walked} orders");
+}
+
+fn activation(tab: EngineTabId, reason: &str) -> EngineEvent {
+    EngineEvent::ActivationRequested {
+        tab,
+        reason: reason.into(),
+        from_other_app: false,
+    }
+}
+
+#[test]
+fn a_notification_prompt_and_unrelated_events_never_hold_a_silent_tab_open() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for queued in [false, true] {
+        for reason in ["page", "pictureInPicture", "extension"] {
+            let closing = Closing::new();
+            let (app, engine) = (&closing.world.app, &closing.world.engine);
+            let tab = closing.page;
+            engine.emit(EngineEvent::PermissionRequested {
+                tab: Some(tab),
+                request: engine::PermissionRequest {
+                    id: "notification-18467".into(),
+                    origin: "https://hidden-0.example".into(),
+                    permissions: vec!["notifications".into()],
+                    ..Default::default()
+                },
+            });
+            closing.settle();
+            assert_eq!(
+                app.bridge.lock().prompts.site_prompts(&closing.tab).len(),
+                1
+            );
+            engine.emit(activation(tab, reason));
+            engine.emit(EngineEvent::PageQuestionShown {
+                tab,
+                before_unload: false,
+            });
+            engine.emit(EngineEvent::PageQuestionShown {
+                tab: closing.world.engine_tab(&closing.world.front),
+                before_unload: true,
+            });
+            if !queued {
+                closing.settle();
+            }
+            closing.take(Step::TimePasses);
+            assert!(!closing.open(), "{reason}, queued={queued}");
+            assert_eq!(requested(&closing.world), [tab]);
+        }
+    }
 }
 
 #[test]
@@ -341,10 +393,9 @@ fn pages_that_close_together_lose_nothing_unless_all_of_them_leave() {
                     }
                     let asks_late = matches!(first, AsksLateAndLeaves | AsksLateAndStays);
                     if asks_late {
-                        engine.emit(EngineEvent::ActivationRequested {
+                        engine.emit(EngineEvent::PageQuestionShown {
                             tab: sharing.pages[0],
-                            reason: "page".into(),
-                            from_other_app: false,
+                            before_unload: true,
                         });
                         sharing.settle();
                     }
@@ -432,10 +483,9 @@ fn late_leave_errors_cancel_the_whole_profile_change() {
             let [first, _] = sharing.pages;
             sharing.time_passes();
             if shown {
-                engine.emit(EngineEvent::ActivationRequested {
+                engine.emit(EngineEvent::PageQuestionShown {
                     tab: first,
-                    reason: "page".into(),
-                    from_other_app: false,
+                    before_unload: true,
                 });
                 sharing.settle();
                 sharing.answer(1, true);
@@ -497,10 +547,9 @@ fn a_silent_page_that_was_kept_closes_later_unless_its_question_shows() {
         let engine = &sharing.world.engine;
         let show = |when: &str| {
             if shows == Some(when) {
-                engine.emit(EngineEvent::ActivationRequested {
+                engine.emit(EngineEvent::PageQuestionShown {
                     tab: sharing.pages[0],
-                    reason: "page".into(),
-                    from_other_app: false,
+                    before_unload: true,
                 });
                 sharing.settle();
             }
@@ -509,6 +558,8 @@ fn a_silent_page_that_was_kept_closes_later_unless_its_question_shows() {
         show("before the action stops");
         sharing.answer(1, false);
         show("after it stopped");
+        engine.emit(activation(sharing.pages[0], "page"));
+        sharing.settle();
         assert!(!sharing.shared());
         let close = || {
             let _ = sharing.world.app.dispatch_action(Action::CloseTabs {

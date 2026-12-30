@@ -1,7 +1,7 @@
 use engine::{BrowserEngine, EngineBackend, EngineTabId};
 use state::{TabId, WindowId};
 
-use crate::coordinator::{AppCoordinator, ShellEffect};
+use crate::coordinator::{AppCoordinator, LeaveState, ShellEffect};
 
 impl AppCoordinator {
     pub(crate) fn window_of(&self, tab: &TabId) -> Option<WindowId> {
@@ -11,7 +11,16 @@ impl AppCoordinator {
             .map(|tab| tab.window_id.clone())
     }
 
-    pub(super) fn page_question_shown(&self, tab: EngineTabId) {
+    pub(super) fn page_question_shown(&self, tab: EngineTabId, before_unload: bool) {
+        if before_unload {
+            let mut bridge = self.bridge.lock();
+            if bridge.leave_states.get(&tab) == Some(&LeaveState::Asking) {
+                bridge.leave_states.insert(tab, LeaveState::Prompting);
+            }
+            if let Some(question) = bridge.open_questions.get_mut(&tab) {
+                question.shown = true;
+            }
+        }
         let Some(tab) = self.state_tab(tab) else {
             return;
         };

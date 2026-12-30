@@ -1545,7 +1545,9 @@ impl AppCoordinator {
             | EngineEvent::AutofillSuggestionsShown { .. }
             | EngineEvent::ContextMenuShown { .. }
             | EngineEvent::Responsive { .. } => {}
-            EngineEvent::PageQuestionShown { tab } => self.page_question_shown(tab),
+            EngineEvent::PageQuestionShown { tab, before_unload } => {
+                self.page_question_shown(tab, before_unload)
+            }
             EngineEvent::NavigationBecameDownload { tab, url } => {
                 self.little_page_became_download(tab, url);
             }
@@ -3447,6 +3449,10 @@ fn touches_the_ledger(event: &EngineEvent) -> bool {
                 | EngineEvent::WillShutDown
                 | EngineEvent::DiscardedChanged {
                     discarded: false,
+                    ..
+                }
+                | EngineEvent::PageQuestionShown {
+                    before_unload: true,
                     ..
                 }
         )

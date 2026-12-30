@@ -130,7 +130,9 @@ class PageQuestionObserver : public javascript_dialogs::AppModalDialogObserver {
     DesktopTabObserver* tab =
         contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
     if (tab) {
-      tab->Send("questionShown", base::DictValue());
+      base::DictValue data;
+      data.Set("beforeUnload", dialog->is_before_unload_dialog());
+      tab->Send("questionShown", std::move(data));
     }
   }
 };

@@ -769,7 +769,7 @@ Each event goes on exactly one topic, and each has one source. These names are d
 | `media` | `audible, muted?` | `AudioChanged` |
 | `unresponsive` / `responsive` | | `Unresponsive` / `Responsive` |
 | `focus` | | `FocusGained` |
-| `questionShown` (Chromium is showing an app-modal dialog for the tab, such as its leave or reload question) | | `PageQuestionShown` |
+| `questionShown` (Chromium is showing an app-modal dialog for the tab, such as its leave or reload question) | `beforeUnload` is true only for a beforeunload dialog. Only that dialog can suspend the pending close deadline for this tab. | `PageQuestionShown` |
 | `windowClose` | | `TabWillClose`, `TabRemoved` |
 | anything else (`autoplayBlocked`, `command`, `externalApp`, `openWindow`, `pagePress`, …) | | `ServiceEvent { topic: "tab.<name>" }` |
 

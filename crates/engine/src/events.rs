@@ -295,6 +295,7 @@ pub enum EngineEvent {
     },
     PageQuestionShown {
         tab: EngineTabId,
+        before_unload: bool,
     },
     MediaAccessChanged {
         tab: EngineTabId,
@@ -404,7 +405,7 @@ impl EngineEvent {
             | DiscardedChanged { tab, .. }
             | Unresponsive { tab }
             | Responsive { tab }
-            | PageQuestionShown { tab }
+            | PageQuestionShown { tab, .. }
             | MediaAccessChanged { tab, .. } => Some(*tab),
             _ => None,
         }

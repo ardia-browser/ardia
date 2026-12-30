@@ -243,10 +243,9 @@ impl AppCoordinator {
     }
 
     pub(crate) fn leave_question_shown(&self, page: EngineTabId) -> bool {
-        let coming = self.event_in_flight(&EngineEvent::ActivationRequested {
+        let coming = self.event_in_flight(&EngineEvent::PageQuestionShown {
             tab: page,
-            reason: "page".into(),
-            from_other_app: false,
+            before_unload: true,
         });
         coming || self.bridge.lock().leave_states.get(&page) == Some(&LeaveState::Prompting)
     }

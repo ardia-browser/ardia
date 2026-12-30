@@ -1,5 +1,6 @@
 use super::super::{Bin, Places};
-use super::{path_entry, read_launcher};
+use super::{launcher_target, path_entry, read_launcher_bytes};
+use crate::plugins::beneath::Folder;
 use crate::plugins::os_fs::strip_verbatim_str;
 use windows::core::HRESULT;
 use windows_registry::{CURRENT_USER, Key, Transaction, Type, Value};
@@ -93,11 +94,21 @@ fn has_launchers(bin: &Bin) -> bool {
     let Some(data) = bin.path.parent() else {
         return true;
     };
-    bin.names().iter().any(|name| {
-        ["Programs", crate::plugins::v3::programs::STORE]
-            .iter()
-            .any(|store| read_launcher(&bin.entry(name), &data.join(store)).is_some())
-    })
+    let Ok(files) = Folder::open(&bin.path).and_then(|folder| folder.all_names()) else {
+        return true;
+    };
+    files
+        .iter()
+        .filter(|file| file.ends_with(".cmd"))
+        .any(|file| {
+            let entry = bin.path.join(file);
+            let Ok(bytes) = read_launcher_bytes(&entry) else {
+                return true;
+            };
+            ["Programs", crate::plugins::v3::programs::STORE]
+                .iter()
+                .any(|store| launcher_target(&entry, &data.join(store), &bytes).is_some())
+        })
 }
 
 #[cfg(test)]
@@ -137,6 +148,25 @@ mod tests {
         scratch.set_u32("Path", 7).unwrap();
         assert!(sync(true).is_err());
         assert_eq!(scratch.get_u32("Path").unwrap(), 7);
+    }
+
+    #[test]
+    fn incomplete_scans_keep_the_account_path() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let s = crate::plugins::programs::tests::scratch();
+        let mut bin = Bin::open(&s.places, true).unwrap();
+        let entry = bin.entry("tool");
+        std::fs::write(&entry, "@echo other").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&entry)
+            .unwrap();
+        assert!(has_launchers(&bin));
+        drop(held);
+        assert!(!has_launchers(&bin));
+        bin.path = entry;
+        assert!(has_launchers(&bin));
     }
 
     #[test]

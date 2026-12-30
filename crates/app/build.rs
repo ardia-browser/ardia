@@ -174,6 +174,7 @@ fn build_launcher() {
             "--edition=2024",
             "-Copt-level=s",
             "-Cpanic=abort",
+            "-Ctarget-feature=+crt-static",
             "--target",
         ])
         .arg(env::var_os("TARGET").unwrap())

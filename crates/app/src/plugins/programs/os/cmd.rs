@@ -17,6 +17,12 @@ pub fn launchable(relative: &str) -> bool {
     relative.split('/').all(safe_piece)
 }
 
+pub fn native(path: &[u8]) -> bool {
+    path.last_chunk::<4>().is_some_and(|suffix| {
+        suffix.eq_ignore_ascii_case(b".exe") || suffix.eq_ignore_ascii_case(b".com")
+    })
+}
+
 pub fn is_version(text: &str) -> bool {
     let mut chars = text.chars();
     chars.next().is_some_and(|c| VERSION_FIRST.contains(c))

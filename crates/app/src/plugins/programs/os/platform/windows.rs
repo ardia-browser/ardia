@@ -95,7 +95,11 @@ pub fn launcher_text(target: &[u8], store: &Path, bin: &Path) -> Option<String> 
 }
 
 pub fn read_launcher(entry: &Path, store: &Path) -> Option<Vec<u8>> {
-    let bytes = launcher_io::read_bytes(
+    launcher_target(entry, store, &read_launcher_bytes(entry).ok()?)
+}
+
+pub(super) fn read_launcher_bytes(entry: &Path) -> io::Result<Vec<u8>> {
+    launcher_io::read_bytes(
         || {
             let file = OpenOptions::new()
                 .read(true)
@@ -109,8 +113,10 @@ pub fn read_launcher(entry: &Path, store: &Path) -> Option<Vec<u8>> {
         },
         std::thread::sleep,
     )
-    .ok()?;
-    let text = std::str::from_utf8(&bytes).ok()?;
+}
+
+pub(super) fn launcher_target(entry: &Path, store: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(bytes).ok()?;
     let base = normalized(store);
     let target = format!("{}/{}", base.trim_end_matches('/'), cmd::marker_of(text)?).into_bytes();
     (launcher_text(&target, store, entry.parent()?)? == text).then_some(target)
@@ -171,15 +177,17 @@ fn replace_checked(
     before_commit: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<bool> {
     let _exclusive = launcher_io::LAUNCHER_IO.write();
-    let is_expected = |file: &mut File| {
-        if file.metadata()?.len() != expected.len() as u64 {
-            return Ok(false);
-        }
-        let mut actual = vec![0; expected.len()];
-        file.read_exact(&mut actual)?;
-        Ok(actual == expected)
-    };
+    let is_expected = |file: &mut File| file_matches(file, expected);
     rewrite(folder, name, replacement, is_expected, before_commit)
+}
+
+pub(super) fn file_matches(file: &mut File, expected: &[u8]) -> io::Result<bool> {
+    if file.metadata()?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut actual = vec![0; expected.len()];
+    file.read_exact(&mut actual)?;
+    Ok(actual == expected)
 }
 
 pub fn launcher_runs(_entry: &Path, target: &[u8], store: &Path) -> bool {

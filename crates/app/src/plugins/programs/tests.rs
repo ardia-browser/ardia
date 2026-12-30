@@ -1504,6 +1504,12 @@ fn a_copy_whose_folder_cant_be_read_to_the_end_never_passes() {
 
 #[test]
 fn a_program_path_a_cmd_launcher_cant_spell_is_refused_up_front() {
+    for file in ["kit.exe", "bin/kit.ExE", "kit.com", "kit.COM"] {
+        assert!(os::cmd::native(file.as_bytes()));
+    }
+    for file in ["kit.bat", "kit.cmd", "kit.exe.cmd", "com"] {
+        assert!(!os::cmd::native(file.as_bytes()));
+    }
     assert!(os::cmd::launchable("bin/kit.cmd"));
     assert!(os::cmd::launchable("tools/v1.2/kit-cli.exe"));
     for hostile in [
@@ -1549,14 +1555,21 @@ fn a_windows_install_refuses_an_unlaunchable_program_before_switching() {
 #[cfg(windows)]
 #[test]
 fn windows_native_launcher_preserves_arguments_and_follows_the_active_copy() {
+    check_native_launcher("ardia.exe", false);
+    check_native_launcher("ardia.CoM", true);
+}
+
+#[cfg(windows)]
+fn check_native_launcher(file: &str, nested: bool) {
     use std::process::Command;
     let mut s = scratch();
     s.places = crate::plugins::v3::programs::v3_places(s.places);
-    s.places.bin_dir = s.root.join("Jóse local").join("bin");
+    let base = if nested { &s.places.store } else { &s.root };
+    s.places.bin_dir = base.join("Jóse local").join("bin");
     let (folder, text) = plugin_folder(&s.root, "cli", "1", &["ardia"]);
-    let text = text.replace("ardia.cmd", "ardia.exe");
+    let text = text.replace("ardia.cmd", file);
     std::fs::write(folder.join(MANIFEST_FILE), &text).unwrap();
-    let source = folder.join("bin").join("ardia.exe");
+    let source = folder.join("bin").join(file);
     assert!(
         Command::new("node")
             .args([
@@ -1577,7 +1590,7 @@ fn windows_native_launcher_preserves_arguments_and_follows_the_active_copy() {
             Some("1"),
             &[Program {
                 name: "ardia".into(),
-                path: "bin/ardia.exe".into(),
+                path: format!("bin/{file}"),
             }],
             &s.places,
         )

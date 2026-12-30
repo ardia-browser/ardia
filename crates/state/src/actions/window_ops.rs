@@ -334,7 +334,8 @@ impl Tx<'_> {
         let mut handed_over = 0;
         let mut pins_heir: Option<PinsHeir> = None;
         let mut left = Vec::new();
-        if self.s.windows.contains_key(window) {
+        if let Some(w) = self.s.windows.get(window) {
+            self.remove_tabs(&self.s.unopened_folder_copies(w), false);
             let leaving = crate::pin_share::leave_shared_pages(self.s, window);
             self.out.changes.note_settled(self.s, &leaving.state);
             *self.s = leaving.state;
@@ -574,8 +575,7 @@ impl Tx<'_> {
                 .tab_ids
                 .iter()
                 .filter_map(|t| self.s.tabs.get(t))
-                .filter(|t| t.profile_id == profile)
-                .filter(|t| t.is_pinned() || innermost(t).is_some())
+                .filter(|t| t.profile_id == profile && self.s.keeps_pin_on_close(t))
                 .collect();
             let tabs: Vec<ParkedTab> = own
                 .iter()
@@ -1102,25 +1102,15 @@ impl Tx<'_> {
         blank: &[TabId],
     ) -> Result<(), ActionError> {
         let carried = self.groups_held_by(tabs);
-        let mut shown: Vec<TabId> = Vec::new();
-        for tab in tabs {
-            self.part_split_half(tab);
-            let t = self.require_listed_tab(tab)?;
-            let mirrored = (crate::tab_share::shares_tabs(self.s)
-                || self.s.in_pinned_container(tab.as_str()))
-            .then(|| self.mirrored_copy(window, &t))
-            .flatten();
-            match mirrored {
-                Some(copy) => shown.push(copy),
-                None => {
-                    self.move_tab(tab, window, usize::MAX)?;
-                    shown.push(tab.clone());
-                }
-            }
-        }
-        self.land_carried_groups(window, &carried);
-        if let Some(first) = shown.first() {
-            self.activate(first);
+        let first = if !crate::tab_share::shares_tabs(self.s)
+            && self.move_regular_batch(tabs, window, usize::MAX, &carried)?
+        {
+            tabs.first().cloned()
+        } else {
+            self.move_torn_off_copies(tabs, window, &carried)?
+        };
+        if let Some(first) = first {
+            self.activate(&first);
         }
         let blank: Vec<TabId> = blank
             .iter()

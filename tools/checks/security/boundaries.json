@@ -39,7 +39,6 @@
     "ardia:shadow-root": "Dispatched on a root's own element while it is inside that root, never on the document. The isolated world adds media and press listeners to the root, which act only on trusted events",
     "ardia:media-fault": "Page-world shim relays a media error or a video key's status on the listed media sites only; a fixed name, never a key ID or licence data; a string of at most 64 characters, at most 200 per page, classified natively by WebKitMediaFaults.event",
     "ardia:media-session": "Page-world shim relays the page's own Media Session: actions filtered to a fixed list, positions must be finite numbers; it describes only the page's own media",
-    "ardia:app-badge": "Page-world shim relays the Badging API from the top frame; native requires the main frame and takes the origin from frameInfo, as for the badge API itself",
     "ardia:media-action": "Dispatched by the isolated world into the page world to run a media action on the page's own elements. A page that dispatches its own only acts on itself",
     "ardia:notification-reply": "Sent by the isolated world to WebKit's page-world Notification shim. A page that dispatches its own only misleads its own shim; it carries nothing from other origins",
     "ardia:notification": "WebKit's page-world Notification shim posts it to the isolated world. Any page script can send the same; native ignores the claimed origin and requires the main frame, frameInfo.securityOrigin equal to the top origin and the site's permission set to allow (WebKitTab+Site.swift)"
@@ -75,6 +74,17 @@
       "checks": [
         "crates/doctor/src/tests.rs#bridge_accepts_only_whole_status_words",
         "crates/doctor/src/proofs.rs#only_exact_status_words_survive_scrubbing"
+      ],
+      "detected": false
+    },
+    {
+      "id": "native:windows-system-signals",
+      "source": "native",
+      "guard": "The platform window subscribes to its own Windows session. Only WTS_SESSION_LOCK signals a screen lock. Suspend and automatic resume reach separate callbacks. Idle events report the configured threshold without exposing input or session identifiers.",
+      "checks": [
+        "third_party/gpui/gpui_windows/src/platform.rs#the_platform_distinguishes_screen_lock_from_suspend_and_resume",
+        "crates/app/src/control_signals/platform.rs#windows_idle_crosses_the_threshold_once_even_when_ticks_wrap",
+        "crates/app/src/control_signals.rs#an_unavailable_input_sample_never_changes_idle_state"
       ],
       "detected": false
     },
@@ -254,6 +264,17 @@
       "findings": [
         "B2"
       ]
+    },
+    {
+      "id": "desktop-shortcut:kde",
+      "source": "native",
+      "guard": "KDE cleanup checks the component, exact Ardia action name or chord-specific ID and matching action label before releasing a saved shortcut. A press must name a bound ID in the current portal session and match the registry ticket.",
+      "checks": [
+        "crates/app/src/global_hotkey/linux/kde.rs#only_exact_ardia_actions_can_be_retired",
+        "crates/app/src/global_hotkey/linux/kde.rs#every_change_releases_old_keys_before_kde_binds_the_complete_set",
+        "crates/app/src/global_hotkey/linux/portal.rs#fn target"
+      ],
+      "detected": false
     },
     {
       "id": "desktop-notification:response",
@@ -679,6 +700,19 @@
       ]
     },
     {
+      "id": "engine-op:writeClipboardImage",
+      "source": "page",
+      "guard": "Visible hosted Wayland captures send only image/png with at most 16 MiB of PNG, 32 Mi pixels and 16 MiB of optional text. The host checks the encoded size before Base64 decoding, bounds the decoded bytes and dimensions before PNG decoding, then writes the bitmap and any text together only after successful decoding. Hidden captures stay private. Only a positive host reply confirms the copy.",
+      "detected": false,
+      "checks": [
+        "crates/app-host/src/clipboard_image.rs#fn clipboard_image_args",
+        "crates/app-host/src/host_loop.rs#fn invalid_or_oversized_clipboard_images_never_reach_the_host",
+        "crates/app-host/src/host_loop.rs#fn clipboard_replies_complete_only_the_matching_write_once",
+        "engine/desktop/src/ardia/desktop/ac_desktop_clipboard.cc#void WriteDesktopClipboardImage",
+        "engine/linux/tests/test_app_host.py#def test_wayland_copies_one_png_and_its_text_in_one_posted_write"
+      ]
+    },
+    {
       "id": "engine-op:readClipboardText",
       "source": "other-app",
       "guard": "On Linux a GPUI text field's Paste and Paste and Match Style, the address bar menu's paste check and a plugin's clipboard read take the copy-and-paste clipboard (another app's selection, a page's copy or the app's own) through engine.op readClipboardText, which answers only ui::Clipboard's plain text; a field's text goes through the same insert_pasted path as any paste (newline folding where the field asks for it), the menu only classifies it with classify_paste, a plugin gets it as a string, it is never parsed or run, an empty answer is final, and only an engine that cannot answer falls back to GPUI's own clipboard; a hidden instance asks only an engine that lists ArdiaShell.privateClipboard (chromium-linux-background-clipboard.patch), so no other app's text reaches it",
@@ -688,6 +722,18 @@
         "crates/engine/src/desktop.rs#fn linux_reads_clipboard_text_through_the_engine",
         "crates/ui/src/primitives/text_input.rs#fn paste_reads_the_engine_clipboard_and_falls_back_only_when_the_engine_cannot_answer",
         "crates/ui/src/primitives/text_input.rs#fn url_bar_menus_and_plugins_read_the_engine_clipboard_not_gpuis_own"
+      ]
+    },
+    {
+      "id": "engine-bridge:hideElementFromContextMenu",
+      "source": "extension",
+      "guard": "Windows matches the bundled extension and its registered command ID in Chromium's menu map. Only the active document can start the picker. The app checks the tab, page URL and document count again before using a bounded main-frame point. The menu never supplies a selector or confirms a pick.",
+      "detected": false,
+      "checks": [
+        "engine/windows/src/ardia/win/context_menu.cc#bool IsHideElement",
+        "engine/windows/src/ardia/win/context_menu.cc#void ExecuteCommand",
+        "crates/app/src/content_blocker/menu_pick.rs#fn hide_element_from_context_menu",
+        "crates/app/src/content_blocker/menu_pick.rs#fn hosted_menu_picks_reach_only_the_document_that_opened_the_menu"
       ]
     },
     {
@@ -714,6 +760,17 @@
         "crates/app/src/page_script.rs#fn only_a_bookmarklet_the_person_starts_reaches_a_webkit_pages_own_world",
         "crates/webkit/src/page/mod.rs#pub fn takes_bookmarklets",
         "crates/app/src/control_ops.rs#pub fn openable_url"
+      ]
+    },
+    {
+      "id": "gpui-webkit-editor:typed",
+      "source": "frame",
+      "guard": "The isolated WebKit script accepts only trusted edits. A trusted text or editing key on a canvas or custom text box can keep the tab awake. A primary press on either also covers document keys until focus moves, another press or page hide. The script posts only the typed flag, never the key or field value.",
+      "detected": false,
+      "checks": [
+        "crates/webkit/assets/webkit/world.js#const noteEdit",
+        "scripts/webkit-typed-text.test.mjs#key-only editors protect a draft without sending any keys",
+        "crates/app/src/webkit/tabs/sleep.rs#fn a_webkit_page_someone_typed_in_stays_awake_until_it_is_left"
       ]
     },
     {
@@ -1045,6 +1102,17 @@
         "crates/app/src/webui_return/tests.rs#fn a_failed_copy_is_tried_again_a_few_starts_and_then_left_alone",
         "crates/app/src/webui_import/tests.rs#fn a_stop_at_any_step_of_the_windows_import_is_finished_by_the_next_start",
         "crates/shell-migration/tests/return_to_app.rs#fn a_stop_at_any_step_loses_nothing_and_the_next_start_finishes"
+      ],
+      "detected": false
+    },
+    {
+      "id": "import:password-csv",
+      "source": "import",
+      "guard": "The desktop password CSV reader requires a URL and password on each accepted row. It reads the first populated login field in header alias priority order, falling back to email only on the same row. Missing fields leave the username empty.",
+      "checks": [
+        "crates/import-readers/src/csv.rs#pub fn passwords(",
+        "crates/import-readers/src/csv.rs#fn username_aliases_take_priority_over_email_even_when_email_comes_first",
+        "crates/import-readers/src/csv.rs#fn rows_without_a_url_or_password_are_counted_but_blank_ones_are_not"
       ],
       "detected": false
     },
@@ -2186,6 +2254,18 @@
         "third_party/gpui/gpui_linux/src/linux/x11/client.rs#fn xdnd_take_data",
         "third_party/gpui/gpui_linux/src/linux/wayland/client.rs#every_order_of_a_wayland_drag_submits_a_drop_once_and_never_one_that_left",
         "third_party/gpui/gpui_linux/src/linux/platform.rs#a_bounded_read_stops_at_its_limit_and_when_a_writer_dribbles"
+      ],
+      "detected": false
+    },
+    {
+      "id": "other-app-input-method:linux-x11",
+      "source": "other-app",
+      "guard": "Text an X11 input method sends over XIM: XimConnection rewrites only a GetProperty reply that holds an XIM_COMMIT with text or an XIM_PREEDIT_DRAW, and only the text in it. Every length in the message is checked against the bytes that came, so a message that is cut short, doesn't parse, or would outgrow its 16-bit text length is passed on unchanged. The text only gets escape sequences that name the character set it already had, and is never run or opened: it goes to the focused field like typed text",
+      "checks": [
+        "third_party/gpui/gpui_linux/src/fast/xim_text.rs#fn rewrite_reply",
+        "third_party/gpui/gpui_linux/src/fast/xim_text.rs#only_the_text_of_a_message_changes",
+        "third_party/gpui/gpui_linux/src/fast/xim_text.rs#a_rewritten_reply_parses",
+        "third_party/gpui/gpui_linux/src/fast/xim_text.rs#every_order_of_character_sets_keeps_its_text"
       ],
       "detected": false
     },
@@ -4381,12 +4461,13 @@
     {
       "id": "native:default-browser-settings",
       "source": "native",
-      "guard": "Settings checks eligibility on a worker before probing or changing the default. Linux and Windows skip isolated instances. Outside Flatpak, Linux bounds the first ardia.desktop to 64 KiB, requires both web schemes and matches its Exec to this installation without running it. Linux refuses empty or relative search components before a match in XDG data directories or a bare Exec or TryExec lookup, and rejects XDG paths subject to shell expansion. Before using a lower-priority registration, Linux checks for nested entries in earlier directories, stopping at 32 levels or 8,192 entries. Outside Flatpak, Ardia selects the first regular xdg-settings file its effective user can execute on PATH and runs it only if its path is absolute. Separate xdg-mime and link router queries and commands run by xdg-settings still use the inherited PATH. Windows bounds registry strings to 64 KiB, checks both URL associations and matches the registered command to the current executable. Only a fixed Default Apps URI is opened.",
+      "guard": "Settings checks eligibility on a worker before probing or changing the default. Linux and Windows skip isolated instances. Outside Flatpak, Linux bounds the first ardia.desktop to 64 KiB, requires both web schemes and matches an absolute Exec path to this installation without running it. Linux refuses empty or relative search components before a match in XDG data directories or a bare TryExec lookup, and rejects XDG paths subject to shell expansion. Before using a lower-priority registration, Linux checks for nested entries in earlier directories, stopping at 32 levels or 8,192 entries. Outside Flatpak, Ardia selects the first regular xdg-settings file its effective user can execute on PATH and runs it only if its path is absolute. Separate xdg-mime and link router queries and commands run by xdg-settings still use the inherited PATH. Windows bounds registry strings to 64 KiB, checks both URL associations and matches the registered command to the current executable. Only a fixed Default Apps URI is opened.",
       "checks": [
         "crates/app/src/system_probe/linux_browser.rs#installed",
         "crates/app/src/system_probe/linux_browser.rs#xdg_settings",
         "crates/fs/src/fs_modes/unix.rs#is_runnable_file",
         "crates/app/src/system_probe/linux_browser.rs#matches_installation",
+        "crates/app/src/system_probe/linux_browser.rs#browser_command",
         "crates/app/src/system_setup/linux.rs#registered_browser",
         "crates/app/src/system_probe/windows.rs#query_string",
         "crates/app/src/system_probe/windows_login.rs#windows_browser_registered",

@@ -196,7 +196,9 @@ public final class SyncCoordinator {
   }
 
   private func stamped(_ pairing: SyncPairing) -> SyncPairing {
-    guard pairing.expoSeen == nil, let expo = try? LegacySyncPairing.unhandledExpo(directory: paths.sync) else { return pairing }
+    guard let expo = try? LegacySyncPairing.unhandledExpo(directory: paths.sync),
+      pairing.expoSeen == nil || (pairing.expoSeen == expo.stamp && !expo.isHandled)
+    else { return pairing }
     var updated = pairing
     updated.expoSeen = expo.stamp
     updated.ghosts = SyncStopping.unique(expo.deviceIds + pairing.ghosts, excluding: pairing.deviceId)
@@ -811,7 +813,7 @@ public final class SyncCoordinator {
       folderProblem = String(localized: "This folder belongs to a different recovery phrase.")
       return false
     case .unavailable:
-      folderProblem = String(localized: "Ardia can’t read this folder. Make sure it’s downloaded in Files.")
+      folderProblem = folderError(found.check)
       return false
     }
     await retirePending()
@@ -891,7 +893,7 @@ public final class SyncCoordinator {
     var fallback: FoundFolder?
     for name in LegacySyncPairing.subfolderNames where entries.contains(where: { $0.directory && $0.name == name }) {
       let nested = FoundFolder(subfolder: name, check: syncCheckFolder(secret: secret, folder: CoordinatedSyncFolder(root: url, subfolder: name)))
-      if nested.check == .matches { return nested }
+      if nested.check == .matches || (fallback == nil && nested.check == .unavailable) { return nested }
       if fallback == nil || (fallback?.check == .noSyncData && nested.check != .noSyncData) { fallback = nested }
     }
     return fallback ?? FoundFolder(subfolder: nil, check: check)
@@ -902,11 +904,17 @@ public final class SyncCoordinator {
     syncCheckFolder(secret: secret, folder: folder)
   }
 
+  private func folderError(_ check: FolderCheck) -> String {
+    check == .unavailable
+      ? String(localized: "Ardia can’t read this folder. Make sure it’s downloaded in Files.")
+      : String(localized: "This folder doesn’t have your computer’s sync data.")
+  }
+
   private func reconnect(to url: URL, bookmark: Data, pairing: SyncPairing, secret: Data) async -> Bool {
     let found = await Self.find(secret: secret, in: url)
     guard !Task.isCancelled else { return false }
     guard found.check == .matches else {
-      folderProblem = String(localized: "This folder doesn’t have your computer’s sync data.")
+      folderProblem = folderError(found.check)
       return false
     }
     guard let updated = movePairing(from: pairing, to: url, subfolder: found.subfolder, bookmark: bookmark) else { return false }
@@ -924,7 +932,7 @@ public final class SyncCoordinator {
     let found = await Self.find(secret: secret, in: url)
     guard !Task.isCancelled else { return false }
     guard found.check == .matches else {
-      folderProblem = String(localized: "This folder doesn’t have your computer’s sync data.")
+      folderProblem = folderError(found.check)
       health = .folderProblem
       return false
     }
@@ -955,8 +963,10 @@ public final class SyncCoordinator {
 
   public func stop() async -> Bool {
     guard !isStopping else { return false }
-    if let pairing {
-      do { try SyncStopping.record(pairing, directory: paths.sync) } catch { return false }
+    if let current = pairing {
+      let settled = stamped(current)
+      updatePairing(of: current.deviceId) { $0 = settled }
+      do { try SyncStopping.record(settled, directory: paths.sync) } catch { return false }
       try? LegacySyncPairing.markRecovered(directory: paths.sync)
     }
     stopGeneration += 1

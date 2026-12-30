@@ -191,7 +191,8 @@ App identity
   (#15838). A new loss resets the flag. Connecting before the file was dealt with, or while
   `sync.expo-handled` can't be read, gives its device ids to the new pairing to retire and marks it handled. If
   `sync.json` can't be read then, the next launch that can read it adds the ids to the pairing, and they retire at the
-  next connect. `LegacySyncPairingTests` proves `sync.json`
+  next connect. If the file is the one the pairing has seen but isn't marked handled, each launch and turning sync off
+  save its ids in the pairing first and then mark it. `LegacySyncPairingTests` proves `sync.json`
   keeps its bytes, inode and mtime through every outcome.
 - Saved passwords use their own Keychain accounts (`native-state`, `native-key`). The Expo `state` item is read only
   until the native app first writes its own, and nothing writes or deletes the Expo accounts.
@@ -210,6 +211,8 @@ Sync
   is for a different folder and resets what the phone knows about it (#15347).
 - A chosen folder without sync data is searched for a sync folder inside it (`SyncCoordinator.find`). One from another
   recovery phrase is reported on purpose, not skipped for an empty folder, which would connect to nothing (#18843).
+  If `Ardia Sync` is unreadable, stop the search even when `Netnyahoo Sync` matches. A readable, empty
+  `Ardia Sync` still allows the matching older folder (#19413).
 - `movePairing` puts back the `chainSeen` from before the folder check on purpose: a sync that ends during the check
   saw the old folder, not the new one (#15734).
 - Spaces belong to the Mac and are read-only on the phone. Bookmarks are add-only: the phone queues a SaveBookmark

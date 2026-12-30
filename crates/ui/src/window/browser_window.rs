@@ -40,7 +40,9 @@ use crate::popovers::context_menu::{context_menu_cached, forget_cached_menu};
 use crate::popovers::downloads::downloads;
 use crate::popovers::prompts::close_with_downloads;
 use crate::popovers::toast::toasts;
-use crate::primitives::text_input::{Edit, InputEvent, InputStyle, SubmitKind, TextInput};
+use crate::primitives::text_input::{
+    Edit, InputEvent, InputStyle, SelectionCopied, SubmitKind, TextInput,
+};
 use crate::primitives::theme_bridge::{traffic_light_origin, tucked_traffic_lights};
 use crate::sidebar::model::{Sections, sections};
 use crate::sidebar::{floating_sidebar, tab_strip};
@@ -427,6 +429,19 @@ impl BrowserWindowView {
                 })
             }),
             cx.subscribe_in(&panel.input, window, Self::on_panel_input),
+            cx.subscribe_in(
+                &panel.input,
+                window,
+                |this, _, _: &SelectionCopied, _, cx| {
+                    let page = this.page_focus_target();
+                    if this
+                        .panel
+                        .copies_page_url(page.as_ref().map(|tab| tab.url.as_str()), cx)
+                    {
+                        this.panel.note_page_url_copied();
+                    }
+                },
+            ),
             cx.subscribe_in(&panel.input, window, Self::on_index_ready),
             cx.subscribe_in(&find_input, window, Self::on_find_input),
             cx.subscribe_in(&replace_input, window, Self::on_replace_input),
@@ -1176,22 +1191,15 @@ impl BrowserWindowView {
             crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
             crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
             crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
-            let order = &self.state.profile_order;
-            let from = order.iter().position(|p| *p == self.shown_profile);
-            let to = order.iter().position(|p| *p == browser.profile_id);
-            self.shown_profile = browser.profile_id.clone();
             crate::press_telemetry::profile_switched(&browser, self.state.profiles.len(), window);
             crate::sidebar::drag::note_profile_shown(self.window_id.as_str(), &browser.profile_id);
             let animate = !self.reduce_motion(cx);
-            if let Some(to) = to.filter(|_| browser.kind != state::windows::WindowKind::Incognito) {
-                let sidebar_on_screen = self
-                    .layout
-                    .is_some_and(|layout| layout.sidebar.is_some() || layout.peek.is_some());
-                let slide = animate && sidebar_on_screen && from.is_some();
-                crate::sidebar::pager::with_pager(self.window_id.as_str(), |pager| {
-                    pager.follow(&browser.profile_id, to, now, slide)
-                });
+            if browser.kind != state::windows::WindowKind::Incognito
+                && self.follow_profile(&browser.profile_id, now, animate)
+            {
+                window.begin_material_motion();
             }
+            self.shown_profile = browser.profile_id.clone();
             if animate {
                 window.hold_interactive_motion();
             }
@@ -5228,7 +5236,17 @@ impl BrowserWindowView {
             cx,
             now,
         );
-        let alpha = layout.lights_alpha(strip_cover);
+        let alpha = if crate::window::caption_buttons::platform() == state::platform::Platform::Mac
+            && layout.lights.is_none()
+            && !layout.window_frame.full_screen
+            && !layout.page_full_screen
+            && self.has_sidebar()
+        {
+            0.0
+        } else {
+            layout.lights_alpha(strip_cover)
+        };
+        let alpha = if alpha <= 0.01 { 0.0 } else { alpha };
         let origin = layout
             .shown_lights(strip_cover)
             .filter(|_| alpha > 0.0)
@@ -5348,6 +5366,48 @@ impl BrowserWindowView {
         let strip_reveal = self.strip_peek_reveal(strip_peek, &layout, window, cx, now);
         let developer_bar =
             crate::content::developer_bar::shows(&state, &self.window_id, &layout, page_full);
+        let panel_motion = crate::popovers::side_panel::appear(
+            self.window_id.as_str(),
+            self.host.side_panel(&self.window_id),
+            self.host.side_panel_wanted(&self.window_id),
+            state.active_tab(self.window_id.as_str()).map(|tab| &tab.id),
+            now,
+        );
+        let side_panel = panel_motion.panel.clone().filter(|_| !page_full);
+        let extension_room = side_panel.as_ref().map_or(0.0, |_| {
+            crate::popovers::side_panel::room(
+                state.settings.extension_side_panel_width,
+                layout.frame.split_gap,
+            ) * panel_motion.appear
+        });
+        let mut dock_plans = if page_full {
+            Vec::new()
+        } else {
+            crate::window::dock_rails::plan(&browser.docks, private)
+        };
+        if stock_shown && !dock_plans.is_empty() {
+            crate::window::dock_rails::reserve(
+                &mut dock_plans,
+                &browser.docks,
+                &mut layout,
+                extension_room,
+            );
+        } else {
+            layout.reserve_side_panel_room(extension_room);
+        }
+        let active_id = state
+            .active_tab(self.window_id.as_str())
+            .map(|tab| tab.id.clone());
+        if layout.caption_corner.is_some()
+            && active_id
+                .as_ref()
+                .is_none_or(|id| state.split_of(id.as_str()).is_none())
+        {
+            layout.reserve_caption_row(
+                state.settings.compact_toolbar,
+                state.settings.show_sidebar_button,
+            );
+        }
         let full_toolbar_row = layout.toolbar;
         let toolbar_height = (!page_full && !developer_bar).then(|| {
             crate::content::auto_hide::toolbar_height(
@@ -5401,38 +5461,6 @@ impl BrowserWindowView {
             layout.toolbar += share_bar;
             self.layout = Some(layout);
         }
-        let panel_motion = crate::popovers::side_panel::appear(
-            self.window_id.as_str(),
-            self.host.side_panel(&self.window_id),
-            self.host.side_panel_wanted(&self.window_id),
-            state.active_tab(self.window_id.as_str()).map(|tab| &tab.id),
-            now,
-        );
-        let side_panel = panel_motion.panel.clone().filter(|_| !page_full);
-        let extension_room = side_panel.as_ref().map_or(0.0, |_| {
-            crate::popovers::side_panel::room(
-                state.settings.extension_side_panel_width,
-                layout.frame.split_gap,
-            ) * panel_motion.appear
-        });
-        let mut dock_plans = if page_full {
-            Vec::new()
-        } else {
-            crate::window::dock_rails::plan(&browser.docks, private)
-        };
-        if stock_shown && !dock_plans.is_empty() {
-            crate::window::dock_rails::reserve(
-                &mut dock_plans,
-                &browser.docks,
-                &mut layout,
-                extension_room,
-            );
-        } else {
-            layout.reserve_side_panel_room(extension_room);
-        }
-        let active_id = state
-            .active_tab(self.window_id.as_str())
-            .map(|tab| tab.id.clone());
         let panel_card = layout.card;
         let held_page = self.prepare_held_page(
             &mut layout,
@@ -6201,11 +6229,12 @@ impl BrowserWindowView {
         let maximized =
             crate::window::caption_buttons::maximized_for_buttons(control_platform, window);
         let frame = layout.window_frame.with_full_screen(window.is_fullscreen());
+        let ink_chrome = chrome.ink();
         let peek_controls = layout
             .peek
             .map(|rect| {
                 crate::window::caption_buttons::window_controls(
-                    &chrome,
+                    &ink_chrome,
                     control_platform,
                     maximized,
                     frame,
@@ -6217,7 +6246,7 @@ impl BrowserWindowView {
             .unwrap_or_default();
         let window_controls = if layout.peek.is_none() {
             crate::window::caption_fit::window_controls_beside_card(
-                &chrome,
+                &ink_chrome,
                 control_platform,
                 maximized,
                 frame,
@@ -6237,7 +6266,7 @@ impl BrowserWindowView {
         );
         let strip_peek_controls = if strip_peek {
             crate::window::caption_buttons::strip_peek_window_controls(
-                &chrome,
+                &ink_chrome,
                 theme::layout::lights::TOP_STRIP_CENTER,
                 control_platform,
                 maximized,

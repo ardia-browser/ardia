@@ -31,7 +31,10 @@ import com.ardia.mobile.Transition
 import com.ardia.mobile.editTheme
 import com.ardia.mobile.startingTheme
 import com.ardia.mobile.withPresetTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -63,6 +66,36 @@ class CoreFlowTest {
 
     private fun commit(tabId: String, navigation: ULong, url: String, title: String, transition: Transition = Transition.TYPED) =
         NavigationCommit(tabId, navigation, url, title, null, transition, canGoBack = navigation > 1u, canGoForward = false, committedMs = now)
+
+    @Test
+    fun overlappingSettingsRefreshesKeepBothLaunchFlags() = runBlocking {
+        val onboarding = SettingKey.FINISHED_ONBOARDING
+        val keyboard = SettingKey.AUTO_OPEN_KEYBOARD
+        for ((first, second) in listOf(onboarding to keyboard, keyboard to onboarding)) {
+            for (overlap in listOf(false, true)) {
+                val dir = folder.newFolder()
+                launch(Dispatchers.Default) {
+                    val core = Core.open(config(dir))
+                    try {
+                        val store = CoreStore(core, this, ExpoUpgradeReport(ExpoDatabase.NoExpoData, 0, 0))
+                        val observer = launch(Dispatchers.Unconfined) {
+                            store.explicitSettings.first { first in it }
+                            if (overlap) store.setFlag(second, true)
+                        }
+                        store.setFlag(first, true)
+                        check(observer.isCompleted)
+                        if (!overlap) store.setFlag(second, true)
+                        for (key in listOf(first, second)) {
+                            assertTrue(store.isExplicit(key))
+                            assertTrue("$key lost after $first, overlap=$overlap", store.flag(key))
+                        }
+                    } finally {
+                        core.shutdown()
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun openingNavigatingAndSuggesting() = runBlocking {

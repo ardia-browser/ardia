@@ -125,7 +125,6 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "commandBarPlacement",
     "newTabCommandBar",
     "commandBarShowPinned",
-    "incognitoRockMode",
     "spacesFollowAppearance",
     "adaptTextToColor",
     "showProfileDots",

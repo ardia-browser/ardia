@@ -38,12 +38,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::CentredCommandBar if !minimalism => "appearance.commandBarPlacement",
         When::Framed if !minimalism => "appearance.pageFrame",
         When::Frameless => "appearance.pageFrame",
-        When::NewTabPage | When::IncognitoNewTabPage
-            if !minimalism && settings.new_tab_opens != NewTabOpens::Page =>
-        {
-            "tabs.newTabOpens"
-        }
-        When::IncognitoNewTabPage if !minimalism => "tabs.newTabUrl",
+        When::NewTabPage if settings.new_tab_opens != NewTabOpens::Page => "tabs.newTabOpens",
         When::NewTabCommandBar if settings.new_tab_opens() != NewTabOpens::CommandBar => {
             "appearance.newTabOpens"
         }
@@ -61,8 +56,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         | When::ToolbarAddress
         | When::CentredCommandBar
         | When::Framed
-        | When::NewTabPage
-        | When::IncognitoNewTabPage => "appearance.minimalismMode",
+        | When::NewTabPage => "appearance.minimalismMode",
         When::NeverCleansUp => "tabs.cleanUp",
         When::SharedDownloads | When::SeparateDownloads => "general.separateDownloadFolders",
         When::KeptSites | When::MemorySaver => "advanced.memorySaver",
@@ -115,45 +109,5 @@ mod tests {
             target("general.syncFolder", &settings, &system).map(|row| row.id),
             Some("general.sync")
         );
-    }
-
-    #[test]
-    fn rock_mode_shows_only_while_incognito_opens_ardias_own_new_tab_page() {
-        let system = System::default();
-        let extension = format!("chrome-extension://{}/new.html", "a".repeat(32));
-        for minimalism_mode in [false, true] {
-            for &new_tab_opens in NewTabOpens::ALL {
-                for (address, custom) in [
-                    ("", false),
-                    ("https://example.com", true),
-                    ("about:blank", true),
-                    (&extension, false),
-                    ("ardia://newtab", false),
-                ] {
-                    let settings = Settings {
-                        minimalism_mode,
-                        new_tab_opens,
-                        new_tab_url: address.into(),
-                        ..Settings::default()
-                    };
-                    for id in ["tabs.newTabUrl", "appearance.incognitoRockMode"] {
-                        let expected = if minimalism_mode {
-                            "appearance.minimalismMode"
-                        } else if new_tab_opens == NewTabOpens::CommandBar {
-                            "tabs.newTabOpens"
-                        } else if custom {
-                            "tabs.newTabUrl"
-                        } else {
-                            id
-                        };
-                        assert_eq!(
-                            target(id, &settings, &system).map(|row| row.id),
-                            Some(expected),
-                            "{id}, minimalism={minimalism_mode}, {new_tab_opens:?}, {address}"
-                        );
-                    }
-                }
-            }
-        }
     }
 }

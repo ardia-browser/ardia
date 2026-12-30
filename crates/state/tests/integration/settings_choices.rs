@@ -51,17 +51,7 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
     assert_eq!(odd.sleep_unused_tabs_after, SleepUnusedTabsAfter::FourHours);
     assert_eq!(odd.page_scroll_bars, PageScrollBars::Thin);
     assert!(odd.pinned_tabs_reopen_at_pinned_url);
-    assert_eq!(SETTINGS.len(), 167);
-}
-
-#[test]
-fn incognito_rock_mode_is_opt_in_and_syncs_between_desktops() {
-    let info = Settings::info("incognitoRockMode").expect("desktop setting");
-    assert!(info.synced && info.config_file);
-    assert!(!Settings::default().incognito_rock_mode);
-    let enabled = Settings::from_value(Some(&json!({"incognitoRockMode": true})));
-    assert!(enabled.incognito_rock_mode);
-    assert_eq!(enabled.to_value()["incognitoRockMode"], true);
+    assert_eq!(SETTINGS.len(), 166);
 }
 
 #[test]

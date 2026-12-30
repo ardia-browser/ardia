@@ -2,7 +2,7 @@ use gpui::{AppContext as _, TestAppContext, px, size};
 use state::windows::WindowKind;
 
 use super::motion_check::visual;
-use super::support::{Browser, SteppedClock, setting};
+use super::support::{Browser, SteppedClock};
 use crate::ntp::incognito_eyes::REST;
 
 const EYES: &str = "ntp-incognito-eyes";
@@ -14,35 +14,23 @@ const HEADING: [&str; 3] = [
     "ntp-incognito-blurb",
 ];
 
-fn page(cx: &mut TestAppContext, kind: WindowKind, rocks: bool) -> Browser {
+fn page(cx: &mut TestAppContext, kind: WindowKind) -> Browser {
     let browser = Browser::open_kind(cx, kind, |_| {});
-    setting(&browser, cx, "incognitoRockMode", rocks);
     browser.keys(cx, "cmd-t");
     browser.redraw(cx);
     browser
 }
 
 #[gpui::test]
-fn rock_mode_leaves_only_the_eyes_and_a_centred_box(cx: &mut TestAppContext) {
+fn incognito_defaults_to_only_the_eyes_and_a_centred_box(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let browser = page(cx, WindowKind::Incognito, false);
-    let logo = browser.bounds(cx, LOGO).expect("the logo");
-    let stock = browser.bounds(cx, BAR).expect("the box");
-    assert!(
-        HEADING
-            .iter()
-            .all(|part| browser.bounds(cx, part).is_some())
-    );
-    assert!(browser.bounds(cx, EYES).is_none());
-
-    setting(&browser, cx, "incognitoRockMode", true);
-    browser.redraw(cx);
+    let browser = page(cx, WindowKind::Incognito);
     let bar = browser.bounds(cx, BAR).expect("the box");
     let eyes = browser.bounds(cx, EYES).expect("the eyes");
     let whole = browser.bounds(cx, "new-tab-page").expect("the page");
     assert!((bar.center().x - whole.center().x).abs() <= px(1.));
     assert!((bar.center().y - whole.center().y).abs() <= px(1.));
-    assert_eq!(eyes.size, logo.size);
+    assert_eq!(eyes.size.width, px(crate::ntp::MARK_SIZE));
     assert!((eyes.bottom() - bar.top()).abs() <= px(1.));
     assert!(browser.bounds(cx, LOGO).is_none());
     assert!(
@@ -61,28 +49,24 @@ fn rock_mode_leaves_only_the_eyes_and_a_centred_box(cx: &mut TestAppContext) {
     assert!(typed.bottom() <= window.height);
     browser.keys(cx, "cmd-a backspace");
 
-    setting(&browser, cx, "incognitoRockMode", false);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
     browser.redraw(cx);
-    assert_eq!(browser.bounds(cx, LOGO), Some(logo));
-    assert_eq!(browser.bounds(cx, BAR), Some(stock));
-    assert!(browser.bounds(cx, EYES).is_none());
+    assert_eq!(browser.bounds(cx, BAR), Some(bar));
+    assert_eq!(browser.bounds(cx, EYES), Some(eyes));
 }
 
 #[gpui::test]
 fn rock_mode_leaves_other_windows_alone(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let browser = page(cx, WindowKind::Main, true);
+    let browser = page(cx, WindowKind::Main);
     assert!(browser.bounds(cx, LOGO).is_some());
     assert!(browser.bounds(cx, EYES).is_none());
 }
 
 #[gpui::test]
-fn a_window_too_short_for_a_readable_brow_keeps_the_page_it_has_without_rock_mode(
-    cx: &mut TestAppContext,
-) {
+fn short_windows_keep_the_incognito_heading_until_the_eyes_fit(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let browser = page(cx, WindowKind::Incognito, true);
+    let browser = page(cx, WindowKind::Incognito);
     let mut fitted = Vec::new();
     for height in (240..=480).step_by(10) {
         visual(&browser, cx).simulate_resize(size(px(800.), px(height as f32)));
@@ -112,7 +96,7 @@ fn drawing_asks_for_another_frame(browser: &Browser, cx: &mut TestAppContext) ->
 #[gpui::test]
 fn the_eyes_stop_asking_for_frames_once_the_brow_is_up(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let browser = page(cx, WindowKind::Incognito, true);
+    let browser = page(cx, WindowKind::Incognito);
     assert!(drawing_asks_for_another_frame(&browser, cx));
     crate::sidebar::motion_clock::advance(std::time::Duration::from_secs_f64(REST));
     browser.redraw(cx);

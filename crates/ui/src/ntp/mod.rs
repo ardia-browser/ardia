@@ -131,7 +131,7 @@ fn rock_bar_top(c: &Chrome, page: Rect) -> Option<f32> {
     use crate::omnibox::Variant::Hero;
     use crate::omnibox::view::{list_height, panel_height};
 
-    if c.window.kind != WindowKind::Incognito || !c.state.settings.incognito_rock_mode {
+    if c.window.kind != WindowKind::Incognito {
         return None;
     }
     let panel = panel_height(c, Hero, 0.0);

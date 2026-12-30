@@ -1075,10 +1075,10 @@ export const SCENARIOS = Object.freeze({
   },
   "incognito-rock-mode": {
     name: "incognito-rock-mode",
-    description: "Turn on Rock Mode, then open an Incognito window: the eyes on its New Tab page look around and raise an eyebrow where the logo was",
+    description: "Open an Incognito tab and watch the eyes look around and raise an eyebrow above the search box",
     route: "https://example.com/",
     fps: DEFAULT_FPS,
-    window: "main",
+    window: "incognito",
     seed: {
       sidebarOpen: true,
       settings: { tabLayout: "sidebar", addressBar: "toolbar", cliPrivateWindows: true },
@@ -1086,7 +1086,7 @@ export const SCENARIOS = Object.freeze({
     },
     actions: [
       { type: "wait", ms: 1500, label: "settle-start" },
-      { type: "rpc", method: "settings.set", params: { values: { newTabOpens: "page", incognitoRockMode: true } }, beforeParams: { values: { newTabOpens: "page" } }, label: "turn-on-rock-mode" },
+      { type: "rpc", method: "settings.set", params: { values: { newTabOpens: "page" } }, label: "new-tabs-open-a-page" },
       { type: "wait", ms: 500, label: "settle-setting", capture: "start" },
       { type: "rpc", method: "windows.create", params: { private: true }, saveAs: "private", label: "open-incognito-window" },
       { type: "rpc", method: "windows.close", params: { window: "w1" }, label: "close-the-window-in-front" },

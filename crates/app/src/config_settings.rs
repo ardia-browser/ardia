@@ -169,7 +169,6 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ),
     ("newTabCommandBar", "must be expanded or compact"),
     ("commandBarShowPinned", "must be true, false or null"),
-    ("incognitoRockMode", "must be true or false"),
     ("spacesFollowAppearance", "must be true or false"),
     ("adaptTextToColor", "must be true or false"),
     ("showProfileDots", "must be true or false"),

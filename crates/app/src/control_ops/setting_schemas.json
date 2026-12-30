@@ -1572,15 +1572,6 @@
   "synced": true
  },
  {
-  "key": "incognitoRockMode",
-  "schema": {
-   "type": "boolean"
-  },
-  "default": false,
-  "writable": true,
-  "synced": true
- },
- {
   "key": "pressMotion",
   "schema": {
    "type": "string",

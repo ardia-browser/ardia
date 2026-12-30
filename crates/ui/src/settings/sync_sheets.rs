@@ -316,7 +316,6 @@ fn finish_stop(
     delete_data: bool,
     cx: &mut Context<SettingsWindowView>,
 ) {
-    view.sync.failure = None;
     if let Some(SyncSheet::DeleteData { busy, .. }) = view.sync.sheet.as_mut() {
         *busy = true;
     }

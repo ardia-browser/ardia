@@ -996,3 +996,21 @@ fn a_restored_profile_stays_local_until_explicitly_enabled() {
     assert_ne!(Some(enabled), sync_id(&a, &replacement));
     assert!(a.engine.published().profiles.contains(&(work, true)));
 }
+
+#[test]
+fn deleting_a_restored_profile_cancels_its_pending_link() {
+    let (_folder, mut a, work, _, _) = work_mac("delete-again");
+    let older = session(&a);
+    del_profile(&a.store, &work);
+    a.cycles(3);
+    relaunch(&mut a, older.clone(), "first-restore");
+    a.cycles(3);
+    assert!(sync_id(&a, &work).is_none());
+    assert!(a.engine.set_profile_synced(&work, true));
+    del_profile(&a.store, &work);
+    a.cycles(1);
+    relaunch(&mut a, older, "second-restore");
+    a.cycles(3);
+    assert!(sync_id(&a, &work).is_none());
+    assert!(a.engine.published().profiles.contains(&(work, false)));
+}

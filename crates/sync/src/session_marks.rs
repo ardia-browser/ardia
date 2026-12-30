@@ -114,10 +114,17 @@ pub fn settle_retired(doc: &mut SyncDoc, state: &BrowserState) -> Retired {
         unlinked: Vec::new(),
     };
     for id in state.sync_retired() {
-        let here = state.profiles.contains_key(&ProfileId::new(id.as_str()));
+        let profile = ProfileId::new(id.as_str());
+        let here = state.profiles.contains_key(&profile);
         match doc.profiles.get(&id) {
             _ if here => out.superseded.push(id),
-            None => out.unlinked.push(id),
+            None => {
+                if super::profile_sync::restored_profile_enabled(doc, &profile) == Some(true) {
+                    super::profile_sync::unlink_deleted_profile(doc, &profile);
+                    out.changed = true;
+                }
+                out.unlinked.push(id);
+            }
             Some(_) => out.changed |= retire_deleted_profile(doc, &id),
         }
     }

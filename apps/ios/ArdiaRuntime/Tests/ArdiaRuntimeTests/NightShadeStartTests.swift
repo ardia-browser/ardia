@@ -125,12 +125,13 @@ struct NightShadeStartTests {
     ("oklch(0.97 0.01 100)", true),
   ])
   func newerColorFormatsAreMeasured(background: String, shaded: Bool) async throws {
-    let view = webView()
+    let window = try PageWindow()
+    defer { window.close() }
+    let view = try webView(in: window)
     let shade = controller(webView: view)
     shade.prepare(view, host: "modern.example", isPrivate: false)
     try await load(background: background, host: "modern.example", nonce: "1", into: view)
     #expect(try await isShaded(view) == shaded)
-    defaults.removePersistentDomain(forName: suite)
   }
 
   @Test("Each navigation is baked for its own host before the page loads")

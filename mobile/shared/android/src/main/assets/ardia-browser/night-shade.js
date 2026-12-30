@@ -13,19 +13,27 @@
 
   const luminance = (color) => {
     const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(color || "");
-    let channels = m && [m[1], m[2], m[3], m[4] ?? 1].map(Number);
-    if (!channels) {
-      const pixel = document.createElement("canvas").getContext("2d");
-      if (!pixel) return null;
-      pixel.fillStyle = "transparent";
-      pixel.fillStyle = color;
-      pixel.fillRect(0, 0, 1, 1);
-      channels = [...pixel.getImageData(0, 0, 1, 1).data];
-      channels[3] /= 255;
+    let rgb;
+    if (m) {
+      if (m[4] !== undefined && Number(m[4]) < 0.1) return null;
+      rgb = m.slice(1, 4);
+    } else {
+      try {
+        const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+        const pixel = canvas.getContext("2d");
+        if (!pixel) return null;
+        pixel.fillStyle = "transparent";
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+        const [r, g, b, alpha] = pixel.getImageData(0, 0, 1, 1).data;
+        if (alpha / 255 < 0.1) return null;
+        rgb = [r, g, b];
+      } catch (e) {
+        return null;
+      }
     }
-    if (channels[3] < 0.1) return null;
-    const [r, g, b] = channels.map((v) => {
-      const c = v / 255;
+    const [r, g, b] = rgb.map((v) => {
+      const c = Number(v) / 255;
       return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;

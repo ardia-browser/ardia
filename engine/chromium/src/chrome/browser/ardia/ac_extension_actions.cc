@@ -128,7 +128,8 @@ struct ActionMenu {
       const std::string key = MenuKey(found->second);
       base::DictValue row;
       if (auto* submenu = model.GetSubmenuModelAt(i)) {
-        if (depth >= 16) {
+        constexpr int kMaxWrappedMenuLevels = (32 - 1) / 2;
+        if (depth + 1 >= kMaxWrappedMenuLevels) {
           continue;
         }
         auto children = Read(matcher, *submenu, active, depth + 1);

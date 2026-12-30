@@ -5001,7 +5001,7 @@ struct MenuModel {
   size_t GetItemCount() const { return ids.size(); }
   int GetTypeAt(size_t i) const { return ids[i] == -1 ? TYPE_SEPARATOR : 0; }
   int GetCommandIdAt(size_t i) const { return ids[i]; }
-  MenuModel* GetSubmenuModelAt(size_t) { return child; }
+  MenuModel* GetSubmenuModelAt(size_t i) { return ids[i] == 0 ? child : nullptr; }
   std::u16string GetLabelAt(size_t) const { return u"Send"; }
 };
 }
@@ -5018,6 +5018,29 @@ struct MenuItem { using Id = std::string; };
 std::string MenuKey(const MenuItem::Id& id) { return id; }
 ''' + menu + r'''
 int main() {
+  extensions::ContextMenuMatcher all{7, 7};
+  for (int levels = 1; levels <= 18; ++levels) {
+    ui::MenuModel branch{{1}};
+    std::vector<ui::MenuModel> parents(levels - 1);
+    auto* root = &branch;
+    for (auto& parent : parents) {
+      parent = {{0}, root};
+      root = &parent;
+    }
+    root->ids.push_back(2);
+    for (auto target : {"deep", "sibling"}) {
+      ActionMenu menu{{{0, "parent"}, {1, "deep"}, {2, "sibling"}}, target, std::nullopt};
+      auto items = menu.Read(all, *root, true, 0);
+      const bool fits = 1 + 2 * levels <= 32;
+      assert(items.size() == (fits ? 2u : 1u));
+      assert(*items[items.size() - 1].GetDict().FindString("key") == "sibling");
+      if (menu.command == "deep") {
+        assert(menu.selected == (fits ? std::optional<int>(1) : std::nullopt));
+      } else {
+        assert(menu.selected == 2);
+      }
+    }
+  }
   ui::MenuModel child{{-1, 1, -1, -1, 2, -1}};
   ui::MenuModel parent{{0}, &child};
   for (int visible = 0; visible < 8; ++visible) {

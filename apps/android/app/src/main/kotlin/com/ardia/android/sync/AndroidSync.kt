@@ -88,6 +88,9 @@ data class SyncState(
     val lastSyncedAtMs: Long? = null,
 ) {
     val isEnabled: Boolean get() = pairing != null
+
+    internal fun withChainSeen(seen: SyncPairing): SyncState =
+        if (pairing == seen) copy(pairing = seen.copy(chainSeen = true)) else this
 }
 
 data class ReceivedTabNotice(val title: String, val url: String, val device: String, val deviceId: String, val spaceId: String?)
@@ -687,7 +690,7 @@ class AndroidSync(
             val pairing = stateFlow.value.pairing
             if (cycle.chainSeen && pairing != null && !pairing.chainSeen) {
                 if (io { pairingStore.markChainSeen(pairing) }) {
-                    stateFlow.update { if (it.pairing == pairing) it.copy(pairing = pairing.copy(chainSeen = true)) else it }
+                    stateFlow.update { it.withChainSeen(pairing) }
                 }
             }
             cycle.snapshot?.let { showView(it.view, it.syncedAtMs) }

@@ -359,9 +359,42 @@ class ExpoSyncMigrationTest {
         assertFalse(pairings.markChainSeen(read))
         assertEquals(moved, pairings.load().pairing)
 
+        val replaced = read.copy(deviceId = oldId)
+        assertTrue(pairings.save(replaced))
+        assertFalse(pairings.markChainSeen(read))
+        assertEquals(replaced, pairings.load().pairing)
+
+        pairings.file.writeText("{")
+        assertFalse(pairings.markChainSeen(read))
+        assertEquals("{", pairings.file.readText())
+
         assertTrue(pairings.remove())
         assertFalse(pairings.markChainSeen(read))
         assertFalse(pairings.file.exists())
+    }
+
+    @Test
+    fun markingTheChainSeenOnlyPublishesToThePairingTheCycleRead() {
+        val pairings = SyncPairingStore(native)
+        val read = SyncPairing(deviceId, "Pixel 9", tree, null, "Documents", "x")
+        val state = SyncState(pairing = read, pending = 3uL)
+        val marked = read.copy(chainSeen = true)
+        assertTrue(pairings.save(read))
+        assertTrue(pairings.markChainSeen(read))
+        assertEquals(marked, pairings.load().pairing)
+        assertEquals(state.copy(pairing = marked), state.withChainSeen(read))
+
+        val replacements = listOf(
+            read.copy(deviceName = "Shelf phone"),
+            read.at(SyncLocation.Folder(SyncFolderPlace(tree, "other", "other"))),
+            read.at(SyncLocation.Drive("12345")).copy(chainSeen = true),
+            read.copy(deviceId = oldId),
+            null,
+        )
+        for (replacement in replacements) {
+            val changed = state.copy(pairing = replacement)
+            assertEquals(changed, changed.withChainSeen(read))
+        }
     }
 
     @Test

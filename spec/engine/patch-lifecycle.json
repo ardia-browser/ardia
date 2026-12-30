@@ -20,6 +20,7 @@
     "chromium-branding.patch": {"class": "permanent-core", "area": "branding", "why": "Bundle and team id"},
     "chromium-browser-tests-without-background-mode-linux-win.patch": {"class": "retire-now-candidate", "issue": "#17747", "why": "Changes the same lines as the -mac patch; one untagged patch can replace both"},
     "chromium-browser-tests-without-background-mode-mac.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Browser tests depend on the background target even with enable_background_mode off"},
+    "chromium-canvas-keydown-edit.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "A canvas can consume typed text without a form edit, leaving its draft unprotected at tab sleep"},
     "chromium-captive-portal.patch": {"class": "permanent-core", "area": "privacy", "why": "Captive portal sign-in without Helium services"},
     "chromium-capture-wake-lock-awake-only.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Wake lock taken for captures that didn't ask for it"},
     "chromium-cast-dialog-hook.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Cast dialog in Ardia's UI"},

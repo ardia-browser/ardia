@@ -47,6 +47,91 @@ struct World {
 
 const std::vector<int> kUnavailable{kLinuxSleepUnavailable};
 
+enum class DispatchEventResult {
+  kNotCanceled,
+  kCanceledByEventHandler,
+  kCanceledByDefaultEventHandler,
+  kCanceledBeforeDispatch,
+};
+
+struct Document {
+  bool edited = false;
+  void DidHaveUserEdit() { edited = true; }
+};
+
+struct KeyboardEvent {
+  int flags;
+  bool isTrusted() const { return flags & 1; }
+  bool ctrlKey() const { return flags & 2; }
+  bool altKey() const { return flags & 4; }
+  bool metaKey() const { return flags & 8; }
+  bool shiftKey() const { return flags & 16; }
+};
+
+struct HTMLCanvasElement {};
+struct Node {
+  bool canvas;
+  DispatchEventResult result;
+  Document document;
+  Document adopted;
+  bool moved = false;
+  Document& GetDocument() { return moved ? adopted : document; }
+  DispatchEventResult DispatchEvent(KeyboardEvent&) {
+    moved = true;
+    return result;
+  }
+};
+
+template <typename T>
+bool IsA(Node* node) { return node->canvas; }
+
+namespace ui {
+struct DomKey {
+  int code;
+  bool IsCharacter() const { return code >= 0; }
+  unsigned ToCharacter() const { assert(IsCharacter()); return code; }
+};
+}
+
+struct WebKeyboardEvent {
+  int dom_key;
+};
+
+void KeyDown(Node* node, KeyboardEvent* event, [[maybe_unused]] WebKeyboardEvent web_event) {
+  DispatchEventResult dispatch_result;
+  do {
+#include "canvas_keydown.inc"
+  } while (false);
+}
+
+void CanvasDraftKeepsTheTab() {
+  using Result = DispatchEventResult;
+  for (bool canvas : {true, false}) {
+    for (auto result : {Result::kCanceledByEventHandler, Result::kNotCanceled,
+                        Result::kCanceledByDefaultEventHandler, Result::kCanceledBeforeDispatch}) {
+      for (int flags = 0; flags < 32; ++flags) {
+        for (int key : {65, 32, 0x4e00, 0x1f642, -1, 8, 9, 13, 27, 127}) {
+          Node node{canvas, result, {}, {}};
+          KeyboardEvent event{flags};
+          KeyDown(&node, &event, {key});
+          const bool draft = canvas && result == Result::kCanceledByEventHandler &&
+                             (flags == 1 || flags == 17) && key >= 32 && key != 127;
+          assert(node.document.edited == draft);
+          assert(!node.adopted.edited);
+          World w;
+          if (node.document.edited) {
+            w.eligibility.result = policies::CanDiscardResult::kProtected;
+            w.eligibility.reasons = {policies::CannotDiscardReason::kUserEdits};
+          }
+          const auto expected = draft ? std::vector<int>{27} : std::vector<int>{};
+          assert(Codes(SleepLinuxTabIfUnused(&w.contents, 0, {})) == expected);
+          assert(w.discarding.discarded.empty() == draft);
+        }
+      }
+    }
+  }
+}
+
 void ParsesHiddenTime() {
   assert(ParseLinuxSleepSeconds(Args(base::Value(3600))) == 3600.0);
   assert(ParseLinuxSleepSeconds(Args(base::Value(1.5))) == 1.5);
@@ -193,6 +278,7 @@ void UnusedPassesOnlySoftKeeps() {
 }
 
 int main() {
+  CanvasDraftKeepsTheTab();
   ParsesHiddenTime();
   SleepsAnEligibleTab();
   AnAsleepTabIsNeverAFreshSleep();

@@ -36,6 +36,23 @@ test("extra actionlint runner labels are explicit, current and reserved for thei
   assert.deepEqual([...found].sort(), allowed.sort());
 });
 
+test("Android Chromium trees separate revisions, architectures and writable refs", () => {
+  const { inputs, chromium } = workflows["engine-android"].jobs;
+  const disks = chromium.steps.filter((step) => step.uses?.startsWith("useblacksmith/stickydisk@"));
+  assert.deepEqual(disks.map((step) => [step.if, step.with.commit]), [
+    ["github.event_name == 'pull_request'", "false"],
+    ["github.event_name == 'workflow_dispatch'", "true"],
+  ]);
+  for (const { with: mount } of disks) {
+    assert.equal(mount.path, "${{ env.ARDIA_ANDROID_TREE }}");
+    assert.equal(mount.key, "engine-android-${{ env.CPU }}-${{ needs.inputs.outputs.tree }}");
+  }
+  const pin = inputs.steps.find((step) => step.id === "pin");
+  assert.match(pin.run, /pin=\$\(python3 engine\/patches\/build\/chromium-pin\.py commit\)/);
+  assert.match(pin.run, /ref=\$GITHUB_REF\s+if \[\[ \$GITHUB_EVENT_NAME == pull_request \]\]; then ref=refs\/heads\/main; fi/);
+  assert.match(pin.run, /"\$pin" "\$ref" \| sha256sum/);
+});
+
 test("CI only starts paid jobs and reusable workflows after a trusted free vouch check", () => {
   const { gate, ...consumers } = workflows.ci.jobs;
   assert.equal(gate["runs-on"], "ubuntu-24.04");

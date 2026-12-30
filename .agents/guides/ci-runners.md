@@ -56,6 +56,14 @@ Pin Linux jobs to `ubuntu-24.04` (`ubuntu-latest` is 26.04 and breaks Linux pack
 
 ## Caches
 
+Engine Android builds the Chromium preview separately from the WebView release. For a cold and a warm
+measurement, run `scripts/dev/agent/start-workflow engine-android.yml --ref <branch> -f cpu=arm64` twice,
+waiting for the first run to succeed. Use `cpu=x64` for the emulator. Each dispatch ref, CPU and Chromium
+commit gets a separate Blacksmith sticky disk. Only successful dispatches save it. Pull requests can read
+the matching main disk when engine CI is enabled. Every run installs host dependencies, runs hooks, stages
+the current patches and embedder, and runs GN checks and Ninja. Compare the `Fetching Chromium` or
+`Reusing Chromium` log and Ninja's local action count. Gradle, Cargo and the comparison APKs stay off the disk.
+
 - **Turborepo remote cache**: Blacksmith runners only.
 - **Mobile**: Android/Rust jobs mount sticky disks (`mobile-core-lint-linux-v1`, `mobile-core-android-linux-v1`, committed only on `main`, `prune-sticky` >20 GiB; stop Gradle/Kotlin daemons before unmount). `_mobile.yml` `ios` caches simulator XCFramework + SwiftPM (`main`-only); Xcode `COMPILATION_CACHE_LIMIT_SIZE` requires a unit (`3G`). Prebuilt Android core (`.github/actions/android-core`) keys via `scripts/ci/mobile-lock-hash.py --android-sources` (iOS `--ios-sources`; `tools/checks/invariants/mobile-core-keys-skip-desktop-crates.mjs` bans `crates/**`), checks via `scripts/platform/mobile/build-android-core.sh --check`, sets `ARDIA_MOBILE_PROFILE=mobile-ci`, and builds all ABIs in one call.
 - **Cargo (`.github/actions/rust-env` + `rust-cache-save`)**:

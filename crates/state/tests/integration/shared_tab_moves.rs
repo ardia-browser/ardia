@@ -464,7 +464,7 @@ fn move_tabs_behind_keeps_a_slept_owner_with_a_remembered_or_visible_mirror() {
     assert!(slept.live.discarded && !slept.page.has_page() && slept.page.wake.is_none());
     assert_eq!(w.state.windows[&to].active_tab_ids[&profile], mirror);
     assert!(!w.state.tabs[&mirror].page.has_page());
-    for (visible, reload) in [(false, true), (false, false), (true, false)] {
+    for (visible, reload) in [(false, true), (false, false), (true, false), (true, true)] {
         let mut w = World::from_state(if reload {
             reloaded(&w.state, w.now)
         } else {
@@ -488,6 +488,13 @@ fn move_tabs_behind_keeps_a_slept_owner_with_a_remembered_or_visible_mirror() {
             before: None,
         });
         assert_eq!(w.active(&to), shown);
+        if visible && reload {
+            assert_eq!(w.state.tabs[&mirror].history_key(), owner);
+            assert!(!w.state.tabs.contains_key(&owner));
+            assert_eq!(reloaded(&w.state, w.now).tabs[&mirror].history_key(), owner);
+            check_invariants(&w.state);
+            continue;
+        }
         let kept = w
             .state
             .tabs
@@ -508,36 +515,51 @@ fn move_tabs_behind_keeps_a_slept_owner_with_a_remembered_or_visible_mirror() {
 
 #[test]
 fn move_tabs_behind_leaves_the_blank_at_the_old_mirror_position() {
-    let mut w = World::new();
-    let to = w.open();
-    let blank = w.active(&to);
-    let from = w.open();
-    w.set_setting("shareTabsAcrossWindows", true);
-    let a = w.open_tab(&to, "a.com");
-    let c = w.open_tab(&to, "c.com");
-    w.act(Action::MoveTabs {
-        window: to.clone(),
-        tabs: vec![a.clone(), blank.clone(), c.clone()],
-        before: None,
-    });
-    w.act(Action::SleepTabs {
-        tabs: vec![a.clone()],
-    });
-    w.act(Action::ActivateTab { tab: a.clone() });
-    let copy = copy_in(&w.state, &from, &a);
-    assert!(!w.state.tabs[&a].page.has_page());
-    assert!(!w.state.tabs[&copy].page.has_page());
-    assert!(w.state.tabs[&blank].url.is_empty());
-    assert_eq!(w.active(&to), a);
-    assert_eq!(w.order(&to), [a.clone(), blank.clone(), c.clone()]);
-    w.act(Action::MoveTabsBehind {
-        window: to.clone(),
-        tabs: vec![copy],
-        before: None,
-    });
-    assert_eq!(w.active(&to), a);
-    assert_eq!(w.order(&to), [blank, c, a]);
-    check_invariants(&w.state);
+    for (moving_owner, reload) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut w = World::new();
+        let to = w.open();
+        let blank = w.active(&to);
+        let from = w.open();
+        w.set_setting("shareTabsAcrossWindows", true);
+        let other = w.active(&from);
+        let owner = w.open_tab(if moving_owner { &from } else { &to }, "a.com");
+        let a = copy_in(&w.state, &to, &owner);
+        let c = w.open_tab(&to, "c.com");
+        w.act(Action::MoveTabs {
+            window: to.clone(),
+            tabs: vec![a.clone(), blank.clone(), c.clone()],
+            before: None,
+        });
+        w.act(Action::ActivateTab { tab: other });
+        w.act(Action::SleepTabs {
+            tabs: vec![owner.clone()],
+        });
+        if reload {
+            w = World::from_state(reloaded(&w.state, w.now));
+            w.ids = IdGen::with_launch("reloaded");
+        }
+        w.act(Action::ActivateTab { tab: a.clone() });
+        let copy = copy_in(&w.state, &from, &a);
+        assert!(!w.state.tabs[&a].page.has_page());
+        assert!(!w.state.tabs[&copy].page.has_page());
+        assert_eq!(w.state.tabs[&copy].live.discarded, moving_owner && !reload);
+        assert!(w.state.tabs[&blank].url.is_empty());
+        assert_eq!(w.active(&to), a);
+        assert_eq!(w.order(&to), [a.clone(), blank.clone(), c.clone()]);
+        w.act(Action::MoveTabsBehind {
+            window: to.clone(),
+            tabs: vec![copy],
+            before: None,
+        });
+        assert_eq!(w.active(&to), a);
+        if moving_owner && !reload {
+            assert_eq!(w.order(&to), [blank, c, a, owner]);
+        } else {
+            assert_eq!(w.state.tabs[&a].history_key(), owner);
+            assert_eq!(w.order(&to), [blank, c, a]);
+        }
+        check_invariants(&w.state);
+    }
 }
 
 #[test]

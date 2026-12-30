@@ -71,7 +71,7 @@ mod tests {
                 "Sleep tabs unused for",
                 &["1 hour", "Never", "4 hours", "12 hours", "1 day"],
             ),
-            ("Language", &["English", "简体中文"]),
+            ("Language", &["English", "简体中文", ""]),
         ] {
             let mut adapter = Adapter::new(
                 &AppContext::new(None),
@@ -86,10 +86,17 @@ mod tests {
             let popup = adapter.platform_node(id);
             for (index, choice) in choices.iter().enumerate() {
                 if index > 0 {
-                    adapter.update(for_at_spi(tree(button(label, choice))));
+                    adapter.update(for_at_spi(TreeUpdate {
+                        nodes: vec![(NodeId(2), button(label, choice))],
+                        tree: None,
+                        tree_id: TreeId::ROOT,
+                        focus: NodeId(2),
+                    }));
                 }
+                assert_eq!(popup.role().unwrap(), accesskit_atspi_common::Role::Button);
                 assert_eq!(popup.name().unwrap(), label);
                 assert_eq!(popup.description().unwrap(), *choice, "{label}");
+                assert_eq!(popup.n_actions().unwrap(), 1);
                 assert_eq!(popup.action_name(0).unwrap(), "click");
             }
         }

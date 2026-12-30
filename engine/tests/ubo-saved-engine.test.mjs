@@ -545,3 +545,28 @@ test("a queued save alarm at startup leaves a valid engine untouched", async (t)
   await time.runTo(120_000);
   assert.deepEqual(writes, []);
 });
+
+test("a settings read that fails once is read again, so the chosen lists are never replaced by the default ones", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const load = async (failures) => {
+    const saved = [];
+    const local = {
+      get: async () => {
+        if (failures-- > 0) throw new Error("IO error");
+        return { selectedFilterLists: CHOSEN };
+      },
+      set: async (bin) => saved.push(bin),
+    };
+    const µb = { selectedFilterLists: [], autoSelectRegionalFilterLists: () => ["easylist"], saveSelectedFilterLists: (lists) => saved.push(lists) };
+    const webext = { storage: { local } };
+    const context = { Object, vAPI: {}, µb, webext, browser: webext, io: { metadata: async () => ({}) }, console: { log() {} } };
+    vm.runInNewContext(shippedFunction(source.vapi, "vAPI.storage = {") + shippedFunction(source.storage, "µb.loadSelectedFilterLists = "), context);
+    await µb.loadSelectedFilterLists();
+    return { lists: µb.selectedFilterLists, saved, read: await context.vAPI.storage.get("version") };
+  };
+  for (const failures of [0, 1]) {
+    assert.deepEqual(plain(await load(failures)), { lists: CHOSEN, saved: [], read: { selectedFilterLists: CHOSEN } });
+  }
+  assert.equal((await load(Infinity)).read, undefined);
+});

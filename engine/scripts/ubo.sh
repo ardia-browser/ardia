@@ -314,6 +314,10 @@ patch("js/contextmenu.js",
 patch("js/vapi-background.js",
       "        let version = manifest.version_name || manifest.version;\n",
       "        let version = manifest.version;\n")
+patch("js/vapi-background.js",
+      "        return webext.storage.local.get(key, ...args).catch(reason => {\n",
+      "        const read = ( ) => webext.storage.local.get(key, ...args);\n"
+      "        return read().catch(read).catch(reason => {\n")
 patch("js/start.js",
       "    redirectEngine.invalidateResourcesSelfie(io);\n};\n",
       "    redirectEngine.invalidateResourcesSelfie(io);\n"

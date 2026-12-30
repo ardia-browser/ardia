@@ -104,13 +104,11 @@ export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, qu
   const saved = async () => {
     const now = await storedKeys(port);
     stored = now ?? stored;
+    if (Date.now() > end) throw new Error(`uBlock Origin didn't save its compiled engine to both of its stores within ${deadlineMs / 1000} s (${JSON.stringify(stored)}); the template would start every run on a cold or fallback uBO cache`);
     return engineSaved(now ?? undefined);
   };
   do {
-    while (!(await saved())) {
-      if (Date.now() > end) throw new Error(`uBlock Origin didn't save its compiled engine to both of its stores within ${deadlineMs / 1000} s (${JSON.stringify(stored)}); the template would start every run on a cold or fallback uBO cache`);
-      await sleep(pollMs);
-    }
+    while (!(await saved())) await sleep(pollMs);
     let signature = uboSignature(dataDir);
     let still = Date.now();
     while (Date.now() - still < quietMs || !uboSettled(dataDir)) {

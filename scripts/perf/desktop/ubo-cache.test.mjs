@@ -79,5 +79,9 @@ test("an engine lost while the storage settles is waited for again, and never ac
   assert.deepEqual((await wait([whole], 5000)).selfies, whole);
   const again = await wait([whole, lost, null, { ...whole, indexedDB: [] }, whole], 5000);
   assert.deepEqual([again.selfies, left.length], [whole, 1]);
+  await wait([whole, null, whole, whole, lost], 5000);
+  assert.equal(left.length, 1);
   await assert.rejects(wait([whole, lost], 50), /didn't save its compiled engine/);
+  await assert.rejects(wait(Array.from({ length: 1e5 }, (_, i) => (i % 2 ? null : whole)), 50), /didn't save its compiled engine/);
+  await assert.rejects(wait([whole], -1), /didn't save its compiled engine/);
 });

@@ -285,13 +285,16 @@ mod tests {
 
     #[gpui::test]
     fn an_open_prompt_follows_the_system_between_light_and_dark(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.bind_keys(bindings()));
         let (_, cx) = cx.add_window_view(|_, _| Page);
-        let (answer, _reply) = oneshot::channel();
+        let (answer, reply) = oneshot::channel();
         let view = cx.update(|window, cx| {
             let view = cx.new(|cx| TextPromptView::new(&rename("Work"), answer, cx));
             drop(window.prompt_with_view(view.clone(), cx));
             view
         });
+        cx.run_until_parked();
+        cx.simulate_input("Projects");
         let styled = |appearance| InputStyle::palette(&default_palette(appearance));
         assert_ne!(
             styled(WindowAppearance::Light),
@@ -306,5 +309,7 @@ mod tests {
             let field = view.read_with(cx, |view, cx| *view.field().read(cx).style());
             assert_eq!(field, styled(appearance));
         }
+        cx.simulate_keystrokes("enter");
+        assert_eq!(answered(cx, reply), Some(Some("Projects".into())));
     }
 }

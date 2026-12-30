@@ -23,4 +23,17 @@ rule:
             field: name
             regex: ^render$
     - not:
-        matches: in-test-code
+        inside:
+          stopBy: end
+          any:
+            - kind: mod_item
+            - kind: function_item
+            - kind: impl_item
+          follows:
+            stopBy:
+              not:
+                any:
+                  - kind: attribute_item
+                  - kind: line_comment
+            kind: attribute_item
+            regex: (?s)^#\[(cfg\(\s*test\s*\)|(\w+::)?test(\(.*\))?)\]$

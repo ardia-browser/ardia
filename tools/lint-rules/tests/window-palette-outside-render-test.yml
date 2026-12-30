@@ -13,7 +13,22 @@ valid:
     mod tests {
         fn painted(window: &Window, cx: &App) -> Palette { window_palette(window, cx) }
     }
+  - |
+    #[gpui::test(
+        iterations = 2
+    )]
+    fn painted(cx: &mut TestAppContext) {
+        cx.update(|window, cx| window_palette(window, cx));
+    }
 invalid:
+  - |
+    mod tests {
+        fn open(w: &Window, cx: &App) -> Palette { window_palette(w, cx) }
+    }
+  - |
+    mod test {
+        fn open(w: &Window, cx: &App) -> Palette { super::window_palette(w, cx) }
+    }
   - |
     pub fn prompt_text(window: &mut Window, cx: &mut App) {
         window.defer(cx, move |window, cx| {

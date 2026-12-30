@@ -1166,6 +1166,12 @@ struct ModelTab {
     sleep_state: SleepState,
 }
 
+type ClearDelta = (
+    Vec<(String, Value, u64)>,
+    Vec<(String, String)>,
+    Vec<RecordedClear>,
+);
+
 struct LifecycleHarness {
     desktop: DesktopEngine<LifecycleTransport>,
     host: Arc<LifecycleHost>,
@@ -1189,6 +1195,129 @@ struct LifecycleHarness {
 impl LifecycleHarness {
     fn new() -> Self {
         Self::with_profile(None)
+    }
+
+    fn clear_counts(&self) -> (usize, usize, usize) {
+        let state = self.host.state.lock();
+        (
+            state.calls.len(),
+            state.skipped_clears.len(),
+            state.executed_clears.len(),
+        )
+    }
+
+    fn clear_delta(
+        &self,
+        (calls_before, skipped_before, executed_before): (usize, usize, usize),
+    ) -> ClearDelta {
+        let state = self.host.state.lock();
+        (
+            state.calls[calls_before..].to_vec(),
+            state.skipped_clears[skipped_before..].to_vec(),
+            state.executed_clears[executed_before..].to_vec(),
+        )
+    }
+
+    fn host_has_call(&self, calls_before: usize, pred: impl Fn(&str, &Value, u64) -> bool) -> bool {
+        self.host.state.lock().calls[calls_before..]
+            .iter()
+            .any(|(verb, args, win)| pred(verb, args, *win))
+    }
+
+    fn create_tab(
+        &mut self,
+        container: Option<ContainerSlot>,
+        blank: bool,
+        foreground: bool,
+        window: WindowSlot,
+        defer_create: bool,
+    ) -> Result<(), String> {
+        self.apply(LifecycleOp::CreateTab {
+            container,
+            blank,
+            foreground,
+            window,
+            defer_create,
+        })
+    }
+
+    fn check_inactive_tab_command<T: std::fmt::Debug>(
+        &self,
+        op: &str,
+        slot: usize,
+        desktop_res: &EngineResult<T>,
+        mock_res: &EngineResult<T>,
+    ) -> Result<bool, String> {
+        let tab = &self.tabs[slot];
+        if tab.liveness.is_closed() {
+            if !matches!(desktop_res, Err(EngineError::UnknownTab(id)) if *id == tab.desktop_id) {
+                return Err(format!(
+                    "{op} on closed desktop tab returned {desktop_res:?}"
+                ));
+            }
+            if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if *id == tab.mock_id) {
+                return Err(format!("{op} on closed mock tab returned {mock_res:?}"));
+            }
+            self.check_invariants()?;
+            return Ok(true);
+        }
+        if tab.liveness.is_opening() {
+            if !matches!(desktop_res, Err(EngineError::Failed(_))) {
+                return Err(format!(
+                    "{op} on opening desktop tab returned {desktop_res:?}"
+                ));
+            }
+            if tab.liveness.is_close_requested() {
+                if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if *id == tab.mock_id) {
+                    return Err(format!(
+                        "{op} on closing-while-opening mock tab returned {mock_res:?}"
+                    ));
+                }
+            } else if !matches!(mock_res, Err(EngineError::Failed(_))) {
+                return Err(format!("{op} on opening mock tab returned {mock_res:?}"));
+            }
+            self.check_invariants()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn mark_feature_mutated(&mut self, slot: usize) {
+        let tab = &mut self.tabs[slot];
+        if !tab.commit_phase.has_committed() {
+            tab.pre_commit_feature_snapshot = Some(tab.feature_state.clone());
+        } else {
+            tab.commit_phase = CommitPhase::Committed {
+                feature_mutated_after_commit: true,
+            };
+        }
+    }
+
+    fn has_discarded_event(events: &[EngineEvent], tab: EngineTabId, discarded: bool) -> bool {
+        events.iter().any(|ev| {
+            matches!(
+                ev,
+                EngineEvent::DiscardedChanged {
+                    tab: id,
+                    discarded: d,
+                    ..
+                } if *id == tab && *d == discarded
+            )
+        })
+    }
+
+    fn has_activated_event(
+        events: &[EngineEvent],
+        window: EngineWindowId,
+        tab: EngineTabId,
+    ) -> bool {
+        events.iter().any(|ev| {
+            matches!(
+                ev,
+                EngineEvent::TabActivated { window: w, tab: id }
+                    if *w == window && *id == tab
+            )
+        })
     }
 
     fn with_profile(profile_folder: Option<&str>) -> Self {
@@ -1867,13 +1996,12 @@ impl LifecycleHarness {
                     return self.check_invariants();
                 }
                 let slot = tab_pick % self.tabs.len();
-                let (desktop_id, mock_id, key, liveness, was_sleeping) = {
+                let (desktop_id, mock_id, key, was_sleeping) = {
                     let tab = &self.tabs[slot];
                     (
                         tab.desktop_id,
                         tab.mock_id,
                         tab.key.clone(),
-                        tab.liveness,
                         matches!(tab.sleep_state, SleepState::Sleeping { .. }),
                     )
                 };
@@ -1884,34 +2012,8 @@ impl LifecycleHarness {
                 let calls_before = self.host.state.lock().calls.len();
                 let desktop_res = self.desktop.tab_command(desktop_id, cmd.clone());
                 let mock_res = self.mock.tab_command(mock_id, cmd);
-                if liveness.is_closed() {
-                    if !matches!(desktop_res, Err(EngineError::UnknownTab(id)) if id == desktop_id)
-                    {
-                        return Err(format!(
-                            "loadUrl on closed desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                        return Err(format!("loadUrl on closed mock tab returned {mock_res:?}"));
-                    }
-                    return self.check_invariants();
-                }
-                if liveness.is_opening() {
-                    if !matches!(desktop_res, Err(EngineError::Failed(_))) {
-                        return Err(format!(
-                            "loadUrl on opening desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if liveness.is_close_requested() {
-                        if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                            return Err(format!(
-                                "loadUrl on closing-while-opening mock tab returned {mock_res:?}"
-                            ));
-                        }
-                    } else if !matches!(mock_res, Err(EngineError::Failed(_))) {
-                        return Err(format!("loadUrl on opening mock tab returned {mock_res:?}"));
-                    }
-                    return self.check_invariants();
+                if self.check_inactive_tab_command("loadUrl", slot, &desktop_res, &mock_res)? {
+                    return Ok(());
                 }
                 desktop_res.map_err(|err| format!("desktop loadUrl failed: {err}"))?;
                 mock_res.map_err(|err| format!("mock loadUrl failed: {err}"))?;
@@ -1962,27 +2064,9 @@ impl LifecycleHarness {
                     self.desktop.deliver("tab", &ready.to_string());
                     let desktop_events = self.take_desktop_events();
                     let mock_events = self.take_mock_events();
-                    let desktop_woke_event = desktop_events.iter().any(|ev| {
-                        matches!(
-                            ev,
-                            EngineEvent::DiscardedChanged {
-                                tab,
-                                discarded: false,
-                                ..
-                            } if *tab == desktop_id
-                        )
-                    });
-                    let mock_woke_event = mock_events.iter().any(|ev| {
-                        matches!(
-                            ev,
-                            EngineEvent::DiscardedChanged {
-                                tab,
-                                discarded: false,
-                                ..
-                            } if *tab == mock_id
-                        )
-                    });
-                    if !desktop_woke_event || !mock_woke_event {
+                    if !Self::has_discarded_event(&desktop_events, desktop_id, false)
+                        || !Self::has_discarded_event(&mock_events, mock_id, false)
+                    {
                         return Err(format!(
                             "loadUrl on sleeping tab missing DiscardedChanged(false): desktop={desktop_events:?}, mock={mock_events:?}"
                         ));
@@ -2032,45 +2116,20 @@ impl LifecycleHarness {
                     return self.check_invariants();
                 }
                 let slot = tab_pick % self.tabs.len();
-                let (desktop_id, mock_id, key, liveness) = {
+                let (desktop_id, mock_id, key) = {
                     let tab = &self.tabs[slot];
-                    (tab.desktop_id, tab.mock_id, tab.key.clone(), tab.liveness)
+                    (tab.desktop_id, tab.mock_id, tab.key.clone())
                 };
                 let calls_before = self.host.state.lock().calls.len();
                 let desktop_res = self.desktop.tab_command(desktop_id, tab_cmd.clone());
                 let mock_res = self.mock.tab_command(mock_id, tab_cmd);
-                if liveness.is_closed() {
-                    if !matches!(desktop_res, Err(EngineError::UnknownTab(id)) if id == desktop_id)
-                    {
-                        return Err(format!(
-                            "feature state on closed desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                        return Err(format!(
-                            "feature state on closed mock tab returned {mock_res:?}"
-                        ));
-                    }
-                    return self.check_invariants();
-                }
-                if liveness.is_opening() {
-                    if !matches!(desktop_res, Err(EngineError::Failed(_))) {
-                        return Err(format!(
-                            "feature state on opening desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if liveness.is_close_requested() {
-                        if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                            return Err(format!(
-                                "feature state on closing-while-opening mock tab returned {mock_res:?}"
-                            ));
-                        }
-                    } else if !matches!(mock_res, Err(EngineError::Failed(_))) {
-                        return Err(format!(
-                            "feature state on opening mock tab returned {mock_res:?}"
-                        ));
-                    }
-                    return self.check_invariants();
+                if self.check_inactive_tab_command(
+                    "feature state",
+                    slot,
+                    &desktop_res,
+                    &mock_res,
+                )? {
+                    return Ok(());
                 }
                 desktop_res.map_err(|err| format!("desktop apply feature state failed: {err}"))?;
                 mock_res.map_err(|err| format!("mock apply feature state failed: {err}"))?;
@@ -2118,13 +2177,7 @@ impl LifecycleHarness {
                     }
                 }
 
-                if !tab.commit_phase.has_committed() {
-                    tab.pre_commit_feature_snapshot = Some(tab.feature_state.clone());
-                } else {
-                    tab.commit_phase = CommitPhase::Committed {
-                        feature_mutated_after_commit: true,
-                    };
-                }
+                self.mark_feature_mutated(slot);
             }
             LifecycleOp::SetZoom { tab_pick, raw_zoom } => {
                 let factor = clamp_zoom(raw_zoom);
@@ -2133,42 +2186,16 @@ impl LifecycleHarness {
                     return self.check_invariants();
                 }
                 let slot = tab_pick % self.tabs.len();
-                let (desktop_id, mock_id, key, liveness) = {
+                let (desktop_id, mock_id, key) = {
                     let tab = &self.tabs[slot];
-                    (tab.desktop_id, tab.mock_id, tab.key.clone(), tab.liveness)
+                    (tab.desktop_id, tab.mock_id, tab.key.clone())
                 };
                 let cmd = TabCommand::SetZoom { factor };
                 let calls_before = self.host.state.lock().calls.len();
                 let desktop_res = self.desktop.tab_command(desktop_id, cmd.clone());
                 let mock_res = self.mock.tab_command(mock_id, cmd);
-                if liveness.is_closed() {
-                    if !matches!(desktop_res, Err(EngineError::UnknownTab(id)) if id == desktop_id)
-                    {
-                        return Err(format!(
-                            "setZoom on closed desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                        return Err(format!("setZoom on closed mock tab returned {mock_res:?}"));
-                    }
-                    return self.check_invariants();
-                }
-                if liveness.is_opening() {
-                    if !matches!(desktop_res, Err(EngineError::Failed(_))) {
-                        return Err(format!(
-                            "setZoom on opening desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if liveness.is_close_requested() {
-                        if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                            return Err(format!(
-                                "setZoom on closing-while-opening mock tab returned {mock_res:?}"
-                            ));
-                        }
-                    } else if !matches!(mock_res, Err(EngineError::Failed(_))) {
-                        return Err(format!("setZoom on opening mock tab returned {mock_res:?}"));
-                    }
-                    return self.check_invariants();
+                if self.check_inactive_tab_command("setZoom", slot, &desktop_res, &mock_res)? {
+                    return Ok(());
                 }
                 desktop_res.map_err(|err| format!("desktop setZoom failed: {err}"))?;
                 mock_res.map_err(|err| format!("mock setZoom failed: {err}"))?;
@@ -2221,15 +2248,8 @@ impl LifecycleHarness {
                         "desktop did not emit ZoomChanged({observed_zoom}) for tab slot {slot}: {desktop_events:?}"
                     ));
                 }
-                let tab = &mut self.tabs[slot];
-                tab.feature_state.zoom_factor = observed_zoom;
-                if !tab.commit_phase.has_committed() {
-                    tab.pre_commit_feature_snapshot = Some(tab.feature_state.clone());
-                } else {
-                    tab.commit_phase = CommitPhase::Committed {
-                        feature_mutated_after_commit: true,
-                    };
-                }
+                self.tabs[slot].feature_state.zoom_factor = observed_zoom;
+                self.mark_feature_mutated(slot);
             }
             LifecycleOp::SetMuted { tab_pick, muted } => {
                 self.record_op(DesktopTabOp::SetMuted { muted })?;
@@ -2237,44 +2257,16 @@ impl LifecycleHarness {
                     return self.check_invariants();
                 }
                 let slot = tab_pick % self.tabs.len();
-                let (desktop_id, mock_id, key, liveness) = {
+                let (desktop_id, mock_id, key) = {
                     let tab = &self.tabs[slot];
-                    (tab.desktop_id, tab.mock_id, tab.key.clone(), tab.liveness)
+                    (tab.desktop_id, tab.mock_id, tab.key.clone())
                 };
                 let cmd = TabCommand::SetMuted { muted };
                 let calls_before = self.host.state.lock().calls.len();
                 let desktop_res = self.desktop.tab_command(desktop_id, cmd.clone());
                 let mock_res = self.mock.tab_command(mock_id, cmd);
-                if liveness.is_closed() {
-                    if !matches!(desktop_res, Err(EngineError::UnknownTab(id)) if id == desktop_id)
-                    {
-                        return Err(format!(
-                            "setMuted on closed desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                        return Err(format!("setMuted on closed mock tab returned {mock_res:?}"));
-                    }
-                    return self.check_invariants();
-                }
-                if liveness.is_opening() {
-                    if !matches!(desktop_res, Err(EngineError::Failed(_))) {
-                        return Err(format!(
-                            "setMuted on opening desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if liveness.is_close_requested() {
-                        if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                            return Err(format!(
-                                "setMuted on closing-while-opening mock tab returned {mock_res:?}"
-                            ));
-                        }
-                    } else if !matches!(mock_res, Err(EngineError::Failed(_))) {
-                        return Err(format!(
-                            "setMuted on opening mock tab returned {mock_res:?}"
-                        ));
-                    }
-                    return self.check_invariants();
+                if self.check_inactive_tab_command("setMuted", slot, &desktop_res, &mock_res)? {
+                    return Ok(());
                 }
                 desktop_res.map_err(|err| format!("desktop setMuted failed: {err}"))?;
                 mock_res.map_err(|err| format!("mock setMuted failed: {err}"))?;
@@ -2327,15 +2319,8 @@ impl LifecycleHarness {
                         "desktop did not emit AudioChanged(muted={observed_muted}) for tab slot {slot}: {desktop_events:?}"
                     ));
                 }
-                let tab = &mut self.tabs[slot];
-                tab.feature_state.muted = observed_muted;
-                if !tab.commit_phase.has_committed() {
-                    tab.pre_commit_feature_snapshot = Some(tab.feature_state.clone());
-                } else {
-                    tab.commit_phase = CommitPhase::Committed {
-                        feature_mutated_after_commit: true,
-                    };
-                }
+                self.tabs[slot].feature_state.muted = observed_muted;
+                self.mark_feature_mutated(slot);
             }
             LifecycleOp::SleepTab {
                 tab_pick,
@@ -2565,27 +2550,9 @@ impl LifecycleHarness {
                     self.desktop.deliver("tab", &ready.to_string());
                     let desktop_events = self.take_desktop_events();
                     let mock_events = self.take_mock_events();
-                    let desktop_woke_event = desktop_events.iter().any(|ev| {
-                        matches!(
-                            ev,
-                            EngineEvent::DiscardedChanged {
-                                tab,
-                                discarded: false,
-                                ..
-                            } if *tab == desktop_id
-                        )
-                    });
-                    let mock_woke_event = mock_events.iter().any(|ev| {
-                        matches!(
-                            ev,
-                            EngineEvent::DiscardedChanged {
-                                tab,
-                                discarded: false,
-                                ..
-                            } if *tab == mock_id
-                        )
-                    });
-                    if !desktop_woke_event || !mock_woke_event {
+                    if !Self::has_discarded_event(&desktop_events, desktop_id, false)
+                        || !Self::has_discarded_event(&mock_events, mock_id, false)
+                    {
                         return Err(format!(
                             "wake_if_sleeping missing DiscardedChanged(false): desktop={desktop_events:?}, mock={mock_events:?}"
                         ));
@@ -2641,33 +2608,19 @@ impl LifecycleHarness {
 
                     let desktop_events = self.take_desktop_events();
                     let mock_events = self.take_mock_events();
-                    if !was_shown {
-                        let saw_desktop_activated = desktop_events.iter().any(|ev| {
-                            matches!(
-                                ev,
-                                EngineEvent::TabActivated { window: w, tab }
-                                    if *w == desktop_win && *tab == desktop_id
-                            )
-                        });
-                        if !saw_desktop_activated {
-                            return Err(format!(
-                                "desktop ActivateTab after wake did not emit TabActivated for slot {slot} in window {window:?}: {desktop_events:?}"
-                            ));
-                        }
+                    if !was_shown
+                        && !Self::has_activated_event(&desktop_events, desktop_win, desktop_id)
+                    {
+                        return Err(format!(
+                            "desktop ActivateTab after wake did not emit TabActivated for slot {slot} in window {window:?}: {desktop_events:?}"
+                        ));
                     }
-                    if !mock_was_active {
-                        let saw_mock_activated = mock_events.iter().any(|ev| {
-                            matches!(
-                                ev,
-                                EngineEvent::TabActivated { window: w, tab }
-                                    if *w == mock_win && *tab == mock_id
-                            )
-                        });
-                        if !saw_mock_activated {
-                            return Err(format!(
-                                "mock ActivateTab after wake did not emit TabActivated for slot {slot} in window {window:?}: {mock_events:?}"
-                            ));
-                        }
+                    if !mock_was_active
+                        && !Self::has_activated_event(&mock_events, mock_win, mock_id)
+                    {
+                        return Err(format!(
+                            "mock ActivateTab after wake did not emit TabActivated for slot {slot} in window {window:?}: {mock_events:?}"
+                        ));
                     }
                     if self.mock.active_tab(mock_win) != Some(mock_id) {
                         return Err(format!(
@@ -2818,42 +2771,16 @@ impl LifecycleHarness {
                     return self.check_invariants();
                 }
                 let slot = tab_pick % self.tabs.len();
-                let (desktop_id, mock_id, liveness, current_window) = {
+                let (desktop_id, mock_id, current_window) = {
                     let tab = &self.tabs[slot];
-                    (tab.desktop_id, tab.mock_id, tab.liveness, tab.window)
+                    (tab.desktop_id, tab.mock_id, tab.window)
                 };
                 let target_desktop_win = self.desktop_windows[target_window.index()];
                 let target_mock_win = self.mock_windows[target_window.index()];
                 let desktop_res = self.desktop.adopt_tab(target_desktop_win, desktop_id);
                 let mock_res = self.mock.adopt_tab(target_mock_win, mock_id);
-                if liveness.is_closed() {
-                    if !matches!(desktop_res, Err(EngineError::UnknownTab(id)) if id == desktop_id)
-                    {
-                        return Err(format!(
-                            "move on closed desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                        return Err(format!("move on closed mock tab returned {mock_res:?}"));
-                    }
-                    return self.check_invariants();
-                }
-                if liveness.is_opening() {
-                    if !matches!(desktop_res, Err(EngineError::Failed(_))) {
-                        return Err(format!(
-                            "move on opening desktop tab returned {desktop_res:?}"
-                        ));
-                    }
-                    if liveness.is_close_requested() {
-                        if !matches!(mock_res, Err(EngineError::UnknownTab(id)) if id == mock_id) {
-                            return Err(format!(
-                                "move on closing-while-opening mock tab returned {mock_res:?}"
-                            ));
-                        }
-                    } else if !matches!(mock_res, Err(EngineError::Failed(_))) {
-                        return Err(format!("move on opening mock tab returned {mock_res:?}"));
-                    }
-                    return self.check_invariants();
+                if self.check_inactive_tab_command("move", slot, &desktop_res, &mock_res)? {
+                    return Ok(());
                 }
                 let desktop_adopted =
                     desktop_res.map_err(|err| format!("desktop move adopt_tab failed: {err}"))?;
@@ -4325,14 +4252,7 @@ proptest! {
         };
 
         for clear_idx in 0..interleaved_clears {
-            let (calls_before, skipped_before, executed_before) = {
-                let state = harness.host.state.lock();
-                (
-                    state.calls.len(),
-                    state.skipped_clears.len(),
-                    state.executed_clears.len(),
-                )
-            };
+            let before = harness.clear_counts();
             let clear_target = if profile_wide_clear {
                 None
             } else {
@@ -4345,14 +4265,7 @@ proptest! {
             });
             prop_assert!(outcome.is_ok(), "interleaved clear #{clear_idx} failed: {:?}", outcome.err());
 
-            let (new_calls, new_skipped, new_executed) = {
-                let state = harness.host.state.lock();
-                (
-                    state.calls[calls_before..].to_vec(),
-                    state.skipped_clears[skipped_before..].to_vec(),
-                    state.executed_clears[executed_before..].to_vec(),
-                )
-            };
+            let (new_calls, new_skipped, new_executed) = harness.clear_delta(before);
             if profile_wide_clear {
                 let sent_profile_wide = new_calls.iter().any(|(verb, args, _)| {
                     verb == "profile.op"
@@ -4671,57 +4584,31 @@ proptest! {
             prop_assert_eq!(host_tab.window, target_window.native_u64());
         }
         prop_assert_eq!(harness.mock.active_tab(mock_target_win), Some(mock_id));
-        let desktop_woke_event = harness.last_desktop_events.iter().any(|ev| {
-            matches!(
-                ev,
-                EngineEvent::DiscardedChanged {
-                    tab,
-                    discarded: false,
-                    ..
-                } if *tab == desktop_id
-            )
-        });
         prop_assert!(
-            desktop_woke_event,
+            LifecycleHarness::has_discarded_event(&harness.last_desktop_events, desktop_id, false),
             "expected desktop DiscardedChanged(false), events={:?}",
             harness.last_desktop_events
         );
-        let desktop_activated_event = harness.last_desktop_events.iter().any(|ev| {
-            matches!(
-                ev,
-                EngineEvent::TabActivated { window, tab }
-                    if *window == desktop_target_win && *tab == desktop_id
-            )
-        });
         prop_assert!(
-            desktop_activated_event,
+            LifecycleHarness::has_activated_event(
+                &harness.last_desktop_events,
+                desktop_target_win,
+                desktop_id
+            ),
             "expected desktop TabActivated in target window, events={:?}",
             harness.last_desktop_events
         );
-        let mock_woke_event = harness.last_mock_events.iter().any(|ev| {
-            matches!(
-                ev,
-                EngineEvent::DiscardedChanged {
-                    tab,
-                    discarded: false,
-                    ..
-                } if *tab == mock_id
-            )
-        });
         prop_assert!(
-            mock_woke_event,
+            LifecycleHarness::has_discarded_event(&harness.last_mock_events, mock_id, false),
             "expected mock DiscardedChanged(false), events={:?}",
             harness.last_mock_events
         );
-        let mock_activated_event = harness.last_mock_events.iter().any(|ev| {
-            matches!(
-                ev,
-                EngineEvent::TabActivated { window, tab }
-                    if *window == mock_target_win && *tab == mock_id
-            )
-        });
         prop_assert!(
-            mock_activated_event,
+            LifecycleHarness::has_activated_event(
+                &harness.last_mock_events,
+                mock_target_win,
+                mock_id
+            ),
             "expected mock TabActivated in target window, events={:?}",
             harness.last_mock_events
         );
@@ -4773,13 +4660,13 @@ proptest! {
 fn negative_sanity_partition_isolation_violation_trips_invariant() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: true,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            true,
+            true,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("initial container blank tab is valid");
 
     let key = harness.tabs[0].key.clone();
@@ -4805,13 +4692,13 @@ fn negative_sanity_partition_isolation_violation_trips_invariant() {
 fn negative_sanity_clear_during_delete_trips_invariant() {
     let mut profile_wide_harness = LifecycleHarness::new();
     profile_wide_harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Banking),
-            blank: false,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Banking),
+            false,
+            true,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create container tab");
     profile_wide_harness
         .apply(LifecycleOp::BeginDeletePartition {
@@ -4837,22 +4724,22 @@ fn negative_sanity_clear_during_delete_trips_invariant() {
 fn named_clear_on_obliterating_container_routes_only_to_target_with_filters() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: true,
-            foreground: false,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            true,
+            false,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create work tab");
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Personal),
-            blank: false,
-            foreground: true,
-            window: WindowSlot::Secondary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Personal),
+            false,
+            true,
+            WindowSlot::Secondary,
+            false,
+        )
         .expect("create personal tab");
     harness
         .apply(LifecycleOp::BeginDeletePartition {
@@ -4860,10 +4747,7 @@ fn named_clear_on_obliterating_container_routes_only_to_target_with_filters() {
         })
         .expect("begin deleting work");
 
-    let (skipped_before, executed_before) = {
-        let state = harness.host.state.lock();
-        (state.skipped_clears.len(), state.executed_clears.len())
-    };
+    let before = harness.clear_counts();
     let kinds = vec![BrowsingDataKind::SiteData, BrowsingDataKind::Cache];
     let origin = Some("https://alpha.test".to_owned());
     harness
@@ -4874,14 +4758,13 @@ fn named_clear_on_obliterating_container_routes_only_to_target_with_filters() {
         })
         .expect("named clear on work should route through container_clear");
 
-    let state = harness.host.state.lock();
+    let (_, new_skipped, new_executed) = harness.clear_delta(before);
     assert!(
-        state.skipped_clears[skipped_before..].is_empty(),
-        "named clear on Linux must not report a skip: {:?}",
-        &state.skipped_clears[skipped_before..]
+        new_skipped.is_empty(),
+        "named clear on Linux must not report a skip: {new_skipped:?}"
     );
     assert_eq!(
-        state.executed_clears[executed_before..],
+        new_executed,
         [RecordedClear {
             op: "container_clear".to_owned(),
             profile: String::new(),
@@ -4896,13 +4779,13 @@ fn named_clear_on_obliterating_container_routes_only_to_target_with_filters() {
 fn named_clear_rejects_unsupported_kinds_without_recording_execution() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: true,
-            foreground: false,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            true,
+            false,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create work tab");
 
     for unsupported in [
@@ -4910,14 +4793,7 @@ fn named_clear_rejects_unsupported_kinds_without_recording_execution() {
         vec![BrowsingDataKind::Downloads],
         vec![BrowsingDataKind::SiteData, BrowsingDataKind::History],
     ] {
-        let (calls_before, skipped_before, executed_before) = {
-            let state = harness.host.state.lock();
-            (
-                state.calls.len(),
-                state.skipped_clears.len(),
-                state.executed_clears.len(),
-            )
-        };
+        let before = harness.clear_counts();
         let outcome = block_on(harness.desktop.clear_container(
             harness.desktop_profile,
             ContainerSlot::Work.as_id(),
@@ -4930,9 +4806,9 @@ fn named_clear_rejects_unsupported_kinds_without_recording_execution() {
             "named clear unexpectedly succeeded for unsupported kinds {unsupported:?}"
         );
         let expected_types = serde_json::to_value(&unsupported).unwrap();
-        let state = harness.host.state.lock();
+        let (new_calls, new_skipped, new_executed) = harness.clear_delta(before);
         assert!(
-            state.calls[calls_before..].iter().any(|(verb, args, _)| {
+            new_calls.iter().any(|(verb, args, _)| {
                 verb == "profile.op"
                     && args.get("op").and_then(Value::as_str) == Some("container_clear")
                     && args.get("profile").and_then(Value::as_str) == Some("")
@@ -4940,18 +4816,15 @@ fn named_clear_rejects_unsupported_kinds_without_recording_execution() {
                         == Some(ContainerSlot::Work.as_id())
                     && args.get("types") == Some(&expected_types)
             }),
-            "expected container_clear wire call for {unsupported:?}: {:?}",
-            &state.calls[calls_before..]
+            "expected container_clear wire call for {unsupported:?}: {new_calls:?}"
         );
         assert!(
-            state.skipped_clears[skipped_before..].is_empty(),
-            "unsupported named clear recorded skips: {:?}",
-            &state.skipped_clears[skipped_before..]
+            new_skipped.is_empty(),
+            "unsupported named clear recorded skips: {new_skipped:?}"
         );
         assert!(
-            state.executed_clears[executed_before..].is_empty(),
-            "unsupported named clear recorded execution for {unsupported:?}: {:?}",
-            &state.executed_clears[executed_before..]
+            new_executed.is_empty(),
+            "unsupported named clear recorded execution for {unsupported:?}: {new_executed:?}"
         );
     }
 }
@@ -4960,22 +4833,22 @@ fn named_clear_rejects_unsupported_kinds_without_recording_execution() {
 fn profile_wide_history_and_downloads_clears_skip_container_sweep() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: true,
-            foreground: false,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            true,
+            false,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create work tab");
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Personal),
-            blank: false,
-            foreground: true,
-            window: WindowSlot::Secondary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Personal),
+            false,
+            true,
+            WindowSlot::Secondary,
+            false,
+        )
         .expect("create personal tab");
     harness
         .apply(LifecycleOp::BeginDeletePartition {
@@ -4988,14 +4861,7 @@ fn profile_wide_history_and_downloads_clears_skip_container_sweep() {
         vec![BrowsingDataKind::Downloads],
         vec![BrowsingDataKind::History, BrowsingDataKind::Downloads],
     ] {
-        let (calls_before, skipped_before, executed_before) = {
-            let state = harness.host.state.lock();
-            (
-                state.calls.len(),
-                state.skipped_clears.len(),
-                state.executed_clears.len(),
-            )
-        };
+        let before = harness.clear_counts();
         harness
             .apply(LifecycleOp::ClearPartitionData {
                 container: None,
@@ -5004,25 +4870,22 @@ fn profile_wide_history_and_downloads_clears_skip_container_sweep() {
             })
             .expect("non-container profile-wide clear succeeds");
         let expected_types = serde_json::to_value(&non_container_kinds).unwrap();
-        let state = harness.host.state.lock();
-        assert!(state.calls[calls_before..].iter().any(|(verb, args, _)| {
+        let (new_calls, new_skipped, new_executed) = harness.clear_delta(before);
+        assert!(new_calls.iter().any(|(verb, args, _)| {
             verb == "profile.op"
                 && args.get("op").and_then(Value::as_str) == Some("clearBrowsingData")
                 && args.get("profile").and_then(Value::as_str) == Some("")
                 && args.get("types") == Some(&expected_types)
         }));
-        assert!(state.skipped_clears[skipped_before..].is_empty());
-        assert!(state.executed_clears[executed_before..].is_empty());
+        assert!(new_skipped.is_empty());
+        assert!(new_executed.is_empty());
     }
 
     for container_kinds in [
         vec![BrowsingDataKind::SiteData],
         vec![BrowsingDataKind::Cache],
     ] {
-        let (skipped_before, executed_before) = {
-            let state = harness.host.state.lock();
-            (state.skipped_clears.len(), state.executed_clears.len())
-        };
+        let before = harness.clear_counts();
         harness
             .apply(LifecycleOp::ClearPartitionData {
                 container: None,
@@ -5030,13 +4893,13 @@ fn profile_wide_history_and_downloads_clears_skip_container_sweep() {
                 origin: None,
             })
             .expect("container-touching profile-wide clear succeeds");
-        let state = harness.host.state.lock();
+        let (_, new_skipped, new_executed) = harness.clear_delta(before);
         assert_eq!(
-            state.skipped_clears[skipped_before..],
+            new_skipped,
             [(String::new(), ContainerSlot::Work.as_id().to_owned())]
         );
         assert_eq!(
-            state.executed_clears[executed_before..],
+            new_executed,
             [RecordedClear {
                 op: "clearBrowsingData".to_owned(),
                 profile: String::new(),
@@ -5084,14 +4947,7 @@ fn clear_requests_carry_non_default_profile_and_isolate_from_default_profile() {
 
     let named_kinds = vec![BrowsingDataKind::SiteData, BrowsingDataKind::Cache];
     let origin = Some("https://alpha.test".to_owned());
-    let (calls_before, skipped_before, executed_before) = {
-        let state = harness.host.state.lock();
-        (
-            state.calls.len(),
-            state.skipped_clears.len(),
-            state.executed_clears.len(),
-        )
-    };
+    let before = harness.clear_counts();
     block_on(harness.desktop.clear_container(
         secondary_profile,
         ContainerSlot::Work.as_id(),
@@ -5102,8 +4958,8 @@ fn clear_requests_carry_non_default_profile_and_isolate_from_default_profile() {
     .expect("named clear on non-default profile");
     {
         let expected_types = serde_json::to_value(&named_kinds).unwrap();
-        let state = harness.host.state.lock();
-        assert!(state.calls[calls_before..].iter().any(|(verb, args, _)| {
+        let (new_calls, new_skipped, new_executed) = harness.clear_delta(before);
+        assert!(new_calls.iter().any(|(verb, args, _)| {
             verb == "profile.op"
                 && args.get("op").and_then(Value::as_str) == Some("container_clear")
                 && args.get("profile").and_then(Value::as_str)
@@ -5113,9 +4969,9 @@ fn clear_requests_carry_non_default_profile_and_isolate_from_default_profile() {
                 && args.get("types") == Some(&expected_types)
                 && args.get("origin").and_then(Value::as_str) == origin.as_deref()
         }));
-        assert!(state.skipped_clears[skipped_before..].is_empty());
+        assert!(new_skipped.is_empty());
         assert_eq!(
-            state.executed_clears[executed_before..],
+            new_executed,
             [RecordedClear {
                 op: "container_clear".to_owned(),
                 profile: expected_wire_profile.clone(),
@@ -5127,14 +4983,7 @@ fn clear_requests_carry_non_default_profile_and_isolate_from_default_profile() {
     }
 
     let sweep_kinds = vec![BrowsingDataKind::SiteData];
-    let (calls_before, skipped_before, executed_before) = {
-        let state = harness.host.state.lock();
-        (
-            state.calls.len(),
-            state.skipped_clears.len(),
-            state.executed_clears.len(),
-        )
-    };
+    let before = harness.clear_counts();
     block_on(
         harness
             .desktop
@@ -5143,8 +4992,8 @@ fn clear_requests_carry_non_default_profile_and_isolate_from_default_profile() {
     .expect("profile-wide clear on non-default profile");
     {
         let expected_types = serde_json::to_value(&sweep_kinds).unwrap();
-        let state = harness.host.state.lock();
-        assert!(state.calls[calls_before..].iter().any(|(verb, args, _)| {
+        let (new_calls, new_skipped, new_executed) = harness.clear_delta(before);
+        assert!(new_calls.iter().any(|(verb, args, _)| {
             verb == "profile.op"
                 && args.get("op").and_then(Value::as_str) == Some("clearBrowsingData")
                 && args.get("profile").and_then(Value::as_str)
@@ -5152,14 +5001,14 @@ fn clear_requests_carry_non_default_profile_and_isolate_from_default_profile() {
                 && args.get("types") == Some(&expected_types)
         }));
         assert_eq!(
-            state.skipped_clears[skipped_before..],
+            new_skipped,
             [(
                 expected_wire_profile.clone(),
                 ContainerSlot::Work.as_id().to_owned()
             )]
         );
         assert_eq!(
-            state.executed_clears[executed_before..],
+            new_executed,
             [RecordedClear {
                 op: "clearBrowsingData".to_owned(),
                 profile: expected_wire_profile.clone(),
@@ -5213,13 +5062,13 @@ fn dropping_engine_with_pending_deferred_create_releases_host() {
 fn container_delete_supports_early_completion_while_opening_and_post_close_control() {
     let mut control = LifecycleHarness::new();
     control
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: false,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: true,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            false,
+            true,
+            WindowSlot::Primary,
+            true,
+        )
         .expect("control deferred work create");
     control
         .apply(LifecycleOp::BeginDeletePartition {
@@ -5241,13 +5090,13 @@ fn container_delete_supports_early_completion_while_opening_and_post_close_contr
 
     let mut early = LifecycleHarness::new();
     early
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: false,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: true,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            false,
+            true,
+            WindowSlot::Primary,
+            true,
+        )
         .expect("early deferred work create");
     early
         .apply(LifecycleOp::BeginDeletePartition {
@@ -5321,13 +5170,13 @@ fn container_delete_supports_early_completion_while_opening_and_post_close_contr
 fn negative_sanity_opening_tab_partition_leak_trips_invariant() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: true,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: true,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            true,
+            true,
+            WindowSlot::Primary,
+            true,
+        )
         .expect("deferred work create");
 
     let key = harness.tabs[0].key.clone();
@@ -5353,13 +5202,13 @@ fn negative_sanity_opening_tab_partition_leak_trips_invariant() {
 fn sleep_if_unused_accepts_large_duration_and_rejects_invalid_durations() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: false,
-            foreground: false,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            false,
+            false,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create hidden tab");
 
     let desktop_id = harness.tabs[0].desktop_id;
@@ -5379,18 +5228,15 @@ fn sleep_if_unused_accepts_large_duration_and_rejects_invalid_durations() {
         harness.desktop.sleep_if_unused(desktop_id, large_seconds),
         Ok(Vec::new())
     );
-    let forwarded =
-        harness.host.state.lock().calls[calls_before..]
-            .iter()
-            .any(|(verb, args, _)| {
-                verb == "tab.op"
-                    && args.get("key").and_then(Value::as_str) == Some(key.as_str())
-                    && args.get("op").and_then(Value::as_str) == Some("sleepIfUnused")
-                    && args
-                        .get("seconds")
-                        .and_then(Value::as_f64)
-                        .is_some_and(|v| (v - large_seconds).abs() <= 1e-9)
-            });
+    let forwarded = harness.host_has_call(calls_before, |verb, args, _| {
+        verb == "tab.op"
+            && args.get("key").and_then(Value::as_str) == Some(key.as_str())
+            && args.get("op").and_then(Value::as_str) == Some("sleepIfUnused")
+            && args
+                .get("seconds")
+                .and_then(Value::as_f64)
+                .is_some_and(|v| (v - large_seconds).abs() <= 1e-9)
+    });
     assert!(
         forwarded,
         "sleep_if_unused did not forward unclamped duration {large_seconds}"
@@ -5401,13 +5247,13 @@ fn sleep_if_unused_accepts_large_duration_and_rejects_invalid_durations() {
 fn negative_sanity_live_tab_referencing_deleted_partition_trips_invariant() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Personal),
-            blank: false,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Personal),
+            false,
+            true,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create container tab");
 
     harness.partitions.insert(
@@ -5428,13 +5274,13 @@ fn negative_sanity_live_tab_referencing_deleted_partition_trips_invariant() {
 fn negative_sanity_dropped_pre_commit_feature_state_trips_invariant() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: true,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            true,
+            true,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create blank container tab");
     harness
         .apply(LifecycleOp::ApplyFeatureState {
@@ -5478,13 +5324,13 @@ fn negative_sanity_dropped_pre_commit_feature_state_trips_invariant() {
 fn negative_sanity_unapplied_feature_state_before_commit_trips_invariant() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Work),
-            blank: true,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Work),
+            true,
+            true,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create blank container tab");
     harness
         .apply(LifecycleOp::ApplyFeatureState {
@@ -5518,22 +5364,22 @@ fn negative_sanity_unapplied_feature_state_before_commit_trips_invariant() {
 fn negative_sanity_dropped_background_sleep_on_move_trips_invariant() {
     let mut harness = LifecycleHarness::new();
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Scratch),
-            blank: false,
-            foreground: true,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Scratch),
+            false,
+            true,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create foreground tab");
     harness
-        .apply(LifecycleOp::CreateTab {
-            container: Some(ContainerSlot::Scratch),
-            blank: false,
-            foreground: false,
-            window: WindowSlot::Primary,
-            defer_create: false,
-        })
+        .create_tab(
+            Some(ContainerSlot::Scratch),
+            false,
+            false,
+            WindowSlot::Primary,
+            false,
+        )
         .expect("create background tab");
     harness
         .apply(LifecycleOp::SleepTab {

@@ -98,12 +98,7 @@ impl Shared {
     }
 
     fn pump(&self) {
-        for _ in 0..16 {
-            self.app.poll_parked();
-            if self.app.pump().rounds == 0 && self.app.poll_parked() == 0 {
-                break;
-            }
-        }
+        crate::common::pump_parked(&self.app);
     }
 
     fn act(&self, action: Action) -> Outcome {

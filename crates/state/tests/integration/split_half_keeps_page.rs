@@ -9,8 +9,7 @@ const AWAY: &str = "https://away.test/";
 const OTHER: &str = "https://other.test/";
 
 fn goes_to(w: &mut World, tab: &TabId, url: &str) {
-    w.act(Action::ActivateTab { tab: tab.clone() });
-    w.report_url(tab, url);
+    w.go_to_active(tab, url);
 }
 
 fn rows_of(w: &World, window: &WindowId, key: &str) -> Vec<TabId> {

@@ -214,6 +214,95 @@ pub(crate) fn pump(app: &AppCoordinator) {
     }
 }
 
+pub(crate) fn pump_parked(app: &AppCoordinator) {
+    for _ in 0..16 {
+        app.poll_parked();
+        if app.pump().rounds == 0 && app.poll_parked() == 0 {
+            break;
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(crate) struct ControlRig {
+    pub(crate) app: Arc<AppCoordinator>,
+    pub(crate) engine: Arc<MockBrowserEngine>,
+    pub(crate) _dir: tempfile::TempDir,
+    pub(crate) _server: app::ipc::socket::ControlServer,
+    pub(crate) writer: std::os::unix::net::UnixStream,
+    pub(crate) lines: std::sync::mpsc::Receiver<Option<serde_json::Value>>,
+    pub(crate) next_id: u64,
+    pub(crate) _scope: app::control_scope::Entered,
+}
+
+#[cfg(unix)]
+pub(crate) fn start_control_rig(
+    launch: &str,
+    background: bool,
+    read_timeout: Duration,
+    setup: impl FnOnce(&Arc<MockBrowserEngine>),
+) -> ControlRig {
+    use std::io::BufRead;
+
+    let scope = app::control_scope::ControlScope::isolated();
+    let dir = tempfile::tempdir().expect("dir");
+    let engine = Arc::new(MockBrowserEngine::started());
+    let shared: Arc<dyn BrowserEngine> = engine.clone();
+    let store = Arc::new(fresh_store(launch));
+    let config = CoordinatorConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        background,
+        ..CoordinatorConfig::default()
+    };
+    let app = AppCoordinator::new(store, shared, config);
+    app.set_waker(|| {});
+    app.start();
+    app.pump();
+    app.set_control_policy(app::control_peer::Policy {
+        same_user_is_enough: true,
+        ..app::control_peer::Policy::default()
+    });
+    app.dispatch_action(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("cliControl", true),
+        from_sync: false,
+    })
+    .expect("settings");
+    for _ in 0..8 {
+        app.pump();
+    }
+    setup(&engine);
+    let path = dir.path().join("ArdiaControl.sock");
+    let server = app::ipc::socket::ControlServer::start(path.clone(), &app).expect("server");
+    let stream = std::os::unix::net::UnixStream::connect(&path).expect("connect");
+    stream
+        .set_read_timeout(Some(read_timeout))
+        .expect("timeout");
+    let writer = stream.try_clone().expect("clone");
+    let (send, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(stream);
+        loop {
+            let mut line = String::new();
+            let read = reader.read_line(&mut line).unwrap_or(0);
+            let parsed = (read > 0).then(|| serde_json::from_str(&line).expect("json"));
+            let ended = parsed.is_none();
+            if send.send(parsed).is_err() || ended {
+                return;
+            }
+        }
+    });
+    ControlRig {
+        app,
+        engine,
+        _dir: dir,
+        _server: server,
+        writer,
+        lines,
+        next_id: 0,
+        _scope: scope,
+    }
+}
+
 pub(crate) fn wait_until(
     timeout: Duration,
     mut step: impl FnMut(Duration),

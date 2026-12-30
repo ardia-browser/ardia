@@ -1,11 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::common::EmptyTransport as Empty;
 use serde_json::{Value, json};
 use state::sync_engine::apply_batches::{batches_from_rest, rest_with_applying};
 use state::sync_engine::scope::{
-    Adapter, ApplyRecords, ExtractContext, Extraction, Listing, ScopeOptions, ScopeState,
-    SyncRecord, SyncScopeArgs, Transport, TransportError, sync_scope,
+    Adapter, ApplyRecords, ExtractContext, Extraction, ScopeOptions, ScopeState, SyncRecord,
+    SyncScopeArgs, sync_scope,
 };
 use state::sync_engine::{Clock, IndexMap, IndexSet, canonical};
 
@@ -23,20 +24,6 @@ fn now() -> i64 {
 
 fn steady() -> f64 {
     (now() - START) as f64
-}
-
-struct Empty;
-
-impl Transport for Empty {
-    fn write(&self, _scope: &str, _payload: &str) -> Result<String, TransportError> {
-        Ok("zzzzzzzzzzzzzzzzzzzzzzzzzz".into())
-    }
-    fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
-        Ok(Listing::default())
-    }
-    fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
-        Ok(())
-    }
 }
 
 struct Refusing {

@@ -1252,25 +1252,7 @@ fn keeps_the_state_consistent(ops: &[Op]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-fn layout_shape(mut layout: SavedLayout) -> SavedLayout {
-    layout.window = None;
-    layout.profile = None;
-    for tab in &mut layout.tabs {
-        tab.id = None;
-        tab.pin_key = None;
-        tab.profile = None;
-    }
-    for group in &mut layout.groups {
-        group.id = None;
-    }
-    for folder in &mut layout.folders {
-        folder.id = None;
-    }
-    for split in &mut layout.splits {
-        split.id = None;
-    }
-    layout
-}
+use crate::common::layout_shape;
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: std::env::var("ARDIA_STATE_CASES").ok().and_then(|n| n.parse().ok()).unwrap_or(200), max_shrink_iters: 4000, ..ProptestConfig::default() })]

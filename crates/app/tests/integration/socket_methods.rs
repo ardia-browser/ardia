@@ -2260,9 +2260,12 @@ fn wait_pumping(r: &Running, done: impl Fn() -> bool, limit: Duration) -> bool {
     done()
 }
 
-#[test]
-fn off_screen_tabs_close_5_s_after_the_last_devtools_connection_unless_one_comes_back() {
-    let r = running();
+fn offscreen_idle_rig(
+    engine: Option<MockBrowserEngine>,
+    live: Option<Arc<std::sync::atomic::AtomicU64>>,
+) -> (Running, engine::EngineTabId) {
+    let engine = engine.unwrap_or_else(MockBrowserEngine::started);
+    let r = running_on(engine);
     let window = r.main_window();
     r.open(&window, "https://shown.example");
     let hidden = open_background(&r, &window, "https://hidden.example");
@@ -2270,14 +2273,22 @@ fn off_screen_tabs_close_5_s_after_the_last_devtools_connection_unless_one_comes
     r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
         Ok(json!({ "owned": true, "shown": false }))
     });
-    let live = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let status = live.clone();
     r.engine.set_service_handler("ac_cli_control", move |_, _| {
-        Ok(json!({ "state": "on", "connections": status.load(std::sync::atomic::Ordering::SeqCst) }))
+        let count = live
+            .as_ref()
+            .map_or(0, |n| n.load(std::sync::atomic::Ordering::SeqCst));
+        Ok(json!({ "state": "on", "connections": count }))
     });
     let hidden_id = hidden.to_string();
     let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
     assert_eq!(reply["result"]["ok"], true, "{reply}");
+    (r, page)
+}
+
+#[test]
+fn off_screen_tabs_close_5_s_after_the_last_devtools_connection_unless_one_comes_back() {
+    let live = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (r, page) = offscreen_idle_rig(None, Some(live.clone()));
     control_status(&r, 1);
     control_status(&r, 0);
     live.store(1, std::sync::atomic::Ordering::SeqCst);
@@ -2301,20 +2312,7 @@ fn off_screen_tabs_close_5_s_after_the_last_devtools_connection_unless_one_comes
 
 #[test]
 fn off_screen_tabs_still_close_when_the_last_disconnect_was_lost() {
-    let r = running_on(small_queue());
-    let window = r.main_window();
-    r.open(&window, "https://shown.example");
-    let hidden = open_background(&r, &window, "https://hidden.example");
-    let page = r.app.engine_tab(&hidden).expect("a page");
-    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
-        Ok(json!({ "owned": true, "shown": false }))
-    });
-    r.engine.set_service_handler("ac_cli_control", |_, _| {
-        Ok(json!({ "state": "on", "connections": 0 }))
-    });
-    let hidden_id = hidden.to_string();
-    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
-    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let (r, page) = offscreen_idle_rig(Some(small_queue()), None);
     control_status(&r, 1);
     r.engine.emit(service(
         "cliControl",
@@ -2329,21 +2327,7 @@ fn off_screen_tabs_still_close_when_the_last_disconnect_was_lost() {
 
 #[test]
 fn off_screen_tabs_close_when_a_whole_connection_was_lost() {
-    let engine = small_queue();
-    engine.set_service_handler("ac_cli_control", |_, _| {
-        Ok(json!({ "state": "on", "connections": 0 }))
-    });
-    let r = running_on(engine);
-    let window = r.main_window();
-    r.open(&window, "https://shown.example");
-    let hidden = open_background(&r, &window, "https://hidden.example");
-    let page = r.app.engine_tab(&hidden).expect("a page");
-    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
-        Ok(json!({ "owned": true, "shown": false }))
-    });
-    let hidden_id = hidden.to_string();
-    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
-    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let (r, page) = offscreen_idle_rig(Some(small_queue()), None);
     r.engine.emit(service(
         "cliControl",
         json!({ "state": "on", "connections": 1 }),
@@ -2361,23 +2345,8 @@ fn off_screen_tabs_close_when_a_whole_connection_was_lost() {
 
 #[test]
 fn off_screen_tabs_close_after_a_lost_connect_and_the_real_disconnect() {
-    let engine = small_queue();
     let live = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let status = live.clone();
-    engine.set_service_handler("ac_cli_control", move |_, _| {
-        Ok(json!({ "state": "on", "connections": status.load(Ordering::SeqCst) }))
-    });
-    let r = running_on(engine);
-    let window = r.main_window();
-    r.open(&window, "https://shown.example");
-    let hidden = open_background(&r, &window, "https://hidden.example");
-    let page = r.app.engine_tab(&hidden).expect("a page");
-    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
-        Ok(json!({ "owned": true, "shown": false }))
-    });
-    let hidden_id = hidden.to_string();
-    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
-    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let (r, page) = offscreen_idle_rig(Some(small_queue()), Some(live.clone()));
     live.store(1, Ordering::SeqCst);
     r.engine.emit(service(
         "cliControl",
@@ -2405,20 +2374,7 @@ fn off_screen_tabs_close_after_a_lost_connect_and_the_real_disconnect() {
 
 #[test]
 fn a_cleanup_armed_before_a_reconnect_never_cancels_the_one_armed_after_it() {
-    let r = running();
-    let window = r.main_window();
-    r.open(&window, "https://shown.example");
-    let hidden = open_background(&r, &window, "https://hidden.example");
-    let page = r.app.engine_tab(&hidden).expect("a page");
-    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
-        Ok(json!({ "owned": true, "shown": false }))
-    });
-    r.engine.set_service_handler("ac_cli_control", |_, _| {
-        Ok(json!({ "state": "on", "connections": 0 }))
-    });
-    let hidden_id = hidden.to_string();
-    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
-    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let (r, page) = offscreen_idle_rig(None, None);
     control_status(&r, 1);
     control_status(&r, 0);
     r.idle_tick(Duration::from_millis(2_500));
@@ -2449,20 +2405,7 @@ fn queue_control_status(r: &Running, connections: u64) {
 
 #[test]
 fn an_old_timer_firing_before_a_queued_reconnect_is_drained_waits_out_5_s_of_idle() {
-    let r = running();
-    let window = r.main_window();
-    r.open(&window, "https://shown.example");
-    let hidden = open_background(&r, &window, "https://hidden.example");
-    let page = r.app.engine_tab(&hidden).expect("a page");
-    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
-        Ok(json!({ "owned": true, "shown": false }))
-    });
-    r.engine.set_service_handler("ac_cli_control", |_, _| {
-        Ok(json!({ "state": "on", "connections": 0 }))
-    });
-    let hidden_id = hidden.to_string();
-    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
-    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let (r, page) = offscreen_idle_rig(None, None);
     control_status(&r, 1);
     control_status(&r, 0);
     r.idle_tick(Duration::from_millis(3_000));
@@ -2746,13 +2689,23 @@ fn a_refused_request_never_closes_the_hidden_window_another_request_is_moving_in
     assert!(page_open(&r, waiting_page));
 }
 
-#[test]
-fn an_off_screen_tab_whose_close_is_held_back_is_asked_again_until_it_closes() {
-    let r = running();
+fn moved_offscreen_rig(
+    engine: Option<MockBrowserEngine>,
+) -> (Running, engine::EngineTabId, engine::EngineWindowId) {
+    let r = match engine {
+        Some(engine) => running_on(engine),
+        None => running(),
+    };
     r.open(&r.main_window(), "https://shown.example");
     owns_from_shown_slots(&r);
     let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
     let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    (r, page, offscreen)
+}
+
+#[test]
+fn an_off_screen_tab_whose_close_is_held_back_is_asked_again_until_it_closes() {
+    let (r, page, offscreen) = moved_offscreen_rig(None);
     r.engine.hold_closes(page, true);
     r.app.begin_offscreen_cleanup();
     pump(&r.app);
@@ -2776,11 +2729,7 @@ fn an_off_screen_tab_whose_close_is_held_back_is_asked_again_until_it_closes() {
 
 #[test]
 fn a_hidden_window_whose_close_is_held_back_is_asked_again_until_it_closes() {
-    let r = running();
-    r.open(&r.main_window(), "https://shown.example");
-    owns_from_shown_slots(&r);
-    let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
-    let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    let (r, page, offscreen) = moved_offscreen_rig(None);
     r.engine.hold_window_closes(offscreen, true);
     r.app.begin_offscreen_cleanup();
     pump(&r.app);
@@ -3240,11 +3189,7 @@ fn a_devtools_send_that_finishes_after_its_deadline_still_answers_its_result() {
 
 #[test]
 fn a_tab_leaving_another_window_stays_in_its_hidden_window() {
-    let r = running();
-    r.open(&r.main_window(), "https://shown.example");
-    owns_from_shown_slots(&r);
-    let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
-    let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    let (r, page, offscreen) = moved_offscreen_rig(None);
     r.engine.emit(EngineEvent::TabRemoved {
         window: engine::EngineWindowId::from_raw(9_999).expect("an id"),
         tab: page,
@@ -3263,11 +3208,7 @@ fn a_tab_leaving_another_window_stays_in_its_hidden_window() {
 
 #[test]
 fn a_hidden_window_whose_last_tab_closes_on_its_own_closes_while_devtools_stays_connected() {
-    let r = running();
-    r.open(&r.main_window(), "https://shown.example");
-    owns_from_shown_slots(&r);
-    let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
-    let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    let (r, page, offscreen) = moved_offscreen_rig(None);
     assert_eq!(hidden(&r, offscreen), Some(HiddenState::Idle));
     control_status(&r, 1);
     r.engine
@@ -3326,11 +3267,7 @@ fn a_cleanup_that_skips_a_reserved_window_closes_it_when_the_request_ends() {
 fn a_hidden_window_whose_close_event_was_lost_is_settled_from_the_engine_after_an_overflow() {
     let engine = MockBrowserEngine::with_bus(engine::EventBus::with_capacity(32));
     engine.run_with_args(&[]).expect("the mock starts");
-    let r = running_on(engine);
-    r.open(&r.main_window(), "https://shown.example");
-    owns_from_shown_slots(&r);
-    let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
-    let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    let (r, page, offscreen) = moved_offscreen_rig(Some(engine));
     r.engine.hold_window_closes(offscreen, true);
     r.app.begin_offscreen_cleanup();
     pump(&r.app);
@@ -3349,11 +3286,7 @@ fn a_hidden_window_whose_close_event_was_lost_is_settled_from_the_engine_after_a
 
 #[test]
 fn a_quit_pauses_hidden_window_closes_and_a_cancelled_quit_resumes_them() {
-    let r = running();
-    r.open(&r.main_window(), "https://shown.example");
-    owns_from_shown_slots(&r);
-    let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
-    let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    let (r, page, offscreen) = moved_offscreen_rig(None);
     r.engine.hold_closes(page, true);
     r.app.begin_offscreen_cleanup();
     pump(&r.app);
@@ -3382,11 +3315,7 @@ fn a_quit_pauses_hidden_window_closes_and_a_cancelled_quit_resumes_them() {
 
 #[test]
 fn a_quit_begun_and_cancelled_within_one_pump_still_resumes_the_closes() {
-    let r = running();
-    r.open(&r.main_window(), "https://shown.example");
-    owns_from_shown_slots(&r);
-    let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
-    let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    let (r, page, offscreen) = moved_offscreen_rig(None);
     r.engine.hold_closes(page, true);
     r.app.begin_offscreen_cleanup();
     pump(&r.app);
@@ -3409,11 +3338,7 @@ fn a_quit_begun_and_cancelled_within_one_pump_still_resumes_the_closes() {
 fn a_cancelled_quit_lost_in_an_overflow_still_resumes_the_closes() {
     let engine = MockBrowserEngine::with_bus(engine::EventBus::with_capacity(32));
     engine.run_with_args(&[]).expect("the mock starts");
-    let r = running_on(engine);
-    r.open(&r.main_window(), "https://shown.example");
-    owns_from_shown_slots(&r);
-    let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
-    let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    let (r, page, offscreen) = moved_offscreen_rig(Some(engine));
     r.engine.hold_closes(page, true);
     r.app.begin_offscreen_cleanup();
     pump(&r.app);
@@ -3444,11 +3369,7 @@ fn a_cancelled_quit_lost_in_an_overflow_still_resumes_the_closes() {
 
 #[test]
 fn a_tab_whose_removal_was_lost_while_listing_failed_is_settled_once_the_listing_recovers() {
-    let r = running();
-    r.open(&r.main_window(), "https://shown.example");
-    owns_from_shown_slots(&r);
-    let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
-    let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    let (r, page, offscreen) = moved_offscreen_rig(None);
     control_status(&r, 1);
     r.engine.fail_tab_listing(offscreen, true);
     r.engine.remove_tab_losing_its_events(page);

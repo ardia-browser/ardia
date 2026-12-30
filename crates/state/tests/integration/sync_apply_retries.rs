@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::common::EmptyTransport as Empty;
 use serde_json::{Value, json};
 use state::sync_engine::apply_batches::{
     ApplyBatch, Launch, Overrides, batches_from_rest, compact_earlier_applying, failed_targets,
@@ -9,8 +10,8 @@ use state::sync_engine::apply_batches::{
     valid_batches,
 };
 use state::sync_engine::scope::{
-    Adapter, ApplyRecords, CycleResult, ExtractContext, Extraction, Listing, ScopeOptions,
-    ScopeState, SyncRecord, SyncScopeArgs, Transport, TransportError, sync_scope,
+    Adapter, ApplyRecords, CycleResult, ExtractContext, Extraction, ScopeOptions, ScopeState,
+    SyncRecord, SyncScopeArgs, TransportError, sync_scope,
 };
 use state::sync_engine::{Clock, IndexMap, IndexSet, canonical};
 
@@ -19,20 +20,6 @@ const KEYS: usize = 20;
 const CYCLE_MS: i64 = 30_000;
 const H: i64 = 3_600_000;
 const M: i64 = 60_000;
-
-struct Empty;
-
-impl Transport for Empty {
-    fn write(&self, _scope: &str, _payload: &str) -> Result<String, TransportError> {
-        Ok("zzzzzzzzzzzzzzzzzzzzzzzzzz".into())
-    }
-    fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
-        Ok(Listing::default())
-    }
-    fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
-        Ok(())
-    }
-}
 
 fn now() -> i64 {
     1_795_000_000_000

@@ -2,20 +2,34 @@ id: mac-screen-assumed-present
 language: rust
 severity: error
 message: "macOS can list no screen at all, so expecting one here panics and can abort Ardia while it launches"
-note: "Return None (screens.firstObject()?) and let the caller handle a missing display, as it does for primary_display()."
+note: "Use screens.firstObject()? and handle a missing display. This check also covers the raw screens() helper and cannot see earlier emptiness guards."
 utils:
   screen-list:
     any:
-      - any:
+      - all:
           - kind: identifier
-          - kind: field_expression
-          - kind: scoped_identifier
-        regex: '(screens|SCREENS)$'
+          - pattern: $LIST
+          - inside:
+              stopBy: end
+              kind: function_item
+              has:
+                stopBy: end
+                any:
+                  - pattern: let $LIST = NSScreen::screens($$$);
+                  - pattern: let $LIST = screens();
+                  - kind: parameter
+                    all:
+                      - has:
+                          field: pattern
+                          pattern: $LIST
+                      - has:
+                          field: type
+                          regex: '\bNSScreen\b'
       - kind: call_expression
         has:
           field: function
           any:
-            - regex: '(screens|SCREENS)$'
+            - regex: '^(.*::NSScreen::|NSScreen::)?screens$'
             - kind: field_expression
               all:
                 - has:

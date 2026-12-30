@@ -9,6 +9,10 @@ use crate::window::browser_window::BrowserWindowView;
 use crate::window::overlay_layers::close_extension_popup;
 
 impl BrowserWindowView {
+    pub(crate) fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_command_with_modifiers(id, None, window, cx);
+    }
+
     pub(crate) fn run_command_with_modifiers(
         &mut self,
         id: &str,

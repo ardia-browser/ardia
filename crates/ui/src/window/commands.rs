@@ -560,10 +560,6 @@ impl BrowserWindowView {
         self.on_store(state::Topics::ALL, window, cx);
     }
 
-    pub(crate) fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_command_with_modifiers(id, None, window, cx);
-    }
-
     pub(super) fn carry_out_command(
         &mut self,
         id: &str,

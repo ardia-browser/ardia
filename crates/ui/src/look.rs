@@ -466,6 +466,13 @@ impl Look {
         {
             telemetry::counts::count("theme_go_button_tints");
         }
+        let stock = tokens::roles(theme.roles.dark);
+        if counted
+            && (theme.roles.tab_group_fill != stock.tab_group_fill
+                || theme.roles.tab_group_stroke != stock.tab_group_stroke)
+        {
+            telemetry::counts::count("theme_tab_group_tints");
+        }
         Look::with_theme(state, key, theme, counted)
     }
 

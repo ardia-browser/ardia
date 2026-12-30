@@ -1,10 +1,12 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{DisplayId, TestAppContext};
 use state::TabId;
 
 use crate::tests::support::{Browser, activate, other_window, page_full_screen};
-use crate::window::lost_screen::{LANDING_DEBOUNCE, SETTLE, WindowSight};
+use crate::window::lost_screen::{
+    Glance, LANDING_DEBOUNCE, LostScreen, SETTLE, Step, TURN_TIMEOUT, WindowSight,
+};
 
 const DESK: u64 = 1;
 const LAPTOP: u64 = 2;
@@ -61,6 +63,99 @@ fn a_full_screen_window_comes_back_after_its_screen_goes(cx: &mut TestAppContext
     assert!(full(&browser, cx), "the person had it in full screen");
     pass(cx, Duration::from_secs(30));
     assert!(full(&browser, cx), "once per lost screen");
+}
+
+#[gpui::test]
+fn macos_gets_time_to_show_the_window_after_waking_up(cx: &mut TestAppContext) {
+    let browser = in_full_screen(cx);
+    lose_the_screen(&browser, cx);
+    browser.host.set_window_sight(WindowSight::Unsure);
+    pass(cx, MOMENT);
+    browser.host.set_window_sight(WindowSight::Hidden);
+    pass(cx, SETTLE);
+    assert!(
+        full(&browser, cx),
+        "the first reliable look starts the wait"
+    );
+    browser.host.set_window_sight(WindowSight::Shown);
+    pass(cx, SETTLE + MOMENT);
+    assert!(full(&browser, cx));
+}
+
+#[test]
+fn every_recovery_phase_starts_timing_again_when_visibility_is_known() {
+    let now = Instant::now();
+    let look = |sight, full, focused, for_page| Glance {
+        sight,
+        full,
+        focused,
+        for_page,
+        space_switches: 0,
+    };
+    let hidden = look(WindowSight::Hidden, true, true, false);
+    let unsure = look(WindowSight::Unsure, true, true, false);
+    let mut settling = LostScreen::default();
+    settling.note(
+        Some(DESK),
+        look(WindowSight::Shown, true, true, false),
+        |_| true,
+    );
+    assert!(settling.removed(DESK, 0, now));
+    let left_at = now + SETTLE;
+    let mut leaving = settling.clone();
+    assert_eq!(leaving.step(hidden, left_at), Step::Leave);
+    let mut page = settling.clone();
+    assert_eq!(
+        page.step(
+            Glance {
+                for_page: true,
+                ..hidden
+            },
+            left_at
+        ),
+        Step::Leave
+    );
+    let mut landing = leaving.clone();
+    assert_eq!(
+        landing.step(look(WindowSight::Shown, false, true, false), left_at),
+        Step::Wait
+    );
+
+    let mut looks = Vec::new();
+    for sight in [WindowSight::Shown, WindowSight::Hidden, WindowSight::Unsure] {
+        for full in [false, true] {
+            for focused in [false, true] {
+                for for_page in [false, true] {
+                    looks.push(look(sight, full, focused, for_page));
+                }
+            }
+        }
+    }
+    for (start, at) in [
+        (settling, now),
+        (leaving, left_at),
+        (page, left_at),
+        (landing, left_at),
+    ] {
+        let mut paused = start.clone();
+        assert_eq!(paused.step(unsure, at + MOMENT), Step::Wait);
+        let wake = at + Duration::from_secs(60);
+        for &first in &looks {
+            for &second in &looks {
+                for delay in [Duration::ZERO, LANDING_DEBOUNCE, SETTLE, TURN_TIMEOUT] {
+                    let mut reference = start.clone();
+                    let mut resumed = paused.clone();
+                    for (look, elapsed) in [(first, Duration::ZERO), (second, delay)] {
+                        assert_eq!(
+                            resumed.step(look, wake + elapsed),
+                            reference.step(look, at + elapsed),
+                            "{start:?}, {first:?}, {second:?}, {delay:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[gpui::test]

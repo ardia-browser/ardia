@@ -535,6 +535,15 @@ fn note_folds_in_applied(cx: &CycleContext, profile: &ProfileId, state: &ScopeSt
     let Some(s) = cx.view.profile_view(profile) else {
         return;
     };
+    let unsettled: HashSet<&str> = state
+        .applying
+        .iter()
+        .flatten()
+        .filter(|batch| batch.ok.is_none())
+        .flat_map(|batch| &batch.k)
+        .filter(|(key, (_, to))| state.base.get(*key) != to.as_ref())
+        .map(|(key, _)| key.as_str())
+        .collect();
     let mut folds = Vec::new();
     for (prefix, pinned) in [(PIN_NEST_GROUP, true), (open_tabs::OPEN_GROUP, false)] {
         let mut keys = state.base_keys_with(prefix);
@@ -567,11 +576,16 @@ fn note_folds_in_applied(cx: &CycleContext, profile: &ProfileId, state: &ScopeSt
                 .collect();
             tree::Tree::open_tabs(&parents)
         };
+        let placed = |group: &str| {
+            !unsettled.contains(format!("{prefix}{group}").as_str())
+                && !(pinned && unsettled.contains(format!("{PIN_GROUP}{group}").as_str()))
+        };
         for key in applied.keys() {
             if let Some(group) = key.strip_prefix(prefix)
                 && !local.contains_key(group)
                 && let Some(keeper) = tree.shown_in(group)
                 && local.contains_key(keeper)
+                && std::iter::successors(Some(group), |id| tree.parent(id)).all(placed)
             {
                 folds.push((key.clone(), Some(keeper.to_owned())));
             }

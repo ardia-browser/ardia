@@ -332,6 +332,7 @@ mod folded_folders {
     use state::actions::{Action, ProfilePatch};
     use state::groups::MAX_GROUP_DEPTH;
     use state::store::{SteppedClock, now_ms};
+    use state::sync_engine::apply_batches::UNSEEN_KEPT_MS;
     use state::sync_engine::scope::{LogFile, Op, log_payload};
     use state::sync_engine::sync_core::{SyncKeys, phrase};
     use state::sync_engine::{Transport, format_hlc};
@@ -458,6 +459,10 @@ mod folded_folders {
     }
 
     fn phone_writes(m: &Mac, folder: &TempDir, ops: Vec<(String, Value)>) {
+        phone_writes_file(m, folder, 1, ops);
+    }
+
+    fn phone_writes_file(m: &Mac, folder: &TempDir, seq: u64, ops: Vec<(String, Value)>) {
         let entropy = phrase::entropy(&m.words()).unwrap();
         let keys = Arc::new(SyncKeys::new(&*entropy));
         let vault = Vault::new(folder.path(), keys, Arc::new(PlainFolders));
@@ -475,7 +480,7 @@ mod folded_folders {
             v: 1,
             kind: "log".into(),
             device: "phone".into(),
-            seq: 1,
+            seq,
             at,
             ops,
         };
@@ -710,6 +715,75 @@ mod folded_folders {
                 synced.mac.cycles(3);
                 synced.check(&format!("{case}, then moved"));
             }
+        }
+    }
+
+    #[test]
+    fn a_folder_deleted_after_an_interrupted_apply_is_published_as_deleted() {
+        for tree in TREES {
+            let mut ops = tree.phone_ops();
+            let folded = format!("G{MAX_GROUP_DEPTH}");
+            let url = "https://keeper.example/";
+            match tree {
+                Tree::Pinned => {
+                    let pin = json!({
+                        "g": "G0", "u": url, "t": null, "i": null, "ti": "", "pos": "o",
+                    });
+                    ops.push(("pin:t:k4".to_owned(), pin));
+                    ops.push(("pinn:t:k4".to_owned(), json!({"g": folded})));
+                }
+                Tree::OpenTabs => {
+                    let tab = json!({
+                        "u": url, "t": "", "pos": "o", "g": folded, "a": now_ms() - 60_000,
+                    });
+                    ops.push(("otab:t:keeper".to_owned(), tab));
+                }
+            }
+            let to_the_top = match tree {
+                Tree::Pinned => {
+                    let top = json!({"n": "Level 1", "i": null, "c": null, "pos": "m"});
+                    let mut moved = vec![
+                        ("pinn:g:G1".to_owned(), Value::Null),
+                        ("pin:g:G1".to_owned(), top),
+                    ];
+                    for (key, mut pin) in ops.clone() {
+                        if key.starts_with("pin:t:") && pin["g"] == json!("G0") {
+                            pin["g"] = json!("G1");
+                            moved.push((key, pin));
+                        }
+                    }
+                    moved
+                }
+                Tree::OpenTabs => {
+                    let top = json!({"n": "Level 1", "i": null, "c": null, "p": null});
+                    vec![("otab:g:G1".to_owned(), top)]
+                }
+            };
+            let mut synced = a_mac_that_just_synced(tree, ops);
+            synced.run(Step::Quit);
+            synced.mac.engine.hooks.lock().launch = Some("the next day".to_owned());
+            synced.cycle();
+            let a_day_on = now_ms() + UNSEEN_KEPT_MS;
+            let was = std::mem::replace(&mut synced._clock, SteppedClock::from(a_day_on));
+            std::mem::forget(was);
+            synced.cycle();
+            synced.run(Step::Upgrade);
+            phone_writes_file(&synced.mac, &synced._folder, 2, to_the_top);
+            synced.mac.engine.hooks.lock().launch = Some("before the quit".to_owned());
+            synced.mac.engine.inner.lock().scope_out = Some(Box::new(|scope| {
+                if scope != crate::APP_SCOPE {
+                    std::panic::resume_unwind(Box::new("quit before this cycle was saved"));
+                }
+            }));
+            synced.mac.cycles(1);
+            assert!(synced.local(MAX_GROUP_DEPTH + 1).is_some(), "{tree:?}");
+            synced.run(Step::Quit);
+            synced.mac.engine.hooks.lock().launch = Some("after the quit".to_owned());
+            synced.run(Step::DeleteDeepestShown);
+            assert_eq!(synced.deleted_from, MAX_GROUP_DEPTH + 1, "{tree:?}");
+            assert!(synced.local(MAX_GROUP_DEPTH).is_some(), "{tree:?}");
+            synced.mac.cycles(3);
+            synced.check(&format!("{tree:?}"));
         }
     }
 

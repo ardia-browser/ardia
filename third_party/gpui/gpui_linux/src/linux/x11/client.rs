@@ -40,7 +40,7 @@ use super::{
     ButtonOrScroll, ScrollDirection, X11Display, X11WindowStatePtr, XcbAtoms, XimCallbackEvent,
     XimHandler, button_or_scroll_from_event_detail, check_reply,
     clipboard::{self, Clipboard},
-    drop_target::{Request, Settled, Xdnd},
+    drop_target::{Request, Requests, Settled, Wait, Xdnd},
     get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
     pointer_icons::{self, PointerIcons},
     pressed_button_from_mask, xcb_flush,
@@ -217,7 +217,7 @@ pub struct X11ClientState {
     family_windows: HashMap<xproto::Window, bool>,
     pub(crate) xkb: xkbc::State,
     keyboard_layout: LinuxKeyboardLayout,
-    pub(crate) ximc: Option<X11rbClient<Rc<XCBConnection>>>,
+    pub(crate) ximc: Option<crate::fast::xim_text::XimClient>,
     pub(crate) xim_handler: Option<XimHandler>,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
@@ -245,6 +245,7 @@ pub struct X11ClientState {
     pub(crate) clipboard: Clipboard,
     pub(crate) clipboard_item: Option<ClipboardItem>,
     pub(crate) xdnd_state: Option<Xdnd>,
+    pub(crate) xdnd_requests: Requests,
     pub(crate) fast_dragged_out: crate::fast::x11_pointer_exit::DraggedOut,
 }
 
@@ -545,15 +546,7 @@ impl X11Connection {
 
         let xkb_context = new_xkb_context()?;
         let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
-        let xkb_state = {
-            let xkb_keymap = xkbc::x11::keymap_new_from_device(
-                &xkb_context,
-                &xcb_connection,
-                xkb_device_id,
-                xkbc::KEYMAP_COMPILE_NO_FLAGS,
-            );
-            xkbc::x11::state_new_from_device(&xkb_keymap, &xcb_connection, xkb_device_id)
-        };
+        let xkb_state = read_xkb_state(&xkb_context, &xcb_connection, xkb_device_id)?;
         let layout_idx = xkb_state.serialize_layout(STATE_LAYOUT_EFFECTIVE);
         let keyboard_layout = LinuxKeyboardLayout::from_keymap(&xkb_state.get_keymap(), layout_idx);
 
@@ -578,7 +571,8 @@ impl X11Connection {
             }
         };
 
-        let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
+        let xim_connection = crate::fast::xim_text::XimConnection::new(&xcb_connection);
+        let ximc = X11rbClient::init(xim_connection, x_root_index, None).ok();
         let xim_handler = if ximc.is_some() {
             Some(XimHandler::new())
         } else {
@@ -650,6 +644,7 @@ impl X11Connection {
                 clipboard,
                 clipboard_item: None,
                 xdnd_state: None,
+                xdnd_requests: Requests::default(),
                 fast_dragged_out: crate::fast::x11_pointer_exit::DraggedOut::default(),
             })
         })));
@@ -665,25 +660,81 @@ impl X11Connection {
 pub(crate) struct X11Client(pub(crate) Rc<RefCell<X11ClientState>>);
 
 impl X11Client {
+    fn limit_xdnd_wait(&self) {
+        let state = self.0.borrow();
+        let Some(wait) = state
+            .xdnd_state
+            .as_ref()
+            .and_then(Xdnd::dropped_and_waiting)
+        else {
+            return;
+        };
+        let this = state.this.clone();
+        let common = state.common.borrow();
+        let limit = if wait.last_chance {
+            XDND_LAST_WAIT_AFTER_DROP
+        } else {
+            XDND_WAIT_AFTER_DROP
+        };
+        let timer = common.background_executor.timer(limit);
+        common
+            .foreground_executor
+            .spawn(async move {
+                timer.await;
+                if let Some(client) = this.get_client() {
+                    client.give_up_on_xdnd(wait);
+                }
+            })
+            .detach();
+    }
+
+    fn give_up_on_xdnd(&self, wait: Wait) -> Option<()> {
+        let window = self.get_window(wait.request.window)?;
+        let mut state = self.0.borrow_mut();
+        if !state.xdnd_state.as_mut()?.gives_up(wait) {
+            return None;
+        }
+        log::warn!("a dropped drag never sent its {}", wait.request.kind);
+        let settled = xdnd_go_on(&mut state);
+        drop(state);
+        self.settle_xdnd(&window, settled);
+        Some(())
+    }
+
     fn settle_xdnd(&self, window: &X11WindowStatePtr, settled: Option<Settled>) {
+        self.limit_xdnd_wait();
         let Some(Settled { entered, finished }) = settled else {
             return;
         };
-        let mut state = self.0.borrow_mut();
-        let Some(position) = state.xdnd_state.as_ref().map(|xdnd| xdnd.position) else {
+        let position = self
+            .0
+            .borrow()
+            .xdnd_state
+            .as_ref()
+            .map(|xdnd| xdnd.position);
+        let Some(position) = position else {
             return;
         };
-        if let Some(accepted) = finished
-            && let Some(xdnd) = state.xdnd_state.take()
-        {
-            xdnd_send_finished(&state, &xdnd, accepted);
-        }
-        drop(state);
         if let Some(entered) = entered {
-            window.handle_input(PlatformInput::FileDrop(entered.entered_at(position)));
+            let taken = window.takes_file_drop(entered.entered_at(position));
+            self.answer_xdnd(taken, finished.is_none());
         }
-        if finished == Some(true) {
-            window.handle_input(PlatformInput::FileDrop(FileDropEvent::Submit { position }));
+        if let Some(usable) = finished {
+            let xdnd = self.0.borrow_mut().xdnd_state.take();
+            let taken = usable && window.takes_file_drop(FileDropEvent::Submit { position });
+            if let Some(xdnd) = xdnd {
+                xdnd_send_finished(&self.0.borrow(), &xdnd, taken);
+            }
+        }
+    }
+
+    fn answer_xdnd(&self, taken: bool, tell: bool) {
+        let mut state = self.0.borrow_mut();
+        if let Some(xdnd) = &mut state.xdnd_state {
+            xdnd.view_answered(taken);
+        }
+        if tell {
+            xdnd_send_status(&state);
         }
     }
 
@@ -779,6 +830,14 @@ impl X11Client {
             }
         }));
         Ok(())
+    }
+
+    pub(crate) fn trim_memory(&self) {
+        if let Ok(state) = self.0.try_borrow() {
+            for window in state.windows.values() {
+                window.trim_memory();
+            }
+        }
     }
 
     pub(crate) fn has_windows(&self) -> bool {
@@ -1331,7 +1390,8 @@ impl X11Client {
                         .collect();
                     state.xdnd_state = Some(Xdnd::new(atom, event.window, &offered));
                 } else if event.type_ == state.atoms.XdndLeave {
-                    let position = state.xdnd_state.take()?.position;
+                    let position = Xdnd::of(&mut state.xdnd_state, atom, event.window)?.position;
+                    state.xdnd_state = None;
                     drop(state);
                     window
                         .handle_input(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
@@ -1349,7 +1409,7 @@ impl X11Client {
                         ),
                     );
                     let scale = state.scale_factor;
-                    let xdnd = state.xdnd_state.as_mut()?;
+                    let xdnd = Xdnd::of(&mut state.xdnd_state, atom, event.window)?;
                     xdnd.moved(arg3);
                     if let Ok(pos) = translated
                         && pos.same_screen
@@ -1357,15 +1417,15 @@ impl X11Client {
                         xdnd.position =
                             point(px(pos.dst_x as f32 / scale), px(pos.dst_y as f32 / scale));
                     }
+                    xdnd.action = arg4;
                     let position = xdnd.position;
                     let settled = xdnd_go_on(&mut state);
-                    xdnd_send_status(&state, arg4);
                     drop(state);
                     self.settle_xdnd(&window, settled);
-                    window
-                        .handle_input(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+                    let taken = window.takes_file_drop(FileDropEvent::Pending { position });
+                    self.answer_xdnd(taken, true);
                 } else if event.type_ == state.atoms.XdndDrop {
-                    state.xdnd_state.as_mut()?.drop_here(arg2);
+                    Xdnd::of(&mut state.xdnd_state, atom, event.window)?.drop_here(arg2);
                     let settled = xdnd_go_on(&mut state);
                     drop(state);
                     self.settle_xdnd(&window, settled);
@@ -1377,26 +1437,31 @@ impl X11Client {
                 if event.selection != state.atoms.XdndSelection {
                     return Some(());
                 }
-                let reply = Request {
+                let answer = Request {
                     window: event.requestor,
                     kind: xdnd_type_name(event.target, &state.atoms)?,
                     time: event.time,
+                    property: event.property,
                 };
                 let X11ClientState {
                     xcb_connection,
                     atoms,
                     xdnd_state,
+                    xdnd_requests,
                     ..
                 } = &mut *state;
-                let taken = xdnd_state
-                    .as_mut()?
-                    .takes(reply, || xdnd_take_data(xcb_connection, atoms, &event));
-                if !taken {
+                let answered = xdnd_requests.answered(answer)?;
+                let request = answered.request;
+                let data = (answer == request)
+                    .then(|| xdnd_take_data(xcb_connection, atoms, request))
+                    .flatten();
+                xdnd_requests.read(answered, answer, data.is_some());
+                if !xdnd_state.as_mut()?.takes(request, data.as_deref()) {
                     return Some(());
                 }
                 let settled = xdnd_go_on(&mut state);
                 if settled.is_some() && state.xdnd_state.as_ref().is_some_and(Xdnd::refuses) {
-                    xdnd_send_status(&state, x11rb::NONE);
+                    xdnd_send_status(&state);
                 }
                 drop(state);
                 self.settle_xdnd(&window, settled);
@@ -1516,20 +1581,12 @@ impl X11Client {
             }
             Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => {
                 let mut state = self.0.borrow_mut();
-                let xkb_state = {
-                    let xkb_keymap = xkbc::x11::keymap_new_from_device(
-                        &state.xkb_context,
-                        &state.xcb_connection,
-                        state.xkb_device_id,
-                        xkbc::KEYMAP_COMPILE_NO_FLAGS,
-                    );
-                    xkbc::x11::state_new_from_device(
-                        &xkb_keymap,
-                        &state.xcb_connection,
-                        state.xkb_device_id,
-                    )
-                };
-                state.xkb = xkb_state;
+                state.xkb = read_xkb_state(
+                    &state.xkb_context,
+                    &state.xcb_connection,
+                    state.xkb_device_id,
+                )
+                .log_err()?;
                 drop(state);
                 self.handle_keyboard_layout_change();
             }
@@ -2402,6 +2459,23 @@ impl X11Client {
         written
     }
 
+    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        let mut state = self.0.borrow_mut();
+        let succeeded = state
+            .clipboard
+            .set_concealed(text.clone())
+            .context("X11: Failed to write a concealed copy to clipboard (clipboard)")
+            .log_with_level(log::Level::Debug)
+            .is_some();
+        if succeeded {
+            state
+                .clipboard_item
+                .replace(gpui::ClipboardItem::new_string(text));
+        }
+        drop(state);
+        copied(succeeded);
+    }
+
     pub(crate) fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {
         let state = self.0.borrow_mut();
         state
@@ -2478,20 +2552,30 @@ impl X11Client {
         Some(handles)
     }
 
-    fn focused_window(&self) -> Option<X11WindowStatePtr> {
-        let focused = self.0.borrow().keyboard_focused_window?;
-        self.get_window(focused)
-    }
-
-    pub(crate) fn window_identifier(
+    pub(crate) fn open_picker(
         &self,
-    ) -> impl Future<Output = Option<WindowIdentifier>> + Send + 'static {
-        let owner = self.focused_window().map(|window| window.x_window as u64);
-        std::future::ready(owner.map(WindowIdentifier::from_xid))
-    }
-
-    pub(crate) fn picker_opened(&self) -> Option<crate::linux::open_pickers::OpenPicker> {
-        Some(self.focused_window()?.pickers.opened())
+        parent: Option<AnyWindowHandle>,
+    ) -> Result<crate::linux::open_pickers::Picker, crate::linux::open_pickers::PickerIsOpen> {
+        let window = match parent {
+            Some(parent) => self
+                .0
+                .borrow()
+                .windows
+                .values()
+                .find(|window| window.handle() == parent)
+                .map(|entry| entry.window.clone()),
+            None => self
+                .0
+                .borrow()
+                .keyboard_focused_window
+                .and_then(|id| self.get_window(id)),
+        };
+        let picker = window
+            .as_ref()
+            .map(|window| window.pickers.open())
+            .transpose()?;
+        let identifier = window.map(|window| WindowIdentifier::from_xid(window.x_window as u64));
+        Ok((Box::pin(std::future::ready(identifier)), picker))
     }
 }
 
@@ -2500,7 +2584,7 @@ impl X11ClientState {
         self.ximc.is_some() && self.xim_handler.is_some()
     }
 
-    fn take_xim(&mut self) -> Option<(X11rbClient<Rc<XCBConnection>>, XimHandler)> {
+    fn take_xim(&mut self) -> Option<(crate::fast::xim_text::XimClient, XimHandler)> {
         let ximc = self
             .ximc
             .take()
@@ -2515,7 +2599,7 @@ impl X11ClientState {
         }
     }
 
-    fn restore_xim(&mut self, ximc: X11rbClient<Rc<XCBConnection>>, xim_handler: XimHandler) {
+    fn restore_xim(&mut self, ximc: crate::fast::xim_text::XimClient, xim_handler: XimHandler) {
         self.ximc = Some(ximc);
         self.xim_handler = Some(xim_handler);
     }
@@ -3020,6 +3104,9 @@ fn supported_window_manager_atoms(
         .collect()
 }
 
+const XDND_WAIT_AFTER_DROP: Duration = Duration::from_secs(10);
+const XDND_LAST_WAIT_AFTER_DROP: Duration = Duration::from_secs(60);
+
 type XdndType = (&'static str, fn(&XcbAtoms) -> u32);
 
 const XDND_TYPES: [XdndType; 7] = [
@@ -3056,50 +3143,50 @@ fn xdnd_go_on(state: &mut X11ClientState) -> Option<Settled> {
         xcb_connection,
         atoms,
         xdnd_state,
+        xdnd_requests,
         ..
     } = state;
-    xdnd_state.as_mut()?.go_on(|request| {
-        let asked = XDND_TYPES.iter().find(|(kind, _)| *kind == request.kind);
-        asked.is_some_and(|(_, target)| {
-            check_reply(
-                || "Failed to convert selection for drag and drop",
-                xcb_connection.convert_selection(
-                    request.window,
-                    atoms.XdndSelection,
-                    target(atoms),
-                    xdnd_property(request.kind, atoms),
-                    request.time,
-                ),
+    xdnd_state.as_mut()?.go_on(|window, kind, time| {
+        let (_, target) = XDND_TYPES.iter().find(|(known, _)| *known == kind)?;
+        let property = xdnd_requests.next_property(|at| {
+            get_reply(
+                || "Failed to name a property for dragged data",
+                xcb_connection.intern_atom(false, format!("_GPUI_DROP_{at}").as_bytes()),
             )
             .log_err()
-            .is_some()
-        })
+            .map(|named| named.atom)
+        })?;
+        check_reply(
+            || "Failed to convert selection for drag and drop",
+            xcb_connection.convert_selection(
+                window,
+                atoms.XdndSelection,
+                target(atoms),
+                property,
+                time,
+            ),
+        )
+        .log_err()?;
+        Some(xdnd_requests.sent(Request {
+            window,
+            kind,
+            time,
+            property,
+        }))
     })
-}
-
-fn xdnd_property(kind: &str, atoms: &XcbAtoms) -> u32 {
-    if external_drop::LINK_TYPES.contains(&kind) {
-        atoms.XDND_DATA
-    } else {
-        atoms.XDND_TEXT
-    }
 }
 
 fn xdnd_take_data(
     xcb_connection: &XCBConnection,
     atoms: &XcbAtoms,
-    event: &xproto::SelectionNotifyEvent,
+    request: Request,
 ) -> Option<Vec<u8>> {
-    let kind = xdnd_type_name(event.target, atoms)?;
-    if event.property != xdnd_property(kind, atoms) {
-        return None;
-    }
     let reply = get_reply(
         || "Failed to get the dragged data",
         xcb_connection.get_property(
             false,
-            event.requestor,
-            event.property,
+            request.window,
+            request.property,
             AtomEnum::ANY,
             0,
             XDND_DATA_WORDS,
@@ -3112,11 +3199,11 @@ fn xdnd_take_data(
     }
     check_reply(
         || "Failed to delete the dragged data",
-        xcb_connection.delete_property(event.requestor, event.property),
+        xcb_connection.delete_property(request.window, request.property),
     )
     .log_err();
     if reply.bytes_after > 0 {
-        log::warn!("a drag's {kind} is too big to take");
+        log::warn!("a drag's {} is too big to take", request.kind);
         return None;
     }
     Some(reply.value)
@@ -3134,12 +3221,12 @@ fn xdnd_send_finished(state: &X11ClientState, xdnd: &Xdnd, accepted: bool) {
     xdnd_send(state, xdnd.source, state.atoms.XdndFinished, data);
 }
 
-fn xdnd_send_status(state: &X11ClientState, action: u32) {
+fn xdnd_send_status(state: &X11ClientState) {
     let Some(xdnd) = &state.xdnd_state else {
         return;
     };
     let accepted = !xdnd.refuses();
-    let action = if accepted { action } else { x11rb::NONE };
+    let action = if accepted { xdnd.action } else { x11rb::NONE };
     let data = [xdnd.window, u32::from(accepted), 0, 0, action];
     xdnd_send(state, xdnd.source, state.atoms.XdndStatus, data);
 }
@@ -3605,6 +3692,29 @@ fn key_names(xkb: &xkbc::State, key: xproto::Keycode) -> Vec<String> {
         .into()
 }
 
+fn read_xkb_state(
+    context: &xkbc::Context,
+    connection: &XCBConnection,
+    device_id: i32,
+) -> anyhow::Result<xkbc::State> {
+    let keymap = xkbc::x11::keymap_new_from_device(
+        context,
+        connection,
+        device_id,
+        xkbc::KEYMAP_COMPILE_NO_FLAGS,
+    );
+    anyhow::ensure!(
+        !keymap.get_raw_ptr().is_null(),
+        "X11: Failed to read the keymap"
+    );
+    let state = xkbc::x11::state_new_from_device(&keymap, connection, device_id);
+    anyhow::ensure!(
+        !state.get_raw_ptr().is_null(),
+        "X11: Failed to read the keyboard state"
+    );
+    Ok(state)
+}
+
 #[inline]
 fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -> xkbc::State {
     let keymap = xkb.get_keymap();
@@ -3690,6 +3800,54 @@ fn note_xinput_press(clicks: &mut ClickCount, over_gpui: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_keymap_that_cannot_be_read_leaves_the_last_one_in_use() -> anyhow::Result<()> {
+        use std::{
+            io::{BufRead, BufReader},
+            process::{Command, Stdio},
+        };
+
+        let mut xvfb = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-nolisten", "tcp"])
+            .args(["-screen", "0", "640x480x24"])
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let output = xvfb.stdout.take().context("Xvfb's output")?;
+        let _cleanup = gpui_util::defer(move || {
+            let _ = xvfb.kill();
+            let _ = xvfb.wait();
+        });
+        let number = BufReader::new(output)
+            .lines()
+            .next()
+            .context("Xvfb's display")??;
+        let environment = GraphicalEnvironment {
+            x11_display: Some(format!(":{number}").into()),
+            ..Default::default()
+        };
+        let event_loop = calloop::EventLoop::try_new()?;
+        let (common, _main, _power) = LinuxCommon::new(event_loop.get_signal());
+        let connection = X11Connection::attach(
+            event_loop.handle(),
+            Rc::new(RefCell::new(common)),
+            &environment,
+        )?;
+        let client = connection.0.clone();
+        let changed = || client.handle_event(Event::XkbMapNotify(Default::default()));
+        let in_use = || client.0.borrow().xkb.get_keymap();
+
+        let first = in_use();
+        let keyboard = std::mem::replace(&mut client.0.borrow_mut().xkb_device_id, 127);
+        changed();
+        assert_eq!(in_use().get_raw_ptr(), first.get_raw_ptr());
+
+        client.0.borrow_mut().xkb_device_id = keyboard;
+        changed();
+        assert_ne!(in_use().get_raw_ptr(), first.get_raw_ptr());
+        assert!(!in_use().get_raw_ptr().is_null());
+        Ok(())
+    }
 
     #[test]
     fn x11_can_ask_for_every_type_a_drop_is_read_from() {

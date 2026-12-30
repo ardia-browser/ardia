@@ -343,6 +343,7 @@ pub struct InProgressOutput {
     scale: Option<i32>,
     position: Option<Point<DevicePixels>>,
     size: Option<Size<DevicePixels>>,
+    transform: Option<wl_output::Transform>,
     subpixel: Option<wl_output::Subpixel>,
     refresh_interval: Option<Duration>,
 }
@@ -350,6 +351,13 @@ pub struct InProgressOutput {
 impl InProgressOutput {
     fn complete(&self) -> Option<Output> {
         if let Some((position, size)) = self.position.zip(self.size) {
+            use wl_output::Transform;
+            let size = match self.transform {
+                Some(
+                    Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270,
+                ) => gpui::size(size.height, size.width),
+                _ => size,
+            };
             let scale = self.scale.unwrap_or(1);
             Some(Output {
                 name: self.name.clone(),
@@ -670,6 +678,9 @@ struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowS
     uri_read_generation: u64,
     reading: bool,
     dropped: bool,
+    kind: Option<&'static str>,
+    accepted: bool,
+    settling: Option<(DataOffer, bool)>,
 }
 
 impl<DataOffer, Window> DragState<DataOffer, Window> {
@@ -692,11 +703,16 @@ impl<DataOffer, Window> DragState<DataOffer, Window> {
 }
 
 trait FileDragDataOffer {
+    fn accept(&self, serial: u32, kind: Option<&str>);
     fn finish(&self);
     fn destroy(&self);
 }
 
 impl FileDragDataOffer for wl_data_offer::WlDataOffer {
+    fn accept(&self, serial: u32, kind: Option<&str>) {
+        wl_data_offer::WlDataOffer::accept(self, serial, kind.map(str::to_owned));
+    }
+
     fn finish(&self) {
         wl_data_offer::WlDataOffer::finish(self);
     }
@@ -720,6 +736,34 @@ where
         let left = self.handle_leave();
         self.data_offer = Some(data_offer);
         (self.begin_uri_read(position), left)
+    }
+
+    fn wants(&mut self, serial: u32, kind: Option<&'static str>) {
+        self.kind = kind;
+        self.tell(serial, kind);
+    }
+
+    fn answer(&mut self, serial: u32, taken: bool) {
+        let kind = self.kind.filter(|_| taken);
+        if self.accepted != kind.is_some() {
+            self.tell(serial, kind);
+        }
+    }
+
+    fn tell(&mut self, serial: u32, kind: Option<&'static str>) {
+        if let Some(data_offer) = &self.data_offer {
+            data_offer.accept(serial, kind);
+            self.accepted = kind.is_some();
+        }
+    }
+
+    fn settle(&mut self, taken: bool) {
+        if let Some((data_offer, accepted)) = self.settling.take() {
+            if taken && accepted {
+                data_offer.finish();
+            }
+            data_offer.destroy();
+        }
     }
 
     fn handle_motion(&mut self, position: Point<Pixels>) -> Option<(Window, PlatformInput)> {
@@ -749,12 +793,8 @@ where
             return None;
         }
         self.invalidate_uri_read();
-        let window = self.window.clone()?;
-        let data_offer = self.data_offer.clone()?;
-        data_offer.finish();
-        data_offer.destroy();
-        self.data_offer = None;
-        self.window = None;
+        let window = self.window.take()?;
+        self.settling = Some((self.data_offer.take()?, self.accepted));
         Some((
             window,
             PlatformInput::FileDrop(FileDropEvent::Submit {
@@ -788,6 +828,25 @@ where
             .into_iter()
             .flatten()
             .collect()
+    }
+}
+
+fn ask_drag_window(
+    client: &RefCell<WaylandClientState>,
+    window: &WaylandWindowStatePtr,
+    input: PlatformInput,
+) {
+    let PlatformInput::FileDrop(event) = input else {
+        return;
+    };
+    let released = matches!(event, FileDropEvent::Submit { .. });
+    let taken = window.takes_file_drop(event);
+    let mut state = client.borrow_mut();
+    if released {
+        state.drag.settle(taken);
+    } else {
+        let serial = state.serial_tracker.get(SerialKind::DataDevice).as_raw();
+        state.drag.answer(serial, taken);
     }
 }
 
@@ -1164,13 +1223,23 @@ impl WaylandClientState {
     }
 
     fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface, focus: bool) {
-        if let Some(token) = self.startup_activation_token.take() {
-            activate_surface(
-                self.globals.activation.as_ref().filter(|_| focus),
-                token,
-                surface,
-            );
-        }
+        activate_launch_surface(
+            &mut self.startup_activation_token,
+            focus,
+            self.globals.activation.as_ref(),
+            surface,
+        );
+    }
+}
+
+fn activate_launch_surface(
+    launch_token: &mut Option<String>,
+    focus: bool,
+    activation: Option<&xdg_activation_v1::XdgActivationV1>,
+    surface: &wl_surface::WlSurface,
+) {
+    if let Some(token) = launch_token.take_if(|_| focus) {
+        activate_surface(activation, token, surface);
     }
 }
 
@@ -2233,14 +2302,27 @@ fn seat_selection_devices(
 }
 
 fn write_clipboard_through_host(
-    host: Option<Rc<dyn crate::linux::HostLoop>>,
+    host: &dyn crate::linux::HostLoop,
     item: &gpui::ClipboardItem,
-) -> Option<bool> {
-    let host = host?;
-    Some(
-        item.text()
-            .is_some_and(|text| host.write_clipboard_text(text)),
-    )
+    done: Box<dyn FnOnce(bool)>,
+) -> bool {
+    for entry in item.entries() {
+        if let gpui::ClipboardEntry::Image(image) = entry
+            && image.format == gpui::ImageFormat::Png
+        {
+            return host.write_clipboard_image(
+                image.format.mime_type(),
+                &image.bytes,
+                item.text(),
+                done,
+            );
+        }
+    }
+    let Some(text) = item.text() else {
+        done(false);
+        return false;
+    };
+    host.write_clipboard_text(text, done)
 }
 
 impl WaylandConnection {
@@ -2410,6 +2492,9 @@ impl WaylandConnection {
                 uri_read_generation: 0,
                 reading: false,
                 dropped: false,
+                kind: None,
+                accepted: false,
+                settling: None,
             },
             external_drag: None,
             click: ClickCount::new(Instant::now()),
@@ -2624,6 +2709,14 @@ impl WaylandConnection {
         let client = WaylandClientStatePtr(Rc::downgrade(&self.0));
         dispatch_host_queue(&queue, &client);
         flush_host(&host, &connection, &flush_retry);
+    }
+
+    pub(crate) fn trim_memory(&self) {
+        if let Ok(state) = self.0.try_borrow() {
+            for window in state.windows.values() {
+                window.trim_memory();
+            }
+        }
     }
 
     pub(crate) fn has_windows(&self) -> bool {
@@ -2875,10 +2968,24 @@ impl WaylandConnection {
     }
 
     pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) -> bool {
+        self.write_to_clipboard_with_result(item, Box::new(|_| {}))
+    }
+
+    pub(crate) fn write_to_clipboard_with_result(
+        &self,
+        item: gpui::ClipboardItem,
+        done: Box<dyn FnOnce(bool)>,
+    ) -> bool {
         let host = self.0.borrow().host.as_ref().map(|host| host.host.clone());
-        if let Some(written) = write_clipboard_through_host(host, &item) {
-            return written;
+        if let Some(host) = host {
+            return write_clipboard_through_host(host.as_ref(), &item, done);
         }
+        let written = self.write_to_data_device(item);
+        done(written);
+        written
+    }
+
+    fn write_to_data_device(&self, item: gpui::ClipboardItem) -> bool {
         let mut state = self.0.borrow_mut();
         let (Some(data_device_manager), Some(data_device)) = (
             state.globals.data_device_manager.clone(),
@@ -2908,6 +3015,14 @@ impl WaylandConnection {
         focused
     }
 
+    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        let host = self.0.borrow().host.as_ref().map(|host| host.host.clone());
+        match host {
+            Some(host) => host.write_concealed_clipboard_text(text, copied),
+            None => copied(false),
+        }
+    }
+
     pub(crate) fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {
         self.0.borrow_mut().clipboard.read_primary()
     }
@@ -2932,26 +3047,22 @@ impl WaylandConnection {
         "Wayland"
     }
 
-    pub(crate) fn window_identifier(
+    pub(crate) fn open_picker(
         &self,
-    ) -> impl Future<Output = Option<WindowIdentifier>> + Send + 'static {
-        async fn inner(surface: Option<wl_surface::WlSurface>) -> Option<WindowIdentifier> {
-            if let Some(surface) = surface {
-                ashpd::WindowIdentifier::from_wayland(&surface).await
-            } else {
-                None
-            }
-        }
-
-        let client_state = self.0.borrow();
-        let active_window = client_state.keyboard_focused_window.as_ref();
-        inner(active_window.map(|aw| aw.surface()))
-    }
-
-    pub(crate) fn picker_opened(&self) -> Option<crate::linux::open_pickers::OpenPicker> {
+        parent: Option<AnyWindowHandle>,
+    ) -> Result<crate::linux::open_pickers::Picker, crate::linux::open_pickers::PickerIsOpen> {
         let state = self.0.borrow();
-        let window = state.keyboard_focused_window.as_ref()?;
-        Some(window.pickers.opened())
+        let window = match parent {
+            Some(parent) => state
+                .windows
+                .values()
+                .find(|window| window.handle() == parent),
+            None => state.keyboard_focused_window.as_ref(),
+        };
+        let picker = window.map(|window| window.pickers.open()).transpose()?;
+        let surface = window.map(|window| window.surface());
+        let identifier = async move { WindowIdentifier::from_wayland(&surface?).await };
+        Ok((Box::pin(identifier), picker))
     }
 }
 
@@ -3264,7 +3375,14 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
             wl_output::Event::Scale { factor } => {
                 in_progress_output.scale = Some(factor);
             }
-            wl_output::Event::Geometry { x, y, subpixel, .. } => {
+            wl_output::Event::Geometry {
+                x,
+                y,
+                subpixel,
+                transform,
+                ..
+            } => {
+                in_progress_output.transform = transform.into_result().ok();
                 in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)));
                 if let WEnum::Value(subpixel) = subpixel {
                     in_progress_output.subpixel = Some(subpixel);
@@ -4109,18 +4227,22 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     state.fast_move_press = None;
                 }
                 if state.mouse_focused_window.is_none() {
-                    if button_state == wl_pointer::ButtonState::Pressed
-                        && let Some(page) = state.page_pointer.clone()
+                    if let Some(page) = &mut state.page_pointer
+                        && page
+                            .starts_grab(button, button_state == wl_pointer::ButtonState::Pressed)
                     {
+                        let page = page.clone();
+                        let target = page.target();
                         let caught = page.window_position().and_then(|position| {
                             let window = get_window(&mut state, &page.views.parent_surface())?;
-                            window
-                                .catches_page_click(position)
+                            (target.is_none() || window.catches_page_click(position))
                                 .then_some((window, position))
                         });
                         let modifiers = state.modifiers;
                         drop(state);
-                        page.views.notify_focused(page.id);
+                        if let Some((id, _, _)) = target {
+                            page.views.notify_focused(id);
+                        }
                         if let Some((window, position)) = caught {
                             window.handle_input(PlatformInput::MouseDown(MouseDownEvent {
                                 button,
@@ -4562,6 +4684,8 @@ impl Dispatch<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1, ObjectId>
     }
 }
 
+const DROP_TYPE_TIME: Duration = Duration::from_millis(500);
+
 fn receive_drop(
     data_offer: &wl_data_offer::WlDataOffer,
     kind: &str,
@@ -4638,7 +4762,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         .find(|offer| offer.inner.id() == data_offer.id())
                         .map(DataOffer::drop_reader)
                         .unwrap_or_default();
-                    data_offer.accept(serial, reader.wanted().map(str::to_owned));
+                    state.drag.wants(serial, reader.wanted());
 
                     let this = this.clone();
                     let connection = connection.clone();
@@ -4656,17 +4780,15 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                         .is_uri_read_current(uri_read_generation)
                                 })
                             };
+                            let end = Instant::now() + PIPE_READ_TIMEOUT;
                             while still_here()
                                 && let Some(kind) = reader.start_next()
                             {
+                                let until = end - reader.time_kept_for_the_rest(DROP_TYPE_TIME);
                                 let bytes = match receive_drop(&data_offer, kind, &connection) {
                                     Ok(fd) => {
                                         let read = async move {
-                                            read_fd_up_to(
-                                                fd,
-                                                gpui::ExternalItems::MAX_BYTES,
-                                                PIPE_READ_TIMEOUT,
-                                            )
+                                            read_fd_up_to(fd, gpui::ExternalItems::MAX_BYTES, until)
                                         };
                                         background.spawn(read).await
                                     }
@@ -4691,7 +4813,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 payload,
                             );
                             for (drag_window, input) in inputs {
-                                drag_window.handle_input(input);
+                                ask_drag_window(&client, &drag_window, input);
                             }
                         })
                         .detach();
@@ -4709,7 +4831,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     return;
                 };
                 drop(state);
-                drag_window.handle_input(input);
+                ask_drag_window(&client, &drag_window, input);
             }
             wl_data_device::Event::Leave => {
                 let input = state.drag.handle_leave();
@@ -4722,7 +4844,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                 let input = state.drag.handle_drop();
                 drop(state);
                 if let Some((drag_window, input)) = input {
-                    drag_window.handle_input(input);
+                    ask_drag_window(&client, &drag_window, input);
                 }
             }
             _ => {}
@@ -4966,13 +5088,48 @@ mod tests {
         activate_surface(None, "ignored".into(), &surface);
         activate_surface(Some(&activation), "outside".into(), &surface);
         connection.flush().unwrap();
+        assert_eq!(
+            request_bytes(&mut server),
+            activate_request(&activation, b"outside\0", &surface)
+        );
+    }
+
+    #[test]
+    fn the_launch_token_waits_for_the_first_window_that_asks_for_focus() {
+        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue::<SeatProbe>();
+        let qh = queue.handle();
+        let registry = connection.display().get_registry(&qh, ());
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 1, &qh, ());
+        let activation: xdg_activation_v1::XdgActivationV1 = registry.bind(2, 1, &qh, ());
+        let behind = compositor.create_surface(&qh, ());
+        let front = compositor.create_surface(&qh, ());
+        connection.flush().unwrap();
+        requests_sent(&mut server);
+        let mut launch = Some(String::from("started"));
+        activate_launch_surface(&mut launch, false, Some(&activation), &behind);
+        activate_launch_surface(&mut launch, true, Some(&activation), &front);
+        activate_launch_surface(&mut launch, true, Some(&activation), &behind);
+        connection.flush().unwrap();
+        assert_eq!(
+            request_bytes(&mut server),
+            activate_request(&activation, b"started\0", &front)
+        );
+    }
+
+    fn activate_request(
+        activation: &xdg_activation_v1::XdgActivationV1,
+        token: &[u8; 8],
+        surface: &wl_surface::WlSurface,
+    ) -> Vec<u8> {
         let mut expected = Vec::new();
         for word in [activation.id().protocol_id(), (24 << 16) | 2, 8] {
             expected.extend_from_slice(&word.to_ne_bytes());
         }
-        expected.extend_from_slice(b"outside\0");
+        expected.extend_from_slice(token);
         expected.extend_from_slice(&surface.id().protocol_id().to_ne_bytes());
-        assert_eq!(request_bytes(&mut server), expected);
+        expected
     }
 
     fn request_bytes(server: &mut std::os::unix::net::UnixStream) -> Vec<u8> {
@@ -5087,6 +5244,7 @@ mod tests {
 
     #[derive(Default)]
     struct ClipboardHost {
+        images: RefCell<Vec<(String, Vec<u8>, Option<String>)>>,
         written: RefCell<Vec<String>>,
     }
 
@@ -5106,7 +5264,22 @@ mod tests {
 
         fn request_quit(&self) {}
 
-        fn write_clipboard_text(&self, text: String) -> bool {
+        fn write_clipboard_image(
+            &self,
+            mime: &str,
+            bytes: &[u8],
+            text: Option<String>,
+            done: Box<dyn FnOnce(bool)>,
+        ) -> bool {
+            self.images
+                .borrow_mut()
+                .push((mime.to_owned(), bytes.to_vec(), text));
+            done(true);
+            true
+        }
+
+        fn write_clipboard_text(&self, text: String, done: Box<dyn FnOnce(bool)>) -> bool {
+            done(true);
             self.written.borrow_mut().push(text);
             true
         }
@@ -5114,18 +5287,27 @@ mod tests {
 
     #[test]
     fn a_shared_host_display_copies_through_the_host_that_owns_the_data_device() {
-        let host = Rc::new(ClipboardHost::default());
-        let text = |text: &str| gpui::ClipboardItem::new_string(text.to_owned());
-        assert_eq!(
-            write_clipboard_through_host(None, &text("kept by GPUI")),
-            None
-        );
-        let through_host =
-            write_clipboard_through_host(Some(host.clone()), &text("https://ardia.dev/"));
-        assert_eq!(through_host, Some(true));
+        let host = ClipboardHost::default();
+        let write = |item: &gpui::ClipboardItem| {
+            write_clipboard_through_host(&host, item, Box::new(|written| assert!(written)))
+        };
+        let text = gpui::ClipboardItem::new_string("https://ardia.dev/".to_owned());
+        assert!(write(&text));
+        let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![0, 255, 1]);
+        let mut item = gpui::ClipboardItem::new_image(&png);
+        assert!(write(&item));
+        item.entries.insert(0, text.entries[0].clone());
+        assert!(write(&item));
         assert_eq!(
             *host.written.borrow(),
             vec!["https://ardia.dev/".to_owned()]
+        );
+        assert_eq!(
+            *host.images.borrow(),
+            vec![
+                ("image/png".to_owned(), png.bytes.clone(), None),
+                ("image/png".to_owned(), png.bytes.clone(), text.text()),
+            ]
         );
     }
 
@@ -5665,6 +5847,31 @@ mod tests {
     }
 
     #[test]
+    fn output_size_follows_rotation_even_when_only_geometry_changes() {
+        use wl_output::Transform;
+        let mode = size(DevicePixels(1920), DevicePixels(1080));
+        let rotated = size(mode.height, mode.width);
+        let mut output = InProgressOutput {
+            position: Some(Point::default()),
+            size: Some(mode),
+            ..Default::default()
+        };
+        for (transform, expected) in [
+            (Transform::Normal, mode),
+            (Transform::_90, rotated),
+            (Transform::_180, mode),
+            (Transform::_270, rotated),
+            (Transform::Flipped, mode),
+            (Transform::Flipped90, rotated),
+            (Transform::Flipped180, mode),
+            (Transform::Flipped270, rotated),
+        ] {
+            output.transform = Some(transform);
+            assert_eq!(output.complete().unwrap().bounds.size, expected);
+        }
+    }
+
+    #[test]
     fn rejects_required_globals_below_supported_versions() {
         assert!(wl_seat_version(4).is_err());
         assert!(wl_output_version(1).is_err());
@@ -5675,6 +5882,7 @@ mod tests {
     #[derive(Clone)]
     struct FakeDataOffer {
         name: &'static str,
+        told: Rc<RefCell<Vec<bool>>>,
         finished: Rc<Cell<bool>>,
         destroyed: Rc<Cell<bool>>,
     }
@@ -5683,6 +5891,7 @@ mod tests {
         fn new(name: &'static str) -> Self {
             Self {
                 name,
+                told: Rc::default(),
                 finished: Rc::new(Cell::new(false)),
                 destroyed: Rc::new(Cell::new(false)),
             }
@@ -5690,6 +5899,10 @@ mod tests {
     }
 
     impl FileDragDataOffer for FakeDataOffer {
+        fn accept(&self, _: u32, kind: Option<&str>) {
+            self.told.borrow_mut().push(kind.is_some());
+        }
+
         fn finish(&self) {
             self.finished.set(true);
         }
@@ -5711,6 +5924,9 @@ mod tests {
             uri_read_generation: 0,
             reading: false,
             dropped: false,
+            kind: None,
+            accepted: false,
+            settling: None,
         }
     }
 
@@ -5755,6 +5971,32 @@ mod tests {
             panic!("expected a drop");
         };
         assert_eq!(position, latest);
+    }
+
+    #[test]
+    fn a_drop_is_finished_only_after_an_accepted_offer_was_taken() {
+        for over in [[true, true], [true, false], [false, true], [false, false]] {
+            for taken in [true, false] {
+                let mut drag = drag_state();
+                let data_offer = FakeDataOffer::new("A");
+                let (generation, _) = drag.handle_enter(Point::default(), data_offer.clone());
+                drag.wants(1, Some(URI_LIST));
+                complete_drag_uri_read(&mut drag, generation, "window A");
+                for answer in over {
+                    drag.answer(1, answer);
+                }
+                let mut told = vec![true];
+                told.extend(over);
+                told.dedup();
+                assert_eq!(*data_offer.told.borrow(), told);
+
+                assert!(drag.handle_drop().is_some());
+                assert!(!data_offer.finished.get() && !data_offer.destroyed.get());
+                drag.settle(taken);
+                assert_eq!(data_offer.finished.get(), taken && over[1]);
+                assert!(data_offer.destroyed.get());
+            }
+        }
     }
 
     #[test]
@@ -5840,8 +6082,9 @@ mod tests {
             submitted: usize,
         }
         const LENGTH: u32 = 6;
-        for order in 0..STEPS.len().pow(LENGTH) {
-            let mut left = order;
+        for order in 0..STEPS.len().pow(LENGTH) * 2 {
+            let taken = order % 2 == 0;
+            let mut left = order / 2;
             let mut order: Vec<Step> = (0..LENGTH)
                 .map(|_| {
                     let step = STEPS[left % STEPS.len()];
@@ -5870,6 +6113,7 @@ mod tests {
                         let offer = FakeDataOffer::new("A");
                         let (generation, left) =
                             state.handle_enter(Point::default(), offer.clone());
+                        state.wants(1, Some(URI_LIST));
                         drags.push(Drag {
                             generation,
                             offer,
@@ -5914,6 +6158,7 @@ mod tests {
                     match input {
                         PlatformInput::FileDrop(FileDropEvent::Entered { .. }) => drag.entered += 1,
                         PlatformInput::FileDrop(FileDropEvent::Submit { .. }) => {
+                            state.settle(taken);
                             drag.submitted += 1
                         }
                         PlatformInput::FileDrop(FileDropEvent::Exited) => exits += 1,
@@ -5927,7 +6172,7 @@ mod tests {
                 assert_eq!(drag.entered, usize::from(drag.useful), "{order:?}");
                 let lands = drag.useful && drag.dropped;
                 assert_eq!(drag.submitted, usize::from(lands), "{order:?}");
-                assert_eq!(drag.offer.finished.get(), lands, "{order:?}");
+                assert_eq!(drag.offer.finished.get(), lands && taken, "{order:?}");
                 if drag.over || drag.dropped && !drag.reads {
                     assert!(drag.offer.destroyed.get(), "{order:?}: the offer is let go");
                 }

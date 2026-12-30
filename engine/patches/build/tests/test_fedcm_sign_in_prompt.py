@@ -52,8 +52,8 @@ struct Tab;
 struct Browser {
   views::Widget* primary;
   web_modal::WebContentsModalDialogHost dialogs;
-  views::Widget* GetPrimaryWindowWidget() { return primary; }
-  web_modal::WebContentsModalDialogHost* GetWebContentsModalDialogHostForTab(Tab*) { return &dialogs; }
+  bool has_host = true;
+  web_modal::WebContentsModalDialogHost* GetWebContentsModalDialogHostForTab(Tab*) { return has_host ? &dialogs : nullptr; }
 };
 struct BrowserElementsViews { static Browser* From(Browser* browser) { return browser; } };
 struct Tab {
@@ -95,9 +95,9 @@ struct FedCmAccountSelectionView {
   void UpdateDialogVisibilityAndPosition() { ++updates; }
   void OnVisibilityChanged(content::Visibility visibility);
 
-  AccountSelectionBubbleDelegate& Anchored() {
+  AccountSelectionBubbleDelegate* Anchored() {
 @ANCHOR@
-    return *widget_delegate_;
+    return widget_delegate_.get();
   }
   bool Shown() {
     bool should_show = true;
@@ -116,52 +116,67 @@ int main() {
   Contents contents{&native};
   FedCmAccountSelectionView prompt{.tab_ = &tab, .contents = &contents};
 
-  assert(prompt.Shown());
-  for (bool* hides : {&prompt.popup_window_, &prompt.hide_dialog_widget_after_idp_login_popup_}) {
-    *hides = true;
-    assert(!prompt.Shown());
-    *hides = false;
+  for (auto visibility : {Visibility::HIDDEN, Visibility::OCCLUDED, Visibility::VISIBLE}) {
+    contents.visibility = visibility;
+    for (unsigned state = 0; state < 16; ++state) {
+      prompt.fits = !(state & 1);
+      prompt.popup_window_ = state & 2;
+      prompt.hide_dialog_widget_after_idp_login_popup_ = state & 4;
+      tab.modal_allowed = !(state & 8);
+      assert(prompt.Shown() == (state == 0 && visibility != Visibility::HIDDEN));
+    }
   }
-  for (bool* needed : {&prompt.fits, &tab.modal_allowed}) {
-    *needed = false;
-    assert(!prompt.Shown());
-    *needed = true;
-  }
-  contents.visibility = Visibility::HIDDEN;
-  assert(!prompt.Shown());
-  contents.visibility = Visibility::OCCLUDED;
-  assert(prompt.Shown());
+  prompt.parked_dialog_view_ = std::make_unique<AccountSelectionBubbleView>();
+  prompt.tab_ = nullptr;
+  assert(!prompt.Anchored());
+  prompt.tab_ = &tab;
+  tab.browser = nullptr;
+  assert(!prompt.Anchored());
+  tab.browser = &browser;
+  browser.has_host = false;
+  assert(!prompt.Anchored());
+  browser.has_host = true;
+  browser.dialogs.view = nullptr;
+  assert(!prompt.Anchored());
+  browser.dialogs.view = &native;
+  native.widget = nullptr;
+  assert(!prompt.Anchored());
+  native.widget = &shown_window;
+  assert(prompt.parked_dialog_view_);
 
-  assert(prompt.Anchored().anchor_widget == &shown_window);
+  assert(prompt.Anchored()->anchor_widget == &shown_window);
   contents.window = nullptr;
-  assert(prompt.Anchored().anchor_widget == &shown_window);
+  assert(prompt.Anchored()->anchor_widget == &shown_window);
   contents.window = &native;
   views::View anchor{&hidden_window};
   prompt.anchor = &anchor;
   tab.browser = &companion;
   contents.window = nullptr;
-  assert(!prompt.Anchored().anchor_view && prompt.Anchored().anchor_widget == &shown_window);
+  assert(!prompt.Anchored()->anchor_view && prompt.Anchored()->anchor_widget == &shown_window);
   contents.window = &unshown;
-  assert(!prompt.Anchored().anchor_view && prompt.Anchored().anchor_widget == &shown_window);
+  assert(!prompt.Anchored()->anchor_view && prompt.Anchored()->anchor_widget == &shown_window);
   anchor.widget = &shown_window;
-  assert(prompt.Anchored().anchor_view == &anchor && !prompt.Anchored().anchor_widget);
+  assert(prompt.Anchored()->anchor_view == &anchor && !prompt.Anchored()->anchor_widget);
 
-  prompt.OnVisibilityChanged(Visibility::HIDDEN);
-  assert(prompt.updates == 0);
-  prompt.OnVisibilityChanged(Visibility::VISIBLE);
-  assert(prompt.updates == 1);
-  tab.modal_allowed = false;
-  prompt.OnVisibilityChanged(Visibility::VISIBLE);
-  assert(prompt.updates == 1);
-  tab.modal_allowed = true;
-  tab.activated = false;
-  prompt.OnVisibilityChanged(Visibility::VISIBLE);
-  assert(prompt.updates == 1);
-  prompt.dialog_widget_ = std::make_unique<views::Widget>();
-  prompt.managed = true;
-  prompt.OnVisibilityChanged(Visibility::HIDDEN);
-  prompt.OnVisibilityChanged(Visibility::VISIBLE);
-  assert((prompt.rechecks == std::vector<bool>{true, true}) && prompt.updates == 1);
+  for (auto visibility : {Visibility::HIDDEN, Visibility::OCCLUDED, Visibility::VISIBLE}) {
+    for (unsigned state = 0; state < 64; ++state) {
+      prompt.rechecks.clear();
+      prompt.updates = 0;
+      prompt.tab_ = state & 1 ? &tab : nullptr;
+      prompt.dialog_type_ = state & 2 ? FedCmAccountSelectionView::DialogType::BUBBLE
+                                      : FedCmAccountSelectionView::DialogType::MODAL;
+      prompt.dialog_widget_ = state & 4 ? std::make_unique<views::Widget>() : nullptr;
+      prompt.managed = state & 8;
+      tab.activated = state & 16;
+      tab.modal_allowed = state & 32;
+      prompt.OnVisibilityChanged(visibility);
+      bool bubble = (state & 3) == 3;
+      bool managed = (state & 12) == 12;
+      bool retry = (state & 48) == 48 && visibility != Visibility::HIDDEN;
+      assert(prompt.updates == (bubble && !managed && retry));
+      assert(prompt.rechecks == std::vector<bool>(bubble && managed, true));
+    }
+  }
 }
 '''
 
@@ -176,6 +191,7 @@ struct BrowserWindowInterface {
 struct BrowserElementsViews {
   BrowserWindowInterface* browser;
   static BrowserElementsViews* From(BrowserWindowInterface* browser) {
+    if (!browser->widget) return nullptr;
     static BrowserElementsViews elements;
     elements.browser = browser;
     return &elements;
@@ -218,6 +234,9 @@ int main() {
   tab.browser = &companion_b;
   manager.TabDidEnterForeground();
   assert(dialog.parent() == &second);
+  b.widget = nullptr;
+  manager.TabDidEnterForeground();
+  assert(dialog.parent() == &second);
   tab.browser = &a;
   manager.TabDidEnterForeground();
   assert(dialog.parent() == &first);
@@ -244,6 +263,13 @@ class FedCmSignInPromptTests(unittest.TestCase):
     def test_the_series_undoes_the_helium_patch_that_hides_the_passive_prompt(self):
         steps = (PATCHES / 'series').read_text().splitlines()
         self.assertTrue(f'chromium {PATCH.name}' in steps, 'the passive sign-in prompt is never shown')
+
+    def test_both_widget_creation_paths_wait_for_a_host_before_observing(self):
+        created = re.findall(r'^[ +] +dialog_widget_ = CreateDialogWidget\(\);\n'
+                             r'\+ +if \(!dialog_widget_\) \{\n\+ +return;\n\+ +\}\n'
+                             r'  +dialog_widget_observation_\.Observe', PATCH.read_text(), re.M)
+        self.assertEqual(len(created), 2)
+        self.assertIn('+  if (!GetDialogWidget() && !parked_dialog_view_) {', PATCH.read_text())
 
     @unittest.skipUnless(shutil.which('clang++'), 'requires clang++')
     def test_the_passive_prompt_shows_in_the_window_that_shows_its_tabs_dialogs(self):

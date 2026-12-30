@@ -1860,7 +1860,12 @@ impl SyncEngine {
             if let Some(touched) = prepared {
                 inner.writer.owe(&scope, touched);
             }
-            let mut list = adapters::profile_adapters(&cx, &profile, retire, force_passwords);
+            let room = inner
+                .writer
+                .handle()
+                .map_or(0, |store| store.lock().history_room());
+            let mut list =
+                adapters::profile_adapters_with_room(&cx, &profile, retire, force_passwords, room);
             self.sync_one(inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);

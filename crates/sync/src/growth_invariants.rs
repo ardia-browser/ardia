@@ -232,10 +232,14 @@ pub(super) fn install_fake(engine: &SyncEngine, fake: Arc<FakeEngine>) {
 }
 
 fn node_with_ubiquity(name: &str, ubiquity: Arc<dyn Ubiquity>) -> Node {
+    node_with_fs(name, ubiquity, Arc::new(RealFs))
+}
+
+fn node_with_fs(name: &str, ubiquity: Arc<dyn Ubiquity>, fs: Arc<dyn super::Durable>) -> Node {
     let quiet = telemetry::test_client::quiet_unless_counting();
     let dir = tempfile::tempdir().unwrap();
     let store = fresh_store(name);
-    let engine = SyncEngine::with_parts(
+    let engine = SyncEngine::with_fs(
         dir.path(),
         true,
         store.clone(),
@@ -247,6 +251,7 @@ fn node_with_ubiquity(name: &str, ubiquity: Arc<dyn Ubiquity>) -> Node {
             version: Some("0.3.0".into()),
             os: Some("macOS 26.1".into()),
         },
+        fs,
     );
     let data = Arc::new(Mutex::new(EngineData::default()));
     let fake = FakeEngine::new();
@@ -704,6 +709,38 @@ fn persistent_apply_refusal_stays_o1_across_50_cycles_and_10_relaunches() {
     assert_eq!(b.store.snapshot().history_of(&default).unwrap().len(), 60);
     assert_eq!(b.data.lock().logins.len(), 4);
     healed.shutdown();
+}
+
+#[test]
+fn large_history_leaves_room_for_bookmarks_across_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let fs = super::settings_commit_tests::CappedReads::uncapped();
+    let a = node_with_fs("History", Arc::new(PlainFolders), fs.clone());
+    enable_all_types(&a.engine);
+    a.engine.turn_on(&folder.path().to_string_lossy()).unwrap();
+    install_fake(&a.engine, a.fake.clone());
+    a.engine.run_cycle_now(false, true);
+    let scope = profile_scope_of(&a.engine);
+    fs.lower_to(256 * 1024);
+    seed_remote_engine_data(&a, 2_000, 1, 0, 0);
+    for _ in 0..3 {
+        a.engine.run_cycle_now(false, true);
+        assert_eq!(a.engine.published().status.state, SyncState::Updated);
+    }
+    let profile = ProfileId::default_profile();
+    assert_eq!(
+        a.store.snapshot().history_of(&profile).unwrap().len(),
+        2_000
+    );
+    a.engine.shutdown();
+    let reopened = super::tests::engine_fs(a.dir.path(), a.store.clone(), fs, "History");
+    let head = head_of(&reopened);
+    let saved = &head.scopes[&scope];
+    assert!(saved.base.contains_key(&format!("bm:{}", bookmark_uuid(1))));
+    assert!(saved.base.contains_key("h:https://example.com/page-0000"));
+    assert!(!saved.base.contains_key("h:https://example.com/page-1999"));
+    assert!(saved.journal.is_none() && saved.outbox.is_empty());
+    reopened.shutdown();
 }
 
 fn visited_history(pages: usize, last_visit: i64) -> History {

@@ -1135,6 +1135,12 @@ impl SyncStore {
         Ok(stopped)
     }
 
+    pub(crate) fn history_room(&self) -> u64 {
+        let cap = loaded_state_cap(self.fs.as_ref());
+        let reserve = cap / 4;
+        cap.saturating_sub(reserve + self.snapshot_bytes + self.bytes)
+    }
+
     pub fn bytes_limit(&self) -> u64 {
         self.snapshot_bytes
             .clamp(BYTES_LIMIT, MAX_COMPACT_BYTES_LIMIT)

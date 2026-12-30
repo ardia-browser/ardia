@@ -18,6 +18,7 @@ use crate::adapters::AdapterMemory;
 #[derive(Default)]
 struct HistoryExtractAnchor {
     state: Option<AnchorState>,
+    retry_at: Option<u64>,
     #[cfg(test)]
     incremental_hits: usize,
     #[cfg(test)]
@@ -33,7 +34,21 @@ struct AnchorState {
     twice_live: Arc<HashSet<String>>,
 }
 
-pub(super) fn source_of(history: &Arc<History>, day: i64) -> u64 {
+pub(super) fn cached_source(
+    memory: &Mutex<AdapterMemory>,
+    profile: &ProfileId,
+    history: &Arc<History>,
+    day: i64,
+    room: u64,
+) -> Option<u64> {
+    let key = format!("history_extract:{}", profile.as_str());
+    let retry = memory.lock().slot::<HistoryExtractAnchor>(&key).retry_at;
+    retry
+        .is_none_or(|cost| room < cost)
+        .then(|| source_of(history, day))
+}
+
+fn source_of(history: &Arc<History>, day: i64) -> u64 {
     (Arc::as_ptr(history) as u64) ^ (day as u64).rotate_left(48)
 }
 
@@ -201,6 +216,7 @@ pub(super) fn extract_for_adapter(
     history: Arc<History>,
     now: i64,
     cx: &ExtractContext,
+    budget: &mut super::budget::Budget,
 ) -> Extraction {
     let slot_key = format!("history_extract:{}", profile.as_str());
     let state = cx.state();
@@ -209,16 +225,14 @@ pub(super) fn extract_for_adapter(
     let day = now / 86_400_000;
     let source = source_of(&history, day);
     let prev = if can_anchor {
-        memory
-            .lock()
-            .slot::<HistoryExtractAnchor>(&slot_key)
-            .state
-            .clone()
+        let mut guard = memory.lock();
+        let slot = guard.slot::<HistoryExtractAnchor>(&slot_key);
+        slot.state.clone().filter(|_| slot.retry_at.is_none())
     } else {
         None
     };
     let mut used_incremental = false;
-    let (extraction, twice_live) = prev
+    let (mut extraction, twice_live) = prev
         .as_ref()
         .and_then(|anchor| {
             let res = try_incremental(anchor, &history, now, day, cx)?;
@@ -229,6 +243,7 @@ pub(super) fn extract_for_adapter(
             let (extraction, twice_live) = extract_full(&history, now, cx);
             (extraction, Arc::new(twice_live))
         });
+    let retry_at = budget.limit(&mut extraction, cx, &history);
     let mut guard = memory.lock();
     let slot = guard.slot::<HistoryExtractAnchor>(&slot_key);
     #[cfg(test)]
@@ -239,6 +254,7 @@ pub(super) fn extract_for_adapter(
     }
     #[cfg(not(test))]
     let _ = used_incremental;
+    slot.retry_at = retry_at;
     slot.state = can_anchor.then_some(AnchorState {
         history,
         day,
@@ -289,6 +305,93 @@ mod tests {
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
         *seed
+    }
+
+    #[test]
+    fn history_budget_keeps_newest_visits_in_every_order_and_retries_after_space_returns() {
+        const NOW: i64 = 1_750_000_000_000;
+        let pages = [
+            "https://a.example/",
+            "https://b.example/",
+            "https://c.example/",
+        ];
+        let key = |i: usize| format!("h:{}", pages[i]);
+        let page = |i: usize| entry(pages[i], "Title", &[NOW - i as i64]);
+        let cost =
+            super::super::budget::cost(&key(0), &canonical(&local_value(&page(0)).to_value()));
+        for first in 0..3 {
+            for second in 0..3 {
+                if first == second {
+                    continue;
+                }
+                for count in 0..=3 {
+                    let entries = [first, second, 3 - first - second].map(page);
+                    let (cx, _) = fake::context(state_with(History::from_entries(entries)), "AAAA");
+                    let mut state = joined();
+                    let transport = MemoryTransport::default();
+                    let sync = |state: &mut ScopeState, room| {
+                        let adapter = HistoryAdapter::new(cx.clone(), ProfileId::default_profile())
+                            .with_clock(Arc::new(|| NOW))
+                            .with_room(room);
+                        run_cycle_with_clock(
+                            &transport,
+                            "p:x",
+                            state,
+                            "AAAA",
+                            vec![Box::new(adapter)],
+                            &|| NOW,
+                        );
+                    };
+                    sync(&mut state, cost * count as u64);
+                    for i in 0..3 {
+                        assert_eq!(state.base.contains_key(&key(i)), i < count);
+                    }
+                    sync(&mut state, 3 * cost);
+                    assert_eq!(state.base.len(), 3);
+                    assert_eq!(transport.all_ops().len(), 3);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_room_for_a_changed_address_keeps_the_old_one_but_sends_a_real_deletion() {
+        const NOW: i64 = 1_750_000_000_000;
+        let old = "https://a.example/docs";
+        let gone = "https://b.example/";
+        let history = History::from_entries([entry(old, "A", &[NOW]), entry(gone, "B", &[NOW])]);
+        let (cx, _) = fake::context(state_with(history), "AAAA");
+        let profile = ProfileId::default_profile();
+        let transport = MemoryTransport::default();
+        let mut state = joined();
+        let sync = |state: &mut ScopeState, room| {
+            let adapter = HistoryAdapter::new(cx.clone(), profile.clone())
+                .with_clock(Arc::new(|| NOW))
+                .with_room(room);
+            run_cycle_with_clock(
+                &transport,
+                "p:x",
+                state,
+                "AAAA",
+                vec![Box::new(adapter)],
+                &|| NOW,
+            );
+        };
+        sync(&mut state, u64::MAX);
+        cx.host.update_state(|state| {
+            let mut next = state.clone();
+            let engine = next.engine_profile(&profile);
+            let changed = History::from_entries([entry(&format!("{old}/"), "A", &[NOW])]);
+            Arc::make_mut(&mut next.history).insert(engine, Arc::new(changed));
+            (Some(next), ())
+        });
+        cx.view.refresh();
+        sync(&mut state, 0);
+        assert!(state.base.contains_key(&format!("h:{old}")));
+        assert!(state.records[&format!("h:{gone}")].v.is_null());
+        sync(&mut state, u64::MAX);
+        assert!(state.records[&format!("h:{old}")].v.is_null());
+        assert!(state.base.contains_key(&format!("h:{old}/")));
     }
 
     #[test]

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const SOURCE = readFileSync(new URL("../crates/ardia-app/src/first_paint.rs", import.meta.url), "utf8");
+const SOURCE = readFileSync(new URL("../crates/app/src/first_paint.rs", import.meta.url), "utf8");
 const [, SCRIPT] = SOURCE.match(/const PAGE_PAINTED_SCRIPT: &str = r#"(.*)"#;/);
 
 function ask({ contentType = "text/html", readyState = "complete", painted = false, url = "https://linked.test/" } = {}) {

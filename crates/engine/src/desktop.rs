@@ -4104,6 +4104,29 @@ mod tests {
     }
 
     #[test]
+    fn only_explicit_beforeunload_dialogs_are_leave_questions() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let events = engine.subscribe();
+        for (data, before_unload) in [
+            (json!({}), false),
+            (json!({"beforeUnload": false}), false),
+            (json!({"beforeUnload": true}), true),
+        ] {
+            send(
+                &host,
+                "tab",
+                json!({"key": key, "name": "questionShown", "data": data}),
+            );
+            assert_eq!(
+                events.drain(),
+                [EngineEvent::PageQuestionShown { tab, before_unload }]
+            );
+        }
+    }
+
+    #[test]
     fn a_woken_discarded_tab_reports_its_url_again() {
         let (engine, host, window, profile) = desktop();
         let events = engine.subscribe();

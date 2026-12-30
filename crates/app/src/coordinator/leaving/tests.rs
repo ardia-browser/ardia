@@ -46,6 +46,12 @@ struct Closing {
 
 impl Closing {
     fn new() -> Self {
+        let closing = Self::ready();
+        closing.start();
+        closing
+    }
+
+    fn ready() -> Self {
         let world = World::new(2);
         let tab = world.hidden[0].clone();
         let page = world.engine_tab(&tab);
@@ -55,15 +61,17 @@ impl Closing {
             .app
             .set_clock(move || start + Duration::from_secs(reading.load(Ordering::Acquire)));
         world.engine.set_asks_before_leaving(page, true).unwrap();
-        let closing = Self {
+        Self {
             world,
             tab,
             page,
             passed,
-        };
-        closing.take(Step::CloseAgain);
-        assert_eq!(closing.world.engine.leave_prompts(), [closing.page]);
-        closing
+        }
+    }
+
+    fn start(&self) {
+        self.take(Step::CloseAgain);
+        assert_eq!(self.world.engine.leave_prompts(), [self.page]);
     }
 
     fn settle(&self) {
@@ -171,40 +179,50 @@ fn activation(tab: EngineTabId, reason: &str) -> EngineEvent {
 #[test]
 fn a_notification_prompt_and_unrelated_events_never_hold_a_silent_tab_open() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    for queued in [false, true] {
-        for reason in ["page", "pictureInPicture", "extension"] {
-            let closing = Closing::new();
-            let (app, engine) = (&closing.world.app, &closing.world.engine);
-            let tab = closing.page;
-            engine.emit(EngineEvent::PermissionRequested {
-                tab: Some(tab),
-                request: engine::PermissionRequest {
-                    id: "notification-18467".into(),
-                    origin: "https://hidden-0.example".into(),
-                    permissions: vec!["notifications".into()],
-                    ..Default::default()
-                },
-            });
-            closing.settle();
-            assert_eq!(
-                app.bridge.lock().prompts.site_prompts(&closing.tab).len(),
-                1
-            );
-            engine.emit(activation(tab, reason));
-            engine.emit(EngineEvent::PageQuestionShown {
-                tab,
-                before_unload: false,
-            });
-            engine.emit(EngineEvent::PageQuestionShown {
-                tab: closing.world.engine_tab(&closing.world.front),
-                before_unload: true,
-            });
-            if !queued {
+    for prompt_first in [true, false] {
+        for queued in [false, true] {
+            for reason in ["page", "pictureInPicture", "extension"] {
+                let closing = Closing::ready();
+                if !prompt_first {
+                    closing.start();
+                }
+                let (app, engine) = (&closing.world.app, &closing.world.engine);
+                let tab = closing.page;
+                engine.emit(EngineEvent::PermissionRequested {
+                    tab: Some(tab),
+                    request: engine::PermissionRequest {
+                        id: "notification-18467".into(),
+                        origin: "https://hidden-0.example".into(),
+                        permissions: vec!["notifications".into()],
+                        ..Default::default()
+                    },
+                });
                 closing.settle();
+                let prompts = || app.bridge.lock().prompts.site_prompts(&closing.tab);
+                assert_eq!(prompts().len(), 1);
+                if prompt_first {
+                    closing.start();
+                }
+                engine.emit(activation(tab, reason));
+                engine.emit(EngineEvent::PageQuestionShown {
+                    tab,
+                    before_unload: false,
+                });
+                engine.emit(EngineEvent::PageQuestionShown {
+                    tab: closing.world.engine_tab(&closing.world.front),
+                    before_unload: true,
+                });
+                if !queued {
+                    closing.settle();
+                }
+                closing.take(Step::TimePasses);
+                assert!(
+                    !closing.open(),
+                    "{reason}, queued={queued}, prompt_first={prompt_first}"
+                );
+                assert_eq!(requested(&closing.world), [tab]);
+                assert!(prompts().is_empty());
             }
-            closing.take(Step::TimePasses);
-            assert!(!closing.open(), "{reason}, queued={queued}");
-            assert_eq!(requested(&closing.world), [tab]);
         }
     }
 }

@@ -782,14 +782,19 @@ Class PageViewClass() {
 NSView *RenderViewIn(Class pageView, NSView *view) {
   if (!pageView || !view) return nil;
   if ([pageView isPageView:view]) return view;
+  NSView *hidden = nil;
   NSMutableArray<NSView *> *queue = [NSMutableArray arrayWithArray:view.subviews];
   for (NSUInteger seen = 0; queue.count && seen < 256; seen++) {
     NSView *next = queue.firstObject;
     [queue removeObjectAtIndex:0];
-    if ([pageView isPageView:next]) return next;
+    if ([pageView isPageView:next]) {
+      if (!next.hidden) return next;
+      if (!hidden) hidden = next;
+      continue;
+    }
     [queue addObjectsFromArray:next.subviews];
   }
-  return nil;
+  return hidden;
 }
 
 NSView *TabViewAround(NSView *renderView) {
@@ -4034,7 +4039,8 @@ extern "C" bool ardia_bridge_close_foreign_window(void *window) {
     return [NSApp targetForAction:@selector(pasteAndMatchStyle:)] != nil || [NSApp targetForAction:@selector(pasteAsPlainText:)] != nil;
   NSDictionary *command = [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil;
   if (!command || [command[@"enabled"] isEqual:@NO]) return NO;
-  return Decide(@{@"question" : @"validateMenuItem", @"command" : command[@"command"] ?: @"", @"arg" : command[@"arg"] ?: NSNull.null}, true);
+  return Decide(@{@"question" : @"validateMenuItem", @"command" : command[@"command"] ?: @"",
+                  @"arg" : command[@"arg"] ?: NSNull.null, @"shortcut" : @(ardia_dialog_keys::gAsking)}, true);
 }
 
 @end

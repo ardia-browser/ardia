@@ -159,6 +159,29 @@ fn a_refused_copy_leaves_the_bar_open(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_late_copy_closes_only_the_bar_it_came_from(cx: &mut TestAppContext) {
+    for (ok, press, closes) in [
+        (true, &[][..], true),
+        (false, &[], false),
+        (true, &["s"], false),
+        (true, &["escape", "cmd-l"], false),
+    ] {
+        let browser = bar_with_results(cx);
+        press_until(&browser, cx, RowAction::CopyUrl);
+        let answer = cx.defer_next_clipboard_write();
+        browser.keys(cx, "enter");
+        assert!(browser.view(cx, |view| view.panel.is_open()));
+        for keys in press {
+            browser.keys(cx, keys);
+        }
+        answer(ok);
+        cx.run_until_parked();
+        let open = browser.view(cx, |view| view.panel.is_open());
+        assert_eq!(open, !closes, "{ok} {press:?}");
+    }
+}
+
+#[gpui::test]
 fn typing_closes_the_actions_and_edits_the_query(cx: &mut TestAppContext) {
     let browser = bar_with_results(cx);
     open_actions(&browser, cx);

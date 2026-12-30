@@ -9,7 +9,7 @@ use gpui::{Context, Window};
 
 use super::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg};
 use crate::primitives::icons::Icon;
-use crate::primitives::text_input::{InputEvent, SubmitKind};
+use crate::primitives::text_input::{InputEvent, SubmitKind, copy_text};
 use crate::window::browser_window::BrowserWindowView;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,6 +249,9 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if matches!(event, InputEvent::Changed { .. }) {
+            self.panel.copying = None;
+        }
         if !self.panel.actions_open() {
             return false;
         }
@@ -265,6 +268,20 @@ impl BrowserWindowView {
         };
         self.panel_msg(PanelMsg::RowActions(msg), window, cx);
         true
+    }
+
+    pub(super) fn copy_and_dismiss(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.panel.copying = Some(text.clone());
+        copy_text(text.clone(), self, window, cx, move |view, window, cx| {
+            if view.panel.copying.as_ref() == Some(&text) {
+                view.dismiss_bar(window, cx);
+            }
+        });
     }
 
     fn background_tab(&self) -> state::NewTab {

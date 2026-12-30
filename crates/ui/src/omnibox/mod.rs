@@ -174,7 +174,6 @@ pub enum PanelMsg {
     Dictate,
     SiteControls,
     RowsHovered(bool),
-    Copying,
     RowActions(row_actions::RowActionsMsg),
 }
 
@@ -285,6 +284,7 @@ pub struct CommandPanel {
     counted_held_key: Option<String>,
     page_url_copied: bool,
     pub row_actions: Option<row_actions::RowActions>,
+    copying: Option<String>,
 }
 
 fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandAction> {
@@ -557,6 +557,7 @@ impl CommandPanel {
             counted_held_key: None,
             page_url_copied: false,
             row_actions: None,
+            copying: None,
         }
     }
 
@@ -638,6 +639,7 @@ impl CommandPanel {
 
     fn reset_bar(&mut self) {
         self.row_actions = None;
+        self.copying = None;
         self.pending_index = None;
         self.typed.clear();
         self.edited = false;

@@ -67,7 +67,7 @@ pub fn address_field_shown(state: &BrowserState, window: &str, sidebar_or_peek: 
     if state.window(window).is_none() || state.minimalism_in(window) {
         return false;
     }
-    if state.effective_layout(window) == EffectiveLayout::ArcSidebar {
+    if state.effective_layout(window) == EffectiveLayout::FieldSidebar {
         return sidebar_or_peek;
     }
     state
@@ -87,7 +87,7 @@ pub fn panel_variant(
     } else if state
         .window(window)
         .is_some_and(|w| w.kind == WindowKind::LittleArdia)
-        || state.effective_layout(window) == EffectiveLayout::ArcSidebar
+        || state.effective_layout(window) == EffectiveLayout::FieldSidebar
     {
         Variant::Dropdown
     } else {
@@ -308,16 +308,6 @@ impl BrowserWindowView {
                 self.host.start_dictation();
                 Outcome::Stay
             }
-            PanelMsg::Copying => {
-                let page = self.page_focus_target();
-                if self
-                    .panel
-                    .copies_page_url(page.as_ref().map(|tab| tab.url.as_str()), cx)
-                {
-                    self.panel.note_page_url_copied();
-                }
-                Outcome::Stay
-            }
             PanelMsg::RowActions(msg) => self.panel.row_actions_msg(msg, &engine, cx),
             PanelMsg::SiteControls => {
                 self.dismiss_bar(window, cx);
@@ -368,11 +358,7 @@ impl BrowserWindowView {
             Outcome::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
-            Outcome::CopyAndDismiss(text) => {
-                if cx.write_to_clipboard(ClipboardItem::new_string(text)) {
-                    self.dismiss_bar(window, cx);
-                }
-            }
+            Outcome::CopyAndDismiss(text) => self.copy_and_dismiss(text, window, cx),
             Outcome::Background(url) => self.open_result_in_background(url, window, cx),
             Outcome::Remove(url) => {
                 let profile = self

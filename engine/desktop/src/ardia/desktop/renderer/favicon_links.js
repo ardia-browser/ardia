@@ -6,38 +6,58 @@
   const touchRel = (rel) => /(^|\s)apple-touch-icon(\s|$)/i.test(rel || "");
   const usable = (link) => link.getAttribute("href")?.trim() && /^(https?:\/\/|data:image\/)/i.test(link.href);
   const sharpSide = 32;
-  const side = (link) => Math.max(0, ...Array.from((link.getAttribute("sizes") || "").matchAll(/(\d+)x\d+/gi), (size) => Number(size[1])));
-  const fit = (link) => side(link) < sharpSide ? side(link) : 1 / side(link) + sharpSide;
-  const media = (link) => link.getAttribute("media") || "";
-  let ordinary;
+  const better = (size, best) => size >= sharpSide ? best < sharpSide || size < best : size > best;
+  const bestSize = (link) => {
+    let best = 0;
+    for (const token of (link.getAttribute("sizes") || "").split(/\s+/)) {
+      if (/^any$/i.test(token)) return 0;
+      const dimensions = /^([1-9]\d*)x([1-9]\d*)$/i.exec(token);
+      if (!dimensions) continue;
+      const size = Math.min(Number(dimensions[1]), Number(dimensions[2]));
+      if (Number.isSafeInteger(size) && better(size, best)) best = size;
+    }
+    return best;
+  };
   const sharpest = (links, at) => {
     const last = links[at];
-    ordinary ??= last.href;
-    if (!initial || last.href !== ordinary || !side(last) || side(last) >= sharpSide) return last;
     let best = last;
+    let size = bestSize(last);
+    if (!size || size >= sharpSide) return last;
+    const media = last.getAttribute("media") || "";
     for (let i = at - 1; i >= 0; i--) {
       const link = links[i];
-      if (iconRel(link.getAttribute("rel")) && usable(link) && media(link) === media(last) && fit(link) > fit(best)) best = link;
+      if (!iconRel(link.getAttribute("rel")) || !usable(link) || (link.getAttribute("media") || "") !== media) continue;
+      const candidate = bestSize(link);
+      if (better(candidate, size)) {
+        best = link;
+        size = candidate;
+        if (size === sharpSide) break;
+      }
     }
     return best;
   };
   const start = () => {
     const head = document.head;
     if (!head) return;
-    const current = (allowFallback) => {
+    let originalHref;
+    const current = (allowFallback, first = false) => {
       const links = head.querySelectorAll("link[rel]");
       let touch = "";
       for (let i = links.length - 1; i >= 0; i--) {
         const link = links[i];
         const rel = link.getAttribute("rel");
-        if (iconRel(rel) && usable(link)) return { url: sharpest(links, i).href, fallback: false };
+        if (iconRel(rel) && usable(link)) {
+          if (initial && first) originalHref = link.href;
+          const selected = link.href === originalHref ? sharpest(links, i) : link;
+          return { url: selected.href, fallback: false };
+        }
         if (allowFallback && touchRel(rel) && usable(link)) touch = link.href;
       }
       if (!allowFallback) return { url: "", fallback: false };
       const site = /^https?:$/.test(location.protocol) ? location.origin + "/favicon.ico" : "";
       return { url: touch || site, fallback: true };
     };
-    let previous = current(initial);
+    let previous = current(initial, true);
     const watchedRel = (rel) => iconRel(rel) || (previous.fallback && touchRel(rel));
     const icon = (node) => node.nodeName === "LINK" && watchedRel(node.getAttribute("rel"));
     if (initial) {
@@ -73,7 +93,10 @@
         previous = next;
         removed = false;
       }, 50);
-    }).observe(head, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["href", "rel"] });
+    }).observe(head, {
+      childList: true, subtree: true, attributes: true, attributeOldValue: true,
+      attributeFilter: initial ? ["href", "rel", "sizes", "media"] : ["href", "rel"],
+    });
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
   else start();

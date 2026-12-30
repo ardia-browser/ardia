@@ -1,11 +1,12 @@
 import ArdiaShell
+import CryptoKit
 import Foundation
 import Testing
 import WebKit
 @testable import ArdiaRuntime
 @testable import ArdiaWeb
 
-@Suite("Rules WebKit refuses", .serialized, .timeLimit(.minutes(2)))
+@Suite("Rules WebKit refuses", .serialized, .clearsRuleStore, .timeLimit(.minutes(5)))
 struct RefusedRulesTests {
   static func rule(_ kind: String, _ filter: String) -> String {
     #"{"action":{"type":"\#(kind)"},"trigger":{"url-filter":"\#(filter)"}}"#
@@ -38,6 +39,29 @@ struct RefusedRulesTests {
       #expect(counts["ads"] == ContentRulesManifest.Counts(active: ads, skipped: 3 - ads))
       #expect(counts["unbreak"] == ContentRulesManifest.Counts(active: unbreak, skipped: 3 - unbreak))
     }
+  }
+
+  @Test("A refresh that a newer one has overtaken keeps the rules the newer one left out")
+  func overtakenRefresh() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let folder = scratch.root.appending(path: "ContentRules", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let unchecked = Self.rule("block", "two")
+    try Self.writeRules(["b1\t" + Self.rule("block", "one"), "b1\t" + unchecked], id: "ads", in: folder)
+    let path = folder.path(percentEncoded: false)
+    let before = [CoreFilterList(id: "ads", source: .bundled)]
+    let after = before + [CoreFilterList(id: "mine", source: .filters(text: "||ads.example^\n"))]
+
+    let (runtime, _) = await scratch.openRuntime()
+    let (overtaken, newest) = (runtime.nextRulesTurn(), runtime.nextRulesTurn())
+    _ = try await runtime.contentRules(bundledDir: path, lists: after, turn: newest)
+    let hash = SHA256.hash(data: Data(unchecked.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    runtime.leaveOut(refused: [], untested: [hash], of: "ads")
+    _ = try await runtime.contentRules(bundledDir: path, lists: before, turn: overtaken)
+    let rebuilt = try #require(try await runtime.contentRules(bundledDir: path, lists: after) as? LiveContentRules)
+    #expect(rebuilt.manifest.leftOut == ["ads": 1])
+    await runtime.close()
   }
 
   @Test("A refused rule is left out alone, counted for its list and remembered at the next launch")

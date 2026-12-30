@@ -34,6 +34,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var listed = ""
     var refusedRules: Set<String>?
     var untestedRules: [String: [String]] = [:]
+    var rulesTurn: UInt64 = 0
     var syncCycle: (@Sendable () async -> Void)?
     var remoteSuggestions = true
     var syncView: SyncView?
@@ -709,12 +710,23 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     }
   }
 
-  @concurrent
   public func contentRules(bundledDir: String?, lists: [CoreFilterList]) async throws(ArdiaShell.CoreError) -> (any CoreContentRules)? {
+    try await contentRules(bundledDir: bundledDir, lists: lists, turn: nextRulesTurn())
+  }
+
+  func nextRulesTurn() -> UInt64 {
+    state.withLock { state in
+      state.rulesTurn &+= 1
+      return state.rulesTurn
+    }
+  }
+
+  @concurrent
+  func contentRules(bundledDir: String?, lists: [CoreFilterList], turn: UInt64) async throws(ArdiaShell.CoreError) -> LiveContentRules? {
     guard !lists.isEmpty else { return nil }
     guard let client = await openedClient() else { throw .closed }
     let listed = ContentRulesCache.signature(bundledDir: bundledDir, lists: lists, coreVersion: mobileCoreVersion() + "/" + Self.system)
-    let left = rulesLeftOut(listed: listed)
+    let left = rulesLeftOut(listed: listed, turn: turn)
     let signature = "\(listed)/\(left.refused.count)"
     if let cached = state.withLock({ $0.rules }), cached.signature == signature { return cached.rules }
     let prefix = mobileRulesPrefix()
@@ -753,12 +765,15 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     return rules
   }
 
-  private func rulesLeftOut(listed: String) -> (refused: Set<String>, untested: [String: [String]]) {
+  private func rulesLeftOut(listed: String, turn: UInt64) -> (refused: Set<String>, untested: [String: [String]]) {
     let saved = state.withLock { $0.refusedRules } ?? rulesCache.refused(system: Self.system)
     return state.withLock { state in
       let refused = state.refusedRules ?? saved
       state.refusedRules = refused
-      if state.listed != listed { (state.listed, state.untestedRules) = (listed, [:]) }
+      if state.listed != listed {
+        guard turn == state.rulesTurn else { return (refused, [:]) }
+        (state.listed, state.untestedRules) = (listed, [:])
+      }
       return (refused, state.untestedRules)
     }
   }

@@ -41,7 +41,8 @@ public final class LiveContentRuleSource: ContentRuleSource {
       return []
     }
     do {
-      let made = try await runtime.contentRules(bundledDir: bundledDirectory?.path(percentEncoded: false), lists: wanted) as? LiveContentRules
+      let made = try await runtime.contentRules(
+        bundledDir: bundledDirectory?.path(percentEncoded: false), lists: wanted, turn: runtime.nextRulesTurn())
       guard call == newestCall else { return [] }
       if made !== rules { rules = made }
     } catch {

@@ -18,6 +18,25 @@ pub fn as_float(ms: Millis) -> f64 {
     ms as f64
 }
 
+impl ScopeState {
+    pub fn written_seq(&self) -> u64 {
+        match self.journal.iter().flatten().map(|file| file.seq).min() {
+            Some(first) => self.seq.min(first.saturating_sub(1)),
+            None => self.seq,
+        }
+    }
+
+    pub(crate) fn highest_applied(&self, device: &str) -> u64 {
+        let top = self.vv.get(device).copied().unwrap_or(0);
+        let extra = self
+            .extra
+            .get(device)
+            .and_then(|seqs| seqs.last().copied())
+            .unwrap_or(0);
+        top.max(extra)
+    }
+}
+
 fn append_outgoing(state: &mut ScopeState, device: &str, now: Millis, ops: Vec<Op>) {
     state.seq += 1;
     let seq = state.seq;
@@ -74,7 +93,7 @@ fn queue_outgoing(
     if state.outbox.is_empty() {
         return Ok(0);
     }
-    state.seq = state.seq.max(crate::scope::highest_applied(state, device));
+    state.seq = state.seq.max(state.highest_applied(device));
     let Some(limit) = limit else {
         let ops = std::mem::take(&mut state.outbox);
         append_outgoing(state, device, now, ops);

@@ -438,13 +438,6 @@ impl ScopeState {
             .and_then(|json| serde_json::from_str(json).ok())
     }
 
-    pub fn written_seq(&self) -> u64 {
-        match self.journal.iter().flatten().map(|file| file.seq).min() {
-            Some(first) => self.seq.min(first.saturating_sub(1)),
-            None => self.seq,
-        }
-    }
-
     pub fn require_pull_first(&mut self) {
         self.runtime.pull_first = self.runtime.pull_first.or(waits::PullFirst::Armed);
     }
@@ -459,16 +452,6 @@ impl ScopeState {
             self.seen.insert(device.to_owned(), at);
         }
     }
-}
-
-pub(crate) fn highest_applied(state: &ScopeState, device: &str) -> u64 {
-    let top = state.vv.get(device).copied().unwrap_or(0);
-    let extra = state
-        .extra
-        .get(device)
-        .and_then(|seqs| seqs.last().copied())
-        .unwrap_or(0);
-    top.max(extra)
 }
 
 pub fn covered(vv: &BTreeMap<String, u64>, origin: (&str, u64)) -> bool {
@@ -1615,7 +1598,7 @@ pub fn pull(
         pending,
         present,
     } = interrupted::merge_or_undo(state, clock, transport, scope, overview, options)?;
-    state.seq = state.seq.max(highest_applied(state, clock.device()));
+    state.seq = state.seq.max(state.highest_applied(clock.device()));
     state.forget_found_files(&read, options);
     state.files.retain(|id, _| present.contains(id));
     state.runtime.retry_at.retain(|id, _| present.contains(id));
@@ -2027,7 +2010,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         .map(|prefix| state.base_writes_under(prefix))
         .collect();
     state.runtime.session_writes_at_start = Some((session_prefixes, before));
-    state.seq = state.seq.max(highest_applied(state, device));
+    state.seq = state.seq.max(state.highest_applied(device));
     let mut published = 0usize;
     state.runtime.has_pulled = false;
     let mut stamps: HashMap<usize, Stamps> = HashMap::new();

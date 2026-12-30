@@ -780,7 +780,7 @@ test("a Nix package moves entries naming any Ardia engine in the store, and only
   assert.equal(repaired(t, { [path]: webApp(wrapper) })[path], webApp(wrapper));
 });
 
-test("repairing an entry keeps its permissions, leaves links alone and no draft behind", (t) => {
+test("repairing an entry keeps its permissions, leaves links alone and no draft behind", REPAIRS, (t) => {
   const path = "home/Desktop/chrome-abc-Default.desktop";
   const setup = (root) => {
     entries(root, { [path]: webApp("ROOT/lib/ardia/ardia"), "dotfiles/linked.desktop": webApp("ROOT/lib/ardia/ardia") });
@@ -790,6 +790,7 @@ test("repairing an entry keeps its permissions, leaves links alone and no draft 
   launch(t, [], {
     setup,
     inspect: (root) => {
+      assert.equal(readFileSync(join(root, path), "utf8"), webApp(join(root, "lib/ardia/ardia-launch")));
       assert.equal(statSync(join(root, path)).mode & 0o777, 0o750);
       assert.ok(lstatSync(join(root, "home/Desktop/chrome-def-Default.desktop")).isSymbolicLink());
       assert.equal(readFileSync(join(root, "dotfiles/linked.desktop"), "utf8"), webApp(join(root, "lib/ardia/ardia")));

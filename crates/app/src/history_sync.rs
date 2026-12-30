@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use state::actions::Action;
 use state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES, earliest, same_entry};
+use state::omnibox::safety::clean_title;
 use state::store::ReplaceLibraryOutcome;
 use state::{BrowserState, ProfileId};
 
@@ -43,7 +44,7 @@ impl WireHistoryRow {
             .collect();
         let mut entry = HistoryEntry {
             url: self.u,
-            title: self.t,
+            title: clean_title(&self.t),
             favicon: None,
             visits: self.n.map_or(visit_times.len() as u32, |n| {
                 n.min(u64::from(u32::MAX)) as u32
@@ -679,6 +680,16 @@ mod tests {
         assert_eq!(entries[0].last_visit, 30);
         assert_eq!(entries[0].visits, 3);
         assert!(engine_entries(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_title_kept_by_the_engine_is_cleaned_when_history_loads() {
+        let answer = json!({ "entries": [
+            { "u": "https://a.example/", "t": "Invoice \u{202e}4321\u{2028}end", "v": [10] }
+        ]});
+        let decoded = decode_history(&answer.to_string()).unwrap();
+        assert_eq!(decoded[0].title, "Invoice 4321 end");
+        assert_eq!(engine_entries(&answer), decoded);
     }
 
     #[test]

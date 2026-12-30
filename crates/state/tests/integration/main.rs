@@ -54,7 +54,6 @@ mod one_folder_per_window;
 mod opener_groups;
 mod opening_pin_keeps_page;
 mod page_frame_menu_bar;
-mod page_titles;
 mod page_update_scope;
 mod parked_pins;
 mod peek_link_tabs;

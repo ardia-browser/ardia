@@ -1,8 +1,8 @@
 use gpui::{App, GpuFrameFailures};
 
 pub(crate) fn lines(cx: &mut App) -> String {
-    let mut windows = cx.active_window().into_iter().chain(cx.windows());
     let graphics = cx.gpu_specs().or_else(|| {
+        let mut windows = cx.active_window().into_iter().chain(cx.windows());
         windows.find_map(|handle| {
             handle
                 .update(cx, |_, window, _| window.gpu_specs())
@@ -46,12 +46,13 @@ mod tests {
 
     #[gpui::test]
     fn a_report_asks_the_app_when_every_window_is_closed(cx: &mut TestAppContext) {
-        assert_eq!(cx.update(lines), "graphics: unknown");
         let failures = GpuFrameFailures {
             count: 2,
             last: Some("Caused GPU Hang Error".to_owned()),
         };
         cx.set_gpu(Some(card("Apple M2 Pro")), failures);
+        cx.add_empty_window()
+            .update(|window, _| window.remove_window());
         assert!(cx.windows().is_empty());
         assert_eq!(
             cx.update(lines),

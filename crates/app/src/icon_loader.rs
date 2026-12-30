@@ -6,6 +6,7 @@ use gpui::RenderImage;
 use state::tabs::Tab;
 use state::{ProfileId, TabId};
 use theme::IconTheme;
+use ui::primitives::favicon::readers::{self, IconKey};
 use ui::primitives::favicon::{Favicon, PinnedFace, tab_favicon_of};
 
 use crate::coordinator::AppCoordinator;
@@ -27,7 +28,9 @@ impl AppCoordinator {
         }
         let (profile, url) = (profile.clone(), url.to_owned());
         self.post(move |coordinator| {
-            coordinator.request_icon(&profile, &url);
+            if coordinator.request_icon(&profile, &url) == IconRequest::Busy {
+                readers::defer(IconKey::Remote(url.into()));
+            }
         });
         None
     }
@@ -304,6 +307,7 @@ impl AppCoordinator {
     }
 
     fn icon_settled(&self, url: &str, entry: Option<IconEntry>) {
+        let changed = entry.is_some();
         let (settled, refresh, tabs) = {
             let mut bridge = self.bridge.lock();
             let refresh = bridge.icons.settle(url, entry, Instant::now());
@@ -325,15 +329,11 @@ impl AppCoordinator {
         {
             self.refresh_icon(&profile, url);
         }
-        self.refresh_favicon_windows();
-    }
-
-    pub(crate) fn refresh_favicon_windows(&self) {
-        self.touch(state::WindowId::new(ui::little_search::WINDOW_ID));
-        for window in self.store.snapshot().window_order.iter() {
-            self.touch(window.clone());
+        let mut changes = readers::retry_deferred(|key| matches!(key, IconKey::Remote(_)));
+        if changed {
+            changes.push(IconKey::Remote(url.to_owned().into()));
         }
-        self.wake();
+        self.icons_changed(changes);
     }
 }
 
@@ -406,22 +406,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn downloaded_icons_repaint_both_browser_and_little_search_once_per_batch() {
+    fn downloaded_icons_do_not_force_window_repaints() {
         let (app, _) = coordinator_with_tab("https://mail.example/");
-        let little = state::WindowId::new(ui::little_search::WINDOW_ID);
-        let state = app.store.snapshot();
-        assert!(!state.window_order.contains(&little));
         for name in ["a", "b"] {
             app.icon_settled(
                 &format!("https://{name}.example/icon.png"),
                 Some(entry(colourful)),
             );
         }
-        let repaint = app.pump().repaint;
-        assert_eq!(repaint.len(), state.window_order.len() + 1);
-        assert!(repaint.contains(&little));
-        assert!(state.window_order.iter().all(|id| repaint.contains(id)));
-        assert!(app.pump().repaint.is_empty());
+        app.icon_settled("https://failed.example/icon.png", None);
+        let report = app.pump();
+        assert!(report.repaint.is_empty());
+        assert_eq!(
+            report.icon_changes,
+            ["https://a.example/icon.png", "https://b.example/icon.png"]
+                .map(|url| IconKey::Remote(url.into()))
+        );
+        assert!(app.pump().icon_changes.is_empty());
     }
 
     #[test]

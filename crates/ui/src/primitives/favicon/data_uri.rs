@@ -6,6 +6,7 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use gpui::RenderImage;
 
+use super::readers::{self, IconKey};
 use super::{
     BoundedLru, MAX_CACHED, MAX_DATA_URI, MAX_DECODED_BYTES, data_uri_raster, favicon_from_rgba,
 };
@@ -91,7 +92,9 @@ pub fn start_data_uri_decoder(
                         .collect::<Vec<_>>()
                 })
                 .await;
+            let mut changes = vec![IconKey::DecoderSpace];
             for (key, uri, icon) in results {
+                changes.push(IconKey::Inline(key));
                 DECODER.with_borrow_mut(|decoder| {
                     if let Some(decoder) = decoder {
                         decoder.pending.remove(&key);
@@ -103,7 +106,7 @@ pub fn start_data_uri_decoder(
                     ready(&uri, theme);
                 }
             }
-            cx.refresh();
+            cx.update(|cx| readers::notify(&changes, cx));
         }
     })
     .detach();
@@ -148,6 +151,7 @@ pub(super) fn lookup(uri: &str) -> Option<Option<Arc<RenderImage>>> {
     }) {
         return Some(hit);
     }
+    readers::track(IconKey::Inline(key));
     DECODER.with_borrow_mut(|decoder| {
         let Some(decoder) = decoder else { return };
         if decoder.pending.len() < MAX_PENDING
@@ -158,6 +162,8 @@ pub(super) fn lookup(uri: &str) -> Option<Option<Arc<RenderImage>>> {
                 .is_ok()
         {
             decoder.pending.insert(key);
+        } else if !decoder.pending.contains(&key) {
+            readers::track(IconKey::DecoderSpace);
         }
     });
     None

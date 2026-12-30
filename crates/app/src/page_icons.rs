@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use state::ProfileId;
 use theme::IconTheme;
+use ui::primitives::favicon::readers::{self, IconKey};
 
 use crate::coordinator::{AppCoordinator, Bridge};
 use crate::favicons::{self, DataIconThemes};
@@ -167,7 +168,9 @@ fn enqueue_page_icon_job(
         None => false,
     };
     if !queued {
-        coordinator.forget_unanswered_page_icons(profile, asked, Some(generation));
+        for key in coordinator.forget_unanswered_page_icons(profile, asked, Some(generation)) {
+            readers::defer(key);
+        }
     }
     queued
 }
@@ -226,13 +229,13 @@ pub fn inked_page_icon_key(key: &str) -> String {
     format!("page|{key}")
 }
 
-fn forget_unanswered(asked: &mut PageIcons, profile: &ProfileId, pages: &[String]) -> bool {
-    let mut forgot = false;
+fn forget_unanswered(asked: &mut PageIcons, profile: &ProfileId, pages: &[String]) -> Vec<IconKey> {
+    let mut forgot = Vec::new();
     for page in pages {
         let key = page_icon_key(profile, page);
         if matches!(asked.get(&key), Some(None)) {
             asked.remove(&key);
-            forgot = true;
+            forgot.push(IconKey::Page(key));
         }
     }
     forgot
@@ -289,8 +292,12 @@ impl AppCoordinator {
             return None;
         }
         let key = page_icon_key(profile, url);
+        readers::track(IconKey::Page(key.clone()));
         {
             let mut bridge = self.bridge.lock();
+            if bridge.profiles.engine_of(profile).is_none() {
+                readers::track(IconKey::Profile(profile.clone()));
+            }
             if let Some(found) = bridge.page_icons.get(&key) {
                 let found = found.as_ref().filter(|icon| wanted(icon));
                 return found.map(|icon| Arc::clone(&icon.image));
@@ -375,10 +382,12 @@ impl AppCoordinator {
         profile: &ProfileId,
         pages: &[String],
         generation: Option<u64>,
-    ) -> bool {
+    ) -> Vec<IconKey> {
         let mut bridge = self.bridge.lock();
-        generation.is_none_or(|expected| bridge.profile_generation(profile) == expected)
-            && forget_unanswered(&mut bridge.page_icons, profile, pages)
+        if generation.is_some_and(|expected| bridge.profile_generation(profile) != expected) {
+            return Vec::new();
+        }
+        forget_unanswered(&mut bridge.page_icons, profile, pages)
     }
 
     pub(crate) fn recheck_missing_page_icon(&self, tab: &state::TabId, waiting_page: Option<&str>) {
@@ -396,17 +405,14 @@ impl AppCoordinator {
             .map(str::to_owned)
             .collect();
         let replaced = self.forget_other_page_icon(listed);
-        let unanswered = self.forget_unanswered_page_icons(&listed.profile_id, &pages, None);
+        let mut changes = self.forget_unanswered_page_icons(&listed.profile_id, &pages, None);
         if replaced {
-            self.refresh_favicon_windows();
-        } else if unanswered {
-            self.touch(listed.window_id.clone());
-            self.wake();
+            changes.push(IconKey::Page(page_icon_key(
+                &listed.profile_id,
+                &listed.url,
+            )));
         }
-    }
-
-    pub(crate) fn page_icons_profile_opened(&self) {
-        self.refresh_favicon_windows();
+        self.icons_changed(changes);
     }
 
     fn apply_prepared_page_icons(
@@ -415,9 +421,7 @@ impl AppCoordinator {
         generation: u64,
         prepared: Vec<PreparedPageIcon>,
     ) {
-        if prepared.is_empty() {
-            return;
-        }
+        let mut changes = Vec::new();
         {
             let mut bridge = self.bridge.lock();
             if bridge.profile_generation(profile) != generation {
@@ -428,11 +432,15 @@ impl AppCoordinator {
                     bridge.remember_page_icon(Arc::clone(&icon.key), icon.entry);
                     if let Some(Some(stored)) = bridge.page_icons.get_mut(&icon.key) {
                         stored.address = icon.address;
+                        changes.push(IconKey::Page(icon.key));
                     }
                 }
             }
         }
-        self.refresh_favicon_windows();
+        changes.extend(readers::retry_deferred(|key| {
+            matches!(key, IconKey::Page(_))
+        }));
+        self.icons_changed(changes);
     }
 
     fn look_up_page_icons(&self) {
@@ -681,8 +689,15 @@ mod tests {
                 entry: Some(colorful),
             }],
         );
-        let little = state::WindowId::new(ui::little_search::WINDOW_ID);
-        assert!(coordinator.pump().repaint.contains(&little));
+        let report = coordinator.pump();
+        assert!(report.repaint.is_empty());
+        assert_eq!(
+            report.icon_changes,
+            vec![IconKey::Page(page_icon_key(
+                &profile,
+                "https://a.example/#fragment"
+            ))]
+        );
         assert_eq!(coordinator.bridge.lock().icons.revision(), remote);
         assert_ne!(coordinator.favicon_revision(), before);
     }

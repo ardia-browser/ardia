@@ -7,6 +7,7 @@ use state::saved_layout::{
     LayoutFolder, LayoutGroup, LayoutPin, LayoutSlot, LayoutSplit, LayoutTab, MAX_LAYOUT_TABS,
     SavedLayout,
 };
+use state::splits::SplitSide;
 use state::windows::WindowKind;
 
 fn page(site: &str) -> LayoutTab {
@@ -426,6 +427,86 @@ fn a_layout_saved_in_one_window_reuses_the_pins_mirrored_into_another() {
     restore(&mut w, &second, saved, true);
     assert_eq!(pins(&w, &second), mirrored);
     assert_eq!(pins(&w, &first).len(), 1);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn restoring_a_split_pin_overrides_its_old_lane_in_every_window() {
+    for shared in [false, true] {
+        for close_others in [false, true] {
+            for restore_in_copy in [true, false] {
+                let mut w = World::new();
+                w.set_setting("shareTabsAcrossWindows", shared);
+                let first = w.open();
+                let anchor = w.open_tab(&first, "https://anchor.example/");
+                w.set_pin(&anchor, Some(TabPin::Row));
+                let pane = w.open_tab(&first, "https://current.example/");
+                w.act(Action::DropIntoSplit {
+                    tab: pane.clone(),
+                    anchor,
+                    side: SplitSide::Right,
+                });
+                let home = "https://home.example/";
+                w.act(Action::SetPinnedUrl {
+                    tab: pane.clone(),
+                    url: Some(home.into()),
+                });
+                let key = w.state.tabs[&pane].pin_key().to_owned();
+                let second = w.open();
+                let split = w.state.split_of(pane.as_str()).unwrap();
+                assert_eq!(split.origins[&pane].pin, None);
+                let target = if restore_in_copy { &second } else { &first };
+                let layout = SavedLayout {
+                    tabs: vec![LayoutTab {
+                        pin_key: Some(key.clone()),
+                        ..pinned("home.example", LayoutPin::Row)
+                    }],
+                    ..SavedLayout::default()
+                };
+                restore(&mut w, target, layout, close_others);
+                for window in [&first, &second] {
+                    let mut copies = pins(&w, window)
+                        .into_iter()
+                        .filter(|id| w.state.tabs[id].pin_key() == key);
+                    let copy = copies.next().expect("the restored pin in each window");
+                    assert!(copies.next().is_none());
+                    assert_eq!(w.state.tabs[&copy].pinned_url.as_deref(), Some(home));
+                    assert!(w.state.split_of(copy.as_str()).is_none());
+                }
+                check_invariants(&w.state);
+            }
+        }
+    }
+}
+
+#[test]
+fn restoring_one_of_three_panes_preserves_the_other_panes_origin() {
+    let mut w = World::new();
+    let first = w.open();
+    let anchor = w.open_tab(&first, "https://anchor.example/");
+    w.set_pin(&anchor, Some(TabPin::Row));
+    let reused = w.open_tab(&first, "https://reused.example/");
+    let other = w.open_tab(&first, "https://other.example/");
+    w.act(Action::SplitTabs {
+        tabs: vec![anchor, reused.clone(), other.clone()],
+        orientation: Orientation::Horizontal,
+    });
+    let second = w.open();
+    let layout = SavedLayout {
+        tabs: vec![LayoutTab {
+            pin_key: Some(w.state.tabs[&reused].pin_key().to_owned()),
+            ..pinned("reused.example", LayoutPin::Row)
+        }],
+        ..SavedLayout::default()
+    };
+    restore(&mut w, &second, layout, false);
+    let split = w.state.split_of(other.as_str()).expect("two panes remain");
+    assert!(split.origins.contains_key(&other));
+    w.act(Action::Unsplit {
+        split: split.id.clone(),
+    });
+    assert_eq!(w.state.tabs[&other].pin, None);
+    assert_eq!(w.state.tabs[&reused].pin, Some(TabPin::Row));
     check_invariants(&w.state);
 }
 

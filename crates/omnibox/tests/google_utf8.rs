@@ -1,4 +1,4 @@
-use omnibox::providers::parse_provider_reply;
+use omnibox::providers::{parse_provider_reply, provider_scope_rows};
 use omnibox::{
     Bangs, CustomSearchEngine, SearchEngine, SuggestOptions, Suggestion, SuggestionIndex,
     all_engines, build_suggestions, built_in_engines, engine_by_id, resolve_input,
@@ -95,6 +95,18 @@ fn a_google_provider_row_says_its_words_are_utf8() {
         urls,
         [format!("https://www.google.com/search?q={SENT}&ie=UTF-8")]
     );
+}
+
+#[test]
+fn a_google_provider_template_ending_in_space_keeps_its_rows() {
+    let template = Some("https://www.google.com/search?q={query} \n");
+    let expected = format!("https://www.google.com/search?q={SENT}&ie=UTF-8");
+    let typed = provider_scope_rows(TYPED, "own", "Own", template, &[], 8);
+    let urls: Vec<Option<&str>> = typed.iter().map(Suggestion::url).collect();
+    assert_eq!(urls, [Some(expected.as_str())]);
+    let replied = parse_provider_reply(&serde_json::json!(["NLP", [TYPED]]), template);
+    let urls: Vec<&str> = replied.iter().map(|row| row.url.as_str()).collect();
+    assert_eq!(urls, [expected.as_str()]);
 }
 
 #[test]

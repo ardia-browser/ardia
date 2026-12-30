@@ -249,7 +249,7 @@ pub fn is_google_host(host: &str) -> bool {
 }
 
 pub fn declare_utf8_to_google(mut address: String) -> String {
-    let sent = address.split('#').next().unwrap_or(&address);
+    let sent = address.trim_end().split('#').next().unwrap_or_default();
     let end = sent.len();
     let web_search = url::Url::parse(sent).is_ok_and(|url| {
         url.host_str().is_some_and(is_google_host)

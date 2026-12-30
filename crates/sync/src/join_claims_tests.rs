@@ -356,6 +356,111 @@ fn a_pin_away_from_home_is_matched_by_its_home_not_the_page_it_shows() {
     assert_eq!(homes(&a), expected, "the other computer got the second pin");
 }
 
+fn prepare_folder_pin(m: &Mac, nested: bool, saved: &str, page: &str) {
+    pinned_group(m, GROUP, &[MEMBER]);
+    let tab = m.store.snapshot().groups[&group_named(m, GROUP)].tab_ids[0].clone();
+    if nested {
+        pinned_group(m, "Outer", &[TILES[0]]);
+        nest_under(m, GROUP, "Outer");
+    }
+    m.store
+        .dispatch(Action::SetPinnedUrl {
+            tab: tab.clone(),
+            url: Some(saved.into()),
+        })
+        .unwrap();
+    let update = state::actions::PageUpdate {
+        url: Some(page.into()),
+        ..Default::default()
+    };
+    m.store
+        .dispatch(Action::UpdatePage {
+            tab: tab.clone(),
+            update,
+        })
+        .unwrap();
+    let s = m.store.snapshot();
+    assert_eq!(s.tabs[&tab].pin_home(), saved);
+    assert_eq!(s.tabs[&tab].url, page);
+}
+
+#[test]
+fn folder_pins_join_by_saved_address_across_every_pair_of_open_pages() {
+    let changed = "https://changed.example/";
+    for nested in [false, true] {
+        for home in [changed, MEMBER] {
+            for page_a in [MEMBER, changed] {
+                for page_b in [MEMBER, changed] {
+                    let (a, b, _folder) = joined(
+                        |a| prepare_folder_pin(a, nested, MEMBER, page_a),
+                        |b| prepare_folder_pin(b, nested, home, page_b),
+                    );
+                    let expected = BTreeMap::from([(MEMBER, 1), (home, 1)]);
+                    for m in [&b, &a] {
+                        let s = m.store.snapshot();
+                        let mut actual: BTreeMap<&str, usize> = BTreeMap::new();
+                        for id in &s.groups[&group_named(m, GROUP)].tab_ids {
+                            *actual.entry(s.tabs[id].pin_home()).or_default() += 1;
+                        }
+                        assert_eq!(
+                            actual, expected,
+                            "{}: nested {nested}, home {home}, pages {page_a} and {page_b}",
+                            m.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_folder_pin_falls_back_to_the_page_only_without_a_usable_synced_address() {
+    use super::adapters::pinned::{PIN_GROUP, PIN_HOME, PIN_TAB, claims};
+    use serde_json::json;
+    use state::sync_engine::scope::{ApplyRecords, SyncRecord};
+
+    let m = mac("pc-joining");
+    prepare_folder_pin(&m, false, MEMBER, TILES[0]);
+    let tab = m.store.snapshot().groups[&group_named(&m, GROUP)].tab_ids[0].clone();
+    for (saved, matches) in [
+        (None, true),
+        (Some(json!(null)), true),
+        (Some(json!("about:blank")), true),
+        (Some(json!("file:///tmp/old")), true),
+        (Some(json!(MEMBER)), true),
+        (Some(json!(TILES[0])), false),
+    ] {
+        let mut scope = ScopeState {
+            await_remote: Some(true),
+            ..ScopeState::default()
+        };
+        let mut add = |key: String, v| {
+            scope.put_record(
+                &key,
+                SyncRecord {
+                    h: "0000000000002-0000-other".into(),
+                    v,
+                    o: ("other".into(), 2),
+                },
+            );
+        };
+        add(format!("{PIN_GROUP}folder"), json!({"n": GROUP}));
+        add(
+            format!("{PIN_TAB}remote"),
+            json!({"g": "folder", "u": TILES[0]}),
+        );
+        if let Some(value) = saved {
+            add(format!("{PIN_HOME}remote"), value);
+        }
+        let records = ApplyRecords::new(&scope, 2, 0, false, &|| false);
+        let visible = scope.visible("pin");
+        let mut s = (*m.store.snapshot()).clone();
+        claims::claim_unsynced(&mut s, &profile(), &visible, &records);
+        assert_eq!(s.tabs[&tab].pin_key() == "remote", matches);
+    }
+}
+
 #[test]
 fn a_claimed_pinned_group_keeps_the_members_only_the_joining_computer_had() {
     let (shared, only_a, only_b) = (

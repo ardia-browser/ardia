@@ -2602,6 +2602,17 @@
       ]
     },
     {
+      "id": "sync:joining-folder-pin-address",
+      "source": "sync",
+      "guard": "A joining computer compares a folder pin's saved address only after synced_home accepts it as a web or New Tab address. A missing, deleted or refused address leaves the existing page comparison in place.",
+      "checks": [
+        "crates/sync/src/adapters/pinned/claims.rs#fn claim_pins",
+        "crates/sync/src/adapters/pinned/mod.rs#pub fn synced_home",
+        "crates/sync/src/join_claims_tests.rs#fn a_folder_pin_falls_back_to_the_page_only_without_a_usable_synced_address"
+      ],
+      "detected": false
+    },
+    {
       "id": "rust-sync-adapter:sync/src/adapters/pinned/small.rs#LettersAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:pinnedLettersAdapter.ts#pinnedLettersAdapter: at most two visible characters",

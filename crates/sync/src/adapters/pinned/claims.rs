@@ -10,8 +10,8 @@ use state::sync_engine::scope::{ApplyRecords, ScopeState};
 use state::{BrowserState, ProfileId};
 
 use super::{
-    PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
-    place_choice_key,
+    PIN_GROUP, PIN_HOME, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
+    place_choice_key, synced_home,
 };
 use crate::adapters::CycleContext;
 
@@ -44,6 +44,7 @@ struct LocalPin {
 
 struct RemotePin<'a> {
     key: &'a str,
+    home: Option<String>,
     url: &'a str,
     group: Option<&'a str>,
 }
@@ -75,7 +76,7 @@ fn claim_keys(
             claimed = true;
         }
     }
-    let pins = claim_pins(s, profile, visible, &unsynced);
+    let pins = claim_pins(s, profile, visible, records);
     rename_tabs(s, profile, &pins);
     claimed || !pins.is_empty()
 }
@@ -381,7 +382,7 @@ fn claim_pins(
     s: &BrowserState,
     profile: &ProfileId,
     visible: &IndexMap<String, Value>,
-    unsynced: &dyn Fn(&str, &str) -> bool,
+    records: &ApplyRecords,
 ) -> HashMap<String, String> {
     let mut member_of: HashMap<&str, (usize, String)> = HashMap::new();
     for g in s
@@ -404,16 +405,21 @@ fn claim_pins(
             let key = k.strip_prefix(PIN_TAB)?;
             let url = text(v, "u").filter(|u| !u.is_empty())?;
             let nested = visible.get(&format!("{PIN_NEST_TAB}{key}"));
+            let group = nested.and_then(|n| text(n, "g")).or_else(|| text(v, "g"));
             (!held.contains(key)).then(|| RemotePin {
                 key,
+                home: group.and_then(|_| {
+                    let saved = records.record(&format!("{PIN_HOME}{key}"))?;
+                    synced_home(Some(&saved.v))
+                }),
                 url,
-                group: nested.and_then(|n| text(n, "g")).or_else(|| text(v, "g")),
+                group,
             })
         })
         .collect();
     let mut locals: Vec<LocalPin> = mine()
         .filter(|t| t.pin.is_some() || member_of.contains_key(t.id.as_str()))
-        .filter(|t| unsynced(PIN_TAB, t.pin_key()))
+        .filter(|t| unsynced(records, PIN_TAB, t.pin_key()))
         .map(|t| LocalPin {
             key: t.pin_key().to_owned(),
             home: t.pin_home().to_owned(),
@@ -424,14 +430,14 @@ fn claim_pins(
     locals.sort_by(|a, b| a.key.cmp(&b.key));
     locals.dedup_by(|a, b| a.key == b.key);
     let same = |local: &LocalPin, remote: &RemotePin| {
-        let pages: &[&String] = match local.group {
-            None => &[&local.home],
-            Some(_) => &[&local.home, &local.url],
-        };
-        local.group.as_deref() == remote.group
-            && pages
-                .iter()
-                .any(|u| !u.is_empty() && same_address(u, remote.url))
+        if local.group.as_deref() != remote.group {
+            return false;
+        }
+        if let Some(home) = &remote.home {
+            return same_address(&local.home, home);
+        }
+        let matches = |url: &str| !url.is_empty() && same_address(url, remote.url);
+        matches(&local.home) || (local.group.is_some() && matches(&local.url))
     };
     pair_up(&locals, &remotes, same)
         .into_iter()

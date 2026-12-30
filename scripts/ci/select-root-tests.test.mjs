@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { chooseShards, fileWeight, fillsARunner, globToRegExp, knownIssueNotices, macSkipLeftOut, macTestFiles, macTestUnits, macWeight, namedPaths, namesFile, needsMac, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected, testUnits, testSource } from "./select-root-tests.mjs";
+import { runByChecksAction, chooseShards, fileWeight, fillsARunner, globToRegExp, knownIssueNotices, macSkipLeftOut, macTestFiles, macTestUnits, macWeight, namedPaths, namesFile, needsMac, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected, testUnits, testSource } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import { isAlive } from "../lib/pid.mjs";
 import { STUCK } from "../lib/stuck.mjs";
@@ -746,4 +746,69 @@ test("a Mac-only skip in a file the Mac job can't find fails the Linux run", () 
   assert.equal(macSkipLeftOut("scripts/ci/promises.test.mjs", found, "needs codesign", "linux"), true);
   assert.equal(macSkipLeftOut("a.test.mjs", "", "needs a build Mac, where ARDIA_TEST_REAL_CARGO=1 starts cargo", "linux"), false);
   assert.equal(macSkipLeftOut("a.test.mjs", "", "needs codesign", "darwin"), false);
+});
+
+test("a full run of the checks action gives every root test file exactly one route", () => {
+  const files = globSync(allGlobs).map((file) => file.replace(/\\/g, "/"));
+  const steps = YAML.parse(readFileSync(".github/actions/checks/action.yml", "utf8")).runs.steps.filter((step) => !step.if && step.run);
+  steps.push(YAML.parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs["root-tests"].steps.find((step) => step.run?.includes("select-root-tests.mjs --run")));
+  const routes = new Map(files.map((file) => [file, []]));
+  const route = (command, matches) => files.filter(matches).forEach((file) => routes.get(file).push(command));
+  for (const command of steps.flatMap((step) => step.run.split("\n").map((line) => line.trim()))) {
+    const globs = command.match(/^node --test (.+)$/)?.[1].replaceAll('"', "").split(" ").map(globToRegExp);
+    if (globs) route(command, (file) => globs.some((glob) => glob.test(file)));
+    if (command === "scripts/ci/desktop.sh invariants") route(command, (file) => file === "tools/checks/invariants.test.mjs");
+    if (command === "pnpm run test:root") route(command, () => true);
+    if (command === "node scripts/ci/select-root-tests.mjs --run") route(command, (file) => !runByChecksAction(file));
+  }
+  assert.match(readFileSync("scripts/ci/desktop.sh", "utf8"), /invariants\) exec node tools\/checks\/invariants\.test\.mjs /);
+  assert.deepEqual([...routes].filter(([, commands]) => commands.length !== 1), []);
+  const { env } = steps.find((step) => step.run.includes("select-root-tests.mjs --run"));
+  assert.equal(env.EVENT_NAME, "${{ github.event_name }}");
+  assert.equal(env.FULL_CI, "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}");
+});
+
+test("--run takes affected tests on a pull request, and every test when it can't tell what changed", (t) => {
+  const box = mkdtempSync(join(tmpdir(), "checks-run-"));
+  t.after(() => rmSync(box, { recursive: true, force: true }));
+  const full = join(box, "full");
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8" }).trim();
+  const write = (file, text) => {
+    mkdirSync(dirname(join(full, file)), { recursive: true });
+    writeFileSync(join(full, file), text);
+  };
+  const [always, named, affected, unaffected] = ["scripts/ci/apt-update", "tools/checks/invariants", "scripts/release/publish-me", "scripts/perf/idle"].map((name) => `${name}.test.mjs`);
+  mkdirSync(full);
+  git(full, "init", "-q", "-b", "base");
+  write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs" "tools/checks/**/*.test.mjs"' } }));
+  for (const file of [always, named, affected, unaffected]) write(file, 'import { test } from "node:test"; test("ok", () => {});');
+  git(full, "add", ".");
+  git(full, "commit", "-qm", "base");
+  git(full, "checkout", "-q", "-b", "topic");
+  write("scripts/release/feed.sh", "true\n");
+  git(full, "add", ".");
+  git(full, "commit", "-qm", "change");
+  const head = git(full, "rev-parse", "HEAD");
+  git(full, "checkout", "-q", "-b", "merge", "base");
+  git(full, "merge", "-q", "--no-ff", "--no-edit", "topic");
+  const shallow = join(box, "shallow");
+  git(box, "clone", "-q", "--depth=1", "--branch=merge", pathToFileURL(full).href, shallow);
+  const event = join(box, "event");
+  const ran = ({ cwd = full, sha = head, ...env } = {}) => {
+    writeFileSync(event, JSON.stringify({ pull_request: { head: { sha } } }));
+    const output = execFileSync(process.execPath, [resolve("scripts/ci/select-root-tests.mjs"), "--run"], {
+      cwd, encoding: "utf8", env: { PATH: process.env.PATH, EVENT_NAME: "pull_request", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event, FULL_CI: "false", ...env },
+    });
+    return [...output.matchAll(/^PASS (\S+)/gm)].map(([, file]) => file).sort();
+  };
+  assert.deepEqual(ran(), [always, affected]);
+  const everything = [always, unaffected, affected];
+  for (const [why, options] of Object.entries({
+    push: { EVENT_NAME: "push", GITHUB_EVENT_NAME: "push" },
+    release: { EVENT_NAME: "workflow_dispatch", GITHUB_EVENT_NAME: "workflow_dispatch" },
+    "full-ci": { FULL_CI: "true" },
+    "a shallow clone": { cwd: shallow },
+    "another head": { sha: "0".repeat(40) },
+    "no event file": { GITHUB_EVENT_PATH: join(box, "missing") },
+  })) assert.deepEqual(ran(options), everything, why);
 });

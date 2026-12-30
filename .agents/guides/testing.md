@@ -54,7 +54,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `CHECKS_LANE_TIMEOUT` (600 s) is stopped with its whole process group and fails with exit 124. The step summary lists each lane's time and exit
   code, and a failed lane prints its whole log. Add a check as its own `launch` lane, keep commands that depend on each other in one lane, and
   list it in `scripts/ci/checks-action.test.mjs`, which fails on a dropped, repeated or serial check.
-- `root-tests` in `ci.yml` runs the full root suite on four `blacksmith-8vcpu-ubuntu-2404` shards for every PR and push (#20117). It sets
+- `root-tests` in `ci.yml` runs the selected root tests on four `blacksmith-8vcpu-ubuntu-2404` shards for every PR and push (#20117). It sets
   `net.core.fb_tunnels_only_for_init_net=2` first, because `crash-report-test.test.mjs` needs a network namespace with only
   loopback, and `ARDIA_REQUIRE_CRASH_FIXTURES=1` fails the job when it can't have one ([CI runners](ci-runners.md)). A file too long
   for one shard is listed in `TEST_PARTS`: `scripts/ci/root-test-part.mjs` runs every nth test of it in each part, so its
@@ -63,7 +63,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
   shard 1 allowance uses fixed weights, and `SHARD_WORKERS` counts eight workers per runner, independent of local CPU availability.
 - **Scoped root tests**: `select-root-tests.mjs --plan` and `--run` select the full suite unless they are told about a pull request's
-  changes, and CI always runs the full suite. To run only the tests your commits can fail, give the selector a base commit:
+  changes. PRs run affected tests and the checks in `ALWAYS_RUN_TESTS`. Pushes, `full-ci` and missing change data run the full suite. The checks action covers its own tests separately. To run only the tests your commits can fail, give the selector a base commit:
 
   ```sh
   event=$(mktemp) && echo '{}' > "$event"

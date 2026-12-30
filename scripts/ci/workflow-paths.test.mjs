@@ -86,7 +86,7 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
 
   assert.equal(root.if, "needs.gate.outputs.run == 'true'");
   assert.deepEqual(root.strategy.matrix.shard, chooseShards({ full: true }));
-  assert.deepEqual(step(root, "select-root-tests.mjs --run").env, { ARDIA_REQUIRE_CRASH_FIXTURES: "1", FULL_CI: "true", SHARD: "${{ matrix.shard }}", SHARDS: "${{ strategy.job-total }}" });
+  assert.deepEqual(step(root, "select-root-tests.mjs --run").env, { ARDIA_REQUIRE_CRASH_FIXTURES: "1", EVENT_NAME: "${{ github.event_name }}", FULL_CI: "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}", SHARD: "${{ matrix.shard }}", SHARDS: "${{ strategy.job-total }}" });
   const install = action.runs.steps.find(({ name }) => name === "Install dependencies").run;
   assert.equal(step(root, "pnpm install").run.trim(), install.trim());
 

@@ -658,6 +658,35 @@ impl Together {
 }
 
 #[test]
+fn remote_closes_recheck_silent_pages_before_ending_them() {
+    for folder in [false, true] {
+        for work in [None, Some(26), Some(27), Some(100), Some(102), Some(-1)] {
+            let together = Together::new(2);
+            together.asks(0);
+            let page = together.page(0);
+            let tabs = together.tabs.clone();
+            together.act(if folder {
+                Action::CloseSyncedTabs { tabs }
+            } else {
+                Action::CloseTabsClosedElsewhere { tabs }
+            });
+            assert_eq!(together.world.engine.leave_prompts(), [page]);
+            if let Some(code) = work {
+                together.world.engine.set_soft_keeps(page, vec![code]);
+            }
+            together.time_passes();
+            let ended = vec![page; usize::from(work.is_none())];
+            assert_eq!(requested(&together.world), ended, "{folder} {work:?}");
+            let kept = vec![0; usize::from(work.is_some())];
+            assert_eq!(together.listed(), kept, "{folder} {work:?}");
+            if work.is_some() {
+                assert_eq!(together.page(0), page);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_silent_page_ends_once_the_pages_asked_after_it_have_answered() {
     for second in [Page::Leaves, Page::Stays, Page::Silent] {
         let together = Together::new(3);

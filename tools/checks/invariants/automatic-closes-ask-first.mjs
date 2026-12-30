@@ -45,7 +45,14 @@ test("remote closes filter the batch before predicting or asking which pages wil
   for (const action of ["CloseSyncedTabs", "CloseTabsClosedElsewhere"]) {
     assert.ok(targets.includes(`Action::${action} { tabs }`), `${action} must use the remote close guard`);
   }
-  assert.match(dispatch, /remote_close_tabs\(&mut action\) \{\s*\*tabs = self\.without_unsaved_work\(std::mem::take\(tabs\)\);[\s\S]*self\.pages_closed_by\(&action\)[\s\S]*self\.ask_before_closing\(&action,/);
+  assert.match(dispatch, /self\.protect_remote_pages\(action\)[\s\S]*self\.pages_closed_by\(&action\)[\s\S]*self\.ask_before_closing\(&action,/);
+  assert.match(functionBody(closing, "protect_remote_pages") ?? "", /remote_close_tabs\(&mut action\) \{\s*\*tabs = self\.without_unsaved_work\(std::mem::take\(tabs\)\);/);
   assert.match(functionBody(closing, "closing_after_asking"), /remote_close_tabs\(&mut action\)[\s\S]*tabs\.retain\([\s\S]*return [^;]*\.then_some\(action\)/,
     "after a leave prompt, replay the remote close so the remaining tabs get checked again");
+});
+
+test("remote closes recheck for work before ending a silent page (#18291)", () => {
+  const closing = production(read(`${app}/coordinator/closing.rs`));
+  assert.match(functionBody(closing, "pages_closed_after_asking"), /\.and_then\(\|action\| self\.protect_remote_pages\(action\)\)[\s\S]*self\.pages_closed_by\(&action\)/,
+    "a silent page can acquire work before the engine is told to end it");
 });

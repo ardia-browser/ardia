@@ -28,7 +28,7 @@ pub(super) fn same_tabs(left: &[TabId], right: &[TabId]) -> bool {
     left == right
 }
 
-pub(super) fn remote_close_tabs(action: &mut Action) -> Option<&mut Vec<TabId>> {
+fn remote_close_tabs(action: &mut Action) -> Option<&mut Vec<TabId>> {
     match action {
         Action::CloseSyncedTabs { tabs } | Action::CloseTabsClosedElsewhere { tabs } => Some(tabs),
         _ => None,
@@ -46,6 +46,16 @@ fn needs_every_page(action: &Action) -> bool {
 }
 
 impl AppCoordinator {
+    pub(super) fn protect_remote_pages(&self, mut action: Action) -> Option<Action> {
+        if let Some(tabs) = remote_close_tabs(&mut action) {
+            *tabs = self.without_unsaved_work(std::mem::take(tabs));
+            if tabs.is_empty() {
+                return None;
+            }
+        }
+        Some(action)
+    }
+
     pub(crate) fn pages_closed_by(&self, action: &Action) -> ClosingPages {
         if let Action::ShareProfileData { profile, with } = action {
             let state = self.store.snapshot();
@@ -264,9 +274,12 @@ impl AppCoordinator {
             let closes = |app: &AppCoordinator, staying: &[TabId]| {
                 app.pages_closed_after_asking(&action, &all, staying)
             };
-            leaving.extend(
-                end_silent_pages(&me, &engine, &mut silent, &mut staying, &pending(), closes).await,
-            );
+            if !silent.is_empty() {
+                leaving.extend(
+                    end_silent_pages(&me, &engine, &mut silent, &mut staying, &pending(), closes)
+                        .await,
+                );
+            }
             let Some(coordinator) = me.upgrade() else {
                 return;
             };
@@ -382,6 +395,7 @@ impl AppCoordinator {
             _ => self.closing_after_asking(action.clone(), &expected, staying),
         };
         action
+            .and_then(|action| self.protect_remote_pages(action))
             .map(|action| self.pages_closed_by(&action).all())
             .unwrap_or_default()
     }

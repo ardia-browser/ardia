@@ -143,8 +143,6 @@ class DesktopLayerTests(unittest.TestCase):
             with self.subTest(host=path.name, handler=start.strip()):
                 handler = path.read_text().split(start, 1)[1]
                 self.assertIn('extension_views_.find(key)', handler[:handler.index(find)])
-        host = (WIN / 'host.cc').read_text()
-        self.assertRegex(host, r'CallDesktopExtensionView\([^;]*::GetFocus\(\) == WindowOfNative\(view\.native_window\(\)\)')
 
     def test_devtools_lifetime_reaches_both_desktop_hosts(self):
         patches = REPO / 'engine/patches'
@@ -242,6 +240,19 @@ def run_with_real_code(name, parts):
 
 @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
 class StandaloneHeaderTests(unittest.TestCase):
+    def test_extension_page_focus_requires_the_windows_keyboard(self):
+        def before_tab_lookup(path, start):
+            handler = path.read_text().split(start, 1)[1]
+            return handler[handler.index('{') + 1:handler.index('content::WebContents* contents = Find')]
+
+        calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        start = calls.index('base::DictValue CallDesktopExtensionView(')
+        run_with_real_code('extension_view_focus_test.cc', {
+            'CALL': calls[start:calls.index('\n}', start) + 2],
+            'LINUX': before_tab_lookup(LINUX / 'ac_linux_app_host.cc', 'void DispatchTabCall('),
+            'WINDOWS': before_tab_lookup(WIN / 'host.cc', 'if (verb == "tab.call")'),
+        })
+
     def test_extension_view_ownership_for_integer_and_pointer_windows(self):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-extension-view-') as scratch:

@@ -875,10 +875,9 @@ void Host::Call(const std::string& verb,
     if (auto found = extension_views_.find(key);
         found != extension_views_.end()) {
       const ardia::desktop::DesktopExtensionView& view = *found->second.view;
-      std::move(reply).Run(
-          base::Value(ardia::desktop::CallDesktopExtensionView(
-              view.contents(), Text(args, "method"),
-              ::GetFocus() == WindowOfNative(view.native_window()))));
+      const HWND hwnd = WindowOfNative(view.native_window());
+      std::move(reply).Run(base::Value(ardia::desktop::CallDesktopExtensionView(
+          view.contents(), Text(args, "method"), hwnd && ::GetFocus() == hwnd)));
       return;
     }
     content::WebContents* contents = Find(key);

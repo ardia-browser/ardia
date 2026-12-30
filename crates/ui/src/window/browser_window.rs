@@ -6618,7 +6618,9 @@ impl BrowserWindowView {
                 |this, tour| this.child(deferred(tour).with_priority(MODAL_PRIORITY)),
             )
             .when(self.confirm_close.is_some(), |this| {
-                this.child(deferred(close_with_downloads(&chrome, page)).with_priority(MODAL_PRIORITY))
+                this.child(
+                    deferred(close_with_downloads(&chrome, page)).with_priority(MODAL_PRIORITY),
+                )
             });
         let body = body.children(super::preview_hooks::pill_overlay(cx));
         if crate::sidebar::hover_card::has_pending_leave(self.window_id.as_str()) {

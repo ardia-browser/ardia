@@ -269,8 +269,8 @@ test("the cleanup runs before the engines load, holds back My filters reads and 
   assert.match(script, /patch\("js\/start\.js",\n\s+"    \/\/ Prime the filtering engines before first use\.\\n",\n\s+"    await µb\.ardiaRemoveSplitHidingRules\(\);/);
   assert.match(script, /rawText = µb\.ardiaCleanHidingRules\(rawText\)\.text;/);
   assert.match(script, /compiledMagic: 176,/);
-  assert.match(script, /selfieMagic: 177,/);
-  assert.match(script, /selfie\/staticArdia3/);
+  assert.match(script, /selfieMagic: 176,/);
+  assert.match(script, /selfie\/staticArdia2/);
 });
 
 function startupFlow() {

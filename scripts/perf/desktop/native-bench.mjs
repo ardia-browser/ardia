@@ -787,8 +787,8 @@ async function makeTemplate(side) {
         ac.store.getState().activate(keep); return keep;`);
     }
     await sleep(4000);
-    waited.components = await waitForStartupComponents({ dataDir: dir, launchedAt: app.t0, log });
     waited.ubo = await waitForUboEngine({ port: +opt.port, dataDir: dir, log });
+    waited.components = await waitForStartupComponents({ dataDir: dir, launchedAt: app.t0, log });
   } finally {
     await app.quit();
   }

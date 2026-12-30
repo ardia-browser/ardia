@@ -41,15 +41,14 @@ const REFUSED_ENV = ["mobile", "firefox", "safari"];
 const OFFLINE_RULES = "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
 export const WINDOWS_TEST_BUILD_MARKER = "Ardia.test-build";
 
-export function selfieKeys(cacheSource) {
-  const keys = [...cacheSource.matchAll(/'(cache\/selfie\/static\w+)'/g)].map(([, key]) => key);
-  for (const component of ["Main", "NetFilteringEngine", "ExtFilteringEngine"]) {
-    if (keys.filter((key) => key.endsWith(component)).length !== 1) throw new Error(`js/cachestorage.js must name exactly one selfie key for ${component}`);
-  }
-  return keys;
+export function selfieKeys(storageSource) {
+  const keys = [...storageSource.matchAll(/\bio\.toCache\('(selfie\/static[\w/-]+)',/g)].map(([, key]) => `cache/${key}`);
+  return ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((component) => {
+    const matches = keys.filter((key) => key.endsWith(component));
+    if (matches.length !== 1) throw new Error(`js/storage.js must save exactly one selfie key for ${component}`);
+    return matches[0];
+  });
 }
-
-const unregistered = (storage, ignored = []) => Object.keys(storage).filter((key) => key.startsWith("cache/") && !ignored.includes(key) && !String(storage.assetCacheRegistry).includes(key.slice("cache/".length)));
 
 export function seedLoaderPatch(uboScript) {
   const block = uboScript.split("\npatch(\"js/start.js\",\n").find((part) => part.includes("const ardiaSeedFromPackage = "));
@@ -119,8 +118,8 @@ export function seedProblems(storage, assets, keys, deserialize) {
   const engine = storage[keys[0]];
   const builtFrom = typeof engine === "string" && engine ? builtFromLists(engine, deserialize) : undefined;
   if (builtFrom === null) problems.push("the saved engine doesn't name the lists it was built from, so uBlock Origin would ignore it");
-  const ignored = unregistered(storage, keys).filter((key) => !key.startsWith("cache/compiled/"));
-  if (ignored.length) problems.push(`the asset cache registry doesn't list ${ignored.join(", ")}, so uBlock Origin would ignore it`);
+  const unregistered = keys.filter((key) => typeof storage[key] === "string" && storage[key] && !(typeof storage.assetCacheRegistry === "string" && storage.assetCacheRegistry.includes(key.slice("cache/".length))));
+  if (unregistered.length) problems.push(`the asset cache registry doesn't list ${unregistered.join(", ")}, so uBlock Origin would ignore it`);
   const selected = storage.selectedFilterLists;
   if (!Array.isArray(selected)) problems.push("no selectedFilterLists");
   else {
@@ -165,10 +164,10 @@ export function seedFileProblems(seedText, { assets, keys, manifestVersion, dese
 }
 
 export async function blockerSeedProblems(blocker) {
-  const [start, assets, cacheSource, manifest, seedText] = await Promise.all([
+  const [start, assets, storageSource, manifest, seedText] = await Promise.all([
     readFile(join(blocker, "js/start.js"), "utf8").catch(() => ""),
     readFile(join(blocker, "assets/assets.json"), "utf8").then(JSON.parse).catch(() => null),
-    readFile(join(blocker, "js/cachestorage.js"), "utf8").catch(() => ""),
+    readFile(join(blocker, "js/storage.js"), "utf8").catch(() => ""),
     readFile(join(blocker, "manifest.json"), "utf8").then(JSON.parse).catch(() => null),
     readFile(join(blocker, SEED_PATH), "utf8").catch(() => null),
   ]);
@@ -177,7 +176,7 @@ export async function blockerSeedProblems(blocker) {
   let keys;
   let deserialize;
   try {
-    keys = selfieKeys(cacheSource);
+    keys = selfieKeys(storageSource);
     deserialize = await blockerDeserialize(blocker);
   } catch (error) {
     return [...problems, error.message];
@@ -258,20 +257,10 @@ export async function testEngine(chrome, platform = process.platform) {
   return { chrome: join(copy, basename(chrome)), remove: () => rm(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) };
 }
 
-const STORAGE_SUMMARY = (keys) => `(async () => {
-  if (self.µBlock?.readyToFilter !== true) return JSON.stringify({ ready: false });
-  const { default: cache } = await import("/js/cachestorage.js");
-  const [storage, parts] = [await chrome.storage.local.get(null), await cache.loadSnapshot()];
-  return JSON.stringify({ ready: true, version: storage.version ?? null, parts: parts.length, unregistered: (${unregistered})(storage, ${JSON.stringify(keys)}), bytes: JSON.stringify(storage).length });
-})()`;
-const STORAGE_DUMP = (keys) => `(async () => {
-  const [{ default: cache }, { serialize }] = await Promise.all([import("/js/cachestorage.js"), import("/js/s14e-serializer.js")]);
-  const [storage, parts] = [await chrome.storage.local.get(null), await cache.loadSnapshot()];
-  for (const [i, part] of parts.entries()) storage[${JSON.stringify(keys)}[i]] = serialize(part, { compress: i > 0 });
-  return JSON.stringify({ env: vAPI.webextFlavor.env, storage });
-})()`;
+const STORAGE_SUMMARY = (keys) => `chrome.storage.local.get(null).then((all) => JSON.stringify({ ready: self.µBlock?.readyToFilter === true, version: all.version ?? null, selfie: ${JSON.stringify(keys)}.map((key) => typeof all[key] === "string" ? all[key].length : 0), registered: ${JSON.stringify(keys)}.map((key) => typeof all.assetCacheRegistry === "string" && all.assetCacheRegistry.includes(key.slice("cache/".length))) }))`;
+const STORAGE_DUMP = "chrome.storage.local.get(null).then((all) => JSON.stringify({ env: vAPI.webextFlavor.env, storage: all }))";
 
-export const saved = (summary) => !!summary && summary.ready && summary.parts > 0 && summary.unregistered.length === 0;
+export const saved = (summary) => !!summary && summary.ready && summary.selfie.every((length) => length > 0) && summary.registered.every(Boolean);
 const sameSummary = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 async function until(check, { timeout, interval, label, abort }) {
@@ -399,7 +388,7 @@ export async function seed({ chrome, blocker, timeoutMs = 240000, ifUnseeded = f
   const problems = loaderProblems(await readFile(join(blocker, "js/start.js"), "utf8"));
   if (problems.length) throw new Error(problems.join("; "));
   const assets = JSON.parse(await readFile(join(blocker, "assets/assets.json"), "utf8"));
-  const keys = selfieKeys(await readFile(join(blocker, "js/cachestorage.js"), "utf8"));
+  const keys = selfieKeys(await readFile(join(blocker, "js/storage.js"), "utf8"));
   const deserialize = await blockerDeserialize(blocker);
   await rm(join(blocker, "ardia-seed"), { recursive: true, force: true });
   const scratch = await realpath(await mkdtemp(join(tmpdir(), "ardia-ubo-seed-")));
@@ -425,7 +414,7 @@ export async function seed({ chrome, blocker, timeoutMs = 240000, ifUnseeded = f
     }, { timeout: timeoutMs, interval: 1000, label: "uBlock Origin to save its engine", abort: () => browser.exitReason() }).catch((error) => {
       throw new Error(`${error.message}; last ${JSON.stringify(last)}${browser.tail()}`);
     });
-    const dump = await evaluate(target.webSocketDebuggerUrl, STORAGE_DUMP(keys));
+    const dump = await evaluate(target.webSocketDebuggerUrl, STORAGE_DUMP);
     if (!dump?.storage) throw new Error("could not read uBlock Origin's storage");
     const wrong = [...envProblems(dump.env), ...seedProblems(dump.storage, assets, keys, deserialize)];
     if (wrong.length) throw new Error(`the seed is not uBlock Origin's default engine: ${wrong.join("; ")}`);

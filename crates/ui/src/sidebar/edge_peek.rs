@@ -301,7 +301,7 @@ impl PeekGate {
         if held {
             return false;
         }
-        self.out = false;
+        self.reset();
         true
     }
 

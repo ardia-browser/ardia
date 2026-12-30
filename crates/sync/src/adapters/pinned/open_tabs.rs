@@ -653,7 +653,7 @@ impl OpenTabsAdapter {
                 let record = format!("{OPEN_TAB}{key}");
                 if was.is_none()
                     && left.shows_pin_home(tab)
-                    && open_tab_value(cx.remote(&record)).is_some()
+                    && open_tab_value(cx.pending_value(&record)).is_some()
                 {
                     continue;
                 }

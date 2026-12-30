@@ -11,6 +11,7 @@ const SYMBOLIC_LINK: u32 = 0o120000;
 const EOCD: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
 const MIN_EOCD: usize = 22;
 const ZIP64_LOCATOR: [u8; 4] = [0x50, 0x4B, 0x06, 0x07];
+const ZIP64_LOCATOR_LEN: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -93,6 +94,12 @@ fn is_only_reading(data: &[u8], eocd: usize) -> bool {
     last == Some(eocd) && directory_end == Some(eocd)
 }
 
+fn has_zip64_locator(file: &[u8], eocd: usize) -> bool {
+    eocd.checked_sub(ZIP64_LOCATOR_LEN)
+        .and_then(|at| file.get(at..at + ZIP64_LOCATOR.len()))
+        == Some(ZIP64_LOCATOR.as_slice())
+}
+
 impl<'a> Archive<'a> {
     pub fn open(data: &'a [u8]) -> Result<Archive<'a>, String> {
         Self::read(data, end_record(data)?)
@@ -101,11 +108,7 @@ impl<'a> Archive<'a> {
     pub fn open_unambiguous(file: &'a [u8], start: usize) -> Result<Archive<'a>, String> {
         let data = file.get(start..).ok_or("Not a zip file")?;
         let eocd = end_record(data)?;
-        let tail = &file[file.len().saturating_sub(MIN_EOCD + 0xFFFF)..];
-        let zip64 = tail
-            .windows(ZIP64_LOCATOR.len())
-            .any(|bytes| bytes == ZIP64_LOCATOR);
-        if zip64 || !is_only_reading(data, eocd) {
+        if has_zip64_locator(file, start + eocd) || !is_only_reading(data, eocd) {
             return Err("The zip file can be read in more than one way".into());
         }
         Self::read(data, eocd)
@@ -542,8 +545,31 @@ mod tests {
         assert!(Archive::open(&shifted).is_ok());
         assert_eq!(strict(&shifted).as_deref(), ambiguous);
 
-        for (header, expected) in [(b"Cr24", None), (&ZIP64_LOCATOR, ambiguous)] {
-            let file = [header.as_slice(), &plain].concat();
+        let mut comment_with_locator = plain.clone();
+        let comment = b"comment PK\x06\x07";
+        let comment_len = u16::try_from(comment.len()).unwrap();
+        comment_with_locator[plain.len() - 2..].copy_from_slice(&comment_len.to_le_bytes());
+        comment_with_locator.extend_from_slice(comment);
+        let archive = Archive::open_unambiguous(&comment_with_locator, 0).unwrap();
+        assert_eq!(archive.extract(&archive.entries[0]), Ok(outer.to_vec()));
+
+        let mut at_locator_slot = Vec::new();
+        let mut fake_locator_name = stored(&mut at_locator_slot, outer);
+        fake_locator_name.name = "PK\x06\x07aaaaaaaaaaaaaaaa".into();
+        let with_locator_before_eocd = with_directory(at_locator_slot, &[fake_locator_name]);
+        assert!(Archive::open(&with_locator_before_eocd).is_ok());
+        assert_eq!(strict(&with_locator_before_eocd).as_deref(), ambiguous);
+
+        for (header, body, expected) in [
+            (b"Cr24".as_slice(), plain.as_slice(), None),
+            (ZIP64_LOCATOR.as_slice(), plain.as_slice(), None),
+            (
+                &[ZIP64_LOCATOR.as_slice(), &[0; 16]].concat(),
+                &with_directory(Vec::new(), &[]),
+                ambiguous,
+            ),
+        ] {
+            let file = [header, body].concat();
             assert_eq!(
                 Archive::open_unambiguous(&file, header.len())
                     .err()

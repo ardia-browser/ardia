@@ -1936,7 +1936,7 @@ mod appkit {
         platform::install_bridge_host_for_test(note)
             .map_err(|e| format!("the bridge takes this host: {e}"))?;
         for _ in 0..2 {
-            dia_menu_bar(&context())
+            app_menu_bar(&context())
                 .install()
                 .map_err(|e| e.to_string())?;
         }

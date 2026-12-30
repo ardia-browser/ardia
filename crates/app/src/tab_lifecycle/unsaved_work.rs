@@ -51,6 +51,66 @@ mod tests {
     use crate::tab_lifecycle::tests::World;
 
     #[test]
+    fn remote_closes_keep_only_pages_with_work_and_recheck_after_a_leave_prompt() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for folder in [false, true] {
+            for leave in [false, true] {
+                for edited_while_asking in [false, true] {
+                    let world = World::new(8);
+                    let app = &world.app;
+                    let tabs = &world.hidden;
+                    for (tab, code) in tabs.iter().zip([26, 27, 100, 102, -1]) {
+                        world
+                            .engine
+                            .set_soft_keeps(world.engine_tab(tab), vec![code]);
+                    }
+                    app.webkit_typed_in(&tabs[5]);
+                    let asking = world.engine_tab(&tabs[6]);
+                    let other = world.engine_tab(&tabs[7]);
+                    world.engine.set_soft_keeps(asking, vec![7, 101]);
+                    world.engine.set_asks_before_leaving(asking, true).unwrap();
+                    let action = if folder {
+                        Action::CloseSyncedTabs { tabs: tabs.clone() }
+                    } else {
+                        Action::CloseTabsClosedElsewhere { tabs: tabs.clone() }
+                    };
+                    let settle = || {
+                        for _ in 0..6 {
+                            app.poll_parked();
+                            world.pump();
+                        }
+                    };
+                    app.dispatch_action(action).unwrap();
+                    settle();
+                    assert_eq!(world.engine.leave_prompts(), [asking]);
+                    if edited_while_asking {
+                        world.engine.set_soft_keeps(other, vec![7, 26]);
+                    }
+                    assert!(world.engine.answer_leave_prompt(asking, leave));
+                    settle();
+                    let state = app.store().snapshot();
+                    for (i, id) in tabs.iter().enumerate() {
+                        let kept = i < 6 || (i == 6 && !leave) || (i == 7 && edited_while_asking);
+                        assert_eq!(
+                            state.tabs.contains_key(id),
+                            kept,
+                            "{folder} {leave} {edited_while_asking} {i}"
+                        );
+                        assert_eq!(
+                            state
+                                .closed
+                                .tabs
+                                .iter()
+                                .any(|entry| entry.tab_id.as_ref() == Some(id)),
+                            !kept
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_page_the_engine_could_not_check_is_kept() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let world = World::new(2);
@@ -105,6 +165,28 @@ mod tests {
             }
         );
         assert!(world.app.engine_tab(&copy).is_none());
+        let before = store.snapshot();
+        world
+            .engine
+            .set_soft_keeps(world.engine_tab(&holder), vec![7, 26]);
+        world
+            .app
+            .dispatch_action(Action::CloseSyncedTabs {
+                tabs: vec![copy.clone()],
+            })
+            .unwrap();
+        let host = sync::host::SyncHost::new(
+            store.clone(),
+            Some(world.app.weak()),
+            std::sync::Arc::default(),
+        );
+        host.dispatch(Action::CloseTabsClosedElsewhere {
+            tabs: vec![copy.clone(), holder.clone()],
+        })
+        .unwrap();
+        let kept = store.snapshot();
+        assert!(kept.tabs.contains_key(&copy) && kept.tabs.contains_key(&holder));
+        assert_eq!(kept.closed.tabs, before.closed.tabs);
         for (codes, closes) in [(vec![7, 26], false), (vec![100, 7], false), (vec![7], true)] {
             world
                 .engine

@@ -140,6 +140,51 @@ fn goes_quiet(shared: Shared, second: Second, page_of: impl Fn(usize) -> String)
 }
 
 #[test]
+fn a_tab_kept_here_after_a_remote_close_does_not_reopen_elsewhere_until_it_changes() {
+    use crate::adapters::pinned::open_tabs::closed_open_tabs;
+    use std::sync::atomic::Ordering;
+
+    let (_folder, macs) = three_macs(Shared::OpenTab);
+    let [first, here, other] = macs.as_slice() else {
+        unreachable!()
+    };
+    let kept = shared_tab(here);
+    let before = first.store.snapshot();
+    first
+        .store
+        .dispatch(Action::CloseTabs {
+            tabs: vec![shared_tab(first)],
+            last_closes_window: false,
+        })
+        .unwrap();
+    let closes = closed_open_tabs(&before, &first.store.snapshot(), false);
+    assert_eq!(closes.len(), 1);
+    first.engine.record_open_tab_closes(&closes);
+    here.engine.host().empty_outcome.store(1, Ordering::Release);
+    for _ in 0..4 {
+        round(&macs);
+        assert!(here.store.snapshot().tabs.contains_key(&kept));
+        for mac in [first, other] {
+            assert!(
+                mac.store
+                    .snapshot()
+                    .tabs
+                    .values()
+                    .all(|tab| tab.url != PAGE)
+            );
+        }
+    }
+    let next = format!("{PAGE}next");
+    show(here, &next, "Next");
+    for _ in 0..3 {
+        round(&macs);
+    }
+    for mac in [first, other] {
+        assert_eq!(there(mac).0, next);
+    }
+}
+
+#[test]
 fn idle_macs_showing_one_open_tab_with_other_titles_stop_writing() {
     goes_quiet(Shared::OpenTab, Second::None, |_| PAGE.to_owned());
 }

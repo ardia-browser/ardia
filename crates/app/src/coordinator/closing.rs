@@ -28,6 +28,13 @@ pub(super) fn same_tabs(left: &[TabId], right: &[TabId]) -> bool {
     left == right
 }
 
+pub(super) fn remote_close_tabs(action: &mut Action) -> Option<&mut Vec<TabId>> {
+    match action {
+        Action::CloseSyncedTabs { tabs } | Action::CloseTabsClosedElsewhere { tabs } => Some(tabs),
+        _ => None,
+    }
+}
+
 fn needs_every_page(action: &Action) -> bool {
     matches!(
         action,
@@ -455,10 +462,19 @@ impl AppCoordinator {
 
     pub(super) fn closing_after_asking(
         &self,
-        action: Action,
+        mut action: Action,
         expected: &[TabId],
         staying: &[TabId],
     ) -> Option<Action> {
+        if let Some(tabs) = remote_close_tabs(&mut action) {
+            let allowed: HashSet<_> = expected.iter().collect();
+            tabs.retain(|tab| allowed.contains(tab));
+            let closing = self.pages_closed_by(&action).all();
+            return closing
+                .iter()
+                .all(|tab| allowed.contains(tab))
+                .then_some(action);
+        }
         let last_closes_window = matches!(
             action,
             Action::CloseTabs {

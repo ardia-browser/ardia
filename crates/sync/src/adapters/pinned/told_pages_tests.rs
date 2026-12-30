@@ -267,7 +267,9 @@ fn a_change_from_sync_that_never_got_installed_forgets_nothing() {
     let visible = IndexMap::from_iter([(record.clone(), value)]);
     let changed = IndexSet::from_iter([record.clone()]);
     let apply = || {
-        let landed = apply_open_tabs(&cx, &profile, &visible, &changed, &HashSet::new(), 1);
+        let scope = ScopeState::default();
+        let records = ApplyRecords::new(&scope, 1, 0, true, &|| false);
+        let landed = apply_open_tabs(&cx, &profile, &visible, &changed, &HashSet::new(), &records);
         let kept = with_told(&cx, &profile, OPEN_TAB, |all| all.contains_key(&record));
         let title = store.snapshot().tabs[&id].title.clone();
         (landed, kept, title)

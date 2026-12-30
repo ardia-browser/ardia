@@ -117,11 +117,17 @@ impl AppCoordinator {
             Action::ReturnToPinnedUrl { tab } => self.return_to_pinned(tab)?,
             other => other,
         };
-        let action = match self.gate_opening_action(action) {
+        let mut action = match self.gate_opening_action(action) {
             crate::control_decide::Gated::Proceed(action) => *action,
             crate::control_decide::Gated::Done(outcome) => return Ok(*outcome),
             crate::control_decide::Gated::Fail(err) => return Err(err),
         };
+        if let Some(tabs) = super::closing::remote_close_tabs(&mut action) {
+            *tabs = self.without_unsaved_work(std::mem::take(tabs));
+            if tabs.is_empty() {
+                return Ok(Outcome::default());
+            }
+        }
         if self.guard_shared_removal(&action) {
             return Ok(Outcome::default());
         }

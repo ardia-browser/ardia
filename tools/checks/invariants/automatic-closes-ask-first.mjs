@@ -37,3 +37,15 @@ test("the check sees a close that doesn't ask, asks too late or ignores the answ
   assert.deepEqual(unasked(body("let tabs = hub.without_unsaved_work(tabs); store.close_unless_in_use(&tabs);")), []);
   assert.deepEqual(unasked(body("if self.group_holds_nothing(&state, group, now) && store.close_group_unless_in_use(&group.id) == Ok(true) {}")), []);
 });
+
+test("remote closes filter the batch before predicting or asking which pages will close (#18291)", () => {
+  const dispatch = functionBody(production(read(`${app}/coordinator/dispatch.rs`)), "dispatch_action");
+  const closing = production(read(`${app}/coordinator/closing.rs`));
+  const targets = functionBody(closing, "remote_close_tabs") ?? "";
+  for (const action of ["CloseSyncedTabs", "CloseTabsClosedElsewhere"]) {
+    assert.ok(targets.includes(`Action::${action} { tabs }`), `${action} must use the remote close guard`);
+  }
+  assert.match(dispatch, /remote_close_tabs\(&mut action\) \{\s*\*tabs = self\.without_unsaved_work\(std::mem::take\(tabs\)\);[\s\S]*self\.pages_closed_by\(&action\)[\s\S]*self\.ask_before_closing\(&action,/);
+  assert.match(functionBody(closing, "closing_after_asking"), /remote_close_tabs\(&mut action\)[\s\S]*tabs\.retain\([\s\S]*return [^;]*\.then_some\(action\)/,
+    "after a leave prompt, replay the remote close so the remaining tabs get checked again");
+});

@@ -475,7 +475,11 @@
     {
       "id": "page-script-listener:currententrychange",
       "source": "page",
-      "guard": "can only cancel a pending protected-video report, or forget one from another address; sends nothing"
+      "guard": "Rechecks location.href to retire a play request and pause recent unrequested media, or clear a stale protected-video report. The event cannot grant playback. Only the bounded autoplayBlocked count is reported.",
+      "checks": [
+        "crates/engine/tests/page_script.test.mjs#a link that opens a video inside the page",
+        "crates/engine/tests/page_script.test.mjs#native controls keep the requested video playing"
+      ]
     },
     {
       "id": "page-script-listener:dragend",

@@ -10,6 +10,7 @@
   "logo": "logo.svg",
   "favicon": ["/favicon.ico", "/icon.png", "/apple-icon.png"],
   "image": "/og.png",
+  "cards": { "on": false },
   "publisher": { "name": "Ardia", "url": "https://ardia.dev/docs", "logo": "/icon.png" },
   "links": [
     { "text": "ardia.dev", "url": "https://ardia.dev" }

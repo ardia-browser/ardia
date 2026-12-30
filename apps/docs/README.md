@@ -10,7 +10,7 @@ Only the sources are committed. The built site (`out/`) is made from them every 
 | ----------------- | ----------------------------------------------------------------- |
 | `docs/`           | The pages, one `.md` file each. `docs/cli/` is the Command Line section. |
 | `docs/meta.json`  | The sidebar: its categories, their icons and the order of the pages. |
-| `bloody.json`     | Site name, description, public URL, header links, icons, share image and font. |
+| `bloody.json`     | Site name, description, public URL, header links, icons, share image and font. `"cards"` off keeps the one share image for every page. |
 | `style.css`       | Colors, matched to ardia.dev.                                     |
 | `logo.svg`        | The mark beside the site's name, for light and dark.              |
 | `head.html`       | The web manifest and the browser's theme color.                   |

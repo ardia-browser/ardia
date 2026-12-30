@@ -346,7 +346,7 @@ export async function fromControl(
   const candidates = record.served === undefined ? announcePaths(file, LINUX, named) : ([record.served] as const);
   const servedBy = Number(record.pid);
   const others = new Set<string>();
-  const used: { socket: string | null; unsafe: UnsafeSocket | null } = { socket: null, unsafe: null };
+  const used: { socket: string | null; unsafe?: UnsafeSocket; full?: SocketFull } = { socket: null };
   let answer: unknown;
   try {
     answer = await firstAccepting(
@@ -359,6 +359,7 @@ export async function fromControl(
         } catch (error) {
           if (error instanceof OtherInstance) others.add(candidate);
           else if (error instanceof UnsafeSocket) used.unsafe ??= error;
+          else if (error instanceof SocketFull) used.full ??= error;
           else if (!(error instanceof NotConnected)) used.socket = candidate;
           throw error;
         }
@@ -366,7 +367,7 @@ export async function fromControl(
       passedOver,
     );
   } catch (thrown) {
-    const error = neverConnected(thrown) && used.unsafe !== null ? used.unsafe : thrown;
+    const error = neverConnected(thrown) ? used.unsafe ?? used.full ?? thrown : thrown;
     if (error instanceof Cancelled) throw error;
     if (!(error instanceof ControlRefused)) throw error;
     if (error instanceof MethodUnknown || (neverConnected(error) && record.token !== null)) {

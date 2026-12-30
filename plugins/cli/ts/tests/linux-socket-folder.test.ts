@@ -467,6 +467,16 @@ linuxTest("with the old app owning ~/.config/ardia and another Ardia in ardia-gp
   }
 });
 
+linuxTest("browse reports a full control socket even when the first socket refused the connection", async () => {
+  const root = home();
+  const file = path.join(root, ".config", "ardia", "ArdiaControl.json");
+  writeControl(file, process.pid);
+  let tried = 0;
+  const call = () => Promise.reject(++tried === 1 ? new NotConnected("connect ECONNREFUSED") : new SocketFull());
+  await withEnv({ HOME: root }, () => assert.rejects(fromControl(file, null, call), { message: SOCKET_FULL }));
+  assert.equal(tried, 2);
+});
+
 linuxTest("a socket that is full after a connection broke is the reason given, not an unsafe one tried before it", async () => {
   const root = home();
   const file = path.join(root, ".config", "ardia", "ArdiaControl.json");

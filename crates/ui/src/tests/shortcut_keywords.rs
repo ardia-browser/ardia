@@ -222,10 +222,12 @@ fn the_shortcuts_search_finds_a_command_by_its_translated_title(cx: &mut TestApp
         found(cx, "settings").contains(&settings),
         "the English title still"
     );
-    assert!(
-        found(cx, "文件").iter().any(|id| id == "newTab"),
-        "the translated menu"
-    );
+    if crate::settings::panes::menu_paths().is_empty() {
+        assert!(found(cx, "命令").iter().any(|id| id == "newTab"));
+    } else {
+        assert!(found(cx, "文件").iter().any(|id| id == "newTab"));
+        assert!(found(cx, "开发者").iter().any(|id| id == "viewSource"));
+    }
     host.dispatch(language("en"));
     cx.run_until_parked();
     assert!(

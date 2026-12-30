@@ -1,0 +1,10 @@
+id: palette-color-bypasses-theme
+valid:
+  - "fn new(roles: &ColorRoles) -> Palette { Palette { group_box: c(roles.tab_group_fill) } }"
+  - "fn new(chrome: &ChromeTokens) -> Palette { Palette { hairline: c(themed(|r| r.divider, chrome.primary_1200)) } }"
+  - "fn new(window: &Window) -> Metrics { Metrics { bar: window.chrome.popover.clone() } }"
+  - "fn style() -> InputStyle { InputStyle { text: ink(CHROME_DARK.command_bar_primary_text) } }"
+invalid:
+  - "fn new(chrome: &ChromeTokens) -> Palette { Palette { group_box: c(chrome.tab_group_neutral_background) } }"
+  - "fn new(dark: bool) -> Palette { Palette { group_stroke: c(tokens::chrome(dark).tab_group_sidebar_stroke) } }"
+  - "fn new() -> Palette { Palette { group_box: hsla(theme::tokens::CHROME_DARK.tab_group_neutral_background) } }"

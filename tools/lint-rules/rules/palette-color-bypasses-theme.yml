@@ -1,0 +1,29 @@
+id: palette-color-bypasses-theme
+language: rust
+severity: error
+message: "A Palette colour read straight from ChromeTokens ignores custom themes"
+note: "Add a ColorRoles role that defaults to the stock colour and name it in theme_file.rs, or keep the token as the stock value of an existing role: themed(|r| r.role, chrome.token)."
+files:
+  - crates/ui/src/**
+rule:
+  all:
+    - kind: field_expression
+    - has:
+        field: value
+        regex: '^(chrome|((theme::)?tokens::)?CHROME_(DARK|LIGHT)|(theme::)?tokens::chrome\(.*\))$'
+    - inside:
+        stopBy: end
+        kind: field_initializer
+        inside:
+          stopBy: end
+          kind: struct_expression
+          has:
+            field: name
+            regex: '^Palette$'
+    - not:
+        inside:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            regex: '^themed$'

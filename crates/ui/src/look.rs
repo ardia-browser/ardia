@@ -304,8 +304,8 @@ impl Palette {
             badge_fill: c(roles.badge_fill),
             progress_track: c(roles.progress_track),
             scrim: c(roles.scrim),
-            group_box: c(chrome.tab_group_neutral_background),
-            group_stroke: c(chrome.tab_group_sidebar_stroke),
+            group_box: c(roles.tab_group_fill),
+            group_stroke: c(roles.tab_group_stroke),
             downloads_tint: c(themed(|r| r.icon, chrome.downloads_button_tint)),
             prompt_fill: c(roles.prompt_fill),
             prompt_fill_hover: c(roles.prompt_fill_hover),
@@ -905,6 +905,46 @@ mod tests {
                 13.,
             );
             assert_eq!([field.text, field.placeholder], [given[1], given[2]]);
+        }
+    }
+
+    #[test]
+    fn a_theme_file_recolours_the_neutral_tab_group_box() {
+        const DARK: [&str; 2] = ["#4A4FD840", "#4A4FD8"];
+        const LIGHT: [&str; 2] = ["#D84A8F40", "#D84A8F"];
+        let layer = |inks: [&str; 2]| serde_json::json!({"tabGroupFill": inks[0], "tabGroupStroke": inks[1]});
+        let text = serde_json::json!({"dark": layer(DARK), "light": layer(LIGHT)}).to_string();
+        let parsed = theme::theme_file::parse_theme_file("custom.json", &text);
+        assert_eq!(parsed.problems, Vec::<String>::new());
+        let _theme = theme::theme_file::base_theme_here(parsed.roles);
+        let state = state();
+        for (appearance, dark) in appearances() {
+            let look = Look::new(&state, "missing", appearance);
+            let given = if dark { DARK } else { LIGHT };
+            assert_eq!(
+                [look.p.group_box, look.p.group_stroke],
+                given.map(|ink| hsla(RgbaColor::parse(ink).expect("a colour"))),
+                "dark {dark}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_theme_file_the_neutral_tab_group_box_keeps_its_stock_wash() {
+        let _theme = theme::theme_file::base_theme_here(None);
+        let state = state();
+        for (appearance, dark) in appearances() {
+            let look = Look::new(&state, "missing", appearance);
+            let stock = if dark {
+                [RgbaColor::white(0.1), RgbaColor::white(0.1)]
+            } else {
+                [RgbaColor::black(0.05), RgbaColor::black(0.1)]
+            };
+            assert_eq!(
+                [look.p.group_box, look.p.group_stroke],
+                stock.map(hsla),
+                "dark {dark}"
+            );
         }
     }
 

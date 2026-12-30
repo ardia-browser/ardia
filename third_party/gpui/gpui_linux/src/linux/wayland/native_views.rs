@@ -178,9 +178,16 @@ impl PagePointer {
     pub(crate) fn target(&self) -> Option<(NativeViewId, u64, gpui::Point<gpui::Pixels>)> {
         let position = self.window_position()?;
         let views = self.views.views.try_borrow().ok()?;
-        if self.views.is_pointer_locked() {
-            let locked = views.iter().find(|view| view.id == self.id)?;
-            return Some((locked.id, locked.key as u64, self.local));
+        let target = |view: &AttachedView| {
+            let local = if view.id == self.id {
+                self.local
+            } else {
+                position - view.placement?.visible.origin.map(|v| gpui::px(v as f32))
+            };
+            Some((view.id, view.key as u64, local))
+        };
+        if let Some(locked) = self.views.pointer_locked.get() {
+            return target(views.iter().find(|view| view.id == locked)?);
         }
         if !self.views.page_hit_test.borrow().as_ref()?(position) {
             return None;
@@ -196,8 +203,7 @@ impl PagePointer {
             if !visible.contains(&pixel) {
                 return None;
             }
-            let origin = visible.origin.map(|v| gpui::px(v as f32));
-            Some((view.id, view.key as u64, position - origin))
+            target(view)
         })
     }
 
@@ -3615,10 +3621,15 @@ mod tests {
         steps.borrow_mut().push(ScrollThrough(area));
         assert_eq!(hit(), Some((keys[1], 690.25, 391.5)));
         steps.borrow_mut().push(ToWindow(area));
-        window.views.set_pointer_locked(source, true);
-        assert_eq!(hit(), Some((keys[0], 770.25, 451.5)));
-        window.views.set_pointer_locked(source, false);
-        assert_eq!(hit(), None);
+        for (locked, expected) in [
+            (source, (keys[0], 770.25, 451.5)),
+            (peek, (keys[1], 690.25, 391.5)),
+        ] {
+            window.views.set_pointer_locked(locked, true);
+            assert_eq!(hit(), Some(expected));
+            window.views.set_pointer_locked(locked, false);
+            assert_eq!(hit(), None);
+        }
         steps.borrow_mut().pop();
         window.views.detach(peek);
         assert_eq!(hit(), Some((keys[0], 770.25, 451.5)));

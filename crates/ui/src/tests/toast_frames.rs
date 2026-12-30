@@ -248,7 +248,7 @@ fn a_window_reports_a_toast_only_while_it_is_on_screen(cx: &mut TestAppContext) 
             cx.simulate_window_visibility_change(handle, visibility);
             cx.update_window(handle, |_, window, cx| {
                 window.refresh();
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .expect("an open window");
             cx.run_until_parked();

@@ -77,6 +77,19 @@ test("each check counts by its latest result per workflow: a later failure isn't
   assert.match(run(["14"]).stdout, /, red, /, "a gate that failed");
 });
 
+test("a skipped check never hides an earlier result, but does replace a cancelled one", (t) => {
+  const { setPrs, run } = fixture(t);
+  const at = (minute) => `2026-11-30T20:0${minute}:00Z`;
+  setPrs(...[["FAILURE", "SKIPPED"], ["SKIPPED", "FAILURE"], ["SUCCESS", "SKIPPED"], ["SKIPPED", "SKIPPED"], ["CANCELLED", "SKIPPED"], ["FAILURE", "CANCELLED", "SKIPPED"]].map((states, index) =>
+    pr(7 + index, { state: "SUCCESS", checks: states.map((state, minute) => ["deny", "COMPLETED", state, at(minute), "CI"]) })));
+  assert.match(run(["7"]).stdout, /, red, /);
+  assert.match(run(["8"]).stdout, /, red, /);
+  assert.match(run(["9"]).stdout, /, green, /);
+  assert.match(run(["10"]).stdout, /, green, /);
+  assert.match(run(["11"]).stdout, /, green, /);
+  assert.match(run(["12"]).stdout, /, red, /);
+});
+
 test("--until done leaves the red Land gate out until the PR has the land label", async (t) => {
   const { env, setPrs, run, calls } = fixture(t);
   const gate = (at) => ["Land gate", "COMPLETED", "FAILURE", at, "CLA"];

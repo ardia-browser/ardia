@@ -1638,6 +1638,18 @@ test("only the newest run of each check counts", () => {
   assert.deepEqual(checks, [{ name: "linked-issue", conclusion: "SUCCESS" }, { name: "vouch", conclusion: null }]);
 });
 
+test("a skipped check never hides an earlier result, but does replace a cancelled one", () => {
+  const read = (...conclusions) => vouch.latestChecks(conclusions.map((conclusion, hour) => ({ key: "CI/deny", name: "deny", conclusion, startedAt: `2026-12-22T0${hour}:00:00Z` })))[0].conclusion;
+  assert.equal(read("FAILURE", "SKIPPED"), "FAILURE");
+  assert.equal(read("SKIPPED", "FAILURE"), "FAILURE");
+  assert.equal(read("FAILURE", "SUCCESS", "SKIPPED"), "SUCCESS");
+  assert.equal(read(null, "SKIPPED"), null);
+  assert.equal(read("SKIPPED", "SKIPPED"), "SKIPPED");
+  assert.equal(read("CANCELLED", "SKIPPED"), "SKIPPED");
+  assert.equal(read("FAILURE", "CANCELLED", "SKIPPED"), "FAILURE");
+  assert.equal(read("SUCCESS", "CANCELLED", "SKIPPED"), "SUCCESS");
+});
+
 test("a run that started as a draft gives way to the ready one, whichever started last", () => {
   assert.equal(vouch.DRAFT_RUN, require("../land/gate.cjs").DRAFT_RUN);
   const check = (workflow, name, conclusion, hour) => ({

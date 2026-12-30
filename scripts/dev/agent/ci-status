@@ -477,6 +477,8 @@ def fresh(record, now):
 
 def check_verdict(states_in_order):
     latest = states_in_order[-1]
+    if latest == "SKIPPED":
+        latest = next((state for state in reversed(states_in_order) if state not in ("SKIPPED", "CANCELLED")), latest)
     if latest in PENDING:
         return "pending"
     return "green" if latest in PASSING else "red"

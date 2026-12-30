@@ -161,6 +161,12 @@ impl CommandPanel {
     }
 
     pub(super) fn route_to_row_actions(&mut self, msg: PanelMsg) -> PanelMsg {
+        if !matches!(
+            msg,
+            PanelMsg::RowsHovered(_) | PanelMsg::RowActions(RowActionsMsg::Hover(_))
+        ) {
+            self.copying = None;
+        }
         if !self.actions_open() {
             return msg;
         }
@@ -253,9 +259,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if matches!(event, InputEvent::Changed { .. }) {
-            self.panel.copying = None;
-        }
+        self.panel.copying = None;
         if let Some(command) = self.own_return_command(event) {
             self.run_bar_result_command(command, window, cx);
             return true;

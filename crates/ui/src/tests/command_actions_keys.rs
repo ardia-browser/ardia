@@ -5,9 +5,9 @@ use state::shortcuts::{Platform, Shortcut};
 
 use super::support::{Browser, SteppedClock, settle};
 use crate::host::UiHost as _;
-use crate::omnibox::PanelMsg;
 use crate::omnibox::frame::Variant;
 use crate::omnibox::row_actions::{RowAction, RowActionsMsg};
+use crate::omnibox::{PanelKey, PanelMsg};
 
 fn rebind(browser: &Browser, cx: &mut TestAppContext, id: &str, glyphs: Option<&str>) {
     browser.act(
@@ -20,11 +20,14 @@ fn rebind(browser: &Browser, cx: &mut TestAppContext, id: &str, glyphs: Option<&
     browser.redraw(cx);
 }
 
-fn open_actions(browser: &Browser, cx: &mut TestAppContext) {
-    let toggle = PanelMsg::RowActions(RowActionsMsg::Toggle);
-    let sent = (browser.handle).update(cx, |view, window, cx| view.panel_msg(toggle, window, cx));
+fn send(browser: &Browser, cx: &mut TestAppContext, msg: PanelMsg) {
+    let sent = (browser.handle).update(cx, |view, window, cx| view.panel_msg(msg, window, cx));
     sent.expect("the window is open");
     browser.redraw(cx);
+}
+
+fn open_actions(browser: &Browser, cx: &mut TestAppContext) {
+    send(browser, cx, PanelMsg::RowActions(RowActionsMsg::Toggle));
 }
 
 fn actions_open(browser: &Browser, cx: &mut TestAppContext) -> bool {
@@ -175,6 +178,10 @@ fn a_late_copy_closes_only_the_bar_it_came_from(cx: &mut TestAppContext) {
         (true, &[][..], true),
         (false, &[], false),
         (true, &["s"], false),
+        (true, &["tab"], false),
+        (true, &["down"], false),
+        (true, &["up"], false),
+        (true, &["cmd-a", "backspace"], false),
         (true, &["escape", "cmd-l"], false),
     ] {
         let browser = bar_with_results(cx);
@@ -189,6 +196,28 @@ fn a_late_copy_closes_only_the_bar_it_came_from(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let open = browser.view(cx, |view| view.panel.is_open());
         assert_eq!(open, !closes, "{ok} {press:?}");
+    }
+}
+
+#[gpui::test]
+fn only_hovering_lets_a_late_copy_close_the_bar(cx: &mut TestAppContext) {
+    for (msg, closes) in [
+        (PanelMsg::RowsHovered(true), true),
+        (PanelMsg::RowActions(RowActionsMsg::Hover(1)), true),
+        (PanelMsg::RowActions(RowActionsMsg::Toggle), false),
+        (PanelMsg::Key(PanelKey::Next), false),
+        (PanelMsg::Key(PanelKey::Tab), false),
+        (PanelMsg::Key(PanelKey::LeaveScope), false),
+    ] {
+        let browser = bar_with_results(cx);
+        press_until(&browser, cx, RowAction::CopyUrl);
+        let answer = cx.defer_next_clipboard_write();
+        browser.keys(cx, "enter");
+        send(&browser, cx, msg.clone());
+        answer(true);
+        cx.run_until_parked();
+        let open = browser.view(cx, |view| view.panel.is_open());
+        assert_eq!(open, !closes, "{msg:?}");
     }
 }
 

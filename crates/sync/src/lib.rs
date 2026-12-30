@@ -83,13 +83,12 @@ use state::sync_engine::scope::{
     sync_scope, take_session_base_writes,
 };
 use state::{BrowserStore, ProfileId};
-use sync_protocol::spaces::SPACES_SCOPE;
 use telemetry::Consent;
 
 use adapters::{AdapterMemory, CycleContext, CycleView, DeviceDetails};
 use commits::{Live, Step, Writer};
 use host::SyncHost;
-pub use host::device_name;
+pub use host::{device_name, this_device_details};
 pub use keys::phrase_entropy;
 use keys::{KeyState, KeyStore};
 use outside::EngineOutside;
@@ -310,14 +309,6 @@ fn is_drive(path: &str) -> bool {
         (chars.next(), chars.next(), chars.next()),
         (Some(letter), Some(':'), None) if letter.is_ascii_alphabetic()
     )
-}
-
-pub fn this_device_details(version: String) -> DeviceDetails {
-    DeviceDetails {
-        version: Some(version),
-        os: host::os_label(),
-        machine: host::machine_id(),
-    }
 }
 
 impl SyncEngine {
@@ -1805,7 +1796,7 @@ impl SyncEngine {
         let mut app_list = adapters::app_adapters(&cx, retiring);
         self.sync_one(inner, APP_SCOPE, vault, device, &mut app_list, Some(&view))?;
         drop(app_list);
-        self.sync_spaces(inner, vault, device, &view)?;
+        let spaces_pending = self.sync_spaces(inner, vault, device, &view)?;
         {
             let Inner {
                 doc,
@@ -1831,8 +1822,8 @@ impl SyncEngine {
                 return Err(TransportError::Failed(problem.to_string()));
             }
         }
-        let shared = [APP_SCOPE, SPACES_SCOPE].map(|scope| inner.scopes.get(scope));
-        let mut pending: u64 = shared.into_iter().flatten().map(|s| s.pending).sum();
+        let mut pending = inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
+        pending += spaces_pending;
         let links_now: Vec<(String, state::sync::ProfileLink)> = inner
             .doc
             .lock()

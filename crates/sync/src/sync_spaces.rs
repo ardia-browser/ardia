@@ -20,7 +20,7 @@ impl SyncEngine {
         vault: &SyncFolder,
         device: &str,
         view: &Arc<CycleView>,
-    ) -> Result<(), TransportError> {
+    ) -> Result<u64, TransportError> {
         loop {
             let log = adapters::spaces::log_of_this_launch(
                 &mut inner.doc.lock(),
@@ -30,9 +30,9 @@ impl SyncEngine {
             let cx = self.context(inner, device, Some(view));
             let adapter = adapters::spaces::ComputerSpacesAdapter::new(&cx);
             let list: &mut [Box<dyn state::sync_engine::Adapter>] = &mut [Box::new(adapter)];
-            self.sync_one(inner, SPACES_SCOPE, vault, &log, list, Some(view))?;
+            let pending = self.sync_one(inner, SPACES_SCOPE, vault, &log, list, Some(view))?;
             if !adapters::spaces::became_another_computer(&mut inner.doc.lock(), &inner.scopes) {
-                return Ok(());
+                return Ok(pending);
             }
         }
     }

@@ -217,12 +217,15 @@ test("an old copy still refuses when SDKROOT or DEVELOPER_DIR names a missing pa
   const { old } = fixtureWithNewerChecksOnMain();
   const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
   const guardBin = join(root, "guard-git-bin");
+  const leaked = join(root, "guard-git-leaked");
+  rmSync(leaked, { force: true });
   mkdirSync(guardBin, { recursive: true });
   writeFileSync(
     join(guardBin, "git"),
     [
       "#!/bin/sh",
       'if [ -n "${SDKROOT:-}" ] || [ -n "${DEVELOPER_DIR:-}" ] || [ -n "${TOOLCHAINS:-}" ]; then',
+      `  printf '%s\\n' "$*" >> ${JSON.stringify(leaked)}`,
       '  echo "git received Apple SDK env" >&2',
       "  exit 64",
       "fi",
@@ -242,6 +245,7 @@ test("an old copy still refuses when SDKROOT or DEVELOPER_DIR names a missing pa
       TOOLCHAINS: "com.example.missing",
     }),
   });
+  assert.equal(existsSync(leaked), false, "git must never receive SDKROOT, DEVELOPER_DIR, or TOOLCHAINS");
   assert.equal(refused.status, 65, refused.stderr);
   assert.match(refused.stderr, /scripts\/check\.sh: this is an old copy; origin\/main has a newer one/);
 });

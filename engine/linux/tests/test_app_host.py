@@ -627,7 +627,7 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertIn('GetCurrentDefault()->PostTask(', op)
         self.assertIn('base::BindOnce(&WriteImageOutsideTheCaller', op)
         write = shared[shared.index('void WriteImageOutsideTheCaller('):shared.index('void ReadDesktopClipboardText(')]
-        self.assertLess(write.index('kMaxPixels'), write.index('gfx::PNGCodec::Decode('))
+        self.assertLess(write.index('width * height > kMaxPixels'), write.index('gfx::PNGCodec::Decode('))
         self.assertLess(write.index('bitmap.drawsNothing()'), write.index('ui::ScopedClipboardWriter'))
         self.assertEqual(write.count('ui::ScopedClipboardWriter'), 1)
         self.assertIn('ui::ClipboardBuffer::kCopyPaste', write)

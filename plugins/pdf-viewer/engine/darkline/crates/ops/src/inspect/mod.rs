@@ -127,7 +127,7 @@ impl Inspector {
 
     /// Reading the file reader-core has open (`reader_core::Document::engine_pdf`): nothing read
     /// or decrypted again, the pages those it draws, edits included. Whether it took a password
-    /// isn't known here (`Security::user_password` says no).
+    /// isn't known here.
     pub fn from_engine(pdf: Arc<Pdf>) -> Self {
         let bytes = Arc::new(Bytes::Shared(pdf.data().clone()));
         let page_ids = pdf.pages().iter().enumerate().filter_map(|(i, p)| p.raw().obj_id().map(|id| (id, i))).collect();

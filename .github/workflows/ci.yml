@@ -403,7 +403,7 @@ jobs:
             suite: live
           - runner: ubuntu-24.04-arm
             suite: all
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-26' && 'blacksmith-6vcpu-macos-26' || matrix.runner == 'ubuntu-24.04-arm' && 'blacksmith-8vcpu-ubuntu-2404-arm' || 'blacksmith-8vcpu-ubuntu-2404' }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

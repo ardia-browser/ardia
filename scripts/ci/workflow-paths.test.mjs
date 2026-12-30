@@ -375,6 +375,60 @@ test("desktop CI lints first-party crates without vendored GPUI, Linux runs the 
   }
 });
 
+test("Blacksmith compiles both AppKit tests and the unlocked Mac runs those binaries", () => {
+  const { build, test } = workflows["_os-macos"].jobs;
+  assert.equal(build["runs-on"], "blacksmith-12vcpu-macos-27");
+  const native = build.steps.find((step) => step.run === 'scripts/ci/desktop.sh keyboard-build "$RUNNER_TEMP/appkit-tests"');
+  const upload = build.steps.find((step) => step.with?.name === "appkit-tests");
+  const download = test.steps.find((step) => step.with?.name === "appkit-tests");
+  assert.ok(build.steps.indexOf(upload) > build.steps.indexOf(native));
+  assert.match(upload.uses, /^actions\/upload-artifact@/);
+  assert.match(download.uses, /^actions\/download-artifact@/);
+  for (const step of [native, upload, download]) assert.equal(step.if, "inputs.mode == 'ci' && inputs.mac_keyboard");
+  assert.equal(upload.with["if-no-files-found"], "error");
+  assert.equal(upload.with.path, download.with.path);
+  assert.equal(download.with["run-id"], undefined);
+  const run = test.steps.find((step) => step.run === "scripts/ci/desktop.sh keyboard");
+  assert.ok(test.steps.indexOf(run) > test.steps.indexOf(download));
+  assert.equal(run.if, "inputs.mode == 'ci' && inputs.mac_keyboard");
+  assert.equal(run.env.APPKIT_TEST_DIR, download.with.path);
+  assert.equal(run.env.ARDIA_REQUIRE_KEYBOARD, "1");
+  assert.doesNotMatch(JSON.stringify(test.steps), /cargo test|rust-env/);
+});
+
+test("the AppKit handoff selects Cargo test executables and propagates harness failures", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "appkit tests-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = join(dir, "artifact");
+  const env = { ...process.env, PATH: dir + ":" + process.env.PATH, APPKIT_TEST_DIR: out, ARDIA_REQUIRE_KEYBOARD: "1" };
+  const run = (...args) => spawnSync("bash", ["scripts/ci/desktop.sh", ...args], { encoding: "utf8", env });
+  const names = ["question_keeps_keyboard", "appkit_main_thread"];
+  const targets = names.map((name) => {
+    const executable = join(dir, name + "-hash");
+    writeFileSync(executable, '#!/bin/bash\necho "${0##*/}:$ARDIA_REQUIRE_KEYBOARD"\n', { mode: 0o644 });
+    return { reason: "compiler-artifact", target: { name, kind: ["test"] }, executable };
+  });
+  writeFileSync(join(dir, "cargo"), '#!/bin/bash\ncat "$APPKIT_TEST_DIR.json"\n', { mode: 0o755 });
+  const stage = (records) => {
+    writeFileSync(out + ".json", records.map((record) => JSON.stringify(record)).join("\n"));
+    return run("keyboard-build", out);
+  };
+  assert.notEqual(stage(targets.slice(0, 1)).status, 0);
+  assert.notEqual(stage([...targets, { ...targets[0], executable: targets[1].executable }]).status, 0);
+  const build = stage([...targets, { reason: "build-finished", success: true }]);
+  assert.equal(build.status, 0, build.stderr);
+  const result = run("keyboard");
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split("\n"), names.map((name) => name + ":1"));
+  for (const [index, name] of names.entries()) {
+    writeFileSync(join(out, name), "#!/bin/bash\nexit 17\n");
+    const failure = run("keyboard");
+    assert.equal(failure.status, 17);
+    assert.equal(failure.stdout, index === 0 ? "" : names[0] + ":1\n");
+    assert.equal(stage(targets).status, 0);
+  }
+});
+
 test("CLI packaging checks the distributed v3 manifest and shared folder table", (t) => {
   const step = readYaml("../actions/cli/action.yml").runs.steps.find((step) => step.name === "Validate packaged plugin manifest");
   const dir = mkdtempSync(join(tmpdir(), "cli-manifest-"));

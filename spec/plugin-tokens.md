@@ -1,5 +1,7 @@
 # Plugin theme tokens
 
+For a solid background that follows the focused window, use `bg-window` in a plugin view or read `current().tokens.window` from `ardia/theme`. The `changed` event carries the same token. It samples the center of the active window theme as an opaque color. The existing `background` token retains the page card’s translucency.
+
 Request `theme` and `uiOverrides` in the plugin’s `capabilities`. Enable the plugin in Settings → Plugins. Each entry in `contributes.themes` takes an `id`, a `name`, optional `sites`, and the same fields as the object passed to `apply`.
 
 ```ts

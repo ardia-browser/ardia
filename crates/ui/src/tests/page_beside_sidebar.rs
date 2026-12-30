@@ -345,3 +345,72 @@ fn a_loading_placeholder_clips_the_progress_bar_at_the_page_corner(cx: &mut Test
         }));
     });
 }
+
+#[gpui::test]
+fn plugin_roots_clip_full_bleed_fills_to_the_exposed_page_corners(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use gpui::{div, prelude::*};
+
+    let _clock = SteppedClock::start();
+    let browser = frameless(cx);
+    let fill = crate::primitives::theme_bridge::hsla(RgbaColor::hex(0x13579b));
+    for (slot, url) in [
+        (SlotId::ContentRoot, "file:///sample.pdf"),
+        (SlotId::NewTabRoot, "ardia://newtab"),
+        (SlotId::PageRoot, "ardia://plugin/reader/open"),
+    ] {
+        let tab = browser.new_tab(cx, url);
+        let key = if slot == SlotId::PageRoot {
+            "reader/open".to_owned()
+        } else {
+            tab.to_string()
+        };
+        let handle = cx.update(|cx| {
+            chrome_slots::register(
+                Contribution::new("reader", slot, Composition::Replace, move |_, _| {
+                    div().size_full().bg(fill).into_any_element()
+                })
+                .for_key(key),
+                cx,
+            )
+        });
+        for (side, address, expected) in [
+            ("left", "sidebar", [26., 0., 0., 26.]),
+            ("right", "toolbar", [0., 0., 26., 0.]),
+        ] {
+            browser.patch(
+                cx,
+                SettingsPatch::new()
+                    .set("roundedCorners", true)
+                    .set("sidebarSide", side)
+                    .set("addressBar", address),
+            );
+            settle(&browser, cx);
+            let page = browser.drawn(cx, "page");
+            browser.update(cx, |_, window, _| {
+                let scene = window.rendered_scene();
+                let scale = window.scale_factor();
+                let bounds = page.scale(scale);
+                assert!(
+                    scene.polychrome_sprites.iter().any(|sprite| {
+                        let r = sprite.corner_radii;
+                        sprite.bounds == bounds
+                            && [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
+                                .map(|r| r.0 / scale)
+                                == expected
+                            && gpui::rounded_clip_group(scene, sprite.tile.texture_id)
+                                .and_then(|group| group.content.scene())
+                                .is_some_and(|clip| {
+                                    clip.quads.iter().any(|quad| {
+                                        quad.bounds == bounds
+                                            && quad.background.as_solid() == Some(fill)
+                                    })
+                                })
+                    }),
+                    "{slot:?} with the address bar in the {address}"
+                );
+            });
+        }
+        cx.update(|cx| assert!(handle.dispose(cx)));
+    }
+}

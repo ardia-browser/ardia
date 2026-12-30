@@ -1,10 +1,13 @@
 import { fileUrlOf } from "./detect.ts";
-import type { FindState, Paper, Rect, Tool } from "./types.ts";
+import type { FindState, PageColor, Paper, Rect, Tool } from "./types.ts";
 
-export const PAPER: Record<Paper, { desk: string; page: string; ink: string; edge: string; label: string }> = {
-  light: { desk: "#f1f2f6", page: "#ffffff", ink: "#1c1c1e", edge: "#00000012", label: "Paper" },
-  sepia: { desk: "#e8dfd0", page: "#f4ecd8", ink: "#433422", edge: "#43342218", label: "Sepia" },
-  dark: { desk: "#131417", page: "#1a1b1e", ink: "#e4e4e7", edge: "#ffffff12", label: "Dark" },
+const LIGHT = { page: "#ffffff", ink: "#1c1c1e", edge: "#00000012" };
+
+export const PAPER: Record<PageColor, { desk: string; page: string; ink: string; edge: string; label: string }> = {
+  theme: { ...LIGHT, desk: "bg-window", label: "Theme" },
+  light: { ...LIGHT, desk: "bg-[#f1f2f6]", label: "Paper" },
+  sepia: { desk: "bg-[#e8dfd0]", page: "#f4ecd8", ink: "#433422", edge: "#43342218", label: "Sepia" },
+  dark: { desk: "bg-[#131417]", page: "#1a1b1e", ink: "#e4e4e7", edge: "#ffffff12", label: "Dark" },
 };
 
 export const READ_PAPER: Record<Paper, { ground: string; ink: string; soft: string }> = {

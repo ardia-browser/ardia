@@ -4915,9 +4915,10 @@ impl BrowserWindowView {
                 gpui::hot_call!(
                     new_tab_page,
                     chrome,
-                    Rect::new(0.0, 0.0, rect.w, rect.h),
+                    rect,
                     tab,
                     Some(&self.panel),
+                    in_viewport,
                 ),
                 chrome,
                 &tab.id,
@@ -5098,7 +5099,7 @@ impl BrowserWindowView {
                 .into_any_element();
         }
         let slot = |tab: &Arc<Tab>, rect, viewport| {
-            crate::content::slots::pane(chrome, &tab.id, stock(tab, rect, viewport))
+            crate::content::slots::pane(chrome, &tab.id, rect, stock(tab, rect, viewport))
         };
         match self.state.split_of(active.id.as_str()) {
             Some(split) => {
@@ -5140,7 +5141,8 @@ impl BrowserWindowView {
                             chrome,
                             Rect::new(0.0, 0.0, page.w, page.h),
                             from,
-                            None
+                            None,
+                            false,
                         );
                         this.child(
                             div()

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { ERROR_BAD_PASSWORD, ERROR_PASSWORD, RpcError } from "../src/client.ts";
 import type { FindProgress, TileEvent } from "../src/client.ts";
 import { DEFAULT_PREFS, Registry, TOP_INSET, buildSignature, emptyFind, hashText, mergePrefs, mergeSignatures, sharedRegistry } from "../src/store.ts";
+import { PAPER } from "../src/look.ts";
 import { MAX_SPAN, pageRect } from "../src/layout.ts";
 import type { DocumentStore, Engine, Services } from "../src/store.ts";
 
@@ -209,6 +210,25 @@ test("a PDF that can't open shows why, and Try again opens it again", async () =
   await settle();
   assert.equal(doc.status, "ready");
   assert.equal(doc.problem, null);
+});
+
+test("Theme follows the window around normal paper without changing Read Mode", async () => {
+  const { doc, env, fake } = await opened();
+  assert.equal(doc.paper, "theme");
+  assert.equal(PAPER.theme.desk, "bg-window");
+  assert.equal(PAPER.theme.page, PAPER.light.page);
+  assert.equal(mergePrefs({ paper: "light" }).paper, "light");
+  assert.equal(mergePrefs({ paper: "theme", readPaper: "theme" }).readPaper, "light");
+  doc.setPaper("sepia");
+  doc.setPaper("theme");
+  view(doc);
+  await env.flush();
+  assert.equal((env.prefs.get("prefs") as { paper: string }).paper, "theme");
+  assert.equal(fake.named("renderTiles").at(-1)?.params.theme, "paper");
+  const count = fake.named("renderTiles").length;
+  doc.setPaper("light");
+  await env.flush();
+  assert.equal(fake.named("renderTiles").length, count);
 });
 
 test("the first viewport fits the page and plans previews before sharp tiles", async () => {

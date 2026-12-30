@@ -1,9 +1,9 @@
 import { Icon, LiquidGlass, TextInput } from "ardia/widgets";
 import { parsePageInput } from "../keys.ts";
-import { DIVIDER, ICON_ITEM, ITEM, ITEM_ACTIVE, ITEM_IDLE, PAPER, TOOLS, percent } from "../look.ts";
+import { DIVIDER, ICON_ITEM, ITEM, ITEM_ACTIVE, ITEM_IDLE, PAPER, TOOLS, percent, px } from "../look.ts";
 import { HIGHLIGHT_COLORS } from "../store.ts";
 import type { DocumentStore } from "../store.ts";
-import type { Paper, RowSetting, Tool } from "../types.ts";
+import type { PageColor, Paper, RowSetting, Tool } from "../types.ts";
 import type { SetUi, Ui } from "../view-state.ts";
 
 type Props = { doc: DocumentStore; ui: Ui; setUi: SetUi; onOriginal: () => void; onOpen: () => void };
@@ -212,30 +212,33 @@ function Menu(props: Props) {
   };
   const rows: RowSetting[] = ["auto", 1, 2, 4, 8];
   const rowLabel = (row: RowSetting) => (row === "auto" ? "Auto" : row === 1 ? "Single page" : row === 2 ? "Two pages" : `${row} per row`);
-  const papers: Paper[] = ["light", "sepia", "dark"];
+  const papers: PageColor[] = ["theme", "light", "sepia", "dark"];
+  const menuHeight = Math.max(100, doc.viewport.height - 72);
   return (
     <div class="relative w-[248px] rounded-xl overflow-hidden border border-border shadow-lg">
       <LiquidGlass radius={12} />
-      <div class="relative flex flex-col p-1.5 gap-0.5">
-        <MenuRow id="menu-open" icon="folder" label="Open PDF…" onClick={close(props.onOpen)} />
-        <MenuRow id="menu-save-as" icon="square.and.arrow.down.on.square" label="Save a copy…" onClick={close(() => void doc.save(true))} />
-        <MenuRow id="menu-print" icon="printer" label="Print…" onClick={close(() => void doc.print())} />
-        <MenuRow id="menu-export" icon="doc.richtext" label="Export as Markdown…" onClick={close(() => void doc.exportMarkdown())} />
-        <MenuRow id="menu-ocr" icon="text.viewfinder" label="Recognize text on this page" onClick={close(() => void doc.runOcr(doc.page))} />
-        <div class="h-px bg-border my-1 mx-2" />
-        <div class="px-2.5 pt-1 pb-0.5 text-xs text-muted">Pages per row</div>
-        {rows.map((row) => (
-          <MenuRow key={`row-${row}`} id={`menu-row-${row}`} icon={row === "auto" ? "square.grid.2x2" : row === 1 ? "rectangle.portrait" : "rectangle.split.2x1"} label={rowLabel(row)} checked={doc.perRow === row} onClick={close(() => doc.setPerRow(row))} />
-        ))}
-        <MenuRow id="menu-cover" icon="book.closed" label="Show cover alone" checked={doc.cover} onClick={close(() => doc.toggleCover())} />
-        <MenuRow id="menu-r2l" icon="arrow.left" label="Right to left" checked={doc.r2l} onClick={close(() => doc.toggleR2l())} />
-        <div class="h-px bg-border my-1 mx-2" />
-        <div class="px-2.5 pt-1 pb-0.5 text-xs text-muted">Paper</div>
-        {papers.map((paper) => (
-          <MenuRow key={`paper-${paper}`} id={`menu-paper-${paper}`} icon="circle.lefthalf.filled" label={PAPER[paper].label} checked={doc.paper === paper} onClick={close(() => doc.setPaper(paper))} />
-        ))}
-        <div class="h-px bg-border my-1 mx-2" />
-        <MenuRow id="menu-original" icon="arrow.uturn.backward" label="Use the original PDF viewer" onClick={close(props.onOriginal)} />
+      <div class={`relative overflow-y-scroll max-h-[${px(menuHeight)}]`}>
+        <div class="flex flex-col p-1.5 gap-0.5">
+          <MenuRow id="menu-open" icon="folder" label="Open PDF…" onClick={close(props.onOpen)} />
+          <MenuRow id="menu-save-as" icon="square.and.arrow.down.on.square" label="Save a copy…" onClick={close(() => void doc.save(true))} />
+          <MenuRow id="menu-print" icon="printer" label="Print…" onClick={close(() => void doc.print())} />
+          <MenuRow id="menu-export" icon="doc.richtext" label="Export as Markdown…" onClick={close(() => void doc.exportMarkdown())} />
+          <MenuRow id="menu-ocr" icon="text.viewfinder" label="Recognize text on this page" onClick={close(() => void doc.runOcr(doc.page))} />
+          <div class="h-px bg-border my-1 mx-2" />
+          <div class="px-2.5 pt-1 pb-0.5 text-xs text-muted">Pages per row</div>
+          {rows.map((row) => (
+            <MenuRow key={`row-${row}`} id={`menu-row-${row}`} icon={row === "auto" ? "square.grid.2x2" : row === 1 ? "rectangle.portrait" : "rectangle.split.2x1"} label={rowLabel(row)} checked={doc.perRow === row} onClick={close(() => doc.setPerRow(row))} />
+          ))}
+          <MenuRow id="menu-cover" icon="book.closed" label="Show cover alone" checked={doc.cover} onClick={close(() => doc.toggleCover())} />
+          <MenuRow id="menu-r2l" icon="arrow.left" label="Right to left" checked={doc.r2l} onClick={close(() => doc.toggleR2l())} />
+          <div class="h-px bg-border my-1 mx-2" />
+          <div class="px-2.5 pt-1 pb-0.5 text-xs text-muted">Page color</div>
+          {papers.map((paper) => (
+            <MenuRow key={`paper-${paper}`} id={`menu-paper-${paper}`} icon="circle.lefthalf.filled" label={PAPER[paper].label} checked={doc.paper === paper} onClick={close(() => doc.setPaper(paper))} />
+          ))}
+          <div class="h-px bg-border my-1 mx-2" />
+          <MenuRow id="menu-original" icon="arrow.uturn.backward" label="Use the original PDF viewer" onClick={close(props.onOriginal)} />
+        </div>
       </div>
     </div>
   );

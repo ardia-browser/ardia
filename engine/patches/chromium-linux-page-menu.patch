@@ -1,0 +1,196 @@
+--- a/components/renderer_context_menu/views/toolkit_delegate_views.cc
++++ b/components/renderer_context_menu/views/toolkit_delegate_views.cc
+@@ -10,6 +10,7 @@
+ #include "ui/base/mojom/menu_source_type.mojom.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/image/image.h"
++#include "ui/views/controls/menu/menu_config.h"
+ #include "ui/views/controls/menu/menu_item_view.h"
+ #include "ui/views/controls/menu/menu_model_adapter.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+@@ -34,6 +35,7 @@
+ void ToolkitDelegateViews::Init(ui::SimpleMenuModel* menu_model) {
+   menu_adapter_ = std::make_unique<views::MenuModelAdapter>(menu_model);
+   std::unique_ptr<views::MenuItemView> menu_view = menu_adapter_->CreateMenu();
++  views::MenuConfig::UsePageStyle(menu_view.get());
+   menu_view_ = menu_view.get();
+   menu_runner_ = std::make_unique<views::MenuRunner>(
+       std::move(menu_view),
+--- a/ui/views/controls/menu/menu_config.h
++++ b/ui/views/controls/menu/menu_config.h
+@@ -32,6 +32,8 @@
+   static constexpr int kMenuControllerGroupingId = 1001;
+
+   static const MenuConfig& instance();
++  static void UsePageStyle(MenuItemView* menu);
++  static const MenuConfig& ForMenu(const MenuItemView* item);
+
+   // Helper methods to simplify access to MenuConfig:
+   // Returns the appropriate corner radius for the menu controlled by
+@@ -175,6 +177,7 @@
+
+   // Radius of selection background on menu items.
+   int item_corner_radius = 0;
++  int item_highlight_inset = 0;
+
+   // Anchor offset for touchable menus created by a touch event.
+   int touchable_anchor_offset = 8;
+--- a/ui/views/controls/menu/menu_config.cc
++++ b/ui/views/controls/menu/menu_config.cc
+@@ -6,6 +6,7 @@
+
+ #include "base/debug/dump_without_crashing.h"
+ #include "base/no_destructor.h"
++#include "ui/base/class_property.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/views/controls/menu/menu_controller.h"
+ #include "ui/views/controls/menu/menu_item_view.h"
+@@ -18,6 +19,39 @@
+ #endif
+
+ namespace views {
++
++namespace {
++
++DEFINE_UI_CLASS_PROPERTY_KEY(bool, kArdiaPageMenu, false)
++
++struct ArdiaPageMenuConfig final : MenuConfig {
++  ArdiaPageMenuConfig() {
++    corner_radius = 12;
++    rounded_menu_vertical_border_size = 10;
++    nonrounded_menu_vertical_border_size = 10;
++    item_highlight_inset = 6;
++    item_corner_radius = corner_radius - item_highlight_inset;
++    item_horizontal_border_padding = 8;
++    item_vertical_margin = 4;
++    minimum_text_item_height = 32;
++    separator_horizontal_border_padding = 16;
++    separator_height = 11;
++  }
++};
++
++}
++
++void MenuConfig::UsePageStyle(MenuItemView* menu) {
++  menu->SetProperty(kArdiaPageMenu, true);
++}
++
++const MenuConfig& MenuConfig::ForMenu(const MenuItemView* item) {
++  if (!item || !item->GetRootMenuItem()->GetProperty(kArdiaPageMenu)) {
++    return instance();
++  }
++  static const base::NoDestructor<ArdiaPageMenuConfig> page;
++  return *page;
++}
+
+ MenuConfig::MenuConfig() {
+   InitCommon();
+--- a/ui/views/controls/menu/menu_item_view.cc
++++ b/ui/views/controls/menu/menu_item_view.cc
+@@ -1115,7 +1115,7 @@
+
+ int MenuItemView::GetItemHorizontalBorder() const {
+   const auto* const controller = GetMenuController();
+-  const MenuConfig& config = MenuConfig::instance();
++  const MenuConfig& config = MenuConfig::ForMenu(this);
+   return (controller && controller->use_ash_system_ui_layout())
+              ? config.ash_item_horizontal_border_padding
+              : config.item_horizontal_border_padding;
+@@ -1418,7 +1418,7 @@
+     background_rrect.setRectRadii(gfx::RectToSkRect(bounds), radii);
+     canvas->sk_canvas()->drawRRect(background_rrect, flags);
+   }
+-  const auto& config = MenuConfig::instance();
++  const auto& config = MenuConfig::ForMenu(this);
+   if (type_ == Type::kHighlighted || is_alerted_ ||
+       (paint_as_selected && selected_color_id_.has_value())) {
+     SkColor color = gfx::kPlaceholderColor;
+@@ -1780,7 +1780,7 @@
+     return;
+   }
+
+-  const MenuConfig& config = MenuConfig::instance();
++  const MenuConfig& config = MenuConfig::ForMenu(this);
+   dims->height = std::max(dims->height,
+                           IsContainer() ? config.minimum_container_item_height
+                                         : config.minimum_text_item_height);
+@@ -2024,7 +2024,7 @@
+   }
+
+   const auto* const controller = GetMenuController();
+-  const MenuConfig& config = MenuConfig::instance();
++  const MenuConfig& config = MenuConfig::ForMenu(this);
+   return (controller && controller->use_ash_system_ui_layout())
+              ? config.ash_item_vertical_margin
+              : config.item_vertical_margin;
+@@ -2040,7 +2040,7 @@
+
+ gfx::Insets MenuItemView::GetHighlightInsets() const {
+   if (!menu_item_background_.has_value()) {
+-    return gfx::Insets();
++    return gfx::Insets::VH(0, MenuConfig::ForMenu(this).item_highlight_inset);
+   }
+   // Used by PaintBackground() and for positioning child menus.
+   const int horizontal_margin =
+--- a/ui/views/controls/menu/menu_scroll_view_container.cc
++++ b/ui/views/controls/menu/menu_scroll_view_container.cc
+@@ -566,7 +566,7 @@
+ }
+
+ int MenuScrollViewContainer::GetCornerRadius() const {
+-  return MenuConfig::instance().CornerRadiusForMenu(
++  return MenuConfig::ForMenu(content_view_->GetMenuItem()).CornerRadiusForMenu(
+       content_view_->GetMenuItem()->GetMenuController());
+ }
+
+@@ -739,7 +739,7 @@
+
+   outside_border_insets_ = {};
+
+-  const auto& menu_config = MenuConfig::instance();
++  const auto& menu_config = MenuConfig::ForMenu(content_view_->GetMenuItem());
+   const int vertical_inset =
+       corner_radius ? menu_config.rounded_menu_vertical_border_size.value_or(
+                           corner_radius)
+@@ -794,7 +794,7 @@
+   auto bubble_border = std::make_unique<BubbleBorder>(arrow_, shadow_type);
+   bubble_border->set_background_color(id);
+
+-  const MenuConfig& menu_config = MenuConfig::instance();
++  const auto& menu_config = MenuConfig::ForMenu(content_view_->GetMenuItem());
+   bubble_border->set_md_shadow_elevation(
+       content_view_->GetMenuItem()->GetParentMenuItem()
+           ? menu_config.bubble_submenu_shadow_elevation
+--- a/ui/views/controls/menu/menu_separator.cc
++++ b/ui/views/controls/menu/menu_separator.cc
+@@ -33,7 +33,9 @@
+ }
+
+ void MenuSeparator::OnPaint(gfx::Canvas* canvas) {
+-  const MenuConfig& menu_config = MenuConfig::instance();
++  const SubmenuView* submenu = views::AsViewClass<SubmenuView>(parent());
++  const MenuItemView* menu_item = submenu ? submenu->GetMenuItem() : nullptr;
++  const MenuConfig& menu_config = MenuConfig::ForMenu(menu_item);
+   if (type_ == ui::SPACING_SEPARATOR) {
+     return;
+   }
+@@ -77,8 +79,6 @@
+
+   ui::NativeTheme::MenuSeparatorExtraParams menu_separator;
+   menu_separator.paint_rect = &paint_rect;
+-  const SubmenuView* submenu = views::AsViewClass<SubmenuView>(parent());
+-  const MenuItemView* menu_item = submenu ? submenu->GetMenuItem() : nullptr;
+   const MenuController* menu_controller =
+       menu_item ? menu_item->GetMenuController() : nullptr;
+   if (color_id_.has_value()) {
+@@ -95,7 +95,9 @@
+
+ gfx::Size MenuSeparator::CalculatePreferredSize(
+     const SizeBounds& /*available_size*/) const {
+-  const MenuConfig& menu_config = MenuConfig::instance();
++  const SubmenuView* submenu = views::AsViewClass<SubmenuView>(parent());
++  const MenuItemView* menu_item = submenu ? submenu->GetMenuItem() : nullptr;
++  const MenuConfig& menu_config = MenuConfig::ForMenu(menu_item);
+   int height = menu_config.separator_height;
+   switch (type_) {
+     case ui::SPACING_SEPARATOR:

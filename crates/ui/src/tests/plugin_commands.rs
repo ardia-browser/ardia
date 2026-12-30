@@ -91,11 +91,20 @@ fn a_plugin_command_is_a_command_bar_row_that_runs_the_plugin(cx: &mut TestAppCo
 #[gpui::test]
 fn an_empty_split_pane_in_a_private_window_lists_only_private_commands(cx: &mut TestAppContext) {
     let dark_mode = Command::ToggleAdaptiveDarkModeForSite;
+    let pinned = Command::TogglePinnedRow;
     let dark_mode_title = dark_mode.spec().command_bar_title(None);
-    for (kind, offered) in [(WindowKind::Main, true), (WindowKind::Incognito, false)] {
-        for (query, wanted) in [(TITLE, ACTION), (dark_mode_title.as_str(), dark_mode.id())] {
+    let pinned_title = pinned.spec().command_bar_title(None);
+    for kind in [WindowKind::Main, WindowKind::Incognito] {
+        let normal = kind == WindowKind::Main;
+        for (query, wanted, allowed, offered) in [
+            (TITLE, ACTION, false, normal),
+            (TITLE, ACTION, true, true),
+            (dark_mode_title.as_str(), dark_mode.id(), false, false),
+            (pinned_title.as_str(), pinned.id(), false, normal),
+        ] {
             let browser = Browser::open_kind(cx, kind, |_| {});
             listen(cx);
+            cx.update(|cx| crate::chrome_slots::allow_private_windows(OWNER, allowed, cx));
             browser.act(
                 cx,
                 Action::OpenSplitPane {

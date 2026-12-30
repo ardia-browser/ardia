@@ -151,7 +151,8 @@ Storage
   A changed Expo `sync.json` saves the previous device and its ghosts here before replacing it. An update of the same
   device keeps the ghosts in the pairing itself. A stop saves them with the pending stop, ahead of any older stop
   (#15930). A loss saves them before dropping the pairing. If a required write fails, the pairing stays on disk
-  and sync waits to retry without starting a session or moving the Expo key.
+  and sync waits to retry without starting a session or moving the Expo key. Settings keeps Stop Syncing available
+  for that saved pairing without offering to reconnect its folder.
 - Lists of old sync devices are newest first and `SyncStopping.unique` keeps the first 16, so the oldest are forgotten.
   Only `retire.json` is oldest first on disk, as released builds write it.
 - Password filling follows the same rule (`EnclavePresenceKeys.problem`): only a key or sealed phrase that can never work

@@ -34,6 +34,7 @@ public final class SyncCoordinator {
   public private(set) var phraseAdded = false
   public private(set) var folderProblem: String?
   public private(set) var lastSyncedAtMs: Int64?
+  private(set) var hasDeferredPairing = false
   private(set) var isHeldByLegacyInbox = false
 
   @ObservationIgnored let runtime: CoreRuntime
@@ -144,6 +145,7 @@ public final class SyncCoordinator {
   }
 
   private func loadPairing() -> SyncPairing? {
+    hasDeferredPairing = false
     do {
       let pairing = try readPairing()
       if pairing != nil { try? LegacySyncPairing.markRecovered(directory: paths.sync) }
@@ -175,7 +177,9 @@ public final class SyncCoordinator {
       return nil
     }
     guard LegacySyncPairing.expoChanged(since: pairing.expoSeen, directory: paths.sync) else { return stamped(pairing) }
-    return adoptExpo(replacing: pairing)
+    let adopted = adoptExpo(replacing: pairing)
+    hasDeferredPairing = adopted == nil && health == .offline
+    return adopted
   }
 
   private func migrateLegacy(replacing current: SyncPairing? = nil, canImport: Bool = true) throws -> LegacySyncPairing.Outcome {
@@ -861,6 +865,7 @@ public final class SyncCoordinator {
       if retiring != nil { LegacySyncPairing.clearRetiring(directory: paths.sync) }
       lostExpoDeviceIds = []
       self.pairing = pairing
+      hasDeferredPairing = false
       installed = true
       clearPendingEntropy()
       phraseAdded = false
@@ -978,7 +983,7 @@ public final class SyncCoordinator {
       try SyncStopping.record(settled, directory: paths.sync)
       return settled
     }
-    guard health == .offline, var deferred = try pairingStore.load() else { return nil }
+    guard hasDeferredPairing, var deferred = try pairingStore.load() else { return nil }
     let expo = try LegacySyncPairing.unhandledExpo(directory: paths.sync)
     deferred.expoSeen = expo.stamp
     deferred.ghosts = SyncStopping.unique(expo.deviceIds + deferred.ghosts, excluding: deferred.deviceId)
@@ -1020,6 +1025,7 @@ public final class SyncCoordinator {
     session = nil
     use(nil)
     self.pairing = nil
+    hasDeferredPairing = false
     view = nil
     health = .off
     runtime.setSyncView(nil)

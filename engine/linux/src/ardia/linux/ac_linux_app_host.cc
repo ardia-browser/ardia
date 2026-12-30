@@ -314,7 +314,6 @@ using linux_app::X11WindowOfNative;
 
 constexpr char kHostedPageWindowClass[] = "ardia-hosted-page";
 constexpr char kSharedWaylandDisplaySwitch[] = "ardia-shared-wayland-display";
-constexpr char kWaylandFellBackSwitch[] = "ardia-wayland-fell-back";
 
 const char* HostedPageWindowClass(const BrowserWindowInterface* browser) {
   return browser && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
@@ -1950,6 +1949,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     command_line->RemoveSwitch(kSharedWaylandDisplaySwitch);
     command_line->AppendSwitchASCII("ozone-platform", "x11");
     command_line->AppendSwitch(kWaylandFellBackSwitch);
+    CarryLinuxLaunchAcrossRestart(command_line);
     return true;
   }
 
@@ -2245,9 +2245,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
                               current->second.profile == profile &&
                               current->second.owner_key == key;
     if (owns_browser && from->GetTabStripModel()->count() == 1) {
-      if (!current->second.shown.empty() &&
-          !current->second.app_owned_placement) {
-        HidePage(from, current->second, true);
+      if (!current->second.shown.empty()) {
+        HidePage(from, current->second, !current->second.app_owned_placement);
       } else if (current->second.parent != 0) {
         auto wanted = keyboard_wanted_.find(current->second.parent);
         if (wanted != keyboard_wanted_.end() && wanted->second == key) {

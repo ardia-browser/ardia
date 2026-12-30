@@ -229,11 +229,12 @@ impl AppCoordinator {
                 container: container.clone(),
                 tabs: Vec::new(),
             });
-            self.delete_saved_profile(DeletedProfile {
+            let deleted = DeletedProfile {
                 containers: containers.collect(),
                 engine: None,
                 note: note.clone(),
-            });
+            };
+            self.delete_saved_profile(deleted, true);
         }
     }
 
@@ -244,7 +245,7 @@ impl AppCoordinator {
         });
         let first = saves.next().now_or_never().flatten();
         if first == Some(true) {
-            return self.delete_saved_profile(deleted);
+            return self.delete_saved_profile(deleted, false);
         }
         let me = self.weak();
         self.spawn(async move {
@@ -255,7 +256,7 @@ impl AppCoordinator {
                     return;
                 };
                 if saved {
-                    return me.delete_saved_profile(deleted);
+                    return me.delete_saved_profile(deleted, false);
                 }
                 if !std::mem::replace(&mut told, true) {
                     let name = &deleted.note.name;
@@ -270,7 +271,7 @@ impl AppCoordinator {
         });
     }
 
-    fn delete_saved_profile(&self, deleted: DeletedProfile) {
+    fn delete_saved_profile(&self, deleted: DeletedProfile, at_launch: bool) {
         let DeletedProfile {
             note,
             engine,
@@ -335,19 +336,22 @@ impl AppCoordinator {
             let Some(me) = me.upgrade() else {
                 return;
             };
-            if let Some((kind, message)) = worst.message(&note.name) {
+            let told_before = at_launch && worst == DataLeft::UntilRestart;
+            if let Some((kind, message)) = worst.message(&note.name)
+                && !told_before
+            {
                 me.notify(kind, message);
             }
             if whole
-                && worst <= DataLeft::UntilRestart
+                && worst == DataLeft::Nothing
                 && let Err(problem) = me.store().tell_sync_deleted(&note.profile)
             {
                 log::warn!("sync isn't told of a deleted profile: {problem}");
             }
             let asks_again = left.iter().any(|left| match left {
-                DataLeft::StillOnDisk | DataLeft::Unanswered => true,
+                DataLeft::StillOnDisk | DataLeft::UntilRestart | DataLeft::Unanswered => true,
                 DataLeft::Refused => !whole,
-                DataLeft::Nothing | DataLeft::UntilRestart => false,
+                DataLeft::Nothing => false,
             });
             if !asks_again && let Err(problem) = me.store().profile_data_deleted(&note) {
                 log::warn!("a finished profile deletion is asked for again at launch: {problem}");

@@ -32,12 +32,19 @@ fn accounted_for() -> Value {
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
+struct OldHold {
+    written: String,
+    had: BTreeSet<String>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
 struct Ledger {
     id: String,
     machine: Option<String>,
     log: String,
     wrote: BTreeSet<String>,
-    old_holds: IndexMap<String, String>,
+    old_holds: IndexMap<String, OldHold>,
     has: IndexMap<String, BTreeSet<String>>,
     deleted: Map<String, Value>,
 }
@@ -54,6 +61,10 @@ impl Ledger {
 
     fn holds(&self, space: &str) -> bool {
         self.has.values().any(|spaces| spaces.contains(space))
+    }
+
+    fn all_held(&self) -> BTreeSet<String> {
+        self.has.values().flatten().cloned().collect()
     }
 
     fn take_new_id(&mut self) {
@@ -149,7 +160,11 @@ pub fn became_another_computer(doc: &mut SyncDoc, scopes: &Scopes) -> bool {
         let hold = hold_of(&ledger.id);
         let written = scopes[SPACES_SCOPE].records.get(&hold);
         if let Some(own) = written.filter(|written| written.o.0 == ledger.log) {
-            ledger.old_holds.insert(hold, own.h.clone());
+            let old = OldHold {
+                written: own.h.clone(),
+                had: ledger.all_held(),
+            };
+            ledger.old_holds.insert(hold, old);
         }
         ledger.take_new_id();
     }
@@ -170,7 +185,7 @@ impl ComputerSpacesAdapter {
         let ledger = Ledger::of(&doc);
         let mut own = json!({ DELETED: ledger.deleted });
         if !doc.joining {
-            own[HELD] = json!(ledger.has.values().flatten().collect::<BTreeSet<_>>());
+            own[HELD] = json!(ledger.all_held());
         }
         ComputerSpacesAdapter {
             ledger,
@@ -212,10 +227,11 @@ impl Adapter for ComputerSpacesAdapter {
         let hold = hold_of(&self.ledger.id);
         let said = cx.state().records.get(&mine);
         let said_last = said.is_some_and(|said| self.ledger.wrote_last(said));
-        let has = match self.own.get(HELD) {
-            Some(held) => json!({ HELD: held, OTHER_COMPUTERS: [] }),
+        let list = |held: Value| match self.own.get(HELD) {
+            Some(_) => json!({ HELD: held, OTHER_COMPUTERS: [] }),
             None => json!({}),
         };
+        let has = list(self.own[HELD].clone());
         if !pull_settled(cx.state()) {
             let up_to_date = said_last && said.is_some_and(|said| said.v[HELD] == self.own[HELD]);
             let waits = (!up_to_date).then_some((hold, has));
@@ -227,13 +243,13 @@ impl Adapter for ComputerSpacesAdapter {
         let mut own = self.own.clone();
         let mut records = self.says_for_devices(cx);
         if said.is_some() && !said_last {
-            records.insert(hold, has.clone());
+            records.insert(hold, has);
         } else if cx.known(&hold) {
             records.insert(hold, accounted_for());
         }
-        for (old, written) in &self.ledger.old_holds {
-            if cx.stamp(old) == Some(written.as_str()) {
-                records.insert(old.clone(), has.clone());
+        for (key, old) in &self.ledger.old_holds {
+            if cx.stamp(key) == Some(old.written.as_str()) {
+                records.insert(key.clone(), list(json!(old.had)));
             }
         }
         let known = cx.state().records.keys().chain(records.keys());

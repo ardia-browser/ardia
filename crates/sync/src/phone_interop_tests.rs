@@ -412,6 +412,20 @@ impl Household {
         settle(&[mac]);
     }
 
+    fn unreadable_spaces_file(&self) -> std::path::PathBuf {
+        let spaces = state::sync_engine::sync_core::SyncKeys::new(&self.phone.entropy)
+            .scope_tag(SPACES_SCOPE);
+        let mut files = files_under(self.folder.path()).into_iter();
+        let whole = files.find(|file| file.parent().unwrap().ends_with(&spaces));
+        let broken = whole.unwrap().with_file_name(format!(
+            "{}.{}",
+            state::sync_engine::sync_core::new_file_id().unwrap(),
+            state::sync_engine::sync_core::vault::FILE_EXTENSION
+        ));
+        std::fs::write(&broken, b"half a file").unwrap();
+        broken
+    }
+
     fn told_to_clear(&mut self) -> Vec<String> {
         let cleared = self.phone.cycle().deleted_spaces;
         cleared.into_iter().map(|space| space.space_id).collect()
@@ -599,16 +613,7 @@ fn two_macs_sharing_one_device_id_from_an_older_version_each_count() {
 fn a_space_added_while_another_file_is_unreadable_is_announced_at_once() {
     let mut home = household();
     home.delete_on(&home.laptop);
-    let spaces =
-        state::sync_engine::sync_core::SyncKeys::new(&home.phone.entropy).scope_tag(SPACES_SCOPE);
-    let mut files = files_under(home.folder.path()).into_iter();
-    let whole = files.find(|file| file.parent().unwrap().ends_with(&spaces));
-    let broken = whole.unwrap().with_file_name(format!(
-        "{}.{}",
-        state::sync_engine::sync_core::new_file_id().unwrap(),
-        state::sync_engine::sync_core::vault::FILE_EXTENSION
-    ));
-    std::fs::write(&broken, b"half a file").unwrap();
+    let broken = home.unreadable_spaces_file();
     home.laptop.engine.add_remote_profile(&home.work).unwrap();
     settle(&[&home.laptop]);
     let settled = state::sync_engine::scope::pull_settled(
@@ -828,6 +833,33 @@ fn a_restored_mac_that_joined_with_unread_files_does_not_block_other_spaces() {
     del_profile(&home.laptop.store, &later);
     home.laptop.store.tell_sync_deleted(&later).unwrap();
     settle(&[&home.laptop]);
+    assert_eq!(home.told_to_clear(), [space]);
+}
+
+#[test]
+fn a_space_made_after_a_new_id_was_taken_is_not_held_under_the_old_one() {
+    let mut home = household();
+    let restored = copied_to_another_mac(&home.desk, "Desk");
+    let before = files_under(home.folder.path());
+    create_profile(&home.desk.store, "Side");
+    settle(&[&home.desk]);
+    let unread = hide(new_files(home.folder.path(), &before));
+    restored.engine.stop(false);
+    home.rejoin(&restored);
+    let broken = home.unreadable_spaces_file();
+    for (whole, file) in unread {
+        std::fs::write(file, whole).unwrap();
+    }
+    settle(&[&restored]);
+    let later = create_profile(&restored.store, "Later");
+    settle(&[&restored]);
+    std::fs::remove_file(broken).unwrap();
+    settle(&[&restored]);
+    let space = space_of(&restored, &later);
+    assert_eq!(home.told_to_clear(), Vec::<String>::new());
+    del_profile(&restored.store, &later);
+    restored.store.tell_sync_deleted(&later).unwrap();
+    settle(&[&restored]);
     assert_eq!(home.told_to_clear(), [space]);
 }
 

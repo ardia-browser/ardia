@@ -83,6 +83,7 @@ use state::sync_engine::scope::{
     sync_scope, take_session_base_writes,
 };
 use state::{BrowserStore, ProfileId};
+use sync_protocol::spaces::SPACES_SCOPE;
 use telemetry::Consent;
 
 use adapters::{AdapterMemory, CycleContext, CycleView, DeviceDetails};
@@ -1830,7 +1831,8 @@ impl SyncEngine {
                 return Err(TransportError::Failed(problem.to_string()));
             }
         }
-        let mut pending = inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
+        let shared = [APP_SCOPE, SPACES_SCOPE].map(|scope| inner.scopes.get(scope));
+        let mut pending: u64 = shared.into_iter().flatten().map(|s| s.pending).sum();
         let links_now: Vec<(String, state::sync::ProfileLink)> = inner
             .doc
             .lock()

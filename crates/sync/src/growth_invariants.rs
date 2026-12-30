@@ -23,6 +23,7 @@ use state::sync_engine::scope::{
 use state::sync_engine::sync_core::SyncKeys;
 use state::sync_engine::{Clock, IndexMap, IndexSet, canonical};
 use state::{BookmarkId, BrowserState, BrowserStore, ProfileId};
+use sync_protocol::spaces::SPACES_SCOPE;
 
 use super::adapters::data_engine::fake::FakeEngine;
 use super::adapters::data_engine::{EngineHook, HOOK};
@@ -1185,6 +1186,39 @@ fn persistent_vault_and_transport_failure_keeps_local_edits_and_store_o1() {
         wanted_cli_pill,
         "pending local edit made while held must sync to peers once downloads finish"
     );
+}
+
+#[test]
+fn a_spaces_file_still_downloading_is_counted_as_waiting() {
+    let folder = tempfile::tempdir().unwrap();
+    let held = Arc::new(Mutex::new(HashSet::new()));
+    let a = node("Counts A");
+    let b = node_with_ubiquity("Counts B", Arc::new(HeldUbiquity(held.clone())));
+    pair(&a, &b, folder.path());
+    for _ in 0..3 {
+        a.engine.run_cycle_now(false, true);
+        b.engine.run_cycle_now(false, true);
+    }
+    assert_eq!(b.engine.published().status.pending, 0);
+    let keys = a.engine.keys().keys().unwrap();
+    let spaces = folder
+        .path()
+        .join(keys.chain_tag())
+        .join(keys.scope_tag(SPACES_SCOPE));
+    let files = || -> HashSet<PathBuf> {
+        let entries = std::fs::read_dir(&spaces).unwrap();
+        entries.map(|entry| entry.unwrap().path()).collect()
+    };
+    let before = files();
+    super::rebase_tests::create_profile(&a.store, "Work");
+    for _ in 0..2 {
+        a.engine.run_cycle_now(false, true);
+    }
+    held.lock().extend(files().difference(&before).cloned());
+    let waiting = held.lock().len() as u64;
+    assert!(waiting > 0);
+    b.engine.run_cycle_now(false, true);
+    assert_eq!(b.engine.published().status.pending, waiting);
 }
 
 fn duplicate_history_batches(count: usize, keys_per_batch: usize, now: i64) -> Vec<ApplyBatch> {

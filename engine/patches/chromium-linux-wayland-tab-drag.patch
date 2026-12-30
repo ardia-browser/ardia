@@ -252,7 +252,8 @@
      return nullptr;
 --- a/ui/ozone/platform/wayland/host/wayland_pointer.h
 +++ b/ui/ozone/platform/wayland/host/wayland_pointer.h
-@@ -10,4 +10,7 @@
+@@ -9,6 +9,9 @@
+ #include <optional>
  
  #include "base/memory/raw_ptr.h"
 +#include "base/memory/weak_ptr.h"
@@ -260,14 +261,18 @@
 +#include "ui/gfx/geometry/vector2d_f.h"
  #include "ui/events/event_constants.h"
  #include "ui/events/types/event_type.h"
-@@ -49,4 +52,6 @@
+ #include "ui/ozone/platform/wayland/common/wayland_object.h"
+@@ -49,6 +52,8 @@
+ 
    uint32_t id() const { return obj_.id(); }
    wl_pointer* wl_object() const { return obj_.get(); }
 +  wl_surface* entered_surface() const { return entered_surface_; }
 +  bool RoutedPress(const WaylandWindow& origin, uint32_t serial) const;
  
-  private:
-@@ -103,5 +108,14 @@
+   // WaylandCursor::Device:
+   std::optional<uint32_t> GetCursorSerial() const override;
+@@ -110,7 +115,16 @@
+                                       uint32_t axis,
                                        uint32_t direction);
  
 +  bool HasPressedButton() const;
@@ -282,9 +287,11 @@
 +  raw_ptr<wl_surface> entered_surface_ = nullptr;
    const raw_ptr<WaylandConnection> connection_;
    const raw_ptr<Delegate> delegate_;
+ 
 --- a/ui/ozone/platform/wayland/host/wayland_pointer.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_pointer.cc
-@@ -20,7 +20,12 @@
+@@ -19,9 +19,14 @@
+ #include "ui/ozone/common/features.h"
  #include "ui/ozone/platform/wayland/common/wayland_util.h"
  #include "ui/ozone/platform/wayland/host/wayland_connection.h"
 +#include "ui/ozone/platform/wayland/host/wayland_hosted_window.h"
@@ -295,11 +302,13 @@
 +#include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
 +
 +uint64_t (*g_ardia_wayland_pointer_target)(uint64_t, float*, float*) = nullptr;
-
+ 
  namespace ui {
-@@ -57,4 +62,75 @@
+ 
+@@ -56,6 +61,77 @@
+   wl_pointer_add_listener(obj_.get(), &kPointerListener, this);
  }
-
+ 
 +bool WaylandPointer::HasPressedButton() const {
 +  return delegate_->IsPointerButtonPressed(static_cast<EventFlags>(
 +      EF_LEFT_MOUSE_BUTTON | EF_MIDDLE_MOUSE_BUTTON | EF_RIGHT_MOUSE_BUTTON |
@@ -373,7 +382,9 @@
 +
  WaylandPointer::~WaylandPointer() {
    // If a cursor already exists, we need to reset it first before
-@@ -79,4 +155,9 @@
+   // destroying the pointer to prevent dangling references.
+@@ -95,6 +171,11 @@
+   // enter event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
 +  self->entered_surface_ = surface;
@@ -381,10 +392,12 @@
 +  self->press_serial_.reset();
 +  self->page_offset_ = {};
 +  self->routed_page_.reset();
-
+ 
    self->connection_->serial_tracker().UpdateSerial(wl::SerialType::kMouseEnter,
-@@ -88,8 +169,12 @@
-     return;
+                                                    serial);
+@@ -110,11 +191,15 @@
+   if (window->HasPointerFocus()) {
+     window->OnPointerFocusChanged(true);
    }
 -  self->delegate_->OnPointerFocusChanged(
 -      window,
@@ -401,7 +414,10 @@
 +  self->delegate_->OnPointerFocusChanged(window, self->entered_location_,
 +                                         timestamp, GetEventDispatchPolicy());
  }
-@@ -103,4 +188,9 @@
+ 
+ // static
+@@ -125,6 +210,11 @@
+   // leave event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
 +  self->entered_surface_ = nullptr;
@@ -409,11 +425,13 @@
 +  self->press_serial_.reset();
 +  self->page_offset_ = {};
 +  self->routed_page_.reset();
-
+ 
    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
-@@ -124,6 +214,11 @@
+   TRACE_EVENT_INSTANT("wayland.debug", "WaylandPointer::OnLeave", "window",
+@@ -146,8 +236,13 @@
+   TRACE_EVENT_INSTANT("wayland.debug", "WaylandPointer::OnMotion", "x",
                        surface_x, "y", surface_y);
-
+ 
 +  self->entered_location_ =
 +      gfx::PointF(wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y));
 +  if (self->routed_page_.get() != self->entered_page_.get()) {
@@ -424,23 +442,31 @@
 +      self->entered_location_ + self->page_offset_,
        wl::EventMillisecondsToTimeTicks(time), GetEventDispatchPolicy(),
        /*is_synthesized=*/false);
-@@ -167,4 +262,6 @@
+ }
+@@ -189,6 +284,8 @@
+                        ? EventType::kMousePressed
                         : EventType::kMouseReleased;
    if (type == EventType::kMousePressed) {
 +    self->RefreshHostedPointer();
 +    self->press_serial_ = serial;
      self->connection_->serial_tracker().UpdateSerial(
          wl::SerialType::kMousePress, serial);
-@@ -214,4 +311,5 @@
+   }
+@@ -236,6 +333,7 @@
+                                   wl_pointer* pointer,
                                    uint32_t axis_source) {
    auto* self = static_cast<WaylandPointer*>(data);
 +  self->RefreshHostedPointer();
    self->axis_source_received_ = true;
    self->delegate_->OnPointerAxisSourceEvent(axis_source);
-@@ -262,3 +360,6 @@
+ }
+@@ -284,6 +382,9 @@
+   } else {
      return;
    }
 +  if (!axis_source_received_) {
 +    RefreshHostedPointer();
 +  }
    delegate_->OnPointerAxisEvent(offset, timestamp, is_high_resolution);
+ 
+   // If we did not receive the axis event source explicitly, set it to the mouse

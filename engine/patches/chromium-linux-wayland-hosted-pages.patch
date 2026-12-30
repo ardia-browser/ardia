@@ -508,17 +508,15 @@ same compositor commit; a page already at that size is reported on a posted task
  // pixels, but wl_subsurface works with bounds relative to the parent surface
 --- a/ui/ozone/platform/wayland/host/wayland_frame_manager.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_frame_manager.cc
-@@ -1066,6 +1066,19 @@
+@@ -1176,6 +1176,17 @@
    NOTREACHED();
  }
-
+ 
 +void WaylandFrameManager::OnSubsurfaceReparented() {
-+  if (submitted_frames_.empty() ||
-+      !submitted_frames_.back()->wl_frame_callback) {
++  if (!wl_frame_callback_) {
 +    return;
 +  }
-+  submitted_frames_.back()->wl_frame_callback.reset();
-+  frame_callback_timer_.Stop();
++  ResetFrameCallback();
 +  if (begin_frame_source_) {
 +    begin_frame_source_->OnFrameCallbackUnavailable();
 +  }
@@ -526,14 +524,18 @@ same compositor commit; a page already at that size is reported on a posted task
 +}
 +
  void WaylandFrameManager::Hide() {
-   if (!submitted_frames_.empty() &&
-       submitted_frames_.back()->wl_frame_callback) {
+   if (wl_frame_callback_) {
+     ResetFrameCallback();
 --- a/ui/ozone/platform/wayland/host/wayland_frame_manager.h
 +++ b/ui/ozone/platform/wayland/host/wayland_frame_manager.h
-@@ -143,2 +143,3 @@
+@@ -136,6 +136,7 @@
+   void ReleaseVideoCapture();
+ 
    void OnWindowSuspensionChanged();
 +  void OnSubsurfaceReparented();
-   void FrameCallbackTimeout();
+ 
+   bool is_frame_callback_occluded() const { return frame_callback_occluded_; }
+ 
 diff --git a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 new file mode 100644
 index 0000000..afede72

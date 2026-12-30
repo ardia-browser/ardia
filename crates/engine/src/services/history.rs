@@ -25,6 +25,13 @@ impl<E: BrowserEngine + ?Sized> History<'_, E> {
         )
     }
 
+    pub fn record_visit(&self, url: &str, title: &str, at: i64) -> Reply<Value> {
+        self.0.call(
+            "ac_history_add",
+            json!({ "localVisit": true, "pages": [{ "u": url, "t": title, "v": [at] }] }),
+        )
+    }
+
     pub fn import(&self, rows: Value) -> Reply<Value> {
         self.0.call("ac_history_import", json!({ "rows": rows }))
     }

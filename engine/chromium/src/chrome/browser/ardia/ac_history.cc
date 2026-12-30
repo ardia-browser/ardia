@@ -48,12 +48,13 @@ base::CancelableTaskTracker& Tracker() {
   return *tracker;
 }
 
-history::HistoryService* HistoryFor(Profile* profile) {
+history::HistoryService* HistoryFor(
+    Profile* profile,
+    ServiceAccessType access = ServiceAccessType::EXPLICIT_ACCESS) {
   if (!profile || profile->IsOffTheRecord()) {
     return nullptr;
   }
-  return HistoryServiceFactory::GetForProfile(
-      profile, ServiceAccessType::EXPLICIT_ACCESS);
+  return HistoryServiceFactory::GetForProfile(profile, access);
 }
 
 double Ms(base::Time time) {
@@ -332,7 +333,10 @@ AC_PROFILE_CALL(ac_history_query) {
 }
 
 AC_PROFILE_CALL(ac_history_add) {
-  history::HistoryService* service = ardia::HistoryFor(call.profile());
+  const bool local_visit = call.Bool("localVisit");
+  history::HistoryService* service = ardia::HistoryFor(
+      call.profile(), local_visit ? ServiceAccessType::IMPLICIT_ACCESS
+                                  : ServiceAccessType::EXPLICIT_ACCESS);
   if (!service) {
     return call.TakeReply().Error("no history");
   }
@@ -361,43 +365,46 @@ AC_PROFILE_CALL(ac_history_add) {
       pages.push_back(std::move(page));
     }
   }
+  auto add = base::BindOnce(
+      [](Reply reply, base::WeakPtr<history::HistoryService> service,
+         std::vector<ardia::Page> pages) {
+        if (!service) {
+          return reply.Error("history went away");
+        }
+        int added = 0;
+        for (const auto& page : pages) {
+          for (size_t i = 0; i < page.visits.size(); ++i) {
+            history::HistoryAddPageArgs args(
+                page.url, page.visits[i], 0,
+                0, std::nullopt,
+                GURL(), history::RedirectList(),
+                ui::PageTransitionFromInt(
+                    ui::PAGE_TRANSITION_LINK |
+                    ui::PAGE_TRANSITION_CHAIN_START |
+                    ui::PAGE_TRANSITION_CHAIN_END),
+                false, history::SOURCE_BROWSED,
+                history::VisitResponseCodeCategory::kNot404,
+                false,
+                true);
+            if (i == page.visits.size() - 1 && !page.title.empty()) {
+              args.title = page.title;
+            }
+            service->AddPage(std::move(args));
+            added++;
+          }
+        }
+        reply.Send(base::DictValue().Set("added", added));
+      },
+      call.TakeReply(), service->AsWeakPtr());
+  if (local_visit) {
+    return std::move(add).Run(std::move(pages));
+  }
   const base::TimeDelta tolerance =
       base::Milliseconds(std::max(0.0, call.Double("toleranceMs", 1000)));
   service->ScheduleDBTask(
       FROM_HERE,
       std::make_unique<ardia::MissingVisitsTask>(
-          std::move(pages), tolerance,
-          base::BindOnce(
-              [](Reply reply, base::WeakPtr<history::HistoryService> service,
-                 std::vector<ardia::Page> pages) {
-                if (!service) {
-                  return reply.Error("history went away");
-                }
-                int added = 0;
-                for (const auto& page : pages) {
-                  for (size_t i = 0; i < page.visits.size(); ++i) {
-                    history::HistoryAddPageArgs args(
-                        page.url, page.visits[i], 0,
-                        0, std::nullopt,
-                        GURL(), history::RedirectList(),
-                        ui::PageTransitionFromInt(
-                            ui::PAGE_TRANSITION_LINK |
-                            ui::PAGE_TRANSITION_CHAIN_START |
-                            ui::PAGE_TRANSITION_CHAIN_END),
-                        false, history::SOURCE_BROWSED,
-                        history::VisitResponseCodeCategory::kNot404,
-                        false,
-                        true);
-                    if (i == page.visits.size() - 1 && !page.title.empty()) {
-                      args.title = page.title;
-                    }
-                    service->AddPage(std::move(args));
-                    added++;
-                  }
-                }
-                reply.Send(base::DictValue().Set("added", added));
-              },
-              call.TakeReply(), service->AsWeakPtr())),
+          std::move(pages), tolerance, std::move(add)),
       &ardia::Tracker());
 }
 

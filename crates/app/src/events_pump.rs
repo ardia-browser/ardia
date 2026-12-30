@@ -840,15 +840,13 @@ impl AppCoordinator {
         title: &str,
         waiting_url: Option<&str>,
         waiting_icon: Option<&str>,
-    ) {
+    ) -> Option<(ProfileId, state::Millis)> {
         let state = self.store.snapshot();
-        let Some(tab) = state.tab(tab.as_str()) else {
-            return;
-        };
+        let tab = state.tab(tab.as_str())?;
         let url = waiting_url.unwrap_or(&tab.url);
         let web = url.starts_with("https://") || url.starts_with("http://");
         if !web || tab.is_incognito() || title.is_empty() {
-            return;
+            return None;
         }
         let page = format!(
             "{}\n{}",
@@ -957,12 +955,13 @@ impl AppCoordinator {
                 if let Some(previous) = previous {
                     self.dispatch_deferred_visit(previous);
                 }
-                self.dispatch_quietly(Action::RecordVisit {
+                let outcome = self.dispatch_quietly(Action::RecordVisit {
                     profile: tab.profile_id.clone(),
                     url: url.to_owned(),
                     title: title.to_owned(),
                     favicon,
-                });
+                })?;
+                return Some((tab.profile_id.clone(), outcome.recorded_visit_at?));
             }
             VisitDecision::UpdateNow(update) => self.dispatch_deferred_visit(update),
             VisitDecision::ArmTimer(timer_gen) => {
@@ -979,6 +978,7 @@ impl AppCoordinator {
             }
             VisitDecision::Noop => {}
         }
+        None
     }
 
     fn dispatch_deferred_visit(&self, update: crate::coordinator::DeferredVisitUpdate) {

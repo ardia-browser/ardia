@@ -796,6 +796,18 @@
       ]
     },
     {
+      "id": "gpui-webkit-history:visit",
+      "source": "page",
+      "guard": "Only a committed HTTP or HTTPS page with a title in a regular WebKit tab adds a visit to that tab's profile. Chromium checks the URL and the profile's history policy before storing the visit. Title and icon updates never add visits.",
+      "detected": false,
+      "checks": [
+        "crates/app/src/webkit/visits.rs#fn note_webkit_visit",
+        "crates/app/src/events_pump.rs#fn record_visit",
+        "engine/chromium/src/chrome/browser/ardia/ac_history.cc#AC_PROFILE_CALL(ac_history_add)",
+        "crates/app/src/webkit/visit_persistence_tests.rs#fn only_new_public_committed_webkit_visits_reach_the_engine"
+      ]
+    },
+    {
       "id": "gpui-webkit-menu:saveVideoFrame",
       "source": "page",
       "guard": "Save Video Frame As… takes the video's address from WebKit's hit test and the frame from a canvas script in Ardia's isolated world: the suggested name keeps only the address's last path segment, percent-decoded, with separators, colons and control characters replaced, leading dots trimmed and its length capped, falling back to Video Frame; only a data:image/png;base64 answer is decoded and written, and only to the file the user picks in the save sheet",

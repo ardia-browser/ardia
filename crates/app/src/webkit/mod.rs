@@ -27,4 +27,6 @@ pub mod site_sync;
 pub mod swap;
 pub mod tabs;
 pub mod telemetry;
+#[cfg(test)]
+mod visit_persistence_tests;
 mod visits;

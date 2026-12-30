@@ -8,7 +8,18 @@ impl AppCoordinator {
         if nav.url != nav.committed_url {
             return;
         }
-        self.record_visit(tab, &nav.title, Some(&nav.url), None);
+        if let Some((profile, at)) = self.record_visit(tab, &nav.title, Some(&nav.url), None)
+            && let (Some(engine), Some(dir)) = (self.engine(), self.service_profile_dir(&profile))
+        {
+            let reply = engine::Services::new(engine.as_ref(), &dir)
+                .history()
+                .record_visit(&nav.url, &nav.title, at);
+            self.spawn(async move {
+                if let Err(problem) = reply.await {
+                    log::warn!("couldn't save a WebKit visit: {problem}");
+                }
+            });
+        }
         if settled {
             self.flush_deferred_visit(tab, None);
         }

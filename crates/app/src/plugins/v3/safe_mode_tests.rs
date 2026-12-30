@@ -65,21 +65,29 @@ fn a_user_plugins_page_lists_the_safe_mode_notice_first_until_safe_mode_ends() {
     let manager = manager(data.path(), config.path(), &engine, true);
     started(&manager);
     let problems = || manager.shown_detail(PLUGIN).unwrap().problems;
-    assert_eq!(problems(), Vec::<String>::new());
+    assert!(problems().is_empty());
 
     assert!(manager.enter_safe_mode(SafeModeReason::Inspector));
     assert_eq!(problems(), [safe_mode::SAFE_MODE_ON]);
+    assert_eq!(manager.user_detail(PLUGIN).unwrap().problems, problems());
     let manifest = data.path().join("Plugins").join(PLUGIN).join("plugin.json");
     let written = std::fs::read(&manifest).unwrap();
     std::fs::write(&manifest, "{").unwrap();
     manager.discover();
-    assert_eq!(problems().len(), 2);
-    assert_eq!(problems()[0], safe_mode::SAFE_MODE_ON);
+    let listed = problems();
+    assert_eq!(listed[0], safe_mode::SAFE_MODE_ON);
+    let inspected = manager
+        .inspected()
+        .into_iter()
+        .find(|plugin| plugin.id == PLUGIN)
+        .unwrap();
+    assert!(!inspected.problems.is_empty());
+    assert_eq!(listed[1..], inspected.problems);
 
     std::fs::write(&manifest, written).unwrap();
     manager.discover();
-    manager.exit_safe_mode().unwrap();
-    assert_eq!(problems(), Vec::<String>::new());
+    assert_eq!(manager.exit_safe_mode().unwrap(), 1);
+    assert!(problems().is_empty());
 
     assert_eq!(
         manager.set_grant(PLUGIN, AccessToggle::Enabled, false),
@@ -87,9 +95,11 @@ fn a_user_plugins_page_lists_the_safe_mode_notice_first_until_safe_mode_ends() {
     );
     manager.disable(PLUGIN);
     assert!(!manager.is_running(PLUGIN));
-    assert_eq!(problems(), Vec::<String>::new());
+    assert!(problems().is_empty());
     assert!(manager.enter_safe_mode(SafeModeReason::Inspector));
     assert_eq!(problems(), [safe_mode::SAFE_MODE_ON]);
+    assert_eq!(manager.exit_safe_mode().unwrap(), 0);
+    assert!(problems().is_empty());
     manager.shutdown();
 }
 

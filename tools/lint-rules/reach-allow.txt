@@ -196,8 +196,9 @@ crates/app/src/system_probe/linux_login/unix.rs::write_autostart_file from linux
 crates/app/src/system_probe/linux_nix.rs::follow_as_this_account from no_other_account_can_repoint read_link+symlink_metadata checks who can repoint the profile link when the person changes the setting (#19226)
 crates/app/src/system_probe/linux_nix.rs::is_private_group from another_account_can_write read_to_string*3 reads who is in a folder's group to check the profile link when the person changes the setting (#19226)
 crates/app/src/system_probe/linux_nix.rs::linked_on_path from profile_link canonicalize*2 finds the profile's ardia on PATH for the login entry when the person changes the setting (#19226)
-crates/app/src/system_probe/linux_nix.rs::no_other_account_can_repoint from linked_on_path metadata checks who can repoint the profile link when the person changes the setting (#19226)
-crates/app/src/system_probe/linux_nix.rs::no_other_account_can_repoint from profile_link metadata checks who can repoint the profile link when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::no_other_account_can_repoint from linked_on_path canonicalize+metadata checks who can repoint the profile link when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::no_other_account_can_repoint from profile_link canonicalize+metadata checks who can repoint the profile link when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::out_of_reach from another_account_can_write symlink_metadata checks who can repoint the profile link when the person changes the setting (#19226)
 crates/app/src/system_probe/linux_nix.rs::profile_link from login_command is_runnable_file checks the profile link kept from earlier in the run when the person changes the setting (#19226)
 crates/app/src/system_state/linux.rs::read_memory_now from crates/app/src/system_state/mod.rs::current_for_hub read_lossy /proc answers from memory, not from a disk
 crates/app/src/system_state/linux.rs::read_memory_now from crates/app/src/system_state/mod.rs::global read_lossy /proc answers from memory, not from a disk

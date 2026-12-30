@@ -76,9 +76,12 @@ fn linked_on_path(package: &Path, path: &OsStr) -> Option<PathBuf> {
 }
 
 fn no_other_account_can_repoint(link: &Path) -> bool {
-    link.parent().is_some_and(|folder| {
-        std::fs::metadata(folder).is_ok_and(|meta| !another_account_can_write(folder, &meta))
-    }) && follow_as_this_account(PathBuf::new(), link, MAX_NESTED_LINKS).is_some()
+    link.parent()
+        .and_then(|folder| folder.canonicalize().ok())
+        .is_some_and(|folder| {
+            std::fs::metadata(&folder).is_ok_and(|meta| !another_account_can_write(&folder, &meta))
+        })
+        && follow_as_this_account(PathBuf::new(), link, MAX_NESTED_LINKS).is_some()
 }
 
 fn follow_as_this_account(mut at: PathBuf, path: &Path, links: u8) -> Option<PathBuf> {
@@ -107,8 +110,15 @@ fn follow_as_this_account(mut at: PathBuf, path: &Path, links: u8) -> Option<Pat
 }
 
 fn another_account_can_write(at: &Path, meta: &Metadata) -> bool {
-    meta.mode() & 0o002 != 0
-        || meta.mode() & 0o020 != 0 && (has_access_list(at) || !is_private_group(meta.gid()))
+    let open = meta.mode() & 0o002 != 0
+        || meta.mode() & 0o020 != 0 && (has_access_list(at) || !is_private_group(meta.gid()));
+    open && !out_of_reach(at)
+}
+
+fn out_of_reach(at: &Path) -> bool {
+    at.ancestors()
+        .skip(1)
+        .any(|above| std::fs::symlink_metadata(above).is_ok_and(|meta| meta.mode() & 0o077 == 0))
 }
 
 fn has_access_list(at: &Path) -> bool {
@@ -347,10 +357,31 @@ mod tests {
         let link = folder.join("ardia");
         symlink(&program, &link).unwrap();
         let private = is_private_group(unsafe { libc::getegid() });
-        for (bits, accepted) in [(0o755, true), (0o775, private), (0o757, false)] {
+        for (above, bits, accepted) in [
+            (0o755, 0o755, true),
+            (0o755, 0o775, private),
+            (0o755, 0o757, false),
+            (0o710, 0o757, false),
+            (0o700, 0o757, true),
+            (0o700, 0o777, true),
+        ] {
+            mode(&base, above);
             mode(&folder, bits);
-            assert_eq!(no_other_account_can_repoint(&link), accepted, "{bits:o}");
+            assert_eq!(
+                no_other_account_can_repoint(&link),
+                accepted,
+                "{above:o} {bits:o}"
+            );
         }
+
+        let open = tempfile::tempdir().unwrap();
+        let open = open.path().canonicalize().unwrap();
+        mode(&open, 0o757);
+        symlink(&program, open.join("ardia")).unwrap();
+        symlink(&open, base.join("elsewhere")).unwrap();
+        assert!(!no_other_account_can_repoint(&base.join("elsewhere/ardia")));
+        mode(&base, 0o755);
+        mode(&folder, 0o757);
 
         let mut list = 2u32.to_le_bytes().to_vec();
         for (tag, access, id) in [

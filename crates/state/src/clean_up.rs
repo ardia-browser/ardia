@@ -7,11 +7,7 @@ pub const DAILY_CLEAN_UP_MINUTES: f64 = 24.0 * 60.0;
 pub const UPSELL_MIN: usize = 10;
 
 pub fn inactive_after_ms(state: &BrowserState) -> Millis {
-    state
-        .settings
-        .clean_up_inactive_tabs_after_minutes
-        .filter(|m| *m > 0.0)
-        .map_or(CLEAN_UP_AFTER_MS, |m| (m * 60_000.0) as Millis)
+    crate::auto_clean_up::inactive_for(state).unwrap_or(CLEAN_UP_AFTER_MS)
 }
 
 pub fn clean_up_candidates(

@@ -293,7 +293,7 @@ fn candidates_with(
         }
     }
     for t in &tabs {
-        if why.expires(s, t) && now - why.last.last_used(t) >= inactive_for {
+        if why.expires(s, t) && now.saturating_sub(why.last.last_used(t)) >= inactive_for {
             out.insert(t.id.clone());
         }
     }
@@ -320,7 +320,7 @@ fn hidden_cleaned_room(s: &BrowserState, window: &WindowId, now: Millis) -> usiz
     let list = s.cleaned_tabs_for(window.as_str());
     let young = list
         .iter()
-        .position(|c| now - c.closed_at < HIDDEN_REPLACES_CLEANED_AFTER_MS)
+        .position(|c| now.saturating_sub(c.closed_at) < HIDDEN_REPLACES_CLEANED_AFTER_MS)
         .unwrap_or(list.len());
     (MAX_CLEANED + young).saturating_sub(list.len())
 }
@@ -421,7 +421,7 @@ pub fn next_clean_up_at(
         .iter()
         .filter_map(|id| s.tabs.get(id))
         .filter(|t| why.expires(s, t))
-        .map(|t| why.last.last_used(t) + inactive_for)
+        .filter_map(|t| why.last.last_used(t).checked_add(inactive_for))
         .filter(|at| after.is_none_or(|after| *at > after))
         .min()
 }
@@ -429,7 +429,8 @@ pub fn next_clean_up_at(
 pub fn inactive_for(s: &BrowserState) -> Option<Millis> {
     s.settings
         .clean_up_inactive_tabs_after_minutes
-        .map(|minutes| (minutes * 60_000.0) as Millis)
+        .filter(|minutes| *minutes > 0.0)
+        .map(|minutes| (minutes * 60_000.0).ceil() as Millis)
 }
 
 pub fn next_auto_clean_up_at(
@@ -438,7 +439,7 @@ pub fn next_auto_clean_up_at(
     swept_at: Option<Millis>,
 ) -> Option<Millis> {
     let after = inactive_for(s)?;
-    let mut next = now + after.min(RECHECK_MS);
+    let mut next = now.saturating_add(after.min(RECHECK_MS));
     for window in s.window_order.iter() {
         let hidden = hidden_profile_ids_in(s, window);
         for profile in std::iter::once(None).chain(hidden.iter().map(Some)) {
@@ -466,6 +467,7 @@ pub fn window_sweep(
 
 #[cfg(test)]
 mod tests {
+    mod transitions;
     use super::*;
     use crate::actions::{Action, NewTab};
     use crate::clean_up::clean_up_candidates;

@@ -264,7 +264,7 @@ fn sized_buffer(len: u64) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn quoted_json_len(text: &str) -> u64 {
+pub(crate) fn quoted_json_len(text: &str) -> u64 {
     let mut len = text.len() as u64 + 2;
     for byte in text.bytes() {
         match byte {

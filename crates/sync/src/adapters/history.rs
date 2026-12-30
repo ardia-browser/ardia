@@ -21,6 +21,7 @@ use sync_protocol::tabs::is_web_url;
 
 #[cfg(test)]
 mod before_18490;
+mod budget;
 #[cfg(test)]
 mod delete_calls_tests;
 mod extract;
@@ -97,6 +98,7 @@ fn merged_visit(local: HistoryValue, known: Option<HistoryValue>) -> HistoryValu
 pub struct HistoryAdapter {
     cx: CycleContext,
     profile: ProfileId,
+    budget: budget::Budget,
     #[cfg(test)]
     clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
 }
@@ -106,9 +108,15 @@ impl HistoryAdapter {
         Self {
             cx,
             profile,
+            budget: budget::Budget::new(u64::MAX),
             #[cfg(test)]
             clock: None,
         }
+    }
+
+    pub(super) fn with_room(mut self, room: u64) -> Self {
+        self.budget = budget::Budget::new(room);
+        self
     }
 
     #[cfg(test)]
@@ -138,10 +146,17 @@ impl HistoryAdapter {
 }
 
 pub fn adapter(cx: &CycleContext, profile: &ProfileId) -> Box<dyn Adapter> {
-    Box::new(InTodaysNames(HistoryAdapter::new(
-        cx.clone(),
-        profile.clone(),
-    )))
+    adapter_with_room(cx, profile, u64::MAX)
+}
+
+pub(super) fn adapter_with_room(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    room: u64,
+) -> Box<dyn Adapter> {
+    Box::new(InTodaysNames(
+        HistoryAdapter::new(cx.clone(), profile.clone()).with_room(room),
+    ))
 }
 
 fn floor_of(history: &History) -> Option<i64> {
@@ -197,9 +212,14 @@ impl Adapter for HistoryAdapter {
     fn extracts_only_from(&self) -> Option<u64> {
         let state = self.cx.view.profile_view(&self.profile)?;
         let day = self.now() / 86_400_000;
-        state
-            .history_of(&self.profile)
-            .map(|h| extract::source_of(h, day))
+        let history = state.history_of(&self.profile)?;
+        extract::cached_source(
+            &self.cx.memory,
+            &self.profile,
+            history,
+            day,
+            self.budget.remaining,
+        )
     }
 
     fn edited_at(&self, value: &Value) -> Option<i64> {
@@ -219,6 +239,7 @@ impl Adapter for HistoryAdapter {
             history,
             now,
             cx,
+            &mut self.budget,
         ))
     }
 

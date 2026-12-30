@@ -571,13 +571,23 @@ pub fn profile_adapters(
     retiring: bool,
     force_passwords: bool,
 ) -> Vec<Box<dyn Adapter>> {
+    profile_adapters_with_room(cx, profile, retiring, force_passwords, u64::MAX)
+}
+
+pub(crate) fn profile_adapters_with_room(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    retiring: bool,
+    force_passwords: bool,
+    history_room: u64,
+) -> Vec<Box<dyn Adapter>> {
     if retiring {
         return vec![Box::new(tabs::DeviceTabsAdapter::new(cx, profile, true))];
     }
     refreshing(
         cx,
         Some(profile),
-        profile_adapter_list(cx, profile, force_passwords),
+        profile_adapter_list(cx, profile, force_passwords, history_room),
     )
 }
 
@@ -585,6 +595,7 @@ fn profile_adapter_list(
     cx: &CycleContext,
     profile: &ProfileId,
     force_passwords: bool,
+    history_room: u64,
 ) -> Vec<Box<dyn Adapter>> {
     let mut list: Vec<Box<dyn Adapter>> = Vec::new();
     list.extend(pinned::adapters(
@@ -596,7 +607,7 @@ fn profile_adapter_list(
         list.push(bookmarks::adapter(cx, profile));
     }
     if cx.type_synced("history", profile) {
-        list.push(history::adapter(cx, profile));
+        list.push(history::adapter_with_room(cx, profile, history_room));
     }
     list.push(Box::new(InTodaysNames(tabs::DeviceTabsAdapter::new(
         cx,

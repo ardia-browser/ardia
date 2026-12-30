@@ -24,5 +24,5 @@ test("a Wayland window takes its size and scale from changed_size_and_scale (#19
 
 test("a software Vulkan that can't draw into the window is tried last (#19443)", () => {
   const body = functionBody(source("gpui_wgpu/src/wgpu_context.rs"), "select_adapter_and_device");
-  assert.match(body, /Self::sort_adapters\([^;]*\);\s*adapters\.sort_by_cached_key\(\|adapter\| presents_nothing\(adapter, surface\)\);/);
+  assert.match(body, /Self::sort_adapters\([^;]*\);\s*crate::fast::old_mesa::try_last\(&mut adapters, \|adapter\| \{?\s*presents_nothing\(adapter, surface\)\s*\}?\);/);
 });

@@ -561,7 +561,9 @@ impl WgpuContext {
         }
 
         Self::sort_adapters(&mut adapters, device_id_filter, compositor_gpu);
-        adapters.sort_by_cached_key(|adapter| presents_nothing(adapter, surface));
+        crate::fast::old_mesa::try_last(&mut adapters, |adapter| {
+            presents_nothing(adapter, surface)
+        });
 
         // Log all available adapters (in sorted order)
         log::info!("Found {} GPU adapter(s):", adapters.len());
@@ -811,12 +813,13 @@ impl WgpuContext {
 #[cfg(not(target_family = "wasm"))]
 fn presents_nothing(adapter: &wgpu::Adapter, surface: &wgpu::Surface<'_>) -> bool {
     let info = adapter.get_info();
-    info.backend == wgpu::Backend::Vulkan
-        && crate::fast::old_mesa::is_old_llvmpipe(&info.driver, &info.driver_info)
-        && !surface
+    let vulkan = info.backend == wgpu::Backend::Vulkan;
+    crate::fast::old_mesa::presents_nothing(vulkan, &info.driver, &info.driver_info, || {
+        surface
             .get_capabilities(adapter)
             .alpha_modes
             .contains(&wgpu::CompositeAlphaMode::Opaque)
+    })
 }
 
 #[cfg(not(target_family = "wasm"))]

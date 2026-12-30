@@ -29,6 +29,7 @@
 #include "ardia/win/extension_view_policy.h"
 #include "ardia/win/frame_view.h"
 #include "ardia/win/hooks.h"
+#include "ardia/win/link_sender.h"
 #include "ardia/win/main.h"
 #include "ardia/win/page_links.h"
 #include "ardia/win/private_sessions.h"
@@ -358,7 +359,8 @@ LRESULT CALLBACK PageProcedure(HWND window,
                            *reinterpret_cast<const WINDOWPOS*>(l_param));
   }
   if (message == WM_ACTIVATE) {
-    Host::Get()->PageActivationChanged();
+    Host::Get()->PageActivationChanged(LOWORD(w_param) == WA_INACTIVE ? nullptr
+                                                                      : window);
   }
   if (message == WM_NCDESTROY) {
     Host::Get()->PageDestroyed(window);
@@ -872,7 +874,16 @@ void Host::Call(const std::string& verb,
     return;
   }
   if (verb == "tab.call") {
-    content::WebContents* contents = Find(Text(args, "key"));
+    const std::string key = Text(args, "key");
+    if (auto found = extension_views_.find(key);
+        found != extension_views_.end()) {
+      const ardia::desktop::DesktopExtensionView& view = *found->second.view;
+      const HWND hwnd = WindowOfNative(view.native_window());
+      std::move(reply).Run(base::Value(ardia::desktop::CallDesktopExtensionView(
+          view.contents(), Text(args, "method"), hwnd && ::GetFocus() == hwnd)));
+      return;
+    }
+    content::WebContents* contents = Find(key);
     if (!contents) {
       std::move(reply).Run(base::Value(Error("no such tab")));
       return;
@@ -1377,6 +1388,8 @@ base::DictValue Host::Info() {
   result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
   result.Set("keepAlive", KeepAliveActive());
   result.Set("pageInFront", true);
+  result.Set("openedBy",
+             LinkSender(*base::CommandLine::ForCurrentProcess()));
   result.Set("capabilities",
              base::ListValue().Append(
                  ardia::desktop::kExtensionWindowsCapability));
@@ -1698,7 +1711,7 @@ void Host::ExtensionViewClosed(const std::string& key) {
 }
 
 void Host::ExtensionViewFocusChanged(HWND window, bool focused) {
-  PageActivationChanged();
+  PageActivationChanged(focused ? window : nullptr);
   for (auto& entry : extension_views_) {
     ardia::desktop::DesktopExtensionView* view = entry.second.view.get();
     if (!view || WindowOfNative(view->native_window()) != window) {
@@ -2091,7 +2104,17 @@ void Host::ActivateFrontPage(HWND parent) {
   state->DidBecomeActive();
 }
 
+void Host::RememberActivation(HWND parent) {
+  if (!attached_windows_.contains(parent) ||
+      automation_parents_.contains(parent) || IsOwnPageParent(parent)) {
+    return;
+  }
+  users_parent_ = parent;
+  extension_windows_.WindowActivated(ParentId(parent));
+}
+
 void Host::ParentActivated(HWND parent) {
+  RememberActivation(parent);
   if (front_pages_.contains(parent)) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Host::ActivateFrontPage,
@@ -2257,7 +2280,10 @@ void Host::PageMoved(HWND window, const WINDOWPOS& change) {
       base::BindOnce(&Host::PutBack, weak_factory_.GetWeakPtr(), window));
 }
 
-void Host::PageActivationChanged() {
+void Host::PageActivationChanged(HWND activated) {
+  if (activated) {
+    RememberActivation(::GetAncestor(activated, GA_ROOTOWNER));
+  }
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce([](Host* host) { host->extension_windows_.FocusMoved(); },

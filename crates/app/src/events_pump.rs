@@ -667,12 +667,10 @@ impl AppCoordinator {
                 if state::tabs::is_blank_address(url) {
                     return None;
                 }
-                let listed = self.store.snapshot();
-                let same = self
-                    .state_tab(event.tab()?)
-                    .and_then(|tab| listed.tab(tab.as_str()).map(|t| t.title == *title))
-                    .unwrap_or(true);
-                if same {
+                let tab = self.state_tab(event.tab()?)?;
+                let state = self.store.snapshot();
+                let listed = state.tab(tab.as_str())?;
+                if batch.waiting_title(&tab).unwrap_or(&listed.title) == title {
                     return None;
                 }
                 PageUpdate {
@@ -1327,15 +1325,7 @@ impl AppCoordinator {
                 mut activation,
                 pointer,
             } => {
-                if let Some(sender) = sender {
-                    crate::link_sources::remember(
-                        &urls,
-                        &state::air_traffic::LinkSource {
-                            bundle_id: sender.bundle_id,
-                            app_name: sender.app_name,
-                        },
-                    );
-                }
+                let source = crate::link_sources::from_sender(sender);
                 let len = urls.len();
                 let id = self.new_link_batch();
                 let front_incognito = crate::links::front_incognito(&self.store.snapshot());
@@ -1345,6 +1335,7 @@ impl AppCoordinator {
                         crate::links::Batch { index, len, id },
                         crate::links::LinkArrival {
                             front_incognito: front_incognito.clone(),
+                            source: source.clone(),
                             activation: activation.take_for_link(),
                             pointer,
                         },

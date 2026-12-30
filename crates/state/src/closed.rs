@@ -263,6 +263,19 @@ pub struct ClosedWindow {
 }
 
 impl ClosedWindow {
+    pub(crate) fn parked_pins_only(&self, state: &crate::state::BrowserState) -> Option<Self> {
+        let profile = self.window.profile_id.as_ref()?;
+        if !self.last_window || !state.persisted.parked_pins.contains_key(profile) {
+            return None;
+        }
+        Some(Self {
+            tabs: Vec::new(),
+            groups: Vec::new(),
+            splits: None,
+            ..self.clone()
+        })
+    }
+
     fn keeping(&self, keep: impl Fn(&TabSnapshot) -> bool) -> Option<ClosedWindow> {
         let kept: Vec<usize> = (0..self.tabs.len())
             .filter(|i| keep(&self.tabs[*i].snapshot))
@@ -564,7 +577,7 @@ impl ClosedLists {
             .into_iter()
             .flatten()
             .fold(None, |best: Option<ClosedEntry<'_>>, e| match &best {
-                Some(b) if b.closed_at() >= e.closed_at() => best,
+                Some(b) if b.close_order() >= e.close_order() => best,
                 _ => Some(e),
             })
     }

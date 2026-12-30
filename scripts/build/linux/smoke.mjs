@@ -16,7 +16,7 @@ import { stillStarting as isTransientStartupTimeout, statusReady } from "../../l
 import { endSoon } from "../../lib/end-soon.mjs";
 import { checkLaunchWork, skipReason } from "./launch-work.mjs";
 import { browserProcess, noBrowserProcess, verifyLogoutSaves } from "./smoke-logout.mjs";
-import { mainProcess, ranOutOfTime, saveMainThreadStack, waitForFirstFrame } from "./smoke-start.mjs";
+import { CONTROL_REPLY_LIMIT_MS, mainProcess, ranOutOfTime, saveMainThreadStack, waitForFirstFrame } from "./smoke-start.mjs";
 
 const USAGE = `usage: node scripts/build/linux/smoke.mjs (--app DIR | --package FILE) --out DIR [options]
 
@@ -440,7 +440,7 @@ class UnixControlClient {
     }
   }
 
-  request(id, method, params, timeoutMs = 20_000) {
+  request(id, method, params, timeoutMs = CONTROL_REPLY_LIMIT_MS) {
     if (this.closed) return Promise.reject(controlError(`control socket already closed before ${method}`, "closed"));
     return new Promise((resolvePromise, rejectPromise) => {
       const timer = setTimeout(() => {
@@ -2697,7 +2697,7 @@ export async function runSmoke(options) {
     results.push(`PASS  status -> started=${status.started}, windows=${status.windows}, engine=${status.engine}`);
 
     const firstFrame = await waitForFirstFrame({
-      request: (method, params) => client.request(startupId++, method, params),
+      request: (method, params, timeoutMs) => client.request(startupId++, method, params, timeoutMs),
       launchedAt,
       alive: () => {
         if (exitInfo) throw new Error(`Ardia exited early (code=${exitInfo.code}) before it drew its first frame`);

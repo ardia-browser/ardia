@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { prepareApp } from "../../lib/app-copy.mjs";
 import { endGroup } from "../../lib/end-group.mjs";
 import { launch } from "../../lib/instance.mjs";
-import { CLAIM_FILE, checkAppPath, checkDataDir, claimScratch, frontPid, MAX_DATA_DIR_BYTES, P_TRANSLATED, parseArgs, processArch, sliceArchs } from "./macos-check.mjs";
+import { CLAIM_FILE, checkAppPath, checkDataDir, claimScratch, frontPid, MAX_DATA_DIR_BYTES, openSmokeTab, P_TRANSLATED, parseArgs, processArch, sliceArchs } from "./macos-check.mjs";
 
 process.env.ARDIA_LSREGISTER = "/nonexistent/ardia-test-lsregister";
 
@@ -230,13 +230,65 @@ test("macos-check reads Rosetta translation, the front pid and lipo slices", () 
   assert.deepEqual(sliceArchs("x86_64 arm64\n"), ["x86_64", "arm64"]);
 });
 
-test("every lab program that opens a tab waits for the first frame before it", () => {
-  const programs = readdirSync(here, { recursive: true, withFileTypes: true })
+test("the only lab tab request is the one exercised by the macOS smoke check", () => {
+  const calls = readdirSync(here, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && !entry.name.endsWith(".test.mjs"))
-    .map(({ name, parentPath }) => ({ name, parts: readFileSync(join(parentPath, name), "utf8").split(/["']new_tab\b/) }))
-    .filter(({ parts }) => parts.length > 1);
-  assert.ok(programs.some(({ name }) => name === "macos-check.mjs"));
-  for (const { name, parts } of programs) assert.ok(/await waitForFirstFrame\(|first_frame_drawn/.test(parts[0]), `${name} sends new_tab without waiting for the first frame`);
+    .flatMap(({ name, parentPath }) => Array.from(readFileSync(join(parentPath, name), "utf8").matchAll(/["']new_tab["']/g), () => name));
+  assert.deepEqual(calls, ["macos-check.mjs"]);
+});
+
+test("macos-check opens one tab only after the main window draws its first frame", async () => {
+  const url = "http://127.0.0.1/smoke";
+  for (const outcome of ["drawn", "tab timeout", "no frame", "exit"]) {
+    const calls = [];
+    const results = [];
+    let time = 0;
+    const busy = Object.assign(new Error("Ardia didn't answer in time"), { code: "failed" });
+    const opening = openSmokeTab({
+      url,
+      results,
+      log: "app.log",
+      launchedAt: 0,
+      now: () => time,
+      wait: async (ms) => { time += ms; },
+      alive: () => {
+        if (outcome === "exit" && time > 0) throw new Error("Ardia exited");
+      },
+      request: async (method, params, timeoutMs) => {
+        calls.push(method);
+        if (method === "new_tab") {
+          assert.deepEqual(params, { url });
+          if (outcome === "tab timeout") throw busy;
+          return { tab: 7 };
+        }
+        assert.equal(method, "debug.windows");
+        if (calls.length === 1) {
+          time += 5_000;
+          throw busy;
+        }
+        if (calls.length === 2) return { windows: [{ category: "settings", first_frame_drawn: true }, { category: "main", first_frame_drawn: false }] };
+        if (outcome === "no frame") {
+          assert.equal(timeoutMs, Math.min(20_000, 30_000 - time));
+          time += timeoutMs;
+          return { windows: [{ category: "main", first_frame_drawn: false }] };
+        }
+        return { windows: [{ category: "main", first_frame_drawn: true }] };
+      },
+    });
+    if (outcome === "exit") {
+      await assert.rejects(opening, /Ardia exited.*app.log/);
+      assert.deepEqual(calls, ["debug.windows"]);
+    } else if (outcome === "no frame") {
+      await assert.rejects(opening, /no first frame.*app.log/);
+      assert.equal(time, 30_000);
+      assert.ok(!calls.includes("new_tab"));
+    } else {
+      if (outcome === "drawn") assert.deepEqual(await opening, { tab: 7 });
+      else await assert.rejects(opening, busy);
+      assert.deepEqual(calls, ["debug.windows", "debug.windows", "debug.windows", "new_tab"]);
+      assert.match(results[0], /PASS  first frame/);
+    }
+  }
 });
 
 test("run-linux.sh validates its sources, modes and release tags before touching a host", () => {

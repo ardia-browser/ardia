@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -80,7 +80,7 @@ function world(changes = {}) {
       reads.push(line);
       const reply = argv[0] === "gh" ? answer(line) : null;
       if (reply) return reply;
-      if (w.log && line.startsWith("git log ") && argv.includes("--format=%s")) return ok(w.log(argv.slice(1).map((arg) => (arg === MAIN ? "main" : arg))));
+      if (w.log && line.startsWith("git log ") && argv.includes("--format=%s")) return ok(w.log(argv.slice(1)));
       if (line === `git cat-file -e ${w.main}^{commit}`) return ok();
       if (line === "git rev-parse HEAD") return ok(w.head);
       if (line === "git rev-parse --is-shallow-repository") return ok(w.shallow);
@@ -88,7 +88,7 @@ function world(changes = {}) {
       if (line.startsWith(`git merge-base --is-ancestor ${MAIN} `)) return { status: line.endsWith(MAIN) ? 0 : 1, stdout: "", stderr: "" };
       if (argv[0] === "ssh") return w.bench ? ok(`${Object.values(w.bench).join("\n")}\n`) : { status: 255, stdout: "", stderr: "timed out" };
       if (line === `git show ${MAIN}:${NOTES}`) return ok(w.files[NOTES]);
-      if (line === `git log --full-history --diff-merges=first-parent --diff-filter=d --no-patch --format=%s ${MAIN} -- ${NOTES}`) return ok(`Final notes (#13)\nNightly ${V5} (#12)`);
+      if (line === `git log -r --full-history --diff-merges=first-parent --diff-filter=d --no-patch --format=%s ${MAIN} -- ${NOTES}`) return ok(`Final notes (#13)\nNightly ${V5} (#12)`);
       if (line === `git log --format=%s ${MAIN}`) return ok(`Nightly ${V5} (#12)\n${w.onMain}`);
       if (line === `git show ${MAIN}:version.env`) return ok(versionEnv(w.mainVersion, w.mainBuild));
       if (line === `git show ${OLD}:version.env`) return ok(versionEnv(w.oldVersion ?? V5, 171));
@@ -260,13 +260,14 @@ function notesHistory(build) {
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trimEnd();
   };
-  const commit = (subject, file = "notes.md") => {
+  const commit = (subject, file = NOTES) => {
+    mkdirSync(join(dir, dirname(file)), { recursive: true });
     appendFileSync(join(dir, file), `${subject}\n`);
     git("add", file);
     git("commit", "-qm", subject);
   };
   const drop = (subject) => {
-    git("rm", "-q", "notes.md");
+    git("rm", "-q", NOTES);
     git("commit", "-qm", subject);
   };
   const branch = (name, work) => {
@@ -279,10 +280,19 @@ function notesHistory(build) {
   git("init", "-q", "-b", "main");
   commit("Start the notes");
   build({ commit, drop, branch, merge });
-  return (args) => git(...args.map((arg) => (arg === NOTES ? "notes.md" : arg)));
+  return (args) => git(...args.map((arg) => (arg === MAIN ? "main" : arg)));
 }
 
 const NOTES_HISTORIES = {
+  "a squash commit alone can block the nightly": {
+    build({ commit }) {
+      commit("Nightly notes (#20)");
+    },
+    read: [20],
+    mentions: { 20: 901 },
+    code: 1,
+    says: /blocked +notes +they describe work that isn't on main: #901 \(A fix\)\. Merge it/,
+  },
   "squashed and merged PRs, and not one that only changed code": {
     build({ commit, branch, merge }) {
       commit("Squashed notes (#20)");

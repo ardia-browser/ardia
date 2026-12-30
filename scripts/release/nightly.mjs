@@ -173,8 +173,9 @@ async function survey(io, wanted, issue, checked) {
 
   async function notesAhead() {
     const notes = local("git", "show", `${main}:${NOTES}/${version}.md`);
+    const subjects = local("git", "log", "-r", "--full-history", "--diff-merges=first-parent", "--diff-filter=d", "--no-patch", "--format=%s", main, "--", `${NOTES}/${version}.md`);
     let written = "";
-    for (const [, merged, squashed] of local("git", "log", "--full-history", "--diff-merges=first-parent", "--diff-filter=d", "--no-patch", "--format=%s", main, "--", `${NOTES}/${version}.md`).matchAll(/^Merge pull request #(\d+) from |\(#(\d+)\)$/gm)) {
+    for (const [, merged, squashed] of subjects.matchAll(/^Merge pull request #(\d+) from |\(#(\d+)\)$/gm)) {
       const [{ body }] = await github(`${API}/pulls/${merged ?? squashed}`, "{body}");
       written += `${(body ?? "").split("<!--")[0].replace(/^closes #\d+.*$/gim, "")}\n`;
     }

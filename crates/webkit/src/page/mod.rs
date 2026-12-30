@@ -8,7 +8,7 @@ use crate::WebKitSink;
 
 pub use platform::presentation::*;
 pub use platform::{
-    HAS_STORES, adopt_held, capture_history, clear_browsing_data, close, close_left,
+    HAS_STORES, adopt_held, after_form_state, capture_history, clear_browsing_data, close, close_left,
     close_main_pump, closed_before_adoption, committed_document, copy_history, count,
     document_count, drop_held, end_private_session, evaluate, exit_fullscreen, find, flush_history,
     focus, focus_fullscreen_window, forget_external_asks, generation, go_back, go_forward, has,

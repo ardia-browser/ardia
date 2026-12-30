@@ -15,8 +15,16 @@ utils:
               has:
                 stopBy: end
                 any:
-                  - pattern: let $LIST = NSScreen::screens($$$);
-                  - pattern: let $LIST = screens();
+                  - kind: let_declaration
+                    all:
+                      - has:
+                          field: pattern
+                          pattern: $LIST
+                      - has:
+                          field: value
+                          any:
+                            - pattern: NSScreen::screens($$$)
+                            - pattern: screens()
                   - kind: parameter
                     all:
                       - has:

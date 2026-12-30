@@ -127,7 +127,7 @@ class LinuxWorkflowPathTests(unittest.TestCase):
         self.assertIn("if: inputs.mode == 'release'", step)
         self.assertNotIn('matrix.cpu', step)
         command = step_command('Install Linux smoke runtime packages')
-        install, = (line for line in command.splitlines() if 'apt-install.sh' in line)
+        install, = (line.strip() for line in command.splitlines() if line.strip().startswith('scripts/build/linux/apt-install.sh '))
         for package in (
             'xvfb', 'xauth', 'x11-utils', 'libxtst6', 'libgbm1', 'libvulkan1', 'mesa-vulkan-drivers',
             'libegl1', 'libgl1', 'libgl1-mesa-dri', 'libxcb-xinput0', 'libxcb-xkb1', 'libxkbcommon-x11-0',

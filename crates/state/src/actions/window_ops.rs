@@ -334,7 +334,8 @@ impl Tx<'_> {
         let mut handed_over = 0;
         let mut pins_heir: Option<PinsHeir> = None;
         let mut left = Vec::new();
-        if self.s.windows.contains_key(window) {
+        if let Some(w) = self.s.windows.get(window) {
+            self.remove_tabs(&self.s.unopened_folder_copies(w), false);
             let leaving = crate::pin_share::leave_shared_pages(self.s, window);
             self.out.changes.note_settled(self.s, &leaving.state);
             *self.s = leaving.state;
@@ -345,7 +346,11 @@ impl Tx<'_> {
         let Some(w) = self.s.windows.get(window).cloned() else {
             return handed_over;
         };
-        let focused = self.s.focus_order.first() == Some(window);
+        let was_active_main = w.kind == WindowKind::Main
+            && self
+                .s
+                .last_active_main_window()
+                .is_some_and(|main| &main.id == window);
         let pins = self.pins_with_a_history(&w, &left);
         match w.kind {
             WindowKind::Main => {
@@ -404,26 +409,9 @@ impl Tx<'_> {
         if self.s.cleared.contains_key(window) {
             Arc::make_mut(&mut self.s.cleared).shift_remove(window);
         }
-        if focused && w.kind != WindowKind::Incognito {
-            let next = self
-                .s
-                .focus_order
-                .iter()
-                .filter_map(|f| self.s.windows.get(f))
-                .find(|o| o.kind != WindowKind::LittleArdia)
-                .map(|o| o.profile_id.clone());
-            if let Some(profile) = next
-                .map(|p| {
-                    if p.is_incognito() {
-                        p.incognito_original()
-                    } else {
-                        p
-                    }
-                })
-                .filter(|p| self.s.profiles.contains_key(p))
-            {
-                self.s.last_profile_id = Some(profile);
-            }
+        if was_active_main {
+            let next = self.s.last_active_main_window().unwrap_or(&w);
+            self.s.last_profile_id = Some(next.profile_id.clone());
         }
         if w.kind == WindowKind::Incognito {
             self.end_private_downloads(&w.profile_id);
@@ -574,8 +562,7 @@ impl Tx<'_> {
                 .tab_ids
                 .iter()
                 .filter_map(|t| self.s.tabs.get(t))
-                .filter(|t| t.profile_id == profile)
-                .filter(|t| t.is_pinned() || innermost(t).is_some())
+                .filter(|t| t.profile_id == profile && self.s.keeps_pin_on_close(t))
                 .collect();
             let tabs: Vec<ParkedTab> = own
                 .iter()
@@ -1102,25 +1089,15 @@ impl Tx<'_> {
         blank: &[TabId],
     ) -> Result<(), ActionError> {
         let carried = self.groups_held_by(tabs);
-        let mut shown: Vec<TabId> = Vec::new();
-        for tab in tabs {
-            self.part_split_half(tab);
-            let t = self.require_listed_tab(tab)?;
-            let mirrored = (crate::tab_share::shares_tabs(self.s)
-                || self.s.in_pinned_container(tab.as_str()))
-            .then(|| self.mirrored_copy(window, &t))
-            .flatten();
-            match mirrored {
-                Some(copy) => shown.push(copy),
-                None => {
-                    self.move_tab(tab, window, usize::MAX)?;
-                    shown.push(tab.clone());
-                }
-            }
-        }
-        self.land_carried_groups(window, &carried);
-        if let Some(first) = shown.first() {
-            self.activate(first);
+        let first = if !crate::tab_share::shares_tabs(self.s)
+            && self.move_regular_batch(tabs, window, usize::MAX, &carried)?
+        {
+            tabs.first().cloned()
+        } else {
+            self.move_torn_off_copies(tabs, window, &carried)?
+        };
+        if let Some(first) = first {
+            self.activate(&first);
         }
         let blank: Vec<TabId> = blank
             .iter()

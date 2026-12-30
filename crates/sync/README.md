@@ -21,12 +21,15 @@ Otherwise both are kept. `old_key_tests.rs` has the cases with three computers.
 A pin's page, folder, place, name and icon are one record, and the later one wins as a whole. So a page that somebody goes on to
 could undo a move that had already arrived in the folder (#19109, #19113). Each sync looks for changes twice, before and after
 it reads the others' files (`ExtractContext::has_pulled`). A new page is decided the second time, and it waits one sync if the
-others have a new folder, place, name or icon. If they've removed the pin, it stays removed, and the page stays open as an
-ordinary tab. A tab in another window stays open as well if somebody has opened it there and it's on another page than the pin's
-own address. A pin removed on this computer closes such a tab as before. A sleeping pin's page waits like any other, and it's
-kept meanwhile. Nothing is remembered for this, so a restart doesn't matter. Two things don't wait: a new own address of a
-loose pin, and the page of a pin without an open window, because applying the other record would replace the saved one. If the
-other change is still on its way, the later one wins. If the sync folder can't be read, the page waits until it can.
+others have a new folder, place, name or icon. For loose pins and Top Apps, a change to `u` also makes the page wait because
+`u` holds the pin's own address (#19335). In a folder, `u` holds the current page, so another visit can go out in the same sync.
+
+If the others removed the pin, it stays removed, and the page stays open as an ordinary tab. A tab in another window stays
+open as well if somebody has opened it there and it's on another page than the pin's own address. A pin removed on this
+computer closes such a tab as before. A sleeping pin keeps its page while it waits. Nothing is remembered for this, so a
+restart doesn't matter. Sync sends a locally edited address for a loose pin or Top App immediately. It does the same for
+the page of a pin without an open window, because applying the other record would replace the saved one. If the other
+change is still on its way, the later one wins. If the sync folder can't be read, the page waits until it can.
 
 ### A sleeping pin keeps its page
 
@@ -125,3 +128,11 @@ The history lists `docs`, `docs/` and `docs#part` as one entry, but each address
 
 What stays, only with six steps and a deletion: next to a device with the old version, 5 of about 600,000 orders lose a visit that
 two old ones keep. In a few orders deleted visits come back, for the same reason as at one address (#18476).
+
+## Passwords that arrive from another device
+
+Sync needs a complete list before it adds, changes or removes a password. Otherwise it could mistake a login it can't
+read for one that's already gone. On Windows, Chromium enables `kSkipUndecryptablePasswords` by default, but
+`chromium-win-strict-login-list.patch` makes `GetAllLogins` fail if even one login can't be decrypted. Sync can keep
+the Windows default and stop the write on a read error (#15417). On macOS and Linux, `PasswordReadsCanBePartial`
+blocks both Sync reads and writes when that feature is enabled.

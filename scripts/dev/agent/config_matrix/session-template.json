@@ -89,6 +89,7 @@
   "elementOutlines": true,
   "interfaceStyle": "glass",
   "windowButtons": "native",
+  "windowsTitleBar": "ardia",
   "glassTintWithTheme": false,
   "glassTintAmount": 0.8,
   "appIconTintWithTheme": true,

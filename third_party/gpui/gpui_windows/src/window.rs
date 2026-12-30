@@ -113,6 +113,7 @@ pub(crate) struct WindowsWindowInner {
     system_settings: WindowsSystemSettings,
     pub(crate) handle: AnyWindowHandle,
     pub(crate) hide_title_bar: bool,
+    pub(crate) caption_color: Cell<Option<COLORREF>>,
     pub(crate) is_movable: bool,
     pub(crate) is_resizable: bool,
     pub(crate) is_minimizable: bool,
@@ -321,6 +322,7 @@ impl WindowsWindowInner {
             state,
             handle: context.handle,
             hide_title_bar: context.hide_title_bar,
+            caption_color: Cell::new(None),
             is_movable: context.is_movable,
             is_resizable: context.is_resizable,
             is_minimizable: context.is_minimizable,
@@ -565,7 +567,6 @@ impl WindowsWindow {
             &params.kind,
             params.is_resizable,
             params.is_minimizable,
-            hide_title_bar,
         );
         if !disable_direct_composition {
             dwexstyle |= WS_EX_NOREDIRECTIONBITMAP;
@@ -1052,6 +1053,16 @@ impl PlatformWindow for WindowsWindow {
 
     fn set_icon(&mut self, icon: Option<Arc<image::RgbaImage>>) -> bool {
         self.state.window_icon.show(self.0.hwnd, icon)
+    }
+
+    fn set_titlebar_color(&self, color: Rgba) {
+        if self.hide_title_bar || crate::window_frame::windows_build() < 22000 {
+            return;
+        }
+        let color = COLORREF(u32::from(color).swap_bytes() & 0x00ff_ffff);
+        if self.caption_color.replace(Some(color)) != Some(color) {
+            crate::window_frame::apply_caption_color(self.hwnd, color);
+        }
     }
 
     fn set_title(&mut self, title: &str) {

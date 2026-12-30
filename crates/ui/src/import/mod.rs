@@ -1896,7 +1896,7 @@ impl Render for ImportWindowView {
         };
         div()
             .id("import-window")
-            .children(self.backdrop.fallback(window))
+            .children(self.backdrop.fallback(window, Some(canvas)))
             .key_context("ArdiaWindow ImportWindow")
             .track_focus(&self.focus)
             .size_full()

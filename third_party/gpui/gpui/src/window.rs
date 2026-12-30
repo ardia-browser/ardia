@@ -5636,6 +5636,10 @@ impl Window {
         self.platform_window.window_controls()
     }
 
+    pub fn set_titlebar_color(&self, color: crate::Rgba) {
+        self.platform_window.set_titlebar_color(color);
+    }
+
     /// Updates the window's title at the platform level.
     pub fn set_window_title(&mut self, title: &str) {
         self.platform_window.set_title(title);

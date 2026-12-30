@@ -121,6 +121,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("selectedTopApp", "must be ring, fill or outline"),
     ("elementOutlines", "must be true or false"),
     ("interfaceStyle", "must be glass or classic"),
+    ("windowsTitleBar", "must be ardia or windows"),
     ("windowButtons", "must be native, trafficLights or hidden"),
     ("glassTintWithTheme", "must be true or false"),
     ("glassTintAmount", "must be a number from 0 to 1"),

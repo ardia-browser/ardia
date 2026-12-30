@@ -4,6 +4,13 @@ Windows comes before Linux, and both share one codebase with the Mac: no fork. T
 branch (PR #1116) until the owner merges it. This file is
 the plan and the state of the port. The request is issue #351.
 
+## Title bar
+
+Settings > Appearance > Title bar selects Ardia (the default) or Windows for all app windows.
+Restart Ardia to apply the choice. The local setting is `windowsTitleBar` (`ardia` or `windows`).
+The Windows option uses the system caption and keeps the Ardia menu. It does not reposition
+Ardia's own buttons or change Linux's `windowButtons` setting.
+
 ## What is shared
 
 | Layer | Shared | Language |

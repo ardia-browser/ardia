@@ -64,8 +64,7 @@ pub fn window_scroll_body(
 }
 
 pub fn needs_own_drag_strip(window: &Window) -> bool {
-    crate::window::caption_buttons::platform() != state::shortcuts::Platform::Linux
-        || !crate::window::caption_buttons::titled_by_desktop(window)
+    !crate::window::caption_buttons::titled_by_desktop(window)
 }
 
 pub const DIALOG_REST_SCALE: f32 = 0.96;

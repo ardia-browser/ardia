@@ -8,7 +8,9 @@ use engine::{EngineResult, ServiceEvent, Services};
 use serde::Deserialize;
 use serde_json::Value;
 use state::actions::Action;
-use state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES, earliest, same_entry};
+use state::history::{
+    History, HistoryEntry, HistoryRange, MAX_ENTRIES, MAX_VISIT_TIMES, earliest, same_entry,
+};
 use state::store::ReplaceLibraryOutcome;
 use state::{BrowserState, ProfileId};
 
@@ -232,7 +234,6 @@ pub(crate) use worker::history_worker;
 #[cfg(test)]
 pub(crate) use worker::{HELD_WORK, RUNNING_WORK};
 mod range_clears;
-use range_clears::ClearedRange;
 pub(crate) use range_clears::{RangeClears, RunningRangeClear};
 
 pub(crate) type HistoryLoadState = load::HistoryLoadState<Forgotten>;
@@ -240,7 +241,7 @@ pub(crate) type HistoryLoadState = load::HistoryLoadState<Forgotten>;
 #[derive(Default)]
 pub(crate) struct Forgotten {
     pages: HashSet<String>,
-    ranges: Vec<ClearedRange>,
+    ranges: Vec<HistoryRange>,
 }
 
 impl Forgotten {
@@ -257,13 +258,9 @@ impl Forgotten {
             history.remove(&url);
         }
         for range in self.ranges {
-            remove_range(history, range);
+            range.remove_from(history);
         }
     }
-}
-
-fn remove_range(history: &mut History, (since, until): ClearedRange) -> usize {
-    history.remove_between(since, until.saturating_add(1))
 }
 
 struct HistoryLoad {
@@ -555,7 +552,16 @@ impl AppCoordinator {
                 all = true;
             } else if let Some(since) = change.get("since").and_then(Value::as_f64) {
                 let before = change.get("before").and_then(Value::as_f64);
-                reports.push((since as i64, before.map(|end| end as i64)));
+                let url = match change.get("url") {
+                    None => None,
+                    Some(Value::String(url)) if !url.is_empty() => Some(url.clone()),
+                    Some(_) => continue,
+                };
+                reports.push(HistoryRange {
+                    since: since as i64,
+                    until: before.map_or(i64::MAX, |end| (end as i64).saturating_sub(1)),
+                    url,
+                });
             } else if let Some(rows) = change.get("urls").and_then(Value::as_array) {
                 urls.extend(rows.iter().filter_map(Value::as_str));
             }
@@ -571,7 +577,10 @@ impl AppCoordinator {
         }
         for profile in &owners {
             self.forget_pages_before(profile, |page| {
-                reload || urls.iter().any(|url| same_entry(page, url))
+                all || reports
+                    .iter()
+                    .any(|range| range.url.as_deref().is_none_or(|url| same_entry(page, url)))
+                    || urls.iter().any(|url| same_entry(page, url))
             });
         }
         let mut actions = Vec::new();
@@ -603,7 +612,7 @@ impl AppCoordinator {
                         deleted
                             .pages
                             .extend(urls.iter().copied().map(str::to_owned));
-                        deleted.ranges.extend(ranges.iter().copied());
+                        deleted.ranges.extend_from_slice(ranges);
                     }
                     Some(HistoryLoadState::Pending(_)) => {
                         bridge.history_loaded.remove(&profile);

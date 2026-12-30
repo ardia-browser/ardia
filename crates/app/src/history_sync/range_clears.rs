@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use state::actions::Action;
+use state::history::HistoryRange;
 use state::{Millis, ProfileId};
 
 use super::{HistoryLoad, HistoryLoadState};
@@ -34,28 +35,26 @@ impl RangeClears {
     pub(super) fn resolve(
         &mut self,
         engine: &str,
-        reports: &[(Millis, Option<Millis>)],
+        reports: &[HistoryRange],
         now: Instant,
-    ) -> (Vec<ClearedRange>, bool) {
+    ) -> (Vec<HistoryRange>, bool) {
         self.forget_settled(now);
         let mut ranges = Vec::new();
         let mut external = false;
-        for &(since, before) in reports {
-            if before.is_none()
+        for report in reports {
+            if report.url.is_none()
+                && report.until == Millis::MAX
                 && let Some(clear) = self.0.iter_mut().find(|clear| {
-                    clear.engine == engine && !clear.reported && clear.range.0 == since
+                    clear.engine == engine && !clear.reported && clear.range.0 == report.since
                 })
             {
                 clear.reported = true;
                 if clear.still_listed {
-                    ranges.push(clear.range);
+                    ranges.push(HistoryRange::from(clear.range));
                 }
             } else {
                 external = true;
-                ranges.push((
-                    since,
-                    before.map_or(Millis::MAX, |end| end.saturating_sub(1)),
-                ));
+                ranges.push(report.clone());
             }
         }
         (ranges, external)
@@ -184,7 +183,7 @@ impl HistoryLoadState {
         let Self::Carrying { deleted, .. } = self else {
             return false;
         };
-        deleted.ranges.push(range);
+        deleted.ranges.push(HistoryRange::from(range));
         true
     }
 }

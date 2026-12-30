@@ -662,3 +662,76 @@ fn chromium_deletions_leave_no_stale_visits_in_either_live_history() {
         }
     }
 }
+
+#[test]
+fn restricted_deletions_only_remove_matching_visits_even_during_a_copy() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for already in [Already::Idle, Already::Reading, Already::Carrying] {
+        for before in [Some(50), None] {
+            let world = World::holding_clears(true);
+            match already {
+                Already::Idle => {}
+                Already::Reading => {
+                    world.app.reload_engine_history(&world.home);
+                    world.settle();
+                }
+                Already::Carrying => world.carry(only_carried()),
+            }
+            let store = world.app.store();
+            for (url, target, at) in [
+                ("https://removed.example/", AROUND, 30),
+                ("https://source.example/", ONLY_IN, 30),
+                ("https://kept.example/", ONLY_IN, 30),
+                ("https://earlier.example/", AROUND, 10),
+            ] {
+                store
+                    .dispatch_at(
+                        state::Action::RecordTypedRedirect {
+                            profile: world.home.clone(),
+                            url: url.into(),
+                            target_url: target.into(),
+                            title: String::new(),
+                            favicon: None,
+                            counts_visit: true,
+                        },
+                        at,
+                    )
+                    .unwrap();
+            }
+            let left: &'static [i64] = if before.is_some() { &[10, 50] } else { &[10] };
+            *world.answers.lock() = rows(&[(AROUND, left), (ONLY_IN, &[30])], true);
+            let change = |url: &str| {
+                let mut change = json!({"kind":"deleted","since":30,"url":url});
+                if let Some(end) = before {
+                    change["before"] = json!(end);
+                }
+                change
+            };
+            world.engine_reports(vec![
+                change(AROUND),
+                change(CARRIED),
+                change("https://source.example/"),
+            ]);
+            for settled in [false, true] {
+                if settled {
+                    world.come_to_rest();
+                }
+                assert_eq!(world.visits(AROUND).unwrap(), left);
+                assert_eq!(world.visits(ONLY_IN), Some(vec![30]));
+                assert_eq!(world.visits(BEFORE_AND_IN), Some(vec![10, 30]));
+                assert_eq!(world.saved(AROUND), None);
+                let state = store.snapshot();
+                let redirects = state.suggestion_redirects(&world.home);
+                assert_eq!(redirects.len(), 2);
+                assert!(redirects.iter().all(|row| matches!(
+                    row.url.as_str(),
+                    "https://kept.example/" | "https://earlier.example/"
+                )));
+            }
+            if already == Already::Carrying {
+                assert_eq!(world.visits(CARRIED), Some(vec![10]));
+                assert_eq!(world.visits(CARRIED_IN), Some(vec![30]));
+            }
+        }
+    }
+}

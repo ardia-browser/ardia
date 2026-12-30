@@ -4450,6 +4450,22 @@
       ]
     },
     {
+      "id": "phone-external:androidAppLabel",
+      "source": "phone-other-app",
+      "detected": false,
+      "guard": "An installed Android app's display label read for an unclassified external-link confirmation (ExternalLauncher.promptAppName) is used only when the sanitized outgoing intent already targets a non-blank package other than Ardia itself, resolves to an exported, enabled activity in that exact package whose application is enabled, and its effective activity or application permission is granted. The trimmed label must be 1..80 UTF-16 units, distinct from the package name, and contain no Unicode CONTROL, FORMAT, LINE_SEPARATOR or PARAGRAPH_SEPARATOR code points; any RuntimeException falls back to null. PageRequest.title wraps resolved names with BidiFormatter.unicodeWrap and falls back to the unquoted generic prompt; WebViewPage.askToOpenExternal looks up labels only for ExternalApp.Other and launches the same parsed intent after confirmation.",
+      "checks": [
+        "mobile/shared/android/src/main/java/com/ardia/browser/PageCapture.kt#fun promptAppName",
+        "mobile/shared/android/src/main/java/com/ardia/browser/PageRequest.kt#BidiFormatter.getInstance().unicodeWrap",
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#fun askToOpenExternal",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalAppPromptTest.kt#unscopedAndUnresolvedLinksAskWithoutNamingAnApp",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalAppPromptTest.kt#onlyTheExactPackageScopedLinkNamesTheAppAndWaitsForAcceptance",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalAppPromptTest.kt#aKnownCategoryKeepsItsName",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalAppPromptTest.kt#ineligibleHandlersDoNotSupplyNames",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalAppPromptTest.kt#unsuitableLabelsKeepTheGenericTitle"
+      ]
+    },
+    {
       "id": "phone-page:title",
       "source": "page",
       "detected": false,

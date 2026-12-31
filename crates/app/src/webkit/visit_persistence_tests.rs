@@ -234,6 +234,24 @@ fn every_visit_made_while_a_profile_loads_is_saved_even_when_its_row_forgets_the
 }
 
 #[test]
+fn a_visit_outlives_a_profile_load_that_fails_and_is_saved_once_by_the_next() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = Unloaded::new();
+    let other = "https://other.example/";
+    world.visit(URL, START);
+    let held = world.engine.gate().held();
+    assert_eq!(held.len(), 1);
+    assert!(world.engine.gate().cancel(held[0].id));
+    world.app.poll_parked();
+    assert!(world.app.service_profile_dir(&world.profile).is_none());
+    world.visit(other, START + 5);
+    let saved = |url: &str, at: i64| json!({"u": url, "t": "Live", "v": [at]});
+    assert_eq!(world.load(), [saved(URL, START), saved(other, START + 5)]);
+    world.app.save_waiting_visits(&world.profile);
+    assert!(world.pages.lock().is_empty());
+}
+
+#[test]
 fn only_a_delete_that_covers_a_waiting_visit_cancels_its_write() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let other = "https://other.example/";

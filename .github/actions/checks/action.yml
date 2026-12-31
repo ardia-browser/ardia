@@ -30,46 +30,121 @@ runs:
       if: inputs.rust == 'true'
       run: GPUI_CHECKS_HERE=1 scripts/check.sh fmt
     - shell: bash
-      name: Lint patterns and render calls
-      run: |-
-        tools/checks/lint-patterns.sh --test
-        node tools/checks/lint-render-reach.mjs
-    - shell: bash
-      name: Repository conventions, security boundaries and invariants
-      run: |-
-        node --test tools/checks/conventions/conventions.test.mjs tools/checks/security/boundaries.test.mjs
-        scripts/ci/desktop.sh invariants
-        python3 -m unittest engine/scripts/tests/test_patch_lifecycle_check.py
-        python3 -IB engine/scripts/patch-lifecycle-check.py
-        python3 -IB engine/patches/build/tests/test_patch_docs.py
-        python3 -m unittest crates/import-core/tests/linux-update/test_linux_update.py crates/import-core/tests/windows-update/test_windows_update.py
-    - shell: bash
       name: CI contracts
       run: node --test .github/land/*.test.cjs .github/vouch/*.test.cjs .github/cla/*.test.cjs .github/stale/*.test.cjs .github/quota/*.test.cjs
     - shell: bash
-      name: TypeScript and JavaScript tests
+      name: Install Rust before the repository checks build with it in parallel
       run: |-
+        scripts/ci/rustup.sh toolchain install --profile minimal
+        scripts/ci/rustup.sh target add x86_64-unknown-linux-musl
+    - shell: bash
+      name: Repository checks
+      env:
+        PYTHONDONTWRITEBYTECODE: "1"
+      run: |
+        set -uo pipefail
+        lanes="$RUNNER_TEMP/repository-checks"
+        mkdir -p "$lanes"
+        limit=$(nproc 2>/dev/null || echo 4)
+        names=()
+        pids=()
+        launch() {
+          local name=$1
+          shift
+          while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do
+            wait -n 2>/dev/null || true
+          done
+          names+=("$name")
+          (
+            started=$(date +%s)
+            rc=0
+            "$@" >"$lanes/$name.log" 2>&1 || rc=$?
+            printf '%s %s %s\n' "$rc" "$name" "$(( $(date +%s) - started ))" >"$lanes/$name.status"
+          ) &
+          pids+=("$!")
+        }
+        launch update-verifiers bash -ec '
+        python3 -m unittest crates/import-core/tests/linux-update/test_linux_update.py crates/import-core/tests/windows-update/test_windows_update.py
+        '
+        launch cli-bench-harness bash -ec '
+        python3 -m unittest discover -s plugins/cli/bench/harness
+        '
+        launch lint-patterns bash -ec '
+        tools/checks/lint-patterns.sh --test
+        '
+        launch test-runner bash -ec '
+        python3 scripts/ci/test-runner.test.py
+        '
+        launch translator-and-vault bash -ec '
+        node --test crates/app/src/translate/pageTranslator.test.mjs infra/vault/test/*.test.mjs
+        '
+        launch render-reach bash -ec '
+        node tools/checks/lint-render-reach.mjs
+        '
+        launch invariants bash -ec '
+        scripts/ci/desktop.sh invariants
+        '
+        launch conventions-and-boundaries bash -ec '
+        node --test tools/checks/conventions/conventions.test.mjs tools/checks/security/boundaries.test.mjs
+        '
+        launch plugins bash -ec '
+        node --test plugins/cloud-vault/test/*.test.ts plugins/opencode-sidechat/test/*.test.ts plugins/zen-tiling-shell/test/*.test.ts
+        node --test "plugins/pdf-viewer/test/*.test.ts" plugins/kitchen-sink/test/sink.test.ts engine/desktop/tests/media_command_script.test.mjs
+        '
+        launch plan bash -ec '
+        python3 scripts/ci/plan.test.py
+        '
+        launch apps-and-packages bash -ec '
         pnpm exec tsrs -p spec/data
         node --test "spec/data/*.test.ts" integrations/raycast/src/scripts.test.ts
-        node --test "plugins/pdf-viewer/test/*.test.ts" plugins/kitchen-sink/test/sink.test.ts engine/desktop/tests/media_command_script.test.mjs
         node --test "apps/site/server/test/*.test.mjs"
         node --test "apps/videos/scripts/features/*.test.mjs"
         (cd apps/dashboard && node --import ./test-resolve.mjs --test "src/**/*.test.ts")
         (cd apps/dashboard/pipeline && python3 -m unittest test_attention test_lead_metrics)
-        node --test crates/app/src/translate/pageTranslator.test.mjs infra/vault/test/*.test.mjs
-        node --test plugins/cloud-vault/test/*.test.ts plugins/opencode-sidechat/test/*.test.ts plugins/zen-tiling-shell/test/*.test.ts
-        python3 -m unittest discover -s plugins/cli/bench/harness
+        pnpm -r --if-present run typecheck
+        pnpm -r --if-present run test
+        '
+        launch engine-patches bash -ec '
+        python3 -m unittest engine/scripts/tests/test_patch_lifecycle_check.py
+        python3 -IB engine/scripts/patch-lifecycle-check.py
+        python3 -IB engine/patches/build/tests/test_patch_docs.py
+        '
+        launch build-scripts bash -ec '
         python3 scripts/build/linux/linux_formats_test.py
         python3 scripts/ci/metal-inputs.test.py
         python3 scripts/ci/mobile-lock-hash.test.py
-        python3 scripts/ci/plan.test.py
-        python3 scripts/ci/test-runner.test.py
         python3 scripts/mobile/phonon/phonon-notices.test.py
         python3 crates/import-core/tests/test_check_exports.py
         c++ -std=c++20 -Wall -Werror engine/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/prerender-posts"
         "$RUNNER_TEMP/prerender-posts"
-        pnpm -r --if-present run typecheck
-        pnpm -r --if-present run test
+        '
+        for pid in "${pids[@]}"; do
+          wait "$pid" || true
+        done
+        failed=0
+        printf '| Check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+        for name in "${names[@]}"; do
+          if [ ! -f "$lanes/$name.status" ]; then
+            echo "::group::FAIL $name reported no status"
+            cat "$lanes/$name.log" || true
+            echo "::endgroup::"
+            echo "| $name | - | missing |" >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+            continue
+          fi
+          read -r rc _ elapsed <"$lanes/$name.status"
+          echo "| $name | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -eq 0 ]; then
+            echo "ok    ${elapsed}s  $name"
+          else
+            echo "::group::FAIL $name (exit $rc, ${elapsed}s)"
+            cat "$lanes/$name.log"
+            echo "::endgroup::"
+            failed=1
+          fi
+        done
+        echo >> "$GITHUB_STEP_SUMMARY"
+        exit "$failed"
     - shell: bash
       name: Root script tests
       if: inputs.root == 'true'

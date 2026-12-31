@@ -1,0 +1,39 @@
+On Linux, Skia's fontconfig manager aborts when FontDataService calls countFamilies,
+getFamilyName or matchFamilyStyleCharacter. Reply with an empty family list or no
+matching typeface so either request can complete without crashing the browser.
+
+--- a/components/services/font_data/font_data_service_impl.cc
++++ b/components/services/font_data/font_data_service_impl.cc
+@@ -331,2 +331,6 @@
+                                 FontDataServiceIPC::kMatchFamilyNameCharacter);
++
++#if BUILDFLAG(IS_LINUX)
++  std::move(callback).Run(nullptr);
++#else
+
+@@ -350,6 +354,7 @@
+
+   std::move(callback).Run(
+       CreateMatchFamilyNameResult(typeface, family_name, sk_font_style));
++#endif
+ }
+
+ void FontDataServiceImpl::GetAllFamilyNames(
+@@ -359,6 +364,9 @@
+   base::UmaHistogramEnumeration("Chrome.FontDataService.InvokedIPC",
+                                 FontDataServiceIPC::kGetAllFamilyNames);
+
++#if BUILDFLAG(IS_LINUX)
++  std::move(callback).Run(std::vector<std::string>());
++#else
+   int family_count = font_manager_->countFamilies();
+   std::vector<std::string> result;
+   result.reserve(family_count);
+@@ -370,6 +378,7 @@
+   }
+
+   std::move(callback).Run(std::move(result));
++#endif
+ }
+
+ void FontDataServiceImpl::LegacyMakeTypeface(

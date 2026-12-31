@@ -4,9 +4,9 @@
 commands on a small CDP client of its own (`ts/src/browse/cdp/link.ts` and `browser.ts`, over Bun's WebSocket). The other commands run Ardia's own commands, stream its events,
 run hooks and userscripts, edit its config and read its browsing data.
 
-It lives here, in ardia-browser/plugins (`plugins/cli`), with its own version (`plugin.json`, which `ardia --version`
+It lives here, in ardia-browser/ardia (`plugins/cli`), with its own version (`plugin.json`, which `ardia --version`
 reports), tests, CI and releases (`cli-v<version>`, below). Ardia ships it as the **Command Line** plugin: each Ardia
-release bundles the version pinned in ardia's `apps/browser/official-plugins.json`, signs it with the app, and offers it
+release bundles the version pinned in `spec/data/official-plugins.json`, signs it with the app, and offers it
 in Settings › Plugins and onboarding as a one-click install; once installed it stays, and Ardia keeps `~/.local/bin/ardia`
 linked to its copy (ardia's `docs/plugins.md` › programs). An `ardia` installed the old way is adopted on update. Linux,
 which has no plugins yet, bundles the pinned linux-x64 tarball and installs it with `install.sh` (below). The app and
@@ -755,7 +755,12 @@ no error count the picks. `close` and `tab close` close only tabs this session o
 uses (reserved through the tab registry; the answer says which stayed open); the guard refuses `Browser.close` on every
 socket. `tab list --profile <name or id>` keeps one profile's tabs; the name is looked up
 as for `tab new --profile`, and `openOrAttachTab`, `listTabs({ profile })` and MCP's `browser_repl` use it, because a row's
-`profile` is an id. `tab list` shows the user's tabs too (minus prewarmed `about:blank` pages, read/script tabs and tabs another
+`profile` is an id. A `browser_repl` call that names a profile or container switches to it before its code runs, and
+`ardia mcp` remembers it only when the switch succeeds. A failed switch leaves the profile, container, tab and
+variables intact. If the code fails after a successful switch, the new selection stays in effect. Each
+`browser_repl` call waits for earlier ones to finish, including any pending reset. `browser_act` also waits,
+except for `close` and commands the daemon can run alongside a script, such as `console` and `errors` without
+`--clear` and listening `cdp` calls. `tab list` shows the user's tabs too (minus prewarmed `about:blank` pages, read/script tabs and tabs another
 session is closing), with the `tab-…` id `ardia windows` prints when the app reports the tab's target, and which
 session opened or uses each. `tab clone [--tab t] [--foreground] [--fresh]` forks the user's tab (the focused window's
 active tab, or `--tab`) into a background copy through the control socket's `tabs.clone`: the copy keeps the same
@@ -767,7 +772,8 @@ or a source still loading its first page) gets as long as `open` gives a page, 2
 says otherwise, while Ardia lists it without one; any other gets 3 s. That limit includes the time Ardia takes to answer,
 plus at most 1 s for a last look at a page that shows something but keeps loading, and an unanswered look-up doesn't end the wait for a copy last seen loading. If Ardia ends the session's connection to the
 copy meanwhile, the session attaches again. The answer names the address the copy ended on, with `redirected` and
-`requestedUrl` as `open` does. When its page doesn't come, or the clone is
+`requestedUrl` as `open` does. After a redirect, `title` is empty unless the browser reported a title for that exact
+address. When its page doesn't come, or the clone is
 interrupted, Ardia is asked to close the copy; the answer, or the next command's after an interruption, says if it stays. `tab <id>` takes `tN`, a label, a target id or that `tab-…` id (an unloaded tab is
 `tab_asleep`). When a tab's page is replaced, the session follows it only where the app's `targetId` says it went,
 keeping whether it borrowed or opened the tab; otherwise it's `tab_gone` and the agent re-picks. `alert` and `beforeunload`
@@ -2042,7 +2048,8 @@ no longer need it. The URL stops working when the stream stops.
   sessions on at least 2 different days (so one caller can't promote them in a burst of session names), or when the
   user runs `ardia notes approve <site>` at a terminal and answers the prompt (stdin must be a terminal; otherwise
   `code: "needs_user"`). The prompt shows the whole note with terminal control sequences, other control characters
-  and bidirectional overrides removed. Notes holding marker or template-token text never promote themselves, and a
+  and bidirectional overrides removed. If the text changed or disappeared during the prompt, approval leaves the
+  current state alone and returns `approved: false`. Notes holding marker or template-token text never promote themselves, and a
   changed file goes back to quarantine. The state is `Notes/.<site>.state.json`, written before the note itself under
   the folder's lock, and showing a note reads and promotes it under the same lock. `notes get` prints note text as
   page content. On a tab (any `notes` with `--tab` goes to the daemon), the site is the main frame's security origin
@@ -2448,7 +2455,7 @@ Ardia).
    they disagree (`manifest.json` entries, the `js/` files and their bytes), and otherwise publishes
    `Scripts/generation = extension/generation` when the extension is ahead, rebuilds when it is behind, and
    publishes the next generation when there are no records and no `extension/` but `status.json` still reports the
-   current generation as loaded. Uninstalling the last script writes `Scripts/generation` before it removes
+   current or a newer generation as loaded or disabled in any profile. Uninstalling the last script writes `Scripts/generation` before it removes
    `extension/`, so a crash between them looks like an old extension, not a finished uninstall. `list --json` puts
    any repair in its `repaired` key, never ahead of the JSON. `scripts test` never writes to any `Scripts/` folder,
    and nothing creates `Scripts/` under a data dir that wasn't named or live. `extension/generation` holds the same number. A bumped generation with
@@ -3081,7 +3088,7 @@ own environment minus every `ARDIA_*` variable, plus `ARDIA_CLI_HOME`, `ARDIA_CL
 
 `install.sh [--version V] [--sha256 DIGEST] [--uninstall]` (run with `/bin/sh`; `--help`):
 
-- Downloads `https://github.com/ardia-browser/plugins/releases/download/cli-v<V>/ardia-cli-<V>-macos-arm64.tar.gz` on macOS
+- Downloads `https://github.com/ardia-browser/ardia/releases/download/cli-v<V>/ardia-cli-<V>-macos-arm64.tar.gz` on macOS
   and `…/ardia-cli-<V>-linux-x64.tar.gz` on Linux (https only) into a private temp dir; it runs on Apple silicon and
   x86_64 Linux and stops with an error anywhere else. Without `--version` it
   takes the latest release that has the asset. `--sha256` is the only
@@ -3157,16 +3164,17 @@ its interpreter, `SharedArrayBuffer` is undefined (the code never uses it or `At
 ID as `bin/ardia`, or library validation refuses it. The macOS tarball for hand installs stays unsigned, as it always
 was (`install.sh` clears its quarantine).
 
-**Releasing** (`.github/workflows/cli-release.yml`): bump `version` in `plugin.json`, merge, and push the tag
+**Releasing** (`.github/workflows/release-plugins.yml`): bump `version` in `plugin.json`, merge, and push the tag
 `cli-v<version>` (the workflow refuses a tag that isn't `plugin.json`'s version). It builds with Bun on macOS (arm64)
 and Linux (x86_64), checks each build says its version, carries the addon and esbuild, has no `python/` and no links,
 and publishes the GitHub release `cli-v<version>` with `cli-plugin-<version>-<platform>.tar.gz`,
-`ardia-cli-<version>-<platform>.tar.gz`, `install.sh` and a `.sha256` for each. Every pull request runs the same build
-as a dry run, and `workflow_dispatch` runs it with `dry_run` (default on). It needs no secrets beyond the workflow's own
-token.
+`ardia-cli-<version>-<platform>.tar.gz`, `install.sh` and a `.sha256` for each. `install.sh` is `plugins/cli/install.sh` with its `repo=` set to the
+repo that publishes it. CI builds and tests the command on every pull request that touches it or the control socket, and
+`workflow_dispatch` runs the release with `dry_run` (default on).
 
-Then in ardia: `scripts/release/official-plugins.py pin cli <version>` writes the release's SHA-256s into
-`apps/browser/official-plugins.json`, and the next Ardia release bundles it.
+Then `scripts/release/official-plugins.py pin --write-installer packaging/cli/install.sh cli <version>` writes the
+release's SHA-256s into `spec/data/official-plugins.json` and its installer into `packaging/cli/install.sh`, and the next
+Ardia release bundles both.
 
 ## Test
 

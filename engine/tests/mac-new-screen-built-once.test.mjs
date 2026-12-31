@@ -124,7 +124,7 @@ struct World {
     switch (event) {
       case kNewObjects: Replace(first, first->monitor, first->area); Replace(second, second->monitor, second->area); Replace(unlisted, unlisted->monitor, unlisted->area); break;
       case kOtherMonitor: Replace(second, ++monitors, second->area); break;
-      case kReusedNumber: Replace(unlisted, unlisted->monitor, unlisted->area + 1); break;
+      case kReusedNumber: unlisted = Make(unlisted->monitor, unlisted->area + 1); break;
       case kNotice: Notice(); break;
       case kChangeAndNotice: first->area++; second->area++; unlisted->area++; Notice(); break;
       case kAskFirst: Ask(first); break;

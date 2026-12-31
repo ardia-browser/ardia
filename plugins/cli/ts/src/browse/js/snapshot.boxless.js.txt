@@ -12,7 +12,7 @@
       if (wrapping) labels.push(wrapping);
       if (labels.some(shown)) return true;
     }
-    return !!visibleContent(el, true, roleOf);
+    return !!visibleContent(el, roleOf);
   };
   const PRESSABLE = /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem)$/;
   const typed = (el) => (el.isContentEditable && !/^(A|BUTTON|SUMMARY)$/.test(el.tagName) && !PRESSABLE.test(roleOf(el))) || /^(TEXTAREA|SELECT)$/.test(el.tagName)

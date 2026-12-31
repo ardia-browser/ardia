@@ -414,6 +414,35 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
     expect(snapshot.out).not.toContain('button "Frame button" [ref=');
   });
 
+  test("boxless option cards exclude opaque shadow children", () => {
+    expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+    expect(browse("eval", `(() => {
+      const root = document.querySelector("main").attachShadow({ mode: "open" });
+      root.innerHTML = '<a href="/one" aria-label="Opaque" style="display:contents"><x-panel style="display:block"></x-panel></a>';
+      root.querySelector("x-panel").attachShadow({ mode: "closed" }).innerHTML = "<p>Contents</p>";
+    })()`).status).toBe(0);
+    const snapshot = browse("snapshot", "-i");
+    expect(snapshot.status, snapshot.err).toBe(0);
+    expect(snapshot.out).not.toContain('link "Opaque" [ref=');
+  });
+
+  for (const display of ["contents", "block"]) {
+    test(`boxless option cards reject a control covering ${display} content`, () => {
+      expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+      expect(browse("eval", `(() => {
+        document.querySelector("main").innerHTML = '<div role="link" tabindex="0" style="display:contents" aria-label="Card"><p style="display:${display}">Option 1</p><button style="position:absolute;inset:0"><span>Other</span></button></div>';
+        document.querySelector("button").onclick = () => document.title = "Other";
+      })()`).status).toBe(0);
+      const snapshot = browse("snapshot", "-i").out;
+      const ref = /link "Card" \[ref=(e\d+)\]/u.exec(snapshot)?.[1];
+      expect(ref, snapshot).toBeDefined();
+      const click = browse("click", `@${ref}`, "--no-changes", "--no-humanize");
+      expect(click.status, click.err).toBe(1);
+      expect(click.err).toContain("covered");
+      expect(browse("get", "title").out.trim()).toBe("Cards");
+    });
+  }
+
   const heading = '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>';
   for (const [name, body, shadow = ""] of [
     ["heading", heading],
@@ -424,6 +453,7 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
     ["large wrapper", `<a href="/one" style="display:contents"><section><h2>Option 1</h2>${"<span></span>".repeat(401)}</section></a>`],
     ["unassociated label", '<a href="/one" style="display:contents"><label style="display:block">Option 1</label></a>'],
     ["fallback role", '<a href="/one" style="display:contents"><h2 role="heading button">Option 1</h2></a>'],
+    ["hidden control", '<div role="link" tabindex="0" style="display:contents"><section>Option 1<button hidden>More</button></section></div>'],
     ["labelled heading", '<a href="/one" aria-label="Option 1" style="display:contents"><h2 aria-hidden="true" style="display:contents">Option 1</h2></a>'],
     ["paragraph", '<a href="/one" style="display:contents"><p style="display:contents">Option 1</p></a>'],
     ["button", '<button style="display:contents"><h2 style="display:contents">Option 1</h2></button>'],
@@ -440,6 +470,7 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
         if (${Boolean(shadow)}) document.querySelector("#card").attachShadow({mode:"open"}).innerHTML = ${JSON.stringify(shadow)};
         const root = document.querySelector("#card")?.shadowRoot;
         const target = root?.querySelector("a") || main.querySelector("a,button,[role=link]");
+        target.addEventListener("mousemove", () => document.title = "Hovered");
         target.addEventListener("click", event => { event.preventDefault(); document.title = "Picked"; });
       })()`).status).toBe(0);
       const interactive = browse("snapshot", "-i").out;
@@ -447,6 +478,11 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
       const match = /(?:link|button) "Option 1" \[ref=(e\d+)\]/u.exec(interactive);
       expect(match, interactive).not.toBeNull();
       expect(plain).toContain(match![0]);
+      if (name === "shadow" || name === "slot") {
+        const hovered = browse("hover", `@${match![1]}`, "--no-humanize");
+        expect(hovered.status, hovered.err).toBe(0);
+        expect(browse("get", "title").out.trim()).toBe("Hovered");
+      }
       const clicked = browse("click", `@${match![1]}`, "--no-changes", name === "humanized heading" ? "--humanize" : "--no-humanize");
       expect(clicked.status, clicked.err).toBe(0);
       expect(browse("get", "title").out.trim()).toBe("Picked");

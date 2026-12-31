@@ -1,14 +1,9 @@
-(el, withText, roleOf) => {
-  if (!withText) {
-    const box = el.getBoundingClientRect();
-    if (box.width >= 2 && box.height >= 2) return null;
-  }
+(el, roleOf) => {
+  const opaque = (node) => !node.shadowRoot && (node.tagName?.includes("-") || node.hasAttribute?.("is"));
+  if (opaque(el)) return null;
   let remaining = 400;
-  const renderedText = (node) => {
-    const style = getComputedStyle(node);
-    return style.display === "contents" && style.visibility === "visible" && Number(style.opacity) !== 0;
-  };
-  const independent = (node) => /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL|BUTTON|SELECT|TEXTAREA|SUMMARY)$/i.test(node.tagName)
+  const renderedText = (style) => style.display === "contents" && style.visibility === "visible" && Number(style.opacity) !== 0;
+  const independent = (node) => opaque(node) || /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL|BUTTON|SELECT|TEXTAREA|SUMMARY)$/i.test(node.tagName)
     || (node.tagName === "LABEL" && node.control !== null)
     || node.matches?.('a[href],area[href],input:not([type="hidden"]),audio[controls],video[controls]') || node.isContentEditable
     || /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem|textbox|searchbox|combobox|spinbutton|slider|listbox)$/.test(roleOf(node));
@@ -20,11 +15,13 @@
     for (const node of children) {
       if (node.nodeType === 1) {
         if (--remaining < 0) return { content, blocked: true };
+        const style = getComputedStyle(node);
+        if (style.display === "none" || (style.display !== "contents" && node.checkVisibility?.({ checkVisibilityCSS: true }) === false)) continue;
         if (independent(node)) {
           blocked = true;
           continue;
         }
-        const inner = visit(node, text && renderedText(node));
+        const inner = visit(node, text && renderedText(style));
         blocked ||= inner.blocked;
         if (content) continue;
         if (!inner.blocked) {
@@ -46,7 +43,7 @@
     }
     return { content, blocked };
   };
-  let text = withText && renderedText(el);
+  let text = renderedText(getComputedStyle(el));
   if (text) {
     const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
     for (let p = parent(el); p; p = parent(p)) {
@@ -56,5 +53,6 @@
       }
     }
   }
-  return visit(el, text).content;
+  const content = visit(el, text).content;
+  return content && { content, independent };
 }

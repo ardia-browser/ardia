@@ -1631,11 +1631,14 @@
     {
       "id": "cli-browse:boxless-card-content",
       "source": "frame",
-      "guard": "Snapshot refs and pointer targeting share a lookup bounded to 400 descendant elements. It follows open shadow roots and assigned slots, excludes frame owners and independent controls, and rejects enclosing boxes that contain those targets.",
+      "guard": "Snapshot refs and pointer targeting inspect up to 400 descendant elements through open shadow roots and slots. They skip non-rendered subtrees and exclude frame owners, independent controls and opaque custom hosts. The pointer checks the hit and its composed ancestors before using a descendant box or text rectangle.",
       "checks": [
         "plugins/cli/ts/src/browse/js/actions.visible-content.js.txt#const independent",
         "plugins/cli/ts/src/browse/snapshot/collect.ts#ACTIONS_VISIBLE_CONTENT",
         "plugins/cli/ts/src/browse/act/pointer.ts#ACTIONS_VISIBLE_CONTENT",
+        "plugins/cli/ts/src/browse/act/pointer.ts#fallback.independent(node)",
+        "plugins/cli/ts/tests/m3/snapshot-shaping-live.test.ts#reject a control covering",
+        "plugins/cli/ts/tests/m3/snapshot-shaping-live.test.ts#exclude opaque shadow children",
         "plugins/cli/ts/tests/m3/snapshot-shaping-live.test.ts#cannot use embedded frames"
       ],
       "detected": false

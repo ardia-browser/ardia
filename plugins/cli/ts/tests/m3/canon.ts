@@ -83,8 +83,8 @@ export function redactedText(text: string): string {
 export type ReplaySide = "recorded" | "live";
 
 const LIVE_CARD_PROBES = new Map([
-  ["7f6b6dad90bf7da8", "snapshot.boxless"],
-  ["257f7a539347da38", "prepareAction"],
+  ["42638d9474780552", "snapshot.boxless"],
+  ["c94ce36246037fe7", "prepareAction"],
 ]);
 const RECORDED_CARD_PROBES = new Map([
   ...LIVE_CARD_PROBES,

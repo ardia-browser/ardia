@@ -12,12 +12,12 @@ function wrapper(children: unknown[]) {
 
 function probe(rects: unknown[] = [box]) {
   const document = {
-    createTreeWalker: () => ({ nextNode: () => null }),
     createRange: () => ({ selectNodeContents() {}, getClientRects: () => rects }),
   };
-  return new Function("document", "NodeFilter", "getComputedStyle", `return (${VISIBLE_CONTENT})`)(document, { SHOW_ELEMENT: 1 }, (node: object) => ({
+  const find = new Function("document", "getComputedStyle", `return (${VISIBLE_CONTENT})`)(document, (node: object) => ({
     display: "contents", visibility: "visible", opacity: "1", ...node,
   }));
+  return (node: object) => find(node)?.content ?? null;
 }
 
 test("a boxless card reaches content through shadow roots and assigned slots", () => {
@@ -33,18 +33,34 @@ test("the traversal limit preserves a checked child but never an unchecked wrapp
   const heading = { ...wrapper([]), getBoundingClientRect: () => box };
   const filler = Array.from({ length: 400 }, () => wrapper([]));
   const card = (children: unknown[]) => wrapper([{ ...wrapper(children), getBoundingClientRect: () => box }]);
-  for (const withText of [false, true]) {
-    expect(content(card([heading, ...filler]), withText)).toBe(heading);
-    expect(content(card([...filler, heading]), withText)).toBeNull();
-  }
+  expect(content(card([heading, ...filler]))).toBe(heading);
+  expect(content(card([...filler, heading]))).toBeNull();
 });
 
 test("a label stands in for a link only without an associated control", () => {
   const content = probe();
   const label = { ...wrapper([]), tagName: "LABEL", control: null, getBoundingClientRect: () => box };
-  for (const withText of [false, true]) {
-    expect(content(wrapper([label]), withText)).toBe(label);
-    expect(content(wrapper([{ ...label, control: {} }]), withText)).toBeNull();
+  expect(content(wrapper([label]))).toBe(label);
+  expect(content(wrapper([{ ...label, control: {} }]))).toBeNull();
+});
+
+test("non-rendered subtrees do not block a visible card wrapper", () => {
+  const content = probe();
+  const button = { ...wrapper([]), tagName: "BUTTON", display: "block" };
+  for (const node of [button, wrapper([button])]) {
+    const section = { ...wrapper([{ ...node, display: "none" }]), getBoundingClientRect: () => box };
+    expect(content(wrapper([section]))).toBe(section);
+    expect(content(wrapper([{ ...section, childNodes: [node] }]))).toBeNull();
+  }
+});
+
+test("only open custom hosts can supply a card's visible content", () => {
+  const content = probe();
+  for (const host of [{ tagName: "X-PANEL" }, { tagName: "DIV", hasAttribute: (name: string) => name === "is" }]) {
+    const child = { ...wrapper([]), ...host, shadowRoot: null, getBoundingClientRect: () => box };
+    expect(content(wrapper([child]))).toBeNull();
+    const open = { ...child, shadowRoot: { childNodes: [] } };
+    expect(content(wrapper([open]))).toBe(open);
   }
 });
 
@@ -52,7 +68,7 @@ test("only the first recognized role decides whether a card child is independent
   const content = probe();
   for (const [role, independent] of [["heading button", false], ["unknown HEADING link", false], ["button heading", true], ["unknown LINK heading", true]] as const) {
     const child = { ...wrapper([]), getAttribute: () => role, getBoundingClientRect: () => box };
-    for (const withText of [false, true]) expect(content(wrapper([child]), withText)).toBe(independent ? null : child);
+    expect(content(wrapper([child]))).toBe(independent ? null : child);
   }
 });
 
@@ -67,10 +83,9 @@ test("a card with only display:contents descendants needs rendered, nonblank tex
         const card = wrapper([{ ...wrapper([text]), ...style }]);
         const visible = style.display === "contents" && style.visibility === "visible" && style.opacity === "1" && data.trim() && rects[0] === box;
         const content = probe(rects);
-        expect(content(card, true)).toBe(visible ? box : null);
-        expect(content(card)).toBeNull();
-        expect(content({ ...card, display: "block" }, true)).toBeNull();
-        expect(content(wrapper([text]), true)).toBeNull();
+        expect(content(card)).toBe(visible ? box : null);
+        expect(content({ ...card, display: "block" })).toBeNull();
+        expect(content(wrapper([text]))).toBeNull();
       }
     }
   }
@@ -83,8 +98,8 @@ test("text geometry respects opacity across composed ancestors", () => {
     const host = { opacity };
     const slot = { parentNode: { host } };
     const expected = opacity === "0" ? null : box;
-    expect(content({ ...card, parentElement: host }, true)).toBe(expected);
-    expect(content({ ...card, assignedSlot: slot }, true)).toBe(expected);
+    expect(content({ ...card, parentElement: host })).toBe(expected);
+    expect(content({ ...card, assignedSlot: slot })).toBe(expected);
   }
 });
 
@@ -92,7 +107,7 @@ test("a text-only card can gain a layout box while settling", async () => {
   class CardRenderer extends FakeRenderer {
     override async call(fn: string, args: unknown[] = []): Promise<unknown> {
       if (fn === PREPARE_ACTION && args[3]) {
-        return { connected: true, width: 1000, height: 800, box: true, moved: true, textBox: [20, 20, 50, 40], top: [35, 30] };
+        return { connected: true, width: 1000, height: 800, box: true, moved: true, contentBox: [20, 20, 50, 40], top: [35, 30] };
       }
       return super.call(fn, args);
     }
@@ -103,23 +118,59 @@ test("a text-only card can gain a layout box while settling", async () => {
   expect(renderer.sent.some(([method]) => method === "DOM.getContentQuads")).toBe(true);
 });
 
+test("shared targeting checks the actual hit for both text and boxed shadow content", () => {
+  class Rect {
+    left = 10;
+    top = 20;
+    width = 80;
+    height = 20;
+    right = 90;
+    bottom = 40;
+  }
+  const rect = new Rect();
+  const win = { get top() { return this; } };
+  const style = () => ({ display: "contents", visibility: "visible", opacity: "1" });
+  const api = { hitTest: () => null, describe: (node: { tagName: string }) => node.tagName };
+  const prepare = new Function("window", "document", "DOMRect", "getComputedStyle", "ardiaBrowse", "innerWidth", "innerHeight", `return (${PREPARE_ACTION})`);
+  for (const boxed of [true, false]) {
+    const card = {
+      ...wrapper([]), isConnected: true, matches: () => false, getAttribute: () => null, getClientRects: () => [],
+      shadowRoot: { childNodes: [] as object[], elementFromPoint: (): object => hit },
+    };
+    const child = {
+      ...wrapper([{ nodeType: 3, data: "Card" }]), parentNode: { host: card },
+      getBoundingClientRect: () => boxed ? rect : empty, getClientRects: () => [rect],
+    };
+    card.shadowRoot.childNodes.push(child);
+    let hit: object = child;
+    const document = {
+      elementFromPoint: () => card, getAnimations: () => [],
+      createRange: () => ({ selectNodeContents() {}, getClientRects: () => [rect] }),
+    };
+    const aim = prepare(win, document, Rect, style, api, 800, 600);
+    expect(aim(card, 0.5, 0.5, false, false)).toMatchObject({ top: [50, 30], contentElement: boxed });
+    for (const tagName of ["IFRAME", "FRAME", "OBJECT", "EMBED", "BUTTON", "X-PANEL"]) {
+      hit = { parentElement: { tagName, parentNode: { host: card } } };
+      expect(aim(card, 0.5, 0.5, false, false).blocked).toBe(tagName);
+    }
+  }
+});
+
 test("embedded frames and independent controls cannot stand in for a card", () => {
   const content = probe();
   const heading = { ...wrapper([]), tagName: "H2", getBoundingClientRect: () => box };
-  expect(content(wrapper([{ ...heading, getAttribute: () => "button" }]), true)).toBeNull();
-  expect(content(wrapper([{ ...heading, getAttribute: () => "heading" }]), true)?.tagName).toBe("H2");
+  expect(content(wrapper([{ ...heading, getAttribute: () => "button" }]))).toBeNull();
+  expect(content(wrapper([{ ...heading, getAttribute: () => "heading" }]))?.tagName).toBe("H2");
   for (const tagName of ["IFRAME", "FRAME", "OBJECT", "EMBED", "FENCEDFRAME", "PORTAL", "BUTTON", "SELECT"]) {
     const child = { ...wrapper([heading]), tagName, getBoundingClientRect: () => box };
     const slot = { ...wrapper([]), tagName: "SLOT", assignedNodes: () => [child] };
-    for (const withText of [false, true]) {
-      for (const tagName of ["A", "BUTTON"]) {
-        const card = { ...wrapper([child]), tagName };
-        expect(content(card, withText)).toBeNull();
-        expect(content({ ...card, shadowRoot: { childNodes: [child] } }, withText)).toBeNull();
-        expect(content({ ...card, shadowRoot: { childNodes: [slot] } }, withText)).toBeNull();
-        expect(content(wrapper([{ ...heading, childNodes: [child] }]), withText)).toBeNull();
-        expect(content(wrapper([child, heading]), withText)).toBe(heading);
-      }
+    for (const tagName of ["A", "BUTTON"]) {
+      const card = { ...wrapper([child]), tagName };
+      expect(content(card)).toBeNull();
+      expect(content({ ...card, shadowRoot: { childNodes: [child] } })).toBeNull();
+      expect(content({ ...card, shadowRoot: { childNodes: [slot] } })).toBeNull();
+      expect(content(wrapper([{ ...heading, childNodes: [child] }]))).toBeNull();
+      expect(content(wrapper([child, heading]))).toBe(heading);
     }
   }
 });

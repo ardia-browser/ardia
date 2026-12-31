@@ -27,7 +27,7 @@ function put(file, content) {
   writeFileSync(file, content, { mode: 0o755 });
 }
 
-function build({ platform = "windows-x64", target = platform, ardia = MACHINES[platform], esbuild = MACHINES[platform], answer = "2", leaves = false, standalone = `ardia-cli-${VERSION}`, json = manifest, change = () => {}, after = () => {} } = {}) {
+function build({ platform = "windows-x64", target = platform, ardia = MACHINES[platform], esbuild = MACHINES[platform], answer = "2", leaves = false, standalone = `ardia-cli-${VERSION}`, json = manifest, extra = [], change = () => {}, after = () => {} } = {}) {
   const work = testFolder("cli-check-build-");
   const out = join(work, "out");
   const cli = join(out, "cli");
@@ -46,7 +46,7 @@ esac`));
   change({ stage, standalone: join(stage, standalone), plugin: join(stage, "cli") });
   for (const [name, top] of [["cli-plugin", "cli"], ["ardia-cli", standalone]]) {
     const file = `${name}-${VERSION}-${platform}.tar.gz`;
-    const packed = spawnSync("tar", ["-czf", join(out, file), "-C", stage, top], { encoding: "utf8", env: { ...process.env, COPYFILE_DISABLE: "1" } });
+    const packed = spawnSync("tar", ["-czf", join(out, file), "-C", stage, top, ...(top === "cli" ? [] : extra)], { encoding: "utf8", env: { ...process.env, COPYFILE_DISABLE: "1" } });
     assert.equal(packed.status, 0, packed.stderr);
     writeFileSync(join(out, `${file}.sha256`), `${createHash("sha256").update(readFileSync(join(out, file))).digest("hex")}  ${file}\n`);
   }
@@ -78,6 +78,7 @@ const refused = {
   "a link in the standalone command": [{ change: ({ standalone }) => symlinkSync("ardia.exe", join(standalone, "bin/link")) }, /ardia-cli-7\.7\.7-windows-x64\.tar\.gz has 1 links/],
   "a standalone command without esbuild": [{ change: ({ standalone }) => rmSync(join(standalone, "libexec/esbuild.exe")) }, /has no ardia-cli-7\.7\.7\/libexec\/esbuild\.exe/],
   "a standalone command under another folder": [{ standalone: "ardia-cli-7.7.6" }, /has files outside ardia-cli-7\.7\.7\//],
+  "a second folder that differs only where the version has dots": [{ extra: ["ardia-cli-7x7x7"], change: ({ stage }) => put(join(stage, "ardia-cli-7x7x7/stray"), "stray") }, /ardia-cli-7\.7\.7-windows-x64\.tar\.gz has files outside ardia-cli-7\.7\.7\//],
   "another ardia.exe in the tarball": [{ change: ({ plugin }) => put(join(plugin, "bin/ardia.exe"), "other") }, /packs another bin\/ardia\.exe/],
   "a missing standalone tarball": [{ after: (out) => rmSync(join(out, `ardia-cli-${VERSION}-windows-x64.tar.gz`)) }, /ardia-cli-7\.7\.7-windows-x64\.tar\.gz is missing/],
   "a missing checksum": [{ after: (out) => rmSync(join(out, `cli-plugin-${VERSION}-windows-x64.tar.gz.sha256`)) }, /cli-plugin-7\.7\.7-windows-x64\.tar\.gz\.sha256 is missing/],

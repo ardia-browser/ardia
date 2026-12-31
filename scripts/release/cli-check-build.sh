@@ -38,11 +38,12 @@ check_machine() {
 }
 
 check_windows_tarball() {
-  local archive=$1 top=$2 names links file
+  local archive=$1 top=$2 names links file outside
   names=$(tar -tzf "$archive")
   links=$(tar -tvzf "$archive" | grep -c '^[lh]' || true)
   [ "$links" = 0 ] || die "${archive##*/} has $links links"
-  ! grep -Evq "^$top(/|\$)" <<<"$names" || die "${archive##*/} has files outside $top/"
+  outside=$(awk -v top="$top" '$0 != top && index($0, top "/") != 1' <<<"$names")
+  [ -z "$outside" ] || die "${archive##*/} has files outside $top/"
   ! grep -Eq '(^|/)\.\.(/|$)' <<<"$names" || die "${archive##*/} has a path with .."
   for file in bin/ardia.exe libexec/esbuild.exe; do
     grep -Fxq "$top/$file" <<<"$names" || die "${archive##*/} has no $top/$file"

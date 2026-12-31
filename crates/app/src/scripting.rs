@@ -496,8 +496,8 @@ fn perform(coordinator: &AppCoordinator, request: ScriptRequest) -> ScriptResult
                 })
                 .map_err(|problem| ScriptError::Failed(problem.to_string()))?;
             coordinator.mark_dirty();
-            let window = outcome
-                .window
+            let window = coordinator
+                .window_opened_by(&outcome)
                 .ok_or_else(|| ScriptError::failed(NO_WINDOW))?;
             let opened = active_tab(&coordinator.store().snapshot(), window.as_str());
             then_run(coordinator, opened.as_ref(), script);

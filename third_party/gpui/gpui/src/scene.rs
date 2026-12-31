@@ -1272,6 +1272,17 @@ impl Scene {
             && self.open_groups.is_empty()
     }
 
+    pub(crate) fn composites_only_slides(&self) -> bool {
+        self.groups.iter().all(|group| group.slide.is_some())
+            && self.liquid_glass_regions.is_empty()
+            && self.visual_effect_regions.is_empty()
+            && self.native_holes.is_empty()
+            && self.lifted_glass_backings.is_empty()
+            && self.adopted_native_views.is_empty()
+            && self.attached_in_order.is_empty()
+            && self.open_groups.is_empty()
+    }
+
     pub(crate) fn effects_active(&self) -> bool {
         !self.open_groups.is_empty()
             || self.paint_transform.is_some()

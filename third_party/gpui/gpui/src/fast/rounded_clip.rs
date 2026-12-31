@@ -253,6 +253,10 @@ pub(crate) struct SceneClips {
 }
 
 impl SceneClips {
+    pub(crate) fn is_active(&self) -> bool {
+        !self.active.is_empty()
+    }
+
     fn begin(&mut self, operation: usize, shape: Shape) -> usize {
         let index = self.scopes.len();
         self.has_forced |= shape.force_with_effects;

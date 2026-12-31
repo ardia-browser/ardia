@@ -277,8 +277,8 @@ impl Scene {
 
     pub(crate) fn try_push_sliding_layer(&mut self, slide: LayerSlide) -> bool {
         let empty = slide.on_screen().is_empty() || slide.page.is_empty();
-        let in_layer = !self.layer_stack.is_empty();
-        if empty || in_layer || self.effects_active() || self.composites_without_effects() {
+        let nested = !self.layer_stack.is_empty() || self.fast_rounded_clip.is_active();
+        if empty || nested || self.effects_active() {
             return false;
         }
         self.push_styled_group(GroupStyle {
@@ -1704,10 +1704,12 @@ mod tests {
     }
 
     #[test]
-    fn a_page_slides_in_a_layer_only_over_native_effects() {
+    fn a_page_slides_in_a_layer_when_it_shows_and_no_group_or_clip_is_open() {
+        use crate::fast::rounded_clip::{ClipOperation, record};
         let mut scene = Scene::default();
+        record(&mut scene, ClipOperation::Begin(rounded(square(0., 90.))));
         assert!(!scene.try_push_sliding_layer(sliding(1, square(0., 40.))));
-        scene.insert_visual_effect(effect(0.));
+        record(&mut scene, ClipOperation::End);
         assert!(!scene.try_push_sliding_layer(sliding(1, square(0., 0.4))));
         let mut blank = sliding(1, square(0., 40.));
         blank.page = square(0., 0.);
@@ -1729,6 +1731,59 @@ mod tests {
         scene.pop_layer();
         assert!(scene.try_push_sliding_layer(sliding(1, square(0., 100.))));
         scene.pop_group();
+    }
+
+    fn rounded(bounds: Bounds<ScaledPixels>) -> crate::fast::rounded_clip::Shape {
+        let radius = size(ScaledPixels(4.), ScaledPixels(4.));
+        crate::fast::rounded_clip::Shape {
+            bounds,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_right: radius,
+                bottom_left: radius,
+            },
+            force_with_effects: false,
+        }
+    }
+
+    #[test]
+    fn a_sliding_page_leaves_rounded_clips_elsewhere_as_they_are_at_rest() {
+        use crate::fast::rounded_clip::{ClipOperation, record};
+        for (fades, compiled) in [(false, true), (true, false)] {
+            let mut scene = Scene::default();
+            record(&mut scene, ClipOperation::Begin(rounded(square(200., 40.))));
+            scene.insert_primitive(opaque(200., 40.));
+            record(&mut scene, ClipOperation::End);
+            assert!(scene.try_push_sliding_layer(sliding(1, square(0., 40.))));
+            if fades {
+                overlapping_group(&mut scene, 0.5);
+            } else {
+                scene.insert_primitive(opaque(10., 5.));
+            }
+            scene.pop_group();
+            scene.finish();
+            assert_eq!(scene.fast_rounded_clip.compiled, compiled, "fades: {fades}");
+            assert_eq!(layered_keys(&scene), [1], "fades: {fades}");
+        }
+    }
+
+    #[test]
+    fn a_cached_page_left_without_effects_around_it_keeps_rounded_clips_working() {
+        use crate::fast::rounded_clip::{ClipOperation, record};
+        let mut cached = Scene::default();
+        cached.insert_visual_effect(effect(0.));
+        let page = cached.len();
+        slide_within(&mut cached, 1, square(0., 40.));
+        cached.finish();
+        let mut scene = Scene::default();
+        record(&mut scene, ClipOperation::Begin(rounded(square(200., 40.))));
+        scene.insert_primitive(opaque(200., 40.));
+        record(&mut scene, ClipOperation::End);
+        scene.replay(page..cached.len(), &cached);
+        scene.finish();
+        assert!(scene.fast_rounded_clip.compiled);
+        assert_eq!(layered_keys(&scene), [1]);
     }
 
     #[test]

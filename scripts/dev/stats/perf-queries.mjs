@@ -43,7 +43,7 @@ export const EVENTS = {
   perf_launch: [same("launch_usable", "LogAttributes['usable_ms']")],
   perf_journeys: [
     ["navigation", "LogAttributes['j4_fcp_p50']", "LogAttributes['j4_fcp_p95']", "LogAttributes['j4_fcp_p95']"],
-    ["tab_switch", "LogAttributes['j3_total_p50']", "LogAttributes['j3_total_p95']", "LogAttributes['j3_total_p95']"],
+    ["tab_switch", "LogAttributes['j3_frame_p50']", "LogAttributes['j3_frame_p95']", "LogAttributes['j3_frame_p95']"],
   ],
 };
 
@@ -77,7 +77,7 @@ GROUP BY AppVersion, Os, cause, waiting ORDER BY freezes DESC LIMIT ${CAUSES} BY
 
 export const newSignalsQuery = (sinceSec, versions) => `SELECT AppVersion, Os, concat(Event, '.', kv.1) AS signal,
   if(countIf(isNotNull(toFloat64OrNull(kv.2))) > 0, uniqExactIf(DistinctId, isNotNull(toFloat64OrNull(kv.2))), uniqExact(DistinctId)),
-  quantileExact(0.5)(toFloat64OrNull(kv.2)), quantileExact(0.95)(toFloat64OrNull(kv.2)), quantileExact(0.99)(toFloat64OrNull(kv.2)), NULL, topK(1)(kv.2)[1]
+  quantileExact(0.5)(toFloat64OrNull(kv.2)), quantileExact(0.95)(toFloat64OrNull(kv.2)), quantileExact(0.99)(toFloat64OrNull(kv.2)), NULL
 FROM telemetry.otel_logs FINAL ARRAY JOIN arrayFilter(x -> NOT match(x.1, '${CONTEXT}') AND x.1 NOT IN (${list(READ)})
   AND (match(Event, '${NEW_SIGNAL}') OR match(x.1, '${NEW_SIGNAL}')), CAST(LogAttributes, 'Array(Tuple(String, String))')) AS kv
 WHERE (startsWith(Event, 'perf_') OR Event = 'app_freeze' OR match(Event, '${NEW_SIGNAL}')) AND ${scope(sinceSec, versions)} GROUP BY 1, 2, 3`;

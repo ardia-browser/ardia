@@ -1,4 +1,5 @@
 import { compareVersions } from "../../apps/site/src/data/versions.ts";
+import { declaredFields, knownCause, knownWait } from "./stats/known-names.mjs";
 import { EVENTS, NEW_SIGNAL_HOURS, causesQuery, metricsQuery, newSignalsQuery, versionsQuery } from "./stats/perf-queries.mjs";
 import { parseSince } from "./stats/since.mjs";
 import { clickhouse } from "./telemetry-env.mjs";
@@ -47,12 +48,10 @@ const newerWithFew = (rows, versions) => rows.map(([version, installs]) => [vers
   .filter(([v, installs]) => nightly(v) && installs >= RELEASED_INSTALLS && installs < MIN_INSTALLS && versions.filter(nightly).every((picked) => compareVersions(v, picked) > 0))
   .sort((a, b) => newestFirst(a[0], b[0])).slice(0, NIGHTLIES);
 
-const FIELD = /^[a-z][a-z0-9_]{0,48}(?:\.[a-z][a-z0-9_]{0,48})?$/;
-const word = (value) => (!value || /^[\w.:+-]{1,40}$/.test(value) ? value : "other");
-const wellFormed = ({ os, metric }) => SYSTEMS.includes(os) && (metric === undefined || FIELD.test(metric));
+const onKnownSystem = ({ os }) => SYSTEMS.includes(os);
 const number = (value) => (value === null || value === undefined ? null : Number(value));
-export const toRow = ([version, os, metric, installs, p50, p95, p99, rate, sample]) =>
-  ({ version, os, metric, installs: Number(installs), p50: number(p50), p95: number(p95), p99: number(p99), rate: number(rate), sample: word(sample) });
+export const toRow = ([version, os, metric, installs, p50, p95, p99, rate]) =>
+  ({ version, os, metric, installs: Number(installs), p50: number(p50), p95: number(p95), p99: number(p99), rate: number(rate) });
 
 function comparisons(rows, versions = [...new Set(rows.map((r) => r.version))]) {
   const at = new Map(rows.map((r) => [`${r.version}|${r.os}|${r.metric}`, r]));
@@ -87,12 +86,12 @@ const SECTIONS = [
   ["Memory and CPU", "p50 / p95 / p99, memory in MB; CPU and wakeups are the main process", [
     ["Total", "total_mb", spread], ["Main process", "browser_mb", spread], ["GPU process", "gpu_mb", spread],
     ["Renderers", "renderers", spread], ["CPU %", "browser_cpu", spread], ["Wakeups/s", "wakeups", spread]]],
-  ["Speed", "p50 / p95 / p99 in ms; navigation and tab switch have no p99 of their own, so theirs is taken over p95s", [
+  ["Speed", "p50 / p95 / p99 in ms; navigation and tab switch have no p99 of their own, so theirs is taken over p95s; tab switch ends at Ardia's own frame, before any page load", [
     ["Launch to usable", "launch_usable", spread], ["Navigation to first paint", "navigation", spread], ["Tab switch", "tab_switch", spread],
     ["session.save", "session_save", spread], ["engine.reply", "engine_reply", spread]]],
 ];
 
-export function formatReport({ since, now, versions, rows, causes, signals, tooFew, problems }) {
+export function formatReport({ since, now, versions, rows, causes, signals, undeclared, tooFew, problems }) {
   const byCell = new Map(rows.map((r) => [`${r.version}|${r.os}|${r.metric}`, r]));
   const cell = (version, os, metric) => byCell.get(`${version}|${os}|${metric}`);
   const out = [`**Ardia performance, ${new Date(since).toISOString().slice(0, 16)} to ${new Date(now).toISOString().slice(0, 16)} UTC** (copies that share usage; – means not sent)`];
@@ -124,15 +123,16 @@ export function formatReport({ since, now, versions, rows, causes, signals, tooF
   out.push("", `**New resource, hang and frame-pacing fields** (last ${NEW_SIGNAL_HOURS} h, found by name)`);
   if (signals.length) {
     const shown = signals.toSorted((a, b) => b.installs - a.installs).slice(0, NEW_SIGNAL_ROWS);
-    out.push("", ...table(["Field", "System", "Version", "Installs", "p50 / p95 / p99, or most common"],
-      shown.map((r) => [r.metric, r.os, r.version, show(r.installs), r.p95 === null ? r.sample : spread(r)])));
+    out.push("", ...table(["Field", "System", "Version", "Installs", "p50 / p95 / p99"],
+      shown.map((r) => [r.metric, r.os, r.version, show(r.installs), r.p95 === null ? "text" : spread(r)])));
     if (signals.length > shown.length) out.push("", `${signals.length - shown.length} more rows in --json`);
-  } else if (!problems.some((p) => p.startsWith("new fields"))) out.push("- None sent yet. They appear here once a version sends them.");
+  } else if (!undeclared && !problems.some((p) => p.startsWith("new fields"))) out.push("- None sent yet. They appear here once a version sends them.");
+  if (undeclared) out.push("", `Fields left out because \`crates/telemetry/schema.toml\` doesn't declare them here: ${undeclared}`);
   if (problems.length) out.push("", `**Couldn't fetch:** ${problems.join("; ")}`);
   return out.join("\n");
 }
 
-export async function perfReport({ since: from, json = false, now = Date.now(), query = clickhouse }) {
+export async function perfReport({ since: from, json = false, now = Date.now(), query = clickhouse, declared = declaredFields() }) {
   const since = from ? parseSince(from, now) : now - DAYS * 864e5;
   const sinceSec = Math.floor(since / 1000);
   const active = await query(versionsQuery(sinceSec));
@@ -152,11 +152,17 @@ export async function perfReport({ since: from, json = false, now = Date.now(), 
     read("new fields", newSignalsQuery(recent, versions)),
     ...Object.keys(EVENTS).map((event) => read(event, metricsQuery(event, sinceSec, versions))),
   ]);
+  const isDeclared = ({ metric }) => {
+    const [event, field, ...rest] = metric.split(".");
+    return !rest.length && Boolean(declared.get(event)?.has(field));
+  };
+  const found = signals.map(toRow).filter(onKnownSystem);
   const data = {
     since, now, versions, problems, tooFew: newerWithFew(active, versions),
-    rows: metrics.flat().map(toRow).filter(wellFormed),
-    signals: signals.map(toRow).filter(wellFormed),
-    causes: causes.map(([version, os, cause, waiting, freezes, share]) => ({ version, os, cause: word(cause), waiting: word(waiting), freezes: Number(freezes), share: Number(share) })).filter(wellFormed),
+    rows: metrics.flat().map(toRow).filter(onKnownSystem),
+    signals: found.filter(isDeclared),
+    undeclared: new Set(found.filter((r) => !isDeclared(r)).map((r) => r.metric)).size,
+    causes: causes.map(([version, os, cause, waiting, freezes, share]) => ({ version, os, cause: knownCause(cause), waiting: knownWait(waiting), freezes: Number(freezes), share: Number(share) })).filter(onKnownSystem),
   };
   return json ? JSON.stringify({ ...data, regressions: regressions([...data.rows, ...data.signals], versions) }) : formatReport(data);
 }

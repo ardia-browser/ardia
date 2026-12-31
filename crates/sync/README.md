@@ -267,3 +267,5 @@ blocks both Sync reads and writes when that feature is enabled.
 
 Samba requires a writable file handle for a flush. On macOS, a volume that refuses a full flush gets a plain `fsync`
 for files but not for folders, so the store still counts that folder flush as weak and keeps older copies (#18836).
+The store in Ardia's data folder reopens its temporary files read-only to flush them, since a umask can leave a new
+file without write access (#18836).

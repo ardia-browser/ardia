@@ -3,7 +3,6 @@
 use state::sync_engine::sync_core::{SyncKeys, new_file_id};
 use std::cell::Cell;
 use std::sync::Arc;
-use sync::store::durable::{RealFs, write_atomic};
 use sync::vault::{PlainFolders, Vault};
 
 thread_local! {
@@ -51,17 +50,4 @@ fn a_record_is_saved_on_a_share_that_refuses_to_flush_a_read_only_handle() {
             assert_eq!(saved.files, [(id, "{}".to_owned())]);
         }
     }
-}
-
-#[test]
-fn a_stored_file_is_saved_on_a_share_that_refuses_to_flush_a_read_only_handle() {
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("state");
-    write_atomic(&RealFs, folder.path(), "state", b"saved").unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), b"saved");
-
-    FAIL_WRITABLE_FLUSHES.set(1);
-    let error = write_atomic(&RealFs, folder.path(), "state", b"replacement").unwrap_err();
-    assert_eq!(error.raw_os_error(), Some(libc::EIO));
-    assert_eq!(std::fs::read(path).unwrap(), b"saved");
 }

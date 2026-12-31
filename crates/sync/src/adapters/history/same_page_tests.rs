@@ -994,6 +994,10 @@ impl Adapter for ReadyLater {
         self.0.extract_uses_base()
     }
 
+    fn extracts_only_from(&self) -> Option<u64> {
+        self.0.extracts_only_from()
+    }
+
     fn edited_at(&self, value: &Value) -> Option<i64> {
         self.0.edited_at(value)
     }

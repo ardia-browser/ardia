@@ -66,20 +66,28 @@ fn entry_value(
 
 fn listed_elsewhere<'a>(
     history: &'a History,
+    previous: Option<&History>,
     url: &str,
     known: &Value,
 ) -> Option<&'a HistoryEntry> {
     let entry = history.get(url).filter(|entry| entry.url != url)?;
     let local = local_value(entry);
     let visits = history_value(Some(known))?.vt;
-    visits
-        .iter()
-        .any(|at| near(&local.vt, *at))
+    if visits.iter().any(|at| near(&local.vt, *at)) {
+        return Some(entry);
+    }
+    let earlier = entry.earlier_visit?;
+    if near(&visits, earlier) {
+        return Some(entry);
+    }
+    let old = previous?.get(url)?;
+    (old.url == url && old.earlier_visit == Some(earlier) && near(&visits, old.last_visit))
         .then_some(entry)
 }
 
-pub(super) fn extract_full(
+fn extract_full(
     history: &History,
+    previous: Option<&History>,
     now: i64,
     cx: &ExtractContext,
 ) -> (Extraction, HashSet<String>) {
@@ -103,7 +111,8 @@ pub(super) fn extract_full(
             ignored.insert(key);
             continue;
         }
-        let Some(entry) = listed_elsewhere(history, record_id(HISTORY, &key), &known) else {
+        let Some(entry) = listed_elsewhere(history, previous, record_id(HISTORY, &key), &known)
+        else {
             continue;
         };
         if cx.base_json(&format!("{HISTORY}{}", entry.url)).is_none() {
@@ -241,7 +250,8 @@ pub(super) fn extract_for_adapter(
             Some((res, anchor.twice_live.clone()))
         })
         .unwrap_or_else(|| {
-            let (extraction, twice_live) = extract_full(&history, now, cx);
+            let previous = prev.as_ref().map(|anchor| anchor.history.as_ref());
+            let (extraction, twice_live) = extract_full(&history, previous, now, cx);
             (extraction, Arc::new(twice_live))
         });
     let mut guard = memory.lock();
@@ -502,7 +512,7 @@ mod tests {
             let t0 = std::time::Instant::now();
             let full_cx = ExtractContext::new(&scope_full, now + i + 1);
             let h = cx.view.state().history_of(&profile).unwrap().clone();
-            let _ = extract_full(&h, now + i + 1, &full_cx);
+            let _ = extract_full(&h, None, now + i + 1, &full_cx);
             full_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
 
             let t1 = std::time::Instant::now();

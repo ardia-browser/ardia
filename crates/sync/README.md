@@ -233,6 +233,8 @@ The history lists `docs`, `docs/` and `docs#part` as one entry, but each address
   stamp is right after the version it replaces (`Extraction::replacing`), so any newer visit to the old address wins. A page that
   a person deleted keeps the time of the sync, and so does an address whose version is older than 15 days. Otherwise its deletion
   would be cleaned up too soon.
+- After 50 new visits, the oldest visit kept separately on the page can still identify a move. If it predates the old sync
+  record, the previous history snapshot must link that same visit to the old address and a visit in that record (#18688).
 - While two addresses of an entry are live, neither is deleted. A leftover record goes away with the page or when it gets too old.
 - An address that was deleted doesn't remove the entry while another one is live. The browser engine keeps its visits, too: when
   the engine reports a deleted address, the app drops the whole entry. Once the last address goes, the engine deletes all of them.

@@ -608,3 +608,79 @@ fn the_deletion_of_an_address_unused_for_long_is_kept_as_long_as_any_other() {
         assert_eq!(hlc_wall(&deletion.h) < at, is_dated_back, "{days} days");
     }
 }
+
+#[test]
+fn a_move_past_the_visit_limit_keeps_the_other_devices_new_visit() {
+    let transport = MemoryTransport::default();
+    let mut devices = DEVICES.map(|name| Device::new(name, Version::Now, vec![docs_at(START)]));
+    let mut now = START;
+    let mut tick = || {
+        now += STEP;
+        now
+    };
+    for device in [0, 1, 0, 1] {
+        devices[device].sync(&transport, tick());
+    }
+    let moved = tick();
+    devices[0].edit(|history| {
+        for i in 0..state::history::MAX_VISIT_TIMES {
+            history.record_visit(PAGES[0], "Docs", None, moved + 10 * i as i64);
+        }
+    });
+    let concurrent = tick();
+    devices[1].edit(|history| history.record_visit(PAGES[1], "Docs", None, concurrent));
+    for i in [1, 0, 1, 0] {
+        let device = &mut devices[i];
+        device.sync(&transport, tick());
+        assert!(
+            device.visits().unwrap().contains(&concurrent),
+            "{}",
+            device.name
+        );
+    }
+}
+
+#[test]
+fn only_moves_keep_a_weak_deletion_across_the_visit_limit() {
+    use state::history::MAX_VISIT_TIMES as LIMIT;
+
+    for old in [1, LIMIT, LIMIT + 1] {
+        for new in [LIMIT - 1, LIMIT, LIMIT + 1, 2 * LIMIT] {
+            for [from, to] in [PAGES, [PAGES[1], PAGES[0]]] {
+                for deletion in ["none", "page", "range", "all"] {
+                    let transport = MemoryTransport::default();
+                    let mut device = Device::new("AAAA", Version::Now, Vec::new());
+                    device.edit(|history| {
+                        for i in 0..old {
+                            history.record_visit(from, "Docs", None, START + 10 * i as i64);
+                        }
+                    });
+                    device.sync(&transport, START + STEP);
+                    if old <= LIMIT {
+                        device.cx.memory.lock().clear();
+                    }
+                    let moved = START + 2 * STEP;
+                    device.edit(|history| {
+                        match deletion {
+                            "page" => assert!(history.remove(from)),
+                            "range" => assert_eq!(history.remove_between(START, moved), 1),
+                            "all" => history.clear(),
+                            _ => {}
+                        }
+                        for i in 0..new {
+                            history.record_visit(to, "Docs", None, moved + 10 * i as i64);
+                        }
+                    });
+                    device.sync(&transport, moved + STEP);
+                    let removed = &device.scope.records[&format!("h:{from}")];
+                    assert!(removed.v.is_null());
+                    assert_eq!(
+                        hlc_wall(&removed.h) < moved,
+                        deletion == "none",
+                        "{old} before, {new} after, {from}, {deletion}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -34,6 +34,12 @@ pub(super) fn same_path_icase(left: &str, right: &str) -> bool {
     norm(left).eq_ignore_ascii_case(&norm(right))
 }
 
+pub(super) fn same_path(left: &Path, right: &Path) -> bool {
+    let lhs = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
+    let rhs = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
+    same_path_icase(&lhs.to_string_lossy(), &rhs.to_string_lossy())
+}
+
 pub(super) fn shortcut_matches(
     shortcut_app_id: Option<&str>,
     shortcut_target: Option<&Path>,
@@ -43,9 +49,7 @@ pub(super) fn shortcut_matches(
     if let Some(app_id) = shortcut_app_id.filter(|id| !id.is_empty()) {
         return app_id.eq_ignore_ascii_case(expected_app_id);
     }
-    shortcut_target.is_some_and(|target| {
-        same_path_icase(&target.to_string_lossy(), &expected_exe.to_string_lossy())
-    })
+    shortcut_target.is_some_and(|target| same_path(target, expected_exe))
 }
 
 pub(super) fn shortcut_dirs_from(

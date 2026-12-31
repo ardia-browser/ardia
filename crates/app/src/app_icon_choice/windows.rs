@@ -23,7 +23,9 @@ use windows::Win32::{
 use windows::core::{BSTR, GUID, HSTRING, Interface as _};
 
 use super::PreparedIcon;
-use super::taskbar::{default_icon_for, same_path_icase, shortcut_dirs_from, shortcut_matches};
+use super::taskbar::{
+    default_icon_for, same_path, same_path_icase, shortcut_dirs_from, shortcut_matches,
+};
 
 const PATH_CHARS: usize = 1024;
 
@@ -243,7 +245,7 @@ fn update_shortcut_icon(
     let target_text = target_icon.to_string_lossy();
     let expected_relaunch = format!("{target_text},0");
     let relaunch = read_property_text(&store, &PKEY_AppUserModel_RelaunchIconResource);
-    let icon_ok = icon_index == 0 && same_path_icase(&current, &target_text);
+    let icon_ok = icon_index == 0 && same_path(Path::new(&current), target_icon);
     let relaunch_ok = relaunch
         .as_deref()
         .is_none_or(|s| custom_icon && same_path_icase(s, &expected_relaunch));

@@ -23,8 +23,14 @@ test("both Mac architectures build, sign and smoke-test their own release files"
     assert.equal(job.env.DIST, "dist/${{ inputs.version }}${{ matrix.cpu == 'x64' && '-x86_64' || '' }}");
     assert.ok(job.steps.some((step) => step.uses?.startsWith("actions/setup-node@") && step.with["node-version"] === 24));
   }
-  const upload = (job) => job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@") && !step.if?.includes("inputs.mode == 'ci'"));
-  const download = (job) => job.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
+  const releaseArtifact = (job, direction) => {
+    const steps = job.steps.filter((step) => step.uses?.startsWith(`actions/${direction}-artifact@`) &&
+      step.if === (job === jobs.sign ? undefined : "inputs.mode == 'release'"));
+    assert.equal(steps.length, 1, `expected one release ${direction}`);
+    return steps[0];
+  };
+  const upload = (job) => releaseArtifact(job, "upload");
+  const download = (job) => releaseArtifact(job, "download");
   assert.equal(upload(jobs.build).with.name, "unsigned-macos-${{ matrix.cpu }}");
   assert.equal(upload(jobs.build).with.name, download(jobs.sign).with.name);
   assert.equal(upload(jobs.sign).with.name, "macos-${{ matrix.cpu }}");
@@ -36,6 +42,17 @@ test("both Mac architectures build, sign and smoke-test their own release files"
   const smoke = jobs.test.steps.find((step) => step.run?.includes("check-packages.sh"));
   assert.equal(smoke.if, "inputs.mode == 'release'");
   assert.match(smoke.run, /check-packages\.sh[\s\S]*ditto -x -k/);
+});
+
+test("Intel release smoke runs under Rosetta 2 on Blacksmith macOS 27 while arm64 and signing stay on GitHub macos-26", () => {
+  assert.equal(jobs.sign["runs-on"], "macos-26");
+  assert.equal(jobs.test["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");
+  assert.doesNotMatch(JSON.stringify(jobs.test), /secrets\.|signing\.sh/);
+  const smoke = jobs.test.steps.find((step) => step.run?.includes("launch-check.sh"));
+  assert.equal(smoke.if, "inputs.mode == 'release'");
+  assert.match(smoke.run, /ARDIA_ARCH" == x86_64[\s\S]*softwareupdate --install-rosetta --agree-to-license[\s\S]*launch-check\.sh/);
+  const invariants = jobs.test.steps.find((step) => step.name === "Navigation and UI invariants");
+  assert.equal(invariants.if, "inputs.mode == 'release' && matrix.cpu == 'arm64'");
 });
 
 test("only the protected signing job imports credentials and cleanup precedes upload", () => {

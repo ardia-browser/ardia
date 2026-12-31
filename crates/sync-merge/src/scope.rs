@@ -17,14 +17,18 @@ mod extraction;
 mod interrupted;
 mod key_lists;
 mod parts;
+mod settled;
 mod superseded;
 mod turns;
 mod waits;
 pub use apply_records::ApplyRecords;
 pub use drops::drop_keys;
 pub use parts::{Outline, Overview, PART_BYTES};
+pub use settled::Inputs;
 pub use turns::put_back;
-pub use waits::{holds_back, note_file_health, note_saved_waits, pull_settled, restore_saved};
+pub use waits::{
+    has_refused_files, holds_back, note_file_health, note_saved_waits, pull_settled, restore_saved,
+};
 
 pub type Origin = (String, u64);
 
@@ -154,6 +158,7 @@ pub struct ScopeRuntime {
     clock: waits::ClockWatch,
     record_keys: key_lists::KeyLists,
     base_keys: key_lists::KeyLists,
+    settled: settled::Settled,
 }
 
 impl std::fmt::Debug for ScopeRuntime {
@@ -304,6 +309,7 @@ impl ScopeState {
     }
 
     fn count_base_write(&mut self, key: &str, keys_changed: bool) {
+        self.runtime.settled.count_write();
         if keys_changed {
             self.runtime.base_keys.forget_of(key);
         }
@@ -869,6 +875,9 @@ pub trait Adapter {
     fn extracts_only_from(&self) -> Option<u64> {
         None
     }
+    fn settles_from(&self, _cx: &ExtractContext) -> Option<String> {
+        None
+    }
     fn adopt_remote_on_join(&self) -> bool {
         false
     }
@@ -1086,7 +1095,7 @@ fn record_order(a: &SyncRecord, b: &SyncRecord) -> std::cmp::Ordering {
         .then_with(|| a.o.1.cmp(&b.o.1))
 }
 
-fn keeps_record(current: Option<&SyncRecord>, incoming: &SyncRecord) -> bool {
+pub fn keeps_record(current: Option<&SyncRecord>, incoming: &SyncRecord) -> bool {
     current.is_some_and(|known| record_order(known, incoming).is_ge())
 }
 
@@ -1239,6 +1248,14 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             });
         }
     }
+    let inputs = state.inputs_of(adapter, now);
+    if state.is_settled(&prefix, &inputs) {
+        return Some(Found {
+            changes: Vec::new(),
+            settle: None,
+            source: None,
+        });
+    }
     let first = {
         let mut cx = ExtractContext::new(state, now);
         if let Some((applied, key)) = &state.runtime.single_apply
@@ -1315,10 +1332,10 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             continue;
         }
         changes.push(Change {
+            replaced: replaced.as_ref().is_some_and(|r| r(&key)),
             key,
             value,
             json: text,
-            replaced: false,
         });
     }
     for key in deletable {
@@ -1336,6 +1353,9 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             json: "null".into(),
         });
     }
+    if changes.is_empty() && state.inputs_of(adapter, now) == inputs {
+        state.note_settled(&prefix, inputs);
+    }
     Some(Found {
         changes,
         settle: published,
@@ -1352,14 +1372,18 @@ fn stamp_of(
     change: &Change,
     now: Millis,
 ) -> Hlc {
-    let oldest = now - REPLACED_STAMP_AGE;
     let known = state.records.get(&change.key);
+    let oldest = if change.value.is_null() {
+        now.saturating_sub(REPLACED_STAMP_AGE)
+    } else {
+        0
+    };
     if change.replaced
         && let Some(after) = known.and_then(|record| clock.right_after(&record.h, oldest))
     {
         return after;
     }
-    let edited = if !state.records.contains_key(&change.key) && !change.value.is_null() {
+    let edited = if known.is_none() && !change.value.is_null() {
         adapter.edited_at(&change.value)
     } else {
         None

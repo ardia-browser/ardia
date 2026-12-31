@@ -1855,8 +1855,15 @@ fn install_sync_snapshots(
     let mut history = History::default();
     history.record_visit(&url, tag, None, state::store::now_ms());
     let mut tree = BookmarkTree::from_nodes(&engine, Vec::new(), 0);
-    tree.add_url(&IdGen::with_launch(tag), &tree.bar(), None, tag, &url, 1)
-        .unwrap();
+    tree.add_url(
+        &state::IdGen::with_launch(tag),
+        &tree.bar(),
+        None,
+        tag,
+        &url,
+        1,
+    )
+    .unwrap();
     let history = Arc::new(history);
     let bookmarks = Arc::new(tree);
     let weak = (Arc::downgrade(&history), Arc::downgrade(&bookmarks));

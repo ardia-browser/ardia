@@ -127,6 +127,27 @@ void AReservedWindowStaysListedUntilTheWindowGoes() {
   EXPECT(membership.Place({}).empty());
 }
 
+void AWindowIsListedForTheProfileOfItsShownPageWithoutAWebTab() {
+  Membership membership;
+  membership.SetHome(7, 1);
+  EXPECT(membership.Place({}).empty());
+  membership.SetList(7, {});
+  membership.SetHome(7, 1);
+  EXPECT((membership.Place({}) == Placed{{{7, 1}, {}}}));
+  EXPECT((membership.Place({{.tab = 5, .parent = 7, .profile = 1}}) ==
+          Placed{{{7, 1}, {5}}}));
+  EXPECT((membership.Place({{.tab = 5, .parent = 7, .profile = 2}}) ==
+          Placed{{{7, 1}, {}}, {{7, 2}, {5}}}));
+  membership.SetHome(7, 2);
+  EXPECT((membership.Place({}) == Placed{{{7, 2}, {}}}));
+  membership.SetHome(7, std::nullopt);
+  EXPECT(membership.Place({}).empty());
+  membership.SetHome(7, 1);
+  membership.Forget(7);
+  membership.SetList(7, {});
+  EXPECT(membership.Place({}).empty());
+}
+
 void TheShownTabIsActiveElseTheFirst() {
   EXPECT(windows::ChooseActive({1, 2, 3}, {}) == 1);
   EXPECT(windows::ChooseActive({1, 2, 3}, {3}) == 3);
@@ -609,6 +630,7 @@ int main() {
   ProfilesSplitAnAppWindowKeepingTheListOrder();
   DuplicatesInAListCountOnce();
   AReservedWindowStaysListedUntilTheWindowGoes();
+  AWindowIsListedForTheProfileOfItsShownPageWithoutAWebTab();
   TheShownTabIsActiveElseTheFirst();
   TheAppsSelectedTabIsActiveWhenListed();
   SelectingAnAppDrawnTabActivatesItWhileTheShownOneStays();

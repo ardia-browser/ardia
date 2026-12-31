@@ -3981,6 +3981,17 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertIn('args.FindInt("pinned")', self.host)
         self.assertIn('found->second.state, active, pinned,', self.host)
 
+    def test_a_window_without_a_web_tab_is_listed_for_its_shown_profile(self):
+        start = self.patch.index('+  void SetAppWindow(')
+        record = self.patch[start:self.patch.index('\n+  }\n', start)]
+        self.assertIn('membership_.SetHome(app_window,', record)
+        self.assertIn('reserved_profiles_[ProfileKey(home)] = home->GetWeakPtr();', record)
+        self.assertIn('args.FindString("profile")', self.host)
+        self.assertIn('delegate_->LoadedProfileNamed(*found->second.profile)', self.host)
+        self.assertIn('std::move(done), home);', self.host)
+        self.assertIn('return ardia::desktop::FindLoadedDesktopProfile(name);', self.app_host)
+        self.assertIn('return FindLoadedProfile(name);', (WIN / 'host.cc').read_text())
+
     def test_a_popup_is_never_opened_in_a_window_that_was_not_asked_for(self):
         start = self.patch.index('ActionOpenPopupFunction::Run() {')
         popup = self.patch[start:self.patch.index('\ndiff --git ', start)]

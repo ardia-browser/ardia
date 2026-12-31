@@ -8,6 +8,7 @@ pub(crate) trait ShellBackend {
     const SHOW_ONBOARDING_INTRO: bool;
     const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool;
     const QUIT_QUESTIONS_ARE_APP_WIDE: bool;
+    const SHOWN_ON_THIS_SPACE: Option<fn(&mut Window) -> bool>;
 
     fn new_windows_take_the_keyboard() -> bool;
     fn install_identity(cx: &mut App);

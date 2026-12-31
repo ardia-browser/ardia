@@ -3394,6 +3394,7 @@ impl PlatformWindow for MacWindow {
                             window.isKeyWindow(),
                             window.isVisible(),
                             window.isMiniaturized(),
+                            window.isOnActiveSpace(),
                             ordered_index,
                         )
                     {
@@ -3403,7 +3404,17 @@ impl PlatformWindow for MacWindow {
                         let view = unsafe { &*view.cast::<NSView>() };
                         view.setNeedsDisplay(true);
                     }
-                    keyboard_holder::show_in_front_with_keyboard(window);
+                    if !blocked
+                        && keyboard_is_left_out_of_sight(
+                            window.isKeyWindow(),
+                            window.isOnActiveSpace(),
+                            window.styleMask().contains(NSWindowStyleMask::FullScreen),
+                        )
+                    {
+                        keyboard_holder::raise_from_another_space(window);
+                    } else {
+                        keyboard_holder::show_in_front_with_keyboard(window);
+                    }
                 }
             })
             .detach();
@@ -6236,6 +6247,7 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
         backdrop.set_key(looks_key);
     }
     sync_effect_backings(&mut lock, looks_key);
+    let in_passing = keyboard_holder::only_holds_the_keyboard_in_passing(lock.native_window());
     drop(lock);
     crate::fast::composition::window_activation_changed(&window_state, is_active);
 
@@ -6258,6 +6270,10 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
         } else {
             lock.activated_least_once = true;
         }
+    }
+
+    if in_passing {
+        return;
     }
 
     executor
@@ -7535,9 +7551,14 @@ fn activation_is_redundant(
     key: bool,
     visible: bool,
     miniaturized: bool,
+    on_active_space: bool,
     ordered_index: NSInteger,
 ) -> bool {
-    app_active && key && visible && !miniaturized && ordered_index == 0
+    app_active && key && visible && !miniaturized && on_active_space && ordered_index == 0
+}
+
+fn keyboard_is_left_out_of_sight(key: bool, on_active_space: bool, full_screen: bool) -> bool {
+    key && !on_active_space && !full_screen
 }
 
 fn paces_with_metal_frames(metal_available: bool, films_while_hidden: bool) -> bool {
@@ -7781,14 +7802,30 @@ mod tests {
     }
 
     #[test]
+    fn raising_a_window_from_another_space_tells_no_other_window_it_has_the_keyboard() {
+        assert!(keyboard_holder::passes_by(Some(1), 2));
+        assert!(!keyboard_holder::passes_by(Some(1), 1));
+        assert!(!keyboard_holder::passes_by(None, 2));
+    }
+
+    #[test]
+    fn only_a_key_window_left_on_another_space_is_ordered_out_before_it_is_raised() {
+        assert!(keyboard_is_left_out_of_sight(true, false, false));
+        assert!(!keyboard_is_left_out_of_sight(false, false, false));
+        assert!(!keyboard_is_left_out_of_sight(true, true, false));
+        assert!(!keyboard_is_left_out_of_sight(true, false, true));
+    }
+
+    #[test]
     fn activating_the_frontmost_key_window_of_the_active_app_reorders_nothing() {
-        assert!(activation_is_redundant(true, true, true, false, 0));
-        assert!(!activation_is_redundant(false, true, true, false, 0));
-        assert!(!activation_is_redundant(true, false, true, false, 0));
-        assert!(!activation_is_redundant(true, true, false, false, 0));
-        assert!(!activation_is_redundant(true, true, true, true, 0));
-        assert!(!activation_is_redundant(true, true, true, false, 1));
-        assert!(!activation_is_redundant(true, true, true, false, -1));
+        assert!(activation_is_redundant(true, true, true, false, true, 0));
+        assert!(!activation_is_redundant(false, true, true, false, true, 0));
+        assert!(!activation_is_redundant(true, false, true, false, true, 0));
+        assert!(!activation_is_redundant(true, true, false, false, true, 0));
+        assert!(!activation_is_redundant(true, true, true, true, true, 0));
+        assert!(!activation_is_redundant(true, true, true, false, false, 0));
+        assert!(!activation_is_redundant(true, true, true, false, true, 1));
+        assert!(!activation_is_redundant(true, true, true, false, true, -1));
     }
 
     #[test]

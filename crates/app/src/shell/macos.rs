@@ -31,6 +31,8 @@ impl ShellBackend for Shell {
     const SHOW_ONBOARDING_INTRO: bool = true;
     const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool = false;
     const QUIT_QUESTIONS_ARE_APP_WIDE: bool = true;
+    const SHOWN_ON_THIS_SPACE: Option<fn(&mut gpui::Window) -> bool> =
+        Some(Self::shown_on_this_space);
 
     fn new_windows_take_the_keyboard() -> bool {
         false

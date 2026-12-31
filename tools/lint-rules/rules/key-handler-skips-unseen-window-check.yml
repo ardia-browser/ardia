@@ -1,0 +1,20 @@
+id: key-handler-skips-unseen-window-check
+language: rust
+severity: error
+message: "a key handler of a window with tabs runs the command without checking that the window can be seen"
+note: "A Mac window on another desktop can keep the keyboard, and ⌘W closed a tab there unseen (#14146). Call run_key_command from a RunCommand or RunReservedCommand handler: it shows the window first and runs only what the key may do there."
+files:
+  - crates/ui/src/window/**
+  - crates/ui/src/little_ardia/**
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        regex: ^self\.run_command(_with_modifiers)?$
+    - inside:
+        stopBy: end
+        kind: function_item
+        has:
+          field: parameters
+          regex: \bRun(Reserved)?Command\b

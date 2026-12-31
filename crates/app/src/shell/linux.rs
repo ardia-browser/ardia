@@ -13,6 +13,7 @@ impl ShellBackend for Shell {
     const SHOW_ONBOARDING_INTRO: bool = false;
     const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool = false;
     const QUIT_QUESTIONS_ARE_APP_WIDE: bool = false;
+    const SHOWN_ON_THIS_SPACE: Option<fn(&mut Window) -> bool> = None;
 
     fn new_windows_take_the_keyboard() -> bool {
         let read = |name: &str| std::env::var_os(name);

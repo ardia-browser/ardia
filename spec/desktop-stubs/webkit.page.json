@@ -34,6 +34,7 @@
     "is_capturing": "desktop-only:webkit-engine-is-macos-only",
     "is_held_in_fullscreen": "desktop-only:webkit-engine-is-macos-only",
     "is_in_fullscreen": "desktop-only:webkit-engine-is-macos-only",
+    "is_in_fullscreen_on_this_space": "desktop-only:webkit-engine-is-macos-only",
     "keep_copied_history": "desktop-only:webkit-engine-is-macos-only",
     "leave": "desktop-only:webkit-engine-is-macos-only",
     "live_tab_for": "desktop-only:webkit-engine-is-macos-only",

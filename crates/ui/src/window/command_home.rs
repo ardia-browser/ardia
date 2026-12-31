@@ -1,4 +1,55 @@
+use state::WindowId;
 use state::commands::Command;
+use state::shortcuts::Modifiers;
+
+use crate::host::UiHost;
+use crate::window::browser_window::BrowserWindowView;
+use crate::window::lost_screen::WindowSight;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnseenWindowAction {
+    ShowOnly,
+    ShowAndRun,
+}
+
+pub fn unseen_window_action(id: &str) -> Option<UnseenWindowAction> {
+    match Command::parse_id(id)?.0 {
+        Command::NewTab => Some(UnseenWindowAction::ShowAndRun),
+        Command::CloseTab => Some(UnseenWindowAction::ShowOnly),
+        _ => None,
+    }
+}
+
+pub(crate) fn key_only_shows_the_window(
+    host: &dyn UiHost,
+    window_id: &WindowId,
+    window: &gpui::Window,
+    command: &str,
+) -> bool {
+    let Some(action) = unseen_window_action(command) else {
+        return false;
+    };
+    if crate::window::keeps_key_look() || host.window_sight(window).sight != WindowSight::Hidden {
+        return false;
+    }
+    telemetry::counts::count("unseen_window_shown_for_key");
+    host.raise_window(window_id.clone());
+    action == UnseenWindowAction::ShowOnly
+}
+
+impl BrowserWindowView {
+    pub(crate) fn run_key_command(
+        &mut self,
+        command: &str,
+        modifiers: Option<Modifiers>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !key_only_shows_the_window(&*self.host, &self.window_id, window, command) {
+            self.run_command_with_modifiers(command, modifiers, window, cx);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandHome {

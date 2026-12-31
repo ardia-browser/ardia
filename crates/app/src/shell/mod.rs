@@ -507,9 +507,18 @@ pub fn install(
         cx.on_action(move |action: &MenuCommand, cx| {
             follow_platform_focus(&coordinator, cx);
             coordinator.focus_platform_window();
-            if let Err(problem) =
-                coordinator.run_menu_command(&action.command, action.arg.as_deref())
-            {
+            let in_view = |id: &WindowId| {
+                let shown = Shell::SHOWN_ON_THIS_SPACE?;
+                coordinator
+                    .gpui_window(id)?
+                    .update(cx, |_, window, _| shown(window))
+                    .ok()
+            };
+            if let Err(problem) = coordinator.run_menu_command_with_visibility(
+                &action.command,
+                action.arg.as_deref(),
+                in_view,
+            ) {
                 log::debug!("{} didn't run: {problem}", action.command);
             }
         });

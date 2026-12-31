@@ -2,12 +2,13 @@ Mac only. Each sandboxed helper gets its sandbox rules through a pipe. When Ardi
 failed and `SeatbeltExecClient` stopped the whole browser (#20227). Now only that launch fails, and a shortage never costs
 the network service its sandbox:
 - A launch waits on the launcher thread until descriptors are free, for up to a second from its request, so launches in a
-  row don't add up. The wait also slows down a service that Chromium starts again at once, without any limit of its own.
-  A launch that fails for another reason pauses for 250 ms.
+  row don't add up. A process that couldn't be started for another reason pauses that thread for 250 ms.
+- The network service starts at most once a second. Chromium starts it again at once whenever it ends, without any limit,
+  so a shortage of the whole Mac could make it start and die over and over.
 - A helper that never started reports `kHelperNeverStartedErrorCode`. After `LAUNCH_RESULT_FAILURE`, Chromium runs the
   network service without its sandbox until the next start, because it takes every failed launch for a sandbox problem.
   On the Mac, a sandbox problem never shows up as a failed launch of that service.
-- A sandbox policy built during a shortage isn't used or cached, because the paths in it can be wrong.
+- A sandbox policy isn't used or cached if descriptors are short once it is built, because the paths in it can be wrong.
 - A refused launch frees the Mach ports it had collected, as `base::LaunchProcess` does. `MachRendezvousPort` never does.
 The graphics process is an exception: Chromium still counts each failed launch, and stops when all its modes are used up.
 
@@ -94,10 +95,21 @@ The graphics process is an exception: Chromium still counts each failed launch, 
  #include "content/public/common/content_paths.h"
  #include "content/public/common/content_switches.h"
  #include "content/public/common/result_codes.h"
-@@ -98,6 +101,15 @@
+@@ -98,6 +101,26 @@
  bool ChildProcessLauncherHelper::BeforeLaunchOnLauncherThread(
      FileMappedForLaunch& files_to_register,
      base::LaunchOptions* options) {
++  if (sandbox::policy::SandboxTypeFromCommandLine(*command_line_) ==
++      sandbox::mojom::Sandbox::kNetwork) {
++    static base::TimeTicks next_network_service_start;
++    const base::TimeDelta early =
++        next_network_service_start - base::TimeTicks::Now();
++    if (early.is_positive()) {
++      base::PlatformThread::Sleep(early);
++    }
++    next_network_service_start = base::TimeTicks::Now() + base::Seconds(1);
++  }
++
 +  while (!HasSpareFileDescriptors()) {
 +    if (base::TimeTicks::Now() - init_start_time_ > base::Seconds(1)) {
 +      LOG(ERROR) << "No file descriptors left to start a helper.";
@@ -110,7 +122,7 @@ The graphics process is an exception: Chromium still counts each failed launch, 
    // Convert FD mapping to FileHandleMappingVector.
    options->fds_to_remap = files_to_register.GetMappingWithIDAdjustment(
        base::GlobalDescriptors::kBaseDescriptor);
-@@ -157,6 +169,11 @@
+@@ -157,6 +180,11 @@
          return false;
        }
  
@@ -122,7 +134,7 @@ The graphics process is an exception: Chromium still counts each failed launch, 
        if (can_cache_policy) {
          SandboxProfileCache::Get().Insert(sandbox_type, serialized_policy_);
        }
-@@ -166,6 +183,7 @@
+@@ -166,6 +194,7 @@
      int pipe = seatbelt_exec_client_->GetReadFD();
      if (pipe < 0) {
        LOG(ERROR) << "The file descriptor for the sandboxed child is invalid.";
@@ -130,7 +142,7 @@ The graphics process is an exception: Chromium still counts each failed launch, 
        return false;
      }
  
-@@ -190,7 +208,10 @@
+@@ -190,7 +219,10 @@
    ChildProcessLauncherHelper::Process process;
    process.process = base::LaunchProcess(*command_line(), *options);
    *launch_result = process.process.IsValid() ? LAUNCH_RESULT_SUCCESS

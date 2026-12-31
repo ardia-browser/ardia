@@ -695,9 +695,8 @@ impl OpenTabsAdapter {
             (&s, &self.profile),
             (OPEN_TAB, "t"),
             &mut values,
-            &|k| cx.base(k),
+            cx,
             &|_| false,
-            cx.now,
         );
         let mut referenced: HashSet<String> = HashSet::new();
         let reference = |group: Option<String>,
@@ -858,14 +857,7 @@ impl Adapter for OpenTabsAdapter {
                         adopt_matching_tabs(&self.cx, &self.profile, records.state(), &missing);
                     }
                 }
-                apply_open_tabs(
-                    &self.cx,
-                    &self.profile,
-                    visible,
-                    changed,
-                    &closed,
-                    records.now,
-                )
+                apply_open_tabs(&self.cx, &self.profile, visible, changed, &closed, records)
             }
         }
     }
@@ -990,12 +982,12 @@ pub(super) fn apply_open_tabs(
     visible: &IndexMap<String, Value>,
     changed: &IndexSet<String>,
     closed: &HashSet<String>,
-    now: i64,
+    records: &ApplyRecords,
 ) -> bool {
     let seen = with_pages(cx, profile, |pages| pages.seen.clone());
     let settled = cx.host.update_state(|s| {
         let mut seen = seen.clone();
-        match open_tabs_state(s, profile, visible, changed, closed, now, &mut seen) {
+        match open_tabs_state(s, profile, visible, changed, closed, records.now, &mut seen) {
             Some((next, gone)) => {
                 let edited = *next.tabs != *s.tabs
                     || *next.windows != *s.windows
@@ -1018,9 +1010,17 @@ pub(super) fn apply_open_tabs(
     super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, wrote);
     with_pages(cx, profile, |pages| pages.seen = seen);
     if !gone.is_empty() {
-        let _ = cx
-            .host
-            .dispatch(Action::CloseTabsClosedElsewhere { tabs: gone });
+        let close = Action::CloseTabsClosedElsewhere { tabs: gone.clone() };
+        if cx.host.dispatch(close).is_err() {
+            return false;
+        }
+        let after = cx.host.state();
+        for tab in gone.iter().filter_map(|id| after.tabs.get(id)) {
+            let key = format!("{OPEN_TAB}{}", tab.pin_key());
+            if tab.profile_id == *profile && changed.contains(&key) && !visible.contains_key(&key) {
+                records.settle_as(&key, records.base(&key));
+            }
+        }
     }
     true
 }

@@ -37,3 +37,24 @@ test("the check sees a close that doesn't ask, asks too late or ignores the answ
   assert.deepEqual(unasked(body("let tabs = hub.without_unsaved_work(tabs); store.close_unless_in_use(&tabs);")), []);
   assert.deepEqual(unasked(body("if self.group_holds_nothing(&state, group, now) && store.close_group_unless_in_use(&group.id) == Ok(true) {}")), []);
 });
+
+test("remote closes filter the batch before predicting or asking which pages will close (#18291)", () => {
+  const dispatch = functionBody(production(read(`${app}/coordinator/dispatch.rs`)), "dispatch_action");
+  const closing = production(read(`${app}/coordinator/closing.rs`));
+  const targets = functionBody(closing, "remote_close_tabs") ?? "";
+  for (const action of ["CloseSyncedTabs", "CloseTabsClosedElsewhere"]) {
+    assert.ok(targets.includes(`Action::${action} { tabs }`), `${action} must use the remote close guard`);
+  }
+  assert.match(dispatch, /self\.protect_remote_pages\(action\)[\s\S]*self\.pages_closed_by\(&action\)[\s\S]*self\.ask_before_closing\(&action,/);
+  assert.match(functionBody(closing, "protect_remote_pages") ?? "", /remote_close_tabs\(&mut action\) \{\s*\*tabs = self\.without_unsaved_work\(std::mem::take\(tabs\)\);[\s\S]*self\.pages_closed_by\(&action\)[\s\S]*safe\.extend\(self\.without_unsaved_work\(others\)\);\s*return self\.remote_close_within\(action, &safe\);/,
+    "a page that closes along with a listed tab, such as its peek, gets the same check");
+  assert.match(functionBody(closing, "remote_close_within") ?? "", /self\.pages_closed_by\(action\)[\s\S]*allowed\.contains\(tab\)[\s\S]*&& within\(&action\)\)\.then_some\(action\)/);
+  assert.match(functionBody(closing, "closing_after_asking"), /remote_close_tabs\(&mut action\)[\s\S]*tabs\.retain\([\s\S]*return self\.remote_close_within\(action, &allowed\);/,
+    "after a leave prompt, replay the remote close so the remaining tabs get checked again");
+});
+
+test("remote closes recheck for work before ending a silent page (#18291)", () => {
+  const closing = production(read(`${app}/coordinator/closing.rs`));
+  assert.match(functionBody(closing, "pages_closed_after_asking"), /\.and_then\(\|action\| self\.protect_remote_pages\(action\)\)[\s\S]*self\.pages_closed_by\(&action\)/,
+    "a silent page can acquire work before the engine is told to end it");
+});

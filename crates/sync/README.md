@@ -9,6 +9,13 @@ Each access to the sync folder runs on a thread of its own, so a quit can stop w
 behind asks before every change (`vault/access.rs`), so it can't begin another one. Only a change that was already under way can
 still land. The next start finds out whether it did, as for a write whose answer never came.
 
+## A tab closed elsewhere still has work here
+
+Before closing a tab for All Open Tabs or a shared folder, the desktop app checks the live page for typed text, a form
+response or a running download (#18291). If it stays open, the removed link leaves the shared folder. For All Open Tabs,
+sync keeps the last shared value as the local baseline. Showing a leave prompt or viewing the tab later only changes
+its activity time, so the tab stays closed elsewhere. A change to its address, title, position or group can sync it again.
+
 ## A pin that arrives under an old key
 
 A pin's record is named by its key. A tab whose pin has no key of its own uses its tab id. When a computer joins, its pins take

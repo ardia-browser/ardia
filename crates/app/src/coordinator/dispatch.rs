@@ -122,6 +122,9 @@ impl AppCoordinator {
             crate::control_decide::Gated::Done(outcome) => return Ok(*outcome),
             crate::control_decide::Gated::Fail(err) => return Err(err),
         };
+        let Some(action) = self.protect_remote_pages(action) else {
+            return Ok(Outcome::default());
+        };
         if self.guard_shared_removal(&action) {
             return Ok(Outcome::default());
         }

@@ -1877,24 +1877,16 @@ pub fn with_folder(
     let mut links = HashSet::new();
     let mut dirs = HashSet::new();
     keys_in(level, &mut links, &mut dirs);
-    let shown = before.active_tab(window_id.as_str()).map(|t| t.id.clone());
-    let gone_links: Vec<TabId> = folder
+    let released: HashSet<&TabId> = folder
         .tab_of
         .iter()
         .filter(|(k, _)| !links.contains(*k))
-        .map(|(_, id)| id.clone())
+        .map(|(_, id)| id)
         .collect();
-    let released: HashSet<TabId> = gone_links
-        .iter()
-        .filter(|id| {
-            before.tabs.get(*id).is_some_and(|t| t.page.has_page()) || Some(*id) == shown.as_ref()
-        })
-        .cloned()
-        .collect();
-    let mut dirty = !gone_links.is_empty();
+    let mut dirty = !released.is_empty();
     let mut next = s.clone();
     let tabs = Arc::make_mut(&mut next.tabs);
-    for id in &released {
+    for &id in &released {
         if let Some(t) = tabs.get_mut(id) {
             let t = Arc::make_mut(t);
             t.pinned_url = None;
@@ -2255,6 +2247,55 @@ mod tests {
             .unwrap();
         assert!(
             matches!(arrived, TargetEntry::Link(l) if l.url == "https://news.example/" && l.name == "News")
+        );
+    }
+
+    #[test]
+    fn a_removed_link_that_survives_the_close_leaves_the_folder_without_being_written_back() {
+        let ids = crate::IdGen::with_launch("folder");
+        let mut state = BrowserState::default();
+        let window = WindowId::new("w");
+        let profile = ProfileId::new("default");
+        let group = GroupId::new("g");
+        let id = TabId::new("kept");
+        let mut tab = sleeping_tab(
+            id.clone(),
+            &window,
+            &profile,
+            "https://a.example/",
+            "A",
+            1,
+            1.0,
+        );
+        tab.pinned_url = Some(tab.url.clone());
+        tab.pin_key = Some("shared".into());
+        let mut w = crate::windows::BrowserWindow::new(
+            window.clone(),
+            crate::windows::WindowKind::Main,
+            profile.clone(),
+            1,
+        );
+        w.tab_ids.push(id.clone());
+        let mut g = TabGroup::new(group.clone(), window.clone(), profile, vec![id.clone()], 1);
+        g.pinned = true;
+        Arc::make_mut(&mut state.tabs).insert(id.clone(), Arc::new(tab));
+        Arc::make_mut(&mut state.windows).insert(window.clone(), Arc::new(w));
+        Arc::make_mut(&mut state.groups).insert(group.clone(), Arc::new(g));
+        let local = local_folder(&state, &group, &HashMap::new()).unwrap();
+        let mut level = TargetLevel::default();
+        assert_eq!(
+            folder_removals(&state, &group, &level, &local).removed,
+            std::slice::from_ref(&id)
+        );
+        let (after, _) = with_folder(&state, &state, &group, &mut level, &local, &ids, 2).unwrap();
+        assert!(after.windows[&window].tab_ids.contains(&id));
+        assert_eq!(after.tabs[&id].url, "https://a.example/");
+        assert!(after.tabs[&id].pin_key.is_none() && after.tabs[&id].pinned_url.is_none());
+        assert!(
+            local_folder(&after, &group, &HashMap::new())
+                .unwrap()
+                .entries
+                .is_empty()
         );
     }
 

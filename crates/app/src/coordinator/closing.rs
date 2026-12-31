@@ -28,6 +28,13 @@ pub(super) fn same_tabs(left: &[TabId], right: &[TabId]) -> bool {
     left == right
 }
 
+fn remote_close_tabs(action: &mut Action) -> Option<&mut Vec<TabId>> {
+    match action {
+        Action::CloseSyncedTabs { tabs } | Action::CloseTabsClosedElsewhere { tabs } => Some(tabs),
+        _ => None,
+    }
+}
+
 fn needs_every_page(action: &Action) -> bool {
     matches!(
         action,
@@ -39,6 +46,36 @@ fn needs_every_page(action: &Action) -> bool {
 }
 
 impl AppCoordinator {
+    pub(super) fn protect_remote_pages(&self, mut action: Action) -> Option<Action> {
+        if let Some(tabs) = remote_close_tabs(&mut action) {
+            *tabs = self.without_unsaved_work(std::mem::take(tabs));
+            let mut safe: HashSet<TabId> = tabs.iter().cloned().collect();
+            let mut others = self.pages_closed_by(&action).all();
+            others.retain(|tab| !safe.contains(tab));
+            safe.extend(self.without_unsaved_work(others));
+            return self.remote_close_within(action, &safe);
+        }
+        Some(action)
+    }
+
+    fn remote_close_within(&self, mut action: Action, allowed: &HashSet<TabId>) -> Option<Action> {
+        let within = |action: &Action| {
+            let closing = self.pages_closed_by(action).all();
+            closing.iter().all(|tab| allowed.contains(tab))
+        };
+        if !within(&action) {
+            let mut one = action.clone();
+            remote_close_tabs(&mut action)?.retain(|tab| {
+                remote_close_tabs(&mut one).is_some_and(|tabs| {
+                    *tabs = vec![tab.clone()];
+                    true
+                }) && within(&one)
+            });
+        }
+        let closes_any = !remote_close_tabs(&mut action)?.is_empty();
+        (closes_any && within(&action)).then_some(action)
+    }
+
     pub(crate) fn pages_closed_by(&self, action: &Action) -> ClosingPages {
         if let Action::ShareProfileData { profile, with } = action {
             let state = self.store.snapshot();
@@ -257,9 +294,12 @@ impl AppCoordinator {
             let closes = |app: &AppCoordinator, staying: &[TabId]| {
                 app.pages_closed_after_asking(&action, &all, staying)
             };
-            leaving.extend(
-                end_silent_pages(&me, &engine, &mut silent, &mut staying, &pending(), closes).await,
-            );
+            if !silent.is_empty() {
+                leaving.extend(
+                    end_silent_pages(&me, &engine, &mut silent, &mut staying, &pending(), closes)
+                        .await,
+                );
+            }
             let Some(coordinator) = me.upgrade() else {
                 return;
             };
@@ -375,6 +415,7 @@ impl AppCoordinator {
             _ => self.closing_after_asking(action.clone(), &expected, staying),
         };
         action
+            .and_then(|action| self.protect_remote_pages(action))
             .map(|action| self.pages_closed_by(&action).all())
             .unwrap_or_default()
     }
@@ -455,10 +496,15 @@ impl AppCoordinator {
 
     pub(super) fn closing_after_asking(
         &self,
-        action: Action,
+        mut action: Action,
         expected: &[TabId],
         staying: &[TabId],
     ) -> Option<Action> {
+        if let Some(tabs) = remote_close_tabs(&mut action) {
+            let allowed: HashSet<TabId> = expected.iter().cloned().collect();
+            tabs.retain(|tab| allowed.contains(tab));
+            return self.remote_close_within(action, &allowed);
+        }
         let last_closes_window = matches!(
             action,
             Action::CloseTabs {

@@ -9,8 +9,6 @@
 #                                tag, as scripts/perf/README.md › Gating a release says; a GPUI control
 #                                takes none
 #     --rounds <n>               interleaved rounds, 2 to 9 (default 2: one round can only fail on separated ranges)
-#     --out <dir>                work folder (default: $HOME/ardia-scratch/sg-<candidate version>); its deepest
-#                                control socket path must fit macOS's 103-byte Unix socket limit
 #     --only-prepare             only make both copies and their templates, with Chromium's parts from Google, in --out
 #     --prepared                 only time the rounds and judge them, with what --only-prepare left in --out for the
 #                                same candidate and control, not older than 10 hours; makes no template of its own
@@ -31,7 +29,12 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(git -C "$here" rev-parse --show-toplevel)"
-usage() { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-64}"; }
+usage() {
+  sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'
+  printf '\n%s\n' '--out <dir> sets the work folder. The default is $HOME/ardia-scratch/sg-<version>.'
+  echo "If the socket path exceeds Ardia's limit, the default drops -0. from the folder name."
+  exit "${1:-64}"
+}
 die() { echo "stable-gate: $*" >&2; exit "${code:-10}"; }
 args=("$@")
 candidate="" previous="" control="" control_bundle="" out="" port=9388 rounds=2 mode=all
@@ -92,12 +95,8 @@ unpack() {
 version=""
 [[ "$candidate" == *.app ]] && [ -d "$candidate" ] && version="$(info "$candidate" CFBundleShortVersionString || true)"
 work_name="${version:-$(basename "$candidate" | sed -E 's/\.(app|dmg|zip)$//; s/^[Aa][Rr][Dd][Ii][Aa]-//')}"
-out="${out:-$HOME/ardia-scratch/sg-$work_name}"
-mkdir -p "$out"
-out="$(cd "$out" && pwd -P)"
-deepest_socket="$out/round$rounds/candidate/data/session-9/ArdiaControl.sock"
-[ "$(printf %s "$deepest_socket" | LC_ALL=C wc -c)" -le 103 ] ||
-  code=64 die "--out $out is too deep: $deepest_socket would pass macOS's 103-byte Unix socket path limit, so the bench could never reach the app; pass a shorter --out"
+source "$here/gate-output.sh" || exit 64
+gate_output sg "$work_name" "round$rounds/candidate/data/session-9/ArdiaControl.sock"
 ready="$out/prep/ready"
 fingerprint() {
   case "$1" in

@@ -8,8 +8,7 @@ import { fileURLToPath } from "node:url";
 import { STUCK } from "../lib/stuck.mjs";
 
 const encoder = fileURLToPath(new URL("../build/linux/flatpak-xz.c", import.meta.url));
-const compile = (...args) => spawnSync("cc", args, { encoding: "utf8", timeout: STUCK, input: "#include <lzma.h>\n" });
-const builds = process.platform === "linux" && compile("-E", "-x", "c", "-").status === 0;
+const compile = (...args) => spawnSync("cc", args, { encoding: "utf8", timeout: STUCK });
 
 test("the encoder asks OSTree for parts that fill 16 threads and stay below the 309 MB app binary", () => {
   const source = readFileSync(encoder, "utf8");
@@ -19,10 +18,30 @@ test("the encoder asks OSTree for parts that fill 16 threads and stay below the 
   assert.ok(Number(megabytes) <= 309, `a part of ${megabytes} MB is larger than the app binary and raises the memory an install needs`);
 });
 
-test("the preloaded encoder adds the part size and passes everything else through", { skip: !builds && "needs Linux, cc and liblzma-dev" }, (t) => {
+test("the preloaded encoder adds the part size, passes everything else through and compresses on up to 16 threads", { skip: process.platform !== "linux" && "needs Linux" }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "flatpak-xz-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, "ostree.c"), `#include <stdint.h>
+  const write = (name, text) => writeFileSync(join(dir, name), text);
+  write("lzma.h", `#include <stdint.h>
+typedef int lzma_ret;
+typedef int lzma_check;
+typedef struct { int id; } lzma_stream;
+typedef struct { uint32_t threads; uint64_t block_size; uint32_t preset; lzma_check check; } lzma_mt;
+uint32_t lzma_cputhreads(void);
+lzma_ret lzma_stream_encoder_mt(lzma_stream *stream, const lzma_mt *options);
+lzma_ret lzma_easy_encoder(lzma_stream *stream, uint32_t preset, lzma_check check);
+`);
+  write("lzma.c", `#include <lzma.h>
+#include <stdio.h>
+#include <stdlib.h>
+uint32_t lzma_cputhreads(void) { return atoi(getenv("CPUS")); }
+lzma_ret lzma_easy_encoder(lzma_stream *stream, uint32_t preset, lzma_check check) { puts("stock encoder"); return 1; }
+lzma_ret lzma_stream_encoder_mt(lzma_stream *stream, const lzma_mt *options) {
+  printf("stream %d threads %u block %u preset %u check %d\\n", stream->id, options->threads, (unsigned)options->block_size, options->preset, options->check);
+  return 0;
+}
+`);
+  write("ostree.c", `#include <lzma.h>
 #include <stdio.h>
 static uint32_t size;
 static const char *name;
@@ -32,22 +51,27 @@ void *g_variant_new_uint32(uint32_t value) { size = value; return &size; }
 void g_variant_dict_insert_value(void *dict, const char *key, void *value) { name = key; }
 void *g_variant_dict_end(void *dict) { return source; }
 int ostree_repo_static_delta_generate(void *repo, int optimize, const char *from, const char *to, void *metadata, void *params, void *cancellable, void **error) {
-  printf("%s %d %s %s %s %s %s=%u\\n", (char *)repo, optimize, from ? from : "none", to, (char *)metadata, (char *)params, name ? name : "none", size);
-  return 7;
+  lzma_stream stream = { 5 };
+  printf("%s %d %s %s %s %s %s %s %s=%u\\n", (char *)repo, optimize, from, to, (char *)metadata, (char *)params, (char *)cancellable, (char *)*error, name ? name : "none", size);
+  return lzma_easy_encoder(&stream, 8, 4) ? 1 : 7;
 }
 `);
-  writeFileSync(join(dir, "main.c"), `int ostree_repo_static_delta_generate(void *, int, const char *, const char *, void *, void *, void *, void **);
-int main(void) { return ostree_repo_static_delta_generate("repo", 1, 0, "commit", "metadata", "params", 0, 0); }
+  write("main.c", `int ostree_repo_static_delta_generate(void *, int, const char *, const char *, void *, void *, void *, void **);
+int main(void) { void *error = "error"; return ostree_repo_static_delta_generate("repo", 1, "from", "commit", "metadata", "params", "cancellable", &error); }
 `);
+  const here = [`-I${dir}`, `-L${dir}`, `-Wl,-rpath,${dir}`];
   for (const args of [
-    ["-shared", "-fPIC", encoder, "-llzma", "-o", join(dir, "encoder.so")],
-    ["-shared", "-fPIC", join(dir, "ostree.c"), "-o", join(dir, "libostree.so")],
-    [join(dir, "main.c"), `-L${dir}`, "-lostree", `-Wl,-rpath,${dir}`, "-o", join(dir, "main")],
+    ["-shared", "-fPIC", ...here, join(dir, "lzma.c"), "-o", join(dir, "liblzma.so")],
+    ["-shared", "-fPIC", ...here, encoder, "-llzma", "-o", join(dir, "encoder.so")],
+    ["-shared", "-fPIC", ...here, join(dir, "ostree.c"), "-llzma", "-o", join(dir, "libostree.so")],
+    [...here, join(dir, "main.c"), "-lostree", "-o", join(dir, "main")],
   ]) {
     const { status, stderr } = compile(...args);
     assert.equal(status, 0, stderr);
   }
-  const run = spawnSync(join(dir, "main"), [], { encoding: "utf8", timeout: STUCK, env: { ...process.env, LD_PRELOAD: join(dir, "encoder.so") } });
-  assert.equal(run.status, 7, run.stderr);
-  assert.equal(run.stdout, "repo 1 none commit metadata params max-chunk-size=300\n");
+  for (const [cpus, threads] of [[0, 1], [8, 8], [16, 16], [64, 16]]) {
+    const run = spawnSync(join(dir, "main"), [], { encoding: "utf8", timeout: STUCK, env: { ...process.env, CPUS: String(cpus), LD_PRELOAD: join(dir, "encoder.so") } });
+    assert.equal(run.status, 7, run.stdout + run.stderr);
+    assert.equal(run.stdout, `repo 1 from commit metadata params cancellable error max-chunk-size=300\nstream 5 threads ${threads} block ${16 << 20} preset 8 check 4\n`);
+  }
 });

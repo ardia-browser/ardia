@@ -43,7 +43,7 @@ const filters = [
               <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
                 <circle cx="8.5" cy="8.5" r="5.75" /><path d="m13 13 4.5 4.5" stroke-linecap="round" />
               </svg>
-              <input type="search" aria-label="Search features" placeholder={`Search ${FEATURE_STATS.total} features…`} />
+              <input type="search" aria-label="Search features" placeholder="Search features…" />
               <kbd class="search-hint" aria-hidden="true">/</kbd>
             </label>
             <span class="bar-rule" aria-hidden="true"></span>
@@ -53,12 +53,10 @@ const filters = [
               <span class="gem-count">{FEATURE_STATS.hiddenGems}</span>
             </button>
           </div>
-          <div class="wall-rail-wrap" data-fade="none">
-            <div class="wall-categories" role="group" aria-label="Category">
-              {filters.map(({ id, label, count }) => (
-                <button type="button" value={id} aria-pressed={id === ""}>{label} <span>{count}</span></button>
-              ))}
-            </div>
+          <div class="wall-categories" role="group" aria-label="Category">
+            {filters.map(({ id, label, count }) => (
+              <button type="button" value={id} aria-pressed={id === ""}>{label} <span>{count}</span></button>
+            ))}
           </div>
         </div>
 

@@ -11,7 +11,7 @@
 
 .feature-wall [hidden] { display: none; }
 
-.feature-wall button:not(.site-button) {
+:where(.feature-wall button:not(.site-button)) {
   padding: 0;
   border: 0;
   background: none;
@@ -176,7 +176,7 @@
   align-items: center;
   gap: 6px;
   min-height: 34px;
-  padding-inline: 12px;
+  padding: 0 13px;
   border-radius: var(--radius-pill);
   font-size: 0.85rem;
   font-weight: 560;
@@ -204,39 +204,22 @@
 
 .wall-gems[aria-pressed="true"] .gem-mark { color: inherit; }
 
-.wall-rail-wrap { position: relative; }
-
-.wall-rail-wrap[data-fade="right"] .wall-categories {
-  mask-image: linear-gradient(to right, black calc(100% - 36px), transparent);
-}
-
-.wall-rail-wrap[data-fade="left"] .wall-categories {
-  mask-image: linear-gradient(to right, transparent, black 36px);
-}
-
-.wall-rail-wrap[data-fade="both"] .wall-categories {
-  mask-image: linear-gradient(to right, transparent, black 36px, black calc(100% - 36px), transparent);
-}
-
 .wall-categories {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  padding: 5px 8px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
+  justify-content: center;
+  gap: 4px 6px;
+  padding: 8px 12px;
 }
-
-.wall-categories::-webkit-scrollbar { display: none; }
 
 .wall-categories button {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 32px;
-  padding-inline: 11px;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
   border-radius: var(--radius-pill);
   font-size: 0.84rem;
   font-weight: 540;
@@ -245,7 +228,7 @@
   outline-offset: var(--focus-inset);
 }
 
-.wall-categories button span { opacity: 0.62; }
+.wall-categories button span { opacity: 0.6; }
 
 .wall-categories button[aria-pressed="true"] {
   background: var(--wall-accent);
@@ -457,9 +440,19 @@ html:has(.wall-guide[open]) { overflow: hidden; }
   .wall-intro .page-title { font-size: clamp(2.75rem, 12vw, 4.25rem); }
   .wall-stats { gap: 4px; font-size: var(--t-caption); }
   .wall-stats span { padding-inline: 7px; }
-  .wall-bar { padding-inline: 10px 6px; gap: 6px; }
+  .wall-bar { padding: 6px 8px 6px 12px; gap: 6px; }
   .search-hint, .bar-rule { display: none; }
-  .wall-gems { padding-inline: 10px; font-size: 0.8rem; }
+  .wall-gems { padding: 0 10px; font-size: 0.8rem; }
+  .wall-categories {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding: 6px 24px 6px 8px;
+    mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+  }
+  .wall-categories::-webkit-scrollbar { display: none; }
   .wall-grid { grid-template-columns: minmax(0, 1fr); }
   .wall-guide nav { padding-inline: 4px; }
   .wall-guide nav button { --button-padding: 6px; }

@@ -5,7 +5,6 @@ const browse = wall.querySelector<HTMLElement>(".wall-browse")!;
 const search = wall.querySelector<HTMLInputElement>('input[type="search"]')!;
 const gems = wall.querySelector<HTMLButtonElement>(".wall-gems")!;
 const gemCount = gems.querySelector<HTMLElement>(".gem-count")!;
-const railWrap = wall.querySelector<HTMLElement>(".wall-rail-wrap")!;
 const rail = wall.querySelector<HTMLElement>(".wall-categories")!;
 const filters = [...rail.querySelectorAll<HTMLButtonElement>("button")];
 const empty = wall.querySelector<HTMLElement>(".wall-empty")!;
@@ -69,16 +68,6 @@ reduced.addEventListener("change", () => {
   }
 });
 
-function updateFade() {
-  const left = rail.scrollLeft > 4;
-  const right = rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 4;
-  railWrap.dataset.fade = left && right ? "both" : left ? "left" : right ? "right" : "none";
-}
-
-rail.addEventListener("scroll", updateFade, { passive: true });
-new ResizeObserver(updateFade).observe(rail);
-updateFade();
-
 function filter() {
   if (browse.getBoundingClientRect().top < 0) browse.scrollIntoView({ behavior: "instant" });
   pausePreviews();
@@ -104,7 +93,6 @@ function filter() {
   }
   gemCount.textContent = String(matchingGems);
   empty.hidden = results.length > 0;
-  updateFade();
 }
 
 function clearFilters() {
@@ -120,7 +108,6 @@ for (const button of filters) {
     category = button.value;
     filter();
     button.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "instant" });
-    updateFade();
   });
 }
 search.addEventListener("input", filter);

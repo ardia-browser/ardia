@@ -5,7 +5,7 @@ the network service its sandbox:
   row don't add up. A process that couldn't be started for another reason pauses that thread for 250 ms.
 - The network service starts about once a second at most, on average. Chromium starts it again at once whenever it ends,
   without any limit, so a shortage of the whole Mac could make it start and die over and over. This goes by the name of
-  the service, so it also holds when a policy or a switch turns its sandbox off.
+  the service, so it also holds when `--no-sandbox` turns its sandbox off.
 - A helper that never started reports `kHelperNeverStartedErrorCode`. After `LAUNCH_RESULT_FAILURE`, Chromium runs the
   network service without its sandbox until the next start, because it takes every failed launch for a sandbox problem.
   On the Mac, a sandbox problem never shows up as a failed launch of that service.

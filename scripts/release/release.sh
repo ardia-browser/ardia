@@ -358,8 +358,8 @@ if [ "$delta_count" != 0 ] && [ -s "$base_feed" ] \
     start_bg "$work/verifier.log" swiftc -O "$stages/ed25519.swift" -o "$work/ed25519"
     verifier_pid="$bg_pid"
   fi
-  [ -n "$sparkle" ] || start_bg "$work/sparkle.log" "$stages/sparkle.sh"
 fi
+[ -n "$sparkle" ] || start_bg "$work/sparkle.log" "$stages/sparkle.sh"
 [ "$phase" = sign ] || "$stages/launch-check.sh" "$app"
 if [ "$notarize" = 1 ]; then
   echo "==> Notarize app"

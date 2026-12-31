@@ -320,6 +320,7 @@ jobs:
         run: scripts/release/signing.sh setup
       - name: Sign, notarize and create the appcast
         env:
+          APPCAST_DELTAS: ${{ vars.APPCAST_DELTAS }}
           GPUI_PORT_SHA: ${{ inputs.ref }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}

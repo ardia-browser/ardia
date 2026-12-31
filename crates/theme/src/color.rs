@@ -109,6 +109,9 @@ impl RgbaColor {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
+        if text.len() > 128 {
+            return None;
+        }
         let text = text.trim();
         if let Some(hex) = text.strip_prefix('#') {
             return parse_hex(hex);
@@ -472,8 +475,12 @@ fn parse_function(text: &str) -> Option<RgbaColor> {
     if close <= open || !text[close + 1..].trim().is_empty() {
         return None;
     }
+    let name = &text[..open];
+    if !name.eq_ignore_ascii_case("rgb") && !name.eq_ignore_ascii_case("rgba") {
+        return None;
+    }
     let parts: Vec<f32> = text[open + 1..close]
-        .split(',')
+        .splitn(5, ',')
         .map(|part| part.trim().parse::<f32>().ok().filter(|v| v.is_finite()))
         .collect::<Option<_>>()?;
     let (r, g, b, a) = match parts[..] {
@@ -482,9 +489,9 @@ fn parse_function(text: &str) -> Option<RgbaColor> {
         _ => return None,
     };
     Some(RgbaColor::new(
-        r / 255.0,
-        g / 255.0,
-        b / 255.0,
+        (r / 255.0).clamp(0.0, 1.0),
+        (g / 255.0).clamp(0.0, 1.0),
+        (b / 255.0).clamp(0.0, 1.0),
         a.clamp(0.0, 1.0),
     ))
 }
@@ -547,6 +554,18 @@ mod tests {
             RgbaColor::parse(" rgb(255, 0, 0) ").map(RgbaColor::to_u8),
             Some([255, 0, 0, 255])
         );
+    }
+
+    #[test]
+    fn css_functions_need_an_exact_name_and_stay_in_gamut() {
+        for bad in ["rgbaGARBAGE(255, 0, 0)", "rgbax(1,2,3)", "rgba 1(1,2,3)"] {
+            assert_eq!(RgbaColor::parse(bad), None, "{bad}");
+        }
+        let padded = format!("rgb(1,2,3){}", " ".repeat(200));
+        assert_eq!(RgbaColor::parse(&padded), None);
+        let clamped = Some(RgbaColor::new(1.0, 0.0, 0.0, 1.0));
+        assert_eq!(RgbaColor::parse("rgb(1000, -500, 0)"), clamped);
+        assert_eq!(RgbaColor::parse("RGBA(255, 0, 0, 1)"), clamped);
     }
 
     #[test]

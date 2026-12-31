@@ -1,6 +1,7 @@
 ---
 import { getEntry } from "astro:content";
 import { linuxTarball, windowsInstaller } from "../data/desktopAssets";
+import { linuxVersions } from "../data/desktopDownloads";
 import { base, homeUrl, pagePath } from "../data/site";
 import InstallCommands from "../components/InstallCommands.astro";
 import Base from "../layouts/Base.astro";
@@ -34,10 +35,11 @@ import {
 } from "../data/release";
 import { aboutArdiaPage, breadcrumbs, howToJsonLd } from "../data/jsonLd";
 
+const linux = linuxVersions();
 const home = homeUrl(Astro.site);
 const url = new URL("downloads/", home).href;
 const title = "Download Ardia · Mac, Windows, Linux, iPhone and Android";
-const description = `Download the latest Ardia builds for macOS (${VERSION}), Windows (x64 & Arm64), Linux (${LINUX_VERSION}, x86-64 & Arm64), iPhone (TestFlight) and Android (${ANDROID_VERSION}). Free and open source under GPL-3.0.`;
+const description = `Download the latest Ardia builds for macOS (${VERSION}), Windows (x64 & Arm64), Linux (${linux.summary}), iPhone (TestFlight) and Android (${ANDROID_VERSION}). Free and open source under GPL-3.0.`;
 const jsonLd = [
   aboutArdiaPage({ home, url, title, description }),
   howToJsonLd({
@@ -235,10 +237,10 @@ const whatsNew = (await getEntry("releaseNotes", VERSION)) ? `${base}/release-no
                 </div>
                 <div class="badges">
                   <span class="badge current-badge" data-current-badge>Your device</span>
-                  <span class="badge version-badge">{LINUX_NIGHTLY ? "Nightly" : `v${LINUX_VERSION}`}</span>
+                  {linux.badges.map((badge) => <span class="badge version-badge">{badge}</span>)}
                 </div>
               </div>
-              <p class="platform-sub">x86-64 and Arm64 · Wayland or X11 · {LINUX_VERSION}</p>
+              <p class="platform-sub">{linux.details}</p>
               <div class="platform-actions">
                 <a
                   class="btn build-btn linux-x64-btn"

@@ -1,5 +1,6 @@
 ---
 import "../styles/platform-notes.css";
+import type { LinuxArch } from "../data/desktopAssets";
 import { DMG, LINUX_ARM_NIGHTLY, LINUX_ARM_TARBALL, LINUX_ARM_VERSION, LINUX_NIGHTLY, LINUX_TARBALL, LINUX_VERSION, VERSION, WINDOWS_NIGHTLY, WINDOWS_SETUP, WINDOWS_VERSION, type WindowsArch } from "../data/release";
 
 interface Props {
@@ -16,7 +17,7 @@ const windowsLink = (arch: WindowsArch) => ({
   "data-track-arch": arch,
   "data-track-pick": "other_arch",
 });
-const linuxLink = (arch: "x64" | "arm64") => {
+const linuxLink = (arch: LinuxArch) => {
   const version = arch === "arm64" ? LINUX_ARM_VERSION : LINUX_VERSION;
   return {
     ...track,

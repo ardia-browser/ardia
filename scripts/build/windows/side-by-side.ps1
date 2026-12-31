@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory = $true)][System.Collections.IDictionary]$ByCpu,
-  [int]$TimeoutMinutes = 30
+  [int]$TimeoutMinutes = 30,
+  [System.Threading.Tasks.Task]$Deadline = [System.Threading.Tasks.Task]::Delay([TimeSpan]::FromMinutes($TimeoutMinutes))
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,6 +11,7 @@ New-Item -ItemType Directory -Path $scratch -Force | Out-Null
 $pwsh = (Get-Process -Id $PID).Path
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 $runs = [System.Collections.Generic.List[object]]::new()
+$problem = ""
 try {
   foreach ($cpu in $ByCpu.Keys) {
     $file = Join-Path $scratch "$cpu.ps1"
@@ -25,12 +27,10 @@ try {
     $runs.Add([pscustomobject]@{ Cpu = $cpu; Process = $process; Ended = $process.WaitForExitAsync(); Logs = $logs; Result = "" })
   }
 
-  $problem = ""
   $waiting = [System.Collections.Generic.List[object]]::new($runs)
   while ($waiting.Count -and -not $problem) {
-    $left = [Math]::Max(0, $TimeoutMinutes * 60000 - $clock.ElapsedMilliseconds)
-    $index = [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($waiting | ForEach-Object { $_.Ended }), [int]$left)
-    if ($index -lt 0) {
+    $index = [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]](@($waiting | ForEach-Object { $_.Ended }) + $Deadline))
+    if ($index -eq $waiting.Count) {
       $problem = "$(($waiting | ForEach-Object { $_.Cpu }) -join ' and ') did not end within $TimeoutMinutes minutes"
       break
     }
@@ -40,22 +40,25 @@ try {
     $run.Result = "ended after $([int]$clock.Elapsed.TotalSeconds)s with exit $code"
     if ($code -ne 0) { $problem = "$($run.Cpu) failed with exit $code" }
   }
-  foreach ($run in $waiting) {
-    $run.Process.Kill($true)
-    $run.Process.WaitForExit()
-    $run.Result = "was stopped after $([int]$clock.Elapsed.TotalSeconds)s"
+} finally {
+  foreach ($run in $runs) {
+    if ($run.Result) { continue }
+    try {
+      $run.Process.Kill($true)
+      $run.Process.WaitForExit()
+      $run.Result = "was stopped after $([int]$clock.Elapsed.TotalSeconds)s"
+    } catch {
+      $run.Result = "could not be stopped: $($_.Exception.Message)"
+    }
   }
-
   foreach ($run in $runs) {
     Write-Host "::group::$($run.Cpu) $($run.Result)"
-    Get-Content -LiteralPath $run.Logs.RedirectStandardOutput, $run.Logs.RedirectStandardError | Write-Host
+    Get-Content -LiteralPath $run.Logs.RedirectStandardOutput, $run.Logs.RedirectStandardError -ErrorAction Continue | Write-Host
     Write-Host "::endgroup::"
   }
-  if ($problem) {
-    Write-Host "::error::$problem"
-    throw "side-by-side: $problem"
-  }
-} finally {
-  foreach ($run in $runs) { if (-not $run.Process.HasExited) { $run.Process.Kill($true) } }
   Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+}
+if ($problem) {
+  Write-Host "::error::$problem"
+  throw "side-by-side: $problem"
 }

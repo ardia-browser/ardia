@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { isAlive } from "../lib/pid.mjs";
 import { STUCK } from "../lib/stuck.mjs";
 import { workflows } from "./workflows.mjs";
 
@@ -46,7 +47,7 @@ Set-Content "$Cpu.done" ""`,
 
 function runStep(t, step, broken = {}) {
   const dir = mkdtempSync(join(tmpdir(), "windows-package-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (path, text) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -151,3 +152,54 @@ Write-Host "$Cpu installed Inno Setup"`,
   assert.equal(status, 0, output);
   for (const cpu of ["x64", "arm64"]) assert.match(output, new RegExp(`${cpu} installed Inno Setup`));
 });
+
+const HANG = `$hang = [ordered]@{}
+foreach ($cpu in "x64","arm64") {
+  $hang[$cpu] = {
+    Write-Host "$cpu says hello"
+    Set-Content "$cpu.pid" $PID
+    Set-Content "$cpu.ready" ""
+    Start-Sleep -Seconds 600
+  }
+}
+function Wait-Ready { foreach ($cpu in $args) { while (-not (Test-Path "$cpu.ready")) { Start-Sleep -Milliseconds 50 } } }
+`;
+const stopped = (dir, cpu) => assert.equal(isAlive(Number(readFileSync(join(dir, `${cpu}.pid`), "utf8"))), false, `${cpu} still runs`);
+
+test("a hang ends at the deadline, stops both CPUs and shows both logs", pwsh, (t) => {
+  const { status, output, dir } = runStep(t, { run: `${HANG}
+$watch = [powershell]::Create().AddScript({ param($dir) foreach ($cpu in "x64","arm64") { while (-not (Test-Path "$dir/$cpu.ready")) { Start-Sleep -Milliseconds 50 } } }).AddArgument("$PWD")
+${RUNNER} -ByCpu $hang -Deadline $watch.InvokeAsync()` });
+  assert.equal(status, 1, output);
+  for (const cpu of ["x64", "arm64"]) {
+    assert.match(output, new RegExp(`::group::${cpu} was stopped after \\d+s\\r?\\n${cpu} says hello`));
+    stopped(dir, cpu);
+  }
+  assert.match(output, /::error::x64 and arm64 did not end within 30 minutes/);
+});
+
+test("the deadline follows TimeoutMinutes", pwsh, (t) => {
+  const { status, output } = runStep(t, { run: `${HANG}\n${RUNNER} -ByCpu $hang -TimeoutMinutes 0` });
+  assert.equal(status, 1, output);
+  assert.match(output, /::error::x64 and arm64 did not end within 0 minutes/);
+});
+
+for (const [name, kill, result] of [
+  ["", "", "was stopped after \\d+s"],
+  [" and stopping the first reports an error", '$first | Add-Member -Force ScriptMethod Kill { $this.PSBase.Kill($true); $this.PSBase.WaitForExit(); throw "access denied" }', "could not be stopped: .*access denied.*"],
+])
+  test(`the first CPU's log is shown when the second can't start${name}`, pwsh, (t) => {
+    const { status, output, dir } = runStep(t, { run: `${HANG}
+function Start-Process {
+  if (Test-Path "started") { Wait-Ready "x64"; throw "no second process" }
+  Set-Content "started" ""
+  $first = Microsoft.PowerShell.Management\\Start-Process @args
+  ${kill}
+  $first
+}
+${RUNNER} -ByCpu $hang` });
+    assert.equal(status, 1, output);
+    assert.match(output, new RegExp(`::group::x64 ${result}\\r?\\nx64 says hello\\r?\\n::endgroup::`));
+    assert.match(output, /no second process/);
+    stopped(dir, "x64");
+  });

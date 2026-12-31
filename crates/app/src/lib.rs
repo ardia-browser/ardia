@@ -218,6 +218,7 @@ mod random;
 pub mod reader;
 pub mod reconcile;
 pub mod recorder;
+mod regular_only_pages;
 mod relaunch;
 pub mod report;
 pub mod report_draft;

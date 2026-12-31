@@ -527,6 +527,7 @@ a Windows build needs.
 | `chromium-user-script-listener-per-profile.patch` | applies | OS-neutral | Windows holds a navigation only for its own profile's content scripts, at the request as Linux does. |
 | `chromium-hidden-window-navigate.patch` | applies | OS-neutral | Shared; keeps external navigations out of hidden internal windows when `g_ardia_hidden_from_extensions` is set (#8906). `ardia_win::Host` sets both hooks, and `g_ardia_allows_hidden_navigate` lets it open its own page there (#18906) |
 | `chromium-web-app-tab-without-click-stays-behind.patch` | left out (`mac`) | Mac only | Only the Mac host lets a show request bring Ardia forward (#18021). Windows takes a web app's tab through a tab offer. |
+| `chromium-incognito-redirect-keeps-regular-profile.patch` | applies | OS-neutral | Shared; hosted Windows windows report no tab strip either, so the same fallback applied (#20225). |
 | `chromium-hosted-link-preview.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-dma-buf-modifier-bits.patch` | left out (`linux`) | Linux only | Linux graphics buffers |
 | `chromium-linux-hdr-video-reference-luminance.patch` | left out (`linux`) | Linux only | Wayland HDR video |

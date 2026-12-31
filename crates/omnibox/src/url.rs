@@ -1,7 +1,9 @@
 use std::borrow::Cow;
 mod app_route;
+mod regular_only;
 
 pub use app_route::{AppRoute, app_url_route};
+pub use regular_only::is_regular_only_page;
 
 use crate::go_link::is_go_link;
 use crate::local_file::file_url_of_path;

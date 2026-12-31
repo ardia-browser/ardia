@@ -59,6 +59,15 @@ pub(crate) fn engine_restore_url(url: &str) -> String {
     target
 }
 
+fn page_address(profile: &ProfileId, url: &str) -> String {
+    let barred = profile.is_incognito() && state::omnibox::url::is_regular_only_page(url);
+    if barred {
+        String::new()
+    } else {
+        engine_restore_url(url)
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     static MANUAL_TAB_SWITCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2316,7 +2325,7 @@ impl AppCoordinator {
         let url = if internal.is_some() {
             String::new()
         } else {
-            engine_restore_url(&url)
+            page_address(&listed.profile_id, &url)
         };
         match engine.open_tab(
             engine_window,
@@ -2488,7 +2497,8 @@ impl AppCoordinator {
                 OpenTab {
                     url: match &internal {
                         None => {
-                            engine_restore_url(&navigation.unwrap_or_else(|| listed.url.clone()))
+                            let url = navigation.unwrap_or_else(|| listed.url.clone());
+                            page_address(&listed.profile_id, &url)
                         }
                         Some(_) => String::new(),
                     },

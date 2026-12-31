@@ -28,6 +28,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn dispatch_quietly(&self, action: Action) -> Option<Outcome> {
+        let action = self.out_of_incognito(action);
         let name = action_name(&action);
         self.show_held_windows_focused_by(&action);
         let closing = self.pages_closed_by(&action);
@@ -80,6 +81,7 @@ impl AppCoordinator {
 
     pub fn dispatch_action(&self, action: Action) -> Result<Outcome, ActionError> {
         use profile::trace::flight::{ActionKind, EventKind, note};
+        let action = self.out_of_incognito(action);
         let kind = match &action {
             Action::NewTab { .. } => ActionKind::Open,
             Action::ActivateTab { .. }

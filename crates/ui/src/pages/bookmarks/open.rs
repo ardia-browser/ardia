@@ -2,6 +2,7 @@ use crate::omnibox::is_bookmarklet;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use state::omnibox::url::is_regular_only_page;
 use state::splits::SplitSide;
 use state::windows::WindowKind;
 use state::{Action, NewTab, ProfileId, TabId, WindowId};
@@ -179,16 +180,20 @@ pub fn open_links(
     links: &[String],
     mode: OpenAll,
 ) -> Vec<TabId> {
-    let links: Vec<String> = links
+    let (private, profile, _) = window_facts(host, window);
+    let exists = host.store().snapshot().window(window.as_str()).is_some();
+    let new_incognito = mode == OpenAll::Incognito || (private && mode == OpenAll::Window);
+    let (regular_only, links): (Vec<String>, Vec<String>) = links
         .iter()
         .filter(|url| !is_bookmarklet(url))
         .cloned()
-        .collect();
+        .partition(|url| new_incognito && is_regular_only_page(url));
+    for url in &regular_only {
+        open_url(host, window, url, OpenMode::Incognito);
+    }
     let Some((first, rest)) = links.split_first() else {
         return Vec::new();
     };
-    let (private, profile, _) = window_facts(host, window);
-    let exists = host.store().snapshot().window(window.as_str()).is_some();
     if mode != OpenAll::Tabs || !exists {
         let incognito = mode == OpenAll::Incognito || private;
         let kind = if incognito {

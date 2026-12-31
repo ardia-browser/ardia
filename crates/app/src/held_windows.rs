@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn a_request_for_a_regular_window_shows_the_held_ones_and_quiet_work_does_not() {
         type Ask = fn(&Launch);
-        let asks: [(&str, usize, Ask); 10] = [
+        let asks: [(&str, usize, Ask); 11] = [
             ("New Window", 2, |l| l.app.open_home_window_now(None)),
             ("the Dock", 2, |l| {
                 l.close_private();
@@ -421,6 +421,12 @@ mod tests {
                 assert!(l.held.contains(&front), "already the store's front window");
                 l.app
                     .dispatch_quietly(Action::FocusWindow { window: front });
+            }),
+            ("Settings typed in the Incognito window", 2, |l| {
+                let state = l.app.store().snapshot();
+                let tab = state.active_tab(l.private.as_str()).unwrap().id.clone();
+                let input = "chrome://settings/".to_owned();
+                let _ = l.app.dispatch_action(Action::Navigate { tab, input });
             }),
         ];
         for (name, windows, ask) in asks {

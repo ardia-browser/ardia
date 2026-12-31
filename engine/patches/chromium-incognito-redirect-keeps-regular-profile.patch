@@ -1,0 +1,10 @@
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -340,6 +340,7 @@
+     params->browser = GetOrCreateBrowser(
+         profile, params->user_gesture, params->should_trigger_session_restore);
+     params->window_action = NavigateParams::WindowAction::kShowWindow;
++    params->initiating_profile = profile;
+   }
+ 
+   // Clicking a link to the home tab in a tabbed web app should always open the

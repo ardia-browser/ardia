@@ -1950,6 +1950,9 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
             Vec::new()
         }
     };
+    if let Some(glass) = &mut window_state.lock().liquid_glass {
+        glass.follow(&composited.glass_motions());
+    }
     let composited_changed =
         composited_before.is_some_and(|before| composited.placed_keys() != before);
     window_state.lock().composited_groups = composited;

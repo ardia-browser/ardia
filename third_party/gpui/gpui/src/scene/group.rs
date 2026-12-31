@@ -55,6 +55,7 @@ pub struct LayerSlide {
     pub clip: Bounds<ScaledPixels>,
     pub page: Bounds<ScaledPixels>,
     pub offset: ScaledPixels,
+    pub glass: Option<u64>,
     pub layered: bool,
 }
 
@@ -87,8 +88,16 @@ impl SceneSnapshot {
         offset: ScaledPixels,
     ) -> Option<LayerSlide> {
         let mut painted = Bounds::default();
+        let mut glass = None;
         for operation in &self.paint_operations {
             match operation {
+                PaintOperation::LiquidGlass(region)
+                    if region.triangle.is_none()
+                        && region.group_id.is_some()
+                        && glass.is_none_or(|id| region.group_id == Some(id)) =>
+                {
+                    glass = region.group_id;
+                }
                 PaintOperation::Primitive(Primitive::NativeView(_)) => return None,
                 PaintOperation::Primitive(primitive) => {
                     painted = primitive.clipped_bounds().join(&painted);
@@ -111,6 +120,7 @@ impl SceneSnapshot {
             clip,
             page,
             offset,
+            glass,
             layered: false,
         })
     }
@@ -179,6 +189,12 @@ pub enum SceneBatch {
 pub(super) struct OpenGroup {
     style: GroupStyle,
     pub(super) scene: Scene,
+}
+
+impl OpenGroup {
+    pub(super) fn slides(&self) -> bool {
+        self.style.slide.is_some()
+    }
 }
 
 #[derive(Clone)]
@@ -268,7 +284,14 @@ impl Scene {
             }
         }
         for group in &mut self.groups {
-            group.slide.iter_mut().for_each(&mut *place);
+            if let Some(slide) = &mut group.slide {
+                let before = slide.offset;
+                place(slide);
+                if !slide.layered {
+                    let by = slide.offset - before;
+                    shift_glass(&mut self.liquid_glass_regions, slide.glass, by);
+                }
+            }
             if group.upper_key.is_some() {
                 group.content.borrow_mut().place_slides(place);
             }
@@ -279,6 +302,9 @@ impl Scene {
         let empty = slide.on_screen().is_empty() || slide.page.is_empty();
         let nested = !self.layer_stack.is_empty() || self.fast_rounded_clip.is_active();
         if empty || nested || self.effects_active() {
+            return false;
+        }
+        if slide.glass.is_some() && self.paints_beneath_slide(slide.clip) {
             return false;
         }
         self.push_styled_group(GroupStyle {
@@ -351,6 +377,9 @@ impl Scene {
         for group in &mut self.groups {
             if let Some(slide) = &mut group.slide {
                 slide.layered = layered.contains(&slide.key);
+                if !slide.layered {
+                    shift_glass(&mut self.liquid_glass_regions, slide.glass, slide.offset);
+                }
             }
         }
     }
@@ -411,6 +440,15 @@ impl Scene {
                     .map(GroupNative::View),
             )
             .collect::<Vec<_>>();
+        if let Some(slide) = slide {
+            for native in &mut natives {
+                if let GroupNative::Glass(region) = native {
+                    region.bounds.origin.x += slide.page.origin.x;
+                    region.content_mask.origin.x = slide.clip.origin.x;
+                    region.content_mask.size.width = slide.clip.size.width;
+                }
+            }
+        }
         scene.adopted_native_views.clear();
         super::sort_small_by_order(&mut natives, GroupNative::order);
         scene.finish();
@@ -459,6 +497,7 @@ impl Scene {
         let holes = natives
             .iter()
             .enumerate()
+            .filter(|_| slide.is_none())
             .flat_map(|(index, native)| {
                 scene
                     .holes_above(native.order(), native.visible_bounds())
@@ -1541,6 +1580,13 @@ impl Scene {
     }
 }
 
+fn shift_glass(regions: &mut [LiquidGlassRegion], group: Option<u64>, by: ScaledPixels) {
+    let moved = |region: &&mut LiquidGlassRegion| group.is_some() && region.group_id == group;
+    for region in regions.iter_mut().filter(moved) {
+        region.bounds.origin.x += by;
+    }
+}
+
 fn fills_opaquely(background: &crate::Background) -> bool {
     match background.tag {
         crate::BackgroundTag::Solid => background.solid.a >= 1.,
@@ -1646,6 +1692,7 @@ mod tests {
             clip,
             page: clip,
             offset: ScaledPixels(5.),
+            glass: None,
             layered: false,
         }
     }
@@ -1899,6 +1946,108 @@ mod tests {
         assert!(keys.contains(&!7));
     }
 
+    fn tile(group: u64, id: u64, x: f32) -> LiquidGlassRegion {
+        LiquidGlassRegion {
+            id,
+            group_id: Some(group),
+            alpha: 0.5,
+            ..glass(x)
+        }
+    }
+
+    fn slide_with_tile(scene: &mut Scene, key: u64, offset: f32) -> bool {
+        let mut page = Scene::default();
+        page.insert_primitive(opaque(0., 40.));
+        page.insert_liquid_glass(tile(key + 100, key + 200, 10.));
+        page.insert_primitive(opaque(12., 4.));
+        let page = page.into_snapshot();
+        let clip = square(0., 40.);
+        let slide = page.slide(key, Point::default(), clip, ScaledPixels(offset));
+        let slide = slide.expect("tiles of one group can slide");
+        assert_eq!(slide.glass, Some(key + 100));
+        if !scene.try_push_sliding_layer(slide) {
+            return false;
+        }
+        let rest = point(-slide.page.origin.x, ScaledPixels(0.));
+        scene.replay_snapshot_translated(&page, rest, slide.texture());
+        scene.pop_group();
+        true
+    }
+
+    fn tiles_at(scene: &Scene) -> Vec<(u64, f32)> {
+        let regions = scene.liquid_glass_regions.iter();
+        let mut tiles = regions
+            .map(|region| (region.id, region.bounds.origin.x.0))
+            .collect::<Vec<_>>();
+        tiles.sort_by_key(|(id, _)| *id);
+        tiles
+    }
+
+    #[test]
+    fn the_glass_of_a_layered_page_rests_while_that_of_an_inline_page_moves() {
+        for (covered, expected) in [
+            (false, [(201, 10.), (202, 10.)]),
+            (true, [(201, 5.), (202, 45.)]),
+        ] {
+            let mut scene = Scene::default();
+            scene.insert_visual_effect(effect(0.));
+            assert!(slide_with_tile(&mut scene, 1, -5.));
+            assert!(slide_with_tile(&mut scene, 2, 35.));
+            if covered {
+                scene.insert_primitive(opaque(20., 5.));
+            }
+            scene.finish();
+            assert_eq!(tiles_at(&scene), expected, "covered: {covered}");
+            let slides = scene.composited_groups().into_iter();
+            assert_eq!(slides.count(), if covered { 0 } else { 2 });
+            scene.place_slides(&mut |slide| slide.offset += ScaledPixels(3.));
+            let by = if covered { 3. } else { 0. };
+            let moved = expected.map(|(id, x)| (id, x + by));
+            assert_eq!(tiles_at(&scene), moved, "covered: {covered}");
+        }
+    }
+
+    #[test]
+    fn pages_that_bring_the_first_glass_of_a_scene_slide_in_layers() {
+        let mut scene = Scene::default();
+        assert!(slide_with_tile(&mut scene, 1, -5.));
+        assert!(slide_with_tile(&mut scene, 2, 35.));
+        scene.finish();
+        assert_eq!(layered_keys(&scene), [1, 2]);
+        assert_eq!(tiles_at(&scene), [(201, 10.), (202, 10.)]);
+    }
+
+    #[test]
+    fn a_sliding_tile_keeps_the_height_its_list_shows_and_the_width_of_the_clip() {
+        let mut scene = Scene::default();
+        scene.insert_visual_effect(effect(0.));
+        let mut half = tile(1, 1, 10.);
+        half.content_mask.size.height = ScaledPixels(4.);
+        let mut page = Scene::default();
+        page.insert_primitive(opaque(0., 40.));
+        page.insert_liquid_glass(half);
+        let page = page.into_snapshot();
+        let (rest, clip) = (Point::default(), square(0., 40.));
+        let slide = page.slide(1, rest, clip, ScaledPixels(-9.)).unwrap();
+        assert!(scene.try_push_sliding_layer(slide));
+        scene.replay_snapshot_translated(&page, rest, slide.texture());
+        scene.pop_group();
+        scene.finish();
+        let mask = scene.liquid_glass_regions[0].content_mask;
+        assert_eq!((mask.origin.x, mask.size.width.0), (clip.origin.x, 40.));
+        assert_eq!(mask.size.height.0, 4.);
+    }
+
+    #[test]
+    fn a_page_with_glass_slides_only_where_nothing_is_painted_beneath_it() {
+        for (x, slides) in [(20., false), (60., true)] {
+            let mut scene = Scene::default();
+            scene.insert_visual_effect(effect(0.));
+            scene.insert_primitive(opaque(x, 5.));
+            assert_eq!(slide_with_tile(&mut scene, 1, 0.), slides, "paint at {x}");
+        }
+    }
+
     #[test]
     fn a_page_drawn_inline_over_glass_is_lifted_above_it() {
         for (over, lifted) in [(None, false), (Some(80.), true)] {
@@ -1947,6 +2096,11 @@ mod tests {
         assert!(fits(&|scene| overlapping_group(scene, 0.5)));
         assert!(!fits(&|scene| scene.insert_liquid_glass(glass(0.))));
         assert!(!fits(&|scene| scene.insert_visual_effect(effect(0.))));
+        assert!(fits(&|scene| scene.insert_liquid_glass(tile(1, 1, 0.))));
+        assert!(!fits(&|scene| {
+            scene.insert_liquid_glass(tile(1, 1, 0.));
+            scene.insert_liquid_glass(tile(2, 2, 20.));
+        }));
     }
 
     #[test]

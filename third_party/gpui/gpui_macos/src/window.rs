@@ -3992,7 +3992,16 @@ impl PlatformWindow for MacWindow {
     }
 
     fn moves_layer(&self, key: u64, motion: Option<&gpui::LayerMotion>) -> bool {
-        self.0.lock().composited_groups.moves_layer(key, motion)
+        let state = &mut *self.0.lock();
+        let moves = state.composited_groups.moves_layer(key, motion);
+        if moves
+            && let Some(motion) = motion
+            && let Some(group) = state.composited_groups.glass_under(key)
+            && let Some(glass) = &mut state.liquid_glass
+        {
+            glass.follow_page(group, motion);
+        }
+        moves
     }
 
     fn wake_native_view_behind(&self, id: gpui::NativeViewId, behind: gpui::NativeViewId) -> bool {

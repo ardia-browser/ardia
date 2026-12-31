@@ -433,6 +433,32 @@ impl Scene {
     }
 }
 
+impl Scene {
+    pub(super) fn paints_beneath_slide(&self, visible: Bounds<ScaledPixels>) -> bool {
+        let mut depth = 0usize;
+        self.paint_operations.iter().any(|operation| {
+            let primitive = match operation {
+                PaintOperation::StartGroup(_) => {
+                    depth += 1;
+                    return false;
+                }
+                PaintOperation::EndGroup => {
+                    depth = depth.saturating_sub(1);
+                    return false;
+                }
+                PaintOperation::Primitive(primitive) if depth == 0 => primitive,
+                _ => return false,
+            };
+            let shows = match primitive {
+                Primitive::Group(group) => group.slide.is_none(),
+                Primitive::Quad(quad) => !is_invisible(quad),
+                _ => true,
+            };
+            shows && primitive.clipped_bounds().intersects(&visible)
+        })
+    }
+}
+
 type ShadowKey = ([u32; 9], u32, crate::Hsla);
 
 fn shadow_key(shadow: &Shadow) -> ShadowKey {

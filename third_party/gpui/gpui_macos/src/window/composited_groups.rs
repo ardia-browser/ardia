@@ -487,6 +487,13 @@ fn update_container_mask(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SlidePlacement {
+    pub(super) offset: f32,
+    pub(super) page: [f64; 4],
+    pub(super) glass: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ContainerPlacement {
     pub(super) key: u64,
@@ -497,7 +504,7 @@ pub(super) struct ContainerPlacement {
     pub(super) glass: Option<SurfaceGlass>,
     pub(super) glass_frame: Option<[f64; 4]>,
     pub(super) clipped: bool,
-    pub(super) slide: Option<(f32, [f64; 4])>,
+    pub(super) slide: Option<SlidePlacement>,
     pub(super) children: Vec<ChildGlass>,
     pub(super) rounded_clips: Vec<ContainerClip>,
     pub(super) holes: Vec<ContainerHole>,
@@ -537,7 +544,11 @@ impl CompositedLayout {
                         ];
                         let left = points(slide.page.left()) - shown[0];
                         let page = [left, bottom - shown[1], width, height];
-                        (slide.offset.0 / scale_factor as f32, page)
+                        SlidePlacement {
+                            offset: slide.offset.0 / scale_factor as f32,
+                            page,
+                            glass: slide.glass,
+                        }
                     });
                     let frame = to_host(shown);
                     let glass_frame = prepared.group.glass.as_ref().map(|surface| {
@@ -732,7 +743,7 @@ impl CompositedLayer {
             NSRect::new(NSPoint::new(-gx, -gy), NSSize::new(width, height))
         } else {
             let whole = [0., 0., width, height];
-            let [x, y, width, height] = placement.slide.map_or(whole, |(_, page)| page);
+            let [x, y, width, height] = placement.slide.map_or(whole, |slide| slide.page);
             NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
         };
         if self.applied.as_ref().map(|applied| applied.clipped) != Some(placement.clipped) {
@@ -907,7 +918,8 @@ impl ShownSurfaces {
             || (!groups.is_empty() && (self.scale != scale || self.frame != frame))
             || self.groups.iter().zip(groups).any(|(shown, next)| {
                 let old = &shown.group;
-                let spans = |group: &CompositedGroup| group.slide.map(|at| (at.clip, at.page));
+                let spans =
+                    |group: &CompositedGroup| group.slide.map(|at| (at.clip, at.page, at.glass));
                 !next.effects.is_empty()
                     || spans(old) != spans(next)
                     || !old.effects.is_empty()
@@ -970,6 +982,20 @@ impl CompositedHost {
                 layer.motion = None;
             }
         }
+    }
+
+    pub(super) fn glass_under(&self, key: u64) -> Option<u64> {
+        let layer = self.layers.iter().find(|layer| layer.key == key)?;
+        layer.applied.as_ref()?.slide?.glass
+    }
+
+    pub(super) fn glass_motions(&self) -> Vec<(u64, gpui::LayerMotion)> {
+        let motion = |layer: &CompositedLayer| {
+            let slide = layer.applied.as_ref()?.slide?;
+            let at = gpui::LayerMotion::Idle(slide.offset);
+            Some((slide.glass?, layer.motion.clone().unwrap_or(at)))
+        };
+        self.layers.iter().filter_map(motion).collect()
     }
 
     pub(super) fn is_idle(&self) -> bool {
@@ -1202,7 +1228,7 @@ impl CompositedHost {
             layer.place(placement.clone(), host, anchor, reorder);
             let slid = std::mem::replace(&mut layer.slid, placement.slide.is_some());
             if layer.motion.is_none() && (slid || layer.slid) {
-                let offset = placement.slide.map_or(0., |(offset, _)| offset);
+                let offset = placement.slide.map_or(0., |slide| slide.offset);
                 sliding_layer::drive(&layer.container, &gpui::LayerMotion::Idle(offset));
             }
             previous = Some((layer.key, layer.container.clone()));
@@ -1558,6 +1584,7 @@ mod tests {
                 clip,
                 page: clip,
                 offset: ScaledPixels(0.),
+                glass: None,
                 layered: true,
             });
             group
@@ -1596,6 +1623,7 @@ mod tests {
             clip: scaled(100., 20., 200., 100.),
             page: scaled(100., 20., 200., 100.),
             offset: ScaledPixels(0.),
+            glass: None,
             layered: true,
         });
         let window = size(DevicePixels(800), DevicePixels(600));
@@ -1646,6 +1674,7 @@ mod tests {
                 clip,
                 page: scaled(220., 20., 300., 100.),
                 offset: ScaledPixels(60.),
+                glass: None,
                 layered: true,
             }),
         };
@@ -1721,6 +1750,7 @@ mod tests {
             clip: group.bounds,
             page: group.bounds,
             offset: ScaledPixels(60.),
+            glass: None,
             layered: true,
         });
         let mut composited = CompositedHost::default();

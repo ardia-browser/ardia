@@ -399,6 +399,30 @@ test("--enable doesn't say main is guarded while a worktree's own core.hooksPath
   assertMainPushBlocked(side, origin);
 });
 
+test("--enable doesn't say main is guarded while an empty core.hooksPath turns every hook off", () => {
+  const { tree, side, origin } = trackingMainFixture();
+  const enable = () => launch(tree, ["--enable"], { extra: guardsOff });
+  const assertUnconfirmed = (blocker) => {
+    const enabled = enable();
+    assert.doesNotMatch(enabled.stdout, guardedClaim);
+    assert.notEqual(enabled.status, 0);
+    assert.ok(enabled.stderr.includes(blocker), enabled.stderr);
+  };
+  rustGit(tree, "config", "core.hooksPath", "");
+  assertUnconfirmed("core.hooksPath is empty, so git runs no hook until you unset it");
+
+  rustGit(tree, "config", "--unset", "core.hooksPath");
+  assertMainPushBlocked(side, origin);
+  rustGit(tree, "config", "extensions.worktreeConfig", "true");
+  rustGit(side, "config", "--worktree", "core.hooksPath", "");
+  assertUnconfirmed(`core.hooksPath is empty in ${side}`);
+
+  rustGit(side, "config", "--worktree", "--unset", "core.hooksPath");
+  const enabled = enable();
+  assert.equal(enabled.status, 0, enabled.stderr);
+  assert.match(enabled.stdout, guardedClaim);
+});
+
 test("its own pre-push hook that lost the executable bit runs again after --enable or a guard run", () => {
   const { tree, side, origin } = trackingMainFixture();
   const hook = join(commonOf(tree), "hooks", "pre-push");

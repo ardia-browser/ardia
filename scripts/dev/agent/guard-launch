@@ -86,9 +86,12 @@ install_hooks() {
 }
 
 hook_blocker() {
-  hooks_path="$(git -C "$here" config --get core.hooksPath 2>/dev/null || git --git-dir="$common" config --get core.hooksPath 2>/dev/null)"
-  if [ -n "$hooks_path" ]; then
-    echo "core.hooksPath is $hooks_path, so the guard installs no hook"
+  if hooks_path="$(git -C "$here" config --get core.hooksPath 2>/dev/null || git --git-dir="$common" config --get core.hooksPath 2>/dev/null)"; then
+    if [ -n "$hooks_path" ]; then
+      echo "core.hooksPath is $hooks_path, so the guard installs no hook"
+    else
+      echo "core.hooksPath is empty, so git runs no hook until you unset it"
+    fi
   elif [ ! -e "$hook" ]; then
     echo "$hook is missing"
   elif ! pre_push_hook | cmp -s - "$hook"; then
@@ -108,10 +111,9 @@ hook_blocker() {
 
 worktree_blocker() {
   for dir in "$common"/worktrees/*; do
-    hooks_path="$(git --git-dir="$dir" config --get core.hooksPath 2>/dev/null)"
-    [ -n "$hooks_path" ] || continue
+    hooks_path="$(git --git-dir="$dir" config --get core.hooksPath 2>/dev/null)" || continue
     tree="$(cat "$dir/gitdir")"
-    echo "core.hooksPath is $hooks_path in ${tree%/.git}, so git skips the guard's hook there"
+    echo "core.hooksPath is ${hooks_path:-empty} in ${tree%/.git}, so git skips the guard's hook there"
     break
   done
 }

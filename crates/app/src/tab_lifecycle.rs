@@ -425,7 +425,7 @@ fn is_web_page(url: &str) -> bool {
 fn eligible_for_reload(state: &BrowserState, tab: &Tab, now: Millis) -> bool {
     restored_lazily(tab)
         && tab.last_active_at >= now - RECENT_TABS_WITHIN_MS
-        && tab.page.pending_restore().is_none()
+        && tab.history_key() == tab.id
         && is_web_page(&tab.url)
         && state
             .window(tab.window_id.as_str())
@@ -2428,6 +2428,13 @@ pub(crate) mod tests {
                 TabPage::from_value(&json!({"kind":"idle","wake":"restore:tab-1"})),
             ),
             tab(
+                "own-history",
+                "https://own.example/",
+                now - 30,
+                &profile,
+                TabPage::from_value(&json!({"kind":"idle","wake":"restore:own-history"})),
+            ),
+            tab(
                 "second",
                 "https://f.example/",
                 now - 20,
@@ -2455,7 +2462,11 @@ pub(crate) mod tests {
         assert!(recent_tabs_to_reload(&state, &shown, 0, now).is_empty());
         assert_eq!(
             recent_tabs_to_reload(&state, &shown, 4, now),
-            vec![TabId::new("newest"), TabId::new("second")]
+            vec![
+                TabId::new("newest"),
+                TabId::new("second"),
+                TabId::new("own-history")
+            ]
         );
         assert_eq!(
             recent_tabs_to_reload(&state, &shown, 1, now),

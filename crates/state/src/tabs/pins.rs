@@ -146,14 +146,19 @@ impl Serialize for SavedTab<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let tab = self.0;
         let url = tab.saved_url();
-        if url == tab.url {
+        let save_history_key = tab.pin.is_none()
+            && tab.pin_key() != tab.id.as_str()
+            && tab.page.wake.is_none()
+            && (tab.page.has_page() || tab.live.discarded);
+        if url == tab.url && !save_history_key {
             return tab.serialize(serializer);
         }
-        Tab {
-            url: url.to_owned(),
-            ..tab.clone()
+        let mut saved = tab.clone();
+        url.clone_into(&mut saved.url);
+        if save_history_key {
+            saved.page.wake = Some(crate::model::restore_id(&tab.id));
         }
-        .serialize(serializer)
+        saved.serialize(serializer)
     }
 }
 

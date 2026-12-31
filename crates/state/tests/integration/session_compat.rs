@@ -61,6 +61,7 @@ fn launch_stamped(doc: &Value, state: &state::state::BrowserState) -> Value {
             ("pipCaptionWeight", json!("medium")),
             ("pipCaptionPosition", json!("bottom")),
             ("pipCaptionLines", json!(2)),
+            ("showPagePreviewInTabHoverMenu", json!(false)),
         ] {
             settings.entry(key).or_insert(value);
         }

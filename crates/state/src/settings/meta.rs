@@ -2,6 +2,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::{OnLaunch, Settings};
 use crate::omnibox::engines::is_extension_engine_id;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -65,6 +66,20 @@ fn stamps(value: Option<&Value>) -> IndexMap<String, f64> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+impl Settings {
+    pub const fn on_launch(&self) -> OnLaunch {
+        match (self.restore_session, self.restore_tabs_unloaded) {
+            (false, _) => OnLaunch::StartFresh,
+            (true, true) => OnLaunch::KeepTabsUnloaded,
+            (true, false) => OnLaunch::KeepWindowsAndTabs,
+        }
+    }
+
+    pub const fn previews_pages_on_tab_hover(&self) -> bool {
+        self.show_tab_hover_menu && self.show_page_preview_in_tab_hover_menu
+    }
 }
 
 impl SettingsMeta {

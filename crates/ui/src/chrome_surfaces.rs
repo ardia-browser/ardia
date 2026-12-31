@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Div, Stateful, div, prelude::*};
+use gpui::{AnyElement, Context, Div, Stateful, Window, div, prelude::*};
 use state::TabId;
 
 use crate::chrome_slots::{
@@ -7,6 +7,7 @@ use crate::chrome_slots::{
 use crate::content::web_slot::page_hole_cover;
 use crate::host_data::HostTopics;
 use crate::primitives::controls::PagePanel;
+use crate::sidebar::hover_preview;
 use crate::window::chrome::Chrome;
 
 pub(crate) fn switcher(c: &Chrome, body: impl IntoElement) -> AnyElement {
@@ -114,6 +115,22 @@ impl crate::BrowserWindowView {
             | HostTopics::PEOPLE;
         topics.intersects(HostTopics::ALL.without(transient))
             || (topics.contains(HostTopics::PICTURES)
-                && (self.thumbnail_visible.get() || self.host.has_retired_tab_pictures()))
+                && (self.thumbnail_visible.get()
+                    || self.host.has_retired_tab_pictures()
+                    || hover_preview::shows_pictures(&self.state, &self.window_id)))
+    }
+
+    pub(crate) fn redraw_for_host(
+        &self,
+        topics: HostTopics,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if topics.contains(HostTopics::PICTURES)
+            && hover_preview::shows_pictures(&self.state, &self.window_id)
+        {
+            window.refresh();
+        }
+        cx.notify();
     }
 }

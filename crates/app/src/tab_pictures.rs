@@ -33,12 +33,19 @@ pub struct DecodeJob {
 
 struct Shown {
     capture: u64,
+    page: Option<String>,
     image: Arc<RenderImage>,
     used: u64,
 }
 
+struct Asked {
+    ask: u64,
+    page: String,
+}
+
 struct Kept {
     capture: u64,
+    page: Option<String>,
     bytes: Option<Arc<[u8]>>,
     fit: PictureFit,
     decoding: Option<u64>,
@@ -51,23 +58,36 @@ pub struct TabPictures {
     pictures: HashMap<TabId, Kept>,
     taken: u64,
     uses: u64,
-    asked: HashMap<TabId, u64>,
+    asked: HashMap<TabId, Asked>,
     asks: u64,
     retired: Vec<Arc<RenderImage>>,
 }
 
 impl TabPictures {
-    pub fn ask(&mut self, tab: &TabId) -> u64 {
+    pub fn ask(&mut self, tab: &TabId, page: &str) -> u64 {
         if let Some(kept) = self.pictures.get_mut(tab) {
             kept.refresh_deferred = false;
         }
         self.asks += 1;
-        self.asked.insert(tab.clone(), self.asks);
+        self.asked.insert(
+            tab.clone(),
+            Asked {
+                ask: self.asks,
+                page: page.to_owned(),
+            },
+        );
         self.asks
     }
 
     pub fn is_latest_ask(&self, tab: &TabId, ask: u64) -> bool {
-        self.asked.get(tab) == Some(&ask)
+        self.asked.get(tab).is_some_and(|asked| asked.ask == ask)
+    }
+
+    pub fn page_since_ask(&self, tab: &TabId, page: &str) -> Option<String> {
+        self.asked
+            .get(tab)
+            .filter(|asked| asked.page == page)
+            .map(|asked| asked.page.clone())
     }
 
     pub fn defer_refresh(&mut self, tab: &TabId) -> bool {
@@ -89,16 +109,23 @@ impl TabPictures {
     }
 
     pub fn keep_bytes(&mut self, tab: TabId, bytes: Vec<u8>) -> u64 {
-        self.keep_fitted_bytes(tab, bytes, PictureFit::Shrink)
+        self.keep_fitted_bytes(tab, None, bytes, PictureFit::Shrink)
     }
 
-    pub fn keep_fitted_bytes(&mut self, tab: TabId, bytes: Vec<u8>, fit: PictureFit) -> u64 {
+    pub fn keep_fitted_bytes(
+        &mut self,
+        tab: TabId,
+        page: Option<String>,
+        bytes: Vec<u8>,
+        fit: PictureFit,
+    ) -> u64 {
         self.taken += 1;
         let capture = self.taken;
         let bytes: Arc<[u8]> = bytes.into();
         match self.pictures.get_mut(&tab) {
             Some(kept) => {
                 kept.capture = capture;
+                kept.page = page;
                 kept.bytes = Some(bytes);
                 kept.fit = fit;
             }
@@ -107,6 +134,7 @@ impl TabPictures {
                     tab,
                     Kept {
                         capture,
+                        page,
                         bytes: Some(bytes),
                         fit,
                         decoding: None,
@@ -159,6 +187,26 @@ impl TabPictures {
         (shown, job)
     }
 
+    pub fn saved(
+        &mut self,
+        tab: &TabId,
+        page: &str,
+    ) -> (Option<Arc<RenderImage>>, Option<DecodeJob>) {
+        let Some(kept) = self
+            .pictures
+            .get(tab)
+            .filter(|kept| !kept.refresh_deferred && kept.page.as_deref() == Some(page))
+        else {
+            return (None, None);
+        };
+        let same_page = kept
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.page == kept.page);
+        let (shown, job) = self.wanted(tab);
+        (shown.filter(|_| same_page), job)
+    }
+
     pub fn decode_not_started(&mut self, tab: &TabId, capture: u64) {
         if let Some(kept) = self.pictures.get_mut(tab)
             && kept.decoding == Some(capture)
@@ -187,6 +235,7 @@ impl TabPictures {
         self.uses += 1;
         let replaced = kept.shown.replace(Shown {
             capture,
+            page: kept.page.clone(),
             image,
             used: self.uses,
         });
@@ -367,6 +416,16 @@ impl AppCoordinator {
         shown
     }
 
+    pub(crate) fn saved_picture_of(&self, tab: &TabId) -> Option<Arc<RenderImage>> {
+        let state = self.store.snapshot();
+        let page = &state.tab(tab.as_str())?.url;
+        let (shown, job) = self.bridge.lock().tab_pictures.saved(tab, page);
+        if let Some(job) = job {
+            self.decode_picture(job);
+        }
+        shown
+    }
+
     fn decode_picture(&self, job: DecodeJob) {
         let DecodeJob {
             tab,
@@ -441,6 +500,81 @@ mod tests {
         )
         .expect("jpeg");
         bytes
+    }
+
+    const PAGE: &str = "https://recipes.test/";
+    const NEXT_PAGE: &str = "https://reports.test/";
+
+    fn keep_page(pictures: &mut TabPictures, tab: &TabId, page: &str) {
+        pictures.keep_fitted_bytes(
+            tab.clone(),
+            Some(page.to_owned()),
+            jpeg(),
+            PictureFit::Shrink,
+        );
+    }
+
+    #[test]
+    fn a_saved_picture_only_shows_for_the_page_it_was_taken_on() {
+        let mut pictures = TabPictures::default();
+        let tab = TabId::new("moved");
+        keep_page(&mut pictures, &tab, PAGE);
+        let (shown, job) = pictures.saved(&tab, NEXT_PAGE);
+        assert!(
+            shown.is_none() && job.is_none(),
+            "another page's picture isn't even decoded"
+        );
+        let first = shown_now(&mut pictures, &tab);
+        assert!(pictures.saved(&tab, NEXT_PAGE).0.is_none());
+        assert!(
+            pictures
+                .saved(&tab, PAGE)
+                .0
+                .is_some_and(|shown| Arc::ptr_eq(&shown, &first)),
+            "going back to the page shows its picture again"
+        );
+
+        keep_page(&mut pictures, &tab, NEXT_PAGE);
+        let (shown, job) = pictures.saved(&tab, NEXT_PAGE);
+        assert!(
+            shown.is_none(),
+            "the last page's picture never stands in while the new one decodes"
+        );
+        let job = job.expect("the new page's picture is decoded");
+        assert!(pictures.decoded(&tab, job.capture, Some(picture())));
+        assert!(pictures.saved(&tab, NEXT_PAGE).0.is_some());
+    }
+
+    #[test]
+    fn a_page_that_changes_while_its_picture_is_taken_is_unknown() {
+        let mut pictures = TabPictures::default();
+        let tab = TabId::new("moving");
+        pictures.ask(&tab, PAGE);
+        assert_eq!(pictures.page_since_ask(&tab, PAGE).as_deref(), Some(PAGE));
+        assert_eq!(pictures.page_since_ask(&tab, NEXT_PAGE), None);
+        pictures.keep_bytes(tab.clone(), jpeg());
+        shown_now(&mut pictures, &tab);
+        assert!(pictures.saved(&tab, PAGE).0.is_none());
+        assert!(pictures.saved(&tab, NEXT_PAGE).0.is_none());
+        assert!(
+            pictures.wanted(&tab).0.is_some(),
+            "the tab switcher still has a picture"
+        );
+    }
+
+    #[test]
+    fn a_saved_picture_lookup_never_uses_up_a_deferred_refresh() {
+        let mut pictures = TabPictures::default();
+        let tab = TabId::new("saved");
+        keep_page(&mut pictures, &tab, PAGE);
+        let job = pictures.saved(&tab, PAGE).1.expect("a decode job");
+        assert!(pictures.decoded(&tab, job.capture, Some(picture())));
+        assert!(pictures.saved(&tab, PAGE).0.is_some());
+
+        assert!(pictures.defer_refresh(&tab));
+        let (shown, job) = pictures.saved(&tab, PAGE);
+        assert!(shown.is_none() && job.is_none());
+        assert!(pictures.take_deferred_refresh(&tab));
     }
 
     fn shown_now(pictures: &mut TabPictures, tab: &TabId) -> Arc<RenderImage> {
@@ -648,8 +782,8 @@ mod tests {
     fn only_the_latest_request_for_a_tab_may_land() {
         let mut pictures = TabPictures::default();
         let tab = TabId::new("t");
-        let settle = pictures.ask(&tab);
-        let opening = pictures.ask(&tab);
+        let settle = pictures.ask(&tab, PAGE);
+        let opening = pictures.ask(&tab, PAGE);
         assert!(
             !pictures.is_latest_ask(&tab, settle),
             "an older reply is dropped"
@@ -723,7 +857,7 @@ mod tests {
         .expect("jpeg");
         let mut pictures = TabPictures::default();
         let tab = TabId::new("webkit");
-        pictures.keep_fitted_bytes(tab.clone(), small_jpeg, PictureFit::Cap);
+        pictures.keep_fitted_bytes(tab.clone(), None, small_jpeg, PictureFit::Cap);
         let (_, job) = pictures.wanted(&tab);
         let job = job.expect("webkit decode job");
         assert_eq!(job.fit, PictureFit::Cap);

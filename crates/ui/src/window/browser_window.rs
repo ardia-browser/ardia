@@ -954,7 +954,7 @@ impl BrowserWindowView {
                 self.user_zooms(window, cx);
                 self.refocus_committed_pages(window, cx);
             }
-            cx.notify();
+            self.redraw_for_host(topics, window, cx);
         }
     }
 

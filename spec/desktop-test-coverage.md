@@ -10,3 +10,6 @@ These tests cover desktop behavior across the app and engine. Run `node scripts/
 | Ad and tracker blocking | `engine/tests/ubo-scriptlets.test.mjs` and `engine/tests/ubo-ad-shield.test.mjs` |
 | Mini player for pinned media tabs | `tools/checks/invariants.test.mjs` |
 | Importing spaces and bookmarks | `engine/linux/tests/test_import_zen.py` and `crates/import-core/tests/import-bookmarks/test_import_bookmarks.py` |
+| The tab hover menu's page preview only reads saved pictures, which are kept in every tab switcher view while it is on | `crates/ui/src/tests/hover_card_preview.rs#hovering_only_reads_saved_pictures` and `crates/ui/src/tests/hover_card_preview.rs#previews_save_pictures_in_every_switcher_view` |
+| A page preview that loads late appears on the open hover card | `crates/ui/src/tests/hover_card_preview.rs#a_picture_that_arrives_late_appears_on_the_open_card` and `crates/ui/src/tests/hover_card_preview.rs#a_picture_that_arrives_late_appears_on_the_open_strip_card` |
+| A tab that moved to another page shows no preview of the last one | `crates/app/src/tab_pictures/capture.rs#a_tab_that_moves_to_another_page_keeps_no_hover_picture_of_the_last_one` |

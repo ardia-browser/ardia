@@ -141,6 +141,7 @@ impl AppCoordinator {
                     bridge.popup_offers.insert(tab, popup);
                 }
                 drop(bridge);
+                self.show_page_kept_out_of_incognito(&offer, &window);
                 let owner = (offer.profile_id).and_then(|profile| self.profile_owner(profile));
                 if let Some(known) = owner {
                     self.bring_back_blocker(known.owner.original());

@@ -1,7 +1,7 @@
-use engine::LinkActivation;
+use engine::{LinkActivation, TabOffer};
 use state::actions::{Action, NewTab};
 use state::windows::WindowKind;
-use state::{BrowserState, ProfileId};
+use state::{BrowserState, ProfileId, WindowId};
 
 use crate::coordinator::AppCoordinator;
 
@@ -80,6 +80,20 @@ impl AppCoordinator {
                 profile: Some(profile),
                 ..NewTab::default()
             },
+        }
+    }
+
+    pub(crate) fn show_page_kept_out_of_incognito(&self, offer: &TabOffer, window: &WindowId) {
+        if !offer.foreground || !offer.user_gesture || !is_regular_only(&offer.url) {
+            return;
+        }
+        let state = self.shown_state();
+        let kind = |window: &WindowId| state.window(window.as_str()).map(|w| w.kind);
+        let front = self.focused_window();
+        if kind(window) == Some(WindowKind::Main)
+            && front.as_ref().and_then(kind) == Some(WindowKind::Incognito)
+        {
+            self.focus_existing_link_window(window.clone(), LinkActivation::Normal);
         }
     }
 }

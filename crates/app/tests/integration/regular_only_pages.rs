@@ -1,9 +1,10 @@
-use engine::BrowserEngine;
+use app::coordinator::{CoordinatorConfig, ShellEffect};
+use engine::{BrowserEngine, EngineBackend, MockBrowserEngine, TabOffer};
 use state::actions::{Action, NewTab};
 use state::windows::WindowKind;
 use state::{ProfileId, WindowId};
 
-use crate::common::Harness;
+use crate::common::{Harness, fresh_store};
 
 const PAGES: [&str; 7] = [
     "chrome://settings/",
@@ -132,5 +133,53 @@ fn other_pages_still_open_in_incognito() {
         assert_eq!(state.window(regular.as_str()).unwrap().tab_ids.len(), tabs);
         assert_eq!(state.focus_order.first(), Some(&private), "{page}");
         assert!(h.tab_profile(&tab).is_incognito(), "{page}");
+    }
+}
+
+#[test]
+fn a_settings_tab_the_engine_opens_from_incognito_brings_its_window_forward() {
+    for (url, user_gesture, in_incognito, comes_forward) in [
+        ("chrome://settings/addresses", true, true, true),
+        ("chrome://password-manager/passwords", true, true, true),
+        ("chrome://settings/addresses", false, true, false),
+        ("chrome://settings/addresses", true, false, false),
+        ("https://linked.example/", true, true, false),
+    ] {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let name = format!("{backend:?} {url} {user_gesture} {in_incognito}");
+            let h = Harness::started(
+                fresh_store("regular-only-offer"),
+                MockBrowserEngine::started().reporting(backend),
+                CoordinatorConfig::default(),
+            );
+            let regular = h.window();
+            let profile = h.engine.tab_info(h.live(&h.active(&regular))).unwrap();
+            let profile = profile.profile.unwrap();
+            if in_incognito {
+                incognito(&h);
+            }
+            h.app.take_effects();
+            h.engine.offer_tab(
+                TabOffer {
+                    id: "ardiacore:90".into(),
+                    url: url.into(),
+                    foreground: true,
+                    user_gesture,
+                    profile_id: Some(profile),
+                    window: h.app.engine_window(&regular),
+                    ..TabOffer::default()
+                },
+                profile,
+            );
+            h.pump();
+            assert_eq!(h.url(&h.active(&regular)), url, "{name}");
+            let raised = h.app.take_effects().contains(&ShellEffect::FocusWindow {
+                window: regular.clone(),
+            });
+            assert_eq!(raised, comes_forward, "{name}");
+            if comes_forward {
+                assert_eq!(h.state().focus_order.first(), Some(&regular), "{name}");
+            }
+        }
     }
 }

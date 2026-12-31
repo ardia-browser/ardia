@@ -351,9 +351,12 @@ pub struct Preloaded {
 impl Preloaded {
     pub fn load(directory: &Path) -> Option<Self> {
         let read = |name: &str| -> Option<HostList> {
-            let file = std::fs::File::open(directory.join(name)).ok()?;
+            let data = std::fs::read(directory.join(name)).ok()?;
+            if data.len() as u64 > PRELOAD_LIST_LIMIT {
+                return None;
+            }
             let mut raw = Vec::new();
-            flate2::read::DeflateDecoder::new(file.take(PRELOAD_LIST_LIMIT))
+            flate2::read::DeflateDecoder::new(&data[..])
                 .take(PRELOAD_LIST_LIMIT + 1)
                 .read_to_end(&mut raw)
                 .ok()?;

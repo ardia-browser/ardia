@@ -138,6 +138,26 @@ async function record(recorder, pid, raw, scene, ctx, target) {
   return { start, duration: (end - start) / 1000, events: ctx.events, cuts, width: ctx.width };
 }
 
+export function publishPair(srcDir, output, name, ops = { copyFileSync, renameSync, rmSync }) {
+  mkdirSync(output, { recursive: true });
+  const stage = mkdtempSync(join(output, ".clip-"));
+  const files = [name + ".mp4", name + ".webp"];
+  try {
+    for (const file of files) ops.copyFileSync(join(srcDir, file), join(stage, file));
+    const destMp4 = join(output, files[0]);
+    const destWebp = join(output, files[1]);
+    ops.renameSync(join(stage, files[0]), destMp4);
+    try {
+      ops.renameSync(join(stage, files[1]), destWebp);
+    } catch (error) {
+      ops.rmSync(destMp4, { force: true });
+      throw error;
+    }
+  } finally {
+    ops.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
 function encode(name, raw, take, scene, { arrow, root, output }) {
   const video = join(dirname(raw), name + ".mp4");
   const still = join(dirname(raw), name + ".webp");
@@ -159,15 +179,7 @@ function encode(name, raw, take, scene, { arrow, root, output }) {
   const result = {};
   try {
     verify(video, still, scene, result);
-    mkdirSync(output, { recursive: true });
-    const stage = mkdtempSync(join(output, ".clip-"));
-    try {
-      const files = [name + ".mp4", name + ".webp"];
-      for (const file of files) copyFileSync(join(dirname(raw), file), join(stage, file));
-      for (const file of files) renameSync(join(stage, file), join(output, file));
-    } finally {
-      rmSync(stage, { recursive: true, force: true });
-    }
+    publishPair(dirname(raw), output, name);
   } catch (error) {
     error.clip = result;
     throw error;

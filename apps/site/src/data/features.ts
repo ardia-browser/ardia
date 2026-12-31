@@ -48,7 +48,7 @@ export const FEATURES: readonly FeatureItem[] = [...rawFeatures].sort((a, b) => 
 });
 
 export const START_HERE_FEATURES: readonly FeatureItem[] = FEATURES
-  .filter((item): item is FeatureItem & { startHereOrder: 1 | 2 | 3 | 4 | 5 } => item.startHereOrder !== undefined)
+  .filter((item): item is FeatureItem & { startHereOrder: NonNullable<FeatureItem["startHereOrder"]> } => item.startHereOrder !== undefined)
   .sort((a, b) => a.startHereOrder - b.startHereOrder);
 
 const byCategory = Object.fromEntries(

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sceneFiles, validateScene } from "./seed.mjs";
-import { launchOptions, preflight, runBatch, selectBatch, targetWindow, withTake } from "./capture.mjs";
+import { launchOptions, preflight, publishPair, runBatch, selectBatch, targetWindow, withTake } from "./capture.mjs";
+import { overlay } from "./pointer.mjs";
 import { wireCategory } from "./wire-clips.mjs";
 import { seed, servePages } from "./pages.mjs";
 import { CHROME_PRESETS, WORKSPACES } from "./workspaces.mjs";
@@ -262,8 +263,49 @@ test("clip wiring preserves TypeScript expressions, replaces partial metadata an
   assert.equal(wireCategory(after, updates), after);
   assert.ok(after.includes('title: docsUrl("test")'));
   assert.ok(after.includes('{ slug: "untouched", title: "untouched" }'));
+  assert.ok(after.includes('clip: "one.mp4"'));
+  assert.ok(after.includes('poster: "one.webp"'));
+  assert.ok(after.includes('clipAlt: "A \\"quoted\\" action"'));
+  assert.ok(after.includes('"clip": "two.mp4"'));
+  assert.ok(after.includes('"poster": "two.webp"'));
+  assert.ok(after.includes('"clipAlt": "A \\"quoted\\" action"'));
   assert.ok(!after.includes('"old"') && !after.includes('"before"'));
   assert.throws(() => wireCategory(source, new Map([["missing", {}]])), /Missing literal/);
+});
+
+test("publishPair invalidates a partial replacement so resume recaptures it", t => {
+  const root = mkdtempSync(join(tmpdir(), "publish-"));
+  const out = join(root, "out");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const first = mkdtempSync(join(root, "init-"));
+  writeFileSync(join(first, "demo.mp4"), "old-mp4");
+  writeFileSync(join(first, "demo.webp"), "old-webp");
+  publishPair(first, out, "demo");
+  const nextSrc = mkdtempSync(join(root, "next-"));
+  writeFileSync(join(nextSrc, "demo.mp4"), "new-mp4");
+  writeFileSync(join(nextSrc, "demo.webp"), "new-webp");
+  let renames = 0;
+  assert.throws(() => publishPair(nextSrc, out, "demo", {
+    copyFileSync,
+    rmSync,
+    renameSync(from, to) {
+      if (++renames === 2) throw new Error("disk full");
+      renameSync(from, to);
+    },
+  }), /disk full/);
+  assert.equal(existsSync(join(out, "demo.mp4")), false);
+  const resumed = selectBatch(["--all", "--out", out, "--skip-existing"], ["demo"]);
+  assert.deepEqual(resumed.pending, ["demo"]);
+});
+
+test("overlay escapes apostrophes in scratch paths for ffmpeg sendcmd", t => {
+  const root = mkdtempSync(join(tmpdir(), "o'brien-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [, , , filter] = overlay(root, { pt: [20, 20], hot: [4, 4] }, {
+    events: [{ x: 100, y: 100, at: 1000 }], start: 1000, duration: 2, cuts: [],
+  }, 1376);
+  const expected = join(root, "pointer.txt").replaceAll("'", "'\\\\\\''");
+  assert.ok(filter.includes(`sendcmd=f='${expected}'`), filter);
 });
 
 test("fixtures, CLI flags and environment additions preserve scratch isolation", () => {

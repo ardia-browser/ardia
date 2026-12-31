@@ -48,9 +48,10 @@ export function overlay(root, { pt, hot }, { events, start, duration, cuts }, wi
   });
   const path = join(root, "pointer.txt");
   writeFileSync(path, commands.join("\n"));
+  const escaped = path.replaceAll("'", "'\\\\\\''");
   const [w, h] = pt.map(n => Math.round(n * scale));
   const edit = timeline({ cuts, duration });
-  const filter = `[0:v]fps=30,scale=${outputWidth}:-2:flags=lanczos,sendcmd=f='${path}'[film];[1:v]scale=${w}:${h}:flags=lanczos[arrow];[film][arrow]overlay=x=-100${edit}`;
+  const filter = `[0:v]fps=30,scale=${outputWidth}:-2:flags=lanczos,sendcmd=f='${escaped}'[film];[1:v]scale=${w}:${h}:flags=lanczos[arrow];[film][arrow]overlay=x=-100${edit}`;
   return ["-i", join(root, "cursor-arrow.png"), "-filter_complex", filter];
 }
 

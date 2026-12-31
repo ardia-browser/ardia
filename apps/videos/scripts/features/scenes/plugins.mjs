@@ -9,8 +9,9 @@ export default settingsScene({
   pane: "general",
   extraFiles: {
     "config/plugins/field-notes/plugin.json": {
-      manifest: 2, name: "field-notes", title: "Field Notes", version: "1.0.0",
-      description: "Collect references for a field survey.", icon: "book", permissions: { tabs: "read" },
+      manifest: 3, id: "field-notes", name: "Field Notes", version: "1.0.0",
+      description: "Collect references for a field survey.",
+      contributes: { commands: [{ id: "field-notes.open", title: "Field Notes: Open" }] },
     },
   },
   poster: 3.9,

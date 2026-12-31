@@ -105,8 +105,7 @@
   margin-bottom: var(--ardia-space-large);
   padding: 6px;
   border-radius: var(--radius-tray);
-  background: color-mix(in srgb, var(--paper) 86%, white);
-  backdrop-filter: blur(18px) saturate(1.2);
+  background: color-mix(in srgb, var(--paper) 94%, white);
   box-shadow: var(--surface-floating);
   color: var(--ink-2);
   display: flex;
@@ -355,8 +354,7 @@ html:has(.wall-guide[open]) { overflow: hidden; }
 }
 
 .wall-guide::backdrop {
-  background: color-mix(in srgb, var(--ink) 46%, transparent);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--ink) 52%, transparent);
 }
 
 .wall-guide form, .wall-guide nav {

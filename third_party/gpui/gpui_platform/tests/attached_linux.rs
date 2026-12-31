@@ -3541,8 +3541,22 @@ mod linux_host {
             let loads = gpui_wgpu::driver_loads_on_this_thread() - before;
             (renderer, loads)
         };
+        let vulkan = gpui_wgpu::wgpu::Backends::VULKAN;
+        let instance = gpui_wgpu::wgpu::Instance::new(gpui_wgpu::wgpu::InstanceDescriptor {
+            backends: vulkan,
+            ..gpui_wgpu::wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let has_vulkan = !gpui::block_on(instance.enumerate_adapters(vulkan)).is_empty();
+        assert!(
+            has_vulkan || std::env::var_os("CI").is_none(),
+            "CI needs a Vulkan driver to test the early GPU"
+        );
+        drop(instance);
         for (accepts, expected) in [
-            ((|_| true) as fn(gpui_wgpu::wgpu::DeviceType) -> bool, 0),
+            (
+                (|_| true) as fn(gpui_wgpu::wgpu::DeviceType) -> bool,
+                usize::from(!has_vulkan),
+            ),
             (|_| false, 1),
         ] {
             let context = GpuContext::default();

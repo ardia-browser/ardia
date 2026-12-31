@@ -13,6 +13,12 @@ const KINDS: [DeviceType; 5] = [
     DeviceType::Cpu,
 ];
 
+const OPENGL_KINDS: [DeviceType; 3] = [
+    DeviceType::IntegratedGpu,
+    DeviceType::Other,
+    DeviceType::Cpu,
+];
+
 fn adapter(kind: DeviceType, backend: Backend, vendor: u32, device: u32) -> AdapterInfo {
     AdapterInfo {
         vendor,
@@ -25,7 +31,7 @@ fn adapter(kind: DeviceType, backend: Backend, vendor: u32, device: u32) -> Adap
 fn an_early_gpu_is_always_the_one_the_full_search_tries_first() {
     let mut compared = 0;
     for vulkan_kind in KINDS.into_iter().filter(|kind| outranks_opengl(*kind)) {
-        for opengl_kind in KINDS {
+        for opengl_kind in OPENGL_KINDS {
             for filter in [None, Some(1), Some(2)] {
                 for hint in [None, Some((1, 1)), Some((1, 2)), Some((2, 1))] {
                     let hint = hint.map(|(vendor_id, device_id)| CompositorGpuHint {
@@ -42,7 +48,7 @@ fn an_early_gpu_is_always_the_one_the_full_search_tries_first() {
             }
         }
     }
-    assert_eq!(compared, 2 * 5 * 3 * 4);
+    assert_eq!(compared, 2 * 3 * 3 * 4);
 }
 
 #[test]

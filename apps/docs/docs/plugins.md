@@ -55,7 +55,7 @@ The folder name must match the plugin's `name`. Ardia watches the folder: a plug
 :::steps
 ### Add the folder [!toc]
 
-In **Settings › Plugins**, click **Show in Finder** and put the plugin's folder there. Or, with the `ardia` command installed, run:
+In **Settings › Plugins**, click **Show in Finder** (**Show in File Explorer** on Windows, **Show in Files** on Linux) and put the plugin's folder there. Or, with the `ardia` command installed, run:
 
 ```bash
 ardia plugins install ./my-plugin

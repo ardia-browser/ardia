@@ -10,16 +10,29 @@ date: "2026-12-31"
 
 1. [Install Command Line](./index.md#install-it) in **Settings › Plugins** and leave its switch on.
 2. Keep Ardia open. The server connects to it and doesn't start a browser.
-3. Restart the client if it was open during the install, so it finds `ardia` on your PATH. This matters most on Windows.
+3. On macOS and Linux, restart the client if it was open during the install, so it finds `ardia` on your PATH.
 
 The client starts the server itself and talks to it over standard input and output. There's no port or address to enter.
 
 ## Claude Code, Codex and Cursor
 
+On macOS and Linux:
+
 ```bash
 ardia mcp install
 ardia mcp status
 ```
+
+On Windows, in PowerShell, give it the full path:
+
+```powershell
+ardia mcp install --command "$env:LOCALAPPDATA\Ardia\bin\ardia.exe"
+ardia mcp status
+```
+
+:::warning{notitle}
+**On Windows, always use the full path, in every client.** With just `ardia`, a client can run an `ardia.exe` from the project folder you opened instead of Ardia's.
+:::
 
 `install` adds Ardia to the clients it finds and keeps your other servers. It finds Claude Code by its config file, and Codex and Cursor by their config file or settings folder, where it creates the file if it's missing. Use `--client claude`, `--client codex` or `--client cursor` for one of them, and `--dry-run` to see the change first. `ardia mcp uninstall` removes only Ardia's entry.
 
@@ -32,7 +45,13 @@ Under **MCP servers**, click **Add server**.
 
 ### Choose Command and fill it in [!toc]
 
-Set **Name** to `ardia` and **Command** to `ardia`, then add one argument: `mcp`.
+Set **Name** to `ardia`. Set **Command** to `ardia`, or on Windows to the full path. Then add one argument: `mcp`.
+
+To copy the full path on Windows, run this in PowerShell:
+
+```powershell
+"$env:LOCALAPPDATA\Ardia\bin\ardia.exe"
+```
 
 ### Click Add server [!toc]
 
@@ -41,7 +60,7 @@ Start a new thread, so its agent gets the tools.
 
 ## Other clients
 
-Add a server that runs a local command (often called **stdio**), with `ardia` as the command and `mcp` as its only argument. Many clients take this JSON:
+Add a server that runs a local command (often called **stdio**), with `mcp` as its only argument. Many clients take JSON. On macOS and Linux:
 
 ```json
 {
@@ -54,15 +73,7 @@ Add a server that runs a local command (often called **stdio**), with `ardia` as
 }
 ```
 
-## If the client can't find ardia
-
-Give it the full path. Print it with `command -v ardia` on macOS and Linux, or in PowerShell on Windows:
-
-```powershell
-(Get-Command ardia).Source
-```
-
-On Windows it's usually `C:\Users\you\AppData\Local\Ardia\bin\ardia.exe`. In JSON, double each backslash:
+On Windows, use the full path with your user name, and double each backslash:
 
 ```json
 {
@@ -74,6 +85,8 @@ On Windows it's usually `C:\Users\you\AppData\Local\Ardia\bin\ardia.exe`. In JSO
   }
 }
 ```
+
+If a client on macOS or Linux can't find `ardia`, give it the full path too. `command -v ardia` prints it.
 
 ## Check that it works
 

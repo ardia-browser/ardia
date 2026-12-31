@@ -11,7 +11,9 @@ struct WindowController { int tab; };
 struct BrowserExtensionWindowController {
   static WindowController* From(BrowserWindowInterface* browser) {
     static std::map<int, WindowController> made;
-    return &(made[browser->tab] = {browser->tab});
+    WindowController& controller = made[browser->tab];
+    controller.tab = browser->tab;
+    return &controller;
   }
 };
 namespace tabs {
@@ -19,7 +21,9 @@ struct TabInterface {
   BrowserWindowInterface browser;
   static TabInterface* MaybeGetFromContents(content::WebContents* contents) {
     static std::map<int, TabInterface> made;
-    return &(made[contents->tab] = {{contents->tab}});
+    TabInterface& tab = made[contents->tab];
+    tab.browser.tab = contents->tab;
+    return &tab;
   }
   BrowserWindowInterface* GetBrowserWindowInterface() { return &browser; }
 };

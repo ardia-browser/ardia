@@ -2,11 +2,12 @@ export {};
 
 const wall = document.querySelector<HTMLElement>(".feature-wall")!;
 const browse = wall.querySelector<HTMLElement>(".wall-browse")!;
-const tabs = [...wall.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
 const search = wall.querySelector<HTMLInputElement>('input[type="search"]')!;
 const gems = wall.querySelector<HTMLButtonElement>(".wall-gems")!;
-const filters = [...wall.querySelectorAll<HTMLButtonElement>(".wall-categories button")];
-const total = wall.querySelector<HTMLElement>("[data-total]")!;
+const gemCount = gems.querySelector<HTMLElement>(".gem-count")!;
+const railWrap = wall.querySelector<HTMLElement>(".wall-rail-wrap")!;
+const rail = wall.querySelector<HTMLElement>(".wall-categories")!;
+const filters = [...rail.querySelectorAll<HTMLButtonElement>("button")];
 const empty = wall.querySelector<HTMLElement>(".wall-empty")!;
 const dialog = wall.querySelector<HTMLDialogElement>(".wall-guide")!;
 const content = dialog.querySelector<HTMLElement>(".guide-content")!;
@@ -68,28 +69,15 @@ reduced.addEventListener("change", () => {
   }
 });
 
-function selectTab(active: HTMLButtonElement) {
-  pausePreviews();
-  for (const tab of tabs) {
-    const panel = document.getElementById(tab.getAttribute("aria-controls")!)!;
-    panel.hidden = tab !== active;
-    tab.tabIndex = tab === active ? 0 : -1;
-    tab.setAttribute("aria-selected", String(tab === active));
-    if (tab === active) preview(panel.querySelector("video"));
-  }
+function updateFade() {
+  const left = rail.scrollLeft > 4;
+  const right = rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 4;
+  railWrap.dataset.fade = left && right ? "both" : left ? "left" : right ? "right" : "none";
 }
 
-tabs.forEach((tab, index) => {
-  tab.addEventListener("click", () => selectTab(tab));
-  tab.addEventListener("keydown", e => {
-    const target = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: tabs.length - 1 }[e.key];
-    if (target === undefined) return;
-    e.preventDefault();
-    const active = tabs[(target + tabs.length) % tabs.length];
-    selectTab(active);
-    active.focus();
-  });
-});
+rail.addEventListener("scroll", updateFade, { passive: true });
+new ResizeObserver(updateFade).observe(rail);
+updateFade();
 
 function filter() {
   if (browse.getBoundingClientRect().top < 0) browse.scrollIntoView({ behavior: "instant" });
@@ -97,9 +85,12 @@ function filter() {
   const query = search.value.trim().toLowerCase();
   const gemsOnly = gems.getAttribute("aria-pressed") === "true";
   const counts = new Map<string, number>();
+  let matchingGems = 0;
   results = cards.filter(({ tile, text }) => {
     const id = tile.dataset.category!;
-    const matches = (!gemsOnly || tile.hasAttribute("data-gem")) && text.includes(query);
+    const inSearch = text.includes(query);
+    if (inSearch && tile.hasAttribute("data-gem") && (!category || category === id)) matchingGems++;
+    const matches = (!gemsOnly || tile.hasAttribute("data-gem")) && inSearch;
     if (matches) {
       counts.set("", (counts.get("") ?? 0) + 1);
       counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -111,15 +102,16 @@ function filter() {
     button.setAttribute("aria-pressed", String(button.value === category));
     button.querySelector("span")!.textContent = String(counts.get(button.value) ?? 0);
   }
-  total.textContent = String(results.length);
+  gemCount.textContent = String(matchingGems);
   empty.hidden = results.length > 0;
+  updateFade();
 }
 
 function clearFilters() {
   category = "";
   search.value = "";
   gems.setAttribute("aria-pressed", "false");
-  filters[0].parentElement!.scrollLeft = 0;
+  rail.scrollLeft = 0;
   filter();
 }
 
@@ -128,9 +120,27 @@ for (const button of filters) {
     category = button.value;
     filter();
     button.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "instant" });
+    updateFade();
   });
 }
 search.addEventListener("input", filter);
+search.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (search.value) {
+    search.value = "";
+    filter();
+  } else {
+    search.blur();
+  }
+});
+document.addEventListener("keydown", e => {
+  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || dialog.open) return;
+  const target = e.target as HTMLElement | null;
+  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+  e.preventDefault();
+  search.focus();
+  search.select();
+});
 gems.addEventListener("click", () => {
   gems.setAttribute("aria-pressed", String(gems.getAttribute("aria-pressed") !== "true"));
   filter();

@@ -49,6 +49,7 @@ public final class LiveOnboardingSettings: OnboardingSettings {
 
   public var searchEngineID: String { searchEngine?.id ?? "google" }
   public var searchEngineName: String { searchEngine?.name ?? "Google" }
+  public var searchEngineSite: String? { searchEngine.flatMap { $0.custom ? $0.host : nil } }
 
   public var deckGrid: Bool {
     _ = revision

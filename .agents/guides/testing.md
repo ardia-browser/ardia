@@ -21,7 +21,7 @@ End-to-end checks need a built app and are run by hand. Checks written in Node s
 
 | Check | Run | Guards |
 | --- | --- | --- |
-| Release smoke test | `scripts/release/macos-smoke.sh` (the `release` skill) | Every release, whole, by hand: no workflow runs it. `release.yml` runs the lanes' `test` jobs and `macos / ux` |
+| Release smoke test | `scripts/release/macos-smoke.sh` (the `release` skill) | Every release, by hand, because no workflow runs it. On Apple Silicon it checks the app's identity and that Sparkle updates the previous build from the whole zip. It doesn't install a delta (`delta-test.sh` skips outside GitHub Actions), check that the previous build's data opens, or check Intel ([steps and gaps](releasing-reference.md)). |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`spec/engine/build.md`) |
 | Native perf | `node scripts/perf/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/perf/README.md`) |
 | Password save offer | `node scripts/password-save-check.mjs <Ardia.app>` (Mac) | A sign-in on a real form makes the engine offer to save the login (`chromium-password-bubble-hook.patch`, #11119). Run it when that patch or its Chromium base changes |
@@ -167,7 +167,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   doesn't interrupt it, so the handler runs only when the whole sleep is over. Wait with `select` on the pipe given to
   `signal.set_wakeup_fd`, as `scripts/dev/agent/cpu-cap` does.
 - CI runs short jobs on GitHub's runners and heavy ones on Blacksmith; the [runner guide](ci-runners.md) lists which.
-  In a release, `_os-macos.yml` `sign` signs both Mac builds on `macos-26`. `test (arm64)` checks the signed ZIP and DMG there, and
+  In a release, `_os-macos.yml` `sign` signs both Mac builds on `macos-26`. `test (arm64)` checks the signed ZIP and DMG there, notarization tickets included (#20322), and
   `test (x64)` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622). `engine.yml` `pr-mac` and `main-mac` run on
   `blacksmith-12vcpu-macos-27` (`main-mac` overlaps `publish.sh`, using `AC_LOCK_ROOT=$dest/.locks`, with `mac_tree.sh pack`).
   Linux builds use 16 vCPUs for both CPUs, in CI and in releases. A release packages each CPU's deb, RPM, Flatpak, AppImage and

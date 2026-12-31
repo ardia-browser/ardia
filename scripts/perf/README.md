@@ -450,9 +450,10 @@ A commit whose `quick-gate.sh` is older than #20311 has no `--only-round`. Then 
 **Timing again:** the choice depends on which job failed.
 
 - A `perf-round` job failed: "Re-run failed jobs" times that round again and judges it with the other one.
-- Both rounds finished and the verdict failed: "Re-run failed jobs" only judges the same rounds again. Re-run the `perf-round` jobs
+- Both `perf-round` jobs passed and `perf-verdict` failed: "Re-run failed jobs" only judges the same rounds again. Re-run the `perf-round` jobs
   themselves to get new timings; `perf-verdict` follows.
-
+- The commit's `quick-gate.sh` is older than #20311: round 1's job judges its own rounds, so a FAIL verdict fails that job too. "Re-run failed
+  jobs" then times both rounds again on one Mac and judges the new ones.
 - A stable's `perf-gate-stable` failed: "Re-run failed jobs" times the whole comparison again.
 
 New timings need the run's `unsigned-macos-arm64` artifact, which expires after 3 days.

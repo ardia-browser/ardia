@@ -41,8 +41,12 @@ class ScriptedPacer final : public hand_off::Pacer {
   Strings events;
   std::function<void()> on_sleep;
   std::function<void()> on_poll;
+  std::function<void()> on_now;
 
-  int64_t Now() override { return now; }
+  int64_t Now() override {
+    if (on_now) on_now();
+    return now;
+  }
 
   void Sleep(int64_t milliseconds) override {
     events.push_back("sleep");
@@ -911,6 +915,11 @@ void NothingOpened(const std::string& directory) {
   }
 }
 
+void ShrinkSendBuffers() {
+  const int small_buffer = 4096;
+  for (int fd = 3; fd < 64; ++fd) setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &small_buffer, sizeof(small_buffer));
+}
+
 void PartlyWritten(const std::string& directory) {
   const Strings urls(30, "https://a/" + std::string(32700, 'a'));
   Strings web_links = {"ardia", "--ardia-hand-off-only"};
@@ -935,6 +944,7 @@ void PartlyWritten(const std::string& directory) {
         const hand_off::Descriptor owner = HoldExclusive(folder + "/ardia.lock", Mine());
         Server server(folder + "/ArdiaControl.sock", 8);
         ScriptedPacer pacer;
+        pacer.on_now = ShrinkSendBuffers;
         if (hang_up) {
           pacer.on_poll = [&] {
             take(server.listener());
@@ -945,6 +955,7 @@ void PartlyWritten(const std::string& directory) {
         if (!hang_up) take(server.listener());
       } else {
         Running running(folder, Mine());
+        running.pacer.on_now = ShrinkSendBuffers;
         running.pacer.on_poll = [&] {
           if (!hang_up) return;
           take(running.server.listener());

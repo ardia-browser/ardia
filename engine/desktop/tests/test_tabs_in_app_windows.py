@@ -478,6 +478,94 @@ int main() {
 '''
 
 
+OPENER = r'''
+#include <cassert>
+#include <cstdio>
+#include <memory>
+#include <utility>
+
+namespace tabs {
+struct TabInterface;
+struct TabHandle {
+  std::weak_ptr<TabInterface> tab;
+  static TabHandle Null() { return {}; }
+  TabInterface* Get() const { return tab.lock().get(); }
+};
+struct TabInterface : std::enable_shared_from_this<TabInterface> {
+  TabHandle GetHandle() { return {weak_from_this()}; }
+};
+struct TabModel {
+  TabHandle opener;
+  void set_opener(TabInterface* tab) {
+    opener = tab ? tab->GetHandle() : TabHandle::Null();
+  }
+};
+}
+
+enum class AddTabTypes { ADD_NONE };
+struct TabStripModel {
+  std::shared_ptr<tabs::TabInterface> opener;
+  bool close_on_detach = false;
+  bool refuse_detach = false;
+  std::unique_ptr<tabs::TabModel> popup;
+  tabs::TabInterface* seen_at_insert = nullptr;
+
+  tabs::TabInterface* GetOpenerOfTabAt(int) { return popup->opener.Get(); }
+  std::unique_ptr<tabs::TabModel> DetachTabAtForInsertion(int) {
+    if (refuse_detach) return nullptr;
+    popup->set_opener(nullptr);
+    if (close_on_detach) opener.reset();
+    return std::move(popup);
+  }
+  int count() const { return 0; }
+  void InsertDetachedTabAt(int, std::unique_ptr<tabs::TabModel> tab, AddTabTypes) {
+    seen_at_insert = tab->opener.Get();
+    popup = std::move(tab);
+  }
+};
+struct Browser {
+  TabStripModel strip;
+  TabStripModel* GetTabStripModel() { return &strip; }
+};
+
+bool Move(TabStripModel* source, int index, Browser* target) {
+  __MOVE__
+}
+
+bool Adopt(TabStripModel* source, int index, Browser* to) {
+  constexpr bool ArdiaCoreAdoptionRefused = false, ArdiaCoreAdoptionAdopted = true;
+  __ADOPT__
+}
+
+int main() {
+  for (auto move : {Move, Adopt}) {
+    TabStripModel refused;
+    refused.popup = std::make_unique<tabs::TabModel>();
+    refused.refuse_detach = true;
+    Browser empty;
+    assert(!move(&refused, 0, &empty));
+    assert(!empty.strip.popup);
+    for (bool has_opener : {false, true}) {
+      for (bool close : {false, true}) {
+        TabStripModel source;
+        Browser destination;
+        if (has_opener) source.opener = std::make_shared<tabs::TabInterface>();
+        source.popup = std::make_unique<tabs::TabModel>();
+        source.popup->set_opener(source.opener.get());
+        source.close_on_detach = close;
+        assert(move(&source, 0, &destination));
+        assert(destination.strip.seen_at_insert == source.opener.get());
+        assert(destination.strip.GetOpenerOfTabAt(0) == source.opener.get());
+        source.opener.reset();
+        assert(!destination.strip.GetOpenerOfTabAt(0));
+      }
+    }
+  }
+  std::puts("ok");
+}
+'''
+
+
 def body(source, signature):
     start = source.index(signature)
     depth, end = 1, source.index('{', start) + 1
@@ -498,6 +586,20 @@ class TabsInAppWindowsTests(unittest.TestCase):
                             str(program), '-o', str(binary)], check=True, text=True, timeout=180)
             result = subprocess.run([str(binary)], text=True, timeout=120, capture_output=True, env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
         self.assertEqual((result.returncode, result.stdout), (0, 'ok\n'), result.stderr)
+
+    def test_a_moved_popup_keeps_its_live_opener_at_insertion(self):
+        def transfer(path, signature, guard):
+            source = path.read_text()
+            self.assertEqual(source.count('DetachTabAtForInsertion('), 1, path)
+            method = body(source, signature)
+            if guard.startswith('if '):
+                guard = body(method, guard)
+            return method[method.index(guard) + len(guard):-1]
+
+        mac = REPO / 'engine/core/src/ardia/core/ardiacore_window.mm'
+        move = transfer(CORE, 'bool DesktopHostCore::MoveTab(', 'moving(&moving_tab_, true);')
+        adopt = transfer(mac, '- (ArdiaCoreAdoption)adoptTab:', 'if (index == TabStripModel::kNoTab)')
+        self.run_program(OPENER.replace('__MOVE__', move).replace('__ADOPT__', adopt))
 
     def walk(self, host, source, signatures):
         core = CORE.read_text()

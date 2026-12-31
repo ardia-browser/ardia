@@ -29,6 +29,7 @@ pub struct CornerSample {
     pub window: HostWindowHandle,
     pub square_now: bool,
     pub radius: Option<f64>,
+    pub corners: Option<gpui::Corners<f64>>,
     pub windowed_radius: Option<f64>,
 }
 

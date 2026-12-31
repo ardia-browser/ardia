@@ -298,6 +298,7 @@ pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
         window: key,
         square_now,
         radius: Some(windowed),
+        corners: None,
         windowed_radius: Some(windowed),
     })
 }

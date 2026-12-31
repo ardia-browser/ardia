@@ -13,7 +13,7 @@ pub fn footer_corner(layout: &ChromeLayout) -> Option<f32> {
         && layout.peek.is_none()
         && layout.sidebar.is_some()
         && !layout.trailing;
-    let outer = layout.window_edge_radius;
+    let outer = layout.window_edge_corners.bottom_left;
     (docked_left && outer > 0.0).then(|| {
         let concentric =
             icon_button::nested_radius(outer, footer_downloads_inset(), DOWNLOADS_SIZE);

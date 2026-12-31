@@ -1913,10 +1913,7 @@ fn the_native_page_corner_nests_in_the_window_corner_at_every_page_frame(cx: &mu
     let tab = b.active();
     b.set_native(cx, &tab, ptr::<u8>(), None);
     let same = |radius: f32| Some(crate::WindowCorner::same(radius));
-    let full_screen = Some(crate::WindowCorner {
-        current: 0.0,
-        windowed: 16.0,
-    });
+    let full_screen = Some(crate::WindowCorner::square_from(16.0));
     for (window_corner, page_frame, radius, edge) in [
         (same(16.0), 0u8, 0.0, 16.0),
         (same(16.0), 1, 15.0, 16.0),
@@ -1967,6 +1964,56 @@ fn the_native_page_corner_nests_in_the_window_corner_at_every_page_frame(cx: &mu
             );
         });
     }
+}
+
+#[gpui::test]
+fn asymmetric_bottom_display_bezels_round_only_the_touching_page_corners(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    let tab = b.active();
+    b.set_native(cx, &tab, ptr::<u8>(), None);
+    b.set(cx, "pageFrame", 9u8);
+    b.host.set_window_corner(Some(crate::WindowCorner {
+        current: 16.0,
+        windowed: 16.0,
+        edges: gpui::Corners {
+            top_left: 16.0,
+            top_right: 16.0,
+            bottom_right: 37.0,
+            bottom_left: 37.0,
+        },
+    }));
+    b.redraw(cx);
+    let (base, nested, toolbar, corners) = b.read(cx, |v, cx| {
+        let layout = v.chrome_layout().expect("laid out");
+        let corners = v.natives.corners(&tab, cx).expect("the page is mounted");
+        (
+            layout.page_corner_radius(),
+            layout.concentric_page_corner(37.0, 9.0),
+            layout.toolbar,
+            corners,
+        )
+    });
+    let expected_top = if toolbar > 0.0 { 0.0 } else { base };
+    assert!((f32::from(corners.top_left) - expected_top).abs() < 0.01);
+    assert!((f32::from(corners.top_right) - expected_top).abs() < 0.01);
+    assert!((f32::from(corners.bottom_left) - base).abs() < 0.01);
+    assert!((f32::from(corners.bottom_right) - nested).abs() < 0.01);
+    let card = b.rect(cx, "content-card");
+    b.update(cx, |_, window, _| {
+        let scale = window.scale_factor();
+        let top_reach = base * gpui::BorderStyle::CONTINUOUS_EXTENT * scale;
+        let bottom_reach = nested * gpui::BorderStyle::CONTINUOUS_EXTENT * scale;
+        assert!(
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds == card.scale(scale)
+                    && (quad.corner_radii.top_left.0 - top_reach).abs() < 0.01
+                    && (quad.corner_radii.top_right.0 - top_reach).abs() < 0.01
+                    && (quad.corner_radii.bottom_right.0 - bottom_reach).abs() < 0.01
+                    && (quad.corner_radii.bottom_left.0 - top_reach).abs() < 0.01
+            }),
+            "content-card should match the 37 pt bottom-right bezel without inflating the other corners"
+        );
+    });
 }
 
 #[gpui::test]

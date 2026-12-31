@@ -325,7 +325,32 @@ fn effective_window_radius(corners: [f64; 4]) -> Option<f64> {
         .or_else(|| corners.contains(&0.0).then_some(0.0))
 }
 
-fn effective_radius(view: &AnyObject) -> Option<f64> {
+fn effective_window_corners(raw: gpui::Corners<f64>) -> Option<(f64, gpui::Corners<f64>)> {
+    let base = effective_window_radius([
+        raw.top_left,
+        raw.top_right,
+        raw.bottom_right,
+        raw.bottom_left,
+    ])?;
+    let resolve = |radius: f64| {
+        if radius.is_finite() && radius > 0.0 {
+            radius
+        } else {
+            base
+        }
+    };
+    Some((
+        base,
+        gpui::Corners {
+            top_left: resolve(raw.top_left),
+            top_right: resolve(raw.top_right),
+            bottom_right: resolve(raw.bottom_right),
+            bottom_left: resolve(raw.bottom_left),
+        },
+    ))
+}
+
+fn effective_corners(view: &AnyObject) -> Option<(f64, gpui::Corners<f64>)> {
     unsafe {
         let answers: Bool = msg_send![view, respondsToSelector: sel!(effectiveCornerRadii)];
         if !answers.as_bool() {
@@ -337,7 +362,12 @@ fn effective_radius(view: &AnyObject) -> Option<f64> {
         let top_right: f64 = msg_send![&*radii, topRight];
         let bottom_left: f64 = msg_send![&*radii, bottomLeft];
         let bottom_right: f64 = msg_send![&*radii, bottomRight];
-        effective_window_radius([top_left, top_right, bottom_left, bottom_right])
+        effective_window_corners(gpui::Corners {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        })
     }
 }
 
@@ -353,13 +383,14 @@ pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
             let frame: *mut AnyObject = msg_send![content, superview];
             frame.as_ref()
         });
-        let radius = frame
-            .and_then(effective_radius)
-            .or_else(|| content.and_then(effective_radius));
+        let sampled = frame
+            .and_then(effective_corners)
+            .or_else(|| content.and_then(effective_corners));
         Some(CornerSample {
             window: HostWindowHandle::from_raw(std::ptr::from_ref(ns_window) as usize),
             square_now: style & FULL_SCREEN_MASK != 0,
-            radius,
+            radius: sampled.map(|(radius, _)| radius),
+            corners: sampled.map(|(_, corners)| corners),
             windowed_radius: None,
         })
     }
@@ -470,7 +501,7 @@ pub fn handoff_app_link_opened_from(tab: Option<state::TabId>) {
 
 #[cfg(test)]
 mod tests {
-    use super::effective_window_radius;
+    use super::{effective_window_corners, effective_window_radius};
 
     #[test]
     fn screen_bezel_bottom_corners_do_not_inflate_the_window_radius() {
@@ -482,6 +513,24 @@ mod tests {
                         Some(base),
                         "bottom corners {left}, {right}"
                     );
+                    assert_eq!(
+                        effective_window_corners(gpui::Corners {
+                            top_left: base,
+                            top_right: base,
+                            bottom_right: right,
+                            bottom_left: left,
+                        }),
+                        Some((
+                            base,
+                            gpui::Corners {
+                                top_left: base,
+                                top_right: base,
+                                bottom_right: right,
+                                bottom_left: left,
+                            },
+                        )),
+                        "per-corner bottom {left}, {right}"
+                    );
                 }
             }
         }
@@ -490,7 +539,31 @@ mod tests {
     #[test]
     fn effective_window_radius_handles_partial_square_and_invalid_corners() {
         assert_eq!(effective_window_radius([0.0, 0.0, 16.0, 16.0]), Some(16.0));
+        assert_eq!(
+            effective_window_corners(gpui::Corners {
+                top_left: 0.0,
+                top_right: 0.0,
+                bottom_right: 37.0,
+                bottom_left: 16.0,
+            }),
+            Some((
+                16.0,
+                gpui::Corners {
+                    top_left: 16.0,
+                    top_right: 16.0,
+                    bottom_right: 37.0,
+                    bottom_left: 16.0,
+                },
+            ))
+        );
         assert_eq!(effective_window_radius([0.0, 0.0, 0.0, 0.0]), Some(0.0));
+        let zero = gpui::Corners {
+            top_left: 0.0,
+            top_right: 0.0,
+            bottom_right: 0.0,
+            bottom_left: 0.0,
+        };
+        assert_eq!(effective_window_corners(zero), Some((0.0, zero)));
         assert_eq!(
             effective_window_radius([f64::NAN, -1.0, 0.0, f64::INFINITY]),
             Some(0.0)

@@ -68,6 +68,7 @@ pub struct LayoutInput {
     pub address: AddressChrome,
     pub window_radius: f32,
     pub window_edge_radius: f32,
+    pub window_edge_corners: Option<gpui::Corners<f32>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +78,7 @@ pub struct ChromeLayout {
     pub height: f32,
     pub window_radius: f32,
     pub window_edge_radius: f32,
+    pub window_edge_corners: gpui::Corners<f32>,
     pub resize_corner: [f32; 2],
     pub frame: PageFrame,
     pub sidebar: Option<Rect>,
@@ -382,6 +384,10 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
     let height = input.height.max(1.0);
     let window_radius = input.window_radius.max(0.0);
     let window_edge_radius = input.window_edge_radius.max(0.0);
+    let window_edge_corners = input
+        .window_edge_corners
+        .unwrap_or_else(|| gpui::Corners::all(window_edge_radius))
+        .map(|radius| radius.max(0.0));
     let frame = PageFrame::concentric(input.inset, window_radius);
     let inset = frame.inset;
     let row = toolbar::row(input.compact);
@@ -431,6 +437,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             height,
             window_radius,
             window_edge_radius,
+            window_edge_corners,
             resize_corner: [0.0; 2],
             frame,
             sidebar: None,
@@ -542,6 +549,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         height,
         window_radius,
         window_edge_radius,
+        window_edge_corners,
         resize_corner: [0.0; 2],
         frame,
         sidebar: sidebar_rect,
@@ -737,6 +745,7 @@ mod fixtures {
                 address: AddressChrome::Field,
                 window_radius: WINDOW_CORNER_RADIUS,
                 window_edge_radius: WINDOW_CORNER_RADIUS,
+                window_edge_corners: None,
             }
         }
     }
@@ -877,26 +886,42 @@ mod tests {
         use crate::host::WindowCorner;
         assert_eq!(window_corner_in(None), WindowCorner::same(16.0));
         assert_eq!(
-            window_corner_in(Some(WindowCorner {
-                current: 0.0,
-                windowed: 26.0
-            })),
-            WindowCorner {
-                current: 0.0,
-                windowed: 26.0
-            }
+            window_corner_in(Some(WindowCorner::square_from(26.0))),
+            WindowCorner::square_from(26.0)
         );
         assert_eq!(
             window_corner_in(Some(WindowCorner {
                 current: f32::NAN,
-                windowed: 26.0
+                windowed: 26.0,
+                edges: gpui::Corners::all(26.0),
             })),
             WindowCorner::same(16.0)
         );
         crate::scale::set(1.25);
-        let scaled = window_corner_in(Some(WindowCorner::same(20.0)));
+        let scaled = window_corner_in(Some(WindowCorner {
+            current: 20.0,
+            windowed: 20.0,
+            edges: gpui::Corners {
+                top_left: 20.0,
+                top_right: 20.0,
+                bottom_right: 40.0,
+                bottom_left: f32::NAN,
+            },
+        }));
         crate::scale::set(1.0);
-        assert_eq!(scaled, WindowCorner::same(16.0));
+        assert_eq!(
+            scaled,
+            WindowCorner {
+                current: 16.0,
+                windowed: 16.0,
+                edges: gpui::Corners {
+                    top_left: 16.0,
+                    top_right: 16.0,
+                    bottom_right: 32.0,
+                    bottom_left: 16.0,
+                },
+            }
+        );
     }
 
     #[test]

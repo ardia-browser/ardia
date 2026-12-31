@@ -1241,11 +1241,19 @@ impl LittleArdiaWindowView {
             .unwrap_or(0.0);
         let card_top_radius = radius.max(LITTLE_ARDIA_TOP_RADIUS).max(corner - headroom);
         let card_bottom_radius = radius.max(corner);
+        let bottom_for = |edge: f32| {
+            let nested = if edge > window_corner.current {
+                theme::layout::concentric_radius(edge, inset)
+            } else {
+                0.0
+            };
+            card_bottom_radius.max(nested)
+        };
         let card_corners = gpui::Corners {
             top_left: card_top_radius,
             top_right: card_top_radius,
-            bottom_right: card_bottom_radius,
-            bottom_left: card_bottom_radius,
+            bottom_right: bottom_for(window_corner.edges.bottom_right),
+            bottom_left: bottom_for(window_corner.edges.bottom_left),
         };
         let base: ChromeLayout = chrome_layout(LayoutInput {
             width,
@@ -1264,6 +1272,7 @@ impl LittleArdiaWindowView {
             address: crate::window::layout::AddressChrome::Field,
             window_radius,
             window_edge_radius: window_corner.current,
+            window_edge_corners: Some(window_corner.edges),
         });
         let layout = ChromeLayout {
             card,

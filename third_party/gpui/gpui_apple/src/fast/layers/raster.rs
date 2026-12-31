@@ -67,6 +67,11 @@ pub(crate) fn rasterize_tiles(
     )
 }
 
+fn composites_layers(scene: &Scene) -> bool {
+    scene.layers.frames.iter().any(|frame| frame.tile_size > 0)
+        || crate::fast::rounded_clip::child_scenes(scene).any(composites_layers)
+}
+
 fn rasterize_scene_tiles(
     renderer: &mut MetalRenderer,
     scene: &Scene,
@@ -84,6 +89,9 @@ fn rasterize_scene_tiles(
     }
     if !scene.polychrome_sprites.is_empty() && !scene.layers.frames.is_empty() {
         for child in crate::fast::rounded_clip::child_scenes(scene) {
+            if !composites_layers(child) {
+                continue;
+            }
             rasterize_scene_tiles(
                 renderer,
                 child,

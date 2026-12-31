@@ -28,7 +28,7 @@ struct Tile<T> {
 
 struct SeenLayer {
     generation: u64,
-    last_frame: u64,
+    last_composition: u64,
 }
 
 fn tile_bytes(tile_size: u32) -> u64 {
@@ -44,6 +44,7 @@ pub struct LayerTileCache<T> {
     indices: FxHashMap<LayerKey, usize>,
     dirty: FxHashSet<TileCoord>,
     frame: u64,
+    composition: u64,
     composition_start: Option<u64>,
     budget_bytes: u64,
 }
@@ -58,6 +59,7 @@ impl<T> Default for LayerTileCache<T> {
             indices: FxHashMap::default(),
             dirty: FxHashSet::default(),
             frame: 0,
+            composition: 0,
             composition_start: None,
             budget_bytes: DEFAULT_BUDGET_BYTES,
         }
@@ -88,6 +90,7 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
 
     pub fn begin_composition(&mut self) {
         self.composition_start = Some(self.frame + 1);
+        self.composition += 1;
     }
 
     pub fn begin_frame(
@@ -97,16 +100,20 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
         assert_layer_present: bool,
     ) -> Vec<(usize, TileCoord)> {
         self.frame += 1;
+        if self.composition_start.is_none() {
+            self.composition += 1;
+        }
         let frame = self.frame;
+        let composition = self.composition;
         let planned = &mut self.planned;
         planned.clear();
 
         for layer in &layers.frames {
             let seen = self.layers.entry(layer.key).or_insert(SeenLayer {
                 generation: layer.generation.wrapping_sub(2),
-                last_frame: frame,
+                last_composition: composition,
             });
-            seen.last_frame = frame;
+            seen.last_composition = composition;
             if seen.generation == layer.generation {
                 continue;
             }
@@ -183,10 +190,10 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
     }
 
     fn drop_unseen_layers(&mut self) {
-        let frame = self.frame;
+        let composition = self.composition;
         let count = self.layers.len();
         self.layers
-            .retain(|_, seen| seen.last_frame + LAYER_KEEP_FRAMES >= frame);
+            .retain(|_, seen| seen.last_composition + LAYER_KEEP_FRAMES >= composition);
         if self.layers.len() != count {
             self.tiles.retain(|(key, _), tile| {
                 if self.layers.contains_key(key) {
@@ -399,6 +406,32 @@ mod tests {
 
     fn create(size: u32) -> Result<Option<TestTexture>, ()> {
         Ok(Some(TestTexture(size)))
+    }
+
+    #[test]
+    fn a_layer_one_clip_shows_outlives_a_composition_of_many_clips() {
+        let mut cache = LayerTileCache::<TestTexture>::default();
+        let tile = TileCoord { x: 0, y: 0 };
+        let key = LayerKey(1);
+        let (shown, bare) = (layers(key), SceneLayers::default());
+        for composition in 0..3 {
+            cache.begin_composition();
+            for _ in 0..LAYER_KEEP_FRAMES {
+                cache.begin_frame(&bare, std::iter::empty(), true);
+            }
+            let planned = cache.begin_frame(&shown, std::iter::once((key, tile)), true);
+            assert_eq!(planned.is_empty(), composition > 0);
+            cache.prepare(&shown, &planned, create).unwrap();
+            for _ in 0..=LAYER_KEEP_FRAMES {
+                cache.begin_frame(&bare, std::iter::empty(), true);
+            }
+            assert!(cache.texture(key, tile).is_some());
+        }
+        for _ in 0..=LAYER_KEEP_FRAMES {
+            cache.begin_composition();
+            cache.begin_frame(&bare, std::iter::empty(), true);
+        }
+        assert!(!cache.has_layers());
     }
 
     #[test]

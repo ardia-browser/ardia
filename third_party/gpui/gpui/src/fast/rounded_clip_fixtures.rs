@@ -192,6 +192,96 @@ pub(super) fn retained_frames(
     );
 }
 
+pub(super) fn scrolled_frames(
+    cx: &mut gpui::TestAppContext,
+    mut rasterize: impl FnMut(&gpui::Scene, gpui::Size<gpui::DevicePixels>) -> Vec<u8>,
+) {
+    use gpui::{
+        AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        PlatformInput, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _,
+        Styled as _, TouchPhase, point,
+    };
+    struct Columns;
+    impl Render for Columns {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div()
+                .flex()
+                .size(px(64.))
+                .bg(gpui::white())
+                .children((0..4usize).map(|column| {
+                    gpui::div()
+                        .w(px(16.))
+                        .h(px(64.))
+                        .rounded(px(6.))
+                        .overflow_hidden()
+                        .bg(gpui::black())
+                        .child(
+                            gpui::div()
+                                .id(column)
+                                .size_full()
+                                .overflow_y_scroll()
+                                .bg(gpui::rgb(0x112233))
+                                .children((0..40u32).map(|row| {
+                                    gpui::div()
+                                        .w(px(16.))
+                                        .h(px(8.))
+                                        .flex_shrink_0()
+                                        .bg(gpui::rgb(0x200000 * (row % 7) + 0x3f * (row % 4)))
+                                })),
+                        )
+                }))
+        }
+    }
+    let windows = [true, false].map(|layers| {
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| cx.new(|_| Columns))
+                .unwrap()
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.set_scroll_layers(layers);
+            window.draw(cx);
+        })
+        .unwrap();
+        window
+    });
+    let mut composited = 0;
+    for step in 0..24 {
+        let column = [1., 3.][step / 12];
+        let [layered, plain] = windows.map(|window| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: point(px(column * 16. + 8.), px(32.)),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(-5.))),
+                        touch_phase: TouchPhase::Moved,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.draw(cx);
+                let side = (64. * window.scale_factor()) as i32;
+                let scene = window.painted_scene();
+                let layers = scene
+                    .layers
+                    .frames
+                    .iter()
+                    .filter(|layer| layer.tile_size != 0);
+                composited += layers.count();
+                rasterize(
+                    scene,
+                    gpui::size(gpui::DevicePixels(side), gpui::DevicePixels(side)),
+                )
+            })
+            .unwrap()
+        });
+        assert_same_pixels(&layered, &plain, (plain.len() / 4).isqrt());
+    }
+    assert!(
+        composited > 12,
+        "{composited} scroll layers were composited"
+    );
+}
+
 pub(super) fn square_fixture() -> gpui::Div {
     use gpui::{ParentElement as _, Styled as _};
     gpui::div().size(px(64.)).bg(gpui::white()).child(

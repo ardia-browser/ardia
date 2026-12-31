@@ -187,7 +187,7 @@ s.serve_forever()
     const cut = await smokeWith(`http://127.0.0.1:${port}/cut.xml`);
     assert.notEqual(cut.status, 0, cut.stdout);
     assert.doesNotMatch(cut.stdout, /SKIP/);
-    assert.match(cut.stderr, /couldn't fetch the published appcast/);
+    assert.match(cut.stderr, /couldn't fetch the published appcast \(curl exit 18, HTTP 200\)/);
   } finally {
     server.kill();
   }

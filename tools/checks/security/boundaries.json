@@ -974,6 +974,16 @@
       "detected": false
     },
     {
+      "id": "tab-sleep:canvas-keydown",
+      "source": "frame",
+      "guard": "A frame can cancel a keydown. Blink records a user edit only for a trusted character key targeting a canvas, without Control, Alt or Meta, canceled by an event handler. Only the original document gets the edit flag, even if the handler moves the canvas. The browser receives no typed text.",
+      "checks": [
+        "engine/patches/chromium-canvas-keydown-edit.patch#key_document.DidHaveUserEdit()",
+        "engine/linux/tests/fixtures/tab_sleep_scenarios.cc#CanvasDraftKeepsTheTab"
+      ],
+      "detected": false
+    },
+    {
       "id": "window-bounds:extensionAsked",
       "source": "extension",
       "guard": "On the Mac, chrome.windows.create passes the bounds an extension asks for to the app. Chromium refuses bounds that are less than half on a screen and passes whole numbers. AtLeastSmallest raises a size below Ardia's smallest window and keeps the top edge. Only a normal window's bounds are passed, and only when the extension gave some",

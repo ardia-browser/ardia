@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, ROOT, LINUX
+from support import VALUES, compile_and_run, method, ROOT, LINUX
 
 
 STUBS = {
@@ -160,6 +160,14 @@ class TabSleepTests(unittest.TestCase):
             for path, text in {'base/values.h': VALUES, **STUBS}.items():
                 (include / path).parent.mkdir(parents=True, exist_ok=True)
                 (include / path).write_text(text)
+            patch = ROOT.parent / 'patches/chromium-canvas-keydown-edit.patch'
+            source = patch.read_text()
+            self.assertIn('+++ b/third_party/blink/renderer/core/input/keyboard_event_manager.cc', source)
+            self.assertIn('chromium ' + patch.name + '\n', (patch.parent / 'series').read_text())
+            hunk = source.split('@@')[-1]
+            code = '\n'.join(line[1:] for line in hunk.splitlines() if line.startswith((' ', '+')))
+            dispatch = method(code, 'Document& key_document')
+            (include / 'canvas_keydown.inc').write_text(dispatch)
             output = compile_and_run(self, 'tab-sleep', [
                 LINUX / 'ac_linux_tab_sleep.cc',
                 ROOT.parent / 'desktop/src/ardia/desktop/ac_desktop_sleep_core.cc',

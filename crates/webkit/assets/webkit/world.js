@@ -471,6 +471,20 @@
   for (const type of ["beforeinput", "input", "change", "keydown"]) addEventListener(type, noteEdit, true);
   addEventListener("pageshow", (e) => e.isTrusted && e.persisted && typed && post("typed"));
 
+  let connected = false;
+  document.addEventListener(
+    "ardia:live-connection",
+    (e) => {
+      if (e.detail !== "open" && e.detail !== "closed") return;
+      if (connected === (e.detail === "open")) return;
+      connected = !connected;
+      post("liveConnection", { open: connected });
+    },
+    true,
+  );
+  addEventListener("pagehide", (e) => e.isTrusted && connected && post("liveConnection", { open: false }));
+  addEventListener("pageshow", (e) => e.isTrusted && e.persisted && connected && post("liveConnection", { open: true }));
+
   let hovered = "";
   document.addEventListener(
     "mouseover",

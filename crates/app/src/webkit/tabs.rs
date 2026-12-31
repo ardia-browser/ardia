@@ -187,6 +187,7 @@ pub struct WebKitBook {
     real_can_go_back: HashMap<TabId, bool>,
     webkit_sites: HashMap<TabId, String>,
     typed_in: HashSet<TabId>,
+    live_frames: HashMap<TabId, HashSet<String>>,
     pub(crate) profile_binding_epochs: HashMap<ProfileId, u64>,
     pub(crate) committed_sites: super::site_sync::WebKitVisits,
     policies_loaded: bool,
@@ -2830,6 +2831,7 @@ pub(super) fn retain_open_webkit_tabs(book: &mut WebKitBook, state: &BrowserStat
     book.real_can_go_back.retain(|tab, _| open(tab));
     book.webkit_sites.retain(|tab, _| open(tab));
     book.typed_in.retain(open);
+    book.live_frames.retain(|tab, _| open(tab));
     book.cooling.retain(open);
     book.pending_moves.retain(|tab, _| open(tab));
     book.last_moved.retain(|tab, _| open(tab));

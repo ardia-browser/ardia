@@ -53,7 +53,10 @@ fn the_only_hidden_page_sets_the_deadline_without_chromium() {
         );
     }
     assert!(world.app.sleep_unused_tabs(now + HOUR - 1).is_empty());
-    assert_eq!(world.app.sleep_unused_tabs(now + HOUR), [tab.clone()]);
+    assert_eq!(
+        world.app.sleep_unused_tabs(now + HOUR),
+        std::slice::from_ref(tab)
+    );
     assert!(world.asleep(tab));
     assert!(!world.asleep(&world.front));
     assert!(!world.app.bridge.lock().webkit.stores.contains_key(tab));
@@ -168,4 +171,80 @@ fn webkit_exceptions_and_private_pages_stay_awake_in_both_sweeps() {
     world.app.sweep(&state, &awake, &rules, now, None);
     assert!(world.app.sleep_unused_tabs(now).is_empty());
     assert!(!world.asleep(&private) && !world.asleep(exception));
+}
+
+fn live_connection(world: &World, tab: &TabId, frame: &str, open: bool) {
+    world.app.on_webkit_message(
+        tab,
+        crate::webkit::services::PageMessage {
+            kind: "liveConnection".into(),
+            data: serde_json::json!({ "open": open }),
+            frame: frame.into(),
+            main_frame: frame == "main",
+            origin: None,
+            autofill: false,
+            page_url: None,
+        },
+    );
+}
+
+#[test]
+fn a_live_connection_in_any_frame_keeps_a_webkit_page_awake_until_every_one_ends() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for unused in [false, true] {
+        for leaves in [false, true] {
+            let world = pages(1);
+            let tab = &world.hidden[0];
+            bind_webkit(&world, tab);
+            let start = lifecycle_now() + 6 * HOUR;
+            world.seen(tab, start - 5 * HOUR);
+            let sweeps = std::cell::Cell::new(0);
+            let sweep = || {
+                let now = start + sweeps.replace(sweeps.get() + 1) * 2 * HOUR;
+                if unused {
+                    world.app.sleep_unused_tabs(now);
+                } else {
+                    let state = world.app.store().snapshot();
+                    let awake = world.app.awake_engine_tabs(&state);
+                    let mut rules = sleep_rules(&state.settings, Some(&system(16))).unwrap();
+                    rules.tabs = 0;
+                    world.app.sweep(&state, &awake, &rules, now, None);
+                }
+                world.asleep(tab)
+            };
+            live_connection(&world, tab, "main", true);
+            live_connection(&world, tab, "embed", true);
+            assert!(!sweep());
+            live_connection(&world, tab, "main", false);
+            assert!(!sweep(), "the embedded frame is still connected");
+            if leaves {
+                world.app.webkit_services_committed(tab);
+            } else {
+                live_connection(&world, tab, "embed", false);
+            }
+            assert!(sweep(), "unused {unused}, leaves {leaves}");
+        }
+    }
+}
+
+#[test]
+fn a_tab_moving_to_the_other_engine_is_left_alone_until_the_move_ends() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = pages(1);
+    let tab = &world.hidden[0];
+    bind_webkit(&world, tab);
+    let sequence = || {
+        let state = world.app.store().snapshot();
+        state.tabs[tab].page.navigation_seq()
+    };
+    let before = sequence();
+    world.app.hold_engine_switch_for_test(tab, true);
+    assert_eq!(world.app.sleep_hidden_webkit(tab), Err(SleepVeto::Other));
+    assert_eq!(
+        sequence(),
+        before,
+        "the move still sees the page it started on"
+    );
+    world.app.hold_engine_switch_for_test(tab, false);
+    assert_eq!(world.app.sleep_hidden_webkit(tab), Ok(()));
 }

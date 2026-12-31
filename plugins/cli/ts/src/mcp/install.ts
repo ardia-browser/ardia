@@ -753,8 +753,11 @@ export function outcomeLine(outcome: Outcome, action: Action, dryRun: boolean, w
   const where = shown(outcome.path);
   if (action === "status") {
     if (outcome.entry === null) return `- ${outcome.name}: not set up (${where})`;
-    const unsafe = windows && isBareName(outcome.entry.command);
-    return `${unsafe ? "✗" : "✓"} ${outcome.name}: ${outcome.entry.command} ${outcome.entry.args.join(" ")} (${where})${unsafe ? "; run ardia mcp install to save its full path" : ""}`;
+    const command = outcome.entry.command;
+    const bare = windows && isBareName(command);
+    const missing = windows && /^[a-z]:[\\/].*\.exe$/iu.test(command) && !fs.existsSync(command);
+    const advice = bare ? "; run ardia mcp install to save its full path" : missing ? "; executable not found, run ardia mcp install to save the current path" : "";
+    return `${advice ? "✗" : "✓"} ${outcome.name}: ${command} ${outcome.entry.args.join(" ")} (${where})${advice}`;
   }
   const verb: Record<Change, string> = {
     added: dryRun ? "would add ardia to" : "added ardia to",

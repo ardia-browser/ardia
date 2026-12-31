@@ -66,8 +66,21 @@ test("status points out a bare name only on Windows", () => {
   const entry = { ...outcome, entry: { command: "ardia", args: ["mcp"] } };
   expect(outcomeLine(entry, "status", false, true)).toContain("run ardia mcp install");
   expect(outcomeLine(entry, "status", false, false)).toBe("✓ Claude Code: ardia mcp (/c.json)");
-  expect(outcomeLine({ ...entry, entry: { command: SELF, args: ["mcp"] } }, "status", false, true)).toBe(`✓ Claude Code: ${SELF} mcp (/c.json)`);
+  expect(outcomeLine({ ...entry, entry: { command: process.execPath, args: ["mcp"] } }, "status", false, true)).toBe(`✓ Claude Code: ${process.execPath} mcp (/c.json)`);
   expect(MCP_HELP.includes("-- ardia mcp")).toBe(!WINDOWS);
+});
+
+windows("status checks the exact saved executable after a standalone install moves", () => {
+  const root = scratch();
+  const status = (command: string) => outcomeLine({ client: "claude", name: "Claude Code", path: "/c.json", change: "unchanged", written: false, matches: false, entry: { command, args: ["mcp"] } }, "status", false, true);
+  const tool = join(root, "tools;previous", "ardia.exe");
+  mkdirSync(join(root, "tools"));
+  writeFileSync(join(root, "tools", "ardia.exe"), "");
+  expect(status(tool)).toContain("run ardia mcp install");
+  mkdirSync(dirname(tool));
+  writeFileSync(tool, "");
+  expect(status(tool)).toStartWith("✓");
+  expect(status(".\\tools\\ardia.exe")).toStartWith("✓");
 });
 
 function launcher(folder: string, climb: string): string {

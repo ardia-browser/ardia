@@ -277,7 +277,8 @@ impl Scene {
 
     pub(crate) fn try_push_sliding_layer(&mut self, slide: LayerSlide) -> bool {
         let empty = slide.on_screen().is_empty() || slide.page.is_empty();
-        if empty || self.effects_active() || self.composites_without_effects() {
+        let in_layer = !self.layer_stack.is_empty();
+        if empty || in_layer || self.effects_active() || self.composites_without_effects() {
             return false;
         }
         self.push_styled_group(GroupStyle {
@@ -1701,6 +1702,20 @@ mod tests {
         assert!(!scene.try_push_sliding_layer(blank));
         assert!(scene.try_push_sliding_layer(sliding(1, square(0., 40.))));
         assert!(!scene.try_push_sliding_layer(sliding(2, square(0., 40.))));
+        scene.pop_group();
+    }
+
+    #[test]
+    fn a_page_inside_a_paint_layer_is_refused_because_nested_layers_draw_above_it() {
+        let mut scene = Scene::default();
+        scene.insert_visual_effect(effect(0.));
+        scene.push_layer(square(0., 100.));
+        scene.push_layer(square(10., 10.));
+        scene.insert_primitive(opaque(10., 10.));
+        scene.pop_layer();
+        assert!(!scene.try_push_sliding_layer(sliding(1, square(0., 100.))));
+        scene.pop_layer();
+        assert!(scene.try_push_sliding_layer(sliding(1, square(0., 100.))));
         scene.pop_group();
     }
 

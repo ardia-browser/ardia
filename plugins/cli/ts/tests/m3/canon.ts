@@ -80,19 +80,25 @@ export function redactedText(text: string): string {
   return redacted === message ? text : JSON.stringify(redacted);
 }
 
-const CARD_PROBES = new Map([
+export type ReplaySide = "recorded" | "live";
+
+const LIVE_CARD_PROBES = new Map([
+  ["7f6b6dad90bf7da8", "snapshot.boxless"],
+  ["257f7a539347da38", "prepareAction"],
+]);
+const RECORDED_CARD_PROBES = new Map([
+  ...LIVE_CARD_PROBES,
   ["b84750a361476279", "snapshot.boxless"],
-  ["55ea130b05f3043f", "snapshot.boxless"],
   ["ed301867f840af09", "prepareAction"],
-  ["5d552cbde80f9f1d", "prepareAction"],
 ]);
 
-export function replayCardProbe(message: Message): Message {
+export function replayCardProbe(message: Message, side: ReplaySide): Message {
   if (message.method !== "Runtime.callFunctionOn") return message;
   const params = message.params as Record<string, unknown> | undefined;
   const source = params?.["functionDeclaration"];
   if (typeof source !== "string" || source.length < 3000) return message;
-  const name = CARD_PROBES.get(createHash("sha256").update(source).digest("hex").slice(0, 16));
+  const probes = side === "recorded" ? RECORDED_CARD_PROBES : LIVE_CARD_PROBES;
+  const name = probes.get(createHash("sha256").update(source).digest("hex").slice(0, 16));
   return name ? { ...message, params: { ...params, functionDeclaration: `<${name}#20239>` } } : message;
 }
 

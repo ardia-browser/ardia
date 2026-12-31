@@ -423,6 +423,7 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
     ["scaled panel", `<div style="width:160px;height:100px;overflow:auto;transform:scale(.5,.75);transform-origin:top left"><div style="padding:320px 0 0 400px;width:160px">${heading}</div></div>`],
     ["large wrapper", `<a href="/one" style="display:contents"><section><h2>Option 1</h2>${"<span></span>".repeat(401)}</section></a>`],
     ["unassociated label", '<a href="/one" style="display:contents"><label style="display:block">Option 1</label></a>'],
+    ["fallback role", '<a href="/one" style="display:contents"><h2 role="heading button">Option 1</h2></a>'],
     ["labelled heading", '<a href="/one" aria-label="Option 1" style="display:contents"><h2 aria-hidden="true" style="display:contents">Option 1</h2></a>'],
     ["paragraph", '<a href="/one" style="display:contents"><p style="display:contents">Option 1</p></a>'],
     ["button", '<button style="display:contents"><h2 style="display:contents">Option 1</h2></button>'],

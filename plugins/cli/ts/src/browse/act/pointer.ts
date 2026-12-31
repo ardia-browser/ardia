@@ -12,6 +12,7 @@ import {
   ACTIONS_SCROLL_LOCK,
   ACTIONS_VISIBLE_CONTENT,
   ACTIONS_VISIBLE_LABEL,
+  SNAPSHOT_ROLE_OF,
 } from "../js/index.ts";
 import { flag } from "../metrics.ts";
 import { localRootOffset, mapLocalPoint, sendIn } from "../state/frames.ts";
@@ -260,6 +261,8 @@ export async function settledBox(page: Page, element: Element, first: Box | null
   return box;
 }
 
+export const VISIBLE_CONTENT = `(el, withText = false) => (${ACTIONS_VISIBLE_CONTENT})(el, withText, (${SNAPSHOT_ROLE_OF})())`;
+
 const CLIP_BOX = `(p) => {
       const c = p.getBoundingClientRect();
       const sx = p.offsetWidth > 0 ? c.width / p.offsetWidth : 1;
@@ -291,7 +294,7 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
     let best = null;
     for (const r of el.getClientRects()) if (r.width * r.height > 1 && (!best || r.width * r.height > best.width * best.height)) best = r;
     if (best) return best;
-    const content = (${ACTIONS_VISIBLE_CONTENT})(el, true);
+    const content = (${VISIBLE_CONTENT})(el, true);
     if (!(content instanceof DOMRect)) return null;
     facts.textBox = [content.left, content.top, content.right, content.bottom];
     return content;
@@ -1081,7 +1084,7 @@ export async function visibleLabel(page: Page, element: Element): Promise<Elemen
 }
 
 export async function visibleContent(page: Page, element: Element): Promise<Element | null> {
-  const remote = await page.call(ACTIONS_VISIBLE_CONTENT, [element], { frame: element.frame, byValue: false });
+  const remote = await page.call(VISIBLE_CONTENT, [element], { frame: element.frame, byValue: false });
   return page.elementFrom(remote, element.frame, `the visible content of ${element.label}`);
 }
 

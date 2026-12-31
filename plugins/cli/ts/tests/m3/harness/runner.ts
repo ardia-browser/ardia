@@ -137,11 +137,11 @@ export function expectedOf(name: string, scenario: Scenario, source: Source = so
   const raw = readExpectation(name, source.result);
   const subs = raw["subs"] as JsonRecord;
   const result: RunResult = { root: String(subs["root"]), transcript: source.transcript, steps: raw["steps"] as Step[], files: raw["files"] as JsonRecord, subs };
-  return normalized(result, unstableOf(scenario), racyOf(scenario), rewriter(namesFor(scenario)), true);
+  return normalized(result, unstableOf(scenario), racyOf(scenario), rewriter(namesFor(scenario)), "recorded");
 }
 
 export function shapedOf(result: RunResult, scenario: Scenario, unstable: number[] | null = null, replay = false): Shaped {
-  return normalized(result, unstable, racyOf(scenario), rewriter(namesFor(scenario)), replay);
+  return normalized(result, unstable, racyOf(scenario), rewriter(namesFor(scenario)), replay ? "live" : false);
 }
 
 export function checkedProtocol(result: RunResult, label: string): string[] {

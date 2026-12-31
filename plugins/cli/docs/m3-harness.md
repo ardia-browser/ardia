@@ -117,7 +117,8 @@ replays in any block.
   message `id` is dropped.
 - **Sources.** Every `expression`, `functionDeclaration` and `source` is hashed per step, so drift in the page
   JavaScript (`src/browse/js/`) fails even when the results agree. For the boxless-control and pointer probes in
-  #20239, replay pairs the exact old and new script hashes in `tests/m3/canon.ts`. A further edit still fails.
+  #20239, replay accepts the old script hashes only in recordings. Live requests must use the current hashes in
+  `tests/m3/canon.ts` so a rollback or a further edit fails.
   The live option-card tests check the layouts missing from the recordings.
 - **Files.** The session folder (`Browse/`) is compared before teardown: names, modes and JSON contents, with keys,
   pids and times masked.

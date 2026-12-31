@@ -1,4 +1,4 @@
-(el, withText = false) => {
+(el, withText, roleOf) => {
   if (!withText) {
     const box = el.getBoundingClientRect();
     if (box.width >= 2 && box.height >= 2) return null;
@@ -11,7 +11,7 @@
   const independent = (node) => /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL|BUTTON|SELECT|TEXTAREA|SUMMARY)$/i.test(node.tagName)
     || (node.tagName === "LABEL" && node.control !== null)
     || node.matches?.('a[href],area[href],input:not([type="hidden"]),audio[controls],video[controls]') || node.isContentEditable
-    || /(?:^|\s)(?:button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem|textbox|searchbox|combobox|spinbutton|slider|listbox)(?:\s|$)/i.test(node.getAttribute?.("role"));
+    || /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem|textbox|searchbox|combobox|spinbutton|slider|listbox)$/.test(roleOf(node));
   const visit = (parent, text) => {
     let content = null;
     let blocked = false;

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { PREPARE_ACTION, targetPoint } from "../src/browse/act/pointer.ts";
-import { ACTIONS_VISIBLE_CONTENT } from "../src/browse/js/index.ts";
+import { PREPARE_ACTION, targetPoint, VISIBLE_CONTENT } from "../src/browse/act/pointer.ts";
 import { Element } from "../src/browse/state/page.ts";
 import { FakeRenderer } from "./m3/act-fakes.ts";
 
@@ -16,7 +15,7 @@ function probe(rects: unknown[] = [box]) {
     createTreeWalker: () => ({ nextNode: () => null }),
     createRange: () => ({ selectNodeContents() {}, getClientRects: () => rects }),
   };
-  return new Function("document", "NodeFilter", "getComputedStyle", `return (${ACTIONS_VISIBLE_CONTENT})`)(document, { SHOW_ELEMENT: 1 }, (node: object) => ({
+  return new Function("document", "NodeFilter", "getComputedStyle", `return (${VISIBLE_CONTENT})`)(document, { SHOW_ELEMENT: 1 }, (node: object) => ({
     display: "contents", visibility: "visible", opacity: "1", ...node,
   }));
 }
@@ -46,6 +45,14 @@ test("a label stands in for a link only without an associated control", () => {
   for (const withText of [false, true]) {
     expect(content(wrapper([label]), withText)).toBe(label);
     expect(content(wrapper([{ ...label, control: {} }]), withText)).toBeNull();
+  }
+});
+
+test("only the first recognized role decides whether a card child is independent", () => {
+  const content = probe();
+  for (const [role, independent] of [["heading button", false], ["unknown HEADING link", false], ["button heading", true], ["unknown LINK heading", true]] as const) {
+    const child = { ...wrapper([]), getAttribute: () => role, getBoundingClientRect: () => box };
+    for (const withText of [false, true]) expect(content(wrapper([child]), withText)).toBe(independent ? null : child);
   }
 });
 

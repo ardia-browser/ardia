@@ -485,16 +485,20 @@ fn every_three_changes_suggest_the_same_apps_as_a_fresh_scan(cx: &mut TestAppCon
                     };
                     store.dispatch(action).unwrap();
                     cx.run_until_parked();
-                    let state = setup.host.store().snapshot();
-                    let visits = state
-                        .history_of(&state.windows[&window].profile_id)
-                        .into_iter()
-                        .flat_map(|history| history.entries())
-                        .map(|entry| (entry.url.as_str(), entry.visits));
-                    let fresh = preselected_sites(visits, &pinned_hosts(&state, &window));
-                    let kept = setup
+                    let (kept, fresh) = setup
                         .handle
-                        .read_with(cx, |v, _| [v.chosen_pins(), v.chosen_pins()])
+                        .update(cx, |v, _, _| {
+                            v.refresh_state();
+                            let state = v.host.store().snapshot();
+                            let visits = state
+                                .history_of(&v.profile())
+                                .into_iter()
+                                .flat_map(|history| history.entries())
+                                .map(|entry| (entry.url.as_str(), entry.visits));
+                            let pinned = pinned_hosts(&v.state, v.target.as_ref().unwrap());
+                            let fresh = preselected_sites(visits, &pinned);
+                            ([v.chosen_pins(), v.chosen_pins()], fresh)
+                        })
                         .unwrap();
                     assert_eq!(
                         kept,

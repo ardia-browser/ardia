@@ -1017,7 +1017,7 @@
       "source": "native",
       "guard": "Startup cleanup of saved lines the picker couldn't have written, with a deadline",
       "checks": [
-        "engine/scripts/ubo.sh#ardiaCleanHidingRules"
+        "crates/app/resources/ubo.sh#ardiaCleanHidingRules"
       ],
       "findings": [
         "A2",
@@ -1985,6 +1985,20 @@
         "apps/ios/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchProxy.swift#private func serve",
         "apps/ios/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchPageFetcher.swift#func fetch",
         "apps/ios/ArdiaUI/Tests/ArdiaWebTests/ResearchAddressPolicyTests.swift#redirectsToPrivateServicesReturnNoSourceText"
+      ],
+      "detected": false
+    },
+    {
+      "id": "android-file-upload:chosen-files",
+      "source": "phone-other-app",
+      "guard": "A page's file input on Android hands over only what the person picked in Android's file list or took with the camera app Ardia started. PickedFiles.answer keeps content:// addresses only, drops every address of Ardia's own providers except the one file made for this very upload, and needs a read grant for the rest; WebViewPageClients then runs UploadCheck again before the page gets anything. The camera writes to a random name in Ardia's private cache through an unexported provider, an empty or unused file is deleted, and an input that takes one file gets one",
+      "checks": [
+        "mobile/shared/android/src/main/java/com/ardia/browsing/FileCapture.kt#fun answer",
+        "mobile/shared/android/src/main/java/com/ardia/browsing/FileCapture.kt#object UploadChoice",
+        "mobile/shared/android/src/main/java/com/ardia/browser/DownloadRules.kt#object UploadCheck",
+        "apps/android/app/src/main/kotlin/com/ardia/android/browse/FileUploads.kt#PickedFiles.answer(host, chosen, capture)",
+        "mobile/shared/android/src/test/java/com/ardia/browsing/PickedFileRuleTest.kt#fileUrisAndOtherSchemesAreRefusedEvenWhenTheyPointAtOurData",
+        "mobile/shared/android/src/test/java/com/ardia/browsing/FileChooserPlanTest.kt#onlyFilesTheSiteAllowsAreHandedOver"
       ],
       "detected": false
     },

@@ -449,6 +449,8 @@ pub fn popup(
     );
 }
 
+const MENU_EDGE_GAP: f64 = 6.;
+
 fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
     let pointer = NSEvent::mouseLocation();
     let Some(visible) = gpui_macos::visible_frame_at(pointer, mtm) else {
@@ -459,9 +461,9 @@ fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
         (pointer.x, pointer.y),
         (size.width, size.height),
         crate::native_ui::ScreenRoom {
-            left: visible.origin.x,
-            bottom: visible.origin.y,
-            right: visible.origin.x + visible.size.width,
+            left: visible.origin.x + MENU_EDGE_GAP,
+            bottom: visible.origin.y + MENU_EDGE_GAP,
+            right: visible.origin.x + visible.size.width - MENU_EDGE_GAP,
             top: visible.origin.y + visible.size.height,
         },
     );
@@ -472,11 +474,16 @@ fn size_without_alternates(menu: &NSMenu) -> NSSize {
     let alternates: Vec<_> = menu
         .itemArray()
         .iter()
-        .filter(|item| item.isAlternate() && !item.isHidden())
+        .enumerate()
+        .filter(|(_, item)| item.isAlternate())
         .collect();
-    alternates.iter().for_each(|item| item.setHidden(true));
+    for (_, item) in &alternates {
+        menu.removeItem(item);
+    }
     let size = menu.size();
-    alternates.iter().for_each(|item| item.setHidden(false));
+    for (index, item) in &alternates {
+        menu.insertItem_atIndex(item, *index as isize);
+    }
     size
 }
 

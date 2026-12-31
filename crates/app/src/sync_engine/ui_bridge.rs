@@ -311,7 +311,7 @@ fn warm(coordinator: &AppCoordinator) {
                 !super::keys::uses_keychain(&data_dir, scratch),
                 store.clone(),
                 Some(me.clone()),
-                super::keys::store_for(&data_dir, scratch),
+                super::keys::for_cold_start(&data_dir, scratch),
                 super::vault::ubiquity(),
                 super::device_name(),
                 super::this_device_details(crate::cli::current_app_version()),

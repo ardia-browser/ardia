@@ -17,5 +17,12 @@ pub fn uses_keychain(data_dir: &Path, scratch: bool) -> bool {
     !scratch && data_dir == default
 }
 
+pub fn for_cold_start(data_dir: &Path, scratch: bool) -> Box<dyn KeyStore> {
+    let keys = store_for(data_dir, scratch);
+    #[cfg(test)]
+    let keys = crate::race_lab::held_key::on_cold_start(data_dir, keys);
+    keys
+}
+
 #[cfg(test)]
 mod tests;

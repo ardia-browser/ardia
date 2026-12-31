@@ -17,7 +17,7 @@ use windows::Win32::{
     UI::Shell::{
         FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_RoamingAppData, IShellLinkW, KF_FLAG_DEFAULT,
         PropertiesSystem::IPropertyStore, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT,
-        SHCNF_IDLIST, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, SLGP_RAWPATH, ShellLink,
+        SHCNF_IDLIST, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, ShellLink,
     },
 };
 use windows::core::{BSTR, GUID, HSTRING, Interface as _};
@@ -226,7 +226,7 @@ fn update_shortcut_icon(
     unsafe { link.cast::<IPersistFile>()?.Load(&path_wide, STGM_READ) }?;
     let store: IPropertyStore = link.cast()?;
     let mut buf = [0u16; PATH_CHARS];
-    let target = unsafe { link.GetPath(&mut buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32) }
+    let target = unsafe { link.GetPath(&mut buf, std::ptr::null_mut(), 0) }
         .ok()
         .map(|()| read_wide(&buf))
         .filter(|s| !s.is_empty())

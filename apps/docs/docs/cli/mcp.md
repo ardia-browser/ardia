@@ -41,7 +41,7 @@ Set **Name** to `ardia`. Set **Command** to `ardia`, or on Windows to the full p
 To get the full path on Windows, run this in PowerShell:
 
 ```powershell
-"$env:LOCALAPPDATA\Ardia\bin\ardia.exe"
+(Get-Command ardia.exe).Source
 ```
 
 ### Click Add server [!toc]
@@ -64,7 +64,7 @@ Add a server that runs a local command (often called **stdio**), with `mcp` as i
 }
 ```
 
-On Windows, always use the full path, so the client can't run an `ardia.exe` from the project folder instead. Put in your user name and double each backslash:
+On Windows, always use the full path, so the client can't run an `ardia.exe` from the project folder instead. `(Get-Command ardia.exe).Source` prints it in PowerShell. Double each backslash:
 
 ```json
 {

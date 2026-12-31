@@ -379,6 +379,7 @@ impl AppCoordinator {
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
         self.apply_auto_pip_for(&state, &engine);
+        self.reconsider_pop_outs();
         if !swiping {
             self.apply_unhurried_settings(&engine);
         }
@@ -726,7 +727,19 @@ impl AppCoordinator {
             };
             match (adoption, placeholder) {
                 (Ok(Adoption::Adopted), Some(placeholder)) => {
-                    self.bind_tab(&placeholder, stray, &window);
+                    let seen = engine.tab_info(stray).unwrap_or_default();
+                    let moved_on = !self.has_stray_rewrite(stray)
+                        && state
+                            .window(window.as_str())
+                            .is_some_and(|window| window.kind != WindowKind::Incognito);
+                    let outdated = state
+                        .tab(placeholder.as_str())
+                        .is_some_and(|tab| tab.url.is_empty() || (moved_on && tab.url != seen.url));
+                    if outdated && !seen.url.is_empty() {
+                        self.bind_listed_tab(&placeholder, stray, &window, seen);
+                    } else {
+                        self.bind_tab(&placeholder, stray, &window);
+                    }
                     self.apply_stray_rewrite(stray, Some(&placeholder));
                 }
                 (Ok(Adoption::Adopted), None) => self.apply_stray_rewrite(stray, None),
@@ -741,9 +754,7 @@ impl AppCoordinator {
                             },
                         });
                     }
-                    log::info!(
-                        "a private page couldn't move to its private window, so it reloads there"
-                    );
+                    log::info!("a page couldn't move to its own window, so it reloads there");
                     self.bridge.lock().closing_tabs.insert(stray);
                     let _ = engine.close_now(stray);
                     self.mark_dirty();
@@ -5603,6 +5614,40 @@ mod tests {
 
         fn fail_next_show(&self, msg: &str) {
             self.transport.fail_shows.lock().push_back(msg.into());
+        }
+    }
+
+    #[test]
+    fn return_on_the_address_already_shown_leaves_no_navigation_pending() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            let key = h.show_calls()[0]["key"].clone();
+            for (shown, typed) in [
+                ("chrome://settings/", "chrome://settings/"),
+                ("https://a.example/", "https://a.example/"),
+                ("https://a.example/", "a.example/"),
+                ("https://a.example/", "https://a.example"),
+            ] {
+                let arrives = || {
+                    h.engine_sends(
+                        "tab",
+                        json!({"key": key, "name": "navigation", "data": {"url": shown}}),
+                    );
+                    let state = h.app.store().snapshot();
+                    let tab = &state.tabs[&h.tab];
+                    (tab.url.clone(), tab.live.navigation.clone())
+                };
+                arrives();
+                h.app.send(HostCommand::Navigate(
+                    h.window.clone(),
+                    h.tab.clone(),
+                    typed.into(),
+                ));
+                h.pump_all();
+                assert_eq!(arrives(), (shown.to_owned(), None), "{backend:?} {typed}");
+            }
         }
     }
 

@@ -168,6 +168,63 @@ test("release gates only permit an explicit performance skip after all platform 
   assert.deepEqual(assets.sort(), ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64", "windows"]);
 });
 
+const PERF_GATE_CALL = /scripts\/perf\/desktop\/(?:"?\$gate"?|quick|stable)-gate(?:\.sh|-previous\.mjs)\b/;
+const GH_WRAPPER = /(?:(?:limit|timeout)\s+(?:(?:-[ks]|--kill-after|--signal)\s+\S+\s+|-\S+\s+)*\d+[smhd]?\s+|env\s+(?:(?:-u\s+\S+|-\S+|[A-Za-z_]\w*=\S*)\s+)*|(?:command|exec)\s+|[A-Za-z_]\w*=\S*\s+)*/;
+const GH_API_CALL = new RegExp(`(?:^|[\\n;&|({]\\s*|&&\\s*|\\|\\|\\s*|=\\s*)${GH_WRAPPER.source}gh\\s+(?:api|release|run|pr|workflow|auth)\\b`);
+
+function unauthenticatedApiSteps(entries) {
+  const missing = [];
+  for (const [name, workflow] of entries) {
+    for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+      const permissions = job.permissions ?? workflow.permissions ?? {};
+      for (const step of job.steps ?? []) {
+        const run = step.run ?? "";
+        const perfGate = PERF_GATE_CALL.test(run);
+        if (!perfGate && !GH_API_CALL.test(run)) continue;
+        const env = { ...workflow.env, ...job.env, ...step.env };
+        const token = env.GH_TOKEN ?? env.GITHUB_TOKEN ?? "";
+        if (!token) missing.push(`${name}/${jobId}/${step.id ?? step.name ?? "step"}: missing GH_TOKEN`);
+        if (perfGate && permissions.contents !== "read" && permissions.contents !== "write") {
+          missing.push(`${name}/${jobId}/${step.id ?? step.name ?? "step"}: missing contents permission`);
+        }
+      }
+    }
+  }
+  return missing;
+}
+
+test("perf-gate and every workflow step querying GitHub passes a token and keeps release read permission", () => {
+  const sample = (stepEnv, permissions, run = 'scripts/perf/desktop/"$gate"-gate.sh candidate.zip --out out') => unauthenticatedApiSteps([[
+    "sample",
+    {
+      permissions,
+      jobs: {
+        gate: {
+          steps: [{ id: "perf", env: stepEnv, run }],
+        },
+      },
+    },
+  ]]);
+  assert.deepEqual(sample({}, { contents: "read" }), ["sample/gate/perf: missing GH_TOKEN"]);
+  assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, {}), ["sample/gate/perf: missing contents permission"]);
+  assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, { contents: "read" }), []);
+  for (const wrapped of [
+    'fetch() { limit 600 gh run download 1 -R "$GITHUB_REPOSITORY" -n a; }',
+    "timeout -k 10 300 gh api repos/o/r/releases",
+    "env FOO=1 gh release view v1",
+  ]) {
+    assert.deepEqual(sample({}, {}, wrapped), ["sample/gate/perf: missing GH_TOKEN"], wrapped);
+    assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, {}, wrapped), [], wrapped);
+  }
+
+  const perf = release.jobs["perf-gate"];
+  assert.equal(perf.permissions?.contents, "read");
+  const step = perf.steps.find((entry) => entry.id === "perf");
+  assert.ok(step?.run?.includes('scripts/perf/desktop/"$gate"-gate.sh'));
+  assert.equal(step.env?.GH_TOKEN, "${{ github.token }}");
+  assert.deepEqual(unauthenticatedApiSteps(Object.entries(workflows)), []);
+});
+
 test("a single workspace lock determines the Cargo cache on each runner", () => {
   const setup = jobs.flatMap(({ job }) => job.steps ?? []).filter((step) => step.uses === "./.github/actions/rust-env");
   assert.ok(setup.length >= 7);
@@ -221,7 +278,8 @@ test("desktop CI lints first-party crates without vendored GPUI and runs the ful
       assert.ok(commands.includes("cargo test --locked -p gpui_platform --no-run"), name);
       assert.ok(commands.some((command) => command.endsWith("cargo test --locked --workspace --exclude gpui_platform")), name);
       const macTest = workflows["_os-macos"].jobs.test;
-      assert.equal(macTest["runs-on"], "macos-26");
+      assert.equal(macTest["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");
+      assert.match(macTest.strategy.matrix.cpu, /\["arm64", "x64"\].*\|\| '\["arm64"\]'/);
       const keyboard = macTest.steps.find((step) => step.name === "AppKit keyboard and activation regressions");
       assert.equal(keyboard.env.ARDIA_REQUIRE_KEYBOARD, "1");
     } else if (name === "linux") {

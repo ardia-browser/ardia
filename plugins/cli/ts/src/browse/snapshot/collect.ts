@@ -1,6 +1,6 @@
 import { Cancelled, checkCancelled } from "../cdp/cancel.ts";
 import { BrowseError, CdpError, ConnectionLost } from "../daemon-errors.ts";
-import { SNAPSHOT_BOXLESS, SNAPSHOT_FIELD_VALUE } from "../js/index.ts";
+import { ACTIONS_VISIBLE_CONTENT, SNAPSHOT_BOXLESS, SNAPSHOT_FIELD_VALUE } from "../js/index.ts";
 import { add, count, flag } from "../metrics.ts";
 import type { Element, Page } from "../state/page.ts";
 import { quiet } from "../state/page.ts";
@@ -107,9 +107,11 @@ export async function clickableMap(page: Page, frame: string): Promise<Map<numbe
   return out;
 }
 
+const BOXLESS = `() => (${SNAPSHOT_BOXLESS})(${ACTIONS_VISIBLE_CONTENT})`;
+
 export async function boxless(page: Page, frame: string): Promise<Set<number>> {
   try {
-    const remote = await page.call(SNAPSHOT_BOXLESS, [], { frame, byValue: false, read: true });
+    const remote = await page.call(BOXLESS, [], { frame, byValue: false, read: true });
     return new Set((await page.elementsFrom(remote, frame, "control")).map((element) => element.backendId));
   } catch (error) {
     if (quiet(error)) return new Set();

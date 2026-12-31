@@ -1,13 +1,30 @@
-(el) => {
-  const box = el.getBoundingClientRect();
-  if (box.width >= 2 && box.height >= 2) return null;
-  const shown = (node) => {
-    const rect = node.getBoundingClientRect();
-    return rect.width >= 2 && rect.height >= 2 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
-  };
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
-  for (let node = walker.nextNode(), seen = 0; node && seen < 400; node = walker.nextNode(), seen++) {
-    if (shown(node)) return node;
+(el, withText = false) => {
+  if (!withText) {
+    const box = el.getBoundingClientRect();
+    if (box.width >= 2 && box.height >= 2) return null;
   }
-  return null;
+  let remaining = 400;
+  const renderedText = (node) => {
+    const style = getComputedStyle(node);
+    return style.display === "contents" && style.visibility === "visible" && Number(style.opacity) !== 0;
+  };
+  const visit = (parent, text) => {
+    const assigned = parent.tagName === "SLOT" ? parent.assignedNodes() : [];
+    const children = assigned.length ? assigned : (parent.shadowRoot || parent).childNodes;
+    for (const node of children) {
+      if (node.nodeType === 1) {
+        if (--remaining < 0) return null;
+        const rect = node.getBoundingClientRect();
+        if (rect.width >= 2 && rect.height >= 2 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) return node;
+        const inner = visit(node, text && renderedText(node));
+        if (inner) return inner;
+      } else if (text && parent !== el && node.nodeType === 3 && node.data.trim()) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) if (rect.width >= 2 && rect.height >= 2) return rect;
+      }
+    }
+    return null;
+  };
+  return visit(el, withText && renderedText(el));
 }

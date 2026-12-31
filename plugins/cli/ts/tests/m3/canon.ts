@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 
@@ -77,6 +78,22 @@ export function redactedText(text: string): string {
   if (!message || !message.method) return text;
   const redacted = redactSecrets(message);
   return redacted === message ? text : JSON.stringify(redacted);
+}
+
+const CARD_PROBES = new Map([
+  ["b84750a361476279", "snapshot.boxless"],
+  ["8667800630963f34", "snapshot.boxless"],
+  ["ed301867f840af09", "prepareAction"],
+  ["4221fca4fd058456", "prepareAction"],
+]);
+
+export function replayCardProbe(message: Message): Message {
+  if (message.method !== "Runtime.callFunctionOn") return message;
+  const params = message.params as Record<string, unknown> | undefined;
+  const source = params?.["functionDeclaration"];
+  if (typeof source !== "string" || source.length < 3000) return message;
+  const name = CARD_PROBES.get(createHash("sha256").update(source).digest("hex").slice(0, 16));
+  return name ? { ...message, params: { ...params, functionDeclaration: `<${name}#20239>` } } : message;
 }
 
 export function requestForm(message: Message): string {

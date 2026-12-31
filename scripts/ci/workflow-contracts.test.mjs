@@ -354,6 +354,7 @@ test("the CLI jobs in CI split every check and test file over parallel jobs, eac
     assert.equal(whole.includes("bun run test:replay"), runner.os === "macOS");
     assert.equal(whole.includes("bun run test:parity"), runner.os === "macOS");
     assert.equal(whole.includes("bun run test:old-calls"), label === "ubuntu-24.04");
+    assert.equal(whole.includes('bun test tests/m3/snapshot-shaping-live.test.ts -t "option cards"'), label === "ubuntu-24.04");
     const elsewhere = globSync(["tests/parity/**/*.test.ts", "tests/old-calls/**/*.test.ts", "tests/m3/replay-corpus.test.ts"], { cwd: folder });
     const every = globSync("tests/**/*.test.ts", { cwd: folder });
     assert.deepEqual(whole.filter((line) => line.startsWith("tests/")).sort(), every.filter((file) => !elsewhere.includes(file)).sort());

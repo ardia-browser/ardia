@@ -279,7 +279,9 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
   const largest = () => {
     let best = null;
     for (const r of el.getClientRects()) if (r.width * r.height > 1 && (!best || r.width * r.height > best.width * best.height)) best = r;
-    return best;
+    if (best) return best;
+    const content = (${ACTIONS_VISIBLE_CONTENT})(el, true);
+    return content instanceof DOMRect ? content : null;
   };
   let rect = largest();
   if (!rect) return facts;

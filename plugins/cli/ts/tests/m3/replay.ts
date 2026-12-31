@@ -1,5 +1,5 @@
 import { PAGE_DRAWS, PAGE_FIRST_FRAME } from "../../src/browse/js/index.ts";
-import { type Entry, parse, replaceAll, requestForm, watchesNetwork } from "./canon.ts";
+import { type Entry, parse, replaceAll, replayCardProbe, requestForm, watchesNetwork } from "./canon.ts";
 
 type Recorded = {
   index: number;
@@ -108,7 +108,7 @@ function readyStateProbe(message: Message): boolean {
 function designed(message: Message): Message {
   const params = (message.params ?? {}) as Record<string, unknown>;
   if (message.method === "Target.createTarget" && String(params["url"] ?? "").startsWith(TEMP_MARKER)) return { ...message, params: { ...params, url: "about:blank" } };
-  return message;
+  return replayCardProbe(message);
 }
 const WORLD_HANDLE = "globalThis";
 const HANDLE_PREFIX = "ardia-world-handle:";

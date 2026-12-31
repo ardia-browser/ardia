@@ -11,6 +11,8 @@ setDefaultTimeout(90_000);
 const CHROME = process.env["ARDIA_M3_CHROME"];
 let PORT = 0;
 
+const CARDS = `<!doctype html><meta charset="utf-8"><title>Cards</title><main></main>`;
+
 const SHOP = `<!doctype html><meta charset="utf-8"><title>Shop</title>
 <header><nav><a href="#a">Home</a><a href="#b">Cart</a></nav></header>
 <main><h1>Products</h1>
@@ -69,7 +71,7 @@ const start = (routes) => new Promise((resolve) => {
 function serve(): Promise<number> {
   const file = path.join(root, "server.cjs");
   fs.writeFileSync(file, SERVER);
-  const child = spawn(process.execPath, [file, JSON.stringify({ shop: SHOP, widgets: widgets("FRAME_PORT"), frame: FRAME, stacked: STACKED, divhost: DIVHOST, ticker: TICKER, later: MODAL_LATER, alert: ALERT })], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [file, JSON.stringify({ cards: CARDS, shop: SHOP, widgets: widgets("FRAME_PORT"), frame: FRAME, stacked: STACKED, divhost: DIVHOST, ticker: TICKER, later: MODAL_LATER, alert: ALERT })], { stdio: ["ignore", "pipe", "inherit"] });
   server = child;
   return new Promise((resolve, reject) => {
     let out = "";
@@ -371,4 +373,51 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
       expect(squeezed.err).not.toContain("[output capped at ");
     }
   });
+
+  test("interactive option cards keep their parent refs after hydration", () => {
+    expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+    expect(browse("snapshot", "-i", "--cached").out.trim()).toBe("(empty page)");
+    const cards = `<a href="/one"><h2>Option 1</h2></a><a href="/two"><h3>Option 2</h3></a>
+      <button><h2>Choose</h2></button><div role="link" tabindex="0"><section><p>More</p></section></div>`;
+    expect(browse("eval", `document.querySelector("main").innerHTML = ${JSON.stringify(cards)}`).status).toBe(0);
+    const cached = browse("snapshot", "-i", "--cached").out;
+    const plain = browse("snapshot", "--cached").out;
+    const interactive = browse("snapshot", "-i").out;
+    for (const label of ['link "Option 1"', 'link "Option 2"', 'button "Choose"', 'link "More"']) {
+      const match = new RegExp(`${label} \\[ref=e\\d+\\]`, "u").exec(plain);
+      expect(match).not.toBeNull();
+      expect(cached).toContain(match![0]);
+      expect(interactive).toContain(match![0]);
+    }
+  });
+
+  for (const [name, body] of [
+    ["heading", '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],
+    ["labelled heading", '<a href="/one" aria-label="Option 1" style="display:contents"><h2 aria-hidden="true" style="display:contents">Option 1</h2></a>'],
+    ["paragraph", '<a href="/one" style="display:contents"><p style="display:contents">Option 1</p></a>'],
+    ["button", '<button style="display:contents"><h2 style="display:contents">Option 1</h2></button>'],
+    ["shadow", '<div role="link" tabindex="0" style="display:contents" id="card" aria-label="Option 1"></div>'],
+    ["slot", '<div id="card"><h2>Option 1</h2></div>'],
+  ] as const) {
+    test(`boxless option cards expose clickable refs through ${name} content`, () => {
+      expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+      const shadow = name === "shadow" ? "<p>Option 1</p>" : name === "slot" ? '<a href="/one" style="display:contents"><slot></slot></a>' : "";
+      expect(browse("eval", `(() => {
+        const main = document.querySelector("main");
+        main.innerHTML = ${JSON.stringify(body)};
+        if (${Boolean(shadow)}) document.querySelector("#card").attachShadow({mode:"open"}).innerHTML = ${JSON.stringify(shadow)};
+        const root = document.querySelector("#card")?.shadowRoot;
+        const target = root?.querySelector("a") || main.querySelector("a,button,[role=link]");
+        target.addEventListener("click", event => { event.preventDefault(); document.title = "Picked"; });
+      })()`).status).toBe(0);
+      const interactive = browse("snapshot", "-i").out;
+      const plain = browse("snapshot").out;
+      const match = /(?:link|button) "Option 1" \[ref=(e\d+)\]/u.exec(interactive);
+      expect(match, interactive).not.toBeNull();
+      expect(plain).toContain(match![0]);
+      const clicked = browse("click", `@${match![1]}`, "--no-changes");
+      expect(clicked.status, clicked.err).toBe(0);
+      expect(browse("get", "title").out.trim()).toBe("Picked");
+    });
+  }
 });

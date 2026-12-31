@@ -88,11 +88,12 @@ runs:
       working-directory: plugins/cli/ts
       shell: bash
       run: bun run test:parity
-    - name: Backward compatibility with existing callers
+    - name: Snapshot option cards and backward compatibility with existing callers
       if: inputs.setup-only != 'true' && runner.os == 'Linux' && runner.arch == 'X64' && (inputs.suite == 'all' || inputs.suite == 'live')
       working-directory: plugins/cli/ts
       shell: bash
       run: |
         export ARDIA_M3_CHROME="$(command -v google-chrome)"
         test -x "$ARDIA_M3_CHROME"
+        bun test tests/m3/snapshot-shaping-live.test.ts -t "option cards"
         bun run test:old-calls

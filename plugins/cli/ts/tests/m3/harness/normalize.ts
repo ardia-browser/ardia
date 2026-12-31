@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { canonical, redactSecrets, type Entry, type Message } from "../canon.ts";
+import { canonical, redactSecrets, replayCardProbe, type Entry, type Message } from "../canon.ts";
 import { DAEMON_METRICS, PYTHON_COMMAND_METRICS } from "./paths.ts";
 import { TAGGED_CODES } from "../../../src/browse/remedies.ts";
 import { stripEnvelopeRemedies } from "../../remedy-strip.ts";
@@ -252,6 +252,7 @@ export function transcript(entries: Entry[], subs: Subs, rewrite: Rewrite | null
       message = rewritten;
     }
     message = withoutTempNonce(message);
+    if (replay) message = replayCardProbe(message);
     const sessionId = message.sessionId || "";
     const session = `${conn}\u0000${sessionId}`;
     ids.walk(message);

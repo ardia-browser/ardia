@@ -2124,7 +2124,7 @@ mod appkit {
                 .map_err(|e| e.to_string())?;
         }
         let menu = app.mainMenu().ok_or("no main menu")?;
-        let press = |key: &NSString, is_repeat: bool| -> Result<Vec<Value>, String> {
+        let key_down = |key: &NSString, is_repeat: bool| -> Result<Retained<AnyObject>, String> {
             let event: Option<Retained<AnyObject>> = unsafe {
                 msg_send![
                     class!(NSEvent),
@@ -2140,7 +2140,10 @@ mod appkit {
                     keyCode: 0u16
                 ]
             };
-            let event = event.ok_or("no key event")?;
+            event.ok_or_else(|| "no key event".to_owned())
+        };
+        let press = |key: &NSString, is_repeat: bool| -> Result<Vec<Value>, String> {
+            let event = key_down(key, is_repeat)?;
             let performed: bool = unsafe { msg_send![&*menu, performKeyEquivalent: &*event] };
             ensure(performed, format!("the menu bar performs {key}"))?;
             Ok(menu_commands())
@@ -2170,6 +2173,30 @@ mod appkit {
         ensure(
             clicked == [json!(["quit", null])],
             format!("a click carries no shortcut: {clicked:?}"),
+        )?;
+        let held = key_down(ns_string!("q"), false)?;
+        let taken: Option<Retained<AnyObject>> = unsafe {
+            let _: () = msg_send![&*app, postEvent: &*held, atStart: true];
+            msg_send![
+                &*app,
+                nextEventMatchingMask: 1u64 << KEY_DOWN,
+                untilDate: std::ptr::null::<AnyObject>(),
+                inMode: ns_string!("kCFRunLoopDefaultMode"),
+                dequeue: true
+            ]
+        };
+        ensure(taken.is_some(), "the app takes the key press")?;
+        let current: Option<Retained<AnyObject>> = unsafe { msg_send![&*app, currentEvent] };
+        let kind: Option<usize> = current.map(|event| unsafe { msg_send![&*event, type] });
+        ensure(
+            kind == Some(KEY_DOWN),
+            format!("the key press is the current event: {kind:?}"),
+        )?;
+        app_menu.performActionForItemAtIndex(quit);
+        let activated = menu_commands();
+        ensure(
+            activated == [json!(["quit", null])],
+            format!("Quit chosen while its key is down carries no shortcut: {activated:?}"),
         )
     }
 

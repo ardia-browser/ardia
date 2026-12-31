@@ -129,6 +129,7 @@ pub struct TranslateBook {
     stages: HashMap<TabId, TranslateStage>,
     watching: HashMap<TabId, u64>,
     waiting: HashMap<TabId, Asked>,
+    asked_downloads: HashMap<TabId, (u64, Vec<String>)>,
     detections: HashMap<TabId, u64>,
     generations: u64,
     tokens: u64,
@@ -155,6 +156,7 @@ impl TranslateBook {
             stages: HashMap::new(),
             watching: HashMap::new(),
             waiting: HashMap::new(),
+            asked_downloads: HashMap::new(),
             detections: HashMap::new(),
             generations: 0,
             tokens: 0,
@@ -240,6 +242,7 @@ impl TranslateBook {
         self.moved.remove(tab);
         self.watching.remove(tab);
         self.waiting.remove(tab);
+        self.asked_downloads.remove(tab);
         self.detections.remove(tab);
         self.tabs
             .remove(tab)
@@ -405,6 +408,7 @@ pub const TRANSLATE_FINISHED_EVENT: &str = "translate_finished";
 struct FirstPassWatch {
     progress: Rc<RefCell<Progress>>,
     started: Rc<Cell<Option<Instant>>>,
+    languages: Rc<RefCell<mixed::Languages>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -579,7 +583,7 @@ struct PageDrain {
     progress: Rc<RefCell<Progress>>,
     on_progress: Option<Rc<dyn Fn(usize, usize)>>,
     screen: bool,
-    languages: Rc<RefCell<HashMap<String, bool>>>,
+    languages: Rc<RefCell<mixed::Languages>>,
 }
 
 impl PageDrain {
@@ -1019,6 +1023,11 @@ impl AppCoordinator {
         let mut token: Option<String> = None;
         let watch = FirstPassWatch::default();
         let ready = if mixed {
+            if let Some((of, asked)) = self.bridge.lock().translate.asked_downloads.get(tab)
+                && *of == request
+            {
+                watch.languages.borrow_mut().asked.clone_from(asked);
+            }
             Ok(true)
         } else {
             self.languages_ready(&source, &target).await
@@ -1031,7 +1040,10 @@ impl AppCoordinator {
                 self.run_translation(tab, request, &source, &target, &mut token, watch.clone())
                     .await
             }
-            Ok(false) => return self.wait_for_languages(tab, request, source, target, origin),
+            Ok(false) => {
+                let sources = vec![source];
+                return self.wait_for_languages(tab, request, sources, target, origin);
+            }
             Err(error) => Err(error),
         };
         let progress = &watch.progress;
@@ -1078,6 +1090,15 @@ impl AppCoordinator {
                 };
                 self.translate_toast(tab, &message, None, false);
                 self.spawn(Self::follow(self.weak(), tab.clone(), mine));
+                let downloading = watch.languages.borrow().downloading();
+                if !downloading.is_empty() && self.still_asked(tab, request) {
+                    let asked = watch.languages.borrow().asked.clone();
+                    let book = &mut self.bridge.lock().translate;
+                    book.asked_downloads.insert(tab.clone(), (request, asked));
+                }
+                if !downloading.is_empty() && self.still_asked(tab, request) {
+                    self.wait_for_languages(tab, request, downloading, target, origin);
+                }
             }
             Ok(false) => {
                 if held || self.translate_state(tab).is_idle() {
@@ -1125,48 +1146,6 @@ impl AppCoordinator {
             }
         }
         translator.ready(source, target).await
-    }
-
-    fn wait_for_languages(
-        self: &Arc<Self>,
-        tab: &TabId,
-        request: u64,
-        source: String,
-        target: String,
-        origin: TranslateOrigin,
-    ) {
-        self.translate_toast(
-            tab,
-            &format!("Translating to {}…", self.language_name(&target)),
-            Some("Starts once the languages have downloaded"),
-            false,
-        );
-        let (me, clock, tab) = (self.weak(), self.clock(), tab.clone());
-        self.spawn(async move {
-            let until = clock.now() + LANGUAGE_WAIT;
-            while clock.now() < until {
-                if clock.sleep("translate", LANGUAGE_CHECK_GAP).await.is_err() {
-                    return;
-                }
-                let Some(ready) = me
-                    .upgrade()
-                    .filter(|app| app.still_asked(&tab, request))
-                    .map(|app| app.translator().ready(&source, &target))
-                else {
-                    return;
-                };
-                if ready.await != Ok(true) {
-                    continue;
-                }
-                if let Some(app) = me
-                    .upgrade()
-                    .filter(|app| app.still_asked(&tab, request) && clock.now() < until)
-                {
-                    app.translate_page_from(tab, request, Some(source), Some(target), origin);
-                }
-                return;
-            }
-        });
     }
 
     async fn run_translation(
@@ -1232,7 +1211,7 @@ impl AppCoordinator {
             progress: watch.progress,
             on_progress: Some(reporter),
             screen: true,
-            languages: Rc::default(),
+            languages: watch.languages,
         });
         drain::drain_passages(port).await
     }

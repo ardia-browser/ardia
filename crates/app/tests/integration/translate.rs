@@ -30,6 +30,7 @@ struct Model {
     broken: bool,
     slow: bool,
     downloading: AtomicBool,
+    missing: AtomicBool,
     prepared: AtomicU64,
     problem: Mutex<Option<Problem>>,
     asking: Mutex<Option<futures::channel::oneshot::Receiver<()>>>,
@@ -59,7 +60,9 @@ impl Translator for FakeTranslator {
     }
 
     fn detect(&self, text: &str) -> Option<String> {
-        if text.contains("Bonjour") {
+        if let Some(named) = text.strip_prefix("lang:") {
+            named.split(' ').next().map(str::to_owned)
+        } else if text.contains("Bonjour") {
             Some("fr".to_owned())
         } else if text.contains("Guten Tag") {
             Some("de".to_owned())
@@ -71,11 +74,14 @@ impl Translator for FakeTranslator {
     fn status(&self, _source: &str, _target: &str) -> Answer<LanguageStatus> {
         let model = Arc::clone(&self.0);
         Box::pin(async move {
-            Ok(if model.downloading.load(Ordering::SeqCst) {
-                LanguageStatus::Supported
-            } else {
-                LanguageStatus::Installed
-            })
+            Ok(
+                if model.downloading.load(Ordering::SeqCst) || model.missing.load(Ordering::SeqCst)
+                {
+                    LanguageStatus::Supported
+                } else {
+                    LanguageStatus::Installed
+                },
+            )
         })
     }
 
@@ -1384,6 +1390,83 @@ fn always_offer_reaches_a_foreign_reply_below_a_batch_already_in_the_target_lang
     assert!(
         on_screen,
         "the pass that can download a language finds the reply"
+    );
+}
+
+fn always_offered(h: &Harness) -> TabId {
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH, ENGLISH, ENGLISH]);
+    h.loaded(&tab);
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("alwaysOfferTranslate", true),
+            from_sync: false,
+        })
+        .unwrap();
+    h.pump();
+    tab
+}
+
+fn choose_translate(h: &Harness, tab: &TabId) {
+    h.engine.emit(EngineEvent::ContextMenuCommand {
+        tab: h.app.engine_tab(tab).unwrap(),
+        item: "translatePage".into(),
+        text: String::new(),
+        modifiers: json!({}),
+    });
+    h.pump();
+}
+
+#[test]
+fn a_mixed_page_is_translated_again_once_a_language_has_downloaded_unless_the_original_was_chosen()
+{
+    for keeps_original in [false, true] {
+        let h = Harness::new(false);
+        let pass = h.hold_clock();
+        let tab = always_offered(&h);
+        h.page.lock().passages = Some(json!([[1, [[2, "Guten Tag"]], 0]]));
+        h.model.downloading.store(true, Ordering::SeqCst);
+        choose_translate(&h, &tab);
+        pass(GAP);
+        assert!(h.page.lock().applied.is_empty(), "still downloading");
+        assert_eq!(h.model.prepared.load(Ordering::SeqCst), 1);
+        if keeps_original {
+            h.app
+                .send(HostCommand::SiteAnswer(tab, SiteAnswer::ToggleTranslation));
+            h.pump();
+        }
+        h.page.lock().served = false;
+        h.model.downloading.store(false, Ordering::SeqCst);
+        pass(GAP);
+        let expected: &[(i64, Option<String>)] = if keeps_original {
+            &[]
+        } else {
+            &[(2, Some("[en]Guten Tag".to_owned()))]
+        };
+        assert_eq!(h.page.lock().applied, expected, "original {keeps_original}");
+    }
+}
+
+#[test]
+fn one_click_asks_for_at_most_three_language_downloads() {
+    let h = Harness::new(false);
+    let tab = always_offered(&h);
+    let passages: Vec<Value> = (0..6)
+        .map(|n| json!([n * 2 + 1, [[n * 2 + 2, format!("lang:x{n} text")]], 0]))
+        .collect();
+    h.page.lock().passages = Some(json!(passages));
+    h.model.downloading.store(true, Ordering::SeqCst);
+    let pass = h.hold_clock();
+    choose_translate(&h, &tab);
+    assert_eq!(h.model.prepared.load(Ordering::SeqCst), 3);
+    h.model.downloading.store(false, Ordering::SeqCst);
+    h.model.missing.store(true, Ordering::SeqCst);
+    h.page.lock().served = false;
+    pass(GAP);
+    assert_eq!(
+        h.model.prepared.load(Ordering::SeqCst),
+        6,
+        "a finished download asks again only for the same three"
     );
 }
 

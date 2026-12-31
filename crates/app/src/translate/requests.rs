@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use state::{BrowserState, TabId, Update};
 
-use super::never_translated;
+use super::{LANGUAGE_CHECK_GAP, LANGUAGE_WAIT, TranslateOrigin, never_translated};
 use crate::coordinator::AppCoordinator;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +39,55 @@ impl AppCoordinator {
         asked.is_some_and(|asked| {
             asked.request == request && (asked.on_excluded_site || !self.tab_never_translated(tab))
         })
+    }
+
+    pub(super) fn wait_for_languages(
+        self: &Arc<Self>,
+        tab: &TabId,
+        request: u64,
+        sources: Vec<String>,
+        target: String,
+        origin: TranslateOrigin,
+    ) {
+        self.translate_toast(
+            tab,
+            &format!("Translating to {}…", self.language_name(&target)),
+            Some("Starts once the languages have downloaded"),
+            false,
+        );
+        let (me, clock, tab) = (self.weak(), self.clock(), tab.clone());
+        self.spawn(async move {
+            let until = clock.now() + LANGUAGE_WAIT;
+            while clock.now() < until {
+                if clock.sleep("translate", LANGUAGE_CHECK_GAP).await.is_err() {
+                    return;
+                }
+                let mut downloaded = None;
+                for source in &sources {
+                    let Some(ready) = me
+                        .upgrade()
+                        .filter(|app| app.still_asked(&tab, request))
+                        .map(|app| app.translator().ready(source, &target))
+                    else {
+                        return;
+                    };
+                    if ready.await == Ok(true) {
+                        downloaded = Some(source.clone());
+                        break;
+                    }
+                }
+                if downloaded.is_none() {
+                    continue;
+                }
+                if let Some(app) = me
+                    .upgrade()
+                    .filter(|app| app.still_asked(&tab, request) && clock.now() < until)
+                {
+                    app.translate_page_from(tab, request, downloaded, Some(target), origin);
+                }
+                return;
+            }
+        });
     }
 
     pub(crate) fn end_requests_on_newly_excluded_sites(&self, update: &Update) {

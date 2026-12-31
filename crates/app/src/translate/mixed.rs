@@ -1,8 +1,67 @@
+use std::collections::HashMap;
+
 use serde_json::json;
 
 use super::{LanguageStatus, PageBatch, PageDrain, PageOp, base_language};
 
+const MAX_DOWNLOADS: usize = 3;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Readiness {
+    Ready,
+    Downloading,
+    Unavailable,
+}
+
+#[derive(Default)]
+pub(super) struct Languages {
+    known: HashMap<String, Readiness>,
+    pub(super) asked: Vec<String>,
+}
+
+impl Languages {
+    pub(super) fn downloading(&self) -> Vec<String> {
+        let waiting = self.known.iter();
+        waiting
+            .filter(|(_, ready)| **ready == Readiness::Downloading)
+            .map(|(language, _)| language.clone())
+            .collect()
+    }
+
+    fn may_download(&mut self, language: &str) -> bool {
+        if self.asked.iter().any(|asked| asked == language) {
+            return true;
+        }
+        let allowed = self.asked.len() < MAX_DOWNLOADS;
+        if allowed {
+            self.asked.push(language.to_owned());
+        }
+        allowed
+    }
+}
+
 impl PageDrain {
+    async fn readiness(&self, source: &str) -> Option<Readiness> {
+        let app = self.app.upgrade()?;
+        let model = app.translator();
+        let live = || app.translate_holds(&self.tab, &self.token);
+        Some(match model.status(source, &self.target).await {
+            Ok(LanguageStatus::Installed) => Readiness::Ready,
+            Ok(LanguageStatus::Supported)
+                if self.screen && live() && self.languages.borrow_mut().may_download(source) =>
+            {
+                if model.prepare(source, &self.target).await.is_err() {
+                    Readiness::Unavailable
+                } else if model.ready(source, &self.target).await == Ok(true) {
+                    Readiness::Ready
+                } else {
+                    Readiness::Downloading
+                }
+            }
+            _ => Readiness::Unavailable,
+        })
+    }
+
     pub(super) async fn select_foreign_passages(&self, batch: &mut PageBatch) -> Option<()> {
         let app = self.app.upgrade()?;
         let live = || app.translate_holds(&self.tab, &self.token);
@@ -19,23 +78,17 @@ impl PageDrain {
                 .map(|(_, text)| text.as_str())
                 .collect();
             if let Some(source) = model.detect(&text).filter(|s| base_language(s) != target) {
-                let cached = self.languages.borrow().get(&source).copied();
-                let ready = if let Some(ready) = cached {
-                    ready
-                } else {
-                    let ready = match model.status(&source, &self.target).await {
-                        Ok(LanguageStatus::Installed) => true,
-                        Ok(LanguageStatus::Supported) if self.screen && live() => {
-                            model.prepare(&source, &self.target).await.is_ok()
-                                && live()
-                                && model.ready(&source, &self.target).await == Ok(true)
-                        }
-                        _ => false,
-                    };
-                    self.languages.borrow_mut().insert(source.clone(), ready);
-                    ready
+                let cached = self.languages.borrow().known.get(&source).copied();
+                let ready = match cached {
+                    Some(ready) => ready,
+                    None => {
+                        let ready = self.readiness(&source).await?;
+                        let known = &mut self.languages.borrow_mut().known;
+                        known.insert(source.clone(), ready);
+                        ready
+                    }
                 };
-                if ready {
+                if ready == Readiness::Ready {
                     passage.language = Some(source);
                     continue;
                 }
@@ -44,22 +97,10 @@ impl PageDrain {
         }
         batch.passages.retain(|passage| passage.language.is_some());
         batch.all_skipped = batch.passages.is_empty() && !skipped.is_empty();
-        if !live() {
-            return None;
+        if !skipped.is_empty() && live() {
+            let skip = [json!(self.token), json!([]), json!(skipped)];
+            let _ = app.page_call(&self.tab, PageOp::Apply, &skip).await;
         }
-        if !skipped.is_empty() {
-            let ack = app
-                .page_call(
-                    &self.tab,
-                    PageOp::Apply,
-                    &[json!(self.token), json!([]), json!(skipped)],
-                )
-                .await
-                .ok()??;
-            if ack.as_bool() != Some(true) {
-                return None;
-            }
-        }
-        Some(())
+        live().then_some(())
     }
 }

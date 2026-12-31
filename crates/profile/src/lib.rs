@@ -39,7 +39,7 @@ pub use record::{
     set_action_in_flight, span, static_bytes, window_frame_counts, window_frame_mark,
     window_frames_since, window_opening,
 };
-pub use spans::MainWork;
+pub use spans::ThreadWork;
 
 pub const ENV: &str = "ARDIA_PROFILE";
 
@@ -893,7 +893,8 @@ pub(crate) mod tests {
         assert!(labelled(&text, "omnibox.query", "main"), "{text}");
         span(S::FaviconDecode).end_after(ms(2));
         let text = report::summary_text(Some(&before), &report::totals(), S::COUNT);
-        assert!(labelled(&text, "favicon.decode", "main"), "{text}");
+        assert!(labelled(&text, "favicon.decode", "mixed"), "{text}");
+        assert!(!text.contains("session.save"), "{text}");
     }
 
     #[test]

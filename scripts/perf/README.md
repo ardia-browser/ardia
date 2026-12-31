@@ -856,8 +856,8 @@ What it measures:
 
 Locally:
 - `ARDIA_PROFILE=1` logs a summary every 10 s (target `ardia::profile`): frames per window with p50/p90/p99 of each
-  phase, input to present per window and input kind, the 10 slowest spans by p99 with the thread each ran
-  on, stalls with what was running, and the slowest actions.
+  phase, input to present per window and input kind, the 10 slowest spans by p99 with the thread each has
+  run on since launch, stalls with what was running, and the slowest actions.
 - `ARDIA_PROFILE=trace` also keeps the last 16,384 spans, frames (with their draw phases and hand-off), input-to-present
   samples and stalls in a ring (640 KB) and writes them every
   5 s and at quit to `<data>/profile-<unix seconds>.json`, a Chrome trace: open it in Perfetto (ui.perfetto.dev) or

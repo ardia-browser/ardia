@@ -10,12 +10,12 @@ use crate::record::{
     self, FRAMES, Hang, INPUT_STATS, INPUTS, LATENCY_BAND_NAMES, LONGEST_STALL_US, SLOTS, SPANS,
     STALL_NAMES, STALLS, now_ns,
 };
-use crate::spans::MainWork;
+use crate::spans::ThreadWork;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Totals {
-    pub main_work: Vec<MainWork>,
     pub spans: Vec<Snapshot>,
+    pub span_threads: Vec<ThreadWork>,
     pub frames: Vec<Vec<Snapshot>>,
     pub frame_counts: Vec<[u64; 3]>,
     pub fps: [record::WindowFps; FrameSlot::COUNT],
@@ -42,10 +42,11 @@ impl InputTotals {
 }
 
 pub fn totals() -> Totals {
+    let (spans, span_threads) = SPANS.iter().map(|s| s.read()).unzip();
     Totals {
         fps: record::fps_totals(),
-        main_work: SPANS.iter().map(|s| s.main_work()).collect(),
-        spans: SPANS.iter().map(|s| s.snapshot()).collect(),
+        spans,
+        span_threads,
         frames: FRAMES
             .iter()
             .map(|slot| slot.iter().map(|h| h.snapshot()).collect())
@@ -97,12 +98,12 @@ pub fn snapshot_json(mode: &str, started: Option<Instant>) -> Value {
     let mut spans = Map::new();
     for span in Span::ALL {
         let index = *span as usize;
-        let (all, main) = (&now.spans[index], &now.main_work[index]);
+        let (all, work) = (&now.spans[index], &now.span_threads[index]);
         let mut entry = stats_json(all);
-        entry["thread"] = span.thread_label(all.count, main.count).into();
-        entry["main_count"] = main.count.into();
-        entry["main_max_ms"] = ms(main.max_us).into();
-        entry["main_total_ms"] = ms(main.sum_us).into();
+        entry["thread"] = span.thread_label(all.count, work).into();
+        entry["main_count"] = work.main_count.into();
+        entry["main_max_ms"] = ms(work.main_max_us).into();
+        entry["main_total_ms"] = ms(work.main_sum_us).into();
         spans.insert(span.name().into(), entry);
     }
     let mut frames = Map::new();
@@ -267,14 +268,11 @@ pub fn summary_text(previous: Option<&Totals>, now: &Totals, slowest: usize) -> 
     if !spans.is_empty() {
         out.push_str("\n  slowest spans (by p99):");
         for (span, snapshot) in spans.iter().take(slowest) {
-            let index = *span as usize;
-            let before = previous.map_or(0, |p| p.main_work[index].count);
-            let on_main = now.main_work[index].count.saturating_sub(before);
             let _ = write!(
                 out,
                 "\n    {:<28} {:<10} {}",
                 span.name(),
-                span.thread_label(snapshot.count, on_main),
+                span.thread_label(snapshot.count, &now.span_threads[*span as usize]),
                 line(snapshot)
             );
         }

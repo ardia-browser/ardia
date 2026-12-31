@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use engine::{BrowserEngine, EngineTabId};
+use engine::{BrowserEngine, EngineBackend, EngineTabId};
 use futures::future::pending;
-use state::TabId;
 use state::actions::Action;
 use state::windows::WindowKind;
+use state::{TabId, WindowId};
 
 use super::leaving::{Answer, Decision, ask_page, document_of, end_silent_pages, needs_question};
 use super::{AppCoordinator, LeaveState, action_name};
@@ -31,7 +31,8 @@ pub(super) fn same_tabs(left: &[TabId], right: &[TabId]) -> bool {
 fn needs_every_page(action: &Action) -> bool {
     matches!(
         action,
-        Action::SwitchProfile { .. }
+        Action::CloseWindow { .. }
+            | Action::SwitchProfile { .. }
             | Action::ShareProfileData { .. }
             | Action::MoveTabToContainer { .. }
             | Action::DeleteContainer { .. }
@@ -135,6 +136,33 @@ impl AppCoordinator {
         pages.removed.sort();
         pages.unloaded.sort();
         pages
+    }
+
+    pub(super) fn ask_before_closing_window(&self, action: &Action, window: &WindowId) -> bool {
+        self.side.is_owner()
+            && matches!(
+                self.backend(),
+                EngineBackend::Linux | EngineBackend::Windows
+            )
+            && self.ask_before_closing(action, &self.pages_in_window(window))
+    }
+
+    fn pages_in_window(&self, window: &WindowId) -> ClosingPages {
+        let state = self.shown_state();
+        let tabs = state.tabs.values().filter(|tab| tab.window_id == *window);
+        let mut removed: Vec<TabId> = tabs.map(|tab| tab.id.clone()).collect();
+        removed.sort();
+        ClosingPages {
+            removed,
+            ..ClosingPages::default()
+        }
+    }
+
+    fn pages_asked_about(&self, action: &Action) -> Vec<TabId> {
+        match action {
+            Action::CloseWindow { window } => self.pages_in_window(window).all(),
+            action => self.pages_closed_by(action).all(),
+        }
     }
 
     pub(super) fn ask_before_closing(&self, action: &Action, closing: &ClosingPages) -> bool {
@@ -375,7 +403,7 @@ impl AppCoordinator {
             _ => self.closing_after_asking(action.clone(), &expected, staying),
         };
         action
-            .map(|action| self.pages_closed_by(&action).all())
+            .map(|action| self.pages_asked_about(&action))
             .unwrap_or_default()
     }
 
@@ -427,6 +455,11 @@ impl AppCoordinator {
         fronts: Vec<TabId>,
         asked: &HashSet<TabId>,
     ) {
+        if let Action::CloseWindow { window } = &action
+            && !staying.is_empty()
+        {
+            crate::little_handoff::close_cancelled(window);
+        }
         let expected = self.still_listed(&all, staying);
         if !expected.is_empty() {
             if staying.is_empty() {
@@ -467,7 +500,7 @@ impl AppCoordinator {
             }
         );
         let matches_expected =
-            |candidate: &Action| same_tabs(&self.pages_closed_by(candidate).all(), expected);
+            |candidate: &Action| same_tabs(&self.pages_asked_about(candidate), expected);
         if needs_every_page(&action) {
             return (staying.is_empty() && matches_expected(&action)).then_some(action);
         }

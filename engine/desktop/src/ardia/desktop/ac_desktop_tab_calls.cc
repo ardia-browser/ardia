@@ -645,6 +645,27 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     std::move(reply).Run(base::Value(HasLiveDesktopFrame(contents, args)));
     return true;
   }
+  if (op == "asksBeforeLeaving") {
+    DesktopTabObserver* tab = DesktopTabObserver::FromWebContents(contents);
+    std::move(reply).Run(base::Value(tab && tab->AsksBeforeLeaving()));
+    return true;
+  }
+  if (op == "askBeforeLeaving") {
+    base::OnceCallback<void(bool leave)> answer = base::BindOnce(
+        [](DesktopTabCallReply asked, bool leave) {
+          base::DictValue result;
+          result.Set("leave", leave);
+          ReplyDict(asked, std::move(result));
+        },
+        std::move(reply));
+    DesktopTabObserver* tab = DesktopTabObserver::FromWebContents(contents);
+    if (!tab || DesktopHostCore::ClosesWithItsWindow(contents)) {
+      std::move(answer).Run(false);
+    } else {
+      tab->AskBeforeLeaving(std::move(answer));
+    }
+    return true;
+  }
   if (op == "discard") {
     std::move(reply).Run(
         base::Value(std::string_view(DiscardDesktopTab(contents)) ==

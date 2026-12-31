@@ -1363,21 +1363,18 @@ export function extractRustTabOps(sources) {
     });
   }
 
-  const closeBlock = braceBlock(
-    tabCommandBody,
-    /TabCommand::Close\s*\|\s*TabCommand::CloseNow\s*=>\s*\{/,
-    "DesktopEngine::tab_command Close",
-  );
-  const closeVerb = extractRustSendVerb(closeBlock, "desktop.rs:tab_command Close");
-  const closePayload = extractFirstJsonObjectAfter(closeBlock, closeBlock.indexOf(`"${closeVerb}"`));
-  assert.ok(closePayload, "expected json!({...}) in TabCommand::Close");
+  const closeBlock = braceBlock(desktopCode, /fn close_tab\([^)]*\)[^{]*\{/, "DesktopEngine::close_tab");
+  assert.match(tabCommandBody, /TabCommand::Close\s*\|\s*TabCommand::CloseNow\s*=>\s*self\.close_tab\(tab, None\)/);
+  const closeVerb = extractRustSendVerb(closeBlock, "desktop.rs:close_tab");
+  const closePayload = extractFirstJsonObjectAfter(closeBlock, 0);
+  assert.ok(closePayload, "expected json!({...}) in close_tab");
   for (const opId of ["close", "closeNow"]) {
     desktop.set(opId, {
       rustSource: desktop.get(opId).rustSource,
       verb: closeVerb,
       wireOp: null,
       payloadKeys: closePayload.payloadKeys,
-      optionalPayloadKeys: [],
+      optionalPayloadKeys: sortedUnique([...closeBlock.matchAll(/\bargs\["(\w+)"\]\s*=/g)].map((m) => m[1])),
     });
   }
 

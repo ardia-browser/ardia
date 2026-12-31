@@ -1477,6 +1477,10 @@ impl BrowserEngine for MacEngine {
         let _ = unsafe { ffi::ardia_bridge_capture_release(frame) };
     }
 
+    fn asks_before_leaving(&self, tab: EngineTabId) -> EngineResult<bool> {
+        typed(self.tab_call(tab, &json!({ "op": "asksBeforeLeaving" }), false)?)
+    }
+
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool> {
         self.tab_async(tab, &json!({ "op": "askBeforeLeaving" }), |c| {
             field(&payload(c)?, "leave")

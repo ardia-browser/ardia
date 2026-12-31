@@ -244,6 +244,7 @@ pub trait BrowserEngine: ClipboardText {
     }
 
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>>;
+    fn asks_before_leaving(&self, tab: EngineTabId) -> EngineResult<bool>;
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool>;
     fn choose_files_to_open(&self, window: Option<EngineWindowId>) -> Reply<Vec<PathBuf>> {
         let _ = window;

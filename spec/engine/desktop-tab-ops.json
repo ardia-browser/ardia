@@ -41,8 +41,27 @@
       },
       "platforms": {
         "macos": "supported",
-        "linux": "tracked",
-        "windows": "tracked"
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "asksBeforeLeaving": {
+      "rustSource": "crates/engine/src/desktop_ops.rs:asks_before_leaving_op",
+      "wireOp": "asksBeforeLeaving",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "asksBeforeLeaving",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "asksBeforeLeaving",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
       }
     },
     "autofillPrompt": {
@@ -122,7 +141,10 @@
       "desktop": {
         "verb": "tab.close",
         "wireOp": null,
-        "payloadKeys": []
+        "payloadKeys": [],
+        "optionalPayloadKeys": [
+          "agreedDocument"
+        ]
       },
       "macos": {
         "dispatch": "TabOps",
@@ -160,7 +182,10 @@
       "desktop": {
         "verb": "tab.close",
         "wireOp": null,
-        "payloadKeys": []
+        "payloadKeys": [],
+        "optionalPayloadKeys": [
+          "agreedDocument"
+        ]
       },
       "macos": {
         "dispatch": "TabOps",

@@ -49,8 +49,8 @@ fn gone(page: EngineTabId, info: &EngineResult<TabInfo>) -> bool {
 }
 
 pub(crate) fn needs_question(engine: &Arc<dyn BrowserEngine>, page: EngineTabId) -> bool {
-    match engine.tab_info(page) {
-        Ok(info) => !info.closed && info.asks_before_leaving,
+    match engine.asks_before_leaving(page) {
+        Ok(asks) => asks,
         Err(EngineError::UnknownTab(id)) if id == page => false,
         Err(_) => true,
     }

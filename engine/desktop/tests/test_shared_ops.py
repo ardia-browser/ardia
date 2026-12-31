@@ -1626,6 +1626,8 @@ class WebContents {
   void UpdateWebContentsVisibility(Visibility v) { visibility_ = v; }
   void DispatchBeforeUnload(bool auto_cancel) { before_unload_calls_.push_back(auto_cancel); }
   void ClosePage() { ++close_page_calls_; }
+  bool NeedToFireBeforeUnload() const { return wants_to_ask_; }
+  bool wants_to_ask_ = false;
   void ExitFullscreen(bool) {}
   void Stop() {}
   void SetAudioMuted(bool muted) { audio_muted_ = muted; }
@@ -2275,6 +2277,10 @@ class DesktopTabObserver {
   const std::string& profile_name() const { return profile_name_; }
   void set_profile_name(std::string name) { profile_name_ = std::move(name); }
   bool OnlyShowedOpeningBlank() const { return false; }
+  bool AsksBeforeLeaving() const { return asks_; }
+  void AskBeforeLeaving(base::OnceCallback<void(bool)> answer) { answer_ = std::move(answer); }
+  bool asks_ = false;
+  base::OnceCallback<void(bool)> answer_;
   void ResolveUnresponsive(bool terminate) { resolution = terminate; }
   std::optional<bool> resolution;
   void SendZoom(bool) {}
@@ -2307,6 +2313,8 @@ class DesktopTabObserver {
 namespace ardia::desktop {
 class DesktopHostCore {
  public:
+  static inline bool closing_window = false;
+  static bool ClosesWithItsWindow(content::WebContents*) { return closing_window; }
   static Browser* BrowserOf(content::WebContents* wc) {
     auto it = Browsers().find(wc);
     return it == Browsers().end() ? nullptr : it->second;
@@ -3480,6 +3488,31 @@ void TestDiscardAndUnloadShareOneOutcome() {
   Unit::discard = nullptr;
 }
 
+void TestLeaveQuestionsWaitForTheirAnswer() {
+  content::WebContents contents(nullptr, 80);
+  DesktopTabCallHooks hooks;
+  const base::DictValue none;
+  assert(!RunTabOp(&contents, "asksBeforeLeaving", none, hooks).GetBool());
+  DesktopTabObserver tab;
+  DesktopTabObserver::All()[&contents] = &tab;
+  for (const bool asks : {false, true}) {
+    tab.asks_ = asks;
+    assert(RunTabOp(&contents, "asksBeforeLeaving", none, hooks).GetBool() == asks);
+  }
+  for (const bool leave : {false, true}) {
+    base::Value answered;
+    DesktopTabCallReply reply = base::BindOnce([&](base::Value v) { answered = std::move(v); });
+    assert(DispatchDesktopTabOp(&contents, "askBeforeLeaving", none, reply, hooks));
+    assert(answered.is_none() && tab.answer_);
+    std::move(tab.answer_).Run(leave);
+    assert(answered.GetDict().FindBool("leave") == leave);
+  }
+  DesktopHostCore::closing_window = true;
+  const base::Value refused = RunTabOp(&contents, "askBeforeLeaving", none, hooks);
+  assert(refused.GetDict().FindBool("leave") == false && !tab.answer_);
+  DesktopHostCore::closing_window = false;
+}
+
 void TestNativeViewReplyShape() {
   base::DictValue none;
   assert(WantsDesktopPageView(none));
@@ -3518,6 +3551,7 @@ int main() {
   TestWindowOps();
   TestTabOps();
   TestDiscardAndUnloadShareOneOutcome();
+  TestLeaveQuestionsWaitForTheirAnswer();
   TestNativeViewReplyShape();
   TestSharedEngineOpsServeEveryDesktopHost();
   TestEngineOpsAndInstallPrompt();
@@ -3531,8 +3565,15 @@ int main() {
 OBSERVER_EXTRA_STUBS = {
     'ardia/desktop/ac_desktop_host_core.h': r'''
 #pragma once
+namespace content {
+class WebContents;
+}
 namespace ardia::desktop {
 class DesktopExtensionWindowsDelegate;
+struct DesktopHostCore {
+  static inline bool closing_window = false;
+  static bool ClosesWithItsWindow(content::WebContents*) { return closing_window; }
+};
 void InstallDesktopHostHooks(DesktopExtensionWindowsDelegate&);
 void UninstallDesktopHostHooks();
 }
@@ -4223,6 +4264,9 @@ bool (*g_ardia_linux_target_url)(content::WebContents*, const GURL&) = nullptr;
 bool (*g_ardia_linux_renderer_unresponsive)(content::WebContents*, content::RenderWidgetHost*,
                                            const base::RepeatingClosure&) = nullptr;
 bool (*g_ardia_linux_renderer_responsive)(content::WebContents*, content::RenderWidgetHost*) = nullptr;
+bool (*g_ardia_leave_question_comes)(content::WebContents*) = nullptr;
+bool (*g_ardia_leave_only_asked)(content::WebContents*) = nullptr;
+bool (*g_ardia_leave_holds_close)(content::WebContents*) = nullptr;
 
 namespace content {
 void (*g_ardia_media_volume)(WebContents*, const MediaPlayerId&, double) = nullptr;
@@ -4918,6 +4962,134 @@ void TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline() {
   assert(deleted.empty());
 }
 
+enum class Step { kAsk, kQuestion, kLeave, kStay, kClose, kCommit, kCrash, kWindowCloses };
+
+void RunLeaveSteps(const std::vector<Step>& steps) {
+  auto* runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  runner->Clear();
+  DesktopHostCore::closing_window = false;
+  DesktopExtensionWindowsDelegate host;
+  InstallDesktopHostHooks(host);
+  DesktopTabObserverDelegate delegate;
+  bool deleted = false;
+  delegate.delete_closed_tab = base::BindRepeating([&](content::WebContents*) { deleted = true; });
+  auto page = std::make_unique<content::WebContents>(nullptr, 6);
+  page->wants_to_ask_ = true;
+  auto* tab = DesktopTabObserver::Attach(page.get(), "tab", delegate);
+  content::WebContentsObserver* events = tab;
+  bool closing = false, waits = false;
+  int asked = 0;
+  std::vector<bool> answers;
+  for (const Step step : steps) {
+    const size_t before = answers.size();
+    const bool waited = waits;
+    std::optional<bool> expected;
+    switch (step) {
+      case Step::kAsk:
+        assert(tab->AsksBeforeLeaving() == (waited || !closing));
+        tab->AskBeforeLeaving(base::BindOnce([&](bool leave) { answers.push_back(leave); }));
+        if (waited || closing) {
+          assert(answers.size() == before + 1 && answers.back() == !waited);
+          answers.pop_back();
+        } else {
+          waits = true;
+          assert(page->before_unload_calls_.size() == size_t(++asked));
+          assert(!page->before_unload_calls_.back());
+        }
+        break;
+      case Step::kQuestion:
+        host.events.clear();
+        assert(g_ardia_leave_question_comes(page.get()) == waited);
+        assert(host.events.size() == size_t(waited));
+        if (waited) {
+          assert(*host.events[0].FindString("event") == "activation");
+          assert(*host.events[0].FindString("key") == "tab" && *host.events[0].FindString("reason") == "page");
+        }
+        break;
+      case Step::kLeave:
+      case Step::kStay: {
+        const bool leave = step == Step::kLeave;
+        events->BeforeUnloadFired(leave);
+        assert(g_ardia_leave_only_asked(page.get()) ==
+               (waited && leave && !closing && !DesktopHostCore::closing_window));
+        assert(!g_ardia_leave_only_asked(page.get()));
+        if (waited) expected = leave;
+        waits = false;
+        break;
+      }
+      case Step::kClose:
+        if (!closing) {
+          tab->CloseAfterUnloadHandlers(false);
+          ++asked;
+        }
+        closing = true;
+        break;
+      case Step::kCommit: {
+        content::NavigationHandle navigation;
+        navigation.committed = true;
+        events->DidFinishNavigation(&navigation);
+        if (waited) expected = false;
+        waits = false;
+        break;
+      }
+      case Step::kCrash:
+        events->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_PROCESS_CRASHED);
+        if (waited) expected = true;
+        waits = false;
+        break;
+      case Step::kWindowCloses:
+        DesktopHostCore::closing_window = true;
+        break;
+    }
+    assert(g_ardia_leave_holds_close(page.get()) == (waits && !closing && !DesktopHostCore::closing_window));
+    assert(tab->asking_before_leaving() == waits);
+    runner->RunImmediate();
+    assert(answers.size() == before + expected.has_value());
+    if (expected) assert(answers.back() == *expected);
+    assert(closing || page->close_page_calls_ == 0);
+    assert(!deleted);
+  }
+  const size_t before = answers.size();
+  runner->RunAll();
+  assert(deleted == closing);
+  page.reset();
+  runner->RunAll();
+  assert(answers.size() == before + waits && (!waits || answers.back()));
+  UninstallDesktopHostHooks();
+  DesktopHostCore::closing_window = false;
+}
+
+void TestEveryOrderOfLeaveEventsAnswersOnceAndClosesOnlyWhenAsked() {
+  constexpr int kSteps = 8, kLength = 5;
+  for (int number = 0; number < 8 * 8 * 8 * 8 * 8; ++number) {
+    std::vector<Step> steps;
+    for (int rest = number, at = 0; at < kLength; ++at, rest /= kSteps) steps.push_back(Step(rest % kSteps));
+    RunLeaveSteps(steps);
+  }
+}
+
+void TestAnAnswerAboutADocumentThatWasReplacedKeepsTheTab() {
+  auto* runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  runner->Clear();
+  content::WebContents page(nullptr, 7);
+  page.wants_to_ask_ = true;
+  auto* tab = DesktopTabObserver::Attach(&page, "tab", DesktopTabObserverDelegate());
+  content::WebContentsObserver* events = tab;
+  std::optional<bool> answer;
+  tab->AskBeforeLeaving(base::BindOnce([&](bool leave) { answer = leave; }));
+  events->BeforeUnloadFired(true);
+  assert(!answer);
+  content::NavigationHandle navigation;
+  navigation.committed = true;
+  events->DidFinishNavigation(&navigation);
+  runner->RunImmediate();
+  assert(answer == false);
+  page.wants_to_ask_ = false;
+  assert(!tab->AsksBeforeLeaving());
+  tab->AskBeforeLeaving(base::BindOnce([&](bool leave) { answer = leave; }));
+  assert(answer == true && page.before_unload_calls_.size() == 1);
+}
+
 int main() {
   TestHostHooks();
   TestDesktopDevToolsLifetime();
@@ -4929,6 +5101,8 @@ int main() {
   TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
   TestSameUrlCrashRecovery();
   TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline();
+  TestEveryOrderOfLeaveEventsAnswersOnceAndClosesOnlyWhenAsked();
+  TestAnAnswerAboutADocumentThatWasReplacedKeepsTheTab();
   return 0;
 }
 '''

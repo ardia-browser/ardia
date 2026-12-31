@@ -1845,6 +1845,26 @@ class RulesetHoldTests(unittest.TestCase):
         self.assertIn('ardia::desktop::InstallDesktopLinkToCopy(base::BindRepeating(&AskQuestion));',
                       menus[menus.index('void InstallHostedPageMenus() {'):])
 
+    def test_chromium_asks_a_page_without_closing_it_on_both_hosts(self):
+        patches = REPO / 'engine/patches'
+        self.assertIn('chromium chromium-desktop-leave-question.patch linux,win', (patches / 'series').read_text().splitlines())
+        patch = (patches / 'chromium-desktop-leave-question.patch').read_text()
+        hooks = (DESKTOP / 'ac_desktop_host_hooks.cc').read_text()
+        for hook, guards in (
+            ('g_ardia_leave_question_comes', 'GetJavaScriptDialogManager('),
+            ('g_ardia_leave_only_asked', 'proceed_to_fire_unload) {'),
+            ('g_ardia_leave_holds_close', '::CloseContents('),
+        ):
+            with self.subTest(hook=hook):
+                self.assertIn(f'+bool (*{hook})(content::WebContents* contents) = nullptr;', patch)
+                self.assertRegex(patch[patch.index(guards):], rf'^[^@]*{hook} &&\s*\+?\s*{hook}\(')
+                self.assertRegex(hooks, rf'\b{hook} = &\w+;')
+                self.assertIn(f'{hook} = nullptr;', hooks)
+        self.assertRegex(patch, r'source == g_ardia_window_close_dialog && g_ardia_leave_question_comes &&')
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        close = core[core.index('DesktopHostCore::CloseTab('):core.index('void DesktopHostCore::DeleteClosedTab(')]
+        self.assertRegex(close, r'CloseAfterUnloadHandlers\(\s*agreed_document == observer->document_count\(\) \|\|\s*ClosesWithItsWindow\(contents\)\);')
+
     def test_a_back_swipe_without_history_asks_the_app_on_both_hosts(self):
         patches = REPO / 'engine/patches'
         self.assertIn('chromium chromium-swipe-back-asks-app.patch linux,win', (patches / 'series').read_text().splitlines())

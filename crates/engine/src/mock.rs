@@ -1628,12 +1628,7 @@ impl BrowserEngine for MockBrowserEngine {
                             .publish(EngineEvent::WindowCloseCancelled { window });
                         return Ok(());
                     }
-                    let asking = tabs.iter().copied().find(|tab| {
-                        state
-                            .tabs
-                            .get(tab)
-                            .is_some_and(|entry| entry.info.asks_before_leaving)
-                    });
+                    let asking = state.asks_as_its_window_closes(self.backend(), &tabs);
                     if let Some(tab) = asking {
                         state.leave_prompts.insert(tab, LeaveAsker::Window(window));
                         state.calls.push(MockCall::Window(window, command.clone()));
@@ -2462,6 +2457,10 @@ impl BrowserEngine for MockBrowserEngine {
     fn close_agreed(&self, tab: EngineTabId, document: i32) -> EngineResult<()> {
         self.state.lock().agreed_closes.push((tab, document));
         self.close_now(tab)
+    }
+
+    fn asks_before_leaving(&self, tab: EngineTabId) -> EngineResult<bool> {
+        self.state.lock().asks_before_leaving(tab)
     }
 
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool> {

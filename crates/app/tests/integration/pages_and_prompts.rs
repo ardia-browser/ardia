@@ -2,9 +2,10 @@
 
 use std::io::Cursor;
 
+use app::CoordinatorConfig;
 use app::menu_bridge::{IDC_INSTALL_PWA, IDC_OPEN_IN_PWA_WINDOW, IDC_PRINT, IDC_SAVE_PAGE};
-use engine::mock::MockCall;
-use engine::{BrowserEngine, EngineEvent, TabAction};
+use engine::mock::{MockBrowserEngine, MockCall};
+use engine::{BrowserEngine, EngineBackend, EngineEvent, TabAction};
 use state::TabId;
 use state::actions::{Action, NewTab};
 use state::settings::SettingsPatch;
@@ -12,7 +13,7 @@ use state::windows::WindowKind;
 use theme::IconTheme;
 use ui::UiHost;
 
-use crate::common::Harness;
+use crate::common::{Harness, fresh_store};
 
 impl Harness {
     fn close(&self, tab: &TabId) {
@@ -31,6 +32,65 @@ fn png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, image::ImageFormat::Png).unwrap();
     out.into_inner()
+}
+
+#[test]
+fn a_window_on_linux_or_windows_asks_every_page_before_any_of_them_closes() {
+    for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+        let h = Harness::started(
+            fresh_store("window-pages"),
+            MockBrowserEngine::started().reporting(backend),
+            CoordinatorConfig::default(),
+        );
+        let window = h.window();
+        let tabs = ["one", "plain", "two"]
+            .map(|name| h.open(&window, &format!("https://{name}.example/")));
+        let pages = tabs.each_ref().map(|tab| h.live(tab));
+        let [one, plain, two] = pages;
+        for page in [one, two] {
+            h.engine.set_asks_before_leaving(page, true).unwrap();
+        }
+        let close = || {
+            let window = window.clone();
+            h.app
+                .dispatch_action(Action::CloseWindow { window })
+                .unwrap();
+            h.pump();
+        };
+        let answer = |leave: bool| {
+            let asked = h.engine.leave_prompts();
+            assert_eq!(asked.len(), 1, "one question at a time");
+            assert!(h.engine.answer_leave_prompt(asked[0], leave));
+            h.pump();
+            asked[0]
+        };
+        let whole = |why: &str| {
+            assert!(h.state().window(window.as_str()).is_some(), "{why}");
+            for (tab, page) in tabs.iter().zip(pages) {
+                assert!(h.state().tab(tab.as_str()).is_some(), "{why}: {tab}");
+                assert!(h.engine.live_tabs().contains(&page), "{why}: {tab}");
+            }
+        };
+
+        close();
+        whole("the first page is still being asked");
+        let first = answer(true);
+        whole("the second page is still being asked");
+        let second = answer(false);
+        assert!(first != second && ![first, second].contains(&plain));
+        assert!(h.engine.leave_prompts().is_empty());
+        whole("Cancel keeps the whole window, the page that said Leave too");
+
+        close();
+        answer(true);
+        answer(true);
+        assert!(h.state().window(window.as_str()).is_none(), "{backend:?}");
+        assert!(
+            pages
+                .iter()
+                .all(|page| !h.engine.live_tabs().contains(page))
+        );
+    }
 }
 
 #[test]

@@ -1,5 +1,6 @@
 #include "ardia/desktop/ac_desktop_host_core.h"
 
+#include <string_view>
 #include <utility>
 
 #include "ardia/desktop/ac_desktop_extension_windows.h"
@@ -23,6 +24,9 @@ extern bool (*g_ardia_linux_renderer_unresponsive)(
     const base::RepeatingClosure&);
 extern bool (*g_ardia_linux_renderer_responsive)(content::WebContents*,
                                                  content::RenderWidgetHost*);
+extern bool (*g_ardia_leave_question_comes)(content::WebContents*);
+extern bool (*g_ardia_leave_only_asked)(content::WebContents*);
+extern bool (*g_ardia_leave_holds_close)(content::WebContents*);
 
 namespace ardia::desktop {
 namespace {
@@ -63,6 +67,35 @@ bool OpenPrivateLink(content::WebContents* source, const GURL& url) {
   return true;
 }
 
+void EmitActivation(const DesktopTabObserver& tab, std::string_view reason) {
+  base::DictValue event;
+  event.Set("event", "activation");
+  event.Set("key", tab.key());
+  event.Set("reason", reason);
+  g_host->EmitToApp("bridge", std::move(event));
+}
+
+bool LeaveQuestionComes(content::WebContents* contents) {
+  auto* tab = BoundTab(contents);
+  if (!tab || !tab->asking_before_leaving()) {
+    return false;
+  }
+  EmitActivation(*tab, "page");
+  return true;
+}
+
+bool OnlyAskedToLeave(content::WebContents* contents) {
+  auto* tab = BoundTab(contents);
+  return tab && tab->TakeOnlyAsked() &&
+         !DesktopHostCore::ClosesWithItsWindow(contents);
+}
+
+bool LeaveQuestionHoldsClose(content::WebContents* contents) {
+  auto* tab = BoundTab(contents);
+  return tab && tab->asking_before_leaving() && !tab->closing_after_unload() &&
+         !DesktopHostCore::ClosesWithItsWindow(contents);
+}
+
 bool PresentHostedPage(BrowserWindowInterface* browser, bool activate) {
   if (!activate || !browser || !g_host || !g_host->HostsBrowser(browser)) {
     return false;
@@ -75,11 +108,7 @@ bool PresentHostedPage(BrowserWindowInterface* browser, bool activate) {
     const bool pip =
         PictureInPictureWindowManager::GetInstance()->GetWebContents() ==
         active;
-    base::DictValue event;
-    event.Set("event", "activation");
-    event.Set("key", tab->key());
-    event.Set("reason", pip ? "pictureInPicture" : "page");
-    g_host->EmitToApp("bridge", std::move(event));
+    EmitActivation(*tab, pip ? "pictureInPicture" : "page");
   }
   return true;
 }
@@ -90,6 +119,9 @@ void InstallDesktopHostHooks(DesktopExtensionWindowsDelegate& host) {
   g_host = &host;
   g_ardia_linux_off_the_record_navigation = &OpenPrivateLink;
   g_ardia_linux_present_companion = &PresentHostedPage;
+  g_ardia_leave_question_comes = &LeaveQuestionComes;
+  g_ardia_leave_only_asked = &OnlyAskedToLeave;
+  g_ardia_leave_holds_close = &LeaveQuestionHoldsClose;
   g_ardia_linux_target_url = [](content::WebContents* contents,
                                 const GURL& url) {
     auto* tab = BoundTab(contents);
@@ -120,6 +152,9 @@ void InstallDesktopHostHooks(DesktopExtensionWindowsDelegate& host) {
 void UninstallDesktopHostHooks() {
   g_ardia_linux_off_the_record_navigation = nullptr;
   g_ardia_linux_present_companion = nullptr;
+  g_ardia_leave_question_comes = nullptr;
+  g_ardia_leave_only_asked = nullptr;
+  g_ardia_leave_holds_close = nullptr;
   g_ardia_linux_target_url = nullptr;
   g_ardia_linux_renderer_unresponsive = nullptr;
   g_ardia_linux_renderer_responsive = nullptr;

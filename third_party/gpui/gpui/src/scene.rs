@@ -3453,9 +3453,15 @@ mod tests {
             origin: point(ScaledPixels(left), ScaledPixels(10.)),
             size: size(ScaledPixels(40.), ScaledPixels(20.)),
         };
+        let radius = size(ScaledPixels(6.), ScaledPixels(6.));
         let shape = Shape {
             bounds: bounds(10.),
-            radii: Corners::all(size(ScaledPixels(6.), ScaledPixels(6.))),
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_right: radius,
+                bottom_left: radius,
+            },
             force_with_effects: false,
         };
         let mut source = Scene::default();

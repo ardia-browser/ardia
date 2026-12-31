@@ -305,6 +305,78 @@ fn new_group_from_a_menu_whose_tab_closed_groups_nothing(cx: &mut TestAppContext
     assert_eq!(renaming(&browser, cx), None);
 }
 
+fn press_header(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    at: gpui::Point<Pixels>,
+    click_count: usize,
+) {
+    let mut visual = browser.visual(cx);
+    visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count,
+        first_mouse: false,
+    });
+    visual.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count,
+    });
+    visual.run_until_parked();
+    browser.redraw(cx);
+}
+
+fn collapsed(browser: &Browser, group: &GroupId) -> bool {
+    browser
+        .state()
+        .group(group.as_str())
+        .map(|g| g.collapsed)
+        .expect("the group")
+}
+
+#[gpui::test]
+fn double_clicking_a_group_renames_it_and_leaves_it_as_open_as_it_was(cx: &mut TestAppContext) {
+    for (pinned, starts_collapsed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let browser = Browser::open(cx);
+        let a = browser.new_tab(cx, "https://a.example/");
+        browser.new_tab(cx, "https://b.example/");
+        let trip = group(&browser, cx, &[&a], "Trip", pinned);
+        let at = header_over(&browser, cx, &a).center();
+        if starts_collapsed {
+            press_header(&browser, cx, at, 1);
+            browser.settle_rows(cx);
+        }
+        assert_eq!(collapsed(&browser, &trip), starts_collapsed);
+        press_header(&browser, cx, at, 1);
+        assert_eq!(renaming(&browser, cx), None, "one click only toggles");
+        assert_eq!(collapsed(&browser, &trip), !starts_collapsed);
+        press_header(&browser, cx, at, 2);
+        assert_eq!(collapsed(&browser, &trip), starts_collapsed);
+        rename_in_place(&browser, cx, &trip, "Holiday");
+        assert_eq!(collapsed(&browser, &trip), starts_collapsed);
+    }
+}
+
+#[gpui::test]
+fn a_fast_second_click_on_another_group_only_toggles_it(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    let trip = group(&browser, cx, &[&a], "Trip", false);
+    let docs = group(&browser, cx, &[&b], "Docs", true);
+    let first = header_over(&browser, cx, &b).center();
+    press_header(&browser, cx, first, 1);
+    assert!(collapsed(&browser, &docs));
+    browser.settle_rows(cx);
+    let second = header_over(&browser, cx, &a).center();
+    press_header(&browser, cx, second, 2);
+    assert!(collapsed(&browser, &trip));
+    assert_eq!(renaming(&browser, cx), None);
+}
+
 struct DrawnAsLinux;
 
 impl Drop for DrawnAsLinux {

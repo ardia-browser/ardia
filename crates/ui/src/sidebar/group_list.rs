@@ -6,6 +6,7 @@ mod folder_motion;
 pub(crate) mod glyphs;
 pub(crate) mod motion;
 pub(crate) mod panel;
+mod press;
 #[cfg(test)]
 mod shown_blocks;
 mod slots;
@@ -25,7 +26,7 @@ use gpui::{
 };
 use state::group_names::{Member, group_label};
 use state::groups::{self, GroupColor, TabGroup};
-use state::{Action, GroupId, GroupPatch, TabId};
+use state::{Action, GroupId, TabId};
 use theme::RgbaColor;
 use theme::layout::sidebar;
 use theme::tokens::opacity;
@@ -487,20 +488,6 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
     let p = *c.p;
     let collapsed = group.collapsed;
     let renaming = matches!(&c.ui.rename, Some(RenameTarget::Group(id)) if *id == group.id);
-    let toggle = Msg::Store(Action::UpdateGroup {
-        group: group.id.clone(),
-        patch: if !collapsed || !shows_extra {
-            GroupPatch {
-                collapsed: Some(!collapsed),
-                ..GroupPatch::default()
-            }
-        } else {
-            GroupPatch {
-                shown_tab_ids: Some(Vec::new()),
-                ..GroupPatch::default()
-            }
-        },
-    });
     let emit = c.emit.clone();
     let id = group.id.clone();
     let into_now =
@@ -528,7 +515,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         .debug_selector(|| "group-header".into())
         .when(!renaming, |this| {
             this.observe_control_click(crate::press_telemetry::dead_click::GROUP_TOGGLE)
-                .on_click(c.emit.click(toggle))
+                .on_click(press::toggle_or_rename(c, group, shows_extra))
         })
         .when_some(
             drag_source,

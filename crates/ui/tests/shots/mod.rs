@@ -498,6 +498,10 @@ pub fn main() {
             sidebar::film_rapid_closes_landing_on_the_next_row,
         ),
         (
+            "group-double-click-rename",
+            sidebar::film_a_double_click_on_a_group,
+        ),
+        (
             "selected-row-dark-green",
             sidebar::shoot_the_selected_row_resting_and_lifted_in_dark_green,
         ),

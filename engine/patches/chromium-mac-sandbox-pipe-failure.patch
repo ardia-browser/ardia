@@ -1,8 +1,26 @@
 Mac only. Each sandboxed helper gets its sandbox rules through a pipe. When Ardia had no file descriptors left, `pipe()`
 failed and `SeatbeltExecClient` stopped the whole browser (#20227). Now it logs the error and leaves both ends at -1.
 `ChildProcessLauncherHelper::BeforeLaunchOnLauncherThread` already refuses a launch whose `GetReadFD()` is negative, so
-only that helper fails to start, and it never runs without a sandbox.
+only that helper fails to start, and it never runs without a sandbox. A refused launch also gives back the Mach ports it
+had collected for the helper, as `base::LaunchProcess` does when a launch fails; `MachRendezvousPort` never frees them.
 
+--- a/content/browser/child_process_launcher_helper.cc
++++ b/content/browser/child_process_launcher_helper.cc
+@@ -363,6 +363,14 @@
+         &is_synchronous_launch, &launch_result);
+     AfterLaunchOnLauncherThread(process, options_ptr);
+   }
++#if BUILDFLAG(IS_MAC)
++  else {
++    for (auto& port : options_ptr->mach_ports_for_rendezvous) {
++      port.second.Destroy();
++    }
++    options_ptr->mach_ports_for_rendezvous.clear();
++  }
++#endif
+ 
+   if (is_synchronous_launch) {
+     // The LastError is set on the launcher thread, but needs to be transferred
 --- a/sandbox/mac/seatbelt_exec.cc
 +++ b/sandbox/mac/seatbelt_exec.cc
 @@ -83,8 +83,10 @@

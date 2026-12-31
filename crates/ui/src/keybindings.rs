@@ -812,6 +812,7 @@ fn with_shifted_symbols(keys: &[String], layer: &ShiftLayer) -> Vec<String> {
     out
 }
 
+#[cfg(test)]
 fn page_command_on(
     platform: Platform,
     sources: &[ShortcutSource],
@@ -820,31 +821,9 @@ fn page_command_on(
     little_ardia: bool,
     reach: PageKeyReach,
 ) -> Option<String> {
-    let owners = shifted_press_owners(platform, sources, map);
-    let reserved: Vec<&ShortcutSource> = sources
-        .iter()
-        .filter(|source| {
-            !handled_by_platform_on(platform, &source.id)
-                && (reach == PageKeyReach::Unhandled || is_reserved_on(platform, &source.id))
-                && bound_in_window(platform, &source.id, little_ardia)
-        })
-        .collect();
-    with_shifted_symbols(keys, map.layer())
-        .iter()
-        .find_map(|pressed| {
-            reserved
-                .iter()
-                .find(|source| {
-                    let owned_elsewhere = owners
-                        .iter()
-                        .any(|(owned, owner)| owned == pressed && *owner != source.id);
-                    !owned_elsewhere
-                        && map.bindings(&source.id).iter().any(|shortcut| {
-                            keystrokes_on(platform, shortcut, map.layer()).contains(pressed)
-                        })
-                })
-                .map(|source| source.id.clone())
-        })
+    page_keys::PageKeyTable::new(platform, sources, map)
+        .command(keys, little_ardia, reach)
+        .map(str::to_owned)
 }
 
 pub fn hint(state: &BrowserState, id: &str) -> Option<String> {

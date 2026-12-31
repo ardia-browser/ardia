@@ -1,12 +1,12 @@
 # Engine API: the one C ABI between Chromium and the GPUI app on Linux and Windows
 
-The GPUI app (`crates/ardia-app`) drives Chromium through one C table, `ArdiaEngineApi`, on Linux and Windows.
-The canonical header is [`crates/ardia-engine/include/ardia_engine_api.h`](../../crates/ardia-engine/include/ardia_engine_api.h);
-its Rust mirror is `crates/ardia-engine/src/engine_api.rs`. The header lives in the crate, not under `engine/`, so
+The GPUI app (`crates/app`) drives Chromium through one C table, `ArdiaEngineApi`, on Linux and Windows.
+The canonical header is [`crates/engine/include/ardia_engine_api.h`](../../crates/engine/include/ardia_engine_api.h);
+its Rust mirror is `crates/engine/src/engine_api.rs`. The header lives in the crate, not under `engine/`, so
 changing it never moves an engine key; an engine copies it when it builds against a new version
-(`scripts/windows/engine/inputs/EngineApi.h` on Windows, its Linux twin under `engine/ardiacore-linux`).
+(`engine/windows/inputs/EngineApi.h` on Windows, its Linux twin under `engine/linux`).
 
-macOS keeps its own bridge (`crates/ardia-engine/src/macos/bridge.h`), but this API is shaped after it: the same
+macOS keeps its own bridge (`crates/engine/src/macos/bridge.h`), but this API is shaped after it: the same
 process model, the same JSON `op` payloads, the same event names. A command or event that exists on the Mac means
 the same thing here.
 
@@ -16,12 +16,12 @@ Issue: #5076. Engine-side C++ for the new parts lands later, built against CI en
 
 Chromium owns the process and its UI-thread loop. The app is a library the engine loads and starts on that thread;
 GPUI runs attached to Chromium's message pump instead of running its own loop (on the Mac:
-`crates/ardia-app/src/boot/macos.rs`, `attached_macos_application().run_embedded`).
+`crates/app/src/boot/macos.rs`, `attached_macos_application().run_embedded`).
 
 | | Windows | Linux |
 |---|---|---|
 | App library | `ArdiaApp.dll` beside `Ardia.exe` | `libardia_app.so` beside `ardia` |
-| Loaded by | `LoadLibraryExW` in `PostBrowserStart` (`scripts/windows/engine/src/ardia/win/main.cc`, `StartApp`) | `dlopen(RTLD_NOW \| RTLD_LOCAL)` at the same point (new) |
+| Loaded by | `LoadLibraryExW` in `PostBrowserStart` (`engine/windows/src/ardia/win/main.cc`, `StartApp`) | `dlopen(RTLD_NOW \| RTLD_LOCAL)` at the same point (new) |
 | Pump | `MessagePumpForUI`; Win32 messages reach the app through `ArdiaAppPreTranslateMessage` and GPUI's own windows | `MessagePumpGlib`/epoll; the app's fds join it through `watchFd` |
 | App wakeups | `postTask` (or GPUI's own posted Win32 messages) | `postTask` and `watchFd` |
 | Tab content | the engine's page window owned by and placed over the app's `HWND` | an X11 child window reparented into the app's toplevel, or a `wl_subsurface` of the app's `wl_surface` |
@@ -40,8 +40,8 @@ browser shuts down.
 | `ArdiaAppPreTranslateMessage` | `int32_t (const void *message)` | Windows only. Called with an `MSG *` before Chromium dispatches it; nonzero means the app consumed it. |
 | `ArdiaAppStop` | `void (void)` | Once, on the UI thread, only after a start that returned 0. See [Shutdown](#shutdown). |
 
-`crates/ardia-engine/src/engine_api.rs` has the matching `extern "C"` types (`ArdiaAppStartFn` and friends). The
-exports live in `crates/ardia-app-host` (#5494), a cdylib over `ardia-app`, which pins each one with
+`crates/engine/src/engine_api.rs` has the matching `extern "C"` types (`ArdiaAppStartFn` and friends). The
+exports live in `crates/app-host` (#5494), a cdylib over `app`, which pins each one with
 `const _: ArdiaAppStartFn = ArdiaAppStart;` so the signatures can't drift from the header. Cargo names the library
 `ardia_app_host` (`ardia_app_host.dll`, `libardia_app_host.so`); packaging installs it as `ArdiaApp.dll` or
 `libardia_app.so`.
@@ -75,11 +75,11 @@ exports live in `crates/ardia-app-host` (#5494), a cdylib over `ardia-app`, whic
   windows and drops the app, then removes the event sink, cancels every host and service reply still waiting, and
   unwatches its fds and drops its queued tasks, so nothing calls the table after it returns. The quit flow itself
   (`terminateRequested`, `askBeforeTerminating`, `answerTerminate`) is #5463's.
-- `crates/ardia-app-host/tests/fake_engine/main.rs` loads the built library, hands it a fake table, pumps a loop (Xvfb on
+- `crates/app-host/tests/fake_engine/main.rs` loads the built library, hands it a fake table, pumps a loop (Xvfb on
   Linux, a Win32 message loop with `ArdiaAppPreTranslateMessage` on Windows) and checks a window attaches, a `bridge`
   `openUrls` event opens a tab with `tab.create` and `tab.show` in that window, closing that last window detaches it
   without quitting, and stop leaves no calls behind
-  (`scripts/gpui-checks.sh apphost`, the GPUI workflow's attached jobs).
+  (`scripts/check.sh apphost`, the GPUI workflow's attached jobs).
 
 ### Calling convention
 
@@ -200,7 +200,7 @@ only the fields its `size` covers. The table itself starts with `version` and th
   reads each later field only when `size` covers it whole; an uncovered field is treated as `NULL`
   (`ArdiaEngineApi::read`). A v1 Windows engine keeps working with a v2 app; a v3 engine works with this app.
 - New fields are only ever appended. A field is never removed, reordered or retyped, and the v1 prefix is
-  byte-identical to `scripts/windows/engine/inputs/EngineApi.h`.
+  byte-identical to `engine/windows/inputs/EngineApi.h`.
 - An app built before v2 refuses any table whose `version` isn't exactly 1. A v2 engine finds such an app by its
   missing `ArdiaAppAbiVersion` export and hands it a v1 view instead: the same functions with `version` 1 and `size`
   40. That app then works as it does today.
@@ -213,7 +213,7 @@ only the fields its `size` covers. The table itself starts with `version` and th
   Fields are for things JSON can't carry: pointers, file descriptors, calls from other threads, synchronous answers.
 - `engine_api.rs` has tests that parse the header and fail when a struct's field names, order, offsets or sizes, a
   function pointer's parameter or return widths, or a `#define`, differ from the Rust mirror
-  (`cargo test -p ardia-engine engine_api`), plus pinned 64-bit offsets.
+  (`cargo test -p engine engine_api`), plus pinned 64-bit offsets.
 
 ## Threading and reentrancy
 
@@ -284,7 +284,7 @@ only the fields its `size` covers. The table itself starts with `version` and th
    on. It sends `terminateUnanswered` only for an attempt it never took an answer for: once it accepts a yes
    (`current: true`), it leaves that quit only by shutting down or with `quitCancelled`.
 
-   **The app side is one state machine** (`crates/ardia-app/src/system_quit.rs`, `SystemQuit`) driven only by
+   **The app side is one state machine** (`crates/app/src/system_quit.rs`, `SystemQuit`) driven only by
    events applied in the order they arrive, never by the queue tap:
 
    A `terminateRequested` for the attempt the machine already holds is a replay in every state and changes nothing
@@ -453,7 +453,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | Verb | Args | Reply | Serves | Mac equivalent | Status |
 |---|---|---|---|---|---|
 | `tab.create` | `{key, url?, profile?, container?, background?}` or `{key, adopt}`; `container` is the container id within `profile` (null for the profile's default storage; a request without the field never checks the page's partition); window = parent | `{tab}`, the Chromium tab id as an int32 | `open_tab`, `adopt_tab`, `adopt_offer` | `window_call {op:"openTab", container?}` / `{op:"adoptTab"}` | Win, Linux and Mac, container tabs included |
-| `tab.show` | `{key, visible, x?, y?, width?, height?, unit?, radius?, holes?}`; frame in the window's DIPs unless `unit:"px"`; `radius` rounds the page's corners; `holes` is a list of `[x, y, width, height, radius?]` in the same units, cut out of the page so app content over it shows through | `{ok: true}` | `show_tab`, `NoteShown`, `ActivateTab`, `PlaceTab` | the tab's view is placed by the app on the Mac | Win |
+| `tab.show` | `{key, visible, x?, y?, width?, height?, unit?, radius?, holes?}`; frame in the window's DIPs unless `unit:"px"`; `radius` rounds the page's corners; `holes` is a list of `[x, y, width, height, radius?]` in the same units, cut out of the page so app content over it shows through | `{ok: true}`; on Windows an `{error}` when the page window couldn't take the cut (the engine frees every region it built and asks the window to drop its region; the answer is `{error}` whether or not the window accepts that, and the app retries) | `show_tab`, `NoteShown`, `ActivateTab`, `PlaceTab` | the tab's view is placed by the app on the Mac | Win |
 | `tab.close` | `{key}` | `{ok}` | `Close`, `CloseNow`, `WindowCommand::Close` | `tab_call {op:"close"}` | Win |
 | `window.hidden` | `{}` | `{window}`, a decimal string in `[2^62, 2^63)` | `create_window` on Linux: a host-side hidden parent that `tab.create` accepts on X11 and Wayland and that is never mapped; `window.op {op:"setInternal"}` and `window.op {op:"setAutomation"}` answer `{ok}` for it and `window.op {op:"close"}` force-closes the pages it still owns and releases it | an engine window the app never shows | Linux |
 | `tab.discard` | `{adopt}` | `{ok}` | `refuse_offer`, a failed adopt | refusing a `windowCreatedByEngine` tab | Win |
@@ -491,8 +491,8 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `openBlockedPopup` | `id, always` | `{ok}` | `OpenBlockedPopup` | Win |
 | `discard` | `unload` | `{outcome}` | `TabAction::Discard`, `UnloadKeepingHistory` | Win |
 | `sleepIfHidden` | `seconds` | `{keptBy}` | `sleep_if_hidden` | Win |
-| `resolveUnresponsive` | `terminate` | `{ok}` | `ResolveUnresponsive` | Win |
-| `print`, `runPageCommand`, `mediaCommand`, `clearSiteData`, `pageCookies`, `externalAppAlive`, `externalAppForget` | per method | per method | page menu, media keys, site settings, external apps | Win |
+| `resolveUnresponsive` | `terminate` | `{ok}` | `ResolveUnresponsive` | Win, Linux |
+| `print`, `runPageCommand`, `mediaCommand`, `clearSiteData`, `pageCookies` | per method | per method | page menu, media keys, site settings | Win |
 | `insertText`, `clickForTest`, `touchForTest`, `reattachLinksForTest`, `mediaSessionActionForTest`, `testClient`, `discardEligibilityForTest`, `moveWindowForTest` | | | tests only | Win |
 
 ### New verbs (v2): the Mac's scoped `op` calls
@@ -590,7 +590,7 @@ profile is already loaded (the prompt came from its page), so the profile-loadin
 
 ### Coverage
 
-`BrowserEngine` (`crates/ardia-engine/src/lib.rs`) has 121 methods. 61 of them are engine-facing primitives (the 50
+`BrowserEngine` (`crates/engine/src/lib.rs`) has 121 methods. 61 of them are engine-facing primitives (the 50
 without a default body, plus 11 defaulted ones an engine overrides: tracing, CLI holds, sleep/wake, cover/uncover,
 the DevTools layout, secret services, the file chooser and the terminate hook). The rest are provided wrappers over
 `global`, `tab_command`, `window_command` and `profile_command`, which follow whatever their primitive does.
@@ -620,14 +620,14 @@ macOS, Linux and Windows all build. Tracing is the example to copy.
 1. **Write the function.** `AC_ARGS_CALL(ac_tracing_begin) { … }` in `ac_tracing.cc`. Use `AC_PROFILE_CALL` when it
    needs a profile. That line is also the registration: the Mac exports every `ac_` symbol, and the Linux, Windows and
    Rust builds generate their lists from the sources.
-2. **Call it from Rust.** One method in `crates/ardia-engine/src/wire_engine/mod.rs` serves every OS:
+2. **Call it from Rust.** One method in `crates/engine/src/wire_engine/mod.rs` serves every OS:
    `self.call_service("ac_tracing_begin", "", "{}").field("started")`.
 3. **For a new file only,** add its name to the shared list in that folder's `BUILD.gn` and to
-   `scripts/windows/engine/accepted-layer-sources.txt`.
+   `engine/windows/accepted-layer-sources.txt`.
 4. **Test the rules** in that folder's `tests/`. `test_tracing.py` compiles `ac_tracing.cc` against small stubs with a
    clock the test moves, and CI runs every `test_*.py` there.
 
-`scripts/engine/op-coverage.test.mjs` fails when a service isn't built for macOS, Linux and Windows. If an OS really
+`engine/scripts/op-coverage.test.mjs` fails when a service isn't built for macOS, Linux and Windows. If an OS really
 goes without one, list it as `service.<name>` in `engine/desktop-unsupported-ops.json`, with the reason or an open issue.
 It also fails when the app calls a service that no engine source defines.
 
@@ -658,7 +658,7 @@ Good to know:
 
 ### Why a `bridge` topic
 
-The Mac decoder (`decode_bridge_event`, now `crates/ardia-engine/src/bridge_event.rs`, shared by every platform)
+The Mac decoder (`decode_bridge_event`, now `crates/engine/src/bridge_event.rs`, shared by every platform)
 already knows ~60 event names and their payloads, with tests. Mapping each to a new desktop name would make a second
 vocabulary that drifts from the first. So a desktop engine sends those events with their Mac names and fields, and
 only the ids change form: `DesktopShared::deliver_bridge` rewrites `key` → `tab`, `windowHandle` → `window` and
@@ -788,8 +788,13 @@ Everything `decode_bridge_value` decodes except `TAB_TOPIC_EVENTS` and `MAC_ONLY
 | Titles | `shownTitle` | `ShownTitleChanged` |
 | Picture in picture | `pip`, `pipActivity` | `PipChanged`, `PipActivity` |
 | Page | `pageMessage`, `appUrl`, `preferredSize`, `activation`, `blockedRequests` | `PageMessage`, `AppUrlRequested`, `PreferredSizeChanged`, `ActivationRequested`, `RequestsBlocked` |
-| Context menu | `contextMenuCommand`, `contextMenuShown`, `shareFromContextMenu` | the same names |
+| Context menu | `contextMenuCommand`, `contextMenuShown`, `shareFromContextMenu`, `hideElementFromContextMenu` | the same names |
+| Private links without a bound tab (Linux and Windows) | `openPrivateLink` with `profile` and `url` | `PrivateLinkRequested` uses the original profile of the source WebContents. Unknown profiles are dropped. Bound tabs use `tab.openWindow` with disposition `incognito` and require a live source tab. |
 | App | `openUrls`, `openWindow`, `continueActivity`, `reopen`, `menuCommand` | `OpenUrls`, `WindowRequested`, `ContinuedActivity`, `DockReopen`, `MenuCommand` |
+
+Windows sends `hideElementFromContextMenu` for the bundled blocker's command. The tab's `key`, `url` and
+`documentCount` identify the page that opened the menu. The optional `pointer` is an [x, y] pair in CSS pixels
+from the top left of the main frame. For subframes the picker starts without a highlighted element.
 
 `preferredSize` carries an extension popup's autoresized `width` and `height` in Chromium DIPs and, from v2 Windows and Linux
 engines, the `scale` Chromium draws the popup at (`RenderWidgetHostView::GetDeviceScaleFactor`). On Windows that
@@ -823,7 +828,7 @@ the yes/no questions, and the schemas below for the rest.
 | `windowShouldClose` | bool | `window_should_close` |
 | `extensionActionPopup`, `extensionActionShortcut` | bool | `takes_extension_popup`, `takes_extension_shortcut` |
 | `holdsTerminate` | bool | `holds_terminate` |
-| `validateMenuItem` | bool | `menu_item_enabled` |
+| `validateMenuItem` | bool | `menu_shortcut_enabled` while AppKit matches a key equivalent (`shortcut: true`), otherwise `menu_item_enabled` |
 | `armedFilePanel` (asked with `window`, `save`, `multiple`, `files`, `message`, `accessory`, `name`; the macOS engine asks only for save panels) | `null` when no panel is armed, and the engine shows its own; `{"handled": true, "paths": [string]}` to answer the panel with those paths, `"paths": []` to cancel it. Any other value counts as `null`. | `armed_file_panel` (`ArmedPanel::to_answer`) |
 | `armedFileChooser` (asked with `tab`, `window` when the tab is in a native window, `mode`: `"open"`, `"openMultiple"` or `"folder"`, `mainFrame`, `origin`: the asking frame's committed origin, `""` when opaque, and `documents`: the tab's main-frame document count; ArdiaCore's `-tab:answerFileChooser:`, from `RunFileChooser` for an active, non-fenced frame of the tab's primary page) | the same answers as `armedFilePanel`: `null` lets Chromium run its chooser, `"paths"` picks those files, `[]` cancels. `open`, `openMultiple` and `folder` with a `documents` count reach the policy; `folder` cancels a matching upload arm (`wantsFolder`) instead of falling through | `armed_file_chooser` (`FileChooserAsk::from_question`) |
 | `contextMenuItems` (asked with `tab`, `on`: `"selection"` or `"page"`, and `value`: the selected text or the page URL) | an array of `{"id": string, "title": string}` items the engine adds to its menu; an item missing either string is skipped, and `[]` or anything that isn't an array adds nothing | `context_menu_items` |
@@ -832,7 +837,7 @@ the yes/no questions, and the schemas below for the rest.
 ## Page views, focus and keys
 
 On all three platforms a tab's page is a native view GPUI shows inside its own window (`gpui::NativeView`, painted
-by `ardia-ui`'s `web_slot`). The coordinator asks for it with `native_view_handle`/`devtools_view_handle`
+by `ui`'s `web_slot`). The coordinator asks for it with `native_view_handle`/`devtools_view_handle`
 (`AppCoordinator::tab_views`) on the Mac, Windows and Linux backends; the mock backend's fake handles never reach
 GPUI.
 
@@ -850,7 +855,7 @@ frames. A `tab.show {key, visible}` without a frame still tells the engine wheth
 Until `DesktopEngine` serves the `nativeView` op (#5494), `native_view_handle` answers `Unsupported` on Linux and
 Windows and the tab shows its placeholder.
 
-The reserved chords are `ardia_ui::keybindings::is_reserved_on(platform, id)`: the shortcuts no page may take on any
+The reserved chords are `ui::keybindings::is_reserved_on(platform, id)`: the shortcuts no page may take on any
 platform, and, when `platform` is Windows or Linux, also the ones the Mac keeps from a page through its menu bar
 (`MENU_RESERVED`, which the Mac's `policy::reserved_chords` reads), since those platforms have no menu bar to catch
 them.
@@ -864,7 +869,7 @@ the pre-translate hook does on Windows. The Linux engine needs to ask before the
   it), from the browser's pre-handle path (`BrowserView::PreHandleKeyboardEvent` or the X11 event source's
   dispatcher), before the renderer sees it.
 - It sends the existing `preHandleKey` question: `{"question":"preHandleKey","window":<windowHandle>,"tab":<key>,
-  "event":<KeyEvent>}`, where `KeyEvent` is `ardia_engine::KeyEvent` in camelCase (`kind`, `keyCode`,
+  "event":<KeyEvent>}`, where `KeyEvent` is `engine::KeyEvent` in camelCase (`kind`, `keyCode`,
   `characters`, `charactersIgnoringModifiers`, `modifiers`, `isRepeat`) with `keyCode` the X keycode and
   `modifiers` in the Mac's bit layout (`Modifiers::CONTROL`, `SHIFT`, `OPTION` for Alt, `COMMAND` for Super).
 - The app answers before `ask` returns. `true` means GPUI used the key: the engine drops it, along with its
@@ -894,12 +899,12 @@ App side, `AppPolicy::pre_handle_key` hands the event to the hosting window's GP
   (`desktop::count_rejected_host_input_with`, which the app points at `usage_counts.engine_host_input_rejected`).
 
 With #5494: `DesktopEngine` sends the `op` verbs for the methods in [Coverage](#coverage) (in
-`crates/ardia-engine/src/desktop_ops.rs`; ids go out as keys, handles and profile names and come back the same way),
+`crates/engine/src/desktop_ops.rs`; ids go out as keys, handles and profile names and come back the same way),
 keeping `tab.call` and `host.info` where v1 engines answer them and falling back to the old answer where an
 `unsupported` reply means a v1 engine (`profile_info`, the prompts, `sleep_if_unused`).
 An unsupported `ask_before_leaving` returns an error. Only a successful `{leave: true}` approves a document. The
 quit-flow commands `answerTerminate` and `resolveCloseWithDownloads` stay with #5463; `askBeforeTerminating` goes to the Linux engine since #18597. The
-app exports moved into `crates/ardia-app-host`, and `loader/mod.rs` no longer looks for `ardiacore.dll` or
+app exports moved into `crates/app-host`, and `loader/mod.rs` no longer looks for `ardiacore.dll` or
 `libardiacore.so` exporting `ardia_engine_api`: the engine loads the app, and the `ardia` binary on Linux and Windows
 runs only on the mock engine, in a scratch folder.
 

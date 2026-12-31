@@ -95,7 +95,11 @@ for helper in "$fwv"/Helpers/*"Renderer).app"; do
   [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit"
 done
 for helper in "$fwv"/Helpers/*"GPU).app"; do
-  [[ "$(entitlements "$helper")" != *cs.allow-jit* ]] || die "$(basename "$helper") has allow-jit, which only SwiftShader needs"
+  if [ -e "$fwv/Libraries/libvk_swiftshader.dylib" ]; then
+    [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit, which the bundled SwiftShader needs"
+  else
+    [[ "$(entitlements "$helper")" != *cs.allow-jit* ]] || die "$(basename "$helper") has allow-jit, which only SwiftShader needs"
+  fi
 done
 for helper in "$fwv"/Helpers/*"Alerts).app"; do
   for key in CFBundleName CFBundleDisplayName; do

@@ -249,9 +249,9 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
      gets every locale, SwiftShader and the first-run resources, and the kill switches work there too,
    - signs Chrome's framework inside out as Chrome signs its own (`chrome/installer/mac/signing/parts.py`): the
      helpers under the hardened runtime with library validation, except the renderer and GPU ones (Aperitif's too).
-     The renderer ones get `allow-jit` (`engine/scripts/signing`). The GPU ones don't, unlike Chrome's:
-     only SwiftShader makes code there, so a signed build that keeps it (`ARDIA_PRUNE_SWIFTSHADER=off`) needs the
-     entitlement back. Then the framework, then the app again with the entitlements the export gave it,
+     The renderer ones get `allow-jit` (`engine/scripts/signing`). The GPU ones don't, unlike Chrome's: only
+     SwiftShader makes code there. When the bundle keeps it (`ARDIA_PRUNE_SWIFTSHADER=off`), they get `allow-jit` too,
+     and `verify.sh` expects it. Then the framework, then the app again with the entitlements the export gave it,
    - checks what an in-place update depends on: bundle id `com.ardia.browser`, executable `Ardia`, the
      designated requirement (our team), the keychain groups, Sparkle's feed and key and the usage strings in
      `Info.plist`; that every piece of code is Developer ID with a timestamp and no `get-task-allow`; and that the app
@@ -682,7 +682,8 @@ checks its UUID against the executable. It refuses:
 
 - a port whose compiled-in `official-plugins.json` isn't this release's pin;
 - entitlements the release isn't signed with (`crates/app/resources/release/Ardia.entitlements`; the main
-  executable and the GPU helpers have no `allow-jit`; the renderer helpers carry it);
+  executable and the GPU helpers have no `allow-jit`, unless the bundle keeps SwiftShader, whose GPU helpers need it;
+  the renderer helpers carry it);
 - a bundler without the flags it uses;
 - an engine whose Chromium version isn't the port's `env.sh`.
 

@@ -19,7 +19,7 @@ use state::windows::{
 use state::{Action, DownloadId, NewTab, TabId};
 use theme::{ProfileColor, layout, tokens};
 
-use super::support::{Browser, OpenWindow, SteppedClock, handle_of, profile_of};
+use super::support::{Browser, FRAME, OpenWindow, SteppedClock, handle_of, profile_of};
 use crate::UiHost;
 use crate::host_data::HostTopics;
 use crate::mock::HostCall;
@@ -1276,15 +1276,27 @@ fn with_top_tabs_and_no_calendar_tile_the_alert_sits_below_the_toolbar_in_the_pa
 #[gpui::test]
 fn switching_profiles_repaints_the_backdrop_and_the_tabs(cx: &mut TestAppContext) {
     cx.update(|cx| crate::platform::set(state::platform::Platform::Mac, cx));
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     b.create_profile(cx, "Work", ProfileColor::Green);
+    let settle = |cx: &mut TestAppContext| {
+        for _ in 0..60 {
+            crate::tests::ambient_frames::step(&b, cx, FRAME);
+        }
+    };
     let top = |cx: &mut TestAppContext| b.view(cx, |v| v.backdrop().target().expect("bg").top);
+    settle(cx);
     let before = top(cx);
     b.keys(cx, "ctrl-2");
+    settle(cx);
     let order = b.state().profile_order.clone();
-    assert!(b.win().profile_id == order[1] && before != top(cx) && b.tab_count() == 1);
+    assert_eq!(b.win().profile_id, order[1]);
+    assert_ne!(before, top(cx), "the switch asks for its own frames");
+    assert_eq!(b.tab_count(), 1);
     b.keys(cx, "ctrl-1");
+    settle(cx);
     assert_eq!(b.win().profile_id, order[0]);
+    assert_eq!(before, top(cx));
 }
 
 #[gpui::test]

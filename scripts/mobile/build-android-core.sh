@@ -125,18 +125,18 @@ case "$(uname -s)" in
   Darwin) host_lib=libardia_mobile.dylib ;;
   *) host_lib=libardia_mobile.so ;;
 esac
-host_pid=""
+side_pids=()
 cleanup() {
-  if [[ -n "$host_pid" ]]; then
-    local child children
-    kill -STOP "$host_pid" 2>/dev/null || true
-    children="$(pgrep -P "$host_pid" || true)"
-    kill -KILL "$host_pid" 2>/dev/null || true
+  local pid child children
+  for pid in ${side_pids[@]+"${side_pids[@]}"}; do
+    kill -STOP "$pid" 2>/dev/null || continue
+    children="$(pgrep -P "$pid" || true)"
+    kill -KILL "$pid" 2>/dev/null || true
     for child in $children; do
       kill "$child" 2>/dev/null || true
     done
-    wait "$host_pid" 2>/dev/null || true
-  fi
+    wait "$pid" 2>/dev/null || true
+  done
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -319,19 +319,25 @@ cd "$root"
 depfiles=()
 stamped=()
 
-build_host_parts() {
+bindgen=(--locked -p uniffi-bindgen --bin uniffi-bindgen --target-dir "$target_dir/uniffi-bindgen" --config 'profile.dev.package."*".opt-level=0')
+
+build_host_library() {
   exec 9<&-
-  if [[ $build_host -eq 1 ]]; then
-    cargo rustc --locked -p mobile --lib --crate-type cdylib --message-format=json-render-diagnostics > "$work/host.json"
-  fi
-  if [[ $build_kotlin -eq 1 ]]; then
-    cargo build --locked -p uniffi-bindgen --bin uniffi-bindgen
-  fi
+  cargo rustc --locked -p mobile --lib --crate-type cdylib --message-format=json-render-diagnostics > "$work/host.json"
 }
 
-if [[ $build_host -eq 1 || $build_kotlin -eq 1 ]]; then
-  build_host_parts &
-  host_pid=$!
+build_bindgen() {
+  exec 9<&-
+  cargo build "${bindgen[@]}"
+}
+
+if [[ $build_host -eq 1 ]]; then
+  build_host_library &
+  side_pids+=("$!")
+fi
+if [[ $build_kotlin -eq 1 ]]; then
+  build_bindgen &
+  side_pids+=("$!")
 fi
 
 for abi in ${todo[@]+"${todo[@]}"}; do
@@ -361,10 +367,10 @@ for abi in ${todo[@]+"${todo[@]}"}; do
   echo "$abi libardia_mobile.so $(($(wc -c < "$built") / 1048576)) MiB"
 done
 
-if [[ -n "$host_pid" ]]; then
-  wait "$host_pid" || { host_pid=""; echo "error: the host library or uniffi-bindgen didn't build" >&2; exit 1; }
-  host_pid=""
-fi
+for pid in ${side_pids[@]+"${side_pids[@]}"}; do
+  wait "$pid" || { echo "error: the host library or uniffi-bindgen didn't build" >&2; exit 1; }
+done
+side_pids=()
 
 if [[ $build_host -eq 1 ]]; then
   host_artifact="$(python3 -I -c '
@@ -396,7 +402,7 @@ if [[ $build_kotlin -eq 1 ]]; then
     echo "error: the Kotlin bindings need a built library; pass --abi or --host" >&2
     exit 1
   fi
-  cargo run --locked -p uniffi-bindgen --bin uniffi-bindgen -- generate --language kotlin --no-format \
+  cargo run "${bindgen[@]}" -- generate --language kotlin --no-format \
     --config "$module/uniffi.toml" --out-dir "$work/kotlin" "$source_lib" 9<&-
   [[ -f "$work/kotlin/com/ardia/mobile/ardia_mobile.kt" ]] || { echo "error: uniffi-bindgen wrote no Kotlin" >&2; exit 1; }
   rm -rf "$out/kotlin"

@@ -307,31 +307,33 @@ test("only the shipped ABI libraries get the reproducible-path flags, so the hos
     for (const to of ["/ndk", "/cargo", "/target", "/ardia"]) assert.match(cflags, new RegExp(`-ffile-prefix-map=\\S+=${to}(\\s|$)`));
   }
   const host = flags.filter(([step]) => ["rustc", "build", "run"].includes(step));
-  assert.deepEqual(host.map(([step, rustflags]) => [step, rustflags]), [["rustc", ""], ["build", ""], ["run", ""]]);
+  assert.deepEqual(host.map(([step, rustflags]) => [step, rustflags]).sort(), [["build", ""], ["run", ""], ["rustc", ""]]);
   for (const file of ["jniLibs/arm64-v8a/libardia_mobile.so", "jniLibs/x86_64/libardia_mobile.so", "kotlin/com/ardia/mobile/ardia_mobile.kt", "stamps/host"]) {
     assert.ok(existsSync(join(box.module, "core", file)), file);
   }
   assert.match((await finishes(box.build("b", { args: EVERYTHING }))).stdout, /up to date/);
 });
 
-test("the host library and uniffi-bindgen build while an ABI builds (#20362)", onUnix, async (t) => {
-  const box = sandbox(t);
-  const build = box.build("a", { args: EVERYTHING, holdAt: "abi" });
-  await until("the ABI build to start", () => box.stepPid("a", "abi"));
-  await until("the host parts to build beside it", () => box.log().includes("a build"));
-  assert.ok(!box.log().includes("a run"), "the bindings wait for the library they read");
-  box.release("a");
-  await finishes(build);
+test("the ABIs, the host library and uniffi-bindgen build beside each other (#20362)", onUnix, async (t) => {
+  for (const holdAt of ["abi", "rustc", "build"]) {
+    const box = sandbox(t);
+    const build = box.build("a", { args: EVERYTHING, holdAt });
+    await until(`every part to start while ${holdAt} is held`, () => ["abi", "rustc", "build"].every((step) => box.stepPid("a", step)));
+    assert.ok(!box.log().includes("a run"), "the bindings wait for the library they read");
+    box.release("a");
+    await finishes(build);
+  }
 });
 
 test("a failed ABI build stops the host build beside it, and a failed host build fails the script (#20362)", onUnix, async (t) => {
   const box = sandbox(t);
-  const failed = await box.build("a", { args: EVERYTHING, holdAt: "rustc", failAt: "abi" }).closed;
-  assert.notEqual(failed.code, 0);
-  assert.match(failed.stderr, /fake abi failure/);
-  const orphan = box.stepPid("a", "rustc");
-  if (orphan) await until("the host cargo to stop", () => !alive(orphan), 5000);
-  assert.ok(!box.log().includes("a build"));
+  for (const holdAt of ["rustc", "build"]) {
+    const failed = await box.build(`abi-${holdAt}`, { args: EVERYTHING, holdAt, failAt: "abi" }).closed;
+    assert.notEqual(failed.code, 0);
+    assert.match(failed.stderr, /fake abi failure/);
+    const orphan = box.stepPid(`abi-${holdAt}`, holdAt);
+    if (orphan) await until(`cargo ${holdAt} to stop`, () => !alive(orphan), 5000);
+  }
   for (const failAt of ["rustc", "build"]) {
     const result = await box.build(`host-${failAt}`, { args: EVERYTHING, failAt }).closed;
     assert.equal(result.code, 1, result.stderr);
@@ -343,7 +345,7 @@ test("a failed ABI build stops the host build beside it, and a failed host build
 test("every long cargo or rustup step closes the lock fd so an orphan never holds the lock", () => {
   const script = readFileSync(join(repo, SCRIPT), "utf8");
   assert.doesNotMatch(script, /\$\(source_hash\)/);
-  assert.match(script, /^build_host_parts\(\) \{\n  exec 9<&-\n/m);
+  for (const part of ["build_host_library", "build_bindgen"]) assert.match(script, new RegExp(`^${part}\\(\\) \\{\\n  exec 9<&-\\n`, "m"));
   for (const line of script.split("\n").filter((text) => /scripts\/ci\/rustup\.sh target add|-Wl,-soname,libardia_mobile\.so|--out-dir "\$work\/kotlin"/.test(text))) {
     assert.match(line, /9<&-$/, line);
   }

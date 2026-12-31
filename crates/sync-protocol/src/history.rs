@@ -4,6 +4,19 @@ pub const MAX_VISIT_TIMES: usize = 50;
 pub const SAME_VISIT_MS: i64 = 1;
 pub const SAME_VISIT_MS_F64: f64 = 1.0;
 
+pub const CLEARED_RANGE_PREFIX: &str = "h:cleared:";
+
+#[must_use]
+pub fn cleared_range_ms(from: i64, to: i64, now: i64) -> Option<(i64, i64)> {
+    let real = 0 <= from && from <= to && to <= now.saturating_add(DAY_MS);
+    (real && !is_expired_ms(to, now)).then_some((from, to))
+}
+
+#[must_use]
+pub fn is_cleared_ms(ranges: &[(i64, i64)], at: i64) -> bool {
+    ranges.iter().any(|(from, to)| (*from..=*to).contains(&at))
+}
+
 #[must_use]
 pub fn near_ms(times: &[i64], t: i64) -> bool {
     times
@@ -115,6 +128,43 @@ fn expiry_matches_wide_arithmetic() {
         is_expired_ms(last, now),
         i128::from(now) - i128::from(last) > i128::from(HISTORY_WINDOW_MS)
     );
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn a_cleared_range_never_reaches_past_its_ends_or_a_day_ahead() {
+    let (from, to, now, at) = (kani::any(), kani::any(), kani::any(), kani::any());
+    let Some(range) = cleared_range_ms(from, to, now) else {
+        return;
+    };
+    assert!(range == (from, to) && from >= 0);
+    assert!(i128::from(to) - i128::from(now) <= i128::from(DAY_MS));
+    assert!(i128::from(now) - i128::from(to) <= i128::from(HISTORY_WINDOW_MS));
+    assert_eq!(is_cleared_ms(&[range], at), from <= at && at <= to);
+}
+
+#[test]
+fn a_cleared_range_is_refused_when_it_is_backwards_too_old_or_ahead() {
+    let now = HISTORY_WINDOW_MS * 2;
+    let oldest = history_since_ms(now);
+    for (from, to, taken) in [
+        (oldest, now, true),
+        (now, now, true),
+        (0, oldest, true),
+        (0, oldest - 1, false),
+        (now, now - 1, false),
+        (-1, now, false),
+        (now, now + DAY_MS, true),
+        (now, now + DAY_MS + 1, false),
+        (0, i64::MAX, false),
+        (i64::MIN, i64::MAX, false),
+    ] {
+        let range = cleared_range_ms(from, to, now);
+        assert_eq!(range, taken.then_some((from, to)), "{from}..{to}");
+    }
+    let ranges = [(10, 20), (30, 30)];
+    let cleared: Vec<i64> = (0..40).filter(|at| is_cleared_ms(&ranges, *at)).collect();
+    assert_eq!(cleared, (10..=20).chain([30]).collect::<Vec<_>>());
 }
 
 #[test]

@@ -6,9 +6,14 @@ use crate::js;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use sync_merge::scope::ApplyRecords;
-use sync_merge::{Adapter, ExtractContext, Extraction, IndexMap, IndexSet, Millis, hlc_wall};
+use sync_merge::{
+    Adapter, ExtractContext, Extraction, IndexMap, IndexSet, Millis, ScopeState, hlc_wall,
+};
 
-use sync_protocol::history::{near_f64 as near, union_times_f64 as union_times};
+use sync_protocol::history::{
+    CLEARED_RANGE_PREFIX, cleared_range_ms, is_cleared_ms, near_f64 as near,
+    union_times_f64 as union_times,
+};
 
 fn kept_times(values: &[Value]) -> Vec<f64> {
     if values.len() > MAX_VISIT_TIMES {
@@ -33,6 +38,28 @@ fn times_value(times: &[f64]) -> Value {
 
 fn floor_of(floors: &Stamps, url: &str) -> f64 {
     floors.get(url).map_or(f64::NEG_INFINITY, |n| n.0)
+}
+
+fn known_visits(known: &Value) -> Vec<f64> {
+    let list: Vec<Value> = js::field(known, "vt")
+        .and_then(Value::as_array)
+        .map_or_default(|l| {
+            l.iter()
+                .filter(|t| js::finite(t).is_some())
+                .cloned()
+                .collect()
+        });
+    kept_times(&list)
+}
+
+fn cleared_ranges(state: &ScopeState, now: Millis) -> Vec<(i64, i64)> {
+    let shared = state.records_with(CLEARED_RANGE_PREFIX).into_iter();
+    shared
+        .filter_map(|(_, record)| {
+            let end = |name: &str| record.v.get(name)?.as_i64();
+            cleared_range_ms(end("from")?, end("to")?, now)
+        })
+        .collect()
 }
 
 pub struct ProfileVisit {
@@ -111,6 +138,7 @@ impl Adapter for HistoryAdapter {
                 }
             }
         }
+        let cleared = cleared_ranges(cx.state(), cx.now);
         let mut work = self.work.lock();
         let mut values = IndexMap::new();
         for (url, entry) in by_url {
@@ -124,8 +152,13 @@ impl Adapter for HistoryAdapter {
                 }
             }
             let floor = floor_of(floors, &url);
-            let fresh: Vec<f64> = entry.times.iter().copied().filter(|t| *t > floor).collect();
+            let mut fresh: Vec<f64> = entry.times.iter().copied().filter(|t| *t > floor).collect();
+            let kept_here = !fresh.is_empty();
+            fresh.retain(|t| !is_cleared_ms(&cleared, js::millis_of(*t)));
             let local = union_times(&[], &fresh);
+            if local.is_empty() && kept_here {
+                continue;
+            }
             if local.is_empty() {
                 for p in &entry.profiles {
                     work.removed(p, &url);
@@ -141,15 +174,7 @@ impl Adapter for HistoryAdapter {
                 );
                 continue;
             };
-            let known_list: Vec<Value> = js::field(known, "vt")
-                .and_then(Value::as_array)
-                .map_or_default(|l| {
-                    l.iter()
-                        .filter(|t| js::finite(t).is_some())
-                        .cloned()
-                        .collect()
-                });
-            let known_times = kept_times(&known_list);
+            let known_times = known_visits(known);
             let oldest = oldest_kept(&known_times);
             if !local
                 .iter()
@@ -189,6 +214,7 @@ impl Adapter for HistoryAdapter {
         records: &ApplyRecords,
     ) -> bool {
         let now = float(records.now);
+        let cleared = cleared_ranges(records.state(), records.now);
         let mut work = self.work.lock();
         for key in changed {
             let url = key.get(2..).unwrap_or_default().to_owned();
@@ -211,6 +237,7 @@ impl Adapter for HistoryAdapter {
                 if let Some(mine) = mine
                     && mine >= oldest
                     && mine > floor
+                    && !is_cleared_ms(&cleared, js::millis_of(mine))
                     && !near(&times, mine)
                 {
                     work.due
@@ -244,6 +271,53 @@ impl Adapter for HistoryAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phone_never_sends_a_visit_cleared_on_a_computer_and_keeps_its_own_row() {
+        let url = "https://a.example/";
+        let key = format!("h:{url}");
+        let mut state = ScopeState::default();
+        let mut put = |key: &str, v: Value| {
+            let record = sync_merge::SyncRecord {
+                h: String::new(),
+                o: ("AAAA".into(), 1),
+                v,
+            };
+            state.put_record(key, record);
+        };
+        put(&key, json!({ "t": "A", "vt": [200], "n": 1 }));
+        put("h:cleared:50-150", json!({ "from": 50, "to": 150 }));
+        for (mine, sent) in [
+            (vec![100.0], None),
+            (vec![100.0, 200.0], None),
+            (vec![100.0, 300.0], Some(json!([200, 300]))),
+            (vec![50.0, 150.0, 151.0], Some(json!([151, 200]))),
+        ] {
+            let work = Shared::default();
+            let mut adapter = HistoryAdapter {
+                scope: "p:x".into(),
+                visits: vec![ProfileVisit {
+                    profile: "x".into(),
+                    visit: LocalVisit {
+                        u: url.into(),
+                        t: "A".into(),
+                        vt: mine.clone(),
+                        p: None,
+                    },
+                }],
+                profiles: vec!["x".into()],
+                work: work.clone(),
+                has_visits: true,
+                pulled: true,
+                extracts: 0,
+            };
+            let found = adapter.extract(&ExtractContext::new(&state, 400));
+            assert!(found.is_some(), "{mine:?}");
+            let vt = found.and_then(|found| Some(found.values.get(&key)?["vt"].clone()));
+            assert_eq!(vt, sent, "{mine:?}");
+            assert!(work.lock().removals.is_empty(), "{mine:?}");
+        }
+    }
 
     #[test]
     fn visit_times_merge_within_a_millisecond_and_keep_the_newest_fifty() {

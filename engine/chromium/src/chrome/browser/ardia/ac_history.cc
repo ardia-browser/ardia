@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -435,6 +436,35 @@ AC_PROFILE_CALL(ac_history_delete_urls) {
   history::HistoryService* service = ardia::HistoryFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no history");
+  }
+  if (const base::ListValue* ranges = call.args().FindList("ranges")) {
+    std::vector<history::ExpireHistoryArgs> expired;
+    for (const base::Value& value : *ranges) {
+      const base::ListValue* range = value.GetIfList();
+      const auto end = [range](size_t at) {
+        return range && range->size() == 2 ? (*range)[at].GetIfDouble()
+                                           : std::nullopt;
+      };
+      const std::optional<double> from = end(0);
+      const std::optional<double> to = end(1);
+      if (!from || !to || !std::isfinite(*from) || !std::isfinite(*to) ||
+          *from < 0 || *to < *from) {
+        return call.TakeReply().Error("invalid time range");
+      }
+      history::ExpireHistoryArgs& args = expired.emplace_back();
+      args.begin_time = base::Time::FromMillisecondsSinceUnixEpoch(*from);
+      args.end_time = base::Time::FromMillisecondsSinceUnixEpoch(*to) +
+                      base::Milliseconds(1);
+    }
+    service->ExpireHistory(
+        expired,
+        base::BindOnce(
+            [](Reply reply) {
+              reply.Send(base::DictValue().Set("cleared", true));
+            },
+            call.TakeReply()),
+        &ardia::Tracker());
+    return;
   }
   std::vector<GURL> urls;
   const base::ListValue* list = call.args().FindList("urls");

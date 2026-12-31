@@ -169,7 +169,8 @@ test("release gates only permit an explicit performance skip after all platform 
 });
 
 const PERF_GATE_CALL = /scripts\/perf\/desktop\/(?:"?\$gate"?|quick|stable)-gate(?:\.sh|-previous\.mjs)\b/;
-const GH_API_CALL = /(?:^|[\n;&|(]\s*|&&\s*|\|\|\s*|=\s*)gh\s+(?:api|release|run|pr|workflow|auth)\b/;
+const GH_WRAPPER = /(?:(?:limit|timeout)\s+(?:(?:-[ks]|--kill-after|--signal)\s+\S+\s+|-\S+\s+)*\d+[smhd]?\s+|env\s+(?:(?:-u\s+\S+|-\S+|[A-Za-z_]\w*=\S*)\s+)*|(?:command|exec)\s+|[A-Za-z_]\w*=\S*\s+)*/;
+const GH_API_CALL = new RegExp(`(?:^|[\\n;&|({]\\s*|&&\\s*|\\|\\|\\s*|=\\s*)${GH_WRAPPER.source}gh\\s+(?:api|release|run|pr|workflow|auth)\\b`);
 
 function unauthenticatedApiSteps(entries) {
   const missing = [];
@@ -193,13 +194,13 @@ function unauthenticatedApiSteps(entries) {
 }
 
 test("perf-gate and every workflow step querying GitHub passes a token and keeps release read permission", () => {
-  const sample = (stepEnv, permissions) => unauthenticatedApiSteps([[
+  const sample = (stepEnv, permissions, run = 'scripts/perf/desktop/"$gate"-gate.sh candidate.zip --out out') => unauthenticatedApiSteps([[
     "sample",
     {
       permissions,
       jobs: {
         gate: {
-          steps: [{ id: "perf", env: stepEnv, run: 'scripts/perf/desktop/"$gate"-gate.sh candidate.zip --out out' }],
+          steps: [{ id: "perf", env: stepEnv, run }],
         },
       },
     },
@@ -207,6 +208,14 @@ test("perf-gate and every workflow step querying GitHub passes a token and keeps
   assert.deepEqual(sample({}, { contents: "read" }), ["sample/gate/perf: missing GH_TOKEN"]);
   assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, {}), ["sample/gate/perf: missing contents permission"]);
   assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, { contents: "read" }), []);
+  for (const wrapped of [
+    'fetch() { limit 600 gh run download 1 -R "$GITHUB_REPOSITORY" -n a; }',
+    "timeout -k 10 300 gh api repos/o/r/releases",
+    "env FOO=1 gh release view v1",
+  ]) {
+    assert.deepEqual(sample({}, {}, wrapped), ["sample/gate/perf: missing GH_TOKEN"], wrapped);
+    assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, {}, wrapped), [], wrapped);
+  }
 
   const perf = release.jobs["perf-gate"];
   assert.equal(perf.permissions?.contents, "read");

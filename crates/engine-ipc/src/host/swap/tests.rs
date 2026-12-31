@@ -199,3 +199,43 @@ fn a_crash_after_the_old_engine_drained_recovers_the_page_in_a_new_epoch() {
     driver.feed(SupervisorInput::Shutdown);
     driver.feed(SupervisorInput::Exited { epoch });
 }
+
+#[test]
+fn a_page_committed_just_before_the_crash_is_recovered_instead_of_the_standbys_copy() {
+    const LAST: &str = "https://ardia.dev/last";
+    let (mut driver, mut client, _) = super::super::tests::swap_driver(0);
+    swap_one_page(&mut driver, &mut client);
+    let ledger = Arc::clone(&driver.ledger);
+    let Some(active) = driver.generation.as_mut() else {
+        unreachable!("the active engine runs")
+    };
+    active.reader = Some(thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        let last = EngineMessage::NavigationCommitted {
+            tab: 1,
+            url: LAST.into(),
+        };
+        locked(&ledger).received(EngineEpoch::FIRST, &last);
+    }));
+    driver.feed(SupervisorInput::Exited {
+        epoch: EngineEpoch::FIRST,
+    });
+    driver.feed(SupervisorInput::Tick);
+    let mut events = Vec::new();
+    client.poll_events(&mut events, 16);
+    let started: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.value {
+            EngineEvent::Started { pages, .. } => Some((event.epoch, pages.clone())),
+            _ => None,
+        })
+        .collect();
+    let [(epoch, pages)] = &started[..] else {
+        unreachable!("one replacement starts: {events:?}")
+    };
+    assert_eq!(*epoch, EngineEpoch(3));
+    let urls: Vec<_> = pages.iter().map(|page| (page.tab, &*page.url)).collect();
+    assert_eq!(urls, [(1, LAST)]);
+    driver.feed(SupervisorInput::Shutdown);
+    driver.feed(SupervisorInput::Exited { epoch: *epoch });
+}

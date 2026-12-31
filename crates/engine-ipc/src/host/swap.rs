@@ -188,6 +188,10 @@ impl Driver {
             .swap
             .step(self.clock.now_ms(), HotSwapInput::Lost { epoch })
         {
+            if reason == KillReason::Exited {
+                let active = self.generation.as_ref();
+                read_the_last_words(active.and_then(|active| active.reader.as_ref()));
+            }
             return self.promote(handover, Some(reason));
         }
         self.teardown(handover.other, false);

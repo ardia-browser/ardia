@@ -10,9 +10,11 @@ use crate::record::{
     self, FRAMES, Hang, INPUT_STATS, INPUTS, LATENCY_BAND_NAMES, LONGEST_STALL_US, SLOTS, SPANS,
     STALL_NAMES, STALLS, now_ns,
 };
+use crate::spans::MainWork;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Totals {
+    pub main_work: Vec<MainWork>,
     pub spans: Vec<Snapshot>,
     pub frames: Vec<Vec<Snapshot>>,
     pub frame_counts: Vec<[u64; 3]>,
@@ -42,7 +44,8 @@ impl InputTotals {
 pub fn totals() -> Totals {
     Totals {
         fps: record::fps_totals(),
-        spans: SPANS.iter().map(|h| h.snapshot()).collect(),
+        main_work: SPANS.iter().map(|s| s.main_work()).collect(),
+        spans: SPANS.iter().map(|s| s.snapshot()).collect(),
         frames: FRAMES
             .iter()
             .map(|slot| slot.iter().map(|h| h.snapshot()).collect())
@@ -93,7 +96,14 @@ pub fn snapshot_json(mode: &str, started: Option<Instant>) -> Value {
     let now = totals();
     let mut spans = Map::new();
     for span in Span::ALL {
-        spans.insert(span.name().into(), stats_json(&now.spans[*span as usize]));
+        let index = *span as usize;
+        let (all, main) = (&now.spans[index], &now.main_work[index]);
+        let mut entry = stats_json(all);
+        entry["thread"] = span.thread_label(all.count, main.count).into();
+        entry["main_count"] = main.count.into();
+        entry["main_max_ms"] = ms(main.max_us).into();
+        entry["main_total_ms"] = ms(main.sum_us).into();
+        spans.insert(span.name().into(), entry);
     }
     let mut frames = Map::new();
     for slot in FrameSlot::ALL {
@@ -257,7 +267,16 @@ pub fn summary_text(previous: Option<&Totals>, now: &Totals, slowest: usize) -> 
     if !spans.is_empty() {
         out.push_str("\n  slowest spans (by p99):");
         for (span, snapshot) in spans.iter().take(slowest) {
-            let _ = write!(out, "\n    {:<28} {}", span.name(), line(snapshot));
+            let index = *span as usize;
+            let before = previous.map_or(0, |p| p.main_work[index].count);
+            let on_main = now.main_work[index].count.saturating_sub(before);
+            let _ = write!(
+                out,
+                "\n    {:<28} {:<10} {}",
+                span.name(),
+                span.thread_label(snapshot.count, on_main),
+                line(snapshot)
+            );
         }
     }
     let stalls: u64 = now

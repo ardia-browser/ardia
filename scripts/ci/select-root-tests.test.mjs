@@ -517,10 +517,11 @@ test("--run adds the root tests that name a changed path and only those", (t) =>
   write("spec/engine/desktop-tab-ops.json", "{}");
   write("spec/engine/unread.json", "{}");
   write("spec/engine/indirect.json", "{}");
+  write("spec/feature-matrix.json", "{}");
   const pass = 'import { test } from "node:test"; test("ok", () => {});';
   write("engine/scripts/indirect.test.mjs", `import "./helper.mjs";\n${pass}`);
   write("engine/scripts/helper.mjs", 'export { value } from "./nested.mjs";');
-  write("engine/scripts/nested.mjs", 'import "./helper.mjs"; import data from "../../spec/engine/indirect.json" with { type: "json" }; export const value = data;');
+  write("engine/scripts/nested.mjs", 'import "./helper.mjs"; import data from "../../spec/engine/indirect.json" with { type: "json" }; export const value = data; export const matrix = "../../spec/feature-matrix.json";');
   write("engine/scripts/op-coverage.test.mjs", `const spec = "spec/engine/desktop-tab-ops.json";\n${pass}`);
   write("scripts/dev/agent/other.test.mjs", `const spec = "spec/engine/other.json";\n${pass}`);
   git("add", ".");
@@ -550,6 +551,10 @@ test("--run adds the root tests that name a changed path and only those", (t) =>
     ran: ["engine/scripts/op-coverage.test.mjs"],
   });
   assert.deepEqual(run("spec/engine/indirect.json"), {
+    plan: "Planned root tests: full=false files=1 shards=[1]\n",
+    ran: ["engine/scripts/indirect.test.mjs"],
+  });
+  assert.deepEqual(run("spec/feature-matrix.json"), {
     plan: "Planned root tests: full=false files=1 shards=[1]\n",
     ran: ["engine/scripts/indirect.test.mjs"],
   });

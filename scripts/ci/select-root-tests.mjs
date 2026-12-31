@@ -551,11 +551,12 @@ function namedPathsOnDisk(testFile) {
   } catch {
     return new Set();
   }
-  const named = namedPaths(testFile, source);
+  const named = new Set();
   const modules = new Set([testFile]);
   for (const file of modules) {
     const text = file === testFile ? source : textOnDisk(file);
     if (!text) continue;
+    for (const path of namedPaths(file, text)) named.add(path);
     for (const [, specifier] of text.matchAll(/\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)["'](\.\.?\/[^"'\n]+)["']/g)) {
       const path = posix.join(posix.dirname(file), specifier);
       if (path.startsWith("../")) continue;

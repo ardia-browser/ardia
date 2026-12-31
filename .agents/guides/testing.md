@@ -58,8 +58,17 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `FILLS_A_RUNNER`, which spreads those over the shards. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
   shard 1 allowance uses fixed weights, and `SHARD_WORKERS` counts eight workers per runner, independent of local CPU availability.
-- **Scoped root tests**: without `FULL_CI=true`, `select-root-tests.mjs --plan` and `--run` pick the root tests a pull request's
-  files can fail. CI sets it, so this scope only applies when you run the selector yourself. It adds
+- **Scoped root tests**: `select-root-tests.mjs --plan` and `--run` select the full suite unless they are told about a pull request's
+  changes, and CI always runs the full suite. To run only the tests your commits can fail, give the selector a base commit:
+
+  ```sh
+  event=$(mktemp) && echo '{}' > "$event"
+  EVENT_NAME=pull_request GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$event" \
+    BASE_SHA=$(git merge-base origin/main HEAD) node scripts/ci/select-root-tests.mjs --run
+  ```
+
+  `--plan` instead of `--run` only prints how many files it selects. Uncommitted changes don't count, and some files, such as
+  `package.json` and anything in `scripts/ci/`, still select everything. The scope includes
   every root test whose source names a changed file or one of its folders (`namedPaths`), and every file
   `invariants.test.mjs` scans (its pub item corpus and AppKit sources) selects that test.
   A test that lists files another way, such as with `git ls-files "scripts/*.mjs"`, needs a rule in `SCANNED_PATHS`, or in
@@ -74,8 +83,9 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `rust-tests` runs the packed tests and harnesses on eight shards, and `rust-verify` fails unless each listed test passed
   on exactly one. Don't take the crates from `plan.py`: its Linux list leaves out `mobile`, `mobile-store` and
   `uniffi-bindgen`. `rust-lint` runs formatting, Clippy and `core-smoke.sh` beside `rust-build` on pull requests and on pushes to
-  `main`, so the shards never wait for lint (#20092). On `main` each of the two saves its own Cargo cache, and `rust-lint` falls back to
-  `rust-build`'s.
+  `main`, so the shards never wait for lint (#20092). All four jobs run only when the planner's `rust` output is true, drafts
+  included: a change to `README.md` alone starts none of them. On `main` `rust-build` and `rust-lint` each save
+  their own Cargo cache, and `rust-lint` falls back to `rust-build`'s.
 - **`cli` in `ci.yml`** splits `.github/actions/cli` by its `suite` input (#20092). macOS runs `unit`, `live` and `parity` in three jobs, Linux
   x64 runs `unit` and `live` in two, and Linux arm64 runs `all` in one. `unit` covers packaging, the manifest, type checks
   and the tests outside `tests/m3` and `tests/shipping`; `live` covers those two folders, plus the replay on macOS and the
@@ -86,6 +96,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   launch smoke test on x64. A release skips `fixtures`.
 - **Windows lane** (`_os-windows.yml`): `check` runs the x64 Clippy, the native tests, the Authenticode and update verifier tests and the
   engine input test beside `build (x64)`, both on `blacksmith-16vcpu-windows-2025` (#20091). It exists only in CI. `test` waits for `build` alone and smoke tests the app.
+  On a pull request from a fork it skips the smoke test and still passes, so its green check doesn't show that the app starts.
   `scripts/ci/windows-workflow-overlap.test.mjs` fails when a check moves back into `build`.
 - **A rule `main` already fails**: when a rule in `scripts/ci/main-already-fails.json` fails on a pull request, `--run` runs
   it on the `main` it is merged into, too. The same findings there, in files the pull request doesn't touch, don't fail it
@@ -126,7 +137,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   apt-get update`.
   `maintenance.yml` `expiry` runs the conventions check's expiry part every Monday and lists skips past their date, as warnings, in the run's
   summary.
-- `node scripts/ci/select-root-tests.mjs` stops a root test file after six minutes (`ROOT_TEST_FILE_TIMEOUT_MS` changes that) and names the test and the processes that were still running (#19050). `node --test` prints nothing about a file that hangs, and `--test-timeout` can't stop a test that waits in `spawnSync`.
+- `node scripts/ci/select-root-tests.mjs --run` (or `--files …`) stops a root test file after six minutes (`ROOT_TEST_FILE_TIMEOUT_MS` changes that) and names the test and the processes that were still running (#19050). `node --test` prints nothing about a file that hangs, and `--test-timeout` can't stop a test that waits in `spawnSync`.
 - **`process.exit()` can freeze Node 24 for good** (nodejs/node#66171, not in a Node 24 release up to 24.24.0): it waits for V8's compile threads while one of them waits for the main thread. A script that CI or a release waits for sets `process.exitCode` and lets Node end by itself; `apps/ios/scripts/asc.mjs` throws `Ended` for that (#19050).
 - **A Python loop that a signal ends can't wait in `time.sleep`** (#20073): a signal that lands just before the sleep starts
   doesn't interrupt it, so the handler runs only when the whole sleep is over. Wait with `select` on the pipe given to
@@ -382,23 +393,30 @@ toolchain, `scripts/check.sh --touched fmt lint clippy test` runs them for your 
 The Rust jobs cover the whole workspace, not only the changed crates; Clippy leaves out the vendored `gpui*` crates. `scripts/ci/plan.mjs` decides which lanes start.
 
 **What a ready pull request runs.** Once it is ready for review, a change to shared desktop code starts the `macos`, `linux` and
-`windows` lanes beside the Rust jobs, and one under a single system's folders starts only that system's lane. A draft skips all three unless it
-has `land` or `full-ci`.
+`windows` lanes beside the Rust jobs. That includes every file in `crates/` except `mobile`, `mobile-ux`, `uniffi-bindgen` and `import-ffi`, even one for a
+single system such as `crates/platform/src/windows/mod.rs`. Only these paths start one system's lane alone:
+
+| Lane | Paths |
+| --- | --- |
+| `macos` | `packaging/macos/`, `engine/prebuilt/macos-*`, `_os-macos.yml`, `scripts/dev/`, `scripts/perf/`, `scripts/native-popover.test.mjs`, `tools/checks/invariants*`, `tools/checks/ux-invariants*` |
+| `linux` | `packaging/linux/`, `packaging/nix/`, `engine/linux/`, `engine/prebuilt/linux-*`, `_os-linux.yml` |
+| `windows` | `packaging/windows/`, `engine/windows/`, `engine/prebuilt/windows-*`, `_os-windows.yml` |
+
+A draft skips all three lanes unless it has `land` or `full-ci`.
 
 **Files another system compiles only for its tests.** A module or item behind `#[cfg(any(windows, test))]`, or reached through a
 `#[path]` from one, also builds on the Mac, but only in the test build, where a function can lose its last caller while Linux
-still uses it (#17221). `plan.py` follows those gates and runs Mac and Windows lint for the edited file's own crate on each
-system that compiles it. Mac lint covers only `MACOS_CLIPPY_CRATES`. Every edit under `app`'s `updater` and
-`updater_progress` is linted on each system that compiles it. A file compiled only for tests everywhere counts too; an inline
-`#[cfg(test)]` module in a shared file doesn't, and is linted on Linux only. Name a folder `windows`, `linux` or `macos` only
+still uses it (#17221). `rust-lint`, `windows / check` and `macos / build (arm64)` each run Clippy on the whole workspace with
+`--all-targets`, so every system lints the files it compiles, test builds included. CI no longer uses `plan.py` to narrow lint to
+the changed crates: only `windows / check` calls it, with `--full`. Name a folder `windows`, `linux` or `macos` only
 when no other system builds it: `plan.test.py` fails otherwise. `BROWSER_WINDOW_SOURCES` exempts only paths named after
 Windows. For a shared path named after Linux or macOS, change its rule in `platform_path` as well.
 
 **Tests that depend on the Mac's file system.** A Mac ignores upper and lower case in file names and reaches its temporary
-folder through a link, so a test can pass on Linux and fail there. A ready pull request that touches a crate in
+folder through a link, so a test can pass on Linux and fail there. The `macos` lane runs the native Mac tests after Clippy. In the crates of
 `MACOS_FILESYSTEM_CRATES` (`scripts/ci/plan.py`: `app`, `fs`, `import-readers`, `profile`,
-`sync`, `ui`) runs the native Mac tests, without Mac lint unless something else asks for it. Those include each
-test in these crates whose own body makes a call in `FILESYSTEM_CALL` (`scripts/ci/test-runner.py`: links, `canonicalize`,
+`sync`, `ui`) that includes each
+test whose own body makes a call in `FILESYSTEM_CALL` (`scripts/ci/test-runner.py`: links, `canonicalize`,
 folder identity). Add a new helper's name there if a test reaches the file system through it. The list holds only crates
 whose test binaries the Mac builds anyway. The link tests in `state` and `shell` would each need another binary,
 so they run on Linux only.
@@ -437,8 +455,7 @@ macOS lists the compiled test binaries directly. Linux shards list the archived 
 All three run exact-name libtest chunks. macOS groups up to 24 tests per process, Linux and Windows up to four.
 On macOS, keep tests that change process-wide state in `MACOS_ISOLATED_TESTS`. These and
 `race_lab::` tests each get a fresh process. The `secret_service` and `bundle_script::` tests share
-one serial lane across build batches. Focused macOS reports keep every test in each selected target
-in the inventory so the coverage job catches any portable test missing from Linux.
+one serial lane across build batches. CI runs macOS with `--focused-only`, so its report lists only the tests selected for the Mac.
 The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests. A sweep that runs for a minute holds one core while every other test finishes
 around it. Split such a sweep into one test per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
@@ -473,10 +490,9 @@ Job Object before creating children. Only Python owns its handle, so exiting als
 The Windows step has its own 26-minute timeout covering shell setup and interpreter stalls.
 nextest runs report slow tests by name and stop a test after five 60-second periods.
 `test-runner.test.py` checks that each GPUI test step keeps its deadline at least 5 minutes under the job limit.
-The planner compares the Windows and Linux crate sets for each run. In `focused` mode, Linux covers
-all portable crates and Windows runs native tests, including `gpui_windows`. In `mixed` mode, Windows
-also runs the full suite for the portable crates outside that run's Linux scope (`--portable-crates`).
-In `all` mode, Windows covers every selected crate. In `none` mode the Windows runners skip the run.
+`windows / check` always runs in `focused` mode with every Windows crate (`plan.py --full`): Linux covers all portable crates, and
+Windows runs its native tests, including `gpui_windows`. `test-runner.py` still takes `mixed`, which adds the full suite of the
+crates in `--portable-crates`, and `all`, which runs every test of the selected crates.
 The same split applies to doctests. Keep Cargo's package and feature flags identical to the library test
 build, including packages added for cache compatibility. Narrowing the package list can change dependency
 features and force a second build. When only some packages need doctests, `rustdoc.rs` forwards
@@ -529,8 +545,8 @@ in separate lanes alongside libtest and one sequential lane for the remaining fo
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.
 Harness logs are buffered by lane, so their print order does not show when processes started.
 macOS Clippy runs before the native tests in `macos / build (arm64)`. Add a harness to a parallel lane only when it uses
-its own scratch dir and port and never takes key focus. The GPUI crates
-job checks the inventories against the passing reports. Tests already marked ignored are counted
+its own scratch dir and port and never takes key focus. `rust-verify` and
+`windows / check` check their inventories against the passing reports. Tests already marked ignored are counted
 separately.
 
 `scripts/build/windows/installer-check.ps1` has shards `1` to `7`; without `-Shard` it runs everything. A release's `_os-windows.yml` `test` runs them in four jobs per CPU.

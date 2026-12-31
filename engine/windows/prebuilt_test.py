@@ -7,8 +7,8 @@ CARRIED_BEFORE: the commit its built key's engine-<built key:12> tag names must 
 key with the test paths of the commit that added the row (this checkout's for a row not committed yet), so a later
 test path leaves earlier rows valid. The pin's source must also be the source pinned where HEAD meets the base branch
 (origin/$GITHUB_BASE_REF, origin/main by default), in each of HEAD's parents and, on a push, at the last green CI
-commit, or a commit after them, so a pull request that moves the Windows pin back fails, and a push that does is
-reported once its run completes. A pin whose key is HEAD's own
+commit (the commit the push replaced if that isn't known), or a commit after them, so a pull request that moves the
+Windows pin back fails, and a push that does is reported once its run completes. A pin whose key is HEAD's own
 Windows key is exempt: it is the engine of this tree's inputs, the rule commit-tables.sh pins by. Needs
 the source commits, tags and the base branch's history in this checkout (CI checks out with fetch-depth: 0).
 
@@ -162,6 +162,16 @@ def carried_row_problems(table, platform, text, before_text, current_test_paths=
             problems.append(f'{where}: {source[:12]}, which {tag} was built from, keys to {rekeyed[:12]} with {rules}, '
                             'so the row would serve an engine built from other sources')
     return problems
+
+
+def pushed_from():
+    if os.environ.get('GITHUB_EVENT_NAME') != 'push':
+        return None
+    if os.environ.get('BASE_SHA'):
+        return os.environ['BASE_SHA']
+    with open(os.environ['GITHUB_EVENT_PATH']) as f:
+        before = json.load(f).get('before') or ''
+    return before if before.strip('0') else None
 
 
 def rollback_problem(repo, source, base, before=None, keys_this_tree=lambda: False):
@@ -360,7 +370,7 @@ class PrebuiltKeyTest(unittest.TestCase):
                          'the engine\'s source commit with this checkout\'s test paths')
 
     def test_the_source_is_the_base_branchs_pinned_source_or_a_commit_after_it(self):
-        problem = rollback_problem(build.REPO, self.pin['source'], BASE, os.environ.get('BASE_SHA'),
+        problem = rollback_problem(build.REPO, self.pin['source'], BASE, pushed_from(),
                                    lambda: engine_key('win', 'HEAD') == self.pin['key'])
         self.assertIsNone(problem)
 
@@ -446,6 +456,20 @@ class RollbackTest(unittest.TestCase):
         self.branch('work', pushed)
         problem = rollback_problem(self.repo, self.older, 'main', before=repinned)
         self.assertIn(f'the source pinned at {repinned[:12]}', problem)
+
+    def test_a_push_is_compared_with_the_last_green_commit_or_else_the_commit_it_replaced(self):
+        event = os.path.join(self.repo, 'event.json')
+        for name, green, before, expected in (
+            ('push', self.root, self.later, self.root),
+            ('push', '', self.later, self.later),
+            ('push', '', '0' * 40, None),
+            ('pull_request', '', self.later, None),
+        ):
+            with self.subTest(name=name, green=green, before=before):
+                with open(event, 'w') as f:
+                    json.dump({'before': before}, f)
+                with mock.patch.dict(os.environ, GITHUB_EVENT_NAME=name, GITHUB_EVENT_PATH=event, BASE_SHA=green):
+                    self.assertEqual(pushed_from(), expected)
 
     def test_an_older_source_whose_key_is_this_trees_windows_key_passes(self):
         self.assertIsNone(rollback_problem(self.repo, self.root, 'main', keys_this_tree=lambda: True))

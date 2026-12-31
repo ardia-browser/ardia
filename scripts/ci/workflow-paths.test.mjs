@@ -207,8 +207,7 @@ test("only pushes give the planner a token and all push selectors share its base
   for (const id of ["mac-keyboard", "mac-scripts"]) assert.equal(step(id).env.BASE_SHA, gate.outputs.base_sha);
   assert.equal(checks.steps.find((step) => step.uses === "./.github/actions/checks").env.BASE_SHA, "${{ needs.gate.outputs.base_sha }}");
   const pins = readFileSync(path("engine/windows/prebuilt_test.py"), "utf8");
-  assert.match(pins, /rollback_problem\(build.REPO, .*os.environ.get\('BASE_SHA'\)/);
-  assert.doesNotMatch(pins, /GITHUB_EVENT_PATH/);
+  assert.match(pins, /rollback_problem\(build.REPO, .*pushed_from\(\)/);
   assert.equal(macos.with.base_sha, "${{ needs.gate.outputs.base_sha }}");
   const { steps } = workflows["_os-macos"].jobs.scripts;
   assert.equal(steps.find((step) => step.run?.includes("--run-mac")).env.BASE_SHA, "${{ inputs.base_sha }}");

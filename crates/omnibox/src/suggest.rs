@@ -833,6 +833,7 @@ fn suggest(
                     });
                     if completable
                         && cut.is_none()
+                        && c.origin.is_some()
                         && segment
                             .folder
                             .is_none_or(|r| ranked.page_key() < r.page_key())

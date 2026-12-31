@@ -236,7 +236,7 @@ class LinuxAppHostTests(unittest.TestCase):
                 env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'},
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            clicks = json.loads((ROOT / 'tests/fixtures/peek-clicks.json').read_text())
+            clicks = json.loads((REPO / 'crates/app/tests/fixtures/peek-clicks.json').read_text())
             self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], clicks)
 
     def test_a_tab_a_page_opens_is_offered_with_the_click_behind_it(self):

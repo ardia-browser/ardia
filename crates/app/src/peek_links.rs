@@ -745,10 +745,8 @@ mod tests {
         let engine_window = live.app.engine_window(&live.window).expect("engine window");
         let before = live.app.store().snapshot();
         let sidebar = &before.window(window).unwrap().tab_ids;
-        let clicks: [Value; 2] = serde_json::from_str(include_str!(
-            "../../../engine/linux/tests/fixtures/peek-clicks.json"
-        ))
-        .unwrap();
+        let clicks: [Value; 2] =
+            serde_json::from_str(include_str!("../tests/fixtures/peek-clicks.json")).unwrap();
         for data in clicks {
             live.engine_sends(&live.tab, data.clone());
             let state = live.app.store().snapshot();

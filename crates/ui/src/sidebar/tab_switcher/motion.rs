@@ -186,6 +186,7 @@ impl MotionTrack {
         } else {
             if in_run {
                 self.focus.snap(target_focus);
+                self.scroll.snap(target_scroll);
             }
             if track_scroll {
                 self.scroll.target = target_scroll;
@@ -441,6 +442,21 @@ mod tests {
             pick(&mut track, now, millis, index);
             assert_eq!(track.focus.value, index as f64);
         }
+    }
+
+    #[test]
+    fn a_run_of_steps_keeps_the_list_scrolled_to_the_pick() {
+        let now = motion_clock::now();
+        let mut track = MotionTrack::start(now, 0, false);
+        let step = |track: &mut MotionTrack, millis, index: usize| {
+            let at = now + Duration::from_millis(millis);
+            track.tick(at, index, index as f32, index as f32 * 40.0, true, false);
+        };
+        step(&mut track, 0, 0);
+        step(&mut track, 16, 1);
+        assert!(track.scroll.value < 40.0);
+        step(&mut track, 48, 2);
+        assert_eq!(track.scroll.value, 80.0);
     }
 
     #[test]

@@ -89,7 +89,7 @@ struct ScreenMac {
   void UpdateDisplays() {
 ${update}  }
 ${lookup}};
-enum Event { kNewObjects, kOtherMonitor, kNotice, kChangeAndNotice, kAskFirst, kAskSecond, kAskUnlisted, kAskNone, kEvents };
+enum Event { kNewObjects, kOtherMonitor, kReusedNumber, kNotice, kChangeAndNotice, kAskFirst, kAskSecond, kAskUnlisted, kAskNone, kEvents };
 struct World {
   std::deque<FakeScreen> objects;
   ScreenMac mac;
@@ -101,7 +101,7 @@ struct World {
   int monitors = 3, wrong = 0, rebuilt = 0, kept_for_none = 0;
   World() { Notice(); }
   NSScreen* Make(int monitor, int area) { return &objects.emplace_back(FakeScreen{monitor, area, false}); }
-  void Replace(NSScreen*& screen, int monitor) { screen->released = true; screen = Make(monitor, screen->area); }
+  void Replace(NSScreen*& screen, int monitor, int area) { screen->released = true; screen = Make(monitor, area); }
   void Notice() {
     connected = {first, second};
     listed = {first->monitor, second->monitor};
@@ -122,8 +122,9 @@ struct World {
   }
   void Do(int event) {
     switch (event) {
-      case kNewObjects: Replace(first, first->monitor); Replace(second, second->monitor); Replace(unlisted, unlisted->monitor); break;
-      case kOtherMonitor: Replace(second, ++monitors); break;
+      case kNewObjects: Replace(first, first->monitor, first->area); Replace(second, second->monitor, second->area); Replace(unlisted, unlisted->monitor, unlisted->area); break;
+      case kOtherMonitor: Replace(second, ++monitors, second->area); break;
+      case kReusedNumber: Replace(unlisted, unlisted->monitor, unlisted->area + 1); break;
       case kNotice: Notice(); break;
       case kChangeAndNotice: first->area++; second->area++; unlisted->area++; Notice(); break;
       case kAskFirst: Ask(first); break;
@@ -169,7 +170,7 @@ test("a screen macOS swapped in before its notice is built once, and is never an
   assert.equal(builds, 1, `100 questions about one new screen object built its display ${builds} times`);
   assert.deepEqual(
     [orders, wrong, rebuilt, keptForNone],
-    [8 ** 6, 0, 0, 0],
+    [9 ** 6, 0, 0, 0],
     "orders of six events, answers for another monitor or with old values, screens built twice between notices, entries kept for no screen",
   );
 });

@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import http from "node:http";
 import { constants } from "node:os";
 import { dataTarget, installedDataDir, missingControl, targetControlFile, NOT_REACHABLE } from "../control.ts";
+import { privateWindows } from "../windows.ts";
 import { isWindowsPipe } from "../windows-pipe.ts";
 import { parse, parseText } from "../json.ts";
 import { codeOf, errnoOf, LINUX, uid, WINDOWS } from "../paths.ts";
@@ -258,6 +259,7 @@ export function readControlFile(file: string, signal: (pid: number, sig: 0) => u
     if (!info.isFile()) throw new EndpointError(`${NOT_REACHABLE} (${label} isn't a regular file)`);
     if (!WINDOWS && info.uid !== process.getuid?.()) throw new EndpointError(`${NOT_REACHABLE} (${label} belongs to another user)`);
     if (!WINDOWS && (info.mode & 0o7777) !== 0o600) throw new EndpointError(`${NOT_REACHABLE} (${label} must be mode 0600)`);
+    if (WINDOWS && !privateWindows(fd, true)) throw new EndpointError(`${NOT_REACHABLE} (${label} belongs to another user or others can open it)`);
     raw = readFdUpTo(fd, MAX_CONTROL_FILE);
     if (WINDOWS && raw.length > MAX_CONTROL_FILE) throw new EndpointError(NOT_REACHABLE);
   } finally {

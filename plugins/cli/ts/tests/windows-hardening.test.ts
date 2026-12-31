@@ -346,15 +346,16 @@ windows("an elevated program whose files would belong to Administrators still ow
     }
     const root = ${JSON.stringify(root)};
     writeFileSync(root + "\\\\ordinary", "");
-    const ordinary = privateWindows(openPath(root + "\\\\ordinary", constants.O_RDONLY));
+    const plain = openPath(root + "\\\\ordinary", constants.O_RDONLY);
+    const ordinary = [privateWindows(plain), privateWindows(plain, true)].join();
     const dir = browseDir(root);
     const file = openPrivateFile("state", dir, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR);
     console.log(ordinary, privateWindows(dir), privateWindows(file));
   `;
   const ran = spawnSync(BUN, ["-e", program], { encoding: "utf8", windowsHide: true, timeout: 20_000 });
   expect(ran.stderr).toBe("");
-  expect(["false true true", "not elevated"]).toContain(ran.stdout.trim());
-  if (process.env["GITHUB_ACTIONS"]) expect(ran.stdout.trim()).toBe("false true true");
+  expect(["false,true true true", "not elevated"]).toContain(ran.stdout.trim());
+  if (process.env["GITHUB_ACTIONS"]) expect(ran.stdout.trim()).toBe("false,true true true");
 }, 30_000);
 
 describe("commands started on Windows", () => {

@@ -20,6 +20,7 @@ import { abspath, baseName } from "../src/paths.ts";
 import { checkInputs, packagedExecutable, which } from "../src/scripts/build.ts";
 import { anchorOf } from "../src/skill-commit.ts";
 import { controlFilePath, windowsDataDir } from "../src/socket-folder.ts";
+import { readConsent } from "../src/telemetry.ts";
 import { windowsProcess, windowsSid } from "../src/windows.ts";
 import { canonicalWindowsRoot, controlPipeName, controlPipePaths, PipeSocket, WindowsPipeServer } from "../src/windows-pipe.ts";
 
@@ -136,7 +137,24 @@ windows("control files use Windows permissions and still require a regular file 
     writeFileSync(file, JSON.stringify(controlRecord), { mode: 0o644 });
     expect(readControlFile(file).pid).toBe(BigInt(process.pid));
     expect(() => readControlFile(root)).toThrow("isn't a regular file");
+    const shared = join(root, "shared.json");
+    writeFileSync(shared, JSON.stringify(controlRecord));
+    share(shared);
+    expect(() => readControlFile(shared)).toThrow("others can open it");
     expect(() => readControlFile(file, () => { throw Object.assign(new Error(), { code: "ESRCH" }); })).toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+windows("a telemetry consent others can open counts as none", () => {
+  const root = mkdtempSync(join(tmpdir(), "ardia-windows-consent-"));
+  const file = join(root, "telemetry.json");
+  try {
+    writeFileSync(file, JSON.stringify({ sharing: true }));
+    expect(readConsent(root)?.get("sharing")).toBe(true);
+    share(file);
+    expect(readConsent(root)).toBeUndefined();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

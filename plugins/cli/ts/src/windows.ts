@@ -79,6 +79,7 @@ const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
 const PROCESS_TERMINATE = 0x0001;
 const PROCESS_SET_QUOTA = 0x0100;
 const EXECUTE_ONLY_ONCE = 8;
+const ADMINISTRATORS = "S-1-5-32-544";
 const UNIX_EPOCH = 116444736000000000n;
 
 export function canonicalDestination(folder: string, real: (path: string) => string = fs.realpathSync.native): string {
@@ -343,7 +344,7 @@ export function mkdirPrivateWindows(path: string): void {
   });
 }
 
-export function privateWindows(fd: number): boolean {
+export function privateWindows(fd: number, administratorsMayOwn = false): boolean {
   const file = windowsPathAt(fd);
   const api = win32Api();
   const advapi = security ??= loadSecurity();
@@ -359,7 +360,9 @@ export function privateWindows(fd: number): boolean {
     if (advapi.GetSecurityInfo(handle, 1, 5, ptr(owner), null, ptr(acl), null, ptr(descriptor)) !== 0) return false;
     const user = windowsSid();
     const dacl = acl.readBigUInt64LE();
-    if (!dacl || !owner.readBigUInt64LE() || sidString(owner.readBigUInt64LE()) !== user) return false;
+    if (!dacl || !owner.readBigUInt64LE()) return false;
+    const holder = sidString(owner.readBigUInt64LE());
+    if (holder !== user && !(administratorsMayOwn && holder === ADMINISTRATORS)) return false;
     const count = new DataView(toArrayBuffer(Number(dacl) as Pointer, 0, 8)).getUint16(4, true);
     const ace = Buffer.alloc(8);
     for (let i = 0; i < count; i++) {
@@ -371,7 +374,7 @@ export function privateWindows(fd: number): boolean {
       if (type === 1 || inheritOnly) continue;
       if (type !== 0) return false;
       const trustee = sidString(address + 8n);
-      if (trustee !== user && trustee !== "S-1-5-18" && trustee !== "S-1-5-32-544") return false;
+      if (trustee !== user && trustee !== "S-1-5-18" && trustee !== ADMINISTRATORS) return false;
     }
     return true;
   } finally {

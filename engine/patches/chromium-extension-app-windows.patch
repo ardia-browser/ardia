@@ -95,14 +95,34 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc b/chrome
  #include "chrome/browser/extensions/browser_extension_window_controller.h"
  #include "chrome/browser/extensions/chrome_extension_function_details.h"
  #include "chrome/browser/extensions/extension_tab_util.h"
-@@ -135,6 +139,15 @@
+@@ -125,16 +129,32 @@
+ 
+   WindowController* window_controller =
+       ChromeExtensionFunctionDetails(this).GetCurrentWindowController();
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++  const bool no_web_tab = ardia_app_windows::CurrentWindowHasNoWebTab(this);
++#else
++  constexpr bool no_web_tab = false;
++#endif
+-  if (!window_controller) {
++  if (!window_controller && !no_web_tab) {
+     return RespondNow(Error(ExtensionTabUtil::kNoCurrentWindowError));
+   }
+   BrowserWindowInterface* current_browser =
+-      window_controller->GetBrowserWindowInterface();
+-  if (!current_browser) {
++      window_controller ? window_controller->GetBrowserWindowInterface()
++                        : nullptr;
++  if (!current_browser && !no_web_tab) {
+     return RespondNow(
          Error(ExtensionTabUtil::kTabStripDoesNotSupportTabGroupsError));
    }
-
+ 
 +  int window_id = params->query_info.window_id.value_or(
 +      extension_misc::kUnknownWindowId);
 +  if (window_id == extension_misc::kCurrentWindowId) {
-+    window_id = ExtensionTabUtil::GetWindowId(current_browser);
++    window_id = current_browser ? ExtensionTabUtil::GetWindowId(current_browser)
++                                : extension_misc::kUnknownWindowId;
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
 +    window_id = ardia_app_windows::CurrentWindowId(this).value_or(window_id);
 +#endif
@@ -111,7 +131,7 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc b/chrome
    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
        [&](BrowserWindowInterface* browser_window_interface) {
          if (!profile->IsSameOrParent(browser_window_interface->GetProfile())) {
-@@ -150,19 +163,6 @@
+@@ -150,19 +170,6 @@
                   ->IsVisibleToTabsAPIForExtension(
                       extension(), /*allow_dev_tools_windows=*/false)) {
            return true;
@@ -131,7 +151,7 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc b/chrome
          }
 
          if (!ExtensionTabUtil::SupportsTabGroups(browser_window_interface)) {
-@@ -206,9 +206,12 @@
+@@ -206,9 +213,12 @@
              continue;
            }
 
@@ -600,7 +620,7 @@ index aabe403..a9672ce 100644
  bool TabsMoveFunction::MoveTab(int tab_id,
                                 int* new_index,
                                 base::ListValue& tab_values,
-@@ -2188,6 +2458,20 @@ ExtensionFunction::ResponseAction TabsGroupFunction::Run() {
+@@ -2188,6 +2458,25 @@ ExtensionFunction::ResponseAction TabsGroupFunction::Run() {
          params->options.create_properties->window_id) {
        window_id = *params->options.create_properties->window_id;
      }
@@ -614,14 +634,19 @@ index aabe403..a9672ce 100644
 +      const int first = ids.as_integers && !ids.as_integers->empty()
 +                            ? ids.as_integers->front()
 +                            : ids.as_integer.value_or(-1);
-+      window_id = ardia_app_windows::SeenWindowOfTab(this, first)
-+                      .value_or(window_id);
++      const std::optional<int> holder =
++          ardia_app_windows::SeenWindowOfTab(this, first);
++      if (!holder) {
++        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
++            kTabNotFoundError, base::NumberToString(first))));
++      }
++      window_id = *holder;
 +    }
 +#endif
      target_window = ExtensionTabUtil::GetControllerFromWindowID(
          ChromeExtensionFunctionDetails(this), window_id, &error);
      if (!target_window) {
-@@ -2645,6 +2929,12 @@ bool TabsCaptureVisibleTabFunction::ClientAllowsTransparency() {
+@@ -2645,6 +2934,12 @@ bool TabsCaptureVisibleTabFunction::ClientAllowsTransparency() {
  content::WebContents* TabsCaptureVisibleTabFunction::GetWebContentsForID(
      int window_id,
      std::string* error) {

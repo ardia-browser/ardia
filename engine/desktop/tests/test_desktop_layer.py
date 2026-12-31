@@ -4031,6 +4031,13 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertLess(details.index('CurrentWindowHasNoWebTab(function_)) {\n+    return nullptr;'),
                         details.index('ardia_app_windows::CurrentAnchor(function_)'))
 
+    def test_a_group_query_still_answers_while_the_current_window_has_no_web_tab(self):
+        start = self.patch.index('+++ b/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc')
+        query = self.patch[start:self.patch.index('\ndiff --git ', start)]
+        self.assertIn('no_web_tab = ardia_app_windows::CurrentWindowHasNoWebTab(this);', query)
+        self.assertIn('+  if (!window_controller && !no_web_tab) {', query)
+        self.assertIn('+  if (!current_browser && !no_web_tab) {', query)
+
     def test_a_move_treats_what_the_extension_cannot_see_as_missing(self):
         move = patch_function(self.patch, 'TabsMoveFunction::MoveArdiaTabs(')
         self.assertIn('ardia_app_windows::SeenWindowOfTab(this, tab_id)', move)

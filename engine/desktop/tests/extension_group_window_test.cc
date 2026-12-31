@@ -207,6 +207,11 @@ int main() {
   query.current = 30;
   assert(query.Run(-2, 98) == std::vector<int>({30}));
   assert(query.Run(10, 98) == std::vector<int>({10}));
+  assert(query.Run(std::nullopt, 0) == std::vector<int>({30, 10}));
+  assert(query.Run(10, 0) == std::vector<int>({10}));
+  query.current = 77;
+  assert(query.Run(-2, 0).empty());
+  query.current = 30;
   member.window = 20;
   assert(GetWindowIdOfGroup(2) == 20);
   hosted.tabs = {&other};

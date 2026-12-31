@@ -545,11 +545,30 @@ export function testSource(testFile) {
 }
 
 function namedPathsOnDisk(testFile) {
+  let source;
   try {
-    return namedPaths(testFile, testSource(testFile));
+    source = testSource(testFile);
   } catch {
     return new Set();
   }
+  const named = namedPaths(testFile, source);
+  const modules = new Set([testFile]);
+  for (const file of modules) {
+    const text = file === testFile ? source : textOnDisk(file);
+    if (!text) continue;
+    for (const [, specifier] of text.matchAll(/\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)["'](\.\.?\/[^"'\n]+)["']/g)) {
+      const path = posix.join(posix.dirname(file), specifier);
+      if (path.startsWith("../")) continue;
+      named.add(path);
+      if (!/\.[cm]?[jt]sx?$/.test(path) || modules.has(path)) continue;
+      try {
+        if (realpathSync.native(path) === join(process.cwd(), path) && fs.statSync(path).isFile()) modules.add(path);
+      } catch {
+        continue;
+      }
+    }
+  }
+  return named;
 }
 
 function readChangedFiles() {

@@ -73,7 +73,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 
   `--plan` instead of `--run` only prints how many files it selects. Uncommitted changes don't count, and some files, such as
   `package.json` and anything in `scripts/ci/`, still select everything. The scope includes
-  every root test whose source names a changed file or one of its folders (`namedPaths`), and every file
+  every root test whose source names a changed file or one of its folders (`namedPaths`). It also follows literal relative
+  imports and re-exports through local JavaScript and TypeScript files with explicit extensions. Every file
   `invariants.test.mjs` scans (its pub item corpus and AppKit sources) selects that test.
   A test that lists files another way, such as with `git ls-files "scripts/*.mjs"`, needs a rule in `SCANNED_PATHS`, or in
   `SCANNED_TEXT` when only files with a certain text can fail it, and a case in the selector's test.

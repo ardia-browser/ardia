@@ -567,8 +567,10 @@ bool MarkStartStoppedByGraphics() {
   State().start_settled.Finish([&] {
     stopped = true;
     const int starts = State().starts_without_this_one;
-    return starts < 0 || data_dir.empty() ||
-           WriteUnfinishedStarts(Joined(data_dir, kStartsFile), starts, true);
+    if (starts >= 0 && !data_dir.empty()) {
+      WriteUnfinishedStarts(Joined(data_dir, kStartsFile), starts, true);
+    }
+    return true;
   });
   return stopped;
 }

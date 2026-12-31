@@ -31,8 +31,9 @@ int fscanf_s(FILE* file, const char* format, int* value, char* note, unsigned) {
 }
 constexpr int MOVEFILE_REPLACE_EXISTING = 1;
 constexpr int MOVEFILE_WRITE_THROUGH = 2;
+bool fail_moves = false;
 bool MoveFileExW(const wchar_t* from, const wchar_t* to, int) {
-  return rename(Narrow(from).c_str(), Narrow(to).c_str()) == 0;
+  return !fail_moves && rename(Narrow(from).c_str(), Narrow(to).c_str()) == 0;
 }
 void CreateDirectoryW(const wchar_t*, void*) {}
 void ReleaseMutex(void*) {}
@@ -112,6 +113,12 @@ int main(int, char** argv) {
   assert(!MarkStartStoppedByGraphics());
   Start();
   assert(asides == 0 && cleared == 0);
+  fail_moves = true;
+  assert(MarkStartStoppedByGraphics());
+  fail_moves = false;
+  SettleStart(folder);
+  Start();
+  assert(State().facts.unfinished_starts_before > 0);
 }
 """
 

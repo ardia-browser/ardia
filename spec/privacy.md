@@ -177,8 +177,10 @@ never sends the everyday app's crashes, and the everyday app never sends that la
 
 On Windows, when the engine can't start the app (its library doesn't load, belongs to another version or refuses to
 start, or no graphics mode can start), it leaves `start-failure.json` in the data folder, with only the kind of failure,
-the Windows error or refusal code and whether a security policy blocked it. Any other crash during the start, or an
-installation with no app library at all, leaves no such file. Several failed starts in a row leave only the first one's file. The next start that works removes
+the Windows error or refusal code and whether a security policy blocked it. Any other crash during the start leaves no
+such file, and an installation with no app library at all never sends one: the WebUI shell it runs writes it only for
+graphics that can't start, into `Ardia WebUI`, where no app looks for it. Several failed starts in a row leave only the
+first one's file. The next start that works removes
 the file and then sends it once as `app_start_failed`, like any other event and with the current time. It sends it only
 if sharing is on and the file is newer than the last decision about sharing (`decidedAt` in `telemetry.json`), isn't
 dated in the future and is a valid record. If the file can't be removed, nothing is sent and it stays for the next

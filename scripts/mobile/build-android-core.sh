@@ -125,7 +125,18 @@ case "$(uname -s)" in
   Darwin) host_lib=libardia_mobile.dylib ;;
   *) host_lib=libardia_mobile.so ;;
 esac
+host_pid=""
 cleanup() {
+  if [[ -n "$host_pid" ]]; then
+    local child children
+    kill -STOP "$host_pid" 2>/dev/null || true
+    children="$(pgrep -P "$host_pid" || true)"
+    kill -KILL "$host_pid" 2>/dev/null || true
+    for child in $children; do
+      kill "$child" 2>/dev/null || true
+    done
+    wait "$host_pid" 2>/dev/null || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -197,14 +208,19 @@ source_hash() {
     printf '%s\n' "$rustc_version" "$crates"
     shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-android-core.sh scripts/lib/cargo-path.sh \
       mobile/core/android/uniffi.toml mobile/core/android/core.properties
-    printf '%s\n' "$crates" | while read -r crate; do
-      find "$crate" -type f -not -path '*/target/*' -not -name '.DS_Store'
-    done | LC_ALL=C sort | while read -r file; do
-      shasum -a 256 "$file"
-    done
+    {
+      printf '%s\n' "$crates" | while read -r crate; do
+        find "$crate" -type f -not -path '*/target/*' -not -name '.DS_Store'
+      done
+      if [[ -f "$out/stamps/inputs" ]]; then
+        while read -r file; do
+          [[ ! -f "$file" ]] || printf '%s\n' "$file"
+        done < "$out/stamps/inputs"
+      fi
+    } | LC_ALL=C sort -u | tr '\n' '\0' | xargs -0 shasum -a 256
     if [[ -f "$out/stamps/inputs" ]]; then
       while read -r file; do
-        if [[ -f "$file" ]]; then shasum -a 256 "$file"; else echo "missing $file"; fi
+        [[ -f "$file" ]] || echo "missing $file"
       done < "$out/stamps/inputs"
     fi
   } | shasum -a 256 | cut -d' ' -f1
@@ -297,11 +313,26 @@ fi
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 export SOURCE_DATE_EPOCH=0
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=$cargo_home=/cargo"
+shipped_rustflags="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=$cargo_home=/cargo"
 mkdir -p "$work" "$out/stamps"
 cd "$root"
 depfiles=()
 stamped=()
+
+build_host_parts() {
+  exec 9<&-
+  if [[ $build_host -eq 1 ]]; then
+    cargo rustc --locked -p mobile --lib --crate-type cdylib --message-format=json-render-diagnostics > "$work/host.json"
+  fi
+  if [[ $build_kotlin -eq 1 ]]; then
+    cargo build --locked -p uniffi-bindgen --bin uniffi-bindgen
+  fi
+}
+
+if [[ $build_host -eq 1 || $build_kotlin -eq 1 ]]; then
+  build_host_parts &
+  host_pid=$!
+fi
 
 for abi in ${todo[@]+"${todo[@]}"}; do
   triple="$(triple_for "$abi")"
@@ -312,6 +343,7 @@ for abi in ${todo[@]+"${todo[@]}"}; do
   upper="$(tr 'a-z-' 'A-Z_' <<<"$triple")"
   lower="${triple//-/_}"
   env \
+    "RUSTFLAGS=$shipped_rustflags" \
     "CARGO_TARGET_${upper}_LINKER=$cc" \
     "CC_${lower}=$cc" \
     "CXX_${lower}=$cc++" \
@@ -329,9 +361,13 @@ for abi in ${todo[@]+"${todo[@]}"}; do
   echo "$abi libardia_mobile.so $(($(wc -c < "$built") / 1048576)) MiB"
 done
 
+if [[ -n "$host_pid" ]]; then
+  wait "$host_pid" || { host_pid=""; echo "error: the host library or uniffi-bindgen didn't build" >&2; exit 1; }
+  host_pid=""
+fi
+
 if [[ $build_host -eq 1 ]]; then
-  host_artifact="$(exec 9<&-; cargo rustc --locked -p mobile --lib --crate-type cdylib --message-format=json-render-diagnostics |
-    python3 -I -c '
+  host_artifact="$(python3 -I -c '
 import json, os, sys
 paths = [path for event in map(json.loads, sys.stdin)
          if event["reason"] == "compiler-artifact" and event["target"]["name"] == "ardia_mobile"
@@ -339,7 +375,7 @@ paths = [path for event in map(json.loads, sys.stdin)
 if len(paths) != 1:
     sys.exit(f"error: expected one host {sys.argv[1]} from Cargo, got {paths}")
 print(paths[0])
-' "$host_lib")"
+' "$host_lib" < "$work/host.json")"
   mkdir -p "$out/host"
   cp "$host_artifact" "$out/host/$host_lib.tmp"
   mv "$out/host/$host_lib.tmp" "$out/host/$host_lib"

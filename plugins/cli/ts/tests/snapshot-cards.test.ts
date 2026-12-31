@@ -45,3 +45,15 @@ test("a card with only display:contents descendants needs rendered, nonblank tex
     }
   }
 });
+
+test("text geometry respects opacity across composed ancestors", () => {
+  const content = probe();
+  const card = wrapper([wrapper([{ nodeType: 3, data: "Option 1" }])]);
+  for (const opacity of ["0", "0.5", "1"]) {
+    const host = { opacity };
+    const slot = { parentNode: { host } };
+    const expected = opacity === "0" ? null : box;
+    expect(content({ ...card, parentElement: host }, true)).toBe(expected);
+    expect(content({ ...card, assignedSlot: slot }, true)).toBe(expected);
+  }
+});

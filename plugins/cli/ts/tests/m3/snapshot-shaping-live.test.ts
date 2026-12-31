@@ -391,6 +391,13 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
     }
   });
 
+  test("interactive option cards exclude text under a transparent ancestor", () => {
+    expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+    const card = '<div style="opacity:0"><a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a></div>';
+    expect(browse("eval", `document.querySelector("main").innerHTML = ${JSON.stringify(card)}`).status).toBe(0);
+    expect(browse("snapshot", "-i").out).not.toContain('link "Option 1" [ref=');
+  });
+
   for (const [name, body] of [
     ["heading", '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],
     ["humanized heading", '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],

@@ -26,5 +26,15 @@
     }
     return null;
   };
-  return visit(el, withText && renderedText(el));
+  let text = withText && renderedText(el);
+  if (text) {
+    const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
+    for (let p = parent(el); p; p = parent(p)) {
+      if (Number(getComputedStyle(p).opacity) === 0) {
+        text = false;
+        break;
+      }
+    }
+  }
+  return visit(el, text);
 }

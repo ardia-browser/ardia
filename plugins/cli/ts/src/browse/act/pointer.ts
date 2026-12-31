@@ -247,12 +247,12 @@ export async function elementBox(page: Page, element: Element): Promise<Box | nu
   return quad === null ? null : quadBounds(quad);
 }
 
-export async function settledBox(page: Page, element: Element, first: Box | null = null): Promise<Box | null> {
-  let box = first ?? (await elementBox(page, element));
+export async function settledBox(page: Page, element: Element, first: Box | null = null, measure = () => elementBox(page, element)): Promise<Box | null> {
+  let box = first ?? (await measure());
   const deadline = monotonic() + BOX_SETTLE_LIMIT;
   while (box !== null && monotonic() < deadline) {
     await sleep(BOX_SETTLE_POLL);
-    const now = await elementBox(page, element);
+    const now = await measure();
     if (now === null || Math.max(...box.map((before, index) => Math.abs(before - (now[index] as number)))) <= 1) return now;
     flag("waited_for_box_to_settle", true);
     box = now;
@@ -281,7 +281,9 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
     for (const r of el.getClientRects()) if (r.width * r.height > 1 && (!best || r.width * r.height > best.width * best.height)) best = r;
     if (best) return best;
     const content = (${ACTIONS_VISIBLE_CONTENT})(el, true);
-    return content instanceof DOMRect ? content : null;
+    if (!(content instanceof DOMRect)) return null;
+    facts.textBox = [content.left, content.top, content.right, content.bottom];
+    return content;
   };
   let rect = largest();
   if (!rect) return facts;
@@ -296,7 +298,29 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
       hidden = cx < c.left || cx > c.right || cy < c.top || cy > c.bottom;
     }
     if (hidden) {
-      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      if (facts.textBox) {
+        const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
+        let current = rect;
+        for (let p = parent(el); p; p = parent(p)) {
+          if (p === document.scrollingElement) break;
+          const style = getComputedStyle(p);
+          if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+          const bounds = p.getBoundingClientRect();
+          const x = current.left + current.width / 2;
+          const y = current.top + current.height / 2;
+          const left = x < bounds.left || x >= bounds.right ? x - bounds.left - bounds.width / 2 : 0;
+          const top = y < bounds.top || y >= bounds.bottom ? y - bounds.top - bounds.height / 2 : 0;
+          if (!left && !top) continue;
+          p.scrollBy({ left, top, behavior: "instant" });
+          current = largest();
+          if (!current) return facts;
+        }
+        if (current.top < 0 || current.left < 0 || current.bottom > innerHeight || current.right > innerWidth) {
+          window.scrollBy({ left: current.left + (current.width - innerWidth) / 2, top: current.top + (current.height - innerHeight) / 2, behavior: "instant" });
+        }
+      } else {
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      }
       const after = largest();
       facts.moved = !after || Math.abs(after.top - rect.top) + Math.abs(after.left - rect.left) > 1;
       if (!after) return facts;
@@ -538,6 +562,7 @@ type Facts = {
   moved?: boolean;
   animating?: boolean;
   box?: boolean;
+  textBox?: Box;
   cover?: string | null;
   x?: number;
   y?: number;
@@ -584,6 +609,7 @@ async function aimAt(page: Page, element: Element, box: Box | null, facts: Facts
   if (!facts.box) throw notVisible(element);
   const direct = directPoint(facts);
   if (direct !== null) return [direct, box];
+  if (facts.textBox && facts.x !== undefined && facts.y !== undefined) return [await mapLocalPoint(page, element.frame, facts.x, facts.y), box];
   if (position !== null) {
     if (typeof facts.x === "number" && typeof facts.y === "number" && Number.isFinite(facts.x) && Number.isFinite(facts.y)) {
       const mapped = await mapLocalPoint(page, element.frame, facts.x, facts.y);
@@ -668,15 +694,19 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
     await laidOut(page);
     facts = await prepareAction(page, element, fx, fy, !humanScroll, true, position);
   }
+  if (humanScroll && facts.textBox) facts = await prepareAction(page, element, fx, fy, true, true);
   let stale = Boolean(facts.moved || facts.animating);
-  if (humanScroll) {
+  if (humanScroll && !facts.textBox) {
     await scrollIntoView(page, element, true);
     stale = true;
   }
   if (!facts.box && !humanScroll) throw notVisible(element);
+  const measure = facts.textBox
+    ? async () => (await prepareAction(page, element, fx, fy, false)).textBox ?? null
+    : () => elementBox(page, element);
   let box: Box | null = null;
   if (stale) {
-    box = await elementBox(page, element);
+    box = facts.textBox ?? await measure();
     if (box === null) throw notVisible(element);
   }
   if (!inMain) {
@@ -690,7 +720,7 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
     }
   }
   if (stale) {
-    box = await settledBox(page, element, box);
+    box = await settledBox(page, element, box, measure);
     if (box === null) throw notVisible(element);
   }
   const tried = new Set<string>();
@@ -701,7 +731,7 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
   for (let round = 0; round < 4; round += 1) {
     coverAt = null;
     if (round > 0) {
-      box = await settledBox(page, element);
+      box = await settledBox(page, element, null, measure);
       if (box === null) throw notVisible(element);
     }
     if (round > 0 || stale) facts = await prepareAction(page, element, fx, fy, false, true, position);

@@ -84,7 +84,7 @@ const CARD_PROBES = new Map([
   ["b84750a361476279", "snapshot.boxless"],
   ["8667800630963f34", "snapshot.boxless"],
   ["ed301867f840af09", "prepareAction"],
-  ["4221fca4fd058456", "prepareAction"],
+  ["62a8479b966d94fa", "prepareAction"],
 ]);
 
 export function replayCardProbe(message: Message): Message {

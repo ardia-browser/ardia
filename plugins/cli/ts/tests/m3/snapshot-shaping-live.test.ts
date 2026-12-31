@@ -393,6 +393,9 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
 
   for (const [name, body] of [
     ["heading", '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],
+    ["humanized heading", '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],
+    ["offscreen heading", '<div style="height:200vh"></div><a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],
+    ["scrollable panel", '<div style="height:100px;overflow:auto"><div style="height:200vh"></div><a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a></div>'],
     ["labelled heading", '<a href="/one" aria-label="Option 1" style="display:contents"><h2 aria-hidden="true" style="display:contents">Option 1</h2></a>'],
     ["paragraph", '<a href="/one" style="display:contents"><p style="display:contents">Option 1</p></a>'],
     ["button", '<button style="display:contents"><h2 style="display:contents">Option 1</h2></button>'],
@@ -415,7 +418,7 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
       const match = /(?:link|button) "Option 1" \[ref=(e\d+)\]/u.exec(interactive);
       expect(match, interactive).not.toBeNull();
       expect(plain).toContain(match![0]);
-      const clicked = browse("click", `@${match![1]}`, "--no-changes");
+      const clicked = browse("click", `@${match![1]}`, "--no-changes", name === "humanized heading" ? "--humanize" : "--no-humanize");
       expect(clicked.status, clicked.err).toBe(0);
       expect(browse("get", "title").out.trim()).toBe("Picked");
     });

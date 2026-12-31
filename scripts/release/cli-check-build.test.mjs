@@ -13,7 +13,7 @@ const MACHINES = { "windows-x64": 0x8664, "windows-arm64": 0xaa64 };
 const manifest = { manifest: 3, id: "cli", version: VERSION, contributes: { programs: [{ name: "ardia", path: "bin/ardia.exe" }] } };
 
 function program(machine, body) {
-  const head = Buffer.from("#!/bin/sh\n#".padEnd(60, "-"));
+  const head = Buffer.from("#!/bin/sh\n#\n#".padEnd(60, "-"));
   const text = Buffer.from(`\n${body}\nexit\n`);
   const offset = Buffer.alloc(4);
   offset.writeUInt32LE(head.length + 4 + text.length);

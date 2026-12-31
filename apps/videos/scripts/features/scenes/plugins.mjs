@@ -10,9 +10,10 @@ export default settingsScene({
   extraFiles: {
     "config/plugins/field-notes/plugin.json": {
       manifest: 3, id: "field-notes", name: "Field Notes", version: "1.0.0",
-      description: "Collect references for a field survey.",
+      description: "Collect references for a field survey.", main: "main.js",
       contributes: { commands: [{ id: "field-notes.open", title: "Field Notes: Open" }] },
     },
+    "config/plugins/field-notes/main.js": "export default {};\n",
   },
   poster: 3.9,
   clipAlt: "Settings opens the Plugins pane with official plugins and a local Field Notes plugin.",

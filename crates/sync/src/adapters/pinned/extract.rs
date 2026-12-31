@@ -401,8 +401,13 @@ fn keep_folder_paths(
             }
         }
         let mut link = format!("{PIN_NEST_TAB}{tab}");
-        for depth in 0..=groups::MAX_GROUP_DEPTH {
-            let field = if depth == 0 { "g" } else { "p" };
+        let mut walked = HashSet::new();
+        while walked.insert(link.clone()) {
+            let field = if link.starts_with(PIN_NEST_TAB) {
+                "g"
+            } else {
+                "p"
+            };
             let value = if waiting {
                 cx.base(&link)
             } else {

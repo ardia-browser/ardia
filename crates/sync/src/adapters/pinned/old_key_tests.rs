@@ -3290,6 +3290,64 @@ fn only_a_newer_pin_waits_for_a_removed_folder_and_only_until_the_deadline() {
 }
 
 #[test]
+fn a_waiting_pin_keeps_every_link_of_a_deep_path_and_a_loop_ends() {
+    const LEVELS: usize = 40;
+    let m = mac("pc-deep");
+    let profile = default_profile();
+    open_win(&m.store, &profile, Some(OTHER));
+    for top in ["gone", "f0"] {
+        let key = format!("{PIN_TAB}page");
+        let mut links = vec![(format!("{PIN_NEST_TAB}page"), json!({"g": "f0"}))];
+        for level in 0..LEVELS {
+            let parent = match level + 1 {
+                LEVELS => top.to_owned(),
+                next => format!("f{next}"),
+            };
+            let folder = json!({"n": format!("Folder {level}"), "p": parent});
+            links.push((format!("{PIN_NEST_GROUP}f{level}"), folder));
+        }
+        let mut entries = vec![
+            (key.clone(), json!({"u": MAIL, "g": "gone", "pos": "a0"})),
+            (format!("{PIN_GROUP}gone"), Value::Null),
+            (format!("{PIN_HOME}page"), json!(MAIL)),
+        ];
+        entries.extend(links.iter().cloned());
+        let mut scope = scope_of(&entries);
+        for (key, value) in entries.iter().filter(|(_, value)| !value.is_null()) {
+            scope.base.insert(key.clone(), value.to_string());
+        }
+        scope.records.get_mut(&key).unwrap().h = format!("{:013}-0000-other", 3);
+        let records = ApplyRecords::new(&scope, 10, 5, true, &|| false);
+        let left = super::removed_pins::LeftOver::default();
+        let held = super::told_pages::HeldPages::default();
+        let waiting = pinned_state(
+            &m.store.snapshot(),
+            &profile,
+            &scope.visible("pin"),
+            &IndexSet::from([key.clone()]),
+            &records,
+            (&left, &held),
+        )
+        .unwrap()
+        .state;
+        let (cx, _engine) = crate::adapters::data_engine::fake::context(waiting, "AAAA");
+        let mut adapter = super::PinnedAdapter {
+            cx,
+            profile: profile.clone(),
+        };
+        let sent = adapter.extract(&ExtractContext::new(&scope, 14)).unwrap();
+        assert_eq!(sent.values[&key]["g"], "gone", "{top}");
+        let ignores = sent.ignore.as_ref().unwrap();
+        for (link, _) in &links {
+            assert!(
+                sent.values.contains_key(link) || ignores(link),
+                "{top}: {link} would be deleted"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_returning_pin_keeps_its_subfolder_when_the_outer_folder_survives() {
     for order in RECONNECT_ORDERS {
         let (macs, folder) = three_with_a_folder(false, false);

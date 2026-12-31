@@ -34,7 +34,7 @@ unsafe impl objc2::Encode for Size2 {
         objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
 }
 
-fn screen_is_locked() -> bool {
+pub fn screen_is_locked() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGSessionCopyCurrentDictionary() -> *mut AnyObject;

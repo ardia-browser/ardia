@@ -155,6 +155,7 @@ mod macos {
         own_window_tears_down_with_its_glass,
         own_window_presents_material_changes_with_the_transaction,
         moving_chrome_uses_one_presentation_clock,
+        a_window_leaves_transaction_presents_each_time_its_chrome_settles,
         a_draw_while_its_drawable_is_still_being_fetched_draws_nothing_until_it_lands,
         own_window_presents_native_view_motion_with_the_transaction,
         own_window_shows_fading_materials_at_their_own_alpha,
@@ -4195,9 +4196,10 @@ mod macos {
             "the restart put an older sidebar on screen"
         );
         list(None, gpui::green());
-        assert!(
-            !is_surface(layer_contents(layer)),
-            "the next frame goes through the queue"
+        assert_ne!(
+            bound_surface(layer),
+            current,
+            "the next frame replaces the picture without showing the queue early"
         );
         set_host_visible(&host, false);
     }
@@ -6652,6 +6654,99 @@ mod macos {
                     == (state["present_mode"]["direct_present"] != true)
         }));
         set_host_visible(&host, false);
+    }
+
+    fn a_window_leaves_transaction_presents_each_time_its_chrome_settles() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 103, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        if window.debug_state()["frame_source"]["gesture_present"] != true {
+            return;
+        }
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        set_host_visible(&host, true);
+        start_link_burst(&*window);
+        let layer = metal_layer(&*window);
+        let x = Rc::new(Cell::new(0.));
+        let link_frames = Rc::new(Cell::new(0));
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let (x, link_frames) = (x.clone(), link_frames.clone());
+            move |options| {
+                let window = window.upgrade().unwrap();
+                let mut scene = Scene::default();
+                scene.traffic_lights = Some((point(px(20. + x.get()), px(26.)), 1.));
+                scene.finish();
+                window.draw(&scene);
+                if options.target_presented_at.is_some() {
+                    link_frames.set(link_frames.get() + 1);
+                }
+            }
+        }));
+        let waker = window.frame_waker().unwrap();
+        let health = |field: &str| window.debug_state()["renderer"]["health"][field] == true;
+        let shows_surface = || unsafe {
+            let shown: Bool = msg_send![layer_contents(layer), isKindOfClass: class!(IOSurface)];
+            shown.as_bool()
+        };
+        let moves = || {
+            for _ in 0..6 {
+                x.set(x.get() + 1.);
+                waker();
+                run_main_queue(0.02);
+            }
+            assert!(
+                run_main_queue_until(|| health("chrome_surfaces_bound") && shows_surface()),
+                "motion binds the surfaces: {}",
+                window.debug_state()
+            );
+        };
+        if renewed_layer::screen_is_locked() {
+            println!("attached_macos: the screen is locked, so no window can settle here");
+            return;
+        }
+        let _: () = unsafe { msg_send![&*host, orderFrontRegardless] };
+        let cover = host_window(class!(NSWindow));
+        unsafe {
+            let around: Rect = msg_send![&*host, frame];
+            let middle = Rect {
+                x: around.x + around.width / 4.,
+                y: around.y + around.height / 4.,
+                width: around.width / 2.,
+                height: around.height / 2.,
+            };
+            let _: () = msg_send![&*cover, setFrame: middle, display: Bool::YES];
+            let _: () = msg_send![&*cover, setLevel: 3isize];
+            let _: () = msg_send![&*cover, orderFrontRegardless];
+        }
+        for round in 0..3 {
+            moves();
+            run_main_queue(0.6);
+            let drawn = link_frames.get();
+            assert!(
+                run_main_queue_until(|| {
+                    waker();
+                    link_frames.get() > drawn + 5
+                }),
+                "a covered window ran out of drawables in round {round}: {}",
+                window.debug_state()
+            );
+        }
+        let _: () = unsafe { msg_send![&*cover, orderOut: ptr::null_mut::<AnyObject>()] };
+        for round in 0..3 {
+            moves();
+            assert!(
+                run_main_queue_until(|| !shows_surface()
+                    && !health("chrome_surfaces_bound")
+                    && !health("presents_with_transaction")),
+                "a settled window still presents with the transaction in round {round}: {}",
+                window.debug_state()
+            );
+        }
+        println!("attached_macos: a window on screen settled after each motion");
+        set_host_visible(&host, false);
+        let _: () = unsafe { msg_send![&*host, orderOut: ptr::null_mut::<AnyObject>()] };
     }
 
     fn occlusion_during_material_onset_clears_transactional_presentation() {

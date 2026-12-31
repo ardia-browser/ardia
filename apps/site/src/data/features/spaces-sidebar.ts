@@ -133,7 +133,7 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     docsHref: profiles,
     clip: "/feature-clips/profile-window.mp4",
     poster: "/feature-clips/profile-window.webp",
-    clipAlt: "Command Bar finds the New Window command and Editorial opens in a separate window while Kitchen stays open.",
+    clipAlt: "Choosing Editorial from the Profiles menu with Option opens Editorial in a separate window while Kitchen stays open.",
   },
   {
     slug: "linked-profiles",

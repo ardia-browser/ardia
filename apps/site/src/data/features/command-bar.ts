@@ -479,7 +479,7 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     docsHref: docsUrl("command-bar#paste-and-go"),
     clip: "/feature-clips/paste-and-go.mp4",
     poster: "/feature-clips/paste-and-go.webp",
-    clipAlt: "The Tea House Guide address appears in the Command Bar and opens in the current Kyoto Journal tab.",
+    clipAlt: "Right-clicking the address bar triggers Paste and Go, navigating Kyoto Journal to Tea House Guide.",
   },
   {
     slug: "selection-search",

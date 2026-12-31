@@ -1,12 +1,15 @@
 Mac only. Each sandboxed helper gets its sandbox rules through a pipe. When Ardia had no file descriptors left, `pipe()`
 failed and `SeatbeltExecClient` stopped the whole browser (#20227). Now only that launch fails, and a shortage never costs
 the network service its sandbox:
-- Before each launch, `ChildProcessLauncherHelper` waits up to a second until 16 descriptors are free. The wait is on the
-  launcher thread and also slows down a service that Chromium starts again at once, without any limit of its own.
+- A launch waits on the launcher thread until descriptors are free, for up to a second from its request, so launches in a
+  row don't add up. The wait also slows down a service that Chromium starts again at once, without any limit of its own.
+  A launch that fails for another reason pauses for 250 ms.
 - A helper that never started reports `kHelperNeverStartedErrorCode`. After `LAUNCH_RESULT_FAILURE`, Chromium runs the
   network service without its sandbox until the next start, because it takes every failed launch for a sandbox problem.
-  That fallback stays for a sandbox that can't be set up, and for a service that crashes early while descriptors are free.
+  On the Mac, a sandbox problem never shows up as a failed launch of that service.
+- A sandbox policy built during a shortage isn't used or cached, because the paths in it can be wrong.
 - A refused launch frees the Mach ports it had collected, as `base::LaunchProcess` does. `MachRendezvousPort` never does.
+The graphics process is an exception: Chromium still counts each failed launch, and stops when all its modes are used up.
 
 --- a/chrome/browser/net/system_network_context_manager.cc
 +++ b/chrome/browser/net/system_network_context_manager.cc
@@ -26,18 +29,6 @@ the network service its sandbox:
  #endif  // BUILDFLAG(IS_WIN)
 +#if BUILDFLAG(IS_MAC)
 +      if (info.exit_code == content::kHelperNeverStartedErrorCode) {
-+        return;
-+      }
-+#endif
-       RecordLaunchFailure();
-     }
-   }
-@@ -449,6 +457,11 @@
-       base::UmaHistogramBoolean(
-           "Chrome.SystemNetworkContextManager.NetworkSandboxEarlyLaunchCrashed",
-           true);
-+#if BUILDFLAG(IS_MAC)
-+      if (!content::HasSpareFileDescriptors()) {
 +        return;
 +      }
 +#endif
@@ -107,8 +98,8 @@ the network service its sandbox:
  bool ChildProcessLauncherHelper::BeforeLaunchOnLauncherThread(
      FileMappedForLaunch& files_to_register,
      base::LaunchOptions* options) {
-+  for (int tries = 0; !HasSpareFileDescriptors(); ++tries) {
-+    if (tries == 20) {
++  while (!HasSpareFileDescriptors()) {
++    if (base::TimeTicks::Now() - init_start_time_ > base::Seconds(1)) {
 +      LOG(ERROR) << "No file descriptors left to start a helper.";
 +      refused_without_descriptors_ = true;
 +      return false;
@@ -119,7 +110,19 @@ the network service its sandbox:
    // Convert FD mapping to FileHandleMappingVector.
    options->fds_to_remap = files_to_register.GetMappingWithIDAdjustment(
        base::GlobalDescriptors::kBaseDescriptor);
-@@ -166,6 +178,7 @@
+@@ -157,6 +169,11 @@
+         return false;
+       }
+ 
++      if (!HasSpareFileDescriptors()) {
++        refused_without_descriptors_ = true;
++        return false;
++      }
++
+       if (can_cache_policy) {
+         SandboxProfileCache::Get().Insert(sandbox_type, serialized_policy_);
+       }
+@@ -166,6 +183,7 @@
      int pipe = seatbelt_exec_client_->GetReadFD();
      if (pipe < 0) {
        LOG(ERROR) << "The file descriptor for the sandboxed child is invalid.";
@@ -127,12 +130,15 @@ the network service its sandbox:
        return false;
      }
  
-@@ -190,7 +203,7 @@
+@@ -190,7 +208,10 @@
    ChildProcessLauncherHelper::Process process;
    process.process = base::LaunchProcess(*command_line(), *options);
    *launch_result = process.process.IsValid() ? LAUNCH_RESULT_SUCCESS
 -                                             : LAUNCH_RESULT_FAILURE;
 +                                             : kHelperNeverStartedErrorCode;
++  if (!process.process.IsValid()) {
++    base::PlatformThread::Sleep(base::Milliseconds(250));
++  }
    return process;
  }
  
@@ -159,7 +165,7 @@ the network service its sandbox:
 +inline constexpr int kHelperNeverStartedErrorCode = 20227;
 +
 +inline bool HasSpareFileDescriptors() {
-+  std::array<base::ScopedFD, 16> spare;
++  std::array<base::ScopedFD, 4> spare;
 +  for (base::ScopedFD& descriptor : spare) {
 +    descriptor.reset(HANDLE_EINTR(open("/dev/null", O_RDONLY | O_CLOEXEC)));
 +    if (!descriptor.is_valid()) {

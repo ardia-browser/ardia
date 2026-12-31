@@ -62,13 +62,21 @@ pub(super) fn prepare(
     }
 }
 
-pub(super) fn show_on_taskbar(file: Option<PathBuf>) {
+pub(super) fn show_on_taskbar(icon: Option<&PreparedIcon>) {
+    let file = icon.and_then(|icon| icon.taskbar.clone());
     gpui_platform::windows_use_taskbar_icon_file(file.clone());
     if cfg!(test) || super::super::is_scratch() {
         return;
     }
+    let next = match icon {
+        None => SyncSlot::NextDefault,
+        Some(icon) if icon.taskbar_failed => return,
+        Some(_) => match file {
+            Some(path) => SyncSlot::NextCustom(path),
+            None => return,
+        },
+    };
     let sync = SHORTCUT_SYNC.with(Arc::clone);
-    let next = file.map_or(SyncSlot::NextDefault, SyncSlot::NextCustom);
     let starts = {
         let mut slot = sync.lock().unwrap_or_else(|e| e.into_inner());
         matches!(std::mem::replace(&mut *slot, next), SyncSlot::Idle)
@@ -140,11 +148,21 @@ fn sync_shortcuts_in(
 ) -> usize {
     let target_icon = icon.map_or_else(|| default_icon_for(executable), Path::to_path_buf);
     let mut updated = 0usize;
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+    let mut stack: Vec<(PathBuf, u8)> = dirs.iter().cloned().map(|d| (d, 0)).collect();
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        for path in entries.flatten().map(|e| e.path()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if depth < 3
+                && entry
+                    .file_type()
+                    .is_ok_and(|t| t.is_dir() && !t.is_symlink())
+            {
+                stack.push((path, depth + 1));
+                continue;
+            }
             let is_lnk = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -328,9 +346,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let app_dir = root.path().join("app");
         let start_menu = root.path().join("start_menu");
+        let start_sub = start_menu.join("Browsers");
         let taskbar = root.path().join("taskbar");
         std::fs::create_dir_all(&app_dir).unwrap();
-        std::fs::create_dir_all(&start_menu).unwrap();
+        std::fs::create_dir_all(&start_sub).unwrap();
         std::fs::create_dir_all(&taskbar).unwrap();
 
         let exe = app_dir.join("Ardia.exe");
@@ -342,7 +361,7 @@ mod tests {
             std::fs::write(file, b"x").unwrap();
         }
 
-        let start_lnk = start_menu.join("Ardia.lnk");
+        let start_lnk = start_sub.join("Ardia.lnk");
         let pinned_lnk = taskbar.join("Ardia.lnk");
         let target_only_lnk = taskbar.join("ArdiaDirect.lnk");
         let foreign_lnk = taskbar.join("Other.lnk");

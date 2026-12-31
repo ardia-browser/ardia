@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use state::persistence::DataDir;
@@ -17,4 +16,4 @@ pub(super) fn prepare(
     }
 }
 
-pub(super) fn show_on_taskbar(_file: Option<PathBuf>) {}
+pub(super) fn show_on_taskbar(_icon: Option<&PreparedIcon>) {}

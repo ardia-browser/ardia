@@ -15,7 +15,7 @@ mod uber;
 
 pub use frame_failures::gpu_frame_failures;
 use frames_at_exit::submit;
-use queue_return::{LinkFrame, QueueReturn};
+use queue_return::{FillState, LinkFrame, QueueReturn};
 use transaction_wait::HandoffState;
 pub use transaction_wait::{DrawableLease, DrawablesInUse, is_standard_refresh_interval};
 
@@ -858,7 +858,7 @@ impl Drop for ChromeSurface {
 #[derive(Clone, Default)]
 struct ChromeSurfaces {
     shown: Rc<std::cell::RefCell<SmallVec<[ChromeSurface; 2]>>>,
-    returning: Rc<std::cell::RefCell<QueueReturn<Drawable, ChromeTexture>>>,
+    returning: Rc<std::cell::RefCell<QueueReturn<Drawable, QueueFill>>>,
 }
 
 impl ChromeSurfaces {
@@ -983,6 +983,21 @@ impl LayerRenewal {
         self.presented
             .take_if(|presented| presented.get())
             .is_some()
+    }
+}
+
+struct QueueFill {
+    texture: ChromeTexture,
+    frame: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+}
+
+impl QueueFill {
+    fn state(&self) -> FillState {
+        match self.frame.status() {
+            MTLCommandBufferStatus::Completed => FillState::Done,
+            MTLCommandBufferStatus::Error => FillState::Failed,
+            _ => FillState::Pending,
+        }
     }
 }
 
@@ -1744,13 +1759,11 @@ impl MetalRenderer {
         self.link_frame = match &mut self.display_link_mode {
             DisplayLinkMode::Attached {
                 drawable: Some(FrameTarget::Drawable(drawable)),
-            } => self
-                .chrome_surfaces
-                .returning
-                .borrow_mut()
-                .offer(drawable, |drawable, filled| {
-                    ptr::eq(&*drawable.texture(), &**filled)
-                }),
+            } => self.chrome_surfaces.returning.borrow_mut().offer(
+                drawable,
+                |drawable, fill| ptr::eq(&*drawable.texture(), &*fill.texture),
+                QueueFill::state,
+            ),
             _ => None,
         };
     }
@@ -1769,6 +1782,7 @@ impl MetalRenderer {
 
     #[allow(missing_docs)]
     pub fn keep_chrome_surfaces(&mut self) {
+        self.link_frame = None;
         self.chrome_surfaces.returning.borrow_mut().cancel();
         self.sync_transaction_mode();
     }
@@ -2097,7 +2111,10 @@ impl MetalRenderer {
                 self.chrome_surfaces
                     .returning
                     .borrow_mut()
-                    .filled(drawable.texture());
+                    .filled(QueueFill {
+                        texture: drawable.texture(),
+                        frame: command_buffer.clone(),
+                    });
             }
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -6853,6 +6870,40 @@ mod tests {
         assert_eq!(pixels(), 0, "{between:?}");
         assert!(!layer.presentsWithTransaction() && !renderer.presents_in_transaction());
         assert!(!renderer.chrome_surfaces_bound() && !renderer.uses_chrome_surfaces());
+        Ok(())
+    }
+
+    #[test]
+    fn a_wake_between_the_offer_and_the_draw_keeps_the_new_picture_on_screen() -> Result<()> {
+        for before in 1..LINK_FRAMES_TO_RETURN {
+            let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+            renderer.set_has_link_frames(true);
+            renderer.update_drawable_size(size(DevicePixels(32), DevicePixels(16)));
+            renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
+            let layer = renderer.layer().context("the Metal layer")?.retain();
+            let queue = draw_chrome(&mut renderer, &layer)?;
+            renderer.set_chrome_transaction(true);
+            draw_chrome(&mut renderer, &layer)?;
+            renderer.set_chrome_transaction(false);
+            renderer.release_chrome_surfaces();
+            for _ in 0..before {
+                draw_link_frame(&mut renderer, &layer)?;
+            }
+            let shown = unsafe { layer.contents() }.context("chrome")?;
+            renderer.set_display_link_attached(true);
+            renderer.set_frame_drawable(Some(layer.nextDrawable().context("a drawable")?));
+            renderer.begin_link_frame();
+            renderer.keep_chrome_surfaces();
+            assert!(finished(renderer.draw(&Scene::default()))?);
+            let present = renderer
+                .take_deferred_present()
+                .context("a surface frame")?;
+            present.present();
+            renderer.end_link_frame();
+            let now = unsafe { layer.contents() }.context("the new picture")?;
+            assert!(!ptr::eq(&*now, &*shown), "lost the frame after {before}");
+            assert!(!ptr::eq(&*now, &*queue), "showed the queue after {before}");
+        }
         Ok(())
     }
 

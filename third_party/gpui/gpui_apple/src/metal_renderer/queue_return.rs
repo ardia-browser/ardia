@@ -20,6 +20,13 @@ pub(super) enum LinkFrame {
     Show,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum FillState {
+    Pending,
+    Done,
+    Failed,
+}
+
 impl<D: Clone, T> QueueReturn<D, T> {
     pub(super) fn is_leaving(&self) -> bool {
         matches!(self, Self::Leaving { .. })
@@ -49,17 +56,27 @@ impl<D: Clone, T> QueueReturn<D, T> {
         &mut self,
         offered: &mut D,
         is_filled: impl Fn(&D, &T) -> bool,
+        state: impl Fn(&T) -> FillState,
     ) -> Option<LinkFrame> {
         let Self::Leaving { held, filled } = self else {
             return None;
         };
+        if filled.iter().any(|fill| state(fill) == FillState::Failed) {
+            self.cancel();
+            return None;
+        }
         let is_filled = |drawable: &D| filled.iter().any(|earlier| is_filled(drawable, earlier));
         let Some(waiting) = held else {
             *held = Some(offered.clone());
             return Some(LinkFrame::Hold);
         };
         if filled.len() == DRAWABLES {
-            return Some(LinkFrame::Show);
+            let done = filled.iter().all(|fill| state(fill) == FillState::Done);
+            return Some(if done {
+                LinkFrame::Show
+            } else {
+                LinkFrame::Hold
+            });
         }
         if is_filled(offered) {
             mem::swap(offered, waiting);
@@ -82,7 +99,7 @@ impl<D: Clone, T> QueueReturn<D, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{BTreeMap, HashSet};
+    use std::collections::{BTreeMap, HashSet, VecDeque};
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Step {
@@ -94,11 +111,12 @@ mod tests {
         ServerTakes,
         ScreenFollows,
         ServerDrops,
+        FillFails,
         Resize,
         GiveUp,
     }
 
-    const STEPS: [Step; 10] = [
+    const STEPS: [Step; 11] = [
         Step::LinkFrame,
         Step::SkippedLinkFrame,
         Step::Moving,
@@ -107,9 +125,16 @@ mod tests {
         Step::ServerTakes,
         Step::ScreenFollows,
         Step::ServerDrops,
+        Step::FillFails,
         Step::Resize,
         Step::GiveUp,
     ];
+
+    impl Step {
+        fn draws_a_new_picture(self) -> bool {
+            matches!(self, Self::Moving | Self::Changed | Self::Resize)
+        }
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     enum Rule {
@@ -117,6 +142,7 @@ mod tests {
         CountsEveryDrawable,
         ShowsAfterOneFill,
         FillsWithoutHolding,
+        TrustsEveryFill,
     }
 
     type Returning = Option<(Option<u32>, Vec<u32>)>;
@@ -127,6 +153,7 @@ mod tests {
         watched: bool,
         returning: Returning,
         surface: Option<u32>,
+        just_returned: bool,
         drawn: u32,
         pictures: BTreeMap<u32, u32>,
         on_screen: u32,
@@ -143,6 +170,7 @@ mod tests {
                 watched,
                 returning: None,
                 surface: Some(2),
+                just_returned: false,
                 drawn: 2,
                 pictures: BTreeMap::from([(0, 1), (1, 0), (2, 0)]),
                 on_screen: 0,
@@ -202,7 +230,15 @@ mod tests {
                 .as_ref()
                 .map_or(0, |(_, filled)| filled.len());
             let mut state = self.state();
-            let frame = match (self.rule, state.offer(&mut id, |a, b| a == b)) {
+            let fill_state = |id: &u32| {
+                if self.rule != Rule::TrustsEveryFill && self.pictures[id] == 0 {
+                    FillState::Failed
+                } else {
+                    FillState::Done
+                }
+            };
+            let offer = state.offer(&mut id, |a, b| a == b, fill_state);
+            let frame = match (self.rule, offer) {
                 (Rule::FillsWithoutHolding, Some(LinkFrame::Hold)) => Some(LinkFrame::Fill),
                 (Rule::ShowsAfterOneFill, Some(_)) if filled > 0 => Some(LinkFrame::Show),
                 (Rule::CountsEveryDrawable, Some(LinkFrame::Fill)) if filled > 0 => {
@@ -216,6 +252,7 @@ mod tests {
             }
             if frame == Some(LinkFrame::Show) {
                 self.surface = None;
+                self.just_returned = true;
                 self.returning = None;
                 self.free.retain(|free| *free != id);
                 self.waiting.push(id);
@@ -240,6 +277,7 @@ mod tests {
 
         fn step(&mut self, step: Step) {
             let seen = self.watched || self.surface.is_none();
+            self.just_returned &= !step.draws_a_new_picture();
             match step {
                 Step::LinkFrame => self.link_frame(true),
                 Step::SkippedLinkFrame => self.link_frame(false),
@@ -270,6 +308,11 @@ mod tests {
                     let dropped = self.waiting.remove(0);
                     self.free.insert(0, dropped);
                 }
+                Step::FillFails if self.surface.is_some() => {
+                    if let Some(failed) = self.waiting.last() {
+                        self.pictures.insert(*failed, 0);
+                    }
+                }
                 Step::Resize if self.surface.is_some() => {
                     if self.state().has_drawables() {
                         self.returning = None;
@@ -283,16 +326,45 @@ mod tests {
                 | Step::ServerTakes
                 | Step::ScreenFollows
                 | Step::ServerDrops
+                | Step::FillFails
                 | Step::Resize => {}
             }
-            let shown = [self.on_screen, self.front];
-            let used: Vec<u32> = shown
+            self.normalize();
+        }
+
+        fn normalize(&mut self) {
+            let mut ids = Vec::new();
+            for id in [self.on_screen, self.front]
                 .iter()
                 .chain(&self.waiting)
                 .chain(&self.free)
-                .copied()
+            {
+                if !ids.contains(id) {
+                    ids.push(*id);
+                }
+            }
+            let number = |id: &u32| ids.iter().position(|seen| seen == id).unwrap() as u32;
+            let drawn = self.drawn;
+            let age = |picture: u32| match picture {
+                0 => 0,
+                picture if picture == drawn => 2,
+                _ => 1,
+            };
+            self.pictures = ids
+                .iter()
+                .map(|id| (number(id), age(self.pictures[id])))
                 .collect();
-            self.pictures.retain(|id, _| used.contains(id));
+            self.on_screen = number(&self.on_screen);
+            self.front = number(&self.front);
+            self.waiting = self.waiting.iter().map(number).collect();
+            self.free = self.free.iter().map(number).collect();
+            if let Some((held, filled)) = &mut self.returning {
+                *held = held.as_ref().map(number);
+                *filled = filled.iter().map(number).collect();
+            }
+            self.surface = self.surface.map(age);
+            self.next_id = ids.len() as u32;
+            self.drawn = 2;
         }
 
         fn picture(&self) -> u32 {
@@ -328,49 +400,76 @@ mod tests {
         stuck: usize,
     }
 
-    fn explore(rule: Rule, length: u32) -> (usize, Found) {
+    fn explore(rule: Rule, enough: impl Fn(&Found) -> bool) -> (usize, usize, Found) {
         let mut seen = HashSet::from([true, false].map(|on| Window::after_motion(rule, on)));
-        let mut frontier: Vec<_> = seen.iter().cloned().collect();
-        let mut found = Found::default();
-        for _ in 0..length {
-            let mut next = Vec::new();
-            for window in frontier {
-                for step in STEPS {
-                    let mut after = window.clone();
-                    after.step(step);
-                    if after.picture() < window.picture() {
-                        found.stale += 1;
-                    } else if seen.insert(after.clone()) {
-                        found.starved += usize::from(after.clone().starves());
-                        found.stuck += usize::from(!after.clone().settles());
-                        next.push(after);
-                    }
+        let mut frontier: VecDeque<_> = seen.iter().cloned().collect();
+        let (mut found, mut returns) = (Found::default(), 0);
+        while let Some(window) = frontier.pop_front() {
+            for step in STEPS {
+                let mut after = window.clone();
+                after.step(step);
+                let returned = window.surface.is_some() && after.surface.is_none();
+                returns += usize::from(returned);
+                let settled = returned || window.surface.is_some() || window.just_returned;
+                if settled && !step.draws_a_new_picture() && after.picture() < window.picture() {
+                    found.stale += 1;
+                } else if seen.insert(after.clone()) {
+                    found.starved += usize::from(after.clone().starves());
+                    found.stuck += usize::from(!after.clone().settles());
+                    frontier.push_back(after);
+                }
+                if enough(&found) {
+                    return (seen.len(), returns, found);
                 }
             }
-            frontier = next;
         }
-        (seen.len(), found)
+        (seen.len(), returns, found)
     }
 
     #[test]
     fn no_order_of_events_shows_an_older_picture_or_starves_the_link() {
-        let (seen, found) = explore(Rule::OverwritesEveryDrawable, 12);
-        assert!(seen > 5_000, "only {seen} states");
-        assert_eq!(found, Found::default(), "in {seen} states");
+        let (states, returns, found) = explore(Rule::OverwritesEveryDrawable, |_| false);
+        assert!(returns > 0, "no order brought the queue back");
+        assert_eq!(found, Found::default(), "in {states} states");
     }
 
     #[test]
     fn counting_drawables_without_overwriting_them_would_show_an_older_picture() {
-        assert!(explore(Rule::CountsEveryDrawable, 9).1.stale > 0);
+        assert!(
+            explore(Rule::CountsEveryDrawable, |found| found.stale > 0)
+                .2
+                .stale
+                > 0
+        );
     }
 
     #[test]
     fn showing_the_queue_after_one_fill_would_show_an_older_picture() {
-        assert!(explore(Rule::ShowsAfterOneFill, 6).1.stale > 0);
+        assert!(
+            explore(Rule::ShowsAfterOneFill, |found| found.stale > 0)
+                .2
+                .stale
+                > 0
+        );
+    }
+
+    #[test]
+    fn trusting_a_fill_the_gpu_rejected_would_show_an_older_picture() {
+        assert!(
+            explore(Rule::TrustsEveryFill, |found| found.stale > 0)
+                .2
+                .stale
+                > 0
+        );
     }
 
     #[test]
     fn filling_without_holding_would_starve_an_unwatched_window() {
-        assert!(explore(Rule::FillsWithoutHolding, 6).1.starved > 0);
+        assert!(
+            explore(Rule::FillsWithoutHolding, |found| found.starved > 0)
+                .2
+                .starved
+                > 0
+        );
     }
 }

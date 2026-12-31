@@ -247,6 +247,7 @@ fn hardware_props_include_graphics_and_display_scale() {
 
 #[test]
 fn a_window_surface_counts_as_graphics_memory() {
+    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSDictionary, NSNumber, NSString, ns_string};
 
@@ -257,7 +258,6 @@ fn a_window_surface_counts_as_graphics_memory() {
         fn IOSurfaceUnlock(surface: *mut std::ffi::c_void, options: u32, seed: *mut u32) -> i32;
         fn IOSurfaceGetBaseAddress(surface: *mut std::ffi::c_void) -> *mut u8;
         fn IOSurfaceGetAllocSize(surface: *mut std::ffi::c_void) -> usize;
-        fn CFRelease(object: *mut std::ffi::c_void);
     }
 
     let keys: [&NSString; 3] = [
@@ -276,7 +276,7 @@ fn a_window_surface_counts_as_graphics_memory() {
         IOSurfaceGetBaseAddress(surface).write_bytes(1, size);
         IOSurfaceUnlock(surface, 0, std::ptr::null_mut());
         let after = main_graphics_bytes().expect("the task's own ledgers");
-        CFRelease(surface);
+        drop(Retained::from_raw(surface.cast::<AnyObject>()));
         after
     };
     assert!(

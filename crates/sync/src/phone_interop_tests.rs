@@ -494,6 +494,29 @@ mod folded_folders {
         a_mac_that_just_synced(tree, tree.phone_ops())
     }
 
+    fn phone_moves_level_one_to_top(tree: Tree, ops: &[(String, Value)]) -> Vec<(String, Value)> {
+        match tree {
+            Tree::Pinned => {
+                let top = json!({"n": "Level 1", "i": null, "c": null, "pos": "m"});
+                let mut moved = vec![
+                    ("pinn:g:G1".to_owned(), Value::Null),
+                    ("pin:g:G1".to_owned(), top),
+                ];
+                for (key, mut pin) in ops.iter().cloned() {
+                    if key.starts_with("pin:t:") && pin["g"] == json!("G0") {
+                        pin["g"] = json!("G1");
+                        moved.push((key, pin));
+                    }
+                }
+                moved
+            }
+            Tree::OpenTabs => {
+                let top = json!({"n": "Level 1", "i": null, "c": null, "p": null});
+                vec![("otab:g:G1".to_owned(), top)]
+            }
+        }
+    }
+
     fn a_mac_that_just_synced(tree: Tree, ops: Vec<(String, Value)>) -> Synced {
         let clock = SteppedClock::from(now_ms());
         let (folder, mac) = (tmp(), mac("pc-a"));
@@ -589,6 +612,37 @@ mod folded_folders {
             self.mac.engine = open_engine(&data, self.mac.store.clone(), &self.mac.name);
         }
 
+        fn forget_folds_like_an_earlier_build(&mut self) {
+            let sync_id = self.mac.engine.doc.lock().profiles["default"]
+                .sync_id
+                .clone();
+            {
+                let mut inner = self.mac.engine.inner.lock();
+                let state = inner.scopes.get_mut(&profile_scope(&sync_id)).unwrap();
+                state.other.shift_remove("foldedGroups");
+            }
+            let mut next = (*self.mac.store.snapshot()).clone();
+            Arc::make_mut(&mut next.persisted)
+                .extra
+                .shift_remove("foldedGroups");
+            self.mac.store.replace(next);
+            self.mac.engine.save();
+            self.quit_and_reopen();
+        }
+
+        fn quit_while_applying(&mut self, ops: Vec<(String, Value)>) {
+            phone_writes_file(&self.mac, &self._folder, 2, ops);
+            self.mac.engine.hooks.lock().launch = Some("before the quit".to_owned());
+            self.mac.engine.inner.lock().scope_out = Some(Box::new(|scope| {
+                if scope != crate::APP_SCOPE {
+                    std::panic::resume_unwind(Box::new("quit before this cycle was saved"));
+                }
+            }));
+            self.mac.cycles(1);
+            self.quit_and_reopen();
+            self.mac.engine.hooks.lock().launch = Some("after the quit".to_owned());
+        }
+
         fn cycle(&mut self) {
             self.mac.cycles(1);
             self.sent_a_move |= self.moved;
@@ -598,18 +652,7 @@ mod folded_folders {
             match step {
                 Step::Cycle => self.cycle(),
                 Step::Quit => self.quit_and_reopen(),
-                Step::Upgrade if !self.sent_a_move => {
-                    let sync_id = self.mac.engine.doc.lock().profiles["default"]
-                        .sync_id
-                        .clone();
-                    {
-                        let mut inner = self.mac.engine.inner.lock();
-                        let state = inner.scopes.get_mut(&profile_scope(&sync_id)).unwrap();
-                        state.other.shift_remove("foldedGroups");
-                    }
-                    self.mac.engine.save();
-                    self.quit_and_reopen();
-                }
+                Step::Upgrade if !self.sent_a_move => self.forget_folds_like_an_earlier_build(),
                 Step::Upgrade => {}
                 Step::MoveSecondLevelToTop => self.move_folder("G1", None),
                 Step::MoveSecondLevelBack => self.move_folder("G1", Some("G0")),
@@ -720,7 +763,8 @@ mod folded_folders {
 
     #[test]
     fn a_folder_deleted_after_an_interrupted_apply_is_published_as_deleted() {
-        for tree in TREES {
+        for (tree, earlier_build) in TREES.into_iter().flat_map(|t| [(t, false), (t, true)]) {
+            let case = format!("{tree:?}, earlier build {earlier_build}");
             let mut ops = tree.phone_ops();
             let folded = format!("G{MAX_GROUP_DEPTH}");
             let url = "https://keeper.example/";
@@ -739,26 +783,7 @@ mod folded_folders {
                     ops.push(("otab:t:keeper".to_owned(), tab));
                 }
             }
-            let to_the_top = match tree {
-                Tree::Pinned => {
-                    let top = json!({"n": "Level 1", "i": null, "c": null, "pos": "m"});
-                    let mut moved = vec![
-                        ("pinn:g:G1".to_owned(), Value::Null),
-                        ("pin:g:G1".to_owned(), top),
-                    ];
-                    for (key, mut pin) in ops.clone() {
-                        if key.starts_with("pin:t:") && pin["g"] == json!("G0") {
-                            pin["g"] = json!("G1");
-                            moved.push((key, pin));
-                        }
-                    }
-                    moved
-                }
-                Tree::OpenTabs => {
-                    let top = json!({"n": "Level 1", "i": null, "c": null, "p": null});
-                    vec![("otab:g:G1".to_owned(), top)]
-                }
-            };
+            let to_the_top = phone_moves_level_one_to_top(tree, &ops);
             let mut synced = a_mac_that_just_synced(tree, ops);
             synced.run(Step::Quit);
             synced.mac.engine.hooks.lock().launch = Some("the next day".to_owned());
@@ -767,23 +792,48 @@ mod folded_folders {
             let was = std::mem::replace(&mut synced._clock, SteppedClock::from(a_day_on));
             std::mem::forget(was);
             synced.cycle();
-            synced.run(Step::Upgrade);
-            phone_writes_file(&synced.mac, &synced._folder, 2, to_the_top);
-            synced.mac.engine.hooks.lock().launch = Some("before the quit".to_owned());
-            synced.mac.engine.inner.lock().scope_out = Some(Box::new(|scope| {
-                if scope != crate::APP_SCOPE {
-                    std::panic::resume_unwind(Box::new("quit before this cycle was saved"));
-                }
-            }));
-            synced.mac.cycles(1);
-            assert!(synced.local(MAX_GROUP_DEPTH + 1).is_some(), "{tree:?}");
-            synced.run(Step::Quit);
-            synced.mac.engine.hooks.lock().launch = Some("after the quit".to_owned());
+            if earlier_build {
+                synced.run(Step::Upgrade);
+            }
+            synced.quit_while_applying(to_the_top);
+            assert!(synced.local(MAX_GROUP_DEPTH + 1).is_some(), "{case}");
             synced.run(Step::DeleteDeepestShown);
-            assert_eq!(synced.deleted_from, MAX_GROUP_DEPTH + 1, "{tree:?}");
-            assert!(synced.local(MAX_GROUP_DEPTH).is_some(), "{tree:?}");
+            assert_eq!(synced.deleted_from, MAX_GROUP_DEPTH + 1, "{case}");
+            assert!(synced.local(MAX_GROUP_DEPTH).is_some(), "{case}");
             synced.mac.cycles(3);
-            synced.check(&format!("{tree:?}"));
+            synced.check(&case);
+        }
+    }
+
+    #[test]
+    fn a_second_move_after_a_quit_while_applying_keeps_the_folded_folders() {
+        for tree in TREES {
+            for earlier_build in [false, true] {
+                for sync_first in [false, true] {
+                    let case =
+                        format!("{tree:?}, earlier build {earlier_build}, sync first {sync_first}");
+                    let ops = tree.phone_ops();
+                    let to_the_top = phone_moves_level_one_to_top(tree, &ops);
+                    let mut synced = a_mac_that_just_synced(tree, ops);
+                    synced.cycle();
+                    synced.quit_while_applying(to_the_top);
+                    if earlier_build {
+                        synced.forget_folds_like_an_earlier_build();
+                    }
+                    if sync_first {
+                        synced.cycle();
+                    }
+                    synced.move_folder("G2", None);
+                    assert!(synced.moved, "{case}");
+                    synced.mac.cycles(3);
+                    assert_eq!(synced.deleted(3..LEVELS), Vec::<usize>::new(), "{case}");
+                    assert_eq!(
+                        synced.record(tree.deep_page())["g"],
+                        json!(format!("G{}", LEVELS - 1)),
+                        "{case}: the deepest page stays in its folder"
+                    );
+                }
+            }
         }
     }
 

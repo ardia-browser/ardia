@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -172,6 +172,10 @@ pub(super) fn tree_of(visible: &IndexMap<String, Value>) -> Tree<'_> {
             let parent = look.get("p").and_then(Value::as_str);
             parents.insert(key, parent.filter(|parent| *parent != key));
         }
+    }
+    let live: HashSet<&str> = parents.keys().copied().collect();
+    for parent in parents.values_mut() {
+        *parent = parent.filter(|parent| live.contains(parent));
     }
     Tree::of(&parents, |key| key)
 }

@@ -2,6 +2,7 @@ pub mod apply;
 pub mod area;
 pub mod claims;
 pub mod extract;
+mod folds;
 mod homes;
 mod ids;
 #[cfg(test)]
@@ -31,6 +32,7 @@ use state::windows::{BrowserWindow, WindowKind};
 use state::{BrowserState, ProfileId, WindowId};
 
 use super::{CycleContext, InTodaysNames, UntilJoined};
+use folds::{FOLDED_GROUPS, folds_of, keep_folds, note_folds, recorded_folds};
 
 pub(super) fn local_group_depths(
     s: &BrowserState,
@@ -54,9 +56,11 @@ pub(super) fn local_group_depths(
             .iter()
             .map(|g| (g.id.as_str(), g.parent_id.as_deref()))
             .collect();
-        let tree = tree::Tree::of(&parked, |id| id);
-        for (id, depth) in tree.depths() {
-            depths.entry(id.to_owned()).or_insert(depth);
+        for (&id, &parent) in &parked {
+            let above = std::iter::successors(parent, |id| parked.get(id).copied().flatten())
+                .take_while(|id| parked.contains_key(id))
+                .take(state::groups::MAX_GROUP_DEPTH + 1);
+            depths.entry(id.to_owned()).or_insert_with(|| above.count());
         }
     }
     depths
@@ -87,135 +91,6 @@ pub(super) fn folded_into(
             return None;
         }
         at = parent_of(&at)?;
-    }
-}
-
-const FOLDED_GROUPS: &str = "foldedGroups";
-
-type NotedFolds = IndexMap<String, Option<String>>;
-
-fn folds_slot(profile: &ProfileId) -> String {
-    format!("folded-groups:{}", profile.as_str())
-}
-
-pub(super) fn folds_of(
-    s: &BrowserState,
-    profile: &ProfileId,
-    pinned: bool,
-    prefix: &str,
-    visible: &IndexMap<String, Value>,
-) -> Vec<(String, Option<String>)> {
-    let local = local_group_depths(s, profile, pinned);
-    let parent_of = |g: &str| {
-        visible
-            .get(&format!("{prefix}{g}"))
-            .and_then(|v| v.get("p").and_then(Value::as_str).map(str::to_owned))
-    };
-    let unrecorded = HashMap::new();
-    visible
-        .keys()
-        .filter_map(|k| k.strip_prefix(prefix))
-        .filter_map(|g| {
-            let key = format!("{prefix}{g}");
-            if local.contains_key(g) {
-                return Some((key, None));
-            }
-            folded_into(g, &local, &unrecorded, parent_of).map(|keeper| (key, Some(keeper)))
-        })
-        .collect()
-}
-
-pub(super) fn note_folds(
-    cx: &CycleContext,
-    profile: &ProfileId,
-    folds: Vec<(String, Option<String>)>,
-) {
-    if folds.is_empty() {
-        return;
-    }
-    cx.memory
-        .lock()
-        .update(&folds_slot(profile), |noted: &mut NotedFolds| {
-            noted.extend(folds)
-        });
-}
-
-fn kept_folds(state: &ScopeState) -> IndexMap<String, String> {
-    state
-        .other
-        .get(FOLDED_GROUPS)
-        .and_then(Value::as_object)
-        .map(|folds| {
-            folds
-                .iter()
-                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub(super) fn recorded_folds(
-    cx: &CycleContext,
-    profile: &ProfileId,
-    state: &ScopeState,
-    prefix: &str,
-) -> HashMap<String, String> {
-    let mut folds: HashMap<String, String> = kept_folds(state)
-        .into_iter()
-        .filter_map(|(k, keeper)| k.strip_prefix(prefix).map(|g| (g.to_owned(), keeper)))
-        .collect();
-    let mut memory = cx.memory.lock();
-    for (k, keeper) in memory.read::<NotedFolds>(&folds_slot(profile)).iter() {
-        let Some(g) = k.strip_prefix(prefix) else {
-            continue;
-        };
-        match keeper {
-            Some(keeper) => {
-                folds.insert(g.to_owned(), keeper.clone());
-            }
-            None => {
-                folds.remove(g);
-            }
-        }
-    }
-    folds
-}
-
-fn keep_folds(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
-    let noted = cx
-        .memory
-        .lock()
-        .update(&folds_slot(profile), std::mem::take::<NotedFolds>);
-    let mut folds = kept_folds(state);
-    for (k, keeper) in noted {
-        match keeper {
-            Some(keeper) => {
-                folds.insert(k, keeper);
-            }
-            None => {
-                folds.shift_remove(&k);
-            }
-        }
-    }
-    folds.retain(|k, _| state.records.get(k).is_some_and(|r| !r.v.is_null()));
-    let next = (!folds.is_empty()).then(|| {
-        Value::Object(
-            folds
-                .into_iter()
-                .map(|(k, keeper)| (k, Value::String(keeper)))
-                .collect(),
-        )
-    });
-    if state.other.get(FOLDED_GROUPS) == next.as_ref() {
-        return;
-    }
-    match next {
-        Some(folds) => {
-            state.other.insert(FOLDED_GROUPS.to_owned(), folds);
-        }
-        None => {
-            state.other.shift_remove(FOLDED_GROUPS);
-        }
     }
 }
 
@@ -544,71 +419,7 @@ fn until_joined(
     })
 }
 
-fn note_folds_in_applied(cx: &CycleContext, profile: &ProfileId, state: &ScopeState) {
-    let Some(s) = cx.view.profile_view(profile) else {
-        return;
-    };
-    let unsettled: HashSet<&str> = state
-        .applying
-        .iter()
-        .flatten()
-        .filter(|batch| batch.ok.is_none())
-        .flat_map(|batch| &batch.k)
-        .filter(|(key, (_, to))| state.base.get(*key) != to.as_ref())
-        .map(|(key, _)| key.as_str())
-        .collect();
-    let mut folds = Vec::new();
-    for (prefix, pinned) in [(PIN_NEST_GROUP, true), (open_tabs::OPEN_GROUP, false)] {
-        let mut keys = state.base_keys_with(prefix);
-        if keys.len() <= state::groups::MAX_GROUP_DEPTH {
-            continue;
-        }
-        let local = local_group_depths(&s, profile, pinned);
-        if keys
-            .iter()
-            .all(|key| local.contains_key(&key[prefix.len()..]))
-        {
-            continue;
-        }
-        if pinned {
-            keys.extend(state.base_keys_with(PIN_GROUP));
-        }
-        let applied: IndexMap<String, Value> = keys
-            .into_iter()
-            .filter_map(|key| {
-                let value = state.base_value(&key)?;
-                value.is_object().then_some((key, value))
-            })
-            .collect();
-        let tree = if pinned {
-            ids::tree_of(&applied)
-        } else {
-            let parents = applied
-                .iter()
-                .map(|(key, value)| (&key[prefix.len()..], value.get("p").and_then(Value::as_str)))
-                .collect();
-            tree::Tree::open_tabs(&parents)
-        };
-        let placed = |group: &str| {
-            !unsettled.contains(format!("{prefix}{group}").as_str())
-                && !(pinned && unsettled.contains(format!("{PIN_GROUP}{group}").as_str()))
-        };
-        for key in applied.keys() {
-            if let Some(group) = key.strip_prefix(prefix)
-                && !local.contains_key(group)
-                && let Some(keeper) = tree.shown_in(group)
-                && local.contains_key(keeper)
-                && std::iter::successors(Some(group), |id| tree.parent(id)).all(placed)
-            {
-                folds.push((key.clone(), Some(keeper.to_owned())));
-            }
-        }
-    }
-    note_folds(cx, profile, folds);
-}
-
 pub fn prepare_scope(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
     open_tabs::prepare(cx, profile, state);
-    note_folds_in_applied(cx, profile, state);
     keep_folds(cx, profile, state);
 }

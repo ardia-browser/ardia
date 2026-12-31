@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read as _;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -305,17 +305,10 @@ pub struct HostList {
 impl HostList {
     pub fn new(bytes: Vec<u8>) -> Self {
         let mut starts = Vec::new();
-        let mut start = 0;
         for (index, byte) in bytes.iter().enumerate() {
-            if *byte == b'\n' {
-                if index > start {
-                    starts.push(start);
-                }
-                start = index + 1;
+            if *byte != b'\n' && (index == 0 || bytes[index - 1] == b'\n') {
+                starts.push(index);
             }
-        }
-        if start < bytes.len() {
-            starts.push(start);
         }
         Self { bytes, starts }
     }
@@ -343,6 +336,13 @@ impl HostList {
     }
 }
 
+fn read_capped(source: impl Read) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut capped = source.take(PRELOAD_LIST_LIMIT + 1);
+    capped.read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= PRELOAD_LIST_LIMIT).then_some(bytes)
+}
+
 pub struct Preloaded {
     subdomains: HostList,
     exact: HostList,
@@ -351,16 +351,9 @@ pub struct Preloaded {
 impl Preloaded {
     pub fn load(directory: &Path) -> Option<Self> {
         let read = |name: &str| -> Option<HostList> {
-            let data = std::fs::read(directory.join(name)).ok()?;
-            if data.len() as u64 > PRELOAD_LIST_LIMIT {
-                return None;
-            }
-            let mut raw = Vec::new();
-            flate2::read::DeflateDecoder::new(&data[..])
-                .take(PRELOAD_LIST_LIMIT + 1)
-                .read_to_end(&mut raw)
-                .ok()?;
-            (raw.len() as u64 <= PRELOAD_LIST_LIMIT).then(|| HostList::new(raw))
+            let data = read_capped(std::fs::File::open(directory.join(name)).ok()?)?;
+            let raw = read_capped(flate2::read::DeflateDecoder::new(&data[..]))?;
+            Some(HostList::new(raw))
         };
         Some(Self {
             subdomains: read("subdomains.hosts")?,
@@ -905,5 +898,23 @@ mod tests {
         let oversized = vec![b'a'; PRELOAD_LIST_LIMIT as usize + 1];
         std::fs::write(hsts.join("exact.hosts"), raw_deflate(&oversized)).unwrap();
         assert!(Preloaded::load(&hsts).is_none());
+
+        let mut padded = raw_deflate(b"only.com\n");
+        padded.resize(PRELOAD_LIST_LIMIT as usize, 0);
+        std::fs::write(hsts.join("exact.hosts"), &padded).unwrap();
+        assert!(Preloaded::load(&hsts).is_some());
+        padded.push(0);
+        std::fs::write(hsts.join("exact.hosts"), &padded).unwrap();
+        assert!(Preloaded::load(&hsts).is_none());
+    }
+
+    #[test]
+    fn capped_read_stops_at_the_limit() {
+        let at_limit = read_capped(std::io::repeat(b'a').take(PRELOAD_LIST_LIMIT));
+        assert_eq!(at_limit.unwrap().len() as u64, PRELOAD_LIST_LIMIT);
+
+        let mut endless = std::io::repeat(b'a').take(2 * PRELOAD_LIST_LIMIT);
+        assert!(read_capped(&mut endless).is_none());
+        assert_eq!(endless.limit(), PRELOAD_LIST_LIMIT - 1);
     }
 }

@@ -79,7 +79,7 @@ pub(crate) fn clamp_present_mode(
     surface: &wgpu::Surface<'static>,
     is_x11: bool,
 ) {
-    let mode = renderer.surface_config.present_mode;
+    let preferred = renderer.preferred_present_mode;
     let (supported, adapter_info) = {
         let Some(context) = renderer.context.as_ref() else {
             return;
@@ -96,5 +96,5 @@ pub(crate) fn clamp_present_mode(
         )
     };
     renderer.surface_config.present_mode =
-        crate::fast::present_mode::select(Some(mode), &supported, &adapter_info, is_x11);
+        crate::fast::present_mode::select(preferred, &supported, &adapter_info, is_x11);
 }

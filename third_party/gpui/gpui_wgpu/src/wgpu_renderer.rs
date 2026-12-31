@@ -295,6 +295,8 @@ pub struct WgpuRenderer {
     pub(crate) compositor_gpu: Option<CompositorGpuHint>,
     pub(crate) state: RendererState,
     pub(crate) surface_config: wgpu::SurfaceConfiguration,
+    #[allow(dead_code)]
+    pub(crate) preferred_present_mode: Option<wgpu::PresentMode>,
     pub(crate) atlas: Arc<WgpuAtlas>,
     transparent_alpha_mode: wgpu::CompositeAlphaMode,
     opaque_alpha_mode: wgpu::CompositeAlphaMode,
@@ -580,6 +582,7 @@ impl WgpuRenderer {
             compositor_gpu,
             state: RendererState::Ready { surface, core },
             surface_config,
+            preferred_present_mode: config.preferred_present_mode,
             atlas,
             transparent_alpha_mode,
             opaque_alpha_mode,
@@ -2321,7 +2324,7 @@ impl WgpuRenderer {
         self.surface_config.height = height;
         self.surface_config.alpha_mode = alpha_mode;
         if let Some(mode) = config.preferred_present_mode {
-            self.surface_config.present_mode = mode;
+            self.preferred_present_mode = Some(mode);
         }
         crate::fast::composition::clamp_present_mode(self, &surface, is_x11);
 
@@ -2431,7 +2434,7 @@ impl WgpuRenderer {
                 height: gpui::DevicePixels(self.surface_config.height as i32),
             },
             transparent: self.transparent,
-            preferred_present_mode: Some(self.surface_config.present_mode),
+            preferred_present_mode: self.preferred_present_mode,
         };
 
         let surface = if needs_new_context {

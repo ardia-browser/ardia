@@ -69,11 +69,7 @@ pub enum GhostArt {
         id: gpui::SharedString,
         side: f32,
         palette: crate::sidebar::group_list::FolderPalette,
-    },
-    Dot {
-        side: f32,
-        dot: f32,
-        color: gpui::Hsla,
+        line: bool,
     },
     Mosaic {
         rows: Vec<Vec<Favicon>>,
@@ -84,13 +80,14 @@ pub enum GhostArt {
 
 pub(super) fn ghost_icon(ghost: &Ghost, tile: bool, height: f32) -> AnyElement {
     match &ghost.art {
-        Some(GhostArt::Folder { id, side, palette }) => {
-            crate::sidebar::group_list::folder_art(id.clone(), false, *side, *palette)
-                .into_any_element()
-        }
-        Some(GhostArt::Dot { side, dot, color }) => {
-            crate::sidebar::group_list::group_dot(*side, *dot, *color, false)
-        }
+        Some(GhostArt::Folder {
+            id,
+            side,
+            palette,
+            line,
+        }) => crate::sidebar::group_list::folder_art(id.clone(), false, *side, *palette)
+            .line(*line)
+            .into_any_element(),
         Some(GhostArt::Mosaic { rows, scale }) if tile => {
             let cell = crate::sidebar::folders::mosaic_cell(height, *scale);
             div()

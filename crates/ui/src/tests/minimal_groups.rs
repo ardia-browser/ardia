@@ -46,13 +46,14 @@ fn settle(nested: &Nested, cx: &mut TestAppContext) {
     nested.browser.redraw(cx);
 }
 
-fn draws_folder(nested: &Nested, cx: &mut TestAppContext) -> bool {
+fn drawn_folder(nested: &Nested, cx: &mut TestAppContext, kind: &str) -> Option<f32> {
     FOLDER_TARGETS.take();
     nested.browser.redraw(cx);
     FOLDER_TARGETS.with_borrow(|drawn| {
         drawn
-            .keys()
-            .any(|key| key.contains("group-folder") && key.contains(nested.outer.as_str()))
+            .iter()
+            .find(|(key, _)| key.contains(kind) && key.contains(nested.outer.as_str()))
+            .map(|(_, open)| *open)
     })
 }
 
@@ -63,36 +64,37 @@ fn minimalism_draws_branches_and_the_standard_sidebar_keeps_its_folder_and_chevr
     let _clock = SteppedClock::start();
     let nested = minimal(cx, Active::Outer);
     let browser = &nested.browser;
-    assert!(browser.bounds(cx, "group-dot").is_some());
+    assert_eq!(drawn_folder(&nested, cx, "group-outline"), Some(1.0));
+    assert_eq!(drawn_folder(&nested, cx, "group-folder"), None);
     assert!(browser.bounds(cx, "group-branches").is_some());
-    assert!(!draws_folder(&nested, cx), "a dot stands in for the folder");
     set_minimal(&nested, cx, false);
-    assert!(draws_folder(&nested, cx), "the standard sidebar keeps it");
+    assert_eq!(drawn_folder(&nested, cx, "group-outline"), None);
+    assert_eq!(drawn_folder(&nested, cx, "group-folder"), Some(1.0));
     assert!(
         browser
             .bounds(cx, id_selector("group-chevron", nested.outer.as_str()))
             .is_some()
     );
-    for part in ["group-dot", "group-ring", "group-branches", "group-count"] {
+    for part in ["group-branches", "group-count"] {
         assert!(browser.bounds(cx, part).is_none(), "{part}");
     }
 }
 
 #[gpui::test]
-fn a_closed_group_shows_a_ring_and_its_count_and_no_branches(cx: &mut TestAppContext) {
+fn a_closed_group_shows_a_closed_folder_and_its_count_and_no_branches(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let nested = minimal(cx, Active::Outside);
     let browser = &nested.browser;
     assert!(browser.bounds(cx, "group-count").is_none());
     set_folded(browser, cx, &nested.outer, true);
     settle(&nested, cx);
-    assert!(browser.bounds(cx, "group-ring").is_some());
+    assert_eq!(drawn_folder(&nested, cx, "group-outline"), Some(0.0));
     assert!(browser.bounds(cx, "group-count").is_some());
-    assert!(browser.bounds(cx, "group-dot").is_none());
+    assert!(browser.bounds(cx, "group-branches").is_none());
     browser.click(cx, "group-header");
     settle(&nested, cx);
     assert!(!browser.state().groups[&nested.outer].collapsed);
-    assert!(browser.bounds(cx, "group-dot").is_some());
+    assert_eq!(drawn_folder(&nested, cx, "group-outline"), Some(1.0));
 }
 
 #[gpui::test]
@@ -129,7 +131,7 @@ fn members_sit_right_of_the_trunk_and_nested_groups_step_in_once_more(cx: &mut T
 }
 
 #[gpui::test]
-fn a_custom_icon_stands_in_for_the_dot(cx: &mut TestAppContext) {
+fn a_custom_icon_stands_in_for_the_folder(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let nested = minimal(cx, Active::Outside);
     let browser = &nested.browser;
@@ -146,7 +148,7 @@ fn a_custom_icon_stands_in_for_the_dot(cx: &mut TestAppContext) {
         );
     }
     settle(&nested, cx);
-    assert!(browser.bounds(cx, "group-dot").is_none());
+    assert_eq!(drawn_folder(&nested, cx, "group-outline"), None);
     assert!(browser.bounds(cx, "group-branches").is_some());
 }
 

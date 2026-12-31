@@ -312,7 +312,6 @@ pub mod sidebar {
     pub const BRANCH_RADIUS: f32 = 8.0;
     pub const BRANCH_REACH: f32 = 8.0;
     pub const BRANCH_INDENT: f32 = 4.0;
-    pub const BRANCH_DOT: f32 = 7.0;
     pub const BRANCH_CLEARANCE: f32 = 3.0;
     pub const SCROLL_EDGE_LINE: f32 = 1.0;
     pub const FOOTER_HEIGHT: f32 = 41.0;

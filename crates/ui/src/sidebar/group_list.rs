@@ -3,6 +3,7 @@ mod chevron;
 mod flat;
 pub(crate) mod folder_art;
 mod folder_icon;
+mod folder_line;
 mod folder_motion;
 pub(crate) mod glyphs;
 mod meeting_label;
@@ -36,7 +37,6 @@ pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
 
 #[cfg(test)]
 pub(crate) use branches::BRANCH_ENDS;
-pub(crate) use branches::dot as group_dot;
 #[cfg(test)]
 pub(crate) use chevron::CHEVRON_DRAWN;
 use chevron::Chevron;

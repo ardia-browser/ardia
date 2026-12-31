@@ -389,8 +389,8 @@ const REAR_OPEN: [(f32, f32); 8] = [
 const FRONT_CLOSED: [(f32, f32); 4] = [(26., 36.), (96., 36.), (96., 88.), (26., 88.)];
 const FRONT_OPEN: [(f32, f32); 4] = [(48.61, 43.), (106.65, 43.), (91., 88.), (31., 88.)];
 const REAR_CORNER_RADIUS: f32 = 8.;
-const FRONT_CORNER_RADIUS: f32 = 9.;
-const STROKE_WIDTH: f32 = 8.;
+pub(super) const FRONT_CORNER_RADIUS: f32 = 9.;
+pub(super) const STROKE_WIDTH: f32 = 8.;
 const CLOSED_CENTER: (f32, f32) = (61., 53.);
 const UNITS_PER_SIDE: f32 = 81.;
 pub const FOLDER_OPEN: Duration = duration::MEDIUM;
@@ -405,7 +405,28 @@ pub fn blend<const N: usize>(a: &[(f32, f32); N], b: &[(f32, f32); N], u: f32) -
     })
 }
 
-fn rounded_path(
+type Corner = ((f32, f32), (f32, f32));
+
+pub(super) fn rounded_corner(
+    prev: (f32, f32),
+    v: (f32, f32),
+    next: (f32, f32),
+    radius: f32,
+) -> Option<Corner> {
+    let d1 = (prev.0 - v.0).hypot(prev.1 - v.1);
+    let d2 = (next.0 - v.0).hypot(next.1 - v.1);
+    if d1 <= 0.0 || d2 <= 0.0 {
+        return None;
+    }
+    let a = radius.min(d1 / 3.0) / d1;
+    let b = radius.min(d2 / 3.0) / d2;
+    Some((
+        (v.0 + (prev.0 - v.0) * a, v.1 + (prev.1 - v.1) * a),
+        (v.0 + (next.0 - v.0) * b, v.1 + (next.1 - v.1) * b),
+    ))
+}
+
+pub(super) fn rounded_path(
     points: &Polygon,
     radius: f32,
     map: impl Fn((f32, f32)) -> Point<Pixels>,
@@ -415,15 +436,9 @@ fn rounded_path(
     for (i, v) in points.iter().enumerate() {
         let prev = points[(i + n - 1) % n];
         let next = points[(i + 1) % n];
-        let d1 = (prev.0 - v.0).hypot(prev.1 - v.1);
-        let d2 = (next.0 - v.0).hypot(next.1 - v.1);
-        if d1 <= 0.0 || d2 <= 0.0 {
+        let Some((before, after)) = rounded_corner(prev, *v, next, radius) else {
             continue;
-        }
-        let a = radius.min(d1 / 3.0) / d1;
-        let b = radius.min(d2 / 3.0) / d2;
-        let before = (v.0 + (prev.0 - v.0) * a, v.1 + (prev.1 - v.1) * a);
-        let after = (v.0 + (next.0 - v.0) * b, v.1 + (next.1 - v.1) * b);
+        };
         if i == 0 {
             builder.move_to(map(before));
         } else {
@@ -444,6 +459,7 @@ pub struct FolderArt {
     id: ElementId,
     open: bool,
     ajar: bool,
+    line: bool,
     side: f32,
     palette: FolderPalette,
 }
@@ -458,6 +474,7 @@ pub fn folder_art(
         id: id.into(),
         open,
         ajar: false,
+        line: false,
         side,
         palette,
     }
@@ -466,6 +483,11 @@ pub fn folder_art(
 impl FolderArt {
     pub fn ajar(mut self, ajar: bool) -> Self {
         self.ajar = ajar;
+        self
+    }
+
+    pub fn line(mut self, line: bool) -> Self {
+        self.line = line;
         self
     }
 
@@ -552,6 +574,10 @@ impl Element for FolderArt {
             )
         };
         let u = smoothstep(*progress);
+        if self.line {
+            super::folder_line::paint(u, unit, map, hsla(self.palette.stroke), window);
+            return;
+        }
         let rear = blend(&REAR_CLOSED, &REAR_OPEN, u);
         let front = blend(&FRONT_CLOSED, &FRONT_OPEN, u);
         let stroke_style = || {

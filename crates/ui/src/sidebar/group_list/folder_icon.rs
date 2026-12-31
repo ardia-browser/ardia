@@ -80,20 +80,22 @@ pub(super) fn ghost_folder_art(
     if group.icon.as_deref().is_some_and(|i| has_own_icon(Some(i))) {
         return None;
     }
-    if row_look::quiet(c) {
-        return Some(branches::ghost_art(c, group));
-    }
-    let theme = &c.look.theme;
-    let profile_tint = theme.power_up_hue();
-    Some(crate::sidebar::drag::GhostArt::Folder {
-        id: SharedString::from(format!("ghost-folder:{}", group.id)),
-        side: c.look.icon_points(sidebar::ROW_FAVICON),
-        palette: folder_art::cached_palette(
+    let line = row_look::quiet(c);
+    let palette = if line {
+        branches::folder_palette(c, group)
+    } else {
+        folder_art::cached_palette(
             group_tint(group.color),
             c.look.dark,
-            profile_tint,
+            c.look.theme.power_up_hue(),
             c.state.settings.folder_style,
-            &theme.window_tint,
-        ),
+            &c.look.theme.window_tint,
+        )
+    };
+    Some(crate::sidebar::drag::GhostArt::Folder {
+        id: SharedString::from(format!("ghost-folder:{}", group.id)),
+        side: row_look::icon_size(c),
+        palette,
+        line,
     })
 }

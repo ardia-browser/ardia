@@ -74,18 +74,28 @@ pub(super) fn surface(c: &Chrome, group: &TabGroup) -> (Hsla, Hsla, bool) {
     (fill, stroke, at_rest && !row_look::quiet(c))
 }
 
-fn toned(c: &Chrome, color: Option<GroupColor>, strength: f32) -> Hsla {
+fn palette(c: &Chrome, color: Option<GroupColor>) -> FolderPalette {
     let theme = &c.look.theme;
-    let stroke = folder_art::cached_palette(
+    folder_art::cached_palette(
         group_tint(color),
         c.look.dark,
         theme.power_up_hue(),
         FolderStyle::Neutral,
         &theme.window_tint,
     )
-    .stroke;
+}
+
+fn toned(c: &Chrome, stroke: RgbaColor, strength: f32) -> RgbaColor {
     let strength = shown_strength(c.look.high_contrast, strength);
-    hsla(softened(stroke, theme.window_tint, strength))
+    softened(stroke, c.look.theme.window_tint, strength)
+}
+
+pub(super) fn folder_palette(c: &Chrome, group: &TabGroup) -> FolderPalette {
+    let palette = palette(c, group.color);
+    FolderPalette {
+        stroke: toned(c, palette.stroke, opacity::MUTED),
+        ..palette
+    }
 }
 
 fn shown_strength(high_contrast: bool, strength: f32) -> f32 {
@@ -101,15 +111,12 @@ fn softened(color: RgbaColor, under: [RgbaColor; 2], strength: f32) -> RgbaColor
 
 pub(super) fn of(c: &Chrome, group: &TabGroup) -> Option<Branches> {
     row_look::quiet(c).then(|| {
-        let marker = if has_own_icon(group.icon.as_deref()) {
-            row_look::icon_size(c)
-        } else {
-            c.points(sidebar::BRANCH_DOT)
-        };
+        let line = palette(c, group.color).stroke;
         Branches {
-            color: toned(c, group.color, opacity::TINT_HOVER),
+            color: hsla(toned(c, line, opacity::TINT_HOVER)),
             trunk: trunk(c),
-            stub_top: (sidebar::row_height() + marker) / 2.0 + sidebar::BRANCH_CLEARANCE,
+            stub_top: (sidebar::row_height() + row_look::icon_size(c)) / 2.0
+                + sidebar::BRANCH_CLEARANCE,
         }
     })
 }
@@ -120,38 +127,9 @@ pub(super) fn marker(c: &Chrome, group: &TabGroup, open: bool) -> AnyElement {
         let favicon = c.resolve_favicon(favicon_of("", None, Some(icon), ""), &c.window.profile_id);
         return crate::primitives::favicon::render_favicon(&favicon, side, c.p);
     }
-    let color = toned(c, group.color, opacity::MUTED);
-    dot(side, c.points(sidebar::BRANCH_DOT), color, open)
-}
-
-pub(super) fn ghost_art(c: &Chrome, group: &TabGroup) -> drag::GhostArt {
-    drag::GhostArt::Dot {
-        side: c.look.icon_points(sidebar::ROW_FAVICON),
-        dot: c.points(sidebar::BRANCH_DOT),
-        color: toned(c, group.color, opacity::MUTED),
-    }
-}
-
-pub(crate) fn dot(side: f32, dot: f32, color: Hsla, open: bool) -> AnyElement {
-    div()
-        .flex_none()
-        .size(px(side))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .debug_selector(move || if open { "group-dot" } else { "group-ring" }.into())
-                .size(px(dot))
-                .rounded_full()
-                .map(|this| {
-                    if open {
-                        this.bg(color)
-                    } else {
-                        this.border(px(sidebar::BRANCH_STROKE)).border_color(color)
-                    }
-                }),
-        )
+    let id = row_id("group-outline", group.id.as_str());
+    folder_art(id, open, side, folder_palette(c, group))
+        .line(true)
         .into_any_element()
 }
 
@@ -456,13 +434,13 @@ mod tests {
         let under = [RgbaColor::hex(0xE8D0D4), RgbaColor::hex(0xECDCE0)];
         let blue = RgbaColor::hex(0x2B6BD6);
         let line = softened(blue, under, opacity::TINT_HOVER);
-        let dot = softened(blue, under, opacity::MUTED);
-        assert_eq!((line.a, dot.a), (1.0, 1.0));
+        let folder = softened(blue, under, opacity::MUTED);
+        assert_eq!((line.a, folder.a), (1.0, 1.0));
         assert_eq!(
             softened(blue, under, shown_strength(true, opacity::MUTED)),
             blue
         );
-        assert!(blue.r < dot.r && dot.r < line.r && line.r < under[0].r);
+        assert!(blue.r < folder.r && folder.r < line.r && line.r < under[0].r);
     }
 
     #[test]

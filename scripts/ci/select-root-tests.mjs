@@ -52,6 +52,7 @@ const SHARD_ONE_DOCS_PENALTY = 36;
 const SHARD_ONE_PIN_PENALTY = 28;
 
 const HEAVY_SECONDS = {
+  "scripts/perf/desktop/rival-stop.test.mjs": 169,
   "scripts/dev/agent/run.test.mjs": 91,
   "scripts/release/signed-carryover.test.mjs": 82,
   "scripts/ci/workflow-paths.test.mjs": 77,
@@ -132,6 +133,7 @@ const HEAVY_SECONDS = {
 };
 
 const TEST_PARTS = {
+  "scripts/perf/desktop/rival-stop.test.mjs": 6,
   "scripts/dev/agent/run.test.mjs": 6,
   "scripts/ci/workflow-paths.test.mjs": 3,
   "scripts/check.test.mjs": 2,

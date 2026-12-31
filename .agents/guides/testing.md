@@ -108,6 +108,9 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   summary.
 - `conventions.yml` starts its test files through `node scripts/ci/select-root-tests.mjs --files …`, which stops a file after 120 s and names the test and the processes that were still running (#19050). `node --test` prints nothing about a file that hangs, and `--test-timeout` can't stop a test that waits in `spawnSync`.
 - **`process.exit()` can freeze Node 24 for good** (nodejs/node#66171, not in a Node 24 release up to 24.24.0): it waits for V8's compile threads while one of them waits for the main thread. A script that CI or a release waits for sets `process.exitCode` and lets Node end by itself; `apps/ios/scripts/asc.mjs` throws `Ended` for that (#19050).
+- **A Python loop that a signal ends can't wait in `time.sleep`** (#20073): a signal that lands just before the sleep starts
+  doesn't interrupt it, so the handler runs only when the whole sleep is over. Wait with `select` on the pipe given to
+  `signal.set_wakeup_fd`, as `scripts/dev/agent/cpu-cap` does.
 - CI runs short jobs on GitHub's runners and heavy ones on Blacksmith; the [runner guide](ci-runners.md) lists which.
   On fresh Mac releases, `macos-smoke`, `macos-smoke-rn` and `invariants` consume the signed ZIP while `appcast-deltas` builds
   Sparkle updates on `macos-26`. Both `gpui-update-smoke` and `publish` require that feed.

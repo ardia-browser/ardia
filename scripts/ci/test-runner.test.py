@@ -7601,7 +7601,7 @@ class WindowsArchiveTest(unittest.TestCase):
                 patch.object(gpui, "run_doctests", return_value=(0, 0)), \
                 contextlib.redirect_stdout(io.StringIO()):
             gpui.build_linux_tests(["app"], self.root / "linux-out", run_harnesses=True, root=self.root)
-        self.assertEqual(set(linux_packed), {lib_bin, active_bin})
+        self.assertEqual(set(linux_packed), {lib_bin, active_bin, app_bin})
         self.assertNotIn(foreign_bin, linux_packed)
         linux_manifest = json.loads((self.root / "linux-out" / gpui.LINUX_TESTS_MANIFEST).read_text())
         self.assertEqual([entry[1] for entry in linux_manifest["standard"]], ["app"])
